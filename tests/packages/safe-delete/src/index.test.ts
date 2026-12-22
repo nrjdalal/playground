@@ -505,8 +505,8 @@ describe("the tripwire", () => {
     })
   })
 
-  // #4116: a path inside the caller's own temp folder skips the file count and keeps the 2 GB cap, as the temp folder itself does, so a session clears its own venv harness whole, and past the cap takes a plain refusal that pages no one; a subfolder of another session's or a longer name's folder keeps its alert, and a link inside the own folder that leads outside is judged where it really is
-  test("a subfolder of the caller's own temp folder moves past 5,000 files and is refused past 2 GB with no page; another session's and a longer name's subfolders stay refused, and a link leading out gets no pass", () => {
+  // #4116: a path inside the caller's own temp folder skips the file count and keeps the 2 GB cap, as the temp folder itself does, so a session clears its own venv harness whole, and past the cap takes a plain refusal that pages no one; a subfolder of another session's or a longer name's folder keeps its alert, and a link or a `..` inside the own folder that leads outside is judged where it really is and meets the file count
+  test("a subfolder of the caller's own temp folder moves past 5,000 files and is refused past 2 GB with no page; another session's and a longer name's subfolders stay refused, and a link or a `..` leading out gets no pass", () => {
     const roots = machine()
     const tmp = join(roots.root, "tmp")
     const fill = (folder: string) => {
@@ -536,6 +536,12 @@ describe("the tripwire", () => {
     const viaLink = join(own, "escape", "deep")
     expect(quarantine(viaLink, opts, roots, { now: NOW, tmp })).toMatchObject({ kind: "tripwire" })
     expect(existsSync(viaLink)).toBe(true)
+    expect(existsSync(elsewhere)).toBe(true)
+    // A `..` that leads out of the own folder meets the file count too: built as a plain string, since join would fold the `..` away before the call.
+    const viaDotdot = `${own}/../elsewhere/deep`
+    expect(quarantine(viaDotdot, opts, roots, { now: NOW, tmp })).toMatchObject({
+      kind: "tripwire",
+    })
     expect(existsSync(elsewhere)).toBe(true)
   })
 
