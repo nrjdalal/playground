@@ -1608,6 +1608,18 @@ test("10z touched-tests: an entry's @/ import counts as its relative one does, a
   ])
 })
 
+test("10za touched-tests: an entry that imports a folder counts as importing its index file (#3032)", () => {
+  const repo = scratch()
+  scratchRepo(repo, {
+    "packages/set/src/index.ts": "x\n",
+    "scripts/send.ts": 'import { set } from "../packages/set/src"\n',
+    "tests/send.test.ts": 'Bun.spawn(["bun", "scripts/send.ts"])\n',
+  })
+  writeFiles(repo, { "packages/set/src/index.ts": "y\n" })
+  git(repo, "commit", "-qam", "change the index")
+  expect(touched(repo).listed).toEqual(["tests/send.test.ts"])
+})
+
 test("10k a renamed file's old path still selects the test importing it", () => {
   const repo = scratch()
   scratchRepo(repo, {
