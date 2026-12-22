@@ -351,7 +351,8 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
 - First it lets go of a merge lock whose `pr` file is older than the boot, into `merge-locks/<pr>-<epoch ms>-boot`, with one line to Ops: every process of the old boot is dead, and a pid from then can name a live process now.
 - Next it clears each run-slot lane whose folder and holder file are both older than the boot, by their mtimes, with one line to Ops for each: run-slot itself waits 2 hours on a holder line the cut left with no pid.
   It clears a lane as run-slot's `reclaim` does, under the same claim, the holder line first and then the folder.
-  A lane with either time after the boot, or one that does not read, stays, and so does one that holds a reclaim's claim, which Ops hears of.
+  A claim the cut left in the lane is taken over when it too is older than the boot.
+  A lane with either time after the boot, or one that does not read, stays, and so does one a live reclaim holds.
 - Then it runs `git fsck --no-dangling` on the shared store through run-slot (3 s measured on the main checkout's store), which stops at the first torn loose object, so it runs again after each repair, 10 passes at most.
   A torn object that only a gate-owned worktree's HEAD or HEAD reflog names (`GATE_WORKTREES`, `merge-types` today) is repaired under the merge lock: the object moved into `ops/git-torn/<sha>-<epoch ms>`, the worktree's HEAD re-pointed with `git update-ref --no-deref` to the newest commit its reflog holds that reads whole, and one line to Ops.
   While a live merge holds the lock the repair waits for the next minute.

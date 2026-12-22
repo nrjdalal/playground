@@ -350,16 +350,39 @@ describe("boot-check", () => {
     expect(c.told()).toEqual([])
   })
 
-  test("a lane the cut caught mid-reclaim keeps its claim, and Ops hears it is left", async () => {
+  test("a lane the cut caught mid-reclaim is cleared with its claims, and one a live reclaim holds stays", async () => {
     const s = store("merge-types")
-    const lane = laneAt(s.ops, "run-slot-commit", boot - 9 * 60_000, "")
-    mkdirSync(join(lane, "reclaim"))
-    utimesSync(lane, boot / 1000 - 60, boot / 1000 - 60)
+    const before = boot - 9 * 60_000
+    const old = (path: string) => utimesSync(path, before / 1000, before / 1000)
+    const cut = laneAt(s.ops, "run-slot-commit", before, "")
+    mkdirSync(join(cut, "reclaim", "reclaim"), { recursive: true })
+    for (const path of [join(cut, "reclaim", "reclaim"), join(cut, "reclaim"), cut]) old(path)
+    const live = laneAt(s.ops, "run-slot-quick", before, "")
+    mkdirSync(join(live, "reclaim"))
+    old(live)
     const c = context(s, boot, now)
     await bootCheck(s.data, noWait)(c.ctx)
-    expect(readdirSync(lane)).toEqual(["reclaim"])
-    expect(existsSync(`${lane}.holder`)).toBe(true)
-    expect(c.told()).toEqual([expect.stringContaining("left run-slot lane run-slot-commit")])
+    expect(existsSync(cut)).toBe(false)
+    expect(existsSync(`${cut}.holder`)).toBe(false)
+    expect(readdirSync(s.ops).filter((name) => name.includes(".gone-"))).toEqual([])
+    expect(readdirSync(live, { recursive: true })).toEqual(["reclaim"])
+    expect(existsSync(`${live}.holder`)).toBe(true)
+    expect(c.told()).toEqual([expect.stringContaining("cleared run-slot lane run-slot-commit,")])
+  })
+
+  test("a lane is named the moment it is free, so a failure after it loses no line", async () => {
+    const s = store("merge-types")
+    const before = boot - 9 * 60_000
+    laneAt(s.ops, "run-slot", before, "")
+    const stuck = laneAt(s.ops, "run-slot-2", before, "")
+    writeFileSync(join(stuck, "stray"), "")
+    utimesSync(stuck, before / 1000, before / 1000)
+    const c = context(s, boot, now)
+    await expect(bootCheck(s.data, noWait)(c.ctx)).rejects.toThrow()
+    expect(c.told()).toEqual([
+      expect.stringContaining("cleared run-slot lane run-slot,"),
+      expect.stringContaining("cleared run-slot lane run-slot-2,"),
+    ])
   })
 
   test("a missing tree the second fsck does not show sends nothing", async () => {
@@ -467,5 +490,24 @@ describe("boot-check", () => {
     expect(rows).toHaveLength(1)
     for (const part of ["is an empty file", "is torn", "names 1 empty object"])
       expect(rows[0]).toContain(part)
+  })
+
+  test("every caught worktree is named, past the cap on fsck's own lines", async () => {
+    const s = store("PG-1-other")
+    const trees = [1, 2, 3, 4, 5, 6, 7].map((n) => {
+      const path = join(s.repo, ".claude", "worktrees", `PG-2-${n}`)
+      git(s.repo, "worktree", "add", "-q", "-b", `PG-2-${n}`, path)
+      return path
+    })
+    for (const n of trees.keys())
+      writeFileSync(join(s.repo, ".git", "refs", "heads", `PG-2-${n + 1}`), "")
+    const c = context(s, boot, now)
+    await bootCheck(s.data, noWait)(c.ctx)
+    const { text } = JSON.parse(c.asks[0]!).preview
+    for (const path of trees) {
+      expect(text).toContain(`${path}: its branch ref`)
+      expect(c.told()[0]).toContain(`${path}: its branch ref`)
+    }
+    expect(text.split("\n").filter((line: string) => line.startsWith("- 🧱"))).toHaveLength(12)
   })
 })

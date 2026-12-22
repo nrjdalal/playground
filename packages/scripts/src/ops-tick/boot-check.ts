@@ -61,9 +61,34 @@ const freeStaleLock = async (lockRoot: string, boot: number): Promise<string | n
   return `boot-check: the merge lock for ${pr}, taken at ${new Date(taken.mtimeMs).toISOString()} before the boot at ${new Date(boot).toISOString()}, moved into ${to}`
 }
 
-// Each run-slot lane whose folder and holder file both read older than the boot, let go as run-slot.sh's reclaim does: under its claim (one mkdir of <lane>/reclaim), the holder line first, then the folder by one rename. A time that does not read, or reads 0, leaves the lane.
-const freeStaleLanes = async (ops: string, boot: number): Promise<string[]> => {
-  const told: string[] = []
+// A time that reads 0 dates nothing.
+const beforeBoot = (ms: number, boot: number) => ms > 0 && ms < boot
+
+// run-slot.sh's reclaim claim on a lane, one mkdir of <lane>/reclaim, as its path inside the lane; a claim from before the boot is taken over by one mkdir inside it, as run-slot does once it is 2 hours old, while it is still the one its age was read from. Null while a live reclaim holds the lane.
+const claimLane = async (lane: string, boot: number): Promise<string | null> => {
+  const look = (claim: string) => stat(join(lane, claim)).catch(() => null)
+  let claim = "reclaim"
+  let over: Awaited<ReturnType<typeof look>> = null
+  while (true) {
+    const refused = await mkdir(join(lane, claim)).then(
+      () => null,
+      (err: NodeJS.ErrnoException) => err.code,
+    )
+    if (!refused) {
+      if (!over) return claim
+      const now = await look(dirname(claim))
+      if (now?.ino === over.ino && now.birthtimeMs === over.birthtimeMs) return claim
+      await rmdir(join(lane, claim))
+      return null
+    }
+    over = refused === "EEXIST" ? await look(claim) : null
+    if (!over || !beforeBoot(over.mtimeMs, boot)) return null
+    claim = join(claim, "reclaim")
+  }
+}
+
+// Each run-slot lane whose folder and holder file both read older than the boot, let go as run-slot.sh's reclaim does: under its claim, the holder line first, then the folder by one rename. A lane with a time that does not read stays, and each lane is told as it goes, so a later failure loses no line.
+const freeStaleLanes = async (ops: string, boot: number, tell: BootDeps["tell"]) => {
   for (const name of (await readdir(ops).catch(() => [])).filter((n) => LANE.test(n)).sort()) {
     const lane = join(ops, name)
     const holder = `${lane}.holder`
@@ -77,34 +102,23 @@ const freeStaleLanes = async (ops: string, boot: number): Promise<string[]> => {
       return { id, times: [folder.mtimeMs, ...(file ? [file.mtimeMs] : [])] }
     }
     const seen = await look().catch(() => null)
-    if (!seen?.times.every((ms) => ms > 0 && ms < boot)) continue
-    const claim = join(lane, "reclaim")
-    const refused = await mkdir(claim).then(
-      () => null,
-      (err: NodeJS.ErrnoException) => err.code,
-    )
-    if (refused) {
-      if (refused !== "EEXIST") continue
-      told.push(
-        `boot-check: left run-slot lane ${name}, taken before the boot: a reclaim's claim stands in it, which run-slot takes over once it is 2 hours old`,
-      )
-      continue
-    }
+    if (!seen?.times.every((ms) => beforeBoot(ms, boot))) continue
+    const claim = await claimLane(lane, boot)
+    if (!claim) continue
     if ((await look().catch(() => null))?.id !== seen.id) {
-      await rmdir(claim)
+      await rmdir(join(lane, claim))
       continue
     }
     const line = (await readFile(holder, "utf8").catch(() => "")).trim()
     await rm(holder, { force: true })
     const gone = `${lane}.gone-${process.pid}`
     await rename(lane, gone)
-    await rmdir(join(gone, "reclaim"))
-    await rmdir(gone)
-    told.push(
+    await tell(
       `boot-check: cleared run-slot lane ${name}, taken at ${new Date(Math.max(...seen.times)).toISOString()} before the boot at ${new Date(boot).toISOString()}, holder line ${line ? JSON.stringify(line) : "empty"}`,
     )
+    for (let inner = claim; inner !== "."; inner = dirname(inner)) await rmdir(join(gone, inner))
+    await rmdir(gone)
   }
-  return told
 }
 
 // Every worktree with its HEAD and its own git folder, where its HEAD reflog lives.
@@ -188,7 +202,7 @@ const caughtTrees = async (ctx: Context): Promise<string[]> => {
 }
 
 const report = async (deps: BootDeps, caught: string[], found: string[]) => {
-  const shown = [...caught, ...found].slice(0, 5)
+  const shown = [...caught, ...found.slice(0, 5)]
   const steps = caught.length
     ? [
         `For each worktree caught mid-commit, by hand: ${STEPS.map((step, i) => `${i + 1}. ${step}`).join("; ")}`,
@@ -334,7 +348,7 @@ export const bootCheckPass = async (
   try {
     const freed = await freeStaleLock(deps.lockRoot, boot)
     if (freed) await deps.tell(freed)
-    for (const line of await freeStaleLanes(ctx.ops, boot)) await deps.tell(line)
+    await freeStaleLanes(ctx.ops, boot, deps.tell)
     const found = await lasting(ctx, deps)
     if (found === "held") {
       await unfinished(
