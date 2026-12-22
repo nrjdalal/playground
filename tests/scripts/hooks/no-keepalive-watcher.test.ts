@@ -31,6 +31,20 @@ describe("a reachability watcher the shell runs in a loop or detached is refused
     "watch -n 5 playground alerts-wait ops",
     "bash -c 'playground alerts-wait ops' &",
     "bash -c 'while true; do playground alerts-wait ops; done'",
+    // a lone & that ends a list the watcher sits in: a group, a brace group, a chain, a pipeline
+    "(playground alerts-wait ops) &",
+    "{ playground alerts-wait ops; } &",
+    "playground alerts-wait ops && echo done &",
+    "playground alerts-wait ops || true &",
+    "playground alerts-wait ops | tee /tmp/a.log &",
+    "playground alerts-wait ops < /dev/null | tee /tmp/a.log & disown",
+    "(cd /tmp && playground alerts-wait ops) > /tmp/a 2>&1 &",
+    // the watcher as a loop's condition
+    'while line=$(playground alerts-wait ops); do echo "$line"; done',
+    "until line=$(playground alerts-wait ops); do sleep 1; done",
+    // crontab fed by a group
+    "(crontab -l; echo '* * * * * playground alerts-wait ops') | crontab -",
+    "{ crontab -l; echo '* * * * * playground alerts-wait ops'; } | crontab -",
     // the watcher inside a command substitution of a loop's body, which a lead's loop ran
     'while true; do out="$(playground alerts-wait ops)"; echo "$out"; done',
     "while true; do out=$(playground alerts-wait ops); echo $out; done",
@@ -75,6 +89,10 @@ describe("passes the one-shot, and text that only names the watcher", () => {
     "git grep -nE \"alerts-wait[^\\n]*(&[^&]|\\bfor\\b|watch )\" -- ':!scripts' | head",
     "crontab -l | grep alerts-wait",
     'out="$(playground alerts-wait ops)"; echo "$out"',
+    'for f in a b; do echo $f; done; echo "$(playground alerts-wait ops)"',
+    "for f in a b; do echo $f; done && (playground alerts-wait ops)",
+    "playground alerts-wait ops; echo a & echo b",
+    "echo a & playground alerts-wait ops",
     'echo "$(playground alerts-wait ops)" && echo ok',
     "playground alerts-wait ops; while true; do sleep 1; done",
     "x=$(playground alerts-wait ops); while read -r l; do echo $l; done < /tmp/a",

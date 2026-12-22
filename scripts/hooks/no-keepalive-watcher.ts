@@ -1,18 +1,26 @@
 // PreToolUse hook on Bash, acting for a factory session alone (role.ts): refuses a call that runs the reachability watcher, playground alerts-wait, as a persistent process, read through the shared shell reader so only a command the shell runs counts, never a heredoc body or a quoted argument: in a loop (for, while, until), sent to the background with a lone &, under nohup or setsid, or handed to a detacher (crontab, screen, systemd-run, tmux, watch), directly or through a shell's -c script. The watcher is a one-shot: it blocks until the next line addressed to its name, prints it and exits, and the harness wakes the session on exit, so in a loop or detached it never exits, the session never wakes, and the owner's message waits. It fails closed on a hook input it cannot read.
 import { input } from "./input"
 import { fromFactory } from "./role"
-import { type Command, type Env, knownVariables, lex, type Parsed, run, type Word } from "./shell"
+import {
+  type Command,
+  type Env,
+  knownVariables,
+  lex,
+  type Parsed,
+  run,
+  SHELLS,
+  type Word,
+} from "./shell"
 
 type Environment = Record<string, string | undefined>
 type Seen = { cmd: Command; parsed: Parsed }
 
 const DETACHERS = new Set(["crontab", "screen", "systemd-run", "tmux", "watch"])
-const SHELLS = new Set(["bash", "dash", "ksh", "sh", "zsh"])
 const WRAPPERS = new Set(["nohup", "setsid"])
 const CRON_TIME = /^\s*(?:@\w+|(?:\S+\s+){5})/
 const DEPTH = 4
 
-const REASON = `no-keepalive-watcher hook refuses to launch a reachability watcher (playground alerts-wait) as a persistent process: a for, while or until loop, a background &, nohup or setsid, or a crontab, screen, systemd-run, tmux or watch detach makes the watcher never exit, so the harness never wakes the session and the owner's message waits instead of reaching you. It is a one-shot: it blocks until the next line addressed to its name, prints it and exits, and the harness wakes the session on exit. Run it plain, or let the harness run it in the background, and start a fresh one each time it fires.`
+const REASON = `no-keepalive-watcher hook refuses to launch a reachability watcher (playground alerts-wait) as a persistent process: a for, while or until loop, a background &, nohup or setsid, or a crontab, screen, systemd-run, tmux or watch detach makes the watcher never exit, so the harness never wakes the session and the owner's message waits instead of reaching you. It is a one-shot: it blocks until the next line addressed to its name, prints it and exits, and the harness wakes the session on exit. Run it plain, or let the harness run it in the background, and start a fresh one each time it fires. A loop that reads a line and then breaks is refused too: to skip lines that match a pattern, run playground alerts-wait <name> --quiet <pattern> instead of a loop.`
 
 const base = (word: string) => word.slice(word.lastIndexOf("/") + 1)
 
@@ -22,6 +30,9 @@ const direct = (name: string, args: Word[]) =>
   args.some(
     (a, k) => /(?:^|\/)playground\/cli\.ts$/.test(a.value) && args[k + 1]?.value === "alerts-wait",
   )
+
+// A lone & that ends the text, a line or a group leaves no trace on the lexed commands, so a no-op after it makes the next command follow it
+const ended = (text: string) => text.replace(/(?<![&|<>\\])&[ \t]*(?=\n|$|\))/g, "& :")
 
 async function walk(command: string, environment: Environment, cwd?: string): Promise<Seen[]> {
   const env: Env = {
@@ -33,7 +44,7 @@ async function walk(command: string, environment: Environment, cwd?: string): Pr
     visitShells: true,
   }
   const seen: Seen[] = []
-  await run(lex(command, env.known), env, async (cmd, parsed) => {
+  await run(lex(ended(command), env.known), env, async (cmd, parsed) => {
     seen.push({ cmd, parsed })
     return undefined
   })
@@ -45,6 +56,7 @@ async function runsWatcher(
   { cmd, parsed }: Seen,
   environment: Environment,
   depth: number,
+  fed: Seen[] = [],
 ): Promise<boolean> {
   if (direct(parsed.name, parsed.args)) return true
   if (depth >= DEPTH) return false
@@ -59,6 +71,9 @@ async function runsWatcher(
     texts.push(args.map((a) => a.value).join(" "), ...args.map((a) => a.value))
     if (cmd.stdin)
       texts.push(...cmd.stdin.words.slice(1).map((w) => w.value.replace(CRON_TIME, "")))
+    if (cmd.stdin)
+      for (const f of fed)
+        texts.push(...f.cmd.words.slice(1).map((w) => w.value.replace(CRON_TIME, "")))
   }
   for (const text of texts)
     for (const inner of await walk(text, environment))
@@ -66,18 +81,45 @@ async function runsWatcher(
   return false
 }
 
-// A loop's pass, a substitution after a loop's head, a detacher, a nohup or setsid before the program, or a lone & (a background, never a pipe's)
-function persistent(
-  { cmd, parsed }: Seen,
-  next: Seen | undefined,
-  piped: Set<Command>,
-  before: Seen[],
-): boolean {
+const LOOPS = new Set(["for", "select", "until", "while"])
+const CONTINUES = new Set([undefined, "&&", "||", "|", "|&"])
+
+// A loop's pass, the watcher in a substitution or group whose holder a loop repeats, a detacher, a nohup or setsid before the program, or a list a lone & ends
+function persistent(seen: Seen[], k: number, piped: Set<Command>): boolean {
+  const { cmd, parsed } = seen[k]!
   if (cmd.repeated || DETACHERS.has(base(parsed.name))) return true
   const program = cmd.words.findIndex((w) => w === parsed.first)
   if (cmd.words.slice(0, Math.max(program, 0)).some((w) => WRAPPERS.has(base(w.value)))) return true
-  if (before.some((o) => o.cmd.scope < cmd.scope && o.cmd.repeated)) return true
-  return (cmd.detached === true && !cmd.stdin && !piped.has(cmd)) || next?.cmd.follows === "&"
+  if (cmd.detached === true && !cmd.stdin && !piped.has(cmd)) return true
+  const holder = seen.slice(k + 1).find((s) => s.cmd.scope < cmd.scope)
+  if (holder?.cmd.repeated && !LOOPS.has(holder.cmd.words[0]?.value ?? "")) return true
+  const before = seen[k - 1]
+  if (
+    before?.cmd.repeated &&
+    before.cmd.scope < cmd.scope &&
+    LOOPS.has(before.cmd.words[0]?.value ?? "")
+  )
+    return true
+  // the list a lone & ends: from the command before the one that follows it, back to the list's first command
+  for (let end = k; end < seen.length - 1; end++) {
+    if (end > k && !CONTINUES.has(seen[end]!.cmd.follows)) return false
+    if (seen[end + 1]!.cmd.follows === "&") return true
+  }
+  return false
+}
+
+// The commands of the group right before one, a subshell's or a brace group's up to its opening brace, which a pipe into it may feed
+const group = (seen: Seen[], k: number): Seen[] => {
+  const at = seen[k]!.cmd.scope
+  const inner: Seen[] = []
+  for (let i = k - 1; i >= 0 && seen[i]!.cmd.scope > at; i--) inner.push(seen[i]!)
+  if (inner.length) return inner
+  const same: Seen[] = []
+  for (let i = k - 1; i >= 0 && seen[i]!.cmd.scope === at; i--) {
+    same.push(seen[i]!)
+    if (seen[i]!.cmd.words[0]?.value === "{") return same
+  }
+  return []
 }
 
 export async function check(
@@ -103,10 +145,7 @@ export async function check(
     const seen = await walk(command, environment, cwd)
     const piped = new Set(seen.flatMap(({ cmd }) => (cmd.stdin ? [cmd.stdin] : [])))
     for (const [k, s] of seen.entries())
-      if (
-        persistent(s, seen[k + 1], piped, seen.slice(0, k)) &&
-        (await runsWatcher(s, environment, 0))
-      )
+      if (persistent(seen, k, piped) && (await runsWatcher(s, environment, 0, group(seen, k))))
         return REASON
   } catch (error) {
     return `no-keepalive-watcher hook could not read this call (${error}), which names playground alerts-wait, so it refuses it. Split it into plain commands and run them again.`

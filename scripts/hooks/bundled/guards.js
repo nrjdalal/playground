@@ -17929,13 +17929,13 @@ async function check13(raw, environment = process.env) {
 
 // scripts/hooks/no-keepalive-watcher.ts
 var DETACHERS = new Set(["crontab", "screen", "systemd-run", "tmux", "watch"]);
-var SHELLS2 = new Set(["bash", "dash", "ksh", "sh", "zsh"]);
 var WRAPPERS2 = new Set(["nohup", "setsid"]);
 var CRON_TIME = /^\s*(?:@\w+|(?:\S+\s+){5})/;
 var DEPTH = 4;
-var REASON = `no-keepalive-watcher hook refuses to launch a reachability watcher (playground alerts-wait) as a persistent process: a for, while or until loop, a background &, nohup or setsid, or a crontab, screen, systemd-run, tmux or watch detach makes the watcher never exit, so the harness never wakes the session and the owner's message waits instead of reaching you. It is a one-shot: it blocks until the next line addressed to its name, prints it and exits, and the harness wakes the session on exit. Run it plain, or let the harness run it in the background, and start a fresh one each time it fires.`;
+var REASON = `no-keepalive-watcher hook refuses to launch a reachability watcher (playground alerts-wait) as a persistent process: a for, while or until loop, a background &, nohup or setsid, or a crontab, screen, systemd-run, tmux or watch detach makes the watcher never exit, so the harness never wakes the session and the owner's message waits instead of reaching you. It is a one-shot: it blocks until the next line addressed to its name, prints it and exits, and the harness wakes the session on exit. Run it plain, or let the harness run it in the background, and start a fresh one each time it fires. A loop that reads a line and then breaks is refused too: to skip lines that match a pattern, run playground alerts-wait <name> --quiet <pattern> instead of a loop.`;
 var base = (word) => word.slice(word.lastIndexOf("/") + 1);
 var direct = (name, args) => base(name) === "playground" && args[0]?.value === "alerts-wait" || args.some((a, k) => /(?:^|\/)playground\/cli\.ts$/.test(a.value) && args[k + 1]?.value === "alerts-wait");
+var ended = (text) => text.replace(/(?<![&|<>\\])&[ \t]*(?=\n|$|\))/g, "& :");
 async function walk2(command, environment, cwd) {
   const env = {
     cwd,
@@ -17946,20 +17946,20 @@ async function walk2(command, environment, cwd) {
     visitShells: true
   };
   const seen = [];
-  await run2(lex(command, env.known), env, async (cmd, parsed) => {
+  await run2(lex(ended(command), env.known), env, async (cmd, parsed) => {
     seen.push({ cmd, parsed });
     return;
   });
   return seen;
 }
-async function runsWatcher({ cmd, parsed }, environment, depth) {
+async function runsWatcher({ cmd, parsed }, environment, depth, fed = []) {
   if (direct(parsed.name, parsed.args))
     return true;
   if (depth >= DEPTH)
     return false;
   const { args, name } = parsed;
   const texts = [];
-  if (SHELLS2.has(base(name))) {
+  if (SHELLS.has(base(name))) {
     const flag = args.findIndex((a) => /^-[a-z]*c[a-z]*$/.test(a.value));
     if (flag !== -1 && args[flag + 1])
       texts.push(args[flag + 1].value);
@@ -17970,6 +17970,9 @@ async function runsWatcher({ cmd, parsed }, environment, depth) {
     texts.push(args.map((a) => a.value).join(" "), ...args.map((a) => a.value));
     if (cmd.stdin)
       texts.push(...cmd.stdin.words.slice(1).map((w) => w.value.replace(CRON_TIME, "")));
+    if (cmd.stdin)
+      for (const f of fed)
+        texts.push(...f.cmd.words.slice(1).map((w) => w.value.replace(CRON_TIME, "")));
   }
   for (const text of texts)
     for (const inner of await walk2(text, environment))
@@ -17977,16 +17980,46 @@ async function runsWatcher({ cmd, parsed }, environment, depth) {
         return true;
   return false;
 }
-function persistent({ cmd, parsed }, next, piped, before) {
+var LOOPS = new Set(["for", "select", "until", "while"]);
+var CONTINUES = new Set([undefined, "&&", "||", "|", "|&"]);
+function persistent(seen, k, piped) {
+  const { cmd, parsed } = seen[k];
   if (cmd.repeated || DETACHERS.has(base(parsed.name)))
     return true;
   const program = cmd.words.findIndex((w) => w === parsed.first);
   if (cmd.words.slice(0, Math.max(program, 0)).some((w) => WRAPPERS2.has(base(w.value))))
     return true;
-  if (before.some((o) => o.cmd.scope < cmd.scope && o.cmd.repeated))
+  if (cmd.detached === true && !cmd.stdin && !piped.has(cmd))
     return true;
-  return cmd.detached === true && !cmd.stdin && !piped.has(cmd) || next?.cmd.follows === "&";
+  const holder = seen.slice(k + 1).find((s) => s.cmd.scope < cmd.scope);
+  if (holder?.cmd.repeated && !LOOPS.has(holder.cmd.words[0]?.value ?? ""))
+    return true;
+  const before = seen[k - 1];
+  if (before?.cmd.repeated && before.cmd.scope < cmd.scope && LOOPS.has(before.cmd.words[0]?.value ?? ""))
+    return true;
+  for (let end = k;end < seen.length - 1; end++) {
+    if (end > k && !CONTINUES.has(seen[end].cmd.follows))
+      return false;
+    if (seen[end + 1].cmd.follows === "&")
+      return true;
+  }
+  return false;
 }
+var group = (seen, k) => {
+  const at = seen[k].cmd.scope;
+  const inner = [];
+  for (let i = k - 1;i >= 0 && seen[i].cmd.scope > at; i--)
+    inner.push(seen[i]);
+  if (inner.length)
+    return inner;
+  const same = [];
+  for (let i = k - 1;i >= 0 && seen[i].cmd.scope === at; i--) {
+    same.push(seen[i]);
+    if (seen[i].cmd.words[0]?.value === "{")
+      return same;
+  }
+  return [];
+};
 async function check14(raw, environment = process.env) {
   let command;
   let cwd;
@@ -18005,7 +18038,7 @@ async function check14(raw, environment = process.env) {
     const seen = await walk2(command, environment, cwd);
     const piped = new Set(seen.flatMap(({ cmd }) => cmd.stdin ? [cmd.stdin] : []));
     for (const [k, s] of seen.entries())
-      if (persistent(s, seen[k + 1], piped, seen.slice(0, k)) && await runsWatcher(s, environment, 0))
+      if (persistent(seen, k, piped) && await runsWatcher(s, environment, 0, group(seen, k)))
         return REASON;
   } catch (error) {
     return `no-keepalive-watcher hook could not read this call (${error}), which names playground alerts-wait, so it refuses it. Split it into plain commands and run them again.`;
@@ -23011,7 +23044,7 @@ async function inspect20(raw, environment) {
 if (false) {}
 
 // scripts/hooks/no-sleep-poll.ts
-var LOOPS = new Set(["for", "until", "while"]);
+var LOOPS2 = new Set(["for", "until", "while"]);
 var UNITS = { "": 1, d: 86400, h: 3600, m: 60, s: 1 };
 var OUTPUT_FILE = /\.(?:log|out|output)$|\/tasks\//;
 var MIN_SLEEP = 30;
@@ -23045,7 +23078,7 @@ async function inspect21(raw, environment) {
     vars: new Map
   };
   const lexed = lex(command, env.known);
-  const loops = lexed.commands.some((cmd) => LOOPS.has(cmd.words[0]?.value));
+  const loops = lexed.commands.some((cmd) => LOOPS2.has(cmd.words[0]?.value));
   let slept = false;
   let read = false;
   let readAfter = false;
