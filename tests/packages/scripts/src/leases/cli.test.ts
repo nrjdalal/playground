@@ -41,3 +41,32 @@ test("modelHeld counts a table that does not parse as no lease, with one warning
   const { modelHeld } = await import("../../../../../packages/scripts/src/leases/cli")
   expect(await modelHeld(bad)).toBe(false)
 })
+
+test("modelHeldSince reads the earliest start of the leases that hold the peer's model, else null", async () => {
+  const { modelHeldSince } = await import("../../../../../packages/scripts/src/leases/cli")
+  const file = join(mkdtempSync(join(tmpdir(), "leases-since-")), "leases.json")
+  expect(await modelHeldSince(file)).toBeNull()
+  const hour = 3_600_000
+  const lease = (over: Record<string, unknown>) => ({
+    from: new Date(Date.now() - hour).toISOString(),
+    holder: "night",
+    mode: "exclusive",
+    reason: "eval night",
+    resource: "model:a-peer:8000",
+    until: new Date(Date.now() + hour).toISOString(),
+    ...over,
+  })
+  const first = new Date(Date.now() - 2 * hour).toISOString()
+  const gone = new Date(Date.now() - 3 * hour).toISOString()
+  await Bun.write(
+    file,
+    JSON.stringify([
+      lease({ from: gone, mode: "shared" }),
+      lease({ from: gone, resource: "gpu:a-peer" }),
+      lease({ from: gone, until: first }),
+      lease({}),
+      lease({ from: first, resource: "model:a-peer:8001" }),
+    ]),
+  )
+  expect(await modelHeldSince(file)).toBe(Date.parse(first))
+})

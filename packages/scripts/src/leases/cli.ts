@@ -46,6 +46,8 @@ export const modelHeld = async (
   }
 }
 
+export const modelHeldSince = async (_path: string): Promise<number | null> => null
+
 const peersOf = async (): Promise<Peer[] | null> => {
   const keys =
     process.env.PLAYGROUND_PEERS !== undefined

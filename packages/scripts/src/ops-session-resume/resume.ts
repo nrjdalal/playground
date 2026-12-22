@@ -41,6 +41,12 @@ export const localBusyOn = async (
   return metricsBusy(await metrics(port ? `http://127.0.0.1:${port}` : undefined))
 }
 
+export const modelDownOn = async (
+  _pinText: string,
+  _startedAt: number | undefined,
+  _heldSince: () => Promise<number | null>,
+): Promise<boolean> => false
+
 // ops-session-resume: a session whose turn ended on a usage limit sits idle after its reset, since nothing wakes it (GLM's, and a claude.ai limit Claude Code does not continue itself). Each cycle this job reads the state files the session-state hook writes and queues one resume line for each session past its reset, in the ops outbox the relay sends with SendMessage (ADR 0010), so the line arrives from a session and never as keys typed into the pane.
 export const CYCLE_SECONDS = 60
 
@@ -356,6 +362,7 @@ export async function cycle(options: {
   live: () => Promise<Map<string, LiveSession>>
   // whether the local model serves the session and reads busy, so its quiet flag is held back
   localBusy?: (name: string) => Promise<boolean>
+  modelDown?: (session: LiveSession) => Promise<boolean>
   now?: Date
 }): Promise<{ result: string; resumed: number }> {
   const { configDir, now = new Date() } = options
