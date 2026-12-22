@@ -517,7 +517,7 @@ describe("code-review-loop checks its own fixes and a repo scanner's landing (PG
       /^2\. \*\*Check the merge, then place the push\.\*\*.*$/m,
     )?.[0]
     expect(step ?? "").toContain(
-      "a hunk that edits only lines the PR itself added, in a file the base left unchanged since the merge base (`git -C <clone> diff --quiet <merge base> <base parent> -- <file>` exits 0), is a nit, since the squash reads the same either way (one PR's merge moved a parenthetical in the docs line that PR had added),",
+      "a hunk that edits only lines the PR itself added, in a file the base left unchanged since the merge base (`git -C <clone> diff --quiet <merge>^1...<merge>^2 -- <file>` exits 0), is a nit, since the squash reads the same either way (one PR's merge moved a parenthetical in the docs line that PR had added),",
     )
     expect(await page()).toContain(
       "On an outside repo's PR whose branch takes merges alone, a `--remerge-diff` hunk outside the merge's Conflicts list that edits only lines the PR itself added, in a file the base left unchanged since the merge base, is a nit, since the squash reads the same either way; any other hunk there stays blocking.",
