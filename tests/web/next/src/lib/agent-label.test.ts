@@ -14,6 +14,7 @@ import {
   setDispatcherOrder,
   setRosterKinds,
   messageRecipient,
+  mentionHrefs,
   remarkMentions,
   withoutRef,
   withoutSenderName,
@@ -366,7 +367,8 @@ describe("withoutSenderName", () => {
 type Node = { children?: Node[]; type: string; url?: string; value?: string }
 
 const linkify = (tree: Node, live: Record<string, string>) => {
-  remarkMentions((name) => live[name.toLowerCase()] ?? null)()(tree)
+  const text = JSON.stringify(tree)
+  remarkMentions({ hrefs: mentionHrefs(text, (name) => live[name.toLowerCase()] ?? null) })(tree)
   return tree
 }
 
@@ -412,6 +414,20 @@ describe("remarkMentions", () => {
       type: "paragraph",
     }
     expect(linkify({ children: [code], type: "root" }, live).children?.[0]).toEqual(code)
+  })
+
+  test("a mention in emphasis is in the map, whichever mark opens it", () => {
+    const href = (name: string) => live[name.toLowerCase() as keyof typeof live] ?? null
+    expect(mentionHrefs("_@Greed_ and **@Builder**, not @Nobody", href)).toEqual({
+      Builder: live.builder,
+      Greed: live.greed,
+    })
+  })
+
+  test("a name every object has of its own, such as constructor, stays as written", () => {
+    const tree = paragraph("@constructor")
+    remarkMentions({ hrefs: { Greed: live.greed } })(tree)
+    expect(tree).toEqual(paragraph("@constructor"))
   })
 })
 

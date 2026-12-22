@@ -81,7 +81,7 @@ import {
   RiZzzLine,
   type RemixiconComponentType,
 } from "@remixicon/react"
-import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { useQueryClient } from "@tanstack/react-query"
 import { cn } from "cn"
 import {
   type ComponentProps,
@@ -151,10 +151,10 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/ui/toast"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { useOwnerZone } from "@/hooks/use-owner-zone"
 import { useYardWrites } from "@/hooks/use-yard-writes"
 import { ACCOUNTS_QUERY_KEY } from "@/lib/accounts"
 import { agentLabel, roleLabel } from "@/lib/agent-label"
-import { apiClient, unwrap } from "@/lib/api/client"
 import { EMPTY_PICKS, readPicks, savePicks } from "@/lib/ask-picks"
 import { HOLDS_RELOAD } from "@/lib/build-reload"
 import { copyToClipboard } from "@/lib/clipboard"
@@ -1078,15 +1078,6 @@ function Reopen({ open, setOpen }: { open: boolean; setOpen: (open: boolean) => 
 }
 
 // Later (put an ask away until a time, and it asks again then, which is not a schedule), an icon beside Reply: the fixed times, each with its day and time, or Pick a time, whose row the card draws as its own footer line, since this right group never wraps; the item leaves the list and the count until then.
-// The owner's zone, the clock.ownerZone setting, which Schedule's fixed times read in.
-const readOwnerZone = async (): Promise<string> => {
-  const { data, error } = await unwrap(
-    apiClient.v1.settings[":key"].$get({ param: { key: "clock.ownerZone" }, query: {} }),
-  )
-  if (error) throw new Error(error.message)
-  return String(data.value)
-}
-
 function Schedule({
   busy,
   held,
@@ -1100,13 +1091,7 @@ function Schedule({
   onSchedule: (at: string) => void
   setPicking: (picking: boolean) => void
 }) {
-  const { data, isError } = useQuery({
-    queryKey: ["setting", "clock.ownerZone"],
-    queryFn: readOwnerZone,
-    retry: false,
-  })
-  // a refused read (no extensions login yet, as on a fixture stack) reads in UTC, the setting's default
-  const zone = isError ? "UTC" : data
+  const zone = useOwnerZone()
   return (
     <DropdownMenu>
       <Hint content={held ?? "Later: put it away until a time, then it asks again"}>

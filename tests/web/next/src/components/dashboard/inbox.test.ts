@@ -796,6 +796,11 @@ describe("a picked time never opens a row nothing closes", () => {
     expect(picker).toContain("Cancel")
   })
 
+  test("Schedule reads the owner's zone through useOwnerZone, with no query of the Inbox's own", () => {
+    expect(schedule).toContain("const zone = useOwnerZone()")
+    expect(source).not.toContain('clock.ownerZone"')
+  })
+
   test("Schedule takes the picking state through setPicking alone, and renders the menu directly", () => {
     expect(schedule).toContain("setPicking: (picking: boolean) => void")
     expect(schedule).not.toContain("<>")

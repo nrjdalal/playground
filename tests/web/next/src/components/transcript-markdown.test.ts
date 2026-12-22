@@ -153,6 +153,29 @@ describe("links", () => {
       expect(html).toContain("to look")
     })
 
+    // Streamdown keeps a parser by its remark steps' names and options, so a step that closed over the sessions kept the first ones it saw
+    test("a mention links to the session that holds the name now, not the one that held it at an earlier render", () => {
+      const linked = (sessionId: string) =>
+        anchors(
+          renderToStaticMarkup(
+            createElement(
+              SessionsContext,
+              {
+                value: sessionsOf(
+                  [{ name: "ops", sessionId }] as unknown as Parameters<typeof sessionsOf>[0],
+                  null,
+                ),
+              },
+              createElement(TranscriptMarkdown, {}, "ask @ops now"),
+            ),
+          ),
+        ).join("")
+      expect(linked("s-old")).toContain("worker=s-old")
+      const now = linked("s-new")
+      expect(now).toContain("worker=s-new")
+      expect(now).not.toContain("worker=s-old")
+    })
+
     test("a mention that names no live agent stays words with no anchor", () => {
       const html = inDashboard("ask @nobody-here to look")
       expect(anchors(html)).toEqual([])
