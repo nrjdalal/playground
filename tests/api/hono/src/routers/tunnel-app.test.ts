@@ -12,6 +12,28 @@ const API = join(ROOT, "api/hono")
 const MIGRATIONS = join(ROOT, "packages/db/drizzle")
 const PASSWORD = crypto.randomUUID()
 
+// Every route that answers a request with no session while a tunnel's name is set, and why. Any other route has to refuse with 401 or 403.
+const OPEN: Record<string, string> = {
+  "GET /": "names the version and the environment",
+  "GET /api/auth/*": "Better Auth's own handler, its sign-in paths asked in tunnel-scenario.ts",
+  "GET /api/auth/get-session": "says null with no session",
+  "GET /api/docs": "the API reference page",
+  "GET /api/docs/scalar.js": "the reference page's script",
+  "GET /api/health": "up or down, read before sign-in",
+  "GET /api/health/ws": "the same health as a socket",
+  "GET /api/openapi.json": "the API's shape, no data",
+  "GET /api/v1/onboard/checks": "tells the sign-in page an owner exists",
+  "GET /api/v1/tunnel/sign-in": "the page a one-time link opens",
+  "POST /api/auth/*": "Better Auth's own handler, its sign-in paths asked in tunnel-scenario.ts",
+  "POST /api/v1/tunnel/send-link": "opens a link on the asking machine's own screen",
+}
+// Each route whose feature is off here, so it answers 404.
+const OFF: Record<string, string> = {
+  "GET /api/waitlist": "the waitlist feature is off",
+  "POST /api/agents/sign-in-as": "agent sign-in is off while a tunnel is set",
+  "POST /api/waitlist": "the waitlist feature is off",
+}
+
 const dockerUp = (): boolean =>
   Bun.which("docker") !== null &&
   Bun.spawnSync(["docker", "info"], { stderr: "ignore", stdout: "ignore" }).exitCode === 0
@@ -21,9 +43,9 @@ describe.skipIf(!dockerUp())("the local API behind a tunnel", () => {
   let container = ""
   let url = ""
 
-  const run = async (env: Record<string, string>) => {
+  const run = async (env: Record<string, string>, scenario = "tunnel-scenario.ts") => {
     const child = Bun.spawnSync(
-      ["bun", "-e", await Bun.file(join(import.meta.dir, "tunnel-scenario.ts")).text()],
+      ["bun", "-e", await Bun.file(join(import.meta.dir, scenario)).text()],
       {
         cwd: API,
         env: {
@@ -158,5 +180,25 @@ describe.skipIf(!dockerUp())("the local API behind a tunnel", () => {
       socket: "open",
       write: 200,
     })
+  }, 90_000)
+
+  test("refuses every route with no session but the listed ones, so a new open route fails here", async () => {
+    const answers: Record<string, number | null> = await run(
+      {
+        HOME: join(dir, "home"),
+        PLAYGROUND_DATA_DIR: join(dir, "data"),
+        PLAYGROUND_TUNNEL_HOST: "spark.playground.localhost",
+        UNASKED: JSON.stringify(Object.keys(OPEN)),
+      },
+      "tunnel-routes.ts",
+    )
+    const routes = Object.entries(answers)
+    expect(routes.length).toBeGreaterThan(150)
+    expect(Object.keys(OPEN).filter((route) => !(route in answers))).toEqual([])
+    expect(
+      Object.fromEntries(
+        routes.filter(([, status]) => status !== null && status !== 401 && status !== 403),
+      ),
+    ).toEqual(Object.fromEntries(Object.keys(OFF).map((route) => [route, 404])))
   }, 90_000)
 })

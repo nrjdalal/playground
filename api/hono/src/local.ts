@@ -7,7 +7,6 @@ import { env } from "@packages/env/api-hono"
 import { answerKind } from "@packages/message"
 import { readPolicyOrDefaults, yardSettings } from "@packages/settings"
 import { describeRoute, openAPIRouteHandler, resolver } from "hono-openapi"
-import { HTTPException } from "hono/http-exception"
 import { z } from "zod"
 
 import { apiReference, serveScalarBundle } from "@/lib/api-reference"
@@ -62,13 +61,6 @@ export const app = baseApp()
 const routes = app
   .get("/", (c) => {
     const data = { version: BUILD_VERSION, environment: env.NODE_ENV }
-    return c.json({ data })
-  })
-  .get("/headers", (c) => {
-    if (env.NODE_ENV !== "local" && env.NODE_ENV !== "development") {
-      throw new HTTPException(403, { message: "Forbidden" })
-    }
-    const data = c.req.header()
     return c.json({ data })
   })
   .basePath("/api")
