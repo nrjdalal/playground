@@ -1255,6 +1255,49 @@ export const missed = (tree: Set<string>, changed: string[], running: number): s
   return running ? found.filter((s) => changed.some((c) => c.startsWith(top(s)))) : found
 }
 
+const RELATIVE_IMPORT = /(?:\bfrom\s*|\bimport\s*\(?\s*)["'](\.{1,2}\/[^"'\n]+)["']/g
+const TS = /\.tsx?$/
+
+// Whether a TypeScript file imports one of these stems by its relative path
+export const importsStem = (text: string, file: string, stems: Set<string>): boolean =>
+  [...text.matchAll(RELATIVE_IMPORT)].some((m) => {
+    const path = join(dirname(file), m[1]!)
+    return stems.has(path) || (TS.test(path) && stems.has(stemOf(path)))
+  })
+
+// A test that starts a process and writes this file's whole path, its extension included, as a string or the end of one
+const SPAWNS = /\bspawn(?:Sync)?\b|\bexec(?:File)?(?:Sync)?\(|\$`/
+export const spawnsPath = (text: string, path: string): boolean =>
+  SPAWNS.test(text) &&
+  new RegExp(`["'\`/]${path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}["'\`\\s]`).test(text)
+
+// The tests that spawn a file importing a changed one, whose own text names no changed path; one level up alone, since a walk to the top reaches nearly every entry file through one shared helper
+const spawnsImporter = (
+  clone: string,
+  head: string,
+  root: string,
+  tests: Set<string>,
+  changed: string[],
+): string[] => {
+  const stems = new Set(changed.filter((f) => TS.test(f)).map(stemOf))
+  const near = [
+    ...grep(
+      clone,
+      head,
+      ".",
+      "-F",
+      [...stems].map((s) => basename(s)),
+    ),
+  ].filter((f) => TS.test(f) && !f.startsWith(`${root}/`))
+  const entries = Object.entries(readBlobs(clone, head, near))
+    .filter(([f, text]) => importsStem(text, f, stems))
+    .map(([f]) => f)
+  const naming = [...grep(clone, head, root, "-F", entries)].filter((t) => tests.has(t))
+  return Object.entries(readBlobs(clone, head, naming))
+    .filter(([, text]) => entries.some((e) => spawnsPath(text, e)))
+    .map(([t]) => t)
+}
+
 const changedIn = (clone: string, base: string, head: string): string[] =>
   io
     .run("git", "-C", clone, "diff", "--name-only", "--no-renames", "-z", `${base}...${head}`)
@@ -1304,6 +1347,7 @@ export const touchedTests = (clone: string, base: string, head: string): string[
   const nearTexts = readBlobs(clone, head, near)
   for (const [t, text] of Object.entries(nearTexts))
     if (changed.some((f) => spelledNear(text, f, t, root))) picked.add(t)
+  for (const t of spawnsImporter(clone, head, root, tests, changed)) picked.add(t)
   const tsScanCandidates = [...grep(clone, head, root, "-E", [SCAN_TS])].filter(
     (f) => !f.endsWith(".py"),
   )
