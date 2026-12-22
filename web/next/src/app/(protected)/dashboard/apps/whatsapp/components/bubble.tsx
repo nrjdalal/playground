@@ -14,12 +14,7 @@ function Meta({ bubble }: { bubble: BubbleData }) {
     <span className="text-2xs text-muted-foreground mt-0.5 flex items-center justify-end gap-1">
       {bubble.edited ? <span>Edited</span> : null}
       <time dateTime={bubble.at}>{clock(bubble.at)}</time>
-      {bubble.receipt ? (
-        <RiCheckDoubleLine
-          aria-label={bubble.receipt}
-          className={cn("size-3", bubble.receipt === "read" && "text-info")}
-        />
-      ) : null}
+      {bubble.receipt ? <RiCheckDoubleLine aria-label={bubble.receipt} className="size-3" /> : null}
     </span>
   )
 }
