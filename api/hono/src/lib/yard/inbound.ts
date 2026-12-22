@@ -3,7 +3,7 @@ import { dirname, join } from "node:path"
 
 import type { Database } from "@packages/db"
 import { env, spawnEnv } from "@packages/env/api-hono"
-import { approvePath, type Channel, isBotLogin, type Message } from "@packages/message"
+import { approvePath, type Channel, invitePath, isBotLogin, type Message } from "@packages/message"
 
 import type { Run } from "@/lib/dashboard/dispatcher-start"
 import { checkoutRoot } from "@/lib/dashboard/fixture"
@@ -135,6 +135,18 @@ export const pendingCard = (message: Message, channel: Channel, web: string | un
   title: `Your ${message.kind} post in ${place(channel)} waits for your approval on Yard`,
 })
 
+// The Inbox card for a member's request to invite someone to the owner's Yard: it holds the request's id alone, in its link, and Yard's page in the browser shows who asked and takes the answer.
+export const inviteCard = (id: string, web: string | undefined): Card => ({
+  from: YARD_FROM,
+  kind: "update",
+  preview: {
+    ...(web ? { approve: new URL(invitePath(id), web).href } : {}),
+    outcome: "decision",
+    text: "Open the request on Yard to see who asked and for whom, then approve or deny it.",
+  },
+  title: "A member asked to invite someone to your Yard",
+})
+
 // Posts a card; one whose words the Inbox refuses (a Slack token, an archives link) goes in without them, so the owner still hears of it.
 export const postCard = async (db: Database, card: Card): Promise<void> => {
   const posted = await postItem(db, card)
@@ -154,7 +166,7 @@ const marksFile = () => join(dataDir(), "yard", "mentions.json")
 type Mark = { after?: string; cards?: Cards; since: string }
 type Cards = { day: string; from: Record<string, number> }
 
-const saveMark = async (file: string, mark: Mark) => {
+const saveMark = async (file: string, mark: Mark | string[]) => {
   mkdirSync(dirname(file), { recursive: true })
   await Bun.write(file, `${JSON.stringify(mark)}\n`)
 }
@@ -223,6 +235,36 @@ export async function pollWaiting(
   return carded
 }
 
+// The pending invite requests this Playground has carded, in the data folder, so a restart never cards one twice.
+const invitesFile = () => join(dataDir(), "yard", "invites.json")
+
+// Cards each pending invite request once. An id is kept before its card is posted and taken back when the post fails, so a crash between the two leaves that request without a card rather than with two; an answered request is no longer pending, so its id leaves the file.
+export async function pollInvites(
+  client: YardClient,
+  post: Outlets["post"],
+  web: string | undefined,
+  file = invitesFile(),
+): Promise<void> {
+  const pending = await client.pendingInvites()
+  if (!pending) return
+  const stored: unknown = await Bun.file(file)
+    .json()
+    .catch(() => [])
+  const known = Array.isArray(stored) ? stored : []
+  let kept = pending.filter((id) => known.includes(id))
+  if (kept.length !== known.length) await saveMark(file, kept)
+  for (const id of pending.filter((id) => !known.includes(id))) {
+    await saveMark(file, [...kept, id])
+    try {
+      await post(inviteCard(id, web))
+    } catch (error) {
+      await saveMark(file, kept)
+      throw error
+    }
+    kept = [...kept, id]
+  }
+}
+
 // Polls Yard once a minute while the local API runs with YARD_API_URL set and a token in the Keychain; a failed poll waits for the next.
 export function startYardPoll(
   db: Database,
@@ -231,17 +273,19 @@ export function startYardPoll(
   const api = env.YARD_API_URL
   if (!api) return
   let running = false
+  const post = (card: Card) => postCard(db, card)
   const tick = async () => {
     if (running) return
     running = true
     try {
       const token = await keychain().read()
-      if (token)
-        await pollWaiting(
-          client(api, token),
-          { post: (card) => postCard(db, card), tell: queueLine },
-          env.YARD_WEB_URL,
-        )
+      if (!token) return
+      const yard = client(api, token)
+      try {
+        await pollInvites(yard, post, env.YARD_WEB_URL)
+      } finally {
+        await pollWaiting(yard, { post, tell: queueLine }, env.YARD_WEB_URL)
+      }
     } catch (error) {
       console.error("[yard] poll failed", error)
     } finally {
