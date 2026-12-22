@@ -143,7 +143,7 @@ describe("spawn.sh close keeps when it closed a row and what the row read", () =
       opened,
     )
     expect(r.code).toBe(0)
-    expect(r.rosterLog).toEqual(["set worker-x status=ended"])
+    expect(r.rosterLog).toEqual(status === "parked" ? [] : ["set worker-x status=ended"])
     const [at, iso, kept] = readFileSync(lw(r.home, "closes", "worker-x"), "utf8")
       .trim()
       .split(" ")

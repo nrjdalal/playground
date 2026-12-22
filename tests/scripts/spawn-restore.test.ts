@@ -4,6 +4,7 @@ import { join } from "node:path"
 
 import {
   capacityLog,
+  execLine,
   herdrPin,
   lw,
   minutesAgo,
@@ -390,5 +391,52 @@ describe("restore runs the managers ahead of the workers", () => {
       "restored builder\nrestored optimizer\nrestored planner\nrestored bcdfgh-worker\n",
     )
     expect(r.code).toBe(0)
+  })
+})
+
+describe("restore passes a worker's --model and drops a checker's, since a start refuses a checker on any other", () => {
+  const sid = "aaaaaaaa-0000-4000-8000-0000000000a1"
+  const names = ["reviewer-x", "tester-x", "worker-x"]
+  const recorded = (home: string) => {
+    herdrPin()(home)
+    for (const dir of ["resume", "runtimes", "backends"])
+      mkdirSync(lw(home, dir), { recursive: true })
+    for (const name of names) {
+      writeFileSync(
+        lw(home, "resume", `${name}.sh`),
+        `#!/bin/bash\nexec /x/scripts/spawn.sh resume ${name} ${root} ${sid} --effort high --model claude-sonnet-5-5\n`,
+      )
+      writeFileSync(lw(home, "runtimes", name), "herdr\n")
+      writeFileSync(lw(home, "backends", name), "claude\n")
+    }
+    transcript(home, sid)
+  }
+
+  test("a reviewer's and a tester's resume carries no --model, a worker's keeps it, and each keeps its --effort", async () => {
+    const r = await spawn(
+      ["restore"],
+      [],
+      {
+        ROSTER_JSON: JSON.stringify({
+          agents: names.map((name) => ({
+            kind: name.split("-")[0],
+            name,
+            role: name.split("-")[0],
+            status: "starting",
+            task: "t",
+          })),
+        }),
+      },
+      undefined,
+      undefined,
+      recorded,
+    )
+    expect(r.out).not.toContain("not restored")
+    for (const name of ["reviewer-x", "tester-x"]) {
+      expect(execLine(r, name)).not.toContain("--model")
+      expect(execLine(r, name)).toContain("--effort high")
+    }
+    expect(execLine(r, "worker-x")).toContain("--model claude-sonnet-5-5")
+    expect(execLine(r, "worker-x")).toContain("--effort high")
   })
 })

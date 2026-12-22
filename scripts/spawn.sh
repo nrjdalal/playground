@@ -1546,6 +1546,12 @@ PY
       run)
         args=("${args[@]:1}")
         [ "${#args[@]}" -ge 3 ] || continue
+        # A checker always runs on models.checker and a start refuses any other model, so its resume drops the record's --model
+        if [[ $(kind_of "${args[0]}") =~ ^(reviewer|tester)$ ]]; then
+          kept=("${args[@]:0:3}")
+          for ((i = 3; i + 1 < ${#args[@]}; i += 2)); do [ "${args[i]}" = --model ] || kept+=("${args[i]}" "${args[i + 1]}"); done
+          args=("${kept[@]}")
+        fi
         # A close can end a row after restore_list read the roster, so each resume reads the row again once it finds the session gone (SPAWN_RESTORING, below) and exits 4 on a down row.
         if said=$(SPAWN_RESTORING=1 bash "$0" resume "${args[@]}" 2>&1 </dev/null); then
           echo "restored ${args[0]}"
@@ -1673,20 +1679,19 @@ if [ "$MODE" = close ]; then
   [ -z "$unpinned" ] || { mkdir -p "$DATA/runtimes" && printf 'herdr\n' > "$DATA/runtimes/$NAME"; } 2>/dev/null ||
     refuse "it cannot write its runtime pin ($SHOWN/runtimes/$NAME)"
   # The row reads ended before the pane closes, so a restore's resume that finds the session gone reads ended too and leaves it down; a close herdr refuses puts the row's status back.
-  # roster.ts drops a parked row's hold once it reads ended, and a park takes one in the same call, so the put-back names it.
+  # A parked row stays parked with its hold, which restore leaves down on its own, so a close writes nothing to it.
   was=$(roster_field "$NAME" status)
   back=("status=$was")
-  [ "$was" != parked ] || back+=("hold=$(roster_field "$NAME" hold)")
   # A pane under the name that stays runs the session the row and its close time belong to, so a close by id leaves both alone.
   ended=1 rostered=
   if [ "$stays" -gt 0 ]; then
     was=
   else
-    rostered=$(env $UNSET "$BUN" "$ROSTER" set "$NAME" status=ended 2>&1 >/dev/null) || ended=
+    [ "$was" = parked ] || rostered=$(env $UNSET "$BUN" "$ROSTER" set "$NAME" status=ended 2>&1 >/dev/null) || ended=
   fi
   if ! said=$(hr pane close "$panes" 2>&1 >/dev/null | tr -s '\n' ' '); then
     said=${said% }
-    if [ -n "$ended" ] && [ -n "$was" ] && ! rostered=$(env $UNSET "$BUN" "$ROSTER" set "$NAME" "${back[@]}" 2>&1 >/dev/null); then
+    if [ -n "$ended" ] && [ -n "$was" ] && [ "$was" != parked ] && ! rostered=$(env $UNSET "$BUN" "$ROSTER" set "$NAME" "${back[@]}" 2>&1 >/dev/null); then
       [ -n "$rostered" ] && echo "roster.ts says: $rostered" >&2
       echo "spawn.sh: $NAME's row reads ended, but its pane stays open; put it back with $BUN $ROSTER set $NAME ${back[*]}" >&2
     fi
@@ -1697,7 +1702,7 @@ if [ "$MODE" = close ]; then
   [ "$stays" -gt 0 ] || { mkdir -p "$DATA/closes" && echo "$(date -u +%s) $(date -u +%FT%TZ) ${was:-none}" > "$DATA/closes/$NAME"; } 2>/dev/null || true
   if [ -z "$ended" ]; then
     [ -n "$rostered" ] && echo "roster.ts says: $rostered" >&2
-    echo "spawn.sh: $NAME closed, but its roster write failed; record it with $BUN $ROSTER set $NAME status=ended, adding task=<what it does> for a name the roster lacks" >&2
+    echo "spawn.sh: $NAME closed, but its roster write failed; record it with $BUN $ROSTER set $NAME status=ended, adding task=<what it does> for a name the roster lacks, and kind=<kind> when that name gives none" >&2
   fi
   exit 0
 fi

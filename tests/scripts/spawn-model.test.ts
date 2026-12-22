@@ -172,10 +172,11 @@ describe("--model picks the Claude model a session runs on", () => {
     expect(placing(r)).toEqual([])
   })
 
-  test("the usage header names --model and its five ids", async () => {
+  test("the usage header names --model and its six ids", async () => {
     const r = await spawn([], [])
     expect(r.code).toBe(2)
     expect(r.err).toContain("--model <id>")
+    expect(r.err).toContain("claude-opus-5-5")
     expect(r.err).toContain("claude-opus-5-6")
     expect(r.err).toContain("claude-fable-5-2")
     expect(r.err).toContain("claude-fable-5-1")

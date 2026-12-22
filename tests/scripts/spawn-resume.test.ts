@@ -850,9 +850,9 @@ describe("close ends a herdr session by closing the pane it opened (#994)", () =
 
   test.each([
     ["working", {}, "status=working"],
-    ["parked", { hold: "#12" }, "status=parked hold=#12"],
+    ["parked", { hold: "#12" }, null],
   ])(
-    "a close herdr refuses names herdr's own words and puts a %s row back",
+    "a close herdr refuses names herdr's own words and puts a %s row back, a parked one left as it was",
     async (status, extra, back) => {
       const r = await spawn(
         ["close", "worker-x"],
@@ -869,7 +869,7 @@ describe("close ends a herdr session by closing the pane it opened (#994)", () =
       )
       expect(r.code).toBe(1)
       expect(r.err).toContain("herdr would not close pane w2:p3 (error: pane w2:p3 not found)")
-      expect(r.rosterLog).toEqual(["set worker-x status=ended", `set worker-x ${back}`])
+      expect(r.rosterLog).toEqual(back ? ["set worker-x status=ended", `set worker-x ${back}`] : [])
       expect(existsSync(lw(r.home, "closes", "worker-x"))).toBe(false)
     },
   )
