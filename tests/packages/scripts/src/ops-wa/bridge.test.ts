@@ -2921,6 +2921,22 @@ describe("a message the owner sends while ops-wa is not connected (#4293)", () =
     expect(await append(waited)).toEqual(lines)
   })
 
+  test("it is one line of the chat record at the time it was sent, also when it comes twice, and one from the alert number is none", async () => {
+    const { append, h, sentAt, waited } = await gap(harness(undefined, undefined, ALERT))
+    await append(waited)
+    await append(waited)
+    await append({ ...waited, key: { ...waited.key, id: "late2", remoteJid: jid(ALERT) } })
+    await Bun.sleep(50)
+    const lines = readFileSync(join(h.dir, "chat.jsonl"), "utf8")
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => JSON.parse(l) as { at: string; id: string })
+      .filter((l) => l.id.startsWith("late"))
+    expect(lines).toEqual([
+      expect.objectContaining({ at: new Date(sentAt).toISOString(), id: "late1" }),
+    ])
+  })
+
   test("one handled live before, an old one, ops-wa's own, a stranger's, the alert number's and one with no time are not handed on, each leaving one log line but ops-wa's own", async () => {
     const { append, before, h, old, waited } = await gap(harness(undefined, undefined, ALERT))
     const from = (who: string) => ({ ...waited, key: { ...waited.key, remoteJid: jid(who) } })
