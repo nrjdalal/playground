@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { join } from "node:path"
 
 import { syncExtensions } from "../../../../../packages/scripts/src/ops-ext-sync/sync"
 import type { Run } from "../../../../../packages/scripts/src/ops-tick/tick"
@@ -10,10 +10,12 @@ import { serve, socketPath } from "../../../../../packages/scripts/src/ops-wa/se
 import {
   applyOwnerSetting,
   CONFIRM_MS,
+  ownerResets,
   ownerSettings,
   type SettingSetIo,
 } from "../../../../../packages/scripts/src/ops-wa/setting-set"
 import { writeFiles } from "../../../../../packages/settings/src/folder"
+import { scratchEnv } from "../../../../scratch-env"
 import { ALERT, fakeSocket, jid, OWNER, SPARE, STRANGER } from "./fake-socket"
 
 const ME = "made-up-me"
@@ -70,6 +72,7 @@ const opsWa = async (answer: (argv: string[]) => Promise<Ran> | Ran = usual) => 
     log: (line) => void logged.push(line),
     now: () => now,
     question: (line) => send.card(line),
+    resets: ownerResets(data),
     steps: ownerSteps({
       data,
       envText: async () => env.text,
@@ -106,11 +109,12 @@ const opsWa = async (answer: (argv: string[]) => Promise<Ran> | Ran = usual) => 
           .json()
           .catch(() => ({ ran: [] }))) as { ran: string[] }
       ).ran.length
-    while (
-      !held.on &&
-      (await told()) < logged.filter((line) => line.includes(" starts on ")).length
-    )
+    const started = () => logged.filter((line) => line.includes(" starts on ")).length
+    const end = Date.now() + 5000
+    while (!held.on && (await told()) < started()) {
+      if (Date.now() > end) throw new Error("a run ended with no line in ran.json")
       await Bun.sleep(1)
+    }
   }
   let n = 0
   const says = async (text: string, quoting?: string, from = OWNER) => {
@@ -505,11 +509,7 @@ describe("playground owner-run", () => {
   const CLI = join(import.meta.dir, "../../../../../packages/scripts/src/playground/cli.ts")
   const cli = async (data: string, words: string[]) => {
     const child = Bun.spawn([process.execPath, "--no-env-file", CLI, "owner-run", ...words], {
-      env: {
-        HOME: data,
-        PATH: `${dirname(process.execPath)}:/usr/bin:/bin`,
-        PLAYGROUND_DATA_DIR: data,
-      },
+      env: scratchEnv(data, { PLAYGROUND_DATA_DIR: data }),
       stderr: "pipe",
       stdout: "pipe",
     })
