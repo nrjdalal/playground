@@ -192,6 +192,28 @@ async function patchTooltip() {
   log(`patched: ${TOOLTIP}, ${KBD}`)
 }
 
+// questionnaire.tsx and code-block.tsx: a choice's hidden input and a code block's Copy button are `absolute z-10` inside a `relative` box that makes no layer of its own, so they paint over a sticky z-10 header that comes earlier in the page, and a click on that header lands on them; `isolate` keeps their layer inside the box; idempotent, and it throws when the box changes shape.
+export const QUESTIONNAIRE = `${UI}/questionnaire.tsx`
+export const CODE_BLOCK = `${UI}/code-block.tsx`
+const CHOICE = '"group/questionnaire-choice relative'
+const BLOCK = '"group/code-block relative'
+
+function isolate(source: string, file: string, anchor: string): string {
+  if (source.includes(`${anchor} isolate `)) return source
+  if (!source.includes(`${anchor} `))
+    throw new Error(`shadcn-customize: the box ${anchor} in ${file} not found; shape changed`)
+  return source.replace(`${anchor} `, `${anchor} isolate `)
+}
+
+export const isolateChoice = (source: string): string => isolate(source, QUESTIONNAIRE, CHOICE)
+export const isolateCodeBlock = (source: string): string => isolate(source, CODE_BLOCK, BLOCK)
+
+async function patchIsolated() {
+  await Bun.write(QUESTIONNAIRE, isolateChoice(await Bun.file(QUESTIONNAIRE).text()))
+  await Bun.write(CODE_BLOCK, isolateCodeBlock(await Bun.file(CODE_BLOCK).text()))
+  log(`patched: ${QUESTIONNAIRE}, ${CODE_BLOCK}`)
+}
+
 // accordion.tsx: AccordionTrigger's header is Base UI's h3 alone, so it takes a `header` render (`header={<h4 />}`) where the outline puts its title a level down, as the Pull requests tab's sections under the dashboard's own queue; idempotent, and it throws when the trigger changes shape.
 export const ACCORDION = `${UI}/accordion.tsx`
 const TRIGGER_PARAMS =
@@ -443,6 +465,7 @@ if (import.meta.main) {
   patchButton()
   patchCheckbox()
   patchSidebar()
+  await patchIsolated()
   await patchSmallText()
   await patchPointerItems()
   await patchToast()

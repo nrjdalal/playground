@@ -1334,21 +1334,24 @@ export const ghAuth =
     await writeAtomic(path, JSON.stringify({ ...failing, ...posted }))
   }
 
-// boot-check: once per boot, never a wake, inside BOOT_MS (bootCheckPass in boot-check.ts): a merge lock taken before the boot let go, git fsck on the shared store, a gate-owned worktree's torn object repaired, and every other break one line to Ops' waiter queue and one Inbox alert; a check that never finished inside BOOT_MS is one line to Ops after it.
-export const bootCheck = (lockRoot?: string) => async (ctx: Context) => {
-  const boot = await readBootTime(ctx.run)
-  const roster = (await readJson(join(ctx.ops, "..", "roster.json")).catch(() => null)) as {
-    agents?: unknown
-  } | null
-  const ops = managerOf(roster?.agents, "ops")
-  await bootCheckPass(ctx, boot, ctx.now.getTime() - boot < BOOT_MS, {
-    alert: async (title, text) => {
-      await postAlert(ctx, title, text)
-    },
-    lockRoot: lockRoot ?? lockRootOf(),
-    tell: (text) => queueWaiterLine(ctx, ops, text),
-  })
-}
+// boot-check: once per boot, never a wake, inside BOOT_MS (bootCheckPass in boot-check.ts): a merge lock and each run-slot lane taken before the boot let go, git fsck on the shared store, a gate-owned worktree's torn object repaired, and every other break two runs show, with each worktree caught mid-commit, one line to Ops' waiter queue and one Inbox alert; a check that never finished inside BOOT_MS is one line to Ops after it.
+export const bootCheck =
+  (lockRoot?: string, wait = () => Bun.sleep(30_000)) =>
+  async (ctx: Context) => {
+    const boot = await readBootTime(ctx.run)
+    const roster = (await readJson(join(ctx.ops, "..", "roster.json")).catch(() => null)) as {
+      agents?: unknown
+    } | null
+    const ops = managerOf(roster?.agents, "ops")
+    await bootCheckPass(ctx, boot, ctx.now.getTime() - boot < BOOT_MS, {
+      alert: async (title, text) => {
+        await postAlert(ctx, title, text)
+      },
+      lockRoot: lockRoot ?? lockRootOf(),
+      tell: (text) => queueWaiterLine(ctx, ops, text),
+      wait,
+    })
+  }
 
 // Each beat at its old cron, with the target its output goes to.
 export const BEATS: Beat[] = [
