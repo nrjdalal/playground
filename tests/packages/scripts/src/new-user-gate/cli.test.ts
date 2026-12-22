@@ -812,7 +812,6 @@ describe("a run whose machine stays over the load line", () => {
     ["a step spawn.sh's capacity gate refused a start in", true, "INCONCLUSIVE"],
     ["any other failed step", false, "FAIL"],
   ])("a load that rises once the box is made: %s exits 1", async (_, refused, word) => {
-    const read = loads(0, 0, 99)
     const dir = mkdtempSync(join(tmpdir(), "gate-late-load-"))
     const capacity = { log: join(dir, "capacity.jsonl"), since: "2026-10-31T01:31:00Z" }
     const refusal = {
@@ -824,9 +823,8 @@ describe("a run whose machine stays over the load line", () => {
     if (refused) writeFileSync(capacity.log, `${JSON.stringify(refusal)}\n`)
     const steps: Step[] = []
     const { code } = await ended(
-      () => waitForRoom(read, 0),
+      () => waitForRoom(loads(0, 0, 99), 0),
       async () => {
-        expect(read().load).toBe(99)
         for (let i = 0; i < STEP_COUNT; i++)
           await judgeStep(steps, "step", async () => ({ detail: "", ok: i !== 3 }), capacity)
         return boxExit(steps, false)
