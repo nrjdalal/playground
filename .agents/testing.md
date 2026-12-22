@@ -77,6 +77,7 @@ Two reads of the same measure read differently on a loaded machine, so one befor
 Time the work before and after in turns, call by call, over one fixed list of calls, so a swing in load falls on both sides alike.
 Check that each call gives the same result on both sides, since a call that returns something else did different work and its time compares nothing.
 Note load5 (`uptime`'s middle figure) beside the times, and label each figure measured.
+When load5 moved much between the two sides, run it again once it is quiet.
 The guard-cost measure once read 4.214 ms and 0.519 ms across two runs with no code change, an 8x range that said nothing about the change.
 
 ## The clock-ahead pass
