@@ -152,7 +152,7 @@ The reviewer leaves every other check on the head, `GitGuardian` on `factory.rep
 - On a collaborator's org PR whose review ask came to you, the session that posts your review turns at once to the work org's ticket skill, in its extension, for what follows a review you were asked for.
 - A reviewer agrees with an author's reply only once it has reproduced the author's reason with one command, named in its reply.
 - An extension item's fresh full read runs before `playground ext score … 5`, since a 5 accepts the item at once, reading each revision with `playground ext show <scope> <kind> <key> --rev <sha>` and jq, the base revision its fixed point, since an item has no git clone.
-  A 5 on a script, or a rule or a skill that names a guard hook, a setting a guard reads or who may read a log is a score alone, and the item waits for the owner's yes, on the `accept` card the dispatcher posts.
+  A 5 on a script, a skill whose own code changes, or a rule or a skill that names a guard hook, a setting a guard reads or who may read a log is a score alone, and the item waits for the owner's yes, on the `accept` card the dispatcher posts.
   A rule or a skill that widens who can read a session's log or the owner's data scores 4 at most, and its verdict says that it waits for the owner's yes, and it sends the `accept` card up the chain.
 - An extension item's reviewer judges it by reading alone, since its row names no PR and no-outside-pr-code's read mode refuses the item's tests and check-types; the verdict says the item was read, not run.
   It reads the change with `playground ext diff <scope> <kind> <key> --from <base> --to <rev>`, `<base>` the item's accepted sha, the newest revision `playground ext why` lists with `State: accepted`.
@@ -165,7 +165,7 @@ The reviewer leaves every other check on the head, `GitGuardian` on `factory.rep
 - Before a 5/5 posts, `bun run pr:merge <n> --explain`, bare and unpiped, reads ✓ on every gate but ready, ci, review, checks, preview, tester and new-user (`code` reads ✗ in a clone whose gate code differs from `origin/canary`'s, which is the clone's and no finding),
   since the body gate also needs a doc that a reviewer's patch or the last commit changed named in the Evidence; a ✗ is a finding for the worker.
   `checks` reads ✗ until the 5/5 names each check change, a CI workflow or action, the gate code, the refused-forms harness, or a refused-forms file the diff deletes a line from (`packages/scripts/src/pr-merge/README.md`'s `checks` gate lists them), in a `Reviewed check change: <path>` line of its own.
-  For an extension repository's PR, `bun run ext:merge <owner>/<repo> <n> --explain` runs in its place and reads ✓ on every gate of its own but ready, ci and review.
+  For an extension repository's PR, `bun run ext:merge <owner>/<repo> <n> --explain` runs in its place and reads ✓ on every gate of its own but ready, ci, review, owner and, in a checkout whose gate code differs from `origin/canary`'s, `code`.
   A PR on any other repo, such as ZeroStarter, takes no gate run: the reviewer reads its body against the pr skill's template and says so in the verdict.
 - A finding about the PR body alone is fixed by the worker's body edit at the same head, with no push and no new round, since a body fix during one round let its 5/5 post at that head and saved a round.
   The reviewer holds the verdict, sends the finding to its worker, and waits for the worker's reply that the edit landed, since its head waiter wakes only on a push or a close.

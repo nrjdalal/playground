@@ -1,9 +1,11 @@
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   renameSync,
   rmSync,
   statSync,
@@ -26,7 +28,7 @@ import {
   writeAtomically,
   writeTree,
 } from "./folder"
-import { namesGuard } from "./guard-keys"
+import { canRun, namesGuard } from "./guard-keys"
 import { CORE, coreDir, extensionsDir, GUARD_LISTS, itemPath, loginOf, scopeDir } from "./rendered"
 import { secretIn } from "./secrets"
 import { type Kind, KINDS, REVIEWED_KINDS } from "./settings"
@@ -202,19 +204,50 @@ export const putItem = (
   return { ok: true, rev: sha, state }
 }
 
-// Pure: whether the owner alone accepts a proposal: a script, since ops jobs run them, and a rule or a skill whose accepted copy or proposal names a guard or who may read a log or the owner's data (namesGuard), its key and file names read too.
-export const ownerAccepts = (ref: Ref, before: Content | null, after: Content | null): boolean =>
+// The files of an item's copy at at, or . for a copy that is no folder, each with its bytes and its mode as git stores them, a link as its target and never read through: a proposal a merge brought in can hold bytes that are no text, and links, which Content does not show.
+const filesAt = (at: string): Map<string, { bytes: Buffer; mode: string }> => {
+  const fileAt = (path: string) =>
+    lstatSync(path).isSymbolicLink()
+      ? { bytes: readlinkSync(path, "buffer"), mode: "120000" }
+      : { bytes: readFileSync(path), mode: runs(path) ? "100755" : "100644" }
+  const stat = lstatSync(at, { throwIfNoEntry: false })
+  if (!stat) return new Map()
+  return new Map(
+    stat.isDirectory()
+      ? filesIn(at).map((file) => [file, fileAt(join(at, file))])
+      : [[".", fileAt(at)]],
+  )
+}
+
+// Whether the proposal of a rule or a skill adds, changes or removes a file that can run.
+const changesCode = (dir: string, ref: Ref): boolean => {
+  const [path] = candidates(ref.kind, ref.key)
+  const [before, after] = [filesAt(join(dir, path!)), filesAt(join(dir, PROPOSED, path!))]
+  return [...new Set([...before.keys(), ...after.keys()])].some((name) => {
+    const [was, is] = [before.get(name), after.get(name)]
+    if (was && is && was.mode === is.mode && was.bytes.equals(is.bytes)) return false
+    return [was, is].some(
+      (file) =>
+        file &&
+        canRun(name, { mode: file.mode, text: file.bytes.toString() }, ref.kind === "skill"),
+    )
+  })
+}
+
+// Whether the owner alone accepts the proposal of an item in the scope's folder at dir: a script, since ops jobs run them, a skill whose own code changes, a rule that can run or is a link, and a rule or a skill whose accepted copy or proposal names a guard or who may read a log or the owner's data (namesGuard), its key and file names read too.
+export const ownerAccepts = (dir: string, ref: Ref): boolean =>
   ref.kind === "script" ||
   ((ref.kind === "rule" || ref.kind === "skill") &&
-    namesGuard(
-      [
-        ref.key,
-        ...[before, after].flatMap((copy) => [
-          copy?.body ?? "",
-          ...Object.entries(copy?.files ?? {}).flat(),
-        ]),
-      ].join("\n"),
-    ))
+    (changesCode(dir, ref) ||
+      namesGuard(
+        [
+          ref.key,
+          ...[readIn(dir, ref), readIn(join(dir, PROPOSED), ref)].flatMap((copy) => [
+            copy?.body ?? "",
+            ...Object.entries(copy?.files ?? {}).flat(),
+          ]),
+        ].join("\n"),
+      )))
 
 export type Verdict = { kind: "accept" } | { kind: "reject" } | { kind: "score"; score: number }
 
@@ -255,9 +288,7 @@ export const judgeItem = (
   }
   const accepts =
     verdict.kind === "accept" ||
-    (verdict.kind === "score" &&
-      verdict.score === 5 &&
-      !ownerAccepts(ref, readIn(dir, ref), readIn(join(dir, PROPOSED), ref)))
+    (verdict.kind === "score" && verdict.score === 5 && !ownerAccepts(dir, ref))
   const state = accepts ? "accepted" : verdict.kind === "reject" ? "rejected" : "proposed"
   const extra: [string, string][] = [
     ["Verdict", verdict.kind],

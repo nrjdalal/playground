@@ -159,6 +159,7 @@ A reviewer's round sorts its findings into blocking, should-fix and nits; the wo
 Done when every finding of the round is fixed in the push, kept in the sort comment with its PR, or dropped there with its reason.
 
 An extension repository's PR merges through `bun run ext:merge <owner>/<repo> <n>`, its worker committing on a branch other than `main` in its clone, as a `git commit` call of its own, then pushing that branch by remote and refspec (`git push origin HEAD:<branch>`) and its reviewer spawned for the PR's URL; done when the PR reads merged.
+When its `owner` gate reads ✗, the line it prints gives the card for the dispatcher to post and the line for the PR's body; a new head needs a new yes.
 
 An extension item's revision goes up with `playground ext put`, and its reviewer scores it with `playground ext score`.
 A lead's hold on a put goes to the worker that put it, since a message cannot stop a score its reviewer already has in flight, and a reviewer in read mode rejects nothing: the worker rejects each proposed revision itself (`playground ext reject <scope> <kind> <key> <sha> --reason "<why>"`) and tells its reviewer, whose brief stops its next score.
