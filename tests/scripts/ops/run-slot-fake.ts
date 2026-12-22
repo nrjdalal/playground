@@ -509,12 +509,12 @@ export const within = async (
   const from = Date.now()
   const end = chain ? chain.end : from + WITHIN_MS
   // one reading decides, since a predicate that reads true once and false after would fail a wait its own loop already won (issue 4105)
-  let seen = false
-  while (!seen && Date.now() < end) {
-    seen = ok()
-    if (!seen) await Bun.sleep(50)
+  let met = ok()
+  while (!met && Date.now() < end) {
+    await Bun.sleep(50)
+    met = ok()
   }
-  if (seen) return
+  if (met) return
   const names = (dir: string) =>
     existsSync(join(m.ops, dir)) ? readdirSync(join(m.ops, dir)).sort() : []
   const waiters = [...names("run-slot.waiters"), ...names("run-slot.clone-waiters")]

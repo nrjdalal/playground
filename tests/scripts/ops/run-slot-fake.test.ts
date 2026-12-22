@@ -30,3 +30,19 @@ test("a wait that never reads true throws", async () => {
     within(() => false, "the read", { ops: emptyOps() }, { end: Date.now() + 150 }),
   ).rejects.toThrow("the read within")
 })
+
+// a process stalled past the bound during the sleep loses the clock, and the event lands meanwhile, so the wait reads after its last sleep too
+test("a wait reads after its last sleep, so a stalled process fails no event that landed", async () => {
+  let landed = false
+  const wait = within(() => landed, "the event", { ops: emptyOps() }, { end: Date.now() + 200 })
+  setTimeout(() => {
+    landed = true
+    Bun.sleepSync(400)
+  }, 10)
+  await wait
+})
+
+// a chain's second wait starts out of the budget its first spent, and still reads its own condition
+test("a chained wait already true on entry returns", async () => {
+  await within(() => true, "the event", { ops: emptyOps() }, { end: Date.now() })
+})
