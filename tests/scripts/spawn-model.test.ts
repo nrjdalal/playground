@@ -6,8 +6,8 @@ import { restartArgv, resumeFlags } from "../../api/hono/src/lib/dashboard/resta
 import { PRIORITY_MOVE, resumeCommand } from "../../packages/scripts/src/ops-session-resume/move"
 import { execLine, launchAfterRm, lw, placing, RAN_ID, root, scratch, spawn } from "./spawn-fake"
 
-// Every case runs spawn.sh, which starts fake processes and waits on them; one took 19.9s on the loaded runner box, so each gets twice that.
-setDefaultTimeout(40_000)
+// Every case starts spawn.sh once, so its limit is the sum of what one start may take: spawn.sh's own timeouts, 120 s on herdr's screen, 13 s on vm_stat and 10 s on top, and 20 s for the rest, 19.9 s being one whole start on the loaded runner box.
+setDefaultTimeout(163_000)
 
 describe("--model picks the Claude model a session runs on", () => {
   const command = launchAfterRm
@@ -276,44 +276,50 @@ describe("--model picks the Claude model a session runs on", () => {
     SETTINGS_JSON: JSON.stringify(values),
   })
 
-  test("a model models.claude adds launches, and models.default names the one a start gives none", async () => {
-    const env = withModels({
-      "models.claude": ["claude-opus-5-5", "claude-opus-6"],
-      "models.default": "claude-opus-6",
-    })
-    const added = await spawn(
+  const added = withModels({
+    "models.claude": ["claude-opus-5-5", "claude-opus-6"],
+    "models.default": "claude-opus-6",
+  })
+  test("a model models.claude adds launches", async () => {
+    const r = await spawn(
       ["worker", "worker-brave-otter", "b.md", "--model", "claude-opus-6"],
       [],
-      env,
+      added,
     )
-    expect(added.code, added.err).toBe(0)
-    expect(command(added)).toContain(" --model claude-opus-6 --effort high ")
-    const plain = await spawn(["worker", "worker-brave-otter", "b.md"], [], env)
-    expect(command(plain)).toContain(" --model claude-opus-6 --effort high ")
-    const gone = await spawn(
-      ["worker", "worker-a", "b.md", "--model", "claude-sonnet-5-5"],
-      [],
-      env,
-    )
-    expect(gone.err).toContain(
-      "--model takes claude-opus-5-5 or claude-opus-6, not claude-sonnet-5-5",
-    )
+    expect(r.code, r.err).toBe(0)
+    expect(command(r)).toContain(" --model claude-opus-6 --effort high ")
   })
 
-  test("a checker runs on models.checker, with no --model and with it", async () => {
-    const env = withModels({
-      "models.checker": "claude-opus-6",
-      "models.claude": ["claude-opus-5-5", "claude-opus-6"],
-    })
-    const plain = await spawn(checkerColumn("reviewer", "reviewer-x"), [], env)
-    expect(plain.code, plain.err).toBe(0)
-    expect(command(plain)).toContain(" --model claude-opus-6 --effort high ")
-    const opus = await spawn(
+  test("models.default names the model a start that gives none runs on", async () => {
+    const r = await spawn(["worker", "worker-brave-otter", "b.md"], [], added)
+    expect(r.code, r.err).toBe(0)
+    expect(command(r)).toContain(" --model claude-opus-6 --effort high ")
+  })
+
+  test("a model models.claude leaves out is refused, naming the ones it takes", async () => {
+    const r = await spawn(["worker", "worker-a", "b.md", "--model", "claude-sonnet-5-5"], [], added)
+    expect(r.code).toBe(1)
+    expect(r.err).toContain("--model takes claude-opus-5-5 or claude-opus-6, not claude-sonnet-5-5")
+  })
+
+  const checkers = withModels({
+    "models.checker": "claude-opus-6",
+    "models.claude": ["claude-opus-5-5", "claude-opus-6"],
+  })
+  test("a checker given no --model runs on models.checker", async () => {
+    const r = await spawn(checkerColumn("reviewer", "reviewer-x"), [], checkers)
+    expect(r.code, r.err).toBe(0)
+    expect(command(r)).toContain(" --model claude-opus-6 --effort high ")
+  })
+
+  test("a checker given another --model is refused, naming models.checker", async () => {
+    const r = await spawn(
       [...checkerColumn("tester", "tester-x"), "--model", "claude-opus-5-5"],
       [],
-      env,
+      checkers,
     )
-    expect(opus.err).toContain("a tester runs on claude-opus-6, since its verdict gates a merge")
+    expect(r.code).toBe(1)
+    expect(r.err).toContain("a tester runs on claude-opus-6, since its verdict gates a merge")
   })
 
   test("models.glm is the model a GLM session runs on, its key under models.glmKeychainService", async () => {

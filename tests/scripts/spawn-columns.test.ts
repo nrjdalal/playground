@@ -6,8 +6,8 @@ import { KINDS } from "../../packages/settings/src/settings"
 import { OLD } from "../session-names"
 import { bin, launchAfterRm, placing, root, scratch, script, spawn } from "./spawn-fake"
 
-// Every case runs spawn.sh, which starts fake processes and waits on them; one took 19.9s on the loaded runner box, so each gets twice that.
-setDefaultTimeout(40_000)
+// Every case starts spawn.sh once, so its limit is the sum of what one start may take: spawn.sh's own timeouts, 120 s on herdr's screen, 13 s on vm_stat and 10 s on top, and 20 s for the rest, 19.9 s being one whole start on the loaded runner box.
+setDefaultTimeout(163_000)
 
 describe("under the gates it spawns", () => {
   test(`${OLD.dispatcher}'s successor is briefed by its lead and reports to no one`, async () => {
