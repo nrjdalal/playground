@@ -353,7 +353,7 @@ export const loosensGuard = (files: PrFile[]): boolean =>
     return codeLines(f.patch, "-") || (hook && f.status !== "added" && codeLines(f.patch, "+"))
   })
 
-const CLOSED_LIST = /^[\s>*_-]*(?:closed|allow) list[*_]*:[*_\s]*\S/im
+const CLOSED_LIST = /^[\s>*_-]*(?:closed|allow) list[*_]*:[ \t*_]*(?:[^\s]|\n+[ \t]*[^\s#])/im
 const FORMS_SWEPT = /\d[\d,]*\s+forms swept|forms swept\W{0,3}\d/i
 
 // The marks a guard PR gets: round 1's blocking findings, and from round 3 below 5/5 the closed-list scope.
@@ -369,7 +369,7 @@ export const guardLines = (
     const lines: string[] = []
     if (!CLOSED_LIST.test(text))
       lines.push(
-        "GUARD BLOCKING at round 1: the body has no line `Closed list: <the refused forms>` (or `Allow list:`); file it as a blocking finding (playbook's SESSIONS.md, Spawn)",
+        "GUARD BLOCKING at round 1: the body has no line `Closed list: <the refused forms, in class words, each private form left out>` (or `Allow list:`); file it as a blocking finding (playbook's SESSIONS.md, Spawn)",
       )
     if (loosensGuard(files) && !FORMS_SWEPT.test(text))
       lines.push(
@@ -892,7 +892,7 @@ export const cmdPr = async (repo: string, n: string): Promise<void> => {
     files = rest(`repos/${repo}/pulls/${n}/files?per_page=100`) as PrFile[]
   } catch {
     console.log(
-      "GUARD cannot tell: the PR's files did not read; check by eye whether it touches scripts/hooks/",
+      "GUARD cannot tell: the PR's files did not read; check by eye whether it changes a hook source or a refused-forms fixture",
     )
   }
   if (files)

@@ -54,7 +54,7 @@ On a colleague's work-org PR whose review ask came to the owner, the session tha
 A PR that changes a hook source or a refused-forms fixture gets two marks from `state.ts pr`, each a `GUARD` line:
 
 - At round 1, a body with no `Closed list:` line (or `Allow list:`) is a blocking finding, and so is a body with no `N forms swept` count when the PR may loosen a guard: a line of code removed from a hook source or a refused-forms fixture, one added to a hook source that already existed (a new allow-list row, an early pass), or a diff too large to carry a patch, which the script cannot read and so counts as one. A changed blank, comment or import line does not count, and a refactor answers with its sweep count.
-- From round 3 below 5/5, a form canary refuses that the head lets run stays a finding, as step 4's refusal table scores it, and any other spelling, one canary lets run too, goes to a follow-up issue in class words, scored against the body's closed list.
+- From round 3 below 5/5, score against the body's closed list: a form canary refuses that the head lets run stays a finding, as step 4's refusal table scores it, and any other spelling, one canary lets run too, goes to a follow-up issue in class words.
 
 **Done when** each `GUARD` line the run printed is filed as a finding or followed in that round's score.
 

@@ -3706,10 +3706,12 @@ test("PG-4083 a guard PR with no Closed list line gets a blocking finding at rou
   expect(none.join("\n")).toContain("Closed list:")
   expect(state.guardLines([hookNew], closedBody, [])).toEqual([])
   expect(state.guardLines([hookNew], "**Allow list:** the subcommands", [])).toEqual([])
+  expect(state.guardLines([hookNew], "Closed list:\n- a\n- b\n\n## Links", [])).toEqual([])
   for (const passing of [
     "This PR states no closed list.",
     "picks a row from a closed list",
     "Closed list:",
+    "Closed list:\n\n## Links\n- x",
   ])
     expect(state.guardLines([hookNew], passing, []).join("\n")).toContain("BLOCKING")
   expect(state.guardLines([plain], "just a body", [])).toEqual([])
