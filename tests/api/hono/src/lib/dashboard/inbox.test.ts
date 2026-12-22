@@ -3630,6 +3630,114 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
     })
   })
 
+  describe("a card's place within a tab (PG-2737)", () => {
+    const update = (title: string) =>
+      post({ from: "ops", kind: "update", preview: { outcome: "merged" }, title })
+    const move = async (id: string, order: string[]) => {
+      const moved = await store.moveItem(db, id, order)
+      if (!moved.ok) throw new Error(moved.message)
+      return moved.item
+    }
+    const read = async (id: string) => {
+      const item = await store.getItem(db, id)
+      if (!item) throw new Error(`no item ${id}`)
+      return item
+    }
+
+    test("a move between two ranked neighbours writes that one row's rank, between theirs, and reads as no edit", async () => {
+      const a = await update(`Merged: first in the tab ${crypto.randomUUID()}`)
+      const b = await update(`Merged: last in the tab ${crypto.randomUUID()}`)
+      const m = await update(`Merged: the card he drags ${crypto.randomUUID()}`)
+      await move(a.id, [a.id])
+      await move(b.id, [a.id, b.id])
+      const [low, high] = [await read(a.id), await read(b.id)]
+      const moved = await move(m.id, [a.id, m.id, b.id])
+      expect(moved.rank! > low.rank!).toBe(true)
+      expect(moved.rank! < high.rank!).toBe(true)
+      expect(moved).toMatchObject({ updatedAt: m.updatedAt, version: m.version })
+      expect(await read(a.id)).toMatchObject({ rank: low.rank, version: a.version })
+      expect(await read(b.id)).toMatchObject({ rank: high.rank, version: b.version })
+    })
+
+    test("a move names the card it moves, and the card must be there", async () => {
+      const card = await update(`Merged: a card moved alone ${crypto.randomUUID()}`)
+      expect(await store.moveItem(db, card.id, [crypto.randomUUID()])).toMatchObject({
+        code: "VALIDATION_ERROR",
+        ok: false,
+      })
+      const gone = crypto.randomUUID()
+      expect(await store.moveItem(db, gone, [gone])).toMatchObject({
+        code: "NOT_FOUND",
+        ok: false,
+      })
+    })
+
+    test("a place survives the poster's ask edit", async () => {
+      const title = `Merged: edited after his move ${crypto.randomUUID()}`
+      const card = await update(title)
+      const ranked = await move(card.id, [card.id])
+      const edited = await store.editItem(db, card.id, {
+        from: "ops",
+        kind: "update",
+        preview: { outcome: "merged", text: "now shipped" },
+        title,
+      })
+      if (!edited.ok) throw new Error(edited.message)
+      expect(edited.item.rank).toBe(ranked.rank)
+    })
+
+    test("the owner's Pin and Unpin each drop a card's place, so a new pin leads the pinned, and a session's pin keeps it", async () => {
+      const card = await update(`Merged: pinned after a move ${crypto.randomUUID()}`)
+      await move(card.id, [card.id])
+      expect(await store.pinItem(db, card.id, true, { by: "owner" })).toMatchObject({
+        item: { pinnedAt: expect.any(String), rank: null },
+        ok: true,
+      })
+      await move(card.id, [card.id])
+      expect(await store.pinItem(db, card.id, false, { by: "owner" })).toMatchObject({
+        item: { pinnedAt: null, rank: null },
+        ok: true,
+      })
+      const other = await update(`Merged: pinned by its poster ${crypto.randomUUID()}`)
+      const placed = await move(other.id, [other.id])
+      expect(await store.pinItem(db, other.id, true, { by: "session" })).toMatchObject({
+        item: { pinnedAt: expect.any(String), rank: placed.rank },
+        ok: true,
+      })
+    })
+
+    test("a card moved to another shelf drops its place", async () => {
+      const done = await update(`Merged: sent to Done ${crypto.randomUUID()}`)
+      await move(done.id, [done.id])
+      expect(await store.dismissItems(db, [done.id])).toBe(1)
+      expect(await read(done.id)).toMatchObject({ rank: null })
+
+      const later = await update(`Merged: put off until later ${crypto.randomUUID()}`)
+      await move(later.id, [later.id])
+      const scheduled = await store.scheduleItem(
+        db,
+        later.id,
+        new Date(Date.now() + 3_600_000).toISOString(),
+      )
+      if (!scheduled.ok) throw new Error(scheduled.message)
+      expect(scheduled.item.rank).toBeNull()
+      // to Done, so a later test's list a week on counts no card this one woke
+      expect(await store.dismissItems(db, [later.id])).toBe(1)
+    })
+
+    test("Plan and Move back off Planned each keep a card's pin and drop its place", async () => {
+      const card = await update(`Merged: planned, then moved back ${crypto.randomUUID()}`)
+      await store.pinItem(db, card.id, true, { by: "owner" })
+      for (const planned of [true, false]) {
+        const ranked = await move(card.id, [card.id])
+        const result = await store.planItem(db, card.id, planned)
+        if (!result.ok) throw new Error(result.message)
+        expect(result.item.pinnedAt).toBe(ranked.pinnedAt)
+        expect(result.item.rank).toBeNull()
+      }
+    })
+  })
+
   describe("an edit after the owner's Done brings the update back, so a thread keeps one card (PG-1926)", () => {
     const progress = (text: string) => ({
       from: "builder",
