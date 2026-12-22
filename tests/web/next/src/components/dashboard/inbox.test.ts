@@ -614,7 +614,7 @@ describe("a card's verbs", () => {
     expect(pinned).not.toContain("(pinned)")
   })
 
-  test("a pinned card's footer keeps Unpin and no verb that clears it, and an unread one keeps its dot with no Mark as read", () => {
+  test("a pinned card keeps its band's Unpin and no verb that clears it, and an unread one keeps its dot with no Mark as read", () => {
     const html = render(false, {
       ...decision,
       kind: "update",
@@ -622,7 +622,7 @@ describe("a card's verbs", () => {
       preview: { outcome: "merged" },
       status: "done",
     } as InboxItem)
-    expect(named(html, "Unpin")).not.toBe("")
+    expect(named(html, `Unpin #i${decision.ref}`)).not.toBe("")
     for (const label of ["Mark as read", "Done", "Later", "Plan", "Archive", "Dismiss"])
       expect(named(html, label)).toBe("")
     expect(html).toContain("(unread)")
@@ -2657,7 +2657,7 @@ describe("a card's chevron and drag handle in its band (PG-2737)", () => {
     expect(named(band(render(false), decision), `Move #i${decision.ref}`)).not.toBe("")
   })
 
-  test("a card's band holds its pin right beside its handle, the tick before it and the chevron after, named Pin #iN, then Unpin #iN once pinned", () => {
+  test("a card's band holds its pin right beside its handle, the tick before it and the chevron after, named Pin #iN, then Unpin #iN once pinned, with no tick", () => {
     const tag = `#i${decision.ref}`
     const order = (html: string, pin: string) => {
       const strip = band(html, decision)
@@ -2672,7 +2672,8 @@ describe("a card's chevron and drag handle in its band (PG-2737)", () => {
     const html = render(false, pinned)
     expect(named(band(html, decision), `Unpin ${tag}`)).not.toBe("")
     expect(named(html, `Pin ${tag}`)).toBe("")
-    const at = order(html, "Unpin")
+    const [, ...at] = order(html, "Unpin")
+    expect(named(band(html, decision), "Mark as read")).toBe("")
     expect(at.every((i) => i > 0)).toBe(true)
     expect([...at].sort((a, b) => a - b)).toEqual(at)
   })
