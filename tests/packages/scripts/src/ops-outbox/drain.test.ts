@@ -362,6 +362,18 @@ describe("a line reaches its session once, by its watch or else by the relay (PG
     expect(await texts(dir)).toEqual(["[ops-dashboard] one"])
   })
 
+  test("a line whose watch died before its cursor was written is returned", async () => {
+    const dir = scratch()
+    writeFileSync(join(dir, Q), "")
+    mkdirSync(join(dir, "alerts-wait", "builder"), { recursive: true })
+    await drain(dir)
+    const waiting = alertsWait("builder", dir, 5, BEGAN)
+    await Bun.sleep(30)
+    appendFileSync(join(dir, Q), to("builder", "one"))
+    expect(await waiting.catch(() => "died")).toBe("died")
+    expect(await texts(dir)).toEqual(["[ops-dashboard] one"])
+  })
+
   test("a line the watch skipped as too old is returned, though its cursor passed it, and the line it handed is not", async () => {
     const { dir, queue } = started()
     await drain(dir)
