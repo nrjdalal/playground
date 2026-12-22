@@ -1540,6 +1540,54 @@ test("10 touched-tests: a test that walks imports with Bun's Transpiler is liste
   expect(listed).toContain("tests/packages/scripts/src/ops-outbox/drain.test.ts")
 })
 
+// the playground command's shape: a test spawns cli.ts by a joined path, and cli.ts alone imports probe.ts (#3032)
+const SPAWNED = {
+  "src/app/cli.ts": 'import { probe } from "./probe"\n',
+  "src/app/deep.ts": "x\n",
+  "src/app/probe.ts": 'import { deep } from "./deep"\n',
+  "src/other/lone.ts": "x\n",
+  "src/top.ts": 'const { probe } = await import("./app/probe.ts")\n',
+  "tests/src/app/cli.test.ts":
+    'const CLI = join(import.meta.dir, "../../../src/app/cli.ts")\nBun.spawnSync([CLI])\n',
+  "tests/src/reads.test.ts": 'readFileSync("src/app/cli.ts")\n',
+  "tests/src/says.test.ts": '// see src/app/cli.ts here\nBun.spawnSync(["true"])\n',
+  "tests/src/top.spawn.test.ts": 'execFileSync("bun", [`${ROOT}/src/top.ts`])\n',
+}
+
+const listedFor = (path: string): string[] => {
+  const repo = scratch()
+  scratchRepo(repo, SPAWNED)
+  writeFiles(repo, { [path]: "y\n" })
+  git(repo, "commit", "-qam", "change")
+  const { code, listed, stderr } = touched(repo)
+  expect(code, stderr).toBe(0)
+  return listed
+}
+
+test("10w touched-tests: a test that spawns a file by its path is listed for a change to a file that one imports (#3032)", () => {
+  expect(listedFor("src/app/probe.ts")).toEqual([
+    "tests/src/app/cli.test.ts",
+    "tests/src/top.spawn.test.ts",
+  ])
+})
+
+test("10x touched-tests: a change no spawned file imports itself lists no more tests than before (#3032)", () => {
+  expect(listedFor("src/other/lone.ts")).toEqual([])
+  expect(listedFor("src/app/deep.ts")).toEqual([])
+})
+
+test("10y touched-tests: this repo's cli.test.ts is listed for a change to probe.ts, which cli.ts imports (#3032)", () => {
+  const read = (path: string) => readFileSync(join(ROOT, path), "utf8")
+  // joined, so this file does not read as a test that spawns cli.ts
+  const cli = ["packages/scripts/src/playground", "cli.ts"].join("/")
+  expect(
+    state.importsStem(read(cli), cli, new Set(["packages/scripts/src/playground/probe"])),
+  ).toBe(true)
+  expect(state.spawnsPath(read("tests/packages/scripts/src/playground/cli.test.ts"), cli)).toBe(
+    true,
+  )
+})
+
 test("10k a renamed file's old path still selects the test importing it", () => {
   const repo = scratch()
   scratchRepo(repo, {
