@@ -574,13 +574,26 @@ def heavy_cap():
     return len(CPU_SLOTS)
 
 
+def proc_where(pid):
+    """the folder and the first 80 characters of the command of a process, read as the alert is made, with NAME=value words dropped so no secret prints; empty when it is gone"""
+    try:
+        cmd = subprocess.run(["ps", "-p", pid, "-o", "command="], capture_output=True, text=True, timeout=10).stdout.strip()
+        cwd = subprocess.run(["lsof", "-a", "-p", pid, "-d", "cwd", "-Fn"], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    folder = next((l[1:] for l in cwd.splitlines() if l.startswith("n")), "")
+    words = " ".join(w for w in cmd.split() if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", w))[:80]
+    return ", ".join(x for x in (f"in {folder}" if folder else "", f"running {words}" if words else "") if x)
+
+
 def slot_alerts(jobs, cap, at):
     """outside-slot for a suite or build that holds no slot: a run counts as holding the slot when the slot's holder is one of its ancestors, or the run itself started run-slot.sh, holding or still waiting, and runs no
     heavy step outside it, as commit-slot.ts's pre-commit and pre-push hold run-slot as a child; a dev stack holds no slot (run-slot refuses `bun run dev`) and a self-hosted runner's CI job takes none, so neither raises one, but each still counts toward the cap."""
     alerts = []
     for j in jobs:
         if not j["inside"] and j["kind"] not in ("ci job", "dev stack"):
-            alerts.append({"at": at, "kind": "outside-slot", "line": f"a {j['kind']} runs outside the run slots (pid {j['pid']}); use run-slot.sh", "name": j["where"], "since": at})
+            where = proc_where(j["pid"])
+            alerts.append({"at": at, "kind": "outside-slot", "line": f"a {j['kind']} runs outside the run slots (pid {j['pid']}{', ' + where if where else ''}); use run-slot.sh", "name": j["where"], "since": at})
     # run-slot already holds the suites inside it to the slots it opens, so only the jobs outside it count toward the cap (issue 3556: six suites in four slots read as 6 heavy jobs at cap 2)
     outside = [j for j in jobs if not j["inside"]]
     if len(outside) > cap:
@@ -896,11 +909,45 @@ def api_stop_alerts(state, found, now_t):
 
 
 # dispatcher, 15 Oct: worker-sure-note's harness held run-slot-3 at 0% CPU for 35 minutes after it moved on; a holder whose run used under
-# SLOT_IDLE_CPU seconds of CPU in SLOT_IDLE seconds is flagged to the builder once
+# SLOT_IDLE_CPU seconds of CPU in SLOT_IDLE seconds is flagged to the builder once; the CPU of a container the run's docker client started counts toward it
 SLOT_IDLE, SLOT_IDLE_CPU = 900, 2.0
 # PG-731: a bun install downloads at near 0% CPU for up to about 31 minutes, and macOS's ps reports no I/O to tell it is moving, so a tree with a bun install process running (its own command, not a wrapper's argv) waits SLOT_IDLE_INSTALL instead
 SLOT_IDLE_INSTALL = 2700
 INSTALL = re.compile(r"^(?:\S*/)?bun\s+(?:add|i|install)(?:\s|$)")
+# a docker client in a slot's tree runs its work in containers outside the tree, so the containers started after the run was first seen add their CPU time to the tree's
+DOCKER_CLIENT = re.compile(r"^(?:\S*/)?docker\s+(?:compose\s+)?(?:build|buildx|run|up)(?:\s|$)")
+docker_down = []
+
+
+def docker_out(args):
+    try:
+        r = subprocess.run(["docker", *args], capture_output=True, text=True, timeout=20)
+        if r.returncode == 0:
+            return r.stdout
+        why = f"exit {r.returncode}"
+    except (OSError, subprocess.SubprocessError) as e:
+        why = type(e).__name__
+    if not docker_down:
+        docker_down.append(why)
+        log(f"slot-idle: docker gave no answer ({why}), so a slot with a docker client reads by its process tree alone")
+    return None
+
+
+def container_ids():
+    out = docker_out(["ps", "-q"])
+    return None if out is None else out.split()
+
+
+def container_cpu(ids):
+    total = 0.0
+    for i in ids:
+        out = docker_out(["top", i, "-o", "time"])
+        for line in (out or "").splitlines()[1:]:
+            try:
+                total += cpu_seconds(line.strip())
+            except ValueError:
+                pass
+    return total
 
 
 def cpu_seconds(t):
@@ -942,10 +989,16 @@ def slot_idle_alerts(state, now_t):
         total = round(sum(cpu.get(c, 0.0) for c in tree), 2)
         key = f"{slot}:{pid}"
         e = prev.get(key)
+        base = None
+        if any(DOCKER_CLIENT.search(cmd.get(c, "")) for c in tree):
+            now_ids = container_ids()
+            if now_ids is not None:
+                base = e["containers"] if e and "containers" in e else now_ids
+                total = round(total + container_cpu([i for i in now_ids if i not in base]), 2)
         # a total below the saved one means a step exited and took its CPU time with it, so the next step is measured from the new total
         # a pid the last check did not see started since, so its run is younger than the wait; an entry with no pids reads as this tree
         if not e or total - e["cpu"] >= SLOT_IDLE_CPU or total < e["cpu"] or set(tree) - set(e.get("pids", tree)):
-            cur[key] = {"cpu": total, "pids": sorted(tree), "since": now_t, "told": False}
+            cur[key] = {"cpu": total, "pids": sorted(tree), "since": now_t, "told": False, **({"containers": base} if base is not None else {})}
             continue
         e["pids"] = sorted(tree)
         cur[key] = e
