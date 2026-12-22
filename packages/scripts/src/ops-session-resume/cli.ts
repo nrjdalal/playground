@@ -3,14 +3,24 @@ import { join } from "node:path"
 
 import { dataDirOf } from "@packages/env/data-dir"
 
-import { modelHeld } from "../leases/cli"
+import { procOf } from "../../../../scripts/hooks/session-state"
+import { modelHeld, modelHeldPorts } from "../leases/cli"
 import { FILE } from "../leases/table"
 import { readModelMetrics } from "../local-model/live"
 import { moveCycle } from "./move"
-import { beat, cycle, CYCLE_SECONDS, liveSessions, localBusyOn, opsDirOf } from "./resume"
+import {
+  beat,
+  cycle,
+  CYCLE_SECONDS,
+  liveSessions,
+  localBusyOn,
+  modelDownOn,
+  opsDirOf,
+} from "./resume"
 
 const configDir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude")
 const beatPath = join(opsDirOf(), "ops-session-resume.json")
+const leases = join(opsDirOf(), FILE)
 // A working session the local model serves is not quiet while its own server's /metrics reads busy, so a 15-minute compaction is never read as stuck from the pane's idle; only a session whose backend pin reads local is checked, on the port that pin names, or this machine's while an eval night's model lease holds the peer, and an unreadable pin is not local.
 const localBusy = async (name: string): Promise<boolean> =>
   localBusyOn(
@@ -18,7 +28,7 @@ const localBusy = async (name: string): Promise<boolean> =>
       .text()
       .catch(() => ""),
     readModelMetrics,
-    () => modelHeld(join(opsDirOf(), FILE)),
+    () => modelHeld(leases),
   )
 const repo = join(import.meta.dir, "..", "..", "..", "..")
 // Each pass moves the sessions a usage limit holds first (move.ts), then queues its lines; a move that throws is logged and the lines still go.
@@ -35,6 +45,12 @@ const once = async () => {
     configDir,
     live: () => liveSessions(configDir),
     localBusy,
+    modelDown: ({ pid }) =>
+      modelDownOn(
+        pid === undefined ? undefined : procOf(pid)?.env.ANTHROPIC_BASE_URL,
+        () => modelHeldPorts(leases),
+        readModelMetrics,
+      ),
   })
 }
 

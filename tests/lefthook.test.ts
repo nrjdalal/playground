@@ -196,7 +196,7 @@ test("the pre-commit build skips a commit of docs and Python tests alone", async
   }
 }, 60_000)
 
-// lefthook on this repo's own type-check steps, through this checkout's commit-slot.ts and tsc, in a scratch repo holding a minimal tests/ and packages/scripts: a staged type error in either tree fails the commit, as CI's check-types does, and a commit staging neither runs neither, whatever the working tree holds
+// lefthook on this repo's own type-check steps, through this checkout's commit-slot.ts and bun check, in a scratch repo holding a minimal tests/ and packages/scripts: a staged type error in either tree fails the commit, as CI's check-types does, and a commit staging neither runs neither, whatever the working tree holds
 test("the pre-commit type checks fail a staged type error in a test or a packages/scripts file", async () => {
   const config = Bun.YAML.parse(await Bun.file(join(ROOT, "lefthook.yml")).text()) as {
     "pre-commit": { commands: Record<string, Record<string, unknown>>; piped?: boolean }
@@ -265,6 +265,7 @@ test("the pre-commit type checks fail a staged type error in a test or a package
     )
     const broken = await commitWith({ "tests/a.test.ts": 'export const n: number = "one"\n' })
     expect(broken.code).not.toBe(0)
+    expect(broken.out).toContain("bun check")
     expect(broken.out).toContain("TS2322")
     // TS1375: a top-level await in a file with no import or export, which reached CI alone on 3 Nov
     const script = await commitWith({
@@ -284,7 +285,7 @@ test("the pre-commit type checks fail a staged type error in a test or a package
     await Bun.write(join(dir, "tests/a.test.ts"), 'export const n: number = "one"\n')
     const neither = await commitWith({ "api/hono/src/y.ts": "export {}\n", "README.md": "x\n" })
     expect(neither).toMatchObject({ code: 0 })
-    expect(neither.out).not.toContain("tsc")
+    expect(neither.out).not.toContain("bun check")
   } finally {
     rmSync(dir, { force: true, recursive: true })
   }
@@ -1093,6 +1094,7 @@ test("the pre-commit rule test runs when the rules change, and a broken pin refu
   const topics = [...new Bun.Glob(".agents/dashboard/*.md").scanSync({ cwd: ROOT, dot: true })]
   const files = [
     ".agents/shipping.md",
+    ".claude/rules/dashboard.md",
     ".claude/settings.json",
     "AGENTS.md",
     "tests/AGENTS.test.ts",

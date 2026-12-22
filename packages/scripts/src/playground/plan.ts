@@ -99,8 +99,8 @@ playground settings import-jobs <jobs.json> [--launch-agents <dir>] [--scope <sc
                       once, at the switch: each ops job jobs.json lists becomes its jobs.<name> setting (your login's scope by default), a launchd job's program read from its plist; a job the registry does not know stays in jobs.json
 playground ext which <skill> [--repo <dir>]
                       print the folder of the copy of <skill> a session in <dir> loads, from whichever scope holds it; with no flag, the home set's copy, else the one org scope that holds it (two or more exit 2, each named with its --org)
-playground ext init [--yes | --dry-run] | add <name> [<owner/name>] [--yes] | order | link | unlink | lock | unlock | remove | sync [<scope>] | list | show | put | why | diff | search | export <dir> | import <dir> [--dry-run] | import --from-tree <dir> | import-scripts <ops-dir> <job>... --org <org> | score | accept | reject | check-modes
-                      make (on your yes, typed or --yes) or reuse your private repo and clone your login's folder from it, sync each scope with its repo now, read the extensions, put an item's next revision from a file, a folder or stdin with its reason and attachments as one commit in its scope, search them, export or import every scope as a folder of clones, seed the guards' lists from a folder of list files, bring each job folder in as an org's script once at the switch, score, accept or reject a proposal, list once the stored scripts that lost their executable bit, and set or clear the extensions folder's file lock, which every write here lifts for itself
+playground ext init [--yes | --dry-run] | add <name> [<owner/name>] [--yes] | order | link | unlink | lock | unlock | remove | sync [<scope>] | list | show | put | why | diff | search | export <dir> | import <dir> [--dry-run] | import --from-tree <dir> | score | accept | reject | check-modes
+                      make (on your yes, typed or --yes) or reuse your private repo and clone your login's folder from it, sync each scope with its repo now, read the extensions, put an item's next revision from a file, a folder or stdin with its reason and attachments as one commit in its scope, search them, export or import every scope as a folder of clones, seed the guards' lists from a folder of list files, score, accept or reject a proposal, list once the stored scripts that lost their executable bit, and set or clear the extensions folder's file lock, which every write here lifts for itself
 playground migrate --archive <checkout> --pre-squash <sha> --org <org> [--old <rev>] [--dry-run]
                       once, at the switch: move the old data folder in ~/.claude to ~/.playground, seed your login's settings and the release owners' list from the archive checkout (its canary, or --old, and the pre-squash head), bring the hand-made skills into the org's scope unless its clone holds them, then, with the Dashboard's job stopped, make each move the migration table at the pre-squash head lists: renamed and dropped jobs, archived stale copies, moved state files, and renamed variables in your profiles and LaunchAgents, and last runs playground herdr pin; a value already set is left
 playground uninstall [--purge]
@@ -119,6 +119,8 @@ playground hosts [<worktree>] [web|api]
                       print a worktree's own stack URLs, web and API, by its path from any folder, or the one named alone for WEB=$(playground hosts <worktree> web): portless names a stack's hosts from the branch of the folder it runs in, so it runs there; a path that is not a linked worktree on a branch portless prefixes is refused, since its hosts would be the bare names, the live dashboard's; the current folder when none is named
 playground picker <session> allow <key> [--rule <name>] | deny <key> [--rule <name>] "<reason>"
                       as the session's manager, answer the permission prompt its stuck alert named by key: allow presses Yes once, deny presses No and sends the session the reason; --rule names the standing rule that settles the answer; each answer is a line in ops/picker.log
+playground model record <name> --port <port> --max-sessions <n>
+                      record a model server started by hand on this machine in its models/state.json, so a local start takes its port (8000 or 8001) and the local gate its most sessions at once; its container is left blank, so the keep beat and a swap never stop it, and a port another model's row holds is refused
 playground model use <name> [--machine <name>]
                       start the local model server in ~/models/<name>/ on the machine named, else on the machine whose localModels.hereModel or localModels.peerModel names it (the peer when neither does): its memory share and its sessions sized from that machine's free memory above its reserve, beside a running model when both fit, else in its place once that model's requests drain; it stops only a container it started, and refuses saying why, with the memory reading, when not even one session fits
 playground send <name> <text>
@@ -168,7 +170,6 @@ export const WORDS: Record<string, number | "rest"> = {
   "ext diff": 3,
   "ext export": 1,
   "ext import": 1,
-  "ext import-scripts": "rest",
   "ext init": 0,
   "ext link": 2,
   "ext list": 0,
@@ -192,6 +193,7 @@ export const WORDS: Record<string, number | "rest"> = {
   "herdr stop": 0,
   hosts: 2,
   migrate: 0,
+  "model record": 1,
   "model use": 1,
   ops: 0,
   optimizer: 0,
