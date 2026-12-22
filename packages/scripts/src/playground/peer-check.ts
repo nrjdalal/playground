@@ -100,7 +100,7 @@ export const peerChecks = async (
     )
   ).flat()
 
-// The peer lines for the folder whose .env names the peers (the Dashboard's checkout, as update reads them), against the Claude accounts, the Keychain service and the reviewer logins this machine's settings name; none while no peers are named, and one MISSING line when the peers or the settings do not read.
+// The peer lines for the folder whose .env names the peers (the Dashboard's checkout, as update reads them), against the Claude accounts, the Keychain service and the reviewer logins this machine's settings name, after one machines line that names what the System page sums; the machines line alone while no peers are named, and one MISSING line alone when the peers or the settings do not read.
 export const peerLines = async (
   envDir: string,
   data: string,

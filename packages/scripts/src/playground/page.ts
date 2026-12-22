@@ -7,6 +7,7 @@ import {
   mkdirSync,
   readFileSync,
   realpathSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs"
 import { basename, dirname, join, resolve } from "node:path"
@@ -302,7 +303,7 @@ export const removePage = (
   return { moved }
 }
 
-// Keeps a page, and when pages.jsonl lists a page of that name, removes it first so the new copy takes its name: the keep's checks run before the removal, and a keep that fails after it puts the old files back from the trash and the old line back in pages.jsonl. The path of the copy, or why it is refused.
+// Keeps a page, and when pages.jsonl lists a page of that name, removes it first so the new copy takes its name: the keep's checks run before the removal, and a removal or keep that fails after the first move puts the old files back from the trash, takes away what the keep wrote and lists the old page again. The path of the copy, or why it is refused.
 export const replacePage = (
   args: PageArgs,
   data: string,
@@ -310,28 +311,58 @@ export const replacePage = (
 ): { path: string } | { error: string } => {
   const checked = keepChecks(args, data)
   if ("error" in checked) return checked
+  const { name } = checked
   const keep = deps.keep ?? keepPage
   const folder = join(data, "previews")
-  if (!listedPages(folder).has(checked.name)) return keep(args, data, deps.now)
+  if (!listedPages(folder).has(name)) return keep(args, data, deps.now)
+  if (realOrSelf(dirname(resolve(args.file))) === realOrSelf(folder))
+    return {
+      error: `${args.file} is in the previews folder, which the replace empties first: pass a copy from outside it`,
+    }
   const old = readFileSync(join(folder, PAGES_FILE), "utf8")
     .split("\n")
-    .filter((line) => line.includes(JSON.stringify(checked.name)))
-    .findLast((line) => pageLine.safeParse(parseOrNull(line)).success)
-  const removed = removePage(checked.name, data, deps)
-  if ("error" in removed) return removed
-  try {
-    const kept = keep(args, data, deps.now)
-    if (!("error" in kept)) return kept
-    throw new Error(kept.error)
-  } catch (error) {
-    const stuck: string[] = []
-    for (const { file, id } of removed.moved) {
-      const back = restore(id, deps.roots)
-      if ("refused" in back) stuck.push(`playground rm --restore ${id} (${file})`)
+    .findLast((line) => {
+      const record = pageLine.safeParse(parseOrNull(line))
+      return record.success && record.data.file === name
+    })
+  const trashed: { file: string; id: string }[] = []
+  const move = deps.move ?? quarantine
+  const removed = removePage(name, data, {
+    ...deps,
+    move: (path, ...rest) => {
+      const done = move(path, ...rest)
+      if ("id" in done) trashed.push({ file: basename(path), id: done.id })
+      return done
+    },
+  })
+  let failure = "error" in removed ? removed.error : ""
+  if (!failure) {
+    try {
+      const kept = keep(args, data, deps.now)
+      if (!("error" in kept)) return kept
+      failure = kept.error
+    } catch (error) {
+      failure = (error as Error).message
     }
-    if (old) appendFileSync(join(folder, PAGES_FILE), `${old}\n`)
-    return {
-      error: `${(error as Error).message}; the old ${checked.name} was put back${stuck.length ? `, except: ${stuck.join(", ")}` : ""}`,
+    for (const file of [name, `${name.slice(0, -".html".length)}.txt`]) {
+      try {
+        unlinkSync(join(folder, file))
+      } catch {}
     }
+  }
+  const stuck: string[] = []
+  for (const { file, id } of trashed) {
+    if ("refused" in restore(id, deps.roots) && !existsSync(join(folder, file)))
+      stuck.push(`playground rm --restore ${id} (${file})`)
+  }
+  if (!listedPages(folder).has(name) && old) {
+    try {
+      appendFileSync(join(folder, PAGES_FILE), `${old}\n`)
+    } catch (error) {
+      stuck.push(`${name} is unlisted: pages.jsonl took no line (${(error as Error).message})`)
+    }
+  }
+  return {
+    error: `${failure}; the old ${name} was put back${stuck.length ? `, except: ${stuck.join(", ")}` : ""}`,
   }
 }
