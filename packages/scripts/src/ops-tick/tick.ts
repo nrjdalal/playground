@@ -952,8 +952,8 @@ export const shipDue = async (ctx: Context, lockRoot = lockRootOf()) => {
     if (!mark || mark.pr !== open.number) mark = { pr: open.number }
     if (!mark.opsAt) {
       const why = await dueBy(ctx, slug, open.head.sha, lockRoot)
-      const text = dueLine(open.number, why!)
-      if (why && (await ctx.send("ops", text, true))) mark.opsAt = isoSeconds(ctx.now)
+      if (why && (await ctx.send("ops", dueLine(open.number, why), true)))
+        mark.opsAt = isoSeconds(ctx.now)
     } else if (!mark.dispatcher && ctx.now.getTime() - Date.parse(mark.opsAt) >= SHIP_ESCALATE_MS)
       mark.dispatcher = await ctx.send("dispatcher", lateLine(open.number, mark.opsAt), true)
   }

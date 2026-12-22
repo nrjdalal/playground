@@ -5,7 +5,6 @@ import {
   dueLine,
   lateLine,
   MUST_WAKE,
-  MUST_WAKE_JOBS,
   mustWake,
   peerDownLine,
   quietRefusal,
@@ -49,12 +48,44 @@ describe("the must-wake list (PG-4173)", () => {
     expect(mustWake("ops-sweep.jsonl", "a cleanup carried")).toBe(false)
   })
 
-  test("each writer builds its line from the list's function or fills its listed queue", async () => {
-    expect(await source("packages/scripts/src/ops-tick/tick.ts")).toContain("dueLine(open.number")
-    expect(await source("packages/scripts/src/ops-tick/tick.ts")).toContain("lateLine(open.number")
-    expect(await source("packages/scripts/src/ops-tick/tick.ts")).toContain("relayDownLine(")
+  test("every queue the list names returns each of its lines, and a pattern on its example is refused", () => {
+    for (const e of MUST_WAKE.filter((x) => x.job)) {
+      expect(mustWake(`ops-${e.job}.jsonl`, e.example)).toBe(true)
+      expect(quietRefusal(new RegExp(e.example.slice(0, 20).replace(/[^\w ]/g, ".")))).toBeDefined()
+    }
+    for (const job of ["stuck", "unstick", "wa", "dm-watch", "ship", "mem-brake", "stuck-alert"])
+      expect(mustWake(`ops-${job}.jsonl`, "any other words")).toBe(true)
+    expect(mustWake("ops-up.jsonl", "ops-sweep was started again by up.py")).toBe(false)
+  })
+
+  test("a job that is down is refused to quiet, and a routine restart stays quiet", () => {
+    for (const pattern of [
+      /ops-down/,
+      /unhealthy/,
+      /not answered/,
+      /cannot start it/,
+      /supervisor exited/,
+    ])
+      expect(quietRefusal(pattern)).toBeDefined()
+    expect(quietRefusal(/started again/)).toBeUndefined()
+  })
+
+  test("each writer builds its line from the list's function, or still holds the words the list matches", async () => {
+    const tick = await source("packages/scripts/src/ops-tick/tick.ts")
+    for (const call of ["dueLine(open.number", "lateLine(open.number", "relayDownLine("])
+      expect(tick).toContain(call)
     expect(await source("packages/scripts/src/ops-peer-relay/relay.ts")).toContain("peerDownLine(")
     expect(await source("scripts/ops/run-slot.sh")).toContain('notify.sh" mem-brake')
-    expect(MUST_WAKE_JOBS).toContain("mem-brake")
+    expect(await source("packages/scripts/src/pr-merge/merge.ts")).toContain('sendAs("ops-ship")')
+    expect(await source("scripts/ops/dashboard/supervisor.sh")).toContain("DOWN dev")
+    expect(await source("scripts/ops/dashboard/run.sh")).toContain("supervisor exited")
+    expect(await source("scripts/ops/dashboard/run.sh")).toContain('notify.sh" stuck')
+    expect(await source("scripts/ops/unstick/run.py")).toContain("is still idle after")
+    expect(await source("scripts/ops/up.py")).toContain("has been unhealthy")
+    expect(await source("scripts/ops/up.py")).toContain("is down, and herdr cannot start it")
+    expect(await source("packages/scripts/src/ops-sweep/sweep.ts")).toContain("ops-down:")
+    expect(await source("packages/scripts/src/ops-tick/dashboard-watch.ts")).toContain(
+      "has not answered for",
+    )
   })
 })

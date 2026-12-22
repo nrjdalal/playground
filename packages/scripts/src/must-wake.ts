@@ -23,18 +23,6 @@ export const relayDownLine = (relay: boolean, moved: number, resume: string): st
 
 export const peerDownLine = (peer: string, why: string): string => `${peer}: down: ${why}`
 
-// Queues whose every line is one a manager must act on: the owner's own words, the stuck and failed sessions' alerts, the memory brake's holds (run-slot.sh's `notify.sh mem-brake`), the ship-now line to Ops (pr-merge's `sendAs("ops-ship")`) and the dashboard job's DOWN and ANOMALY results (supervisor.sh).
-export const MUST_WAKE_JOBS = [
-  "dashboard",
-  "dm-watch",
-  "mem-brake",
-  "ship",
-  "stuck",
-  "stuck-alert",
-  "unstick",
-  "wa",
-] as const
-
 type Entry = { example: string; id: string; job?: string; test?: RegExp }
 
 const stuck = {
@@ -76,6 +64,36 @@ export const MUST_WAKE: Entry[] = [
     example: "run-slot memory brake: w's run has outgrown the Mac",
     id: "memory brake",
     job: "mem-brake",
+  },
+  { example: "watch-stuck.py exited 1; retrying in 5 min", id: "stuck watch", job: "stuck" },
+  {
+    example:
+      "x-worker is still idle after an API-error stop (e), 10m in all; the resume line did not take.",
+    id: "unstick",
+    job: "unstick",
+  },
+  {
+    example:
+      "ops-sweep has been unhealthy (no beat) for 3 passes in a row; up.py is not bringing it back",
+    id: "job unhealthy",
+    test: /has been unhealthy/,
+  },
+  {
+    example: "ops-sweep is down, and herdr cannot start it: refused",
+    id: "job down",
+    test: /is down, and herdr cannot start it/,
+  },
+  { example: "ops-down:ops-sweep", id: "job down (sweep)", test: /ops-down:/ },
+  {
+    example: "The Dashboard has not answered for 5 minutes",
+    id: "dashboard silent",
+    test: /has not answered for/,
+  },
+  {
+    example: "supervisor exited; the dashboard may be down: restart run.sh",
+    id: "dashboard supervisor",
+    job: "dashboard",
+    test: /supervisor exited/,
   },
   {
     example: relayDownLine(true, 1, "the relay"),
