@@ -3,6 +3,7 @@ import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { shownWords } from "../../../../../api/hono/src/lib/dashboard/approved-words"
 import {
   answerOf,
   type Card,
@@ -205,14 +206,15 @@ describe("a card as WhatsApp shows it", () => {
   })
 
   test("an update asks nothing and has no rows", () => {
-    const card = cardOf(
-      ask({ kind: "update", title: "#1828 merged" }, { text: "CI is green", type: undefined }),
-      TERMS,
+    const update = ask(
+      { kind: "update", title: "#1828 merged" },
+      { text: "CI is green", type: undefined },
     )
-    expect(card).toEqual({
+    expect(cardOf(update, TERMS)).toEqual({
       poll: undefined,
       replies: "#i12 is an update: it asks nothing.",
       rows: [],
+      shown: shownWords(update),
       text: "#1828 merged\nCI is green\n#i12 is an update: it asks nothing.",
     })
   })

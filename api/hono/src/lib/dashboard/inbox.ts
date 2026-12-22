@@ -2270,10 +2270,12 @@ export async function answerItem(
           ...checked.answer,
           at,
           ...(via && { via }),
-          // WhatsApp does not say which version it showed, so its Approve keeps the words only of a card unchanged since its post
+          // a WhatsApp Approve that names no version keeps the words only of a card unchanged since its post, since it may have shown another
           ...(current.kind === "decision" &&
             checked.answer.choice === "approve" &&
-            (via !== "whatsapp" || current.updatedAt === current.createdAt) && {
+            (via !== "whatsapp" ||
+              input.seen !== undefined ||
+              current.updatedAt === current.createdAt) && {
               words: approvedWords(current),
             }),
         }
