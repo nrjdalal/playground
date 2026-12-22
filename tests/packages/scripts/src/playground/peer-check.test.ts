@@ -121,7 +121,20 @@ describe("peerChecks", () => {
   })
 })
 
+const MACHINE_ONLY = {
+  detail: "this machine only: PLAYGROUND_PEERS in .env adds a machine to sum",
+  name: "machines",
+  status: "ok" as const,
+}
+
 describe("peerLines", () => {
+  test("names the machines the System page sums: this one alone, or this one and each peer", async () => {
+    const data = folder()
+    expect(await peerLines(folder(), data, ok)).toEqual([MACHINE_ONLY])
+    const got = await peerLines(folder("PLAYGROUND_PEERS=spark-b=you@10.0.0.2\n"), data, ok)
+    expect(got[0]).toEqual({ detail: "sums this machine, spark-b", name: "machines", status: "ok" })
+  })
+
   const dirs: string[] = []
   afterAll(() => dirs.forEach((dir) => rmSync(dir, { force: true, recursive: true })))
   const folder = (env?: string) => {
@@ -138,7 +151,7 @@ describe("peerLines", () => {
     const data = folder()
     const names = (await peerLines(desk, data, ok)).map((c) => c.name)
     expect(names).toContain("peer spark-b github login")
-    expect(await peerLines(main, data, ok)).toEqual([])
+    expect(await peerLines(main, data, ok)).toEqual([MACHINE_ONLY])
   })
 
   test("a PLAYGROUND_PEERS that does not read is one MISSING line, never no line", async () => {
@@ -164,6 +177,6 @@ describe("peerLines", () => {
     const data = folder()
     const got = await peerOf(main, data, () => desk, ok)
     expect(got.map((c) => c.name)).toContain("peer spark-b github login")
-    expect(await peerOf(main, data, () => null, ok)).toEqual([])
+    expect(await peerOf(main, data, () => null, ok)).toEqual([MACHINE_ONLY])
   })
 })
