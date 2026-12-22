@@ -49,6 +49,7 @@ These lines hold when `__REPO__` is ZeroStarter's, beside the rest:
 - Before every ZeroStarter drive, run `bun <main checkout>/packages/scripts/src/loopback-check.ts --state-dir <state-dir>`, and stop the drive on its exit 1 until every listener is on 127.0.0.1; `<main checkout>/scripts/briefs/zerostarter-stack.md` holds the rest of that stack.
 - Sign the agent in from a page on the stack's web origin: submit a form that POSTs to `<api>/api/agents/sign-in-as`, then `wait --url "**/dashboard"`, on a dev stack and a production build alike (a production stack on plain `http://localhost:<port>` needs no portless). A cross-origin `fetch()` POST fails on the route's 302, and a proxy on another port is no trusted origin.
 - ZeroStarter's `/api/health` holds no `dashboard` field, so steps 2 and 3 read its `"message":"ok"` in place of `"dashboard":"fixture"`; start each recording on that page, since the home page rewrites the `session_data` cookie.
+- A docs-only drive starts the web alone, by the docs-only line in `<main checkout>/scripts/briefs/zerostarter-stack.md`: no API, database, container or portless, so the loopback check takes `--pid <the web's pid>` in place of `--state-dir <state-dir>`, steps 2 and 3 read a docs page's 200 in place of `/api/health`, and step 4 removes no container.
 - `bun run clean` deletes `node_modules` too, so run `bun install` again before a migrate or a build.
 - The route announcer's shadow-root text reads in a production build, so an announcer check needs no dev stack.
 
