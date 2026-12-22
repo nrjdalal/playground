@@ -77,7 +77,7 @@ The owner's yes to a visible change is an Inbox card, which the `preview` gate r
 The dispatcher posts the card, one for a PR or one for a batch: the PR's worker sends its shots to its lead, who sends them on.
 
 - An `ask` decision with `scope: "factory"`, its attachments each PR's shots before and after, at laptop and phone width, in light and in dark, on a fixture stack.
-  A card takes at most 20 attachments and no video, since a video is none of its kinds, so a card for two PRs holds one view of each: four pictures before and four after.
+  A card takes at most 20 attachments, and a video only as a gif (the `to-inbox` skill), so a card for two PRs holds one view of each: four pictures before and four after.
 - Its `text` gives each PR a line of its own holding that PR's link and the full sha its shots were taken at: `- https://github.com/<owner>/<repo>/pull/<n> at <sha>`.
 - Each go row reads `Merge #<n> as shown`, a batch's `Merge #<n>, #<n> as shown`; a batch may offer a second row for part of it.
 
