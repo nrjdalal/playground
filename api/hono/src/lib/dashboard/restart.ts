@@ -2,6 +2,7 @@ import { readFileSync, renameSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { spawnEnv } from "@packages/env/api-hono"
+import { readPin } from "@packages/settings"
 
 import { checkoutRoot, readsLive } from "@/lib/dashboard/fixture"
 import { unstickPath } from "@/lib/dashboard/unstick"
@@ -51,80 +52,23 @@ const text = (path: string): string => {
   }
 }
 
-// The words an exec line holds, split as Python's shlex.split does, since spawn.sh restore reads it that way: null where a quote never closes, which shlex refuses too.
-const shellWords = (line: string): string[] | null => {
-  const words: string[] = []
-  let word = ""
-  let seen = false
-  for (let at = 0; at < line.length;) {
-    const char = line[at]
-    if (char === " " || char === "\t") {
-      if (seen) words.push(word)
-      word = ""
-      seen = false
-      at++
-      continue
-    }
-    if (char === "'" || char === '"') {
-      const quote = char
-      let out = ""
-      let next = at + 1
-      while (next < line.length && line[next] !== quote) {
-        out +=
-          quote === '"' && line[next] === "\\" && next + 1 < line.length ? line[++next] : line[next]
-        next++
-      }
-      if (next >= line.length) return null
-      word += out
-      seen = true
-      at = next + 1
-      continue
-    }
-    if (char === "\\") {
-      word += line[at + 1]
-      seen = true
-      at += 2
-      continue
-    }
-    word += char
-    seen = true
-    at++
-  }
-  if (seen) words.push(word)
-  return words
-}
-
-const RESUME_KEYS = new Set(["--account", "--effort", "--model", "--pr"])
-
-// The pairs an exec line names after its session id, read as spawn.sh restore reads them: null where the line is not a resume restore runs, so a record of another shape adds nothing.
+// The pairs a resume record's exec line names after its session id: null where the line is not a resume restore runs, so a record of another shape adds nothing. spawn.sh writes the line with %q, so a folder may hold an escaped space, and a record whose flags do not read as pairs reads null too.
 const recordPairs = (name: string, data: string): Record<string, string> | null => {
   const exec = text(join(data, "resume", `${name}.sh`))
     .split("\n")
     .find((line) => line.startsWith("exec "))
-  const words = exec && shellWords(exec)
-  if (!words || words.length < 6) return null
-  const extras = words.slice(6)
-  const keys = extras.filter((_, at) => at % 2 === 0)
-  if (
-    extras.length % 2 !== 0 ||
-    !words[1].endsWith("/scripts/spawn.sh") ||
-    words[2] !== "resume" ||
-    words[3] !== name ||
-    new Set(keys).size !== keys.length ||
-    !keys.every((key) => RESUME_KEYS.has(key))
+  const tail = exec?.match(
+    /\/scripts\/spawn\.sh resume (\S+) (?:\\.|\S)+ \S+((?: --(?:account|effort|model|pr) [^\s\\'"]+)*)$/,
   )
-    return null
-  return Object.fromEntries(keys.map((key, at) => [key, extras[at * 2 + 1]]))
+  if (tail?.[1] !== name) return null
+  const pairs = [...tail[2]!.matchAll(/ (--\S+) (\S+)/g)].map(([, key, value]) => [key!, value!])
+  return new Set(pairs.map(([key]) => key)).size === pairs.length ? Object.fromEntries(pairs) : null
 }
 
-// What a resume may add beside the pin spawn.sh keeps at <data>/backends/<name>: --model on the Claude backend alone, since spawn.sh refuses one beside a glm or a local pin (scripts/spawn.sh:2153 and 2154), and neither on a codex pin, which runs on the model its own CODEX_HOME names (scripts/spawn.sh:2049).
+// What a resume may add beside the pin spawn.sh keeps at <data>/backends/<name>: a glm or a local pin refuses a --model, since its launch maps every model itself, and a codex pin refuses both flags, running on the model its own CODEX_HOME names.
 const pinCarries = (name: string, data: string): { effort: boolean; model: boolean } => {
-  const pin = text(join(data, "backends", name))
-    .trim()
-    .split(/\s+/)
-    .join(" ")
-  if (pin === "codex openai") return { effort: false, model: false }
-  return { effort: true, model: ["", "claude", "claude-code claude"].includes(pin) }
+  const pin = readPin(text(join(data, "backends", name)))
+  return { effort: pin?.harness !== "codex", model: !pin || pin.backend === "claude" }
 }
 
 // The model and the effort a session's resume record names, so a Restart brings it back the way its last start ran it: none where no record reads, a checker its effort alone, since spawn.sh runs one on models.checker and refuses any other --model, and a session on another backend what its pin refuses.
@@ -209,7 +153,6 @@ export async function restartSession(
     return { status: "restarted" }
   }
   if (!root) return { detail: "this API has no checkout to restart it from", status: "refused" }
-  // The close ends the record with its pane, so the model and the effort it names are read before it
   const flags = resumeFlags(session.name, { checker, data })
   for (const argv of restartArgv(root, { ...session, ...flags })) {
     const result = await runCommand(argv)
