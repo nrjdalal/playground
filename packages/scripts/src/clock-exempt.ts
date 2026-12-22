@@ -5,7 +5,7 @@ export const CLOCK_EXEMPT: [pattern: string, reason: string][] = [
   ["tests/api/hono/src/lib/dashboard/inbox-attachments.test.ts", "sweeps by a file's mtime"],
   ["tests/extensions/slack/skills/slack/scripts/send.test.ts", "takes a lock by its file's mtime"],
   ["tests/packages/scripts/src/hook-differential.test.ts", "reads transcripts by their mtime"],
-  ["tests/packages/scripts/src/model-night/flag.test.ts", "runs flag.ts as a child"],
+  ["tests/packages/scripts/src/leases/cli.test.ts", "runs cli.ts as a child"],
   ["tests/packages/scripts/src/pr-merge/freeze-cli.test.ts", "runs ship:freeze as a child"],
   ["tests/scripts/ops/run-slot*.test.ts", "runs run-slot.sh as a child"],
   ["tests/scripts/ops/unstick/run.test.ts", "runs ops-unstick's Python as a child"],

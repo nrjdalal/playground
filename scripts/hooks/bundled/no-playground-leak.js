@@ -365,7 +365,7 @@ var NUMBER_FORMAT_RANGES = /* @__PURE__ */ (() => ({
   safeint: [Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER],
   int32: [-2147483648, 2147483647],
   uint32: [0, 4294967295],
-  float32: [-340282346638528860000000000000000000000, 340282346638528860000000000000000000000],
+  float32: [-3.4028234663852886e38, 3.4028234663852886e38],
   float64: [-Number.MAX_VALUE, Number.MAX_VALUE]
 }))();
 var BIGINT_FORMAT_RANGES = {
@@ -615,6 +615,7 @@ function own(inst, key, value, enumerable = true) {
 function hide(inst, key, value) {
   return own(inst, key, value, false);
 }
+// @__NO_SIDE_EFFECTS__
 function derived(computes, table) {
   for (const key in computes) {
     const compute = computes[key];
@@ -736,6 +737,7 @@ function newError(Definition) {
   }
   return new Definition;
 }
+// @__NO_SIDE_EFFECTS__
 function $constructor(name, initializer, proto, params) {
   const zodProto = {};
   function Internals(def) {
@@ -3512,9 +3514,11 @@ function snapshotChecks(def) {
     def.checks = [...def.checks];
   return def;
 }
+// @__NO_SIDE_EFFECTS__
 function _string(Class, params) {
   return new Class(snapshotChecks({ type: "string", ...normalizeParams(params) }));
 }
+// @__NO_SIDE_EFFECTS__
 function _email(Class, params) {
   return new Class({
     type: "string",
@@ -3524,6 +3528,7 @@ function _email(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _guid(Class, params) {
   return new Class({
     type: "string",
@@ -3533,6 +3538,7 @@ function _guid(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _uuid(Class, params) {
   return new Class({
     type: "string",
@@ -3542,6 +3548,7 @@ function _uuid(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _uuidv4(Class, params) {
   return new Class({
     type: "string",
@@ -3552,6 +3559,7 @@ function _uuidv4(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _uuidv6(Class, params) {
   return new Class({
     type: "string",
@@ -3562,6 +3570,7 @@ function _uuidv6(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _uuidv7(Class, params) {
   return new Class({
     type: "string",
@@ -3572,6 +3581,7 @@ function _uuidv7(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _url(Class, params) {
   return new Class({
     type: "string",
@@ -3581,6 +3591,7 @@ function _url(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _emoji2(Class, params) {
   return new Class({
     type: "string",
@@ -3590,6 +3601,7 @@ function _emoji2(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _nanoid(Class, params) {
   return new Class({
     type: "string",
@@ -3599,6 +3611,7 @@ function _nanoid(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _cuid(Class, params) {
   return new Class({
     type: "string",
@@ -3608,6 +3621,7 @@ function _cuid(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _cuid2(Class, params) {
   return new Class({
     type: "string",
@@ -3617,6 +3631,7 @@ function _cuid2(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _ulid(Class, params) {
   return new Class({
     type: "string",
@@ -3626,6 +3641,7 @@ function _ulid(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _xid(Class, params) {
   return new Class({
     type: "string",
@@ -3635,6 +3651,7 @@ function _xid(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _ksuid(Class, params) {
   return new Class({
     type: "string",
@@ -3644,6 +3661,7 @@ function _ksuid(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _ipv4(Class, params) {
   return new Class({
     type: "string",
@@ -3653,6 +3671,7 @@ function _ipv4(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _ipv6(Class, params) {
   return new Class({
     type: "string",
@@ -3662,6 +3681,7 @@ function _ipv6(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _cidrv4(Class, params) {
   return new Class({
     type: "string",
@@ -3671,6 +3691,7 @@ function _cidrv4(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _cidrv6(Class, params) {
   return new Class({
     type: "string",
@@ -3680,6 +3701,7 @@ function _cidrv6(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _base64(Class, params) {
   return new Class({
     type: "string",
@@ -3689,6 +3711,7 @@ function _base64(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _base64url(Class, params) {
   return new Class({
     type: "string",
@@ -3698,6 +3721,7 @@ function _base64url(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _e164(Class, params) {
   return new Class({
     type: "string",
@@ -3707,6 +3731,7 @@ function _e164(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _jwt(Class, params) {
   return new Class({
     type: "string",
@@ -3716,6 +3741,7 @@ function _jwt(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _isoDateTime(Class, params) {
   return new Class({
     type: "string",
@@ -3727,6 +3753,7 @@ function _isoDateTime(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _isoDate(Class, params) {
   return new Class({
     type: "string",
@@ -3735,6 +3762,7 @@ function _isoDate(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _isoTime(Class, params) {
   return new Class({
     type: "string",
@@ -3744,6 +3772,7 @@ function _isoTime(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _isoDuration(Class, params) {
   return new Class({
     type: "string",
@@ -3752,9 +3781,11 @@ function _isoDuration(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _number(Class, params) {
   return new Class(snapshotChecks({ type: "number", checks: [], ...normalizeParams(params) }));
 }
+// @__NO_SIDE_EFFECTS__
 function _int(Class, params) {
   return new Class({
     type: "number",
@@ -3764,23 +3795,27 @@ function _int(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _boolean(Class, params) {
   return new Class({
     type: "boolean",
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _unknown(Class) {
   return new Class({
     type: "unknown"
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _never(Class, params) {
   return new Class({
     type: "never",
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _lt(value, params) {
   return new $ZodCheckLessThan({
     check: "less_than",
@@ -3789,6 +3824,7 @@ function _lt(value, params) {
     inclusive: false
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _lte(value, params) {
   return new $ZodCheckLessThan({
     check: "less_than",
@@ -3797,6 +3833,7 @@ function _lte(value, params) {
     inclusive: true
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _gt(value, params) {
   return new $ZodCheckGreaterThan({
     check: "greater_than",
@@ -3805,6 +3842,7 @@ function _gt(value, params) {
     inclusive: false
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _gte(value, params) {
   return new $ZodCheckGreaterThan({
     check: "greater_than",
@@ -3813,6 +3851,7 @@ function _gte(value, params) {
     inclusive: true
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _multipleOf(value, params) {
   return new $ZodCheckMultipleOf({
     check: "multiple_of",
@@ -3820,6 +3859,7 @@ function _multipleOf(value, params) {
     value
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _maxLength(maximum, params) {
   const ch = new $ZodCheckMaxLength({
     check: "max_length",
@@ -3828,6 +3868,7 @@ function _maxLength(maximum, params) {
   });
   return ch;
 }
+// @__NO_SIDE_EFFECTS__
 function _minLength(minimum, params) {
   return new $ZodCheckMinLength({
     check: "min_length",
@@ -3835,6 +3876,7 @@ function _minLength(minimum, params) {
     minimum
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _length(length, params) {
   return new $ZodCheckLengthEquals({
     check: "length_equals",
@@ -3842,6 +3884,7 @@ function _length(length, params) {
     length
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _regex(pattern, params) {
   return new $ZodCheckRegex({
     check: "string_format",
@@ -3850,6 +3893,7 @@ function _regex(pattern, params) {
     pattern
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _lowercase(params) {
   return new $ZodCheckLowerCase({
     check: "string_format",
@@ -3857,6 +3901,7 @@ function _lowercase(params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _uppercase(params) {
   return new $ZodCheckUpperCase({
     check: "string_format",
@@ -3864,6 +3909,7 @@ function _uppercase(params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _includes(includes, params) {
   return new $ZodCheckIncludes({
     check: "string_format",
@@ -3872,6 +3918,7 @@ function _includes(includes, params) {
     includes
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _startsWith(prefix, params) {
   return new $ZodCheckStartsWith({
     check: "string_format",
@@ -3880,6 +3927,7 @@ function _startsWith(prefix, params) {
     prefix
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _endsWith(suffix, params) {
   return new $ZodCheckEndsWith({
     check: "string_format",
@@ -3888,27 +3936,34 @@ function _endsWith(suffix, params) {
     suffix
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _overwrite(tx) {
   return new $ZodCheckOverwrite({
     check: "overwrite",
     tx
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _normalize(form) {
   return _overwrite((input) => input.normalize(form));
 }
+// @__NO_SIDE_EFFECTS__
 function _trim() {
   return _overwrite((input) => input.trim());
 }
+// @__NO_SIDE_EFFECTS__
 function _toLowerCase() {
   return _overwrite((input) => input.toLowerCase());
 }
+// @__NO_SIDE_EFFECTS__
 function _toUpperCase() {
   return _overwrite((input) => input.toUpperCase());
 }
+// @__NO_SIDE_EFFECTS__
 function _slugify() {
   return _overwrite((input) => slugify(input));
 }
+// @__NO_SIDE_EFFECTS__
 function _array(Class, element, params) {
   return new Class({
     type: "array",
@@ -3916,6 +3971,7 @@ function _array(Class, element, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _refine(Class, fn, _params) {
   const schema = new Class({
     type: "custom",
@@ -3925,6 +3981,7 @@ function _refine(Class, fn, _params) {
   });
   return schema;
 }
+// @__NO_SIDE_EFFECTS__
 function _superRefine(fn, params) {
   const ch = _check((payload) => {
     payload.addIssue = (issue2) => {
@@ -3946,6 +4003,7 @@ function _superRefine(fn, params) {
   }, params);
   return ch;
 }
+// @__NO_SIDE_EFFECTS__
 function _check(fn, params) {
   const ch = new $ZodCheck({
     check: "custom",
@@ -4802,7 +4860,7 @@ var intersectionProcessor = (schema, ctx, json, params) => {
     ...params,
     path: [...params.path, "allOf", 1]
   });
-  const isSimpleIntersection = (val) => ("allOf" in val) && Object.keys(val).length === 1;
+  const isSimpleIntersection = (val) => "allOf" in val && Object.keys(val).length === 1;
   const allOf = [
     ...isSimpleIntersection(a) ? a.allOf : [a],
     ...isSimpleIntersection(b) ? b.allOf : [b]
@@ -4933,7 +4991,7 @@ var nonoptionalProcessor = (schema, ctx, _json, params) => {
   const seen = ctx.seen.get(schema);
   seen.ref = def.innerType;
 };
-var UNREPRESENTABLE_DEFAULT = Symbol();
+var UNREPRESENTABLE_DEFAULT = /* @__PURE__ */ Symbol();
 function serializeDefaultValue(value, schema, ctx, json, params) {
   let unrepresentable = false;
   const serialized = JSON.stringify(value, (_, val) => {
@@ -6027,7 +6085,7 @@ var defineSettings = (defined) => {
       aliases.set(alias, key);
   }
   return {
-    get: (settings, key) => (key in settings.values) ? settings.values[key] : defined[key].default
+    get: (settings, key) => key in settings.values ? settings.values[key] : defined[key].default
   };
 };
 var extLinkSchema = string2().regex(/^(?:\*|[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38})$/, "a link is a GitHub org, lowercase, or * for every repo");
@@ -8782,7 +8840,7 @@ function bind(commands, k, env, unbind) {
     return;
   const value = close ? loopWord(cmd) : undefined;
   const held = close ? heldKnown(env) : {};
-  const prior = names.flatMap((name) => (name in held) ? [[name, held[name]]] : []);
+  const prior = names.flatMap((name) => name in held ? [[name, held[name]]] : []);
   for (const name of names)
     setVar(env.vars, name, value ?? unknown2("a value a builtin gives"));
   if (!close)
@@ -10387,8 +10445,8 @@ var JOBS = {
     schedule: { every: 60 }
   }),
   "ops-ext-sync": terminal("ops-ext-sync", bunJob("ops-ext-sync"), {
-    description: "Syncs each extension with its private repository at 02:30, pushed only after a clean secrets scan.",
-    schedule: { every: 86400 }
+    description: "Syncs each extension with its private repository, pushed only after a clean secrets scan, then on each peer: within 5 minutes of a change, and at 02:30.",
+    schedule: { every: 300 }
   }),
   "ops-flow": launchd("ops-flow", {
     description: "Tells the leads when a session holds a run slot over 15 minutes, or a model slot over 120.",
@@ -10401,6 +10459,10 @@ var JOBS = {
   "ops-keep-awake": terminal("ops-keep-awake", `${bunJob("ops-keep-awake")} --data {data}`, {
     description: "Keeps an idle Mac from sleeping, so the ops jobs and the WhatsApp link run on, with caffeinate as its one child; macOS alone.",
     enabled: true,
+    schedule: { always: true }
+  }),
+  "ops-mac-tunnel": terminal("ops-mac-tunnel", `${bunJob("ops-mac-tunnel")} --data {data}`, {
+    description: "Holds a reverse ssh tunnel that brings the Dashboard's web and API to another machine's loopback, loopback at both ends.",
     schedule: { always: true }
   }),
   "ops-machine": terminal("ops-machine", `${bunJob("ops-machine")} --data {data}`, {
@@ -10583,12 +10645,13 @@ var harnessSettings = defineSettings({
 var id = string2().regex(/^[a-z0-9][a-z0-9.-]*$/, "a model id, such as claude-opus-5-5");
 var modelSettings = defineSettings({
   "models.checker": {
-    default: "claude-opus-5-5",
+    default: "claude-opus-5-6",
     description: "The Claude model a reviewer or a tester runs on, and the one --model it takes, since its verdict gates a merge.",
     schema: id
   },
   "models.claude": {
     default: [
+      "claude-opus-5-6",
       "claude-opus-5-5",
       "claude-fable-5-2",
       "claude-fable-5-1",
@@ -10599,7 +10662,7 @@ var modelSettings = defineSettings({
     schema: array(id).min(1)
   },
   "models.default": {
-    default: "claude-opus-5-5",
+    default: "claude-opus-5-6",
     description: "The Claude model a session runs on when its start names no --model.",
     schema: id
   },
@@ -10628,7 +10691,7 @@ var liveSettings = defineSettings({
   }
 });
 // packages/settings/src/local-models.ts
-var folder2 = string2().regex(/^[a-z0-9][a-z0-9.-]*$/, "a model folder under ~/models, such as ornith-1.5-35b-a3b-nvfp4");
+var folder2 = string2().regex(/^[a-z0-9][a-z0-9.-]*$/, "a model folder under ~/models, such as qwen4-35b-a3b-nvfp4-redhat");
 var figures = strictObject({
   cap: number2().gt(0).max(0.95),
   kvKiBPerToken: number2().positive(),
@@ -10692,6 +10755,12 @@ var localModelSettings = defineSettings({
         kvKiBPerToken: 12.77,
         overheadGiB: 6.65,
         weightsGiB: 21.86
+      },
+      "qwen4-35b-a3b-nvfp4-redhat": {
+        cap: 0.7,
+        kvKiBPerToken: 15.9,
+        overheadGiB: 26.2,
+        weightsGiB: 22.68
       }
     },
     description: "Each model folder's sizing figures: cap (its measured working share), weightsGiB, overheadGiB and kvKiBPerToken; a model with no row here is refused.",
@@ -10732,16 +10801,27 @@ var pathsSettings = defineSettings({
 // packages/settings/src/pr-board.ts
 var repo2 = string2().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/, "a repo as owner/name");
 var pr = string2().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+#\d+$/, "a PR as owner/name#number");
+var repoOrPr = string2().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+(#\d+)?$/, "a repo as owner/name, or a PR as owner/name#number");
 var prBoardSettings = defineSettings({
   "prBoard.card": {
     default: "",
     description: "The Inbox card the pr-board skill edits in place with the board; empty, its render prints the board and edits nothing.",
     schema: union([literal(""), uuid2()])
   },
+  "prBoard.hide": {
+    default: [],
+    description: "Repos as owner/name whose group, rows and merges the board's card leaves out; the fetch still reads and tracks their PRs.",
+    schema: array(repo2)
+  },
   "prBoard.later": {
     default: [],
     description: "PRs the board lists under later with \uD83D\uDCA4, as owner/name#number, out of the ready line and the ETA lines.",
     schema: array(pr)
+  },
+  "prBoard.manual": {
+    default: [],
+    description: "Repos as owner/name whose merges wait on the owner's word, tagged (manual) on the board while every other repo reads (agentic), and single PRs as owner/name#number marked (manual) in an agentic repo; a listed draft whose gates all pass shows as ready.",
+    schema: array(repoOrPr)
   },
   "prBoard.never": {
     default: [],
@@ -10757,6 +10837,19 @@ var prBoardSettings = defineSettings({
     default: [],
     description: "The repos the board lists first, in this order, with every author's open PR, whose rows wait on a review and a tester and whose merges and ships the notes name; the gh account's own PRs in other repos follow.",
     schema: array(repo2)
+  }
+});
+// packages/settings/src/reviewers.ts
+var reviewerSettings = defineSettings({
+  "github.reviewerRepos": {
+    default: [],
+    description: "Repos of other owners, as owner/name, on which a login in github.reviewers counts as it does on every repo the gh account owns. A guard key, set by the owner alone.",
+    schema: array(string2().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/, "a repo as owner/name"))
+  },
+  "github.reviewers": {
+    default: [],
+    description: "GitHub logins, besides the gh account's own, whose verdict headers count on every repo the gh account owns and the repos in github.reviewerRepos, where a reviewer's or tester's start posts as one. A guard key, set by the owner alone.",
+    schema: array(string2().regex(/^[A-Za-z0-9-]+$/, "a GitHub login"))
   }
 });
 // packages/settings/src/rules.ts
@@ -11308,7 +11401,7 @@ var MERGE_TAKES = new Set([
   "--subject"
 ]);
 var MERGE_FIX = "Land it with bun run pr:merge <n>, or let merge-on-ready land it.";
-var READY_FIX = 'Mark it ready with bun run --cwd "$PLAYGROUND_REPO" pr:ready <n> -R <owner/repo>, which marks it only once every review thread is resolved and, where the base branch holds .coderabbit.yaml, CodeRabbit has reviewed the head.';
+var READY_FIX = 'Mark it ready with bun run --cwd "$PLAYGROUND_REPO" pr:ready <n> -R <owner/repo>, which marks it only once every review thread is resolved.';
 var READY_PASSES = new Set(["--help", "--undo", "-h"]);
 var readyPasses = (rest) => {
   const end = rest.findIndex((w) => w.value === "--");
@@ -11357,6 +11450,9 @@ var MUTATIONS = new Set([
 var ADD_ROUTE = "To allow it, a PR adds its line to that list, and the line goes to your lead as a gated line for the dispatcher's ruling.";
 var XARGS_WORD_FIX = "xargs may add words past the call, such as -X DELETE with fields, so its method is one the hook cannot read. Put the replace string inside the endpoint, as xargs -I{} gh api repos/<owner>/<repo>/pulls/{}, where it adds no word, or call gh api once per line in a shell loop, as while read n; do gh api repos/<owner>/<repo>/pulls/$n; done < list.";
 var CONTENTS_FIX = "Commit to that repository only from a local clone, committed and signed as the owner there, and push it with git push.";
+var UNSIGNED = /^(?:contents\/.|git\/(?:blobs|commits|trees)$|git\/refs(?:\/.+)?$)/i;
+var unsignedApi = (tail, method) => !UNSIGNED.test(tail) || method === "DELETE" && /^git\/refs\/./i.test(tail) ? undefined : /^contents\//i.test(tail) ? "contents API" : "git-data API";
+var unsignedWhy = (api, place, may) => api === "contents API" ? `it ${may ? "may commit" : "commits"} to ${place} through GitHub's contents API, which writes the commit under the token account's email and signs it with no key of the owner's. ${CONTENTS_FIX}` : `it ${may ? "may write" : "writes"} git data to ${place} through GitHub's git-data API, whose commits GitHub writes under the token account's email and signs with no key of the owner's. ${CONTENTS_FIX}`;
 var METHOD_FIX = "Type the method as a word of its own, as -X POST, and the list judges it.";
 var RUNNERS2 = new Set(["op", "uv"]);
 var NAMERS = new Set(["egrep", "fgrep", "grep", "wc"]);
@@ -11421,6 +11517,8 @@ function judgeTool(tool, input, factory) {
   const repos = [
     typeof owner === "string" && typeof repo === "string" ? { owner, repo } : undefined
   ];
+  if (FILE_TOOLS.has(name) && factory && !named(repos[0], factory))
+    return `no-protected-push hook refuses ${tool}: it commits to ${repos[0] ? `${repos[0].owner}/${repos[0].repo}` : "a repository the hook cannot read, which may be one other than the factory's,"} through GitHub's API, which writes the commit under the token account's email and signs it with no key of the owner's. ${CONTENTS_FIX}`;
   if (!mayBe(repos, factory))
     return;
   const place = factory || "the factory's repository";
@@ -11778,6 +11876,10 @@ async function judgeApi(rest, cmd, parsed, env, factory, settled, fed, inputsJud
   }).branch;
   const owned = [endpoint, ...request.fields.map((f) => f.text)].some((t) => OWNED.test(t.value));
   const repos = owned ? GH_DEFAULT(env, parsed.local) : [];
+  const factoryMay = repos.some((repo) => {
+    const at = REPO_PATH.exec(routed(apiPath(filled2(endpoint, repo, branch).value)).path);
+    return !at || mayBe([marked(at[1] + at[2]) ? undefined : { owner: at[1], repo: at[2] }], factory);
+  });
   for (const repo of repos.length > 0 ? repos : [undefined]) {
     const typed = apiPath(filled2(endpoint, repo, branch).value);
     const { dotted, path: at } = routed(typed);
@@ -11787,8 +11889,9 @@ async function judgeApi(rest, cmd, parsed, env, factory, settled, fed, inputsJud
     if (/^repositories\//i.test(at))
       return `no-protected-push hook refuses this gh api ${call}: repositories/<id>/ names a repository by its id, which the hook cannot place, so it may write main or canary of ${place}. Spell it as repos/<owner>/<repo>/.`;
     const m = REPO_PATH.exec(at);
-    if (m && !mayHit(m) && /^contents\/./i.test(m[3] ?? ""))
-      return `no-protected-push hook refuses this gh api ${methodUnread ? "call, whose method it cannot read," : call}: it commits to ${m[1]}/${m[2]} through GitHub's contents API, which writes the commit under the token account's email and signs it with no key of the owner's. ${CONTENTS_FIX}`;
+    const unsigned = m && !mayHit(m) && !factoryMay ? unsignedApi(m[3] ?? "", method) : undefined;
+    if (unsigned)
+      return `no-protected-push hook refuses this gh api ${methodUnread ? "call, whose method it cannot read," : call}: ${unsignedWhy(unsigned, `${m[1]}/${m[2]}`, !sure)}`;
     if (!mayHit(m))
       continue;
     const tail = m[3] ?? "";
@@ -11802,6 +11905,35 @@ async function judgeApi(rest, cmd, parsed, env, factory, settled, fed, inputsJud
       continue;
     if (!sure || !API_WRITES.some(([verb, shape]) => verb === method && shape.test(tail)))
       return `no-protected-push hook refuses this gh api ${call}: ${sure ? method : "a write, whose method it cannot read,"} to ${tail ? `${tail} of ${place}` : place} is not on the hook's list of gh api writes (API_WRITES in scripts/hooks/no-protected-push.ts). ${sure ? ADD_ROUTE : adds ? XARGS_WORD_FIX : METHOD_FIX}`;
+  }
+}
+function judgeCurl(args, factory) {
+  if (!factory)
+    return;
+  const { flags, positionals } = parseFlags(args, CURL_TAKES);
+  const has = (...names) => flags.some((f) => names.includes(f.name));
+  const given = flags.findLast((f) => f.name === "-X" || f.name === "--request")?.value;
+  const unread = !!given && unreadable(given);
+  const sends = flags.some((f) => /^(?:-d|--data(?:-[a-z]+)?|--json|-F|--form(?:-string)?)$/.test(f.name));
+  const method = unread ? "POST" : given ? given.value.toUpperCase() : has("-T", "--upload-file") ? "PUT" : has("-I", "--head") ? "HEAD" : sends && !has("-G", "--get") ? "POST" : "GET";
+  if (method === "GET" || method === "HEAD")
+    return;
+  const call = unread ? "curl call, whose method it cannot read," : `curl ${method} call`;
+  const globs = !has("-g", "--globoff");
+  for (const url of curlUrls(flags, positionals)) {
+    const host = /^(?:https?:\/\/)?(?:[^/@]*@)?api\.github\.com\.?(?::\d+)?(\/.*)?$/i.exec(url.value);
+    if (!host)
+      continue;
+    const raw = host[1] ?? "";
+    const glob = globs && /[{}[\]]/.test(raw);
+    if (marked(raw) || glob)
+      return `no-protected-push hook refuses this ${call}: its path on GitHub's API ${glob ? "holds a glob curl expands" : "is built at run time"}, so it may write a repository other than the factory's through the contents or git-data API, whose commits GitHub writes under the token account's email and signs with no key of the owner's. ${CONTENTS_FIX}`;
+    const m = REPO_PATH.exec(routed(apiPath(raw)).path);
+    if (!m || named({ owner: m[1], repo: m[2] }, factory))
+      continue;
+    const api = unsignedApi(m[3] ?? "", method);
+    if (api)
+      return `no-protected-push hook refuses this ${call}: ${unsignedWhy(api, `${m[1]}/${m[2]}`, unread)}`;
   }
 }
 var isPush = (args) => gitCommand(args).sub?.value === "push";
@@ -11886,6 +12018,11 @@ async function inspect(raw, environment, checkout) {
         }
       }
     }
+    if (name === "curl") {
+      const verdict = judgeCurl(args, factory);
+      if (verdict)
+        return verdict;
+    }
     let gitArgs;
     if (name === "git")
       gitArgs = args;
@@ -11916,7 +12053,7 @@ async function check2(raw, environment = process.env, checkout) {
   try {
     verdict = await inspect(raw, environment, checkout);
   } catch (error) {
-    if (!/push|merge|\bready\b|refs|contents|graphql|_file|\bgh\b[\s\S]*?\bapi\b/i.test(raw))
+    if (!/push|merge|\bready\b|refs|contents|graphql|_file|\bcurl\b|\bgh\b[\s\S]*?\bapi\b/i.test(raw))
       return;
     return `no-protected-push hook could not read this call (${error}), which names a route onto main or canary, so it refuses it. ${FIX}`;
   }
@@ -13738,10 +13875,10 @@ function gatedCurl(urls) {
   });
   if (!writes)
     return;
-  const broken = gates.find((g) => ("broken" in g));
+  const broken = gates.find((g) => "broken" in g);
   if (broken && "broken" in broken)
     return brokenGate("curl", broken);
-  const paths = gates.flatMap((g) => ("path" in g) ? [`${g.org}'s ${g.path}`] : []);
+  const paths = gates.flatMap((g) => "path" in g ? [`${g.org}'s ${g.path}`] : []);
   return `no-playground-leak hook refused curl to Slack's API: an org gates its Slack sends (slack.gatedSends), so a Slack write goes through ${paths.join(" or ")}, and curl passes only a read method on /api/. Send it through that path.`;
 }
 function strings(node) {

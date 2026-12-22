@@ -46,7 +46,7 @@ export const extGit = (
   args: string[],
   env: Record<string, string> = {},
   opts: { raw?: boolean } = {},
-): { code: number; err: string; out: string } => {
+): { code: number | null; err: string; out: string } => {
   const clean = Object.fromEntries(
     Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")),
   )

@@ -13,6 +13,8 @@ import {
 
 const SHA = "0123456789abcdef0123456789abcdef01234567"
 const CLONE = "~/code/playground"
+const ROOT = "~/.playground/extensions"
+const POLICY = `${ROOT}/policy.json`
 const dir = mkdtempSync(join(tmpdir(), "peer-sync-"))
 afterAll(() => rmSync(dir, { force: true, recursive: true }))
 
@@ -140,6 +142,8 @@ describe("syncPeers", () => {
     expect(calls).toEqual([
       [...SSH, "you@10.0.0.2", "git", "-C", CLONE, "status", "--porcelain", "--branch"],
       [...SSH, "you@10.0.0.2", "git", "-C", CLONE, "worktree", "list", "--porcelain"],
+      [...SSH, "you@10.0.0.2", "test", "-d", ROOT],
+      [...SSH, "you@10.0.0.2", "test", "-f", POLICY],
       [...SSH, "you@10.0.0.2", "git", "-C", CLONE, "fetch", "-q", "origin", "--tags"],
       [
         ...SSH,
@@ -174,7 +178,7 @@ describe("syncPeers", () => {
   test("a clone a sync left on a detached HEAD moves again", async () => {
     const { calls, run } = stubSsh({ status: { out: "## HEAD (no branch)\n" } })
     expect(await sync(ONE, run)).toEqual(["peer spark-b: at 0123456"])
-    expect(calls).toHaveLength(6)
+    expect(calls).toHaveLength(8)
   })
 
   test("a clone with local changes is left as it is: the read alone, never a fetch, checkout or reset", async () => {
@@ -194,14 +198,43 @@ describe("syncPeers", () => {
     expect(await sync(ONE, run)).toEqual([
       "peer spark-b: commits of its own at fedcba9, left as it is",
     ])
-    expect(calls).toHaveLength(4)
+    expect(calls).toHaveLength(6)
     expect(calls.flat()).not.toContain("checkout")
     expect(calls.flat()).not.toContain("install")
     const failed = stubSsh({ "rev-list": { code: 128, out: "fatal: bad revision 'HEAD'\n" } })
     expect(await sync(ONE, failed.run)).toEqual([
       "peer spark-b: commit read failed: fatal: bad revision 'HEAD'",
     ])
-    expect(failed.calls).toHaveLength(4)
+    expect(failed.calls).toHaveLength(6)
+  })
+
+  test("a peer with no extensions root, or a root with no policy.json, keeps its clone where it is, and the line names which is missing", async () => {
+    const stub = (missingWord: string) => {
+      const calls: string[][] = []
+      const run: PeerRun = async (argv) => {
+        calls.push(argv)
+        if (argv.includes("status")) return { code: 0, out: "## main...origin/main\n" }
+        if (argv.includes("worktree"))
+          return { code: 0, out: "worktree /home/you/code/playground\n\n" }
+        return { code: argv.includes(missingWord) ? 1 : 0, out: "" }
+      }
+      return { calls, run }
+    }
+    const noRoot = stub(ROOT)
+    expect(await sync(ONE, noRoot.run)).toEqual([
+      `peer spark-b: no extensions root (${ROOT}), so every guard there would refuse a call once the clone moves: run playground owner-run ext-init --on spark-b first, clone left as it is`,
+    ])
+    expect(noRoot.calls).toHaveLength(3)
+    const noPolicy = stub(POLICY)
+    expect(await sync(ONE, noPolicy.run)).toEqual([
+      `peer spark-b: the extensions root holds no policy.json (${POLICY}), so every guard there would refuse a call once the clone moves: run playground owner-run ext-init --on spark-b first, clone left as it is`,
+    ])
+    expect(noPolicy.calls).toHaveLength(4)
+    for (const { calls } of [noRoot, noPolicy]) {
+      expect(calls.flat()).not.toContain("fetch")
+      expect(calls.flat()).not.toContain("checkout")
+      expect(calls.flat()).not.toContain("install")
+    }
   })
 
   test("a clone on another branch is left as it is", async () => {
@@ -270,7 +303,7 @@ describe("syncPeers", () => {
       },
     })
     expect(await sync(ONE, run)).toEqual(["peer spark-b: at 0123456"])
-    expect(calls).toHaveLength(6)
+    expect(calls).toHaveLength(8)
   })
 
   test("a peer ssh cannot reach prints why, and the next peer still moves", async () => {
@@ -292,7 +325,7 @@ describe("syncPeers", () => {
     expect(await sync(ONE, run)).toEqual([
       "peer spark-b: fetch failed: fatal: unable to access 'https://github.com/'",
     ])
-    expect(calls).toHaveLength(3)
+    expect(calls).toHaveLength(5)
   })
 
   test("a frozen lockfile that does not match fails as lockfile, with no plain install after it", async () => {

@@ -1078,7 +1078,7 @@ const dashboardRoutes = new Hono<{ Variables: Session }>()
     describeRoute({
       tags: ["Dashboard"],
       description:
-        "Restart a live session whose Claude login expired, with no terminal step: spawn.sh closes the pane it opened and resumes the same conversation in its folder, a reviewer or tester naming the PRs its roster row lists (`--pr`: its prs, else its pr), on `account` (a Claude account added in Settings > Accounts, with its token kept) or, with none, on this Mac's own login. A fixture stack runs nothing and clears the session's login block. A refusal names its reason: NOT_FOUND for no such live session or no such kept account, CONFLICT for a reviewer or tester whose row names no pull request, refused before the close since spawn.sh would refuse its resume, ERROR for spawn.sh's own words, or for a probe started with --ssh, refused before the close since spawn.sh does not resume one.",
+        "Restart a live session whose Claude login expired, with no terminal step: spawn.sh closes the pane it opened and resumes the same conversation in its folder, a reviewer or tester naming the PRs its roster row lists (`--pr`: its prs, else its pr), on `account` (a Claude account added in Settings > Accounts, with its token kept) or, with none, on this Mac's own login, and on the model and the effort its resume record names, a reviewer or tester on the effort alone, since spawn.sh runs one on its own checker model. A fixture stack runs nothing and clears the session's login block. A refusal names its reason: NOT_FOUND for no such live session or no such kept account, CONFLICT for a reviewer or tester whose row names no pull request, refused before the close since spawn.sh would refuse its resume, ERROR for spawn.sh's own words, or for a probe started with --ssh, refused before the close since spawn.sh does not resume one.",
       responses: {
         200: {
           description: "Restarted: the session runs again on the account named",
@@ -1129,21 +1129,25 @@ const dashboardRoutes = new Hono<{ Variables: Session }>()
         throw new ApiError(404, "NOT_FOUND", `No Claude account ${account} is kept`)
       // The close ends the row, so a checker's PRs are read before it: its resume names them with --pr, or spawn.sh refuses it.
       const row = (await readRoster()).roster?.agents.find((a) => a.name === worker.name)
-      const prs = restartPrs(["reviewer", "tester"].includes(kindOf(worker.name, row) ?? ""), row)
+      const checker = ["reviewer", "tester"].includes(kindOf(worker.name, row) ?? "")
+      const prs = restartPrs(checker, row)
       if (prs === null)
         throw new ApiError(
           409,
           "CONFLICT",
           `${worker.name} is a reviewer or tester whose roster row names no pull request, so spawn.sh would refuse its resume after the close: name the PR it serves with roster.ts set ${worker.name} prs=<pull url>, then restart it`,
         )
-      const restarted = await restartSession({
-        account,
-        cwd: worker.cwd,
-        name: worker.name,
-        prs,
-        ...(worker.remote && { remote: worker.remote }),
-        sessionId,
-      })
+      const restarted = await restartSession(
+        {
+          account,
+          cwd: worker.cwd,
+          name: worker.name,
+          prs,
+          ...(worker.remote && { remote: worker.remote }),
+          sessionId,
+        },
+        { checker },
+      )
       if (restarted.status === "refused") throw new ApiError(502, "ERROR", restarted.detail)
       return c.json({ data: { account: account ?? null, restarted: true as const } })
     },

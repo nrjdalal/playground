@@ -28,7 +28,7 @@ export const chromiumSteps = (browsers: string[], ca: string): string =>
 
 export type CaProbe = {
   has: (cmd: string) => boolean
-  run: (argv: string[]) => Promise<{ code: number; stdout: string }>
+  run: (argv: string[]) => Promise<{ code: number | null; stdout: string }>
 }
 
 export type CaTrust = {

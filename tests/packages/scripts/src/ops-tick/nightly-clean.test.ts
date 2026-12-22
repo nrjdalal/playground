@@ -1524,7 +1524,7 @@ describe("one night's run against a fixture data folder", () => {
       if (argv[0] !== "git" || argv.includes("push")) return fake(argv, timeout, stdin)
       runs.push(argv)
       const run = Bun.spawnSync(argv, { stderr: "pipe", stdout: "pipe" })
-      return { code: run.exitCode, out: run.stdout.toString() + run.stderr.toString() }
+      return { code: run.exitCode ?? 1, out: run.stdout.toString() + run.stderr.toString() }
     }
     const trash = join(dirname(ops), "trash")
     deps.trashRoots = () => ({ home: "/nowhere", main: "/nowhere", trash })
@@ -1826,7 +1826,7 @@ describe("other repos' worktrees", () => {
       if (argv[0] !== "git" || argv[1] !== "-C" || !argv[2]!.startsWith(root) || argv[2] === main)
         return fake.run(argv, timeoutMs, stdin)
       const proc = Bun.spawnSync(argv, { stderr: "pipe", stdout: "pipe" })
-      return { code: proc.exitCode, out: proc.stdout.toString() + proc.stderr.toString() }
+      return { code: proc.exitCode ?? 1, out: proc.stdout.toString() + proc.stderr.toString() }
     }
     const sent: { text: string; to: string }[] = []
     const ctx: Context = {
