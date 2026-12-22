@@ -2907,7 +2907,7 @@ describe("a message the owner sends while ops-wa is not connected (#4293)", () =
     expect(await append(waited)).toEqual(lines)
   })
 
-  test("one handled live before, an old one, ops-wa's own, a stranger's, the alert number's and one with no time are not handed on", async () => {
+  test("one handled live before, an old one, ops-wa's own, a stranger's, the alert number's and one with no time are not handed on, each leaving one log line but ops-wa's own", async () => {
     const { append, before, h, old, waited } = await gap(harness(undefined, undefined, ALERT))
     const from = (who: string) => ({ ...waited, key: { ...waited.key, remoteJid: jid(who) } })
     expect(
@@ -2922,6 +2922,22 @@ describe("a message the owner sends while ops-wa is not connected (#4293)", () =
     ).toEqual([])
     expect(h.data).toEqual([])
     expect(await h.dropped()).toEqual([])
+    const stopped =
+      "ops-wa: a late message of the owner's was handled before or is old, so it stops here"
+    const other = "ops-wa: a late message from another chat than the owner's stops here"
+    expect(h.logs).toEqual([stopped, stopped, other, other, stopped])
+  })
+
+  test("with no record of the owner's messages none is handed on, and with no id kept yet only one sent after the owner's last", async () => {
+    const { append, h, old, waited } = await gap()
+    const path = join(h.dir, "owner.json")
+    const owner = await Bun.file(path).json()
+    rmSync(path)
+    expect(await append(old, waited)).toEqual([])
+    await Bun.write(path, JSON.stringify({ ...owner, handled: undefined }))
+    const lines = await append(old, waited)
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toContain("reads: a made-up ask")
   })
 
   test("two that waited both arrive, in order, and so does one an earlier live message overtook", async () => {
@@ -2938,8 +2954,11 @@ describe("a message the owner sends while ops-wa is not connected (#4293)", () =
   })
 
   test("a placeholder with no words yet does not stop the message that follows it under the same id", async () => {
-    const { append, waited } = await gap()
+    const { append, h, waited } = await gap()
     expect(await append({ ...waited, message: undefined })).toEqual([])
+    expect(h.logs).toEqual([
+      "ops-wa: a late message of the owner's holds nothing ops-wa reads, so it stops here",
+    ])
     expect(await append(waited)).toHaveLength(1)
   })
 

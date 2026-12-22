@@ -405,7 +405,12 @@ async function inbound(io: Io & Mode, m: Incoming, me?: Sock["user"], late = fal
   if (fromMe || !remoteJid) return
   const from = (e164: string | undefined) =>
     !!e164 && (remoteJid === jidOf(e164) || remoteJidAlt === jidOf(e164))
-  if (late && !(from(io.owner) && (await unhandled(io, m)))) return
+  if (late && !from(io.owner))
+    return io.log("ops-wa: a late message from another chat than the owner's stops here")
+  if (late && !(await unhandled(io, m)))
+    return io.log(
+      "ops-wa: a late message of the owner's was handled before or is old, so it stops here",
+    )
   const kind = chatKind(remoteJid)
   if (kind) return drop(io, kind, participant ?? remoteJid)
   if (!from(io.owner)) {
@@ -428,7 +433,10 @@ async function inbound(io: Io & Mode, m: Incoming, me?: Sock["user"], late = fal
   }
   const said = await saidOf(io, message)
   const media = mediaOf(message)
-  if (!said && !media) return
+  if (!said && !media)
+    return late
+      ? io.log("ops-wa: a late message of the owner's holds nothing ops-wa reads, so it stops here")
+      : undefined
   const text = said?.text
   const at = io.now()
   const sent = m.messageTimestamp ? Math.min(Number(m.messageTimestamp) * 1000, at) : at
@@ -504,19 +512,17 @@ async function inbound(io: Io & Mode, m: Incoming, me?: Sock["user"], late = fal
   if (!said?.about) await seen(io, m, "owner", at)
 }
 
-// Whether a message that came late is one ops-wa has not handled: its id is none of the owner's last 50, and it was sent no earlier than the oldest of them, or than the owner's last message while none is kept.
+// Whether a message that came late is one ops-wa has not handled: its id is none of the owner's last 50, and it was sent no earlier than the oldest of them, or than the owner's last message while none is kept; with no record of the owner's messages, a new install's or a lost file's, none is.
 // The oldest, not the newest, since a live message can be handled before an earlier one that came late.
-async function unhandled(io: Io & Mode, { key, messageTimestamp }: Incoming) {
+async function unhandled(io: Io, { key, messageTimestamp }: Incoming) {
   const { handled = [], jid, ownerAt } = await readOwn<Wrote>(ownerFile(io.dir), {})
   const since = jid === jidOf(io.owner) ? (handled[0]?.at ?? ownerAt) : undefined
-  const is =
+  return (
     since !== undefined &&
     !!messageTimestamp &&
     Number(messageTimestamp) * 1000 >= since &&
     !handled.some(({ id }) => id === key.id)
-  if (!is)
-    io.log("ops-wa: a late message of the owner's was handled before or is old, so it stops here")
-  return is
+  )
 }
 // The note on a message that came late.
 export const LATE =
