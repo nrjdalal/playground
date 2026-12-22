@@ -46,6 +46,7 @@ afterAll(() => {
 })
 
 const HOUR = 3_600_000
+const MINUTE = 60_000
 // a line with its message's id left out, since the fake socket's ids are random
 const noId = (line: string) => line.replace(/, id in[^,]+,/, ",")
 const START = Date.parse("2026-11-11T03:00:00Z")
@@ -1663,6 +1664,29 @@ describe("an open decision stays pinned (#2847)", () => {
       ])
       expect(h.fake.sent.slice(before).flatMap((s) => s.content.text ?? [])).toEqual([])
     })
+
+  // a refusal as WhatsApp's handleBadAck sends it: status ERROR with the error code, and nothing at all for an accepted pin or unpin
+  const refuse = (h: Awaited<ReturnType<typeof withPins>>, id: string, code = "463") => {
+    h.fake.emit("messages.update", [
+      {
+        key: { fromMe: true, id, remoteJid: jid(OWNER) },
+        update: { messageStubParameters: [code], status: 0 },
+      },
+    ])
+  }
+
+  test("an unpin WhatsApp refuses is sent again on the next pass", async () => {
+    const h = await withPins([card(12)])
+    h.open.splice(0, 1)
+    await h.pass()
+    const unpin = h.pins().at(-1)!
+    expect(unpin.content.type).toBe(2)
+    refuse(h, idOf(h, unpin))
+    await h.settle()
+    h.advance(MINUTE)
+    await h.pass()
+    expect(h.pins().filter((p) => p.content.type === 2)).toHaveLength(2)
+  })
 
   test("with WhatsApp mode off, a decision settled in the Inbox comes unpinned on the next pass, and nothing else goes", async () => {
     const h = await withPins([card(12), card(13)])
