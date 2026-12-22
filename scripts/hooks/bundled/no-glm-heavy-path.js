@@ -118,7 +118,8 @@ function pushRemote(at, branch = run(at, ["symbolic-ref", "-q", "--short", "HEAD
   const config = (key) => run(at, ["config", "--get", key]).out.trim() || undefined;
   return branch && config(`branch.${branch}.pushRemote`) || config("remote.pushDefault") || branch && config(`branch.${branch}.remote`) || "origin";
 }
-var UNREAD_REMOTE = "The guard could not read the remote's branches, so it cannot tell which commits the push adds. Run the same push again.";
+var UNREAD_READ = "The guard could not read the remote's branches, so it cannot tell which commits the push adds.";
+var UNREAD_REMOTE = `${UNREAD_READ} Run the same push again, and if it is refused again, report to your lead.`;
 function readHeld(at, remote, timeout = 5000) {
   const call = budget.getStore();
   const key = `${at}\x00${remote}`;

@@ -311,7 +311,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
 
 ## The push scans' live read
 
-- Each push scan leaves out only what the remote the push goes to holds now: `heldBy` in `packages/safe-delete/src/live-refs.ts` reads that remote's branches with `git ls-remote` (5 s in a guard, 30 s in pre-push), since a remote-tracking ref is only the remote's last fetch and can name a branch the remote deleted.
+- Each push scan leaves out only what the remote the push goes to holds now: `readHeld` in `packages/safe-delete/src/live-refs.ts` reads that remote's branches with `git ls-remote` (5 s in a guard, 30 s in pre-push), since a remote-tracking ref is only the remote's last fetch and can name a branch the remote deleted.
   The scans are commit-trailer's pre-push step, no-glm-heavy-path's and no-playground-leak's `git push`, and `gh pr create`'s commits, which no-public-leak reads through no-playground-leak's engine.
   The remote is the one the push names, a configured name or a URL, else git's push remote for the branch (`branch.<b>.pushRemote`, `remote.pushDefault`, `branch.<b>.remote`, `origin`), so a commit only another remote holds is read too.
   A remote it cannot read leaves every local commit in the scan.

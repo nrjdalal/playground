@@ -6235,7 +6235,8 @@ function pushRemote(at, branch = run(at, ["symbolic-ref", "-q", "--short", "HEAD
   const config = (key) => run(at, ["config", "--get", key]).out.trim() || undefined;
   return branch && config(`branch.${branch}.pushRemote`) || config("remote.pushDefault") || branch && config(`branch.${branch}.remote`) || "origin";
 }
-var UNREAD_REMOTE = "The guard could not read the remote's branches, so it cannot tell which commits the push adds. Run the same push again.";
+var UNREAD_READ = "The guard could not read the remote's branches, so it cannot tell which commits the push adds.";
+var UNREAD_REMOTE = `${UNREAD_READ} Run the same push again, and if it is refused again, report to your lead.`;
 function readHeld(at, remote, timeout = 5000) {
   const call = budget.getStore();
   const key = `${at}\x00${remote}`;
@@ -12001,21 +12002,12 @@ var IDLE = {
   cleared: {},
   moved: false,
   movedBefore: false,
-  policy: leakPolicy(new Set),
-  unread: false
+  policy: leakPolicy(new Set)
 };
 var state = () => calls.getStore() ?? IDLE;
-function heldBy(cwd, remote) {
-  const { held, unread } = readHeld(cwd, remote);
-  const call = calls.getStore();
-  if (unread && call)
-    call.unread = true;
-  return held;
-}
 var lower = (text) => text[0].toLowerCase() + text.slice(1);
 function refuse2(what, target, detail, fix) {
-  const unread = state().unread ? ` ${UNREAD_REMOTE}` : "";
-  return `${state().policy.guard} hook refused ${what} to ${target.label}: ${detail}. ${state().policy.why} ${fix}${unread}`;
+  return `${state().policy.guard} hook refused ${what} to ${target.label}: ${detail}. ${state().policy.why} ${fix}`;
 }
 function refuseAny(what, target, fix = NOT_RUN) {
   return target.where === "guarded" ? refuse2(what, target, `it writes to ${state().policy.place}`, fix) : refuse2(what, target, `the hook cannot tell whether it writes to ${state().policy.place}`, PLACE_FIX);
@@ -12250,8 +12242,10 @@ function prCreate(rest, flags, env) {
   const values = rest.map((w) => w.value);
   const texts = [];
   const head = flags.findLast((f) => f.name === "-H" || f.name === "--head")?.value;
-  if (!head || unreadable(head) || !head.value.trim() || /[$`*?[\]'"]/.test(head.value))
-    texts.push(...commitTexts(env.cwd, ["HEAD", "--not", ...env.cwd ? heldBy(env.cwd, pushRemote(env.cwd)) : []], "the commits it may push", ", which it may push"), withPlace(branch(env.cwd), "the branch it opens from"));
+  if (!head || unreadable(head) || !head.value.trim() || /[$`*?[\]'"]/.test(head.value)) {
+    const read = env.cwd ? readHeld(env.cwd, pushRemote(env.cwd)) : undefined;
+    texts.push(...commitTexts(env.cwd, ["HEAD", "--not", ...read?.held ?? []], "the commits it may push", ", which it may push", read?.unread), withPlace(branch(env.cwd), "the branch it opens from"));
+  }
   if (values.some((v) => v === "-f" || v.startsWith("--fill"))) {
     const at = values.findIndex((v) => /^(?:-B|--base)(?:=|$)/.test(v));
     const base = at === -1 ? "HEAD" : values[at].includes("=") ? values[at].split("=")[1] : values[at + 1];
@@ -12510,7 +12504,7 @@ function clearedPost(what, input, at, signedOnly) {
   return `no-playground-leak hook refused ${what} to ${name}: every post there ends with the line ${signature}, since it goes out through the owner's Slack account and must never read as the owner's own. Put that line last in its text, with no attachments or markdown_text; blocks pass only as rich_text sections of text and links whose last line is that signature as italic text, then run it again.`;
 }
 var COMMIT_FIX = "Reword that commit's message (git commit --amend for the newest one), then run it again.";
-function commitTexts(dir, range, what, after = "") {
+function commitTexts(dir, range, what, after = "", unread = false) {
   const log = gitText(dir, ["log", "--format=%h%x00%B%x1e", "-n", "500", ...range], what);
   if (log.unknown)
     return [log];
@@ -12520,7 +12514,7 @@ function commitTexts(dir, range, what, after = "") {
     const last = texts.at(-1);
     if (sha) {
       const name = `the message of commit ${sha[1]}${after}`;
-      texts.push(withPlace({ value: entry.slice(sha[0].length) }, name, COMMIT_FIX));
+      texts.push(withPlace({ value: entry.slice(sha[0].length) }, name, unread ? `${UNREAD_REMOTE} ${COMMIT_FIX}` : COMMIT_FIX));
     } else if (last)
       last.value += `\x1E${entry}`;
     else
@@ -12847,8 +12841,8 @@ async function push(rest, env, checkout, takes = PUSH_TAKES2, plain = false) {
     sources.push("HEAD");
   }
   if (sources.length > 0) {
-    const held = env.cwd && pushTo ? heldBy(env.cwd, pushTo) : [];
-    texts.push(...commitTexts(env.cwd, [...sources, "--not", ...held], "the messages of the commits it pushes"));
+    const read = env.cwd && pushTo ? readHeld(env.cwd, pushTo) : undefined;
+    texts.push(...commitTexts(env.cwd, [...sources, "--not", ...read?.held ?? []], "the messages of the commits it pushes", "", read?.unread));
   }
   return judge("git push", target, texts, env);
 }
@@ -12952,14 +12946,7 @@ function candidate(command) {
 }
 var refusedList = (raw, refusal) => WRITE_CALL.test(subjectOf(raw)) && !readOnly(raw) ? refusal : undefined;
 async function inspectAs(given, raw, environment, cleared = {}) {
-  const call = {
-    changed: false,
-    cleared,
-    moved: false,
-    movedBefore: false,
-    policy: given,
-    unread: false
-  };
+  const call = { changed: false, cleared, moved: false, movedBefore: false, policy: given };
   return await withLiveBudget(() => calls.run(call, async () => {
     try {
       return await inspect(raw, environment);

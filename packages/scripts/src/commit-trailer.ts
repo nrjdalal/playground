@@ -1,5 +1,5 @@
 // AGENTS.md's Commits rule keeps a Co-authored-by trailer out of every commit: commit-msg runs this on the message file, which drops each such line, in any case, and says so, so the commit goes through on its first try; with `--push <remote>` pre-push refuses a pushed commit whose message holds one and that no live branch of that remote holds yet, since a commit made with --no-verify skips commit-msg, and names the amend that drops it. The same push step refuses such a commit whose message, or a pushed ref whose name, holds a term from no-public-leak's list, by sha or ref and kind alone.
-import { readHeld, UNREAD_REMOTE } from "../../safe-delete/src/live-refs"
+import { readHeld, UNREAD_READ } from "../../safe-delete/src/live-refs"
 import { listKindsIn, readList } from "./trace-count/count"
 import { type PublicList, publicListPath } from "./trace-count/kinds"
 
@@ -22,8 +22,11 @@ const pushedRefs = (stdin: string): [string, string, string][] =>
     .filter(([, sha]) => !!sha && !ZERO.test(sha))
 
 let unread = false
-const note = () => (unread ? ` (${UNREAD_REMOTE})` : "")
-// Each commit the push sends that the remote it pushes to (pre-push's first argument, a name or a URL) holds no live branch of now (heldBy), newest first, as [sha, subject, message]: what is already there was read when it went there, and every commit is read when the remote cannot be.
+const rerun = (when: boolean) =>
+  when && unread
+    ? `${UNREAD_READ} Run the same push again first, and only if it refuses again: `
+    : ""
+// Each commit the push sends that the remote it pushes to (pre-push's first argument, a name or a URL) holds no live branch of now (readHeld), newest first, as [sha, subject, message]: what is already there was read when it went there, and every commit is read when the remote cannot be.
 const newCommits = (locals: string[], remote: string): [string, string, string][] => {
   if (locals.length === 0) return []
   const read = readHeld(process.cwd(), remote, 30_000)
@@ -83,7 +86,7 @@ if (import.meta.main) {
   const terms = typeof list === "object" ? [...new Set(listed(refs, commits, list))] : []
   if (terms.length)
     console.error(
-      `commit-trailer: ${terms.join(", ")} from no-public-leak's list, which keeps it out of every public write: reword each message in plain words (\`git commit --amend\` for the newest) or push the branch or tag under another name, then push again${note()}`,
+      `commit-trailer: ${rerun(terms.some((t) => t.includes("'s message")))}${terms.join(", ")} from no-public-leak's list, which keeps it out of every public write: reword each message in plain words (\`git commit --amend\` for the newest) or push the branch or tag under another name, then push again`,
     )
   const found = commits
     .filter(([, , body]) => dropTrailers(body) !== null)
@@ -97,7 +100,7 @@ if (import.meta.main) {
       ? "`git commit --amend --no-edit`"
       : `\`git rebase --rebase-merges --exec 'git commit --amend --no-edit' ${oldest}^\``
   console.error(
-    `commit-trailer: ${found.map(([sha, subject]) => `${sha.slice(0, 9)} ${subject}`).join(", ")} ${found.length === 1 ? "holds" : "hold"} a Co-authored-by trailer, which AGENTS.md's Commits rule keeps out, since a commit made with --no-verify skips commit-msg: drop it with ${fix}, whose commit-msg step drops the line, then push again${note()}`,
+    `commit-trailer: ${rerun(true)}${found.map(([sha, subject]) => `${sha.slice(0, 9)} ${subject}`).join(", ")} ${found.length === 1 ? "holds" : "hold"} a Co-authored-by trailer, which AGENTS.md's Commits rule keeps out, since a commit made with --no-verify skips commit-msg: drop it with ${fix}, whose commit-msg step drops the line, then push again`,
   )
   process.exit(1)
 }

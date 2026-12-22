@@ -3,7 +3,9 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { heldBy, readHeld, withLiveBudget } from "../../../../packages/safe-delete/src/live-refs"
+import { readHeld, withLiveBudget } from "../../../../packages/safe-delete/src/live-refs"
+
+const heldBy = (at: string, remote: string) => readHeld(at, remote).held
 
 const git = (cwd: string, ...args: string[]) => {
   const proc = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@t", ...args], {

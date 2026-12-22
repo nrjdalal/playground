@@ -12,7 +12,7 @@ type Budget = {
 }
 const budget = new AsyncLocalStorage<Budget>()
 
-// Runs body under one budget of ms for every heldBy read inside it, held in its async context so overlapping calls in one process never share it; a body already under one keeps that one.
+// Runs body under one budget of ms for every readHeld read inside it, held in its async context so overlapping calls in one process never share it; a body already under one keeps that one.
 export function withLiveBudget<T>(body: () => T, ms = 6_000): T {
   return budget.getStore()
     ? body()
@@ -92,16 +92,12 @@ export function pushRemote(
   )
 }
 
-// What a push scan to remote leaves out, as git rev-list words after --not: each live tip of remote this repo has, and for a live branch whose tip it lacks that branch's own remote-tracking ref, the remote's last fetch of it, which stands in until a fetch, since a push only moves it on unless that branch was force-pushed; none when the remote cannot be read in timeout ms, or in what is left of the call's budget (withLiveBudget), so every local commit is scanned.
-export function heldBy(at: string, remote: string, timeout = 5_000): string[] {
-  return readHeld(at, remote, timeout).held
-}
-
 // The words a refusal adds when the live read failed, so a session runs the push again at once instead of proving its own change clean.
-export const UNREAD_REMOTE =
-  "The guard could not read the remote's branches, so it cannot tell which commits the push adds. Run the same push again."
+export const UNREAD_READ =
+  "The guard could not read the remote's branches, so it cannot tell which commits the push adds."
+export const UNREAD_REMOTE = `${UNREAD_READ} Run the same push again, and if it is refused again, report to your lead.`
 
-// heldBy's list with whether the remote could not be read, which is not the same as a remote that holds no branch.
+// What a push scan to remote leaves out, as git rev-list words after --not: each live tip of remote this repo has, and for a live branch whose tip it lacks that branch's own remote-tracking ref, the remote's last fetch of it, which stands in until a fetch, since a push only moves it on unless that branch was force-pushed; none when the remote cannot be read in timeout ms, or in what is left of the call's budget (withLiveBudget), so every local commit is scanned, and unread tells that failed read from a remote that holds no branch.
 export function readHeld(
   at: string,
   remote: string,
