@@ -124,6 +124,11 @@ const { data, error } = await unwrap(apiClient.health.$get())`,
                       description: "The overall status: degraded when db is unreachable",
                       example: "ok",
                     }),
+                    tunnel: z.boolean().meta({
+                      description:
+                        "Whether the tunnel's protections are on, which they are while a tunnel name is set; no name is given. A tunnel job forwards to this Dashboard only while it reads true",
+                      example: false,
+                    }),
                     version: z.string().meta({ example: BUILD_VERSION }),
                     vibe: z.string().nullable().meta({
                       description:
