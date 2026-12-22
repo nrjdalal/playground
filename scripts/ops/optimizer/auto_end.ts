@@ -3,7 +3,7 @@
 // Guards: only a worker, reviewer or tester is ever ended, never a manager, the dispatcher, a runner, the optimizer or a probe; it must be not busy for 10+ minutes (a reviewer or tester whose own PRs are all merged or closed once it reads `idle`), and a worker not in `shell`, since its background task is a step of its chore; uncommitted or unpushed work in a worktree it used keeps it open, told to its lead.
 // After a close, each worktree the session used is cleaned (cleanWorktree): its dev stack stopped, the worktree moved to the trash, its containers and branch removed, or kept with the reason; a checker's end cleans the other kind's clones of its PR an earlier end kept the same way, once no other live checker row names that PR as its pr, or, until that PR reads merged or closed, in its prs.
 // Then its leftovers go to the trash too: its scratch and scratchpad folders, its own settings files and its temp folders. Every move is charged to the ended session under safe-delete's cap of 3 a minute, and a move past the cap is carried to the next auto-end beat.
-// Every end and every refusal is one line for its lead; it signals nothing itself but through bun run dev:stop, which signals only the process groups that worktree's stack recorded.
+// Every end and every refusal is one line for its lead, but an idle reviewer's end is for its live worker; it signals nothing itself but through bun run dev:stop, which signals only the process groups that worktree's stack recorded.
 
 import {
   existsSync,

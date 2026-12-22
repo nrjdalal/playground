@@ -294,14 +294,19 @@ describe("sweep: ops-tick ends what the detector flags", () => {
       ])
     })
 
-    test("a worker with no live session, or a reviewer with no worker, leaves it to the lead", async () => {
+    test("a worker still coming back has no live session yet, so the lead gets it", async () => {
+      expect(
+        await ended({ resumable: new Set([worker]), sessions: { [reviewer]: live(reviewer) } }),
+      ).toEqual([
+        { text: expect.stringMatching(/^Ended k8wjf3-reviewer: checker-nothing/), to: "ops" },
+      ])
+    })
+
+    test("a reviewer with no worker leaves it to the lead", async () => {
       const target: Target = { kind: "reviewer", lead: "ops", name: reviewer, refs: [] }
-      for (const more of [{ worker, workerLive: false }, { workerLive: true }])
-        expect(
-          await endOne({ ...target, ...more }, "checker-nothing (head scored)", fakes().deps),
-        ).toEqual([
-          { text: expect.stringMatching(/^Ended k8wjf3-reviewer: checker-nothing/), to: "ops" },
-        ])
+      expect(await endOne(target, "checker-nothing (head scored)", fakes().deps)).toEqual([
+        { text: expect.stringMatching(/^Ended k8wjf3-reviewer: checker-nothing/), to: "ops" },
+      ])
     })
 
     test("a Not ended line, and the end of a merged PR's reviewer, still go to the lead", async () => {
@@ -310,10 +315,9 @@ describe("sweep: ops-tick ends what the detector flags", () => {
         { text: expect.stringMatching(/^Not ended k8wjf3-reviewer/), to: "ops" },
       ])
       const merged: PrState = { ...scored, state: "merged" }
-      expect(await ended({ prState: async () => merged })).toContainEqual({
-        text: expect.stringMatching(/^Ended k8wjf3-reviewer: checker-pr-done/),
-        to: "ops",
-      })
+      expect(await ended({ prState: async () => merged })).toEqual([
+        { text: expect.stringMatching(/^Ended k8wjf3-reviewer: checker-pr-done/), to: "ops" },
+      ])
     })
   })
 
