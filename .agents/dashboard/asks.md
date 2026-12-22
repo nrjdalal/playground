@@ -205,9 +205,9 @@
   until its poster closes it, even once typed into its session,
   since only the ack says it landed (#i115's earlier Delivered word read as landed when it was not).
   A `<taker>` is the session that took the answer: its poster, unless the poster has ended.
-  An answered item's result line ends with a link to where its poster carried it out, when the poster acked or settled it with `--link <https url>` (stored as `answer.link`; a Slack link in its `https://app.slack.com/client/<team>/<channel>` form, a message's ending `/thread/<channel>-<ts>`).
+  An answered item's card shows the link to where its poster carried it out in its place line, above its title, not in its result line, when the poster acked or settled it with `--link <https url>` (stored as `answer.link`; a Slack link in its `https://app.slack.com/client/<team>/<channel>` form, a message's ending `/thread/<channel>-<ts>`).
   The link is named by itself (a Linear ID, `owner/repo#N`, Open thread for a Slack link, else the site), with `--label` (`answer.linkLabel`) a verb in front of that name ("Filed" gives "Filed FIX-12"; an old label that already ends with the name shows once), so a label never hides where the link goes.
-  It opens in a new tab (`resultLink` in `web/next/src/lib/inbox.ts`; a result carries the link it acted on, so the reader can open the thread or ticket themselves).
+  It opens in a new tab (`resultLink` in `web/next/src/lib/inbox.ts`, drawn by `cardLink`; a result carries the link it acted on, so the reader can open the thread or ticket themselves).
   Words in Playground's composer that say `re #iN` name the item: the composer shows a Replying to #iN chip and its card's band reads a Replying chip (an outline `Badge` at the band's line height, `h-4 text-2xs`, after Updated) until the message is sent (`web/next/src/lib/reply.ts`), and the API records the message as his reply once it reaches the dispatcher.
   A reply, from the card's Reply or the chat, takes the item off the Inbox tab's summary at once, while its card stays in the list, since the owner still owes its answer, until its poster closes it or the owner presses its Done or Dismiss, and the owner's card reads `You: "<his words>"`, its light blue until the poster closes it:
   the reply keeps his words after the tag, at most 280 characters (`said`, `saidOf`; so the item shows what action it is on).
@@ -404,7 +404,7 @@
   or the Linear team or project; or, with no place yet (a brand-new DM nobody can open), `noLink`, one line saying why.
   One of the two is required and both are refused; `accept`, `apps`, `ask`, `budget`, `clone`, `delete`, `grant`, `guard`, `own`, `reveal`, `root`, `schema` and `secret` take neither.
   A draft that asks or nudges a named person goes to that person's DM, never a public comment: its `to` names the DM and its `link` is that DM conversation, never a thread reply or a PR comment; a channel ask, such as the one in an org's review channel, stays in its channel.
-  Its card's place line, above its title, shows the link by name (Open thread for a draft or a Slack link, `owner/repo#N`, `owner/repo compare`, a Linear ID) or `No link: <why>` (`upfrontLink` in `web/next/src/lib/inbox.ts`), until the poster's ack links where it landed.
+  Every card kind shows its link in one place, its place line above its title, by name (Open thread for a draft or a Slack link, `owner/repo#N`, `owner/repo compare`, a Linear ID) or `No link: <why>` (`cardLink` in `web/next/src/lib/inbox.ts`): an update's own `link`, else the ack's link once the poster acked, else the upfront one (`upfrontLink`) before it.
   An `ask`'s or an update's optional `scope` names whose work it is, unlike a `guard`'s or an `own`'s `scope`, the settings scope its write lands in.
   It is `factory` (`FACTORY_SCOPE` in `packages/config/src/inbox.ts`) for the factory's own and an org's name for an org's: ops-wa sends only a `factory` card to WhatsApp, and a card with no scope stays in the Inbox (ADR 0024);
   a multiSelect ask goes there as a poll that takes several answers, and a reply of several numbers with its id (`1 3 #i12`) counts as the same ticks (ADR 0043).

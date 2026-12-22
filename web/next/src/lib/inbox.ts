@@ -980,6 +980,17 @@ export function upfrontLink(
   return "noLink" in preview && preview.noLink ? { reason: preview.noLink } : null
 }
 
+// Pure: the one link a card shows, in one place above its title: an update's own link, where an answered item was carried out, else where the item will land or why it has no link; null without one.
+export function cardLink(
+  item: InboxItem,
+): { href: string; label: string } | { reason: string } | null {
+  if (item.kind === "update") {
+    const url = httpsUrl(item.preview.link)
+    return url ? { href: url.href, label: linkName(url) } : null
+  }
+  return resultLink(item) ?? upfrontLink(item)
+}
+
 // The decisions whose preview names where they land, the API's PLACED_TYPES restated (a test holds the two equal).
 export const PLACED_TYPES = ["ship", "slack", "ticket"] as const
 
