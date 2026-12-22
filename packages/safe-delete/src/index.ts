@@ -645,6 +645,17 @@ const ownTempOf = (own: string, session: string, tmp: string): boolean =>
   basename(own).startsWith(`playground-${session}.`) &&
   !!lstat(own)?.isDirectory()
 
+// The caller's own temp folder a path sits in, or undefined: the path or an ancestor of it that sits directly in tmp and is the session's own real folder, so a path inside the temp folder (a venv harness) skips the file count as the folder itself does; own's parent is real, so a link leading out of the folder is judged where it really is.
+const ownTempFolderOf = (own: string, session: string, tmp: string): string | undefined => {
+  let cur = own
+  for (;;) {
+    if (ownTempOf(cur, session, tmp)) return cur
+    const parent = dirname(cur)
+    if (parent === cur) return undefined
+    cur = parent
+  }
+}
+
 // Renames a path into <trash>/<UTC-ts>-<session>/<n>/ with a manifest line, after the protected list, worktreeRefusal for a worktree (which only the worktree option's holders move), the tripwire, the volume check and, for a worktree, the running clones read again, since the walk that counts its files takes seconds and a clone can start inside it; a worktree --discard lets go has its commits no remote holds bundled beside it in that batch first (bundleUnpushed).
 export function quarantine(
   path: string,
@@ -723,9 +734,9 @@ export function quarantine(
       `refused a ${recent.length + 1}th removal: ${opts.session} moved ${recent.length} paths in the last minute, the most one session may`,
       firstOfBurst(trash, opts.session, recent) ? "tripwire" : "refused",
     )
-  // The measure skips the tree's rebuildable folders, so the tripwire judges what the trash will hold and a refused rm keeps its tree whole; the strip runs on the moved tree, once every refusal is past. A carve-out's move keeps its tree whole, and an ended session's whole scratch or scratchpad folder, the session's own temp folder, a path inside the session's own scratchpad folder (a ship rehearsal's two clones), or a retired data folder skips the file count, keeping the byte cap; with gone, a gone session's entry directly in scratch/ skips both, since a bench run's copies pass 2 GB and nothing else clears them (issue 3142).
+  // The measure skips the tree's rebuildable folders, so the tripwire judges what the trash will hold and a refused rm keeps its tree whole; the strip runs on the moved tree, once every refusal is past. A carve-out's move keeps its tree whole, and an ended session's whole scratch or scratchpad folder, the session's own temp folder and a path inside it, a path inside the session's own scratchpad folder (a ship rehearsal's two clones), or a retired data folder skips the file count, keeping the byte cap; with gone, a gone session's entry directly in scratch/ skips both, since a bench run's copies pass 2 GB and nothing else clears them (issue 3142).
   const own = join(real(dirname(abs)), basename(abs))
-  const temp = ownTempOf(own, opts.session, io.tmp ?? "/tmp")
+  const temp = ownTempFolderOf(own, opts.session, io.tmp ?? "/tmp") !== undefined
   const ownPad = join(real(join(data, "scratchpad")), opts.session)
   const whole = (ended && own === ended) || temp || (own !== ownPad && inside(own, ownPad))
   // an approved path moves whole, its size already checked against the card's
@@ -740,7 +751,7 @@ export function quarantine(
     limits: opts.worktree ? undefined : cap,
     skip: carve ? undefined : isRebuildable,
   })
-  // A session's own folder over the tripwire is a plain no, matched at its own place and never at a symlink's target, so every other path keeps the alert.
+  // A session's own folder, or a path inside it, over the tripwire is a plain no, matched at its own place and never at a symlink's target, so every other path keeps the alert.
   if (!opts.worktree && (files > cap.files || size > cap.bytes))
     return temp
       ? refused(
