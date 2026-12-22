@@ -18,7 +18,7 @@ import {
   type Message,
   tokenNameSchema,
 } from "@packages/message"
-import { and, asc, desc, eq, inArray, isNull, lt, or, sql } from "drizzle-orm"
+import { and, asc, desc, eq, gte, inArray, isNull, lt, or, sql } from "drizzle-orm"
 
 import { ApiError } from "@/lib/error"
 import { live, take } from "@/lib/yard/limits"
@@ -827,13 +827,43 @@ export const createInvite = async (
   return { ...inviteOut(row!, null), code }
 }
 
-export const requestInvite = async (db: Database, caller: Caller, forLogin: string) => {
+// The most invites one member asks for in a UTC day, as many as the Inbox cards one sender's mentions make, since each request makes a card.
+export const REQUESTS_DAY = 20
+
+// A member asks for a login once while it waits, whoever asked first; the lock takes requests one at a time, so two at the same moment cannot both pass a check.
+export const requestInvite = async (db: Database, caller: Caller, login: string) => {
+  // a refused request counts too, so a member cannot send them without end
   await take(db, `writes:${caller.id}`, "hour", WRITES_HOUR)
-  const [row] = await db
-    .insert(yardInvite)
-    .values({ forLogin: forLogin.toLowerCase(), requestedBy: caller.id, status: "requested" })
-    .returning()
-  return inviteOut(row!, caller.login)
+  const forLogin = login.toLowerCase()
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext('yard_invite_request'))`)
+    const [waits] = await tx
+      .select({ id: yardInvite.id })
+      .from(yardInvite)
+      .where(and(eq(yardInvite.forLogin, forLogin), eq(yardInvite.status, "requested")))
+      .limit(1)
+    if (waits)
+      throw new ApiError(409, "CONFLICT", `${forLogin} already waits for the owner's answer`)
+    const now = Date.now()
+    const today = await tx.$count(
+      yardInvite,
+      and(
+        eq(yardInvite.requestedBy, caller.id),
+        gte(yardInvite.createdAt, new Date(now - (now % DAY_MS))),
+      ),
+    )
+    if (today >= REQUESTS_DAY)
+      throw new ApiError(
+        429,
+        "TOO_MANY_REQUESTS",
+        `You asked for ${REQUESTS_DAY} invites today. Ask again tomorrow (UTC).`,
+      )
+    const [row] = await tx
+      .insert(yardInvite)
+      .values({ forLogin, requestedBy: caller.id, status: "requested" })
+      .returning()
+    return inviteOut(row!, caller.login)
+  })
 }
 
 // The owner opens a member's request, which mints its code, or revokes a request or an open invite.
