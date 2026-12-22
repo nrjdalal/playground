@@ -87,6 +87,7 @@ if (positionals[0] === "serve") {
         giveBack: (resources) => giveBack(leases, resources),
         take: (resources) => takeAll(leases, resources),
       },
+      machine: thisMachine(),
       now: () => new Date(),
       say: (line) => console.log(`model-eval: ${line}`),
       sleep: (ms) => Bun.sleep(ms),

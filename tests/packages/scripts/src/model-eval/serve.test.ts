@@ -57,6 +57,7 @@ const deps = (): { deps: Deps; ran: string[][]; said: string[][] } => {
       fetch: async () => ({ ok: true, status: 200 }),
       hostname: "testbox",
       leases: calls,
+      machine: "testbox",
       now: () => new Date("2026-12-19T18:00:00Z"),
       say: () => {},
       sleep: async () => {},
@@ -403,6 +404,16 @@ describe("serve start", () => {
     const result = await serve(startOptions, d)
     expect(said).toEqual([["take", "gpu:testbox", "model:testbox:8000"]])
     expect(ran[0]).toEqual(["docker", "pull", "i"])
+    expect(result.code).toBe(0)
+  })
+
+  test("a dotted box names the machine's short name, so an eval run holds the same rows", async () => {
+    const { deps: d, said } = deps()
+    const result = await serve(
+      { ...startOptions, box: "testbox.example.com" },
+      { ...d, hostname: "testbox.example.com", machine: "testbox" },
+    )
+    expect(said).toEqual([["take", "gpu:testbox", "model:testbox:8000"]])
     expect(result.code).toBe(0)
   })
 

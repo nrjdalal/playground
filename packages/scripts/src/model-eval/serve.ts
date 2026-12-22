@@ -57,6 +57,8 @@ export type ServeDeps = GateDeps & {
   fetch: typeof fetch
   hostname: string
   leases: ServeLeases
+  // the short machine name the lease table keys its rows by, as `thisMachine()` gives it: the config's box is the full hostname, and a dotted one would name rows no eval shares
+  machine: string
 }
 
 // The config fields a start reads: the box's hostname, the pinned image and the server flags.
@@ -229,8 +231,8 @@ const start = async (options: ServeOptions, deps: ServeDeps): Promise<ServeResul
       line: `config names ${options.box} as its box, not ${deps.hostname}, so model-eval-${options.name} is not started`,
     }
 
-  // hold the box's gpu and this server's sessions for the container's window, so nothing else loads the box while it runs
-  const leases = await deps.leases.take(servedOf(options.box, String(options.port)))
+  // hold this machine's gpu and this server's sessions for the container's window, so nothing else loads the box while it runs
+  const leases = await deps.leases.take(servedOf(deps.machine, String(options.port)))
   if (leases.clash)
     return {
       code: 1,

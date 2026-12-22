@@ -34,7 +34,7 @@ export const servedOf = (machine: string, port: string): string[] => [
 // What a takeAll left the holder with: the resources it took this time, and the clash's words when it took none of the rest.
 export type Took = { clash: string | null; taken: string[] }
 
-// The resources the holder already holds, read from the table's own list, so a second run renews its rows instead of clashing with them.
+// The resources the holder already holds, read from the table's own list, so a second run skips the rows its holder has and leaves their end times standing instead of clashing with them.
 const heldOf = async (deps: LeaseDeps): Promise<string[]> => {
   const got = await deps.run(leaseArgv(deps.via, ["list"]))
   if (got.code !== 0) return []
