@@ -797,6 +797,16 @@ export const invites = async (db: Database, caller: Caller) => {
   return rows.map(({ invite, requester }) => inviteOut(invite, requester))
 }
 
+// The ids alone of the requests that wait for the owner, oldest first, so the owner's own Mac can card each one.
+export const pendingInvites = async (db: Database): Promise<string[]> => {
+  const rows = await db
+    .select({ id: yardInvite.id })
+    .from(yardInvite)
+    .where(eq(yardInvite.status, "requested"))
+    .orderBy(yardInvite.createdAt, yardInvite.id)
+  return rows.map(({ id }) => id)
+}
+
 export const createInvite = async (
   db: Database,
   caller: Caller,

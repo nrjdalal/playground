@@ -6,7 +6,7 @@ import { orgOf, type Org } from "@packages/config/org"
 import { prefixOf } from "../../../../api/hono/src/lib/dev/proxy"
 import { beat, CYCLE_SECONDS } from "../ops-tick/tick"
 
-// ops-mac-tunnel: holds one reverse ssh from this machine, which runs the Dashboard, to another, so that machine's loopback ports reach the live web and API on this one's loopback. Both ends bind 127.0.0.1, and on the far machine it runs only the two portless aliases once both forwards are up.
+// ops-mac-tunnel: holds one reverse ssh from this machine, which runs the Dashboard, to another, so that machine's loopback ports reach the live web and API on this one's loopback. Both ends bind 127.0.0.1, and it runs no command on the far machine.
 export const JOB = "ops-mac-tunnel"
 
 export type Config = Org["tunnel"]
@@ -27,10 +27,11 @@ export const dashboardEnvText = async (
     .catch(() => "")
 }
 
-// Pure: the tunnel's config from the live Dashboard checkout's .env text, under this process's own env but for the name: the Dashboard closes its passwordless sign-in from its .env, so a name from anywhere else would open the tunnel while that sign-in is open.
+// Pure: the tunnel's config from the live Dashboard checkout's .env text, this process's own env naming the target alone: the Dashboard closes its passwordless sign-in and trusts its origin from its .env, so a name or a port from anywhere else would open a tunnel it does not guard or trust.
 export const configOf = (dashboardEnv: string, env: Record<string, string | undefined>): Config => {
   const file = parseEnv(dashboardEnv)
-  return orgOf({ ...file, ...env, PLAYGROUND_TUNNEL_HOST: file.PLAYGROUND_TUNNEL_HOST }).tunnel
+  const target = env.PLAYGROUND_TUNNEL_TARGET || file.PLAYGROUND_TUNNEL_TARGET
+  return orgOf({ ...file, PLAYGROUND_TUNNEL_TARGET: target }).tunnel
 }
 
 // Pure: ssh's argv: no remote command and no prompt, both forwards on loopback at both ends, a forward that cannot bind ending ssh, and -v for the line that says each forward took. The user's ssh config applies, so target may be one of its host aliases.
@@ -46,25 +47,6 @@ export const tunnelArgv = ({ api, target, web }: Config, local: Ports): string[]
   `127.0.0.1:${api}:127.0.0.1:${local.api}`,
   target,
 ]
-
-// Pure: each portless alias the far machine needs, as ssh's argv without the ssh path: the tunnel's name to the web forward and api.<name> to the API's, none without a name. Host and target are validated words, so the remote command holds no shell syntax.
-export const aliasArgvs = ({ api, host, target, web }: Config): string[][] =>
-  host
-    ? [
-        [host, web],
-        [`api.${host}`, api],
-      ].map(([name, port]) => [
-        ...["BatchMode=yes", "ConnectTimeout=10", "ControlMaster=no", "ControlPath=none"].flatMap(
-          (option) => ["-o", option],
-        ),
-        target,
-        "portless",
-        "alias",
-        String(name),
-        String(port),
-        "--force",
-      ])
-    : []
 
 const MIN_WAIT_MS = 2_000
 // short of a minute even with ssh's 10 s connect timeout added, so a machine that wakes is reached within 60 s
@@ -104,8 +86,6 @@ const whyOf = (error: unknown): string => {
 export type Child = { exited: Promise<number>; kill: () => void }
 
 export type KeepOptions = {
-  // runs ssh with an alias argv, and says why it failed, null when it took
-  alias: (argv: string[]) => Promise<string | null>
   // the config, read again on each start
   config: () => Promise<Config>
   data: string
@@ -123,7 +103,6 @@ export type KeepOptions = {
 
 // The job's loop until signal: starts ssh once the live Dashboard has routes, beats up once both forwards took and each cycle after, starts ssh again at once when a port moves, and on a drop beats down with ssh's last word and waits from 2 s doubling to 30 s, from 2 s again once a link held a minute. Its ssh is ended by its own handle.
 export const keep = async ({
-  alias,
   config,
   data,
   now = Date.now,
@@ -185,20 +164,7 @@ export const keep = async ({
       if (text.includes("remote forward success")) {
         if (++taken === 2) {
           upAt = now()
-          void (async () => {
-            const up = `up: ${target} holds 127.0.0.1:${web} and 127.0.0.1:${api}`
-            await say(up)
-            for (const argv of aliasArgvs(read.config)) {
-              const why = await alias([ssh!, ...argv]).catch(whyOf)
-              if (why)
-                return void (
-                  code === undefined &&
-                  !moved &&
-                  !signal.aborted &&
-                  say(`${up}; aliases: ${why}`)
-                )
-            }
-          })()
+          void say(`up: ${target} holds 127.0.0.1:${web} and 127.0.0.1:${api}`)
         }
       } else if (text.trim() && !CHATTER.test(text)) last = text.trim().slice(0, 200)
     }

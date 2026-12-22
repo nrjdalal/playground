@@ -71,6 +71,15 @@ No workflow commits the merged times, since a change reaches `canary` only throu
 Pre-commit runs the tests that read every tracked file, since a commit anywhere can break them: `trace-count` runs the trace ratchet's test, `text-tests` runs the two tests that scan the tracked tree's text (`TREE_TEXT_TESTS` in `tests/lefthook.test.ts`, which holds both in that one job), and `no-raw-delete` runs `tests/no-raw-delete.test.ts`,
 each on every commit but one of images and fonts alone.
 
+### Time a perf change
+
+Two reads of the same measure read differently on a loaded machine, so one before and one after run can say anything.
+Time the work before and after in turns, call by call, over one fixed list of calls, so a swing in load falls on both sides alike.
+Check that each call gives the same result on both sides, since a call that returns something else did different work and its time compares nothing.
+Note load5 (`uptime`'s middle figure) beside the times, and label each figure measured.
+When load5 moved much between the two sides, run it again once it is quiet.
+The guard-cost measure once read 4.214 ms and 0.519 ms across two runs with no code change, an 8x range that said nothing about the change.
+
 ## The clock-ahead pass
 
 Beside the shards, GitHub runs the suite once more as `Suite (<n>, clock ahead)` jobs with every test's clock 30 days on, so a test that takes its clock from two sources (a fixed `NOW` passed to one call while another defaults to `Date.now()`) goes red on its own PR, not on the day the real clock reaches it.
@@ -144,7 +153,7 @@ For a native step no tick counts (a regex, a string built whole), it bounds the 
 A linear-time case bounds the ratio of two lengths' cost, their steps or `overLength()`'s CPU time (`tests/scripts/hooks/pace.ts`), set between what the reader takes and what a quadratic stub takes at those lengths, both named in its comment.
 It takes a timeout of `0`, which bun reads as none (a 33 s sleep passed so in the parallel pass, measured), so the parallel pass's load-scaled deadline alone bounds a hung case, since a case's own wall-clock limit is the one bound load breaks (the closing-braces case in `tests/scripts/hooks/no-extensions-write.test.ts`, red at 64 s on a 60 s limit at load5 27).
 A case that starts a child process takes a limit tied to its work in place of `0`, since bun 1.4.5 fires an earlier case's spent timer during a timeout-`0` case and sends that case's children SIGTERM,
-printing "killed 1 dangling process" (oven-sh/bun#50348; a `sleep 3` child read exit 143 at 951 ms behind a case with a 1 s limit, measured): the write-lock case in `tests/scripts/roster.test.ts` takes 50 times the lock's 5 s wait.
+printing "killed 1 dangling process" (oven-sh/bun#50348; a `sleep 3` child read exit 143 at 951 ms behind a case with a 1 s limit, measured): the write-lock case in `tests/scripts/roster.test.ts` takes 50 times the lock's 15 s wait.
 A stub that hangs for a kill test sleeps about 15 s, never minutes, since a mutant that turns the kill off leaves the stub's child alive, and its working folder blocks the review clone's removal until it ends (a `sleep 600` child held a merged PR's clone for about 10 minutes, 12 Dec).
 Start a count of what waiting processes do on an event of theirs, never the clock, since a loaded Mac stretches wall time: the priority pick row in `tests/scripts/ops/run-slot-poll-cost.test.ts` counts from `run-slot.next` changing or the pick's look ending, and `starts()` in `tests/scripts/ops/run-slot-fake.ts` opens its window once each waiter has run a whole poll and none began a look.
 A row whose script reads a cache's age off `date` stands the fake machine's clock at one second (`now` in `tests/scripts/ops/run-slot-fake.ts`) and stamps the cache from that second, so a look a loaded batch stretches still reads its cache (`cached()` in `tests/scripts/ops/run-slot-lanes.test.ts`); its forced slow reading is a real wait, a 10 s top or sleep, which the standing clock never sees.
@@ -178,8 +187,11 @@ A test that needs a path outside the repo names a made-up file under its own tem
 A test whose result matches text in a path, such as a folder or session name, holds a made-up path outside `tmpdir()` (`/fixture/...`), since in a factory session on Linux the sandbox sits in that session's own temp folder, `/tmp/playground-<name>.<random>/test-sandbox-*`, so a path made there carries the session's name, and the test passes in one session and fails in another or on GitHub.
 The sandbox stays in that folder, since the nightly clean reads the session a sandbox orphan belongs to from it (`SESSION` in `packages/scripts/src/ops-tick/orphans.ts`) and keeps a live session's orphans.
 A fixture that stands for a large file is a small real file, never a sparse one made with `truncate -s`, since a sparse file takes almost nothing on disk but reads at its full apparent size: safe-delete measures apparent size, so a fixture taking 156K on disk read as 4.9G on the owner's removal card (measured, 17 Nov).
+The one exception is a test of an apparent-size cap, such as the nightly clean's: its sparse fixture stays inside the test's own sandbox, since the apparent size it reads is the point of the test.
 Edit a bash script only once every live run of it has ended, since bash reads a script a block at a time as it runs, so an edit made mid-run can change what that run does next.
 A dry-run mode fakes only the writes and reads real state, since a faked read hides real gaps (measured on 10 Dec: one extension's `--dry`, faking a PR as merged, hid a missing second reminder round and wrong `--tidy-only` deletes).
+A time-relative `test.each` row builds its timestamps inside its test, as the row runs, never as the file loads: make the table a list of functions (a `() =>` per row, as `tests/scripts/spawn-row-readings.test.ts` does), so each row stamps its own `now` when it runs,
+since a table fixed at the top of the file locks every stamp to the load, and a loaded machine can reach the row over 30 s later and read a stale sample.
 
 ## End-to-end tests
 
@@ -204,7 +216,9 @@ Each child the box starts takes its env from `boxEnv`'s allowlist (`packages/scr
 The clean stops the box's proxy with `-p 14155`, since a bare `portless proxy stop` probes 443, 80 and 1355 and stops whichever proxy answers, and a program missing from PATH, agent-browser among them, reads as exit 127 rather than a throw, so the clean always runs. <!-- kill-check: names only -->
 A step's check and its screenshot settle are separate: a wait that only settles the screenshot runs inside the step's shot (`shotAfter` in `cli.ts`), since its timeout failed a step whose check passed (measured: a `networkidle` wait under load), and a settle or screenshot that fails is named on the step's report line while the step keeps its check's verdict.
 A step whose check reads the page in a loop (Usage, the Scripts group) settles each read through `readAfter`, so a settle wait that times out counts as not settled yet and the loop still reads and judges the text.
-Before the install it waits up to 10 minutes for this Mac's load to fall under the line spawn.sh's load gate holds a dispatcher's start to, and says how long it waited.
+Before the install it waits up to 10 minutes for this Mac's load to fall under the wait line, the one spawn.sh's load gate holds a dispatcher's start to (0.75 of the cores by default), and says how long it waited.
+A load still over the refuse line then (1.25 of the cores, `REFUSE_SHARE` in `cli.ts`) ends the run INCONCLUSIVE with exit 3 (`LOAD_EXIT`) and no box made, naming the load and that line, since a run there measures this machine, not the build; run it again once the load falls.
+A load between the two lines runs the box and prints the load and both lines, since runs there passed every step; read a step that fails with that load in mind.
 The box sets `PLAYGROUND_LOAD_MULT=10` (`BOX_LOAD_MULT`, printed at the start), so the host's other sessions never hold a start there, since the gate checks what a new user meets on a quiet Mac.
 A step that fails while spawn.sh's capacity gate refused a start in the box (its `capacity.jsonl`, now its memory or usage gate) reads INCONCLUSIVE with that refusal, since the gate reads this Mac, not the build.
 A spawn the gate cannot start, the install's bash among them when the box's HOME has gone, stops the run as a gate environment fault naming the program and its folder (`spawnOrFault` in `cli.ts`), whose `--pr` verdict reads INCONCLUSIVE with that fault, and FAIL on its last line, since it reads this Mac, not the build;

@@ -43,7 +43,7 @@ Sessions run in bypass-permissions mode, yet some commands still prompt (`rm`, a
    Done when spawn.sh has printed herdr's `herdr pane <id> workspace <id>` line for the session, or a refusal you have acted on by its gate's section in SPAWN.md.
 
 3. Brief it with `SendMessage` once `ListAgents` lists the name, writing the brief with writing-for-agents loaded (SKILL.md's **writing** rule).
-   The brief carries its name and role, who it reports to, the task (for a bundle, its items and its test area, the pages and files it touches, and each `.agents/dashboard/<topic>.md` its item touches, since AGENTS.md holds only their pointers and ALWAYS lines),
+   The brief carries its name and role, who it reports to, the task (for a bundle, its items and its test area, the pages and files it touches, and each `.agents/dashboard/<topic>.md` its item touches, since `.claude/rules/dashboard.md` holds only their pointers and ALWAYS lines; for a GLM or local-model worker it names that file too),
    the words the task came from quoted verbatim, the done criterion (the **gate** for a PR; a worker marks its PR ready at 5/5 through `bun run pr:ready <n>`, and the merge path marks a green draft ready itself), "load the playbook skill",
    an ETA with its first reply (**eta**) that counts the touched-green run (below) in each push's time: about 6 to 14 min for a code head and 3 to 7 min for a docs-only one (measured),
    for a GLM worker's brief that it paste the raw `date -u +%FT%TZ` output into every report, beside the ETA it computes from it, since brief-rush never reaches the GLM lane,

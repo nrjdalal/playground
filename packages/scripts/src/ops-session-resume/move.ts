@@ -317,7 +317,9 @@ export async function runMoves(
         )
         continue
       }
-      out.push(`moved ${move.name} to ${move.to}`)
+      // spawn.sh's line for a session whose record named a model models.claude no longer lists, so it came back on another
+      const fell = resumed.out.split("\n").find((l) => l.includes("models.claude no longer lists"))
+      out.push(`moved ${move.name} to ${move.to}${fell ? `; ${fell}` : ""}`)
       // the resume's --priority marks its row, which the sessions gate leaves out of its count, so a row the mark was not on before the move has it cleared
       if (deps.marked?.(move.name)) continue
       const roster = join(deps.repo, "scripts", "roster.ts")
@@ -736,7 +738,8 @@ export async function moveCycle(options: {
   }
   // a card a move ran past is closed, so it no longer waits on the owner; a settle that fails is told to Ops, since the card then still reads open
   for (const move of due.moves) {
-    if (!lines.includes(`moved ${move.name} to ${move.to}`)) continue
+    const done = `moved ${move.name} to ${move.to}`
+    if (!lines.some((l) => l === done || l.startsWith(`${done}; `))) continue
     const id = asked[askKey(move)]!.id
     const settled = await askCli(
       "settle",

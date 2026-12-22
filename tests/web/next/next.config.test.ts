@@ -22,3 +22,14 @@ test("no env schema or turbo.json passes Next's upgrade policy variable to a bui
       carrying.push(file)
   expect(carrying).toEqual([])
 })
+
+// The dashboard reads every session's transcript, so its web server takes no connection from another machine, a tunnel's name set or not.
+test("each script that starts the web app's server binds it to 127.0.0.1", async () => {
+  const { scripts } = await Bun.file(join(ROOT, "web/next/package.json")).json()
+  const starts = Object.entries<string>(scripts).filter(([, line]) =>
+    /\bnext (dev|start)\b|server\.js/.test(line),
+  )
+  expect(starts.map(([name]) => name)).toEqual(["dev:app", "serve:app", "start"])
+  for (const [, line] of starts)
+    expect(/(?:--hostname |\bHOSTNAME=)(\S+)/.exec(line)?.[1]).toBe("127.0.0.1")
+})

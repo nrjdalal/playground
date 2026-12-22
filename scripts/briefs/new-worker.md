@@ -48,6 +48,7 @@ A worker's commands leave the owner's running factory alone: a test stubs the li
 An echo or header test runs against a local stub on loopback alone, never against a deploy, since a deploy pointed at an outside echo host hands it the app's traffic (playbook's VERCEL.md).
 On GLM, a file under `OPUS_PATHS` is a Claude worker's: its first edit is refused, so stop and report to your lead, who staffs it by brief-rush's GLM rule (`scripts/briefs/brief-rush.md`).
 On the local model (`--backend local`), put each line of a long agent doc exactly where the brief's file:line says, as its own line, and ask your lead when the spot doesn't match.
+On either of them, read `.claude/rules/dashboard.md` whole before you change a file under `api/hono/`, `web/next/` or `packages/db/`, since it may not load there by itself.
 Your worktree's Python venv is its own, made with `uv sync --frozen` through run-slot; a run never borrows another worktree's, since cleanup can remove a borrowed one mid-run.
 
 A change to a gate that decides by several states (a reopen, a slot count, a claim) writes its state table as red-first test rows before round 1, one row for each state and each pair of states that can meet, since on one PR each of five review rounds found a state its rows had left out.

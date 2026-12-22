@@ -120,12 +120,13 @@ const USAGE = `usage: bun run ask new [--thread <id>] < item.json
                                                 (and closes a deny, a clear, a discard or a provided secret, which reading carries out)
                                                 its view and viewAt beside status, as open --json prints them, and
                                                 "ask: archived <iso>" or "ask: later until <iso>" on stderr
-       bun run ask ack <id|#iN> [--link <https url> [--label "Filed ABC-123"] | --no-link "<why>"]
+       bun run ask ack <id|#iN> [--link <https url> [--label "Filed"] | --no-link "<why>"]
                                                 closes the answer once carried out; a go (approve, draft, edit, send)
                                                 needs --link, where it landed (the Slack message, PR, issue or
-                                                Linear ticket), which its card links to, named by --label, else
-                                                by the link itself, or --no-link with why there is none
-       bun run ask settle <id|#iN> [--note "<one line>"] [--link <https url> [--label "<one line>"]]
+                                                Linear ticket), which its card links to, named by the link
+                                                itself, with --label a verb in front of that name,
+                                                or --no-link with why there is none
+       bun run ask settle <id|#iN> [--note "<one line>"] [--link <https url> [--label "<one-line verb>"]]
                                                 closes your own open item, decided another way
        bun run ask resolve <id|#iN> --by <your session name> [--note "<one line>"]
                                                 closes your own update once it has settled: an alert whose
