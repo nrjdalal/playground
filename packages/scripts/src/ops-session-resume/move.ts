@@ -712,7 +712,8 @@ export async function moveCycle(options: {
   }
   // a card a move ran past is closed, so it no longer waits on the owner; a settle that fails is told to Ops, since the card then still reads open
   for (const move of due.moves) {
-    if (!lines.includes(`moved ${move.name} to ${move.to}`)) continue
+    const done = `moved ${move.name} to ${move.to}`
+    if (!lines.some((l) => l === done || l.startsWith(`${done}; `))) continue
     const id = asked[askKey(move)]!.id
     const settled = await askCli(
       "settle",

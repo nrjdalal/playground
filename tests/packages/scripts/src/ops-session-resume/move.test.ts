@@ -1110,8 +1110,14 @@ describe("a gone or refused account", () => {
     records: Record<string, string>,
     live: string,
     failure?: { at: Date; reason: string },
-    // own: the login usage.json reads, this machine's own; full: every listed account's week at 100%
-    extra: { dryRun?: boolean; full?: boolean; own?: string } = {},
+    // asked: the live session is the Assistant, its Inbox card posted that many minutes ago and still open; own: the login usage.json reads, this machine's own; full: every listed account's week at 100%; said: what the resume prints
+    extra: {
+      asked?: number
+      dryRun?: boolean
+      full?: boolean
+      own?: string
+      said?: string
+    } = {},
   ) => {
     const dir = mkdtempSync(join(tmpdir(), "ops-move-gone-"))
     dirs.push(dir)
@@ -1144,6 +1150,18 @@ describe("a gone or refused account", () => {
         }),
       )
     }
+    if (extra.asked !== undefined) {
+      writeFileSync(
+        join(dir, "roster.json"),
+        JSON.stringify({ agents: [{ kind: "assistant", name: live, status: "working" }] }),
+      )
+      mkdirSync(join(dir, "ops", "session-resume"), { recursive: true })
+      const posted = new Date(now.getTime() - extra.asked * 60_000).toISOString()
+      writeFileSync(
+        join(dir, "ops", "session-resume", "asks.json"),
+        JSON.stringify({ [`${live} ask ${records[live]}`]: { at: posted, id: "i7" } }),
+      )
+    }
     const calls: string[][] = []
     const before = process.env.PLAYGROUND_DATA_DIR
     process.env.PLAYGROUND_DATA_DIR = dir
@@ -1153,7 +1171,11 @@ describe("a gone or refused account", () => {
         live: async () => new Map([[SID, { name: live }]]),
         now,
         repo: "/repo",
-        run: async (argv) => (calls.push(argv), { code: 0, out: "" }),
+        run: async (argv) => {
+          calls.push(argv)
+          if (argv[0] === "bash") return { code: 0, out: extra.said ?? "" }
+          return { code: 0, out: argv.includes("get") ? '{\n  "status": "open"\n}\n' : "" }
+        },
       })
       return { calls, dir, lines, now }
     } finally {
@@ -1173,6 +1195,30 @@ describe("a gone or refused account", () => {
     expect(calls[1]?.[2]).toContain(`--account '${SECOND}' --priority`)
     expect(lines).toContain(`moved worker-brave-otter to ${SECOND}`)
   })
+
+  test.each([
+    ["on the model its record names", "", ""],
+    [
+      "on models.default, its record's model off the list",
+      "spawn.sh: assistant resumes on claude-opus-5-6, since models.claude no longer lists claude-opus-4-5, the model its resume record names",
+      "; ",
+    ],
+  ])(
+    "a move past an unanswered card closes the card, the session back %s",
+    async (_on, said, joins) => {
+      const { calls, lines } = await pass(
+        [FIRST, SECOND],
+        { assistant: FIRST },
+        "assistant",
+        { at: new Date(), reason: "oauth_org_not_allowed" },
+        { asked: 60, said: `${said}\nstarted\n` },
+      )
+      expect(lines).toContain(`moved assistant to ${SECOND}${joins}${said}`)
+      const settles = calls.filter((c) => c.includes("settle"))
+      expect(settles).toHaveLength(1)
+      expect(settles[0]).toContain("i7")
+    },
+  )
 
   test("a reviewer moved by a pass resumes with no --model, as its name places it", async () => {
     const { calls } = await pass(
