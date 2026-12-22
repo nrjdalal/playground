@@ -19883,10 +19883,23 @@ var optionName = (word) => word.toLowerCase().replace(/[_-]/g, "");
 var turnsOn = (name, inverted) => optionName(name) === (inverted ? "noallexport" : "allexport");
 var holdsName = (word) => /(?<![\w./]|[\w./]-)allexport(?![\w./-])/i.test(word);
 var attached = (word) => !/^[\w-]+$/.test(word) && holdsName(word);
+var keyTurnsOn = (name, value) => value !== "off" && turnsOn(name, false) || value !== "on" && turnsOn(name, true);
 var namesMode = (bare) => {
   let verb;
   let sign;
-  for (const word of bare.match(/[^\s;&|()]+|[;&|()]/g) ?? []) {
+  let list = false;
+  const words = bare.match(/[^\s;&|()]+|[;&|()]/g) ?? [];
+  for (const [k, word] of words.entries()) {
+    if (/^[;&|]$/.test(word))
+      list = false;
+    const keys = word.matchAll(/([\w-]+)\]\+?:{0,2}=(\w*)/g);
+    if ([...keys].some(([, key, value]) => keyTurnsOn(key, value)))
+      return true;
+    if (list && keyTurnsOn(word, words[k + 1]))
+      return true;
+    if (/^options\+?=$/.test(word) || word === "options" && words[k - 1] === "-A")
+      list = true;
+    const cluster = /^[-+][A-Za-z0-9]*?o(?=.)/.test(word) ? word : "";
     if (/^[;&|()]$/.test(word))
       verb = sign = undefined;
     else if (sign) {
@@ -19898,9 +19911,14 @@ var namesMode = (bare) => {
         return true;
     } else if (word === "setopt" || word === "unsetopt")
       verb = word;
-    else if (/^[-+][A-Za-z]*o$/.test(word))
+    else if (/^[-+][A-Za-z0-9]*o$/.test(word))
       sign = word[0];
     else if (word.startsWith("--") && turnsOn(word.slice(2), false))
+      return true;
+    else if ([...cluster.matchAll(/o/g)].some(({ index }) => {
+      const name = cluster.slice(index + 1);
+      return turnsOn(name, cluster[0] === "+") || attached(name);
+    }))
       return true;
     else if (/^SHELLOPTS=/i.test(word) && word.slice(10).split(/[:,]/).some((name) => turnsOn(name, false)))
       return true;
