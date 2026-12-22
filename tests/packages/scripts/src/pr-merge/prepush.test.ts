@@ -33,7 +33,11 @@ function world() {
   const run: Run = async (args) => {
     calls.push(args)
     const proc = Bun.spawnSync(["git", "-C", repo, ...args], { env })
-    return { code: proc.exitCode, stderr: proc.stderr.toString(), stdout: proc.stdout.toString() }
+    return {
+      code: proc.exitCode ?? 1,
+      stderr: proc.stderr.toString(),
+      stdout: proc.stdout.toString(),
+    }
   }
   const write = (file: string, text: string) => writeFileSync(join(repo, file), text)
   const commit = (message: string) => {

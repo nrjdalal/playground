@@ -284,7 +284,10 @@ describe("--backend glm runs the session on Z.ai's GLM through Claude Code", () 
     (text: string, words: unknown = SOURCES) =>
     (home: string) => {
       if (words !== null) listed(words)(home)
-      writeFileSync(join(home, ".playground", "b.md"), text)
+      writeFileSync(
+        join(home, ".playground", "b.md"),
+        /^Class: /m.test(text) ? text : `${text}Class: opus\n`,
+      )
     }
   const glmOn = (setup: (home: string) => void, backend = "glm") =>
     spawn(["worker", "worker-a", "b.md", "--backend", backend], [], {}, script, undefined, setup)
@@ -298,7 +301,7 @@ describe("--backend glm runs the session on Z.ai's GLM through Claude Code", () 
       undefined,
       (home) => {
         mkdirSync(join(home, "code", "acme", "app"), { recursive: true })
-        writeFileSync(join(home, ".playground", "b.md"), "A made-up task.\n")
+        writeFileSync(join(home, ".playground", "b.md"), "A made-up task.\nClass: opus\n")
       },
     )
     expect(r.code).toBe(1)

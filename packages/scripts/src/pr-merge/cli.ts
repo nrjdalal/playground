@@ -49,7 +49,7 @@ at that head and the head is up to date with canary:
                 when the head already holds canary's tip, and a type error refuses with the
                 first errors
 
-A gate reads only comments the repo's owner wrote; the newest review at the head wins, so a
+A gate reads only comments the repo's owner or a listed reviewer login wrote; the newest review at the head wins, so a
 lower score after a 5/5 refuses.
 
 Merge-on-ready (bun run pr:train ready) merges the first gated PR in queue order.

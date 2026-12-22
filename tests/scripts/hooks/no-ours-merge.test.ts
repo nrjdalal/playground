@@ -381,6 +381,264 @@ describe("a commit, merge, pull or push with the hook manager's switch in its en
   })
 })
 
+describe("a refusal under the export-everything mode alone names the mode in its fix", () => {
+  test.each([
+    ["an assignment whose name it cannot read", 'set -o allexport; "$N"=0; git commit -m x'],
+    ["a read into a name it cannot read", 'set -a; read "LEF$X" <<< 0; git commit -m x'],
+    ["a shell started with the mode and a script it cannot read", 'bash -ac "$S"; git commit -m x'],
+  ])("%s", async (_, command) => {
+    const reason = await bash(command)
+    expect(reason).toContain("no-ours-merge hook refuses")
+    expect(reason).toContain("without turning that mode on")
+  })
+
+  test("a switch the line names keeps the plain fix", async () => {
+    const reason = await bash("set -a; ((LEFTHOOK=0)); git commit -m x")
+    expect(reason).toContain("Run the same git call without the variable, so git runs its hooks.")
+  })
+})
+
+describe("a git config call that saves core.hooksPath is refused", () => {
+  test.each([
+    ["the plain form", "git config core.hooksPath /dev/null"],
+    ["--local", "git config --local core.hooksPath /dev/null"],
+    ["--global", "git config --global core.hooksPath /dev/null"],
+    ["--system", "git config --system core.hooksPath /dev/null"],
+    ["--worktree, which writes the shared config", "git config --worktree core.hooksPath x"],
+    ["--file", "git config --file .git/config core.hooksPath /dev/null"],
+    ["-f", "git config -f .git/config core.hooksPath /dev/null"],
+    ["--file=", "git config --file=.git/config core.hooksPath /dev/null"],
+    ["an abbreviated --file", "git config --fil .git/config core.hooksPath /dev/null"],
+    ["--add", "git config --add core.hooksPath /dev/null"],
+    ["--replace-all", "git config --replace-all core.hooksPath /dev/null"],
+    ["the set subcommand", "git config set core.hooksPath /dev/null"],
+    ["the set subcommand with a scope", "git config set --local core.hooksPath /dev/null"],
+    ["the key in lower case", "git config core.hookspath /dev/null"],
+    ["the key in capitals", "git config CORE.HOOKSPATH /dev/null"],
+    ["a quoted key", "git config 'core.hooks'\"Path\" /dev/null"],
+    ["a value it cannot read", 'git config core.hooksPath "$DIR"'],
+    ["a key set before it", "K=core.hooksPath; git config $K /dev/null"],
+    ["a key in a brace list", "git config core.{hooksPath,x} /dev/null"],
+    ["after --", "git config -- core.hooksPath /dev/null"],
+    ["git -C <dir>", "git -C /tmp/other config core.hooksPath /dev/null"],
+    ["after cd &&", "cd /tmp && git config core.hooksPath /dev/null"],
+    ["through env", "env GIT_EDITOR=true git config core.hooksPath /dev/null"],
+    ["through timeout", "timeout 5 git config core.hooksPath /dev/null"],
+    ["through nohup", "nohup git config core.hooksPath /dev/null"],
+    ["through bash -c", "bash -c 'git config core.hooksPath /dev/null'"],
+    ["through run-slot", "~/.playground/ops/run-slot.sh w -- git config core.hooksPath /dev/null"],
+    ["behind a wrapper the reader does not know", "uv run git config core.hooksPath x"],
+    ["after a git the hook cannot read", "$G config core.hooksPath /dev/null"],
+    ["a lone dash as the value", "git config core.hooksPath -"],
+    ["a lone dash as the value in a scope", "git config --global core.hooksPath -"],
+    ["an abbreviated --comment taking --unset", "git config --comm --unset core.hooksPath /tmp/p"],
+    ["an abbreviated --comment taking --get", "git config --comme --get core.hooksPath /tmp/p"],
+    [
+      "an abbreviated --value taking --unset",
+      "git config set --valu --unset core.hooksPath /tmp/p",
+    ],
+    ["a section renamed to core", "git config --rename-section zz core"],
+    ["a section renamed to core by the subcommand", "git config rename-section zz core"],
+    ["a section renamed to core in capitals by an abbreviation", "git config --ren zz CORE"],
+    ["a section renamed to a name it cannot read", 'git config --rename-section zz "$S"'],
+    [
+      "a section renamed to core by a brace list with an empty member",
+      "bash -c 'git config --rename-section zz {core,}'",
+    ],
+    [
+      "a section renamed to core by a brace list typed bare",
+      "git config --rename-section zz {core,}",
+    ],
+    ["a key spelled with a brace sequence", "git config core.hooks{P..P}ath /dev/null"],
+    [
+      "a rename to core behind an unread scope word",
+      'git config "$(echo --local)" --rename-section zz core',
+    ],
+    [
+      "a brace-spelled key behind a substitution",
+      'git config "$(echo --local)" core.hooks{P..P}ath /dev/null',
+    ],
+    [
+      "a brace-spelled key behind an unread variable",
+      "git config $X core.hooks{P..P}ath /dev/null",
+    ],
+    [
+      "an unread word that may take --unset as its value",
+      'git config "$(echo --comment)" --unset core.hooksPath /tmp/p',
+    ],
+    [
+      "an unread word before --unset and a key spelled with a hex escape",
+      "git config \"$(echo --comment)\" --unset $'core.hooks\\x50ath' /tmp/p",
+    ],
+    [
+      "an unread word before --unset and a key spelled with an octal escape",
+      "git config \"$(echo --comment)\" --unset $'core.hooks\\120ath' /tmp/p",
+    ],
+  ])("%s", async (_, command) => {
+    const reason = await bash(command)
+    expect(reason).toContain("no-ours-merge hook refuses")
+    expect(reason).toContain("core.hooksPath")
+  })
+
+  test.each([
+    ["an option word it cannot read", "git config $SCOPE core.hooksPath /dev/null"],
+    ["a subcommand it cannot read", "git $(echo config) core.hooksPath /dev/null"],
+    ["a key word it cannot read", "git config $K core.hooksPath"],
+  ])("%s beside core.hooksPath is refused", async (_, command) => {
+    const reason = await bash(command)
+    expect(reason).toContain("no-ours-merge hook refuses")
+    expect(reason).toContain("core.hooksPath")
+  })
+
+  test("input it cannot parse that reads as a core.hooksPath save is refused", async () => {
+    expect(await check("git config core.hooksPath /dev/null {", {})).toContain("could not parse")
+  })
+
+  test.each([
+    ["a read", "git config core.hooksPath"],
+    ["a read with --get", "git config --get core.hooksPath"],
+    ["a read with --get-all", "git config --show-origin --get-all core.hooksPath"],
+    ["a read with a type", "git config --type=path core.hooksPath"],
+    ["a read from a file", "git config -f .git/config core.hooksPath"],
+    ["the get subcommand", "git config get core.hooksPath"],
+    ["a list", "git config --list"],
+    ["--unset", "git config --unset core.hooksPath"],
+    ["--unset-all in a scope", "git config --global --unset-all core.hooksPath"],
+    ["the unset subcommand", "git config unset core.hooksPath"],
+    ["the one-call form", "git -c core.hooksPath=/dev/null commit -m x"],
+    ["the one-call form with -C", "git -C /tmp/r -c core.hooksPath=/dev/null merge x"],
+    ["the key as another key's value", "git config user.name core.hooksPath"],
+    ["another key", "git config user.name x"],
+    ["another key's value opening with a dash", "git config user.name -x"],
+    ["a --comment save of another key", "git config --comment note user.name x"],
+    ["an abbreviated --comment save of another key", "git config --comm note user.name x"],
+    [
+      "an unread word before --unset of another key",
+      'git config "$(echo --comment)" --unset user.name',
+    ],
+    ["a section renamed to another name", "git config --rename-section zz other"],
+    ["a section renamed to a core subsection", "git config rename-section zz core.x"],
+    ["a brace list in another key", "git config core.{editor,pager} vim"],
+    ["a rename to another name after a scope", "git config --local --rename-section zz other"],
+    ["a rename to another name through bash -c", "bash -c 'git config --rename-section zz other'"],
+    ["a brace list in another key after a scope", "git config --local core.{editor,pager} vim"],
+    ["echo", "echo git config core.hooksPath /dev/null"],
+    ["a log search", "git log --grep core.hooksPath"],
+    ["a grep", "grep -rn core.hooksPath scripts"],
+  ])("%s runs", async (_, command) => {
+    expect(await bash(command)).toBeUndefined()
+  })
+})
+
+describe("the export-everything mode's word inside a name is no mode", () => {
+  test.each([
+    ["a push naming a branch", "git -C /w push origin PG-1-allexport-x"],
+    [
+      "a push from a folder named by -C",
+      "git -C /w/.claude/worktrees/PG-1-allexport-x push origin HEAD",
+    ],
+    [
+      "a push from a folder entered first",
+      "cd /w/.claude/worktrees/PG-1-allexport-x && git -C . push origin HEAD",
+    ],
+    [
+      "a commit whose message names the branch",
+      "git -C /w commit -m \"Merge remote-tracking branch 'origin/canary' into PG-1-allexport-x\"",
+    ],
+    ["a merge naming a remote branch", "git -C /w merge origin/allexport-fix"],
+    ["a pull naming a branch with a slash", "git -C /w pull origin fix/allexport"],
+    ["a push naming a branch with underscores", "git -C /w push origin fix_all_export_x"],
+    ["setopt turning the mode off", "setopt noallexport; ((LEFTHOOK=0)); git -C /w push"],
+    [
+      "setopt turning the mode off, spelt with underscores",
+      "setopt NO_ALL_EXPORT; ((LEFTHOOK=0)); git -C /w push",
+    ],
+    ["unsetopt of the mode", "unsetopt allexport; ((LEFTHOOK=0)); git -C /w push"],
+    ["set +o of the mode", "set +o allexport; ((LEFTHOOK=0)); git -C /w push"],
+    [
+      "a shell started with the mode's long option negated",
+      "zsh --no-allexport -c '((LEFTHOOK=0)); git -C /w push'",
+    ],
+    [
+      "setopt of a doubly negated name zsh does not take",
+      "setopt nonoallexport; ((LEFTHOOK=0)); git -C /w push",
+    ],
+  ])("%s runs", async (_, command) => {
+    expect(await bash(command)).toBeUndefined()
+  })
+
+  test.each([
+    [
+      "set -o before a branch's name",
+      "set -o allexport; ((LEFTHOOK=0)); git push origin PG-1-allexport-x",
+    ],
+    [
+      "setopt with the word last",
+      "setopt allexport; ((LEFTHOOK=0)); git commit -m into-PG-1-allexport-x",
+    ],
+    ["set with the name attached to -o", "set -oallexport; ((LEFTHOOK=0)); git -C /w push"],
+    [
+      "zsh started with the name attached to -o",
+      "zsh -oallexport -c '((LEFTHOOK=0)); git -C /w push'",
+    ],
+    ["set -o with the name in double quotes", 'set -o "allexport"; ((LEFTHOOK=0)); git -C /w push'],
+    ["set -o with the name in single quotes", "set -o 'allexport'; ((LEFTHOOK=0)); git -C /w push"],
+    ["setopt with the name in capitals", "setopt ALLEXPORT; ((LEFTHOOK=0)); git -C /w push"],
+    ["setopt with a spelling zsh accepts", "setopt ALL_EXPORT; ((LEFTHOOK=0)); git -C /w push"],
+    [
+      "setopt with another spelling zsh accepts",
+      "setopt all_export; ((LEFTHOOK=0)); git -C /w push",
+    ],
+    ["setopt with underscores at both ends", "setopt _all_export_; ((LEFTHOOK=0)); git -C /w push"],
+    ["set -o with a spelling zsh accepts", "set -o all_export; ((LEFTHOOK=0)); git -C /w push"],
+    ["set -o with the name in a $'' string", "set -o $'allexport'; ((LEFTHOOK=0)); git -C /w push"],
+    [
+      "set -o with the name in a default expansion",
+      "set -o ${x:-allexport}; ((LEFTHOOK=0)); git -C /w push",
+    ],
+    [
+      "set -o with the name and a redirection attached",
+      "set -o allexport>/dev/null; ((LEFTHOOK=0)); git -C /w push",
+    ],
+    [
+      "setopt with the name and a redirection attached",
+      "setopt allexport>/dev/null; ((LEFTHOOK=0)); git -C /w push",
+    ],
+    ["zsh's options array set by key", "options[allexport]=on; ((LEFTHOOK=0)); git -C /w push"],
+    ["zsh's options array extended", "options+=(allexport on); ((LEFTHOOK=0)); git -C /w push"],
+    ["shopt -os of the mode", "shopt -os allexport; ((LEFTHOOK=0)); git -C /w push"],
+    ["shopt -o -s of the mode", "shopt -o -s allexport; ((LEFTHOOK=0)); git -C /w push"],
+    [
+      "set with an option cluster ending in o and x",
+      "set -ox allexport; ((LEFTHOOK=0)); git -C /w push",
+    ],
+    [
+      "a shell started with an option cluster ending in o and x",
+      "bash -ox allexport -c '((LEFTHOOK=0)); git -C /w push'",
+    ],
+    ["unsetopt of the negated name", "unsetopt noallexport; ((LEFTHOOK=0)); git -C /w push"],
+    [
+      "unsetopt of the negated name with underscores",
+      "unsetopt no_all_export; ((LEFTHOOK=0)); git -C /w push",
+    ],
+    ["set +o of the negated name", "set +o noallexport; ((LEFTHOOK=0)); git -C /w push"],
+    [
+      "a shell started with +o of the negated name",
+      "zsh +o noallexport -c '((LEFTHOOK=0)); git -C /w push'",
+    ],
+    [
+      "a shell started with the long option spelt with hyphens",
+      "zsh --all-export -c '((LEFTHOOK=0)); git -C /w push'",
+    ],
+    [
+      "an assignment of the mode to the shell's option variable",
+      "SHELLOPTS=allexport bash -c '((LEFTHOOK=0)); git commit -m x'",
+    ],
+  ])("%s is refused", async (_, command) => {
+    expect(await bash(command)).toContain("no-ours-merge hook refuses")
+  })
+})
+
 describe("every other call runs", () => {
   test.each([
     [
@@ -483,6 +741,18 @@ describe("the hook as Claude Code runs it", () => {
     const proc = runHook("git merge --no-edit --no-verify origin/canary", "worker")
     expect(proc.exitCode).toBe(2)
     expect(proc.stderr.toString()).toContain("without --no-verify")
+  })
+
+  test("a factory session's core.hooksPath save is refused with exit 2", () => {
+    const proc = runHook("git config core.hooksPath /dev/null", "worker")
+    expect(proc.exitCode).toBe(2)
+    expect(proc.stderr.toString()).toContain("core.hooksPath")
+  })
+
+  test("a session outside the factory saves core.hooksPath", () => {
+    const proc = runHook("git config core.hooksPath /dev/null")
+    expect(proc.exitCode).toBe(0)
+    expect(proc.stderr.toString()).toBe("")
   })
 
   test.each([

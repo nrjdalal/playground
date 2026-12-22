@@ -413,6 +413,10 @@ describe("the new-user gate holds an installer or first-run diff for the gate's 
     ["no verdict", [review()]],
     ["a FAIL at the head", [review(), ran("FAIL", HEAD, "6 of 7 passed")]],
     ["an INCONCLUSIVE at the head", [review(), ran("INCONCLUSIVE", HEAD, "6 of 7 passed")]],
+    [
+      "a run the load held, after a PASS at the head",
+      [review(), ran("PASS"), ran("INCONCLUSIVE", HEAD, "load 15.80 is still at or over the line")],
+    ],
     ["a PASS at an older head", [review(), ran("PASS", OLD)]],
     ["a PASS by anyone else", [review(), said(ran("PASS").body, "someone-else")]],
   ])("%s refuses", (_, comments) => {
@@ -646,5 +650,18 @@ describe("the threads gate", () => {
 
   test("facts read with no review read, as a test's, meet no threads gate", () => {
     expect(threads({})).toBe(undefined)
+  })
+})
+
+describe("a second reviewer login", () => {
+  const verdict = said(review().body, "Acme-Checker")
+
+  test("counts when the repo's reviewers list it", () => {
+    expect(failing({ comments: [verdict], reviewers: ["acme-checker"] })).toEqual([])
+  })
+
+  test("counts for nothing unlisted, as with no reviewers at all", () => {
+    expect(failing({ comments: [verdict] })).toEqual(["review"])
+    expect(failing({ comments: [verdict], reviewers: ["someone-else"] })).toEqual(["review"])
   })
 })

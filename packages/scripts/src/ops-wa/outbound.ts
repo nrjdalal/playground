@@ -1,10 +1,10 @@
 import { lstat, realpath } from "node:fs/promises"
-import { basename, extname, join, sep } from "node:path"
+import { basename, extname, sep } from "node:path"
 
 import type { AnyMessageContent, proto } from "baileys"
+import sharp from "sharp"
 
-// The one folder wa send takes a file from, beside the media folder and outside whatsapp/, so a file goes over WhatsApp only once a session has put it there (ADR 0036).
-export const outboxDir = (data: string) => join(data, "wa", "outbox")
+export { outboxDir } from "./folders"
 
 type Kind = "audio" | "document" | "image" | "video"
 // Each file type wa send takes, by its extension, and the mime WhatsApp is told; a text document is read for a token shape as a body is, and any other type is refused.
@@ -28,7 +28,7 @@ export type OwnKey = { fromMe: true; id: string; remoteJid: string }
 // A kept message a reply quotes: its id, its sender's chat and its words.
 export type Quoted = { id: string; jid: string; text: string }
 
-// What ops-wa sends, each shape one Baileys takes (Fits checks it): text, a quoted reply, a location, an edit or a delete of our own message, an image, a video or a document with its caption, an audio file as a voice note, which takes none, a poll of one choice or, at selectableCount 0, any number of them, whose secret ops-wa makes itself so it can read the owner's vote, a reaction on a kept message, or a pin of our own message, or its removal.
+// What ops-wa sends, each shape one Baileys takes (Fits checks it): text, a quoted reply, a location, an edit or a delete of our own message, an image, a video or a document with its caption, an audio file as a voice note, which takes none, a poll of one choice or, at selectableCount 0, any number of them, whose secret ops-wa makes itself so it can read the owner's vote, a reaction on a kept message or on one of our own, or a pin of our own message, or its removal.
 type Fits<T extends AnyMessageContent> = T
 export type Content = Fits<
   | { linkPreview: null; text: string }
@@ -49,7 +49,7 @@ export type Content = Fits<
   | { caption?: string; document: Buffer; fileName: string; mimetype: string }
   | { audio: Buffer; mimetype: string; ptt: true }
   | { poll: { messageSecret: Uint8Array; name: string; selectableCount: 0 | 1; values: string[] } }
-  | { react: { key: { fromMe: false; id: string; remoteJid: string }; text: string } }
+  | { react: { key: { fromMe: boolean; id: string; remoteJid: string }; text: string } }
   | { pin: OwnKey; time?: typeof PIN_SECONDS; type: proto.PinInChat.Type }
 >
 
@@ -65,24 +65,47 @@ export const pinOf = (key: OwnKey, off = false): Content =>
 
 export type Outbound = { bytes: Buffer; kind: Kind; mimetype: string; name: string; text?: string }
 
-// A file wa send names, read whole: refused unless its real path is a regular file in the outbox, of a type TYPES names.
-export async function readOutbound(outbox: string, path: string): Promise<Outbound> {
-  const type = TYPES[extname(path).slice(1).toLowerCase()]
-  if (!type) throw new Error(`wa send takes a file of these types alone: ${TYPE_NAMES}`)
+// A file named for a verb: its real path, refused unless it is a regular file in the outbox.
+async function inOutbox(outbox: string, path: string, verb: string) {
   const [real, root] = await Promise.all([
     realpath(path).catch(() => ""),
     realpath(outbox).catch(() => ""),
   ])
   if (!real || !root || !real.startsWith(root + sep))
-    throw new Error(`wa send takes a file from ${outbox} alone`)
-  if (!(await lstat(real)).isFile()) throw new Error("wa send takes a regular file alone")
+    throw new Error(`${verb} takes a file from ${outbox} alone`)
+  if (!(await lstat(real)).isFile()) throw new Error(`${verb} takes a regular file alone`)
+  return real
+}
+
+// A file wa send names, read whole: refused unless its real path is a regular file in the outbox, of a type TYPES names.
+export async function readOutbound(outbox: string, path: string): Promise<Outbound> {
+  const type = TYPES[extname(path).slice(1).toLowerCase()]
+  if (!type) throw new Error(`wa send takes a file of these types alone: ${TYPE_NAMES}`)
+  const real = await inOutbox(outbox, path, "wa send")
   const bytes = Buffer.from(await Bun.file(real).arrayBuffer())
   const name = basename(real)
   const { kind, mimetype } = type
   return { bytes, kind, mimetype, name, ...(type.text && { text: bytes.toString("utf8") }) }
 }
 
-// What a send carries beside its body, one at most, a quote beside text alone: a file from the outbox, a location, a kept message it quotes, an edit or a delete of one of our own messages, each by its id, or the mark that it is the live status (bridge.ts).
+// The types wa photo takes, which WhatsApp's profile photo is cut from.
+const PHOTO_TYPES = ["jpeg", "jpg", "png", "webp"]
+
+// A photo wa photo names, read whole: refused unless it is a png, jpg, jpeg or webp regular file in the outbox.
+export async function readPhoto(outbox: string, path: string): Promise<Buffer> {
+  if (!PHOTO_TYPES.includes(extname(path).slice(1).toLowerCase()))
+    throw new Error(`wa photo takes a file of these types alone: ${PHOTO_TYPES.join(", ")}`)
+  const real = await inOutbox(outbox, path, "wa photo")
+  const bytes = Buffer.from(await Bun.file(real).arrayBuffer())
+  // the library cuts the square without reading EXIF orientation (measured), so a phone's picture is turned upright first; bytes sharp cannot read go on as they are
+  const turned = await sharp(bytes)
+    .metadata()
+    .then((meta) => ((meta.orientation ?? 1) > 1 ? sharp(bytes).rotate().toBuffer() : bytes))
+    .catch(() => bytes)
+  return turned
+}
+
+// What a send carries beside its body, one at most, a quote beside text alone: a file from the outbox, a location, a kept message it quotes, an edit or a delete of one of our own messages, each by its id, or the mark that it is the live status (bridge.ts); urgent, which goes with any of them, sends it past an open question.
 export type Extra = {
   delete?: string
   edit?: string
@@ -90,6 +113,7 @@ export type Extra = {
   location?: { lat: number; lon: number }
   quote?: string
   status?: true
+  urgent?: true
 }
 
 // Pure: why a send's extra cannot go with its body, or undefined.

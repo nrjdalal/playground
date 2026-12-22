@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test"
+import { afterAll, describe, expect, spyOn, test } from "bun:test"
 import { createHash } from "node:crypto"
 import {
   existsSync,
@@ -21,13 +21,20 @@ import {
 } from "../../../../../packages/scripts/src/ops-wa/alert-set"
 import { bridge, type Inbox, sender } from "../../../../../packages/scripts/src/ops-wa/bridge"
 import { type Card, NO_ID } from "../../../../../packages/scripts/src/ops-wa/cards"
-import { serve, socketPath } from "../../../../../packages/scripts/src/ops-wa/server"
+import {
+  requestOwnerRun,
+  requestSettingPropose,
+  requestSettingSet,
+  serve,
+  socketPath,
+} from "../../../../../packages/scripts/src/ops-wa/server"
 import {
   applyOwnerSetting,
   CONFIRM_MS,
   confirm,
   guarded,
   holds,
+  ownerResets,
   ownerSettings,
   settingPropose,
   settingSet,
@@ -79,7 +86,14 @@ const owned = (data = join(scratch, `data-${n++}`)) => {
     log: (line: string) => void logged.push(line),
     now: () => now,
     // a question to the owner, given the id WhatsApp gives the message it sent: q1, q2 and on
-    question: async (line: string) => (told.push(line), `q${++questions}`),
+    question: async (line, keep) => {
+      told.push(line)
+      const id = `q${++questions}`
+      await keep(id)
+      return id
+    },
+    repeat: async (line) => (told.push(line), [`r${told.length}`]),
+    resets: ownerResets(data),
     tell: async (line: string) => void told.push(line),
   }
   return { advance: (ms: number) => (now += ms), data, dir, io, logged, run: cli(data), told }
@@ -224,7 +238,7 @@ describe("settings set from the owner's message", () => {
     o.advance(CONFIRM_MS - 1)
     expect(await confirm(o.io, " Yes ")).toBe(true)
     expect(stored(o.data)["wa.replyPolicy"]).toBe("factory status only")
-    expect(o.told[1]).toContain("to undo: playground settings reset wa.replyPolicy")
+    expect(o.told[1]).toEndWith("to undo: playground settings reset wa.replyPolicy --propose")
     expect(await confirm(o.io, "yes")).toBe(false)
   })
 
@@ -296,7 +310,7 @@ describe("settings set --propose, a session's proposal", () => {
       "ops-wa: wa.replyPolicy set on the owner's yes to the question q1; it was unset",
     ])
     expect(o.told[1]).toBe(
-      "set wa.replyPolicy on your yes. to undo: playground settings reset wa.replyPolicy --reason 'undo of the owner'\\''s WhatsApp yes to the question q1'",
+      "set wa.replyPolicy on your yes. to undo: playground settings reset wa.replyPolicy --propose",
     )
     expect((await o.run(["why", "wa.replyPolicy"])).out).toContain(
       "the owner's WhatsApp yes to the question q1 confirmed it",
@@ -618,13 +632,18 @@ describe("ops-wa's bridge keeps a message and takes a confirm from the owner alo
       h.fake.upsert([h.fake.message(jid(OWNER), "yes", { id: "own1" })])
       await h.settle()
       expect(stored(data)["wa.guestPolicy"]).toBe("status only")
-      expect(o.told.at(-1)).toContain("to undo: playground settings reset wa.guestPolicy")
+      expect(o.told.at(-1)).toEndWith("to undo: playground settings reset wa.guestPolicy --propose")
       expect(h.relayed).toEqual([])
     })
 
     // The real sender and the bridge on one fake socket, so what counts as a new message in the owner's chat is what the sender sends: the owner writes first, which opens his chat and is the message a plain answer counts from.
-    const chat = async (o: ReturnType<typeof owned>) => {
-      const fake = fakeSocket()
+    // A second chat over the same folder and socket, with no greeting, is ops-wa after a restart.
+    const chat = async (
+      o: ReturnType<typeof owned>,
+      fake = fakeSocket(),
+      sleep = async (ms: number) => void o.advance(ms),
+    ) => {
+      const restarted = fake.sent.length > 0
       fake.setClock(() => o.io.now())
       const send = sender({
         alert: async () => ALERT,
@@ -633,10 +652,11 @@ describe("ops-wa's bridge keeps a message and takes a confirm from the owner alo
         now: o.io.now,
         owner: OWNER,
         random: () => 0.5,
-        sleep: async (ms) => void o.advance(ms),
+        sleep,
         sock: fake.sock,
       })
-      o.io.question = (line: string) => send.card(line)
+      o.io.question = send.card
+      o.io.repeat = send.result
       o.io.tell = (line: string) => send.out(line, "reply").then((out) => out.ids)
       // the wiring cli.ts runs, so a dropped argument there fails here
       const settings = ownerSettings(o.io)
@@ -645,6 +665,7 @@ describe("ops-wa's bridge keeps a message and takes a confirm from the owner alo
         alert: async () => ALERT,
         assistant: async () => undefined,
         busy: async () => false,
+        catchUp: send.catchUp,
         confirm: settings.confirm,
         dir: o.dir,
         log: () => {},
@@ -686,12 +707,16 @@ describe("ops-wa's bridge keeps a message and takes a confirm from the owner alo
         ])
         await w.idle()
       }
-      await says("hi")
+      if (!restarted) await says("hi")
       const question = async () => {
         await settings.propose("wa.guestPolicy", "status only")
         return `m${fake.sent.length}`
       }
-      return { fake, question, reacts, relayed, says, send }
+      const pass = () => (w.pass(), w.idle())
+      const session = (body: string, extra = {}) => send.session(body, "reply", undefined, extra)
+      const texts = () => fake.sent.map((s) => s.content.text)
+      const last = () => `m${fake.sent.length}`
+      return { fake, last, pass, question, reacts, relayed, says, send, session, texts }
     }
     const yesReached = (relayed: string[]) => relayed.some((line) => line.includes("reads: yes"))
 
@@ -865,12 +890,373 @@ describe("ops-wa's bridge keeps a message and takes a confirm from the owner alo
         sleep: async (ms) => void o.advance(ms),
         sock: fake.sock,
       })
-      o.io.question = (line: string) => send.card(line)
+      o.io.question = send.card
       await expect(settingPropose(o.io, "wa.guestPolicy", "status only")).rejects.toThrow(
         "quiet hours",
       )
       expect(fake.sent).toEqual([])
       expect(existsSync(join(o.dir, "confirm.json"))).toBe(false)
+    })
+
+    describe("a yes or a no that cannot be tied to the open question", () => {
+      const AGAIN =
+        "I can't tell if that was for this question, so nothing ran: set wa.guestPolicy to status only? Reply to this message with yes or no"
+
+      test.each(["yes", "no"])(
+        "a plain %s after a session's line gets the question again, sets nothing, and a yes quoting that line sets it",
+        async (word) => {
+          const o = owned()
+          const c = await chat(o)
+          await c.question()
+          await c.session("a made-up urgent line", { urgent: true })
+          await c.says(word)
+          expect(c.texts().at(-1)).toBe(AGAIN)
+          expect(stored(o.data)).toEqual({})
+          expect(c.relayed.at(-1)).toContain(`reads: ${word}`)
+          const again = c.last()
+          await c.session("another made-up urgent line", { urgent: true })
+          await c.says("yes", again)
+          expect(stored(o.data)["wa.guestPolicy"]).toBe("status only")
+        },
+      )
+
+      test("two plain yeses in a row: the first gets the question again, the second sets it once, and a third sets nothing", async () => {
+        const o = owned()
+        const c = await chat(o)
+        await c.question()
+        await c.session("a made-up urgent line", { urgent: true })
+        await c.says("yes")
+        expect(c.texts().at(-1)).toBe(AGAIN)
+        expect(stored(o.data)).toEqual({})
+        await c.says("yes")
+        expect(stored(o.data)["wa.guestPolicy"]).toBe("status only")
+        const after = c.fake.sent.length
+        await c.says("yes")
+        expect(c.fake.sent).toHaveLength(after)
+        expect(o.logged.filter((line) => line.includes("wa.guestPolicy set"))).toHaveLength(1)
+        expect(c.relayed.filter((line) => line.includes("reads: yes"))).toHaveLength(2)
+      })
+
+      test("with the dispatcher's own question open too, a plain yes gets the question again, and one quoting the other message does as well", async () => {
+        const o = owned()
+        const c = await chat(o)
+        await c.session("shall I go ahead?")
+        const other = c.last()
+        const asked = await c.question()
+        await c.says("yes")
+        expect(c.texts().at(-1)).toBe(AGAIN)
+        await c.says("yes", other)
+        expect(c.texts().filter((text) => text === AGAIN)).toHaveLength(2)
+        expect(stored(o.data)).toEqual({})
+        await c.says("yes", asked)
+        expect(stored(o.data)["wa.guestPolicy"]).toBe("status only")
+      })
+
+      test("the question again is no answer of the dispatcher's, so the yes still waits for one", async () => {
+        const o = owned()
+        const c = await chat(o)
+        await c.question()
+        await c.session("a made-up urgent line", { urgent: true })
+        const sends = () => readFileSync(join(o.dir, "sends.json"), "utf8")
+        const before = sends()
+        await c.says("yes")
+        expect(c.texts().at(-1)).toBe(AGAIN)
+        expect(sends()).toBe(before)
+      })
+
+      test("a yes after 10 minutes gets no question again, and with none open a yes goes to the dispatcher alone", async () => {
+        const o = owned()
+        const c = await chat(o)
+        const asked = await c.question()
+        o.advance(CONFIRM_MS)
+        const before = c.fake.sent.length
+        await c.says("yes", asked)
+        await c.says("yes")
+        expect(c.fake.sent).toHaveLength(before)
+        expect(stored(o.data)).toEqual({})
+        expect(c.relayed.filter((line) => line.includes("reads: yes"))).toHaveLength(2)
+      })
+    })
+
+    describe("a session's send while the question is open", () => {
+      const waits = (o: ReturnType<typeof owned>) =>
+        existsSync(join(o.dir, "waits.json"))
+          ? (JSON.parse(readFileSync(join(o.dir, "waits.json"), "utf8")) as { held: unknown[] })
+              .held
+          : []
+
+      test("waits and says so, so a plain yes still sets it, and goes once at a later pass, in order", async () => {
+        const o = owned()
+        const c = await chat(o)
+        await c.question()
+        const before = c.fake.sent.length
+        const { ids, said } = await c.session("first update")
+        expect(ids).toEqual([])
+        expect(said).toMatch(/^waits: a question waits for the owner's yes or no until 03:1\dZ/)
+        await c.session("second update")
+        await c.pass()
+        expect(c.fake.sent).toHaveLength(before)
+        expect(statSync(join(o.dir, "waits.json")).mode & 0o777).toBe(0o600)
+        await c.says("yes")
+        expect(stored(o.data)["wa.guestPolicy"]).toBe("status only")
+        const settled = c.fake.sent.length
+        // a send that comes while older ones still wait goes after them
+        const third = await c.session("third update")
+        for (let i = 0; i < 5; i++) await c.pass()
+        expect(c.texts().slice(settled)).toEqual(["first update", "second update", "third update"])
+        expect(third.said).toStartWith("waits: older texts")
+        expect((await c.session("fourth update")).said).toBe("sent")
+      })
+
+      test("goes once the question's 10 minutes run out with no answer", async () => {
+        const o = owned()
+        const c = await chat(o)
+        await c.question()
+        await c.session("first update")
+        expect(c.texts()).not.toContain("first update")
+        o.advance(CONFIRM_MS)
+        await c.pass()
+        await c.pass()
+        expect(c.texts().filter((text) => text === "first update")).toHaveLength(1)
+      })
+
+      test("a send that lands while the question is still being typed waits too", async () => {
+        const o = owned()
+        const c = await chat(o)
+        const typing = Promise.withResolvers<void>()
+        const typed = Promise.withResolvers<void>()
+        const slow = await chat(o, c.fake, async (ms) => {
+          typing.resolve()
+          await typed.promise
+          o.advance(ms)
+        })
+        const asked = slow.question()
+        await typing.promise
+        const out = slow.session("first update")
+        typed.resolve()
+        await asked
+        expect((await out).said).toStartWith("waits: ")
+        expect(c.texts().at(-1)).toContain("Reply yes or no")
+      })
+
+      test("a status waits, the newest alone, and then edits the live one", async () => {
+        const o = owned()
+        const c = await chat(o)
+        await c.session("3 PRs in review", { status: true })
+        const live = c.last()
+        await c.says("ok")
+        await c.question()
+        for (const words of ["2 PRs in review", "1 PR in review"])
+          expect((await c.session(words, { status: true })).said).toStartWith("waits: ")
+        expect(waits(o)).toHaveLength(1)
+        await c.says("yes")
+        const settled = c.fake.sent.length
+        await c.pass()
+        await c.pass()
+        expect(c.fake.sent).toHaveLength(settled + 1)
+        expect(c.fake.sent.at(-1)!.content).toMatchObject({
+          edit: { id: live },
+          text: "1 PR in review",
+        })
+      })
+
+      test("an urgent status goes at once and takes the place of the one that waits", async () => {
+        const o = owned()
+        const c = await chat(o)
+        await c.question()
+        await c.session("3 PRs in review", { status: true })
+        await c.session("1 PR in review", { status: true, urgent: true })
+        expect(c.texts().at(-1)).toBe("1 PR in review")
+        expect(waits(o)).toEqual([])
+      })
+
+      test("an answer to a message the owner sends after the question goes at once, a status still waits, and an answer to an earlier message waits", async () => {
+        const o = owned()
+        const c = await chat(o)
+        await c.question()
+        expect((await c.session("answer to hi")).said).toStartWith("waits: ")
+        await c.session("a made-up urgent line", { urgent: true })
+        await c.says("yes")
+        expect((await c.session("3 PRs in review", { status: true })).said).toStartWith("waits: ")
+        expect((await c.session("merging it now")).said).toBe("sent")
+        expect(c.texts().at(-1)).toBe("merging it now")
+      })
+
+      test("an answer to the text that drops the question goes ahead of those that still wait", async () => {
+        const o = owned()
+        const c = await chat(o)
+        await c.question()
+        await c.session("first update")
+        o.advance(1000)
+        await c.says("what is the status?")
+        expect((await c.session("all green")).said).toBe("sent")
+        await c.pass()
+        expect(c.texts().slice(-2)).toEqual(["all green", "first update"])
+      })
+
+      test("the owner's message waits behind one of them at most, however many passes come due while it is typed", async () => {
+        const o = owned()
+        const c = await chat(o)
+        await c.question()
+        for (const words of ["first update", "second update", "third update"])
+          await c.session(words)
+        o.advance(CONFIRM_MS)
+        const before = c.fake.sent.length
+        const typing = Promise.withResolvers<void>()
+        const typed = Promise.withResolvers<void>()
+        const slow = await chat(o, c.fake, async (ms) => {
+          typing.resolve()
+          await typed.promise
+          o.advance(ms)
+        })
+        void slow.pass()
+        await typing.promise
+        for (let i = 0; i < 3; i++) void slow.pass()
+        const said = slow.says("stop the deploy")
+        typed.resolve()
+        await said
+        expect(slow.relayed.at(-1)).toContain("reads: stop the deploy")
+        expect(slow.texts().slice(before)).toEqual(["first update"])
+        await slow.pass()
+        await slow.pass()
+        expect(slow.texts().slice(before)).toEqual([
+          "first update",
+          "second update",
+          "third update",
+        ])
+      })
+
+      test("a text counts as the dispatcher's answer once, when it starts to wait, and never when it goes; a status counts at neither", async () => {
+        const o = owned()
+        const c = await chat(o)
+        await c.question()
+        const sends = () =>
+          (JSON.parse(readFileSync(join(o.dir, "sends.json"), "utf8")) as { sends: number[] }).sends
+            .length
+        const before = sends()
+        await c.session("3 PRs in review", { status: true })
+        expect(sends()).toBe(before)
+        await c.session("first update")
+        expect(sends()).toBe(before + 1)
+        o.advance(CONFIRM_MS)
+        await c.pass()
+        await c.pass()
+        expect(c.texts().slice(-2)).toEqual(["3 PRs in review", "first update"])
+        expect(sends()).toBe(before + 1)
+      })
+
+      test("a status that waited and then edits the live one is not counted either", async () => {
+        const o = owned()
+        const c = await chat(o)
+        await c.session("2 PRs in review", { status: true })
+        await c.question()
+        const sends = () => readFileSync(join(o.dir, "sends.json"), "utf8")
+        const before = sends()
+        await c.session("3 PRs in review", { status: true })
+        o.advance(CONFIRM_MS)
+        await c.pass()
+        expect(readFileSync(join(o.dir, "status.json"), "utf8")).toContain("3 PRs in review")
+        expect(
+          c.fake.sent.filter((s) => JSON.stringify(s).includes("3 PRs in review")),
+        ).toHaveLength(1)
+        expect(JSON.stringify(c.fake.sent.at(-1))).toContain("edit")
+        expect(sends()).toBe(before)
+      })
+
+      test("a file, a location or a quote is refused with the reason, and a text that could never go is refused now", async () => {
+        const o = owned()
+        const c = await chat(o)
+        await c.question()
+        const before = c.fake.sent.length
+        for (const extra of [
+          { file: "/x/a.png" },
+          { location: { lat: 1, lon: 2 } },
+          { quote: "own1" },
+        ])
+          await expect(c.session("a made-up line", extra)).rejects.toThrow(
+            /until 03:1\dZ, and only a text waits/,
+          )
+        await expect(c.session("x".repeat(4000), { status: true })).rejects.toThrow("fits one")
+        await expect(c.session(" ", { status: true })).rejects.toThrow("takes a body")
+        expect(waits(o)).toEqual([])
+        expect(c.fake.sent).toHaveLength(before)
+      })
+
+      test("a restart between the question and the texts that wait keeps their order and sends each once", async () => {
+        const o = owned()
+        const c = await chat(o)
+        await c.question()
+        await c.session("first update")
+        await c.session("second update")
+        const before = c.fake.sent.length
+        const after = await chat(o, c.fake)
+        await after.pass()
+        expect(c.fake.sent).toHaveLength(before)
+        await after.says("yes")
+        const settled = c.fake.sent.length
+        for (let i = 0; i < 4; i++) await after.pass()
+        expect(after.texts().slice(settled)).toEqual(["first update", "second update"])
+      })
+
+      test("a restart between two parts of a text that waited sends only the part still unsent", async () => {
+        const o = owned()
+        const c = await chat(o)
+        await c.question()
+        const parts = ["a".repeat(3000), "b".repeat(3000)]
+        await c.session(parts.join("\n\n"))
+        o.advance(CONFIRM_MS)
+        const before = c.fake.sent.length
+        // ops-wa stops in the typing wait of the second part, which never ends
+        const stopped = Promise.withResolvers<void>()
+        const cut = await chat(o, c.fake, async (ms) => {
+          if (c.fake.sent.length > before) {
+            stopped.resolve()
+            await new Promise(() => {})
+          }
+          o.advance(ms)
+        })
+        void cut.pass()
+        await stopped.promise
+        const after = await chat(o, c.fake)
+        await after.pass()
+        await after.pass()
+        expect(after.texts().slice(before)).toEqual(parts)
+        expect(waits(o)).toEqual([])
+      })
+
+      test("a send that fails stays, and goes once at the next pass", async () => {
+        const o = owned()
+        const c = await chat(o)
+        await c.question()
+        await c.session("first update")
+        o.advance(CONFIRM_MS)
+        const { sendMessage } = c.fake.sock
+        c.fake.sock.sendMessage = async () => {
+          throw new Error("made-up drop")
+        }
+        await c.pass()
+        expect(waits(o)).toHaveLength(1)
+        c.fake.sock.sendMessage = sendMessage
+        await c.pass()
+        await c.pass()
+        expect(c.texts().filter((text) => text === "first update")).toHaveLength(1)
+      })
+
+      test("the texts quiet hours held wait behind the question too", async () => {
+        const o = owned()
+        const c = await chat(o)
+        await c.question()
+        writeFileSync(
+          join(o.dir, "quiet.json"),
+          JSON.stringify({ held: [{ at: START, body: "a night's reply" }] }),
+        )
+        const before = c.fake.sent.length
+        await c.pass()
+        expect(c.fake.sent).toHaveLength(before)
+        await c.says("yes")
+        await c.pass()
+        expect(c.texts().some((text) => text?.includes("a night's reply"))).toBe(true)
+      })
     })
 
     test("a yes from the second number or a stranger sets nothing, and the proposal still waits for the owner's", async () => {
@@ -915,13 +1301,268 @@ describe("playground settings set --from-owner-msg", () => {
   })
 })
 
-describe("playground settings set --propose", () => {
+describe("settings reset --propose, a session's proposed reset", () => {
+  const DEFAULT = "factory status; no secrets or customer personal data"
+  const start = async (key: string, value: string, scope = "made-up-me") => {
+    const o = owned()
+    const r = await o.run(["set", key, value, "--reason", "made-up start", "--scope", scope])
+    expect(r.err).toBe("")
+    return o
+  }
+
+  test("asks the owner with the whole default, resets nothing yet, and the yes resets it at the login's scope as the owner's act", async () => {
+    const o = await start("wa.guestPolicy", "status only")
+    const said = await settingPropose(o.io, "wa.guestPolicy")
+    expect(said).toContain("asked the owner on WhatsApp to confirm wa.guestPolicy")
+    expect(o.told).toEqual([`reset wa.guestPolicy to its default, ${DEFAULT}? Reply yes or no`])
+    expect(stored(o.data)).toEqual({ "wa.guestPolicy": "status only" })
+    expect(await confirm(o.io, "yes")).toBe(true)
+    expect(stored(o.data)).toEqual({})
+    expect(o.logged).toEqual([
+      "ops-wa: wa.guestPolicy reset on the owner's yes to the question q1; it was status only",
+    ])
+    expect(o.told[1]).toBe(
+      `reset wa.guestPolicy on your yes. to undo: playground settings set wa.guestPolicy '"status only"' --propose`,
+    )
+    const [last] = JSON.parse((await o.run(["why", "wa.guestPolicy"])).out) as object[]
+    expect(last).toMatchObject({
+      actor: "ops-wa",
+      author: "owner",
+      reason: "the owner's WhatsApp yes to the question q1 confirmed it",
+      scope: "made-up-me",
+    })
+    expect(await confirm(o.io, "yes")).toBe(false)
+  })
+
+  test.each([
+    ["wa.alertCheck", "scripts/made-up/check.ts", 'its default, ""'],
+    ["yard.logReaders", '{"made-up[bot]":"alpha"}', "its default, {}"],
+  ])("%s, whose default is empty, shows it as it is stored", async (key, value, shows) => {
+    const o = owned()
+    const set = await o.run(["set", key, value, "--reason", "made-up start"])
+    if (set.code !== 0) throw new Error(set.err)
+    await settingPropose(o.io, key)
+    expect(o.told).toEqual([`reset ${key} to ${shows}? Reply yes or no`])
+  })
+
+  test("a no, a yes after 10 minutes and any other message each reset nothing", async () => {
+    const o = await start("wa.guestPolicy", "status only")
+    await settingPropose(o.io, "wa.guestPolicy")
+    expect(await confirm(o.io, "no")).toBe(true)
+    expect(o.told[1]).toBe("left wa.guestPolicy as it was.")
+    await settingPropose(o.io, "wa.guestPolicy")
+    o.advance(CONFIRM_MS)
+    expect(await confirm(o.io, "yes")).toBe(false)
+    await settingPropose(o.io, "wa.guestPolicy")
+    expect(await confirm(o.io, "what is the status?")).toBe(false)
+    expect(await confirm(o.io, "yes")).toBe(false)
+    expect(stored(o.data)).toEqual({ "wa.guestPolicy": "status only" })
+  })
+
+  test("a reaction resets nothing and asks for a yes to reset", async () => {
+    const o = await start("wa.guestPolicy", "status only")
+    await settingPropose(o.io, "wa.guestPolicy")
+    expect(await confirm(o.io, "", "👍")).toBe(false)
+    expect(o.told[1]).toBe("not reset: reply yes to reset wa.guestPolicy")
+    expect(stored(o.data)).toEqual({ "wa.guestPolicy": "status only" })
+  })
+
+  test("a yes that quotes another message, or a plain yes after one, resets nothing, and the question still waits", async () => {
+    const o = await start("wa.guestPolicy", "status only")
+    await settingPropose(o.io, "wa.guestPolicy")
+    writeFileSync(
+      join(o.dir, "sent.json"),
+      JSON.stringify({
+        messages: [
+          { at: START, id: "q1" },
+          { at: START, id: "m2" },
+        ],
+      }),
+    )
+    expect(await confirm(o.io, "yes", undefined, { quoted: "m2" })).toBe(false)
+    expect(await confirm(o.io, "yes")).toBe(false)
+    expect(stored(o.data)).toEqual({ "wa.guestPolicy": "status only" })
+    expect(await confirm(o.io, "yes", undefined, { quoted: "q1" })).toBe(true)
+    expect(stored(o.data)).toEqual({})
+  })
+
+  test.each([
+    ["wa.owner", "set wa.owner on this Mac"],
+    ["wa.device", "set wa.device on this Mac"],
+    ["wa.alert", "wa.alert is masked"],
+    ["factory.repo", "reset it with playground settings reset factory.repo --reason"],
+    ["wa.replyPolicy", "has no value at your login's scope"],
+    ["jobs.madeUpJob", "it has no default to go back to"],
+  ])("%s is refused before the owner is asked", async (key, why) => {
+    const o = await start("wa.guestPolicy", "status only")
+    await expect(settingPropose(o.io, key)).rejects.toThrow(why)
+    expect(o.told).toEqual([])
+  })
+
+  test("one confirm waits at a time, a set's or a reset's, and the yes applies the first alone", async () => {
+    const o = await start("wa.guestPolicy", "status only")
+    await settingPropose(o.io, "wa.guestPolicy")
+    await expect(settingPropose(o.io, "wa.replyPolicy", "status")).rejects.toThrow(
+      "the question on wa.guestPolicy (a session's proposal) still waits",
+    )
+    expect(await confirm(o.io, "yes")).toBe(true)
+    expect(stored(o.data)).toEqual({})
+  })
+
+  test("a value another scope sets is named in place of the default, and a yes after it changed resets nothing", async () => {
+    const o = await start("wa.guestPolicy", "status only")
+    await o.run(["set", "ext.links", '{"acme":["*"]}', "--reason", "x"])
+    await o.run(["set", "ext.order", '["acme"]', "--reason", "x"])
+    await o.run(["set", "wa.guestPolicy", "acme's line", "--reason", "x", "--scope", "acme"])
+    await settingPropose(o.io, "wa.guestPolicy")
+    expect(o.told).toEqual([
+      "reset wa.guestPolicy to acme's line, which another scope sets? Reply yes or no",
+    ])
+    await o.run(["reset", "wa.guestPolicy", "--reason", "x", "--scope", "acme"])
+    expect(await confirm(o.io, "yes")).toBe(true)
+    expect(o.told[1]).toBe(
+      `did not reset wa.guestPolicy: it would now go to its default, ${DEFAULT}, so ask again`,
+    )
+    expect(stored(o.data)["wa.guestPolicy"]).toBe("status only")
+  })
+})
+
+describe("the undo line of a key a guard reads", () => {
+  // the printed line as a shell splits it
+  const words = (line: string) => {
+    const { stdout } = Bun.spawnSync([
+      "sh",
+      "-c",
+      `printf '%s\\0' ${line.split("to undo: playground settings ")[1]}`,
+    ])
+    return stdout.toString().split("\0").slice(0, -1)
+  }
+  // the settings CLI beside ops-wa's own socket, so each undo runs as printed
+  const live = async (run: (o: ReturnType<typeof owned>) => Promise<void>) => {
+    const data = mkdtempSync("/tmp/wa-undo-")
+    short.push(data)
+    const o = owned(data)
+    mkdirSync(o.dir, { recursive: true })
+    const none = undefined
+    const { propose } = ownerSettings(o.io)
+    const server = serve(socketPath(data), async () => "sent", none, none, none, propose)
+    try {
+      await run(o)
+    } finally {
+      server.stop(true)
+    }
+  }
+
+  test("run as printed asks the owner and undoes a first set, then its own undo sets it back", () =>
+    live(async (o) => {
+      const value = 'it\'s status, "plain" $HOME'
+      await settingPropose(o.io, "wa.guestPolicy", value)
+      await confirm(o.io, "yes")
+      const reset = words(o.told.at(-1)!)
+      expect(reset).toEqual(["reset", "wa.guestPolicy", "--propose"])
+      expect((await o.run(reset)).err).toBe("")
+      expect(stored(o.data)).toEqual({ "wa.guestPolicy": value })
+      await confirm(o.io, "yes")
+      expect(stored(o.data)).toEqual({})
+      expect((await o.run(words(o.told.at(-1)!))).err).toBe("")
+      expect(stored(o.data)).toEqual({})
+      await confirm(o.io, "yes")
+      expect(stored(o.data)).toEqual({ "wa.guestPolicy": value })
+    }))
+
+  test("run as printed undoes a set over an older value, a job's row too", () =>
+    live(async (o) => {
+      await o.run(["set", "jobs.opsFlow", '{"enabled":true}', "--reason", "made-up start"])
+      const before = stored(o.data)
+      await settingPropose(o.io, "jobs.opsFlow", '{"enabled":false}')
+      await confirm(o.io, "yes")
+      expect(stored(o.data)).not.toEqual(before)
+      expect((await o.run(words(o.told.at(-1)!))).err).toBe("")
+      await confirm(o.io, "yes")
+      expect(stored(o.data)).toEqual(before)
+    }))
+
+  test("a masked key's keeps its --reason, since no proposal takes one", async () => {
+    const o = owned()
+    await keepMessage(o.dir, "own1", "second number +15550100123", START, OWNER)
+    await settingSet(o.io, "own1", "wa.alert", "+15550100123")
+    await confirm(o.io, "yes")
+    expect(o.told.at(-1)).toContain("to undo: playground settings reset wa.alert --reason ")
+  })
+})
+
+describe("the wait for ops-wa of each ask that ends in a question", () => {
+  test("is 10 minutes, so a question that is slow to go reads as asked, never as no answer", async () => {
+    const data = mkdtempSync("/tmp/wa-wait-")
+    short.push(data)
+    mkdirSync(join(data, "whatsapp"), { recursive: true })
+    const none = undefined
+    const said = async () => "asked"
+    const server = serve(socketPath(data), said, none, none, said, said, none, said)
+    const timers = spyOn(globalThis, "setTimeout")
+    const path = socketPath(data)
+    try {
+      for (const asked of [
+        requestSettingSet(path, "own1", "wa.guestPolicy", "status only"),
+        requestSettingPropose(path, "wa.guestPolicy", "status only"),
+        requestSettingPropose(path, "wa.guestPolicy"),
+        requestOwnerRun(path, "ext-sync"),
+      ])
+        expect(await asked).toEqual({ note: "asked" })
+      const waits = timers.mock.calls.map(([, ms]) => ms)
+      expect(waits.filter((ms) => ms === 600_000)).toHaveLength(4)
+    } finally {
+      timers.mockRestore()
+      server.stop(true)
+    }
+  })
+})
+
+describe("ops-wa's socket takes a proposed reset", () => {
+  test.each([
+    [{ key: "wa.guestPolicy" }],
+    [{ key: "wa.guestPolicy", reset: "true" }],
+    [{ key: "wa.guestPolicy", reset: true, value: "x" }],
+  ])("%j is no reset, so nothing is proposed", async (settingPropose) => {
+    const data = mkdtempSync("/tmp/wa-sock-")
+    short.push(data)
+    mkdirSync(join(data, "whatsapp"), { recursive: true })
+    const asked: string[] = []
+    const none = undefined
+    const propose = async (key: string) => (asked.push(key), "asked")
+    const server = serve(socketPath(data), async () => "sent", none, none, none, propose)
+    try {
+      const answer = Promise.withResolvers<string>()
+      const socket = await Bun.connect({
+        socket: { data: (_, bytes) => answer.resolve(bytes.toString()) },
+        unix: socketPath(data),
+      })
+      socket.write(`${JSON.stringify({ settingPropose })}\n`)
+      expect(JSON.parse(await answer.promise)).toHaveProperty("refusal")
+      socket.end()
+    } finally {
+      server.stop(true)
+    }
+    expect(asked).toEqual([])
+  })
+})
+
+describe("playground settings set and reset --propose", () => {
   test("only asks ops-wa, so with ops-wa down it refuses and writes nothing", async () => {
     const o = owned()
     const r = await o.run(["set", "wa.guestPolicy", "status only", "--propose"])
     expect(r.code).not.toBe(0)
     expect(r.err).toContain("ops-wa is not running")
     expect(stored(o.data)).toEqual({})
+  })
+
+  test("a reset only asks ops-wa too", async () => {
+    const o = owned()
+    await o.run(["set", "wa.guestPolicy", "status only", "--reason", "made-up start"])
+    const r = await o.run(["reset", "wa.guestPolicy", "--propose"])
+    expect(r.code).not.toBe(0)
+    expect(r.err).toContain("ops-wa is not running")
+    expect(stored(o.data)).toEqual({ "wa.guestPolicy": "status only" })
   })
 
   test.each([
@@ -931,9 +1572,14 @@ describe("playground settings set --propose", () => {
     ["--from-owner-msg", "own1"],
   ])("takes no %s", async (flag, value) => {
     const o = owned()
-    const r = await o.run(["set", "wa.guestPolicy", "status only", "--propose", flag, value])
-    expect(r.code).toBe(2)
-    expect(r.err).toContain("--propose takes no")
+    for (const call of [
+      ["set", "wa.guestPolicy", "status only"],
+      ["reset", "wa.guestPolicy"],
+    ]) {
+      const r = await o.run([...call, "--propose", flag, value])
+      expect(r.code).toBe(2)
+      expect(r.err).toContain("--propose takes no")
+    }
     expect(stored(o.data)).toEqual({})
   })
 })

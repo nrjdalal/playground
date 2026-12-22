@@ -40,6 +40,7 @@ describe("a sign-in call to the live dashboard is refused, with the way to sign 
     'curl -X POST -H "Origin: https://playground.localhost" https://api.playground.localhost/api/v1/onboard/sign-in',
     "curl -X POST https://dashboard.api.playground.localhost/api/agents/sign-in-as",
     "curl -X POST https://api.playground.localhost/api/v1/onboard/finish",
+    "curl -d token=x https://playground.localhost/api/v1/tunnel/sign-in",
     "curl -X POST http://127.0.0.1:4101/api/v1/onboard/sign-in",
     "curl -X POST http://localhost:4101/api/agents/sign-in-as",
     "curl -X POST 'http://[::1]:4101/api/agents/sign-in-as'",

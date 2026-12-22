@@ -7,7 +7,9 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs"
@@ -122,6 +124,20 @@ const lockAt = (data: string, pr: string, ms: number) => {
   return lock
 }
 
+// A run-slot lane as a run leaves it: its folder, and its holder file when line is given, both last changed at ms.
+const laneAt = (ops: string, name: string, ms: number, line?: string) => {
+  const lane = join(ops, name)
+  mkdirSync(lane)
+  if (line !== undefined) {
+    writeFileSync(`${lane}.holder`, line)
+    utimesSync(`${lane}.holder`, ms / 1000, ms / 1000)
+  }
+  utimesSync(lane, ms / 1000, ms / 1000)
+  return lane
+}
+
+const noWait = async () => {}
+
 describe("boot-check", () => {
   const now = new Date()
   // sysctl names the boot to the second
@@ -177,7 +193,7 @@ describe("boot-check", () => {
     const s = store("PG-1-other")
     const file = tear(s.repo, s.head)
     const c = context(s, boot, now)
-    await bootCheck(s.data)(c.ctx)
+    await bootCheck(s.data, noWait)(c.ctx)
     expect(git(s.path, "rev-parse", "HEAD")).toBe(s.head)
     expect(existsSync(file)).toBe(true)
     expect(existsSync(join(s.ops, "git-torn"))).toBe(false)
@@ -280,5 +296,219 @@ describe("boot-check", () => {
     await bootCheck(t.data)(d.ctx)
     expect(readFileSync(join(t.data, "merge.lock", "pr"), "utf8")).toBe("2607\n")
     expect(d.told()).toEqual([])
+  })
+
+  test("a run-slot lane taken before the boot is cleared and named, whatever its holder line says", async () => {
+    const s = store("merge-types")
+    const before = boot - 9 * 60_000
+    const cut = laneAt(s.ops, "run-slot-commit", before, "")
+    const full = laneAt(s.ops, "run-slot-2", before, `w ${process.pid} 2026-12-16T10:00:00Z\n`)
+    const bare = laneAt(s.ops, "run-slot-model-1", before)
+    const c = context(s, boot, now)
+    await bootCheck(s.data, noWait)(c.ctx)
+    for (const lane of [cut, full, bare]) {
+      expect(existsSync(lane)).toBe(false)
+      expect(existsSync(`${lane}.holder`)).toBe(false)
+    }
+    expect(readdirSync(s.ops).filter((name) => name.includes(".gone-"))).toEqual([])
+    expect(c.told()).toEqual([
+      expect.stringContaining("cleared run-slot lane run-slot-2,"),
+      expect.stringContaining("cleared run-slot lane run-slot-commit,"),
+      expect.stringContaining("cleared run-slot lane run-slot-model-1,"),
+    ])
+    expect(c.told()[0]).toContain(`w ${process.pid} 2026-12-16T10:00:00Z`)
+    expect(c.asks).toEqual([])
+  })
+
+  test("a run-slot lane taken after the boot is never touched, and neither is one with no readable time", async () => {
+    const s = store("merge-types")
+    const before = boot - 9 * 60_000
+    const after = boot + 30_000
+    const kept = [
+      laneAt(s.ops, "run-slot", after, `w ${process.pid} 2026-12-16T10:00:00Z\n`),
+      laneAt(s.ops, "run-slot-2", after, ""),
+      laneAt(s.ops, "run-slot-3", after),
+      laneAt(s.ops, "run-slot-4", 0, ""),
+    ]
+    // a take between its mkdir and its holder line, beside the line a dead run left
+    const taking = laneAt(s.ops, "run-slot-commit", before, "w 1 2026-12-16T10:00:00Z\n")
+    utimesSync(taking, after / 1000, after / 1000)
+    // a holder line written after the boot in a folder that reads older
+    const written = laneAt(s.ops, "run-slot-quick", before, "")
+    utimesSync(`${written}.holder`, after / 1000, after / 1000)
+    const unread = laneAt(s.ops, "run-slot-clone", before)
+    symlinkSync(`${unread}.holder`, `${unread}.holder`)
+    const queue = laneAt(s.ops, "run-slot.waiters", before)
+    const c = context(s, boot, now)
+    await bootCheck(s.data, noWait)(c.ctx)
+    for (const lane of [...kept, taking, written, unread, queue]) {
+      expect(existsSync(lane)).toBe(true)
+      expect(readdirSync(lane)).toEqual([])
+    }
+    for (const lane of [kept[0]!, kept[1]!, kept[3]!, taking, written])
+      expect(existsSync(`${lane}.holder`)).toBe(true)
+    expect(c.told()).toEqual([])
+  })
+
+  test("a lane the cut caught mid-reclaim is cleared with its claims, and one a live reclaim holds stays", async () => {
+    const s = store("merge-types")
+    const before = boot - 9 * 60_000
+    const old = (path: string) => utimesSync(path, before / 1000, before / 1000)
+    const cut = laneAt(s.ops, "run-slot-commit", before, "")
+    mkdirSync(join(cut, "reclaim", "reclaim"), { recursive: true })
+    for (const path of [join(cut, "reclaim", "reclaim"), join(cut, "reclaim"), cut]) old(path)
+    const live = laneAt(s.ops, "run-slot-quick", before, "")
+    mkdirSync(join(live, "reclaim"))
+    utimesSync(join(live, "reclaim"), boot / 1000 + 30, boot / 1000 + 30)
+    old(live)
+    const c = context(s, boot, now)
+    await bootCheck(s.data, noWait)(c.ctx)
+    expect(existsSync(cut)).toBe(false)
+    expect(existsSync(`${cut}.holder`)).toBe(false)
+    expect(readdirSync(s.ops).filter((name) => name.includes(".gone-"))).toEqual([])
+    expect(readdirSync(live, { recursive: true })).toEqual(["reclaim"])
+    expect(existsSync(`${live}.holder`)).toBe(true)
+    expect(c.told()).toEqual([expect.stringContaining("cleared run-slot lane run-slot-commit,")])
+  })
+
+  test("a lane is named the moment it is free, so a failure after it loses no line", async () => {
+    const s = store("merge-types")
+    const before = boot - 9 * 60_000
+    laneAt(s.ops, "run-slot", before, "")
+    const stuck = laneAt(s.ops, "run-slot-2", before, "")
+    writeFileSync(join(stuck, "stray"), "")
+    utimesSync(stuck, before / 1000, before / 1000)
+    const c = context(s, boot, now)
+    await expect(bootCheck(s.data, noWait)(c.ctx)).rejects.toThrow()
+    expect(c.told()).toEqual([
+      expect.stringContaining("cleared run-slot lane run-slot,"),
+      expect.stringContaining("cleared run-slot lane run-slot-2,"),
+    ])
+  })
+
+  test("a missing tree the second fsck does not show sends nothing", async () => {
+    const s = store("PG-1-other")
+    const tree = git(s.path, "rev-parse", "HEAD^{tree}")
+    const file = join(s.repo, ".git", "objects", tree.slice(0, 2), tree.slice(2))
+    renameSync(file, join(s.data, "aside"))
+    const c = context(s, boot, now)
+    await bootCheck(s.data, async () => renameSync(join(s.data, "aside"), file))(c.ctx)
+    expect(c.fscks()).toBe(2)
+    expect(c.told()).toEqual([])
+    expect(c.asks).toEqual([])
+    expect(JSON.parse(readFileSync(join(s.ops, "tick", "boot-check.json"), "utf8")).boot).toBe(boot)
+  })
+
+  test("a missing tree the second run alone shows waits for a third, and is reported once two runs show it", async () => {
+    const s = store("PG-1-other")
+    const passing = git(s.path, "rev-parse", "HEAD^{tree}")
+    const lost = git(s.path, "rev-parse", "HEAD~1^{tree}")
+    const at = (sha: string) => join(s.repo, ".git", "objects", sha.slice(0, 2), sha.slice(2))
+    renameSync(at(passing), join(s.data, "aside"))
+    let waits = 0
+    const c = context(s, boot, now)
+    await bootCheck(s.data, async () => {
+      if (waits++) return
+      renameSync(join(s.data, "aside"), at(passing))
+      rmSync(at(lost), { force: true })
+    })(c.ctx)
+    expect(c.fscks()).toBe(3)
+    expect(c.asks).toHaveLength(1)
+    const { text } = JSON.parse(c.asks[0]!).preview
+    expect(text).toContain(`missing tree ${lost}`)
+    expect(text).not.toContain(passing)
+    expect(c.told()).toHaveLength(1)
+  })
+
+  // The worktree a power cut caught mid-commit, on a branch of its own with a file staged.
+  const caught = () => {
+    const s = store("PG-1-other")
+    git(s.path, "switch", "-q", "-c", "PG-1-other")
+    const common = join(s.repo, ".git")
+    writeFileSync(join(s.path, "four"), "four\n")
+    git(s.path, "add", "four")
+    return {
+      ...s,
+      log: join(common, "worktrees", "PG-1-other", "logs", "HEAD"),
+      ref: join(common, "refs", "heads", "PG-1-other"),
+      staged: git(s.path, "rev-parse", ":four"),
+    }
+  }
+
+  // The one alert the check sends for s, which names its worktree and the four hand steps in both places.
+  const alerted = async (s: ReturnType<typeof caught>) => {
+    const c = context(s, boot, now)
+    await bootCheck(s.data, noWait)(c.ctx)
+    expect(c.asks).toHaveLength(1)
+    expect(c.told()).toHaveLength(1)
+    const text = JSON.parse(c.asks[0]!).preview.text as string
+    for (const step of [
+      "move the empty ref file aside",
+      "copy the reflog, then drop its torn last line",
+      "save git status and git diff, then run a mixed git reset",
+      "run git fsck",
+    ]) {
+      expect(text).toContain(step)
+      expect(c.told()[0]).toContain(step)
+    }
+    expect(c.told()[0]).toContain(s.path)
+    return text
+  }
+
+  test("an empty branch ref is reported with its worktree and the hand steps, and stays", async () => {
+    const s = caught()
+    writeFileSync(s.ref, "")
+    const text = await alerted(s)
+    expect(text).toContain(`${s.path}: its branch ref ${s.ref} is an empty file`)
+    expect(readFileSync(s.ref, "utf8")).toBe("")
+  })
+
+  test("a torn last reflog line is reported with its worktree and the hand steps, and stays", async () => {
+    const s = caught()
+    const torn = readFileSync(s.log, "utf8").slice(0, -60)
+    writeFileSync(s.log, torn)
+    const text = await alerted(s)
+    expect(text).toContain(`${s.path}: the last line of its reflog ${s.log} is torn`)
+    expect(readFileSync(s.log, "utf8")).toBe(torn)
+  })
+
+  test("an index that names an empty object is reported with its worktree and the hand steps, and stays", async () => {
+    const s = caught()
+    const file = tear(s.repo, s.staged)
+    const text = await alerted(s)
+    expect(text).toContain(`${s.path}: its index names 1 empty object, such as ${s.staged}`)
+    expect(existsSync(file)).toBe(true)
+    expect(git(s.path, "ls-files", "-s", "four")).toContain(s.staged)
+  })
+
+  test("all three torn parts of one worktree are one row in one alert", async () => {
+    const s = caught()
+    writeFileSync(s.ref, "")
+    writeFileSync(s.log, readFileSync(s.log, "utf8").slice(0, -60))
+    tear(s.repo, s.staged)
+    const text = await alerted(s)
+    const rows = text.split("\n").filter((line) => line.includes(`${s.path}: `))
+    expect(rows).toHaveLength(1)
+    for (const part of ["is an empty file", "is torn", "names 1 empty object"])
+      expect(rows[0]).toContain(part)
+  })
+
+  test("every caught worktree is named, past the cap on fsck's own lines", async () => {
+    const s = store("PG-1-other")
+    const trees = [1, 2, 3, 4, 5, 6, 7].map((n) => {
+      const path = join(s.repo, ".claude", "worktrees", `PG-2-${n}`)
+      git(s.repo, "worktree", "add", "-q", "-b", `PG-2-${n}`, path)
+      return path
+    })
+    for (const n of trees.keys())
+      writeFileSync(join(s.repo, ".git", "refs", "heads", `PG-2-${n + 1}`), "")
+    const c = context(s, boot, now)
+    await bootCheck(s.data, noWait)(c.ctx)
+    const { text } = JSON.parse(c.asks[0]!).preview
+    for (const path of trees) {
+      expect(text).toContain(`${path}: its branch ref`)
+      expect(c.told()[0]).toContain(`${path}: its branch ref`)
+    }
+    expect(text.split("\n").filter((line: string) => line.startsWith("- 🧱"))).toHaveLength(12)
   })
 })

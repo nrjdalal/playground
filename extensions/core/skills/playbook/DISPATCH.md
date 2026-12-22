@@ -28,7 +28,7 @@ The steps to spawn and brief a session are in [SESSIONS.md](SESSIONS.md#spawn), 
   It files an issue in the repo where the work lives: the factory's own work in the factory repo, an org's in that org's extension repo and a person's in their login extension ([ADR 0016](../../../../.agents/adr/0016-playground-is-generic-with-a-small-core.md)).
   Before it files one, it searches that repo's open issues for the same file or symptom, and folds the finding into a match as a comment, filing a new issue only when none matches (one issue once duplicated another).
   When a Done when it writes asks a doc to cite a past case, it asks for the case by its date and what happened, and for the issue number in the PR body, since a doc holds no issue number ([the trace ratchet](../../../../scripts/hooks/README.md#the-trace-ratchet); one worker, 1 Nov, had to depart from its issue's Done when for that).
-  Before it records an ETA in `plan.json` or reports one to the dispatcher, it reads that worker's `eta` field in `~/.playground/roster.json`, where the Builder writes each move at once (**eta**), rather than the message that carried it (one such went stale three times).
+  Before it records an ETA in `plan.json` or reports one to the dispatcher, it reads that worker's `eta` field in `~/.playground/roster.json`, where the worker writes each move at once (**eta**), rather than the message that carried it (one such went stale three times).
 - The Planner stays free to take a new ask within a minute or two, since it works through workers alone and so is never busy when several urgent asks land.
   When several urgent asks land together, each goes to the Builder as its own lane within minutes, its order first and its details after, so no plan waits on another plan's research.
 - Building calls stay in the factory (everything runs on its own, and only a breaking change or talking to someone goes through the owner, mostly on Slack): scope, order, design, a build, a fix, an additive schema change (AGENTS.md's schema rule) and a merge under the **gate** are made by the Planner, the dispatcher and the Builder,
@@ -97,7 +97,7 @@ The steps to spawn and brief a session are in [SESSIONS.md](SESSIONS.md#spawn), 
   Within them, spawn as many as its `system` line's room allows, and at "No room" spawn none and queue the task with that line as the reason.
   Room is the machine's, not usage's: count every membership, and trim no work for usage while any account has room.
   GLM's room is its own: pull the next eligible GLM item forward while its credits last before the reset ([rules/glm.md](../../rules/glm.md)).
-  Claude plans, GLM builds: a smaller build task goes to GLM with a Claude-written brief that names its file surface, and the lead checks that surface against `no-glm-heavy-path`'s paths before the dispatch ([rules/glm.md](../../rules/glm.md)).
+  Claude plans, the local model builds: a smaller build task goes to the local model by default, else GLM (**glm**), with a Claude-written brief that names its file surface, and the lead checks that surface against `no-glm-heavy-path`'s paths before the dispatch ([rules/glm.md](../../rules/glm.md)).
   A manager on GLM or a local model hands work the **glm** rule keeps from it to the session that owns it in the same turn (research and a plan to the Planner), so the work always reaches a session, since an ask a local dispatcher turned away on those grounds once reached none (16 Dec).
   An `idle` line names worker stacks to stop: tell those workers.
   A `problems` line naming the sampler's lost timer goes to Ops, since only the dashboard's runner restarts the live dashboard's API (**dashboard**).
@@ -106,7 +106,7 @@ The steps to spawn and brief a session are in [SESSIONS.md](SESSIONS.md#spawn), 
   The owner's own asks go ahead of the chores the factory proposed, and a fix for live breakage or security goes ahead of both: the Planner folds his asks and the other entries into the lanes, his asks first, and a slot that opens takes what ROSTER.md's step 1 names ([ROSTER.md](ROSTER.md)).
 - A task the owner calls priority starts now: in the same turn, when the slots are full or `verify system` reads No room, close the lowest-priority worker at a safe point (a WIP commit, a handoff ([SESSIONS.md](SESSIONS.md#write-a-handoff)), closed as [SESSIONS.md](SESSIONS.md#end) End says),
   which frees its room so spawn.sh passes (at the load cap, wait for the load to fall), and spawn the task's worker, whose start takes the gate as any other (above).
-  Then send the Planner the worker's name and ETA, and the dispatcher too, since a priority task is the owner's own ask.
+  Then the worker's roster row holds its name and ETA for the Planner and the dispatcher to read, since a priority task is the owner's own ask.
   It never waits in the backlog.
 - A small task going out alone (one concern, a small diff, under about 30 minutes) runs as an A/B pair: two workers on the same brief and base, differing in one variable (such as brief style; model and effort stay as the Chain's model rule sets them, [SKILL.md](SKILL.md#chain)), one reviewer scoring both PRs blind as X and Y. The winner merges,
   the loser closes with a link to it, the pair holds two slots, and one pair runs at a time.

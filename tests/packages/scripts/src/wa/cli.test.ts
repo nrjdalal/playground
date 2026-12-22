@@ -122,6 +122,44 @@ describe("playground wa send", () => {
   })
 })
 
+describe("playground wa send while a question waits (#4241)", () => {
+  test("prints that it waits, a file refused until the same time, and --urgent sends it at once", async () => {
+    const { body, data } = machine("the train is green\n")
+    const dir = join(data, "whatsapp")
+    const now = Date.parse("2026-11-11T03:00:00Z")
+    writeFileSync(join(dir, "owner.json"), JSON.stringify({ firstAt: now, ownerAt: now }))
+    writeFileSync(join(dir, "confirm.json"), JSON.stringify({ at: now, id: "q1", key: "k" }))
+    const fake = fakeSocket()
+    const send = sender({
+      device: SPARE,
+      dir,
+      now: () => now,
+      owner: OWNER,
+      sleep: async () => {},
+      sock: fake.sock,
+    })
+    const server = serve(socketPath(data), send.session)
+    try {
+      expect(await wa(data, ["send", body])).toEqual({
+        code: 0,
+        out: "wa send: waits: a question waits for the owner's yes or no until 03:10Z, so this goes out by itself once that is settled or runs out; --urgent sends it now",
+      })
+      expect(await wa(data, ["send", "--location", "12.5,-45.25"])).toEqual({
+        code: 1,
+        out: "wa send: a question waits for the owner's yes or no until 03:10Z, and only a text waits behind it: send this once it is settled, or now with --urgent",
+      })
+      expect(fake.sent).toEqual([])
+      expect(await wa(data, ["send", "--urgent", body])).toEqual({
+        code: 0,
+        out: "wa send: sent (id m1)",
+      })
+      expect((await wa(data, ["alert", "--urgent", body])).code).toBe(2)
+    } finally {
+      server.stop(true)
+    }
+  })
+})
+
 describe("playground wa send --to alert (#2756)", () => {
   test("hands the body to ops-wa as a guest's reply, and a stray word after it is refused", async () => {
     const { body, data } = machine("glad you asked\n")
@@ -199,6 +237,63 @@ describe("playground wa react (#2755)", () => {
       expect(await wa(data, ["react", "✅"])).toEqual({
         code: 1,
         out: "wa react: the owner has no message kept to react to",
+      })
+    } finally {
+      server.stop(true)
+    }
+  })
+})
+
+describe("playground wa photo", () => {
+  test("hands the path alone to ops-wa and prints its answer", async () => {
+    const { data } = machine("")
+    const got: string[] = []
+    const server = serve(
+      socketPath(data),
+      async () => "sent",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      async (path) => {
+        got.push(path)
+        return "set"
+      },
+    )
+    try {
+      expect(await wa(data, ["photo", "/fixture/wa/outbox/me.png"])).toEqual({
+        code: 0,
+        out: "wa photo: set",
+      })
+      expect(got).toEqual(["/fixture/wa/outbox/me.png"])
+    } finally {
+      server.stop(true)
+    }
+  })
+
+  test("refuses a missing, a relative or an extra path before it reaches ops-wa", async () => {
+    const { data } = machine("")
+    for (const args of [["photo"], ["photo", "me.png"], ["photo", "/a/b.png", "/a/c.png"]])
+      expect((await wa(data, args)).code).toBe(2)
+  })
+
+  test("prints ops-wa's refusal in one line", async () => {
+    const { data } = machine("")
+    const server = serve(
+      socketPath(data),
+      async () => "sent",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      async () => {
+        throw new Error("ops-wa is not linked")
+      },
+    )
+    try {
+      expect(await wa(data, ["photo", "/fixture/wa/outbox/me.png"])).toEqual({
+        code: 1,
+        out: "wa photo: ops-wa is not linked",
       })
     } finally {
       server.stop(true)
