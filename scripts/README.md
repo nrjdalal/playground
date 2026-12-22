@@ -316,6 +316,7 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
   `<name>` is the session's name, which run-slot refuses with a one-line reason when it starts with `-`, so the guards and run-slot agree that the command starts after the `--` past it (`slotWords`, [hooks/README.md](hooks/README.md)).
 - run-slot refuses a command with a word naming `touched-green.ts` before it queues, with no ticket and no slot, and its reason names the bare command, `bun packages/scripts/src/touched-green.ts <your session name>`, since touched-green takes run-slot itself for each chunk and a wrapped run once waited its whole queue turn only to print its own refusal.
 - An eval night takes `gpu:<peer>` and `model:<peer>:<port>` alone, so run-slot's cpu work still flows to the runner host, while a `model-eval` run also takes `cpu:<peer>` for its window (PG-4075).
+  A started `model-eval serve` holds `gpu:<peer>` and `model:<peer>:<port>` alone too, so its rows keep no cpu run away.
   Only an exclusive `cpu:<peer>` lease keeps every run on this machine ([ops/README.md](ops/README.md#run-slot)'s lease bullet).
 - The lease table, `ops/leases.json` on this machine, holds every lease with its holder, mode (exclusive or shared), reason and expiry, and an expired one leaves on its own.
   Its commands are `bun run leases take <resource> --holder <name> --reason <why> [--for <n>m|<n>h] [--shared]`, `release --holder <name> [<resource>]`, `list` and `holds <cpu|gpu|model> [<host>]`, for `cpu:<machine>`, `gpu:<machine>` and `model:<machine>:<port>`.
