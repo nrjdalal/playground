@@ -2122,10 +2122,10 @@ ${lines.join("\n")}
     expect(run.log.match(/docker gave no answer/g)).toHaveLength(1)
   })
 
-  test("a docker build, which runs inside the engine with no container, waits SLOT_IDLE_INSTALL", async () => {
-    const build = "docker build -t x ."
-    expect((await dockerRun({}, 0.01, { client: build, ago: 1500 })).kinds).toEqual([])
-    expect((await dockerRun({}, 0.01, { client: build, ago: 2800 })).kinds).toEqual(["slot-idle"])
+  test("a busy docker build, its builder container started since the slot was taken, raises no slot-idle, and a still one does", async () => {
+    const build = "docker buildx build -t x ."
+    expect((await dockerRun(BUSY, 0.01, { client: build })).kinds).toEqual([])
+    expect((await dockerRun(BUSY, 300.01, { client: build })).kinds).toEqual(["slot-idle"])
   })
 
   test("a client with an option before its verb is a docker client, and docker version or ps is none", async () => {
@@ -2133,6 +2133,8 @@ ${lines.join("\n")}
       "docker compose -f a.yml run web",
       "docker compose --project-name p up",
       "docker --context c run x",
+      "docker compose --progress plain build",
+      "docker --tlscacert ca.pem run x",
       "/usr/bin/docker container run x",
     ])
       expect((await dockerRun(BUSY, 0.01, { client })).kinds).toEqual([])

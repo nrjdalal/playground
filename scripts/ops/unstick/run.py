@@ -909,35 +909,32 @@ def api_stop_alerts(state, found, now_t):
 
 
 # dispatcher, 15 Oct: worker-sure-note's harness held run-slot-3 at 0% CPU for 35 minutes after it moved on; a holder whose run used under
-# SLOT_IDLE_CPU seconds of CPU in SLOT_IDLE seconds is flagged to the builder once; the CPU of a container started since the slot was taken counts toward it, and a docker build waits as long as a bun install
+# SLOT_IDLE_CPU seconds of CPU in SLOT_IDLE seconds is flagged to the builder once; the CPU of a container started since the slot was taken counts toward it
 SLOT_IDLE, SLOT_IDLE_CPU = 900, 2.0
 # PG-731: a bun install downloads at near 0% CPU for up to about 31 minutes, and macOS's ps reports no I/O to tell it is moving, so a tree with a bun install process running (its own command, not a wrapper's argv) waits SLOT_IDLE_INSTALL instead
 SLOT_IDLE_INSTALL = 2700
 INSTALL = re.compile(r"^(?:\S*/)?bun\s+(?:add|i|install)(?:\s|$)")
-# a docker client in a slot's tree runs its work in containers outside the tree, so the containers started since the slot was taken add their CPU time to the tree's; an image build runs inside the engine with no container to count, so it waits SLOT_IDLE_INSTALL like a bun install
-DOCKER_VALUE_OPTIONS = {"-H", "--host", "-c", "--context", "--config", "-l", "--log-level", "-f", "--file", "-p", "--project-name", "--profile", "--env-file", "--project-directory", "--ansi", "--parallel"}
+# a docker client in a slot's tree runs its work in containers outside the tree, so the containers started since the slot was taken (a slot build's builder container included) add their CPU time to the tree's; a build on docker's default builder has no container and reads by its tree alone
+DOCKER_VALUE_OPTIONS = {"-H", "--host", "-c", "--context", "--config", "-l", "--log-level", "-f", "--file", "-p", "--project-name", "--profile", "--env-file", "--project-directory", "--ansi", "--parallel", "--progress", "--builder", "--tlscacert", "--tlscert", "--tlskey"}
 docker_down = []
 
 
 def docker_client(command):
-    """None for a command that is no docker client, else "build" for an image build and "run" for a run, compose up or compose run: the verb after the options and their values, `docker compose -f a.yml run web` and `docker --context c run x` included"""
+    """True for a docker run, compose up or compose run and an image build: the verb after the options and their values, `docker compose -f a.yml run web` and `docker --context c run x` included"""
     words = command.split()
     if not words or not re.match(r"^(?:\S*/)?docker$", words[0]):
-        return None
-    verbs, i = [], 1
-    while i < len(words) and len(verbs) < 2:
+        return False
+    verb, i = "", 1
+    while i < len(words):
         w = words[i]
         if w.startswith("-"):
             i += 2 if w in DOCKER_VALUE_OPTIONS else 1
             continue
-        verbs.append(w)
+        verb = w
         if w not in ("compose", "buildx", "container", "image"):
             break
         i += 1
-    verb = verbs[-1] if verbs else ""
-    if verb == "build":
-        return "build"
-    return "run" if verb in ("run", "up") else None
+    return verb in ("build", "run", "up")
 
 
 def docker_out(args):
@@ -1025,8 +1022,7 @@ def slot_idle_alerts(state, now_t):
         total = round(sum(cpu.get(c, 0.0) for c in tree), 2)
         key = f"{slot}:{pid}"
         e = prev.get(key)
-        clients = {docker_client(cmd.get(c, "")) for c in tree} - {None}
-        if clients:
+        if any(docker_client(cmd.get(c, "")) for c in tree):
             try:
                 since = calendar.timegm(time.strptime(taken, "%Y-%m-%dT%H:%M:%SZ"))
             except ValueError:
@@ -1041,7 +1037,7 @@ def slot_idle_alerts(state, now_t):
             continue
         e["pids"] = sorted(tree)
         cur[key] = e
-        idle = SLOT_IDLE_INSTALL if "build" in clients or any(INSTALL.search(cmd.get(c, "")) for c in tree) else SLOT_IDLE
+        idle = SLOT_IDLE_INSTALL if any(INSTALL.search(cmd.get(c, "")) for c in tree) else SLOT_IDLE
         if now_t - e["since"] >= idle:
             top = " ".join((cmd.get(kids.get(pid, [""])[0], "") or "?").split())[:90]
             line = f"{who} holds {slot} with a run idle at 0% CPU for {ago(e['since'])} (pid {pid}: {top}); stop it if it is done, and run a server outside run-slot"
