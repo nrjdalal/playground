@@ -8,6 +8,9 @@ export const mergeClear = (merge: string, notGreen: string[]): boolean =>
   (merge === "CLEAN" || (merge === "UNSTABLE" && notGreen.length > 0)) &&
   notGreen.every((c) => OPTIONAL_CHECKS.includes(c))
 
+// A draft passes only where the owner's word is the merge, a repo or PR in prBoard.manual.
+export const draftClear = (draft: boolean, manual: boolean): boolean => !draft || manual
+
 // The names in a list of check runs and commit statuses, one `name<TAB>status<TAB>conclusion` per line (a status is `completed` with its state), that are not completed as success, neutral or skipped.
 export const notGreenIn = (tsv: string): string[] =>
   tsv
@@ -18,13 +21,14 @@ export const notGreenIn = (tsv: string): string[] =>
     .map(([name]) => name!)
 
 if (import.meta.main) {
-  const merge = process.argv[2] ?? ""
+  const [merge = "", ...flags] = process.argv.slice(2)
   const bad = notGreenIn(await Bun.stdin.text())
-  const clear = mergeClear(merge, bad)
+  const drafted = !draftClear(flags.includes("--draft"), flags.includes("--manual"))
+  const clear = mergeClear(merge, bad) && !drafted
   console.log(
     clear
       ? `clear: ${merge}`
-      : `blocked: ${merge}${bad.length ? `, not green: ${bad.join(", ")}` : ""}`,
+      : `blocked: ${merge}${bad.length ? `, not green: ${bad.join(", ")}` : ""}${drafted ? ", a draft outside prBoard.manual" : ""}`,
   )
   process.exit(clear ? 0 : 1)
 }

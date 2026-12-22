@@ -2,7 +2,7 @@
 import { join } from "node:path"
 
 import { type Board, boardPath, type Row } from "./fetch"
-import { mergeClear } from "./go"
+import { draftClear, mergeClear } from "./go"
 
 export type Config = {
   hide: string[]
@@ -129,7 +129,7 @@ const isManual = (r: Row, manual: string[]): boolean =>
 const state = (r: Row, { manual, repos }: Config): string => {
   const own = isManual(r, manual)
   const held = r.draft ? "📝" : "🟠"
-  if (r.draft && !own) return held
+  if (!draftClear(r.draft, own)) return held
   if (!mergeClear(r.merge, r.red)) return held
   if (!own && !repos.includes(r.repo)) return "🟢"
   if (!r.scored || !r.tested || r.threads) return held

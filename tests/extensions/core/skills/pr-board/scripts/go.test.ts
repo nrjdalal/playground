@@ -1,10 +1,27 @@
 import { expect, test } from "bun:test"
+import { join } from "node:path"
 
 import {
+  draftClear,
   mergeClear,
   notGreenIn,
 } from "../../../../../../extensions/core/skills/pr-board/scripts/go"
 
+const GO = join(
+  import.meta.dir,
+  "..",
+  "..",
+  "..",
+  "..",
+  "..",
+  "..",
+  "extensions",
+  "core",
+  "skills",
+  "pr-board",
+  "scripts",
+  "go.ts",
+)
 const checks = (pairs: [string, string, string][]) => pairs.map((p) => p.join("\t")).join("\n")
 const done = (name: string): [string, string, string] => [name, "completed", "success"]
 
@@ -38,4 +55,26 @@ test("PG-4091 the go check holds on any other check not green, a CLEAN merge wit
       ]),
     ),
   ).toEqual([])
+})
+
+test("PG-4284 a draft passes the go check only where prBoard.manual holds it", () => {
+  expect(draftClear(true, true)).toBe(true)
+  expect(draftClear(true, false)).toBe(false)
+  expect(draftClear(false, false)).toBe(true)
+  expect(draftClear(false, true)).toBe(true)
+})
+
+test("PG-4284 the go.ts command line blocks a draft outside prBoard.manual and clears one inside it", async () => {
+  const run = async (...flags: string[]) => {
+    const proc = Bun.spawn(["bun", "--no-env-file", GO, "CLEAN", ...flags], {
+      stdin: new Blob([checks([done("test")])]),
+      stdout: "pipe",
+    })
+    return [await proc.exited, (await new Response(proc.stdout).text()).trim()] as const
+  }
+  expect(await run()).toEqual([0, "clear: CLEAN"])
+  expect(await run("--draft", "--manual")).toEqual([0, "clear: CLEAN"])
+  const [code, line] = await run("--draft")
+  expect(code).toBe(1)
+  expect(line).toContain("a draft outside prBoard.manual")
 })
