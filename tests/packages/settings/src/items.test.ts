@@ -84,6 +84,20 @@ test("search gives an item with an accepted copy and a proposal each copy's own 
   ])
 })
 
+test("search gives an item with the word in its key and its text the text row alone", () => {
+  const both = { key: "audit-capybara", kind: "doc" as const, scope: ME }
+  revOf(putItem(scratch, both, doc("a capybara swam"), WORKER, false))
+  expect(searchItems(scratch, "capybara").map((row) => row.line)).toEqual([
+    "proposed/docs/audit-capybara.md:1: a capybara swam",
+  ])
+})
+
+test("search stops at 50 rows", () => {
+  const many = { key: "audit-lemming", kind: "doc" as const, scope: ME }
+  revOf(putItem(scratch, many, doc("lemming\n".repeat(60)), WORKER, false))
+  expect(searchItems(scratch, "lemming")).toHaveLength(50)
+})
+
 test("search --kind keeps a proposal of that kind and drops the rest", () => {
   const word = "marmoset"
   revOf(putItem(scratch, { key: "audit-kind", kind: "doc", scope: ME }, doc(word), WORKER, false))

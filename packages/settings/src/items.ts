@@ -445,6 +445,8 @@ export const searchItems = (data: string, words: string, kind?: Kind) => {
   for (const scope of scopes(data)) {
     const dir = scopeDir(data, scope)
     const grep = extGit(dir, [
+      "-c",
+      "core.quotePath=false",
       "grep",
       "-n",
       "-I",
