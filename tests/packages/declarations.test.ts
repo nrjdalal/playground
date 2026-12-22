@@ -66,7 +66,8 @@ const unlistedImports = async (): Promise<string[]> => {
     const name = pkg.name ?? dir
     if (distTypes(pkg).length === 0) continue
     const dist = join(ROOT, dir, "dist")
-    if (!existsSync(dist)) {
+    const files = existsSync(dist) ? [...new Bun.Glob("**/*.d.mts").scanSync(dist)].sort() : []
+    if (files.length === 0) {
       gaps.push(`${name} has no built declarations under dist`)
       continue
     }
@@ -74,7 +75,7 @@ const unlistedImports = async (): Promise<string[]> => {
       ...Object.keys(pkg.dependencies ?? {}),
       ...Object.keys(pkg.peerDependencies ?? {}),
     ])
-    for (const file of [...new Bun.Glob("**/*.d.mts").scanSync(dist)].sort()) {
+    for (const file of files) {
       for (const imported of importedPackages(await Bun.file(join(dist, file)).text())) {
         if (imported === name || listed.has(imported)) continue
         gaps.push(`${name} imports ${imported}`)
