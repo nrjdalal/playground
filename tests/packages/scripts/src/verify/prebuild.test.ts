@@ -1148,7 +1148,7 @@ test(
 test("test:file and check-types:tests run the prebuild before their tests and types", async () => {
   const pkg = await Bun.file(join(ROOT, "package.json")).json()
   expect(pkg.scripts["check-types:tests"]).toBe(
-    "if [ -d tests ]; then bun packages/scripts/src/verify/prebuild.ts tests --types && find tests -name tsconfig.json -print0 | xargs -0 -n1 bun check -p; fi",
+    "if [ -d tests ]; then bun packages/scripts/src/verify/prebuild.ts tests --types && find tests -name tsconfig.json -print0 | xargs -0 -n1 bun check --no-pretty -p; fi",
   )
   const sandbox = await Bun.file(join(ROOT, "packages/scripts/src/test-sandbox.ts")).text()
   expect(sandbox).toContain("await prebuildTests(")
