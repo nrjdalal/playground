@@ -4649,6 +4649,39 @@ describe("an inline script's regex reads as code, and an unread path is named as
     expect(await bash(command, WORK)).toContain(route)
   })
 
+  // judged by a bun started on a file, as the hook is, since bun's own -e and its test runner hold more globals; a new name joins GIVEN, or this list when it can only read
+  test("each name bun's and node's -e give a script is one the hook knows or a harmless one", () => {
+    const harmless = new Set(
+      "Array Boolean Date Infinity JSON Map Math NaN Navigator Number Promise QuotaExceededError Set Storage String __dirname __filename exports isNaN parseFloat parseInt toString undefined".split(
+        " ",
+      ),
+    )
+    const listed = join(WORK, "names.ts")
+    writeFileSync(
+      listed,
+      `import { check } from ${JSON.stringify(join(CHECKOUT, "scripts", "hooks", "no-extensions-write.ts"))}
+const [cwd, HOME, program, ...names] = process.argv.slice(2)
+for (const name of names) {
+  const command = program + " -e 'const r = /^h.*/; [r].join(); " + name + "'"
+  if (!(await check(JSON.stringify({ cwd, tool_input: { command }, tool_name: "Bash" }), { HOME }))) console.log(name)
+}`,
+    )
+    const run = (...words: string[]) => {
+      const { exitCode, stdout } = Bun.spawnSync(words, { stderr: "ignore" })
+      expect(exitCode).toBe(0)
+      return stdout.toString().split("\n").filter(Boolean)
+    }
+    const own =
+      "for (let o = globalThis; o; o = Object.getPrototypeOf(o)) for (const n of Object.getOwnPropertyNames(o)) console.log(n)"
+    for (const program of ["bun", "node"].filter((name) => Bun.which(name))) {
+      const names = run(program, "-e", own).filter((name) => /^[\w$]+$/.test(name))
+      expect(names).toContain("Array")
+      const runs = run("bun", listed, WORK, HOME, program, ...names)
+      expect(runs).toContain("Array")
+      expect(runs.filter((name) => !harmless.has(name))).toEqual([])
+    }
+  })
+
   test("reading a script runs no macro it imports", async () => {
     const [macro, ran] = [join(WORK, "macro.ts"), join(WORK, "macro-ran")]
     const body = `import { writeFileSync } from "node:fs"\nexport const name = () => (writeFileSync("${ran}", ""), "a")\n`

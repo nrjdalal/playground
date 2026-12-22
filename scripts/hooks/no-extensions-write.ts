@@ -1340,14 +1340,16 @@ const READS = new RegExp(
   ].join("|")})(?![\\w$])`,
   "g",
 )
-// The names a runtime gives that no global of the hook's own lists
+// The names a runtime gives that no global of the hook's own lists: each module by its name with no bun: or node: ahead, since bun's and node's -e hold them as globals, and node's storage, which may be kept in a file
 const GIVEN = new Set([
-  ...builtinModules,
+  ...builtinModules.map((name) => name.replace(/^\w+:/, "")),
   "arguments",
   "export",
   "import",
+  "localStorage",
   "readFileSync",
   "require",
+  "sessionStorage",
   "this",
 ])
 // A [ that opens an array: after opening punctuation, a binary operator, a spread, a reserved word that takes one or a for loop's of; after anything else, a word that may be a variable's name included, it names a member

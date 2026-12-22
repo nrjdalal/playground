@@ -12022,12 +12022,14 @@ var READS = new RegExp(`(?<![\\w$])(?:${[
   "Array|Boolean|Date|Infinity|JSON|Map|Math|NaN|Number|Promise|Set|String|isNaN|parseFloat|parseInt|test|toString|undefined"
 ].join("|")})(?![\\w$])`, "g");
 var GIVEN = new Set([
-  ...builtinModules,
+  ...builtinModules.map((name) => name.replace(/^\w+:/, "")),
   "arguments",
   "export",
   "import",
+  "localStorage",
   "readFileSync",
   "require",
+  "sessionStorage",
   "this"
 ]);
 var ARRAY = /(?<=(?:^|[(,=:[{;&|<+*%^~?-]|=>|\.{3}|(?<![\w$#.\x80-\uffff]|\.\s+)(?:case|const|in|new|return|throw|typeof|var|void)|\bfor\s*\((?:const|let|var)\s+[\w$]+\s+of)\s*)\[/g;

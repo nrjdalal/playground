@@ -187,6 +187,10 @@ export const groups: Group[] = [
         `node -e 'console.log(["a"].filter((l) => /^h.*/.test(l)).join()); fs.existsSync("/no-such-folder")'`,
       ],
       [
+        "a tested regex in a script that names a module bun holds as a global",
+        `bun -e 'console.log(["a"].filter((l) => /^h.*/.test(l)).join()); sqlite.name'`,
+      ],
+      [
         "a tested regex in a script that reads the global object as this",
         `node -e 'console.log(["a"].filter((l) => /^h.*/.test(l)).join()); Object.keys(this)'`,
       ],

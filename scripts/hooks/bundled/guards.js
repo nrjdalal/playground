@@ -16054,12 +16054,14 @@ var READS2 = new RegExp(`(?<![\\w$])(?:${[
   "Array|Boolean|Date|Infinity|JSON|Map|Math|NaN|Number|Promise|Set|String|isNaN|parseFloat|parseInt|test|toString|undefined"
 ].join("|")})(?![\\w$])`, "g");
 var GIVEN = new Set([
-  ...builtinModules,
+  ...builtinModules.map((name) => name.replace(/^\w+:/, "")),
   "arguments",
   "export",
   "import",
+  "localStorage",
   "readFileSync",
   "require",
+  "sessionStorage",
   "this"
 ]);
 var SEDS = new Set(["gsed", "sed"]);
