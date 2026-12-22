@@ -499,6 +499,31 @@ describe("code-review-loop checks its own fixes and a repo scanner's landing (PG
     expect(await page()).toContain("runs the checks its files call for before it posts")
   })
 
+  test("step 5 runs a suggested test change under the repo's CI env before it posts it, or marks it untested", async () => {
+    const step = (await skill()).match(/^5\. \*\*Hand small fixes over\.\*\*.*$/m)?.[0] ?? ""
+    expect(step).toContain(
+      "Before you post a suggested test change, a finding's Fix that says how to change a test included, run it under the env the repo's CI test job sets, read from its workflow file (`NODE_ENV` first: ZeroStarter's sets `NODE_ENV=production`, where React has no `act`), or mark the suggestion as untested, since one that passed only outside that env cost its PR a round.",
+    )
+    expect(step.split("**Done when**")[1] ?? "").toContain(
+      "each suggested test change run under CI's env or marked untested,",
+    )
+    expect(await page()).toContain(
+      "Before it posts a suggested test change, the reviewer runs it under the env the repo's CI test job sets, read from that job's workflow file, or marks the suggestion as untested, since one that passed only outside that env cost its PR a round.",
+    )
+  })
+
+  test("step 2 calls a merge hunk on the PR's own lines, in a file the base left alone, a nit", async () => {
+    const step = (await skill()).match(
+      /^2\. \*\*Check the merge, then place the push\.\*\*.*$/m,
+    )?.[0]
+    expect(step ?? "").toContain(
+      "a hunk that edits only lines the PR itself added, in a file the base left unchanged since the merge base (`git -C <clone> diff --quiet <merge base> <base parent> -- <file>` exits 0), is a nit, since the squash reads the same either way (one PR's merge moved a parenthetical in the docs line that PR had added),",
+    )
+    expect(await page()).toContain(
+      "On an outside repo's PR whose branch takes merges alone, a `--remerge-diff` hunk outside the merge's Conflicts list that edits only lines the PR itself added, in a file the base left unchanged since the merge base, is a nit, since the squash reads the same either way; any other hunk there stays blocking.",
+    )
+  })
+
   test("step 5 greps a promoted skill's docs page and READMEs for a patch to its SKILL.md (a missed docs page cost a round)", async () => {
     const step = (await skill()).match(/^5\. \*\*Hand small fixes over\.\*\*.*$/m)?.[0] ?? ""
     expect(step).toContain(
