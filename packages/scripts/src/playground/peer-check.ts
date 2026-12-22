@@ -100,7 +100,7 @@ export const peerChecks = async (
     )
   ).flat()
 
-// The peer lines for the folder whose .env names the peers (the Dashboard's checkout, as update reads them), against the Claude accounts, the Keychain service and the reviewer logins this machine's settings name; none while no peers are named, and one MISSING line when the peers or the settings do not read.
+// The peer lines for the folder whose .env names the peers (the Dashboard's checkout, as update reads them), against the Claude accounts, the Keychain service and the reviewer logins this machine's settings name, after one machines line that names what the System page sums; the machines line alone while no peers are named, and one MISSING line alone when the peers or the settings do not read.
 export const peerLines = async (
   envDir: string,
   data: string,
@@ -116,11 +116,18 @@ export const peerLines = async (
   } catch (error) {
     return unread(`${envDir}/.env's PLAYGROUND_PEERS does not read: ${(error as Error).message}`)
   }
-  if (!cluster.peers.length) return []
+  if (!cluster.peers.length)
+    return [
+      {
+        detail: "this machine only: PLAYGROUND_PEERS in .env adds a machine to sum",
+        name: "machines",
+        status: "ok",
+      },
+    ]
   const read = readPolicyOrDefaults(data)
   if (read.refusal !== undefined) return unread(read.refusal)
   const settings = read.settings
-  return peerChecks(
+  const lines = await peerChecks(
     cluster.peers,
     cluster.key,
     {
@@ -132,4 +139,6 @@ export const peerLines = async (
     },
     run,
   )
+  const names = ["this machine", ...cluster.peers.map((peer) => peer.name)]
+  return [{ detail: `sums ${names.join(", ")}`, name: "machines", status: "ok" }, ...lines]
 }
