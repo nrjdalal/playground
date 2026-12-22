@@ -1234,7 +1234,7 @@ describe("the actions steps 5 to 7 take in the box", () => {
 
   test("stops the job the box's heartbeat records, by that pid", async () => {
     const job = join(home, "run.sh")
-    writeFileSync(job, "while :; do sleep 1; done\n")
+    writeFileSync(job, "for i in {1..15}; do sleep 1; done\n")
     const child = Bun.spawn(["bash", job], { stderr: "ignore", stdout: "ignore" })
     beat(child.pid)
     expect(boxJobPid(home, "ops-usage")).toBe(child.pid)
@@ -1263,6 +1263,23 @@ describe("the actions steps 5 to 7 take in the box", () => {
     expect(error).toBeInstanceOf(CouldNotAct)
     expect(error.message).toBe("up.py still ran 0.3s after it was asked to start ops-usage")
     expect(Date.now() - started).toBeLessThan(10_000)
+  })
+
+  // up.py keeps a start made up to 10s before its call, so an ask inside that time can start nothing
+  test.each([
+    ["9s ago waits until it is over 10s old", 9, 1_500, 10_000],
+    ["20s ago is asked for at once", 20, 0, 1_500],
+  ])("a job whose last start was %s", async (_, ago, least, most) => {
+    const scripts = join(home, "playground", ".claude", "worktrees", "desk", "scripts", "ops")
+    mkdirSync(scripts, { recursive: true })
+    writeFileSync(join(scripts, "up.py"), "import sys\nsys.exit(3)\n")
+    const asked = Date.now()
+    writeFileSync(join(ops, "up-state.json"), JSON.stringify({ "ops-usage": asked / 1000 - ago }))
+    await expect(startJob(home, process.env.PATH ?? "", "ops-usage")).rejects.toThrow(
+      "up.py exited 3",
+    )
+    expect(Date.now() - asked).toBeGreaterThanOrEqual(least)
+    expect(Date.now() - asked).toBeLessThan(most)
   })
 
   test("moves main and canary by one commit each, and says when a branch is missing", () => {

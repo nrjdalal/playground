@@ -54,6 +54,8 @@ const REFUSE_SHARE = 1.25
 const FIRST_RUN_WAIT_MS = 60_000
 // The waits steps 5 to 7 add for their own actions: up.py's pass, a job to stop, one to beat again, its red row to show, and the supervisor's 30s look at main.
 const UP_WAIT_MS = 45_000
+// up.py's START_WINDOW, 10s, and a second over: it keeps a start this recent as another pass's, so an ask inside it can start nothing.
+const START_WINDOW_MS = 11_000
 const STOP_WAIT_MS = 10_000
 const BEAT_WAIT_MS = 45_000
 const RED_WAIT_MS = 45_000
@@ -885,9 +887,23 @@ export const stopJob = async (home: string, job: string, waitMs = STOP_WAIT_MS) 
     throw new CouldNotAct(`${job} (pid ${pid}) still ran ${waitMs / 1000}s after its stop`)
 }
 
-// Starts the box's stopped job through up.py, as an update does, and waits for its first beat; up.py waits out a running pass, so its own time is limited too.
+// When up.py last started the box's job, in ms, 0 when its state names no start.
+const lastStart = (home: string, job: string): number => {
+  try {
+    const starts = JSON.parse(
+      readFileSync(join(home, ".playground", "ops", "up-state.json"), "utf8"),
+    )
+    return Number(starts[job]) * 1000 || 0
+  } catch {
+    return 0
+  }
+}
+
+// Starts the box's stopped job through up.py, as an update does, once its last start is past START_WINDOW_MS, and waits for its first beat; up.py waits out a running pass, so its own time is limited too.
 export const startJob = async (home: string, path: string, job: string, upMs = UP_WAIT_MS) => {
   const up = join(home, "playground", ".claude", "worktrees", "desk", "scripts", "ops", "up.py")
+  const left = lastStart(home, job) + START_WINDOW_MS - Date.now()
+  if (left > 0) await Bun.sleep(Math.min(left, START_WINDOW_MS))
   const { code, err, out } = run(["python3", "-I", up, "--restarted", job], {
     env: boxEnv(home, { PATH: path }),
     timeout: upMs,
