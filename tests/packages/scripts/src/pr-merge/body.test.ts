@@ -4,7 +4,11 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import * as bodyGate from "../../../../../packages/scripts/src/pr-merge/body"
-import { bodyRefusal, templateBody } from "../../../../../packages/scripts/src/pr-merge/body"
+import {
+  bodyRefusal,
+  templateBody,
+  tldrFirst,
+} from "../../../../../packages/scripts/src/pr-merge/body"
 import { SKILL_BODY } from "./bodies"
 
 describe("templateBody", () => {
@@ -68,6 +72,16 @@ describe("templateBody", () => {
       .replace("## Merge Danger", "## Evidence")
       .replace("## X", "## Merge Danger")
     expect(templateBody(swapped)).toBe(false)
+  })
+})
+
+describe("tldrFirst", () => {
+  test("reads the first non-empty line as templateBody reads its headings", () => {
+    expect(tldrFirst(SKILL_BODY)).toBe(true)
+    expect(tldrFirst("\n\n## TLDR\n\n- Faster.")).toBe(true)
+    expect(tldrFirst("| Before | After |\n\n## TL;DR\n\n- Faster.")).toBe(false)
+    expect(tldrFirst("```\n## TL;DR\n```\n")).toBe(false)
+    expect(tldrFirst("")).toBe(false)
   })
 })
 
