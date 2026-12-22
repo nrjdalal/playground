@@ -756,7 +756,8 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   So do an `always` schedule, and a login, `settings.json` or `policy.json` that does not read.
   A line holding more than the call (an assignment, `export`, `env`, wrapper, group, substitution or second command) tunes nothing, since `PLAYGROUND_LOGIN` or the data folder set there would move the write to another scope than the one the hook reads.
   A command, verb, kind or key word it cannot read, or any such word among the words of `ext put` or `settings set` or `reset`, counts as the write.
-  `ext put` of a doc, a rule or any other reviewed kind, every read, `ext score` and `reject`, a score of 5 included, which accepts the proposal itself (`judgeItem` in `packages/settings/src/items.ts`) with no `accept` card after it, `settings set` of any other key, `settings import-jobs --dry-run` and writes elsewhere in the data folder (handoffs, the roster) run.
+  `ext put` of a doc, a rule or any other reviewed kind, every read, `ext score` and `reject`, a score of 5 included, which accepts the proposal itself (`judgeItem` in `packages/settings/src/items.ts`) with no `accept` card after it, but for a script, or a rule or a skill that names a guard hook, a setting a guard reads or who may read a log (`ownerAccepts` there),
+  which waits for the owner's accept, `settings set` of any other key, `settings import-jobs --dry-run` and writes elsewhere in the data folder (handoffs, the roster) run.
   Its refusal names three routes.
   A guard's setting changes through `playground settings set` or `reset <key> --propose`, which any session runs, since ops-wa asks the owner and writes on their yes.
   A key ops-wa refuses to propose, a masked one included, goes to the owner as an Inbox guard decision, whose Approve sets or resets it.

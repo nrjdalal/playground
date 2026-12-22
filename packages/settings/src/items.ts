@@ -26,11 +26,12 @@ import {
   writeAtomically,
   writeTree,
 } from "./folder"
+import { namesGuard } from "./guard-keys"
 import { CORE, coreDir, extensionsDir, GUARD_LISTS, itemPath, loginOf, scopeDir } from "./rendered"
 import { secretIn } from "./secrets"
 import { type Kind, KINDS, REVIEWED_KINDS } from "./settings"
 
-// An extension's items as files in its scope's folder: a list as lists/<key>.json, a skill, or a script added from a folder, as <kind>s/<key>/, any other script as scripts/<key>, every other kind as <kind>s/<key>.md. A write is a whole copy, never an edit, and lands as one commit: a list accepted at once, any other kind under proposed/ until a 5/5 or the owner's accept moves it out, but for the owner's own write, which is accepted at once. A revision is the commit that wrote it.
+// An extension's items as files in its scope's folder: a list as lists/<key>.json, a skill, or a script added from a folder, as <kind>s/<key>/, any other script as scripts/<key>, every other kind as <kind>s/<key>.md. A write is a whole copy, never an edit, and lands as one commit: a list accepted at once, any other kind under proposed/ until a 5/5 (but where ownerAccepts holds) or the owner's accept moves it out, but for the owner's own write, which is accepted at once. A revision is the commit that wrote it.
 
 export type Ref = { key: string; kind: Kind; scope: string }
 export type Content = {
@@ -201,9 +202,23 @@ export const putItem = (
   return { ok: true, rev: sha, state }
 }
 
+// Pure: whether the owner alone accepts a proposal: a script, since ops jobs run them, and a rule or a skill whose accepted copy or proposal names a guard or who may read a log or the owner's data (namesGuard), its key and file names read too.
+export const ownerAccepts = (ref: Ref, before: Content | null, after: Content | null): boolean =>
+  ref.kind === "script" ||
+  ((ref.kind === "rule" || ref.kind === "skill") &&
+    namesGuard(
+      [
+        ref.key,
+        ...[before, after].flatMap((copy) => [
+          copy?.body ?? "",
+          ...Object.entries(copy?.files ?? {}).flat(),
+        ]),
+      ].join("\n"),
+    ))
+
 export type Verdict = { kind: "accept" } | { kind: "reject" } | { kind: "score"; score: number }
 
-// A proposal judged: a score below 5 is recorded as an empty commit, a 5 or the owner's accept moves it out of proposed/ over the accepted copy, and a reject removes it. Each refuses unless the proposal is still the revision named, so a judge never decides a proposal written after it read, and a score is its author's, refused from the proposal's own author.
+// A proposal judged: a score below 5 is recorded as an empty commit, as is a 5 on a proposal the owner alone accepts, any other 5 or the owner's accept moves it out of proposed/ over the accepted copy, and a reject removes it. Each refuses unless the proposal is still the revision named, so a judge never decides a proposal written after it read, and a score is its author's, refused from the proposal's own author.
 export const judgeItem = (
   data: string,
   ref: Ref,
@@ -238,7 +253,11 @@ export const judgeItem = (
         status: 400,
       }
   }
-  const accepts = verdict.kind === "accept" || (verdict.kind === "score" && verdict.score === 5)
+  const accepts =
+    verdict.kind === "accept" ||
+    (verdict.kind === "score" &&
+      verdict.score === 5 &&
+      !ownerAccepts(ref, readIn(dir, ref), readIn(join(dir, PROPOSED), ref)))
   const state = accepts ? "accepted" : verdict.kind === "reject" ? "rejected" : "proposed"
   const extra: [string, string][] = [
     ["Verdict", verdict.kind],

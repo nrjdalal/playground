@@ -27,3 +27,62 @@ export const GUARD_SETTING_KEYS = [
 ] as const
 
 export type GuardSettingKey = (typeof GUARD_SETTING_KEYS)[number]
+
+// Each hook scripts/factory-settings.json or scripts/hooks/guards.ts registers, A to Z, which tests/scripts/hooks/guards.test.ts holds equal to theirs. A rule or a skill that names one waits for the owner's accept (items.ts, ownerAccepts).
+export const GUARD_HOOKS = [
+  "after-compact",
+  "after-resume",
+  "guards",
+  "no-bare-slack-link",
+  "no-chat-question",
+  "no-desktop-owner-app",
+  "no-env-dump",
+  "no-extension-repo-write",
+  "no-extensions-write",
+  "no-false-green",
+  "no-glm-heavy-path",
+  "no-headed-browser",
+  "no-headless-login",
+  "no-hidden-program",
+  "no-kill-by-name",
+  "no-linear-ticket",
+  "no-live-sign-in",
+  "no-mac-web-build",
+  "no-main-checkout",
+  "no-off-palette-label",
+  "no-ours-merge",
+  "no-outside-pr-code",
+  "no-playground-leak",
+  "no-prepare-write",
+  "no-prompt-stop",
+  "no-protected-push",
+  "no-public-leak",
+  "no-raw-delete",
+  "no-raw-spawn",
+  "no-raw-vercel",
+  "no-raw-wa",
+  "no-release-comment",
+  "no-roster-write",
+  "no-sleep-poll",
+  "no-stash",
+  "no-unslotted-run",
+  "rules",
+  "session-state",
+  "writing-first",
+] as const
+
+// What decides who reads a session's log or the owner's data: the relay's two lists of reads (api/hono/src/lib/relay/protocol.ts) and the command that makes a bot.
+const READ_GRANTS = ["BOT_GETS", "RELAY_GETS", "yard bot add"]
+
+// A hook named by one plain word counts only as its file or alone in backticks, since prose says guards and rules of other things.
+const GUARD_WORDS = [
+  ...GUARD_HOOKS.flatMap((name) => (name.includes("-") ? [name] : [`${name}.ts`, `\`${name}\``])),
+  ...GUARD_SETTING_KEYS,
+  ...READ_GRANTS,
+].map((word) => word.toLowerCase())
+
+// Pure: whether a text names a guard, a setting one reads or a read grant, in any case and across a line break.
+export const namesGuard = (text: string): boolean => {
+  const flat = text.toLowerCase().replace(/\s+/g, " ")
+  return GUARD_WORDS.some((word) => flat.includes(word))
+}

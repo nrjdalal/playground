@@ -148,6 +148,8 @@ The reviewer leaves every other check on the head, `GitGuardian` on `factory.rep
 - On a collaborator's org PR whose review ask came to you, the session that posts your review turns at once to the work org's ticket skill, in its extension, for what follows a review you were asked for.
 - A reviewer agrees with an author's reply only once it has reproduced the author's reason with one command, named in its reply.
 - An extension item's fresh full read runs before `playground ext score … 5`, since a 5 accepts the item at once, reading each revision with `playground ext show <scope> <kind> <key> --rev <sha>` and jq, the base revision its fixed point, since an item has no git clone.
+  A 5 on a script, or a rule or a skill that names a guard hook, a setting a guard reads or who may read a log is a score alone, and the item waits for the owner's yes.
+  A rule or a skill that widens who can read a session's log or the owner's data scores 4 at most, and its verdict says that it waits for the owner's yes.
 - An extension item's reviewer judges it by reading alone, since its row names no PR and no-outside-pr-code's read mode refuses the item's tests and check-types; the verdict says the item was read, not run.
   It reads the change with `playground ext diff <scope> <kind> <key> --from <base> --to <rev>`, `<base>` the item's accepted sha, the newest revision `playground ext why` lists with `State: accepted`.
   Call `playground ext score` by its bare name, in the CLI's positional form (scope, kind, key, sha, score, `--reason "<why>"`), since read mode refuses `bun run playground ext score`, any option before `ext`, and `playground ext check-modes`.

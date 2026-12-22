@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { inboxInputSchema } from "../../../../../api/hono/src/lib/dashboard/inbox"
 import {
   parseWords,
   runStore,
@@ -127,6 +128,49 @@ describe("playground ext", () => {
       reason: string
     }[]
     expect(why.map((entry) => entry.reason)).toEqual(["clear", "shorter replies"])
+  })
+
+  test("a 5 on a script answers that it waits for the owner's yes, with the accept card to post", async () => {
+    const at = folder("owner-accepts")
+    writeFileSync(join(scratch, "job.sh"), "echo made-up\n")
+    const put = await ext(
+      at,
+      ["put", "tester", "script", "job", join(scratch, "job.sh"), "--reason", "r"],
+      "",
+      "worker",
+      "a-worker",
+    )
+    const { rev } = JSON.parse(put.out) as { rev: string }
+    const score = (n: string) =>
+      ext(
+        at,
+        ["score", "tester", "script", "job", rev, n, "--reason", "it's clear"],
+        "",
+        "reviewer",
+        "b-reviewer",
+      )
+    expect((await score("4")).out).toBe(
+      `rev ${git(at, "tester", ["rev-parse", "HEAD"])} is proposed`,
+    )
+    const scored = await score("5")
+    expect(scored.code).toBe(0)
+    const [state, waits, ...card] = scored.out.split("\n")
+    expect(state).toBe(`rev ${git(at, "tester", ["rev-parse", "HEAD"])} is proposed`)
+    expect(waits).toBe("it waits for the owner's yes: post this accept card")
+    expect(card[0]).toBe("playground ask new <<'EOF'")
+    expect(card.at(-1)).toBe("EOF")
+    expect(inboxInputSchema.parse(JSON.parse(card.slice(1, -1).join("\n")))).toMatchObject({
+      from: "b-reviewer",
+      preview: {
+        key: "job",
+        kind: "script",
+        rev,
+        scope: "tester",
+        type: "accept",
+        why: "it's clear",
+      },
+      title: "Accept the job script in tester?",
+    })
   })
 
   test("why keeps a score below 5 with its reason between the revision it scored and the next one, and a 5 that accepts, and lists no other item's commit", async () => {
