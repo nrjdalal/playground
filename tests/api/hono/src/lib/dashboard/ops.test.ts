@@ -138,6 +138,7 @@ describe("opsRowOf", () => {
   test("the Dashboard keeps ops-sweep's healthy-prefix copy in step", () => {
     expect(HEALTHY_PREFIXES).toEqual(SWEEP_HEALTHY_PREFIXES)
     expect(HEALTHY_PREFIXES).toEqual({
+      "ops-mac-tunnel": ["up: "],
       "ops-model-tunnel": ["up: "],
       "ops-peer-relay": ["idle: "],
       "ops-tunnel": ["up: "],

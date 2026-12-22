@@ -1,5 +1,13 @@
 import { afterAll, describe, expect, test } from "bun:test"
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -24,6 +32,7 @@ import {
   runMoves,
 } from "../../../../../packages/scripts/src/ops-session-resume/move"
 import { readSides } from "../../../../../packages/scripts/src/ops-session-resume/sides"
+import { storeWith } from "../../../../scripts/hooks/render-set"
 import { policyPass } from "./policy-pass"
 
 const dirs: string[] = []
@@ -782,21 +791,34 @@ const RECORD = `#!/bin/bash
 exec /repo/scripts/spawn.sh resume b7k2mq-worker /repo/.claude/worktrees/x 462c91b0-ecbf-4de5-a224-d1a878d6ce18 --account ${FIRST} --model claude-opus-5-5 --pr https://github.com/o/r/pull/1
 `
 
+// A checker's record, which names the model its start ran on beside an effort.
+const CHECKER_RECORD = RECORD.replace("b7k2mq-worker", "b7k2mq-reviewer").replace(
+  "--model claude-opus-5-5 ",
+  "--model claude-opus-5-5 --effort max ",
+)
+
 describe("resumeCommand", () => {
   test("swaps the account and adds --priority, keeping the model and the PR", () => {
-    expect(resumeCommand(RECORD, SECOND)).toBe(
+    expect(resumeCommand(RECORD, SECOND, false)).toBe(
       `/repo/scripts/spawn.sh resume b7k2mq-worker /repo/.claude/worktrees/x 462c91b0-ecbf-4de5-a224-d1a878d6ce18 --model claude-opus-5-5 --pr https://github.com/o/r/pull/1 --account '${SECOND}' --priority`,
     )
   })
 
+  // spawn.sh runs a checker on models.checker alone and refuses any resume carrying another --model
+  test("a checker's move keeps its effort and its PR and drops the model its record names", () => {
+    expect(resumeCommand(CHECKER_RECORD, SECOND, true)).toBe(
+      `/repo/scripts/spawn.sh resume b7k2mq-reviewer /repo/.claude/worktrees/x 462c91b0-ecbf-4de5-a224-d1a878d6ce18 --effort max --pr https://github.com/o/r/pull/1 --account '${SECOND}' --priority`,
+    )
+  })
+
   test("adds the account to a record that names none", () => {
-    expect(resumeCommand(RECORD.replace(` --account ${FIRST}`, ""), SECOND)).toContain(
+    expect(resumeCommand(RECORD.replace(` --account ${FIRST}`, ""), SECOND, false)).toContain(
       `--account '${SECOND}' --priority`,
     )
   })
 
   test("a record with no exec line gives none", () => {
-    expect(resumeCommand("#!/bin/bash\n", SECOND)).toBeNull()
+    expect(resumeCommand("#!/bin/bash\n", SECOND, false)).toBeNull()
   })
 })
 
@@ -811,6 +833,7 @@ describe("runMoves", () => {
     const dir = data()
     const calls: string[] = []
     const lines = await runMoves([{ from: FIRST, name: "b7k2mq-worker", to: SECOND }], {
+      checker: () => false,
       data: dir,
       dryRun: false,
       record: async () => RECORD,
@@ -826,9 +849,28 @@ describe("runMoves", () => {
     expect(lines).toEqual([`moved b7k2mq-worker to ${SECOND}`])
   })
 
+  test("a checker's move resumes with no --model, which spawn.sh refuses beside its checker model", async () => {
+    const calls: string[] = []
+    const lines = await runMoves([{ from: FIRST, name: "b7k2mq-reviewer", to: SECOND }], {
+      checker: (name) => name.endsWith("-reviewer"),
+      data: data(),
+      dryRun: false,
+      record: async () => CHECKER_RECORD,
+      repo: "/repo",
+      run: async (argv) => {
+        calls.push(argv.join(" "))
+        return { code: 0, out: "" }
+      },
+    })
+    expect(calls[1]).toContain("--effort max")
+    expect(calls[1]).not.toContain("--model")
+    expect(lines).toEqual([`moved b7k2mq-reviewer to ${SECOND}`])
+  })
+
   test("a moved session counts against the sessions cap again: its row's priority mark is cleared once its resume is up", async () => {
     const calls: string[] = []
     const lines = await runMoves([{ from: FIRST, name: "b7k2mq-worker", to: SECOND }], {
+      checker: () => false,
       data: data(),
       dryRun: false,
       marked: () => false,
@@ -848,6 +890,7 @@ describe("runMoves", () => {
   test("a row that held priority=1 before its move keeps it", async () => {
     const calls: string[] = []
     await runMoves([{ from: FIRST, name: "b7k2mq-worker", to: SECOND }], {
+      checker: () => false,
       data: data(),
       dryRun: false,
       marked: (name) => name === "b7k2mq-worker",
@@ -864,6 +907,7 @@ describe("runMoves", () => {
 
   test("a mark it cannot clear is a move line, told once a hold", async () => {
     const lines = await runMoves([{ from: FIRST, name: "b7k2mq-worker", to: SECOND }], {
+      checker: () => false,
       data: data(),
       dryRun: false,
       marked: () => false,
@@ -884,6 +928,7 @@ describe("runMoves", () => {
   test("a failed resume names the session and its command, and still lifts the priority file", async () => {
     const dir = data()
     const lines = await runMoves([{ from: FIRST, name: "b7k2mq-worker", to: SECOND }], {
+      checker: () => false,
       data: dir,
       dryRun: false,
       record: async () => RECORD,
@@ -900,6 +945,7 @@ describe("runMoves", () => {
   test("a close that fails leaves the session as it was and runs no resume", async () => {
     const calls: string[][] = []
     const lines = await runMoves([{ from: FIRST, name: "b7k2mq-worker", to: SECOND }], {
+      checker: () => false,
       data: data(),
       dryRun: false,
       record: async () => RECORD,
@@ -921,6 +967,7 @@ describe("runMoves", () => {
         { from: FIRST, name: "b7k2mq-worker", to: SECOND },
       ],
       {
+        checker: () => false,
         data: dir,
         dryRun: true,
         record: async (name) => RECORD.replaceAll("b7k2mq-worker", name),
@@ -947,6 +994,7 @@ describe("runMoves", () => {
     const dir = data()
     writeFileSync(join(dir, PRIORITY_MOVE), "{}\n")
     await runMoves([{ from: FIRST, name: "builder", to: SECOND }], {
+      checker: () => false,
       data: dir,
       dryRun: true,
       record: async () => RECORD,
@@ -960,6 +1008,7 @@ describe("runMoves", () => {
     const dir = data()
     writeFileSync(join(dir, PRIORITY_MOVE), "{}\n")
     await runMoves([], {
+      checker: () => false,
       data: dir,
       dryRun: false,
       record: async () => RECORD,
@@ -1019,5 +1068,194 @@ describe("moveCycle", () => {
     const { dir, now } = await policyPass([FIRST, SECOND], FIRST, SECOND)
     dirs.push(dir)
     expect((await readSides(join(dir, "ops"), now))?.workers).toBe(FIRST)
+  })
+})
+
+// PG-3980: an account the factory no longer holds (usage.accounts no longer lists it) or one whose org refuses its subscription (`oauth_org_not_allowed`) never resets, so a session on it moves at once, and no resume record keeps naming a gone one.
+describe("a gone or refused account", () => {
+  const GONE = "gone@example.com"
+  const SID = "aaaaaaaa-0000-4000-8000-0000000000a1"
+  const fresh = (account: string, now: Date, week = 20) =>
+    JSON.stringify({
+      account,
+      rate_limits: {
+        five_hour: { resets_at: Math.floor(now.getTime() / 1000) + 3600, used_percentage: 10 },
+        seven_day: { resets_at: Math.floor(now.getTime() / 1000) + 86_400, used_percentage: week },
+      },
+      writtenAt: now.toISOString(),
+    })
+  // a record naming no account (""), as a bare start writes it, runs on this machine's own login
+  const record = (name: string, account: string) =>
+    account
+      ? `#!/bin/bash\n# server: playground\n# account: ${account}\nexec /x/scripts/spawn.sh resume ${name} /x/tree ${SID} --account ${account} --model claude-sonnet-5-5\n`
+      : `#!/bin/bash\n# server: playground\nexec /x/scripts/spawn.sh resume ${name} /x/tree ${SID} --model claude-sonnet-5-5\n`
+  // a data folder holding usage.accounts, a fresh reading of each, and the resume records named
+  const pass = async (
+    accounts: string[],
+    records: Record<string, string>,
+    live: string,
+    failure?: { at: Date; reason: string },
+    // own: the login usage.json reads, this machine's own; full: every listed account's week at 100%
+    extra: { dryRun?: boolean; full?: boolean; own?: string } = {},
+  ) => {
+    const dir = mkdtempSync(join(tmpdir(), "ops-move-gone-"))
+    dirs.push(dir)
+    const now = new Date()
+    storeWith(dir, {}, { "usage.accounts": accounts.map((email) => ({ email })) })
+    for (const email of accounts)
+      writeFileSync(
+        join(dir, `usage-${email.split("@")[0]}.json`),
+        fresh(email, now, extra.full ? 100 : 20),
+      )
+    if (extra.own) writeFileSync(join(dir, "usage.json"), fresh(extra.own, now))
+    mkdirSync(join(dir, "resume"), { recursive: true })
+    for (const [name, account] of Object.entries(records))
+      writeFileSync(join(dir, "resume", `${name}.sh`), record(name, account))
+    utimesSync(
+      join(dir, "resume", `${live}.sh`),
+      new Date(now.getTime() - 600_000),
+      new Date(now.getTime() - 600_000),
+    )
+    if (failure) {
+      mkdirSync(join(dir, "session-state"), { recursive: true })
+      writeFileSync(
+        join(dir, "session-state", `${SID}.json`),
+        JSON.stringify({
+          at: failure.at.toISOString(),
+          event: "StopFailure",
+          reason: failure.reason,
+          sessionId: SID,
+          state: "failed",
+        }),
+      )
+    }
+    const calls: string[][] = []
+    const before = process.env.PLAYGROUND_DATA_DIR
+    process.env.PLAYGROUND_DATA_DIR = dir
+    try {
+      const lines = await moveCycle({
+        dryRun: extra.dryRun,
+        live: async () => new Map([[SID, { name: live }]]),
+        now,
+        repo: "/repo",
+        run: async (argv) => (calls.push(argv), { code: 0, out: "" }),
+      })
+      return { calls, dir, lines, now }
+    } finally {
+      if (before === undefined) delete process.env.PLAYGROUND_DATA_DIR
+      else process.env.PLAYGROUND_DATA_DIR = before
+    }
+  }
+
+  test("an oauth_org_not_allowed failure moves the session to the next held account with room in the same pass", async () => {
+    const { calls, lines } = await pass(
+      [FIRST, SECOND],
+      { "worker-brave-otter": FIRST },
+      "worker-brave-otter",
+      { at: new Date(), reason: "oauth_org_not_allowed" },
+    )
+    expect(calls[0]).toEqual(["/repo/scripts/spawn.sh", "close", "worker-brave-otter"])
+    expect(calls[1]?.[2]).toContain(`--account '${SECOND}' --priority`)
+    expect(lines).toContain(`moved worker-brave-otter to ${SECOND}`)
+  })
+
+  test("a reviewer moved by a pass resumes with no --model, as its name places it", async () => {
+    const { calls } = await pass(
+      [FIRST, SECOND],
+      { "reviewer-brave-otter": FIRST },
+      "reviewer-brave-otter",
+      { at: new Date(), reason: "oauth_org_not_allowed" },
+    )
+    expect(calls[1]?.[2]).toContain(" resume reviewer-brave-otter ")
+    expect(calls[1]?.[2]).not.toContain("--model")
+  })
+
+  test("any other API error moves nothing, since the account still serves", async () => {
+    const { calls } = await pass(
+      [FIRST, SECOND],
+      { "worker-brave-otter": FIRST },
+      "worker-brave-otter",
+      {
+        at: new Date(),
+        reason: "server_error",
+      },
+    )
+    expect(calls).toEqual([])
+  })
+
+  test("a live session on an account usage.accounts no longer lists moves to a held one, even with one account left", async () => {
+    const { calls, lines } = await pass(
+      [FIRST],
+      { "worker-brave-otter": GONE },
+      "worker-brave-otter",
+    )
+    expect(calls[0]).toEqual(["/repo/scripts/spawn.sh", "close", "worker-brave-otter"])
+    expect(calls[1]?.[2]).toContain(`--account '${FIRST}' --priority`)
+    expect(lines).toContain(`moved worker-brave-otter to ${FIRST}`)
+  })
+
+  test("once an account leaves the list, no resume record names it, and each keeps its other words", async () => {
+    const { dir } = await pass(
+      [FIRST],
+      { "worker-brave-otter": GONE, "worker-calm-heron": GONE, "worker-quiet-lynx": FIRST },
+      "worker-brave-otter",
+    )
+    for (const name of ["worker-brave-otter", "worker-calm-heron"]) {
+      const text = readFileSync(join(dir, "resume", `${name}.sh`), "utf8")
+      expect(text).not.toContain(GONE)
+      expect(text).toContain(
+        `exec /x/scripts/spawn.sh resume ${name} /x/tree ${SID} --model claude-sonnet-5-5\n`,
+      )
+    }
+    expect(readFileSync(join(dir, "resume", "worker-quiet-lynx.sh"), "utf8")).toBe(
+      record("worker-quiet-lynx", FIRST),
+    )
+  })
+
+  test("a bare session on this machine's own login, which usage.accounts does not list, stays where it is", async () => {
+    const { calls, lines } = await pass(
+      [FIRST],
+      { "worker-brave-otter": "" },
+      "worker-brave-otter",
+      undefined,
+      {
+        own: "own@example.com",
+      },
+    )
+    expect(calls).toEqual([])
+    expect(lines).toEqual([])
+  })
+
+  test("with no held account free, the wait names the gone account as gone, never a limit or a reset", async () => {
+    const { lines } = await pass(
+      [FIRST],
+      { "worker-brave-otter": GONE },
+      "worker-brave-otter",
+      undefined,
+      {
+        dryRun: true,
+        full: true,
+      },
+    )
+    expect(lines).toContain(
+      `wait: ${GONE}, which usage.accounts no longer lists, has worker-brave-otter on it, and no account in usage.accounts has room: each waits for one to have room.`,
+    )
+  })
+
+  test("a session whose record names this machine's own login, which usage.accounts does not list, stays, and its record keeps the account", async () => {
+    const OWN = "own@example.com"
+    const { calls, dir } = await pass(
+      [FIRST],
+      { "worker-brave-otter": OWN },
+      "worker-brave-otter",
+      undefined,
+      {
+        own: OWN,
+      },
+    )
+    expect(calls).toEqual([])
+    expect(readFileSync(join(dir, "resume", "worker-brave-otter.sh"), "utf8")).toBe(
+      record("worker-brave-otter", OWN),
+    )
   })
 })

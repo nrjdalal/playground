@@ -1,0 +1,45 @@
+---
+slug: /docs/remote
+title: Use the Dashboard from another machine
+description: Reach the full Dashboard from a second machine through an ssh tunnel, and from anywhere through Yard.
+---
+
+# Use the Dashboard from another machine
+
+The Dashboard listens on the loopback of the machine it runs on, so a second machine reaches it only through a tunnel you hold.
+This page puts the steps in order; each fact lives on the page it links to.
+
+## Pick the direction
+
+Two jobs hold a tunnel, one for each side that holds the ssh key:
+
+- The machine you sit at holds a key into the machine that runs the Dashboard: use `ops-tunnel` ([Reach a Dashboard on another machine](/docs/jobs#reach-a-dashboard-on-another-machine)).
+- The machine that runs the Dashboard dials out to the machine you sit at, which holds no key into it: use `ops-mac-tunnel` ([Bring the Dashboard to another machine](/docs/jobs#bring-the-dashboard-to-another-machine)).
+
+The steps below set up the second. The first needs the same variable and sign-in link, set up as [Reach a Dashboard on another machine](/docs/jobs#reach-a-dashboard-on-another-machine) says.
+Both need `PLAYGROUND_TUNNEL_HOST` set in the `.env` of the machine that runs the Dashboard: `ops-tunnel` ends its tunnel while the Dashboard does not say its tunnel protections are on.
+Turn either job on as any job ([Turn a job on](/docs/jobs#turn-a-job-on)).
+
+## Set it up
+
+1. Finish the first run on the machine that runs the Dashboard first, since a first run stays closed while a tunnel is set ([Dashboard](/docs/dashboard#your-chat)).
+2. In the Dashboard's `.env`, set `PLAYGROUND_TUNNEL_HOST`, and `PLAYGROUND_TUNNEL_TARGET`, `PLAYGROUND_TUNNEL_WEB_PORT` and `PLAYGROUND_TUNNEL_API_PORT` when their defaults do not fit ([Bring the Dashboard to another machine](/docs/jobs#bring-the-dashboard-to-another-machine)).
+   Each key's comment in `.env.example` says what it does.
+3. Restart the Dashboard, then turn `ops-mac-tunnel` on.
+4. Check that the tunnel is up, as [Bring the Dashboard to another machine](/docs/jobs#bring-the-dashboard-to-another-machine) says.
+5. On the other machine, open `https://<name>` for the name you set: once the tunnel is up, the job serves that name and `api.<name>` there, so the page reaches the Dashboard's API under it (the same section holds how to name it).
+
+## Sign in
+
+While a tunnel is set, the Dashboard signs you in by a one-time link alone ([Dashboard](/docs/dashboard#your-chat)).
+On the machine that runs the Dashboard, run `bun run tunnel:link`: it prints one link through the tunnel and one for the machine itself, each good for one use and a few minutes, and a new one replaces any unused one.
+For `ops-mac-tunnel`, open the tunnel's link in the browser on the other machine; for `ops-tunnel`, follow [Reach a Dashboard on another machine](/docs/jobs#reach-a-dashboard-on-another-machine).
+Without a link, a signed-out browser shows **Send me a sign-in link**, which opens a one-time link in the default browser of the machine named by `PLAYGROUND_TUNNEL_TARGET` for `ops-mac-tunnel`, and on the Dashboard's own machine for `ops-tunnel`.
+
+## When you are away from both
+
+Yard reads this Dashboard from anywhere with no tunnel at all ([From the hosted Yard](/docs/dashboard#from-the-hosted-yard)); `playground yard login` sets it up ([Yard](/docs/cli#yard-playground-yard)).
+
+## When it does not connect
+
+`playground doctor` shows a `tunnel` line while `ops-tunnel` is on, and the Scripts list shows `up:` or `down:` with the reason for `ops-mac-tunnel` ([Ops jobs](/docs/jobs)); [Troubleshooting](/docs/troubleshooting) covers a Dashboard that does not start.

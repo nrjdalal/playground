@@ -1,4 +1,4 @@
-// The gates a Playground PR passes before it merges. Every verdict comment is posted as the repo's owner (the reviewer posts through gh under the owner's account), so a gate reads only comments posted under that account, and nobody else can post a verdict and merge. CI is GitHub's own check runs on the head, REQUIRED_CHECKS among them.
+// The gates a Playground PR passes before it merges. Every verdict comment is posted as the repo's owner (the reviewer posts through gh under the owner's account), or under a login github.reviewers lists for the repo, so a gate reads only comments posted under those, and nobody else can post a verdict and merge. CI is GitHub's own check runs on the head, REQUIRED_CHECKS among them.
 
 import { atHead, verdictsOf, type GateName, type Verdict } from "@packages/config/verdicts"
 
@@ -65,6 +65,7 @@ export type PrFacts = {
   // The PR's number.
   n: number
   owner: string
+  reviewers?: string[]
   // Each PR the body says it is stacked on (parentsOf) with its GitHub state, or why the state did not read; set wherever the body is read, [] for none.
   parents?: { n: number; state: string }[]
   // Each path the diff deletes a line from, and each renamed file's old path, from the same files read; left out in a test, which skips the checks gate.
@@ -73,7 +74,7 @@ export type PrFacts = {
   renamed?: Record<string, string>
   // The pr template's own placeholders, read at the head, which the body gate refuses in the body's prose; left out in a test, which skips that check.
   placeholders?: string[]
-  // The review threads and CodeRabbit's status at the head (reviewedOf), which the threads gate reads; left out in a test, which skips that gate.
+  // The review threads (reviewedOf), which the threads gate reads; left out in a test, which skips that gate.
   reviewed?: Reviewed
   state: string
   // The PR's title, whose fix( opening ships a ship-now PR (shipNowLine); absent only in a test.
@@ -86,12 +87,13 @@ export type PrFacts = {
 
 export const BASE = "canary"
 
-// Pure: the newest verdict per gate at the head, from the owner's comments only, oldest comment first so a later one replaces an earlier.
-export function verdictsAt(facts: Pick<PrFacts, "comments" | "head" | "owner">) {
+// Pure: the newest verdict per gate at the head, from the comments of the owner and the repo's reviewer logins only, oldest comment first so a later one replaces an earlier.
+export function verdictsAt(facts: Pick<PrFacts, "comments" | "head" | "owner" | "reviewers">) {
+  const trusted = [facts.owner, ...(facts.reviewers ?? [])].map((login) => login.toLowerCase())
   const newest = new Map<GateName, Verdict & { body: string }>()
   const sorted = [...facts.comments].sort((a, b) => a.createdAt.localeCompare(b.createdAt))
   for (const comment of sorted) {
-    if (comment.author.toLowerCase() !== facts.owner.toLowerCase()) continue
+    if (!trusted.includes(comment.author.toLowerCase())) continue
     for (const verdict of verdictsOf(comment.body))
       if (atHead(verdict.at, facts.head))
         newest.set(verdict.gate, {
@@ -376,6 +378,7 @@ export const GATE_CODE = [
   "packages/config/src/verdicts.ts",
   "packages/scripts/src/new-user-gate/paths.ts",
   "packages/scripts/src/pr-merge",
+  "packages/settings/src/reviewers.ts",
 ]
 
 // Pure: the code gate, which passes only when the checkout pr:merge runs from holds canary's own gate code, uncommitted edits included; its ✗ names merge-on-ready only where it runs (way.trainRuns), else the commands for pr:merge from a detached worktree on origin/canary.

@@ -1,0 +1,53 @@
+"use client"
+
+import { RiPushpinLine, RiWhatsappLine } from "@remixicon/react"
+import { Fragment } from "react"
+
+import { Bubble } from "@/app/(protected)/dashboard/apps/whatsapp/components/bubble"
+import { useNow } from "@/lib/dashboard"
+import { type Bubble as BubbleData, dayLabel, previewOf } from "@/lib/whatsapp-chat"
+
+// The chat as your phone shows it: Playground's name, the pinned message, each day's bubbles under its day, and a footer that says it only shows.
+export function Phone({ bubbles, pinned }: { bubbles: BubbleData[]; pinned: BubbleData | null }) {
+  const now = new Date(useNow())
+  return (
+    <div className="bg-muted/40 mx-auto flex w-full max-w-sm flex-col overflow-hidden rounded-xl border">
+      <div className="bg-card flex items-center gap-2 border-b px-3 py-2">
+        <span className="bg-muted grid size-8 place-items-center rounded-full">
+          <RiWhatsappLine className="size-4" />
+        </span>
+        <div className="min-w-0">
+          <p className="text-sm font-medium">Playground</p>
+          <p className="text-muted-foreground text-xs">Live, read-only</p>
+        </div>
+      </div>
+      {pinned ? (
+        <div className="bg-card text-muted-foreground flex items-center gap-2 border-b px-3 py-1.5 text-xs">
+          <RiPushpinLine className="size-3 shrink-0" />
+          <span className="truncate">{previewOf(pinned)}</span>
+        </div>
+      ) : null}
+      <div role="log" aria-label="WhatsApp chat" className="flex flex-col gap-1.5 p-3">
+        {bubbles.length === 0 ? (
+          <p className="text-muted-foreground self-center py-8 text-xs">No messages to show</p>
+        ) : null}
+        {bubbles.map((bubble, i) => {
+          const day = dayLabel(bubble.at, now)
+          return (
+            <Fragment key={bubble.id}>
+              {i === 0 || dayLabel(bubbles[i - 1]!.at, now) !== day ? (
+                <span className="bg-card text-muted-foreground my-1 self-center rounded-md px-2 py-0.5 text-xs">
+                  {day}
+                </span>
+              ) : null}
+              <Bubble bubble={bubble} />
+            </Fragment>
+          )
+        })}
+      </div>
+      <p className="bg-card text-muted-foreground border-t px-3 py-2 text-xs">
+        Read-only: answer from your phone.
+      </p>
+    </div>
+  )
+}

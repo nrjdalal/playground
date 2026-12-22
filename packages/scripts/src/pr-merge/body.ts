@@ -51,6 +51,10 @@ export function templateBody(body: string): boolean {
   return at[0] === 0 && at.every((i, k) => k === 0 || i > (at[k - 1] ?? -1)) && sentences >= 2
 }
 
+// Pure: whether a body's first non-empty line is its ## TL;DR heading, read as templateBody reads it.
+export const tldrFirst = (body: string): boolean =>
+  headingsOf(body.split(/\r?\n/).filter((line) => line.trim()))[0] === "tl;dr"
+
 // Pure: the Outcome label a line of a body's TL;DR opens with, up to its next ## heading, a bullet's, a numbered item's, a quote's or a bold one included, else null.
 export function tldrLabel(body: string): string | null {
   const lines = body.split(/\r?\n/)

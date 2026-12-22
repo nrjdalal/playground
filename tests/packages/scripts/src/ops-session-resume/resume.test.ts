@@ -407,7 +407,7 @@ describe("one cycle", () => {
       )
     const exe = join(config, "bun-copy")
     cpSync(process.execPath, exe)
-    const proc = Bun.spawn([exe, "-e", "console.log('up'); await new Promise(() => {})"], {
+    const proc = Bun.spawn([exe, "-e", "console.log('up'); setInterval(() => {}, 60_000)"], {
       stdout: "pipe",
     })
     await proc.stdout.getReader().read()
@@ -943,5 +943,26 @@ describe("localBusyOn", () => {
     expect(await localBusyOn("claude-code glm\n", metrics)).toBe(false)
     expect(await localBusyOn("", metrics)).toBe(false)
     expect(urls).toEqual([])
+  })
+
+  // PG-3921: while an eval night's model lease holds the peer, spawn.sh resumes a tunnel-pinned session on this machine's 8000, so its busy read follows it there
+  test("a pin on a tunnel port reads this machine's server while an eval night holds the peer, and its own port outside one", async () => {
+    const night = asked(undefined)
+    expect(await localBusyOn("claude-code local 18001\n", night.metrics, async () => true)).toBe(
+      true,
+    )
+    expect(night.urls).toEqual([undefined])
+    const day = asked("http://127.0.0.1:18001")
+    expect(await localBusyOn("claude-code local 18001\n", day.metrics, async () => false)).toBe(
+      true,
+    )
+    expect(day.urls).toEqual(["http://127.0.0.1:18001"])
+  })
+
+  test("a pin with no port reads the flag not at all", async () => {
+    let read = 0
+    const { metrics } = asked(undefined)
+    expect(await localBusyOn("claude-code local\n", metrics, async () => (read++, true))).toBe(true)
+    expect(read).toBe(0)
   })
 })

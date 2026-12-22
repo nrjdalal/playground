@@ -4,14 +4,14 @@ import { parseArgs } from "node:util"
 import { readRoutes } from "./health-beat/running"
 import { rowsOf } from "./orphan-reapers"
 
-// A ZeroStarter tester's stack listens on 127.0.0.1 alone, read before every drive: lsof on the stack's own pids, with no process signalled.
+// A ZeroStarter tester's stack listens on 127.0.0.1 alone, read before every drive: lsof on the stack's own pids, and on Linux ss on every one of them too, with no process signalled.
 
 const USAGE = `Usage: bun packages/scripts/src/loopback-check.ts --state-dir <portless state dir> [--pid <n>]...
 
 Reads every TCP listener of the stack's own processes: each route's pid in <state dir>/routes.json, <state dir>/proxy.pid and each --pid, with all their descendants.
 
   exit 0  every listener is on 127.0.0.1 or [::1]
-  exit 1  a listener is on any other address: stop the drive until the stack binds 127.0.0.1
+  exit 1  a listener is on any other address, or on Linux with no ss a process lsof read nothing for: stop the drive until the stack binds 127.0.0.1
   exit 2  no listener found, so the stack is not up`
 
 export type Listener = { name: string; pid: number }
@@ -27,10 +27,62 @@ export const listenersOf = (out: string): Listener[] => {
   return listeners
 }
 
+// Pure: `ss -Hltnp` output, a line per listening socket with its local address fourth and each process holding it as pid=<n>, kept for the given pids alone.
+const ssListenersOf = (out: string, pids: number[]): Listener[] => {
+  const ours = new Set(pids)
+  return out.split("\n").flatMap((line) => {
+    const name = line.trim().split(/\s+/)[3] ?? ""
+    return [...line.matchAll(/pid=(\d+)/g)]
+      .map((match) => Number(match[1]))
+      .filter((pid) => ours.has(pid))
+      .map((pid) => ({ name, pid }))
+  })
+}
+
+// lsof's listeners, and on Linux, where lsof can miss a listening socket, ss's for every stack pid, each pid and address once; with no ss there (null), the pids lsof printed nothing for are unread, which refuses.
+export const listenersFrom = ({
+  lsof,
+  pids,
+  platform,
+  ss,
+}: {
+  lsof: string
+  pids: number[]
+  platform: NodeJS.Platform
+  ss: () => string | null
+}): Listener[] | { unread: number[] } => {
+  const listeners = listenersOf(lsof)
+  if (platform !== "linux" || pids.length === 0) return listeners
+  const out = ss()
+  if (out === null) {
+    const seen = new Set(listeners.map(({ pid }) => pid))
+    const unread = pids.filter((pid) => !seen.has(pid))
+    return unread.length ? { unread } : listeners
+  }
+  const named = new Set(listeners.map(({ name, pid }) => `${pid} ${name}`))
+  const merged = [...listeners]
+  for (const listener of ssListenersOf(out, pids)) {
+    const key = `${listener.pid} ${listener.name}`
+    if (named.has(key)) continue
+    named.add(key)
+    merged.push(listener)
+  }
+  return merged
+}
+
 const LOOPBACK = /^(127\.0\.0\.1|\[::1\]):/
 
-// Pure: 1 on any listener off loopback, 2 when nothing listens, 0 otherwise, each listener named.
-export const verdictOf = (listeners: Listener[]): { code: number; lines: string[] } => {
+// Pure: 1 on any listener off loopback or any process left unread, 2 when nothing listens, 0 otherwise, each listener named.
+export const verdictOf = (
+  listeners: Listener[] | { unread: number[] },
+): { code: number; lines: string[] } => {
+  if ("unread" in listeners)
+    return {
+      code: 1,
+      lines: [
+        `ss is not on this machine, so the listeners lsof printed nothing for go unread (pid ${listeners.unread.join(", ")}): install ss (iproute2), then run the check again`,
+      ],
+    }
   if (listeners.length === 0) return { code: 2, lines: ["no listener: the stack is not up"] }
   const lines = listeners.map(({ name, pid }) => `pid ${pid} listens on ${name}`)
   const past = listeners.filter(({ name }) => !LOOPBACK.test(name))
@@ -122,7 +174,14 @@ const main = async (argv: string[]): Promise<number> => {
           pids.join(","),
           "-Fpn",
         ]).stdout.toString()
-  const { code, lines } = verdictOf(listenersOf(lsof))
+  const { code, lines } = verdictOf(
+    listenersFrom({
+      lsof,
+      pids,
+      platform: process.platform,
+      ss: () => (Bun.which("ss") ? Bun.spawnSync(["ss", "-Hltnp"]).stdout.toString() : null),
+    }),
+  )
   for (const line of lines) console.log(line)
   return code
 }

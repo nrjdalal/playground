@@ -1,4 +1,4 @@
-// Stop hook, the inbox gate, and PreToolUse guard on AskUserQuestion: a session with a manager (PLAYGROUND_ROLE probe, reviewer, runner, tester or worker, else the roster's kind or the registry name, the hosted session aside) is refused the picker, since no one can answer one in its pane, and asks its manager by SendMessage. The gate: refuses a manager's stop while its final reply asks the owner for a decision or for their own action in chat, or keeps steps or a table the owner comes back to (keepsForOwner), until it is an item in the owner's Inbox (playbook's ask rule), so nothing the owner needs scrolls away in chat; steps or a table refuse the dispatcher's stop alone, since every other manager's reply is its report up the chain, which the dispatcher folds into the owner's card. It acts for the dispatcher and the leads (PLAYGROUND_ROLE lead, dispatcher or manager, else the roster's kind for the session's registry name, else that name), judges the hook input's `last_assistant_message` (the transcript can lag the turn's last message, ADR 0001), and refuses every stop that still asks, a lead's with the route up to the dispatcher, who posts it, `stop_hook_active` included, Claude Code's own cap on continuations in a row with no tool call between them bounding it. The waiter gate: refuses a manager's stop once while no playground alerts-wait of its own runs, passing on `stop_hook_active`. A reply naming an #iN passes once one of them reads open (or, for steps, is listed in the Inbox, as a progress card is) through bun run ask in the live dashboard's checkout; when none does, one it cannot read included, it fails closed for that reply. Anything else it cannot read lets the stop through.
+// Stop hook, the inbox gate, and PreToolUse guard on AskUserQuestion: a session with a manager (PLAYGROUND_ROLE probe, reviewer, runner, tester or worker, else the roster's kind or the registry name, the hosted session aside) is refused the picker, since no one can answer one in its pane, and asks its manager by SendMessage; so is the dispatcher, which posts its decision to the Inbox instead. The gate: refuses a manager's stop while its final reply asks the owner for a decision or for their own action in chat, or keeps steps the owner still has to do (keepsForOwner), until it is an item in the owner's Inbox (playbook's ask rule), so nothing the owner needs scrolls away in chat; steps refuse the dispatcher's stop alone, since every other manager's reply is its report up the chain, which the dispatcher folds into the owner's card. It acts for the dispatcher and the leads (PLAYGROUND_ROLE lead, dispatcher or manager, else the roster's kind for the session's registry name, else that name), judges the hook input's `last_assistant_message` (the transcript can lag the turn's last message, ADR 0001), and refuses every stop that still asks, a lead's with the route up to the dispatcher, who posts it, `stop_hook_active` included, Claude Code's own cap on continuations in a row with no tool call between them bounding it. The waiter gate: refuses a manager's stop once while no playground alerts-wait of its own runs, passing on `stop_hook_active`. A reply naming an #iN passes once one of them reads open (or, for steps, is listed in the Inbox, as a progress card is) through bun run ask in the live dashboard's checkout; when none does, one it cannot read included, it fails closed for that reply. Anything else it cannot read lets the stop through.
 
 import "../../packages/env/src/aliases"
 import { join } from "node:path"
@@ -77,10 +77,10 @@ const ownerOf = (owner: string[]) => owner.map(escape).join("|")
 // An agent's name (an old prefix or `<id>-<kind>`) or mention; the owner's own handles are not an agent.
 const agentOf = (owner: string[]) =>
   String.raw`(?:@${owner.length ? String.raw`(?!(?:${ownerOf(owner)})\b)` : ""}[\w-]+|light(?:man|kid|boy|plan)|${ID_NAME_SOURCE}|(?:worker|reviewer|tester|runner|probe)-[\w-]+)`
-// A phrase reported as put to someone else ("asked Ops to tell me if"), never to you or the owner by a name or handle owner.names lists.
+// A phrase reported as put to someone else in up to three words ("asked Ops to tell me if", "asked the Ops lead to"), none of them you, the owner or a name or handle owner.names lists.
 const phrases = (owner: string[]) =>
   new RegExp(
-    String.raw`\b(?<!\b(?:asked|told) (?!@?(?:you${owner.length ? `|${ownerOf(owner)}` : ""})\b)[\w@-]+ to )${PHRASES}\b`,
+    String.raw`\b(?<!\b(?:asked|told)(?: (?!@?(?:you|owner${owner.length ? `|${ownerOf(owner)}` : ""})\b)[\w@-]+){1,3} to )${PHRASES}\b`,
     "i",
   )
 const BULLET = String.raw`(?:(?:[-*]|\d+[.)])\s+)?`
@@ -103,11 +103,15 @@ const shownNames = (names: string[]): string[] =>
       ? [shown.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")]
       : []
   })
+// The verbs that ask the reader to act when a step or a line put to the owner opens on one.
+const ACT = String.raw`(?:accept|add|allow|answer|approve|check|click|close|confirm|connect|copy|create|decide|delete|deny|enable|generate|give|grant|install|log|look|merge|move|open|pass|paste|pick|plug|press|pull|put|reload|remove|reply|restart|review|rotate|run|send|share|sign|start|switch|tap|try|turn|type|unplug|upgrade|visit)\b(?!')`
+// The verbs that open a step alone, since a line to the owner may open on one as a label ("<owner>, update: canary is green").
+const STEP_ACT = String.raw`(?:${ACT}|(?:ask|build|choose|download|go|leave|quit|reopen|save|select|set|stop|unlock|update|use|wait)\b(?!'))`
 // A line addressed to the owner by name, then a verb that asks them to act ("<owner>, plug in the Mac"); a bulleted "- <owner>:" is a label, as a bulleted "- builder:" is a status line, and a status to them ("<owner>, quick update: …") opens on no such verb.
 const toOwner = (owner: string[]) =>
   owner.length
     ? new RegExp(
-        String.raw`^\s*(?:(?:[-*]|\d+[.)])\s+@?(?:${ownerOf(owner)})\s*,|@?(?:${ownerOf(owner)})\s*[,:])\s*(?:accept|add|allow|answer|approve|check|click|close|confirm|connect|copy|create|decide|delete|deny|enable|generate|give|grant|install|log|look|merge|move|open|pass|paste|pick|plug|press|pull|put|reload|remove|reply|restart|review|rotate|run|send|share|sign|start|switch|tap|try|turn|type|unplug|upgrade|visit)\b(?!')`,
+        String.raw`^\s*(?:(?:[-*]|\d+[.)])\s+@?(?:${ownerOf(owner)})\s*,|@?(?:${ownerOf(owner)})\s*[,:])\s*${ACT}`,
         "i",
       )
     : undefined
@@ -167,6 +171,11 @@ export function asksDecision(reply: string, names: string[] = [], owner: string[
 }
 
 const STEP = /^\s*\d+[.)]\s/
+// A step still to do: a numbered line that opens on a verb asking the reader to act ("1. Rotate the key."), never a label ("1. Review: 5/5", "1. **Review**: 5/5"), or a numbered line or table cell that opens on an unticked box.
+const TO_DO = new RegExp(
+  String.raw`^\s*\d+[.)]\s+(?:\*\*|__)?${STEP_ACT}(?!(?:\*\*|__)?\s*:)|(?:^\s*\d+[.)]\s+|\|\s*)\[ \]`,
+  "i",
+)
 const TABLE_ROW = /^\s*\|.*\|\s*$/
 const TABLE_RULE = /^\s*\|\s*:?-{3,}/
 
@@ -194,16 +203,18 @@ const ownLines = (reply: string) =>
 // An issue or PR a line names: a #<n> (never an Inbox #iN or an HTML entity's &#<n>) or a GitHub issue or PR link.
 const TRACKED = /(?<![\w&])#\d+\b|https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(?:issues|pull)\/\d+/
 
-// Pure: whether the reply keeps steps or a table the owner comes back to, 3 or more numbered lines or a markdown table, code and blockquotes left out, so a bulleted list passes; steps or a table whose every step or body row names an issue or PR are progress on tracked work, which stays in chat.
+// Pure: whether the reply keeps steps the owner comes back to: 3 or more numbered lines or a markdown table, code and blockquotes left out, one of whose lines is still to do (TO_DO), so an answer, a report of finished work and a bulleted list pass, as do steps whose every line names an issue or PR, progress on tracked work; a line that asks the owner for a decision or an action is asksDecision's.
 export function keepsForOwner(reply: string): boolean {
   const lines = ownLines(reply)
   const steps = lines.filter((line) => STEP.test(line))
-  if (steps.length >= 3 && !steps.every((line) => TRACKED.test(line))) return true
+  const kept = (block: string[]) =>
+    block.some((line) => TO_DO.test(line)) && !block.every((line) => TRACKED.test(line))
+  if (steps.length >= 3 && kept(steps)) return true
   return lines.some((line, i) => {
     if (!TABLE_ROW.test(line) || !TABLE_RULE.test(lines[i + 1] ?? "")) return false
     const rows: string[] = []
     for (let j = i + 2; TABLE_ROW.test(lines[j] ?? ""); j++) rows.push(lines[j])
-    return rows.length === 0 || !rows.every((row) => TRACKED.test(row))
+    return kept(rows)
   })
 }
 
@@ -354,6 +365,7 @@ const REPORTING_ROLES = new Set(["probe", "reviewer", "runner", "tester", "worke
 
 export const PICKER_REASON =
   "no-chat-question hook refuses AskUserQuestion to a session with a manager: no one can answer a picker in its pane. Send the question to your manager (your brief names it) with SendMessage."
+export const DISPATCHER_PICKER_REASON = `no-chat-question hook refuses AskUserQuestion to the dispatcher: no one may be at its pane to answer a picker. Instead, ${REASON}.`
 
 // The hosted session runs as a probe (PLAYGROUND_ROLE=probe, sdk.ts) and its pickers reach the owner as the Dashboard's cards; the Agent SDK it runs on sets this entrypoint.
 const HOSTED_ENTRYPOINT = "sdk-ts"
@@ -365,7 +377,9 @@ async function picker(
 ): Promise<string | undefined> {
   if (input.tool_name !== "AskUserQuestion") return
   if (env.CLAUDE_CODE_ENTRYPOINT === HOSTED_ENTRYPOINT) return
-  if (REPORTING_ROLES.has(await factoryRole(env, input.session_id, deps))) return PICKER_REASON
+  const role = await factoryRole(env, input.session_id, deps)
+  if (REPORTING_ROLES.has(role)) return PICKER_REASON
+  if (role === "dispatcher") return DISPATCHER_PICKER_REASON
 }
 
 // An ask of the owner waits on an open item alone, one the owner archived included, as it waited before the listed rule, so the session is never sent to post a copy of a decision it already posted; steps take any card the Inbox lists, a progress card (an update) the owner has not sent to Done, dismissed or seen resolved, and no archived card, which the Inbox no longer lists.
@@ -482,7 +496,7 @@ export async function check(
 if (import.meta.main) {
   const reason = await check(await input("no-chat-question", "recorder"))
   // PreToolUse blocks a call on exit 2 alone, with the reason on stderr
-  if (reason === PICKER_REASON) {
+  if (reason === PICKER_REASON || reason === DISPATCHER_PICKER_REASON) {
     console.error(reason)
     process.exit(2)
   }

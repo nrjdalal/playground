@@ -24,3 +24,18 @@ export const agentRefusal = (source: () => DashboardSource) =>
   })
 
 export const refuseAgentOffFixture = agentRefusal(currentSource)
+
+// The owner's own chat (the WhatsApp app's) is read by the owner's own browser alone: the agent sign-in, which holds the owner rung, reads it only on a fixture stack, whose chat is made up, so a tester and verify can drive the page.
+export const agentReadRefusal = (source: () => DashboardSource) =>
+  createMiddleware<{ Variables: Session }>(async (c, next) => {
+    if (c.get("user")?.email === site.agent.email && source().kind !== "fixture") {
+      throw new ApiError(
+        403,
+        "FORBIDDEN",
+        "Off a fixture stack, the owner's own chat is read by the owner's own browser alone",
+      )
+    }
+    await next()
+  })
+
+export const refuseAgentReadOffFixture = agentReadRefusal(currentSource)

@@ -18,7 +18,12 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 
 import { listTrash, quarantine, restore, type Roots } from "../../../../../packages/safe-delete/src"
-import { keepPage, removePage } from "../../../../../packages/scripts/src/playground/page"
+import {
+  keepPage,
+  pageArgs,
+  removePage,
+  replacePage,
+} from "../../../../../packages/scripts/src/playground/page"
 
 const CLI = join(import.meta.dir, "../../../../../packages/scripts/src/playground/cli.ts")
 const dir = mkdtempSync(join(tmpdir(), "dispatcher-page-"))
@@ -356,4 +361,177 @@ test("playground page --remove refuses a pages.jsonl that is a symlink or a hard
     expect(readdirSync(previews).sort()).toEqual(files)
     expect(listTrash(roots.trash)).toEqual([])
   }
+})
+
+describe("playground page --replace", () => {
+  const source = (root: string, bytes: string) => {
+    const file = join(root, "source", "a.html")
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, bytes)
+    return file
+  }
+  const args = (file: string) => ({ by: "planner", file, for: null, replace: true, title: "new" })
+
+  test("a revision keeps the name: one a.html with the new bytes and caption, no a-2.html, the old copy in the trash", () => {
+    const { data, previews, root, roots } = fakeMachine()
+    keep(data, root, "a.html")
+    const kept = replacePage(args(source(root, "<p>new</p>")), data, {
+      now: NOW,
+      roots,
+      session: "tester",
+    })
+    if ("error" in kept) throw new Error(kept.error)
+    expect(kept.path).toBe(join(previews, "a.html"))
+    expect(readdirSync(previews).sort()).toEqual(["a.html", "a.txt", "pages.jsonl"])
+    expect(readFileSync(join(previews, "a.html"), "utf8")).toBe("<p>new</p>")
+    expect(readFileSync(join(previews, "a.txt"), "utf8")).toBe("new\n")
+    expect(listTrash(roots.trash).length).toBe(2)
+  })
+
+  test("with no page of that name it keeps as a plain keep does", () => {
+    const { data, previews, root, roots } = fakeMachine()
+    const kept = replacePage(args(source(root, "<p>x</p>")), data, { roots, session: "tester" })
+    expect("path" in kept).toBe(true)
+    expect(readdirSync(previews).sort()).toEqual(["a.html", "a.txt", "pages.jsonl"])
+  })
+
+  test("a refused keep (a roster name that is not there) leaves the old page, caption and listing", () => {
+    const { data, previews, root, roots } = fakeMachine()
+    keep(data, root, "a.html")
+    const before = snapshot(previews)
+    const refused = replacePage({ ...args(source(root, "<p>new</p>")), by: "nobody" }, data, {
+      roots,
+      session: "tester",
+    })
+    expect("error" in refused).toBe(true)
+    expect(snapshot(previews)).toEqual(before)
+    expect(readFileSync(join(previews, "a.html"), "utf8")).toBe("<p>a.html</p>")
+  })
+
+  test("a keep that fails after it copied the HTML takes its files away and puts the old page back, listed", () => {
+    const { data, previews, root, roots } = fakeMachine()
+    keep(data, root, "a.html")
+    const before = snapshot(previews)
+    const refused = replacePage(args(source(root, "<p>new</p>")), data, {
+      keep: () => {
+        writeFileSync(join(previews, "a.html"), "<p>new</p>")
+        throw new Error("disk full")
+      },
+      roots,
+      session: "tester",
+    })
+    expect(refused).toMatchObject({ error: expect.stringContaining("disk full") })
+    expect(readdirSync(previews).sort()).toEqual(before.files)
+    expect(readFileSync(join(previews, "a.html"), "utf8")).toBe("<p>a.html</p>")
+    expect(readFileSync(join(previews, "pages.jsonl"), "utf8").trim().split("\n").at(-1)).toBe(
+      before.index.trim().split("\n").at(-1),
+    )
+  })
+
+  test("the old line put back is the old page's own, not a later page whose title names it", () => {
+    const { data, previews, root, roots } = fakeMachine()
+    keep(data, root, "a.html")
+    const other = join(root, "source", "b.html")
+    writeFileSync(other, "<p>b</p>")
+    keepPage({ by: "planner", file: other, for: null, title: "a.html" }, data)
+    const lines = readFileSync(join(previews, "pages.jsonl"), "utf8").trim().split("\n")
+    const refused = replacePage(args(source(root, "<p>new</p>")), data, {
+      keep: () => ({ error: "no" }),
+      roots,
+      session: "tester",
+    })
+    expect("error" in refused).toBe(true)
+    const after = readFileSync(join(previews, "pages.jsonl"), "utf8").trim().split("\n")
+    expect(after.at(-1)).toBe(lines[0])
+  })
+
+  test("a removal that stops partway (the caption's move refused) puts the HTML back and lists the page", () => {
+    const { data, previews, root, roots } = fakeMachine()
+    keep(data, root, "a.html")
+    const before = snapshot(previews)
+    const refused = replacePage(args(source(root, "<p>new</p>")), data, {
+      move: (path, ...rest) =>
+        path.endsWith(".txt") ? { kind: "refused", refused: "no" } : quarantine(path, ...rest),
+      now: NOW,
+      roots,
+      session: "tester",
+    })
+    expect("error" in refused).toBe(true)
+    expect(readdirSync(previews).sort()).toEqual(before.files)
+    expect(readFileSync(join(previews, "a.html"), "utf8")).toBe("<p>a.html</p>")
+    expect(readFileSync(join(previews, "pages.jsonl"), "utf8").trim().split("\n").at(-1)).toBe(
+      before.index.trim().split("\n").at(-1),
+    )
+  })
+
+  test("a refusal where nothing moved (the minute's cap on a second revision) is returned as it is", () => {
+    const { data, root, roots } = fakeMachine()
+    keep(data, root, "a.html")
+    const deps = { now: NOW, roots, session: "tester" }
+    expect("path" in replacePage(args(source(root, "<p>v2</p>")), data, deps)).toBe(true)
+    const refused = replacePage(args(source(root, "<p>v3</p>")), data, deps)
+    expect(refused).toMatchObject({ error: expect.stringContaining("a minute") })
+    expect((refused as { error: string }).error).not.toContain("put back")
+  })
+
+  test("a removal that throws after the HTML moved puts the HTML back and lists the page", () => {
+    const { data, previews, root, roots } = fakeMachine()
+    keep(data, root, "a.html")
+    const before = snapshot(previews)
+    const refused = replacePage(args(source(root, "<p>new</p>")), data, {
+      move: (path, ...rest) => {
+        if (path.endsWith(".txt")) throw new Error("no space")
+        return quarantine(path, ...rest)
+      },
+      now: NOW,
+      roots,
+      session: "tester",
+    })
+    expect(refused).toMatchObject({ error: expect.stringContaining("no space") })
+    expect(readdirSync(previews).sort()).toEqual(before.files)
+    expect(readFileSync(join(previews, "a.html"), "utf8")).toBe("<p>a.html</p>")
+    expect(readFileSync(join(previews, "pages.jsonl"), "utf8").trim().split("\n").at(-1)).toBe(
+      before.index.trim().split("\n").at(-1),
+    )
+  })
+
+  test("a source inside the previews folder is refused before the first move", () => {
+    const { data, previews, root, roots } = fakeMachine()
+    const kept = keep(data, root, "a.html")
+    const before = snapshot(previews)
+    const refused = replacePage(args(kept), data, { roots, session: "tester" })
+    expect(refused).toMatchObject({ error: expect.stringContaining("outside it") })
+    expect(snapshot(previews)).toEqual(before)
+  })
+
+  test("a keep that throws after the removal puts back the old bytes, caption and listing", () => {
+    const { data, previews, root, roots } = fakeMachine()
+    keep(data, root, "a.html")
+    const before = snapshot(previews)
+    const refused = replacePage(args(source(root, "<p>new</p>")), data, {
+      keep: () => {
+        throw new Error("disk full")
+      },
+      roots,
+      session: "tester",
+    })
+    expect(refused).toMatchObject({ error: expect.stringContaining("disk full") })
+    expect(readdirSync(previews).sort()).toEqual(before.files)
+    expect(readFileSync(join(previews, "a.html"), "utf8")).toBe("<p>a.html</p>")
+    expect(readFileSync(join(previews, "a.txt"), "utf8")).toBe("a.html\n")
+    const lines = readFileSync(join(previews, "pages.jsonl"), "utf8").trim().split("\n")
+    expect(lines.at(-1)).toBe(before.index.trim().split("\n").at(-1))
+  })
+})
+
+describe("pageArgs --replace", () => {
+  const base = ["a.html", "--title", "t", "--by", "planner"]
+
+  test("takes --replace as a flag with no value, refuses it with --remove and still refuses an unknown flag", () => {
+    expect(pageArgs([...base, "--replace"])).toMatchObject({ replace: true })
+    expect(pageArgs(base)).toMatchObject({ replace: false })
+    expect("error" in pageArgs(["--remove", "a.html", "--replace"])).toBe(true)
+    expect("error" in pageArgs(["--replace", "--remove", "a.html"])).toBe(true)
+    expect("error" in pageArgs([...base, "--nope"])).toBe(true)
+  })
 })

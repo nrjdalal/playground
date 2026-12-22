@@ -4,6 +4,26 @@ const __CHECKOUT = import.meta.dir.slice(0, import.meta.dir.lastIndexOf("/script
 // scripts/hooks/no-release-comment.ts
 import { join as join4 } from "path";
 
+// packages/scripts/src/pr-merge/body.ts
+function fencedLines(lines) {
+  let open = "";
+  return lines.map((line) => {
+    if (!open) {
+      open = /^\s*(`{3,}|~{3,})/.exec(line)?.[1] ?? "";
+      return open !== "";
+    }
+    const close = /^\s*(`{3,}|~{3,})\s*$/.exec(line)?.[1] ?? "";
+    if (close[0] === open[0] && close.length >= open.length)
+      open = "";
+    return true;
+  });
+}
+function headingsOf(lines) {
+  const fenced = fencedLines(lines);
+  return lines.map((line, i) => fenced[i] ? "" : /^##\s+(.+?)\s*$/.exec(line)?.[1]?.toLowerCase().replace(/^tldr$/, "tl;dr") ?? "");
+}
+var tldrFirst = (body) => headingsOf(body.split(/\r?\n/).filter((line) => line.trim()))[0] === "tl;dr";
+
 // packages/settings/src/rendered.ts
 import { existsSync, readFileSync } from "fs";
 import { join } from "path";
@@ -2561,7 +2581,7 @@ function bind(commands, k, env, unbind) {
     return;
   const value = close ? loopWord(cmd) : undefined;
   const held = close ? heldKnown(env) : {};
-  const prior = names.flatMap((name) => (name in held) ? [[name, held[name]]] : []);
+  const prior = names.flatMap((name) => name in held ? [[name, held[name]]] : []);
   for (const name of names)
     setVar(env.vars, name, value ?? unknown("a value a builtin gives"));
   if (!close)
@@ -3024,21 +3044,37 @@ async function examineReading(cmd, parsed, env, visit, builtins) {
     if (builtins)
       verdict = await visit(cmd, parsed, here);
   } else if (SHELLS.has(name))
-    verdict = (here.visitShells ? await visit(cmd, parsed, here) : undefined) ?? await nested(cmd, env, () => shell(name, args, cmd, here, visit, builtins, parsed.xargs));
+    verdict = (here.visitShells ? await visit(cmd, parsed, here) : undefined) ?? await nested(cmd, env, () => withOwn(local, here, () => shell(name, args, cmd, here, visit, builtins, parsed.xargs)));
   else if ((name === "source" || name === ".") && (args[0]?.procs || stdinPath(args[0]?.value ?? "", here))) {
     const scripts = await scriptOf(args[0], cmd, here);
     verdict = scripts[0].unknown ? await visit(cmd, parsed, here) : undefined;
     for (const script of verdict ? [] : scripts) {
-      verdict = await nested(cmd, env, () => run(again(lexScript(known(script), env), cmd, parsed), here, visit, builtins));
+      verdict = await nested(cmd, env, () => withOwn(local, here, () => run(again(lexScript(known(script), env), cmd, parsed), here, visit, builtins)));
       if (verdict)
         break;
     }
   } else if (name === "eval") {
-    verdict = (args.some(unreadWord) ? await visit(cmd, parsed, here) : undefined) ?? await nested(cmd, env, () => run(again(lexScript(evalText(args), env), cmd, parsed), here, visit, builtins));
+    verdict = (args.some(unreadWord) ? await visit(cmd, parsed, here) : undefined) ?? await nested(cmd, env, () => withOwn(local, here, () => run(again(lexScript(evalText(args), env), cmd, parsed), here, visit, builtins)));
   } else
     verdict = await visit(cmd, parsed, here);
   await record(cmd, name, args, here);
   return verdict;
+}
+async function withOwn(own, env, body) {
+  if (!own.size)
+    return body();
+  const before = new Map([...own.keys()].map((key) => [key, env.vars.get(key)]));
+  for (const [key, value] of own)
+    setVar(env.vars, key, value);
+  try {
+    return await body();
+  } finally {
+    for (const [key, value] of before)
+      if (value === undefined)
+        env.vars.delete(key);
+      else
+        env.vars.set(key, value);
+  }
 }
 var evalText = (args) => (args[0]?.value === "--" ? args.slice(1) : args).map((a) => a.value).join(" ");
 function again(lexed, cmd, parsed) {
@@ -4241,6 +4277,15 @@ function setterCounts(named, commands, parses) {
   }
   return counts;
 }
+var CHECKED = /^\[ -n "\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})" \]$/;
+var checkedKey = (cmd, next) => {
+  if (next?.follows !== "||" || next.detached || !/^exit \d+$/.test(written(next)))
+    return;
+  const key = CHECKED.exec(written(cmd));
+  return key?.[1] ?? key?.[2];
+};
+var EXPORTS_READ = /^export ([A-Za-z_]\w*)="?\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})"?$/;
+var written = (cmd) => cmd.words.map((w) => w.source ?? "").join(" ");
 function steadyNames(named, commands, past = false) {
   const parses = commands.map((cmd) => parse(cmd));
   const counts = setterCounts(named, commands, parses);
@@ -4248,6 +4293,7 @@ function steadyNames(named, commands, past = false) {
     return () => NONE;
   const set = new Map;
   const pasts = new Map;
+  const checks = new Map;
   let moves = false;
   const exports = new Map;
   const where = new Map;
@@ -4288,6 +4334,12 @@ function steadyNames(named, commands, past = false) {
     moves = (always || moved) && (isMove || moved && parses[at].name === "");
     if (!top || cmd.detached || !always && cmd.follows !== "&&")
       continue;
+    const key = checkedKey(cmd, commands[at + 1]);
+    if (key !== undefined && set.has(key))
+      checks.set(key, at + 1);
+    const [, given, plain, braced] = always && EXPORTS_READ.exec(written(cmd)) || [];
+    if (given && (checks.get(plain ?? braced) ?? at) < at && holdable(given, named, named.counts))
+      checks.set(given, at);
     if (bareExport(parses[at])) {
       for (const w of parses[at].args) {
         const key = w.value.slice(0, w.value.indexOf("="));
@@ -4317,6 +4369,7 @@ function steadyNames(named, commands, past = false) {
       return NONE;
     const before = (from) => !!from && from.at < here.at && (from.chain === undefined || from.chain === here.chain);
     return {
+      checked: (key) => (checks.get(key) ?? here.at) < here.at,
       exported: (key) => before(exports.get(key)),
       has: (key) => before(set.get(key)),
       loop: (key) => loops.get(cmd)?.get(key),
@@ -4385,6 +4438,37 @@ var SPECS = new Map([
   ["pr reopen", CLOSING],
   ["pr review", spec(["-b", "--body"], ["-F", "--body-file"])]
 ]);
+var PR_BODY = spec(["-b", "--body"], ["-F", "--body-file"], [
+  "--add-assignee",
+  "--add-label",
+  "--add-project",
+  "--add-reviewer",
+  "--assignee",
+  "--base",
+  "--head",
+  "--label",
+  "--milestone",
+  "--project",
+  "--recover",
+  "--remove-assignee",
+  "--remove-label",
+  "--remove-project",
+  "--remove-reviewer",
+  "--reviewer",
+  "--template",
+  "--title",
+  "-a",
+  "-B",
+  "-H",
+  "-l",
+  "-m",
+  "-p",
+  "-r",
+  "-T",
+  "-t"
+]);
+var PR_BODIES = new Set(["pr create", "pr edit", "pr new"]);
+var PULL_PATH = /^pulls(?:\/\d+)?\/?$/;
 var PR_URL = /^https?:\/\/[^/]+\/[^/]+\/[^/]+\/(?:issues|pull)\/\d+/i;
 var API_URL = /api\.github\.com\/repos\/([^/\s]+)\/([^/\s]+)\/([^\s?#]+)/i;
 var COMMENT_PATH = /(?:^|\/)(?:comments|replies|reviews)(?:\/|$)/;
@@ -4392,7 +4476,7 @@ var COMMENT_MUTATION = /\b(?:addComment|addPullRequestReview(?:Comment|Thread|Th
 var MCP_COMMENT = /^mcp__.+__(?:add_comment_to_pending_review|add_issue_comment|add_reply_to_pull_request_comment|pull_request_review_write|update_issue_comment)$/;
 var BODY_KEY = /body/i;
 var GH = /\bgh\b|github/i;
-var MAYBE_COMMENT = /\b(?:api|close|comment|reopen|review)/i;
+var MAYBE_COMMENT = /\b(?:api|close|comment|create|edit|new|reopen|review)/i;
 var COMMENT_CALL = /(?:\b|_)(?:close|comment|reopen|review)(?:\b|_)|\bapi\b[\s\S]*(?:comments|graphql|replies|reviews)/i;
 var comment = async (cmd, { args, first, local, name, xargs }, env) => {
   if (name === "gh")
@@ -4411,7 +4495,7 @@ async function gh(args, cmd, env, local, xargs) {
   if (head[0] === "api")
     return api(rest, cmd, env, local, xargs);
   const key = head.join(" ");
-  const found = SPECS.get(key);
+  const found = SPECS.get(key) ?? (PR_BODIES.has(key) ? PR_BODY : undefined);
   if (!found)
     return;
   const { flags, positionals } = parseFlags(rest, found.takes);
@@ -4447,7 +4531,7 @@ async function gh(args, cmd, env, local, xargs) {
     ...xargs && !xargs.replace ? [undefined] : []
   ];
   const target = decide(named.length > 0 ? named : implicitRepos(env, local));
-  return judge(`gh ${key}`, target, bodies.map((b) => viaXargs(b, xargs)), env);
+  return (PR_BODIES.has(key) ? order : judge)(`gh ${key}`, target, bodies.map((b) => viaXargs(b, xargs)), env);
 }
 function altText(value) {
   const tail = Math.max(value.value.lastIndexOf(UNKNOWN), value.value.lastIndexOf(READ)) + 1;
@@ -4472,7 +4556,8 @@ async function api(args, cmd, env, local, xargs) {
   const match = /^repos\/([^/]+)\/([^/]+)\/(.+)$/.exec(path);
   const rest = match?.[3] ?? /^repositories\/[^/]+\/(.+)$/.exec(path)?.[1];
   const open = marked(path) || fromXargs(endpoint, xargs);
-  if (rest !== undefined ? !COMMENT_PATH.test(rest) && !open : !open)
+  const pull = rest !== undefined && PULL_PATH.test(rest);
+  if (rest !== undefined ? !COMMENT_PATH.test(rest) && !pull && !open : !open)
     return;
   let candidates = [undefined];
   if (match?.[1] === "{owner}")
@@ -4484,7 +4569,7 @@ async function api(args, cmd, env, local, xargs) {
     ...fields.filter((f) => marked(f.key) || BODY_KEY.test(f.key)).map((f) => f.text),
     ...await Promise.all(inputs.map((i) => bodyOf2(i, env)))
   ];
-  return judge(`gh api ${path.replaceAll(UNKNOWN, "*").replaceAll(READ, "*")}`, decide(candidates), bodies, env);
+  return (pull ? order : judge)(`gh api ${path.replaceAll(UNKNOWN, "*").replaceAll(READ, "*")}`, decide(candidates), bodies, env);
 }
 async function bodyOf2(payload, env) {
   const text = await resolveText(payload, env);
@@ -4548,6 +4633,19 @@ async function judge(what, target, bodies, env, fix = READABLE) {
   if (hidden) {
     return refuse(what, target, `the hook cannot read its text before the command runs (it comes from ${hidden.unknown})`, fix);
   }
+}
+var ORDER = "Start the body with `## TL;DR`, move every measurement, table and before/after under `## Evidence`, then run the command again.";
+async function order(what, target, bodies, env) {
+  if (!target.guarded)
+    return;
+  const texts = (await Promise.all(bodies.map((b) => resolveText(b, env)))).filter((t) => t.unknown || t.value.trim());
+  const why = (detail, fix) => `no-release-comment hook refused ${what} on ${target.label}: ${detail}. On a guarded owner's repos a pull request body opens with \`## TL;DR\` and keeps the pr skill's template order, with every measurement under \`## Evidence\`, whatever a brief says. ${fix}`;
+  const hidden = texts.find((t) => t.unknown);
+  if (hidden) {
+    return why(`the hook cannot read its body before the command runs (it comes from ${hidden.unknown})`, READABLE);
+  }
+  if (texts.some((t) => !tldrFirst(t.value)))
+    return why("its body does not open with `## TL;DR`", ORDER);
 }
 function mcp(tool, input) {
   const what = tool.replace(/^mcp__/, "");

@@ -131,7 +131,7 @@ export const signIn = async ({ api, web }: Target): Promise<{ cookie: string; re
       cookie: "",
       result: fail(
         "signin",
-        "agent sign-in is off on that stack: it needs NODE_ENV=local and AGENT_SIGNIN_ENABLED=true",
+        "agent sign-in is off on that stack: it needs NODE_ENV=local and AGENT_SIGNIN_ENABLED=true, with no PLAYGROUND_TUNNEL_HOST set",
       ),
     }
   }
@@ -745,6 +745,7 @@ export const READY: Record<string, string[]> = {
   "/dashboard/apps/plan": ['[data-dashboard-page] section[aria-labelledby="report-now"] ul'],
   "/dashboard/apps/previews": ['[data-dashboard-page] [data-slot="card"]'],
   "/dashboard/apps/usage": ["[data-dashboard-page] h2#usage-windows"],
+  "/dashboard/apps/whatsapp": ['[data-dashboard-page] [role="log"][aria-label="WhatsApp chat"]'],
   "/dashboard/sessions": [
     '[data-dashboard-page] [data-slot="empty"], [data-dashboard-page] tbody tr[data-state]',
   ],
