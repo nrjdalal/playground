@@ -55,6 +55,8 @@ export type Target = {
   refs: string[]
   sessionId?: string
   worker?: string
+  // the worker has a live session and a roster row that has not finished, so a parked one is not live
+  workerLive?: boolean
 }
 
 export type Line = { text: string; to: string }
@@ -85,7 +87,7 @@ export function endsOn(row: Row): string | null {
 const leadOf = (lead?: string, worker?: string) =>
   lead ?? (managerKindOfName(worker ?? "") === "ops" ? "ops" : "builder")
 
-// One session ended, its unsaved work checked first; the line for its lead either way, and a reviewer ended idle tells its worker too, who resumes it in the folder and by the session id its resume record names, read before the close, on the workers' side while ops-session-resume reads one, else on its record's account.
+// One session ended, its unsaved work checked first; the line for its lead either way, but a reviewer ended idle tells its worker alone while that worker is live, who resumes it in the folder and by the session id its resume record names, read before the close, on the workers' side while ops-session-resume reads one, else on its record's account.
 export async function endOne(target: Target, why: string, deps: EndDeps): Promise<Line[]> {
   const to = leadOf(target.lead, target.worker)
   if (!ENDABLE.has(target.kind ?? ""))
@@ -113,12 +115,7 @@ export async function endOne(target: Target, why: string, deps: EndDeps): Promis
   const { dir = "<dir>", sessionId = "<session id>" } = record ?? {}
   const account = (await deps.side?.()) ?? record?.account
   const text = `Ended ${target.name}: ${why}${after}; resume it on the next push${missing}: scripts/spawn.sh resume ${target.name} ${dir} ${sessionId} --force --pr ${target.pr ?? "<PR url>"}${account ? ` --account ${account}` : ""}`
-  return target.worker && target.worker !== to
-    ? [
-        { text, to },
-        { text, to: target.worker },
-      ]
-    : [{ text, to }]
+  return [{ text, to: target.worker && target.workerLive ? target.worker : to }]
 }
 
 // A worker start refused this recently keeps a done worker, for this long after its last PR closed.
@@ -188,7 +185,9 @@ export async function sweep(input: CollectInput, deps: EndDeps): Promise<Line[]>
       })
       continue
     }
-    out.push(...(await endOne(row, `${why}${mark}`, deps)))
+    const worker = row.worker ?? ""
+    const workerLive = !!input.sessions[worker] && !FINISHED.has(input.roster[worker]?.status ?? "")
+    out.push(...(await endOne({ ...row, workerLive }, `${why}${mark}`, deps)))
   }
   return out
 }
