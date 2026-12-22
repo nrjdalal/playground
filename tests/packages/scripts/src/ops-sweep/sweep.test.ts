@@ -1809,6 +1809,19 @@ describe("pass", () => {
     expect(up.env?.OPS_UP_SKIP).toBe("ops-sweep")
   })
 
+  test("tells ops the whole line, past notify.sh's 400-character cut", async () => {
+    const replies: Record<string, { code?: number; out?: string }> = {
+      [DASHBOARD_DB]: { out: "playground-dispatcher-db\n" },
+    }
+    const { calls, ctx } = setup(replies)
+    roster(ctx, [{ name: "runner-gone", status: "working" }])
+    const known = new Set(["no-headroom"])
+    await pass(ctx, new Set(known), known)
+    const sent = calls.filter((c) => c.argv[1] === "/repo/scripts/ops/notify.sh")
+    expect(sent).toHaveLength(1)
+    expect(sent[0]!.env?.NOTIFY_WHOLE).toBe("1")
+  })
+
   test("tells a finding once across its causes, and again once it clears and comes back", async () => {
     const { ctx } = setup()
     const workers = [

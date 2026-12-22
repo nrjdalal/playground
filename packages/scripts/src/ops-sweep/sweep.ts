@@ -949,7 +949,10 @@ export async function pass(
     next = new Set([...found, ...[...active].filter((f) => known.has(wordOf(f)))])
     if (fresh.length) {
       await log(fresh.join(" "))
-      await ctx.run(notifyArgv(ctx, fresh.join(" ")), { timeoutMs: 60_000 })
+      await ctx.run(notifyArgv(ctx, fresh.join(" ")), {
+        env: { ...process.env, NOTIFY_WHOLE: "1" },
+        timeoutMs: 60_000,
+      })
     }
   } catch (err) {
     result = `error: ${err instanceof Error ? err.message : String(err)}`
