@@ -66,7 +66,7 @@ const SPECS = new Map<string, Spec>([
   ["pr reopen", CLOSING],
   ["pr review", spec(["-b", "--body"], ["-F", "--body-file"])],
 ])
-// gh pr create's and gh pr edit's body flags, and every other flag of theirs that takes a value but --attach, left out since its alt text is no body
+// the body flags of gh pr create, edit and revert, and every other flag of theirs that takes a value but --attach, left out since its alt text is no body
 const PR_BODY = spec(
   ["-b", "--body"],
   ["-F", "--body-file"],
@@ -112,6 +112,7 @@ const COMMENT_MUTATION =
   /\b(?:addComment|addPullRequestReview(?:Comment|Thread|ThreadReply)?|submitPullRequestReview|updateIssueComment|updatePullRequestReview(?:Comment)?)\b/
 const MCP_COMMENT =
   /^mcp__.+__(?:add_comment_to_pending_review|add_issue_comment|add_reply_to_pull_request_comment|pull_request_review_write|update_issue_comment)$/
+const READS = ["DELETE", "GET", "HEAD"]
 const BODY_KEY = /body/i
 const GH = /\bgh\b|github/i
 const NODE_ONLY = "a repository named only by a GraphQL node id"
@@ -119,7 +120,7 @@ const GRAPHQL_BODY = /\bbody ?: ?(?:\$ ?(\w+)|"""((?:\\"""|[\s\S])*?)"""|("(?:\\
 const GRAPHQL_INPUT = /\binput ?: ?\$ ?(\w+)/g
 // GraphQL ignores commas, comments and whitespace between two tokens, so each run of them outside a string reads as one space.
 const GRAPHQL_IGNORED = /("""(?:\\"""|[\s\S])*?"""|"(?:\\.|[^"\\])*")|(?:#.*|[\s,\uFEFF])+/g
-// The body of each pull request mutation in a gh api graphql call, whatever carries it: an inline string or block string, a variable by its own name, or an input object variable; a variable it cannot find reads as unreadable, so a new spelling fails closed.
+// The body of each pull request mutation in a gh api graphql call, whatever carries it: an inline string or block string, a variable by its own name, or an input object variable; a variable it cannot find reads as unreadable.
 async function prMutationBodies(
   fields: { key: string; text: Text }[],
   inputs: Text[],
@@ -261,7 +262,7 @@ async function api(
   xargs: Xargs,
 ): Promise<string | undefined> {
   const request = await ghApi(args, cmd, env, xargs)
-  if (!request || ["DELETE", "GET", "HEAD"].includes(request.method)) return
+  if (!request || READS.includes(request.method)) return
   const { endpoint, fields, inputs } = request
   if (endpoint.value === "graphql") {
     const documents = [...fields.filter((f) => f.key === "query").map((f) => f.text), ...inputs]
@@ -342,7 +343,7 @@ async function curl(args: Word[], cmd: Command, env: Env): Promise<string | unde
   const method = flags.findLast((f) => f.name === "-X" || f.name === "--request")?.value
   const read =
     flags.some((f) => f.name === "-G" || f.name === "--get") ||
-    ["DELETE", "GET", "HEAD"].includes(method?.value.toUpperCase() ?? "")
+    READS.includes(method?.value.toUpperCase() ?? "")
   const sets = url !== undefined && !read && PULL_PATH.test(url[3])
   if (!url || !(COMMENT_PATH.test(url[3]) || sets)) return
   const data = await curlData(flags, cmd, env)

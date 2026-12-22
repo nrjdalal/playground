@@ -580,6 +580,14 @@ describe("every route that sets a pull request's body keeps the ## TL;DR check",
       'gh api graphql -f query=\'mutation($b: String, $input: UpdatePullRequestInput!) { updatePullRequest(input: {pullRequestId: "X", body: """\n    ## TL;DR\n\n    - Faster.\n    """}) { clientMutationId } }\'',
     ],
     [
+      "the GraphQL revert mutation",
+      'gh api graphql -f query=\'mutation { revertPullRequest(input: {pullRequestId: "X", title: "t", body: "## TL;DR\\n\\n- Faster."}) { clientMutationId } }\'',
+    ],
+    [
+      "curl creating a pull",
+      `curl -X POST https://api.github.com/repos/qmarsh/demo/pulls -d '{"title":"t","body":"${TLDR}"}'`,
+    ],
+    [
       "a variable pull number with no body",
       "N=12; gh api -X PATCH repos/qmarsh/demo/pulls/$N -f state=closed",
     ],

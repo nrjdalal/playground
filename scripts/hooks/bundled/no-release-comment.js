@@ -4476,6 +4476,7 @@ var API_URL = /api\.github\.com\/repos\/([^/\s]+)\/([^/\s]+)\/([^\s?#]+)/i;
 var COMMENT_PATH = /(?:^|\/)(?:comments|replies|reviews)(?:\/|$)/;
 var COMMENT_MUTATION = /\b(?:addComment|addPullRequestReview(?:Comment|Thread|ThreadReply)?|submitPullRequestReview|updateIssueComment|updatePullRequestReview(?:Comment)?)\b/;
 var MCP_COMMENT = /^mcp__.+__(?:add_comment_to_pending_review|add_issue_comment|add_reply_to_pull_request_comment|pull_request_review_write|update_issue_comment)$/;
+var READS = ["DELETE", "GET", "HEAD"];
 var BODY_KEY = /body/i;
 var GH = /\bgh\b|github/i;
 var NODE_ONLY = "a repository named only by a GraphQL node id";
@@ -4606,7 +4607,7 @@ function altText(value) {
 }
 async function api(args, cmd, env, local, xargs) {
   const request = await ghApi(args, cmd, env, xargs);
-  if (!request || ["DELETE", "GET", "HEAD"].includes(request.method))
+  if (!request || READS.includes(request.method))
     return;
   const { endpoint, fields, inputs } = request;
   if (endpoint.value === "graphql") {
@@ -4676,7 +4677,7 @@ async function curl(args, cmd, env) {
   const { flags, positionals } = parseFlags(args, CURL_TAKES);
   const url = curlUrls(flags, positionals).map((u) => API_URL.exec(u.value)).find((m) => m !== null);
   const method = flags.findLast((f) => f.name === "-X" || f.name === "--request")?.value;
-  const read = flags.some((f) => f.name === "-G" || f.name === "--get") || ["DELETE", "GET", "HEAD"].includes(method?.value.toUpperCase() ?? "");
+  const read = flags.some((f) => f.name === "-G" || f.name === "--get") || READS.includes(method?.value.toUpperCase() ?? "");
   const sets = url !== undefined && !read && PULL_PATH.test(url[3]);
   if (!url || !(COMMENT_PATH.test(url[3]) || sets))
     return;
