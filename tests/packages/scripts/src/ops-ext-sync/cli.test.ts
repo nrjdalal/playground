@@ -97,6 +97,7 @@ const setUp = (peers: Record<string, (scope: string) => Answer>) => {
   const head = (dir: string, ref: string) => extGit(dir, ["rev-parse", ref]).out.trim()
   return {
     all,
+    bareOf: (scope: string) => bare(slugOf(scope)),
     ctx,
     nightly: beat("ext-sync"),
     note,
@@ -152,15 +153,19 @@ test("a peer ssh cannot reach is one line naming it, and the next peer still syn
 })
 
 test("a peer whose sync exits 0 with a scope left on its machine, or fails one, is one line with each reason", async () => {
+  const LOCK = `extensions' lock: lifted and relocked /made-up/extensions/${ME} in 2 ms\n`
   const stays = `stays on this machine: there is no ${slugOf("acme")}`
   const { nightly } = setUp({
     "spark-test": (scope) =>
       scope === "acme"
         ? { code: 0, out: `acme ${stays}\ninstalled under ops: watch/run.sh\n` }
-        : { code: 1, out: `playground: ext sync: ${scope}: its commits do not rebase\n` },
+        : {
+            code: 1,
+            out: `${LOCK}playground ext: ext sync: ${scope}: its commits do not rebase\n`,
+          },
   })
   expect((await nightly()).sent).toEqual([
-    `ops: ext sync: peer spark-test did not sync: acme ${stays}; playground: ext sync: ${ME}: its commits do not rebase`,
+    `ops: ext sync: peer spark-test did not sync: acme ${stays}; playground ext: ext sync: ${ME}: its commits do not rebase`,
   ])
 })
 
@@ -199,6 +204,22 @@ test("after a failure the 5-minute beat waits for a new commit, and the nightly 
   expect(await soon()).toMatchObject({ ran: 0, sent: [] })
   note(ME, "a new note")
   expect(await soon()).toMatchObject({ peers: [`spark-test ${ME}`] })
+})
+
+test("a commit the pull rebased before a refused push is not a new commit", async () => {
+  const { bareOf, nightly, note, soon } = setUp({ "spark-test": SYNCED })
+  await nightly()
+  const other = `${bareOf("acme")}-other`
+  Bun.spawnSync(["git", "clone", "-q", bareOf("acme"), other])
+  await Bun.write(join(other, "docs/other.md"), "from the other machine\n")
+  extGit(other, ["add", "-A"])
+  const who = ["-c", "user.name=x", "-c", "user.email=x@example.test"]
+  extGit(other, [...who, "commit", "-qm", "other"])
+  extGit(other, ["push", "-q", "origin", "HEAD:main"])
+  writeFileSync(join(bareOf("acme"), "hooks/pre-receive"), "#!/bin/sh\nexit 1\n", { mode: 0o755 })
+  note("acme", "a second acme note")
+  expect((await soon()).sent).toEqual([expect.stringContaining("acme: git push failed")])
+  expect(await soon()).toMatchObject({ ran: 0, sent: [] })
 })
 
 test("a peer that failed is tried again by the nightly beat, not by the 5-minute one", async () => {

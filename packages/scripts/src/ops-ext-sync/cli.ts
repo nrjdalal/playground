@@ -8,13 +8,11 @@ import type { Beat, Context } from "../ops-tick/tick"
 import { syncPeerScopes } from "./peers"
 import { syncExtensions, SyncError } from "./sync"
 
-// Each scope holding a commit its origin/main does not, with its head, by git alone and no network; one never pushed has no origin/main and waits for the nightly beat.
+// Each scope holding commits its origin/main does not, with their times and messages, which a rebase keeps where it changes their shas, by git alone and no network; one never pushed has no origin/main and waits for the nightly beat.
 const aheadOf = (data: string): string[] =>
   scopesIn(data).flatMap((scope) => {
-    const git = (...args: string[]) => extGit(scopeDir(data, scope), args).out.trim()
-    return git("rev-list", "-n", "1", "origin/main..HEAD")
-      ? [`${scope} ${git("rev-parse", "HEAD")}`]
-      : []
+    const { out } = extGit(scopeDir(data, scope), ["log", "--format=%at %B", "origin/main..HEAD"])
+    return out ? [`${scope} ${out}`] : []
   })
 
 // This machine's sync, then each peer's; each problem is one line to ops, and all of them are thrown as one.
@@ -40,7 +38,7 @@ export const beats = (): Beat[] => {
   const queued = (soon: boolean) => (ctx: Context) => {
     const done = last.then(async () => {
       const ahead = aheadOf(dirname(ctx.ops))
-      if (soon && ahead.every((commit) => tried.includes(commit))) return
+      if (soon && ahead.every((commits) => tried.includes(commits))) return
       tried = ahead
       await syncAll(ctx)
     })

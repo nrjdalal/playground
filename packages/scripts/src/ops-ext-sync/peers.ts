@@ -25,7 +25,10 @@ export const syncPeerScopes = async (ctx: Context, here: string[]): Promise<stri
         // ssh exits 255 for its own failures, so the next scope would meet the same one
         if (code === 255) return `${name} not reached: ${lines.at(-1) ?? "ssh exited 255"}`
         if (lines.some((line) => SYNCED.exec(line)?.[1] === scope)) continue
-        const why = lines.find((line) => line.includes(scope)) ?? lines.at(-1)
+        // the command's own line, since a locked root's notes name the scope's path ahead of it
+        const why =
+          lines.find((l) => l.startsWith(`${scope} `) || l.startsWith("playground ext: ")) ??
+          lines.at(-1)
         whys.push(why ?? `${scope}: exit ${code}`)
       }
       return whys.length ? `${name} did not sync: ${whys.join("; ")}` : null
