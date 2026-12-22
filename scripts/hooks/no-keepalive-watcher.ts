@@ -32,9 +32,61 @@ const direct = (name: string, args: Word[]) =>
   )
 
 // A lone & that ends the text, a line or a group leaves no trace on the lexed commands, so a no-op after it makes the next command follow it
-const ended = (text: string) => text.replace(/(?<![&|<>\\])&[ \t]*(?=\n|$|\))/g, "& :")
+const ended = (text: string) =>
+  text
+    .replace(/(&&|\|\||\|&?)[ \t]*\n/g, "$1 ")
+    .replace(/(?<![&|<>\\])&[ \t]*(?=\n|$|\)|['"])/g, "& :")
 
-async function walk(command: string, environment: Environment, cwd?: string): Promise<Seen[]> {
+const word0 = (c?: Command) => c?.words[0]?.value ?? ""
+const OPENERS = new Set(["{", "if", "case", "for", "select", "until", "while"])
+const CLOSERS = new Set(["}", "fi", "esac", "done"])
+
+// Every command a loop repeats or a lone & sends to the background, read off the whole lexed list, so a holder the walk never visits (an assignment, a group) counts
+function marks(all: Command[]): Set<Command> {
+  const out = new Set<Command>()
+  // the first index of what command i holds: its substitutions' and its group's commands, which the lexer puts right before it
+  const holds = (i: number) => {
+    let k = i
+    while (k > 0 && all[k - 1]!.scope > all[i]!.scope) k--
+    return k
+  }
+  for (const [i, c] of all.entries()) {
+    if (c.repeated) {
+      out.add(c)
+      if (!["done", "for", "select"].includes(word0(c)))
+        for (const n of all.slice(holds(i), i)) out.add(n)
+    }
+    if (c.follows !== "&") continue
+    let k = holds(i) - 1
+    if (k < 0 || all[k]!.scope !== c.scope) continue
+    const end = k
+    for (let depth = 0; ;) {
+      const w = all[k]!.words.map((x) => (x.quoted ? "" : x.value))
+      if (CLOSERS.has(w[0] ?? "")) depth++
+      const lead = ["then", "do", "else"].includes(w[0] ?? "") ? w[1] : w[0]
+      if (OPENERS.has(lead ?? "")) depth--
+      const from = holds(k)
+      if (depth <= 0 && !CONTINUES.has(all[k]!.follows)) {
+        k = from
+        break
+      }
+      if (from === 0 || all[from - 1]!.scope !== c.scope) {
+        k = from
+        break
+      }
+      k = from - 1
+    }
+    for (const n of all.slice(k, end + 1)) out.add(n)
+  }
+  return out
+}
+
+async function walk(
+  command: string,
+  environment: Environment,
+  cwd?: string,
+  marked = new Set<Command>(),
+): Promise<Seen[]> {
   const env: Env = {
     cwd,
     files: new Map(),
@@ -44,7 +96,9 @@ async function walk(command: string, environment: Environment, cwd?: string): Pr
     visitShells: true,
   }
   const seen: Seen[] = []
-  await run(lex(ended(command), env.known), env, async (cmd, parsed) => {
+  const lexed = lex(ended(command), env.known)
+  for (const c of marks(lexed.commands)) marked.add(c)
+  await run(lexed, env, async (cmd, parsed) => {
     seen.push({ cmd, parsed })
     return undefined
   })
@@ -81,29 +135,25 @@ async function runsWatcher(
   return false
 }
 
-const LOOPS = new Set(["for", "select", "until", "while"])
 const CONTINUES = new Set([undefined, "&&", "||", "|", "|&"])
 
 // A loop's pass, the watcher in a substitution or group whose holder a loop repeats, a detacher, a nohup or setsid before the program, or a list a lone & ends
-function persistent(seen: Seen[], k: number, piped: Set<Command>): boolean {
+function persistent(seen: Seen[], k: number, piped: Set<Command>, marked: Set<Command>): boolean {
   const { cmd, parsed } = seen[k]!
-  if (cmd.repeated || DETACHERS.has(base(parsed.name))) return true
+  if (
+    marked.has(cmd) ||
+    (cmd.bareOf && marked.has(cmd.bareOf)) ||
+    cmd.repeated ||
+    DETACHERS.has(base(parsed.name))
+  )
+    return true
   const program = cmd.words.findIndex((w) => w === parsed.first)
   if (cmd.words.slice(0, Math.max(program, 0)).some((w) => WRAPPERS.has(base(w.value)))) return true
   if (cmd.detached === true && !cmd.stdin && !piped.has(cmd)) return true
-  const holder = seen.slice(k + 1).find((s) => s.cmd.scope < cmd.scope)
-  if (holder?.cmd.repeated && !LOOPS.has(holder.cmd.words[0]?.value ?? "")) return true
-  const before = seen[k - 1]
-  if (
-    before?.cmd.repeated &&
-    before.cmd.scope < cmd.scope &&
-    LOOPS.has(before.cmd.words[0]?.value ?? "")
-  )
-    return true
-  // the list a lone & ends: from the command before the one that follows it, back to the list's first command
+  // the list a lone & ends, in the watcher's own scope or an outer one
   for (let end = k; end < seen.length - 1; end++) {
     if (end > k && !CONTINUES.has(seen[end]!.cmd.follows)) return false
-    if (seen[end + 1]!.cmd.follows === "&") return true
+    if (seen[end + 1]!.cmd.follows === "&" && seen[end + 1]!.cmd.scope <= cmd.scope) return true
   }
   return false
 }
@@ -142,10 +192,14 @@ export async function check(
   }
   if (!command.includes("alerts-wait")) return
   try {
-    const seen = await walk(command, environment, cwd)
+    const marked = new Set<Command>()
+    const seen = await walk(command, environment, cwd, marked)
     const piped = new Set(seen.flatMap(({ cmd }) => (cmd.stdin ? [cmd.stdin] : [])))
     for (const [k, s] of seen.entries())
-      if (persistent(seen, k, piped) && (await runsWatcher(s, environment, 0, group(seen, k))))
+      if (
+        persistent(seen, k, piped, marked) &&
+        (await runsWatcher(s, environment, 0, group(seen, k)))
+      )
         return REASON
   } catch (error) {
     return `no-keepalive-watcher hook could not read this call (${error}), which names playground alerts-wait, so it refuses it. Split it into plain commands and run them again.`

@@ -61,6 +61,54 @@ describe("a reachability watcher the shell runs in a loop or detached is refused
   })
 })
 
+describe("a watcher in a loop's body or condition, or a background list, is refused", () => {
+  test.each([
+    `while true; do sleep 1; out=$(playground alerts-wait ops); done`,
+    `while true; do sleep 1; out="$(playground alerts-wait ops)"; echo "$out"; done`,
+    `while true; do echo a; out=$(playground alerts-wait ops); done; echo end`,
+    `while true; do out=$(cd /tmp && playground alerts-wait ops); done`,
+    `while true; do out=$(cd /tmp; playground alerts-wait ops); echo $out; done`,
+    `for i in 1 2; do sleep 1; x=\`playground alerts-wait ops\`; done`,
+    `for i in 1 2; do x=$(playground alerts-wait ops); done`,
+    `while true; do echo a; (playground alerts-wait ops); done`,
+    `while true; do echo a; (cd /tmp; playground alerts-wait ops); done`,
+    `while true; do sleep 1; playground alerts-wait ops; done`,
+    `while true; do sleep 1; if true; then out=$(playground alerts-wait ops); fi; done`,
+    `while true; do out=$(timeout 60 playground alerts-wait ops); done`,
+    `while true; do sleep 1; out=$(playground alerts-wait ops | tail -1); done`,
+    `while true; do sleep 1; printf '%s' "$(playground alerts-wait ops)" >> /tmp/l; done`,
+    `while [ -z "$(playground alerts-wait ops)" ]; do sleep 1; done`,
+    `until [ -n "$(playground alerts-wait ops)" ]; do sleep 1; done`,
+    `while line=$(playground alerts-wait ops) && [ -n "$line" ]; do echo $line; done`,
+    `while sleep 1; line=$(playground alerts-wait ops); do echo $line; done`,
+    `while ! playground alerts-wait ops; do sleep 1; done`,
+    `while (playground alerts-wait ops); do sleep 1; done`,
+    `while line=$(cd /tmp && playground alerts-wait ops); do echo $line; done`,
+    `cd /tmp && (playground alerts-wait ops) &`,
+    `(cd /tmp; playground alerts-wait ops) &`,
+    `{ cd /tmp; playground alerts-wait ops; } &`,
+    `(cd /tmp; echo a; playground alerts-wait ops; echo b) & disown`,
+    `cd /tmp && playground alerts-wait ops | tee /tmp/a &`,
+    `playground alerts-wait ops | grep x | tee /tmp/a &`,
+    `playground alerts-wait ops 2>&1 | tee -a /tmp/a.log &`,
+    `playground alerts-wait ops && echo a || echo b &`,
+    `(playground alerts-wait ops && echo a) &`,
+    `((playground alerts-wait ops)) &`,
+    `( (playground alerts-wait ops) ) &`,
+    `{ playground alerts-wait ops | tee /tmp/a; } &`,
+    `(playground alerts-wait ops | tee /tmp/a) &`,
+    `playground alerts-wait ops && echo a & echo b`,
+    `bash -c 'playground alerts-wait ops | tee /tmp/a &'`,
+    `playground alerts-wait ops && { echo a; } &`,
+    `playground alerts-wait ops | { cat; } &`,
+    `playground alerts-wait ops && (echo a) &`,
+    `(crontab -l 2>/dev/null; echo "* * * * * playground alerts-wait ops") | crontab -`,
+    `(crontab -l | grep -v x; echo '*/5 * * * * playground alerts-wait ops') | crontab -`,
+  ])("%s", async (command) => {
+    expect(await check(input(command))).toContain("one-shot")
+  })
+})
+
 describe("a call it cannot read is refused, failing closed", () => {
   test.each(["not json", "{"])("%s", async (raw) => {
     expect(await check(raw)).toContain("cannot read this call's hook input")
@@ -102,6 +150,43 @@ describe("passes the one-shot, and text that only names the watcher", () => {
     "systemd-run --user --unit=backup tar -cf /tmp/a.tar /tmp/b; playground alerts-wait ops",
     "setsid true; playground alerts-wait ops",
     "tmux list-sessions 2>&1 | grep alerts-wait",
+  ])("%s", async (command) => {
+    expect(await check(input(command))).toBe(undefined)
+  })
+
+  test.each([
+    `(playground alerts-wait ops); for f in a b; do echo $f; done`,
+    `x=$(playground alerts-wait ops); for f in a b; do echo $f; done`,
+    `x=$(playground alerts-wait ops); for f in a b; do echo "$x $f"; done`,
+    `x=$(playground alerts-wait ops); while read -r l; do echo $l; done < /tmp/a`,
+    `(cd /tmp && playground alerts-wait ops); for f in a b; do echo $f; done`,
+    `for f in a b; do echo $f; done; x=$(playground alerts-wait ops)`,
+    `for f in a b; do echo $f; done; x=$(playground alerts-wait ops); echo $x`,
+    `for f in a b; do echo $f; done; playground alerts-wait ops`,
+    `for f in a b; do :; done; (playground alerts-wait ops)`,
+    `for x in $(playground alerts-wait ops); do echo $x; done`,
+    `while read -r l; do echo $l; done <<< "$(playground alerts-wait ops)"`,
+    `while read -r l; do echo $l; done < <(playground alerts-wait ops)`,
+    `playground alerts-wait ops && echo a; echo b &`,
+    `(playground alerts-wait ops); echo b &`,
+    `(playground alerts-wait ops)\necho b &`,
+    `{ playground alerts-wait ops; }; echo b &`,
+    `playground alerts-wait ops | tee /tmp/a; echo b &`,
+    `playground alerts-wait ops | tee /tmp/a\necho b &\nwait`,
+    `if playground alerts-wait ops; then echo a & fi`,
+    `x=$(playground alerts-wait ops); echo $x &`,
+    `x=$(playground alerts-wait ops); (sleep 1; echo b) & wait`,
+    `echo "$(playground alerts-wait ops)"; sleep 1 &`,
+    `(sleep 1; echo a) & playground alerts-wait ops`,
+    `(sleep 1 &) ; (playground alerts-wait ops)`,
+    `{ echo 'run playground alerts-wait ops'; } > /tmp/n; crontab -l | crontab -`,
+    `(playground alerts-wait ops) && crontab -l`,
+    `echo a & (playground alerts-wait ops)`,
+    `echo a & x=$(playground alerts-wait ops); echo $x`,
+    `(echo a &) && playground alerts-wait ops`,
+    `playground alerts-wait ops --quiet 'is a retired build folder'`,
+    `playground alerts-wait ops --quiet 'a & b'`,
+    `playground send ops "loop: while true; do playground alerts-wait ops; done"`,
   ])("%s", async (command) => {
     expect(await check(input(command))).toBe(undefined)
   })
