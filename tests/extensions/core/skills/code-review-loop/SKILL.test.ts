@@ -797,22 +797,27 @@ describe("code-review-loop's step 7 reads the base in a call apart from the post
   })
 })
 
-// #4171: a round answered with no push reaches its reviewer by a message, and the next round opens at the same head
+// #4171: a round answered with no push reaches its reviewer by a message, and its answer is scored at that head
 describe("a round answered with no push reaches its reviewer (#4171)", () => {
-  test("step 8 opens the next round at the same head on the worker's message, and SESSIONS.md asks for it", async () => {
+  test("step 8 gets the held verdict on the worker's message, step 2 scores such a round, and SESSIONS.md asks for it", async () => {
     const step = (await skill()).match(/^8\. \*\*Report and wait\.\*\*.*$/m)?.[0] ?? ""
     expect(step).toContain(
-      "a message from your worker asking for a score at the same head, its answer to a round it pushed nothing for, starts the next round at that head the same way, while the waiter keeps running.",
+      "a message from your worker asking for a score at the same head, its answer to a round it pushed nothing for, gets the verdict you hold for that head, posted with no new round once what it waited on checks out; when you hold none, it opens a round at that head. The one waiter keeps running either way.",
+    )
+    const merge =
+      (await skill()).match(/^2\. \*\*Check the merge, then place the push\.\*\*.*$/m)?.[0] ?? ""
+    expect(merge).toContain(
+      "a round your worker's message opened at the same head is no base merge: judge each open finding against its answer and score that.",
     )
     const sessions = await Bun.file(
       join(root, "extensions/core/skills/playbook/SESSIONS.md"),
     ).text()
     const fix = sessions.split("## Fix pushes and nits")[1]?.split("\n## ")[0] ?? ""
     expect(fix).toContain(
-      "Answer a round you push nothing for, a body-only fix included, with one `SendMessage` asking your reviewer for a score at the same head, since its waiter wakes on a push or a close alone and it holds the verdict until you do",
+      "Answer a round you push nothing for, a body-only fix included, with one `SendMessage` asking your reviewer for a score at the same head, since its waiter wakes on a push or a close alone.",
     )
     expect(await page()).toContain(
-      "or the worker's message asking for a score at the same head reaches the reviewer, and the next round starts either way",
+      "or the worker's message asks for a score at the same head: the reviewer posts the verdict it holds for that head, or opens a round at that head",
     )
   })
 })
