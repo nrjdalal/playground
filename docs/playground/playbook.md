@@ -94,6 +94,7 @@ as the session-state hook does for one it did,
 and the Dashboard shows each one it finds as Stuck, with a red alarm, or as Paused · usage limit, with gray pause bars, when the usage limit alone holds it.
 Each night at 3:00 am, ops-tick's nightly clean removes what no merge's cleanup reached: worktrees and branches of merged or closed PRs, exited containers of worktrees that are gone, Docker's dangling images and build cache, turbo cache files over 2 days old, and a ship rehearsal's scratch folder left over a day.
 It keeps a worktree that another worktree or a scratch folder still links into, and names the first three links.
+A reviewer's or tester's clone left half removed, its folder there with no `.git`, goes to the trash too, unless a live session holds it.
 A merged or closed PR's worktree goes to the trash whatever it holds, and one whose merge or close `playground rm` cannot confirm goes there too under the owner's standing approval, each move restorable with `playground rm --restore`.
 It spaces its deletes under `playground rm`'s limit of 3 a minute, so none is refused, and leaves what does not fit in a 10-minute wait for the next night.
 It then ends each script the factory left running after its worktree was removed, one whose parent process is gone, by its own process id, so no one ends it by hand in Activity Monitor; each one is named in the same log and outbox line.
@@ -304,7 +305,7 @@ Like the ticket guard, a hook that cannot start refuses the call, and one that t
 - No guarded org's ticket, PR, commit, branch, comment or Slack message names Playground, a lead, a factory session or the live dashboard.
 - Every Playground PR merges through `bun run pr:merge <n>`, or through merge-on-ready (`bun run pr:train ready`, only where `jobs.opsMergeTrain` is on, off by default), so none lands unless the repo's owner opened it (an outside author's only on the Builder's word, with `--outside-author <login>`), nor while Ops' held list names it,
   nor while a merge of `canary` inside it dropped lines `canary` added (the `keeps canary` gate in [pr-merge's README](../../packages/scripts/src/pr-merge/README.md); a factory hook also refuses `-s ours` and `-X ours`),
-  nor without a 5/5 and GitHub's `Audit, Lint, and Build` and `test` and every other check green at its head, and, on `factory.repo`, a `GitGuardian` check among them, nor, for a `web/next/` diff, without its tester's PASS there, nor, for an installer or first-run diff, without the new-user gate's PASS there (`**ci**`).
+  nor without a 5/5 and GitHub's `Audit, Lint, and Build` and `test` and every other check green at its head, and, on `factory.repo`, a `GitGuardian` check among them, nor, for a `web/next/` diff, without its tester's PASS there, nor, for a visible one, without the owner's yes on its Inbox card, nor, for an installer or first-run diff, without the new-user gate's PASS there (`**ci**`).
   A merge of `canary` makes a new head, which needs its own checks and 5/5, and its own tester's or new-user gate's PASS where its diff calls for one.
   Merges go one at a time, under the factory's merge lock, which pr:merge takes itself.
   A wrong refusal goes to the Builder, the only one who merges by hand, on an override.

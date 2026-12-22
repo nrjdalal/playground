@@ -32,8 +32,10 @@ import {
   rmDeps,
   rmPeerCommand,
   runRm,
+  WAIT_MAX_MS,
 } from "../../../../../packages/scripts/src/playground/rm"
 import { runRmPeerMove } from "../../../../../packages/scripts/src/playground/rm-peer"
+import { takeLock } from "../../../../../packages/scripts/src/playground/spawn"
 
 test("rm takes one path, or --worktree's with an optional --discard and --pr, with an optional reason", () => {
   expect(rmArgs(["old"])).toEqual({
@@ -501,9 +503,223 @@ test("runRm tells the dispatcher once when a session hits the per-minute cap, ho
   const codes: number[] = []
   for (const path of paths) codes.push(await runRm([path], deps))
   expect(codes).toEqual([0, 0, 0, ...Array(11).fill(1)])
-  expect(told).toEqual([
-    "j6rjgy-worker: refused a 4th removal: j6rjgy-worker moved 3 paths in the last minute, the most one session may",
-  ])
+  expect(told).toEqual([expect.stringContaining("j6rjgy-worker: refused a 4th removal")])
+})
+
+// #2995: a session clearing several paths counted its own removals, and a wrong count was refused and alerted the dispatcher.
+describe("rm --wait", () => {
+  // A machine on a stand-in clock that only a sleep moves on, its session's three moves for the minute made 10 s apart, and a path for the fourth.
+  const spent = async () => {
+    const made = machine()
+    let at = Date.parse("2026-11-02T12:00:00Z")
+    const slept: number[] = []
+    const deps: RmDeps = {
+      ...made.deps,
+      now: () => new Date(at),
+      sleep: async (ms) => {
+        slept.push(ms)
+        at += ms
+      },
+    }
+    const path = (name: string) => {
+      writeFileSync(join(made.home, name), "x")
+      return join(made.home, name)
+    }
+    for (const name of ["one", "two", "three"]) {
+      expect((await rmTold([path(name)], deps)).code).toBe(0)
+      at += 10_000
+    }
+    return { ...made, deps, path, slept }
+  }
+
+  test("a fourth removal waits for the window and goes, saying how long, with no alert; without the flag it is refused with the seconds left", async () => {
+    const { deps, path, slept, told } = await spent()
+    const fourth = path("fourth")
+    const refused = await rmTold([fourth], { ...deps, notify: () => {} })
+    expect(refused.code).toBe(1)
+    expect(refused.err.join("\n")).toContain("the next may go in 30 s")
+    expect(existsSync(fourth)).toBe(true)
+    const waited = await rmTold([fourth, "--wait"], deps)
+    expect(waited.code).toBe(0)
+    expect(waited.out[0]).toBe("playground: waiting 30 s for the per-minute cap")
+    expect(waited.out[1]).toContain("Moved to the trash as ")
+    expect(slept).toEqual([30_000])
+    expect(told).toEqual([])
+    expect(existsSync(fourth)).toBe(false)
+  })
+
+  test("a removal inside the cap goes with no sleep", async () => {
+    const { deps, home } = machine()
+    writeFileSync(join(home, "one"), "x")
+    const sleep = async () => expect.unreachable("it slept")
+    expect((await rmTold([join(home, "one"), "--wait"], { ...deps, sleep })).code).toBe(0)
+  })
+
+  test("every other refusal comes at once, with the cap spent: a protected path, one outside the worktrees folder, a held worktree and one over the tripwire", async () => {
+    const { deps, home, main, slept } = await spent()
+    const big = join(home, "big")
+    mkdirSync(big)
+    writeFileSync(join(big, "x"), "")
+    truncateSync(join(big, "x"), 2 * 1024 ** 3 + 1)
+    const held = join(main, ".claude", "worktrees", "review-7")
+    mkdirSync(join(held, "web"), { recursive: true })
+    const row = { name: "abc123-reviewer", pr: "https://github.com/o/r/pull/7", status: "working" }
+    writeFileSync(join(deps.data, "roster.json"), JSON.stringify({ agents: [row] }))
+    for (const [words, why] of [
+      [[join(deps.data, "roster.json")], "is inside the protected"],
+      [["--worktree", big], "--worktree takes a folder in"],
+      [["--worktree", held], "is held by abc123-reviewer"],
+      [[big], "past the tripwire"],
+    ] as const) {
+      const { code, err } = await rmTold([...words, "--wait"], deps)
+      expect({ code, err: err.join("\n") }).toEqual({ code: 1, err: expect.stringContaining(why) })
+    }
+    expect(slept).toEqual([])
+    expect(existsSync(big)).toBe(true)
+    expect(existsSync(held)).toBe(true)
+  })
+
+  test("every check runs again after the sleep: a path swapped for a link to a protected folder meanwhile stays", async () => {
+    const { deps, home, path } = await spent()
+    const fourth = path("fourth")
+    const key = join(home, ".ssh")
+    mkdirSync(key)
+    const sleep = async (ms: number) => {
+      await deps.sleep!(ms)
+      rmSync(fourth)
+      symlinkSync(key, fourth)
+    }
+    const { code, err } = await rmTold([fourth, "--wait"], { ...deps, sleep })
+    expect(code).toBe(1)
+    expect(err.join("\n")).toContain("is protected")
+    expect(existsSync(key)).toBe(true)
+  })
+
+  test("two calls that wait for one free slot take turns: the second waits for the next one, and never does a minute hold a fourth move", async () => {
+    const { deps, path, told } = await spent()
+    const paths = [path("fourth"), path("fifth"), path("sixth"), path("seventh")]
+    // each sleeper wakes once the shared clock has reached its time, the earliest first, so several calls wait at once
+    let at = deps.now!().getTime()
+    const asleep: { until: number; wake: () => void }[] = []
+    const sleep = (ms: number) =>
+      new Promise<void>((wake) => void asleep.push({ until: at + ms, wake }))
+    const calls = paths.map((p) =>
+      runRm([p, "--wait"], { ...deps, now: () => new Date(at), sleep }),
+    )
+    let done = false
+    const all = Promise.all(calls).finally(() => (done = true))
+    while (!done) {
+      await Bun.sleep(5)
+      const next = asleep.sort((a, b) => a.until - b.until)[0]
+      if (!next) continue
+      at = Math.max(at, next.until)
+      for (const one of asleep.splice(0).filter((s) => s.until > at || (s.wake(), false)))
+        asleep.push(one)
+    }
+    expect(await all).toEqual([0, 0, 0, 0])
+    const moved = listTrash(join(deps.data, "trash"))
+      .map((entry) => Date.parse(entry.at))
+      .sort((a, b) => a - b)
+    expect(moved).toHaveLength(7)
+    for (let i = 3; i < moved.length; i++)
+      expect(moved[i]! - moved[i - 3]!).toBeGreaterThanOrEqual(60_000)
+    expect(told).toEqual([])
+  })
+
+  test("a waiting call tries only once the session's other one has let its lock go, and is refused past the bound while that one keeps it", async () => {
+    const { deps, home } = machine()
+    const path = join(home, "one")
+    writeFileSync(path, "x")
+    const hold = () => {
+      const lock = takeLock(join(deps.data, "trash"), ".wait-j6rjgy-worker.lock")
+      if ("held" in lock) throw new Error("the lock was not free")
+      return lock
+    }
+    const first = hold()
+    const stood: boolean[] = []
+    const sleep = async () => {
+      stood.push(existsSync(path))
+      first.release()
+    }
+    expect((await rmTold([path, "--wait"], { ...deps, sleep })).code).toBe(0)
+    expect(stood).toEqual([true])
+    writeFileSync(path, "x")
+    const second = hold()
+    let at = Date.parse("2026-11-02T12:00:00Z")
+    const started = at
+    const { code, err } = await rmTold([path, "--wait"], {
+      ...deps,
+      now: () => new Date(at),
+      sleep: async (ms) => void (at += ms),
+    })
+    second.release()
+    expect({ code, err: err.join("\n") }).toEqual({
+      code: 1,
+      err: expect.stringContaining(
+        "another playground rm --wait of j6rjgy-worker is still running",
+      ),
+    })
+    expect(at - started).toBeLessThanOrEqual(WAIT_MAX_MS)
+    expect(existsSync(path)).toBe(true)
+  })
+
+  test("the wait is bounded: past it the call is refused and the path stays", async () => {
+    const { deps, path } = await spent()
+    const fourth = path("fourth")
+    let at = deps.now!().getTime()
+    const started = at
+    // another call of the session's takes each slot the moment it opens
+    let taken = 0
+    const sleep = async (ms: number) => {
+      at += ms
+      const other = path(`other-${taken++}`)
+      await runRm([other], { ...deps, now: () => new Date(at) })
+    }
+    const { code, err } = await rmTold([fourth, "--wait"], {
+      ...deps,
+      now: () => new Date(at),
+      sleep,
+    })
+    expect(code).toBe(1)
+    expect(err.join("\n")).toContain("refused a 4th removal")
+    expect(at - started).toBeLessThanOrEqual(WAIT_MAX_MS)
+    expect(existsSync(fourth)).toBe(true)
+  })
+
+  test("goes with a path or --worktree alone, never with --card, --peer, --stray or --list", () => {
+    expect(rmArgs(["old", "--wait"])).toMatchObject({ path: "old", wait: true })
+    expect(rmArgs(["--worktree", "wt", "--wait"])).toMatchObject({ wait: true, worktree: true })
+    for (const words of [
+      ["/m/x", "--card", "c1", "--wait"],
+      ["--worktree", "wt", "--peer", "spark-b", "--wait"],
+      ["--stray", "/m/x", "--wait"],
+      ["--list", "--wait"],
+      ["old", "--wait", "--wait"],
+    ])
+      expect(rmArgs(words)).toHaveProperty("error")
+  })
+})
+
+// #3693: git and gh asked in a folder with no .git answer for the main checkout around it
+test("--worktree takes a folder with no .git in .claude/worktrees, asking neither git nor GitHub about it, and restore puts it back", async () => {
+  const { deps, main } = machine()
+  git(main, "init", "-q", "-b", "canary")
+  writeFileSync(join(main, "README.md"), "x")
+  git(main, "add", "README.md")
+  git(main, "commit", "-qm", "init")
+  const bare = join(main, ".claude", "worktrees", "review-7")
+  mkdirSync(join(bare, "web"), { recursive: true })
+  writeFileSync(join(bare, "web", "page.tsx"), "x")
+  const prState = async () => expect.unreachable("it read a PR")
+  const plain = await rmTold([bare], deps)
+  expect(plain.err.join("\n")).toContain("playground rm --worktree removes it")
+  expect((await rmTold(["--worktree", bare, "--discard"], { ...deps, prState })).code).toBe(0)
+  expect(existsSync(bare)).toBe(false)
+  const [entry] = listTrash(join(deps.data, "trash"))
+  expect(entry).not.toHaveProperty("bundle")
+  expect(entry).not.toHaveProperty("git")
+  expect((await rmTold(["--restore", entry!.id], deps)).code).toBe(0)
+  expect(existsSync(join(bare, "web", "page.tsx"))).toBe(true)
 })
 
 test("an end clears its scratch folder of 4 subfolders and its scratchpad in one move each, under the per-minute cap", async () => {
@@ -1217,7 +1433,9 @@ test("a working roster row naming the branch still holds a worktree whose PR is 
     const words = ["--worktree", wt, "--discard"]
     expect(await heldRun(deps, words, state, row)).toEqual({
       code: 1,
-      out: [`playground: ${wt} is held by abc123-worker, which the roster lists as working`],
+      out: [
+        `playground: ${wt} is held by abc123-worker, which the roster lists as working, by its branch PG-1-thing`,
+      ],
     })
     expect(existsSync(wt)).toBe(true)
   }
@@ -1232,7 +1450,9 @@ test("a review clone at a merged PR's head stays held by a live row that names i
   const words = ["--worktree", clone, "--discard", "--pr", "https://github.com/o/r/pull/7"]
   expect(await heldRun(deps, words, "MERGED", row, 7)).toEqual({
     code: 1,
-    out: [`playground: ${clone} is held by abc123-reviewer, which the roster lists as working`],
+    out: [
+      `playground: ${clone} is held by abc123-reviewer, which the roster lists as working, by its PR ${row.pr}`,
+    ],
   })
   expect(existsSync(clone)).toBe(true)
 })
@@ -1733,7 +1953,9 @@ test("--worktree takes a review clone a live row holds only by a PR that has mer
   )
   const held = {
     code: 1,
-    err: [`playground: ${clone} is held by gkbbch-worker, which the roster lists as working`],
+    err: [
+      `playground: ${clone} is held by gkbbch-worker, which the roster lists as working, by its PR https://github.com/o/r/pull/2484`,
+    ],
     out: [],
   }
   const asked: string[] = []
@@ -1771,7 +1993,9 @@ test("--worktree --discard keeps a clone with a commit past a merged PR's head, 
   const past: RmDeps = { ...deps, mergedHead: (_, u) => (asked.push(u), merged) }
   expect(await rmTold(["--worktree", clone, "--discard"], past)).toEqual({
     code: 1,
-    err: [`playground: ${clone} is held by abc123-worker, which the roster lists as working`],
+    err: [
+      `playground: ${clone} is held by abc123-worker, which the roster lists as working, by its PR ${row.pr}`,
+    ],
     out: [],
   })
   expect(asked).toEqual(["https://github.com/o/r/pull/7"])
@@ -1911,7 +2135,9 @@ test.each([
     })
     expect(await rmTold(["--worktree", own], { ...deps, prState: second })).toEqual({
       code: 1,
-      err: [`playground: ${own} is held by ${agent.name}, which the roster lists as working`],
+      err: [
+        `playground: ${own} is held by ${agent.name}, which the roster lists as working, by its PR https://github.com/o/r/pull/2435`,
+      ],
       out: [],
     })
     expect(existsSync(own)).toBe(true)
@@ -1953,7 +2179,9 @@ test("--worktree still refuses this checkout's own worktree an origin branch hol
   )
   expect(await rmTold(["--worktree", own], { ...deps, prState: async () => null })).toEqual({
     code: 1,
-    err: [`playground: ${own} is held by abc123-worker, which the roster lists as working`],
+    err: [
+      `playground: ${own} is held by abc123-worker, which the roster lists as working, by its branch PG-1-thing`,
+    ],
     out: [],
   })
   expect(existsSync(own)).toBe(true)
@@ -2971,7 +3199,7 @@ describe("rm --worktree --peer", () => {
     const held = await rmTold(["--worktree", far.wt, "--peer", "spark-b"], { ...near.deps, peer })
     expect(held.code).toBe(1)
     expect(held.err).toEqual([
-      `playground: spark-b: ${far.wt} is held by abc123-worker, which the roster lists as working`,
+      `playground: spark-b: ${far.wt} is held by abc123-worker, which the roster lists as working, by its branch PG-1-thing`,
     ])
     expect(seen).toEqual([
       {
@@ -3008,7 +3236,7 @@ describe("rm --worktree --peer", () => {
     const held = await rmTold(["--worktree", far.wt, "--peer", "spark-b"], { ...near.deps, peer })
     expect(held.code).toBe(1)
     expect(held.err).toEqual([
-      `playground: spark-b: ${far.wt} is held by x7y8z9-reviewer, which the roster lists as working`,
+      `playground: spark-b: ${far.wt} is held by x7y8z9-reviewer, which the roster lists as working, by its branch PG-1-thing`,
     ])
     expect(existsSync(far.wt)).toBe(true)
     expect(leftovers(far.deps)).toEqual([])
@@ -3063,9 +3291,7 @@ describe("rm --worktree --peer", () => {
     })
     expect(codes).toEqual([3])
     expect(capped.code).toBe(1)
-    expect(near.told).toEqual([
-      "j6rjgy-worker: refused a 4th removal: j6rjgy-worker moved 3 paths in the last minute, the most one session may",
-    ])
+    expect(near.told).toEqual([expect.stringContaining("j6rjgy-worker: refused a 4th removal")])
     expect(existsSync(far.wt)).toBe(true)
     expect(leftovers(far.deps)).toEqual([])
   })
