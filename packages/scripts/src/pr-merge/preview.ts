@@ -107,7 +107,7 @@ export function previewGate(facts: PrFacts, tester: Verdict | undefined): Gate |
 
 const TREE = VISIBLE.map((end) => `:(top,glob)web/next/**/*.${end}`)
 
-// The patch id of the visible files' change from canary at a commit: git patch-id --stable, which a merge of canary or a moved line leaves alone; a docs page counts while canary does not have it. --binary and --full-index, so a changed image changes the id too.
+// The patch id of the visible files' change from canary at a commit: git patch-id --verbatim, which a merge of canary or a moved line leaves alone and an edit of spaces does not; a docs page counts while canary does not have it. --binary and --full-index, so a changed image changes the id too.
 async function patchIdAt(git: Run, canary: string, sha: string): Promise<string> {
   const read = async (args: string[]) => {
     const { code, stderr, stdout } = await git(args)
@@ -128,7 +128,7 @@ async function patchIdAt(git: Run, canary: string, sha: string): Promise<string>
     ])
   const drawn = await diff(base, sha, "--", ...TREE, `:(top,exclude)${DOCS}`)
   const pages = await diff("--diff-filter=A", base, sha, "--", `:(top)${DOCS}`)
-  const proc = Bun.spawn(["git", "patch-id", "--stable"], {
+  const proc = Bun.spawn(["git", "patch-id", "--verbatim"], {
     stderr: "pipe",
     stdin: new Blob([drawn + pages]),
     stdout: "pipe",

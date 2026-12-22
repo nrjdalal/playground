@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test"
+import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
@@ -311,17 +311,17 @@ describe("sameAt compares the visible change at the card's sha and at the head",
   const LOGO = "web/next/public/logo.png"
   const DOC = "web/next/content/docs/setup.mdx"
 
-  const start = async () => {
+  let shot = ""
+  beforeAll(async () => {
     await must("init", "-q", "-b", "canary")
     await must("config", "user.email", "t@example.com")
     await must("config", "user.name", "t")
     await commit({ [DOC]: "old\n", [LOGO]: png(1), [PAGE]: lines("old") })
     await must("checkout", "-q", "-b", "pr")
-    return commit({ [LOGO]: png(2), [PAGE]: lines("new") })
-  }
+    shot = await commit({ [LOGO]: png(2), [PAGE]: lines("new") })
+  })
 
   test("a merge of canary, a test fix and a docs text edit keep the yes; a visible edit, an image, a new page and a dropped change do not", async () => {
-    const shot = await start()
     const same = async (sha: string) => sameAt(git, "canary", shot, sha)
     const reset = () => must("checkout", "-q", "-B", "pr", shot)
     expect(await same(shot)).toBe(true)
@@ -341,6 +341,16 @@ describe("sameAt compares the visible change at the card's sha and at the head",
     expect(await same(await commit({ "web/next/content/docs/new.mdx": "page\n" }))).toBe(false)
     await reset()
     expect(await same(await commit({ [LOGO]: png(1) }))).toBe(false)
+  })
+
+  test.each([
+    ["a class name", '<p className="flexgap-2">Sign in</p>'],
+    ["a visible text", '<p className="flex gap-2">Signin</p>'],
+  ])("%s that differs by spaces alone loses the yes", async (_, edited) => {
+    await must("checkout", "-q", "-B", "pr", shot)
+    const spaced = await commit({ [PAGE]: lines('<p className="flex gap-2">Sign in</p>') })
+    expect(await sameAt(git, "canary", spaced, spaced)).toBe(true)
+    expect(await sameAt(git, "canary", spaced, await commit({ [PAGE]: lines(edited) }))).toBe(false)
   })
 
   test("a sha git cannot read answers why", async () => {

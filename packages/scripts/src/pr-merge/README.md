@@ -90,7 +90,7 @@ The gate refuses:
 - one whose answer kept no fingerprint, given on a Dashboard older than that key, since an edit there would not show: update the Dashboard and post the card again (`ship:merge`'s waiver takes one, `unproven`, since the ship that updates the Dashboard may need it);
 - an Inbox that does not answer, or does not hold the card.
 
-The yes covers what the card showed: `git patch-id --stable` of the visible files' change from `canary` reads the same at the card's sha and at the head (`sameAt`).
+The yes covers what the card showed: `git patch-id --verbatim` of the visible files' change from `canary` reads the same at the card's sha and at the head (`sameAt`), so an edit of spaces alone needs a new yes and lines a merge moved do not.
 So a merge of `canary` or a test fix needs no second yes, while a changed visible file refuses and asks for new shots and a new card.
 `playground ask` reads the Inbox of the machine it runs on, so a visible PR merges from the machine whose Dashboard holds its card, and any other refuses it.
 
