@@ -28,6 +28,8 @@ import {
   modelDownOn,
   opsDirOf,
   primaryDispatcher,
+  REFUSED,
+  refusedAlert,
   RESTART_GRACE_MS,
   restartLine,
   resumeLine,
@@ -655,6 +657,100 @@ describe("a turn that ended on an API error (#1637)", () => {
       writeFileSync(join(states, "b.json"), JSON.stringify(limited("b", null)))
       for (const n of [1, 2, 3]) expect(await run(config, n)).toEqual({ result: "ok", resumed: 0 })
       expect(await sent()).toEqual([])
+    })
+  })
+
+  // PG-4231: an organisation's refusal (REFUSED) stops every turn until the account changes, so a carry-on line only fails again
+  describe("a session its organisation refused", () => {
+    const at = (n: number) => pass(n).toISOString()
+    const record = (over: Partial<SessionState> = {}): SessionState => ({
+      ...failed("a"),
+      reason: REFUSED,
+      ...over,
+    })
+    const alerts = (over: Partial<SessionState> = {}) => {
+      const text = refusedAlert(named.a, record(over))
+      return [
+        ["m4n7pq-builder", text],
+        [OLD.dispatcher, text],
+      ]
+    }
+    const refusal = () => {
+      const { config, sent, states } = setup([])
+      const write = (over: Partial<SessionState> = {}) =>
+        writeFileSync(join(states, "a.json"), JSON.stringify(record(over)))
+      write()
+      return { config, sent, write }
+    }
+
+    test("gets no carry-on line, and its lead and the dispatcher one alert on the first pass", async () => {
+      const { config, sent } = refusal()
+      expect(await run(config, 1)).toEqual({ result: "ok", resumed: 2 })
+      expect(await run(config, 2)).toEqual({ result: "ok", resumed: 0 })
+      expect(await run(config, 90)).toEqual({ result: "ok", resumed: 0 })
+      expect(await sent()).toEqual(alerts())
+    })
+
+    test("the alert names the refusal and says a carry-on line does not fix it", () => {
+      const text = refusedAlert(named.a, record())
+      expect(text).toStartWith("k3m9px-worker stopped at 2026-10-22T12:10:51Z")
+      expect(text).toContain(REFUSED)
+      expect(text).toContain("a carry-on line does not fix that")
+    })
+
+    test("a new refusal, with the session's turn working between, sends no second alert", async () => {
+      const { config, sent, write } = refusal()
+      await run(config, 1)
+      write({ at: at(2), event: "UserPromptSubmit", reason: undefined, state: "working" })
+      await run(config, 3)
+      write({ at: at(4), event: "PermissionRequest", reason: "permission", state: "stuck" })
+      await run(config, 5)
+      write({ at: at(60) })
+      await run(config, 61)
+      expect(await sent()).toEqual(alerts())
+    })
+
+    test.each([
+      ["a clean turn", { event: "Stop", reason: undefined, state: "idle" }],
+      ["a turn that ended on another error", { reason: "server_error" }],
+      ["a turn that ended at a usage limit", { reason: "rate_limit", state: "usage-limit" }],
+    ] as const)("after %s, a new refusal is told again", async (_, over) => {
+      const { config, sent, write } = refusal()
+      await run(config, 1)
+      write({ ...over, at: at(2) })
+      await run(config, 3)
+      write({ at: at(4) })
+      await run(config, 5)
+      const told = (await sent()).filter(([, text]) => text!.includes(REFUSED))
+      expect(told).toEqual([...alerts(), ...alerts({ at: at(4) })])
+    })
+
+    test("a session the account move just resumed is told only once its resume's first prompt had 2 minutes to land", async () => {
+      const { config, sent } = refusal()
+      const moved = (n: number) =>
+        cycle({
+          configDir: config,
+          live: async () => new Map([["a", { name: named.a, startedAt: pass(1).getTime() }]]),
+          now: pass(n),
+        })
+      expect(await moved(1)).toEqual({ result: "ok", resumed: 0 })
+      expect(await moved(2)).toEqual({ result: "ok", resumed: 0 })
+      expect(await moved(3)).toEqual({ result: "ok", resumed: 2 })
+      expect(await sent()).toEqual(alerts())
+    })
+
+    test("a paused session gets no alert until it works again", async () => {
+      const { config, sent } = refusal()
+      const row = (status: string) =>
+        writeFileSync(
+          join(config, "playground", "roster.json"),
+          JSON.stringify({ agents: [{ kind: "worker", name: named.a, status }] }),
+        )
+      row("paused")
+      expect(await run(config, 1)).toEqual({ result: "ok", resumed: 0 })
+      row("working")
+      expect(await run(config, 2)).toEqual({ result: "ok", resumed: 2 })
+      expect((await sent()).map(([, text]) => text)).toEqual(alerts().map(([, text]) => text))
     })
   })
 

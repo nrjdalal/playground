@@ -130,6 +130,11 @@ export const failedAlert = (
 ): string =>
   `${name} stopped on ${thrash ? "autocompact thrashing" : `an API error (${record.reason ?? "unknown"})`} ${again ? "again " : ""}at ${record.at.replace(/\.\d{3}Z$/, "Z")}, ${again ? `within ${FAILED_WINDOW_MS / 60_000}m of its last carry-on line` : `and has stood ${Math.round((now.getTime() - Date.parse(record.at)) / 60_000)}m since, a pass after its carry-on line was queued`}. ${thrash ? "Start it fresh from its brief." : "Resume it by SendMessage or respawn it from its brief."}`
 
+// The API error a turn ends on when the account's organisation refuses its Claude subscription (a plan past due, or access turned off): it never resets by itself, so the account move holds the account with no end (PG-3980).
+export const REFUSED = "oauth_org_not_allowed"
+
+export const refusedAlert = (_name: string, _record: SessionState): string => ""
+
 const failedKey = (record: SessionState, step: "alert" | "line"): string =>
   `${record.sessionId} failed-${step} ${record.at}`
 
