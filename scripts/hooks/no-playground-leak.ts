@@ -9,7 +9,7 @@ import {
   liveDefault,
   pushRemote,
   readHeld,
-  UNREAD_REMOTE,
+  UNREAD_READ,
   withLiveBudget,
 } from "../../packages/safe-delete/src/live-refs"
 import { guardedOrgs } from "../../packages/settings/src/ext"
@@ -1126,7 +1126,9 @@ function commitTexts(
         withPlace(
           { value: entry.slice(sha[0].length) },
           name,
-          unread ? `${UNREAD_REMOTE} ${COMMIT_FIX}` : COMMIT_FIX,
+          unread
+            ? `${UNREAD_READ} Run the same push again first, and only if it is refused again: ${lower(COMMIT_FIX)}`
+            : COMMIT_FIX,
         ),
       )
     } else if (last) last.value += `\x1e${entry}`

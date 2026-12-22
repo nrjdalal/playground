@@ -13514,7 +13514,7 @@ function commitTexts(dir, range, what, after = "", unread = false) {
     const last = texts.at(-1);
     if (sha) {
       const name = `the message of commit ${sha[1]}${after}`;
-      texts.push(withPlace({ value: entry.slice(sha[0].length) }, name, unread ? `${UNREAD_REMOTE} ${COMMIT_FIX}` : COMMIT_FIX));
+      texts.push(withPlace({ value: entry.slice(sha[0].length) }, name, unread ? `${UNREAD_READ} Run the same push again first, and only if it is refused again: ${lower(COMMIT_FIX)}` : COMMIT_FIX));
     } else if (last)
       last.value += `\x1E${entry}`;
     else
