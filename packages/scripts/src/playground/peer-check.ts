@@ -15,7 +15,7 @@ import type { Check } from "./doctor"
 import { EXTENSIONS_ROOT, type PeerRun, READ_MS, spawnPeerRun, ssh } from "./peer-sync"
 
 // The launch PATH spawn.sh puts before a peer call (PEER_ENV in scripts/spawn.sh), since ssh hands a command the system PATH alone, and the peer shell expands $HOME.
-const LAUNCH_PATH = 'PATH="$HOME/.bun/bin:$PATH"'
+export const LAUNCH_PATH = 'PATH="$HOME/.bun/bin:$PATH"'
 
 export type PeerNeeds = {
   claudeEmails: string[]
