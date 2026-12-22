@@ -143,12 +143,15 @@ const rollGate = async (ctx: Context) => {
     await Bun.write(told, "")
 }
 
-// The four processes using the most CPU, each `<command> pid <pid>: <cpu>% CPU`, so a load line names what to look at.
+// The four processes using the most CPU, leaving out the scan's own ps and any under 5 s old, each `<command> pid <pid>: <cpu>% CPU`, so a load line names what to look at.
 const loadReport = async (ctx: Context): Promise<string[]> =>
-  lines((await ctx.run(["ps", "-A", "-o", "pcpu=,pid=,comm="])).out)
-    .map((line) => line.trim().match(/^([\d.]+)\s+(\d+)\s+(.+)$/))
-    .filter((m): m is RegExpMatchArray => m !== null)
-    .map(([, cpu, pid, command]) => ({ command: basename(command!), cpu: Number(cpu), pid }))
+  lines((await ctx.run(["ps", "-A", "-o", "etime=,pcpu=,pid=,comm="])).out)
+    .map((line) => line.trim().match(/^(\S+)\s+([\d.]+)\s+(\d+)\s+(.+)$/))
+    .filter(
+      (m): m is RegExpMatchArray =>
+        m !== null && !/^00:0[0-4]$/.test(m[1]!) && basename(m[4]!) !== "ps",
+    )
+    .map(([, , cpu, pid, command]) => ({ command: basename(command!), cpu: Number(cpu), pid }))
     .sort((a, b) => b.cpu - a.cpu)
     .slice(0, 4)
     .map(({ command, cpu, pid }) => `${command} pid ${pid}: ${Math.round(cpu)}% CPU`)
