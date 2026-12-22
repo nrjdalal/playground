@@ -130,6 +130,14 @@ if [ "${1:-}" = load ]; then
   exit 0
 fi
 
+# ci.sh places: `<load1> <cores> <free> <slots>`, the box's load, cores, free run places (slots no run holds, less the runs queued for one) and slot count, from one ssh call that only reads, which run-slot.sh's look at the box for a waiting run reads (PG-4274); 255 with nothing printed when the box does not answer or answers something else
+if [ "${1:-}" = places ]; then
+  got=$("${SSH[@]}" "cd ~/$BOX_CI_DIR 2> /dev/null; read -r a _ < /proc/loadavg; s=\$(cat slots 2> /dev/null); case \$s in [1-9] | [1-9][0-9]) ;; *) s=2 ;; esac; f=0; for i in \$(seq \$s); do [ -e slot-\$i.lock ] && ! flock -n slot-\$i.lock true && continue; f=\$((f + 1)); done; f=\$((f - \$(ls queue 2> /dev/null | wc -l))); [ \$f -lt 0 ] && f=0; echo \"\$a \$(nproc) \$f \$s\"" < /dev/null) || exit 255
+  [[ "$got" =~ ^[0-9]+(\.[0-9]+)?\ [0-9]+\ [0-9]+\ [0-9]+$ ]] || exit 255
+  echo "$got"
+  exit 0
+fi
+
 # ci.sh cancel <run>: stops a run of yours, by the id ci.sh printed as it started it, queued or running, and prints the unit's state after
 if [ "${1:-}" = cancel ]; then
   [ $# -eq 2 ] && [[ "$2" =~ ^[0-9a-f]{12}-[0-9a-z]{6}$ ]] || { echo "usage: ci.sh cancel <run>, the id ci.sh printed as it started" >&2; exit 2; }
