@@ -1564,8 +1564,8 @@ export function purgeTrash(
   for (const batch of young) {
     if (io.free() >= PURGE.minFree) break
     const pastDay = stampMs(BATCH.exec(batch)![1]!) < padCutoff
-    if (!pastDay && manifestOf(root, batch).some((entry) => isPad(entry.path, dirname(root))))
-      held.push(batch)
+    const pad = manifestOf(root, batch).some((entry) => isPad(entry.path, dirname(resolve(trash))))
+    if (!pastDay && pad) held.push(batch)
     else remove(batch)
   }
   const short = held.length > 0 && io.free() < PURGE.minFree

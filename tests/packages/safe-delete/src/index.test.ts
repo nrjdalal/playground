@@ -1975,6 +1975,26 @@ describe("purgeTrash", () => {
     expect(plenty).toMatchObject({ held: [], removed: [] })
   })
 
+  test("names no kept scratchpad once a younger batch's removal frees enough", () => {
+    const { home, trash } = machine()
+    const pad = batchFrom(trash, 2, "a", join(home, ".playground", "scratchpad", "a"))
+    const plain = batchAt(trash, new Date(NOW.getTime() - 3_600_000))
+    const free = () => (existsSync(join(trash, plain)) ? 40 : 60) * GB
+    expect(purgeTrash(trash, { free, now: NOW })).toMatchObject({ held: [], removed: [plain] })
+    expect(existsSync(join(trash, pad, "1", "item"))).toBe(true)
+  })
+
+  test("keeps a first-day scratchpad on a low disk when the trash folder is a link to another place", () => {
+    const { home, root, trash } = machine()
+    const away = join(root, "disk", "trash")
+    mkdirSync(away, { recursive: true })
+    symlinkSync(away, trash)
+    const pad = batchFrom(trash, 1, "a", join(home, ".playground", "scratchpad", "a"))
+    const done = purgeTrash(trash, { free: () => 40 * GB, now: NOW })
+    expect(done).toMatchObject({ held: [pad], removed: [] })
+    expect(existsSync(join(away, pad, "1", "item"))).toBe(true)
+  })
+
   test("keeps a scratchpad batch whose time does not read on a low disk, and names it", () => {
     const { home, trash } = machine()
     const batch = "20269999T999999Z-a"
