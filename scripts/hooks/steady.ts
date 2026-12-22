@@ -388,8 +388,9 @@ function holdable(key: string, named: Namings, counts: Map<string, number>): boo
   )
 }
 
-// has: whether the call holds a steady value for a key; exported: the same for a key a bare `export K=value` sets, which a redirect alone reads; loop: the literal words a for loop around the command gives a key that nothing else on the line names; past: a key a cd's && chain sets to a literal, held past that chain where the session's environment does not set it (steadyNames' past)
+// checked: whether a key's one assignment was followed, before this command, by the check that ends the line on an empty value (CHECKED), or gave it such a checked value by an export; has: whether the call holds a steady value for a key; exported: the same for a key a bare `export K=value` sets, which a redirect alone reads; loop: the literal words a for loop around the command gives a key that nothing else on the line names; past: a key a cd's && chain sets to a literal, held past that chain where the session's environment does not set it (steadyNames' past)
 export type Steady = {
+  checked?: (key: string) => boolean
   exported?: (key: string) => boolean
   has: (key: string) => boolean
   loop?: (key: string) => string[] | undefined
@@ -486,6 +487,19 @@ function setterCounts(
   return counts
 }
 
+// The one check that ends a line on an empty variable: `[ -n "$K" ] || exit 1`, its read quoted, since an unquoted empty one leaves a test that passes
+const CHECKED = /^\[ -n "\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})" \]$/
+const checkedKey = (cmd: Command, next: Command | undefined): string | undefined => {
+  // an exit in a pipe or sent to the background ends that shell alone
+  if (next?.follows !== "||" || next.detached || !/^exit \d+$/.test(written(next))) return undefined
+  const key = CHECKED.exec(written(cmd))
+  return key?.[1] ?? key?.[2]
+}
+// An export of one plain read, quoted or not (`export T="$K"`), as the two names it holds
+const EXPORTS_READ = /^export ([A-Za-z_]\w*)="?\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})"?$/
+// A command as written, a word the lexer kept no source for left empty
+const written = (cmd: Command): string => cmd.words.map((w) => w.source ?? "").join(" ")
+
 // For each command of the line, the variables whose value the shell has when it runs: each named once, by an unquoted plain assignment that is its command's first word, at the line's top level (outside any function, compound body, group or subshell) and not piped or sent to the background; one the shell always runs (first, or after `;` or `&`) holds for every later command, and one after `&&` only along that `&&` chain, since the shell skips the rest of the chain with it. A line that runs text or loads code in its own shell (a RUNS_TEXT builtin, or a command whose name the hook cannot read, which may be any of them or a builtin that sets a variable), sets a variable by a name the hook cannot read whole (a name-indirection assignment, a bash nameref, an integer attribute or text the shell evaluates among them), or names IFS, holds none, and holdable() is the rest of the allow-list
 // With past, an assignment of one absolute literal word (LITERAL) on an `&&` chain whose every command before it is a cd or a pushd is held past that chain too, as a writer's file alone (a hook holds a folder with past left out): when the cd fails the shell skips it, and the name, set nowhere else on the line, is then empty or the session's own, which the hook's process holds
 export function steadyNames(
@@ -498,6 +512,7 @@ export function steadyNames(
   if (!counts) return () => NONE
   const set = new Map<string, { at: number; chain?: number }>()
   const pasts = new Map<string, number>()
+  const checks = new Map<string, number>()
   // whether every command of the current && chain so far is a cd or a pushd at the top level, or an assignment after one
   let moves = false
   const exports = new Map<string, { at: number; chain?: number }>()
@@ -529,6 +544,13 @@ export function steadyNames(
     const isMove = top && !cmd.detached && ["cd", "pushd"].includes(parses[at].name)
     moves = (always || moved) && (isMove || (moved && parses[at].name === ""))
     if (!top || cmd.detached || (!always && cmd.follows !== "&&")) continue
+    // a lookup its && chain skipped leaves the key empty, which the check stops on as well
+    const key = checkedKey(cmd, commands[at + 1])
+    if (key !== undefined && set.has(key)) checks.set(key, at + 1)
+    // the export's own word names its key once, which setterCounts counts again
+    const [, given, plain, braced] = (always && EXPORTS_READ.exec(written(cmd))) || []
+    if (given && (checks.get(plain ?? braced) ?? at) < at && holdable(given, named, named.counts))
+      checks.set(given, at)
     if (bareExport(parses[at])) {
       for (const w of parses[at].args) {
         const key = w.value.slice(0, w.value.indexOf("="))
@@ -559,6 +581,7 @@ export function steadyNames(
     const before = (from?: { at: number; chain?: number }) =>
       !!from && from.at < here.at && (from.chain === undefined || from.chain === here.chain)
     return {
+      checked: (key) => (checks.get(key) ?? here.at) < here.at,
       exported: (key) => before(exports.get(key)),
       has: (key) => before(set.get(key)),
       loop: (key) => loops.get(cmd)?.get(key),
