@@ -757,9 +757,10 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   A line holding more than the call (an assignment, `export`, `env`, wrapper, group, substitution or second command) tunes nothing, since `PLAYGROUND_LOGIN` or the data folder set there would move the write to another scope than the one the hook reads.
   A command, verb, kind or key word it cannot read, or any such word among the words of `ext put` or `settings set` or `reset`, counts as the write.
   `ext put` of a doc, a rule or any other reviewed kind, every read, `ext score` and `reject`, a score of 5 included, which accepts the proposal itself (`judgeItem` in `packages/settings/src/items.ts`) with no `accept` card after it, `settings set` of any other key, `settings import-jobs --dry-run` and writes elsewhere in the data folder (handoffs, the roster) run.
-  Its refusal names two routes.
+  Its refusal names three routes.
   A guard's setting changes through `playground settings set` or `reset <key> --propose`, which any session runs, since ops-wa asks the owner and writes on their yes.
-  A guard's list, a masked key and any other key ops-wa refuses to propose change only by the owner typing the command as a `!` command in the dispatcher's terminal window, which runs without hooks and which the dispatcher hands the owner when a session tells its lead;
+  A key ops-wa refuses to propose, a masked one included, goes to the owner as an Inbox guard decision, whose Approve sets or resets it.
+  A guard's list changes only by the owner typing the command as a `!` command in the dispatcher's terminal window, which runs without hooks and which the dispatcher hands the owner when a session tells its lead;
   no flag, environment variable, role or note in a session's own call frees it, the Ops lead's two tuning sets above, a `settings set` from the owner's message and a proposed `set` or `reset` alone running.
   A `settings set` or `reset` of `owner.names` or `factory.archiveRepo` with no `--scope` names Privacy on the Dashboard's Settings page instead, which saves both at your login's scope: the dispatcher asks the owner to save it there.
   An `ext init`'s or `ext sync`'s refusal names its own route: `playground owner-run ext-init` or `ext-sync`, with `--on <peer>` for another machine, runs in any session, since it only asks ops-wa, which runs the step on the owner's yes on WhatsApp ([ADR 0048](../../.agents/adr/0048-the-owners-yes-runs-a-listed-step.md)); no role runs either command itself.

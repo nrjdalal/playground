@@ -2926,14 +2926,15 @@ describe("a playground CLI call that changes what a guard reads is refused, nami
     "playground settings set wa.replyPolicy x --reason x",
     "playground settings reset wa.replyPolicy --reason x",
     "playground settings reset jobs.opsFlow --reason x",
-  ])("%s names the proposal as its route, and the ! route for what none takes", async (command) => {
+  ])("%s names the proposal, the Inbox guard decision and a list's ! route", async (command) => {
     const reason = await bash(command)
     expect(reason).toContain(
       "A guard's setting changes through playground settings set or reset <key> --propose",
     )
     expect(reason).toContain(
-      "A guard's list, a masked key and any other key ops-wa refuses to propose change only by the owner typing",
+      "A key ops-wa refuses to propose, a masked one included, goes to the owner as an Inbox guard decision (playground ask new), whose Approve sets or resets it.",
     )
+    expect(reason).toContain("A guard's list changes only by the owner typing")
   })
 
   test("another ext write keeps the ! route, since owner-run holds no step for it", async () => {
