@@ -13,6 +13,7 @@ import {
   REMOTE_OPEN,
   SESSION_OPEN,
   takeLink,
+  TIMED_OUT,
 } from "../../../../../api/hono/src/lib/tunnel-link"
 
 const dir = mkdtempSync(join(tmpdir(), "tunnel-link-"))
@@ -164,6 +165,17 @@ describe("the one-time sign-in link", () => {
       ])
       expect(file!.mode).toBe(0o600)
     }
+  })
+
+  test("an opener that goes on past the timeout has opened the link on Linux, and nowhere else", async () => {
+    const child = Bun.spawn(["sleep", "5"], { timeout: 50 })
+    expect(await child.exited).toBe(TIMED_OUT)
+    const answer = (target: string | null, platform: string, env: Record<string, string>) =>
+      openLink(url, target, { env, platform, spawn: async () => TIMED_OUT, uid: 1000 })
+    expect(await answer(null, "linux", { DISPLAY: ":1" })).toBe(0)
+    expect(await answer(null, "linux", {})).toBe(0)
+    expect(await answer("mac", "linux", {})).toBe(TIMED_OUT)
+    expect(await answer(null, "darwin", {})).toBe(TIMED_OUT)
   })
 
   test("a session with no display opens nothing and answers non-zero", () => {
