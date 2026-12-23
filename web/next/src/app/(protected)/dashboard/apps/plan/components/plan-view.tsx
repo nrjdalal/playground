@@ -22,6 +22,7 @@ import { Problems, ReportPanel } from "@/app/(protected)/dashboard/apps/plan/com
 import { Section } from "@/app/(protected)/dashboard/apps/plan/components/section"
 import { AgentLink } from "@/components/dashboard/agent-link"
 import { useDashboard } from "@/components/dashboard/dashboard"
+import { HEADER_GAP, LastReadLine } from "@/components/dashboard/last-read-line"
 import { OwnerOnly } from "@/components/dashboard/owner-only"
 import { SetupEmpty } from "@/components/dashboard/setup-empty"
 import {
@@ -172,13 +173,13 @@ const VIEWS = ["report", "plan", "board"] as const
 
 // The plan itself: what is in flight (first, at the owner's ask), what lands next, each lane's items and what merged today. As a board, the same plan in columns, its queued items in the owner's order, which he drags to set.
 function PlanPanel({ board = false, now }: { board?: boolean; now: Date }) {
-  const { data, error, isPending, refetch } = useQuery({
+  const { data, error, isLoadingError, isPending, isRefetchError, refetch } = useQuery({
     queryKey: PLAN_QUERY_KEY,
     queryFn: fetchPlan,
     refetchInterval: 60_000,
   })
   if (isPending) return <Spinner />
-  if (error) {
+  if (isLoadingError) {
     return (
       <Empty>
         <EmptyHeader>
@@ -194,7 +195,8 @@ function PlanPanel({ board = false, now }: { board?: boolean; now: Date }) {
     )
   }
   return (
-    <div className="flex flex-col gap-6">
+    <div className="relative flex flex-col gap-6">
+      {isRefetchError && <LastReadLine className={HEADER_GAP} />}
       {data.problems.length > 0 && (
         <Problems
           problems={data.problems}

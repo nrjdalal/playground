@@ -16,6 +16,7 @@ import { useState } from "react"
 import { Bar, BarChart, XAxis, YAxis } from "recharts"
 
 import { useDashboard } from "@/components/dashboard/dashboard"
+import { HEADER_GAP, LastReadLine } from "@/components/dashboard/last-read-line"
 import { OwnerOnly } from "@/components/dashboard/owner-only"
 import { SetupEmpty } from "@/components/dashboard/setup-empty"
 import {
@@ -507,13 +508,13 @@ function Usage() {
   const [period, setPeriod] = useState<Period>("today")
   const nowMs = useNow()
   const now = new Date(nowMs)
-  const { data, error, isPending, refetch } = useQuery({
+  const { data, error, isLoadingError, isPending, isRefetchError, refetch } = useQuery({
     queryKey: USAGE_QUERY_KEY,
     queryFn: fetchUsage,
     refetchInterval: (query) => (query.state.data?.prsPending ? 5_000 : 60_000),
   })
   if (isPending) return <Spinner />
-  if (error) {
+  if (isLoadingError) {
     return (
       <Empty>
         <EmptyHeader>
@@ -529,7 +530,8 @@ function Usage() {
     )
   }
   return (
-    <div className="flex flex-col gap-6">
+    <div className="relative flex flex-col gap-6">
+      {isRefetchError && <LastReadLine className={HEADER_GAP} />}
       {data.problems.length > 0 && (
         <Alert>
           <AlertTitle>Part of the usage did not read</AlertTitle>

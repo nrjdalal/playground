@@ -7,6 +7,7 @@ import { Phone } from "@/app/(protected)/dashboard/apps/whatsapp/components/phon
 import { PhoneFrame } from "@/app/(protected)/dashboard/apps/whatsapp/components/phone-frame"
 import { Sandbox } from "@/app/(protected)/dashboard/apps/whatsapp/components/sandbox"
 import { useDashboard } from "@/components/dashboard/dashboard"
+import { HEADER_GAP, LastReadLine } from "@/components/dashboard/last-read-line"
 import { OwnerOnly } from "@/components/dashboard/owner-only"
 import { PageHeader } from "@/components/shell/page-header"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -32,7 +33,7 @@ function Chat() {
       </PhoneFrame>
     )
   }
-  if (chat.isError) {
+  if (chat.isLoadingError) {
     return (
       <PhoneFrame>
         <Alert variant="destructive" className="rounded-none border-0">
@@ -43,11 +44,14 @@ function Chat() {
     )
   }
   return (
-    <Phone
-      {...bubblesOf(chat.data.lines)}
-      status="Live, read-only"
-      footer="Read-only: answer from your phone."
-    />
+    <>
+      {chat.isRefetchError && <LastReadLine className={HEADER_GAP} />}
+      <Phone
+        {...bubblesOf(chat.data.lines)}
+        status="Live, read-only"
+        footer="Read-only: answer from your phone."
+      />
+    </>
   )
 }
 
@@ -76,7 +80,7 @@ function useCovered() {
   return { covered, ref }
 }
 
-// Live, the chat between ops-wa and your number, read-only, or the sandbox, one picked at a time, so only the one that shows is read. The controls stand on the phone's left in a pane wide enough for both, and in one row above it in a narrower one, where the sandbox's note is for a screen reader alone, so the phone has one place in every state.
+// Live, the chat between ops-wa and your number, read-only, or the sandbox, one picked at a time, so only the one that shows is read. The controls stand on the phone's left in a pane wide enough for both, and in one row above it in a narrower one, where the sandbox's note is for a screen reader alone, and in two rows in a very narrow one, the second free in Live, so the phone has one place in every state.
 function Modes() {
   const [mode, setMode] = useState<keyof typeof MODES>("live")
   const { covered, ref } = useCovered()
@@ -84,7 +88,7 @@ function Modes() {
     <div
       ref={ref}
       style={{ marginBottom: covered }}
-      className="grid min-h-0 flex-1 grid-cols-[auto_minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-4 @md/whatsapp:grid-cols-[clamp(9rem,30cqw,16rem)_minmax(0,1fr)] @md/whatsapp:grid-rows-[auto_auto_minmax(0,1fr)] @md/whatsapp:items-start @md/whatsapp:gap-x-6 [@media(height<32rem)]:min-h-96"
+      className="relative grid min-h-0 flex-1 grid-cols-[minmax(0,auto)_minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-4 @max-3xs/whatsapp:grid-rows-[auto_1.75rem_minmax(0,1fr)] @md/whatsapp:grid-cols-[clamp(9rem,30cqw,16rem)_minmax(0,1fr)] @md/whatsapp:grid-rows-[auto_auto_minmax(0,1fr)] @md/whatsapp:items-start @md/whatsapp:gap-x-6 [@media(height<32rem)]:min-h-96"
     >
       <ToggleGroup
         aria-label="Which chat shows"

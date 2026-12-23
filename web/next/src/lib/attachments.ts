@@ -68,9 +68,11 @@ export const ACCEPT = [
 // The image types a browser can draw as a chip's thumbnail before the upload is done.
 export const PREVIEWABLE = new Set(["image/gif", "image/jpeg", "image/png", "image/webp"])
 
-// A file's size as the chips show it, in the binary units the dashboard's activity row uses.
+// A file's size as the chips show it, in the binary units the dashboard's activity row uses, one under 1 KB with two decimals.
 export const byteLabel = (bytes: number): string => {
-  const kilobytes = Math.max(1, Math.round(bytes / 1024))
+  const hundredths = Math.ceil((bytes / 1024) * 100)
+  if (hundredths < 100) return `${(hundredths / 100).toFixed(2)} KB`
+  const kilobytes = Math.round(bytes / 1024)
   return kilobytes < 1024 ? `${kilobytes} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`
 }
 

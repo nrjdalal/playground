@@ -5,7 +5,7 @@ export function PhoneFrame({ children }: { children: ReactNode }) {
   return (
     <div
       data-slot="phone-frame"
-      className="framed:@container-size col-span-full min-h-0 min-w-0 self-stretch @md/whatsapp:[grid-area:1/2/-1/3]"
+      className="framed:@container-size col-span-full min-h-0 min-w-0 self-stretch @max-3xs/whatsapp:row-start-3 @md/whatsapp:[grid-area:1/2/-1/3]"
     >
       <div className="framed:aspect-[420/812] framed:h-[min(812px,100cqh,100cqw*812/420)] framed:p-2.5 relative mx-auto h-full min-w-0">
         <span

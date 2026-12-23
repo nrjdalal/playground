@@ -29,6 +29,7 @@ import * as React from "react"
 
 import { useComputer } from "@/components/common/computer"
 import { ConfirmDialog } from "@/components/common/confirm-dialog"
+import { LastReadLine } from "@/components/dashboard/last-read-line"
 import { Hint } from "@/components/hint"
 import { BundledExtensions } from "@/components/settings/bundled-extensions"
 import { SetUpSettings } from "@/components/settings/set-up-settings"
@@ -102,6 +103,7 @@ export function Extensions() {
     data: rows,
     error,
     isPending,
+    isRefetchError,
   } = useQuery({
     queryKey: EXTENSIONS_QUERY_KEY,
     queryFn: readExtensions,
@@ -138,9 +140,12 @@ export function Extensions() {
   return (
     <section aria-labelledby="settings-extensions" className="flex flex-col gap-2">
       <div className="flex items-center justify-between gap-2">
-        <h2 id="settings-extensions" className="text-muted-foreground text-sm font-medium">
-          Extensions
-        </h2>
+        <div className="flex min-w-0 items-baseline gap-2">
+          <h2 id="settings-extensions" className="text-muted-foreground text-sm font-medium">
+            Extensions
+          </h2>
+          {isRefetchError && <LastReadLine className="truncate" />}
+        </div>
         {rows && <AddExtensionDialog />}
       </div>
       {isPending ? (

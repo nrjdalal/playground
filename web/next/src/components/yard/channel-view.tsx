@@ -60,9 +60,10 @@ export function ChannelView({
   role: string | null | undefined
   shell: YardShell
 }) {
-  const { data: channels, isPending } = useYardChannels()
+  const { data: channels, error, isLoadingError, isPending } = useYardChannels()
   const channel = channels?.find((row) => row.id === id)
-  const { data: messages } = useYardMessages(id)
+  const read = useYardMessages(id)
+  const { data: messages } = read
   const { data: me } = useYardMe()
   const client = useQueryClient()
   const count = messages?.length
@@ -81,6 +82,15 @@ export function ChannelView({
     return () => document.removeEventListener("visibilitychange", mark)
   }, [client, id, count])
   if (isPending) return <CenterSpinner />
+  if (isLoadingError)
+    return (
+      <Empty>
+        <EmptyHeader>
+          <EmptyTitle>The channel could not be read</EmptyTitle>
+          <EmptyDescription>{error.message}</EmptyDescription>
+        </EmptyHeader>
+      </Empty>
+    )
   // a channel you have not joined is listed too, but its messages are refused you
   if (!channel || (channel.kind === "channel" && !channel.joined))
     return (
@@ -107,6 +117,14 @@ export function ChannelView({
             className="px-1"
           >
             <MessageScrollerContent className="gap-4 pt-3 pb-9">
+              {read.isLoadingError && (
+                <Empty>
+                  <EmptyHeader>
+                    <EmptyTitle>The messages could not be read</EmptyTitle>
+                    <EmptyDescription>{read.error.message}</EmptyDescription>
+                  </EmptyHeader>
+                </Empty>
+              )}
               {messages?.length === 0 && (
                 <Empty>
                   <EmptyHeader>

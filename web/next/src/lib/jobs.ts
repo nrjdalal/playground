@@ -1,6 +1,6 @@
 import type { Schedule } from "@packages/config/schedule"
 
-import { apiClient, unwrap } from "@/lib/api/client"
+import { apiClient, readError, unwrap } from "@/lib/api/client"
 
 export const JOBS_QUERY_KEY = ["settings", "jobs"] as const
 
@@ -138,7 +138,7 @@ export const parseJobConfig = (
 
 export const readJobs = async (scope: string): Promise<JobRow[]> => {
   const { data, error } = await unwrap(apiClient.v1.settings.$get())
-  if (error) throw new Error(error.message)
+  if (error) throw readError(error)
   return jobRows(data, scope)
 }
 
