@@ -18,7 +18,9 @@ A session loads it on its own while it keeps the board, and before any merge you
 
 Each row is one PR: its state, its number, what it does, a square for its size with its code lines, when it was last updated in your zone, and its last event, such as `review 5/5`, `tester PASS` or `pushed`.
 A stacked PR, one built on another open PR's branch, sits right under that PR, unless your merge order places it, with a tree line (`├` or `└`), a level deeper for each PR in the chain, and keeps its own state, size, time and last event.
-The states are 🟢 ready, 📝 draft, 🟠 in work, 💤 later and 🚫 do not merge.
+The states are 🟢 ready, 🔔 waits on you, 📝 draft, 🟠 in work, 💤 later and 🚫 do not merge.
+A PR that one of your open decision or draft cards names reads 🔔 in place of 🟢 or 🟠, with that card's number as its last event.
+Each repo lists its live rows first, then the later ones, then the do-not-merge ones, under one header.
 Each repo's header reads (manual), when its merges wait on your word, or (agentic), when they merge at their gates; `prBoard.manual` lists the manual repos, and single PRs, whose rows carry (manual).
 A manual PR that passes every gate reads 🟢 and joins the ready line, a draft included.
 A row is 🟢 only when GitHub reads its merge state as clean, or as unstable with CodeRabbit the only check not green, so one GitHub is still working out waits.

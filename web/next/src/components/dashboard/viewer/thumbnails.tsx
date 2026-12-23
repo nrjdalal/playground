@@ -14,6 +14,7 @@ import {
   Missing,
   OpenInNewTab,
   SidePanel,
+  useSavable,
   Viewer,
 } from "@/components/dashboard/viewer/viewer"
 import { Hint } from "@/components/hint"
@@ -30,8 +31,9 @@ const GRID_COLUMNS = 4
 const TILE =
   "text-muted-foreground hover:bg-muted/50 [&_img]:transition dark:[&_img]:brightness-75 dark:hover:[&_img]:brightness-100 dark:focus-visible:[&_img]:brightness-100 relative flex aspect-square w-full items-center justify-center overflow-hidden rounded-md border focus-visible:ring-ring/50 outline-none focus-visible:ring-3 focus-visible:border-ring"
 
-// A tile's own Download on the glass in its top-right corner, shown while the tile is hovered or holds focus and always on a touch screen, as a code block's copy button is.
+// A tile's own Download on the glass in its top-right corner, shown while the tile is hovered or holds focus and always on a touch screen, as a code block's copy button is; a file known to be gone has none.
 function TileDownload({ item }: { item: ViewerItem }) {
+  if (!useSavable(item)) return null
   return (
     <div
       className={cn(

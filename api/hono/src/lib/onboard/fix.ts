@@ -204,7 +204,7 @@ const PLANS: Record<
       detached: true,
       label: "Setting up the web address",
       ms: 5 * MINUTE,
-      ...(os === "linux"
+      ...(os !== "darwin"
         ? {
             // pkexec's own codes: 126 when the owner closes its window, 127 when no window could ask
             exits: {
@@ -225,16 +225,18 @@ const PLANS: Record<
   python: () => [
     { argv: ["brew", "install", "python"], label: "Installing Python", ms: 20 * MINUTE },
   ],
-  trust: () => [
+  trust: (_, __, ___, os) => [
     {
       argv: ["node", PORTLESS_CLI, "trust"],
       // no terminal of the API's, so portless's sudo retry after a cancelled window fails at once rather than asking in the Dashboard's pane
       detached: true,
       failed:
-        "Your Mac did not trust the certificate. Click Trust the certificate again, and answer your Mac's password window if it shows one.",
+        os === "darwin"
+          ? "Your Mac did not trust the certificate. Click Trust the certificate again, and answer your Mac's password window if it shows one."
+          : "Your computer did not trust the certificate. Click Trust the certificate again, and answer its password window if it shows one.",
       label: "Trusting the local web proxy's certificate",
       ms: 5 * MINUTE,
-      note: "Your Mac may ask for your password in its own window",
+      note: `Your ${os === "darwin" ? "Mac" : "computer"} may ask for your password in its own window`,
     },
   ],
 }

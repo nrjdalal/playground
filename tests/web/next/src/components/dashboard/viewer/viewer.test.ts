@@ -15,6 +15,7 @@ import {
   OpenInNewTab,
   OPENS_IN_TAB,
   pinsBars,
+  savable,
   saveItem,
   tabHref,
   wrapStep,
@@ -115,6 +116,32 @@ describe("Open in new tab opens a blob URL with the Dashboard's origin only for 
       expect(contentType(`3f0e7a52-1c4b-4d2a-9e6f-0000000000a1.${extension}`)).not.toMatch(
         /html|svg|xml|javascript/,
       )
+  })
+})
+
+// Download reads what the page already fetched, so it never offers a file the API said is gone
+describe("what Download saves", () => {
+  const before = {
+    id: "3f0e7a52-1c4b-4d2a-9e6f-0000000000c1.png",
+    kind: "image",
+    name: "b.png",
+  } as const
+  const after = {
+    id: "3f0e7a52-1c4b-4d2a-9e6f-0000000000c2.png",
+    kind: "image",
+    name: "a.png",
+  } as const
+  const pair = { ...before, pair: { after, before } }
+
+  test("a file that is there, whole; one that is gone, nothing", () => {
+    expect(savable(before, { after: false, own: false })).toBe(before)
+    expect(savable(before, { after: false, own: true })).toBeNull()
+  })
+
+  test("a pair, both sides; its before alone once its after is gone; nothing once its before is", () => {
+    expect(savable(pair, { after: false, own: false })).toBe(pair)
+    expect(savable(pair, { after: true, own: false })).toBe(before)
+    expect(savable(pair, { after: false, own: true })).toBeNull()
   })
 })
 
@@ -290,7 +317,7 @@ describe("the viewer's bar", () => {
     }
     const order = [
       at("<DialogTitle className={BAR_NAME}>"),
-      at("<Download item={item} />"),
+      at("<Download item={item} keepRoom />"),
       at("<OpenInNewTab item={item} keepRoom />"),
       at("<SidePanel onClick={() => onSidePanel(item)} />"),
       at('<Hint content="Close" description={null}>'),
