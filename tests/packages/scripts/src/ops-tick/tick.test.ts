@@ -438,41 +438,71 @@ describe("tick", () => {
     expect(resultOf(jobs)).toBe("ok")
   })
 
-  test("the hourly usage line goes out when the week rose 10 points since the last one or a new week began, and 31, 31 and 32% send one", async () => {
-    const ops = scratch()
-    const told = async (hour: number, week: number) => {
-      const { ctx, sent } = fake(ops, at(hour, 3), {
-        ...QUIET_LOAD,
-        "week-marks.py": `acme@example.com: week ${week}% (resets Tue 14:00Z)`,
-      })
+  const usageAt = (ops: string, resetsAt: number) =>
+    writeFileSync(
+      join(ops, "..", "usage.json"),
+      JSON.stringify({ rate_limits: { seven_day: { resets_at: resetsAt } } }),
+    )
+
+  test("the hourly usage line goes out when the week rose 10 points, fell, or is another account's or week's, and 31, 31 and 32% send one", async () => {
+    const ops = join(scratch(), "ops")
+    mkdirSync(ops)
+    usageAt(ops, 1_000_000)
+    const told = async (hour: number, line: string) => {
+      const { ctx, sent } = fake(ops, at(hour, 3), { ...QUIET_LOAD, "week-marks.py": line })
       await beat("tick").run(ctx)
       return sent.length
     }
-    expect([await told(13, 31), await told(14, 31), await told(15, 32)]).toEqual([1, 0, 0])
-    expect(await told(16, 41)).toBe(1)
-    expect(await told(17, 45)).toBe(0)
-    expect(await told(18, 3)).toBe(1)
+    const week = (share: number, account = "acme") =>
+      `${account}@example.com: week ${share}% (resets Tue 14:00Z)`
+    expect([await told(9, week(31)), await told(10, week(31)), await told(11, week(32))]).toEqual([
+      1, 0, 0,
+    ])
+    expect(await told(12, week(41))).toBe(1)
+    expect(await told(13, week(45))).toBe(0)
+    expect(await told(14, week(3))).toBe(1)
+    expect(await told(15, week(5, "spare"))).toBe(1)
+    usageAt(ops, 1_604_800)
+    expect(await told(16, week(6, "spare"))).toBe(1)
+    const other = "guest@example.com: not a factory account; nothing counted"
+    expect([await told(17, other), await told(18, other)]).toEqual([1, 0])
   })
+
+  const roomy = async (ops: string, hour: number, minute: number, load5: number, load1 = 2) => {
+    const { ctx, sent } = fake(ops, at(hour, minute), {
+      "hw.ncpu": "16",
+      "vm.loadavg": `{ ${load1}.00 ${load5}.00 4.00 }`,
+    })
+    await beat("tick").run(ctx)
+    return sent.map((line) => line.text).filter((text) => text.startsWith("room:"))
+  }
 
   test("a room line goes to the builder once load5 has stayed under 8 for 10 minutes, and a second inside 30 minutes is held", async () => {
     const ops = scratch()
-    const room = async (hour: number, minute: number, load5: number) => {
-      const { ctx, sent } = fake(ops, at(hour, minute), {
-        "vm.loadavg": `{ 2.00 ${load5}.00 4.00 }`,
-      })
-      await beat("tick").run(ctx)
-      return sent.map((line) => line.text)
-    }
-    expect(await room(13, 18, 3)).toEqual([])
-    expect(await room(13, 33, 3)).toEqual([
-      "room: load5 3 has stayed under 8 for 15 minutes, so the spawn gate has room for more lanes: start a ready one",
-    ])
-    expect(await room(13, 48, 3)).toEqual([])
-    expect(await room(14, 3, 3)).toHaveLength(1)
-    expect(await room(14, 18, 3)).toEqual([])
-    expect(await room(14, 33, 9)).toEqual([])
-    expect(await room(14, 48, 3)).toEqual([])
-    expect(await room(15, 3, 3)).toHaveLength(1)
+    expect(await roomy(ops, 13, 18, 3)).toEqual([])
+    const [line] = await roomy(ops, 13, 33, 3)
+    expect(line).toBe(
+      "room: load5 3 has stayed under 8 for 15 minutes, and max(load1, load5) 3 leaves 9 under the spawn gate's load line of 12 for a medium start: start ready lanes up to that (recent starts count on top; memory, slots, sessions and usage can still refuse)",
+    )
+    expect(await roomy(ops, 13, 48, 3)).toEqual([])
+    expect(await roomy(ops, 14, 3, 3)).toHaveLength(1)
+    expect(await roomy(ops, 14, 18, 3)).toEqual([])
+    expect(await roomy(ops, 14, 33, 9)).toEqual([])
+    expect(await roomy(ops, 14, 48, 3)).toEqual([])
+    expect(await roomy(ops, 15, 3, 3)).toHaveLength(1)
+  })
+
+  test("no room line while the load the spawn gate reads is at its line, however low load5 is", async () => {
+    const ops = scratch()
+    expect(await roomy(ops, 13, 18, 3, 40)).toEqual([])
+    expect(await roomy(ops, 13, 33, 3, 40)).toEqual([])
+  })
+
+  test("a gap in the readings starts the low-load count again", async () => {
+    const ops = scratch()
+    expect(await roomy(ops, 1, 18, 3)).toEqual([])
+    expect(await roomy(ops, 9, 18, 3)).toEqual([])
+    expect(await roomy(ops, 9, 33, 3)).toHaveLength(1)
   })
 
   test("a quiet run sends nothing and posts no Inbox alert", async () => {
@@ -634,6 +664,29 @@ describe("sweep", () => {
     const cleared = fake(ops, at(14, 7), { "vm.loadavg": "{ 10.00 20.00 20.00 }" })
     await beat("sweep").run(cleared.ctx)
     expect(existsSync(join(ops, "tick", "load-told"))).toBe(false)
+  })
+
+  test("a worker whose boss is felled in the same list goes to the builder", async () => {
+    const ops = scratch()
+    writeFileSync(
+      join(ops, "..", "roster.json"),
+      JSON.stringify({
+        agents: [
+          { name: OLD.builder, status: "working" },
+          { name: OLD.planner, status: "working" },
+          { name: "worker-p", reportsTo: OLD.planner, status: "working" },
+        ],
+      }),
+    )
+    const { ctx, sent } = fake(ops, at(13, 7), {
+      ...QUIET_LOAD,
+      "--sessions": [
+        `/m/scripts/spawn.sh resume ${OLD.planner} /m 1`,
+        "/m/scripts/spawn.sh resume worker-p /m 2",
+      ].join("\n"),
+    })
+    await beat("sweep").run(ctx)
+    expect(sent.find((line) => line.text.includes("worker-p "))?.to).toBe("builder")
   })
 
   test("a worker's felled line goes to the session its row's reportsTo names while that session is live, else to the builder", async () => {
@@ -1269,6 +1322,20 @@ describe("a lead's stale sweep, in the tick", () => {
     const { ctx, sent } = fake(ops, now, quiet)
     await beat("tick").run(ctx)
     expect(sent).toEqual([{ text: line(when), to: OPS.name }])
+  })
+
+  test("a past Builder hold leaves its stale sweep alerting, and the dispatcher hears 30 minutes later", async () => {
+    const ops = scratch()
+    rosterAt(ops, [BUILDER])
+    const now = at(13, 18)
+    writeFileSync(join(ops, "sweep-hold-until-builder"), isoAt(new Date(now.getTime() - 60_000)))
+    const when = sweptAt(ops, BUILDER.name, now, 50)
+    const first = fake(ops, now, quiet)
+    await beat("tick").run(first.ctx)
+    expect(first.sent).toEqual([{ text: line(when), to: BUILDER.name }])
+    const later = fake(ops, at(13, 48), quiet)
+    await beat("tick").run(later.ctx)
+    expect(later.sent).toEqual([{ text: expect.any(String), to: "dispatcher" }])
   })
 
   test("a lead whose file is fresh, or whose row is not live, hears nothing", async () => {
