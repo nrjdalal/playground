@@ -179,6 +179,12 @@ var CARVE_OUTS = {
     files: 1,
     folder: "previews",
     name: /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}\.(?:html|pdf|txt)$/
+  },
+  "wa-media": {
+    bytes: LIMITS.bytes,
+    files: 1,
+    folder: "wa/media",
+    name: /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-[0-9a-f]{8}\.[a-z0-9]{1,8}(?:\.wav)?$/
   }
 };
 
@@ -11047,7 +11053,7 @@ if (false) {}
 // scripts/hooks/no-extensions-write.ts
 var shown = (word) => (word.raw ?? word.value).replaceAll(UNKNOWN, () => "$\u2026").replaceAll(READ, () => "$\u2026");
 var WHY_ROOT = "every guard reads its list and policy.json from there, so a session's write would change what a guard allows.";
-var ROUTE = `${WHY_ROOT} A guard's setting changes through playground settings set or reset <key> --propose, where ops-wa asks the owner on WhatsApp and writes on their yes. A key ops-wa refuses to propose, a masked one included, goes to the owner as an Inbox guard decision (playground ask new), whose Approve sets or resets it. A guard's list changes only by the owner typing the playground command as a ! command in the dispatcher's terminal window, which runs without hooks: tell your lead, and the dispatcher hands the owner the command. A session writes nothing there by hand.`;
+var ROUTE = `${WHY_ROOT} A guard's setting changes through playground settings set or reset <key> --propose, where ops-wa asks the owner on WhatsApp and writes on their yes. A key ops-wa refuses to propose, a masked one included, goes to the owner as an Inbox guard decision (playground ask new), whose Approve sets or resets it. A guard's list changes only by the owner typing the playground command as a ! command in the dispatcher's terminal window, which runs without hooks: tell your lead, and the dispatcher hands the owner the command. A session writes nothing there by hand. When what it names is text of your own script and no file, make the edit with Edit or Write, one real path in each call.`;
 var OWNER_RUNS = new Set(["init", "sync"]);
 var OWNER_RUN = "a step ops-wa runs once the owner says yes";
 var OWNER_RUN_ROUTE = `${WHY_ROOT} Ask for it with playground owner-run ext-init or ext-sync, and --on <peer> for another machine: ops-wa asks the owner on WhatsApp, runs it on their yes and tells them the result. A session runs neither itself and hands the owner no command to type.`;
@@ -11060,7 +11066,7 @@ var hookRemoval = (file, what) => `${file} written with ${what}, ${HOOK_TEXT}`;
 var UNREAD_PATH = "at a path the hook cannot read, so it may be a hook file";
 var UNREAD_PATH_ROUTE = "a hook file may not hold such text. Write the file's path literally, so the hook can see whether it is a hook file.";
 var UNREAD_WORD = "with a word that is missing or that it cannot read";
-var UNREAD_WORD_ROUTE = `write every word of the call literally, a file's path included, with no variable and no substitution, so the hook can read it. A call that then changes what a guard reads stays refused, since ${ROUTE}`;
+var UNREAD_WORD_ROUTE = `write every word of the call literally, a file's path included, with no variable and no substitution, so the hook can read it, and run each call on its own, outside GNU parallel and xargs, which can add words to it. A call that then changes what a guard reads stays refused, since ${ROUTE}`;
 var LINE_TEXT = "which the hook reads as the hook's own text";
 var LINE_ROUTE = "a line that writes a hook file has every text on it read as the hook's, since text can reach a hook by many paths. Run the hook's write as a call of its own, apart from the command that holds that text.";
 var ROUTES = [
@@ -11954,6 +11960,78 @@ function cliCalls(parsed, env) {
   }
   const unique = [...new Set(dirs)];
   return words.flatMap((word, at) => isCli(word, unique) ? [words.slice(at + 1)] : []);
+}
+var PARALLEL = new Set(["env_parallel", "parallel", "sem"]);
+var UNREAD = { quoted: false, value: UNKNOWN };
+var PARALLEL_FLAGS = /^(?:-[jP]\d+%?|-[krtuv]|--(?:bar|bg|dry-run|eta|fg|gnu|group|keep-order|lb|line-buffer|progress|tag|ungroup|verbose|wait|will-cite)|--(?:delay|halt|id|jobs|joblog|max-procs|retries|timeout)=.*)$/;
+var PARALLEL_TAKES = /^(?:-[jP]|--(?:delay|halt|id|jobs|joblog|max-procs|retries|timeout))$/;
+var PARALLEL_CUTS = /^(?:-[aCdLnN]$|-[nNL]\d+$|-[0mX]$|--(?:arg-file|colsep|delimiter|max-args|null)(?:=|$))/;
+var PARALLEL_LISTS = /^:{3,4}\+?$/;
+var PLACEHOLDER = /\{(?:=.*?=|[-+\d./#%]+)\}/g;
+var QUOTED_BY_PARALLEL = /[^\w./:=@%+,~-]/g;
+function parallelLines(name, args) {
+  let at = 0;
+  let cuts = false;
+  let mark = "{}";
+  for (;args[at] && (marked(args[at].value) || args[at].value.startsWith("-")); at++) {
+    const { value } = args[at];
+    const cut = PARALLEL_CUTS.test(value);
+    const takes = value === "-I" || PARALLEL_TAKES.test(value) || cut && /^-(?:[aCdLnN]|-(?!null)[^=]+)$/.test(value);
+    if (value.startsWith("-I"))
+      mark = value.slice(2) || (args[at + 1]?.value ?? "");
+    else if (!takes && !cut && value !== "--" && !PARALLEL_FLAGS.test(value))
+      return;
+    cuts ||= cut;
+    if (takes)
+      at++;
+    if (marked(value) || marked(args[at]?.value ?? ""))
+      return;
+  }
+  if (!mark)
+    return;
+  const words = args.slice(at);
+  const colons = words.findIndex((word) => PARALLEL_LISTS.test(word.value));
+  const call = (colons === -1 ? words : words.slice(0, colons)).map((w) => w.value).join(" ");
+  if (!call)
+    return [];
+  const listed = words[colons]?.value === ":::" ? words.slice(colons + 1) : [];
+  const read = (word) => literal2(word) && !PARALLEL_LISTS.test(word.value) && !/[{\n]/.test(word.value);
+  const inputs = !cuts && listed.length > 0 && listed.every(read) ? listed : [UNREAD];
+  const adds = !call.includes(mark) && (colons !== -1 || name !== "sem");
+  return inputs.map(({ value }) => () => {
+    const input = value.replace(QUOTED_BY_PARALLEL, (c) => c === UNKNOWN ? c : "\\" + c);
+    const line = call.startsWith(mark) ? value + call.slice(mark.length) : call;
+    return line.replaceAll(mark, () => input).replace(PLACEHOLDER, UNKNOWN) + (adds ? " " + input : "");
+  });
+}
+function aliasesOf(args) {
+  const anywhere = args.some((word) => /^[-+][a-zA-Z]*g/.test(word.value));
+  return args.flatMap(({ value }) => {
+    const eq = value.indexOf("=");
+    return eq > 0 && !/^[-+]/.test(value) ? [[value.slice(0, eq), { anywhere, text: value.slice(eq + 1) }]] : [];
+  });
+}
+var aside = (env) => ({ ...env, files: new Map(env.files), vars: new Map(env.vars) });
+function unaliased(words, aliases) {
+  let ways = [{ line: "", open: true, put: false, read: [] }];
+  for (const word of words)
+    ways = ways.flatMap((way) => {
+      tick();
+      const line = way.line && way.line + " ";
+      const typed = word.source ?? word.raw ?? `'${word.value.replaceAll("'", () => "'\\''")}'`;
+      const texts = (word.quoted ? [] : aliases.get(word.value) ?? []).filter((alias) => way.open || alias.anywhere);
+      const read = texts.length > 0 ? [...way.read, word.value] : way.read;
+      return [
+        { ...way, line: line + typed, open: false, read },
+        ...texts.map(({ text }) => ({
+          line: line + text,
+          open: /\s$/.test(text) || text === "" && way.open,
+          put: true,
+          read
+        }))
+      ];
+    });
+  return ways.filter((way) => way.put);
 }
 var IDENTITY = ["CLAUDE_CODE_SESSION_ID", "CLAUDE_CONFIG_DIR", "PLAYGROUND_ROLE"];
 var SETS = /^(?:CLAUDE_CODE_SESSION_ID|CLAUDE_CONFIG_DIR|PLAYGROUND_ROLE)\+?=/;
@@ -13092,7 +13170,7 @@ function cliWrite(words, tuning) {
   if (command === "migrate")
     return "playground migrate, which seeds the lists and settings";
   if (command === "uninstall")
-    return words.some((w) => w.value === "--purge") ? "playground uninstall --purge, which moves the data folder aside" : undefined;
+    return words.some((w) => w.value === "--purge") ? "playground uninstall --purge, which moves the data folder aside" : words.some((w) => marked(w.value)) ? `playground uninstall ${UNREAD_WORD}` : undefined;
   const switches = SWITCHES[command];
   if (!switches)
     return;
@@ -13353,6 +13431,8 @@ async function inspect(raw, environment, rootNames, unknown = false) {
   let lineTexts = [];
   let lineWritten = [];
   let lineLinks = false;
+  const aliases = new Map;
+  let spent = new Set;
   let nearEval;
   let textDepth = 0;
   const varsRead = new WeakMap;
@@ -13368,6 +13448,14 @@ async function inspect(raw, environment, rootNames, unknown = false) {
     });
   };
   const unwritten = (named, cmd, env) => !lineWrites && !named.endsWith(" in its text") && !inRoot(named) && (textDepth > 0 || READERS.has(program(parse3(cmd).name)) || narrow(cmd, env));
+  const cliOnly = async (cmd, parsed, env) => {
+    const { first, name, xargs } = parsed;
+    if (ownFirst(cmd, first) && !PRINTERS.has(name) && reads(parsed, env))
+      return;
+    const write = cliCalls(parsed, env).map((words) => cliWrite(xargs ? [...words, UNREAD] : words, tuning)).find(Boolean);
+    if (write)
+      return refuse(write);
+  };
   const visit = async (cmd, parsed, env) => {
     if (patterns.has(cmd))
       return;
@@ -13667,9 +13755,36 @@ async function inspect(raw, environment, rootNames, unknown = false) {
       ...argWord ? [argWord] : []
     ];
     const calls = reader ? [] : cliCalls(parsed, env);
+    if (!reader && PARALLEL.has(program(name))) {
+      const set = parsed.local.has("PARALLEL") || env.vars.has("PARALLEL");
+      const lines = set ? undefined : parallelLines(program(name), args);
+      const parts = lines ? [] : args.flatMap((word) => word.value.split(/[\s"'`;&|()<>]+/));
+      if (calls.length > 0 && !lines)
+        calls.push([UNREAD]);
+      if (parts.some((value) => value && isCli({ quoted: false, value }, [env.cwd])))
+        calls.push([UNREAD]);
+      for (const line of lines ?? []) {
+        const verdict = await run(lex(line()), aside(env), cliOnly, true);
+        if (verdict)
+          return verdict;
+      }
+    }
     const write = calls.map((words) => cliWrite(xargs?.replace ? words : [...words, ...stdinWords], tuning)).find(Boolean) ?? (calls.some((words) => scoreAsOther(words, cmd, parsed, env)) ? SCORE_AS_OTHER : undefined);
     if (write)
       return refuse(write);
+    if (name === "alias")
+      for (const [key, alias] of aliasesOf(args))
+        aliases.set(key, [...aliases.get(key) ?? [], alias]);
+    else if (first && aliases.size > 0) {
+      const outer = spent;
+      const free = new Map([...aliases].filter(([key]) => !outer.has(key)));
+      for (const { line, read } of unaliased(cmd.words.slice(cmd.words.indexOf(first)), free)) {
+        spent = new Set([...outer, ...read]);
+        const verdict = await run(lex(line, env.known), aside(env), visit, true).finally(() => spent = outer);
+        if (verdict)
+          return verdict;
+      }
+    }
     const vars = !reader && first ? since(varsRead, env.vars, "") : [];
     const unreadEval = name === "eval" && args.find(unreadWord);
     if (unreadEval)

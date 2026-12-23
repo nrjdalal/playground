@@ -23,6 +23,19 @@ describe("prompt suggestions", () => {
   })
 })
 
+// The claude.ai account's skills and plugins grew every first request and no session used one; a session the owner starts by hand keeps them
+describe("claude.ai account skills and plugins", () => {
+  test.each(["syncClaudeAiPlugins", "syncClaudeAiSkills"])(
+    "scripts/factory-settings.json turns %s off",
+    async (key) => {
+      const settings = (await Bun.file(
+        join(root, "scripts", "factory-settings.json"),
+      ).json()) as Record<string, unknown>
+      expect(settings[key]).toBe(false)
+    },
+  )
+})
+
 type Hook = { hooks: { command: string }[]; matcher?: string }
 const preToolUse = async (file: string) =>
   (
@@ -66,6 +79,17 @@ describe("a session cmux restored in a dispatcher checkout keeps the factory's h
       expect(hooks.flatMap((h) => h.hooks.map((x) => x.command)).join("\n")).not.toContain(
         "no-manager-subagent",
       )
+    },
+  )
+
+  // its reader of a Bash call's write stood unused while the matcher named no Bash
+  test.each([join("scripts", "factory-settings.json"), join(".claude", "settings.json")])(
+    "%s runs writing-first on a Bash call",
+    async (file) => {
+      const hook = (await preToolUse(file)).find((h) =>
+        h.hooks.some((x) => x.command.includes("scripts/hooks/bundled/writing-first.js")),
+      )
+      expect(new RegExp(hook?.matcher ?? "").test("Bash")).toBe(true)
     },
   )
 
@@ -142,7 +166,7 @@ test("the factory's settings skip the bypass warning, so a session spawn.sh star
   expect(settings.skipDangerousModePermissionPrompt).toBe(true)
 })
 
-// One 400000 window for every session: spawn.sh gives the sessions it starts the same 400000 window. A session spawn.sh did not start (a restore in this checkout, the owner's own) reads the project settings, so both files carry the default
+// One default 400000 window for every session: spawn.sh gives the sessions it starts the same 400000 window, unless --autocompact names another. A session spawn.sh did not start (a restore in this checkout, the owner's own) reads the project settings, so both files carry the default
 describe("context", () => {
   for (const file of [join("scripts", "factory-settings.json"), join(".claude", "settings.json")])
     test(`${file} compacts at a 400000-token window`, async () => {

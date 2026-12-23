@@ -38,7 +38,7 @@ set -euo pipefail
 #   --harness codex    with the first dispatcher's manager start or its resume alone, on a scratch data folder (PLAYGROUND_DATA_DIR naming one) until phase 3 lifts that, and no --backend, --account, --model or --effort: the session runs in Codex (the codex on PATH), its CODEX_HOME the data folder's codex/, whose config.toml, hooks.json (the factory's guards and the beat) and app-server-daemon/settings.json each launch writes; its hooks always run trusted (--dangerously-bypass-hook-trust), and it fails closed: a session whose SessionStart hook writes no beat within 60 seconds has its pane closed and the start refused, with no new pin, record or roster row (a resume keeps its earlier ones), and a pane herdr will not close is named for you to close; a Codex start also stops when PowerShell is installed (a pwsh or powershell on PATH, or /usr/local/bin/pwsh), which the beat names. The beat names its thread, which takes the session's name through codex app-server's thread/name/set.
 #   --harness claude-code  the default: the session runs in Claude Code.
 #     The harness and backend are recorded at the start in ~/.playground/backends/<name> (claude-code glm, claude-code local, codex openai), and carried on its resume, which also reads a pin of the backend alone: a resume takes no --backend or --harness while a pin stands, and refuses with no pin and none given, or with a pin that reads as none of those.
-#   --model <id>       with any mode but restore, close or read, anywhere among its words: the Claude model, one of models.claude (claude-opus-5-6, claude-opus-5-5, claude-fable-5-2, claude-fable-5-1, claude-sonnet-5-5 and claude-haiku-5-5 by default), else the one a worker brief's Class: line names, else models.default (claude-opus-5-6); never on GLM or the local model, which map every model themselves, and a reviewer or a tester runs on models.checker (claude-opus-5-6) alone, so restore leaves its record's --model out. A resume whose own record names a model models.claude no longer lists runs on models.default and prints one line naming both. No backend pin records it: a resume by hand takes it afresh, so one with no --model runs on models.default.
+#   --model <id>       with any mode but restore, close or read, anywhere among its words: the Claude model, one of models.claude (claude-opus-5-6, claude-opus-5-5, claude-fable-5-2, claude-fable-5-1, claude-sonnet-5-6, claude-sonnet-5-5 and claude-haiku-5-5 by default), else the one a worker brief's Class: line names, else models.default (claude-opus-5-6); never on GLM or the local model, which map every model themselves, and a reviewer or a tester runs on models.checker (claude-opus-5-6) alone, so restore leaves its record's --model out. A resume whose own record names a model models.claude no longer lists runs on models.default and prints one line naming both. No backend pin records it: a resume by hand takes it afresh, so one with no --model runs on models.default.
 #   --effort <level>   with any mode but restore, close or read, anywhere among its words: the session's effort, one of low, medium, high, xhigh or max, by default the one a worker brief's Class: line gives, else high; the resume record keeps one other than high, so a restore runs at the same effort, and a resume with none runs at high.
 #   --autocompact <size>  with a worker's, a reviewer's or a tester's start or resume alone, anywhere among its words, and not on a local model: Claude Code's own --autocompact, the tokens this one session's context fills to before it compacts, 100k or more (200k or 200000), in place of context.window; no record keeps it, so a restore or a resume without it runs in context.window
 #   --title "<title>"  with worker or a reviewer's or tester's column, anywhere among its words: the plain title the sidebar reads the session by, up to 40 characters; a worker needs one, and a checker with none takes "Review: " or "Test: " before its worker's roster title
@@ -218,12 +218,12 @@ restore_waits() {
   [[ $line =~ $wait_re ]] && ! [[ $line =~ $fault_re ]]
 }
 
-# The live sessions: a registry file whose pid is alive with the start time the file records, in the form it records it, as the Dashboard reads them, but for a `claude -p` run (entrypoint sdk-cli), which holds no name. It prints a line, tab-separated pid, session id, folder and process start ("-" for a field the file lacks), for each live session named $1, the lowest pid first.
+# The live sessions: a registry file whose pid is alive with the start time the file records, in the form it records it, as the Dashboard reads them, but for a `claude -p` run (entrypoint sdk-cli), which holds no name. It prints a line, tab-separated pid, session id, folder and process start ("-" for a field the file lacks), for each live session named $1, the lowest pid first; with a folder in $2, for each one of another name whose folder is in it, its name last.
 live_holders() {
-  python3 - "$REGISTRY" "$1" "$REPO" <<'PY'
+  python3 - "$REGISTRY" "$1" "$REPO" "${2:-}" <<'PY'
 import json, os, subprocess, sys
 
-folder, wanted, repo = sys.argv[1:4]
+folder, wanted, repo, inside = sys.argv[1:5]
 entries = {}
 # Claude Code makes its sessions folder with its first session, so a Mac that never ran one holds no live session.
 try:
@@ -278,8 +278,15 @@ for pid, data in sorted(entries.items()):
     now = ticks(pid) if isinstance(start, str) and start.isascii() and start.isdigit() else starts.get(pid)
     if now is None or (isinstance(start, str) and " ".join(start.split()) != now):
         continue
-    if data.get("name") == wanted and data.get("entrypoint") != "sdk-cli":
-        print(pid, field(data.get("sessionId")), field(data.get("cwd")), now, sep="\t")
+    if data.get("entrypoint") == "sdk-cli":
+        continue
+    line = [pid, field(data.get("sessionId")), field(data.get("cwd")), now]
+    if inside:
+        cwd = data.get("cwd")
+        if data.get("name") != wanted and isinstance(cwd, str) and (os.path.realpath(cwd) + "/").startswith(os.path.realpath(inside) + "/"):
+            print(*line, field(data.get("name")), sep="\t")
+    elif data.get("name") == wanted:
+        print(*line, sep="\t")
 PY
 }
 # The capacity gate, whose gates and rules playbook's SPAWN.md, Capacity gate, holds in order; python exits 0 printing a past line for each skip and then ok, or the refusal for refuse() to print.
@@ -1871,6 +1878,19 @@ case "$MODE" in
       t=$(ls -t "$PROJECTS"/*/"$SESSION.jsonl" 2>/dev/null | head -1) || true
       [ -z "$t" ] || found=1
     fi
+    # EnterWorktree moves a session's transcript to the worktree's project folder while its record still names the main checkout, so it resumes in that worktree, found by folder name alone among the ones git lists, unless another live session runs there.
+    trees=
+    if [ -n "$t" ] && [ "$(cd -P "$DIR" 2>/dev/null && pwd -P)" = "$MAIN" ] && [ "$(dirname "$t")" != "$(project_of "$MAIN")" ]; then
+      trees=$(git -C "$MAIN" worktree list --porcelain | sed -n 's/^worktree //p') || trees=
+      while IFS= read -r entered; do
+        [[ $entered == "$MAIN/.claude/worktrees/"* && -d $entered && $(project_of "$entered") == "$(dirname "$t")" ]] || continue
+        other=$(live_holders "$NAME" "$entered") || refuse "it cannot read the live sessions in $REGISTRY"
+        [ -z "$other" ] || refuse "its transcript moved to the worktree $entered, where $(cut -f 5 <<<"$other" | paste -sd , -) runs now, so a resume there would put two sessions in one worktree: close that one first, then resume $NAME again"
+        echo "spawn.sh: $NAME resumes in $entered, the worktree its transcript moved to, not in the main checkout" >&2
+        DIR=$entered
+        break
+      done <<<"$trees"
+    fi
     # Only a refusal reads the whole transcript, since a long one takes seconds and herdr gives up on a restore at 10s.
     trail() {
       if [ -n "$found" ]; then
@@ -1913,7 +1933,11 @@ case "$MODE" in
       if [ -z "$started" ]; then
         trail
         back="resume it in ${ran:-the folder it ran in}"
-        [ -z "$ran" ] || [ -d "$ran" ] || back=$(way_back "$ran")
+        if [ -n "$ran" ] && [ ! -d "$ran" ]; then
+          back=$(way_back "$ran")
+        elif [ -n "$trees" ] && [ "$(dirname "$ran")" = "$MAIN/.claude/worktrees" ] && ! grep -qxF -- "$ran" <<<"$trees"; then
+          back+=", which git lists as no worktree of this checkout"
+        fi
         refuse "$DIR is the main checkout, and $NAME ran in ${ran:-another folder}: $back"
       fi
     fi
@@ -2411,6 +2435,9 @@ PY
     CARRY="${CARRY}GH_CONFIG_DIR=$(printf %q "$DATA/gh-reviewer") "
   fi
 fi
+# Claude Code reads the alias sonnet, a helper's from the factory settings, as its own default, so a Claude start names models.claude's first Sonnet; GLM and the local model map it themselves below.
+SONNET=
+if [ -z "$OFF_CLAUDE" ] && [ "$HARNESS" != codex ]; then SONNET=$(printf '%s\n' $CLAUDE_MODELS | grep -m1 '^claude-sonnet-' || true); fi
 LAUNCH="env ${UNSET}${CARRY}PLAYGROUND_ROLE=$ROLE claude"
 # Single quotes keep the lookup as text, so the pane's own shell reads the token, never into an argv, this script's output or the roster; the pane stops on an empty one before claude runs.
 [ -n "$ACCOUNT" ] && LAUNCH='tk="$(security find-generic-password -s '"$KEYCHAIN"' -a '"$ACCOUNT"' -w)" || exit 1; [ -n "$tk" ] || { echo "The '"$KEYCHAIN"' item for '"$ACCOUNT"' holds an empty token; save it again with security add-generic-password -s '"$KEYCHAIN"' -a '"$ACCOUNT"' -w, then respawn." >&2; exit 1; }; CLAUDE_CODE_OAUTH_TOKEN="$tk" '"$LAUNCH"
@@ -2423,7 +2450,7 @@ MODEL=${CLAUDE_MODEL:-$DEFAULT_MODEL}
 case "$ROLE" in reviewer | tester) MODEL=$CHECKER_MODEL ;; esac
 GLM_MODEL="'$GLM_ID[1m]'"
 if [ "$BACKEND" = glm ]; then
-  # Every model Claude Code asks for (a subagent's, the small fast one) goes to GLM, so nothing falls back to a Claude login. Flash carries 3x the plan's quota of glm-5.3 (Z.ai), and the Max plan's 28k credits per 5h burned to empty in one morning on glm-5.3 (16 Oct), so flash it is. The [1m] suffix gives Claude Code GLM's 1M window: without it Claude Code takes an unknown model's small default, and a session that loads the factory's rules compacts over and over (16 Oct). It compacts in the factory's one window, as a Claude session does (below). Claude Code turns tool search off for a base URL that is not Anthropic's, so every MCP tool's schema would load at start, 230k on this machine (measured, 16 Oct); ENABLE_TOOL_SEARCH=true defers them again, to 58k at start, and GLM loads and calls a deferred tool (measured). The quotes keep zsh from reading the brackets as a glob.
+  # Every model Claude Code asks for (a subagent's, the small fast one) goes to GLM, so nothing falls back to a Claude login. Flash carries 3x the plan's quota of glm-5.3 (Z.ai), and the Max plan's 28k credits per 5h burned to empty in one morning on glm-5.3 (16 Oct), so flash it is. The [1m] suffix gives Claude Code GLM's 1M window: without it Claude Code takes an unknown model's small default, and a session that loads the factory's rules compacts over and over (16 Oct). It compacts by default in the factory's one window, as a Claude session does (below). Claude Code turns tool search off for a base URL that is not Anthropic's, so every MCP tool's schema would load at start, 230k on this machine (measured, 16 Oct); ENABLE_TOOL_SEARCH=true defers them again, to 58k at start, and GLM loads and calls a deferred tool (measured). The quotes keep zsh from reading the brackets as a glob.
   LAUNCH='tk="$(security find-generic-password -s '"$GLM_KEYCHAIN"' -a '"$GLM_ACCOUNT"' -w)" || exit 1; [ -n "$tk" ] || { echo "The '"$GLM_KEYCHAIN"' item for '"$GLM_ACCOUNT"' holds an empty token; save it again with playground accounts add --provider glm --label '"$GLM_ACCOUNT"', then respawn." >&2; exit 1; }; ANTHROPIC_BASE_URL=https://api.z.ai/api/anthropic ANTHROPIC_AUTH_TOKEN="$tk" ANTHROPIC_DEFAULT_OPUS_MODEL='"$GLM_MODEL"' ANTHROPIC_DEFAULT_SONNET_MODEL='"$GLM_MODEL"' ANTHROPIC_DEFAULT_HAIKU_MODEL='"$GLM_ID"' ENABLE_TOOL_SEARCH=true '"$LAUNCH"
   MODEL=$GLM_MODEL
 fi
@@ -2695,7 +2722,7 @@ COMMAND="($COMMAND)"
 if [ -n "$SSH_HOST" ]; then
   SSH_OPTS="-i $(printf %q "$SSH_KEY") -o IdentitiesOnly=yes -o BatchMode=yes"
   COPY="tar -cf - -C $(printf %q "$(dirname "$SETTINGS")") $(printf %q "$(basename "$SETTINGS")") -C $(printf %q "$(dirname "$PLUGIN")") $(printf %q "$(basename "$PLUGIN")") -C $(printf %q "$(dirname "$DATA/$BRIEF")") $(printf %q "$(basename "$BRIEF")")"
-  ON_REMOTE="cd $(printf %q "$OWN") && export TMPDIR=$(printf %q "$REMOTE") PLAYGROUND_REPO=$(printf %q "$MAIN") PATH=\"\$HOME/.bun/bin:\$PATH\" && $COMMAND"
+  ON_REMOTE="cd $(printf %q "$OWN") && export TMPDIR=$(printf %q "$REMOTE") PLAYGROUND_REPO=$(printf %q "$MAIN") ${SONNET:+ANTHROPIC_DEFAULT_SONNET_MODEL=$SONNET }PATH=\"\$HOME/.bun/bin:\$PATH\" && $COMMAND"
   COMMAND="$COPY | ssh $SSH_OPTS $SSH_HOST 'mkdir -m 700 $REMOTE && tar -xf - -C $REMOTE' || exit 1"$'\n'"exec ssh $SSH_OPTS -tt $SSH_HOST $(printf %q "$ON_REMOTE")"
 fi
 
@@ -2723,6 +2750,7 @@ if [ "$RUNTIME" = herdr ]; then
   fi
   [ "$MODE" = resume ] && HEAD_LINES+="date -u +%FT%TZ >> $(printf %q "$RESUME_DIR/$NAME.ran")"$'\n'
 fi
+[ -z "$SONNET" ] || HEAD_LINES+="export ANTHROPIC_DEFAULT_SONNET_MODEL=$SONNET"$'\n'
 (umask 077 && printf 'rm -f -- "$0"\n%sexport PLAYGROUND_SKILLS=%q\nexport PLAYGROUND_REPO=%q\n%s' "$HEAD_LINES" "$PLUGIN_AT/skills" "$MAIN" "$COMMAND" > "$LAUNCH_FILE" && chmod 700 "$LAUNCH_FILE") ||
   refuse "it cannot write $LAUNCH_FILE"
 

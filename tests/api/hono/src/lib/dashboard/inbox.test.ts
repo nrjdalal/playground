@@ -2535,6 +2535,25 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
     expect(await store.attachmentDownloadName(db, lone)).toBe("Weekly plan, final.html")
   })
 
+  test("a repeat update compares its files by name alone, whatever their ids and hashes (#4280)", async () => {
+    const update = (id: string, sha256?: string) => ({
+      from: "ops",
+      kind: "update",
+      preview: {
+        attachments: [{ id, kind: "image", name: "a.png", ...(sha256 && { sha256 }) }],
+        outcome: "finding",
+      },
+      title: "Files by name",
+    })
+    const id = (n: number) => `3f0e7a52-1c4b-4d2a-9e6f-00000000e00${n}.png`
+    const first = await post(update(id(1)))
+    for (const hash of ["a", "b"])
+      expect(await store.postOrEdit(db, update(id(2), hash.repeat(64)))).toMatchObject({
+        item: { id: first.id },
+        unchanged: true,
+      })
+  })
+
   test("a card's text past 4000 characters posts, edits and reads back whole (#2970)", async () => {
     const long = "The ledger lists every open ticket with its owner and its age. ".repeat(80).trim()
     expect(long.length).toBeGreaterThan(4000)
