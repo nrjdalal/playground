@@ -13,7 +13,6 @@ import {
 } from "@remixicon/react"
 import { type User } from "better-auth/types"
 import Link from "next/link"
-import { useRouter } from "next/navigation"
 import { type ReactNode, useState } from "react"
 
 import { SidebarDropdownMenu } from "@/components/shell/sidebar-dropdown-menu"
@@ -89,7 +88,6 @@ export function UserMenuItems({
   logOut?: boolean
   update?: MenuUpdate | null
 }) {
-  const router = useRouter()
   const [signingOut, setSigningOut] = useState(false)
   // The user menu is shared, so the cross-link points at the other workspace: dashboard -> console, console -> dashboard.
   const crossLink =
@@ -152,7 +150,7 @@ export function UserMenuItems({
             setSigningOut(true)
             try {
               await authClient.signOut()
-              router.push("/")
+              window.location.assign("/")
             } catch {
               toast.add({ title: "Failed to sign out. Please try again.", type: "error" })
               setSigningOut(false)
