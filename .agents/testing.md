@@ -211,6 +211,7 @@ The install runs on this host's OS, since `installEnv` sets no `INSTALL_OS` and 
 The box's PATH (`boxPath`) carries this host's uv, linked alone into the box's `tools` folder, so install.sh's uv step downloads nothing on Linux, as `/opt/homebrew/bin` gives it on a Mac; a `curl` stand-in logs each URL to calls.log, so a download shows there.
 The box is `makeBox`'s scratch folder `/tmp/pg-gate-<sha7>-<random>`, made in another parent folder with `--box <parent dir>`.
 Before the install it checks that the box's zsh, plain and login, finds every stand-in in the box's stubs folder, and stops with exit 2 naming each one it finds elsewhere, so no job the box starts reaches a real binary.
+A machine with no zsh on its `PATH` stops the gate with exit 2 naming zsh, before any wait or run slot and with no verdict posted.
 Its claude runs a scripted session (`claude.ts`) for each launch spawn.sh makes: the dispatcher hands the typed task to the builder, the builder to a worker, and the worker runs `gh pr create`, calling no model.
 The ops-usage job reads made-up usage windows from the box (`PLAYGROUND_USAGE_API`), so Usage shows a reading on a made-up login, once the installed sha's `scripts/ops/usage/run.py` reads that variable.
 That login sits where the box's `security` reads it (`plantLogin` in `cli.ts`): the stand-in's Keychain file on a Mac, and on Linux Claude's `~/.claude/.credentials.json`, since install links Playground's own `security` (`packages/scripts/src/security/cli.ts`) first on PATH there.
