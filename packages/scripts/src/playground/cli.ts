@@ -592,6 +592,13 @@ const migrateMachine = async (words: string[]): Promise<number> => {
   return runMigrate(words, dataDir(), join(configDirOf(), "skills"), homedir(), console.log)
 }
 
+// playground plan: the plan file's edits (plan-lanes.ts), loaded only for this command.
+const planLanes = async (words: string[]): Promise<number> => {
+  const { code, line } = (await import("./plan-lanes")).runPlan(words)
+  ;(code === 0 ? console.log : console.error)(line)
+  return code
+}
+
 const args = process.argv.slice(2)
 const [command, ...rest] = args
 // migrate is the switch that seeds the names, so it runs on whatever settings the machine holds.
@@ -701,7 +708,9 @@ const code =
                                                                 ).runModel(rest)
                                                               : command === "owner-run"
                                                                 ? await ownerRun(rest)
-                                                                : fail(
-                                                                    `no command ${command}; playground --help lists them`,
-                                                                  )
+                                                                : command === "plan"
+                                                                  ? await planLanes(rest)
+                                                                  : fail(
+                                                                      `no command ${command}; playground --help lists them`,
+                                                                    )
 process.exit(code)
