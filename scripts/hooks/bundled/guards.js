@@ -19884,9 +19884,13 @@ var turnsOn = (name, inverted) => optionName(name) === (inverted ? "noallexport"
 var holdsName = (word) => /(?<![\w./]|[\w./]-)allexport(?![\w./-])/i.test(word);
 var attached = (word) => !/^[\w-]+$/.test(word) && holdsName(word);
 var keyTurnsOn = (name, value) => value !== "off" && turnsOn(name, false) || value !== "on" && turnsOn(name, true);
+var clusterTurnsOn = (word, next = "") => {
+  const [, sign, rest] = /^([-+])[A-Za-z0-9]*?o(.*)$/.exec(word) ?? [];
+  const names = /^.[A-Za-z0-9]*o$/.test(word) ? [rest, next] : [rest];
+  return !!sign && names.some((name) => turnsOn(name, sign === "+") || attached(name));
+};
 var namesMode = (bare) => {
   let verb;
-  let sign;
   let list = false;
   const words = bare.match(/[^\s;&|()]+|[;&|()]/g) ?? [];
   for (const [k, word] of words.entries()) {
@@ -19900,28 +19904,19 @@ var namesMode = (bare) => {
     if (/^options\+?=$/.test(word) || word === "options" && words[k - 1] === "-A")
       list = true;
     if (/^[;&|()]$/.test(word))
-      verb = sign = undefined;
-    else if (sign) {
-      if (turnsOn(word, sign === "+") || attached(word))
-        return true;
-      sign = undefined;
-    } else if (verb) {
+      verb = undefined;
+    else if (verb) {
       if (turnsOn(word, verb === "unsetopt") || attached(word))
         return true;
     } else if (word === "setopt" || word === "unsetopt")
       verb = word;
-    else if (/^[-+][A-Za-z0-9]*o$/.test(word))
-      sign = word[0];
     else if (word.startsWith("--") && turnsOn(word.slice(2), false))
       return true;
-    else if (/^[-+][A-Za-z0-9]*?o./.test(word) && [...word.matchAll(/o/g)].some(({ index }) => {
-      const name = word.slice(index + 1);
-      return turnsOn(name, word[0] === "+") || attached(name);
-    }))
+    else if (clusterTurnsOn(word, words[k + 1]))
       return true;
     else if (/^SHELLOPTS=/i.test(word) && word.slice(10).split(/[:,]/).some((name) => turnsOn(name, false)))
       return true;
-    else if (holdsName(word))
+    else if (holdsName(word) && !/^\+[A-Za-z]*o$/.test(words[k - 1] ?? ""))
       return true;
   }
   return false;

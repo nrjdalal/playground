@@ -573,7 +573,24 @@ describe("the export-everything mode's word inside a name is no mode", () => {
       "the mode's name in a command after an options list",
       "options+=(beep on); echo all_export; ((LEFTHOOK=0)); git commit -m x",
     ],
+    [
+      "the mode's name in a command after an options list and a &",
+      "options+=(beep on) & echo all_export; ((LEFTHOOK=0)); git commit -m x",
+    ],
+    [
+      "the mode's name in a command after an options list and a |",
+      "options+=(beep on) | echo all_export; ((LEFTHOOK=0)); git commit -m x",
+    ],
+    [
+      "a program's output named by the negated name attached to -o",
+      "cc -ono_all_export a.c; ((LEFTHOOK=0)); git commit -m x",
+    ],
+    [
+      "an everyday cluster ending in o ahead of a command on the next line",
+      'ls -lo\necho "$x"; git commit -m x',
+    ],
     ["an everyday cluster ending in o", 'set -euo pipefail; echo "$x"; git commit -m x'],
+    ["an everyday cluster holding a digit", 'ls -1o\necho "$x"; git commit -m x'],
     [
       "a commit whose message says options ahead of the mode's name",
       'git commit -m "fix: options keys such as all_export read the same, lefthook too"',

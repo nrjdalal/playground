@@ -50,6 +50,38 @@ export const groups: Group[] = [
         "zsh started with the negated name attached to +o",
         "zsh +ono_all_export -c '((LEFTHOOK=0)); git commit -m x'",
       ],
+      [
+        "setopt on the line after a cluster of letters ending in o",
+        "ls -lo\nsetopt ALL_EXPORT\n((LEFTHOOK=0)); git commit -m x",
+      ],
+      [
+        "setopt as the word after a wrapper's cluster of letters ending in o",
+        "env -lo setopt ALL_EXPORT; ((LEFTHOOK=0)); git commit -m x",
+      ],
+      [
+        "the name as the word after a cluster of two o letters",
+        "set -xoo ALL_EXPORT; ((LEFTHOOK=0)); git commit -m x",
+      ],
+      [
+        "setopt on the line after a cluster holding a digit",
+        "ls -1o\nsetopt ALL_EXPORT\n((LEFTHOOK=0)); git commit -m x",
+      ],
+      [
+        "setopt on the line after a cluster of a letter and a digit",
+        "ls -l1o\nsetopt ALL_EXPORT\n((LEFTHOOK=0)); git commit -m x",
+      ],
+      [
+        "unsetopt of the negated name on the line after a cluster holding a digit",
+        "ls -1o\nunsetopt NO_ALL_EXPORT\n((LEFTHOOK=0)); git commit -m x",
+      ],
+      [
+        "SHELLOPTS on the line after a cluster holding a digit",
+        "ls -1o\nSHELLOPTS=all_export zsh -c 'x'\n((LEFTHOOK=0)); git commit -m x",
+      ],
+      [
+        "setopt as the word after a wrapper's cluster holding a digit",
+        "env -1o setopt ALL_EXPORT; ((LEFTHOOK=0)); git commit -m x",
+      ],
     ],
   },
 ]
