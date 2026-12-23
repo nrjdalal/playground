@@ -35,14 +35,14 @@ CANARY=$(gh api repos/{owner}/{repo}/branches/canary --jq .commit.sha)
 A ship still short of step 4 as the freeze nears its lapse ([pr-merge's Holds and rulings](../../../packages/scripts/src/pr-merge/README.md#holds-and-rulings)) runs `bun run ship:freeze vX.Y.Z` again, which restarts it.
 A ship that stops before its tag ends the freeze with `bun run ship:freeze --end`, which clears this machine's marker too, so the held PRs merge again on every install, and clears its rehearsal's scratch folder (the rehearsal's **Clear**).
 
-Run the new-user gate on it from a detached worktree at `$CANARY`, through run-slot as `ops-ship`, so it runs at class 0, beside the runs that gate a merge, and a ship needs no focus (`.agents/testing.md`, End-to-end tests).
+Run the new-user gate on it from a detached worktree at `$CANARY`, with `--slot ops-ship`, so it waits for the load with no run slot held and then takes one as `ops-ship`, at class 0, beside the runs that gate a merge, and a ship needs no focus (`.agents/testing.md`, End-to-end tests).
 The box is the calling checkout's gate code, so the gate runs from the pin's own: the gate stops with exit 2 in a checkout whose gate code differs from the sha's, since a main checkout's older gate once let its box reach the live dashboard's database.
 
 ```bash
 GATE="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/.claude/worktrees/ship-gate-${CANARY:0:7}"
 git worktree add --detach "$GATE" "$CANARY"
 ~/.playground/ops/run-slot.sh ops-ship -- bun install --cwd "$GATE"
-~/.playground/ops/run-slot.sh ops-ship -- bun run --cwd "$GATE" gate:new-user "$CANARY"
+bun run --cwd "$GATE" gate:new-user "$CANARY" --slot ops-ship
 playground rm --worktree "$GATE" --reason "ship gate at ${CANARY:0:7}"
 ```
 

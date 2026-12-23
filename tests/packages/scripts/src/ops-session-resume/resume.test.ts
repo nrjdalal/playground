@@ -9,6 +9,8 @@ import {
   type SessionState,
   sessionStateDir,
 } from "../../../../../packages/config/src/session-state"
+import { modelHeldPorts } from "../../../../../packages/scripts/src/leases/cli"
+import { release, take } from "../../../../../packages/scripts/src/leases/table"
 import {
   continuesItself,
   CYCLE_SECONDS,
@@ -23,8 +25,11 @@ import {
   localBusyOn,
   liveSessions,
   lostTurn,
+  modelDownOn,
   opsDirOf,
   primaryDispatcher,
+  REFUSED,
+  refusedAlert,
   RESTART_GRACE_MS,
   restartLine,
   resumeLine,
@@ -582,6 +587,188 @@ describe("a turn that ended on an API error (#1637)", () => {
     expect((await sent()).map(([to]) => to)).toEqual(["k3m9px-worker"])
   })
 
+  // PG-4141: a row for each state a failed turn can meet; a session wrongly skipped is worse than a line too many.
+  describe("a session that cannot use a carry-on line", () => {
+    const roster = (config: string, text: string) =>
+      writeFileSync(join(config, "playground", "roster.json"), text)
+    const rowed = (status: string) =>
+      JSON.stringify({ agents: [{ kind: "worker", name: named.a, status }] })
+    const LINE = [named.a, failedLine("server_error", false)]
+
+    test.each(["paused", "parked"])(
+      "a %s row gets neither line nor alert, and its line once it works again",
+      async (status) => {
+        const { config, sent } = setup(["a"])
+        roster(config, rowed(status))
+        expect(await run(config, 1)).toEqual({ result: "ok", resumed: 0 })
+        expect(await run(config, 2)).toEqual({ result: "ok", resumed: 0 })
+        roster(config, rowed("working"))
+        expect(await run(config, 3)).toEqual({ result: "ok", resumed: 1 })
+        expect(await sent()).toEqual([LINE])
+      },
+    )
+
+    test("a row paused after its line went raises no alert", async () => {
+      const { config, fail, sent } = setup(["a"])
+      expect(await run(config, 1)).toEqual({ result: "ok", resumed: 1 })
+      roster(config, rowed("paused"))
+      expect(await run(config, 2)).toEqual({ result: "ok", resumed: 0 })
+      fail("a", pass(3))
+      expect(await run(config, 4)).toEqual({ result: "ok", resumed: 0 })
+      expect(await sent()).toEqual([LINE])
+    })
+
+    test.each([
+      ["a working row", rowed("working")],
+      ["a starting row", rowed("starting")],
+      ["a waiting row", rowed("waiting")],
+      ["an ended row whose session is still live", rowed("ended")],
+      ["a row with no status", JSON.stringify({ agents: [{ name: named.a }] })],
+      ["a name the roster does not hold", JSON.stringify({ agents: [] })],
+      ["a roster that does not read", "{"],
+    ])("%s still gets its line", async (_, text) => {
+      const { config, sent } = setup(["a"])
+      roster(config, text)
+      expect(await run(config, 1)).toEqual({ result: "ok", resumed: 1 })
+      expect(await sent()).toEqual([LINE])
+    })
+
+    test("a session whose model is down gets neither line nor alert, another its line, and its own once the model is back", async () => {
+      const { config, sent } = setup(["a", "b"])
+      const down = (n: number, names: string[]) =>
+        cycle({
+          configDir: config,
+          live: async () => new Map(Object.entries(named).map(([id, name]) => [id, { name }])),
+          modelDown: async (session) => names.includes(session.name),
+          now: pass(n),
+        })
+      expect(await down(1, [named.a])).toEqual({ result: "ok", resumed: 1 })
+      expect(await sent()).toEqual([[OLD.builder, failedLine("server_error", false)]])
+      await down(2, [named.a])
+      expect((await sent()).some(([to]) => to === named.a)).toBe(false)
+      await down(3, [])
+      expect((await sent()).at(-1)).toEqual(LINE)
+    })
+
+    test("a login stop and a usage stop get no failed-turn line", async () => {
+      const { config, sent, states } = setup(["a", "b"])
+      const login: SessionState = { ...failed("a"), reason: "login", state: "stuck" }
+      writeFileSync(join(states, "a.json"), JSON.stringify(login))
+      writeFileSync(join(states, "b.json"), JSON.stringify(limited("b", null)))
+      for (const n of [1, 2, 3]) expect(await run(config, n)).toEqual({ result: "ok", resumed: 0 })
+      expect(await sent()).toEqual([])
+    })
+  })
+
+  // PG-4231: an organisation's refusal (REFUSED) stops every turn until the account changes, so a carry-on line only fails again
+  describe("a session its organisation refused", () => {
+    const at = (n: number) => pass(n).toISOString()
+    const record = (over: Partial<SessionState> = {}): SessionState => ({
+      ...failed("a"),
+      reason: REFUSED,
+      ...over,
+    })
+    const alerts = (over: Partial<SessionState> = {}) => {
+      const text = refusedAlert(named.a, record(over))
+      return [
+        ["m4n7pq-builder", text],
+        [OLD.dispatcher, text],
+      ]
+    }
+    const refusal = () => {
+      const { config, sent, states } = setup([])
+      const write = (over: Partial<SessionState> = {}) =>
+        writeFileSync(join(states, "a.json"), JSON.stringify(record(over)))
+      write()
+      return { config, sent, write }
+    }
+
+    test("gets no carry-on line, and its lead and the dispatcher one alert on the first pass", async () => {
+      const { config, sent } = refusal()
+      expect(await run(config, 1)).toEqual({ result: "ok", resumed: 2 })
+      expect(await run(config, 2)).toEqual({ result: "ok", resumed: 0 })
+      expect(await run(config, 90)).toEqual({ result: "ok", resumed: 0 })
+      expect(await sent()).toEqual(alerts())
+    })
+
+    test("the alert names the refusal and says a carry-on line does not fix it", () => {
+      const text = refusedAlert(named.a, record())
+      expect(text).toStartWith("k3m9px-worker stopped at 2026-10-22T12:10:51Z")
+      expect(text).toContain(REFUSED)
+      expect(text).toContain("a carry-on line does not fix that")
+    })
+
+    test("a new refusal, with the session's turn working between, sends no second alert", async () => {
+      const { config, sent, write } = refusal()
+      await run(config, 1)
+      write({ at: at(2), event: "UserPromptSubmit", reason: undefined, state: "working" })
+      await run(config, 3)
+      write({ at: at(4), event: "PermissionRequest", reason: "permission", state: "stuck" })
+      await run(config, 5)
+      write({ at: at(60) })
+      await run(config, 61)
+      expect(await sent()).toEqual(alerts())
+    })
+
+    test.each([
+      ["a clean turn", { event: "Stop", reason: undefined, state: "idle" }],
+      [
+        "a clean turn whose idle notice replaced its Stop",
+        { event: "Notification", reason: undefined, state: "idle" },
+      ],
+      ["a turn that ended on another error", { reason: "server_error" }],
+      ["a turn that ended at a usage limit", { reason: "rate_limit", state: "usage-limit" }],
+    ] as const)("after %s, a new refusal is told again", async (_, over) => {
+      const { config, sent, write } = refusal()
+      await run(config, 1)
+      write({ ...over, at: at(2) })
+      await run(config, 3)
+      write({ at: at(4) })
+      await run(config, 5)
+      const told = (await sent()).filter(([, text]) => text!.includes(REFUSED))
+      expect(told).toEqual([...alerts(), ...alerts({ at: at(4) })])
+    })
+
+    test("a turn that then fails for another reason gets its carry-on line", async () => {
+      const { config, sent, write } = refusal()
+      await run(config, 1)
+      write({ at: at(2), reason: "server_error" })
+      await run(config, 3)
+      expect(await sent()).toEqual([
+        ...alerts(),
+        ["k3m9px-worker", failedLine("server_error", false)],
+      ])
+    })
+
+    test("a session the account move just resumed is told only once its resume's first prompt had 2 minutes to land", async () => {
+      const { config, sent } = refusal()
+      const moved = (n: number) =>
+        cycle({
+          configDir: config,
+          live: async () => new Map([["a", { name: named.a, startedAt: pass(1).getTime() }]]),
+          now: pass(n),
+        })
+      expect(await moved(1)).toEqual({ result: "ok", resumed: 0 })
+      expect(await moved(2)).toEqual({ result: "ok", resumed: 0 })
+      expect(await moved(3)).toEqual({ result: "ok", resumed: 2 })
+      expect(await sent()).toEqual(alerts())
+    })
+
+    test("a paused session gets no alert until it works again", async () => {
+      const { config, sent } = refusal()
+      const row = (status: string) =>
+        writeFileSync(
+          join(config, "playground", "roster.json"),
+          JSON.stringify({ agents: [{ kind: "worker", name: named.a, status }] }),
+        )
+      row("paused")
+      expect(await run(config, 1)).toEqual({ result: "ok", resumed: 0 })
+      row("working")
+      expect(await run(config, 2)).toEqual({ result: "ok", resumed: 2 })
+      expect((await sent()).map(([, text]) => text)).toEqual(alerts().map(([, text]) => text))
+    })
+  })
+
   test("the line asks the session to redo its step, and the alert names the session, the reason and how long it has stood", () => {
     expect(failedLine("server_error", false)).toBe(
       "Your last turn ended on an API error (server_error). Carry on with your task from where you stopped: redo the step that failed.",
@@ -964,5 +1151,54 @@ describe("localBusyOn", () => {
     const { metrics } = asked(undefined)
     expect(await localBusyOn("claude-code local\n", metrics, async () => (read++, true))).toBe(true)
     expect(read).toBe(0)
+  })
+})
+
+// PG-4141: the server a session really runs on says whether a lease takes its model down
+describe("modelDownOn", () => {
+  const HERE = "http://127.0.0.1:8000"
+  const TUNNEL = "http://127.0.0.1:18001"
+  const down = (url: string | undefined, held: number[], answers = false) =>
+    modelDownOn(
+      url,
+      async () => held,
+      async () => (answers ? "vllm:num_requests_running 0\n" : null),
+    )
+
+  test("a session on the peer's server is down while a lease holds that server, whoever answers there", async () => {
+    expect(await down(TUNNEL, [8001])).toBe(true)
+    expect(await down(TUNNEL, [8000, 8001], true)).toBe(true)
+  })
+
+  test("a lease on the peer's other server takes it down only while its own does not answer", async () => {
+    expect(await down(TUNNEL, [8000])).toBe(true)
+    expect(await down(TUNNEL, [8000], true)).toBe(false)
+  })
+
+  test("with no lease it is up, silent or not", async () => {
+    expect(await down(TUNNEL, [])).toBe(false)
+  })
+
+  test("a session resumed on this machine's model in one lease is up in that lease and in the next", async () => {
+    const file = join(scratch(), "leases.json")
+    const night = { minutes: 60, mode: "exclusive" as const, reason: "eval night" }
+    const resource = "model:a-peer:8001"
+    const read = (url: string) =>
+      modelDownOn(
+        url,
+        () => modelHeldPorts(file),
+        async () => null,
+      )
+    for (const holder of ["first-night", "next-night"]) {
+      expect((await take(file, { ...night, holder, resource })).ok).toBe(true)
+      expect(await read(HERE)).toBe(false)
+      expect(await read(TUNNEL)).toBe(true)
+      await release(file, holder)
+    }
+  })
+
+  test("a session with another base URL, or none that reads, is up", async () => {
+    for (const url of [undefined, "https://api.example.com", "http://127.0.0.1:18009"])
+      expect(await down(url, [8000, 8001])).toBe(false)
   })
 })

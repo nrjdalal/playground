@@ -33,13 +33,14 @@ set -euo pipefail
 #   --brief <file>     with resume alone, anywhere among its words: the resumed session's first prompt has it read ~/.playground/<file>; without it, a resume's first prompt has it act on the after-resume hook's instruction
 #   --account <email>  with any mode but restore, close or read, anywhere among its words, refused while usage.accounts lists a Claude row and not this one, but this machine's own login, and on a worker's, reviewer's or tester's Claude start while usage.accounts lists a Claude row, which the refusal lists in order, and no ops/session-resume/sides.json under 10 minutes old names the workers' side, which a start with no --account takes first but for a usage.pinnedKinds kind: the session logs in as that Claude account, its token read from the Keychain (the service usage.keychainService names) by the new pane's own shell, which stops on an empty one before claude runs; this machine's own login starts on its config with no token, past the account split, its usage judged as a bare start's; with --backend glm it takes a GLM row's label instead
 #   --backend glm      with any mode but restore, close, read, a reviewer's, a tester's or a manager's but the second dispatcher's (a manager plans and routes, so every MANAGER_KINDS kind runs on Claude: the glm rule), outside a checkout of an org ext.links guards and on a brief naming no word of the glm-refused-sources list, anywhere among its words: the session runs on Z.ai's GLM (models.glm, glm-5.3-flash by default) through Claude Code, its key read from the Keychain (the service models.glmKeychainService names, the account its usage.accounts row's label names: --account's, else the first GLM row's) by the new pane's own shell, which stops on an empty one before claude runs
-#   --backend local    the places glm takes but the second dispatcher's or a researcher's, and with no --account, --model or --ssh: the session runs on this machine's local model (K) through Claude Code, at http://127.0.0.1:8000, or with --server <port> on the peer's through ops-model-tunnel's loopback port (local-cap.ts's TUNNEL_PORTS), which falls back to 8000 while an eval night's exclusive model lease holds the peer (a resume keeping its pin), under the served name local with a placeholder token, in the window its server card declares (max_model_len less 8192, else 120000), its --effort set as thinking and named on the launch line, since the model's chat template reads no effort: low turns thinking off, medium caps it at 8192 tokens, and high, xhigh and max leave it uncapped; refused while that port lists no served name local, and while this machine's maxSessions local sessions are live (models/state.json, else 6)
+#   --backend local    the places glm takes but the second dispatcher's or a researcher's, and with no --account, --model or --ssh: the session runs on this machine's local model (K) through Claude Code, at http://127.0.0.1:8000, or on 8001 when its models/state.json names a server there alone, or with --server <port> on the peer's through ops-model-tunnel's loopback port (local-cap.ts's TUNNEL_PORTS), which falls back to this machine's own model while an eval night's exclusive model lease holds the peer (a resume keeping its pin), under the served name local with a placeholder token, in the window its server card declares (max_model_len less 8192, else 120000), its --effort set as thinking and named on the launch line, since the model's chat template reads no effort: low turns thinking off, medium caps it at 8192 tokens, and high, xhigh and max leave it uncapped; refused while that port lists no served name local, and while this machine's maxSessions local sessions are live (models/state.json, else 6)
 #   --backend claude   the same places: the session runs on Claude (the default; named to set its pin on a fresh start)
 #   --harness codex    with the first dispatcher's manager start or its resume alone, on a scratch data folder (PLAYGROUND_DATA_DIR naming one) until phase 3 lifts that, and no --backend, --account, --model or --effort: the session runs in Codex (the codex on PATH), its CODEX_HOME the data folder's codex/, whose config.toml, hooks.json (the factory's guards and the beat) and app-server-daemon/settings.json each launch writes; its hooks always run trusted (--dangerously-bypass-hook-trust), and it fails closed: a session whose SessionStart hook writes no beat within 60 seconds has its pane closed and the start refused, with no new pin, record or roster row (a resume keeps its earlier ones), and a pane herdr will not close is named for you to close; a Codex start also stops when PowerShell is installed (a pwsh or powershell on PATH, or /usr/local/bin/pwsh), which the beat names. The beat names its thread, which takes the session's name through codex app-server's thread/name/set.
 #   --harness claude-code  the default: the session runs in Claude Code.
 #     The harness and backend are recorded at the start in ~/.playground/backends/<name> (claude-code glm, claude-code local, codex openai), and carried on its resume, which also reads a pin of the backend alone: a resume takes no --backend or --harness while a pin stands, and refuses with no pin and none given, or with a pin that reads as none of those.
-#   --model <id>       with any mode but restore, close or read, anywhere among its words: the Claude model, one of models.claude (claude-opus-5-6, claude-opus-5-5, claude-fable-5-2, claude-fable-5-1, claude-sonnet-5-5 and claude-haiku-5-5 by default), else the one a worker brief's Class: line names, else models.default (claude-opus-5-6); never on GLM or the local model, which map every model themselves, and a reviewer or a tester runs on models.checker (claude-opus-5-6) alone, so restore leaves its record's --model out. No backend pin records it: a resume by hand takes it afresh, so one with no --model runs on models.default.
+#   --model <id>       with any mode but restore, close or read, anywhere among its words: the Claude model, one of models.claude (claude-opus-5-6, claude-opus-5-5, claude-fable-5-2, claude-fable-5-1, claude-sonnet-5-5 and claude-haiku-5-5 by default), else the one a worker brief's Class: line names, else models.default (claude-opus-5-6); never on GLM or the local model, which map every model themselves, and a reviewer or a tester runs on models.checker (claude-opus-5-6) alone, so restore leaves its record's --model out. A resume whose own record names a model models.claude no longer lists runs on models.default and prints one line naming both. No backend pin records it: a resume by hand takes it afresh, so one with no --model runs on models.default.
 #   --effort <level>   with any mode but restore, close or read, anywhere among its words: the session's effort, one of low, medium, high, xhigh or max, by default the one a worker brief's Class: line gives, else high; the resume record keeps one other than high, so a restore runs at the same effort, and a resume with none runs at high.
+#   --autocompact <size>  with a worker's, a reviewer's or a tester's start or resume alone, anywhere among its words, and not on a local model: Claude Code's own --autocompact, the tokens this one session's context fills to before it compacts, 100k or more (200k or 200000), in place of context.window; no record keeps it, so a restore or a resume without it runs in context.window
 #   --title "<title>"  with worker or a reviewer's or tester's column, anywhere among its words: the plain title the sidebar reads the session by, up to 40 characters; a worker needs one, and a checker with none takes "Review: " or "Test: " before its worker's roster title
 #   --pr <url>[,<url>]  with resume or a reviewer's or tester's column, anywhere among its words: the PRs the checker serves, each by its URL or its number alone, with an issue's URL beside a pull request for a PR not yet opened, or an extension item it scores as <scope>/<kind>/<key>; a reviewer's or tester's start is refused unless it names a pull request or an extension item, and its roster row records it before the pane opens; on an ended roster row it replaces the row's prs, and its pr with the first pull request named; on any other row, a parked one included, or none, it joins them and gives a row with no pr the first pull request named; on repos the gh account owns or github.reviewerRepos lists, the session posts as the reviewer login whose gh config is the data folder's gh-reviewer
 #   --reports-to <session>  with worker alone, anywhere among its words: the session it reports to, named in its first prompt in place of the manager that ran the start or the builder
@@ -1176,7 +1177,7 @@ PY
   esac
 }
 
-# --account, --backend, --harness, --model, --effort, --brief, --pr, --reports-to, --title, --in, --memory, --check, --priority, --reads-only, --remote-control, --sandbox, --ssh, --key and --force may sit anywhere among the words; the rest are the mode's.
+# --account, --autocompact, --backend, --harness, --model, --effort, --brief, --pr, --reports-to, --title, --in, --memory, --check, --priority, --reads-only, --remote-control, --sandbox, --ssh, --key and --force may sit anywhere among the words; the rest are the mode's.
 ACCOUNT=
 PICKED=
 BACKEND=
@@ -1200,6 +1201,7 @@ GATES="{\"accounts\": ${USAGE_ACCOUNTS:-[]}, \"glmLoad5Max\": $GLM_LOAD5_MAX, \"
 MODELS=$(printf '%s\n' $CLAUDE_MODELS | awk '{ m[NR] = $0 } END { for (i = 1; i <= NR; i++) printf "%s%s", m[i], (i < NR - 1 ? ", " : i == NR - 1 ? " or " : "") }')
 CLAUDE_MODEL=
 EFFORT=
+AUTOCOMPACT=
 RESUME_BRIEF=
 PR_ARG=
 # An extension item a checker scores, <scope>/<kind>/<key>, checked as roster.ts and playground ext check one: the kinds are packages/settings' KINDS.
@@ -1253,6 +1255,10 @@ while [ $# -gt 0 ]; do
     [ $# -ge 2 ] && [ -n "$2" ] && [ -z "$EFFORT" ] || usage "--effort takes one of low, medium, high, xhigh or max, once"
     case "$2" in --*) usage "--effort needs a value; \"$2\" starts with --" ;; esac
     EFFORT=$2
+    shift 2
+  elif [ "$1" = --autocompact ]; then
+    [ $# -ge 2 ] && [ -z "$AUTOCOMPACT" ] && [[ $2 =~ ^[1-9]([0-9]{2,3}k|[0-9]{5,6})$ ]] || usage "--autocompact takes a window of 100k tokens or more, as 200k or 200000, once"
+    AUTOCOMPACT=$2
     shift 2
   elif [ "$1" = --pr ]; then
     [ $# -ge 2 ] && [ -n "$2" ] && [ -z "$PR_ARG" ] || usage "--pr takes the PR a checker serves, once"
@@ -1428,7 +1434,7 @@ fi
 # herdr 0.9.5 keeps a resume command only from a source that holds the pane through report-agent, and then shows that source's state in place of its own (measured: a 14s turn read idle throughout), so restore reruns the sessions spawn.sh itself listed, with ops-herdr's resume_agents_on_restore off. Each goes through resume, so the gate and the live-name check judge it, and a live one is left as it is.
 if [ "$MODE" = restore ]; then
   NAME=restore
-  [ $# -eq 0 ] && [ -z "$CHECK$ACCOUNT$BACKEND$CLAUDE_MODEL$EFFORT$HARNESS$LOCAL_PORT$MEMORY_DIR$MEMORY_OFF$PRIORITY$RESUME_BRIEF$RUNTIME$SIZE" ] || usage "restore takes no other words"
+  [ $# -eq 0 ] && [ -z "$CHECK$ACCOUNT$AUTOCOMPACT$BACKEND$CLAUDE_MODEL$EFFORT$HARNESS$LOCAL_PORT$MEMORY_DIR$MEMORY_OFF$PRIORITY$RESUME_BRIEF$RUNTIME$SIZE" ] || usage "restore takes no other words"
   # One restore at a time: ops-herdr's start and its job's next cycle can both run one, and two resumes of a name both pass the live-name check until its claude writes its registry file, so it would start twice. The lock is a symlink naming its holder's pid and start time, so a holder that died, or a pid macOS handed on, frees it.
   LOCK="$RESUME_DIR/.restore.lock"
   ME=$(started $$)
@@ -1554,7 +1560,8 @@ PY
         fi
         # A close can end a row after restore_list read the roster, so each resume reads the row again once it finds the session gone (SPAWN_RESTORING, below) and exits 4 on a down row.
         if said=$(SPAWN_RESTORING=1 bash "$0" resume "${args[@]}" 2>&1 </dev/null); then
-          echo "restored ${args[0]}"
+          fell=$(grep -m1 'models\.claude no longer lists' <<<"$said") || fell=
+          echo "restored ${args[0]}${fell:+: ${fell#spawn.sh: }}"
         else
           rc=$?
           said=$(tail -1 <<<"$said")
@@ -1631,7 +1638,7 @@ peer_call() { ssh "${PEER_SSH[@]}" "$SSH_HOST" "$PEER_ENV $(printf '%q ' "$MAIN/
 # A factory session reads a pane on a herdr server other than the default only here, since no-raw-spawn refuses a herdr call carrying HERDR_SOCKET_PATH: it finds the pane as close does and runs herdr's read alone there, on that server's own socket, writing nothing.
 if [ "$MODE" = read ]; then
   NAME=${1:-read} WANT_SID=${2:-} unpinned=
-  [ $# -ge 1 ] && [ $# -le 2 ] && [ -z "$CHECK$ACCOUNT$BACKEND$CLAUDE_MODEL$EFFORT$HARNESS$LOCAL_PORT$MEMORY_DIR$MEMORY_OFF$PRIORITY$RESUME_BRIEF$RUNTIME$SIZE" ] || usage "read takes a session's name, and its session id to pick one of two panes under the name"
+  [ $# -ge 1 ] && [ $# -le 2 ] && [ -z "$CHECK$ACCOUNT$AUTOCOMPACT$BACKEND$CLAUDE_MODEL$EFFORT$HARNESS$LOCAL_PORT$MEMORY_DIR$MEMORY_OFF$PRIORITY$RESUME_BRIEF$RUNTIME$SIZE" ] || usage "read takes a session's name, and its session id to pick one of two panes under the name"
   word "$NAME" || refuse "a name is lowercase words joined by hyphens"
   [ -z "$WANT_SID" ] || [[ $WANT_SID =~ ^[0-9a-f-]{36}$ ]] || refuse "$WANT_SID is not a session id"
   if peer_handle; then
@@ -1645,7 +1652,7 @@ fi
 # A factory session closes a herdr session's pane only here, since the no-raw-spawn hook refuses herdr's own pane close: herdr's socket has no access control. It closes only a pane spawn.sh opened, by the label it set, on the server the session's resume record names, and ends the session's roster row just before the pane closes, a parked row left parked with its hold (putting its status back when herdr refuses the close), so a restore that finds the session gone reads ended, keeping its time and the row's status in $DATA/closes/<name> for the load gate (JUST_CLOSED) and leaving the pins and the record as they are, so a resume, which sets the row back to starting, can reopen it; a pin a stopped start left unwritten, it writes before the close.
 if [ "$MODE" = close ]; then
   NAME=${1:-close} WANT_SID=${2:-}
-  [ $# -ge 1 ] && [ $# -le 2 ] && [ -z "$CHECK$ACCOUNT$BACKEND$CLAUDE_MODEL$EFFORT$HARNESS$LOCAL_PORT$MEMORY_DIR$MEMORY_OFF$PRIORITY$RESUME_BRIEF$RUNTIME$SIZE" ] || usage "close takes a session's name, and its session id to pick one of two panes under the name"
+  [ $# -ge 1 ] && [ $# -le 2 ] && [ -z "$CHECK$ACCOUNT$AUTOCOMPACT$BACKEND$CLAUDE_MODEL$EFFORT$HARNESS$LOCAL_PORT$MEMORY_DIR$MEMORY_OFF$PRIORITY$RESUME_BRIEF$RUNTIME$SIZE" ] || usage "close takes a session's name, and its session id to pick one of two panes under the name"
   word "$NAME" || refuse "a name is lowercase words joined by hyphens"
   [ -z "$WANT_SID" ] || [[ $WANT_SID =~ ^[0-9a-f-]{36}$ ]] || refuse "$WANT_SID is not a session id"
   # A peer's worker: its row here ends unless it reads parked, and its handle goes, once the peer's spawn.sh has closed its pane by the label it set there, or finds none under it, as when the session ended there first; a close by session id leaves both, as one here does.
@@ -1916,6 +1923,7 @@ case "$MODE" in
   *) NAME=${MODE:-session}; usage ;;
 esac
 [ -z "$SANDBOX_ARG" ] || [[ $ROLE =~ ^(worker|reviewer|probe)$ ]] || usage "$SANDBOX_ONLY, not a $ROLE's"
+[ -z "$AUTOCOMPACT" ] || [[ $ROLE =~ ^(worker|reviewer|tester)$ ]] || usage "--autocompact is for a worker, a reviewer or a tester, not a $ROLE"
 # A worker's brief carries one Class: line, which picks its model and effort, read before the login pick since local takes none; --model and --effort win, as --backend does over local, and GLM and the local model keep their own. A brief that is no file is refused below, and an --ssh worker's class is applied by the peer's spawn.sh.
 if [ "$MODE" = worker ]; then
   brief=${BRIEF#"$DATA/"}
@@ -2140,9 +2148,14 @@ case "${EFFORT:-high}" in
   low | medium | high | xhigh | max) ;;
   *) refuse "--effort takes low, medium, high, xhigh or max, not $EFFORT" ;;
 esac
+# A resume's own record can name a model a settings change has since taken out of models.claude, so the resume drops it here, for every path that replays the record; any other unlisted model is refused.
+GONE_MODEL=
 [ -z "$CLAUDE_MODEL" ] || case " $CLAUDE_MODELS " in
   *" $CLAUDE_MODEL "*) ;;
-  *) refuse "--model takes $MODELS, not $CLAUDE_MODEL" ;;
+  *)
+    [ "$MODE" = resume ] && [[ "$(grep '^exec ' "$RESUME_DIR/$NAME.sh" 2>/dev/null) " == *" --model $CLAUDE_MODEL "* ]] || refuse "--model takes $MODELS, not $CLAUDE_MODEL"
+    GONE_MODEL=$CLAUDE_MODEL CLAUDE_MODEL=
+    ;;
 esac
 # A checker's verdict gates a merge, so it stays on Opus, as it stays on Claude.
 case "$ROLE" in
@@ -2155,6 +2168,7 @@ OFF_CLAUDE=
 if [ -n "$OFF_CLAUDE" ]; then
   # The GLM and local launches map every model Claude Code asks for to their own, so a Claude model asked for here would never run; a resume reads the backend from its pin first.
   [ "$BACKEND" != glm ] || [ -z "$CLAUDE_MODEL" ] || refuse "a session on GLM takes no --model: GLM maps every model itself"
+  [ "$BACKEND" != local ] || [ -z "$AUTOCOMPACT" ] || refuse "a session on a local model takes no --autocompact: it compacts at 120000 tokens, inside its server's window"
   [ "$BACKEND" != local ] || [ -z "$CLAUDE_MODEL" ] || refuse "a session on a local model takes no --model: the launch maps every model to the served name"
   # No guarded org's data reaches GLM or the local model: a session in a folder named for an org ext.links guards, or on a brief naming a word glm-refused-sources lists, runs on Claude.
   # A failed read of the guarded orgs refuses.
@@ -2166,7 +2180,7 @@ if [ -n "$OFF_CLAUDE" ]; then
     [ -z "$named" ] || refuse "$BRIEF names $named, a source glm-refused-sources keeps off $OFF_CLAUDE, so it runs on Claude: start it with --backend claude, closing a $BACKEND-pinned session first"
   fi
 fi
-# The local model answers on this machine's one model server port; a start checks it lists the served name, which also tells the model is up. A test holds it to packages/config/src/console.ts's LOCAL_URL.
+# The local model answers on this machine's model server port, 8000 unless its models/state.json names a server on 8001 alone (local-cap.ts's herePort, which the local block below takes); a start checks it lists the served name, which also tells the model is up. A test holds it to packages/config/src/console.ts's LOCAL_URL.
 LOCAL_URL=http://127.0.0.1:8000
 # --server names another model the factory reaches on loopback, the peer's through ops-model-tunnel; local-cap.ts takes only the ports it lists, and this machine's own pins as before.
 [ "$LOCAL_PORT" = "${LOCAL_URL##*:}" ] && LOCAL_PORT=
@@ -2174,7 +2188,7 @@ LOCAL_URL=http://127.0.0.1:8000
 NIGHT_PIN=
 if [ -n "$LOCAL_PORT" ] && [ -e "$DATA/ops/leases.json" ] && night=$( (cd / && env $UNSET "$BUN" --no-env-file "$REPO/packages/scripts/src/leases/cli.ts" --file "$DATA/ops/leases.json" holds model) < /dev/null); then
   read -r night_machine night_until night_holder <<< "$night"
-  echo "spawn.sh: $night_holder holds $night_machine's model until $night_until, so the tunnel's port $LOCAL_PORT falls back to this machine's own model on port ${LOCAL_URL##*:}" >&2
+  echo "spawn.sh: $night_holder holds $night_machine's model until $night_until, so the tunnel's port $LOCAL_PORT falls back to this machine's own model" >&2
   [ "$MODE" = resume ] && NIGHT_PIN=$LOCAL_PORT
   LOCAL_PORT=
 fi
@@ -2183,6 +2197,8 @@ fi
 LOCAL_SERVED=local
 if [ "$BACKEND" = local ]; then
   LOCAL_CAP=$( (cd / && env $UNSET "$BUN" --no-env-file "$REPO/packages/scripts/src/spawn/local-cap.ts" "${LOCAL_URL##*:}") 2>&1) || refuse "$LOCAL_CAP"
+  # this machine's own server listens on the port its models/state.json names, which local-cap.ts read
+  LOCAL_URL=http://127.0.0.1:$(python3 -I -c 'import json, sys; print(json.loads(sys.argv[1])["port"])' "$LOCAL_CAP") || refuse "local-cap.ts named no port ($LOCAL_CAP)"
   # The room kept for the reply, which shares the server's window.
   LOCAL_MARGIN=8192
   listed=$(curl -sS --max-time 5 "$LOCAL_URL/v1/models" 2>&1) || refuse "the local model at $LOCAL_URL did not answer in 5 s ($listed): ask Ops to bring it up, or start it on --backend glm or claude"
@@ -2424,7 +2440,8 @@ if [ "$BACKEND" = local ]; then
   # The compact window, capped at the declared one above, so a session on a smaller server compacts at its window instead.
   WINDOW=120000
 fi
-# Every kind compacts in one window, context.window (400k by default), GLM's included (a local session's is 120k, set above), the window the factory's settings give a session spawn.sh did not start; it was read with the model settings above.
+[ -z "$GONE_MODEL" ] || echo "spawn.sh: $NAME resumes on $MODEL, since models.claude no longer lists $GONE_MODEL, the model its resume record names" >&2
+# Every kind compacts by default in one window, context.window (400k unless set), GLM's included (a local session's is 120k, set above), the window the factory's settings give a session spawn.sh did not start; it was read with the model settings above.
 # The window reaches the session through its one settings file, built here from the factory's on every launch so the two never drift, one file per backend. On GLM: the user settings may turn on telemetry to an org's usage collector, which counts Claude usage alone, so a GLM session exports none. Claude Code keeps only the last --settings, and the user settings' env beats a variable on the launch line (both measured by a reviewer, 16 Oct), so the session's one settings file also turns the telemetry off (measured from a folder outside any checkout, 16 Oct: a SessionStart hook ran, no-env-dump refused printenv, and no metric left).
 TAG=
 [ -n "$OFF_CLAUDE" ] && TAG=$BACKEND-
@@ -2572,6 +2589,8 @@ SETTINGS_AT=$SETTINGS
 [ -z "$REMOTE" ] || SETTINGS_AT="$REMOTE/$(basename "$SETTINGS")"
 # The factory's sessions run in bypass mode, passed here so it never rests on the machine's own settings: a session in another mode holds every cross-session message for approval.
 FLAGS="--model $MODEL --effort ${EFFORT:-high} --settings $SETTINGS_AT --dangerously-skip-permissions"
+# The flag wins over the settings file's autoCompactWindow, as Claude Code's docs say (model-config, Set the auto-compact window).
+[ -z "$AUTOCOMPACT" ] || FLAGS+=" --autocompact $AUTOCOMPACT"
 [ -z "$REMOTE_CONTROL" ] || FLAGS+=" --remote-control $REMOTE_CONTROL"
 # The skills: one merged plugin per session, from the login's scope, its repo's org, core, then each always org's new names, less each skill whose SKILL.md its checkout's .claude/skills already holds byte for byte, loaded in place by --plugin-dir, from the data folder this launch reads (under inscope ~/.claude's, not the workspace's); the resolver writes it fresh on every spawn, so a skill `playground ext add` puts in an extension reaches the next session with no install. A column runs in this checkout.
 SKILLS_REPO=$OWN

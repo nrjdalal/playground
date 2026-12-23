@@ -64,8 +64,10 @@ var dataDir = (env = process.env) => dataDirOf(env);
 import {
   appendFileSync,
   chmodSync,
+  closeSync,
   existsSync as existsSync2,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync as readFileSync2,
   renameSync,
@@ -204,7 +206,9 @@ function pushRemote(at, branch = run(at, ["symbolic-ref", "-q", "--short", "HEAD
   const config = (key) => run(at, ["config", "--get", key]).out.trim() || undefined;
   return branch && config(`branch.${branch}.pushRemote`) || config("remote.pushDefault") || branch && config(`branch.${branch}.remote`) || "origin";
 }
-function heldBy(at, remote, timeout = 5000) {
+var UNREAD_READ = "The guard could not read the remote's branches, so it cannot tell which commits the push adds.";
+var UNREAD_REMOTE = `${UNREAD_READ} Run the same push again, and if it is refused again, report to your lead.`;
+function readHeld(at, remote, timeout = 5000) {
   const call = budget.getStore();
   const key = `${at}\x00${remote}`;
   let live = call?.reads.get(key);
@@ -213,8 +217,10 @@ function heldBy(at, remote, timeout = 5000) {
     live = left > 0 ? liveHeads(at, remote, Math.min(timeout, left)) : null;
     call?.reads.set(key, live);
   }
-  if (!live?.length)
-    return [];
+  if (!live)
+    return { held: [], unread: true };
+  if (!live.length)
+    return { held: [], unread: false };
   const here = present(at, live) ?? [];
   const had = new Set(here.map((t) => t.ref));
   const tracked = new Map;
@@ -229,10 +235,13 @@ function heldBy(at, remote, timeout = 5000) {
       if (sha && ref)
         tracked.set(ref.slice("refs/remotes/".length), sha);
     }
-  return [
-    ...here.map((t) => t.sha),
-    ...live.flatMap((t) => had.has(t.ref) || !tracked.has(t.ref) ? [] : [tracked.get(t.ref)])
-  ];
+  return {
+    held: [
+      ...here.map((t) => t.sha),
+      ...live.flatMap((t) => had.has(t.ref) || !tracked.has(t.ref) ? [] : [tracked.get(t.ref)])
+    ],
+    unread: false
+  };
 }
 
 // packages/safe-delete/src/index.ts
@@ -10214,6 +10223,81 @@ var contentFields = {
   meta: record(string2(), unknown()).nullable(),
   value: union([array(unknown()), record(string2(), unknown())]).nullable()
 };
+// packages/settings/src/guard-keys.ts
+var GUARD_SETTING_KEYS = [
+  "ext.links",
+  "ext.order",
+  "ext.repos",
+  "factory.archiveRepo",
+  "factory.deployDomains",
+  "factory.publicRepo",
+  "github.pollMinutes",
+  "github.reviewerRepos",
+  "github.reviewers",
+  "glm.readOnlyLoad5",
+  "live.branch",
+  "owner.names",
+  "paths.codeRoot",
+  "sessions.aliases",
+  "sessions.names",
+  "slack.gatedSends",
+  "usage.keychainService",
+  "wa.alert",
+  "wa.alertCheck",
+  "wa.device",
+  "wa.guestPolicy",
+  "wa.owner",
+  "wa.replyPolicy",
+  "yard.logReaders"
+];
+var GUARD_HOOKS = [
+  "after-compact",
+  "after-resume",
+  "guards",
+  "no-bare-slack-link",
+  "no-chat-question",
+  "no-desktop-owner-app",
+  "no-env-dump",
+  "no-extension-repo-write",
+  "no-extensions-write",
+  "no-false-green",
+  "no-glm-heavy-path",
+  "no-headed-browser",
+  "no-headless-login",
+  "no-hidden-program",
+  "no-kill-by-name",
+  "no-linear-ticket",
+  "no-live-sign-in",
+  "no-mac-web-build",
+  "no-main-checkout",
+  "no-off-palette-label",
+  "no-ours-merge",
+  "no-outside-pr-code",
+  "no-playground-leak",
+  "no-prepare-write",
+  "no-prompt-stop",
+  "no-protected-push",
+  "no-public-leak",
+  "no-raw-delete",
+  "no-raw-spawn",
+  "no-raw-vercel",
+  "no-raw-wa",
+  "no-release-comment",
+  "no-roster-write",
+  "no-sleep-poll",
+  "no-stash",
+  "no-unslotted-run",
+  "rules",
+  "session-state",
+  "writing-first"
+];
+var READ_GRANTS = ["BOT_GETS", "RELAY_GETS", "yard bot add"];
+var GUARD_WORDS = [
+  ...GUARD_HOOKS.flatMap((name) => name.includes("-") ? [name] : [`${name}.ts`, `\`${name}\``]),
+  ...GUARD_SETTING_KEYS,
+  ...READ_GRANTS
+].map((word) => word.toLowerCase());
+
 // packages/settings/src/items.ts
 var ATTACHMENT_LIMIT = 50 * 1024 * 1024;
 
@@ -12157,8 +12241,10 @@ function prCreate(rest, flags, env) {
   const values = rest.map((w) => w.value);
   const texts = [];
   const head = flags.findLast((f) => f.name === "-H" || f.name === "--head")?.value;
-  if (!head || unreadable(head) || !head.value.trim() || /[$`*?[\]'"]/.test(head.value))
-    texts.push(...commitTexts(env.cwd, ["HEAD", "--not", ...env.cwd ? heldBy(env.cwd, pushRemote(env.cwd)) : []], "the commits it may push", ", which it may push"), withPlace(branch(env.cwd), "the branch it opens from"));
+  if (!head || unreadable(head) || !head.value.trim() || /[$`*?[\]'"]/.test(head.value)) {
+    const read = env.cwd ? readHeld(env.cwd, pushRemote(env.cwd)) : undefined;
+    texts.push(...commitTexts(env.cwd, ["HEAD", "--not", ...read?.held ?? []], "the commits it may push", ", which it may push", read?.unread), withPlace(branch(env.cwd), "the branch it opens from"));
+  }
   if (values.some((v) => v === "-f" || v.startsWith("--fill"))) {
     const at = values.findIndex((v) => /^(?:-B|--base)(?:=|$)/.test(v));
     const base = at === -1 ? "HEAD" : values[at].includes("=") ? values[at].split("=")[1] : values[at + 1];
@@ -12417,7 +12503,7 @@ function clearedPost(what, input, at, signedOnly) {
   return `no-playground-leak hook refused ${what} to ${name}: every post there ends with the line ${signature}, since it goes out through the owner's Slack account and must never read as the owner's own. Put that line last in its text, with no attachments or markdown_text; blocks pass only as rich_text sections of text and links whose last line is that signature as italic text, then run it again.`;
 }
 var COMMIT_FIX = "Reword that commit's message (git commit --amend for the newest one), then run it again.";
-function commitTexts(dir, range, what, after = "") {
+function commitTexts(dir, range, what, after = "", unread = false) {
   const log = gitText(dir, ["log", "--format=%h%x00%B%x1e", "-n", "500", ...range], what);
   if (log.unknown)
     return [log];
@@ -12427,7 +12513,7 @@ function commitTexts(dir, range, what, after = "") {
     const last = texts.at(-1);
     if (sha) {
       const name = `the message of commit ${sha[1]}${after}`;
-      texts.push(withPlace({ value: entry.slice(sha[0].length) }, name, COMMIT_FIX));
+      texts.push(withPlace({ value: entry.slice(sha[0].length) }, name, unread ? `${UNREAD_READ} Run the same push again first, and only if it is refused again: ${lower(COMMIT_FIX)}` : COMMIT_FIX));
     } else if (last)
       last.value += `\x1E${entry}`;
     else
@@ -12754,8 +12840,8 @@ async function push(rest, env, checkout, takes = PUSH_TAKES2, plain = false) {
     sources.push("HEAD");
   }
   if (sources.length > 0) {
-    const held = env.cwd && pushTo ? heldBy(env.cwd, pushTo) : [];
-    texts.push(...commitTexts(env.cwd, [...sources, "--not", ...held], "the messages of the commits it pushes"));
+    const read = env.cwd && pushTo ? readHeld(env.cwd, pushTo) : undefined;
+    texts.push(...commitTexts(env.cwd, [...sources, "--not", ...read?.held ?? []], "the messages of the commits it pushes", "", read?.unread));
   }
   return judge("git push", target, texts, env);
 }

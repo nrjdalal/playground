@@ -61,7 +61,7 @@ That deadline is 20 minutes times load5 over the cores when that is above 1, rea
 Each pass runs in a process group of its own, led by an `sh` that ends the whole group with `kill -KILL 0` once `bun test` exits, so a child a test leaves running, after the test passed or bun timed it out, ends with its pass (`runPass` in `test-sandbox.ts`): one stub hook once outlived its test with parent pid 1 until a reboot.
 On Linux a child that leaves the group (a detached spawn) still ends with its pass, since the pass's pid view ends whole when its `bwrap` does; on macOS it is left to the nightly clean once its sandbox is gone and the session whose temp folder holds it has ended ([scripts/README.md](../scripts/README.md#a-factory-scripts-orphan)), so a test still ends each child it starts by its own handle.
 GitHub runs the suite as shards rather than one run: `packages/scripts/src/test-shards.ts` packs the files longest first into as many shards as its budget of recorded file time (`BUDGET_MS`) needs, by `tests/timings.json`, where a file with none weighs the mean.
-Each shard runs its own files through `test-sandbox.ts`, and the `Audit, Lint, and Build` check is green only when every shard, on both clocks (the clock-ahead pass, below), and the lint and build job passed.
+Each shard runs its own files through `test-sandbox.ts`, and the `Audit, Lint, and Build` check is green only when every shard the run started, the clock-ahead pass's (below) included, and the lint and build job passed.
 A test that starts a container from a new image adds that image to the Suite job's `Pull the test images` step in `.github/workflows/auto-check-build.yml`, since a fresh runner's pull inside a 60s `beforeAll` times out; `tests/github/workflows/image-pull.test.ts` holds the step's list to the images the tests spawn.
 A new test file needs no timing to run, and the split follows the suite with no hand run: each shard keeps its files' times as the run artifact `timings-<n>` (`TEST_TIMINGS_UPDATE`; bun times no `SERIAL` file, so those keep the committed time until a hand `bun run test:timings`).
 The Shards job merges the newest passing run's over `tests/timings.json` before it splits (`packages/scripts/src/test-timings.ts`), every shard splitting by that one merged file.
@@ -71,12 +71,23 @@ No workflow commits the merged times, since a change reaches `canary` only throu
 Pre-commit runs the tests that read every tracked file, since a commit anywhere can break them: `trace-count` runs the trace ratchet's test, `text-tests` runs the two tests that scan the tracked tree's text (`TREE_TEXT_TESTS` in `tests/lefthook.test.ts`, which holds both in that one job), and `no-raw-delete` runs `tests/no-raw-delete.test.ts`,
 each on every commit but one of images and fonts alone.
 
+### Time a perf change
+
+Two reads of the same measure read differently on a loaded machine, so one before and one after run can say anything.
+Time the work before and after in turns, call by call, over one fixed list of calls, so a swing in load falls on both sides alike.
+Check that each call gives the same result on both sides, since a call that returns something else did different work and its time compares nothing.
+Note load5 (`uptime`'s middle figure) beside the times, and label each figure measured.
+When load5 moved much between the two sides, run it again once it is quiet.
+The guard-cost measure once read 4.214 ms and 0.519 ms across two runs with no code change, an 8x range that said nothing about the change.
+
 ## The clock-ahead pass
 
-Beside the shards, GitHub runs the suite once more as `Suite (<n>, clock ahead)` jobs with every test's clock 30 days on, so a test that takes its clock from two sources (a fixed `NOW` passed to one call while another defaults to `Date.now()`) goes red on its own PR, not on the day the real clock reaches it.
+GitHub also runs the suite as `Suite (<n>, clock ahead)` jobs with every test's clock 30 days on, so a test that takes its clock from two sources (a fixed `NOW` passed to one call while another defaults to `Date.now()`) goes red within a day, not on the day the real clock reaches it.
+Those jobs run beside the shards on a ship PR into `main` and on a pull request that changes the pass's own workflow or set-up (`CLOCK_SETUP` in `packages/scripts/src/test-shards.ts`), and alone once a day on `canary`, at 22:00 UTC (`.github/workflows/clock-ahead.yml`); every other pull request leaves them out (`clocksFor`).
+A ship waits for them, green at the head it ships, under `Audit, Lint, and Build`, and a red daily run is one line to the builder ([scripts/ops/README.md](../scripts/ops/README.md#a-red-clock-ahead-run)), its fix coming before other test work.
 Those jobs split on their own (`test-shards.ts legs`) without the exempt files, so they number fewer than the shards, and they keep no timings.
 Run it locally with `CLOCK_AHEAD_DAYS=30 bun run test:file [paths]`: `test-sandbox.ts` then preloads `tests/clock-ahead.ts` into both passes and leaves out the files `CLOCK_EXEMPT` (`packages/scripts/src/clock-exempt.ts`) lists, named or matched, and names each named file it leaves out.
-A test that reads the clock or a file's mtime runs `CLOCK_AHEAD_DAYS=30 bun run test:file <its path>` before review, since one PR's cache rows went red on the clock-ahead shard alone.
+A test that reads the clock or a file's mtime runs `CLOCK_AHEAD_DAYS=30 bun run test:file <its path>` before review, since its own PR starts no clock-ahead job and one PR's cache rows went red there alone.
 Give the shift to `test-sandbox.ts` alone, since `BUN_OPTIONS` breaks `bun run` itself.
 The preload swaps in a `Date` that keeps running, moved ahead, because bun's `setSystemTime` stops the clock as it moves it (a 50 ms `Bun.sleep` read 0 ms elapsed, measured), which turns every test that times a wait red.
 The shift reaches the test's own process alone, so two clocks stay real: a child process (spawn.sh, run-slot.sh, a CLI, a Python job), and a file's mtime, which the OS stamps.
@@ -120,6 +131,9 @@ A test whose code runs the real `run-slot.sh` itself (ops-restore's install unde
 A test that checks a child has ended awaits the child's own `exited` promise, or checks its process group with `process.kill(-pgid, 0)` (`gone(pid, true)` in `tests/scripts/ops/run-slot-children.test.ts`), since on a loaded Mac the OS can hand a dead child's pid to a new process within a second, so `process.kill(pid, 0)` reads it alive again.
 A fake ssh that git runs (`core.sshCommand` naming a script) starts twice for each read while `ssh.variant` is unset: first as git's `ssh -G` probe, which names no remote path, then for the read itself (measured).
 Set `ssh.variant=ssh` in the test's repo (`git config ssh.variant ssh`, as `tests/packages/safe-delete/src/live-refs.test.ts` does), so each read starts the fake once and a test counts reads by the remote path each read logs.
+Run a Bun other than the pinned one in a private `/tmp`, its binary kept outside `/tmp`: `bwrap --dev-bind / / --tmpfs /tmp --setenv TMPDIR /tmp --setenv PATH "<that bun's folder>:$PATH" bun <args>` on Linux.
+A session's own `TMPDIR` sits under the `/tmp` this hides, so a run that keeps it fails with `ENOENT`, and a script's own `bun` is the pinned one until that folder leads the PATH.
+Bun can link itself as `bun` and `node` in `/tmp/bun-node-<uid>-<revision>/`, a folder that sits on the PATH of every session started under that revision, so one plain run can change the `bun` all of them call: on 22 Dec it stopped commits for 8 minutes, and one worker built the hook bundles with the wrong version.
 `bun test` also loads the working directory's `.env` into `process.env`, so a test that hands `...process.env` to a child and writes a scratch `.env` for it drops each key that file sets, since the inherited value wins over the file.
 A child started as `bun -e <code>` from the repo root resolves no workspace package, reading "Cannot find package '@packages/<name>'" with its `dist` present, since the repo root's `node_modules` links none of them,
 so a child that imports one runs a file inside a package that consumes it, or takes that package as its working folder, and resolves through that consumer's own link (`api/hono/node_modules/@packages/`).
@@ -178,8 +192,11 @@ A test that needs a path outside the repo names a made-up file under its own tem
 A test whose result matches text in a path, such as a folder or session name, holds a made-up path outside `tmpdir()` (`/fixture/...`), since in a factory session on Linux the sandbox sits in that session's own temp folder, `/tmp/playground-<name>.<random>/test-sandbox-*`, so a path made there carries the session's name, and the test passes in one session and fails in another or on GitHub.
 The sandbox stays in that folder, since the nightly clean reads the session a sandbox orphan belongs to from it (`SESSION` in `packages/scripts/src/ops-tick/orphans.ts`) and keeps a live session's orphans.
 A fixture that stands for a large file is a small real file, never a sparse one made with `truncate -s`, since a sparse file takes almost nothing on disk but reads at its full apparent size: safe-delete measures apparent size, so a fixture taking 156K on disk read as 4.9G on the owner's removal card (measured, 17 Nov).
+The one exception is a test of an apparent-size cap, such as the nightly clean's: its sparse fixture stays inside the test's own sandbox, since the apparent size it reads is the point of the test.
 Edit a bash script only once every live run of it has ended, since bash reads a script a block at a time as it runs, so an edit made mid-run can change what that run does next.
 A dry-run mode fakes only the writes and reads real state, since a faked read hides real gaps (measured on 10 Dec: one extension's `--dry`, faking a PR as merged, hid a missing second reminder round and wrong `--tidy-only` deletes).
+A time-relative `test.each` row builds its timestamps inside its test, as the row runs, never as the file loads: make the table a list of functions (a `() =>` per row, as `tests/scripts/spawn-row-readings.test.ts` does), so each row stamps its own `now` when it runs,
+since a table fixed at the top of the file locks every stamp to the load, and a loaded machine can reach the row over 30 s later and read a stale sample.
 
 ## End-to-end tests
 
@@ -199,17 +216,22 @@ The ops-usage job reads made-up usage windows from the box (`PLAYGROUND_USAGE_AP
 That login sits where the box's `security` reads it (`plantLogin` in `cli.ts`): the stand-in's Keychain file on a Mac, and on Linux Claude's `~/.claude/.credentials.json`, since install links Playground's own `security` (`packages/scripts/src/security/cli.ts`) first on PATH there.
 When Alpha waits on a Claude account, the gate adds a made-up one through Add a Claude account and waits for its token where the box's `security` keeps it (`accountKept`): the stand-in's Keychain file on a Mac, and on Linux that `security`'s file under the box's `~/.playground/secrets/keychain/`.
 It then checks the seven steps a new user meets (the install's finish, first run's database click, Alpha on the Dashboard, a routed task opening a PR, Usage, the Scripts group, the roll following main), prints PASS, FAIL or INCONCLUSIVE for each, and leaves a screenshot per step and the box's logs in the box's path plus `-shots` after removing the box, its processes and its container.
+Each step proves its own action (`Proof` in `proof.ts`): it takes a reading, acts, and takes the reading again, and it fails when the two match, since a step once passed on a state that was true before it ran.
+Usage writes new made-up figures and restarts the box's ops-usage job; the Scripts group stops that job by the pid its heartbeat records, sees its row go red, and starts it again; following main moves `main` and `canary` by one commit each in the box's bare repo and waits for the supervisor to log main's move.
+A gate action that cannot run (`CouldNotAct`) reads INCONCLUSIVE while the load is over the refuse line, and FAIL under it.
 With `--pr <n>` it also posts its `## NewUserGate` verdict on that PR, which pr:merge's `new-user` gate reads, an INCONCLUSIVE refusing there like a FAIL.
 Each child the box starts takes its env from `boxEnv`'s allowlist (`packages/scripts/src/box-env.ts`) with the box's HOME, since an absolute live-state path in this shell's env (`PORTLESS_STATE_DIR`, a herdr socket, the data folder) survives a new HOME: one clean once read the real `proxy.pid` and stopped the live proxy.
 The clean stops the box's proxy with `-p 14155`, since a bare `portless proxy stop` probes 443, 80 and 1355 and stops whichever proxy answers, and a program missing from PATH, agent-browser among them, reads as exit 127 rather than a throw, so the clean always runs. <!-- kill-check: names only -->
 A step's check and its screenshot settle are separate: a wait that only settles the screenshot runs inside the step's shot (`shotAfter` in `cli.ts`), since its timeout failed a step whose check passed (measured: a `networkidle` wait under load), and a settle or screenshot that fails is named on the step's report line while the step keeps its check's verdict.
 A step whose check reads the page in a loop (Usage, the Scripts group) settles each read through `readAfter`, so a settle wait that times out counts as not settled yet and the loop still reads and judges the text.
-Before the install it waits up to 10 minutes for this Mac's load to fall under the wait line, the one spawn.sh's load gate holds a dispatcher's start to (0.75 of the cores by default), and says how long it waited.
+Run it as `bun run gate:new-user <sha> --slot <your name>`, outside run-slot: it waits for any other gate run and then for the load with no run slot held, then starts a copy of itself through run-slot, which reads the load once and makes its box.
+A run started inside run-slot exits 2 at any load and names that command.
+The load wait is up to 10 minutes for this Mac's load to fall under the wait line, the one spawn.sh's load gate holds a dispatcher's start to (0.75 of the cores by default), and says how long it waited.
 A load still over the refuse line then (1.25 of the cores, `REFUSE_SHARE` in `cli.ts`) ends the run INCONCLUSIVE with exit 3 (`LOAD_EXIT`) and no box made, naming the load and that line, since a run there measures this machine, not the build; run it again once the load falls.
-A load between the two lines runs the box and prints the load and both lines, since runs there passed every step; read a step that fails with that load in mind.
+A load between the two lines runs the box and prints the load and both lines, since the ship runs measured there passed every step; read a step that fails with that load in mind.
 The box sets `PLAYGROUND_LOAD_MULT=10` (`BOX_LOAD_MULT`, printed at the start), so the host's other sessions never hold a start there, since the gate checks what a new user meets on a quiet Mac.
 A step that fails while spawn.sh's capacity gate refused a start in the box (its `capacity.jsonl`, now its memory or usage gate) reads INCONCLUSIVE with that refusal, since the gate reads this Mac, not the build.
 A spawn the gate cannot start, the install's bash among them when the box's HOME has gone, stops the run as a gate environment fault naming the program and its folder (`spawnOrFault` in `cli.ts`), whose `--pr` verdict reads INCONCLUSIVE with that fault, and FAIL on its last line, since it reads this Mac, not the build;
 the install runs in a process group of its own, which the gate's own timer stops whole at the limit, so the run needs no coreutils `timeout`.
-Run it through run-slot before each ship (the release skill's step 1); it exits 1 when a step fails or a `--pr` post fails.
+Run it so before each ship (the release skill's step 1); it exits 1 when a step fails or a `--pr` post fails, a load stop keeping its exit 3.
 Its last line, `New-user gate at <sha>: PASS`, `FAIL` or `INCONCLUSIVE`, goes into the ship PR's body, where `ship:merge` reads it and merges on PASS alone ([pr-merge's README](../packages/scripts/src/pr-merge/README.md#shipmerge)).

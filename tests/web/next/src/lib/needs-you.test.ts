@@ -14,6 +14,7 @@ import {
   lostPrompt,
   needsYouPlaces,
   nextStep,
+  previewed,
   sessionWaiting,
   submitWhy,
   streamItems,
@@ -588,6 +589,37 @@ describe("submitWhy", () => {
     )
     expect(submitWhy([pickOrWords], [{ choices: [], text: "a note" }])).toBeNull()
     expect(submitWhy([pickOnly], [{ choices: ["Red"], text: "" }])).toBeNull()
+  })
+})
+
+describe("a choice's preview (PG-1247)", () => {
+  const options = [
+    { description: null, label: "Plain" },
+    { description: null, label: "Tight", preview: "a\nb" },
+    { description: null, label: "Loose", preview: "a\n\nb" },
+  ]
+  const [asked] = feedItemNeed(worker(), {
+    at: "2026-10-06T09:30:00.000Z",
+    kind: "question",
+    questions: [{ header: null, multiSelect: false, options, prompt: "Which?" }],
+    requestId: REQ,
+  }).questions
+
+  test("reaches the card's choice, and a choice with none has no such key", () => {
+    expect(asked?.options.map((o) => o.preview)).toEqual([undefined, "a\nb", "a\n\nb"])
+    expect(Object.keys(asked?.options[0] ?? {})).not.toContain("preview")
+  })
+
+  test("the choice last focused or picked is the one shown, one with no preview included", () => {
+    const shown = (looked?: string) => previewed(asked?.options ?? [], looked)?.label
+    expect(shown("Tight")).toBe("Tight")
+    expect(shown("Loose")).toBe("Loose")
+    expect(shown("Plain")).toBe("Plain")
+  })
+
+  test("before any is, the first with a preview is, and none when no choice has one", () => {
+    expect(previewed(asked?.options ?? [], undefined)?.label).toBe("Tight")
+    expect(previewed(asked?.options.slice(0, 1) ?? [], "Plain")).toBeNull()
   })
 })
 
