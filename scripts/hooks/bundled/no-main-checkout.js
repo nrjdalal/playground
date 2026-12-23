@@ -9177,10 +9177,13 @@ var INSTEAD = `the main checkout is what every installed skill follows, so it st
 var refuse = (what, fix = INSTEAD) => `no-main-checkout hook refuses ${what}: ${fix}`;
 var UNKNOWN_FIX = "the hook cannot tell which folder it runs in, since a cd before it may not run, may run many times, or names a path it cannot read, so it reads every folder the shell may be in. Name the folder instead: git -C <your worktree>, bun --cwd <your worktree>, or cd by a literal path.";
 var ANYWHERE_FIX = "the line names more folders than the hook carries, so it cannot rule out the main checkout. Name the folder on the command instead: git -C <your worktree>, bun --cwd <your worktree>, or run it as a line of its own after a cd to a literal path.";
-var cdFix = (dirs) => `the shell's own folder is the main checkout, and bun x is judged there as well as in the folder you named. Run it from that folder instead: cd ${dirs.join(" or ")} first, then run the same command there without its --cwd (the env flags are for the main checkout's own build, not for this one).`;
-var RUNNER_CWD = String.raw`--cwd[ =][\w@./-]+ `;
-var TOOL_WORD = String.raw`(?!(?:\S*[='])?/)(?!\S*(?<!\.)\.\.(?!\.))(?:[\w@.,:=^/-]|'[\w@.,:=*^{}![\]/-]*')+`;
-var RUNNER_LINE = new RegExp(String.raw`^\s*(?:~/\.playground/ops/run-slot\.sh \w[\w.-]* -- )?(?:(?:env )?NODE_ENV=production SKIP_ENV_VALIDATION=true )?(?:bunx (?:-p turbo )?${RUNNER_CWD}|bun ${RUNNER_CWD}x |bun x ${RUNNER_CWD})(?:lefthook|turbo)(?: ${TOOL_WORD})*\s*$`);
+var cdFix = (dirs) => `the shell's own folder is the main checkout, and bun x is judged there as well as in the folder you named. Run it from that folder instead: cd ${dirs.join(" or ")} first, then run the same command there without its --cwd (the env flags are for the main checkout's own build, not for this one). A turbo run also passes from here as a whole line of its own, in plain words with no quote, its worktree by its absolute path with no link: bunx --cwd <worktree> turbo run <task> --filter=<package>`;
+var RUNNER_LINE = /^(?![^]*\.\.)\s*(?:~\/\.playground\/ops\/run-slot\.sh \w[\w.-]* -- )?(?:bunx --cwd[ =](\/[\w./-]+)|bun --cwd[ =](\/[\w./-]+) x) turbo run(?: \w[\w:-]*)+(?: --filter=@?[\w-]+(?:\/[\w-]+)?)*\s*$/;
+function namesWorktree(command, checkout) {
+  const [, x, bun] = RUNNER_LINE.exec(command) ?? [];
+  const folder = x ?? bun;
+  return !!folder && resolved(folder) === folder && real(mainCheckout(folder)) === checkout;
+}
 var fixFor2 = (sure, own = INSTEAD) => sure ? own : UNKNOWN_FIX;
 var BUN_SCRIPTS = new Set(["build", "check-types", "test", "test:file"]);
 var RUNNERS2 = new Set(["npx"]);
@@ -9491,10 +9494,9 @@ function runs(name, args, local, env, alone = false) {
   if (turbo && packagesBuild(turbo)) {
     if (validationOff(local, env))
       return;
-    const also = runnerFolders(name, args, env, turbo);
     return {
-      also,
-      cwd: also && alone ? also[0] : cwdFlag(turbo, env),
+      also: runnerFolders(name, args, env, turbo),
+      cwd: cwdFlag(turbo, env),
       fix: BUILD_FIX,
       what: "the packages build without NODE_ENV and SKIP_ENV_VALIDATION=true"
     };
@@ -9719,7 +9721,7 @@ async function inspect(raw, environment, main) {
   }
   const known = knownVariables(command, environment, directory);
   const lexed = lex(command, known);
-  const alone = RUNNER_LINE.test(command);
+  const alone = namesWorktree(command, checkout);
   const fed = codeFed(lexed.commands);
   const browserOnly = new Set(lexed.commands.every((c) => c.words[0]?.source === "agent-browser") ? lexed.commands : []);
   const visit = async (cmd, parsed, env) => {

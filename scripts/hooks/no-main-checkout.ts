@@ -144,14 +144,18 @@ const ANYWHERE_FIX =
 
 // The fix for a bun x, bunx or npx call whose --cwd folders are all outside the main checkout and only the shell's own folder is in it: bun x is judged there too, so the call runs from the folder it names.
 const cdFix = (dirs: string[]) =>
-  `the shell's own folder is the main checkout, and bun x is judged there as well as in the folder you named. Run it from that folder instead: cd ${dirs.join(" or ")} first, then run the same command there without its --cwd (the env flags are for the main checkout's own build, not for this one).`
+  `the shell's own folder is the main checkout, and bun x is judged there as well as in the folder you named. Run it from that folder instead: cd ${dirs.join(" or ")} first, then run the same command there without its --cwd (the env flags are for the main checkout's own build, not for this one). A turbo run also passes from here as a whole line of its own, in plain words with no quote, its worktree by its absolute path with no link: bunx --cwd <worktree> turbo run <task> --filter=<package>`
 
-// The one line judged in the folder its --cwd names and not in the shell's own too, read whole: a list of what may stand near the call could never be complete, since a word the hook cannot read, words xargs adds, a variable or a function can each take the tool back to the shell's folder. No word after the tool names a path outside that folder.
-const RUNNER_CWD = String.raw`--cwd[ =][\w@./-]+ `
-const TOOL_WORD = String.raw`(?!(?:\S*[='])?/)(?!\S*(?<!\.)\.\.(?!\.))(?:[\w@.,:=^/-]|'[\w@.,:=*^{}![\]/-]*')+`
-const RUNNER_LINE = new RegExp(
-  String.raw`^\s*(?:~/\.playground/ops/run-slot\.sh \w[\w.-]* -- )?(?:(?:env )?NODE_ENV=production SKIP_ENV_VALIDATION=true )?(?:bunx (?:-p turbo )?${RUNNER_CWD}|bun ${RUNNER_CWD}x |bun x ${RUNNER_CWD})(?:lefthook|turbo)(?: ${TOOL_WORD})*\s*$`,
-)
+// The one line judged in the folder its --cwd names and not in the shell's own too, read whole and in plain words, since a quote, a path or a word beside the call can each hide a way back to the shell's folder: turbo's tasks and package filters, with an optional run-slot start
+const RUNNER_LINE =
+  /^(?![^]*\.\.)\s*(?:~\/\.playground\/ops\/run-slot\.sh \w[\w.-]* -- )?(?:bunx --cwd[ =](\/[\w./-]+)|bun --cwd[ =](\/[\w./-]+) x) turbo run(?: \w[\w:-]*)+(?: --filter=@?[\w-]+(?:\/[\w-]+)?)*\s*$/
+
+// Whether a command is that line, its folder one of this checkout's own worktrees written as its real path
+function namesWorktree(command: string, checkout: string): boolean {
+  const [, x, bun] = RUNNER_LINE.exec(command) ?? []
+  const folder = x ?? bun
+  return !!folder && resolved(folder) === folder && real(mainCheckout(folder)) === checkout
+}
 
 // A refusal's fix: the command's own where the reader named the folder it runs in, else the one for a folder the hook cannot pin down.
 const fixFor = (sure: boolean, own = INSTEAD) => (sure ? own : UNKNOWN_FIX)
@@ -539,7 +543,7 @@ export const ranIn = (dir: string | undefined, also?: (string | undefined)[]) =>
 // Whether a folder runnerFolders adds is one the hook cannot read, which could be any folder, so both hooks refuse it on every branch
 export const unreadFolder = (also?: (string | undefined)[]) => also?.includes(undefined) ?? false
 
-// What of the command would build, test, run lefthook or turbo, commit, or move the checkout with git, or undefined; fix, when set, replaces INSTEAD, and alone says the line is RUNNER_LINE's one call.
+// What of the command would build, test, run lefthook or turbo, commit, or move the checkout with git, or undefined; fix, when set, replaces INSTEAD, and alone says the command is RUNNER_LINE's one call on a worktree.
 function runs(
   name: string,
   args: Word[],
@@ -556,10 +560,9 @@ function runs(
   const turbo = turboWords(name, args, env)
   if (turbo && packagesBuild(turbo)) {
     if (validationOff(local, env)) return
-    const also = runnerFolders(name, args, env, turbo)
     return {
-      also,
-      cwd: also && alone ? also[0] : cwdFlag(turbo, env),
+      also: runnerFolders(name, args, env, turbo),
+      cwd: cwdFlag(turbo, env),
       fix: BUILD_FIX,
       what: "the packages build without NODE_ENV and SKIP_ENV_VALIDATION=true",
     }
@@ -817,7 +820,7 @@ async function inspect(raw: string, environment: Record<string, string | undefin
   }
   const known = knownVariables(command, environment, directory)
   const lexed = lex(command, known)
-  const alone = RUNNER_LINE.test(command)
+  const alone = namesWorktree(command, checkout)
   // the shell each pipeline feeds, by the command whose output it reads, since the walk judges that command in the folder the pipeline runs in and never visits a shell of its own
   const fed = codeFed(lexed.commands)
   // the call's own commands, when each opens with the bare word agent-browser, as no-raw-delete reads an eval

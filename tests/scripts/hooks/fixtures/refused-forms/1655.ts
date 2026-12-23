@@ -1,8 +1,6 @@
 import { type Group } from "./_shared"
 
 // The package runners' -p and @version forms of turbo and lefthook, through bunx, bun x and npx; rows are data, as refused-forms.ts says.
-// bun runs the tool in the folder --cwd names, so this is judged there
-export const allowed: string[] = ["bunx with -p naming turbo and a --cwd into a worktree before it"]
 export const groups: Group[] = [
   // the main checkout runs no turbo or lefthook, whichever package or version names the tool
   {

@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test"
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -1277,69 +1277,76 @@ describe("a bun x turbo run names a worktree by --cwd while the shell sits in th
     ["a package-name filter", "--filter=@packages/config"],
   ]
 
+  // the one line that passes, its folder the worktree's real path
+  const TREE = realpathSync(WORKTREE)
+  const CALL = `bunx --cwd ${TREE} turbo run build`
   test.each([
-    ...FILTERS.map(([name, filter]) => [name, `bun --cwd=${WORKTREE} x turbo run build ${filter}`]),
-    ["bun's --cwd before x", "bun --cwd=.claude/worktrees/a x turbo run build"],
-    ["bun's --cwd after x", "bun x --cwd=.claude/worktrees/a turbo run build"],
-    ["bunx's --cwd", "bunx --cwd .claude/worktrees/a turbo run build --filter=@api/hono"],
-    ["bunx's --cwd=", "bunx --cwd=.claude/worktrees/a turbo run build"],
-    ["lefthook through bunx", "bunx --cwd=.claude/worktrees/a lefthook run pre-commit"],
-    [
-      "a call in a slot",
-      "~/.playground/ops/run-slot.sh me -- bunx --cwd .claude/worktrees/a turbo run build",
-    ],
-    ["turbo's own --cwd below it", "bunx --cwd .claude/worktrees/a turbo run build --cwd api/hono"],
-    [
-      "a filter by what changed",
-      "bunx --cwd .claude/worktrees/a turbo run build --filter='...[HEAD]'",
-    ],
+    ["bunx's --cwd", `${CALL} --filter=@api/hono`],
+    ["bun's --cwd before x", `bun --cwd=${TREE} x turbo run build --filter=@api/hono`],
+    ["bunx's --cwd=", `bunx --cwd=${TREE} turbo run build`],
+    ["bun's --cwd, its value apart", `bun --cwd ${TREE} x turbo run build check-types`],
+    ["a call in a slot", `~/.playground/ops/run-slot.sh me -- ${CALL}`],
   ])("%s passes, since bun runs the tool in that worktree", async (_name, command) => {
     expect(await bash(command)).toBeUndefined()
   })
 
-  const CALL = "bunx --cwd .claude/worktrees/a turbo run build"
   symlinkSync(MAIN, join(WORKTREE, "up"))
+  mkdirSync(join(MAIN, "web"))
+  symlinkSync(join(MAIN, "web"), join(WORKTREE, "web"))
+  symlinkSync(WORKTREE, join(MAIN, "link"))
+  mkdirSync(join(MAIN, ".claude", "worktrees", "plain"))
   test.each([
+    ["a quoted filter", `${CALL} --filter='./packages/*'`],
+    ["a filter in double quotes", `${CALL} --filter="@api/hono"`],
+    ["a filter by what changed", `${CALL} --filter=...[HEAD]`],
+    ["its folder in quotes", `bunx --cwd "${TREE}" turbo run build`],
+    ["a backslash", `${CALL} --filter=\\@api/hono`],
+    ["a relative folder", "bunx --cwd .claude/worktrees/a turbo run build"],
+    ["bun's --cwd after x", `bun x --cwd=${TREE} turbo run build`],
+    ["lefthook", `bunx --cwd=${TREE} lefthook run pre-commit`],
     ["a word from a variable", `${CALL} "$X"`],
     ["a word from a substitution", `${CALL} $(echo --cwd=${MAIN})`],
-    [
-      "bun's --cwd before x, a word from a variable",
-      'bun --cwd=.claude/worktrees/a x turbo run build "$X"',
-    ],
+    ["bun's --cwd before x, a word from a variable", `bun --cwd=${TREE} x turbo run build "$X"`],
     ["words xargs adds", `echo --cwd=${MAIN} | xargs ${CALL}`],
     ["a word xargs replaces", `echo --cwd=${MAIN} | xargs -I{} ${CALL} {}`],
     ["a glob", `${CALL} --cw*`],
     ["a variable that splits", `X="--cwd ${MAIN}"; ${CALL} $X`],
-    ["a variable git reads", "GIT_DIR=.git bunx --cwd .claude/worktrees/a lefthook run pre-commit"],
-    [
-      "one exported before it",
-      "export GIT_DIR=.git; bunx --cwd .claude/worktrees/a lefthook run pre-commit",
-    ],
+    ["a variable git reads", `GIT_DIR=.git ${CALL}`],
+    ["one exported before it", `export GIT_DIR=.git; ${CALL}`],
     ["a function by bunx's name", `bunx() { command bunx "$@" --cwd ${MAIN}; }; ${CALL}`],
     ["an alias of it", `alias bunx='bunx --cwd ${MAIN}'\n${CALL}`],
-    [
-      "a shell -p turbo gives",
-      `bunx --cwd .claude/worktrees/a -p turbo sh -c 'turbo run build --cwd ${MAIN}'`,
-    ],
+    ["a shell -p turbo gives", `bunx --cwd ${TREE} -p turbo sh -c 'turbo run build --cwd ${MAIN}'`],
     ["a cache folder in it", `${CALL} --cache-dir=${MAIN}/.turbo`],
     ["a cache folder in it, quoted", `${CALL} --cache-dir='${MAIN}/.turbo'`],
+    ["a cache folder up from it by quotes", `${CALL} --cache-dir .'./'.'./'.'./'.turbo`],
+    ["a profile up from it by quotes", `${CALL} --profile=.''./.''./.''./p.json`],
     ["a cache folder up from it", `${CALL} --cache-dir ../../../.turbo`],
-    ["an env file of its own", "bunx --env-file=x --cwd .claude/worktrees/a turbo run build"],
+    ["a cache folder through a link", `${CALL} --cache-dir=up/.turbo`],
+    ["an env file of its own", `bunx --env-file=x --cwd ${TREE} turbo run build`],
     ["a command before it", `true; ${CALL}`],
     ["a command after it", `${CALL} && true`],
     ["a pipe after it", `${CALL} | tail -1`],
   ])("the same call with %s keeps the cd fix", async (_name, command) => {
     const reason = await bash(command)
     expect(reason).toContain("no-main-checkout hook refuses")
-    expect(reason).toContain(`cd ${WORKTREE} first`)
+    expect(reason).toContain("/.claude/worktrees/a first")
     expect(reason).toContain("without its --cwd")
+    expect(reason).toContain("bunx --cwd <worktree> turbo run <task>")
   })
 
   test.each([
-    ["a link to it", "bunx --cwd .claude/worktrees/a/up turbo run build"],
-    ["a path up to it", "bunx --cwd .claude/worktrees/a/../../.. turbo run build"],
+    ["a link to it", `bunx --cwd ${TREE}/up turbo run build`],
+    ["a path up to it", `bunx --cwd ${TREE}/../../.. turbo run build`],
     ["turbo's own link to it", `${CALL} --cwd up`],
     ["a brace that names it", `${CALL} --cwd={${MAIN},x}`],
+    [
+      "a plain folder beside the worktrees",
+      `bunx --cwd ${realpathSync(MAIN)}/.claude/worktrees/plain turbo run build`,
+    ],
+    ["a folder of no checkout", "bunx --cwd /usr turbo run build"],
+    ["a folder that climbs", `bunx --cwd ${TREE}/api/.. turbo run build`],
+    ["a folder through a link", `bunx --cwd ${MAIN}/link turbo run build`],
+    ["a link and then up", `bunx --cwd ${TREE}/web/.. turbo run build`],
   ])("%s is refused", async (_name, command) => {
     expect(await bash(command)).toContain("no-main-checkout hook refuses")
   })

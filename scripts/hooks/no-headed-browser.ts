@@ -47,7 +47,7 @@ const flagValues = (values: string[], flag: string): string[] =>
 
 // The one line whose URL may come from a file, read whole: a list of what may stand near the call could never be complete, since a redirect, a function, a variable or an array can each change the file or the cat that reads it
 const URL_FILE_LINE =
-  /^\s*(?:~\/\.playground\/ops\/run-slot\.sh \w[\w.-]* -- )?agent-browser (?:--session \w[\w.-]* )?open "\$\(cat \/[\w./-]+\)"\s*$/
+  /^(?![^]*\.\.)\s*(?:~\/\.playground\/ops\/run-slot\.sh \w[\w.-]* -- )?agent-browser (?:--session \w[\w.-]* )?open "\$\(cat \/[\w./-]+\)"\s*$/
 // Whether a path names an ordinary file the shell reads as the hook does: a path under /proc or /dev can name another file in each process, and a link can lead through one, so a path that holds a link is refused too, macOS's own /private aside
 function ordinary(path: string): boolean {
   try {

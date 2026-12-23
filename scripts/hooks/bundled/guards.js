@@ -15518,10 +15518,13 @@ var INSTEAD2 = `the main checkout is what every installed skill follows, so it s
 var refuse6 = (what, fix = INSTEAD2) => `no-main-checkout hook refuses ${what}: ${fix}`;
 var UNKNOWN_FIX = "the hook cannot tell which folder it runs in, since a cd before it may not run, may run many times, or names a path it cannot read, so it reads every folder the shell may be in. Name the folder instead: git -C <your worktree>, bun --cwd <your worktree>, or cd by a literal path.";
 var ANYWHERE_FIX = "the line names more folders than the hook carries, so it cannot rule out the main checkout. Name the folder on the command instead: git -C <your worktree>, bun --cwd <your worktree>, or run it as a line of its own after a cd to a literal path.";
-var cdFix = (dirs) => `the shell's own folder is the main checkout, and bun x is judged there as well as in the folder you named. Run it from that folder instead: cd ${dirs.join(" or ")} first, then run the same command there without its --cwd (the env flags are for the main checkout's own build, not for this one).`;
-var RUNNER_CWD = String.raw`--cwd[ =][\w@./-]+ `;
-var TOOL_WORD = String.raw`(?!(?:\S*[='])?/)(?!\S*(?<!\.)\.\.(?!\.))(?:[\w@.,:=^/-]|'[\w@.,:=*^{}![\]/-]*')+`;
-var RUNNER_LINE = new RegExp(String.raw`^\s*(?:~/\.playground/ops/run-slot\.sh \w[\w.-]* -- )?(?:(?:env )?NODE_ENV=production SKIP_ENV_VALIDATION=true )?(?:bunx (?:-p turbo )?${RUNNER_CWD}|bun ${RUNNER_CWD}x |bun x ${RUNNER_CWD})(?:lefthook|turbo)(?: ${TOOL_WORD})*\s*$`);
+var cdFix = (dirs) => `the shell's own folder is the main checkout, and bun x is judged there as well as in the folder you named. Run it from that folder instead: cd ${dirs.join(" or ")} first, then run the same command there without its --cwd (the env flags are for the main checkout's own build, not for this one). A turbo run also passes from here as a whole line of its own, in plain words with no quote, its worktree by its absolute path with no link: bunx --cwd <worktree> turbo run <task> --filter=<package>`;
+var RUNNER_LINE = /^(?![^]*\.\.)\s*(?:~\/\.playground\/ops\/run-slot\.sh \w[\w.-]* -- )?(?:bunx --cwd[ =](\/[\w./-]+)|bun --cwd[ =](\/[\w./-]+) x) turbo run(?: \w[\w:-]*)+(?: --filter=@?[\w-]+(?:\/[\w-]+)?)*\s*$/;
+function namesWorktree(command, checkout) {
+  const [, x, bun] = RUNNER_LINE.exec(command) ?? [];
+  const folder = x ?? bun;
+  return !!folder && resolved(folder) === folder && real(mainCheckout2(folder)) === checkout;
+}
 var fixFor2 = (sure, own = INSTEAD2) => sure ? own : UNKNOWN_FIX;
 var BUN_SCRIPTS = new Set(["build", "check-types", "test", "test:file"]);
 var RUNNERS4 = new Set(["npx"]);
@@ -15832,10 +15835,9 @@ function runs(name, args, local, env, alone = false) {
   if (turbo && packagesBuild(turbo)) {
     if (validationOff(local, env))
       return;
-    const also = runnerFolders(name, args, env, turbo);
     return {
-      also,
-      cwd: also && alone ? also[0] : cwdFlag(turbo, env),
+      also: runnerFolders(name, args, env, turbo),
+      cwd: cwdFlag(turbo, env),
       fix: BUILD_FIX,
       what: "the packages build without NODE_ENV and SKIP_ENV_VALIDATION=true"
     };
@@ -16060,7 +16062,7 @@ async function inspect5(raw, environment, main) {
   }
   const known = knownVariables(command, environment, directory);
   const lexed = lex(command, known);
-  const alone = RUNNER_LINE.test(command);
+  const alone = namesWorktree(command, checkout);
   const fed = codeFed(lexed.commands);
   const browserOnly = new Set(lexed.commands.every((c) => c.words[0]?.source === "agent-browser") ? lexed.commands : []);
   const visit = async (cmd, parsed, env) => {
@@ -18192,7 +18194,7 @@ var FIND_RUNS2 = new Set(["-exec", "-execdir", "-ok", "-okdir"]);
 var refused = (form, tool = "agent-browser") => `${GUARD3} hook refused this ${tool} call: it opens a headed browser window (${form}), and every browser test runs headless (ui-verify skill). A headed window opens only on the owner's yes: tell your lead, who asks the owner with an Inbox decision (playground ask new); on that yes the owner runs the command with the ! prefix in the dispatcher's terminal, where it runs outside the hooks. To test, run it headless: drop --headed, leave AGENT_BROWSER_HEADED unset, and give an --extension session --args "--headless=new".`;
 var unread3 = (what) => `${GUARD3} hook refused this browser call: it cannot read ${what} before the command runs, so it cannot tell whether the call opens a headed window. Write each agent-browser or playwright word, and each AGENT_BROWSER_ variable it sets, literally. For a URL known only at run time, write it alone to an ordinary file, by a path with no link in it, in one call, then run this one line alone in the next: agent-browser open "$(cat /absolute/path)"`;
 var flagValues = (values, flag) => values.flatMap((v, k) => v === flag && values[k + 1] !== undefined ? [values[k + 1]] : v.startsWith(`${flag}=`) ? [v.slice(flag.length + 1)] : []);
-var URL_FILE_LINE = /^\s*(?:~\/\.playground\/ops\/run-slot\.sh \w[\w.-]* -- )?agent-browser (?:--session \w[\w.-]* )?open "\$\(cat \/[\w./-]+\)"\s*$/;
+var URL_FILE_LINE = /^(?![^]*\.\.)\s*(?:~\/\.playground\/ops\/run-slot\.sh \w[\w.-]* -- )?agent-browser (?:--session \w[\w.-]* )?open "\$\(cat \/[\w./-]+\)"\s*$/;
 function ordinary(path) {
   try {
     const real = realpathSync5(path);
