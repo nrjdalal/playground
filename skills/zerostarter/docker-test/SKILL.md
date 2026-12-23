@@ -71,6 +71,8 @@ docker rm -fv t-offline
 
 Health alone proves nothing about sign-in: the telemetry import fires on the first Better Auth call, not at boot. Before `--no-install`, this container fetched `@opentelemetry/api` (some 640 files) on that call whenever it had a network, and stalled on it when it did not. Run the same `docker diff` on the online container after a sign-in; entries under `.bun/install/cache` mean a runtime install got past the flag (history: `--external hono` in the bundle build fetched hono from npm at cold start).
 
+A start with no `git` and no checkout needs no Docker: CI's `Start the API bundle` step, run locally as `bun packages/scripts/src/bundle-start.ts` after `~/.playground/ops/run-slot.sh <your name> -- env NODE_ENV=production SKIP_ENV_VALIDATION=true bunx turbo run build --filter=@api/hono`, fails when the built bundle exits or gives no `/api/health` answer.
+
 ## Single-libc check (web image, catches silent re-bloat)
 
 The web build prunes the unused libc stack from standalone (libc is auto-detected at build; an alpine base means musl). Store-layout or dep-rename drift regresses it back into bloat silently, so assert after any web image build:
