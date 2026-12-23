@@ -30,10 +30,18 @@ import { machineRoots } from "../trash"
 import { writeAtomic } from "../write-atomic"
 import { CWDS, cwdsOf, endOrphans, orphansOf, procsOf, PS } from "./orphans"
 import type { Context } from "./tick"
-import { aged, linesOf, livePlaces, type Machine, unusedEverywhere } from "./unused"
+import {
+  aged,
+  linesOf,
+  livePlaces,
+  type Machine,
+  SNAPSHOT_UNUSED_DAYS,
+  unusedEverywhere,
+  unusedSnapshots,
+} from "./unused"
 import { APPROVALS, approvalsOf, cardNight, type CardState, type Kept } from "./unused-card"
 
-// ops-tick's nightly-clean beat: what no merge's cleanup reaches, in order: stale worktrees (trashed, each restorable), the orphans of factory scripts whose worktree is gone and of test runs whose sandbox is gone (ended by their own pid, orphans.ts), every other repo's stale worktrees (git worktree remove, its branch kept, a tree with no PR once its commits no remote holds are archived), the scratch and scratchpad folders and loose scratch files of sessions that are gone or closed over 7 days ago (trashed, each restorable), the files ops-wa kept over 7 days ago (trashed, each restorable), branches (each not useful kept in a git bundle in the trash first, each other unmerged head archived as a tag first), worktree containers and Docker's dangling images and build cache, the turbo cache over 2 days old, each invitee rehearsal's marked folder over a day old (ship:rehearsal's backstop for a rehearsal that died before its clear), then each machine's unused space, listed (unused.ts) and removed only as an approval from Ops or a dispatcher on that night's list names it, the list sent to ops as one outbox line and never to the owner's Inbox (unused-card.ts); then one log line with the free disk before and after and each machine's unused total, which the System page also shows, and one outbox line to ops naming each keep first, then each removal and each machine's unused items. The list is its one decision: each container or volume no rule removes is kept and named as kept.
+// ops-tick's nightly-clean beat: what no merge's cleanup reaches, in order: stale worktrees (trashed, each restorable), the orphans of factory scripts whose worktree is gone and of test runs whose sandbox is gone (ended by their own pid, orphans.ts), every other repo's stale worktrees (git worktree remove, its branch kept, a tree with no PR once its commits no remote holds are archived), the scratch and scratchpad folders and loose scratch files of sessions that are gone or closed over 7 days ago (trashed, each restorable), skill snapshots nothing loaded for 7 days (trashed, each restorable), the files ops-wa kept over 7 days ago (trashed, each restorable), branches (each not useful kept in a git bundle in the trash first, each other unmerged head archived as a tag first), worktree containers and Docker's dangling images and build cache, the turbo cache over 2 days old, each invitee rehearsal's marked folder over a day old (ship:rehearsal's backstop for a rehearsal that died before its clear), then each machine's unused space, listed (unused.ts) and removed only as an approval from Ops or a dispatcher on that night's list names it, the list sent to ops as one outbox line and never to the owner's Inbox (unused-card.ts); then one log line with the free disk before and after and each machine's unused total, which the System page also shows, and one outbox line to ops naming each keep first, then each removal and each machine's unused items. The list is its one decision: each container or volume no rule removes is kept and named as kept.
 
 const GB = 1024 ** 3
 // How long an ended row keeps its scratch/ and scratchpad/ folders after its newest closes/<name> record, whatever its endReason, since a resume can bring it back.
@@ -803,6 +811,48 @@ export const nightlyClean =
       return read
         ? `trashed ${gone}, kept ${recent} closed under 7 days ago`
         : "none: the data folder holds no folder of theirs"
+    })
+    // Each of this machine's skill snapshots unusedSnapshots names goes to the trash whole through quarantine's snapshot option, so playground rm --restore brings it back: oldest first, each move paced under rm's cap by movesLeft, and what the wait bound leaves stays for the next run. Each wait reads the snapshots again, since a session can start on one meanwhile. Ops reads one count, not a name each.
+    await step("snapshots", async () => {
+      const unread = "ps or the marketplace unreadable"
+      const session = "nightly-clean"
+      const roots = deps.trashRoots()
+      const refusedAt = new Set<string>()
+      const read = async () =>
+        (await unusedSnapshots({ data, now: ctx.now.getTime(), run: ctx.run }))?.filter(
+          (path) => !refusedAt.has(path),
+        )
+      let left = await read()
+      if (!left) return `${unread}, none removed`
+      let gone = 0
+      let waited = 0
+      while (left?.length) {
+        if (!movesLeft(roots.trash, session, new Date(deps.now()))) {
+          if (waited + CAP_WAIT_MS > CAP_WAIT_BOUND_MS) break
+          await deps.sleep(CAP_WAIT_MS)
+          waited += CAP_WAIT_MS
+          left = await read()
+          continue
+        }
+        const path = left.shift()!
+        const moved = quarantine(
+          path,
+          {
+            reason: `nightly-clean: a skill snapshot nothing loaded for ${SNAPSHOT_UNUSED_DAYS} days`,
+            session,
+            snapshot: true,
+          },
+          roots,
+          { now: new Date(deps.now()) },
+        )
+        if ("refused" in moved) {
+          refusedAt.add(path)
+          kept.push(`snapshot ${path} kept: ${moved.refused}`)
+        } else gone++
+      }
+      if (gone)
+        removed.push(`${gone} skill snapshots in ${join(data, "orgs")} (playground rm --list)`)
+      return `trashed ${gone}, ${left ? `${left.length} left for the next run` : `the rest kept: ${unread}`}`
     })
     // Each plain file ops-wa kept over 7 days ago goes to the trash through safe-delete's wa-media carve-out, which takes only the names ops-wa writes; a link and a folder stay unread, and each other old file stays, named. safe-delete takes 3 moves a minute, so the step waits a minute for room, 10 minutes in all, and leaves the rest for the next night.
     await step("WhatsApp files", async () => {

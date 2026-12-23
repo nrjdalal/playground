@@ -181,6 +181,8 @@ Sessions that work together share a workspace as full-height columns ([SPAWN.md]
   each keep a row closed under 7 days ago holds counted in the step's log line and named only when its strip removed something or failed, and each refused move named,
   a kept session's clones in its `scratchpad/` losing their `node_modules` and `web/next/.next`, which an install or a build rebuilds, and keeping their source,
   each restorable with `playground rm --restore`;
+  then each skill snapshot `orgs/<set>/<16 hex>` in the data folder that no start wrote or reused and no compaction named to its session in the last 7 days, and that no running process's command line and no marketplace entry names, moved to the trash whole through safe-delete's `snapshot` option and restorable the same way, oldest first and paced as above, the rest left for the next night,
+  every one kept while `ps` or the marketplace file cannot be read;
   then each photo, voice note, video and document ops-wa kept in the data folder's `wa/media/` over 7 days ago, to the trash through safe-delete's `wa-media` carve-out, which takes only a plain file under a name ops-wa writes, a link and a folder left alone and any other old file named as kept, at safe-delete's 3 moves a minute for 10 minutes at most, the rest left for the next night;
   then local branches merged into `origin/canary`,
   local and remote branches a merged or closed PR still holds at its head;
@@ -195,7 +197,7 @@ Sessions that work together share a workspace as full-height columns ([SPAWN.md]
   then each invitee rehearsal's scratch folder over a day old, an `ops-r*` folder holding safe-delete's marker directly in a temp folder (macOS's per-user one, else each `/tmp/playground-<name>.*` this user owns), removed whole as the backstop for a rehearsal that died before the release skill's **Clear**, and a folder without the marker kept unnamed;
   then each machine's unused space, listed (`packages/scripts/src/ops-tick/unused.ts`, whose bare run is the dry run) and removed only by an approval on its unused list (below): model weights no `~/models/<model>/` or `~/models/trial/<model>/` folder names, Docker images no container uses by any of their tags, 7 days past their last tag time or, for a pulled image with none,
   7 days after the clean first read it unused (`imagesSeen` in `ops/tick/nightly-clean.json`), but `redis:alpine` and an image a model names,
-  each `~/models/kit/runs/<row>/` worktree a day after its row's newest result file, each `scratchpad/<session>/rehearse<N>` folder, and each skill snapshot `orgs/<set>/<16 hex>` in the data folder written over 7 days ago that no running process's command line and no marketplace entry names, which safe-delete still refuses, so it is counted alone;
+  each `~/models/kit/runs/<row>/` worktree a day after its row's newest result file, each `scratchpad/<session>/rehearse<N>` folder, and each skill snapshot the step above left on this machine or would remove on a peer, counted alone;
   an item under 100 MB is folded into one small leftovers total, an item the machine record holds or sits under is marked recorded, and a recorded path no kind finds is not listed;
   each peer `PLAYGROUND_PEERS` names in the live Dashboard checkout's `.env` is read the same way over one fixed ssh that only reads;
   the unused list (`packages/scripts/src/ops-tick/unused-card.ts`): one outbox line to ops each night and never an Inbox item, its up to 20 largest items over 100 MB numbered with their sizes, a weights item named as deleted outright,
