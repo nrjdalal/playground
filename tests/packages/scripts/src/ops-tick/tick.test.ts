@@ -483,10 +483,9 @@ describe("tick", () => {
     const ops = scratch()
     expect(await roomy(ops, 13, 18, 3)).toEqual([])
     const [line] = await roomy(ops, 13, 33, 3)
-    expect(line).toStartWith(
-      "room: load5 3 has stayed under 8 for 15 minutes, and max(load1, load5) 3 leaves ",
+    expect(line).toBe(
+      "room: load5 3 has stayed under 8 for 15 minutes, and max(load1, load5) 3 leaves 9 under the spawn gate's load line of 12 for a medium start: start ready lanes up to that (recent starts count on top; memory, slots, sessions and usage can still refuse)",
     )
-    expect(line).toContain("under the spawn gate's load line of ")
     expect(await roomy(ops, 13, 48, 3)).toEqual([])
     expect(await roomy(ops, 14, 3, 3)).toHaveLength(1)
     expect(await roomy(ops, 14, 18, 3)).toEqual([])
@@ -667,6 +666,29 @@ describe("sweep", () => {
     const cleared = fake(ops, at(14, 7), { "vm.loadavg": "{ 10.00 20.00 20.00 }" })
     await beat("sweep").run(cleared.ctx)
     expect(existsSync(join(ops, "tick", "load-told"))).toBe(false)
+  })
+
+  test("a worker whose boss is felled in the same list goes to the builder", async () => {
+    const ops = scratch()
+    writeFileSync(
+      join(ops, "..", "roster.json"),
+      JSON.stringify({
+        agents: [
+          { name: OLD.builder, status: "working" },
+          { name: OLD.planner, status: "working" },
+          { name: "worker-p", reportsTo: OLD.planner, status: "working" },
+        ],
+      }),
+    )
+    const { ctx, sent } = fake(ops, at(13, 7), {
+      ...QUIET_LOAD,
+      "--sessions": [
+        `/m/scripts/spawn.sh resume ${OLD.planner} /m 1`,
+        "/m/scripts/spawn.sh resume worker-p /m 2",
+      ].join("\n"),
+    })
+    await beat("sweep").run(ctx)
+    expect(sent.find((line) => line.text.includes("worker-p "))?.to).toBe("builder")
   })
 
   test("a worker's felled line goes to the session its row's reportsTo names while that session is live, else to the builder", async () => {
@@ -1348,11 +1370,10 @@ describe("a lead's stale sweep, in the tick", () => {
     const when = sweptAt(ops, BUILDER.name, now, 50)
     const first = fake(ops, now, quiet)
     await beat("tick").run(first.ctx)
-    expect(first.sent).toEqual([{ text: expect.any(String), to: BUILDER.name }])
+    expect(first.sent).toEqual([{ text: line(when), to: BUILDER.name }])
     const later = fake(ops, at(13, 48), quiet)
     await beat("tick").run(later.ctx)
     expect(later.sent).toEqual([{ text: expect.any(String), to: "dispatcher" }])
-    expect(when).toBeDefined()
   })
 
   test("a lead whose file is fresh, or whose row is not live, hears nothing", async () => {
