@@ -413,7 +413,7 @@ const ROOM_STAY_MS = 10 * 60_000
 const ROOM_HOLD_MS = 30 * 60_000
 const ROOM_GAP_MS = 20 * 60_000
 
-// The load the spawn gate reads and its line for a medium start, the cores less gates.smallReserve, so a line naming room never sends the builder into a refusal by load; null while either does not read.
+// The load the spawn gate reads and its line for a medium start, the cores less gates.smallReserve, so a line naming room reads the gate's own load line; recent starts count on top; null while either does not read.
 const loadGate = async (ctx: Context) => {
   const loads = await readSysctl(ctx.run, "vm.loadavg")
   const cores = Number(await readSysctl(ctx.run, "hw.ncpu"))

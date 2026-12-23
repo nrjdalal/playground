@@ -1173,6 +1173,26 @@ describe("the capacity gate refuses and spawns nothing", () => {
       expect(r.err).toContain(fragment)
   })
 
+  test("a parked login's stale file still reads as parked in the refusal", async () => {
+    const r = await spawn(
+      ["runner", "runner-calm-heron", "b.md"],
+      [],
+      { SETTINGS_JSON: parkedRows(), USAGE_JSON: weekAt(100) },
+      script,
+      undefined,
+      (h) => {
+        parkedFiles(h)
+        loginFiles({ "usage-second.json": login("second@example.com", 100) })(h)
+        const spare = { ...JSON.parse(login("spare@example.com", 10)), writtenAt: minutesAgo(180) }
+        loginFiles({ "usage-spare.json": JSON.stringify(spare) })(h)
+      },
+    )
+    expect(r.code).not.toBe(0)
+    expect(r.err).toContain(
+      `spare@example.com (usage-spare.json): it is parked until ${until} (usage.accounts parkedUntil)`,
+    )
+  })
+
   // #2321: on a machine whose one login is parked, the refusal names the way out, each usage.accounts Claude row that is neither parked nor read here.
   const onlyParked = (...rows: object[]) =>
     JSON.stringify({
