@@ -5,6 +5,7 @@ import { join } from "node:path"
 
 import { costOf } from "../../../../api/hono/src/lib/usage/prices"
 import {
+  branchUnmergedLive,
   collect,
   formatRow,
   formatTotal,
@@ -44,6 +45,44 @@ const deps = (over: Partial<Deps> = {}): Deps => ({
 })
 
 const whys = (rows: Row[]) => rows.map((r) => r.why)
+
+// issue 4345: a row's branch is unmerged while it exists here and no merged PR has it as its head
+describe("branchUnmergedLive", () => {
+  const repo = () => {
+    const dir = emptyDir()
+    const git = (...args: string[]) =>
+      Bun.spawnSync([
+        "git",
+        "-C",
+        dir,
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@localhost",
+        ...args,
+      ])
+    git("init", "-q")
+    git("commit", "-q", "--allow-empty", "-m", "a")
+    git("branch", "pg-2100-next")
+    return dir
+  }
+  const pulls = (merged: boolean) => async () => [
+    { merged_at: merged ? "2026-10-01T00:00:00Z" : null },
+  ]
+
+  test("an existing branch with no merged PR is unmerged; a merged one and a missing one are not", async () => {
+    const cwd = repo()
+    expect(await branchUnmergedLive(cwd, "acme/app", "pg-2100-next", pulls(false))).toBe(true)
+    expect(await branchUnmergedLive(cwd, "acme/app", "pg-2100-next", pulls(true))).toBe(false)
+    expect(await branchUnmergedLive(cwd, "acme/app", "pg-9-gone", pulls(false))).toBe(false)
+  })
+
+  test("an unreadable PR list keeps the branch unmerged", async () => {
+    expect(await branchUnmergedLive(repo(), "acme/app", "pg-2100-next", async () => null)).toBe(
+      true,
+    )
+  })
+})
 
 describe("collect: live sessions with nothing to do", () => {
   test("a busy session is never listed", async () => {
@@ -748,6 +787,31 @@ describe("collect: a session's PRs, from the roster first, then its transcript",
     ])
     expect(await worker([MERGED, OPEN])).toEqual([])
     expect(await worker([])).toEqual([])
+  })
+
+  test("worker-prs-done: a worker whose row names another branch, not merged, is kept; the merged PR's own branch or none ends it", async () => {
+    const asked: string[] = []
+    const worker = (branch: string | undefined, unmerged: boolean) =>
+      collect(
+        deps({
+          branchUnmerged: async (_name, b) => {
+            asked.push(b)
+            return unmerged
+          },
+          prState,
+          roster: {
+            "q6dmtb-worker": { branch, kind: "worker", name: "q6dmtb-worker", pr: MERGED },
+          },
+          sessions: { "q6dmtb-worker": entry({ name: "q6dmtb-worker" }) },
+          workerPrs: async () => [MERGED],
+        }),
+      )
+    expect(await worker("pg-2100-next", true)).toEqual([])
+    expect(asked).toEqual(["pg-2100-next"])
+    // the next branch merged or gone: ended as before
+    expect(whys(await worker("pg-2100-next", false))).toEqual([["worker-prs-done (merged)"]])
+    expect(whys(await worker("pg-2099-x", true))).toEqual([["worker-prs-done (merged)"]])
+    expect(whys(await worker(undefined, true))).toEqual([["worker-prs-done (merged)"]])
   })
 
   test("worker-prs-done: a worker in shell, its background task still running, is kept; the same worker idle is flagged", async () => {
