@@ -237,6 +237,7 @@ import {
   updatedSince,
   uploadsOn,
   useInbox,
+  useLanded,
   verbs,
   waiting,
   withRanks,
@@ -1280,9 +1281,7 @@ export function InboxCard({
   // set by such a card's empty-box Reply, so a muted line under its box says where the note goes, until the box holds text
   const [hinted, setHinted] = useState(false)
   const titleId = useId()
-  // the item as an answer the API took left it, while the list's own read fails: the next good read brings another, so the card stops saying it and moves
-  const [landed, setLanded] = useState<InboxItem | null>(null)
-  const isIn = landed === item
+  const { isIn, land } = useLanded(item)
   // every write the card makes goes through here, and a card whose answer the relay does not carry sends nothing; a refusal shows in the Mac's own words
   const settle = async (write: () => Promise<unknown>) => {
     if (!answers) return false
@@ -1307,10 +1306,6 @@ export function InboxCard({
         await queryClient.invalidateQueries({ queryKey: JOBS_QUERY_KEY })
       setPending(false)
     }
-  }
-  // an answer the API took while the list's own read fails: the card says that it is in
-  const land = () => {
-    if (queryClient.getQueryState(INBOX_QUERY_KEY)?.status === "error") setLanded(item)
   }
   const onProvide = async () => {
     const value = secret

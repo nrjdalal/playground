@@ -10,7 +10,7 @@ import {
   rowOfAnswer,
   ticksOf,
 } from "@packages/config/inbox"
-import { useQuery } from "@tanstack/react-query"
+import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query"
 
 import { agentLabel } from "@/lib/agent-label"
 import { apiClient, readError, unwrap } from "@/lib/api/client"
@@ -205,6 +205,18 @@ export function useInbox(
   { background = false, poll = false }: { background?: boolean; poll?: boolean } = {},
 ) {
   return useQuery({ enabled, ...inboxPolling({ background, poll }) })
+}
+
+// Whether the API took an answer to the item while the list's own read fails, and the mark that says so. It holds for the item as it was answered: the next good read brings it changed, so its card stops saying it and moves.
+export function useLanded({ id, updatedAt }: Pick<InboxItem, "id" | "updatedAt">) {
+  const client = useQueryClient()
+  const queryKey = ["inbox-landed", id]
+  const { data } = useQuery<string>({ queryFn: skipToken, queryKey })
+  const land = () => {
+    if (client.getQueryState(INBOX_QUERY_KEY)?.status === "error")
+      client.setQueryData(queryKey, updatedAt)
+  }
+  return { isIn: data === updatedAt, land }
 }
 
 // The inbox read's polling: every INBOX_REFRESH_MS when poll, and in a hidden tab too when background, which the tab's dot needs and a plain interval skips.
