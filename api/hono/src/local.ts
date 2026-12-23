@@ -50,6 +50,7 @@ import {
   tunnelRouter,
   v1Router,
   waitlistRouter,
+  whatsappSandboxRouter,
 } from "@/routers"
 import { mountOldPaths, OLD_PATHS_DOC } from "@/routers/old-paths"
 import { owners } from "@/routers/onboard"
@@ -190,6 +191,7 @@ socket.addEventListener("message", (event) => {
   .route("/v1/dashboard/dispatcher", dispatcherRouter)
   .route("/v1", dashboardRouter)
   .route("/v1/accounts", accountsRouter)
+  .route("/v1/apps/whatsapp/sandbox", whatsappSandboxRouter)
   .route("/v1/apps", appsRouter)
   .route("/v1/ext", extRouter)
   .route("/v1/extensions", extensionsRouter)
@@ -261,7 +263,8 @@ export type { PlanOrder } from "@/lib/apps/plan-order"
 export type { AccountRow } from "@/lib/store/accounts"
 export type { BundledRow, ExtensionRow } from "@/lib/store/extensions"
 export type { Preview, PreviewKind } from "@/lib/apps/previews"
-export type { Chat, ChatLine } from "@/lib/apps/whatsapp"
+export type { Chat, ChatLine } from "@/lib/apps/whatsapp-chat"
+export type { SandboxAct } from "@/routers/whatsapp-sandbox"
 export type * from "@/plugins/registry"
 export type { BatchAnswer, BatchOutcome, BatchRefusalCode } from "@/lib/batch"
 export type { AttachmentKind, EntryAttachment } from "@/lib/dashboard/attachments"

@@ -11,6 +11,7 @@ import {
   setupBody,
   signInFor,
   signInServes,
+  startWhileOpen,
 } from "../../../../../web/next/src/lib/accounts"
 
 const form = (more: Partial<AccountForm>): AccountForm => ({
@@ -87,6 +88,24 @@ describe("a Claude sign-in", () => {
     expect(openSignInLabel(null)).toBe("Open sign-in")
     expect(openSignInLabel(signIn)).toBe("Open in Chrome · fresh profile")
     expect(openSignInLabel({ browser: null })).toBeNull()
+  })
+
+  test("that answers its start after the dialog closed is ended, so its window never opens", async () => {
+    const answer = { data: { id: "made-up-id" }, error: null }
+    const failed = { data: null, error: { message: "made up" } }
+    const ended: string[] = []
+    const start = (closed: boolean, given: typeof answer | typeof failed) =>
+      startWhileOpen(
+        async () => given,
+        () => closed,
+        (id) => void ended.push(id),
+      )
+    expect(await start(false, answer)).toBe(answer)
+    expect(await start(false, failed)).toBe(failed)
+    expect(await start(true, failed)).toBeNull()
+    expect(ended).toEqual([])
+    expect(await start(true, answer)).toBeNull()
+    expect(ended).toEqual(["made-up-id"])
   })
 
   test("asks for the code it shows, and a GLM key for its API key", () => {

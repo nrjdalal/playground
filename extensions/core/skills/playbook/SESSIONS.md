@@ -227,7 +227,7 @@ A session on the other machine, a probe or worker started over `spawn.sh --ssh`,
 The session it names reads it through its own `playground alerts-wait <its name>` ([Keep the sweep running](#keep-the-sweep-running)) as `[ops-peer] <at> <from>: <text>`, so each side keeps its waiter running while the other lives.
 On the machine the job runs on, Ops' drain also sends an `ops-peer` line to a session in that machine's registry, the backstop for one with no waiter, and leaves every other one in its file.
 The send names what will read the line, and refuses with its reason (exit 2) a name nothing would read it for: one that ended, one it does not know, or a session of a machine with no Ops drain and no waiter of its own, which `SendMessage` reaches.
-Two names it does not know queue instead, and it says that it does not know where they run: a reviewer or tester with no roster row here, since a worker on the other machine starts its own checkers there, and any name where Ops' drain has never run, the other machine or a new one.
+Three kinds of name queue instead, and it says that it does not know where they run: a reviewer or tester with no roster row here, since a worker on the other machine starts its own checkers there; a probe whose row names no machine; and, where Ops' drain has never run (the other machine or a new one), a name that no row, running session or earlier line of its own places.
 Done when the send prints `queued <id> for <name>`.
 
 ## A headless run
@@ -304,6 +304,7 @@ A waiter started after time down skips the alerts queued over 5 minutes before i
 while none runs, each alert also goes to Ops to send on, which is fast only while Ops' own waiter runs, so each line to Ops names Ops' restart while it does not.
 A worker a probe on its own machine reports to keeps no waiter, and its probe's alert comes by the relay alone; a probe on the other machine reports by `playground send`, so its spawner keeps a waiter while it lives ([Message a session](#message-a-session)).
 Each waiter keeps its own cursor (`alerts-wait/<name>` in the outbox), so a printed line is not printed again and a line addressed to another session waits for that session's waiter; Ops' `cursor.json` stays the drain's.
+A waiter ends with the session that started it, taking no line and exiting 3, so it never holds that session's worktree.
 A manager's stop with no live waiter is refused once, naming its restart ([no-chat-question](../../../../scripts/hooks/README.md#no-chat-question)), and an owner WhatsApp line the dispatcher has not answered in a minute goes to Ops to send on when its waiter neither runs nor has handed it an alert since the line came.
 Done when the task is running; the relay sends only the lines it did not print, so act on each one that reaches you.
 

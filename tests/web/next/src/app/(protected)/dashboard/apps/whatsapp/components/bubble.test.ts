@@ -47,3 +47,25 @@ describe("a quote's name", () => {
     expect(html).not.toContain(">You<")
   })
 })
+
+describe("the sandbox's controls", () => {
+  const poll: ChatLine = {
+    at: "2026-01-01T09:40:00.000Z",
+    from: "playground",
+    id: "p",
+    kind: "poll",
+    name: "Which colour?",
+    selectableCount: 0,
+    values: ["1. blue", "2. green"],
+  }
+  const buttons = (props: object) =>
+    renderToStaticMarkup(
+      createElement(Bubble, { bubble: bubblesOf([poll]).bubbles[0]!, ...props }),
+    ).match(/<button/g)?.length ?? 0
+
+  test("show only when given: the live mirror draws a poll with nothing to press", () => {
+    expect(buttons({})).toBe(0)
+    // each option, Vote, and the button that quotes the poll
+    expect(buttons({ onQuote: () => {}, onVote: () => {} })).toBe(4)
+  })
+})
