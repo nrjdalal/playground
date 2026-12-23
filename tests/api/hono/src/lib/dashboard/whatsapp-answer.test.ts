@@ -5,6 +5,10 @@ import { join } from "node:path"
 
 import { SQL } from "bun"
 
+import {
+  CARD_CHANGED,
+  shownWords,
+} from "../../../../../../api/hono/src/lib/dashboard/approved-words"
 import type { Deliver } from "../../../../../../api/hono/src/lib/dashboard/inbox"
 import {
   answersDir,
@@ -79,6 +83,46 @@ describe("ask whatsapp takes ops-wa's own file alone", () => {
       ok: false,
     })
     expect(existsSync(path)).toBe(false)
+  })
+})
+
+describe("the version of a card WhatsApp showed (#4280)", () => {
+  const PREVIEW = { options: [{ label: "Go" }], text: "Merge it?", type: "ask" }
+  const words = (text: string, over: object = {}, title = "Merge?") =>
+    shownWords({ preview: { ...PREVIEW, ...over, text }, title })
+  const block = (rows: string, kind = "progress", fence = "```") =>
+    `Merge it?\n\n${fence}${kind}\n${rows}\n${fence}\n\nThen ship.`
+  const ROW = "Build | 40 | tests run | 11 pm"
+  const NEXT = "Build | 90 | review | 11 pm | done"
+
+  test("leaves out the rows of a progress block, and nothing else of the card", () => {
+    expect(words(block(ROW))).toBe(words(block(`${NEXT}\n${ROW}`)))
+    expect(words(block(ROW))).not.toBe(words("Merge it?\n\nThen ship."))
+    expect(words(block(ROW))).not.toBe(words(block(ROW).replace("Then", "Now")))
+    expect(words(block(ROW))).not.toBe(words(block(ROW), { options: [{ label: "Stop" }] }))
+    expect(words(block(ROW))).not.toBe(words(block(ROW), {}, "Merge both?"))
+    expect(words(block(ROW))).not.toBe(words(block(ROW), { attachments: ["a"] }))
+  })
+
+  test.each([
+    ["another kind of block", (row: string) => block(row, "text")],
+    [
+      "a progress block with other text in it",
+      (row: string) => block(`${row}\nand delete the logs`),
+    ],
+    [
+      "a progress line inside another block",
+      (row: string) => block(`\`\`\`progress\n${row}`, "text"),
+    ],
+    [
+      "a progress line after another fence line inside a block",
+      (row: string) => block(`\`\`\`ts\n\`\`\`progress\n${row}`, "text"),
+    ],
+    ["a block with a longer fence", (row: string) => block(block(row), "md", "````")],
+    ["a block with tilde fences", (row: string) => block(block(row), "md", "~~~")],
+    ["a progress block left open", (row: string) => `Merge it?\n`.concat("```progress\n", row)],
+  ])("counts %s whole", (_, text) => {
+    expect(words(text(ROW))).not.toBe(words(text(NEXT)))
   })
 })
 
@@ -232,6 +276,64 @@ describe.skipIf(!dockerUp())("an answer from WhatsApp, on the inbox store", () =
       expect((await store.editItem(db, item.id, { ...card(ROW), kind: "decision" })).ok).toBe(true)
       const why = [expect.stringContaining("post a new card and have it approved in the Inbox")]
       expect(await refusals(item.id)).toEqual([why, why])
+    })
+  })
+
+  // #4280: ops-wa names the version it sent
+  describe("an answer that names the version WhatsApp showed", () => {
+    const ROW = "Merge #12 as shown"
+    const card = (text: string) => ({
+      from: "dispatcher",
+      kind: "decision",
+      preview: { options: [{ label: ROW }], scope: "factory", text, type: "ask" },
+      title: "Merge the new page?",
+    })
+    const refused = (item: unknown) =>
+      cardRefusals("the card", item as never, {
+        dispatcher: "dispatcher",
+        row: ROW,
+        takes: (label) => label === ROW,
+        unnamed: () => [],
+        use: "a test",
+      })
+    const block = (row: string) => `Merge it?\n\n\`\`\`progress\n${row}\n\`\`\``
+    const edited = async (from: string, to: string) => {
+      const item = await store.postItem(db, card(from))
+      if (!item.ok) throw new Error(item.message)
+      await Bun.sleep(5)
+      expect((await store.editItem(db, item.item.id, card(to))).ok).toBe(true)
+      return item.item
+    }
+
+    test("passes the gate on a card edited before it went, and on one whose progress alone moved since", async () => {
+      const { data, write } = scratch()
+      const item = await edited("Merge it soon?", "Merge it?")
+      const shown = shownWords(card("Merge it?"))
+      const path = write({ action: "approve", id: item.id, option: 0, shown })
+      expect(await whatsappAnswer(db, path, { data, deliver })).toMatchObject({ ok: true })
+      expect(refused(await store.getItem(db, item.id))).toEqual([])
+
+      const moved = await edited(
+        block("Build | 40 | tests | 11 pm"),
+        block("Build | 90 | review | 11 pm"),
+      )
+      const went = shownWords(card(block("Build | 40 | tests | 11 pm")))
+      const next = write({ action: "approve", id: moved.id, option: 0, shown: went }, "b.json")
+      expect(await whatsappAnswer(db, next, { data, deliver })).toMatchObject({ ok: true })
+      expect(refused(await store.getItem(db, moved.id))).toEqual([])
+    })
+
+    test.each(["approve", "deny"])("an older version's %s records nothing", async (action) => {
+      const { data, write } = scratch()
+      const item = await edited("Merge it soon?", "Merge it?")
+      const path = write({ action, id: item.id, shown: shownWords(card("Merge it soon?")) })
+      expect(await whatsappAnswer(db, path, { data, deliver })).toEqual({
+        message: CARD_CHANGED,
+        ok: false,
+      })
+      const read = await store.getItem(db, item.id)
+      expect(read?.status).toBe("open")
+      expect(read?.answer).toBeNull()
     })
   })
 

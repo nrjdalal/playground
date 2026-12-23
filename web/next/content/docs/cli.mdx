@@ -181,7 +181,7 @@ The text goes on one line, and a line over 16 KB is refused: send the path of a 
 
 ## Start a local model: `playground model use`
 
-`playground model use <name> [--machine <name>]` starts the vLLM server in `~/models/<name>/` on one machine: the one `--machine` names, else the one whose `localModels.hereModel` (this machine) or `localModels.peerModel` (the peer) names that model, else the peer.
+`playground model use <name> [--machine <name>]` starts the vLLM server in `~/models/<name>/` on one machine: the one `--machine` names, else the one whose `localModels.hereModel` (this machine) or `localModels.peerModel` (the peer) names that model, else this machine for a name recorded here (by `model record`, or by a start here), else the peer.
 It sizes the server from that machine's free memory as it starts: the share is what is free above the machine's reserve (`localModels.hereReserveGiB` here; on the peer the 15 GiB floor plus `localModels.boxLanes` runs of `localModels.boxRunGiB`), capped at the model's working share in `localModels.models`, and `--max-num-seqs` is the KV cache that share leaves at 64k tokens a session.
 It hands `serve.sh` the size as `CONTAINER`, `PORT`, `GPU_MEMORY_UTILIZATION` and `MAX_NUM_SEQS`, and refuses a `serve.sh` that does not take all four from its environment.
 When the reading holds a session of the new model beside what runs, it starts beside it, under its own container (`local-vllm-<name>`) on the next port, 8000 then 8001.
@@ -199,6 +199,8 @@ The peer's servers reach this machine through the [`ops-model-tunnel` job](/docs
 `spawn.sh --backend local` then takes its port, and the local gate takes `<n>` as the most sessions it serves at once.
 The row's container is left blank, so the keep beat and a swap never stop that server.
 The port is 8000 or 8001, and the command refuses a port that another model's row holds.
+`playground model use <name>` on a recorded name goes to this machine unless `--machine` names another or `localModels.peerModel` names that model, and asks that port's `/health` first: a 200 says it already serves, a refused connection starts the model under the command, replacing the row, and anything else changes nothing.
+A model that a swap or the idle stop stopped is no longer remembered here, so name it in `localModels.hereModel` or pass `--machine`.
 
 To copy a model's folder to the other machine, use `rsync -a --copy-unsafe-links` (or `-L`), since a Hugging Face repo's files are links into its shared `hf/hub/blobs/` folder, which a plain `rsync -a` copies as links that point nowhere.
 Then check the copy: `find <dir> -xtype l` prints nothing once every link resolves.
@@ -351,16 +353,16 @@ On Linux, which has no Keychain, each item is a file only you can read under `se
 ## Yard: `playground yard`
 
 `playground yard` reaches Yard, the hosted Playground's channels and DMs, from this machine, with the address in `YARD_API_URL` and its approve pages at `YARD_WEB_URL`, read from your environment or the live dashboard checkout's `.env`.
-`playground yard login` asks for a Yard token (`yard_...`), with no echo, checks it with Yard and keeps it in the Keychain under `playground-yard`, where the local Dashboard reads it too; `playground yard logout` removes it.
+`playground yard login` asks for a Yard token (`yard_...`), with no echo, checks it with Yard and keeps it in this computer's secret store (the Keychain on a Mac, on Linux a file only you can read) under `playground-yard`, where the local Dashboard reads it too; `playground yard logout` removes it.
 Make the token on Yard's Account page with its Relay switch on (`yard_relay_...`) to post from this machine and let you read this Dashboard on Yard; with the switch off, the token only reads.
 Once a day the Dashboard swaps that token for a fresh one of the same kind by itself, so you never make a new one: the old one stops working at the swap, and the Account page keeps the same token name.
 `playground yard channels` lists your channels and DMs with their unread and mention counts.
 `playground yard read <channel>` prints a channel's last 50 messages, oldest first, by `#name`, a DM's `@login` or an id, and leaves your unread counts as they are.
 `playground yard post <channel> <text> [--kind <kind>]` posts as this machine; a post Yard holds for your approval prints its approve page, and its card reaches your [Inbox](/docs/inbox) within a minute.
-`playground yard bot add <name>` makes a bot on Yard, `<name>[bot]`, with its own DM with you and its own token, which goes straight into the Keychain item `playground-yard-bot-<name>` and never shows; it prints the item's name and the DM's id, and a reveal card in your [Inbox](/docs/inbox) copies the token for you to paste into the bot.
+`playground yard bot add <name>` makes a bot on Yard, `<name>[bot]`, with its own DM with you and its own token, which goes straight into the secret store item `playground-yard-bot-<name>` and never shows; it prints the item's name and the DM's id, and a reveal card in your [Inbox](/docs/inbox) copies the token for you to paste into the bot.
 The bot's token reads and posts only in that DM; hand the bot [Connect a bot](/docs/yard-bot), which says how.
 `playground yard bot add <name> --log` also lets the bot read your dispatcher's log through this machine once you turn on the switch beside it on Yard's Account page, with every secret hidden first and each read noted in its DM; that switch, from your signed-in browser alone, turns it off or on again.
-`playground yard bot revoke <name>` revokes it, stops this machine answering its reads of the log and deletes its Keychain item; Revoke beside it on Yard's Account page revokes it on Yard alone, so run the command after it to delete the item and take the bot off this machine's list of log readers too.
+`playground yard bot revoke <name>` revokes it, stops this machine answering its reads of the log and deletes its secret store item; Revoke beside it on Yard's Account page revokes it on Yard alone, so run the command after it to delete the item and take the bot off this machine's list of log readers too.
 
 ## Skill sets: `playground orgs`
 
@@ -379,7 +381,7 @@ Each runs the package script of the same name in the Dashboard's checkout, the o
 - `playground changelog` adds rows to the Changelog from GitHub's merges and versions, or a line by hand.
 - `playground dm send <file>` posts the reply in the file, named by its absolute path, to your own Slack DM in Slack mode, framed, and records each post so the DM watch tells it from your messages.
 - `playground dm upload <item id>` shares a Slack send's files into its channel and thread, a draft's words as their message, read from the answered Inbox item that id names; the Inbox runs it on Send or Approve.
-  Both run the bundled Slack extension's scripts, which read the Slack token from the Keychain; with that extension off in Settings, either one says `Slack is not set up here` and runs nothing, and so does `dm send` with no DM set up (`slack.dmChannel` and `slack.dmOwner`), pointing you to the Inbox.
+  Both run the bundled Slack extension's scripts, which read the Slack token from the secret store; with that extension off in Settings, either one says `Slack is not set up here` and runs nothing, and so does `dm send` with no DM set up (`slack.dmChannel` and `slack.dmOwner`), pointing you to the Inbox.
 - `playground ingest` reads every Claude Code and Codex session Playground has run (every one on this machine with `PLAYGROUND_ALL_SESSIONS=true`) into the Dashboard's database; `--follow` keeps reading, and `status` says how far it is.
 - `playground queues` prints the merge queue and the work queue.
 - `playground thread` opens, routes, renames and lists the Inbox's threads.
