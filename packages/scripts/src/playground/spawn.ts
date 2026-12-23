@@ -211,7 +211,7 @@ export const startDispatcher = async (o: {
   let started = `Started ${o.name}`
   if (held !== null) {
     const on = recordOf(o.data, o.name)?.ranOn ?? "this machine's own login"
-    started += ` on ${on}, since ${account}, its record's account, cannot start it: ${held}`
+    started += ` on ${on}, since the start's check held ${account}, its record's account: ${held}`
   }
   // a send that fails leaves the diff held for the next start, never failing this one
   if (o.send) await tellPending(o.data, o.name, o.send).catch(() => false)

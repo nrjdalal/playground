@@ -345,7 +345,7 @@ printf '%s' "${line}${EXEC}" > "${data}/resume/dispatcher.sh"`,
         await startDispatcher({ data, live: [], name: "dispatcher", spawn, template }),
       ).toEqual({
         code: 0,
-        message: `Started dispatcher on ${on}, since acme@example.net, its record's account, cannot start it: ${SPENT}`,
+        message: `Started dispatcher on ${on}, since the start's check held acme@example.net, its record's account: ${SPENT}`,
       })
       expect(readFileSync(join(home, "argv"), "utf8")).toBe(
         "manager dispatcher brief-dispatcher.md --account acme@example.net --check\nmanager dispatcher brief-dispatcher.md\n",

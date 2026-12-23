@@ -293,7 +293,7 @@ console.log(JSON.stringify(await startDispatcher({ data, live: [], name: "dispat
       expect(launch).toContain(`-a ${RECORDED} -w`)
     } else {
       expect(message).toStartWith(
-        `Started dispatcher on this machine's own login, since ${RECORDED}, its record's account, cannot start it: --account ${RECORDED}`,
+        `Started dispatcher on this machine's own login, since the start's check held ${RECORDED}, its record's account: --account ${RECORDED}`,
       )
       expect(message).toContain(why)
       expect(launch).not.toContain(RECORDED)
