@@ -53,6 +53,7 @@ export const PRICES: Record<string, Price> = {
   "claude-sonnet-4-6": sonnet4,
   "claude-sonnet-5": { cacheRead: 0.2, input: 2, output: 10, write1h: 4, write5m: 2.5 },
   "claude-sonnet-5-5": { cacheRead: 0.1, input: 2, output: 10, write1h: 4, write5m: 2.5 },
+  "claude-sonnet-5-6": { cacheRead: 0.1, input: 2, output: 10, write1h: 4, write5m: 2.5 },
 }
 
 export type Tokens = {

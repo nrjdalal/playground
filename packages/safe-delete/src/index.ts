@@ -153,6 +153,13 @@ export const CARVE_OUTS: Record<string, CarveOut> = {
     folder: "previews",
     name: /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}\.(?:html|pdf|txt)$/,
   },
+  // packages/scripts/src/ops-tick/nightly-clean.ts's WhatsApp files step: one file ops-wa kept, by the name its keep() writes (ops-wa/media.ts), or the .wav a cut-off transcription left beside it; WhatsApp sends a file of at most 2 GB
+  "wa-media": {
+    bytes: LIMITS.bytes,
+    files: 1,
+    folder: "wa/media",
+    name: /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-[0-9a-f]{8}\.[a-z0-9]{1,8}(?:\.wav)?$/,
+  },
 }
 
 // The one-off folders directly in the data folder's ops/ that the Ops lead's session may move to the trash, A to Z, each with what made it; every other entry there is a job's own and stays protected.
