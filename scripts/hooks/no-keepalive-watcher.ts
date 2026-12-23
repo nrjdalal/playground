@@ -1,4 +1,4 @@
-// PreToolUse hook on Bash, acting for a factory session alone (role.ts): refuses a call that runs the reachability watcher, playground alerts-wait, as a persistent process, read through the shared shell reader so only a command the shell runs counts, never a heredoc body or a quoted argument: in a loop (for, while, until), sent to the background with a lone &, under nohup or setsid, or handed to a detacher (crontab, screen, systemd-run, tmux, watch), directly or through a shell's -c script. The watcher is a one-shot: it blocks until the next line addressed to its name, prints it and exits, and the harness wakes the session on exit, so in a loop or detached it never exits, the session never wakes, and the owner's message waits. It fails closed on a hook input it cannot read.
+// PreToolUse hook on Bash, acting for a factory session alone (role.ts): refuses a call that runs the reachability watcher, playground alerts-wait, as a persistent process, read through the shared shell reader so only a command the shell runs counts, never a heredoc body or a quoted argument: in a loop (for, while, until), sent to the background with a lone &, under nohup or setsid, or handed to a detacher (crontab, screen, systemd-run, tmux, watch), directly, or through a shell's -c script, an eval or a script piped or fed to a shell. The watcher is a one-shot: it blocks until the next line addressed to its name, prints it and exits, and the harness wakes the session on exit, so in a loop or detached it never exits, the session never wakes, and the owner's message waits. It fails closed on a hook input it cannot read.
 import { input } from "./input"
 import { fromFactory } from "./role"
 import {
@@ -36,7 +36,7 @@ const direct = (name: string, args: Word[]) =>
 // A lone & that ends the text, a line or a group leaves no trace on the lexed commands, so a no-op after it makes the next command follow it
 const ended = (text: string) =>
   text
-    .replace(/(&&|\|\||\|&?)[ \t]*\n/g, "$1 ")
+    .replace(/(&&|\|\||\|&?)[ \t]*\n/g, "$1 \\\n")
     .replace(/(?<![&|<>\\])&[ \t]*(?=\n|$|\)|['"])/g, "& :")
 
 const word0 = (c?: Command) => c?.words[0]?.value ?? ""
@@ -140,7 +140,7 @@ async function runsWatcher(
 const CONTINUES = new Set([undefined, "&&", "||", "|", "|&"])
 
 // A loop's pass, the watcher in a substitution or group whose holder a loop repeats, a detacher, a nohup or setsid before the program, or a list a lone & ends
-function persistent(seen: Seen[], k: number, piped: Set<Command>, marked: Set<Command>): boolean {
+function persistent(seen: Seen[], k: number, marked: Set<Command>): boolean {
   const { cmd, parsed } = seen[k]!
   if (
     marked.has(cmd) ||
@@ -151,7 +151,6 @@ function persistent(seen: Seen[], k: number, piped: Set<Command>, marked: Set<Co
     return true
   const program = cmd.words.findIndex((w) => w === parsed.first)
   if (cmd.words.slice(0, Math.max(program, 0)).some((w) => WRAPPERS.has(base(w.value)))) return true
-  if (cmd.detached === true && !cmd.stdin && !piped.has(cmd)) return true
   // the list a lone & ends, in the watcher's own scope or an outer one
   for (let end = k; end < seen.length - 1; end++) {
     if (end > k && !CONTINUES.has(seen[end]!.cmd.follows)) return false
@@ -198,12 +197,8 @@ async function refused(
 ): Promise<boolean> {
   const marked = new Set<Command>()
   const seen = await walk(text, environment, cwd, marked)
-  const piped = new Set(seen.flatMap(({ cmd }) => (cmd.stdin ? [cmd.stdin] : [])))
   for (const [k, s] of seen.entries())
-    if (
-      persistent(seen, k, piped, marked) &&
-      (await runsWatcher(s, environment, 0, group(seen, k)))
-    )
+    if (persistent(seen, k, marked) && (await runsWatcher(s, environment, 0, group(seen, k))))
       return true
   if (depth < DEPTH)
     for (const script of await scripts(text, environment, cwd))

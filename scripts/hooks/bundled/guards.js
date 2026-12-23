@@ -18371,7 +18371,7 @@ var DEPTH = 4;
 var REASON = `no-keepalive-watcher hook refuses to launch a reachability watcher (playground alerts-wait) as a persistent process: a for, while or until loop, a background &, nohup or setsid, or a crontab, screen, systemd-run, tmux or watch detach makes the watcher never exit, so the harness never wakes the session and the owner's message waits instead of reaching you. It is a one-shot: it blocks until the next line addressed to its name, prints it and exits, and the harness wakes the session on exit. Run it plain, or let the harness run it in the background, and start a fresh one each time it fires. A loop that reads a line and then breaks is refused too: to skip lines that match a pattern, run playground alerts-wait <name> --quiet <pattern> instead of a loop.`;
 var base = (word) => word.slice(word.lastIndexOf("/") + 1);
 var direct = (name, args) => base(name) === "playground" && args[0]?.value === "alerts-wait" || args.some((a, k) => /(?:^|\/)playground\/cli\.ts$/.test(a.value) && args[k + 1]?.value === "alerts-wait");
-var ended = (text) => text.replace(/(&&|\|\||\|&?)[ \t]*\n/g, "$1 ").replace(/(?<![&|<>\\])&[ \t]*(?=\n|$|\)|['"])/g, "& :");
+var ended = (text) => text.replace(/(&&|\|\||\|&?)[ \t]*\n/g, "$1 \\\n").replace(/(?<![&|<>\\])&[ \t]*(?=\n|$|\)|['"])/g, "& :");
 var word0 = (c) => c?.words[0]?.value ?? "";
 var OPENERS2 = new Set(["{", "if", "case", "for", "select", "until", "while"]);
 var CLOSERS2 = new Set(["}", "fi", "esac", "done"]);
@@ -18467,14 +18467,12 @@ async function runsWatcher({ cmd, parsed }, environment, depth, fed = []) {
   return false;
 }
 var CONTINUES = new Set([undefined, "&&", "||", "|", "|&"]);
-function persistent(seen, k, piped, marked) {
+function persistent(seen, k, marked) {
   const { cmd, parsed } = seen[k];
   if (marked.has(cmd) || cmd.bareOf && marked.has(cmd.bareOf) || cmd.repeated || DETACHERS.has(base(parsed.name)))
     return true;
   const program = cmd.words.findIndex((w) => w === parsed.first);
   if (cmd.words.slice(0, Math.max(program, 0)).some((w) => WRAPPERS2.has(base(w.value))))
-    return true;
-  if (cmd.detached === true && !cmd.stdin && !piped.has(cmd))
     return true;
   for (let end = k;end < seen.length - 1; end++) {
     if (end > k && !CONTINUES.has(seen[end].cmd.follows))
@@ -18521,9 +18519,8 @@ async function scripts(text, environment, cwd) {
 async function refused2(text, environment, cwd, depth = 0) {
   const marked = new Set;
   const seen = await walk2(text, environment, cwd, marked);
-  const piped = new Set(seen.flatMap(({ cmd }) => cmd.stdin ? [cmd.stdin] : []));
   for (const [k, s] of seen.entries())
-    if (persistent(seen, k, piped, marked) && await runsWatcher(s, environment, 0, group(seen, k)))
+    if (persistent(seen, k, marked) && await runsWatcher(s, environment, 0, group(seen, k)))
       return true;
   if (depth < DEPTH) {
     for (const script of await scripts(text, environment, cwd))

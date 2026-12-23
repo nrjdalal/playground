@@ -214,3 +214,26 @@ describe("passes the one-shot, and text that only names the watcher", () => {
     expect(await check(input(undefined))).toBe(undefined)
   })
 })
+
+describe("a line ending in a pipe or a chain keeps its newline, so a heredoc or a comment ends", () => {
+  const TABLE = "cat > /tmp/b.md <<'EOF'\n| a | b |\nEOF\n"
+  test.each([
+    `${TABLE}playground alerts-wait ops &`,
+    `${TABLE}while true; do playground alerts-wait ops; done`,
+    `${TABLE}nohup playground alerts-wait ops`,
+    "cat > /tmp/b.md <<'EOF'\na &&\nEOF\nplayground alerts-wait ops &",
+    "# a |\nplayground alerts-wait ops &",
+    "git commit -m \"$(cat <<'EOF'\nfix: x\n\n| a | b |\nEOF\n)\"\nplayground alerts-wait ops &",
+    "playground alerts-wait ops &&\n echo x &",
+    "playground alerts-wait ops |\n tee /tmp/a &",
+  ])("refused: %s", async (command) => {
+    expect(await check(input(command))).toContain("one-shot")
+  })
+
+  test.each([`${TABLE}playground alerts-wait ops`, `${TABLE}echo ok # alerts-wait`])(
+    "runs: %s",
+    async (command) => {
+      expect(await check(input(command))).toBe(undefined)
+    },
+  )
+})

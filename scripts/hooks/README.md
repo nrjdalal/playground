@@ -1115,12 +1115,12 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   In a loop or detached it never exits, so the session never wakes and the owner's message waits (a dispatcher's watcher in a `while true` loop held the owner's WhatsApp about an hour).
   `scripts/hooks/no-keepalive-watcher.ts`, run on Bash by [guards](#guards) and acting for a factory session alone, every role alike, refuses a call whose shell runs the watcher as a persistent process:
   in a loop (`for`, `while`, `until`, its condition's and its body's command substitution included), sent to the background with a lone `&` that ends the list it sits in (a group, a brace group, a `&&` or `||` chain or a pipeline), under `nohup` or `setsid`, or handed to a detacher (`crontab` fed its line, `screen`, `systemd-run`, `tmux`, `watch`).
-- It reads the call through the shared shell reader with `visitShells` on, so only a command the shell runs counts: the watcher as a program (`playground alerts-wait`, or the CLI file by its path), a shell's `-c` script, a detacher's argv or the cron line a `crontab` reads, each read again by the same walk.
+- It reads the call through the shared shell reader with `visitShells` on, so only a command the shell runs counts: the watcher as a program (`playground alerts-wait`, or the CLI file by its path), a shell's `-c` script, an `eval` or a script piped or fed to a shell, a detacher's argv or the cron line a `crontab` reads, each read again by the same walk.
   A heredoc body, a quoted argument and an `echo` that only name the watcher pass, so a PR body or a commit message that writes about it runs.
   A lone `&` is a background, never a pipe's: `&&`, a redirect (`2>&1`, `&>`, `>&2`), `|` and `|&` pass, so `playground alerts-wait <name> && <next>` runs.
 - The plain one-shot runs, typed or as the harness's background task, and so does any call with no watcher.
   A loop that reads a line and then breaks is refused like any other, since the list is closed; the option that filters lines, `playground alerts-wait <name> --quiet <pattern>`, replaces such a loop, and the refusal names it.
-  A same-user bypass sits outside the list: the word spelled apart (`alerts-"wait"`, a variable as the program), a crontab line fed by a heredoc or a here-string, the watcher as the right side of an `echo` pipe sent to the background, a `coproc`, a function body or `xargs` that runs it, since the rule guards an accident, not evasion.
+  A same-user bypass sits outside the list: the word spelled apart (`alerts-"wait"`, a variable as the program), a crontab line fed by a heredoc or a here-string, a `coproc`, a function body or `xargs` that runs it, since the rule guards an accident, not evasion.
   It fails closed on a hook input it cannot read, and on a call naming `alerts-wait` that the reader cannot walk; its tests are `bun run test:file tests/scripts/hooks/no-keepalive-watcher.test.ts`.
 
 ## no-kill-by-name
