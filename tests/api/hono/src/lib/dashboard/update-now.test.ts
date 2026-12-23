@@ -47,6 +47,19 @@ describe("sendUpdateNow", () => {
     }
   })
 
+  test("a refused delivery fails the click with its reason", async () => {
+    const result = sendUpdateNow(actor, {
+      live: async () => [session("ops")],
+      roster: async () => [],
+      send: async () => ({ code: "ON_PICKER", ok: false, reason: "ops is waiting on a picker" }),
+      update: async () => update,
+    })
+    expect(await result.catch((error: unknown) => error)).toMatchObject({
+      message: "ops is waiting on a picker",
+      status: 409,
+    })
+  })
+
   test("sends nothing while the build is current", async () => {
     const { result, sent } = click([session("ops")], 0)
     expect(await result.catch((error: unknown) => error)).toMatchObject({ status: 409 })

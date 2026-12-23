@@ -1395,7 +1395,7 @@ describe("the paste report route (PG-1015)", () => {
   })
 })
 
-describe("a composer message refuses the agent sign-in off a fixture stack", () => {
+describe("a send into a session refuses the agent sign-in off a fixture stack", () => {
   test("POST /update-now, which types into a session too, carries refuseAgentOffFixture", () => {
     const handlers = dashboardRouter.routes
       .filter((r) => r.method === "POST" && r.path === "/update-now")

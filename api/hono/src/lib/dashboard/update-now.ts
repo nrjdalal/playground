@@ -41,7 +41,7 @@ const DEPS: Deps = {
   update: async () => (await systemReport()).update,
 }
 
-// The owner's Update now click, the one send that types into Ops: the server picks the session and writes the words, and with no single live Ops session, or on a stack redirected to a test probe, the dispatcher takes it.
+// The owner's Update now click: the server picks the session and writes the words, and with no single live Ops session, or on a stack redirected to a test probe, the dispatcher takes it.
 export async function sendUpdateNow(
   actor: Delivery["actor"],
   { live, roster, send, update }: Deps = DEPS,

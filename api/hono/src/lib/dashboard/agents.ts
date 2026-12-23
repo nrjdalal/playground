@@ -100,7 +100,7 @@ export type Agent = {
   state: AgentState
   status: string | null
   task: string | null
-  // The Linear ticket the roster puts it on (ABC-123), which its sidebar row shows before its title.
+  // The ticket the roster puts it on (ABC-123), which its sidebar row shows before its title.
   ticket: string | null
   title: string | null
   // For a reviewer or tester, the full name of the worker whose pull request it checks, which its row nests under.
@@ -852,24 +852,38 @@ export function branchTicketOf(
 export const rosterItemOf = (roster: RosterAgent | null): string | null =>
   roster?.ticket ?? /^(PG-\d+)\b/i.exec(roster?.title ?? "")?.[1]?.toUpperCase() ?? null
 
-// Pure: a worker on its next item drops the branch it left behind. When the roster names an item other than the branch's and the branch's pull request is merged, neither the branch nor the pull request is the agent's now; an open one stays, since the branch is then live work.
+// Two URLs name one pull request whatever their case or trailing slash.
+const samePull = (a: string, b: string | undefined): boolean =>
+  a.replace(/\/$/, "").toLowerCase() === b?.replace(/\/$/, "").toLowerCase()
+
+// Pure: a worker on its next item leaves the branch whose pull request is merged, when the roster names other work: another item than the branch's, or another pr or branch. The row then takes the roster's branch and pr, its lookup still to read. An open pull request stays, since the branch is then live work.
 export function movedOn(
   roster: RosterAgent | null,
   work: Work,
   pull: Pull | null,
-  ownRepo = "",
+  ownRepo: string,
 ): { pull: Pull | null; work: Work } {
+  if (pull?.state !== "merged") return { pull, work }
   const item = rosterItemOf(roster)
   const onBranch = branchTicketOf(work.branch, work.repo, ownRepo)
-  if (!item || !onBranch || item.toUpperCase() === onBranch || pull?.state !== "merged") {
-    return { pull, work }
+  const pr =
+    roster?.pr && roster.pr !== work.lookup && !samePull(roster.pr, pull.url) ? roster.pr : null
+  const branch =
+    roster?.branch && !DEFAULT_BRANCHES.has(roster.branch) && roster.branch !== work.branch
+      ? roster.branch
+      : null
+  const otherItem = Boolean(item && onBranch && item.toUpperCase() !== onBranch)
+  if (!otherItem && !pr && (roster?.pr || !branch)) return { pull, work }
+  const repo = roster?.repo ?? work.repo
+  return {
+    pull: null,
+    work: { branch, lookup: pr ?? (branch && repo ? `${repo}#${branch}` : null), repo },
   }
-  return { pull: null, work: { ...work, branch: null, lookup: null } }
 }
 
 // Pure: where the stack's own issues open, for a row's PG-<n> ticket; null with no repository named.
-export const issuesUrlOf = (ownRepo: string): string | null =>
-  ownRepo ? `https://github.com/${ownRepo}/issues/` : null
+export const issuesUrlOf = (repo: string): string | null =>
+  repo ? `https://github.com/${repo}/issues/` : null
 
 // Pure: one agent as the page shows it, at the moment now.
 export function agentOf(
@@ -996,16 +1010,19 @@ export async function agentsBoard(
       ])
       const work = workOf(match.roster, git, (perCwd.get(cwd) ?? 0) > 1)
       let pullProblem: PullProblem | null = null
-      const pull = work.lookup
-        ? await readPull(work.lookup).catch((err: unknown) => {
-            pullProblem = {
-              reason: err instanceof Error ? err.message : "GitHub could not be read",
-              setup: isRecord(err) && err.setup === true,
-            }
-            return null
-          })
-        : null
-      const now = movedOn(match.roster, work, pull, ownRepo)
+      const read = async (lookup: string | null) =>
+        lookup
+          ? readPull(lookup).catch((err: unknown) => {
+              pullProblem = {
+                reason: err instanceof Error ? err.message : "GitHub could not be read",
+                setup: isRecord(err) && err.setup === true,
+              }
+              return null
+            })
+          : null
+      const left = await read(work.lookup)
+      const now = movedOn(match.roster, work, left, ownRepo)
+      if (now.work !== work) now.pull = await read(now.work.lookup)
       const pr = now.pull && { ...now.pull, gates: gatesAt(gates, now.pull) }
       return agentOf(
         match,
