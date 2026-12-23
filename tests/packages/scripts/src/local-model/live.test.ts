@@ -5,7 +5,11 @@ import { join } from "node:path"
 
 import { machineFor, peerEnvPath } from "../../../../../packages/scripts/src/local-model/live"
 import { recordServer } from "../../../../../packages/scripts/src/local-model/model"
-import { thisMachine } from "../../../../../packages/scripts/src/local-model/state"
+import {
+  modelServers,
+  thisMachine,
+  writeMachineState,
+} from "../../../../../packages/scripts/src/local-model/state"
 
 describe("the .env that names the peers (PG-2543)", () => {
   test("is the Dashboard's checkout's, where PLAYGROUND_PEERS lives, though the running checkout has none", () => {
@@ -34,5 +38,11 @@ describe("the machine model use goes to with no --machine (PG-4297)", () => {
     expect(await machineFor(data, "qwen36", keeps("", "qwen36"))).toBe("")
     expect(await machineFor(data, "k-model", keeps("k-model"))).toBe(thisMachine())
     expect(await machineFor(data, "k-model", keeps())).toBe("")
+    // a restart that worked fills the recorded row's container in, and the name stays this machine's
+    const row = (await modelServers(data, thisMachine())).qwen36!
+    await writeMachineState(data, thisMachine(), {
+      servers: { qwen36: { ...row, container: "local-vllm-qwen36" } },
+    })
+    expect(await machineFor(data, "qwen36", keeps())).toBe(thisMachine())
   })
 })

@@ -106,7 +106,7 @@ const depsFor = async (
 export const MODEL_USAGE =
   "usage: playground model use <name> [--machine <name>] | record <name> --port <port> --max-sessions <n>"
 
-// The machine model use goes to with no --machine: this one for the model it keeps, the peer (blank) for the one the peer keeps, else this one for a recorded server, else the peer.
+// The machine model use goes to with no --machine: this one for the model it keeps, the peer (blank) for the one the peer keeps, else this one for a name recorded here, else the peer.
 export const machineFor = async (
   data: string,
   name: string,
@@ -114,7 +114,7 @@ export const machineFor = async (
 ) => {
   if (name === hereModel) return thisMachine()
   if (name === peerModel) return ""
-  return (await modelServers(data, thisMachine()))[name]?.container === "" ? thisMachine() : ""
+  return (await modelServers(data, thisMachine()))[name] ? thisMachine() : ""
 }
 
 // playground model use <name> [--machine <name>]: the machine named, else the one machineFor picks; playground model record <name> --port <port> --max-sessions <n>: a server started by hand on this machine (recordServer).
