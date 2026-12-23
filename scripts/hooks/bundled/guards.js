@@ -22780,6 +22780,17 @@ function headingsOf(lines) {
   const fenced = fencedLines(lines);
   return lines.map((line, i) => fenced[i] ? "" : /^##\s+(.+?)\s*$/.exec(line)?.[1]?.toLowerCase().replace(/^tldr$/, "tl;dr") ?? "");
 }
+var TEMPLATE = [
+  ["tl;dr", "TL;DR"],
+  ["summary", "Summary"],
+  ["evidence", "Evidence"],
+  ["merge danger", "Merge Danger"],
+  ["links", "Links"]
+];
+function missingHeadings(body) {
+  const headings = headingsOf(body.split(/\r?\n/));
+  return TEMPLATE.flatMap(([read, name]) => headings.includes(read) ? [] : [`## ${name}`]);
+}
 var tldrFirst = (body) => headingsOf(body.split(/\r?\n/).filter((line) => line.trim()))[0] === "tl;dr";
 
 // scripts/hooks/no-release-comment.ts
@@ -23090,6 +23101,11 @@ async function order(what, target, bodies, env) {
   }
   if (texts.some((t) => !tldrFirst(t.value)))
     return why("its body does not open with `## TL;DR`", ORDER);
+  if (!/^gh pr (create|edit|new)$/.test(what))
+    return;
+  const missing = texts.map((t) => missingHeadings(t.value)).find((m) => m.length > 0);
+  if (missing)
+    return why(`its body lacks ${new Intl.ListFormat("en").format(missing)}`, "Write the body by the pr skill's template (load the pr skill), then run the command again.");
 }
 function mcp4(tool, input) {
   const what = tool.replace(/^mcp__/, "");

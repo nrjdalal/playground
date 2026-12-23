@@ -27,13 +27,26 @@ function headingsOf(lines: string[]): string[] {
   )
 }
 
+// The PR template's headings every body keeps, in their order, as headingsOf reads them and as the pr skill writes them
+const TEMPLATE = [
+  ["tl;dr", "TL;DR"],
+  ["summary", "Summary"],
+  ["evidence", "Evidence"],
+  ["merge danger", "Merge Danger"],
+  ["links", "Links"],
+] as const
+
+// Pure: the template headings a PR body lacks, as the pr skill writes them.
+export function missingHeadings(body: string): string[] {
+  const headings = headingsOf(body.split(/\r?\n/))
+  return TEMPLATE.flatMap(([read, name]) => (headings.includes(read) ? [] : [`## ${name}`]))
+}
+
 // Pure: whether a PR body is the PR template: a TL;DR of 2 sentences or more first, its bullets or its prose, then the pr skill's Summary, Evidence and Merge Danger, then Links, each a heading of its own, in that order; a TL;DR may open with an `Outcome:` label.
 export function templateBody(body: string): boolean {
   const lines = body.split(/\r?\n/).filter((line) => line.trim())
   const headings = headingsOf(lines)
-  const at = ["tl;dr", "summary", "evidence", "merge danger", "links"].map((name) =>
-    headings.indexOf(name),
-  )
+  const at = TEMPLATE.map(([name]) => headings.indexOf(name))
   const end = at[1] ?? -1
   // a bullet is a sentence of its own, its closing stop optional
   const tldr = lines

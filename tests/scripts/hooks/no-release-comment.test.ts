@@ -16,7 +16,7 @@ let plain = ""
 let owned = ""
 const TABLE_FIRST = "| Before | After |\n| --- | --- |\n| 3 s | 1 s |\n\n## TL;DR\n\n- Faster.\n"
 const TLDR_FIRST =
-  "\n## TL;DR\n\n- Faster, and its release notes say so.\n\n## Evidence\n\n| Before | After |\n"
+  "\n## TL;DR\n\n- Faster, and its release notes say so.\n\n## Summary\n\n## Evidence\n\n| Before | After |\n\n## Merge Danger\n\n## Links\n"
 
 const check = (raw: string, environment: Record<string, string | undefined> = {}) =>
   hookCheck(raw, { PLAYGROUND_DATA_DIR: owned, ...environment })
@@ -361,7 +361,11 @@ describe("a pull request body on a guarded owner's repo opens with ## TL;DR", ()
       "gh pr create --draft --base canary --head PG-1-x --title x -F tldr.md",
       "guarded",
     ],
-    ["a TLDR heading", "gh pr edit 12 -b '## TLDR\n\n- Faster.'", "guarded"],
+    [
+      "a TLDR heading",
+      "gh pr edit 12 -b '## TLDR\n\n- Faster.\n\n## Summary\n## Evidence\n## Merge Danger\n## Links'",
+      "guarded",
+    ],
     [
       "gh api PATCH with no body",
       "gh api -X PATCH repos/qmarsh/demo/pulls/12 -f state=closed",
@@ -383,6 +387,23 @@ describe("a pull request body on a guarded owner's repo opens with ## TL;DR", ()
     ["gh api read of a pull", "gh api repos/qmarsh/demo/pulls/12", "other"],
   ] as const)("%s passes", async (_, command, dir) => {
     expect(await bash(command, where(dir))).toBeUndefined()
+  })
+})
+
+describe("a pull request body opened or edited with gh on a guarded owner's repo keeps the template's headings", () => {
+  const PARTIAL = "## TL;DR\n\n- Faster.\n\n## Summary\n\n## Links\n"
+  test.each([
+    ["gh pr create --body", `gh pr create --title x --body '${PARTIAL}'`],
+    ["gh pr edit --body-file", "gh pr edit 12 --body-file partial.md"],
+  ])("%s with headings missing is refused, naming them and the pr skill", async (_, command) => {
+    await Bun.write(join(guarded, "partial.md"), PARTIAL)
+    const reason = await bash(command)
+    expect(reason).toContain("its body lacks ## Evidence and ## Merge Danger")
+    expect(reason).toContain("the pr skill")
+  })
+
+  test("the same body on another owner's repo passes", async () => {
+    expect(await bash(`gh pr create -R acme-labs/demo -t x --body '${PARTIAL}'`)).toBeUndefined()
   })
 })
 

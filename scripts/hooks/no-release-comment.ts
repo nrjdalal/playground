@@ -1,7 +1,7 @@
-// PreToolUse hook: refuses a GitHub comment or review on a repo of an owner release-owners.json names whose text contains "release" (any case), since there an owner comment with that word publishes to npm, and gh and the GitHub MCP post as that owner; on those repos it also refuses a pull request body that does not open with ## TL;DR.
+// PreToolUse hook: refuses a GitHub comment or review on a repo of an owner release-owners.json names whose text contains "release" (any case), since there an owner comment with that word publishes to npm, and gh and the GitHub MCP post as that owner; on those repos it also refuses a pull request body that does not open with ## TL;DR, and a gh pr create or edit body lacking a template heading.
 import { join } from "node:path"
 
-import { tldrFirst } from "../../packages/scripts/src/pr-merge/body"
+import { missingHeadings, tldrFirst } from "../../packages/scripts/src/pr-merge/body"
 import { coreDir } from "../../packages/settings/src/rendered"
 import { implicitRepos, type Repo, repoOf } from "./github"
 import { input } from "./input"
@@ -427,6 +427,13 @@ async function order(
   }
   if (texts.some((t) => !tldrFirst(t.value)))
     return why("its body does not open with `## TL;DR`", ORDER)
+  if (!/^gh pr (create|edit|new)$/.test(what)) return
+  const missing = texts.map((t) => missingHeadings(t.value)).find((m) => m.length > 0)
+  if (missing)
+    return why(
+      `its body lacks ${new Intl.ListFormat("en").format(missing)}`,
+      "Write the body by the pr skill's template (load the pr skill), then run the command again.",
+    )
 }
 
 function mcp(tool: string, input: Record<string, unknown> | undefined): string | undefined {
