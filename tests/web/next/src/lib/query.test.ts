@@ -70,6 +70,7 @@ afterAll(() => {
 // A read whose answers the test scripts: each call takes the next, "429" failing as a limited read does.
 function read(answers: string[]) {
   const client = makeQueryClient()
+  const queryKey = ["read", Math.random()]
   let calls = 0
   const observer = new QueryObserver(client, {
     queryFn: async () => {
@@ -80,11 +81,11 @@ function read(answers: string[]) {
       if (answer === "500") throw new Error("Internal Server Error")
       return answer
     },
-    queryKey: ["read", Math.random()],
+    queryKey,
   })
   const seen: Result[] = []
   const unsubscribe = observer.subscribe((result) => seen.push(result))
-  return { calls: () => calls, observer, seen, unsubscribe }
+  return { calls: () => calls, client, observer, queryKey, seen, unsubscribe }
 }
 
 describe("a rate-limited read", () => {
@@ -162,6 +163,19 @@ describe("a refused read", () => {
     await advance(0)
     expect(observer.getCurrentResult()).toMatchObject({ data: "second", error: null })
     void observer.refetch()
+    expect(observer.getCurrentResult()).toMatchObject({ data: "second", error: null })
+    unsubscribe()
+  })
+
+  test("does not come back once the read holds something put there by hand", async () => {
+    const { client, observer, queryKey, unsubscribe } = read(["first", "401", "second"])
+    await advance(0)
+    void observer.refetch()
+    await advance(0)
+    client.setQueryData(queryKey, "by hand")
+    void observer.refetch()
+    expect(observer.getCurrentResult()).toMatchObject({ data: "by hand", error: null })
+    await advance(0)
     expect(observer.getCurrentResult()).toMatchObject({ data: "second", error: null })
     unsubscribe()
   })

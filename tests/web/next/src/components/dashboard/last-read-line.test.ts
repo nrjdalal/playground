@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { PlanView } from "../../../../../../web/next/src/app/(protected)/dashboard/apps/plan/components/plan-view"
 import { PreviewsView } from "../../../../../../web/next/src/app/(protected)/dashboard/apps/previews/components/previews-view"
 import { UsageView } from "../../../../../../web/next/src/app/(protected)/dashboard/apps/usage/components/usage-view"
+import { Sandbox } from "../../../../../../web/next/src/app/(protected)/dashboard/apps/whatsapp/components/sandbox"
 import { WhatsappView } from "../../../../../../web/next/src/app/(protected)/dashboard/apps/whatsapp/components/whatsapp-view"
 import { DashboardContext } from "../../../../../../web/next/src/components/dashboard/dashboard"
 import { Pages } from "../../../../../../web/next/src/components/dashboard/pages"
@@ -32,6 +33,7 @@ import { THREADS_QUERY_KEY } from "../../../../../../web/next/src/lib/threads"
 import { USAGE_QUERY_KEY } from "../../../../../../web/next/src/lib/usage"
 import { WHATSAPP_KEYS, whatsappQueryKey } from "../../../../../../web/next/src/lib/whatsapp"
 import { WHATSAPP_QUERY_KEY } from "../../../../../../web/next/src/lib/whatsapp-chat"
+import { SANDBOX_QUERY_KEY } from "../../../../../../web/next/src/lib/whatsapp-sandbox"
 import { ChangelogView } from "../../../../../../web/next/src/plugins/changelog/view"
 
 const web = join(import.meta.dir, "../../../../../../web/next")
@@ -200,6 +202,12 @@ const PAGES: Page[] = [
     name: "WhatsApp",
     reads: [[WHATSAPP_QUERY_KEY, { lines: [] }]],
     view: WhatsappView,
+  },
+  {
+    holds: "Start over",
+    name: "WhatsApp > Sandbox",
+    reads: [[SANDBOX_QUERY_KEY, { lines: [] }]],
+    view: Sandbox,
   },
   {
     holds: "No pages",
