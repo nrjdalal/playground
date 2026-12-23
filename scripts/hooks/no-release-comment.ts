@@ -431,7 +431,7 @@ async function order(
   if (texts.some((t) => !tldrFirst(t.value)))
     return why("its body does not open with `## TL;DR`", ORDER)
   if (!/^gh pr (create|edit|new)$/.test(what)) return
-  // a release PR goes into main; an edit names no base, so its body's shape alone tells it
+  // a release PR goes into main; a call that names no base is told by its body's shape alone
   const release = (body: string) => (!base || base.value === "main") && releaseBody(body)
   const missing = texts
     .map((t) => (release(t.value) ? [] : missingHeadings(t.value)))

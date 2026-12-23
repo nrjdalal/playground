@@ -417,6 +417,12 @@ describe("a pull request body opened or edited with gh on a guarded owner's repo
     expect(await bash(command)).toContain("its body lacks")
   })
 
+  // a ship body that names its checks under no Evidence heading, so an edit of it is refused until it does
+  test("a ship body with a summary and no evidence is told that Evidence is what it lacks", async () => {
+    const body = "## TL;DR\n\n- One fix.\n\n## Summary\n\n## Merge Danger\n\n## Links\n"
+    expect(await bash(`gh pr edit 12 -b '${body}'`)).toContain("its body lacks ## Evidence.")
+  })
+
   test("the same body on another owner's repo passes", async () => {
     expect(await bash(`gh pr create -R acme-labs/demo -t x --body '${PARTIAL}'`)).toBeUndefined()
   })
