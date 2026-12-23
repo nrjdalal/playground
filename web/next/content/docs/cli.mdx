@@ -349,16 +349,16 @@ On Linux, which has no Keychain, each item is a file only you can read under `se
 ## Yard: `playground yard`
 
 `playground yard` reaches Yard, the hosted Playground's channels and DMs, from this machine, with the address in `YARD_API_URL` and its approve pages at `YARD_WEB_URL`, read from your environment or the live dashboard checkout's `.env`.
-`playground yard login` asks for a Yard token (`yard_...`), with no echo, checks it with Yard and keeps it in the Keychain under `playground-yard`, where the local Dashboard reads it too; `playground yard logout` removes it.
+`playground yard login` asks for a Yard token (`yard_...`), with no echo, checks it with Yard and keeps it in this computer's secret store (the Keychain on a Mac, on Linux a file only you can read) under `playground-yard`, where the local Dashboard reads it too; `playground yard logout` removes it.
 Make the token on Yard's Account page with its Relay switch on (`yard_relay_...`) to post from this machine and let you read this Dashboard on Yard; with the switch off, the token only reads.
 Once a day the Dashboard swaps that token for a fresh one of the same kind by itself, so you never make a new one: the old one stops working at the swap, and the Account page keeps the same token name.
 `playground yard channels` lists your channels and DMs with their unread and mention counts.
 `playground yard read <channel>` prints a channel's last 50 messages, oldest first, by `#name`, a DM's `@login` or an id, and leaves your unread counts as they are.
 `playground yard post <channel> <text> [--kind <kind>]` posts as this machine; a post Yard holds for your approval prints its approve page, and its card reaches your [Inbox](/docs/inbox) within a minute.
-`playground yard bot add <name>` makes a bot on Yard, `<name>[bot]`, with its own DM with you and its own token, which goes straight into the Keychain item `playground-yard-bot-<name>` and never shows; it prints the item's name and the DM's id, and a reveal card in your [Inbox](/docs/inbox) copies the token for you to paste into the bot.
+`playground yard bot add <name>` makes a bot on Yard, `<name>[bot]`, with its own DM with you and its own token, which goes straight into the secret store item `playground-yard-bot-<name>` and never shows; it prints the item's name and the DM's id, and a reveal card in your [Inbox](/docs/inbox) copies the token for you to paste into the bot.
 The bot's token reads and posts only in that DM; hand the bot [Connect a bot](/docs/yard-bot), which says how.
 `playground yard bot add <name> --log` also lets the bot read your dispatcher's log through this machine once you turn on the switch beside it on Yard's Account page, with every secret hidden first and each read noted in its DM; that switch, from your signed-in browser alone, turns it off or on again.
-`playground yard bot revoke <name>` revokes it, stops this machine answering its reads of the log and deletes its Keychain item; Revoke beside it on Yard's Account page revokes it on Yard alone, so run the command after it to delete the item and take the bot off this machine's list of log readers too.
+`playground yard bot revoke <name>` revokes it, stops this machine answering its reads of the log and deletes its secret store item; Revoke beside it on Yard's Account page revokes it on Yard alone, so run the command after it to delete the item and take the bot off this machine's list of log readers too.
 
 ## Skill sets: `playground orgs`
 
@@ -377,7 +377,7 @@ Each runs the package script of the same name in the Dashboard's checkout, the o
 - `playground changelog` adds rows to the Changelog from GitHub's merges and versions, or a line by hand.
 - `playground dm send <file>` posts the reply in the file, named by its absolute path, to your own Slack DM in Slack mode, framed, and records each post so the DM watch tells it from your messages.
 - `playground dm upload <item id>` shares a Slack send's files into its channel and thread, a draft's words as their message, read from the answered Inbox item that id names; the Inbox runs it on Send or Approve.
-  Both run the bundled Slack extension's scripts, which read the Slack token from the Keychain; with that extension off in Settings, either one says `Slack is not set up here` and runs nothing, and so does `dm send` with no DM set up (`slack.dmChannel` and `slack.dmOwner`), pointing you to the Inbox.
+  Both run the bundled Slack extension's scripts, which read the Slack token from the secret store; with that extension off in Settings, either one says `Slack is not set up here` and runs nothing, and so does `dm send` with no DM set up (`slack.dmChannel` and `slack.dmOwner`), pointing you to the Inbox.
 - `playground ingest` reads every Claude Code and Codex session Playground has run (every one on this machine with `PLAYGROUND_ALL_SESSIONS=true`) into the Dashboard's database; `--follow` keeps reading, and `status` says how far it is.
 - `playground queues` prints the merge queue and the work queue.
 - `playground thread` opens, routes, renames and lists the Inbox's threads.
