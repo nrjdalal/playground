@@ -118,8 +118,10 @@ const opsWa = async (answer: (argv: string[]) => Promise<Ran> | Ran = usual) => 
     }
   }
   let n = 0
+  // typed a second after the last thing that happened
   const says = async (text: string, quoting?: string, from = OWNER) => {
     const id = `in${++n}`
+    now += 1000
     fake.upsert([
       quoting
         ? {
@@ -380,7 +382,7 @@ describe("the owner's yes", () => {
     await o.says("yes", question)
     const after = o.restarted()
     expect(await after.confirm("yes", undefined, { quoted: question })).toBe(false)
-    expect(await after.confirm("yes")).toBe(false)
+    expect(await after.confirm("yes", undefined, { typed: Number.MAX_SAFE_INTEGER })).toBe(false)
     expect(o.runs()).toHaveLength(1)
     end.resolve({ code: 0, out: SYNCED })
     o.held.on = false
