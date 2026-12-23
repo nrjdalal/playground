@@ -17,7 +17,7 @@ PDATA=${PLAYGROUND_DATA_DIR:-$HOME/.playground}
 SELF=$0
 ARGS=("$@")
 # LANES is capacity()'s one lanes verdict for a count (lanes_now), HELD5 its one load5 verdict (load5_held) and HARD5 the hard stop's (hard_held), so a value from the caller's env would steer every slot check outside a count
-unset LANES HELD5 HARD5
+unset LANES HELD5 HARD5 FOCUS_EXEMPT
 # a waiter that runs a newer copy hands it its first ask's time, so the runs log has one ask and the whole wait; the command never sees it
 # the clock this call reads once, then `clock` moves it by SECONDS: its seconds feed ASKED and every age the read path, its ISO form the switch lines (issue 2852: the read loop ran a `date` per switch and per slot field, so a head at load took a second or more)
 now=$(date -u +%s' '%FT%TZ); NOW=${now%% *}; NOW_ISO=${now#* }
@@ -115,8 +115,15 @@ reused() {
   LATE=$((NOW - 10#${BASH_REMATCH[2]:-0} * 86400 - 10#${BASH_REMATCH[4]:-0} * 3600 - 10#${BASH_REMATCH[5]} * 60 - 10#${BASH_REMATCH[6]} - 10#$n))
   [ "$LATE" -gt 2 ]
 }
+# the session a run counts as for the priority pick and its class: a commit-<worktree> pre-commit step counts as the last named session that ran run-slot from
+# that worktree (run-slot.owner/<worktree>), since the hook's waiter carries no session's name (4 Nov: a commit's build waited from 20:45Z
+# while the priority named its session, until a lead named its commit-<worktree> by hand)
+owner_of() { case "$1" in commit-*) cat "$OPS/run-slot.owner/${1#commit-}" 2>/dev/null ;; *) echo "$1" ;; esac; }
 # whether focus for session $1 spares session $2's runs, neither holding nor preempting them: its own, its own reviewer's and tester's (by name or by the roster row's worker), and ops' upkeep (ops-tick's beats, the dashboard), which keep running (dispatcher, 5 Nov)
 focus_spares() {
+  local who
+  who=$(owner_of "$2")
+  set -- "$1" "${who:-$2}"
   case "$2" in "$1" | ops-dashboard | ops-tick) return 0 ;; esac
   case "$2" in "${1%-worker}-reviewer" | "${1%-worker}-tester") return 0 ;; *-reviewer | *-tester | reviewer-* | tester-*) ;; *) return 1 ;; esac
   # a checker with an id of its own is the focused session's when its roster row names it as the worker, the key spawn.sh writes and size_of reads
@@ -1094,6 +1101,21 @@ chain_lane() {
   [ -n "$commits" ] || return
   if chain_safe "$@"; then echo commit; else echo "general $(shown "$CHAIN_BAD")"; fi
 }
+# whether the run is a bun install: install is bun's subcommand when only env, VAR=x, --cwd=<p> or another flag word stands before it
+install_run() {
+  local first a
+  first=$(first_word "$@")
+  [ "$(basename -- "$first")" = bun ] || return 1
+  for a in "$@"; do case "$a" in env|*=*|-*) continue ;; "$first") continue ;; install) return 0 ;; *) break ;; esac; done
+  return 1
+}
+# whether the run is a commit's own test:file step, marked RUN_SLOT_COMMIT_STEP=1 under its commit-<worktree> name, which takes the commit slot and is short (PG-3457)
+commit_test_step() {
+  local a
+  case "$WHO" in commit-*) [ "${RUN_SLOT_COMMIT_STEP:-}" = 1 ] || return 1 ;; *) return 1 ;; esac
+  for a in "$@"; do [ "$a" = test:file ] && return 0; done
+  return 1
+}
 # Quick slots, outside the queue, one holder each: a plain git commit (its pre-commit build, about 17s) takes run-slot-commit (builder, 13 Oct: five commits waited in a fifteen-deep queue; a commit with a longer hook goes through the queue as <who> -- bash -c '...'), and a node_modules clone (cp -cR <sibling>/node_modules <worktree>/, or cp -R --reflink=auto on Linux: cp and a node_modules path, whatever the flags) takes run-slot-clone (dispatcher, 13 Oct: three load spikes, 77 and 43 among them, each with fseventsd near 100% while clones ran at once); a git merge or pull takes run-slot-commit too, and a bun install or a short bun test, docs:wrap or format:check takes run-slot-quick
 quick_rule() {
   local a first=""
@@ -1114,7 +1136,7 @@ quick_rule() {
     for a in "$@"; do case "$a" in docs:wrap|format:check) echo quick; return ;; esac; done
     # every bun install takes run-slot-quick, whatever its flags: on the shared warm cache a full one ran 1.9 to 3.3 s on 2.9 to 3.5 s of CPU, its two root scripts included, while it waited 3 to 6 min in the queue (PG-1344, measured; retro 2, 31 Oct: --ignore-scripts alone queued 619 min in a day); only a cold cache holds the slot longer (353 s, measured), once, since every later install reads the cache it filled
     # install is bun's subcommand when only env, VAR=x, --cwd=<p> or another flag word stands before it: a bare --cwd before it makes bun run package.json's install script instead (no-false-green), as one before test does
-    for a in "$@"; do case "$a" in env|*=*|-*) continue ;; "$first") continue ;; install) echo quick; return ;; *) break ;; esac; done
+    install_run "$@" && { echo quick; return; }
     local n=0 t="" skip=""
     for a in "$@"; do
       [ -n "$skip" ] && { skip=""; continue; }
@@ -1439,6 +1461,13 @@ box_dir() {
   done
   pwd
 }
+# whether the run's checkout, the first folder at or above box_dir with a .git, carries this script's own path: the box prepares a Playground checkout alone (suite.sh reads its .env.example), and a fork of Playground carries the script too (PG-4115)
+box_playground() {
+  local d
+  d=$(cd "$(box_dir "$@")" 2>/dev/null && pwd -P) || return 0
+  while [ "$d" != / ] && [ ! -e "$d/.git" ]; do d=$(dirname "$d"); done
+  [ -e "$d/scripts/ops/run-slot.sh" ]
+}
 box_fits() {
   local a first="" line=" $* "
   # RUN_SLOT_HERE=1, in run-slot's environment or as an env word of the command, keeps the run on this Mac (builder, 19 Oct: a Mac rerun of a red seen only on the box)
@@ -1446,6 +1475,8 @@ box_fits() {
   for a in "$@"; do case "$a" in RUN_SLOT_HERE=?*) return 1 ;; esac; done
   # the merge train holds the merge lock on a 10-minute budget, which the box's install, build and migration per run would put at risk (builder, PG-3838)
   [ "$WHO" = ops-merge-train ] && return 1
+  # another repo's checkout has nothing for the box to prepare, so it runs in a local slot at once, with no failed box attempt first (PG-4115)
+  box_playground "$@" || return 1
   # the box gets no PLAYGROUND_REPO, so a run from the factory's main checkout stays here, where test:file's refusal of a relative path there reads it (PG-2368)
   if [ -n "${PLAYGROUND_REPO:-}" ]; then
     local repo dir
@@ -1609,10 +1640,6 @@ case "$DOCKER" in refuse\ *) echo "${DOCKER#refuse }" >&2; rlog refused "docker"
 # rest and may use the small reserve, as may an org's run (below) and the priority pick (prio_holder). A checker's run is ranked by its worker's size (size_of), and
 # the rest keep class 2 so an older copy's ticket still ranks.
 case "$WHO" in ops-checks-*|ops-localci|ops-merge-train|ops-dashboard|ops-ship|ops-tick) CLASS=0 ;; *) CLASS=2 ;; esac
-# the session a run counts as for the priority pick and its class: a commit-<worktree> pre-commit step counts as the last named session that ran run-slot from
-# that worktree (run-slot.owner/<worktree>), since the hook's waiter carries no session's name (4 Nov: a commit's build waited from 20:45Z
-# while the priority named its session, until a lead named its commit-<worktree> by hand)
-owner_of() { case "$1" in commit-*) cat "$OPS/run-slot.owner/${1#commit-}" 2>/dev/null ;; *) echo "$1" ;; esac; }
 # A company's runs go ahead of every other waiter (the owner's priority): class 1, for a session whose roster
 # entry, or its worker's (a checker's), has a pr or repo under a GitHub org ext.links guards. Else a session whose entry, or its worker's, has an
 # owner (the owner's own ask, which its lead set) marks its ticket ask, which ordered_waiters ranks after the merge gates; a commit-<worktree>
@@ -2064,8 +2091,9 @@ window_holder() {
   done
   [ -n "$best" ] && printf '%s\n' "$best"
 }
-# true while focus holds this run: a heavy lane waits for every session but the focus one and ops' upkeep (ops-tick's beats, the dashboard), which keep running (dispatcher, 5 Nov); FOCUS_HOLDER keeps the name it read, so can-take prints the holder that held (issue 1647)
+# true while focus holds this run: a heavy lane waits for every session but the focus one (a commit-<worktree> step counts as its worktree's session), ops' upkeep and a commit's own marked test:file step (FOCUS_EXEMPT) (ops-tick's beats, the dashboard), which keep running (dispatcher, 5 Nov); FOCUS_HOLDER keeps the name it read, so can-take prints the holder that held (issue 1647)
 focus_holds() {
+  [ -z "${FOCUS_EXEMPT:-}" ] || return 1
   FOCUS_HOLDER=$(focus_holder) || return 1
   ! focus_spares "$FOCUS_HOLDER" "$WHO"
 }
@@ -2911,6 +2939,7 @@ if [ -n "$DOCKER" ]; then
   ticket
 fi
 KIND=$(quick_kind "$@")
+commit_test_step "$@" && FOCUS_EXEMPT=1
 # the merge train's quick run starts at once, past the quick slot's race: only pr:merge's types gate runs as ops-merge-train, inside the merge lock, which keeps it to one run at a time (PG-796, 3 Nov: its 1 s metrics step waited 263 s for the slot, and its cached build ran past the gate's 600 s twice)
 if [ "$KIND" = quick ] && [ "$WHO" = ops-merge-train ]; then
   [ -n "$TICKET" ] && rm -f "$TICKET" && TICKET=""
@@ -2963,7 +2992,7 @@ if [ -n "$KIND" ]; then
       END { if (ENVIRON["CUTOFF"] != "" && t > ENVIRON["CUTOFF"]) print t }')
     [ -n "$last" ] && echo "${CLONE_GAP}s past the last clone's end at $last"
   }
-  # a commit's build, a merge or a clone is heavy, so it waits under focus; the quick slot's short runs go on
+  # a commit's build, a merge or a clone is heavy, so it waits under focus; the quick slot's short runs, a commit's own test:file step and the focused session's own steps go on
   while [ "$KIND" != quick ] && focus_holds; do
     [ -z "$CLONE_TICKET" ] || rm -f "$CLONE_TICKET"
     reread
@@ -2972,8 +3001,8 @@ if [ -n "$KIND" ]; then
   # bash 5.2 can fail to parse the TERM trap while it expands a "$(...)" and then drop the loop it was in (measured on the runner host:
   # the waiter ran its command with no slot), so each wait checks it ended as it should, and the waiter stops when it did not
   clone_held && { echo "run-slot.sh: run-slot.clone-off holds this clone, so $WHO stops" >&2; exit 143; }
-  # a commit or quick start waits on load5 under load_line's cap, for LOAD_WAIT s at most (scripts/ops/README.md's run-slot bullets; issue 1385); its idle poll starts its load read and its sleep (issue 1338), so it reads the cap again only when the switch file appears, goes or changes, or once a minute
-  if [ "$KIND" != clone ] && [ "$WHO" != ops-dashboard ] && [ "$WHO" != ops-merge-train ] && [ "$WHO" != ops-tick ]; then
+  # a commit or quick start, a bun install aside (about 3 s of CPU), waits on load5 under load_line's cap, for LOAD_WAIT s at most (scripts/ops/README.md's run-slot bullets; issue 1385); its idle poll starts its load read and its sleep (issue 1338), so it reads the cap again only when the switch file appears, goes or changes, or once a minute
+  if [ "$KIND" != clone ] && ! install_run "$@" && [ "$WHO" != ops-dashboard ] && [ "$WHO" != ops-merge-train ] && [ "$WHO" != ops-tick ]; then
     # LT0 the wait's start, LCAP the cap, LCT when it was read, LCF the switch file, LCE and LE whether it stood then and now, LDONE set on each way out; load5 is parsed inline, not through load5(), so a poll starts one process for it
     LT0=$SECONDS LSAID= LDONE= LCAP=$(load_line) LCT=$SECONDS LCE=
     LCF="$OPS/run-slot.load5-cap"

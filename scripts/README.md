@@ -19,7 +19,8 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
 - A factory session starts another only through `scripts/spawn.sh`, whose capacity gate refuses a start, failing closed, unless its gates pass in order: playbook's [SPAWN.md](../extensions/core/skills/playbook/SPAWN.md#capacity-gate), Capacity gate, holds each gate and its rule.
   It also refuses while a live session already holds the name, naming its pid (Claude Code would give the new one a generated name); a `claude -p` run, whose registry file reads `entrypoint` `sdk-cli`, holds no name, and a Mac with no `~/.claude/sessions` folder (Claude Code makes it with its first session) holds none.
   It launches every session with `--dangerously-skip-permissions`, beside `scripts/factory-settings.json`'s `skipDangerousModePermissionPrompt`, and, where inscope exports its own `CLAUDE_CONFIG_DIR`, with `env -u CLAUDE_CONFIG_DIR -u INSCOPE_CCD`.
-  Each start and resume compacts in one window for every kind, GLM's included (a local session's is 120,000 tokens, inside K's 131,072), the `context.window` setting's (400,000 tokens by default), set in the one `--settings` file it rebuilds on every launch from `scripts/factory-settings.json`, read by its real path in spawn.sh's own checkout and never through the data folder's link,
+  Each start and resume with no `--autocompact` (below) compacts in one window for every kind, GLM's included (a local session's is 120,000 tokens, inside K's 131,072), the `context.window` setting's (400,000 tokens by default), set in the one `--settings` file it rebuilds on every launch from `scripts/factory-settings.json`,
+  read by its real path in spawn.sh's own checkout and never through the data folder's link,
   `~/.playground/factory-settings-<k>k.json` (`factory-settings-400k.json` by default, `factory-settings-manager-<k>k.json` for a dispatcher or a lead, `factory-settings-sandbox-<k>k.json` for a probe, and `factory-settings-sandbox-closed-<k>k-<name>.json`, a file of each session's own, for a `--sandbox` start),
   the same window that file gives a session spawn.sh did not start.
   A probe runs its shell commands in Claude Code's sandbox, which every child process inherits, so a delete a script makes where no guard hook sees it stays inside the write roots; its file is `factory-settings-sandbox-400k.json` (`factory-settings-glm-sandbox-400k.json` on GLM).
@@ -95,6 +96,8 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
   since its verdict gates a merge; no backend pin records it, so a resume by hand takes it afresh and one with no `--model` runs on `models.default`.
   `--effort <level>` sets a start's or a resume's effort, one of low, medium, high, xhigh or max, with none the one a worker brief's class gives, else high; it is refused for any other value, an empty or missing value, given twice, and with restore, close or read.
   The resume record keeps an effort other than high on its exec line, so a restore runs at the same effort, and a resume with no `--effort` runs at high.
+  `--autocompact <size>` gives one worker, reviewer or tester a compact window of its own, 100k tokens or more (`200k` or `200000`), through Claude Code's flag of that name, which wins over the settings file's `autoCompactWindow`; it is refused for any other kind, on a local model, for any other value and given twice.
+  No record keeps it, so a restore, an account move, or a resume without it runs in `context.window`.
   `--title "<title>"` gives a start the plain title the sidebar reads it by, up to 40 characters: a `worker` is refused without one, and a reviewer's or tester's column with none takes `Review: ` or `Test: ` before its worker's roster title, keeps the title its row already holds, or is refused.
   A probe keeps its words-only default and a new runner takes its name, and every other mode refuses it, a resume, a close and a restore included.
   Keep a worker's title to 32 characters, so its checkers' titles show whole.
@@ -363,14 +366,14 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
   The `invalid reflog entry` fsck then names for a moved object counts as repaired.
   fsck names a torn object two ways, both read: a `fatal: loose object <sha> ... is corrupt` stop for one a HEAD reaches, and an `error: <sha>: object corrupt or missing` line for one only a reflog names.
 - Every other break is reported only once two fsck runs in a row, 30 seconds apart, both name it, since a tree a session is still writing can read as missing in one.
-  It gets one line to Ops' waiter queue and one Inbox alert naming the path, and the beat changes nothing there.
-- The same line and alert name each worktree the cut caught mid-commit: its branch ref is an empty file, the last line of its reflog is torn, or its index names an empty object.
+  It gets one line to Ops' waiter queue and one line to the dispatcher naming the path, with no Inbox card, and the beat changes nothing there.
+- The same lines name each worktree the cut caught mid-commit: its branch ref is an empty file, the last line of its reflog is torn, or its index names an empty object.
   They give the four hand steps too, and the beat runs none of them, since a reset is a hand's call:
   1. Move the empty ref file aside, so packed-refs supplies the branch.
   2. Copy the reflog, then drop its torn last line.
   3. Save `git status` and `git diff`, then run a mixed `git reset`.
   4. Run `git fsck`; the repair is done when it exits 0.
-- A check that a live merge's lock or a failure kept unfinished through the window gets the same line and alert once the window ends, naming why, so a dropped check is never silent.
+- A check that a live merge's lock or a failure kept unfinished through the window gets the same lines once the window ends, naming why, so a dropped check is never silent.
   The logic lives in `packages/scripts/src/ops-tick/boot-check.ts`; tests: `bun run test:file tests/packages/scripts/src/ops-tick/boot-check.test.ts`.
 
 ## bun run test:skills
