@@ -351,6 +351,37 @@ describe("--check reads a tree git holds, never the working files", () => {
     return { git, mergeTree, root, run, side, write }
   }
 
+  // each root pins a Bun that never runs here, so this test's own Bun is the wrong one
+  test.each([
+    ["--check", ["--check"]],
+    ["--check --merged", ["--check", "--merged", "canary"]],
+    ["write mode", []],
+  ])(
+    "%s run by a Bun other than the pinned one names both versions, with no rebuild advice, and writes nothing (#4282)",
+    (_, args) => {
+      const { git, root, run } = checkout()
+      writeFileSync(join(root, "package.json"), '{ "packageManager": "bun@0.0.1" }\n')
+      writeFileSync(join(root, BUNDLED, "a-guard.js"), "stale\n")
+      git("add", "-A")
+      git("commit", "-q", "--no-verify", "-m", "pin")
+      git("branch", "canary")
+      const { code, stderr } = run(...args)
+      expect(code).toBe(1)
+      expect(stderr).toContain(`Bun ${Bun.version}`)
+      expect(stderr).toContain("pins 0.0.1")
+      expect(stderr).not.toContain("hooks:bundle")
+      expect(stderr).not.toContain("stale in")
+      expect(readFileSync(join(root, BUNDLED, "a-guard.js"), "utf8")).toBe("stale\n")
+    },
+  )
+
+  test("--check run by the pinned Bun reads the bundles, as before", () => {
+    const { git, root, run } = checkout()
+    writeFileSync(join(root, "package.json"), `{ "packageManager": "bun@${Bun.version}" }\n`)
+    git("add", "-A")
+    expect(run("--check")).toEqual({ code: 0, stderr: "" })
+  })
+
   test("an unstaged guard edit beside a staged file leaves the check green (#1320)", () => {
     const { git, root, run, write } = checkout()
     write("a-guard.ts", 'import { lib } from "./lib"\n\nconsole.log("b", lib)\n')

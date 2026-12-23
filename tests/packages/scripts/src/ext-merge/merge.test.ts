@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 
+import { approvedWords } from "../../../../../api/hono/src/lib/dashboard/approved-words"
 import { extMerge } from "../../../../../packages/scripts/src/ext-merge/merge"
 import { type Run, type RunResult } from "../../../../../packages/scripts/src/pr-merge/merge"
 
@@ -13,8 +14,30 @@ const AGENTS = [
 ]
 const ok = (stdout: string): RunResult => ({ code: 0, stderr: "", stdout })
 
+const BASE = "2".repeat(40)
+const lines = (...rows: object[]) => ok(rows.map((row) => JSON.stringify(row)).join("\n"))
+const entry = (path: string, sha: string, mode = "100644") => ({ mode, path, sha })
+const DOC = entry("docs/a.md", "a1")
+
 // A stub gh: the PR, the repository, the account and one 5/5 comment; workflows answers the contents read, and every call is recorded.
-function stub(workflows: RunResult, checks: unknown[] = []) {
+function stub(
+  workflows: RunResult,
+  checks: unknown[] = [],
+  {
+    blobs: given = {},
+    body = "",
+    cut = false,
+    from = [DOC],
+    to = [entry("docs/a.md", "a2")],
+  }: {
+    blobs?: Record<string, string>
+    body?: string
+    cut?: boolean
+    from?: object[]
+    to?: object[]
+  } = {},
+) {
+  const blobs: Record<string, string> = { a1: "a", a2: "b", l1: "[]", s1: "", ...given }
   const calls: string[][] = []
   let merged = false
   const run: Run = async (args) => {
@@ -27,12 +50,13 @@ function stub(workflows: RunResult, checks: unknown[] = []) {
           state: merged ? "MERGED" : "OPEN",
         }),
       )
-    if (line.startsWith("pr view 3") && line.includes("body")) return ok("Fix the export.")
+    if (line.startsWith("pr view 3") && line.includes("--json body")) return ok("Fix the export.")
     if (line.startsWith("pr view 3"))
       return ok(
         JSON.stringify({
           author: { login: "quillco" },
           baseRefName: "main",
+          body,
           headRefOid: HEAD,
           isCrossRepository: false,
           isDraft: false,
@@ -53,6 +77,13 @@ function stub(workflows: RunResult, checks: unknown[] = []) {
         }),
       )
     if (line.startsWith(`api repos/${REPO}/contents/.github/workflows`)) return workflows
+    if (line.startsWith(`api repos/${REPO}/compare/main...${HEAD}`)) return ok(BASE)
+    if (line.startsWith(`api repos/${REPO}/git/trees/${BASE}`))
+      return lines({ truncated: false }, ...from)
+    if (line.startsWith(`api repos/${REPO}/git/trees/${HEAD}`))
+      return lines({ truncated: cut }, ...to)
+    const blob = /git\/blobs\/(\w+)/.exec(line)?.[1]
+    if (blob) return blob in blobs ? ok(blobs[blob]!) : { code: 1, stderr: "HTTP 502", stdout: "" }
     if (line.startsWith("pr merge 3")) {
       merged = true
       return ok("")
@@ -101,5 +132,106 @@ describe("ext:merge", () => {
     const outcome = await extMerge(REPO, 3, { ...options(run), explain: true })
     expect(outcome.kind).toBe("explained")
     expect(calls.some((args) => args[1] === "merge")).toBe(false)
+  })
+
+  const ownerOf = ({ gates }: Awaited<ReturnType<typeof extMerge>>) =>
+    gates.find((gate) => gate.name === "owner")!
+
+  test("each changed file is read at both ends, and no other", async () => {
+    const { calls, run } = stub(NOT_FOUND, [], {
+      blobs: { r1: "no-stash refuses it", r2: "Set it aside." },
+      from: [entry("docs/a.md", "a1"), entry("rules/a.md", "r1"), entry("rules/b.md", "b1")],
+      to: [entry("docs/a.md", "a2"), entry("rules/a.md", "r2"), entry("rules/b.md", "b1")],
+    })
+    const outcome = await extMerge(REPO, 3, options(run))
+    expect(outcome.kind).toBe("refused")
+    expect(ownerOf(outcome).detail).toContain("the owner alone accepts rules/a.md:")
+    const read = calls.map((args) => /git\/blobs\/(\w+)/.exec(args.join(" "))?.[1]).filter(Boolean)
+    expect(read.sort()).toEqual(["a1", "a2", "r1", "r2"])
+  })
+
+  test("an image outside a skill's folder, whose bytes are no text, merges", async () => {
+    const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0xff, 0xd8])
+    const shot = await new Response(bytes).text()
+    const { run } = stub(NOT_FOUND, [], {
+      blobs: { p1: shot },
+      to: [DOC, entry("docs/a.png", "p1")],
+    })
+    expect(await extMerge(REPO, 3, options(run))).toMatchObject({ kind: "merged" })
+  })
+
+  test("a body line whose id the Inbox does not hold merges nothing", async () => {
+    const { calls, run } = stub(NOT_FOUND, [], {
+      body: `Owner yes at ${HEAD}: Inbox #i7`,
+      to: [DOC, entry("scripts/a.ts", "s1")],
+    })
+    const ask: Run = async () => ({ code: 1, stderr: "ask: no item #i7", stdout: "" })
+    const outcome = await extMerge(REPO, 3, { ...options(run), ask })
+    expect(outcome.kind).toBe("refused")
+    expect(ownerOf(outcome).detail).toContain("Inbox #i7 did not read")
+    expect(calls.some((args) => args[1] === "merge")).toBe(false)
+  })
+
+  test("a skill is judged whole, so a plain edit asks when another of its files names a guard", async () => {
+    const skill = (sha: string, ref: string) => [
+      entry("skills/tidy/SKILL.md", sha),
+      entry("skills/tidy/refs/a.md", ref),
+      entry("skills/other/SKILL.md", "g1"),
+    ]
+    const blobs = { g1: "see no-raw-delete" }
+    const asks = stub(NOT_FOUND, [], { blobs, from: skill("a1", "g1"), to: skill("a2", "g1") })
+    expect(ownerOf(await extMerge(REPO, 3, options(asks.run))).detail).toContain(
+      "accepts skills/tidy/SKILL.md:",
+    )
+    const none = stub(NOT_FOUND, [], { blobs, from: skill("a1", "l1"), to: skill("a2", "l1") })
+    expect(await extMerge(REPO, 3, options(none.run))).toMatchObject({ kind: "merged" })
+  })
+
+  test("a renamed file is read by both paths", async () => {
+    const { run } = stub(NOT_FOUND, [], {
+      from: [entry("lists/a.json", "l1")],
+      to: [entry("docs/a.json", "l1")],
+    })
+    expect(ownerOf(await extMerge(REPO, 3, options(run))).detail).toContain("accepts lists/a.json:")
+  })
+
+  test("a file list cut short, or a text that does not read, is refused", async () => {
+    const cut = await extMerge(REPO, 3, options(stub(NOT_FOUND, [], { cut: true }).run))
+    expect(ownerOf(cut)).toMatchObject({ detail: expect.stringContaining("short"), ok: false })
+    const unread = stub(NOT_FOUND, [], { to: [DOC, entry("rules/a.md", "r1")] })
+    expect(ownerOf(await extMerge(REPO, 3, options(unread.run)))).toMatchObject({
+      detail: expect.stringContaining("HTTP 502"),
+      ok: false,
+    })
+  })
+
+  test("the card the body names is read, and its yes merges the script", async () => {
+    const text = `${URL} at ${HEAD}`
+    const item = {
+      from: "dispatcher",
+      kind: "decision",
+      preview: { approve: `Merge ${REPO}#3 as shown`, text, type: "ask" },
+      status: "approved",
+      title: "Merge it?",
+    }
+    const card = { ...item, answer: { choice: "approve", words: approvedWords(item) } }
+    const asked: string[] = []
+    const ask: Run = async (args) => {
+      asked.push(args.join(" "))
+      return ok(JSON.stringify(card))
+    }
+    const { run } = stub(NOT_FOUND, [], {
+      body: `Owner yes at ${HEAD}: Inbox #i7`,
+      to: [DOC, entry("scripts/a.ts", "s1")],
+    })
+    expect(await extMerge(REPO, 3, { ...options(run), ask })).toMatchObject({ kind: "merged" })
+    expect(asked).toEqual(["ask get #i7"])
+  })
+
+  test("a gate code file that differs from canary's is refused", async () => {
+    const git: Run = async (args) =>
+      ok(args[0] === "diff" ? "packages/scripts/src/ext-merge/owner.ts\n" : "")
+    const outcome = await extMerge(REPO, 3, { ...options(stub(NOT_FOUND).run), git })
+    expect(outcome.gates.filter((gate) => !gate.ok).map((gate) => gate.name)).toEqual(["code"])
   })
 })

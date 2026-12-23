@@ -12,7 +12,12 @@ import { loadavg } from "node:os"
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path"
 
 import { dataDir } from "../../packages/env/src/data-dir"
-import { heldBy, pushRemote, withLiveBudget } from "../../packages/safe-delete/src/live-refs"
+import {
+  pushRemote,
+  readHeld,
+  UNREAD_REMOTE,
+  withLiveBudget,
+} from "../../packages/safe-delete/src/live-refs"
 import { PORTS } from "../../packages/scripts/src/local-model/state"
 import { guardedOrgs } from "../../packages/settings/src/ext"
 import { readPin } from "../../packages/settings/src/harnesses"
@@ -410,7 +415,7 @@ function push(rest: Word[], dir: string, branchReads: (string | undefined)[]): s
   if (deleting && sources.length === 0) return
   const name = remote && !/[:/]/.test(remote.value) ? remote.value : undefined
   // what the remote it pushes to holds now, read live, since a remote-tracking ref may name a branch it no longer holds; every commit when it cannot be read
-  const held = heldBy(dir, remote?.value ?? pushRemote(dir))
+  const { held, unread: remoteUnread } = readHeld(dir, remote?.value ?? pushRemote(dir))
   const listed = pathsOf(dir, [
     "log",
     "--name-only",
@@ -471,7 +476,10 @@ function push(rest: Word[], dir: string, branchReads: (string | undefined)[]): s
       dir,
     )
   const heavyFiles = [...files].filter(heavy).sort()
-  return heavyFiles.length > 0 ? refuse("git push", heavyFiles) : undefined
+  if (heavyFiles.length === 0) return
+  return remoteUnread
+    ? `no-glm-heavy-path hook refuses this git push: ${UNREAD_REMOTE}`
+    : refuse("git push", heavyFiles)
 }
 
 // The pathspecs a git add -f stages ignored files under, as absolute paths: the whole checkout when it names none, or one the hook cannot read.
