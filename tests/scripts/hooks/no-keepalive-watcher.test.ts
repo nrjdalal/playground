@@ -199,6 +199,7 @@ describe("passes the one-shot, and text that only names the watcher", () => {
     `echo a & (playground alerts-wait ops)`,
     `echo a & x=$(playground alerts-wait ops); echo $x`,
     `(echo a &) && playground alerts-wait ops`,
+    `playground alerts-wait ops --quiet '<pattern>'`,
     `playground alerts-wait ops --quiet 'is a retired build folder'`,
     `playground alerts-wait ops --quiet 'a & b'`,
     `playground send ops "loop: while true; do playground alerts-wait ops; done"`,
