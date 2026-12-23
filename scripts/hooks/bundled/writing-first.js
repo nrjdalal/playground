@@ -8945,7 +8945,7 @@ async function refusal(input, env, target) {
   if (!await installed(env, cwd))
     return;
   const who = typeof input.agent_id === "string" && input.agent_id ? "this subagent" : "this session";
-  return `writing-first hook refuses this ${String(input.tool_name)} to ${target}: it is an agent-facing doc, and ${who} has not loaded ${SKILL} since its last compaction. Call the Skill tool with skill "${SKILL}", or the scoped name your skill list shows for it (such as "ws-home:${SKILL}"), follow it, then retry this write (playbook's **writing** rule).`;
+  return `writing-first hook refuses this ${String(input.tool_name)} to ${target}: it is an agent-facing doc, and ${who} has not loaded ${SKILL} since its last compaction. If your tool list has no Skill tool, load it with ToolSearch \`select:Skill\` first. Call the Skill tool with skill "${SKILL}", or the scoped name your skill list shows for it (such as "ws-home:${SKILL}"), follow it, then retry this write (playbook's **writing** rule).`;
 }
 async function judge(input, env) {
   const target = input.tool_input?.file_path;
@@ -8988,6 +8988,44 @@ var FAMILIES2 = {
 };
 var FAMILY2 = /^(bun|deno|node|nodejs|perl|python|ruby)[\d.]*$/;
 var PATHLIKE = /[^\s'"`()[\]{},;:=<>|&$*?!]+/g;
+var fileWords = (words) => words.filter((w) => w.includes("/") || w.endsWith(".md"));
+var STARTS = /\b(?:eval|exec\w*|fork|popen|spawn\w*|system)\s*\(|subprocess|\$`|\$\{[^}]*`/i;
+var CHANGES = /appendFile|\bch(?:mod|own)|copy|\bcp|\.create(?:Sync)?\s*\(|\bdelete\b|inplace|link|mkdir|\bmove|O_(?:APPEND|CREAT|RDWR|TRUNC|WRONLY)|\bos\.replace|\bremove\b|rename|\.replace\s*\([^,()]*\)|\brm|\btouch\b|trunc|urlretrieve|utime|(?<!std(?:err|out)\.)write|\bopen(?:Sync)?\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\)){0,300}?["'](?:[wax][bt+]*|r[bt]*\+[bt]*)["']/i;
+var STRINGS = {
+  js: /(?<=(?:^|[(,=:[!&|?{};])\s*)\/(?![*/])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n[])+\/|(["'])((?:\\[\s\S]|(?!\1)[^\\\n])*)\1|(`)((?:\\[\s\S]|[^\\`])*)`/g,
+  python: /("""|''')([\s\S]*?)\1|(["'])((?:\\[\s\S]|(?!\3)[^\\\n])*)\3/g
+};
+var READ_CALL = /\b(open|Bun\.file|Path|readFile(?:Sync)?|readTextFile(?:Sync)?)\(\s*((?:[\w.]+\(\s*){0,3})[rR]?$/;
+var OPEN_READS = /^\s*(?:,\s*["']r[bt]?["']\s*)?(?:,\s*encoding\s*=\s*["'][\w-]+["']\s*)?\)(?!\s*\.\s*write)/;
+var FILE_READS = /^\s*\)\s*\.(?:exists|json|read_\w+|size|text)\b/;
+function onlyRead(before, after) {
+  const [, call, wraps] = READ_CALL.exec(before) ?? [];
+  if (!call)
+    return false;
+  const depth = wraps.split("(").length - 1;
+  const rest = after.replace(new RegExp(`^(?:\\s*\\)){${depth}}`), "");
+  if (call.startsWith("read"))
+    return true;
+  return (call === "open" ? OPEN_READS : FILE_READS).test(rest);
+}
+var useOf = (text, language) => !(language in STRINGS) || STARTS.test(text) ? "any" : CHANGES.test(text) ? "changes" : "reads";
+function codeWords(text, language) {
+  const use = useOf(text, language);
+  if (use === "any")
+    return fileWords(text.match(PATHLIKE) ?? []);
+  if (use === "reads")
+    return [];
+  return [...text.matchAll(STRINGS[language])].flatMap((m) => {
+    const body = (m[2] ?? m[4] ?? "").trim();
+    const parts = body.split(/\s+/);
+    const sentence = parts.length > 1 && fileWords(parts).length < parts.length;
+    const words = sentence ? [] : fileWords(body.match(PATHLIKE) ?? []);
+    if (words.length === 0)
+      return [];
+    const end = m.index + m[0].length;
+    return onlyRead(text.slice(Math.max(0, m.index - 200), m.index), text.slice(end, end + 200)) ? [] : words;
+  });
+}
 function inlineCode(family, args) {
   const code = [];
   let k = 0;
@@ -9047,11 +9085,10 @@ async function inlineTargets(name, args, cmd, here) {
       return [];
     code.push(fed.value);
   }
-  const words = [
-    ...code.flatMap((text) => text.match(PATHLIKE) ?? []),
-    ...args.slice(k).map((a) => a.value)
-  ];
-  return words.filter((w) => w.includes("/") || w.endsWith(".md"));
+  const language = /^(?:bun|deno|node)/.test(base) ? "js" : base;
+  const operands = fileWords(args.slice(k).map((a) => a.value));
+  const reads = code.every((text) => useOf(text, language) === "reads");
+  return [...code.flatMap((text) => codeWords(text, language)), ...reads ? [] : operands];
 }
 var COPY_VALUES = new Set(["-g", "-m", "-o", "-S"]);
 function copiedInto(name, args) {

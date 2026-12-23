@@ -16110,7 +16110,7 @@ var HOOK_ROUTE = "a hook learns a remover's target only when it runs, so no read
 var UNREAD_PATH = "at a path the hook cannot read, so it may be a hook file";
 var UNREAD_PATH_ROUTE = "a hook file may not hold such text. Write the file's path literally, so the hook can see whether it is a hook file.";
 var UNREAD_WORD = "with a word that is missing or that it cannot read";
-var UNREAD_WORD_ROUTE = `write every word of the call literally, a file's path included, with no variable and no substitution, so the hook can read it. A call that then changes what a guard reads stays refused, since ${ROUTE2}`;
+var UNREAD_WORD_ROUTE = `write every word of the call literally, a file's path included, with no variable and no substitution, so the hook can read it, and run each call on its own, outside GNU parallel and xargs, which can add words to it. A call that then changes what a guard reads stays refused, since ${ROUTE2}`;
 var LINE_TEXT = "which the hook reads as the hook's own text";
 var LINE_ROUTE = "a line that writes a hook file has every text on it read as the hook's, since text can reach a hook by many paths. Run the hook's write as a call of its own, apart from the command that holds that text.";
 var ROUTES = [
@@ -16270,6 +16270,7 @@ var EXT_WRITES = new Set([
   "unlink"
 ]);
 var EXT_DRY = new Set(["add", "import", "init"]);
+var PARALLEL = new Set(["env_parallel", "parallel", "sem"]);
 var IDENTITY = ["CLAUDE_CODE_SESSION_ID", "CLAUDE_CONFIG_DIR", "PLAYGROUND_ROLE"];
 var SCORE_AS_OTHER = `playground ext score on a line that clears or sets ${IDENTITY.join(", ")}, which reads as another author than the calling session`;
 var AWKS = new Set(["awk", "gawk", "mawk", "nawk"]);
@@ -23077,6 +23078,7 @@ var API_URL = /api\.github\.com\/repos\/([^/\s]+)\/([^/\s]+)\/([^\s?#]+)/i;
 var COMMENT_PATH = /(?:^|\/)(?:comments|replies|reviews)(?:\/|$)/;
 var COMMENT_MUTATION = /\b(?:addComment|addPullRequestReview(?:Comment|Thread|ThreadReply)?|submitPullRequestReview|updateIssueComment|updatePullRequestReview(?:Comment)?)\b/;
 var MCP_COMMENT = /^mcp__.+__(?:add_comment_to_pending_review|add_issue_comment|add_reply_to_pull_request_comment|pull_request_review_write|update_issue_comment)$/;
+var MCP_PR_BODY = /^mcp__.+__(?:create|update)_pull_request$/;
 var READS4 = ["DELETE", "GET", "HEAD"];
 var BODY_KEY = /body/i;
 var GH3 = /\bgh\b|github/i;
@@ -23315,11 +23317,12 @@ async function judge9(what, target, bodies, env, fix = READABLE2) {
   }
 }
 var ORDER = "Start the body with `## TL;DR`, move every measurement, table and before/after under `## Evidence`, then run the command again.";
+var unordered = (what, target, detail, fix) => `no-release-comment hook refused ${what} on ${target.label}: ${detail}. On a guarded owner's repos a pull request body opens with \`## TL;DR\` and keeps the pr skill's template order, with every measurement under \`## Evidence\`, whatever a brief says. ${fix}`;
 async function order(what, target, bodies, env) {
   if (!target.guarded)
     return;
   const texts = (await Promise.all(bodies.map((b) => resolveText(b, env)))).filter((t) => t.unknown || t.value.trim());
-  const why = (detail, fix) => `no-release-comment hook refused ${what} on ${target.label}: ${detail}. On a guarded owner's repos a pull request body opens with \`## TL;DR\` and keeps the pr skill's template order, with every measurement under \`## Evidence\`, whatever a brief says. ${fix}`;
+  const why = (detail, fix) => unordered(what, target, detail, fix);
   const hidden = texts.find((t) => t.unknown);
   if (hidden) {
     return why(`the hook cannot read its body before the command runs (it comes from ${hidden.unknown})`, READABLE2);
@@ -23340,6 +23343,8 @@ function mcp4(tool, input) {
     return;
   if (typeof body !== "string")
     return refuse17(what, target, "its body is not text the hook can read", REWORD);
+  if (MCP_PR_BODY.test(tool))
+    return body.trim() && !tldrFirst(body) ? unordered(what, target, "its body does not open with `## TL;DR`", ORDER) : undefined;
   if (WORD2.test(body))
     return refuse17(what, target, 'its text contains "release"', REWORD);
 }
@@ -23401,7 +23406,7 @@ async function inspect20(raw, environment) {
     };
     return run2(lexed, env, comment);
   }
-  if (typeof tool === "string" && MCP_COMMENT.test(tool))
+  if (typeof tool === "string" && (MCP_COMMENT.test(tool) || MCP_PR_BODY.test(tool)))
     return mcp4(tool, input);
 }
 if (false) {}
