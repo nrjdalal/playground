@@ -315,7 +315,7 @@ export const runSlotHold = async (ctx: Context) => {
   if (JSON.stringify(told) !== before) await writeAtomic(toldPath, JSON.stringify(told))
 }
 
-// The ops-flow job's cycle, run as a beat of ops-tick while its setting jobs.opsFlow is on (off in a fresh store): a run-slot holder over 15 minutes, or a model slot's over 120, alerts the builder and ops seats once per hold, through the same state and outbox file the old job kept, so the two never alert one hold twice. Its own timer holds no other beat, since every beat runs on its own.
+// The ops-flow job's cycle, run as a beat of ops-tick while its setting jobs.opsFlow is on (off in a fresh store): a run-slot holder over 15 minutes, or a model slot's over 120, alerts the builder and ops seats once per hold, through the same state and outbox file the old job kept, so the two never alert one hold twice. A slow run holds no other beat, since each beat runs on its own; a line for each alert or failure goes to ops/flow/launchd.log, the file the old job logged to.
 export const flowBeat = async (ctx: Context) => {
   const data = dirname(ctx.ops)
   const read = readPolicyOrDefaults(data)
@@ -324,14 +324,27 @@ export const flowBeat = async (ctx: Context) => {
     | { enabled?: unknown }
     | undefined
   if (job?.enabled !== true) return
-  const { result } = await flowCycle({
-    data,
-    now: ctx.now,
-    procs: await readProcs(),
-    whoOf: whoOfRoster,
-  })
+  let alerted = 0
+  let result: string
+  try {
+    ;({ alerted, result } = await flowCycle({
+      data,
+      now: ctx.now,
+      procs: await readProcs(),
+      whoOf: whoOfRoster,
+    }))
+  } catch (err) {
+    result = err instanceof Error ? err.message : String(err)
+  }
   const startedAt = new Date(ctx.now.getTime() - process.uptime() * 1000)
   await flowPulse(join(ctx.ops, "ops-flow.json"), startedAt, ctx.now, result)
+  if (alerted || result !== "ok") {
+    await mkdir(join(ctx.ops, "flow"), { recursive: true })
+    await appendFile(
+      join(ctx.ops, "flow", "launchd.log"),
+      `${ctx.now.toISOString()} ${result}, ${alerted} queued\n`,
+    )
+  }
   if (result !== "ok") throw new Error(`ops-flow: ${result}`)
 }
 

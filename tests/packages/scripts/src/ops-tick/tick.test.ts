@@ -251,6 +251,25 @@ describe("flow beat", () => {
     expect(outbox(ops)).toHaveLength(2)
     await flowBeat(fake(ops, at(13, 1)).ctx)
     expect(outbox(ops)).toHaveLength(2)
+    const log = readFileSync(join(ops, "flow", "launchd.log"), "utf8")
+      .trim()
+      .split("\n")
+    expect(log).toEqual([`${at(13, 0).toISOString()} ok, 2 queued`])
+  })
+
+  test("a process table that cannot be read still writes the heartbeat, failing with the reason, and logs it", async () => {
+    const ops = scratch()
+    on(ops)
+    const path = process.env.PATH
+    process.env.PATH = join(ops, "no-bin")
+    try {
+      await expect(flowBeat(fake(ops, at(13, 0)).ctx)).rejects.toThrow(/^ops-flow: /)
+    } finally {
+      process.env.PATH = path
+    }
+    const beat = JSON.parse(readFileSync(join(ops, "ops-flow.json"), "utf8"))
+    expect(beat.lastResult).not.toBe("ok")
+    expect(readFileSync(join(ops, "flow", "launchd.log"), "utf8")).toContain(beat.lastResult)
   })
 
   test("writes ops/ops-flow.json each run it is on, the heartbeat the board and the health beat read, and none while it is off", async () => {
@@ -280,7 +299,7 @@ describe("flow beat", () => {
     expect(outbox(ops)).toHaveLength(2)
   })
 
-  test("a flow cycle that never ends holds no other beat", async () => {
+  test("the runner: a beat that never ends holds no other beat", async () => {
     const ops = scratch()
     const hung = new Promise<void>(() => {})
     const quick: string[] = []
