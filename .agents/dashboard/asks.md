@@ -664,6 +664,7 @@
 
   `bun run ask example code|decision|delete|questions|slack|ui` prints each worked example as an item to fill in, the asks below and the delete and slack decisions above.
   `bun run ask new` prints a hint on stderr, and posts the item all the same, when an ask's text runs past 300 characters with no list, code block or attachment, an ask labels no options,
+  an ask's options name no recommended pick (no `options` label and not `deny` ends `(Recommended)`, or a `questions` entry has no `recommended`; an owner's-act card, whose every label starts `I `, and a card a gate reads word for word, whose row reads `Merge #<n> as shown`, `Merge <owner>/<repo>#<n> as shown` or `Ship everything now, skip the new-user check this once`, have none),
   a line of an ask's or a read-only update's text outside a code block names a PR (a number after a `#` or after `PR`), a tracker ID (`ABC-123`, never a version such as `GLM-4.7`) or a commit sha with no link on that line (an Inbox ref, `#iN`, needs none),
   or a code block other than a `diff`, `progress` or `ui` one in an ask's or a read-only update's text holds a line past `ASK_CODE_COLUMNS` (`shapeHints`).
   `bun run ask new`, `ask edit` and `ask row` refuse an ask's or a read-only update's `progress` block whose line holds other than 4 or 5 fields, a percent outside 0 to 100 or a state none of the four, naming the block, the line and its words, and post nothing (`progressRefusal` in `api/hono/src/lib/dashboard/ask-shape.ts`).
@@ -688,7 +689,7 @@
   - 🎯 It touches the export alone.
   ````
 
-  Options: `Port the fix to staging, then main`; Deny: `Keep it on dev`.
+  Options: `Port the fix to staging, then main (Recommended)`; Deny: `Keep it on dev`.
 
   ````markdown
   ```
@@ -708,7 +709,7 @@
   - ⏱️ It takes about 10 minutes.
   ````
 
-  Options: `Take the request and run the dry run`; Deny: `Turn the request down`.
+  Options: `Take the request and run the dry run (Recommended)`; Deny: `Turn the request down`.
 
   The UI change's before and after pictures join the ask as `attachments` (absolute paths on this Mac, each with its `label` and `group`, which `bun run ask new` copies in), and its card shows them under this text, which opens on its note:
 
@@ -722,7 +723,7 @@
   - 🎯 It touches the Inbox card alone.
   ````
 
-  Options: `Build the row as the after picture shows`; Deny: `Keep the card as it is`.
+  Options: `Build the row as the after picture shows (Recommended)`; Deny: `Keep the card as it is`.
 
   The multi-question ask leads with its text, then asks each question in turn, one pick per question:
 
@@ -733,7 +734,7 @@
   Where should the export fix land first?
   `Staging first` (recommended), `Straight to main`.
   When should it go out?
-  `Now`, `After the next ship`.
+  `Now`, `After the next ship` (recommended).
 
 - Threads group the owner's asks: a thread is one thing they asked about, followed up until it is done, and it is theirs, not a session's ([ADR 0013](../adr/0013-threads-are-the-owners-and-live-in-the-dashboards-database.md)).
   It is one table, `thread` (`packages/db/src/schema/thread.ts`), in the dashboard's local Postgres beside the transcripts: a transcript line joins a thread through `claude_entry.thread_id` and `thread_seq`, its place there, and an Inbox item through `inbox_item.thread_id`.
