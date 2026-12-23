@@ -10,6 +10,7 @@ const stand = (path, exports) =>
 stand("next/headers", { cookies: async () => new Map(), headers: async () => new Headers({ cookie: "made-up" }) })
 stand("@/lib/content", { contentSource: () => ({ enabled: true, source: {} }) })
 stand("@/lib/docs", { isDocsPath: () => false, resolveDocsNav: () => [] })
+stand("@/lib/fumadocs", { baseOptions: () => ({}), renderPageContent: () => "the doc" })
 stand("fumadocs-core/search/server", { createFromSource: () => ({ GET: () => new Response("rows") }) })
 const { ApiRetry } = await import("./src/components/common/api-retry.tsx")
 const file = await import(process.env.FILE)
@@ -77,6 +78,8 @@ describe("each server read of the session, when the API's answer is no word on i
     ["(console)/console/(access)/layout.tsx", "default"],
     ["(console)/console/(access)/users/page.tsx", "default"],
     ["(console)/console/activity/page.tsx", "default"],
+    ["(console)/console/docs/[[...slug]]/page.tsx", "default"],
+    ["(console)/console/docs/layout.tsx", "default"],
     ["(console)/console/waitlist/page.tsx", "default"],
     ["(yard)/yard/(app)/role.ts", "yardRole"],
   ])("%s throws ApiUnavailable, never Not found and never no rung", async (file, name) => {
@@ -97,6 +100,8 @@ describe("each server read of the session, when the API's answer is no word on i
       "(console)/console/(access)/layout.tsx",
       "(console)/console/(access)/users/page.tsx",
       "(console)/console/activity/page.tsx",
+      "(console)/console/docs/[[...slug]]/page.tsx",
+      "(console)/console/docs/layout.tsx",
       "(console)/console/layout.tsx",
       "(console)/console/waitlist/page.tsx",
       "(protected)/layout.tsx",
