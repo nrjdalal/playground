@@ -3326,7 +3326,7 @@ describe("gh-auth", () => {
     expect(waiter(ops)).toHaveLength(1)
   })
 
-  test("a keyring store with no desktop session names the desktop sign-in, else the token", async () => {
+  test("a keyring store with no desktop session names the desktop sign-in, else, or once the keyring reads open, the token", async () => {
     const seated = JSON.stringify([{ seat: "seat0", user: ME }])
     const greeter = JSON.stringify([
       { seat: "seat0", user: "gdm" },
@@ -3336,6 +3336,7 @@ describe("gh-auth", () => {
       ["default", { loginctl: greeter }, KEYRING_LOCKED],
       ["keyring", { loginctl: greeter }, KEYRING_LOCKED],
       ["default", { loginctl: seated }, TOKEN_INVALID],
+      ["default", { busctl: "v b false\n", loginctl: greeter }, TOKEN_INVALID],
       ["/home/me/.config/gh/hosts.yml", { loginctl: greeter }, TOKEN_INVALID],
       ["default", { loginctl: { code: 99 }, who: `${ME} ttys001 Nov 17 09:00` }, KEYRING_LOCKED],
       ["default", { loginctl: { code: 99 }, who: `${ME} console Nov 17 09:00` }, TOKEN_INVALID],
@@ -3380,6 +3381,26 @@ describe("gh-auth", () => {
     await probe(ops, at(10, 0), failing("default"), GREETER)
     expect((await probe(ops, at(10, 1), PASSING, SEATED)).calls).toBe(1)
     expect(result(ops)).toEqual({ at: at(10, 1).toISOString(), ok: true })
+  })
+
+  // the Locked value as busctl prints it, and its refusal when no keyring service runs
+  test("a keyring that opens with no desktop is probed on the next beat, and one that stays locked or has no service is not", async () => {
+    const ops = scratch()
+    const locked = { ...GREETER, busctl: "v b true\n" }
+    await probe(ops, at(10, 0), failing("default"), locked)
+    const waited = await probe(ops, at(10, 1), PASSING, locked)
+    expect(waited.calls).toBe(0)
+    const none = await probe(ops, at(10, 2), PASSING, { ...GREETER, busctl: { code: 1 } })
+    expect(none.calls).toBe(0)
+    expect((await probe(ops, at(10, 3), PASSING, GREETER, DAY_AGO, ["busctl"])).calls).toBe(0)
+    const opened = await probe(ops, at(10, 4), PASSING, { ...GREETER, busctl: "v b false\n" })
+    expect(opened.calls).toBe(1)
+    expect(result(ops)).toEqual({ at: at(10, 4).toISOString(), ok: true })
+    // get-property starts the keyring service whatever the flag says, so the read is a call
+    const read = waited.runs.find((argv) => argv[0] === "busctl")!
+    expect(read).toContain("--auto-start=no")
+    expect(read).toContain("call")
+    expect(read.some((word) => word.startsWith("--address=unix:path=/run/user/"))).toBe(true)
   })
 
   test("with no desktop, a locked keyring is probed again 6 hours after its last probe", async () => {

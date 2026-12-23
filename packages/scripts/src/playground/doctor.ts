@@ -456,6 +456,41 @@ export const lingerCheck = (linger: string | null, uid: number): Check =>
     "keeps the ops jobs running with no one logged in",
   )
 
+// Pure: where gh says its active github.com login lies, from `gh auth status --json hosts` read with no session bus, so no keyring answers and none is started: its own file's path, or "default" for one it finds nowhere but the keyring, which a restart leaves locked; no line without a login, or from a gh that prints no such list.
+export const ghLoginCheck = (hosts: string | null): Check[] => {
+  let source: unknown
+  try {
+    const logins = JSON.parse(hosts ?? "").hosts["github.com"] as Record<string, unknown>[]
+    source = logins.find((login) => login.active)?.tokenSource
+  } catch {
+    return []
+  }
+  if (source === "default")
+    return [
+      {
+        detail:
+          "in the login keyring, which a restart locks until you sign in at the desktop, so gh and the ops jobs read no GitHub until then",
+        name: "gh login",
+        status: "optional",
+      },
+    ]
+  return typeof source === "string" && source.startsWith("/")
+    ? [{ detail: source, name: "gh login", status: "ok" }]
+    : []
+}
+
+const readGhLogin = (): string | null => {
+  try {
+    return Bun.spawnSync(["gh", "auth", "status", "-h", "github.com", "--json", "hosts"], {
+      env: { ...process.env, DBUS_SESSION_BUS_ADDRESS: "disabled:" },
+      stderr: "ignore",
+      timeout: 10_000,
+    }).stdout.toString()
+  } catch {
+    return null
+  }
+}
+
 const readLinger = (uid: number): string | null => {
   try {
     const shown = Bun.spawnSync(
@@ -499,7 +534,7 @@ export const peerOf = async (
   }
 }
 
-// Every check on this machine, whatever its role: the tools, the data folder, the pinned herdr, the links into the checkout, the release it is at, on macOS portless's proxy service, on Linux arm64 the test browser, on Linux the browsers' trust of portless's CA, the jobs launchd, or on Linux systemd, should hold, on Linux linger, each peer's needs (peer-check.ts), and the tunnel's state while its job is on.
+// Every check on this machine, whatever its role: the tools, the data folder, the pinned herdr, the links into the checkout, the release it is at, on macOS portless's proxy service, on Linux arm64 the test browser, on Linux the browsers' trust of portless's CA, the jobs launchd, or on Linux systemd, should hold, on Linux where gh keeps its login and linger, each peer's needs (peer-check.ts), and the tunnel's state while its job is on.
 const everyCheck = async (repo: string, home: string, data: string): Promise<Check[]> => [
   ...tools(),
   dataCheck(data, existsSync),
@@ -521,7 +556,10 @@ const everyCheck = async (repo: string, home: string, data: string): Promise<Che
     ? await launchdChecks(data, jobLoaded(process.platform))
     : []),
   ...(process.platform === "linux"
-    ? [lingerCheck(readLinger(process.getuid!()), process.getuid!())]
+    ? [
+        ...ghLoginCheck(readGhLogin()),
+        lingerCheck(readLinger(process.getuid!()), process.getuid!()),
+      ]
     : []),
   ...(await peerOf(repo, data)),
   ...tunnelOfData(data),

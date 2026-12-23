@@ -25,7 +25,7 @@ export type GhAuth = {
 
 export const ghAuthPath = (data = dataDir()): string => join(data, "ops", "tick", "gh-auth.json")
 
-// Why gh fails, from the beat's last result while it reads failed and is fresh, else null, so no caller floods a broken gh; it stays fresh on a locked keyring with no desktop, where the beat starts no gh and rewrites its result each minute, probing again once a desktop session is up, after a boot, or 6 hours on.
+// Why gh fails, from the beat's last result while it reads failed and is fresh, else null, so no caller floods a broken gh; it stays fresh on a locked keyring with no desktop, where the beat starts no gh and rewrites its result each minute, probing again once the keyring opens or a desktop session is up, after a boot, or 6 hours on.
 export const ghDown = (path = ghAuthPath(), now = Date.now()): string | null => {
   try {
     const last = JSON.parse(readFileSync(path, "utf8")) as Partial<GhAuth>

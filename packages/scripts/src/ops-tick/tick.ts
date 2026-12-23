@@ -1302,7 +1302,7 @@ const relayWatch = async (ctx: Context) => {
 
 export const TOKEN_INVALID = "gh token invalid"
 export const GH_OFFLINE = "GitHub unreachable (network)"
-export const KEYRING_WAITS = `${KEYRING_LOCKED}: no desktop session, so gh waits for one, a boot, or 6 hours`
+export const KEYRING_WAITS = `${KEYRING_LOCKED}: no desktop session, so gh waits for the keyring to open, a desktop session, a boot, or 6 hours`
 const BOOT_MS = 10 * 60_000
 const HOUR_MS = 60 * 60_000
 const KEYRING_PROBE_MS = 6 * HOUR_MS
@@ -1326,7 +1326,30 @@ const desktopUp = async (ctx: Context): Promise<boolean> => {
   })
 }
 
-// One probe of gh's sign-in, null when it reads, else why not: past timeoutMs gh hangs, the network's when a HEAD of https://github.com then fails too within 5 s (a proxy or route that never answers holds gh past the cap; github.com, not api.github.com, since the API's 60 token-free calls an hour are every other token-free read's on the machine), else the keyring's, a curl that cannot run (126, 127 or a throw) included; a failure whose Error line names a dial is the network's (gh calls the token invalid for any failed read), and a failure whose account line names the keyring as its store ("default" when the keyring gave no token, as a locked one gives none) with no desktop session up is the locked keyring's. ctx.run is async, so a hang holds no other beat.
+// Whether the login keyring reads open, asked on the user's bus by its address, since the job may hold no session variables: a call, as get-property starts the keyring service even under --auto-start=no; false when nothing answers (no such service, macOS).
+const keyringOpen = async (ctx: Context): Promise<boolean> => {
+  const read = await ctx
+    .run(
+      [
+        "busctl",
+        `--address=unix:path=/run/user/${userInfo().uid}/bus`,
+        "--auto-start=no",
+        "call",
+        "org.freedesktop.secrets",
+        "/org/freedesktop/secrets/collection/login",
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        "ss",
+        "org.freedesktop.Secret.Collection",
+        "Locked",
+      ],
+      5000,
+    )
+    .catch(() => null)
+  return read?.code === 0 && read.out.trim() === "v b false"
+}
+
+// One probe of gh's sign-in, null when it reads, else why not: past timeoutMs gh hangs, the network's when a HEAD of https://github.com then fails too within 5 s (a proxy or route that never answers holds gh past the cap; github.com, not api.github.com, since the API's 60 token-free calls an hour are every other token-free read's on the machine), else the keyring's, a curl that cannot run (126, 127 or a throw) included; a failure whose Error line names a dial is the network's (gh calls the token invalid for any failed read), and a failure whose account line names the keyring as its store ("default" when the keyring gave no token, as a locked one gives none) with no desktop session up and no keyring that reads open is the locked keyring's. ctx.run is async, so a hang holds no other beat.
 const ghProbe = async (ctx: Context, timeoutMs: number): Promise<string | null> => {
   const start = performance.now()
   const probe = await ctx
@@ -1340,12 +1363,14 @@ const ghProbe = async (ctx: Context, timeoutMs: number): Promise<string | null> 
   }
   if (probe.code === 0) return null
   if (/- Error: .*\bdial tcp\b/.test(probe.out)) return GH_OFFLINE
-  return /account \S+ \((?:default|keyring)\)/.test(probe.out) && !(await desktopUp(ctx))
+  return /account \S+ \((?:default|keyring)\)/.test(probe.out) &&
+    !(await desktopUp(ctx)) &&
+    !(await keyringOpen(ctx))
     ? KEYRING_LOCKED
     : TOKEN_INVALID
 }
 
-// gh-auth: probes gh's sign-in each minute for BOOT_MS after boot or wake and while it fails, else hourly, its last result in tick/gh-auth.json, which ghRead reads so no caller floods a broken gh. While its last probe read the locked keyring (KEYRING_LOCKED or GH_HANGS) and no desktop session is up, it starts no gh, since each gh start leaks fds in the keyring daemon until gh hangs: it rewrites the result as KEYRING_WAITS with a fresh at, so ghDown stays fresh and the alert stays open (or is posted, when its first post failed), and probes again once a desktop session is up, on the first beat after a boot or wake, or KEYRING_PROBE_MS after its last probe. The first failure sends one line to Ops' waiter queue and posts one Inbox alert naming the fix; it stays quiet while gh keeps failing, and once gh reads again says so to Ops and resolves the alert.
+// gh-auth: probes gh's sign-in each minute for BOOT_MS after boot or wake and while it fails, else hourly, its last result in tick/gh-auth.json, which ghRead reads so no caller floods a broken gh. While its last probe read the locked keyring (KEYRING_LOCKED or GH_HANGS) and no desktop session is up, it starts no gh, since each gh start leaks fds in the keyring daemon until gh hangs: it rewrites the result as KEYRING_WAITS with a fresh at, so ghDown stays fresh and the alert stays open (or is posted, when its first post failed), and probes again once the keyring reads open or a desktop session is up, on the first beat after a boot or wake, or KEYRING_PROBE_MS after its last probe. The first failure sends one line to Ops' waiter queue and posts one Inbox alert naming the fix; it stays quiet while gh keeps failing, and once gh reads again says so to Ops and resolves the alert.
 export const ghAuth =
   (timeoutMs = GH_TIMEOUT_MS) =>
   async (ctx: Context) => {
@@ -1362,7 +1387,8 @@ export const ghAuth =
       [GH_HANGS, KEYRING_LOCKED].some((words) => last.reason?.includes(words)) &&
       probed >= upSince &&
       now - probed < KEYRING_PROBE_MS &&
-      !(await desktopUp(ctx))
+      !(await desktopUp(ctx)) &&
+      !(await keyringOpen(ctx))
     const reason = waits ? KEYRING_WAITS : await ghProbe(ctx, timeoutMs)
     const alert = last?.id && last.by ? { by: last.by, id: last.id } : null
     const roster = (await readJson(join(ctx.ops, "..", "roster.json")).catch(() => null)) as {
