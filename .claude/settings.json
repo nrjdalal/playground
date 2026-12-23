@@ -201,7 +201,7 @@
         ]
       },
       {
-        "matcher": "^(Edit|MultiEdit|Skill|Write)$",
+        "matcher": "^(Bash|Edit|MultiEdit|Skill|Write)$",
         "hooks": [
           {
             "type": "command",
