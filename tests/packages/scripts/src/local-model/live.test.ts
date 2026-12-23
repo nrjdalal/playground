@@ -26,11 +26,13 @@ describe("the .env that names the peers (PG-2543)", () => {
 })
 
 describe("the machine model use goes to with no --machine (PG-4297)", () => {
-  test("a name recorded or kept here is this machine's, any other the peer's", async () => {
+  const keeps = (hereModel = "", peerModel = "") => ({ hereModel, peerModel })
+  test("a name kept or recorded here is this machine's, and the peer keeps its own", async () => {
     const data = mkdtempSync(join(tmpdir(), "local-model-live-"))
     await recordServer("qwen36", 8001, 2, { data, machine: thisMachine(), now: () => new Date() })
-    expect(await machineFor(data, "qwen36", "")).toBe(thisMachine())
-    expect(await machineFor(data, "k-model", "k-model")).toBe(thisMachine())
-    expect(await machineFor(data, "k-model", "")).toBe("")
+    expect(await machineFor(data, "qwen36", keeps())).toBe(thisMachine())
+    expect(await machineFor(data, "qwen36", keeps("", "qwen36"))).toBe("")
+    expect(await machineFor(data, "k-model", keeps("k-model"))).toBe(thisMachine())
+    expect(await machineFor(data, "k-model", keeps())).toBe("")
   })
 })

@@ -222,9 +222,11 @@ export async function useModel(name: string, deps: ModelDeps): Promise<Result> {
       `~/models/${name}/serve.sh on ${machine} does not take ${missing.join(", ")} from its environment, so it cannot be sized and nothing changed`,
     )
   let state = await machineState(data, machine)
+  // the recorded row stays on disk until a start saves its own, so a refused or failed one loses nothing
+  const kept = recorded && byHand(recorded) ? { [name]: recorded } : {}
   const save = async (part: MachineState) => {
     state = part
-    await writeMachineState(data, machine, state)
+    await writeMachineState(data, machine, { ...part, servers: { ...kept, ...part.servers } })
   }
   if (state.hold) {
     if (liveHold(state, deps))
@@ -258,9 +260,7 @@ export async function useModel(name: string, deps: ModelDeps): Promise<Result> {
   if (mine) {
     // started by this command and since stopped: its name is freed before the new start
     if (!(await stopOwn(container))) return unstopped(container)
-    // a recorded row is dropped in memory alone, so a start that is refused or fails leaves it on disk
-    if (byHand(mine)) state = { ...state, servers: without(name) }
-    else await save({ ...state, servers: without(name) })
+    await save({ ...state, servers: without(name) })
   }
   const readMemory = async () => memOf((await run(commands.memory)).out)
   const unread = () => refuse(`/proc/meminfo on ${machine} did not read, so nothing started`)
@@ -371,15 +371,8 @@ export async function useModel(name: string, deps: ModelDeps): Promise<Result> {
   } finally {
     // lifts only the hold this call set, so another run's stands
     const { hold, ...rest } = await machineState(data, machine)
-    const ours = held && hold?.for === held.for && hold.since === held.since
-    // a save on the way may have written the state without the recorded row
-    const lost = mine && byHand(mine) && !rest.servers?.[name]
-    if (ours || lost)
-      await writeMachineState(data, machine, {
-        ...rest,
-        ...(!ours && hold ? { hold } : {}),
-        ...(lost ? { servers: { ...rest.servers, [name]: mine } } : {}),
-      })
+    if (held && hold?.for === held.for && hold.since === held.since)
+      await writeMachineState(data, machine, rest)
   }
 }
 

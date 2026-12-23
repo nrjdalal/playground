@@ -106,11 +106,16 @@ const depsFor = async (
 export const MODEL_USAGE =
   "usage: playground model use <name> [--machine <name>] | record <name> --port <port> --max-sessions <n>"
 
-// The machine model use goes to with no --machine: this one for the model it keeps or has a recorded server of, else the peer (blank).
-export const machineFor = async (data: string, name: string, hereModel: string) =>
-  name === hereModel || (await modelServers(data, thisMachine()))[name]?.container === ""
-    ? thisMachine()
-    : ""
+// The machine model use goes to with no --machine: this one for the model it keeps, the peer (blank) for the one the peer keeps, else this one for a recorded server, else the peer.
+export const machineFor = async (
+  data: string,
+  name: string,
+  { hereModel, peerModel }: { hereModel: string; peerModel: string },
+) => {
+  if (name === hereModel) return thisMachine()
+  if (name === peerModel) return ""
+  return (await modelServers(data, thisMachine()))[name]?.container === "" ? thisMachine() : ""
+}
 
 // playground model use <name> [--machine <name>]: the machine named, else the one machineFor picks; playground model record <name> --port <port> --max-sessions <n>: a server started by hand on this machine (recordServer).
 export const runModel = async (words: string[]): Promise<number> => {
@@ -138,7 +143,7 @@ export const runModel = async (words: string[]): Promise<number> => {
     console.error(MODEL_USAGE)
     return 2
   }
-  const machine = named ?? (await machineFor(dataDir(), name, settingsOf(dataDir()).hereModel))
+  const machine = named ?? (await machineFor(dataDir(), name, settingsOf(dataDir())))
   const deps = await depsFor(
     dataDir(),
     machine === thisMachine() ? { here: true } : { peer: machine },

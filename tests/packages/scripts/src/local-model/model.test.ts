@@ -908,6 +908,30 @@ describe("playground model record, a server started by hand", () => {
     expect(await modelServers(data, PEER.name)).toEqual(before)
   })
 
+  test("model use of a recorded server that is down leaves its row when the swap is refused", async () => {
+    const data = scratch()
+    await recordServer("k-model", 8001, 2, { ...at, data })
+    const before = (await modelServers(data, PEER.name))["k-model"]
+    await writeMachineState(data, PEER.name, {
+      servers: {
+        "k-model": before!,
+        "m-model": { ...kServer, container: "local-vllm-m-model", port: 8000 },
+      },
+    })
+    const run = stub(
+      box({
+        busy: { 8000: [1] },
+        containers: new Set(["local-vllm-m-model"]),
+        health: ["000"],
+        memory: [20],
+      }),
+      data,
+    )
+    const result = await useModel("k-model", run.deps)
+    expect(result.line).toContain("so it keeps serving")
+    expect((await modelServers(data, PEER.name))["k-model"]).toEqual(before)
+  })
+
   test("model use of a recorded server that answers without being healthy refuses and changes nothing", async () => {
     const data = scratch()
     await recordServer("k-model", 8001, 2, { ...at, data })
