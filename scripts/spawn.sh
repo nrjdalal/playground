@@ -2442,7 +2442,9 @@ own = sys.argv[5].lower() + "/"
 sys.exit(0 if reviewers and named and all(repo.lower().startswith(own) or repo.lower() in listed for repo in named) else 1)
 PY
   then
-    [ -f "$DATA/gh-reviewer/hosts.yml" ] || refuse "this $ROLE's repo takes a github.reviewers login, and $DATA/gh-reviewer holds no hosts.yml: sign the reviewer login in there with GH_CONFIG_DIR=$DATA/gh-reviewer gh auth login, or empty github.reviewers"
+    # on Linux in gh's own file, since a restart locks the login keyring; a Mac's Keychain opens with the sign-in
+    plain=; [ "$(uname -s)" = Linux ] && plain=" --insecure-storage"
+    [ -f "$DATA/gh-reviewer/hosts.yml" ] || refuse "this $ROLE's repo takes a github.reviewers login, and $DATA/gh-reviewer holds no hosts.yml: sign the reviewer login in there with GH_CONFIG_DIR=$DATA/gh-reviewer gh auth login$plain, or empty github.reviewers"
     CARRY="${CARRY}GH_CONFIG_DIR=$(printf %q "$DATA/gh-reviewer") "
   fi
 fi
