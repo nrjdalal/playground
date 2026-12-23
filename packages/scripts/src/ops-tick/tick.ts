@@ -734,7 +734,7 @@ const glmCredits = async (ctx: Context) => {
   )
 }
 
-// Every Claude row of usage.accounts but the stored login, which ops-usage reads, and a row parked until a time ahead, each read by account-watch.py into usage-<local part>.json, so spawn.sh judges an --account start on a reading under its hour; each line lands in ops/log/account-watch.log, and a read that fails throws, so the beat reads failed. A login whose read fails twice in a row has a file past that hour, which spawn.sh skips, so ops is told once per run of failures, kept in tick/other-logins.json by login until a read passes.
+// Every Claude row of usage.accounts but the stored login, which ops-usage reads, or a row parked until a time ahead, each read by account-watch.py into usage-<local part>.json, so spawn.sh judges an --account start on a reading under its hour; each line lands in ops/log/account-watch.log, and a read that fails throws, so the beat reads failed. A login whose read fails twice in a row has a file past that hour, which spawn.sh skips, so ops is told once per run of failures, kept in tick/other-logins.json by login until a read passes.
 export const otherLogins = async (ctx: Context) => {
   const read = await readPolicy(join(ctx.ops, ".."))
   if (read.refusal !== undefined) throw new Error(`the policy does not read: ${read.refusal}`)

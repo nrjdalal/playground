@@ -297,8 +297,9 @@ while True:
     cost_problem = statusline_cost()
     # The factory's accounts, usage.accounts read each cycle so a change lands with no restart: the Dashboard's Add a Claude account writes them, and marks and alerts count these alone.
     try:
-        FACTORY = [a["email"] for a in setting("usage.accounts") if a.get("provider", "claude") == "claude"]
-        PARKED = {a["email"].lower() for a in setting("usage.accounts") if a.get("provider", "claude") == "claude" and parked_until(a) > time.time()}
+        claude = [a for a in setting("usage.accounts") if a.get("provider", "claude") == "claude"]
+        FACTORY = [a["email"] for a in claude]
+        PARKED = {a["email"].lower() for a in claude if parked_until(a) > time.time()}
     except SystemExit as e:
         problems.append(f"usage.accounts: {e}")
         FACTORY, PARKED = None, set()  # no list known, so no account counts as removed this cycle
