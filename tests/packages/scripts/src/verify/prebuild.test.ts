@@ -15,6 +15,7 @@ import {
 import { tmpdir } from "node:os"
 import { basename, dirname, join, relative } from "node:path"
 
+import { observe, writeRecord } from "../../../../../api/hono/src/lib/dev/stop"
 import * as prebuild from "../../../../../packages/scripts/src/verify/prebuild"
 
 const {
@@ -870,6 +871,12 @@ test("slotWho names commit-<worktree> inside a commit's hook in a worktree under
       "abc1de-worker",
     )
     expect(prebuild.slotWho(main, ops, { GIT_INDEX_FILE: ".git/index" })).toBe("abc1de-worker")
+    // commit-slot.ts's mark alone, as precommit:light's trace-count step carries it outside a hook
+    const mark = { RUN_SLOT_COMMIT_STEP: "1" }
+    expect(prebuild.slotWho(tree, ops, mark, "g7h8i9-tester")).toBe(
+      prebuild.slotWho(tree, ops, { GIT_INDEX_FILE: join(treeGit, "index") }),
+    )
+    expect(prebuild.slotWho(main, ops, mark)).toBe("abc1de-worker")
   } finally {
     rmSync(root, { force: true, recursive: true })
   }
@@ -961,7 +968,7 @@ test(
   within(3),
 )
 
-// a package whose dist is present is not rebuilt: a clone with every dist there starts with no build, for a file that imports a package too
+// a package whose dist is present and current is not rebuilt: a clone with every dist there starts with no build, for a file that imports a package too
 test(
   "test:file in a cloned worktree whose every dist is present builds nothing, for a file that imports a package too",
   () => {
@@ -988,6 +995,100 @@ test(
     }
   },
   within(1),
+)
+
+// a clone kept across a reviewer's rounds: a push or canary moved one package's src past its dist, so only that package builds again
+test(
+  "test:file builds again the shared package whose dist is older than its src, and not the one whose dist is current",
+  () => {
+    const { dir, log, run } = clone()
+    try {
+      for (const [path, code] of [
+        ["api/hono/dist", "export {}\n"],
+        ["packages/one/dist", "export const one = 1\n"],
+        ["packages/three/dist", "export {}\n"],
+        ["packages/two/dist", "export {}\n"],
+      ] as const) {
+        mkdirSync(join(dir, path), { recursive: true })
+        writeFileSync(join(dir, path, "index.mjs"), code)
+      }
+      for (const name of ["three", "two"]) {
+        mkdirSync(join(dir, "packages", name, "src"))
+        writeFileSync(join(dir, "packages", name, "src/index.ts"), "export {}\n")
+      }
+      utimesSync(join(dir, "packages/three/dist/index.mjs"), 1000, 1000)
+      utimesSync(join(dir, "packages/two/src/index.ts"), 1000, 1000)
+      writeFileSync(
+        join(dir, "tests/uses-one.test.ts"),
+        'import { one } from "@packages/one"\nexport const o = one\n',
+      )
+      symlinkSync(join(dir, "packages/one"), join(dir, "node_modules/@packages/one"))
+      expect(run(["tests/uses-one.test.ts"]).exitCode).toBe(0)
+      expect(log()).toBe(
+        "run build --filter=@packages/three --output-logs=errors-only NODE_ENV=production SKIP_ENV_VALIDATION=true\n",
+      )
+    } finally {
+      rmSync(dir, { force: true, recursive: true })
+    }
+  },
+  within(2),
+)
+
+// a package inlines its dependencies' code into its dist, so a dependency's src moving past it makes it stale, and a running stack keeps every dist
+test(
+  "test:file builds a package whose dependency's src is newer than its dist, and nothing while a stack runs in the worktree",
+  async () => {
+    const { dir, log, run } = clone()
+    try {
+      for (const [path, code] of [
+        ["api/hono/dist", "export {}\n"],
+        ["packages/one/dist", "export const one = 1\n"],
+        ["packages/three/dist", "export {}\n"],
+        ["packages/two/dist", "export {}\n"],
+      ] as const) {
+        mkdirSync(join(dir, path), { recursive: true })
+        writeFileSync(join(dir, path, "index.mjs"), code)
+      }
+      mkdirSync(join(dir, "packages/two/src"))
+      writeFileSync(join(dir, "packages/two/src/index.ts"), "export {}\n")
+      utimesSync(join(dir, "packages/two/src/index.ts"), 5000, 5000)
+      writeFileSync(
+        join(dir, "packages/three/package.json"),
+        JSON.stringify({
+          dependencies: { "@packages/two": "*" },
+          exports: { ".": { default: "./dist/index.mjs", types: "./dist/index.d.mts" } },
+          name: "@packages/three",
+          scripts: { build: "tsdown" },
+        }),
+      )
+      utimesSync(join(dir, "packages/three/dist/index.mjs"), 1000, 1000)
+      writeFileSync(
+        join(dir, "tests/uses-one.test.ts"),
+        'import { one } from "@packages/one"\nexport const o = one\n',
+      )
+      symlinkSync(join(dir, "packages/one"), join(dir, "node_modules/@packages/one"))
+      const holder = Bun.spawn(["sleep", "120"], { cwd: dir })
+      try {
+        const record = join(dir, "dev.record")
+        writeRecord(record, {
+          pgid: observe(holder.pid).pgid ?? holder.pid,
+          pid: holder.pid,
+          started: observe(holder.pid).started ?? "",
+        })
+        expect(run(["tests/uses-one.test.ts"], false, { DEV_RECORD: record }).exitCode).toBe(0)
+        expect(log()).toBe("")
+      } finally {
+        holder.kill()
+      }
+      expect(run(["tests/uses-one.test.ts"]).exitCode).toBe(0)
+      expect(log()).toBe(
+        "run build --filter=@packages/three --output-logs=errors-only NODE_ENV=production SKIP_ENV_VALIDATION=true\n",
+      )
+    } finally {
+      rmSync(dir, { force: true, recursive: true })
+    }
+  },
+  within(3),
 )
 
 test(
