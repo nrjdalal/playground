@@ -1,7 +1,8 @@
 // The swap pass at the cut: each list value in the tests, the API's fixtures and the replay fixtures becomes a stand-in made from its position in the list (the nth name the nth made-up name, Slack ids U0MADEUP<nn>, each Linear team a made-up team by its place in A to Z order with the number kept, so keys stay distinct and sort as before, companies acme), so the mapping lives only in memory and no file pairs a real value with its fake.
 import type { File } from "./count"
 import { LEFT_OUT, LOCKFILES } from "./count"
-import { type Kind, patterns, type PublicList, type Repos, UNSET_REPOS } from "./kinds"
+import { type Kind, patterns, type PublicList, type Repos } from "./kinds"
+import { UNSET_REPOS } from "./unset-repos"
 
 export const SCOPE = [
   /^api\/hono\/src\/fixtures\//,

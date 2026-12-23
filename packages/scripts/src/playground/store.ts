@@ -70,15 +70,6 @@ export const need = (value: string | undefined, what: string) => {
   return value
 }
 
-// A value as JSON when it parses as JSON, else the words as a string, so `set ui.theme dark` needs no quotes.
-export const valueOf = (text: string): unknown => {
-  try {
-    return JSON.parse(text)
-  } catch {
-    return text
-  }
-}
-
 export const print = (out: Out, data: unknown) =>
   Array.isArray(data) && data.every((line) => typeof line === "string")
     ? data.forEach((line) => out(line))

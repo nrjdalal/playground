@@ -1,14 +1,28 @@
 "use client"
 
 import { RiPushpinLine, RiWhatsappLine } from "@remixicon/react"
-import { Fragment } from "react"
+import { Fragment, type ReactNode } from "react"
 
 import { Bubble } from "@/app/(protected)/dashboard/apps/whatsapp/components/bubble"
 import { useNow } from "@/lib/dashboard"
 import { type Bubble as BubbleData, dayLabel, previewOf } from "@/lib/whatsapp-chat"
 
-// The chat as your phone shows it: Playground's name, the pinned message, each day's bubbles under its day, and a footer that says it only shows.
-export function Phone({ bubbles, pinned }: { bubbles: BubbleData[]; pinned: BubbleData | null }) {
+// The chat as your phone shows it: Playground's name over what the chat is, the pinned message, each day's bubbles under its day, and a footer; onQuote and onVote, which the sandbox alone gives, let you quote a message and vote on a poll.
+export function Phone({
+  bubbles,
+  footer,
+  onQuote,
+  onVote,
+  pinned,
+  status,
+}: {
+  bubbles: BubbleData[]
+  footer: ReactNode
+  onQuote?: (bubble: BubbleData) => void
+  onVote?: (of: string, values: string[]) => void
+  pinned: BubbleData | null
+  status: string
+}) {
   const now = new Date(useNow())
   return (
     <div className="bg-muted/40 mx-auto flex w-full max-w-sm flex-col overflow-hidden rounded-xl border">
@@ -18,7 +32,7 @@ export function Phone({ bubbles, pinned }: { bubbles: BubbleData[]; pinned: Bubb
         </span>
         <div className="min-w-0">
           <p className="text-sm font-medium">Playground</p>
-          <p className="text-muted-foreground text-xs">Live, read-only</p>
+          <p className="text-muted-foreground text-xs">{status}</p>
         </div>
       </div>
       {pinned ? (
@@ -40,14 +54,12 @@ export function Phone({ bubbles, pinned }: { bubbles: BubbleData[]; pinned: Bubb
                   {day}
                 </span>
               ) : null}
-              <Bubble bubble={bubble} />
+              <Bubble bubble={bubble} onQuote={onQuote} onVote={onVote} />
             </Fragment>
           )
         })}
       </div>
-      <p className="bg-card text-muted-foreground border-t px-3 py-2 text-xs">
-        Read-only: answer from your phone.
-      </p>
+      <div className="bg-card text-muted-foreground border-t px-3 py-2 text-xs">{footer}</div>
     </div>
   )
 }

@@ -15,6 +15,7 @@
     "./ops-wa/chat": "./src/ops-wa/chat.ts",
     "./ops-wa/folders": "./src/ops-wa/folders.ts",
     "./ops-wa/seed": "./src/ops-wa/seed.ts",
+    "./ops-wa/sim": "./src/ops-wa/sim.ts",
     "./orphan-reapers": "./src/orphan-reapers.ts"
   },
   "scripts": {
