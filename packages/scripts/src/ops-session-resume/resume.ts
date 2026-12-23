@@ -15,6 +15,7 @@ import { readPin } from "@packages/settings"
 import { roleOfName } from "../../../../scripts/hooks/role"
 import { metricsBusy } from "../local-model/model"
 import { escalateMs, leadOf } from "../ops-tick/tick"
+import { TUNNEL_PORTS } from "../spawn/local-cap"
 import {
   alertText,
   callKey,
@@ -39,6 +40,19 @@ export const localBusyOn = async (
   if (pin?.backend !== "local") return false
   const port = pin.port && !(await night()) ? pin.port : undefined
   return metricsBusy(await metrics(port ? `http://127.0.0.1:${port}` : undefined))
+}
+
+// Whether the model a session runs on is down for an eval night (PG-4141). <url> is its process's own base URL, never its pin, since spawn.sh resumes a tunnel session on this machine's model while a lease stands and keeps its pin. It is down when a lease holds the peer's server it runs on, or holds another of the peer's while this one does not answer; anything unknown reads up, so its line still goes.
+export const modelDownOn = async (
+  url: string | undefined,
+  held: () => Promise<number[]>,
+  metrics: (url?: string) => Promise<string | null>,
+): Promise<boolean> => {
+  const port = TUNNEL_PORTS.find((each) => url === `http://127.0.0.1:${each}`)
+  if (!port) return false
+  const ports = await held()
+  if (ports.includes(port - 10000)) return true
+  return ports.length > 0 && (await metrics(url)) === null
 }
 
 // ops-session-resume: a session whose turn ended on a usage limit sits idle after its reset, since nothing wakes it (GLM's, and a claude.ai limit Claude Code does not continue itself). Each cycle this job reads the state files the session-state hook writes and queues one resume line for each session past its reset, in the ops outbox the relay sends with SendMessage (ADR 0010), so the line arrives from a session and never as keys typed into the pane.
@@ -343,6 +357,7 @@ export const rosterAgents = async (ops: string) => {
       kind?: unknown
       name?: unknown
       priority?: unknown
+      status?: unknown
       task?: unknown
       worker?: unknown
     }[]
@@ -356,6 +371,8 @@ export async function cycle(options: {
   live: () => Promise<Map<string, LiveSession>>
   // whether the local model serves the session and reads busy, so its quiet flag is held back
   localBusy?: (name: string) => Promise<boolean>
+  // whether the model that serves the session is down on purpose, so a failed turn's line would only fail again
+  modelDown?: (session: LiveSession) => Promise<boolean>
   now?: Date
 }): Promise<{ result: string; resumed: number }> {
   const { configDir, now = new Date() } = options
@@ -401,10 +418,15 @@ export async function cycle(options: {
         sent.add(key)
       else if (await queue(session.name, restartLine(session.startedAt!))) sent.add(key)
     }
+    const agents = (await rosterAgents(ops)) ?? []
     for (const record of all) {
       const session = sessions.get(record.sessionId)
       const step = session && failedStep(record, sent)
       if (!session || !step) continue
+      // held on purpose, by its row or its model's lease: nothing is recorded, so the stop is due again once the hold ends
+      const status = agents.find((entry) => entry?.name === session.name)?.status
+      if (status === "parked" || status === "paused" || (await options.modelDown?.(session)))
+        continue
       const thrash = thrashed(await transcriptTail(configDir, record.sessionId))
       if (step === "line") {
         if (await queue(session.name, failedLine(record.reason, thrash)))
@@ -419,7 +441,6 @@ export async function cycle(options: {
           told = true
       if (told) sent.add(failedKey(record, "alert"))
     }
-    const agents = (await rosterAgents(ops)) ?? []
     const dispatcher = dispatcherOf(agents, 1)
     const names = new Set([...sessions.values()].map((session) => session.name))
     const quiet = new Set<string>()

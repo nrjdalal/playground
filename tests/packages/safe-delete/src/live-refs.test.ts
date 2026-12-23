@@ -3,7 +3,9 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { heldBy, withLiveBudget } from "../../../../packages/safe-delete/src/live-refs"
+import { readHeld, withLiveBudget } from "../../../../packages/safe-delete/src/live-refs"
+
+const heldBy = (at: string, remote: string) => readHeld(at, remote).held
 
 const git = (cwd: string, ...args: string[]) => {
   const proc = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@t", ...args], {
@@ -56,6 +58,15 @@ describe("a hook call's live reads share one budget", () => {
 
   test("a scan on a fast remote under the budget keeps its live read", () => {
     expect(withLiveBudget(() => heldBy(repo, "fast"), 1_500)).toEqual([sha])
+  })
+
+  test("a remote that cannot be read is told apart from one that holds no branch", () => {
+    git(dir, "init", "-q", "--bare", "-b", "main", "empty.git")
+    git(repo, "remote", "add", "empty", join(dir, "empty.git"))
+    git(repo, "remote", "add", "gone", join(dir, "gone.git"))
+    expect(readHeld(repo, "empty")).toEqual({ held: [], unread: false })
+    expect(readHeld(repo, "gone")).toEqual({ held: [], unread: true })
+    expect(readHeld(repo, "fast").unread).toBe(false)
   })
 
   test("a remote read once in a call is read from that read after", () => {

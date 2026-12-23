@@ -67,6 +67,24 @@ describe("the hosted Yard client", () => {
     ])
   })
 
+  test("the pending invites are read from /me, none from an older Yard that sends no such key, and me() itself keeps to who you are", async () => {
+    const yard = (data: unknown) => {
+      const paths: string[] = []
+      return {
+        client: yardClient(base, "yard_mac", (url) => {
+          paths.push(new URL(url).pathname)
+          return Promise.resolve(Response.json({ data }))
+        }),
+        paths,
+      }
+    }
+    const now = yard({ login: "ow", owner: true, pendingInvites: ["i1", "i2"] })
+    expect(await now.client.pendingInvites()).toEqual(["i1", "i2"])
+    expect(await now.client.me()).toEqual({ login: "ow", owner: true })
+    expect(now.paths).toEqual(["/api/v1/yard/me", "/api/v1/yard/me"])
+    expect(await yard({ login: "ow", owner: true }).client.pendingInvites()).toBeUndefined()
+  })
+
   test("a swap posts the new secret with the old token as its bearer to the swap route", async () => {
     const swap = yardClient(base, "yard_old", (url, init) => {
       seen.push({

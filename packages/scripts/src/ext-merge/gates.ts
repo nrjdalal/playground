@@ -1,6 +1,14 @@
 // The gates an extension repository's PR passes before ext:merge lands it on the default branch, which the sync renders into every session's store: no-extension-repo-write lets a session push a branch there, and this is the one way that branch reaches the default.
 
-import { ciGate, verdictsAt, type Check, type Comment, type Gate } from "../pr-merge/gates"
+import {
+  ciGate,
+  codeGate,
+  verdictsAt,
+  type Check,
+  type Comment,
+  type Gate,
+} from "../pr-merge/gates"
+import { ownerGate, type Owner } from "./owner"
 
 export type ExtFacts = {
   author: string
@@ -11,6 +19,8 @@ export type ExtFacts = {
   crossRepo: boolean
   defaultBranch: string
   draft: boolean
+  // Each gate code file (GATE_CODE) of this checkout that differs from canary's; left out in a test, which skips that gate.
+  gateCode?: string[]
   // The repository is one no-extension-repo-write guards.
   guarded: boolean
   head: string
@@ -18,6 +28,9 @@ export type ExtFacts = {
   logins?: string[]
   // GitHub's word on the merge: MERGEABLE, CONFLICTING or UNKNOWN.
   mergeable: string
+  n: number
+  // The PR's changes and the card its body names (ownerOf).
+  owner: Owner
   repo: string
   // The roster's reviewer sessions that list the PR, none of them a session that lists it as its own.
   reviewers: string[]
@@ -124,6 +137,16 @@ export function gatesOf(facts: ExtFacts): Gate[] {
           ok: false,
         },
     checksGate(facts),
+    ownerGate(facts),
+    ...(facts.gateCode
+      ? [
+          codeGate(facts.gateCode, {
+            command: `ext:merge ${facts.repo} ${facts.n}`,
+            n: facts.n,
+            trainRuns: false,
+          }),
+        ]
+      : []),
     {
       detail:
         facts.mergeable === "MERGEABLE"

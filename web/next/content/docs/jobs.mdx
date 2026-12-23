@@ -112,6 +112,7 @@ A job the registry does not know, such as one of your own scripts, stays in `job
 A job Playground no longer ships, such as `ops-awake`, stays in `jobs.json` turned off, so the runner stops it, and the Scripts list shows no row for it; a setting of it you still hold clears with `playground settings reset jobs.<camelName>`, `jobs.opsAwake` for `ops-awake`.
 Each `script` item an org holds as a folder is installed into `<data>/ops/<key>/` in the same pass, beside the state its job keeps there, which the render never touches.
 The folder's `.revision` names the accepted revision that last wrote it, and a job running from the folder restarts onto a new one at its next idle moment, never in the middle of a pass, logging the revision it picked up; a job that runs a skill's script from the extensions folder restarts the same way on accepted revisions of that skill or of any other its scripts import.
+A change to a skill's own code takes your yes before it is accepted ([Review](/docs/extensions#review)).
 A job's command names such a script by its place in your extensions, `ext:<scope>/<path>` (`python3 -I ext:<org>/skills/vault/scripts/vault.py run`), in place of a folder path: the runner turns each `ext:` word into the path `bun packages/scripts/src/playground/rendered.ts <scope>/<path>` prints, at each start, so the job runs the latest accepted revision with no row to repoint.
 A start whose `ext:` word your extensions lack opens no pane, and the runner writes the reader's refusal to `<data>/ops/up.log`.
 
@@ -158,15 +159,15 @@ Every other job is listed as kept, and stays in `jobs.json`.
 
 ## Bring your own scripts in
 
-A script your jobs run from a folder of its own (a runner, its helpers and the config it reads) becomes a `script` of your org once, at the switch:
+A script your jobs run from a folder of its own (a runner, its helpers and the config it reads) becomes a `script` of your org with one put:
 
 ```bash
-playground ext import-scripts <ops-folder> <job>... --org <org> [--dry-run]
+playground ext put <org> script <job> <folder> --reason "<why>"
 ```
 
-Each folder named becomes `<org>/scripts/<job>/` in your extensions: its top-level `.py`, `.sh` and `.json` files, but `state.json` and `watch.json`.
-The run prints everything it leaves in the folder by name, so a dry run shows what stays behind.
-A change to the script or its config is then a new revision, put with `playground ext put`, and the next pass installs it.
+The put takes every file in the folder, so give it a folder with the code and its config alone, no state or logs.
+It becomes `<org>/scripts/<job>/` in your extensions once you accept it ([Review](/docs/extensions#review)), and the next pass installs it.
+A change to the script or its config is a new revision, put and accepted the same way.
 
 ## An org's own job
 
