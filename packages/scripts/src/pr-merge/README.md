@@ -92,7 +92,7 @@ The gate refuses:
 
 - a card that is open, denied, dismissed or closed by a session's `settle`;
 - one approved by Edit, whose words name no row, and one a session other than the dispatcher posted;
-- one that no longer matches the fingerprint its Approve kept (`answer.words`, `approvedWords` in `api/hono/src/lib/dashboard/approved-words.ts`), its title, text, rows and files alike, so leave an approved card unedited until its PRs merge;
+- one that no longer matches the fingerprint its Approve kept (`answer.words`, `approvedWords` in `api/hono/src/lib/dashboard/approved-words.ts`), its title, text, rows and files alike (files by their bytes and order), so leave an approved card unedited until its PRs merge;
 - one whose answer kept no fingerprint, given on a Dashboard older than that key, since an edit there would not show: update the Dashboard and post the card again (`ship:merge`'s waiver takes one, `unproven`, since the ship that updates the Dashboard may need it);
 - one given on WhatsApp that kept no fingerprint, since it named no version and its card was edited, planned or put off since its post, in the waiver too: post a new card and have it approved in the Inbox;
 - an Inbox that does not answer, or does not hold the card.
