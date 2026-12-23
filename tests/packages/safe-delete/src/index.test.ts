@@ -664,6 +664,91 @@ describe("the tripwire", () => {
     for (const path of [pad, outside]) expect(existsSync(path)).toBe(true)
   })
 
+  test("a skill snapshot moves whole with the snapshot option and comes back; without it, or for any other path in the data folder, it is refused", () => {
+    const roots = machine()
+    const data = join(roots.home, ".playground")
+    const id = "0123456789abcdef"
+    const set = join(data, "orgs", "home")
+    const skill = file(join(set, id, "skills", "pr", "SKILL.md"))
+    const snapshot = { reason: "test", session: id, snapshot: true as const }
+    expect(quarantine(join(set, id), opts, roots, { now: NOW })).toMatchObject({
+      kind: "protected",
+    })
+    const other = join(roots.home, "other", ".playground", "orgs", "home", id)
+    file(join(other, "SKILL.md"))
+    const linked = "fedcba9876543210"
+    symlinkSync(join(set, id), join(set, linked))
+    symlinkSync(set, join(data, "orgs", "linked"))
+    symlinkSync(join(other, ".."), join(data, "orgs", "elsewhere"))
+    file(join(set, "00000000000000000", "SKILL.md"))
+    file(join(set, "0123456789ABCDEF", "SKILL.md"))
+    file(join(set, "notes", "SKILL.md"))
+    file(join(set, "aaaaaaaaaaaaaaaa"))
+    file(join(data, "orgs", ".claude-plugin", "marketplace.json"))
+    file(join(data, "orgs", id, "SKILL.md"))
+    file(join(data, "ops", "home", id, "SKILL.md"))
+    for (const path of [
+      join(set, "00000000000000000"),
+      join(set, "0123456789ABCDEF"),
+      join(set, "notes"),
+      join(set, "aaaaaaaaaaaaaaaa"),
+      join(set, linked),
+      join(data, "orgs", "linked", id),
+      join(data, "orgs", "elsewhere", id),
+      join(set, id, "skills"),
+      `${set}/${id}/..`,
+      `${set}/${id}/../../../ops`,
+      set,
+      join(data, "orgs"),
+      join(data, "orgs", ".claude-plugin"),
+      join(data, "orgs", id),
+      join(data, "ops", "home", id),
+    ])
+      expect({ got: quarantine(path, snapshot, roots, { now: NOW }), path }).toMatchObject({
+        got: { kind: "protected" },
+        path,
+      })
+    expect(existsSync(join(other, "SKILL.md"))).toBe(true)
+    const moved = quarantine(join(set, id), snapshot, roots, { now: NOW }) as Quarantined
+    expect(existsSync(join(set, id))).toBe(false)
+    expect(listTrash(roots.trash)).toMatchObject([{ id: moved.id, snapshot: true }])
+    expect(restore(moved.id, roots)).toEqual({ path: join(set, id) })
+    expect(existsSync(skill)).toBe(true)
+  })
+
+  test("a skill snapshot under a symlink in orgs/'s own place is refused, and what the link leads to stays", () => {
+    const roots = machine()
+    const id = "0123456789abcdef"
+    const outside = join(roots.home, "outside")
+    const skill = file(join(outside, "home", id, "SKILL.md"))
+    symlinkSync(outside, join(roots.home, ".playground", "orgs"))
+    const path = join(roots.home, ".playground", "orgs", "home", id)
+    expect(
+      quarantine(path, { reason: "test", session: id, snapshot: true }, roots, { now: NOW }),
+    ).toMatchObject({ kind: "protected" })
+    expect(existsSync(skill)).toBe(true)
+  })
+
+  test("a skill snapshot does not come back through a symlink in its set's place", () => {
+    const roots = machine()
+    const set = join(roots.home, ".playground", "orgs", "home")
+    const id = "0123456789abcdef"
+    file(join(set, id, "SKILL.md"))
+    const moved = quarantine(
+      join(set, id),
+      { reason: "test", session: id, snapshot: true },
+      roots,
+      {
+        now: NOW,
+      },
+    ) as Quarantined
+    rmSync(set, { recursive: true })
+    mkdirSync(join(roots.home, "outside"))
+    symlinkSync(join(roots.home, "outside"), set)
+    expect(restore(moved.id, roots)).toHaveProperty("refused")
+    expect(readdirSync(join(roots.home, "outside"))).toEqual([])
+  })
+
   test("refuses a path of more than 2 GB", () => {
     const roots = machine()
     const path = file(join(roots.home, "huge.bin"), "")

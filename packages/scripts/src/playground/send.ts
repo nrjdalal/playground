@@ -7,7 +7,7 @@ export const PEER_QUEUE = "ops-peer.jsonl"
 // A line past this size is refused by send and passed over by the relay, so one line never holds up a pipe or the job.
 export const MAX_LINE_BYTES = 16 * 1024
 
-// A peer line as send writes it; a copy the relay makes also carries relayedAt, its arrival, which alerts-wait's backlog skip reads in place of at.
+// A peer line as send writes it; a copy the relay makes also carries relayedAt, its arrival, by which the relay never sends it back.
 export type PeerLine = {
   at: string
   from: string

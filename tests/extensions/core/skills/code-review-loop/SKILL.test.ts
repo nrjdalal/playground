@@ -46,10 +46,11 @@ describe("code-review-loop names CI green only from state.ts checks (#2517)", ()
 })
 
 describe("code-review-loop keeps its reviewer for the merge (#1067)", () => {
-  test("after a 5/5 the reviewer stays up until the PR merges", async () => {
+  test("after a 5/5 the reviewer keeps its waiter, and auto-end closes it on a scored head (#4489)", async () => {
     const step = (await skill()).match(/^8\. \*\*Report and wait\.\*\*.*$/m)?.[0] ?? ""
-    expect(step).toContain("until the waiter ends with `CLOSED`")
-    expect(await page()).toContain("stays up after its 5/5")
+    expect(step).toContain("the waiter running")
+    expect(step).toContain("closes you once you are 10 minutes quiet")
+    expect(await page()).toContain("keeps a reviewer open no longer than any scored head")
   })
 
   test("a PR its lead names a full hold keeps no waiter until the lead's resume word, and any other held line holds the merge alone (#2343)", async () => {
