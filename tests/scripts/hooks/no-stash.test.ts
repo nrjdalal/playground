@@ -82,10 +82,23 @@ describe("a git stash that can take another worktree's work is refused", () => {
 })
 
 describe("a command built from a value the reader cannot read, in a call that names git stash", () => {
-  test("is refused, naming a script file as the way out", async () => {
+  test("is refused, naming the ways out", async () => {
     const reason = await bash('A=(git stash); A+=(pop); "${A[@]}"')
     expect(reason).toContain("a command built from a value it cannot read")
-    expect(reason).toContain("write the script to a file and run it")
+    expect(reason).toContain(
+      "One of these: write the program and its words out in the call; use Edit or Write for a file of your own; run the script as a call of its own; or report the refusal to your lead.",
+    )
+  })
+
+  test("refused beside a named stash, runs as a call of its own, and stays refused when it names the stash itself", async () => {
+    const script = 'A=(bun test); A+=(x); "${A[@]}"'
+    expect(await bash(`git stash list; ${script}`)).toContain(
+      "a command built from a value it cannot read",
+    )
+    expect(await bash(script)).toBeUndefined()
+    expect(await bash('A=(git stash); A+=(pop); "${A[@]}"')).toContain(
+      "a command built from a value it cannot read",
+    )
   })
 })
 
