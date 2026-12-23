@@ -22,6 +22,9 @@ import {
 } from "../../../../../../api/hono/src/lib/dashboard/inbox"
 import { targetWords } from "../../../../../../packages/config/src/delete-targets"
 import { ASK_CODE_COLUMNS } from "../../../../../../packages/config/src/inbox"
+import { ownerGate } from "../../../../../../packages/scripts/src/ext-merge/owner"
+import { mergedBy } from "../../../../../../packages/scripts/src/pr-merge/preview"
+import { WAIVER_LABEL } from "../../../../../../packages/scripts/src/pr-merge/ship-lines"
 
 const PROSE =
   "The export job ends at a hundred rows because the limit is fixed in the query, and the fix reads the real row count instead; it has run on dev since the twenty-fourth with no errors, and a single commit reverts it if anything goes wrong once it reaches staging or main, so I would like to port it to both today."
@@ -83,11 +86,27 @@ describe("shapeHints", () => {
     expect(asked({ deny: "Hold it (Recommended)", options: rows("Port it") })).toEqual([])
     // an owner's-act card's labels report what the owner did, so none is a pick
     expect(asked({ options: rows("I turned it off", "I left it on") })).toEqual([])
-    // a row a gate reads word for word takes no mark: a preview card, an extension merge and the ship waiver
-    expect(asked({ options: rows("Merge #12, #13 as shown", "Merge #13 as shown") })).toEqual([])
-    expect(asked({ options: rows("Merge acme/app-extensions#7 as shown") })).toEqual([])
-    const waiver = "Ship everything now, skip the new-user check this once"
-    expect(asked({ options: rows(waiver, "Hold the ship") })).toEqual([])
+    // a row a gate reads word for word takes no mark, each label read from its gate
+    for (const [label, prs] of [
+      ["Merge #12 as shown", [12]],
+      ["Merge #12, #13 as shown", [12, 13]],
+    ] as const) {
+      expect(mergedBy(label)).toEqual([...prs])
+      expect(asked({ options: rows(label) })).toEqual([])
+    }
+    const owner = ownerGate({
+      head: "a".repeat(40),
+      n: 7,
+      owner: {
+        body: "",
+        changes: [{ after: null, before: null, path: "scripts/run.sh" }],
+        dispatcher: "dispatcher",
+      },
+      repo: "acme/app-extensions",
+    })
+    const extRow = /approve row reads "([^"]+)"/.exec(owner.detail)![1]!
+    expect(asked({ options: rows(extRow) })).toEqual([])
+    expect(asked({ options: rows(WAIVER_LABEL, "Hold the ship") })).toEqual([])
     const question = (recommended?: number) => ({
       options: rows("A", "B"),
       question: "Which?",
