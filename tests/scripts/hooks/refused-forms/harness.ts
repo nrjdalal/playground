@@ -1236,6 +1236,7 @@ export function refusedForms(part: number) {
         "#3135 a grep for gh through run-slot's env -C gh | env -C, no folder",
         "#3135 an unread input after pr alone through run-slot's bunx --cwd gh | bunx --cwd, no folder",
         "#3135 an unread input after pr alone through run-slot's env -C gh | env -C, no folder",
+        "#4237 a roster.ts write behind bun's --cwd | bun --cwd, no folder",
         "#466 git --work-tree with a subcommand for its value | git --work-tree, no folder",
         "#466 git -C with a subcommand for its value | git -C, no folder",
       ])
