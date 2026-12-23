@@ -20,7 +20,7 @@ import {
 } from "@/components/ui/item"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
-import { apiClient, unwrap } from "@/lib/api/client"
+import { apiClient, readError, unwrap } from "@/lib/api/client"
 import { config } from "@/lib/config"
 import { BROWSER_KEY, type PairBody, pairBrowser, readBrowserKey } from "@/lib/remote-key"
 import { relativeTime } from "@/lib/time"
@@ -32,7 +32,7 @@ const REMOTE_POLL_MS = 5000
 
 const readRemote = async () => {
   const { data, error } = await unwrap(apiClient.v1.remote.$get())
-  if (error) throw new Error(error.message)
+  if (error) throw readError(error)
   return data
 }
 

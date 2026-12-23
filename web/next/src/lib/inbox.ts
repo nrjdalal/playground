@@ -13,7 +13,7 @@ import {
 import { useQuery } from "@tanstack/react-query"
 
 import { agentLabel } from "@/lib/agent-label"
-import { apiClient, unwrap } from "@/lib/api/client"
+import { apiClient, readError, unwrap } from "@/lib/api/client"
 import { isProbe } from "@/lib/dashboard"
 import { needsYouAnchor, type TargetSource } from "@/lib/needs-you"
 import type { ShownState } from "@/lib/status-icons"
@@ -26,7 +26,7 @@ export const INBOX_REFRESH_MS = 5_000
 
 export async function fetchInbox() {
   const { data, error } = await unwrap(apiClient.v1.inbox.$get())
-  if (error) throw new Error(error.message)
+  if (error) throw readError(error)
   return data
 }
 

@@ -2,7 +2,7 @@ import type { AccountRow } from "@api/hono"
 import { site } from "@packages/config/site"
 import { z } from "zod"
 
-import { apiClient, unwrap } from "@/lib/api/client"
+import { apiClient, readError, unwrap } from "@/lib/api/client"
 
 export type { AccountRow }
 
@@ -145,6 +145,6 @@ export const readAccounts = async (): Promise<{
   scope: string | null
 }> => {
   const { data, error } = await unwrap(apiClient.v1.accounts.$get())
-  if (error) throw new Error(error.message)
+  if (error) throw readError(error)
   return data
 }

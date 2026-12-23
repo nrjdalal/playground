@@ -1,13 +1,13 @@
 import type { Agent, OpsReport, Plan, PlanLane, Worker } from "@api/hono"
 
 import { statusOf } from "@/lib/agents"
-import { apiClient, unwrap } from "@/lib/api/client"
+import { apiClient, readError, unwrap } from "@/lib/api/client"
 
 export const REPORT_QUERY_KEY = ["apps", "plan", "report"] as const
 
 export async function fetchReport() {
   const { data, error } = await unwrap(apiClient.v1.apps.plan.report.$get())
-  if (error) throw new Error(error.message)
+  if (error) throw readError(error)
   return data
 }
 

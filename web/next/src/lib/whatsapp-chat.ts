@@ -1,6 +1,6 @@
 import type { ChatLine } from "@api/hono"
 
-import { apiClient, unwrap } from "@/lib/api/client"
+import { apiClient, readError, unwrap } from "@/lib/api/client"
 
 export const WHATSAPP_QUERY_KEY = ["apps", "whatsapp", "chat"] as const
 
@@ -9,7 +9,7 @@ export const WHATSAPP_POLL_MS = 2000
 
 export async function fetchChat() {
   const { data, error } = await unwrap(apiClient.v1.apps.whatsapp.chat.$get({ query: {} }))
-  if (error) throw new Error(error.message)
+  if (error) throw readError(error)
   return data
 }
 

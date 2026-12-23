@@ -131,6 +131,7 @@ import {
   withoutSenderName,
 } from "@/lib/agent-label"
 import { socketsOf, useAgentsBoard } from "@/lib/agents"
+import { readError } from "@/lib/api/client"
 import {
   attachmentsOf,
   firstLineOf,
@@ -343,7 +344,7 @@ export function SubagentSteps({
   const steps = useQuery({
     queryFn: async () => {
       const { data, error } = await fetchSubagentSteps(worker.sessionId, agentId)
-      if (error) throw new Error(error.message)
+      if (error) throw readError(error)
       return toUIMessages(data)
     },
     queryKey: ["subagent-steps", worker.sessionId, agentId],

@@ -36,7 +36,7 @@ import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from "@/components/ui/em
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable"
 import { Spinner } from "@/components/ui/spinner"
 import { useIsMobile } from "@/hooks/use-mobile"
-import { apiClient, unwrap } from "@/lib/api/client"
+import { apiClient, readError, unwrap } from "@/lib/api/client"
 import { appById } from "@/lib/apps"
 import { useInAside, useUrlKey } from "@/lib/aside-url"
 import { config } from "@/lib/config"
@@ -76,7 +76,7 @@ const NO_SORTING: never[] = []
 
 async function fetchChangelog() {
   const { data, error } = await unwrap(apiClient.v1.apps.changelog.$get())
-  if (error) throw new Error(error.message)
+  if (error) throw readError(error)
   return data
 }
 

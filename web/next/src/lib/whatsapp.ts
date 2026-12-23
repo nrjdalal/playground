@@ -1,6 +1,6 @@
 import { z } from "zod"
 
-import { apiClient, unwrap } from "@/lib/api/client"
+import { apiClient, readError, unwrap } from "@/lib/api/client"
 
 // The two numbers WhatsApp mode needs (packages/settings/src/whatsapp.ts): the spare number the bridge links, and yours, the one it takes messages from.
 export const WHATSAPP_KEYS = { device: "wa.device", owner: "wa.owner" } as const
@@ -36,7 +36,7 @@ export const readWhatsappSetting = async (key: WhatsappKey): Promise<string> => 
   const { data, error } = await unwrap(
     apiClient.v1.settings[":key"].$get({ param: { key }, query: {} }),
   )
-  if (error) throw new Error(error.message)
+  if (error) throw readError(error)
   return typeof data.value === "string" ? data.value : ""
 }
 
