@@ -190,12 +190,16 @@ export const attachmentSourceSchema = z.strictObject({
   src: z.string().min(1).max(4096),
 })
 
-// What the item keeps: the copy's id in the attachments folder, its kind and the source's file name.
+// What the item keeps: the copy's id in the attachments folder, its kind, the source's file name and its bytes' hash, none on one kept before that key.
 export const attachmentSchema = z.strictObject({
   ...attachmentPlace,
   id: z.string().regex(ID_PATTERN),
   kind: z.enum(INBOX_ATTACHMENT_KINDS),
   name: oneLine(LIMITS.name),
+  sha256: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .optional(),
 })
 
 export type InboxAttachment = z.infer<typeof attachmentSchema>
@@ -1955,7 +1959,7 @@ const wordsOf = ({ preview, title }: { preview: unknown; title: string }): unkno
   JSON.parse(
     JSON.stringify({ preview, title }, (key, value) =>
       key === "attachments" && Array.isArray(value)
-        ? value.map(({ id: _, ...rest }: InboxAttachment) => rest)
+        ? value.map(({ id: _, sha256: __, ...rest }: InboxAttachment) => rest)
         : value,
     ),
   )
@@ -2274,10 +2278,12 @@ export async function answerItem(
           ...checked.answer,
           at,
           ...(via && { via }),
-          // WhatsApp does not say which version it showed, so its Approve keeps the words only of a card unchanged since its post
+          // a WhatsApp Approve that names no version keeps the words only of a card unchanged since its post, since it may have shown another
           ...(current.kind === "decision" &&
             checked.answer.choice === "approve" &&
-            (via !== "whatsapp" || current.updatedAt === current.createdAt) && {
+            (via !== "whatsapp" ||
+              input.seen !== undefined ||
+              current.updatedAt === current.createdAt) && {
               words: approvedWords(current),
             }),
         }

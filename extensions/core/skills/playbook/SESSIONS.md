@@ -277,9 +277,12 @@ It reads its stuck alerts first (ops-stuck-alert.jsonl, where a session's own ho
 
 ```bash
 playground alerts-wait <your name>
+playground alerts-wait <your name> --quiet '<pattern>'
 ```
 
 Its line leads with its queue's `[ops-<job>]` tag, as the relay's copy does.
+A manager that wants fewer wake-ups adds `--quiet <pattern>` and writes no loop of its own: a matching line goes to the batch log in the data folder and the wait goes on, and a line the code's must-wake list names (a message or an Inbox answer from the owner, a due or late ship, a stuck or failed session, a memory brake held past its limit, a peer or job down) always returns,
+since `--quiet` refuses a pattern that matches one.
 Run it with Bash `run_in_background`; when it exits it has printed one line: start it again at once, then act on the line, a stuck session's alert, a job's line such as a heads-up, or a late sweep's, whose line Ops answers by running its sweep or resuming the relay, and the dispatcher by resolving the stop, posting to the owner's Inbox only if it cannot.
 A waiter started after time down skips the alerts queued over 5 minutes before it began and names how many, since the relay sends each, a line copied from the other machine counted from its `relayedAt`, its arrival, so one sent while the link was down still prints;
 while none runs, each alert also goes to Ops to send on, which is fast only while Ops' own waiter runs, so each line to Ops names Ops' restart while it does not.
@@ -321,9 +324,11 @@ Done when the session's state record reads `working` with `at` after the resume,
 A worker on another machine ends by its lead's `spawn.sh close <name>` here once it reports its merge ([SPAWN.md](SPAWN.md#a-worker-on-a-peer)).
 A finished worker, reviewer or tester ends automatically (`scripts/ops/optimizer/auto_end.ts`), so a lead ends one by hand only on a `Not ended` line, and reassigns or ends a worker on a `Kept` line:
 
-- `pr:merge` and the train's land end the merged PR's sessions by their roster `pr`, right after the merge; a worker `assign` gave a next task holds no `pr` of it, a checker whose worker's row names another PR is left to the sweep, which ends it once its own PRs are all merged or closed, and a session with another of its PRs open, its roster `prs` list's among them, stays, as the sweep holds it.
+- `pr:merge` and the train's land end the merged PR's sessions by their roster `pr`, right after the merge; a worker `assign` gave a next task holds no `pr` of it, a worker whose row's `branch` is another, existing branch with no merged PR stays,
+  a checker whose worker's row names another PR is left to the sweep, which ends it once its own PRs are all merged or closed, and a session with another of its PRs open, its roster `prs` list's among them, stays, as the sweep holds it.
 - ops-tick's auto-end beat, every 5 minutes, ends a checker whose own PRs are all merged or closed, whatever its worker holds, or whose worker is gone with no live worker serving one of its open PRs (the rule in full: `scripts/ops/README.md`'s `optimizer/` entry),
-  a worker whose PRs are all merged or closed and whose PR that closed last merged, an issue's URL among them never counting, while one whose last closed unmerged is kept as `worker-pr-closed` and its lead asked to reassign or end it,
+  a worker whose PRs are all merged or closed and whose PR that closed last merged, an issue's URL among them never counting, unless its row's `branch` is another, existing branch with no merged PR,
+  while one whose last closed unmerged is kept as `worker-pr-closed` and its lead asked to reassign or end it,
   as is one whose last merged while the data folder's `ops/capacity.jsonl` holds a worker start spawn.sh refused in the last 15 minutes, for 30 minutes after that merge at most, so the next lane finds it live,
   and a reviewer idle 30+ minutes whose every head carries its verdict.
   A session's PRs are its roster `pr` and `prs` list, its open branch PRs, its worker's, and every PR its own or its worker's transcript links, so one still open keeps it; a checker's merged-or-closed end reads its own alone, never its worker's.
