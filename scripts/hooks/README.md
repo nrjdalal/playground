@@ -1,7 +1,7 @@
 # The factory's hooks
 
 Each Claude Code hook in this folder, in full: what it refuses or writes, for whom, and why.
-AGENTS.md names each hook and points here, and this file holds each one's text.
+AGENTS.md points here, and this file holds each hook's text.
 Read a hook's section before you change the hook, its tests or its registration, or when it refuses a call you did not expect.
 Widen what a hook allows only by one literal form it reads whole, tracking no shell state (variables, functions, loops, traps), and have it refuse every other form with a reason that names the literal one.
 A guard that models a shell feature refuses every spelling of it that it does not read, by a pattern wide enough to hold the feature's family, so the next spelling a review finds is refused already; no-extensions-write's glob-option switch on a remote line is the shape (`globSwitch` in `scripts/hooks/shell.ts`).

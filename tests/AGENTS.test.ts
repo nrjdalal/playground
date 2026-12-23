@@ -178,7 +178,7 @@ describe("AGENTS.md", () => {
     ).toBe("")
   })
 
-  test("every hook .claude/settings.json registers is named in AGENTS.md (#2242)", async () => {
+  test("every hook .claude/settings.json registers has its section in scripts/hooks/README.md (#2242)", async () => {
     const settings = await Bun.file(join(ROOT, ".claude/settings.json")).text()
     const hooks = [
       ...new Set(
@@ -187,10 +187,10 @@ describe("AGENTS.md", () => {
         ),
       ),
     ]
-    const agents = await Bun.file(join(ROOT, "AGENTS.md")).text()
+    const readme = await textOf("scripts/hooks/README.md")
     expect(hooks.length).toBeGreaterThan(10)
     expect(hooks).toContain("guards")
-    expect(hooks.filter((hook) => !agents.includes(`\`${hook}\``))).toEqual([])
+    expect(hooks.filter((hook) => !readme.includes(`\n## ${hook}\n`))).toEqual([])
   })
 
   // Shipping step 1's body and pre-review pass live in .agents/shipping.md (#2514), which step 1 points to at both moments.
