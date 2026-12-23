@@ -34,16 +34,19 @@ export const shardSet = (path: string): string[] | null => {
   return set.length > 0 ? set : null
 }
 
-// What one path removes: its bytes and when it was made, in ms, 0 for one that is gone.
-export type Sized = { born: number; bytes: number; path: string }
+// What one path removes: its bytes, and the ms a yes must come after.
+export type Sized = { bytes: number; newest: number; path: string }
 
-export const sizeOf = (path: string): Sized => {
-  const born = Math.floor(lstatSync(path, { throwIfNoEntry: false })?.birthtimeMs ?? 0)
-  return { born, bytes: born ? bytesOf(path) : 0, path }
+// The newest change time in a path's whole tree, no symlink followed: a file made, moved in or rewritten sets one, and no download or touch sets it back. Throws on a folder that does not read.
+const changedOf = (path: string): number => {
+  const st = lstatSync(path)
+  const inside = st.isDirectory() ? readdirSync(path).map((n) => changedOf(join(path, n))) : []
+  return inside.reduce((a, b) => Math.max(a, b), Math.ceil(st.ctimeMs))
 }
 
 // Each file an outright delete of one path removes: every shard of the set it names, else the path alone.
-export const sizesOf = (path: string): Sized[] => (shardSet(path) ?? [path]).map(sizeOf)
+export const sizesOf = (path: string): Sized[] =>
+  (shardSet(path) ?? [path]).map((p) => ({ bytes: bytesOf(p), newest: changedOf(p), path: p }))
 
 // The shard set removed whole, each shard checked before any delete: the sizes summed, a mismatch refused, each shard a real file, not protected and model weights, and only then each at its own size, so one shard that is refused leaves the rest.
 export const removeSet = (

@@ -2938,10 +2938,14 @@ test.each<[string, (tree: string) => InboxItem | string, string]>([
   ],
   ["an update", (tree) => decisionOf(tree, { kind: "update" }), "not a decision"],
   ["a decision with no what", () => decisionOf(undefined), "names nothing in its what"],
-  ["a what that names a sibling", (tree) => decisionOf(`${tree}-2`), "does not name"],
-  ["a what that names the folder above", (tree) => decisionOf(dirname(tree)), "does not name"],
-  ["a what that names a path inside", (tree) => decisionOf(join(tree, "big.bin")), "does not name"],
-  ["a what that names it on a peer", (tree) => decisionOf(`spark-b:${tree}`), "does not name"],
+  ["a what that names a sibling", (tree) => decisionOf(`${tree}-2`), "old-build whole"],
+  ["a what that names the folder above", (tree) => decisionOf(dirname(tree)), "old-build whole"],
+  [
+    "a what that names a path inside",
+    (tree) => decisionOf(join(tree, "big.bin")),
+    "old-build whole",
+  ],
+  ["a what that names it on a peer", (tree) => decisionOf(`spark-b:${tree}`), "old-build whole"],
   [
     "a what edited after the yes",
     (tree) => ({ ...decisionOf("/somewhere/else"), preview: { type: "delete", what: tree } }),
@@ -2961,7 +2965,7 @@ test.each<[string, (tree: string) => InboxItem | string, string]>([
       const item = decisionOf(tree)
       return { ...item, answer: { ...item.answer, at: "2026-11-18T00:00:00.000Z" } }
     },
-    "was made after",
+    "is newer than",
   ],
   [
     "a yes with no time",
@@ -2969,7 +2973,7 @@ test.each<[string, (tree: string) => InboxItem | string, string]>([
       const item = decisionOf(tree)
       return { ...item, answer: { ...item.answer, at: undefined } }
     },
-    "was made after",
+    "is newer than",
   ],
   ["an Inbox that does not read", () => "playground ask get exited 1", "did not read"],
 ])("runRm --card refuses %s, and the path stays", async (_, item, said) => {
@@ -3086,16 +3090,35 @@ test("runRm --card --peer reads a named path's size on the peer, says it cannot 
 })
 
 test.each<[string, string, string, number, string]>([
-  ["a path the what names on this machine", "/m/x.gguf", "7 1000 /m/x.gguf", 0, "does not name"],
-  ["a path named on another peer", "spark-c:/m/x.gguf", "7 1000 /m/x.gguf", 0, "does not name"],
+  [
+    "a path the what names on this machine",
+    "/m/x.gguf",
+    "7 1000 /m/x.gguf",
+    0,
+    "does not name spark-b:/m/x.gguf whole",
+  ],
+  [
+    "a path named on another peer",
+    "spark-c:/m/x.gguf",
+    "7 1000 /m/x.gguf",
+    0,
+    "does not name spark-b:/m/x.gguf whole",
+  ],
   ["a peer's refusal", "spark-b:/m/x.gguf", "playground: no weights here", 1, "no weights here"],
   ["a peer that says nothing", "spark-b:/m/x.gguf", "", 0, "did not answer"],
   [
-    "a peer's path made after the yes",
+    "a peer that prints a size, then fails",
+    "spark-b:/m/x.gguf",
+    "7 1000 /m/x.gguf",
+    1,
+    "spark-b: 7",
+  ],
+  [
+    "a peer's path that changed after the yes",
     "spark-b:/m/x.gguf",
     "7 99999999999999 /m/x.gguf",
     0,
-    "was made after",
+    "is newer than",
   ],
   [
     "a shard the what leaves out",

@@ -42,7 +42,7 @@ const recordOf = async (deps: RmPeerDeps) => {
   }
 }
 
-// --bytes <path>: the sizes a delete decision's removal is held to, since the decision names none, each file the path names as "<bytes> <ms it was made> <path>"; read-only, and only for model weights, the one kind a peer's card removes.
+// --bytes <path>: the sizes a delete decision's removal is held to, since the decision names none, each file the path names as "<bytes> <ms anything in it last changed> <path>"; read-only, and only for model weights, the one kind a peer's card removes.
 const printSizes = async (path: string, deps: RmPeerDeps): Promise<number> => {
   if (!isWeights(path, deps.home, (await recordOf(deps)).folders)) {
     console.error(
@@ -50,8 +50,15 @@ const printSizes = async (path: string, deps: RmPeerDeps): Promise<number> => {
     )
     return 1
   }
-  for (const file of sizesOf(path)) console.log(`${file.bytes} ${file.born} ${file.path}`)
-  return 0
+  try {
+    for (const file of sizesOf(path)) console.log(`${file.bytes} ${file.newest} ${file.path}`)
+    return 0
+  } catch (error) {
+    console.error(
+      `playground: ${path} does not read whole (${(error as Error).message}), so it stays`,
+    )
+    return 1
+  }
 }
 
 // The peer's far end: <path> <bytes> <card>, or why the bytes or card do not read, a path on the record or under a recorded folder at its exact size, re-checked on this peer and deleted with the same deleteWeights, its record entry dropped.

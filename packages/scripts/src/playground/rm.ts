@@ -16,6 +16,7 @@ import { cloneOf } from "@packages/config/org"
 import { dataDir } from "@packages/env/data-dir"
 import {
   bareWorktree,
+  bytesOf,
   type Clone,
   deleteWeights,
   isAgentBrowser,
@@ -51,7 +52,7 @@ import {
 import { cardRefusals, type InboxItem, readItem, runPlayground } from "../pr-merge/inbox-card"
 import { sessionName } from "../trash"
 import { liveBranch } from "./probe"
-import { removeSet, shardSet, type Sized, sizeOf } from "./shards"
+import { removeSet, shardSet, type Sized } from "./shards"
 import { takeLock } from "./spawn"
 
 // The most playground rm --wait waits in all, for the lock and the cap together.
@@ -721,7 +722,7 @@ const approvedWeights = (
 // Pure: the far end's read-only command for the sizes of one weights path on a peer.
 export const rmPeerBytesCommand = (path: string): string => rmPeerWords(["--bytes", path])
 
-// The bytes a path holds now, when the Inbox's delete decision card approves its removal, or why it does not: the owner's Approve on a delete unchanged since (cardRefusals), whose what names the path whole, as <machine>:<path> for a peer's; a path made after the yes is not the one approved. A peer deletes outright, with no trash to bring it back from, so its card must say `cannot be undone`, and name every shard of the set the path is one of; its size, which a decision does not name, is read there first.
+// The bytes a path holds now, when the Inbox's delete decision card approves its removal, or why it does not: the owner's Approve on a delete unchanged since (cardRefusals), whose what names the path whole, as <machine>:<path> for a peer's; a path made after the yes is not the one approved. A peer deletes outright, with no trash to bring it back from, so its card must say `cannot be undone` and name every shard of the set the path is one of, and nothing in the path may have changed after the yes; its size, which a decision does not name, is read there first.
 async function decisionBytes(
   args: { path: string; peer?: string },
   card: string,
@@ -738,7 +739,8 @@ async function decisionBytes(
   const named = targetWords(item.preview!.what!)
   const word = (path: string) => (args.peer === undefined ? path : `${args.peer}:${path}`)
   if (!named.includes(word(args.path))) return `${at} does not name ${word(args.path)} whole`
-  let files: Sized[] = [sizeOf(args.path)]
+  const made = lstatSync(args.path, { throwIfNoEntry: false })?.birthtimeMs ?? 0
+  let files: Sized[] = [{ bytes: bytesOf(args.path), newest: Math.floor(made), path: args.path }]
   if (args.peer !== undefined) {
     if (!/cannot be undone/i.test(`${item.preview!.what} ${item.preview!.why ?? ""}`))
       return `${args.path} on ${args.peer} is deleted outright, and ${at} does not say \`cannot be undone\`: post a new card that says so`
@@ -746,8 +748,8 @@ async function decisionBytes(
     const ran = await deps.peer(args.peer, rmPeerBytesCommand(args.path))
     const said = ran.out.trim()
     files = said.split("\n").flatMap((line) => {
-      const [, bytes, born, path] = /^(\d+) (\d+) (\/.+)$/.exec(line) ?? []
-      return path ? [{ born: Number(born), bytes: Number(bytes), path }] : []
+      const [, bytes, newest, path] = /^(\d+) (\d+) (\/.+)$/.exec(line) ?? []
+      return path ? [{ bytes: Number(bytes), newest: Number(newest), path }] : []
     })
     if (ran.code !== 0 || !files.length)
       return `${args.peer}: ${said.replace(/^playground: /, "") || "the peer did not answer"}`
@@ -755,8 +757,8 @@ async function decisionBytes(
   const other = files.find((file) => !named.includes(word(file.path)))
   if (other) return `${at} does not name ${word(other.path)}, a shard of the same set`
   const since = Date.parse(item.answer?.at ?? "")
-  const newer = files.find((file) => !(file.born <= since))
-  if (newer) return `${word(newer.path)} was made after ${at}'s yes: post a new card`
+  const newer = files.find((file) => !(file.newest <= since))
+  if (newer) return `${word(newer.path)} is newer than ${at}'s yes: post a new card`
   return files.reduce((sum, file) => sum + file.bytes, 0)
 }
 
@@ -836,7 +838,7 @@ async function removeApproved(
       console.error(`playground: ${done.refused}`)
       return 1
     }
-    line = `Moved to the trash as ${done.id} (${done.files} files), as card ${card} approved; playground rm --restore ${done.id} brings it back, and its disk space comes back once the trash lets it go, after 7 days or sooner while the disk has under 50 GB free`
+    line = `Moved to the trash as ${done.id} (${done.files} files), as card ${card} approved; playground rm --restore ${done.id} brings it back, and its disk space comes back once the trash lets it go, after 7 days or sooner while the disk has under 50 GB free${done.stripped ? "; a bun install in it rebuilds what the strip removed" : ""}`
     drop = [args.path]
   }
   const dropped = await dropPaths(deps.data, drop).catch(() => [])
