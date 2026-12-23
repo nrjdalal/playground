@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 
+import { CARD_CHANGED, shownWords } from "../../../../../api/hono/src/lib/dashboard/approved-words"
 import { type Stuck } from "../../../../../packages/scripts/src/ops-job/dispatcher"
 import {
   bridge,
@@ -33,6 +34,7 @@ import {
   NO_ID,
   noRow,
   notSent,
+  olderCopy,
   POLL_MAX,
   termsOf,
 } from "../../../../../packages/scripts/src/ops-wa/cards"
@@ -965,17 +967,22 @@ const card = (
 })
 const inboxOf = (open: Card[], terms: typeof TERMS | null = TERMS) => {
   const answers: { answer: unknown; id: string }[] = []
+  // the version each answer named, apart from the answer, and checked as ask whatsapp checks it
+  const versions: (string | undefined)[] = []
   const inbox: Inbox = {
-    answer: async (id, answer) => {
-      answers.push({ answer, id })
+    answer: async (id, named) => {
+      const { shown, ...answer } = named as { shown?: string }
       const answering = open.find((c) => c.id === id)
+      versions.push(shown)
+      if (answering && shown !== undefined && shown !== shownWords(answering)) return CARD_CHANGED
+      answers.push({ answer, id })
       if (answering?.status !== "open") return "This item is already answered"
       answering.status = "approved"
     },
     open: async () => open.filter((c) => c.status === "open"),
     terms: async () => terms ?? undefined,
   }
-  return { answers, inbox, open }
+  return { answers, inbox, open, versions }
 }
 // the owner writes first, since ops-wa never starts a chat, then one pass sends the cards
 const withCards = async (open: Card[], terms?: typeof TERMS | null, alert?: string) => {
@@ -984,6 +991,8 @@ const withCards = async (open: Card[], terms?: typeof TERMS | null, alert?: stri
   h.fake.upsert([h.fake.message(jid(OWNER), "hello")])
   await h.settle()
   await h.pass()
+  // a message sent after this is typed after the cards went
+  h.advance(1000)
   const texts = () => h.fake.sent.flatMap((s) => s.content.text ?? [])
   const polls = () => h.fake.sent.flatMap((s) => (s.content.poll ? [s] : []))
   return { ...h, ...ib, polls, texts }
@@ -1702,10 +1711,9 @@ describe("a typed <number> lgtm approves that pull request's preview card (#4243
     expect(h.answers).toHaveLength(1)
   })
 
-  test("a card changed after its post says that it must be posted again", async () => {
-    const h = await withCards([
-      preview(12, [link(39)], [[39]], { updatedAt: "2026-11-11T02:30:00.000Z" }),
-    ])
+  test("a card changed after its post, that ops-wa never sent, says that it must be posted again", async () => {
+    const h = await withCards([])
+    h.open.push(preview(12, [link(39)], [[39]], { updatedAt: "2026-11-11T02:30:00.000Z" }))
     expect(await say(h, "39 lgtm")).toEqual([
       "your yes to example-owner/example-repo#39 is recorded on #i12, but that card changed after it was posted, so the merge does not count it: the card must be posted again.",
     ])
@@ -1720,6 +1728,220 @@ describe("a typed <number> lgtm approves that pull request's preview card (#4243
     ])
     const org = await withCards([preview(12, [link(39, "acmeworks/site")], [[39]])])
     expect(await say(org, "39 lgtm")).toEqual(["approved [hidden]/site#39 on #i12."])
+  })
+})
+
+describe("an answer names the version of the card that went (#4280)", () => {
+  const PROGRESS = (rows: string) => `Merge tonight?\n\n\`\`\`progress\n${rows}\n\`\`\``
+  // the poster's edit of a card that waits
+  const edit = (c: Card, text: string) => {
+    c.preview = { ...c.preview, text }
+    c.updatedAt = "2026-11-11T03:30:00.000Z"
+  }
+
+  test("a typed number, a vote, a quoted yes, ticks and an lgtm each name it", async () => {
+    const typed = await withCards([card(12)])
+    await say(typed, "1 #i12")
+    const voted = await withCards([card(12)])
+    await vote(voted, ["1. merge it"])
+    const quoted = await withCards([card(12)])
+    quoted.fake.upsert([
+      {
+        ...quoted.fake.message(jid(OWNER), ""),
+        message: {
+          extendedTextMessage: {
+            contextInfo: { stanzaId: `m${quoted.fake.sent.indexOf(quoted.polls()[0]!) + 1}` },
+            text: "yes",
+          },
+        },
+      },
+    ])
+    await quoted.settle()
+    const options = [{ label: "Nudge Ana" }, { label: "Nudge Bo" }]
+    const several = { approve: undefined, multiSelect: true, options }
+    const ticked = await withCards([card(12, {}, several)])
+    await say(ticked, "1 2 #i12")
+    const merge = { approve: "Merge #39 as shown", text: "https://github.com/a/b/pull/39" }
+    const posted = { createdAt: "2026-11-11T02:00:00.000Z", from: "dispatcher" }
+    const lgtm = await withCards([card(12, posted, merge)])
+    await say(lgtm, "39 lgtm")
+    for (const h of [typed, voted, quoted, ticked, lgtm]) {
+      expect(h.versions).toEqual([shownWords(h.open[0]!)])
+      expect(h.answers).toHaveLength(1)
+    }
+  })
+
+  test.each([
+    ["an approve", "1 #i12", "approve"],
+    ["a deny", "2 #i12", "deny"],
+  ])(
+    "%s on an older version records nothing, gets one line and the newest text once, and then answers that",
+    async (_, words, action) => {
+      const h = await withCards([card(12)])
+      edit(h.open[0]!, "Merge tomorrow?")
+      await h.pass()
+      expect(h.texts()).toEqual(["card 12\nmerge tonight?"])
+      expect(await say(h, words)).toEqual([olderCopy(12)])
+      expect(h.answers).toEqual([])
+      await h.pass()
+      await h.pass()
+      expect(h.texts().slice(2)).toEqual(["card 12\nmerge tomorrow?"])
+      expect(h.polls()).toHaveLength(2)
+      await say(h, words)
+      expect(h.answers).toEqual([{ answer: { action }, id: "id-12" }])
+    },
+  )
+
+  test("ticks on an older version bring the newest poll", async () => {
+    const options = [{ label: "Nudge Ana" }, { label: "Nudge Bo" }]
+    const h = await withCards([card(12, {}, { approve: undefined, multiSelect: true, options })])
+    await vote(h, ["1. nudge Ana"])
+    edit(h.open[0]!, "Who else?")
+    h.advance(VOTE_SETTLE_MS)
+    await h.pass()
+    expect(h.answers).toEqual([])
+    expect(h.texts()).toContain(olderCopy(12))
+    await h.pass()
+    expect(h.polls()).toHaveLength(2)
+  })
+
+  test("a vote on the old poll and any answer quoting it, once the newest copy went, get the line and no third copy", async () => {
+    const posted = { createdAt: "2026-11-11T02:00:00.000Z", from: "dispatcher" }
+    const merge = { approve: "Merge #39 as shown", text: "https://github.com/a/b/pull/39" }
+    const h = await withCards([card(12, posted, merge)])
+    const old = `m${h.fake.sent.indexOf(h.polls()[0]!) + 1}`
+    edit(h.open[0]!, "https://github.com/a/b/pull/39 with new shots")
+    await say(h, "1 #i12")
+    await h.pass()
+    h.advance(5000)
+    expect(await vote(h, ["1. merge #39 as shown"])).toEqual([olderCopy(12)])
+    for (const text of ["yes", "1 #i12", "39 lgtm"]) {
+      const before = h.fake.sent.length
+      h.fake.upsert([
+        {
+          ...h.fake.message(jid(OWNER), ""),
+          message: { extendedTextMessage: { contextInfo: { stanzaId: old }, text } },
+        },
+      ])
+      await h.settle()
+      expect(h.fake.sent.slice(before).map((s) => s.content.text)).toEqual([olderCopy(12)])
+    }
+    await h.pass()
+    expect(h.polls()).toHaveLength(2)
+    // the first copy is still known as an old one after a third went
+    edit(h.open[0]!, "https://github.com/a/b/pull/39 with newer shots")
+    await say(h, "1 #i12")
+    await h.pass()
+    expect(h.polls()).toHaveLength(3)
+    expect(await vote(h, ["1. merge #39 as shown"])).toEqual([olderCopy(12)])
+    expect(h.answers).toEqual([])
+  })
+
+  test("a number and an lgtm typed before the newest copy went answer the older one, so nothing", async () => {
+    const merge = { approve: "Merge #39 as shown", text: "https://github.com/a/b/pull/39" }
+    const h = await withCards([
+      card(12, { createdAt: "2026-11-11T02:00:00.000Z", from: "dispatcher" }, merge),
+    ])
+    edit(h.open[0]!, "https://github.com/a/b/pull/39 with new shots")
+    await say(h, "1 #i12")
+    const early = ["1 #i12", "39 lgtm"].map((words) => h.fake.message(jid(OWNER), words))
+    h.advance(5000)
+    await h.pass()
+    h.advance(5000)
+    const before = h.fake.sent.length
+    h.fake.upsert(early)
+    await h.settle()
+    expect(h.fake.sent.slice(before).map((s) => s.content.text)).toEqual([
+      olderCopy(12),
+      olderCopy(12),
+    ])
+    await h.pass()
+    expect(h.polls()).toHaveLength(2)
+    expect(h.answers).toEqual([])
+    await say(h, "39 lgtm")
+    expect(h.answers).toHaveLength(1)
+  })
+
+  test("a yes that quotes the newest copy answers it, whatever its time reads", async () => {
+    const h = await withCards([card(12)])
+    edit(h.open[0]!, "Merge tomorrow?")
+    await say(h, "1 #i12")
+    await h.pass()
+    const newest = `m${h.fake.sent.indexOf(h.polls().at(-1)!) + 1}`
+    h.fake.upsert([
+      {
+        ...h.fake.message(jid(OWNER), ""),
+        message: { extendedTextMessage: { contextInfo: { stanzaId: newest }, text: "yes" } },
+        messageTimestamp: undefined,
+      },
+    ])
+    await h.settle()
+    expect(h.answers).toEqual([{ answer: { action: "approve" }, id: "id-12" }])
+    expect(h.versions.at(-1)).toBe(shownWords(h.open[0]!))
+  })
+
+  test("a number typed before the first copy went names no version", async () => {
+    const h = await withCards([])
+    const early = h.fake.message(jid(OWNER), "1 #i12")
+    h.advance(5000)
+    h.open.push(card(12))
+    await h.pass()
+    h.fake.upsert([early])
+    await h.settle()
+    expect(h.versions).toEqual([undefined])
+    expect(h.answers).toHaveLength(1)
+  })
+
+  test("a progress row that moves sends nothing again and loses no answer", async () => {
+    const h = await withCards([card(12, {}, { text: PROGRESS("Build | 40 | tests run | 11 pm") })])
+    const went = h.fake.sent.length
+    edit(h.open[0]!, PROGRESS("Build | 90 | review | 11 pm\nShip | 0 | waits | 12 am"))
+    await h.pass()
+    expect(h.fake.sent).toHaveLength(went)
+    await say(h, "1 #i12")
+    expect(h.answers).toHaveLength(1)
+  })
+
+  test("an lgtm on a card whose progress alone moved reads as approved, and on an older version gets the line", async () => {
+    const text = (rows: string) => `https://github.com/a/b/pull/39\n${PROGRESS(rows)}`
+    const merge = (rows: string) =>
+      card(
+        12,
+        { createdAt: "2026-11-11T02:00:00.000Z", from: "dispatcher" },
+        {
+          approve: "Merge #39 as shown",
+          text: text(rows),
+        },
+      )
+    const moved = await withCards([merge("Build | 40 | tests run | 11 pm")])
+    edit(moved.open[0]!, text("Build | 90 | review | 11 pm"))
+    expect(await say(moved, "39 lgtm")).toEqual(["approved a/b#39 on #i12."])
+    const changed = await withCards([merge("Build | 40 | tests run | 11 pm")])
+    edit(changed.open[0]!, "https://github.com/a/b/pull/39 with new shots")
+    expect(await say(changed, "39 lgtm")).toEqual([olderCopy(12)])
+    expect(changed.answers).toEqual([])
+  })
+
+  test("a card that went before ops-wa kept a version answers with none", async () => {
+    const h = await withCards([card(12)])
+    const path = join(h.dir, "cards.json")
+    const kept = await Bun.file(path).json()
+    delete kept.sent["12"].shown
+    await Bun.write(path, JSON.stringify(kept))
+    await say(h, "1 #i12")
+    expect(h.versions).toEqual([undefined])
+    expect(h.answers).toHaveLength(1)
+  })
+
+  test("the pin moves from the old copy to the newest", async () => {
+    const h = await withPins([card(12)])
+    const old = (await h.kept()).map((p) => p.id)
+    edit(h.open[0]!, "Merge tomorrow?")
+    await say(h as never, "1 #i12")
+    await h.pass()
+    const pins = await h.kept()
+    expect(pins.filter((p) => !("off" in p)).map((p) => p.id)).toEqual([idOf(h, h.polls().at(-1)!)])
+    expect(pins.filter((p) => "off" in p).map((p) => p.id)).toEqual(old)
   })
 })
 

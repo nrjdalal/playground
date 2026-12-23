@@ -179,6 +179,39 @@ describe("opsRowOf", () => {
     })
   })
 
+  test("Restarting for 2 minutes after ops-restart stopped its pid, then Down with today's reason", () => {
+    const stopped = JSON.stringify({ at: "2026-10-06T11:58:30Z", pid: 4242 })
+    const row = (text: string, alive: boolean, mark: string | null, now = NOW) =>
+      opsRowOf("ops-dashboard", text, alive, now, false, undefined, null, null, mark)
+    expect(row(beat(), false, stopped)).toMatchObject({ reason: null, status: "restarting" })
+    // the stopped job's own last words read the same
+    expect(row(beat({ lastResult: "loop exited: TERM" }), false, stopped).status).toBe("restarting")
+    expect(row(beat(), false, stopped, NOW + 31_000)).toMatchObject({
+      reason: "Process 4242 is gone",
+      status: "down",
+    })
+    // the new process's first beat names another pid, and reads as itself
+    expect(row(beat({ pid: 4243 }), true, stopped).status).toBe("running")
+    expect(row(beat({ pid: 4243 }), false, stopped).status).toBe("down")
+    expect(row(beat(), false, "not json").status).toBe("down")
+  })
+
+  test("readOps reads the stop mark beside the heartbeat, which is no job of its own", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ops-stopped-"))
+    const now = Date.now()
+    const at = new Date(now).toISOString()
+    // no process holds a pid this high
+    writeFileSync(
+      join(dir, "ops-sweep.json"),
+      beat({ job: "ops-sweep", lastBeatAt: at, pid: 2 ** 30 }),
+    )
+    writeFileSync(join(dir, "ops-sweep.stopped"), JSON.stringify({ at, pid: 2 ** 30 }))
+    expect((await readOps(dir, now)).map((r) => [r.job, r.status])).toEqual([
+      ["ops-sweep", "restarting"],
+    ])
+    rmSync(dir, { force: true, recursive: true })
+  })
+
   test("Down with the reason when the file is missing, does not parse or is malformed", () => {
     expect(opsRowOf("ops-dashboard", null, null, NOW)).toMatchObject({
       lastBeatAt: null,

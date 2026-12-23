@@ -34,6 +34,7 @@ import { check as sleepPoll } from "./no-sleep-poll"
 import { check as stash } from "./no-stash"
 import { check as unslottedRun } from "./no-unslotted-run"
 import { fromFactory } from "./role"
+import { hint } from "./zsh-ref-hint"
 
 type Environment = Record<string, string | undefined>
 
@@ -127,14 +128,21 @@ export async function check(
   return reasons.filter(Boolean).join("\n\n") || undefined
 }
 
-// The hook's exit: 2 with the reasons on stderr, else 0; its deadline counts from the process's start, so the imports and the input's read spend it too, and an input unread by then refuses the call in input().
+// The hook's exit: 2 with the reasons on stderr, else 0, with zsh-ref-hint's text for a call that runs; its deadline counts from the process's start, so the imports and the input's read spend it too, and an input unread by then refuses the call in input().
 export async function hook(
   guards: readonly Guard[] = GUARDS,
   deadline = DEADLINE,
 ): Promise<number> {
   const raw = await input("guards", "guard", deadline)
   const reason = await check(raw, process.env, guards, deadline - performance.now())
-  if (!reason) return 0
+  if (!reason) {
+    const additionalContext = await hint(raw)
+    if (additionalContext)
+      console.log(
+        JSON.stringify({ hookSpecificOutput: { additionalContext, hookEventName: "PreToolUse" } }),
+      )
+    return 0
+  }
   console.error(reason)
   return 2
 }
