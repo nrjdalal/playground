@@ -142,7 +142,7 @@ test("the factory's settings skip the bypass warning, so a session spawn.sh star
   expect(settings.skipDangerousModePermissionPrompt).toBe(true)
 })
 
-// One 400000 window for every session: spawn.sh gives the sessions it starts the same 400000 window. A session spawn.sh did not start (a restore in this checkout, the owner's own) reads the project settings, so both files carry the default
+// One default 400000 window for every session: spawn.sh gives the sessions it starts the same 400000 window, unless --autocompact names another. A session spawn.sh did not start (a restore in this checkout, the owner's own) reads the project settings, so both files carry the default
 describe("context", () => {
   for (const file of [join("scripts", "factory-settings.json"), join(".claude", "settings.json")])
     test(`${file} compacts at a 400000-token window`, async () => {
