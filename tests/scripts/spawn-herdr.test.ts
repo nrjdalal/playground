@@ -594,6 +594,44 @@ describe("--runtime herdr opens the session in herdr (#909)", () => {
     ])
   })
 
+  // Claude Code drops a key sent in a prompt's first 250 ms, and a busy herdr can drop one later, which left No, exit marked under the Enter.
+  test.each([
+    ["the first key is sent only once the prompt takes keys", { FAKE_EARLY_KEYS: "1" }, 1],
+    ["a dropped key is sent once more", { FAKE_LOST_KEY: "1" }, 2],
+  ])("the trust prompt's Enter lands on its yes: %s (#3689)", async (_, env, downs) => {
+    const r = await spawn(
+      ["manager", "optimizer", "b.md", "--runtime", "herdr"],
+      [],
+      { FAKE_SCREENS: "trust,ready", ...env },
+      undefined,
+      undefined,
+      herdrPin(),
+    )
+    expect(r.code).toBe(0)
+    expect(readFileSync(join(r.home, "herdr.trust"), "utf8")).toBe("Yes, I trust this folder\n")
+    expect(placing(r).flatMap((c) => (c[1] === "send-keys" ? [c[3]] : []))).toEqual([
+      ...Array<string>(downs).fill("down"),
+      "enter",
+    ])
+  })
+
+  test("a trust prompt whose pointer never leaves No, exit gets no Enter, and the line names the marked row (#3689)", async () => {
+    const r = await spawn(
+      ["manager", "optimizer", "b.md", "--runtime", "herdr"],
+      [],
+      { FAKE_LOST_KEY: "1,2", FAKE_SCREENS: "trust,ready" },
+      undefined,
+      undefined,
+      herdrPin(),
+    )
+    expect(r.code).toBe(0)
+    expect(placing(r).flatMap((c) => (c[1] === "send-keys" ? [c[3]] : []))).toEqual([
+      "down",
+      "down",
+    ])
+    expect(r.err).toContain('with "No, exit" marked where "Yes, I trust" was wanted')
+  })
+
   test("a REPL whose status line names an MCP server is ready, and no key is sent", async () => {
     const r = await spawn(
       ["manager", "optimizer", "b.md", "--runtime", "herdr"],
