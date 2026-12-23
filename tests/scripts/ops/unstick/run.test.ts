@@ -336,9 +336,9 @@ describe("a session's account, for the capped account line and the dialog's room
     )
     expect(sent).toHaveLength(2)
     expect(sent[0]![1]).toStartWith(
-      "CAP 100%: own@example.net: a session hit its weekly limit (resets ",
+      "CAP 100%: own@example.net: a session hit a usage limit; on it:",
     )
-    expect(sent[0]![1]).not.toMatch(/week is at|at \d+%/)
+    expect(sent[0]![1]).not.toMatch(/week|resets|at \d+%/)
   })
 
   test("an account at 100% that a refusal also holds keeps the line with its percentage", async () => {

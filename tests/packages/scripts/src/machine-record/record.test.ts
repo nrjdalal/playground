@@ -168,6 +168,30 @@ describe("the daily check (PG-2538)", () => {
       expect(await check(data, os())).toEqual([`misplaced: ${join(wants(), "mine.service")}`])
     })
 
+    test("an enabled unit in a .wants folder the record already names raises nothing", async () => {
+      const user = join(home, ".config", "systemd", "user")
+      mkdirSync(join(user, "default.target.wants"), { recursive: true })
+      writeFileSync(join(home, "mine.service"), "")
+      await seed(data, [], os())
+      await addEntries(data, [entry(join(user, "default.target.wants"))])
+      symlinkSync(join(home, "mine.service"), join(user, "default.target.wants", "mine.service"))
+      expect(await check(data, os())).toEqual([])
+    })
+
+    test("a link into the home folder from a new .wants folder raises one finding", async () => {
+      writeFileSync(join(home, "mine.service"), "")
+      await seeded()
+      link(join(home, "mine.service"), "mine.service")
+      expect(await check(data, os())).toEqual([`misplaced: ${join(wants(), "mine.service")}`])
+    })
+
+    test("a file named like a .wants folder raises a finding", async () => {
+      await seed(data, [], os())
+      mkdirSync(join(home, ".config", "systemd", "user"), { recursive: true })
+      writeFileSync(wants(), "")
+      expect(await check(data, os())).toContain(`misplaced: ${wants()}`)
+    })
+
     test("a dangling link raises one finding", async () => {
       await seeded()
       link(join(etc, "gone.service"), "gone.service")

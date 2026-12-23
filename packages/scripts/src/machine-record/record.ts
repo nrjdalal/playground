@@ -218,25 +218,29 @@ const dockerItems = async (run: Run): Promise<string[] | null> => {
 
 export const DOCKER_UNREAD = "docker images and containers"
 
-const under = (path: string, root: string) => path === root || path.startsWith(`${root}/`)
+const inside = (path: string, home: string) => path === home || path.startsWith(`${home}/`)
 
 // Whether the OS made a link in a .wants folder: it resolves into an OS root; a dangling link or one elsewhere is not.
 const osLink = async (path: string, roots: string[]): Promise<boolean> =>
   (await lstat(path).catch(() => null))?.isSymbolicLink() === true &&
   (await realpath(path).then(
-    (real) => roots.some((root) => under(real, root)),
+    (real) => roots.some((root) => inside(real, root)),
     () => false,
   ))
+
+// Whether a path is a folder itself, not a file or a link to one.
+const isFolder = async (path: string): Promise<boolean> =>
+  (await lstat(path).catch(() => null))?.isDirectory() === true
 
 // Whether a systemd or user folder holds nothing but user and .wants folders, which add no entry of their own, since each .wants entry is judged apart.
 async function bare(path: string): Promise<boolean> {
   const name = basename(path)
-  if (name !== "systemd" && name !== "user") return false
+  if ((name !== "systemd" && name !== "user") || !(await isFolder(path))) return false
   const entries = await listed(path)
   if (entries === "unreadable") return false
   for (const entry of entries) {
-    if (!(await lstat(entry).catch(() => null))?.isDirectory()) return false
-    if (!basename(entry).endsWith(".wants") && !(await bare(entry))) return false
+    const wants = name === "user" && basename(entry).endsWith(".wants")
+    if (!(wants ? await isFolder(entry) : await bare(entry))) return false
   }
   return true
 }
@@ -244,8 +248,9 @@ async function bare(path: string): Promise<boolean> {
 // The paths one listed entry adds to what the check sees: under ~/.config/systemd none for a folder that holds only .wants folders, and for a .wants folder in user the entries that are not an OS link; the entry itself otherwise.
 async function seenOf(path: string, home: string, roots: string[]): Promise<string[]> {
   const systemd = join(home, ".config", "systemd")
-  if (!under(path, systemd)) return [path]
-  if (dirname(path) === join(systemd, "user") && basename(path).endsWith(".wants")) {
+  if (!inside(path, systemd)) return [path]
+  const wants = dirname(path) === join(systemd, "user") && basename(path).endsWith(".wants")
+  if (wants && (await isFolder(path))) {
     const entries = await listed(path)
     if (entries === "unreadable") return [path]
     const kept: string[] = []
@@ -279,8 +284,6 @@ export async function snapshot(
   return { seen: [...new Set(seen)].sort(), known: known.sort(), unreadable }
 }
 
-const inside = (path: string, home: string) => path === home || path.startsWith(`${home}/`)
-
 // Why a known root-only place is not listed: the check runs as the user and no root helper exists on this machine to read it, so its listing is skipped, not a loss.
 const ROOT_ONLY_REASON = "no root helper on this machine, so its listing is skipped"
 
@@ -295,8 +298,10 @@ export function findings(
   const before = new Set(record.baseline)
   const knownPaths = new Set(record.known.map((known) => known.path))
   const lines: string[] = []
+  const named = (path: string) => held.has(path) || before.has(path) || knownPaths.has(path)
   for (const path of now.seen) {
-    if (held.has(path) || before.has(path) || knownPaths.has(path)) continue
+    // a .wants folder the record names already covers its entries
+    if (named(path) || (dirname(path).endsWith(".wants") && named(dirname(path)))) continue
     // Finder writes .DS_Store in any folder it opens, so it is never the factory's
     if (basename(path) === ".DS_Store") continue
     // agent-desktop keeps its state in .agent-desktop and zsh rewrites its completion cache under a new suffix, so neither is the factory's
