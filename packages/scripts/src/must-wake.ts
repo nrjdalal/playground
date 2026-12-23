@@ -107,6 +107,16 @@ export const MUST_WAKE: Entry[] = [
     test: /ops-beat-unreadable:/,
   },
   {
+    example: "timers-unreadable (exit 1)",
+    id: "timers unreadable (sweep)",
+    test: /timers-unreadable/,
+  },
+  {
+    example: "roster-unreadable:EACCES",
+    id: "roster unreadable (sweep)",
+    test: /roster-unreadable:/,
+  },
+  {
     example: "ops-failing:ops-wa ops-stale:ops-wa",
     id: "job stopped (sweep)",
     test: /ops-(failing|stale):/,

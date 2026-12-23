@@ -70,13 +70,15 @@ describe("the must-wake list (PG-4173)", () => {
     expect(quietRefusal(/started again/)).toBeUndefined()
   })
 
-  test("a job that herdr cannot start, a dead loop's live pid, a down runner or an unreadable beat is refused to quiet", () => {
+  test("a job that herdr cannot start, a dead loop's live pid, a down runner, a failed timer or an unreadable beat, timer list or roster is refused to quiet", () => {
     for (const pattern of [
       /in herdr/,
       /still alive/,
       /down:[a-z0-9-]+-runner/,
       /beat-unreadable/,
       /timer unit/,
+      /timers-unreadable/,
+      /roster-unreadable/,
     ])
       expect(quietRefusal(pattern)).toBeDefined()
     expect(quietRefusal(/started ops-\w+ in herdr/)).toBeUndefined()
@@ -104,6 +106,8 @@ describe("the must-wake list (PG-4173)", () => {
       "ops-beat-unreadable:",
     )
     expect(await source("packages/scripts/src/ops-sweep/sweep.ts")).toContain("ops-down:")
+    expect(await source("packages/scripts/src/ops-sweep/sweep.ts")).toContain("timers-unreadable (")
+    expect(await source("packages/scripts/src/ops-sweep/sweep.ts")).toContain("roster-unreadable:")
     expect(await source("packages/scripts/src/ops-sweep/sweep.ts")).toContain(
       "User timer unit ${unit.Id} failed",
     )
