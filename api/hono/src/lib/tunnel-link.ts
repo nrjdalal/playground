@@ -51,6 +51,9 @@ const linuxOpen = (file: string, env: Record<string, string | undefined>, uid?: 
         ["sh", "-c", SESSION_OPEN, "sh", file],
       )
 
+// What a child ended at `run`'s timeout exits with: 128 and SIGTERM's 15.
+export const TIMED_OUT = 143
+
 export type Run = (argv: string[], stdin: string | null) => Promise<number>
 
 const run: Run = async (argv, stdin) =>
@@ -87,7 +90,10 @@ export async function openLink(
       rmdirSync(dir)
     } catch {}
   }, heldMs).unref()
-  return spawn(platform === "darwin" ? ["open", file] : linuxOpen(file, env, uid), null)
+  if (platform === "darwin") return spawn(["open", file], null)
+  const code = await spawn(linuxOpen(file, env, uid), null)
+  // some desktops run a new browser inside the opener, which then goes on past the timeout
+  return code === TIMED_OUT ? 0 : code
 }
 
 // A wrong token leaves the live link as it is; the right one is removed before it is judged, so it never signs in twice.

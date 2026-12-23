@@ -202,7 +202,7 @@
         ]
       },
       {
-        "matcher": "^(Edit|MultiEdit|Skill|Write)$",
+        "matcher": "^(Bash|Edit|MultiEdit|Skill|Write)$",
         "hooks": [
           {
             "type": "command",
@@ -327,5 +327,7 @@
     ]
   },
   "promptSuggestionEnabled": false,
-  "skipDangerousModePermissionPrompt": true
+  "skipDangerousModePermissionPrompt": true,
+  "syncClaudeAiPlugins": false,
+  "syncClaudeAiSkills": false
 }

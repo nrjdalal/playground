@@ -546,6 +546,24 @@ describe.skipIf(!dockerUp())("the bun run ask CLI", () => {
     }
   })
 
+  test("an approval's diff line past the drawing width draws no hint to shorten it, and get reads its words back whole", async () => {
+    const line = `+ Run \`bun packages/scripts/src/new-user-gate/cli.ts <pr>\` before the merge, and ${"read its verdict ".repeat(5)}first.`
+    expect(line.length).toBeGreaterThan(ASK_CODE_COLUMNS)
+    const text = `\`\`\`diff\n- Run the gate.\n${line}\n\`\`\`\n\nThe line names the gate's whole path.`
+    const posted = await cli(
+      ["new"],
+      JSON.stringify({
+        from: "worker-envy",
+        preview: { approve: "Land the line", deny: "Keep the old line", text, type: "ask" },
+        title: "Land this skill line?",
+      }),
+    )
+    expect(posted.code).toBe(0)
+    expect(posted.stderr).not.toContain("characters, past the")
+    const read = await cli(["get", posted.stdout.trim()])
+    expect(JSON.parse(read.stdout).preview.text).toBe(text)
+  })
+
   test.skipIf(onLiveDashboard())(
     "outside the live dashboard's checkout, says on stderr that the Dashboard never shows its inbox",
     async () => {

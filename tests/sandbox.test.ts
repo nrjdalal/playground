@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { existsSync, readdirSync, readFileSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync, readlinkSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 
@@ -67,17 +67,31 @@ describe.skipIf(process.platform !== "linux")("the test sandbox on Linux", () =>
     }
   })
 
+  // whether the outer runner is out of reach: this pid view is not its own, and whatever holds its number here is not in it either, since pids start again inside the box
+  const outsideTheSuite = (pid: number, ns: string) => {
+    if (readlinkSync("/proc/self/ns/pid") === ns) return false
+    try {
+      return readlinkSync(`/proc/${pid}/ns/pid`) !== ns
+    } catch (error) {
+      return (error as { code?: string }).code === "ENOENT"
+    }
+  }
+
   // portless's stop finds the live proxy's pid by its port and signals it, so the suite runs in a pid view of its own
   test("a test cannot signal a process outside the suite", () => {
     const outer = Number(process.env.TEST_SANDBOX_OUTER_PID)
+    const ns = process.env.TEST_SANDBOX_OUTER_NS!
     expect(outer).toBeGreaterThan(0)
-    let code: string | undefined
-    try {
-      process.kill(outer, 0)
-    } catch (error) {
-      code = (error as { code?: string }).code
-    }
-    expect(code).toBe("ESRCH")
+    expect(ns).toStartWith("pid:[")
+    expect(outsideTheSuite(outer, ns)).toBe(true)
+  })
+
+  test("an outer pid number that a process of the suite holds too still reads as outside", () => {
+    expect(outsideTheSuite(process.pid, process.env.TEST_SANDBOX_OUTER_NS!)).toBe(true)
+  })
+
+  test("a pid of this pid view reads as inside", () => {
+    expect(outsideTheSuite(process.pid, readlinkSync("/proc/self/ns/pid"))).toBe(false)
   })
 
   // a test's own child (test-skills.test.ts's step) builds a sandbox again, which needs the box's proof, since the runner refuses a box inside one
