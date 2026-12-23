@@ -33,10 +33,11 @@ describe("a waiting run looks at the runner host again", () => {
       during?: string
       firstRc?: number
       hard?: boolean
+      load1?: number
       ops?: (ops: string) => void
     } = {},
   ) => {
-    const m = machine({ cores: 4, idle: 30, load1: 4 })
+    const m = machine({ cores: 4, idle: 30, load1: opt.load1 ?? 4 })
     if (opt.hard)
       writeFileSync(join(m.ops, "run-slot.hard-stop"), `${Math.floor(Date.now() / 1000) - 300}\n`)
     opt.ops?.(m.ops)
@@ -58,20 +59,28 @@ describe("a waiting run looks at the runner host again", () => {
     )
     chmodSync(join(m.bin, "bun"), 0o755)
     const read = (path: string) => (existsSync(path) ? readFileSync(path, "utf8") : "")
-    const start = (who: string, extra: Record<string, string> = {}, script = SCRIPT) => {
-      const p = runSlot(["bash", script, who, "--", ...(opt.cmd ?? ["bun", "test", ...FOUR])], {
-        cwd: m.root,
-        env: m.env({
-          RUN_SLOT_BOX_LOOK_AFTER: "0",
-          RUN_SLOT_BOX_LOOK_NO: "1",
-          RUN_SLOT_BOX_LOOK_YES: "30",
-          RUN_SLOT_SIZE: "small",
-          ...env,
-          ...extra,
-        }),
-        stderr: "pipe",
-        ops: m.ops,
-      })
+    const start = (
+      who: string,
+      extra: Record<string, string> = {},
+      script = SCRIPT,
+      cmd?: string[],
+    ) => {
+      const p = runSlot(
+        ["bash", script, who, "--", ...(cmd ?? opt.cmd ?? ["bun", "test", ...FOUR])],
+        {
+          cwd: m.root,
+          env: m.env({
+            RUN_SLOT_BOX_LOOK_AFTER: "0",
+            RUN_SLOT_BOX_LOOK_NO: "1",
+            RUN_SLOT_BOX_LOOK_YES: "30",
+            RUN_SLOT_SIZE: "small",
+            ...env,
+            ...extra,
+          }),
+          stderr: "pipe",
+          ops: m.ops,
+        },
+      )
       let err = ""
       void (async () => {
         for await (const chunk of p.stderr as ReadableStream<Uint8Array>)
@@ -213,12 +222,30 @@ describe("a waiting run looks at the runner host again", () => {
     await b.p.exited
   })
 
-  test("check-types:tests keeps its floor and margin while it waits", async () => {
-    const w = world(0, "19.00 20 3 4", {}, { cmd: ["bun", "run", "check-types:tests"] })
+  test("check-types:tests and a whole suite wait here, and hold back no run behind them", async () => {
+    for (const cmd of [
+      ["bun", "run", "check-types:tests"],
+      ["bun", "run", "test"],
+      ["bun", "--cwd", ".", "run", "test:file"],
+    ]) {
+      const w = world()
+      const first = w.start("a1-reviewer", {}, SCRIPT, cmd)
+      expect(await w.until(() => /waiting|queued/.test(first.stderr()))).toBe(true)
+      const next = w.start("b1-worker")
+      expect(await w.until(() => w.calls() !== "")).toBe(true)
+      expect(w.calls()).toContain("-- bun test")
+      expect(first.stderr()).not.toContain("since the box has room")
+      await next.p.exited
+      await stop(first.p)
+    }
+  })
+
+  test("a host more loaded a core than this machine, but under BOX_FLOOR, takes it", async () => {
+    // 0.50 a core there against 0.25 here
+    const w = world(0, "10.00 20 3 4", {}, { load1: 1 })
     const run = w.start("worker-a")
-    await w.until(() => w.looks() >= 2 || w.calls() !== "")
-    expect(w.calls()).toBe("")
-    await stop(run.p)
+    expect(await w.until(() => w.calls() !== "")).toBe(true)
+    await run.p.exited
   })
 
   test("under the hard stop a host over PEER_LOW keeps the run", async () => {
@@ -292,7 +319,8 @@ describe("a waiting run looks at the runner host again", () => {
     expect(await w.until(() => marks(w).length === 1)).toBe(true)
     const before = tickets(w)
     writeFileSync(join(w.host, "places"), "0.50 20 3 4\n")
-    expect(await w.until(() => marks(w).length === 0)).toBe(true)
+    expect(await w.until(() => run.stderr().includes("could not take it"))).toBe(true)
+    expect(await w.until(() => tickets(w).length === 1)).toBe(true)
     expect(tickets(w)).toEqual(before)
     await stop(run.p)
   })

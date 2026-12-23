@@ -2458,14 +2458,25 @@ look_over() {
   [ "$verdict" = yes ] && gap=$QLOOK_YES
   [ $((NOW - at)) -ge "$gap" ]
 }
+# runs the look leaves here: check-types:tests, whose refusal by its own floor would write a no for the whole queue, and a whole suite, which needs every place on the host (the same words suite.sh's TAKE reads)
+look_skips() {
+  local w skip=0 words=()
+  case " $* " in *" check-types:tests "*) return 0 ;; esac
+  for w; do
+    if [ "$skip" = 1 ]; then skip=0
+    elif [ "$w" = --cwd ]; then skip=1
+    elif [[ "$w" != --cwd=* ]]; then words+=("$w"); fi
+  done
+  [ "${words[*]}" = "bun run test" ] || [ "${words[*]}" = "bun run test:file" ]
+}
 queue_peer() {
-  local stamp="$OPS/runner-host/look" at=0 verdict=no gap t first="" there b c f h n m=""
+  local stamp="$OPS/runner-host/look" at=0 verdict=no gap t first="" there b c f h n
   [ -z "$QPEER_OFF" ] && [ -z "$KIND_ONLY$CAN_TAKE$MODEL_BOUND" ] && [ -n "$TICKET" ] && [ -x "$OPS/runner-host/ci.sh" ] && ! switch_on runner-host/off && ! switch_on runner-host/slot-off || return 1
   # a run that has waited under QLOOK_AFTER s may still start here, so it asks no one
   if [ "${waited:-0}" -lt "$QLOOK_AFTER" ]; then PEER_DUE=$((SECONDS + QLOOK_AFTER - ${waited:-0})); return 1; fi
   if [ -z "$QBOX" ]; then
     QBOX=0
-    if box_fits "$@" && [ -z "$(quick_kind "$@")" ]; then QBOX=1 QBOXNAME=${TICKET##*/}; mkdir -p "$BOXABLE" && : > "$BOXABLE/$QBOXNAME"; fi
+    if box_fits "$@" && [ -z "$(quick_kind "$@")" ] && ! look_skips "$@"; then QBOX=1 QBOXNAME=${TICKET##*/}; mkdir -p "$BOXABLE" && : > "$BOXABLE/$QBOXNAME"; fi
   fi
   [ "$QBOX" = 1 ] || return 1
   clock
@@ -2487,8 +2498,7 @@ queue_peer() {
       b=${BASH_REMATCH[1]} c=${BASH_REMATCH[2]} f=${BASH_REMATCH[3]}
       n=$(clone_brake) h=$(loadavg | awk '{print $2}')
       BOX_WHY="box=$b/$c here=$h/$n free=$f"
-      case " $* " in *" check-types:tests "*) m=$BOX_MARGIN ;; esac
-      awk -v b="$b" -v c="$c" -v h="$h" -v n="$n" -v f="$f" -v l="$BOX_FLOOR" -v m="$m" 'BEGIN { exit !(f >= 1 && (m != "" ? h / n >= l && b / c + m <= h / n : b / c <= h / n || b / c < l)) }' && verdict=yes
+      awk -v b="$b" -v c="$c" -v h="$h" -v n="$n" -v f="$f" -v l="$BOX_FLOOR" 'BEGIN { exit !(f >= 1 && (b / c <= h / n || b / c < l)) }' && verdict=yes
     fi
   fi
   # the gap counts from the read's end, so a read slower than the gap after a yes sends no second run at once
@@ -3279,11 +3289,11 @@ while :; do
   { [ -z "$TICKET" ] || [ "$HEAD" = 1 ] || [ "$S2" = 1 ] || oldest_is_me; } && LOOKER=1
   # a run the box takes leaves the queue while the box has room (queue_peer), and takes its place back when the box could not take it, which also ends the tries for this run (255)
   if ! hard_holds && queue_peer "$@" && mv "$TICKET" "$OPS/.run-slot.peer.$$" 2>/dev/null; then
+    # its mark goes before it does, so a run killed on the host leaves none
+    rm -f "$BOXABLE/$QBOXNAME"
     BOX_SAYS=", since the box has room while this run waits here" BOX_SOFT=1 box_exec "$@"
     mv "$OPS/.run-slot.peer.$$" "$TICKET" 2>/dev/null
     QPEER_OFF=1
-    # its tries are over, so it no longer stands first for the queue's look
-    rm -f "$BOXABLE/$QBOXNAME"
   fi
   # the hard stop holds every waiter in its place but one the peer takes (hard_peer), the queue's head included, so a slot freed under it stays empty
   if hard_holds; then
