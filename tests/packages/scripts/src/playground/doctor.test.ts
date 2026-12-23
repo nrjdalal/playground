@@ -406,6 +406,7 @@ describe("a peer (PG-3785)", () => {
       join(scratch, "no-browser"),
       () => false,
       () => false,
+      () => null,
     ),
     ...jobChecks(
       JSON.stringify({ jobs: ON.map((name) => ({ launchd: `com.x.${name}`, name })) }),
@@ -603,11 +604,12 @@ describe("browserCheck", () => {
   const installChromium = installFor(home)
   const writeConfig = `write ${config} as {"executablePath": "${chrome}", "args": "--no-sandbox"}`
   const runs = (argv: string[]) => Bun.spawnSync(argv, { stdout: "ignore" }).exitCode === 0
+  const pinned = () => "0.45.1"
 
   test("a scratch cache with nothing in it is MISSING, naming every step", () => {
     const empty = join(scratch, "empty-home")
     const its = agentBrowserConfig(empty)
-    expect(browserCheck(empty, () => false, runs)).toEqual({
+    expect(browserCheck(empty, () => false, runs, pinned)).toEqual({
       detail: `fix: bun add -g agent-browser@0.45.1, then ${installFor(empty)}, then write ${its} as {"executablePath": "${linuxChromium(empty)}", "args": "--no-sandbox"} (agent-browser 0.45.1 on Chrome for Testing 159.0.8154.112, from ${its})`,
       name: "test browser",
       status: "MISSING",
@@ -618,18 +620,39 @@ describe("browserCheck", () => {
     mkdirSync(join(chrome, ".."), { recursive: true })
     mkdirSync(join(config, ".."), { recursive: true })
     writeFileSync(config, JSON.stringify({ args: "--no-sandbox", executablePath: chrome }))
-    expect(browserCheck(home, () => true, runs).detail).toBe(`fix: ${installChromium} (${why})`)
+    expect(browserCheck(home, () => true, runs, pinned).detail).toBe(
+      `fix: ${installChromium} (${why})`,
+    )
     writeFileSync(chrome, "#!/bin/sh\nexit 1\n")
     chmodSync(chrome, 0o755)
-    expect(browserCheck(home, () => true, runs).detail).toBe(`fix: ${installChromium} (${why})`)
+    expect(browserCheck(home, () => true, runs, pinned).detail).toBe(
+      `fix: ${installChromium} (${why})`,
+    )
   })
 
   test("a config that keeps the sandbox, or names another browser, is MISSING with the config to write", () => {
     writeFileSync(chrome, "#!/bin/sh\necho 'Google Chrome for Testing 159.0.8154.112'\n")
     writeFileSync(config, JSON.stringify({ executablePath: chrome }))
-    expect(browserCheck(home, () => true, runs).detail).toBe(`fix: ${writeConfig} (${why})`)
+    expect(browserCheck(home, () => true, runs, pinned).detail).toBe(`fix: ${writeConfig} (${why})`)
     writeFileSync(config, JSON.stringify({ args: "--no-sandbox", executablePath: "/usr/bin/x" }))
-    expect(browserCheck(home, () => true, runs).detail).toBe(`fix: ${writeConfig} (${why})`)
+    expect(browserCheck(home, () => true, runs, pinned).detail).toBe(`fix: ${writeConfig} (${why})`)
+  })
+
+  test("an installed version that is not the pin is printed beside the pin, still ok", () => {
+    writeFileSync(chrome, "#!/bin/sh\necho 'Google Chrome for Testing 159.0.8154.112'\n")
+    writeFileSync(config, JSON.stringify({ args: "--no-sandbox", executablePath: chrome }))
+    expect(
+      browserCheck(
+        home,
+        () => true,
+        runs,
+        () => "0.43.0",
+      ),
+    ).toEqual({
+      detail: why.replace("0.45.1", "0.43.0 (the pin is 0.45.1)"),
+      name: "test browser",
+      status: "ok",
+    })
   })
 
   test("the pinned Chrome for Testing, run from agent-browser's config without the sandbox, reads ok", () => {
@@ -637,7 +660,7 @@ describe("browserCheck", () => {
       config,
       JSON.stringify({ args: "--mute-audio,--no-sandbox", executablePath: chrome }),
     )
-    expect(browserCheck(home, () => true, runs)).toEqual({
+    expect(browserCheck(home, () => true, runs, pinned)).toEqual({
       detail: why,
       name: "test browser",
       status: "ok",
