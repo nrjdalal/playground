@@ -65,8 +65,10 @@ var dataDir = (env = process.env) => dataDirOf(env);
 import {
   appendFileSync,
   chmodSync,
+  closeSync,
   existsSync as existsSync2,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync as readFileSync2,
   renameSync,

@@ -636,7 +636,7 @@ const liveEnds = async (now: Date): Promise<Line[]> => {
   return autoEndSweep(input, liveDeps(input.projectsDir ?? ""))
 }
 
-// Ends each worker, reviewer and tester whose work is done (auto_end.ts), one line to its lead for each; a session it could not end is told once until its line changes.
+// Ends each worker, reviewer and tester whose work is done (auto_end.ts), one line for each to its lead, or to an idle reviewer's live worker; a session it could not end is told once until its line changes.
 export const autoEnd =
   (ends: (now: Date) => Promise<Line[]> = liveEnds) =>
   async (ctx: Context) => {
@@ -1362,7 +1362,7 @@ export const BEATS: Beat[] = [
   { cron: "*/5 * * * *", name: "up", run: up, to: "ops" },
   { cron: "3,18,33,48 * * * *", name: "tick", run: tick, to: "builder, dispatcher, ops" },
   { cron: "7,37 * * * *", name: "sweep", run: sweep, to: "the session's lead, ops, dispatcher" },
-  { cron: "*/5 * * * *", name: "auto-end", run: autoEnd(), to: "the session's lead" },
+  { cron: "*/5 * * * *", name: "auto-end", run: autoEnd(), to: "the session's lead or worker" },
   { cron: "43 * * * *", name: "glm-credits", run: glmCredits, to: "ops/log/glm-credits.log" },
   {
     cron: "21,51 * * * *",

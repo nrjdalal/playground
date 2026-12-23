@@ -20,6 +20,7 @@ import { listedItem } from "../../../../../scripts/hooks/no-chat-question"
 import {
   ACKS_STAMPED_FROM,
   canDraft,
+  cardLink,
   checkAnswerNote,
   commentRefused,
   decisionChoices,
@@ -1236,6 +1237,26 @@ describe("a draft's thread", () => {
         }),
       ),
     ).toBeNull()
+  })
+
+  test("every card kind shows its link in the one place: an update's, the ack's, or the upfront one", () => {
+    const PR = "https://github.com/acme/app/pull/12"
+    const update = item({ kind: "update", preview: { link: PR, text: "x" } } as never)
+    expect(cardLink(update)).toEqual({ href: PR, label: "acme/app#12" })
+    expect(cardLink(item({ kind: "update", preview: { text: "x" } } as never))).toBeNull()
+    const plain = "http://box.example/report"
+    const http = item({ kind: "update", preview: { link: plain, text: "x" } } as never)
+    expect(cardLink(http)).toEqual({ href: plain, label: "box.example" })
+    const acked = item({
+      answer: { at: "x", choice: "send", link: LINEAR, linkLabel: "Filed" },
+      kind: "draft",
+      preview: { link: SLACK, text: "hi", to: "@Merritt" },
+      status: "sent",
+    })
+    expect(cardLink(acked)).toEqual(resultLink(acked))
+    const open = item({ kind: "draft", preview: { link: SLACK, text: "hi", to: "@Merritt" } })
+    expect(cardLink(open)).toEqual({ href: SLACK, label: "Open thread" })
+    expect(cardLink(item({ kind: "draft", preview: { text: "hi", to: "@Merritt" } }))).toBeNull()
   })
 })
 
