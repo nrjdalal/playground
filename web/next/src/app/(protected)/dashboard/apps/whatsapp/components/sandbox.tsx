@@ -63,7 +63,7 @@ export function Sandbox() {
         Made-up cards. Nothing here reaches your phone, your Inbox or an agent.
       </p>
       <Button
-        className="justify-self-end @md/whatsapp:justify-self-start"
+        className="justify-self-end @max-3xs/whatsapp:col-span-full @max-3xs/whatsapp:justify-self-start @md/whatsapp:justify-self-start"
         variant="outline"
         size="sm"
         disabled={play.isPending}

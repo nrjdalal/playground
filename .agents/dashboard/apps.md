@@ -54,7 +54,7 @@
   A stuck header sticks up over its pane's top padding, which `dashboard-aside.tsx` names as `--pane-top` on each scrolling pane, so no row shows above it.
   WhatsApp (`/dashboard/apps/whatsapp`, API `/api/v1/apps/whatsapp/chat`, `api/hono/src/lib/apps/whatsapp.ts`) shows Live or Sandbox by its toggle.
   The chat sits in a phone that stays in place (`phone-frame.tsx` in its `components/`), and the messages alone scroll, never the page, in the stock `message-scroller.tsx`, which opens at the newest and follows a new one only from the end.
-  The phone keeps its 420 by 812 shape and is as large as its cell allows; the pane's width, never the window's, puts the controls on its left or in one row above it (`@container/whatsapp` in `page.tsx`), since the aside takes a changing share of the window.
+  The phone keeps its 420 by 812 shape and is as large as its cell allows; the pane's width, never the window's, puts the controls on its left or above it (`@container/whatsapp` in `page.tsx`), since the aside takes a changing share of the window.
   A window under the `framed` variant's size (`globals.css`), a real phone's, draws no frame, and one under 32rem high, a phone on its side, lets the page scroll, so the chat keeps a height you can read.
   A phone's keyboard shortens the chat by what it covers, read from the visual viewport (`useCovered()` in `whatsapp-view.tsx`), since iOS shrinks neither the window nor `dvh` for it.
   Live is a read-only mirror of the chat between ops-wa and the owner's number, and sends nothing.
