@@ -177,7 +177,9 @@ A session on another machine keeps one running too, for the lines `playground se
 
 ## Message a session on another machine: `playground send`
 
-`playground send <name> <text>` queues one line, `{at, from, id, text, to}`, in the outbox's `ops-peer.jsonl`, where `from` is your session's name, and prints `queued <id> for <name>`.
+`playground send <name> <text>` queues one line, `{at, from, id, text, to}`, in the outbox's `ops-peer.jsonl`, where `from` is your session's name, and prints `queued <id> for <name>` with what will read it: that session's `playground alerts-wait`, or Ops' sweep.
+It refuses a name that nothing would read the line for, says why and exits 2: a session that ended, or a name it does not know.
+Two such names are queued instead, and it says that it does not know where they run: a reviewer or tester with no row in this machine's roster, and any name on a machine where Ops' sweep has never run, such as the other machine.
 The [`ops-peer-relay` job](/docs/jobs#carry-messages-to-another-machine) copies it to the other machine, where that session's `playground alerts-wait` prints it.
 The text goes on one line, and a line over 16 KB is refused: send the path of a file that holds the text.
 
