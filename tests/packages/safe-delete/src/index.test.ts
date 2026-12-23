@@ -1006,9 +1006,12 @@ describe.each(Object.entries(CARVE_OUTS))("the %s carve-out", (name, carve) => {
       const folder = join(roots.home, carve.home ? "" : ".playground", carve.folder)
       const into = join(roots.home, target)
       const entry = carve.name
-        ? [`com.playground.x.plist`, `com.playground.x.service`, `notes.html`].find((n) =>
-            carve.name!.test(n),
-          )!
+        ? [
+            `com.playground.x.plist`,
+            `com.playground.x.service`,
+            `notes.html`,
+            `2026-11-11T19-00-00-000Z-0a1b2c3d.ogg`,
+          ].find((n) => carve.name!.test(n))!
         : "notes"
       const kept = file(join(into, entry), "secret")
       mkdirSync(dirname(folder), { recursive: true })

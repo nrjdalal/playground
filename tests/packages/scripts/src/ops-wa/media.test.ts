@@ -1,8 +1,9 @@
 import { afterAll, describe, expect, test } from "bun:test"
 import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 
+import { CARVE_OUTS } from "../../../../../packages/safe-delete/src"
 import {
   extensionOf,
   keep,
@@ -62,6 +63,21 @@ describe("where a photo or voice note is kept", () => {
     expect(await Bun.file(a).text()).toBe("one")
     expect(statSync(a).mode & 0o777).toBe(0o600)
     expect(statSync(dir).mode & 0o777).toBe(0o700)
+  })
+
+  test("each name, and its transcription's wav, is one the nightly clean may move", async () => {
+    const dir = join(scratch(), "wa", "media")
+    const { folder, name } = CARVE_OUTS["wa-media"]!
+    expect(mediaDir("/data")).toBe(join("/data", folder))
+    for (const [mime, given] of [
+      ["audio/ogg; codecs=opus", undefined],
+      [undefined, "made up.DOCX"],
+      [undefined, undefined],
+    ]) {
+      const path = await keep(dir, Date.now(), mime, new Uint8Array(1), given)
+      expect(basename(path)).toMatch(name!)
+      expect(`${basename(path)}.wav`).toMatch(name!)
+    }
   })
 })
 
