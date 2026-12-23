@@ -1174,6 +1174,15 @@ describe("a write it cannot place", () => {
     expect(await bash(fixed)).toBeUndefined()
   })
 
+  test("a bare pull request number outside any checkout is told to name the repository or give the URL", async () => {
+    const edit = (which: string) => `gh pr edit ${which} --body "${OLD.dispatcher} found it"`
+    const reason = await bash(edit("5"), scratch)
+    expect(reason).toContain("https://github.com/<owner>/<repo>/pull/<n>")
+    expect(reason).toContain("-R <owner>/<repo>")
+    expect(await bash(edit("https://github.com/acme/archive/pull/5"), scratch)).toBeUndefined()
+    expect(await bash(edit("5 -R acme/archive"), scratch)).toBeUndefined()
+  })
+
   const lost = (write: string) => `W=${dirs.lw}; cd $W && ${write}`
 
   test.each([

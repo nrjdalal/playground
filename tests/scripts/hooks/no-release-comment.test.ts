@@ -16,7 +16,7 @@ let plain = ""
 let owned = ""
 const TABLE_FIRST = "| Before | After |\n| --- | --- |\n| 3 s | 1 s |\n\n## TL;DR\n\n- Faster.\n"
 const TLDR_FIRST =
-  "\n## TL;DR\n\n- Faster, and its release notes say so.\n\n## Evidence\n\n| Before | After |\n"
+  "\n## TL;DR\n\n- Faster, and its release notes say so.\n\n## Summary\n\n## Evidence\n\n| Before | After |\n\n## Merge Danger\n\n## Links\n"
 
 const check = (raw: string, environment: Record<string, string | undefined> = {}) =>
   hookCheck(raw, { PLAYGROUND_DATA_DIR: owned, ...environment })
@@ -361,7 +361,11 @@ describe("a pull request body on a guarded owner's repo opens with ## TL;DR", ()
       "gh pr create --draft --base canary --head PG-1-x --title x -F tldr.md",
       "guarded",
     ],
-    ["a TLDR heading", "gh pr edit 12 -b '## TLDR\n\n- Faster.'", "guarded"],
+    [
+      "a TLDR heading",
+      "gh pr edit 12 -b '## TLDR\n\n- Faster.\n\n## Summary\n## Evidence\n## Merge Danger\n## Links'",
+      "guarded",
+    ],
     [
       "gh api PATCH with no body",
       "gh api -X PATCH repos/qmarsh/demo/pulls/12 -f state=closed",
@@ -383,6 +387,44 @@ describe("a pull request body on a guarded owner's repo opens with ## TL;DR", ()
     ["gh api read of a pull", "gh api repos/qmarsh/demo/pulls/12", "other"],
   ] as const)("%s passes", async (_, command, dir) => {
     expect(await bash(command, where(dir))).toBeUndefined()
+  })
+})
+
+describe("a pull request body opened or edited with gh on a guarded owner's repo keeps the template's headings", () => {
+  const PARTIAL = "## TL;DR\n\n- Faster.\n\n## Summary\n\n## Links\n"
+  test.each([
+    ["gh pr create --body", `gh pr create --title x --body '${PARTIAL}'`],
+    ["gh pr edit --body-file", "gh pr edit 12 --body-file partial.md"],
+  ])("%s with headings missing is refused, naming them and the pr skill", async (_, command) => {
+    await Bun.write(join(guarded, "partial.md"), PARTIAL)
+    const reason = await bash(command)
+    expect(reason).toContain("its body lacks ## Evidence and ## Merge Danger")
+    expect(reason).toContain("the pr skill")
+  })
+
+  const SHIP = "## TL;DR\n\n- One fix.\n\n## What ships\n\n## Evidence\n"
+  test("a release pull request's own shape passes, into main or with no base named", async () => {
+    expect(await bash(`gh pr edit 12 -b '${SHIP}'`)).toBeUndefined()
+    expect(await bash(`gh pr create -t x --base main -b '${SHIP}'`)).toBeUndefined()
+  })
+
+  test.each([
+    ["into another base", `gh pr create -t x --base canary -b '${SHIP}'`],
+    ["with one release heading in a normal body", `gh pr edit 12 -b '${PARTIAL}## What ships\n'`],
+    ["out of order", `gh pr edit 12 -b '## TL;DR\n\n- x\n\n## Evidence\n## What ships\n'`],
+    ["with a heading more", `gh pr edit 12 -b '${SHIP}## Links\n'`],
+  ])("a release shape %s is refused", async (_, command) => {
+    expect(await bash(command)).toContain("its body lacks")
+  })
+
+  // a ship body that names its checks under no Evidence heading, so an edit of it is refused until it does
+  test("a ship body with a summary and no evidence is told that Evidence is what it lacks", async () => {
+    const body = "## TL;DR\n\n- One fix.\n\n## Summary\n\n## Merge Danger\n\n## Links\n"
+    expect(await bash(`gh pr edit 12 -b '${body}'`)).toContain("its body lacks ## Evidence.")
+  })
+
+  test("the same body on another owner's repo passes", async () => {
+    expect(await bash(`gh pr create -R acme-labs/demo -t x --body '${PARTIAL}'`)).toBeUndefined()
   })
 })
 
