@@ -41,6 +41,8 @@ export function useAcceptChanges(item: InboxItem): ChangeRead[] {
     queries: shownProposals(item).map((proposal) => ({
       queryFn: () => fetchChange(proposal),
       queryKey: [...CHANGE_QUERY_KEY, proposal.scope, proposal.kind, proposal.key, proposal.rev],
+      // a read with no change drops its reason for a spinner while it runs again, so the window's focus leaves one alone
+      refetchOnWindowFocus: ({ state }: { state: { error: Error | null } }) => state.error === null,
       retry: false,
     })),
   })
