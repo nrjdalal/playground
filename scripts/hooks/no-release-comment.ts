@@ -406,10 +406,10 @@ async function judge(
 const ORDER =
   "Start the body with `## TL;DR`, move every measurement, table and before/after under `## Evidence`, then run the command again."
 
-// A pull request body on a guarded owner's repo opens with ## TL;DR, whatever a brief asks to put first; an empty body is left to the body gate.
 const unordered = (what: string, target: Target, detail: string, fix: string): string =>
   `no-release-comment hook refused ${what} on ${target.label}: ${detail}. On a guarded owner's repos a pull request body opens with \`## TL;DR\` and keeps the pr skill's template order, with every measurement under \`## Evidence\`, whatever a brief says. ${fix}`
 
+// A pull request body on a guarded owner's repo opens with ## TL;DR, whatever a brief asks to put first; an empty body is left to the body gate.
 async function order(
   what: string,
   target: Target,
