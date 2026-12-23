@@ -116,7 +116,8 @@
   `base-uri 'self'` and `frame-ancestors 'none'` (`secure`, run by `web/next/src/proxy.ts`).
   The root layout reads that nonce for next-themes' inline script on the hosted build alone, so every hosted page renders per request while the local build adds no header and keeps its static pages.
   The Inbox viewer's framed pages take that policy too, so their scripts carry the nonce (asks.md, the `html` page).
-  Yard's own pages, `/yard/**` (a channel at `/yard/c/<id>`, Account and tokens, the approve pages and the invite page), are the mirror: their layout answers a local stack with the app's 404 (`hostedPagesOnly`), and on the hosted build they gate on the session, a signed-out visit going home and a `user` below the `member` rung to `/yard/invite` (`yardGate` in `web/next/src/lib/yard.ts`).
+  Yard's own pages, `/yard/**` (a channel at `/yard/c/<id>`, Account and tokens, the approve pages and the invite page), are the mirror: their layout answers a local stack with the app's 404 (`hostedPagesOnly`), and on the hosted build they gate on the session,
+  a signed-out visit going home and an account below the `member` rung or not active to `/yard/invite` (`yardGate` in `web/next/src/lib/yard.ts`).
   The invite page sits outside the app's sidebar and its footer menu, so it carries its own Log out (`InviteGate`), the way out of a wrong account.
   A pending message's approve page and an invite request's, which a member makes on Account and Account lists for the owner, take their paths from `approvePath()` and `invitePath()` in `packages/message`.
   Yard's own pages draw in the dashboard's page box (`PAGE_PANE` in `web/next/src/components/shell/page-pane.ts`), one screen tall, so a member's channel there looks as the owner's does in the dashboard.
@@ -212,8 +213,9 @@
 - ALWAYS: Keep the dashboard on the owner rung: every route and the WebSocket pass `requireConsoleRole("owner")`, but first run's setup routes, which serve before any user exists (the setup rule above).
   Under `PLAYGROUND_HOSTED=1` Yard's routes take the `member` rung, or the one their route names, instead (the hosted rule above).
   An open dashboard WebSocket keeps to the rung too: `watchConsoleRole` (`api/hono/src/middlewares/console.ts`) reads its session again every 30 s and closes it on a clear refusal, while a read that fails keeps it open and is tried again 5 s later.
-  `GET /api/v1/session` and `GET /api/v1/user` pass `requireConsoleRole("user")`, which any active account reaches, and the signed-in pages answer an account that is not active with the app's 404 (`activeAccountOnly` in `web/next/src/lib/local-pages.ts`).
   The hosted app answers a refused upgrade as a socket closed at once with close code 4000 + the status (4401, 4403) and the refusal's message as its reason (`refusedUpgradeCloses` in `api/hono/src/lib/server.ts`), since on Vercel a status thrown before `upgradeWebSocket` reaches no client.
+  `GET /api/v1/session` and `GET /api/v1/user` pass `requireConsoleRole("user")`, which any active account reaches.
+  An account that is not active gets the app's 404 from the Dashboard's pages (`activeAccountOnly` in `web/next/src/lib/local-pages.ts`), and the invite page from Yard's (`yardGate`).
 - ALWAYS: Keep the `claude_*` tables (`packages/db/src/schema/claude.ts`: every Claude Code and Codex session the ingest stores, Playground's own on a stack that reads this machine (above), each transcript line as a `claude_entry`, and how far each file has been read) in the dashboard's local Postgres on 127.0.0.1, never a shared database:
   they hold whatever a session read or ran, secrets and customer data included.
   `api/hono/src/lib/sessions/lines.ts` turns a transcript line into an entry and its session's facts.

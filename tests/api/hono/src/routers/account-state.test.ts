@@ -83,7 +83,7 @@ describe.skipIf(!dockerUp())("signed-in routes and pages follow the account's st
       env: {
         HOME: process.env.HOME ?? "",
         PATH: process.env.PATH ?? "",
-        BETTER_AUTH_SECRET: "account-state-test-secret",
+        BETTER_AUTH_SECRET: crypto.randomUUID(),
         HONO_APP_URL: "http://127.0.0.1:4000",
         HONO_RATE_LIMIT: "1000",
         HONO_TRUSTED_ORIGINS: WEB,

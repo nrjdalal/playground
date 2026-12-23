@@ -1387,33 +1387,29 @@ const dashboardRoutes = new Hono<{ Variables: Session }>()
       // The one chat this socket has open, whose activity it is sent: a new watch replaces it, and the same one again is ignored.
       let unwatch: (() => void) | null = null
       let watching: string | null = null
-      const stop = () => {
-        unwatchRole?.()
-        unwatchRole = null
-        unwatch?.()
-        unwatch = null
-        watching = null
-        unsubscribe?.()
-        unsubscribe = null
-      }
       return {
         onOpen(_event, ws) {
-          unwatchRole = watchConsoleRole(headers, "owner", () => {
-            stop()
-            ws.close()
-          })
+          unwatchRole = watchConsoleRole(headers, "owner", () => ws.close())
           unsubscribe = dashboardHub.subscribe((frame) => ws.send(JSON.stringify(frame)))
         },
         onMessage(event, ws) {
           const message = parseWatchMessage(event.data)
-          if (!unsubscribe || !message || message.sessionId === watching) return
+          if (!message || message.sessionId === watching) return
           unwatch?.()
           watching = message.sessionId
           unwatch = watching
             ? dashboardHub.watch(watching, (frame) => ws.send(JSON.stringify(frame)))
             : null
         },
-        onClose: stop,
+        onClose() {
+          unwatchRole?.()
+          unwatchRole = null
+          unwatch?.()
+          unwatch = null
+          watching = null
+          unsubscribe?.()
+          unsubscribe = null
+        },
       }
     }),
   )
