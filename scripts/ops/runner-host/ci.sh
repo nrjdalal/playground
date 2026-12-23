@@ -7,7 +7,7 @@
 # the data folder's ops/runner-host/ip, reached as this user with no root, its state under its own ~/$BOX_CI_DIR. A re-run of a Linux-only
 # test (below) runs in the current checkout, so <rev> is its HEAD.
 # The other modes: ci.sh web <rev> builds the web image there, ci.sh exec <dir> -- <command...> runs one command, ci.sh load reads the box's
-# load, and ci.sh cancel <run> stops a run by the id ci.sh printed on stderr as it started (all below).
+# load, ci.sh places its load and free places, and ci.sh cancel <run> stops a run by the id ci.sh printed on stderr as it started (all below).
 set -uo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)

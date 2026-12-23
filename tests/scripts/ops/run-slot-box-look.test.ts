@@ -1,5 +1,16 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test"
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs"
 import { join } from "node:path"
 
 import { SCRIPT, machine, runSlot, stop } from "./run-slot-fake"
@@ -40,8 +51,8 @@ describe("a waiting run looks at the runner host again", () => {
     )
     chmodSync(join(m.bin, "bun"), 0o755)
     const read = (path: string) => (existsSync(path) ? readFileSync(path, "utf8") : "")
-    const start = (who: string, extra: Record<string, string> = {}) => {
-      const p = runSlot(["bash", SCRIPT, who, "--", ...(opt.cmd ?? ["bun", "test", ...FOUR])], {
+    const start = (who: string, extra: Record<string, string> = {}, script = SCRIPT) => {
+      const p = runSlot(["bash", script, who, "--", ...(opt.cmd ?? ["bun", "test", ...FOUR])], {
         cwd: m.root,
         env: m.env({
           RUN_SLOT_BOX_LOOK_AFTER: "0",
@@ -242,6 +253,92 @@ describe("a waiting run looks at the runner host again", () => {
     await Bun.sleep(3_000)
     expect(w.looks()).toBe(0)
     expect(w.calls()).toBe("")
+    await stop(run.p)
+  })
+
+  // the names of the waiters marked as ones the host takes, and the tickets in the queue with each one's age
+  const marks = (w: ReturnType<typeof world>) => {
+    const dir = join(w.m.ops, "run-slot.boxable")
+    return existsSync(dir) ? readdirSync(dir) : []
+  }
+  const tickets = (w: ReturnType<typeof world>) => {
+    const dir = join(w.m.ops, "run-slot.waiters")
+    return readdirSync(dir).map((name) => `${name} ${statSync(join(dir, name)).mtimeMs}`)
+  }
+
+  test("the look is the first waiter's in the queue's order, not the first to join", async () => {
+    const w = world(0, "30.00 20 0 4")
+    const worker = w.start("a1-worker")
+    expect(await w.until(() => marks(w).length === 1)).toBe(true)
+    const reviewer = w.start("b1-reviewer")
+    expect(await w.until(() => marks(w).length === 2)).toBe(true)
+    writeFileSync(join(w.host, "places"), "0.50 20 3 4\n")
+    expect(await w.until(() => reviewer.stderr().includes("since the box has room"))).toBe(true)
+    expect(worker.stderr()).not.toContain("since the box has room")
+    await reviewer.p.exited
+    await stop(worker.p)
+  })
+
+  test("a run the host sends back (255) has the ticket it had, by name and age", async () => {
+    const w = world(255, "30.00 20 0 4")
+    const run = w.start("worker-a")
+    expect(await w.until(() => marks(w).length === 1)).toBe(true)
+    const before = tickets(w)
+    writeFileSync(join(w.host, "places"), "0.50 20 3 4\n")
+    expect(await w.until(() => marks(w).length === 0)).toBe(true)
+    expect(tickets(w)).toEqual(before)
+    await stop(run.p)
+  })
+
+  test("after a no the queue waits the no gap, though the yes gap is over", async () => {
+    const w = world(0, "30.00 20 0 4", {
+      RUN_SLOT_BOX_LOOK_NO: "600",
+      RUN_SLOT_BOX_LOOK_YES: "0",
+    })
+    const a = w.start("worker-a")
+    expect(await w.until(() => w.looks() === 1)).toBe(true)
+    const b = w.start("worker-b")
+    expect(await w.until(() => marks(w).length === 2)).toBe(true)
+    await Bun.sleep(3_000)
+    expect(w.looks()).toBe(1)
+    await stop(a.p)
+    await stop(b.p)
+  })
+
+  test("a run that has waited less than the look's wait asks no one", async () => {
+    const w = world(0, "0.50 20 3 4", { RUN_SLOT_BOX_LOOK_AFTER: "600" })
+    const run = w.start("worker-a")
+    expect(await w.until(() => /waiting|queued/.test(run.stderr()))).toBe(true)
+    await Bun.sleep(3_000)
+    expect(w.looks()).toBe(0)
+    await stop(run.p)
+  })
+
+  test("a waiter killed outright leaves no mark once the queue is walked", async () => {
+    const w = world(0, "30.00 20 0 4")
+    const killed = w.start("worker-a")
+    expect(await w.until(() => marks(w).length === 1)).toBe(true)
+    const [gone] = marks(w)
+    killed.p.kill("SIGKILL")
+    await killed.p.exited
+    const next = w.start("worker-b")
+    expect(await w.until(() => marks(w).length === 1 && marks(w)[0] !== gone)).toBe(true)
+    await stop(next.p)
+  })
+
+  test("a waiter that runs a new copy of run-slot.sh leaves no mark of the old one", async () => {
+    const w = world(0, "30.00 20 0 4")
+    const copy = join(w.m.root, "run-slot.sh")
+    copyFileSync(SCRIPT, copy)
+    const run = w.start("worker-a", {}, copy)
+    expect(await w.until(() => marks(w).length === 1)).toBe(true)
+    const [old] = marks(w)
+    copyFileSync(SCRIPT, `${copy}.new`)
+    // copyFileSync keeps the source's mtime on macOS, so the copy takes the moment it lands
+    utimesSync(`${copy}.new`, new Date(), new Date())
+    renameSync(`${copy}.new`, copy)
+    expect(await w.until(() => marks(w).some((name) => name !== old))).toBe(true)
+    expect(marks(w)).toHaveLength(1)
     await stop(run.p)
   })
 })

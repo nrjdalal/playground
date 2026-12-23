@@ -405,6 +405,7 @@ if [ "${1:-}" = clear-stale ]; then
     else continue
     fi
     rm -f "$t" && echo "run-slot.waiters/$n: cleared a dead ticket ($why)"
+    rm -f "$OPS/run-slot.boxable/$n"
   done
   exit 0
 fi
@@ -1807,7 +1808,7 @@ ordered_waiters() {
   while read -r t mt; do
     [ -n "$t" ] || continue
     pid=${t#*-}; pid=${pid%%-*}
-    if ! alive "$pid" || reused "$t"; then rm -f "${QUEUE:?}/${t:?}"; continue; fi
+    if ! alive "$pid" || reused "$t"; then rm -f "${QUEUE:?}/${t:?}" "${BOXABLE:?}/${t:?}"; continue; fi
     # ST's format prints "<mtime> <path>", so the time alone is kept, since the path read as arithmetic ended the walk under set -u (issue 2508)
     if [ -z "$mt" ]; then mt=$(stat "${ST[0]}" "${ST[1]}" "$QUEUE/$t" 2>/dev/null); mt=${mt%% *}; fi
     [ -n "$mt" ] || continue
@@ -1883,6 +1884,7 @@ reread() {
   [ -r "$SELF" ] || return
   echo "run-slot.sh: $SELF changed while $WHO waited; running the new copy" >&2
   [ -n "$TICKET" ] && rm -f "$TICKET"
+  [ -n "$QBOXNAME" ] && rm -f "$BOXABLE/$QBOXNAME"
   RUN_SLOT_ASKED=$ASKED RUN_SLOT_ASK_STAMP=$ASK_STAMP RUN_SLOT_FILES=$FILES exec bash "$SELF" "${ARGS[@]}"
 }
 # A waiter's idle poll starts one process, its sleep (issue 1338, 7 Nov: sixteen waiters started about 60 processes a second between them, which held load5
@@ -2448,6 +2450,14 @@ hard_peer() {
 }
 # a waiting run the box takes goes there once the box has room, so a run no load rule sent at its start is not stuck behind a queue here while the box idles (PG-4274, 22 Dec: 13 runs waited over 30 minutes while 3 of the box's 4 places stood free); only the first waiter in the queue's order that box_fits takes, since the head may be a run that must stay here, and one look sends one run; a run looks only after it has waited QLOOK_AFTER s (60), so one that starts here asks no one; one stamp file, runner-host/look, holds the last look's time and verdict for the whole queue, so the ssh calls are one per QLOOK_NO s after a no and one per QLOOK_YES s after a yes (at most 120 an hour, all yes); the same rules as the box route keep it here otherwise (box_fits, an exclusive cpu lease on the box, runner-host/off and runner-host/slot-off); it takes only when a place is free on the box and box_wins' load rule holds or the box's load a core reads under BOX_FLOOR (a run that waits sees the box's places, which the start's own look never read, and a full box at an even load would only queue it there)
 QLOOK_AFTER=${RUN_SLOT_BOX_LOOK_AFTER:-60} QLOOK_NO=${RUN_SLOT_BOX_LOOK_NO:-180} QLOOK_YES=${RUN_SLOT_BOX_LOOK_YES:-30} QPEER_OFF= QBOX=
+# reads the queue's last look into queue_peer's at, verdict and gap, and succeeds once that gap is over
+look_over() {
+  read -r at verdict 2>/dev/null < "$stamp"
+  case "$at" in '' | *[!0-9]*) at=0 ;; esac
+  gap=$QLOOK_NO
+  [ "$verdict" = yes ] && gap=$QLOOK_YES
+  [ $((NOW - at)) -ge "$gap" ]
+}
 queue_peer() {
   local stamp="$OPS/runner-host/look" at=0 verdict=no gap t first="" there b c f h n m=""
   [ -z "$QPEER_OFF" ] && [ -z "$KIND_ONLY$CAN_TAKE$MODEL_BOUND" ] && [ -n "$TICKET" ] && [ -x "$OPS/runner-host/ci.sh" ] && ! switch_on runner-host/off && ! switch_on runner-host/slot-off || return 1
@@ -2459,12 +2469,8 @@ queue_peer() {
   fi
   [ "$QBOX" = 1 ] || return 1
   clock
-  read -r at verdict 2>/dev/null < "$stamp"
-  case "$at" in '' | *[!0-9]*) at=0 ;; esac
-  gap=$QLOOK_NO
-  [ "$verdict" = yes ] && gap=$QLOOK_YES
   # PEER_DUE wakes an idle waiter for the next look (cheap_idle), in SECONDS as DUE is
-  if [ $((NOW - at)) -lt "$gap" ]; then PEER_DUE=$((SECONDS + gap - NOW + at)); return 1; fi
+  look_over || { PEER_DUE=$((SECONDS + gap - NOW + at)); return 1; }
   PEER_DUE=$((SECONDS + QLOOK_NO))
   for t in $(ordered_waiters | cut -d' ' -f2); do
     [ -e "$BOXABLE/$t" ] && { first=$t; break; }
@@ -2473,11 +2479,7 @@ queue_peer() {
   # one waiter looks at a time, and a lock a killed looker left is cleared past 60 s
   mkdir "$OPS/runner-host/look.lock" 2>/dev/null || { [ -n "$(find "$OPS/runner-host/look.lock" -maxdepth 0 -mmin +1 2>/dev/null)" ] && rmdir "$OPS/runner-host/look.lock" 2>/dev/null; return 1; }
   # a look that landed between the read above and the lock stands for this one
-  read -r at verdict 2>/dev/null < "$stamp"
-  case "$at" in '' | *[!0-9]*) at=0 ;; esac
-  gap=$QLOOK_NO
-  [ "$verdict" = yes ] && gap=$QLOOK_YES
-  if [ $((NOW - at)) -lt "$gap" ]; then rmdir "$OPS/runner-host/look.lock" 2>/dev/null; return 1; fi
+  look_over || { rmdir "$OPS/runner-host/look.lock" 2>/dev/null; return 1; }
   verdict=no
   if ! box_reserved; then
     there=$(bash "$OPS/runner-host/ci.sh" places 2>/dev/null)
