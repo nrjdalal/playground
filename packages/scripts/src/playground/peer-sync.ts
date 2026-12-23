@@ -152,21 +152,22 @@ const syncPeer = async (
   return `at ${sha.slice(0, 7)}`
 }
 
-// Each peer's last sync, as ops/peer-sync.json keeps it: when, its line less the peer's name, the sha of each ship in a row it was left behind on, and whether Ops was told; the health beat reads it.
+// Each peer's last sync, as ops/peer-sync.json keeps it: its line less the peer's name, the sha of each ship in a row it was left behind on, and whether Ops was told; the health beat reads it.
 type PeerEntry = { alerted?: true; line: string; missed: string[] }
 export type PeerRecord = Record<string, PeerEntry>
 // Where the record goes, and the one line to Ops once a peer has stayed behind past one ship.
 type Keep = { file: string; send: (text: string) => Promise<unknown> }
 
-// Pure: a peer's entry after a sync to sha: a move clears it; any other line adds sha to its missed ships, once, so the same ship's update run again is no second ship.
+// Pure: a peer's entry after a sync to sha: a move clears it, a peer already at sha stays as it was; any other line adds sha to its missed ships, once, so the same ship's update run again is no second ship.
 const nextEntry = (prev: PeerEntry | undefined, line: string, sha: string): PeerEntry => {
   if (line.startsWith("at ")) return { line, missed: [] }
+  if (prev?.line === `at ${sha.slice(0, 7)}`) return prev
   const old = Array.isArray(prev?.missed) ? prev.missed : []
   const missed = old.includes(sha) ? old : [...old, sha]
   return { ...(prev?.alerted ? { alerted: true as const } : {}), line, missed }
 }
 
-// Writes each peer's entry, a record that does not parse starting over, and tells Ops once for each peer that has missed 2 ships or more; a send that fails is logged and tried again at the next ship.
+// Writes each peer's entry, a record that does not parse starting over, and tells Ops once for each peer that has missed 2 ships or more; a send that fails is logged and tried again at the next update.
 const keepRecord = async (
   keep: Keep,
   sha: string,

@@ -34,7 +34,7 @@ A `Peer` line follows for each peer whose Playground clone `playground update` l
 
 - `since` is the tag of the first ship it missed in a row, from `git describe --tags --abbrev=0` in the main checkout, else that sha's first 7 characters; the words after the colon are peer-sync's own line for the peer.
 - A peer peer-sync could not reach, or whose sync failed, counts as behind too, its line naming the failed step.
-  A clone peer-sync moves leaves the line out, and so does a record that does not read or a `.env` whose `PLAYGROUND_PEERS` no longer names the peer.
+  A clone peer-sync moves leaves the line out, and so does a record that does not read or, from the next update on, a `.env` whose `PLAYGROUND_PEERS` no longer names the peer.
   peer-sync itself sends Ops one line once a clone has missed 2 ships in a row, and again only after a move clears it.
 
 The ops jobs line leaves out a job `jobs.json` marks `disabled: true`, a pause on purpose, and calls a job down when its heartbeat file is missing, does not parse or holds no `lastBeatAt`, as the Dashboard's Ops list does, so a job meant to run that never started warns.
