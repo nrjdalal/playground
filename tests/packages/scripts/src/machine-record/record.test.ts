@@ -1,5 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs"
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 
@@ -114,6 +122,112 @@ describe("the daily check (PG-2538)", () => {
     }
     const record = { baseline: [], entries: [], known: [] }
     expect(findings(record, now, new Map(), [])).toEqual(named.map((path) => `misplaced: ${path}`))
+  })
+
+  test("a tool-owned path in home raises no finding, and any other new path there still does (#2962)", async () => {
+    await seed(data, [], places())
+    for (const name of [
+      ".agent-desktop",
+      ".zcompdump",
+      ".zcompdump-host-5.9",
+      ".zcompdump.host.123",
+    ])
+      writeFileSync(join(home, name), "")
+    const made = join(home, ".agent-desktop-notes")
+    writeFileSync(made, "")
+    expect(await check(data, places())).toEqual([`misplaced: ${made}`])
+  })
+
+  describe("systemd links an OS preset made (#2963)", () => {
+    let etc: string
+    const wants = () => join(home, ".config", "systemd", "user", "snap.wants")
+    const os = () => places({ osRoots: [etc] })
+    const link = (target: string, name: string) => symlinkSync(target, join(wants(), name))
+    beforeEach(() => {
+      etc = join(root, "etc")
+      mkdirSync(join(etc, "xdg", "systemd", "user"), { recursive: true })
+      writeFileSync(join(etc, "xdg", "systemd", "user", "a.service"), "")
+    })
+    const seeded = async () => {
+      await seed(data, [], os())
+      mkdirSync(wants(), { recursive: true })
+    }
+
+    test("the snap preset shape raises no finding", async () => {
+      await seeded()
+      link(join(etc, "xdg", "systemd", "user", "a.service"), "a.service")
+      expect(await check(data, os())).toEqual([])
+    })
+
+    test("a link that resolves elsewhere raises one finding", async () => {
+      await seeded()
+      link(join(etc, "xdg", "systemd", "user", "a.service"), "a.service")
+      mkdirSync(join(root, "elsewhere"))
+      writeFileSync(join(root, "elsewhere", "mine.service"), "")
+      link(join(root, "elsewhere", "mine.service"), "mine.service")
+      expect(await check(data, os())).toEqual([`misplaced: ${join(wants(), "mine.service")}`])
+    })
+
+    test("an enabled unit in a .wants folder the record already names raises nothing", async () => {
+      const user = join(home, ".config", "systemd", "user")
+      mkdirSync(join(user, "default.target.wants"), { recursive: true })
+      writeFileSync(join(home, "mine.service"), "")
+      await seed(data, [], os())
+      await addEntries(data, [entry(join(user, "default.target.wants"))])
+      symlinkSync(join(home, "mine.service"), join(user, "default.target.wants", "mine.service"))
+      expect(await check(data, os())).toEqual([])
+    })
+
+    test("a link into the home folder from a new .wants folder raises one finding", async () => {
+      writeFileSync(join(home, "mine.service"), "")
+      await seeded()
+      link(join(home, "mine.service"), "mine.service")
+      expect(await check(data, os())).toEqual([`misplaced: ${join(wants(), "mine.service")}`])
+    })
+
+    test("a file named like a .wants folder raises a finding", async () => {
+      await seed(data, [], os())
+      mkdirSync(join(home, ".config", "systemd", "user"), { recursive: true })
+      writeFileSync(wants(), "")
+      expect(await check(data, os())).toContain(`misplaced: ${wants()}`)
+    })
+
+    test("a user folder below systemd/user is no systemd folder", async () => {
+      await seed(data, [], os())
+      const deep = join(home, ".config", "systemd", "user", "user", "x.wants")
+      mkdirSync(deep, { recursive: true })
+      writeFileSync(join(deep, "mine.service"), "")
+      expect(await check(data, os())).toContain(`misplaced: ${join(home, ".config", "systemd")}`)
+    })
+
+    test("a dangling link raises one finding", async () => {
+      await seeded()
+      link(join(etc, "gone.service"), "gone.service")
+      expect(await check(data, os())).toEqual([`misplaced: ${join(wants(), "gone.service")}`])
+    })
+
+    test("a mixed .wants folder raises a finding for the non-OS entry alone", async () => {
+      await seeded()
+      link(join(etc, "xdg", "systemd", "user", "a.service"), "a.service")
+      writeFileSync(join(wants(), "mine.service"), "")
+      expect(await check(data, os())).toEqual([`misplaced: ${join(wants(), "mine.service")}`])
+    })
+
+    test("a unit file raises one finding", async () => {
+      await seeded()
+      writeFileSync(join(wants(), "mine.service"), "")
+      expect(await check(data, os())).toEqual([`misplaced: ${join(wants(), "mine.service")}`])
+    })
+
+    test("a factory unit in systemd/user keeps its own entry beside OS-made links", async () => {
+      await seeded()
+      link(join(etc, "xdg", "systemd", "user", "a.service"), "a.service")
+      const unit = join(home, ".config", "systemd", "user", "factory.service")
+      writeFileSync(unit, "")
+      expect(await check(data, os())).toEqual(
+        [`misplaced: ${join(home, ".config", "systemd")}`, `misplaced: ${unit}`].sort(),
+      )
+    })
   })
 
   test("a new path inside the factory's homes reads unrecorded, outside them misplaced", async () => {

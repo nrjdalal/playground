@@ -4715,6 +4715,12 @@ var CARVE_OUTS = {
     files: 1,
     folder: "previews",
     name: /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}\.(?:html|pdf|txt)$/
+  },
+  "wa-media": {
+    bytes: LIMITS.bytes,
+    files: 1,
+    folder: "wa/media",
+    name: /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-[0-9a-f]{8}\.[a-z0-9]{1,8}(?:\.wav)?$/
   }
 };
 var SESSION = /^[A-Za-z0-9][A-Za-z0-9-]*$/;
@@ -15885,7 +15891,7 @@ if (false) {}
 
 // scripts/hooks/no-extensions-write.ts
 var WHY_ROOT = "every guard reads its list and policy.json from there, so a session's write would change what a guard allows.";
-var ROUTE2 = `${WHY_ROOT} A guard's setting changes through playground settings set or reset <key> --propose, where ops-wa asks the owner on WhatsApp and writes on their yes. A key ops-wa refuses to propose, a masked one included, goes to the owner as an Inbox guard decision (playground ask new), whose Approve sets or resets it. A guard's list changes only by the owner typing the playground command as a ! command in the dispatcher's terminal window, which runs without hooks: tell your lead, and the dispatcher hands the owner the command. A session writes nothing there by hand.`;
+var ROUTE2 = `${WHY_ROOT} A guard's setting changes through playground settings set or reset <key> --propose, where ops-wa asks the owner on WhatsApp and writes on their yes. A key ops-wa refuses to propose, a masked one included, goes to the owner as an Inbox guard decision (playground ask new), whose Approve sets or resets it. A guard's list changes only by the owner typing the playground command as a ! command in the dispatcher's terminal window, which runs without hooks: tell your lead, and the dispatcher hands the owner the command. A session writes nothing there by hand. When what it names is text of your own script and no file, make the edit with Edit or Write, one real path in each call.`;
 var OWNER_RUNS = new Set(["init", "sync"]);
 var OWNER_RUN = "a step ops-wa runs once the owner says yes";
 var OWNER_RUN_ROUTE = `${WHY_ROOT} Ask for it with playground owner-run ext-init or ext-sync, and --on <peer> for another machine: ops-wa asks the owner on WhatsApp, runs it on their yes and tells them the result. A session runs neither itself and hands the owner no command to type.`;
@@ -19924,28 +19930,45 @@ var optionName = (word) => word.toLowerCase().replace(/[_-]/g, "");
 var turnsOn = (name, inverted) => optionName(name) === (inverted ? "noallexport" : "allexport");
 var holdsName = (word) => /(?<![\w./]|[\w./]-)allexport(?![\w./-])/i.test(word);
 var attached = (word) => !/^[\w-]+$/.test(word) && holdsName(word);
+var keyTurnsOn = (name, value) => value !== "off" && turnsOn(name, false) || value !== "on" && turnsOn(name, true);
+var clusterTurnsOn = (word, next = "") => {
+  const [, sign, rest] = /^([-+])[A-Za-z0-9]*?o(.*)$/.exec(word) ?? [];
+  const names = /^.[A-Za-z0-9]*o$/.test(word) ? [rest, next] : [rest];
+  return !!sign && names.some((name) => turnsOn(name, sign === "+") || attached(name));
+};
 var namesMode = (bare) => {
-  let verb;
-  let sign;
-  for (const word of bare.match(/[^\s;&|()]+|[;&|()]/g) ?? []) {
-    if (/^[;&|()]$/.test(word))
-      verb = sign = undefined;
-    else if (sign) {
-      if (turnsOn(word, sign === "+") || attached(word))
-        return true;
-      sign = undefined;
-    } else if (verb) {
-      if (turnsOn(word, verb === "unsetopt") || attached(word))
-        return true;
-    } else if (word === "setopt" || word === "unsetopt")
-      verb = word;
-    else if (/^[-+][A-Za-z]*o$/.test(word))
-      sign = word[0];
-    else if (word.startsWith("--") && turnsOn(word.slice(2), false))
+  let verbs = [];
+  let spared = false;
+  let off = -1;
+  let list = false;
+  const words = bare.match(/[^\s;&|()]+|[;&|()]/g) ?? [];
+  for (const [k, word] of words.entries()) {
+    if (/^[;&|]$/.test(word))
+      list = false;
+    const keys = word.matchAll(/([\w-]+)\]\+?:{0,2}=(\w*)/g);
+    if ([...keys].some(([, key, value]) => keyTurnsOn(key, value)))
       return true;
+    if (list && keyTurnsOn(word, words[k + 1]))
+      return true;
+    if (/^options\+?=$/.test(word) || word === "options" && words[k - 1] === "-A")
+      list = true;
+    if (verbs.some((verb) => turnsOn(word, verb === "unsetopt") || attached(word)))
+      return true;
+    if (/^[;&|()]$/.test(word)) {
+      verbs = [];
+      spared = false;
+    } else if (word === "setopt" || word === "unsetopt") {
+      verbs.push(word);
+      spared ||= k !== off;
+    } else if (word.startsWith("--") && turnsOn(word.slice(2), false))
+      return true;
+    else if (clusterTurnsOn(word, words[k + 1]))
+      return true;
+    else if (k !== off && /^[-+][A-Za-z]*o$/.test(word))
+      off = k + 1;
     else if (/^SHELLOPTS=/i.test(word) && word.slice(10).split(/[:,]/).some((name) => turnsOn(name, false)))
       return true;
-    else if (holdsName(word))
+    else if (!spared && k !== off && holdsName(word))
       return true;
   }
   return false;
@@ -22791,16 +22814,81 @@ var PR_BODY = spec2(["-b", "--body"], ["-F", "--body-file"], [
   "-T",
   "-t"
 ]);
-var PR_BODIES = new Set(["pr create", "pr edit", "pr new"]);
-var PULL_PATH = /^pulls(?:\/\d+)?\/?$/;
+var PR_BODIES = new Set(["pr create", "pr edit", "pr new", "pr revert"]);
+var NUMBER = `(?:\\d+|[${UNKNOWN}${READ}]+)`;
+var PULL_PATH = new RegExp(`^pulls(?:/${NUMBER})?/?$`);
+var PR_MUTATION = /\b(?:createPullRequest|revertPullRequest|updatePullRequest)\b/;
 var PR_URL2 = /^https?:\/\/[^/]+\/[^/]+\/[^/]+\/(?:issues|pull)\/\d+/i;
 var API_URL = /api\.github\.com\/repos\/([^/\s]+)\/([^/\s]+)\/([^\s?#]+)/i;
 var COMMENT_PATH = /(?:^|\/)(?:comments|replies|reviews)(?:\/|$)/;
 var COMMENT_MUTATION = /\b(?:addComment|addPullRequestReview(?:Comment|Thread|ThreadReply)?|submitPullRequestReview|updateIssueComment|updatePullRequestReview(?:Comment)?)\b/;
 var MCP_COMMENT = /^mcp__.+__(?:add_comment_to_pending_review|add_issue_comment|add_reply_to_pull_request_comment|pull_request_review_write|update_issue_comment)$/;
+var READS4 = ["DELETE", "GET", "HEAD"];
 var BODY_KEY = /body/i;
 var GH3 = /\bgh\b|github/i;
-var MAYBE_COMMENT = /\b(?:api|close|comment|create|edit|new|reopen|review)/i;
+var NODE_ONLY = "a repository named only by a GraphQL node id";
+var GRAPHQL_BODY = /\bbody ?: ?(?:\$ ?(\w+)|"""((?:\\"""|[\s\S])*?)"""|("(?:\\.|[^"\\])*"))/g;
+var GRAPHQL_INPUT = /\binput ?: ?\$ ?(\w+)/g;
+var GRAPHQL_IGNORED = /("""(?:\\"""|[\s\S])*?"""|"(?:\\.|[^"\\])*")|(?:#.*|[\s,\uFEFF])+/g;
+async function prMutationBodies(fields, inputs, env) {
+  const documents = [];
+  const variables = new Map;
+  for (const f of fields) {
+    if (f.key === "query")
+      documents.push((await resolveText(f.text, env)).value);
+    else
+      variables.set(f.key, f.text);
+  }
+  for (const input of inputs) {
+    const text = await resolveText(input, env);
+    let parsed;
+    try {
+      parsed = JSON.parse(text.value);
+    } catch {
+      parsed = undefined;
+    }
+    if (parsed && typeof parsed === "object") {
+      if (typeof parsed.query === "string")
+        documents.push(parsed.query);
+      for (const [k, v] of Object.entries(parsed.variables ?? {}))
+        variables.set(k, { value: typeof v === "string" ? v : JSON.stringify(v) });
+    } else
+      documents.push(text.value);
+  }
+  const found = documents.filter((d) => PR_MUTATION.test(d.replace(GRAPHQL_IGNORED, (_, text) => text ? '""' : " ")));
+  if (found.length === 0)
+    return;
+  const bodies = [];
+  const named = (name) => variables.get(name) ?? unknown(`the GraphQL variable ${name}`);
+  for (const raw of found) {
+    const document = raw.replace(GRAPHQL_IGNORED, (_, text) => text ?? " ");
+    for (const m of document.matchAll(GRAPHQL_BODY)) {
+      if (m[1])
+        bodies.push(named(m[1]));
+      else if (m[2] !== undefined)
+        bodies.push({ value: m[2].trimStart() });
+      else
+        bodies.push(jsonText(m[3]));
+    }
+    for (const m of document.matchAll(GRAPHQL_INPUT)) {
+      const name = m[1] ?? "";
+      const nested = [...variables].filter(([key]) => key.startsWith(`${name}[`));
+      if (nested.length === 0)
+        bodies.push(await bodyOf2(named(name), env));
+      else
+        bodies.push(...nested.filter(([key]) => BODY_KEY.test(key)).map(([, text]) => text));
+    }
+  }
+  return bodies;
+}
+var jsonText = (literal) => {
+  try {
+    return { value: JSON.parse(literal ?? '""') };
+  } catch {
+    return unknown("an inline GraphQL body");
+  }
+};
+var MAYBE_COMMENT = /\b(?:api|close|comment|create|edit|new|reopen|revert|review)/i;
 var COMMENT_CALL = /(?:\b|_)(?:close|comment|reopen|review)(?:\b|_)|\bapi\b[\s\S]*(?:comments|graphql|replies|reviews)/i;
 var comment = async (cmd, { args, first, local, name, xargs }, env) => {
   if (name === "gh")
@@ -22866,22 +22954,28 @@ function altText(value) {
 }
 async function api4(args, cmd, env, local, xargs) {
   const request = await ghApi(args, cmd, env, xargs);
-  if (!request || ["DELETE", "GET", "HEAD"].includes(request.method))
+  if (!request || READS4.includes(request.method))
     return;
   const { endpoint, fields, inputs } = request;
   if (endpoint.value === "graphql") {
     const documents = [...fields.filter((f) => f.key === "query").map((f) => f.text), ...inputs];
     const resolved = await Promise.all(documents.map((d) => resolveText(d, env)));
+    const mutation = await prMutationBodies(fields, inputs, env);
+    if (mutation) {
+      const found = await order("gh api graphql", { guarded: true, label: NODE_ONLY }, mutation, env);
+      if (found)
+        return found;
+    }
     if (!resolved.some((d) => d.unknown || COMMENT_MUTATION.test(d.value)))
       return;
-    return judge9("gh api graphql", { guarded: true, label: "a repository named only by a GraphQL node id" }, [...fields.map((f) => f.text), ...inputs], env, INLINE_QUERY);
+    return judge9("gh api graphql", { guarded: true, label: NODE_ONLY }, [...fields.map((f) => f.text), ...inputs], env, INLINE_QUERY);
   }
   const path = endpoint.value.replace(/^https?:\/\/[^/]+/i, "").replace(/^\/+/, "").replace(/^api\/v3\//, "").split("?")[0];
   const match = /^repos\/([^/]+)\/([^/]+)\/(.+)$/.exec(path);
   const rest = match?.[3] ?? /^repositories\/[^/]+\/(.+)$/.exec(path)?.[1];
   const open = marked(path) || fromXargs(endpoint, xargs);
-  const pull = rest !== undefined && PULL_PATH.test(rest);
-  if (rest !== undefined ? !COMMENT_PATH.test(rest) && !pull && !open : !open)
+  const sets = rest !== undefined && PULL_PATH.test(rest);
+  if (rest !== undefined ? !COMMENT_PATH.test(rest) && !sets && !open : !open)
     return;
   let candidates = [undefined];
   if (match?.[1] === "{owner}")
@@ -22893,7 +22987,12 @@ async function api4(args, cmd, env, local, xargs) {
     ...fields.filter((f) => marked(f.key) || BODY_KEY.test(f.key)).map((f) => f.text),
     ...await Promise.all(inputs.map((i) => bodyOf2(i, env)))
   ];
-  return (pull ? order : judge9)(`gh api ${path.replaceAll(UNKNOWN, "*").replaceAll(READ, "*")}`, decide2(candidates), bodies, env);
+  const what = `gh api ${path.replaceAll(UNKNOWN, "*").replaceAll(READ, "*")}`;
+  const target = decide2(candidates);
+  const word = !sets || marked(rest ?? "") ? await judge9(what, target, bodies, env) : undefined;
+  if (word || !sets)
+    return word;
+  return order(what, target, bodies, env);
 }
 async function bodyOf2(payload, env) {
   const text = await resolveText(payload, env);
@@ -22924,13 +23023,16 @@ async function bodyOf2(payload, env) {
 async function curl3(args, cmd, env) {
   const { flags, positionals } = parseFlags(args, CURL_TAKES);
   const url = curlUrls(flags, positionals).map((u) => API_URL.exec(u.value)).find((m) => m !== null);
-  if (!url || !COMMENT_PATH.test(url[3]))
+  const method = flags.findLast((f) => f.name === "-X" || f.name === "--request")?.value;
+  const read = flags.some((f) => f.name === "-G" || f.name === "--get") || READS4.includes(method?.value.toUpperCase() ?? "");
+  const sets = url !== undefined && !read && PULL_PATH.test(url[3]);
+  if (!url || !(COMMENT_PATH.test(url[3]) || sets))
     return;
   const data = await curlData(flags, cmd, env);
   if (data.length === 0)
     return;
   const owner = marked(url[1]) ? undefined : { owner: url[1], repo: url[2] };
-  return judge9(`curl to api.github.com/repos/${url[1]}/${url[2]}`, decide2([owner]), await Promise.all(data.map((d) => bodyOf2(d, env))), env);
+  return (sets ? order : judge9)(`curl to api.github.com/repos/${url[1]}/${url[2]}`, decide2([owner]), await Promise.all(data.map((d) => bodyOf2(d, env))), env);
 }
 function decide2(candidates) {
   if (candidates.length === 0)

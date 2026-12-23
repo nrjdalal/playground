@@ -13,7 +13,7 @@ const docsConfig = {
         "/docs/install": {
           title: "Install",
           description:
-            "Install Playground on a Mac with one command, and run it again to repair it.",
+            "Install Playground on a Mac, or Linux on arm64, with one command, and run it again to repair it.",
         },
       },
     ],

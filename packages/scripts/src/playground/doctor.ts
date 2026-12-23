@@ -84,6 +84,15 @@ const TOOLS: [string, boolean, Fix, string][] = [
     "the ops jobs",
   ],
   [
+    "ffmpeg",
+    false,
+    {
+      darwin: "brew install ffmpeg",
+      linux: "your distro's ffmpeg package, such as sudo apt install ffmpeg",
+    },
+    "WhatsApp voice notes and videos as text",
+  ],
+  [
     "uv",
     false,
     { darwin: "brew install uv", linux: "curl -LsSf https://astral.sh/uv/install.sh | sh" },
@@ -93,9 +102,9 @@ const TOOLS: [string, boolean, Fix, string][] = [
     "whisper-cli",
     false,
     {
-      darwin: "brew install whisper-cpp ffmpeg, and a model at <data>/wa/whisper-model.bin",
+      darwin: "brew install whisper-cpp, and a model at <data>/wa/whisper-model.bin",
       linux:
-        "build whisper.cpp from https://github.com/ggml-org/whisper.cpp, your distro's ffmpeg package, and a model at <data>/wa/whisper-model.bin",
+        "build whisper.cpp from https://github.com/ggml-org/whisper.cpp, and a model at <data>/wa/whisper-model.bin",
     },
     "WhatsApp voice notes and videos as text",
   ],

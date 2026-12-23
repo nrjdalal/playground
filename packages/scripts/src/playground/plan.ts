@@ -30,6 +30,14 @@ playground dispatcher [--harness claude-code|codex] [--brief <file>]
                       start the dispatcher in a herdr workspace of its own, on the harness --harness names (spawn.sh --harness, the Dashboard's Start passing harness.alpha), its brief copied from scripts/briefs/dispatcher.md into the data folder as brief-<dispatcher>.md when missing (playground update keeps an unedited copy on the template, and an edited one stays), or the data folder's <file> (a handoff Switch wrote): exit 0 started, 3 already running, 1 refused with spawn.sh's reason
 playground planner | builder | ops | optimizer
                       start that manager as playground dispatcher starts the dispatcher, its brief from scripts/briefs/<manager>.md; the dispatcher runs it the first time it routes work there, and the optimizer at its own start
+playground plan add <lane> <id> --title <title> --outcome <line> [--rank <n>]
+                      add an item to a lane of the data folder's bundles/plan.json, at its end or at place --rank, --outcome being the plain-words line the owner reads; each plan verb takes a lock, keeps the file before it as plan.json.bak, stamps the time, and refuses an unknown lane or id and any item the Dashboard would refuse
+playground plan move <id> <lane>
+                      move an item to the end of that lane
+playground plan claim <id> <session>
+                      mark an item in flight under that session, from now
+playground plan done <id>
+                      mark an item done, from now, and take it out of the in-flight list
 playground status     one line each for the Dashboard, the follower, each dispatcher, GLM and each herdr server
 playground sweep <lead>
                       what changed since that lead's last sweep (alerts, the merge queue, load5 crossing 15, the single-slot flag, its rows' passed ETAs, its parked rows' closed or unreadable holds, and for the builder a missing or stale merge queue), or quiet
@@ -109,8 +117,8 @@ playground add [--kind worker|runner] [<name>] [--title "<title>"] [--brief <fil
                       start a worker (or a runner) through spawn.sh, under the name given or one bun run name picks, on handoffs/new-worker.md by default, a worker in a worktree of its own it cuts first, <main checkout>/.claude/worktrees/<name> on a new branch <name> from origin's canary, with its .env; a worker needs --title, a plain title of up to 40 characters, and a runner takes its name and no --title; --account names the Claude login, which a worker needs while usage.accounts lists a Claude account
 playground add --dispatcher --backend glm
                       start a second dispatcher on GLM
-playground alerts-wait <name>
-                      for a manager's background task, or a session on another machine's: wait for the next outbox line addressed to <name>, a stuck alert first, else any job's line such as a heads-up or a playground send from the other machine, led by [ops-peer] and its sender's name, print it and exit, so it wakes without waiting on the relay
+playground alerts-wait <name> [--quiet <pattern>]
+                      for a manager's background task, or a session on another machine's: wait for the next outbox line addressed to <name>, a stuck alert first, else any job's line such as a heads-up or a playground send from the other machine, led by [ops-peer] and its sender's name, print it and exit, so it wakes without waiting on the relay; --quiet <pattern> logs each line it matches to ops/log/alerts-quiet.log and waits on, but never a line a manager must act on
 playground ci-wait <pr> [--repo <owner/name>]
                       wait on a PR's CI, as a background task: poll its head over REST every 5 minutes until the two required checks (Audit, Lint, and Build and test) exist there and have concluded, then print each conclusion and exit 0 when all passed, else 1; a required check whose workflow (auto-check-build, auto-test) the repo lacks is skipped with a line naming it, and a repo with neither exits 1; a rate limit waits for its reset, a head that moves is waited on afresh, a check whose workflow run ended without creating it exits 1 with its rerun, a PR that conflicts with its base exits 1 at once naming the merge it needs (no CI runs on one), and a PR or repo GitHub does not know, or a refused login, exits 2; --repo is the factory's own repo when left out
 playground owner-run ext-init|ext-sync [--on <peer>]
@@ -202,6 +210,10 @@ export const WORDS: Record<string, number | "rest"> = {
   "owner-run": 1,
   page: 1,
   picker: "rest",
+  "plan add": 2,
+  "plan claim": 2,
+  "plan done": 1,
+  "plan move": 2,
   planner: 0,
   priority: 0,
   "priority off": 1,
@@ -267,9 +279,9 @@ export const extraWordRefusal = ([command, ...rest]: string[]): string | null =>
   if (command === "sweep")
     return rest.length === 1 ? null : "usage: playground sweep <lead> (builder or ops)"
   if (command === "alerts-wait")
-    return rest.length === 1
+    return rest.length === 1 || (rest.length === 3 && rest[1] === "--quiet")
       ? null
-      : "usage: playground alerts-wait <name> (your own session's name)"
+      : "usage: playground alerts-wait <name> [--quiet <pattern>] (your own session's name)"
   if (command === "owner-run")
     return rest.length === 1 || (rest.length === 3 && rest[1] === "--on")
       ? null
