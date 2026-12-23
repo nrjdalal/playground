@@ -19,7 +19,7 @@ import {
   watchServer,
 } from "./model"
 import { peerOf } from "./peer"
-import { hereUrl, thisMachine } from "./state"
+import { hereUrl, modelServers, thisMachine } from "./state"
 
 // The live seams of playground model use and the keep beat: the settings, this machine and the peer from the Dashboard's .env, commands through ops-job's run, and the machine record here and on the peer.
 
@@ -113,7 +113,18 @@ const depsFor = async (
 export const MODEL_USAGE =
   "usage: playground model use <name> [--machine <name>] | record <name> --port <port> --max-sessions <n>"
 
-// playground model use <name> [--machine <name>]: the machine named, else the one that keeps that model (localModels.hereModel here), else the peer; playground model record <name> --port <port> --max-sessions <n>: a server started by hand on this machine (recordServer).
+// The machine model use goes to with no --machine: this one for the model it keeps, the peer (blank) for the one the peer keeps, else this one for a name recorded here, else the peer.
+export const machineFor = async (
+  data: string,
+  name: string,
+  { hereModel, peerModel }: { hereModel: string; peerModel: string },
+) => {
+  if (name === hereModel) return thisMachine()
+  if (name === peerModel) return ""
+  return (await modelServers(data, thisMachine()))[name] ? thisMachine() : ""
+}
+
+// playground model use <name> [--machine <name>]: the machine named, else the one machineFor picks; playground model record <name> --port <port> --max-sessions <n>: a server started by hand on this machine (recordServer).
 export const runModel = async (words: string[]): Promise<number> => {
   if (words[0] === "record") {
     const [, name, portFlag, port, sessionsFlag, sessions, ...extra] = words
@@ -139,7 +150,7 @@ export const runModel = async (words: string[]): Promise<number> => {
     console.error(MODEL_USAGE)
     return 2
   }
-  const machine = named ?? (name === settingsOf(dataDir()).hereModel ? thisMachine() : "")
+  const machine = named ?? (await machineFor(dataDir(), name, settingsOf(dataDir())))
   const deps = await depsFor(
     dataDir(),
     machine === thisMachine() ? { here: true } : { peer: machine },

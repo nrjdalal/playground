@@ -320,7 +320,8 @@ Every Ops sweep runs `python3 -I <main checkout>/scripts/ops/up.py --sessions`, 
 the session writes a handoff ([Write a handoff](SESSIONS.md#write-a-handoff), `~/.playground/handoffs/<name>.md`), its pane closes ([End](SESSIONS.md#end)), and a spawn under the same name ([Spawn](SESSIONS.md#spawn)) briefs the respawned session with the handoff (a worker's holds its `Class:` line), which the respawned-session row of ROSTER.md records.
 A resume's `<dir>` is a folder Claude Code already trusts (the Playground checkout or a worktree under it), never a scratchpad or /tmp path.
 In a folder it has never trusted, the session stops on the folder-trust dialog, which no session may approve, and `ListAgents` never lists it.
-A resumed session, a checker included, runs in the worktree or clone it ran in: spawn.sh resume refuses to move a session into the main checkout unless it started there, and refuses a removed folder, naming its branch and, for a the dispatcher worktree, the `git worktree add` line that brings it back.
+A resumed session, a checker included, runs in the worktree or clone it ran in: when its record names the main checkout and EnterWorktree moved its transcript to a worktree under `.claude/worktrees/` that still stands, spawn.sh resume brings it back in that worktree.
+It refuses that while another live session runs in the worktree, refuses to move any other session into the main checkout unless it started there, and refuses a removed folder, naming its branch and, for a worktree of the main checkout, the `git worktree add` line that brings it back.
 
 ## --sandbox
 
