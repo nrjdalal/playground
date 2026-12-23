@@ -5412,6 +5412,13 @@ async function input(name, kind, deadline = DEADLINE) {
   console.error(`${name} hook: the call's input did not arrive by its deadline, about ${deadline / 1000} s, inside the runner's 15 s timeout, so the call is refused; report it to your lead.`);
   process.exit(2);
 }
+function unreadText(raw) {
+  let command;
+  try {
+    command = JSON.parse(raw)?.tool_input?.command;
+  } catch {}
+  return (typeof command === "string" ? command : raw).replace(/["'\\]/g, "");
+}
 
 // scripts/hooks/role.ts
 import { readFileSync as readFileSync2 } from "fs";
@@ -10844,8 +10851,10 @@ var DB_CLIENTS = new Set([
   "psql",
   "redis-cli"
 ]);
+var CLIENT_NAMES = [...DB_CLIENTS, "pg_\\w+"].join("|");
+var DB_CALL = new RegExp(`\\b(?:${CLIENT_NAMES})\\b`, "i");
 var dbClient = (name) => DB_CLIENTS.has(name) || /^pg_\w+$/.test(name);
-var RUNNER_CALL = new RegExp(`\\b(?:${["bash", "bun", "bunx", "cd", "deno", "node", "npm", "npx", "pnpm", "pushd", "sh", "tsx", "yarn", "zsh", ...DB_CLIENTS, "pg_\\w+"].join("|")})\\b|/`, "i");
+var RUNNER_CALL = new RegExp(`\\b(?:${["bash", "bun", "bunx", "cd", "deno", "node", "npm", "npx", "pnpm", "pushd", "sh", "tsx", "yarn", "zsh", CLIENT_NAMES].join("|")})\\b|/`, "i");
 var pgClient = (name) => name === "pgbench" || name === "pgcli" || name === "psql" || name.startsWith("pg_");
 var mysqlClient = (name) => name === "mycli" || name === "mysql" || name === "mysqldump";
 var mongoClient = (name) => name === "mongo" || name === "mongosh";
@@ -11239,15 +11248,15 @@ async function inspect(raw, environment, load5, limit) {
     throw error;
   }
 }
-var mayRefuse = (text, load5, limit) => GIT_CALL.test(text) || ORG_CALL.test(text) || load5 > limit && BUSY_RUN.test(text);
+var mayRefuse = (text, load5, limit) => GIT_CALL.test(text) || ORG_CALL.test(text) || DB_CALL.test(text) || load5 > limit && BUSY_RUN.test(text);
 async function check(raw, environment = process.env, load5 = currentLoad5()) {
   const limit = await loadLimit(environment);
   try {
     return await withLiveBudget(() => inspect(raw, environment, load5, limit));
   } catch (error) {
-    if (!mayRefuse(raw, load5, limit))
+    if (![raw, unreadText(raw)].some((text) => mayRefuse(text, load5, limit)))
       return;
-    return `no-glm-heavy-path hook could not read this call (${error}), which reads as a git commit or push, an org tool, or an install or clone on a busy machine, from a GLM session, so it refuses it, as the glm rule (playground rules glm) asks of an org tool it cannot read. Run it as one plain command, or report to your lead.`;
+    return `no-glm-heavy-path hook could not read this call (${error}), which reads as a git commit or push, an org tool, a database client, or an install or clone on a busy machine, from a GLM session, so it refuses it, as the glm rule (playground rules glm) asks of an org tool it cannot read. Run it as one plain command, or report to your lead.`;
   }
 }
 async function refusal(raw, environment = process.env, load5 = currentLoad5()) {

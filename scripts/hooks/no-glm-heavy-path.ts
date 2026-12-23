@@ -24,7 +24,7 @@ import { readPin } from "../../packages/settings/src/harnesses"
 import { readPolicy } from "../../packages/settings/src/rendered"
 import { ruleSettings } from "../../packages/settings/src/rules"
 import { implicitRepos, type Repo, remotes, repoOf } from "./github"
-import { input } from "./input"
+import { input, unreadText } from "./input"
 import { headless } from "./no-headless-login"
 import { fromFactory, registryName, sessionOf } from "./role"
 import {
@@ -1340,10 +1340,12 @@ const DB_CLIENTS = new Set([
   "psql",
   "redis-cli",
 ])
+const CLIENT_NAMES = [...DB_CLIENTS, "pg_\\w+"].join("|")
+const DB_CALL = new RegExp(`\\b(?:${CLIENT_NAMES})\\b`, "i")
 const dbClient = (name: string) => DB_CLIENTS.has(name) || /^pg_\w+$/.test(name)
 // a runner, a path, a cd or a database client, any of which may run an org script, read an org's checkout or reach a database, which their rules read once the call parses; its clients are DB_CLIENTS and every pg_ program, so the prefilter reads each client dbCall does
 const RUNNER_CALL = new RegExp(
-  `\\b(?:${["bash", "bun", "bunx", "cd", "deno", "node", "npm", "npx", "pnpm", "pushd", "sh", "tsx", "yarn", "zsh", ...DB_CLIENTS, "pg_\\w+"].join("|")})\\b|/`,
+  `\\b(?:${["bash", "bun", "bunx", "cd", "deno", "node", "npm", "npx", "pnpm", "pushd", "sh", "tsx", "yarn", "zsh", CLIENT_NAMES].join("|")})\\b|/`,
   "i",
 )
 const pgClient = (name: string) =>
@@ -1827,9 +1829,12 @@ async function inspect(
   }
 }
 
-// Whether a call may be one the hook refuses: a git commit or push, an org tool, or on a busy machine an install or clone.
+// Whether a call may be one the hook refuses: a git commit or push, an org tool, a database client, or on a busy machine an install or clone.
 const mayRefuse = (text: string, load5: number, limit: number) =>
-  GIT_CALL.test(text) || ORG_CALL.test(text) || (load5 > limit && BUSY_RUN.test(text))
+  GIT_CALL.test(text) ||
+  ORG_CALL.test(text) ||
+  DB_CALL.test(text) ||
+  (load5 > limit && BUSY_RUN.test(text))
 
 // Fails closed only on a call that reads as one it refuses: an error on any other call lets it run, so a parser bug never freezes a GLM worker.
 export async function check(
@@ -1841,8 +1846,8 @@ export async function check(
   try {
     return await withLiveBudget(() => inspect(raw, environment, load5, limit))
   } catch (error) {
-    if (!mayRefuse(raw, load5, limit)) return
-    return `no-glm-heavy-path hook could not read this call (${error}), which reads as a git commit or push, an org tool, or an install or clone on a busy machine, from a GLM session, so it refuses it, as the glm rule (playground rules glm) asks of an org tool it cannot read. Run it as one plain command, or report to your lead.`
+    if (![raw, unreadText(raw)].some((text) => mayRefuse(text, load5, limit))) return
+    return `no-glm-heavy-path hook could not read this call (${error}), which reads as a git commit or push, an org tool, a database client, or an install or clone on a busy machine, from a GLM session, so it refuses it, as the glm rule (playground rules glm) asks of an org tool it cannot read. Run it as one plain command, or report to your lead.`
   }
 }
 
