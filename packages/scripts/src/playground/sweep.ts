@@ -4,6 +4,7 @@ import { join } from "node:path"
 
 import { dispatcherOf, isManagerKind, kindOf, managerOf } from "@packages/config/kinds"
 
+import STATUSES from "../../../../scripts/roster-statuses.json"
 import { ghRead, isUnreachable, type Unreachable } from "../gh-read"
 import { leadOf } from "../ops-tick/tick"
 import { writeAtomic } from "../write-atomic"
@@ -69,6 +70,7 @@ type Row = {
   lead?: unknown
   name?: unknown
   pr?: unknown
+  reportsTo?: unknown
   status?: unknown
   task?: unknown
   worker?: unknown
@@ -221,16 +223,28 @@ function sweep(
   }
 }
 
-// The lead a row reports to: its own lead=, else every probe's is ops' and a manager kind's its seat holder, else the dispatcher.
+// The leads a sweep serves: whoever holds the builder's and ops' seats in the roster.
+const leadsOf = (roster: unknown): string[] =>
+  (["builder", "ops"] as const).map((kind) => managerOf(listOf(roster, "agents"), kind))
+
+// The lead a row reports to: its own lead=, else a worker's live reportsTo that runs a sweep, else every probe's is ops' and a manager kind's its seat holder, else the dispatcher.
 const ownerOf = (agents: Row[], row: Row): string => {
   const name = row.name as string
   const kind = kindOf(name, row.kind) === "probe" ? "ops" : leadOf(name, row.worker, row.kind)
   if (typeof row.lead === "string") return row.lead
+  const to = row.reportsTo
+  const boss = typeof to === "string" ? agents.find((each) => each.name === to) : undefined
+  if (
+    kindOf(name, row.kind) === "worker" &&
+    STATUSES.live.includes(String(boss?.status)) &&
+    leadsOf({ agents }).includes(String(boss?.name))
+  )
+    return String(boss?.name)
   return isManagerKind(kind) ? managerOf(agents, kind) : dispatcherOf(agents, 1)
 }
 
-// A hold the sweep reads: an issue or PR (#<n>) or an Inbox item (#i<n>); a decision (d-<n>) never closes, so its row is caught by its ETA alone.
-const HELD_ON = /^#i?\d+$/
+// A hold the sweep reads: an issue or PR (#<n> in the factory's repo, or owner/repo#<n>) or an Inbox item (#i<n>); a decision (d-<n>) never closes, so its row is caught by its ETA alone.
+const HELD_ON = /^(?:#i?\d+|[\w.-]+\/[\w.-]+#\d+)$/
 
 // The hold a parked row names that the sweep reads, else null.
 const readableHold = (row: Row): string | null =>
@@ -262,7 +276,7 @@ export const inboxHold = (item: {
   return closed && !ownerDone ? "closed" : "open"
 }
 
-// Reads each hold on this machine: an issue or PR through ghRead in factory.repo, unreachable when ghRead skips or stops gh, an Inbox item through bun run ask get in the Dashboard's checkout, which holds the Inbox's database; null when neither reads.
+// Reads each hold on this machine: an issue or PR through ghRead, a bare #<n> in factory.repo and owner/repo#<n> in its own repo, unreachable when ghRead skips or stops gh, an Inbox item through bun run ask get in the Dashboard's checkout, which holds the Inbox's database; null when neither reads.
 export const readHold =
   (repo: string, factory: string) =>
   async (hold: string): Promise<HoldState | Unreachable> => {
@@ -279,7 +293,13 @@ export const readHold =
         if (run.exitCode !== 0) return null
         return inboxHold(JSON.parse(out.slice(out.indexOf("{"))))
       }
-      const run = ghRead(["api", `repos/${factory}/issues/${hold.slice(1)}`, "--jq", ".state"])
+      const at = hold.indexOf("#")
+      const run = ghRead([
+        "api",
+        `repos/${at > 0 ? hold.slice(0, at) : factory}/issues/${hold.slice(at + 1)}`,
+        "--jq",
+        ".state",
+      ])
       if (isUnreachable(run)) return run
       const state = run.out.trim()
       return run.code === 0 && (state === "open" || state === "closed") ? state : null
@@ -287,10 +307,6 @@ export const readHold =
       return null
     }
   }
-
-// The leads a sweep serves: whoever holds the builder's and ops' seats in the roster.
-const leadsOf = (roster: unknown): string[] =>
-  (["builder", "ops"] as const).map((kind) => managerOf(listOf(roster, "agents"), kind))
 
 // A cursor file of another shape counts as no cursor, so the sweep after it starts afresh.
 const isState = (value: unknown): SweepState | null => {

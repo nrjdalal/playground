@@ -5,7 +5,6 @@ import { join } from "node:path"
 
 import { inboxInputSchema } from "../../api/hono/src/lib/dashboard/inbox"
 import { dataDir } from "../../packages/env/src/data-dir"
-import { reposOf } from "../../packages/scripts/src/trace-count/kinds"
 import { GUARDS } from "../../scripts/hooks/guards"
 import { mainCheckout } from "../../scripts/hooks/no-main-checkout"
 import {
@@ -24,17 +23,13 @@ import {
   run,
   UNTYPED,
 } from "../../scripts/shell-pane"
-import { originCheckout } from "../machine"
+import { stubRepos } from "../machine"
 import { ALLOWED, type Paths, REFUSED_FORMS } from "./hooks/fixtures/refused-forms"
 import { storeWith } from "./hooks/render-set"
 import { git } from "./hooks/scratch-git"
 
 const CHECKOUT = join(import.meta.dir, "..", "..")
-// A stub origin list, the same on every machine, so the guard rows name a made-up repo, not the running checkout's, which a clone with none lacks.
-const REPOS = reposOf(
-  { schemaVersion: 1, values: {} },
-  originCheckout(mkdtempSync(join(tmpdir(), "pg-2616-origin")), "example-owner/example-repo"),
-)
+const REPOS = stubRepos()
 // The pane's folder: a worktree of the main checkout the guards read, as a session's pane opens in its own worktree, here or on CI's checkout.
 const MAIN = mainCheckout(CHECKOUT)
 const WORKTREE = join(MAIN, ".claude", "worktrees", "shell-pane-test")
@@ -911,8 +906,4 @@ describe("open and close", () => {
       "herdr pane get: not_found",
     )
   })
-})
-
-test("the repo list its origin rows read names the stub repo, so a clone with no origin still checks them", () => {
-  expect(REPOS.public).toEqual(["example-owner/example-repo"])
 })

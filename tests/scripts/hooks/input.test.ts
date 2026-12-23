@@ -34,6 +34,7 @@ const GUARDS = [
   "no-raw-spawn",
   "no-raw-wa",
   "no-release-comment",
+  "no-snapshot-cron",
   "no-stash",
   "no-unslotted-run",
 ]

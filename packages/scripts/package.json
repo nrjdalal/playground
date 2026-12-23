@@ -8,8 +8,8 @@
   "type": "module",
   "exports": {
     "./gh-read": "./src/gh-read.ts",
-    "./local-model": "./src/local-model/state.ts",
     "./local-model/model": "./src/local-model/model.ts",
+    "./local-model/state": "./src/local-model/state.ts",
     "./machine-record/record": "./src/machine-record/record.ts",
     "./ops-machine/readings": "./src/ops-machine/readings.ts",
     "./ops-wa/chat": "./src/ops-wa/chat.ts",
@@ -18,7 +18,7 @@
     "./orphan-reapers": "./src/orphan-reapers.ts"
   },
   "scripts": {
-    "check-types": "tsc --noEmit"
+    "check-types": "bun check --no-pretty"
   },
   "devDependencies": {
     "@packages/config": "workspace:*",

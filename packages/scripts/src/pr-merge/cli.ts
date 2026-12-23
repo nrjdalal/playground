@@ -16,7 +16,9 @@ at that head and the head is up to date with canary:
                 "<owner>/<name>#*" line holds every PR on that repo, and a "*" line, until
                 it lapses (bun run ship:freeze), or a file that does not read, holds
                 every PR, as does, for a PR on factory.repo, the ship marker on GitHub
-                while it stands, or a read of it that fails for any reason but a 404
+                while it stands; bun run pr:hold holds a PR of factory.repo, or every one
+                but those it names, on every machine; a read of any of these that fails for
+                any reason but a 404 holds too
   base          it merges into canary
   code          this checkout's pr-merge code, verdicts.ts and the new-user gate's paths.ts,
                 uncommitted edits included, match origin/canary's, so a checkout behind
@@ -42,6 +44,9 @@ at that head and the head is up to date with canary:
                 each such path: Reviewed check change: <path>
   tester        on a diff under web/next/: ## TesterBot (or ## Tester) · PASS at <sha7>,
                 at the head
+  preview       on a visible diff under web/next/: the owner's yes on the Inbox card the body
+                names, UI preview at <sha>: Inbox <id>, or UI preview at <sha>: no visible
+                change with a tester's PASS at the head that says the same
   new-user      on an installer or first-run diff (NEW_USER_PATHS): ## NewUserGate · PASS
                 at <sha7>, at the head
   types         last, inside the merge lock: the tree the squash makes type-checks by CI's own

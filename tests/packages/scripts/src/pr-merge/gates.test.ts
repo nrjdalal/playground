@@ -415,7 +415,11 @@ describe("the new-user gate holds an installer or first-run diff for the gate's 
     ["an INCONCLUSIVE at the head", [review(), ran("INCONCLUSIVE", HEAD, "6 of 7 passed")]],
     [
       "a run the load held, after a PASS at the head",
-      [review(), ran("PASS"), ran("INCONCLUSIVE", HEAD, "load 15.80 is still at or over the line")],
+      [
+        review(),
+        ran("PASS"),
+        ran("INCONCLUSIVE", HEAD, "load 25.80 is still over the refuse line 25"),
+      ],
     ],
     ["a PASS at an older head", [review(), ran("PASS", OLD)]],
     ["a PASS by anyone else", [review(), said(ran("PASS").body, "someone-else")]],
@@ -432,7 +436,7 @@ describe("the new-user gate holds an installer or first-run diff for the gate's 
 
   test("its refusal names the matched files and the run that posts the verdict", () => {
     expect(gate({ files })?.detail).toBe(
-      "install.sh waits for the new-user gate: missing ## NewUserGate · PASS at 69a6a4c from acme; run ~/.playground/ops/run-slot.sh <your name> -- bun run gate:new-user 69a6a4c5e6caf46c4abda6a89de4ce6f3b309e88 --pr 7",
+      "install.sh waits for the new-user gate: missing ## NewUserGate · PASS at 69a6a4c from acme; run bun run gate:new-user 69a6a4c5e6caf46c4abda6a89de4ce6f3b309e88 --pr 7 --slot <your name>",
     )
   })
 
@@ -542,8 +546,11 @@ describe("the checks gate holds a PR that changes a check judging it for its 5/5
   })
 
   test.each([
+    "api/hono/src/lib/dashboard/approved-words.ts",
     "packages/config/src/verdicts.ts",
+    "packages/scripts/src/ext-merge/owner.ts",
     "packages/scripts/src/new-user-gate/paths.ts",
+    "packages/settings/src/guard-keys.ts",
     ".github/actions/install-zsh/action.yml",
     "tests/scripts/hooks/fixtures/refused-forms.ts",
     "tests/scripts/hooks/refused-forms/harness.ts",

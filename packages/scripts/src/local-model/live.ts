@@ -1,7 +1,6 @@
 import { homedir } from "node:os"
 import { join } from "node:path"
 
-import { LOCAL_URL } from "@packages/config/console"
 import { cloneOf } from "@packages/config/org"
 import { dataDir } from "@packages/env/data-dir"
 import { localModelSettings, readPolicyOrDefaults } from "@packages/settings"
@@ -10,9 +9,9 @@ import { addEntries, peerRecordArgv } from "../machine-record/record"
 import { mainCheckout } from "../main-checkout"
 import { REPO, run } from "../ops-job/job"
 import { dashboardCheckout } from "../playground/probe"
-import { FIXED, keepUp, type Machine, type ModelDeps, useModel } from "./model"
+import { FIXED, keepUp, type Machine, type ModelDeps, recordServer, useModel } from "./model"
 import { peerOf } from "./peer"
-import { thisMachine } from "./state"
+import { hereUrl, thisMachine } from "./state"
 
 // The live seams of playground model use and the keep beat: the settings, this machine and the peer from the Dashboard's .env, commands through ops-job's run, and the machine record here and on the peer.
 
@@ -103,10 +102,25 @@ const depsFor = async (
   }
 }
 
-export const MODEL_USAGE = "usage: playground model use <name> [--machine <name>]"
+export const MODEL_USAGE =
+  "usage: playground model use <name> [--machine <name>] | record <name> --port <port> --max-sessions <n>"
 
-// playground model use <name> [--machine <name>]: the machine named, else the one that keeps that model (localModels.hereModel here), else the peer.
+// playground model use <name> [--machine <name>]: the machine named, else the one that keeps that model (localModels.hereModel here), else the peer; playground model record <name> --port <port> --max-sessions <n>: a server started by hand on this machine (recordServer).
 export const runModel = async (words: string[]): Promise<number> => {
+  if (words[0] === "record") {
+    const [, name, portFlag, port, sessionsFlag, sessions, ...extra] = words
+    if (!name || portFlag !== "--port" || sessionsFlag !== "--max-sessions" || extra.length) {
+      console.error(MODEL_USAGE)
+      return 2
+    }
+    const result = await recordServer(name, Number(port), Number(sessions), {
+      data: dataDir(),
+      machine: thisMachine(),
+      now: () => new Date(),
+    })
+    ;(result.code === 0 ? console.log : console.error)(result.line)
+    return result.code
+  }
   const [verb, name, flag, named, ...extra] = words
   if (
     verb !== "use" ||
@@ -149,10 +163,12 @@ export const keepBeat = async (data: string): Promise<string[]> => {
   return lines
 }
 
-// The local model's current /metrics, read at LOCAL_URL, where every local session reaches it with or without a model record, so a session's stuck read can skip a session the model still serves; null when the read fails or its status is not 200.
-export const readModelMetrics = async (url = LOCAL_URL): Promise<string | null> => {
+// A local model's current /metrics, this machine's own with no url given (hereUrl), so a session's stuck read can skip a session the model still serves; null when the read fails, the state's included, or its status is not 200.
+export const readModelMetrics = async (url?: string): Promise<string | null> => {
   try {
-    const res = await fetch(`${url}/metrics`, { signal: AbortSignal.timeout(5_000) })
+    const res = await fetch(`${url ?? (await hereUrl(dataDir()))}/metrics`, {
+      signal: AbortSignal.timeout(5_000),
+    })
     return res.status === 200 ? await res.text() : null
   } catch {
     return null

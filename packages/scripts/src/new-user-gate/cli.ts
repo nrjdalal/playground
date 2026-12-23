@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // The new-user gate: a fresh scratch HOME installs Playground at a given sha the way `curl | bash` does, then each step a new user meets is checked in turn, printed PASS, FAIL or INCONCLUSIVE and screenshotted; it exits 1 when any step does not pass, and 3 with no box made when this machine's load stays over the refuse line (afterRoom).
-// Usage: bun run gate:new-user <tag|sha> [--box <parent dir>] [--keep] [--pr <n>], or --clean <box> for the files a --keep run left, its processes stopped; one run holds the box port at a time (lock.ts), a second waiting for it; --pr posts the run's verdict on PR n, which pr-merge's new-user gate reads. The box (makeBox's /tmp/pg-gate-<sha7>-<random> unless --box names its folder, short since herdr's socket path must fit 104 bytes) holds the HOME, the stand-ins, a bare source repo and the screenshots.
+// Usage: bun run gate:new-user <tag|sha> [--box <parent dir>] [--keep] [--pr <n>] [--slot <name>], or --clean <box> for the files a --keep run left, its processes stopped; one run holds the box port at a time (lock.ts), a second waiting for it; --pr posts the run's verdict on PR n, which pr-merge's new-user gate reads; --slot waits for the load first and then runs the box in a run slot taken as <name> (gated). The box (makeBox's /tmp/pg-gate-<sha7>-<random> unless --box names its folder, short since herdr's socket path must fit 104 bytes) holds the HOME, the stand-ins, a bare source repo and the screenshots.
 import {
   chmodSync,
   existsSync,
@@ -23,6 +23,21 @@ import { procSource, type SysctlName, sysctlOf } from "../ops-machine/readings"
 import { gateLine, type GateWord } from "../pr-merge/ship-lines"
 import { BOX_LABEL } from "./docker"
 import { withGateLock } from "./lock"
+import {
+  alphaChange,
+  type AlphaReading,
+  CouldNotAct,
+  followsChange,
+  type FollowsReading,
+  installChange,
+  type InstallReading,
+  type Proof,
+  prove,
+  routeChange,
+  scriptsChange,
+  type ScriptsReading,
+  usageChange,
+} from "./proof"
 import { stubs, usageReading } from "./stubs"
 
 const REPO = resolve(import.meta.dir, "../../../..")
@@ -33,14 +48,33 @@ const ROUTE_WAIT_MS = 180_000
 const SCRIPTS_WAIT_MS = 150_000
 const USAGE_WAIT_MS = 60_000
 const ROOM_WAIT_MS = 600_000
-// The refuse line, as a share of the cores: runs that started past the wait line and under this one passed every step, so only a load over it means the run would measure this machine.
+// The refuse line, as a share of the cores: the ship runs measured between the wait line and this one passed every step, so only a load over it means the run would measure this machine.
 const REFUSE_SHARE = 1.25
-// The exit of a run the load held, apart from a failed step's 1 and a run that could not start's 2.
+// How long step 3 waits for the page to show first run or Alpha, past the spinner it opens on.
+const FIRST_RUN_WAIT_MS = 60_000
+// The waits steps 5 to 7 add for their own actions: up.py's pass, a job to stop, one to beat again, its red row to show, and the supervisor's 30s look at main.
+const UP_WAIT_MS = 45_000
+// up.py's START_WINDOW, 10s, and a second over: it keeps a start this recent as another pass's, so an ask inside it can start nothing.
+const START_WINDOW_MS = 11_000
+const STOP_WAIT_MS = 10_000
+const BEAT_WAIT_MS = 45_000
+const RED_WAIT_MS = 45_000
+const MOVE_WAIT_MS = 75_000
+// The job steps 5 and 6 restart, by its name in jobs.json and its row's under Scripts.
+const USAGE_JOB = "ops-usage"
+const USAGE_SCRIPT = "Claude usage readings"
+// The 5-hour window's used percent step 5 writes over usageReading's.
+const NEW_FIVE_HOUR = 37
+// The exit of a run the load held, apart from a failed step's or spawn's 1 and a refused run's 2 (its usage, its start inside run-slot, its missing zsh, its sha, its checkout, its stand-ins or the lock).
 export const LOAD_EXIT = 3
+// The exit of the copy in a slot that found another gate run's lock held, so the run that started it waits for that lock outside again.
+export const LOCK_EXIT = 4
+// Set by a run on the copy of itself it starts through run-slot, and by nothing else, so a run someone starts inside run-slot is told apart from it.
+const COPY_ENV = "PLAYGROUND_GATE_COPY"
 // The box's PLAYGROUND_LOAD_MULT: the gate checks what a new user meets on a quiet Mac, so spawn.sh's load gate in the box allows this many times the cores and the host's other sessions never hold a start; its memory and usage gates stay as they are.
 export const BOX_LOAD_MULT = 10
 
-// A step is inconclusive when it failed while spawn.sh's capacity gate refused a start, since that gate reads this Mac, not the build.
+// A step is inconclusive when it failed while spawn.sh's capacity gate refused a start, or when its own action could not run with the load over the refuse line, since each reads this machine, not the build.
 export type Step = {
   detail: string
   inconclusive?: boolean
@@ -140,6 +174,13 @@ export const usageWords = (text: string): string | null => {
     : words
 }
 
+// Pure: the reading the install's own job shows before step 5 acts; none is the build's fault, so it throws here, before a stop that finds no job could read as the gate's own.
+export const firstUsage = (words: string | null): string => {
+  if (words === null)
+    throw new Error("no usage reading on the dispatcher's row from the install's own job")
+  return words
+}
+
 // Pure: the finish list's "Left for you" lines from install.sh's output, empty when it left nothing.
 export const leftForYou = (out: string): string[] => {
   const at = out.lastIndexOf("Left for you:")
@@ -175,13 +216,17 @@ export const scriptsGroup = (text: string): boolean =>
   text.split("\n").some((line) => /^Scripts(\s*\d+)?$/.test(line.trim()))
 
 // A program missing from PATH reads as exit 127 with its error, never a throw, so a finally's later steps (the box's clean) still run.
-export const run = (argv: string[], opts: { cwd?: string; env?: Record<string, string> } = {}) => {
+export const run = (
+  argv: string[],
+  opts: { cwd?: string; env?: Record<string, string>; timeout?: number } = {},
+) => {
   try {
     const out = Bun.spawnSync(argv, {
       cwd: opts.cwd,
       env: opts.env,
       stderr: "pipe",
       stdout: "pipe",
+      timeout: opts.timeout,
     })
     return { code: out.exitCode, err: out.stderr.toString(), out: out.stdout.toString() }
   } catch (error) {
@@ -442,17 +487,39 @@ export const readAfter = (settle: () => void, read: () => string): string => {
   return read()
 }
 
-// Step 1's check: install.sh's exit and its Left for you lines, judged before the shot's settle opens the page.
-export const installCheck = (out: string, shot: () => string): Omit<Step, "name"> => {
-  const left = leftForYou(out)
-  const code = Number(/install\.sh exit (\d+)/.exec(out)?.[1] ?? -1)
-  const ok = code === 0 && !left.length
+// Pure: install.log's text as step 1 reads it, null before install.sh has run.
+export const installReading = (log: string | null): InstallReading => ({
+  exit: log === null ? null : Number(/install\.sh exit (\d+)/.exec(log)?.[1] ?? -1),
+  left: leftForYou(log ?? ""),
+})
+
+// Pure: what step 3 reads off the page: Alpha, or first run's checks.
+export const alphaReading = (text: string): AlphaReading => ({
+  alpha: text.includes("Alpha"),
+  firstRun: text.includes("Let's check this Mac"),
+})
+
+// Pure: the Scripts group's rows a page shows Down or Failing, each by the name on the line above its state.
+export const scriptsReading = (text: string): ScriptsReading => {
+  const lines = text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
   return {
-    detail: ok ? "" : `exit ${code}${left.length ? `; left for you: ${left.join(" | ")}` : ""}`,
-    ok,
-    shot: shot(),
+    broken: lines.flatMap((line, i) =>
+      /^Script\s*·\s*(Down|Failing)\b/.test(line) ? [lines[i - 1] ?? ""] : [],
+    ),
+    failing: lines.filter((line) => /\bFailing\b/.test(line)),
+    listed: scriptsGroup(text),
   }
 }
+
+// Pure: supervisor.log's text and upstream.sh's word as step 7 reads them.
+export const followsReading = (log: string, upstream: string): FollowsReading => ({
+  canary: log.includes("canary moved"),
+  moved: [...log.matchAll(/\bmain moved: \w+ -> (\w+)/g)].at(-1)?.[1] ?? null,
+  upstream,
+})
 
 // The box's own live.container, named after its folder: the box shares this Mac's Docker, so with the default name its first run reused the live dashboard's running database as its own.
 export const boxContainer = (box: string): string => `${basename(box)}-db`
@@ -479,7 +546,7 @@ export const dockerRefusal = (calls: string): string | null => {
 export const gateDrift = (diffCode: number | null, sha: string): string | null =>
   diffCode === 0
     ? null
-    : `this checkout's packages/scripts/src/new-user-gate/ differs from ${sha.slice(0, 7)}'s, so its box is not the one that sha ships; run the gate from a checkout at that sha: git worktree add --detach <dir> ${sha.slice(0, 7)}, bun install there, then bun run --cwd <dir> gate:new-user ${sha.slice(0, 7)}`
+    : `this checkout's packages/scripts/src/new-user-gate/ differs from ${sha.slice(0, 7)}'s, so its box is not the one that sha ships; run the gate from a checkout at that sha: git worktree add --detach <dir> ${sha.slice(0, 7)}, bun install there, then bun run --cwd <dir> gate:new-user ${sha.slice(0, 7)} --slot <your name>`
 
 // Pure: the POSTGRES_URL a dotenv file sets, or "" when it sets none.
 export const postgresUrl = (env: string): string =>
@@ -561,6 +628,29 @@ export const ownDatabaseVerdict = ({
   }
   return { detail: saved.detail, ok: saved.ok }
 }
+
+// made is the box's own containers, port the saved URL's and ports theirs on this host, saved whether the click landed and the URL was written.
+export type DatabaseReading = {
+  made: string[]
+  port: number
+  ports: number[]
+  refused: string | null
+  saved: { detail: string; ok: boolean }
+}
+
+// Pure: the click made a container of the box's own and saved its URL.
+export const databaseChange =
+  (own: string) =>
+  (before: DatabaseReading, after: DatabaseReading): string | null => {
+    const verdict = ownDatabaseVerdict({
+      ...after,
+      error: "",
+      made: after.made.filter((name) => !before.made.includes(name)).length,
+      own,
+      seeded: true,
+    })
+    return verdict.ok ? null : verdict.detail
+  }
 
 // Step 2's wait: the click can land before the button renders under load, so the click retries each poll until POSTGRES_URL lands, the way step 3 retries Continue; the button has buttonMs to show, after which the step gives up and names it, and the URL has urlMs, whose miss names it. Each poll the button is missing, reopen runs before the next click, since a page read before the box's name registered stays a 404.
 export const databaseCheck = async (
@@ -661,19 +751,27 @@ export const alphaClick = async (
   return { detail: ok ? "" : `no Alpha link a click would reach in ${waitMs / 1000}s`, ok }
 }
 
-// A failed step whose time saw spawn.sh's capacity gate refuse a start in the box (capacity, its log) is inconclusive, and names the refusal.
-export const judgeStep = async (
+// A failed step whose time saw spawn.sh's capacity gate refuse a start in the box (capacity, its log) is inconclusive, and names the refusal; so is one whose own action could not run while busy names a load over the refuse line. shot is taken once the step is judged, whatever its word.
+export const judgeStep = async <R>(
   steps: Step[],
   name: string,
-  check: () => Promise<Omit<Step, "name">>,
-  capacity: { log: string; since: string },
+  proof: Proof<R>,
+  capacity: { busy: () => string | null; log: string; since: string },
+  shot?: () => string,
 ) => {
   let got: Step
   try {
-    got = { name, ...(await check()) }
+    got = { name, ...(await prove(proof)) }
   } catch (error) {
-    got = { detail: (error as Error).message, name, ok: false }
+    const busy = error instanceof CouldNotAct ? capacity.busy() : null
+    got = {
+      detail: `${(error as Error).message}${busy ? `, while ${busy}` : ""}`,
+      name,
+      ok: false,
+      ...(busy && { inconclusive: true }),
+    }
   }
+  if (shot) got.shot = shot()
   const held =
     !got.ok && existsSync(capacity.log)
       ? capacityRefusals(readFileSync(capacity.log, "utf8"), capacity.since)
@@ -706,41 +804,48 @@ const sysctlRun = (name: SysctlName) => {
   return { code: code ?? 1, out }
 }
 
-// Waits up to waitMs for this machine's load to fall under the wait line, the one spawn.sh's load gate holds a dispatcher's start to, and says how long it waited; null once a box may run, else why none may, the load still over the refuse line.
-export const waitForRoom = async (
-  read = () => roomReadings(sysctlRun),
-  waitMs = ROOM_WAIT_MS,
-): Promise<string | null> => {
-  const { cores } = read()
+// This machine's max(load1, load5), the wait line, the one spawn.sh's load gate holds a dispatcher's start to, and the refuse line; an unread load fails the gate, since a load is never 0.
+const loadAndLines = (read: () => ReturnType<typeof roomReadings>) => {
+  const { cores, load } = read()
   if (cores === null)
     throw new Error(`gate: neither sysctl hw.ncpu nor ${procSource("hw.ncpu")} reads`)
+  if (load === null)
+    throw new Error(`gate: neither sysctl vm.loadavg nor ${procSource("vm.loadavg")} reads`)
   const mult = Number(process.env.PLAYGROUND_LOAD_MULT) || 1
   const reserve = gateSettings.get(
     { schemaVersion: SCHEMA_VERSION, values: {} },
     "gates.smallReserve",
   )
-  const line = cores * mult * (1 - reserve)
-  const refuse = cores * mult * REFUSE_SHARE
-  // an unread load fails the gate, since it is never 0
-  const load = (): number => {
-    const now = read().load
-    if (now === null)
-      throw new Error(`gate: neither sysctl vm.loadavg nor ${procSource("vm.loadavg")} reads`)
-    return now
-  }
-  let last = load()
-  if (!(last >= line)) return null
+  return { line: cores * mult * (1 - reserve), load, refuse: cores * mult * REFUSE_SHARE }
+}
+
+// The load over the refuse line in words, or null while it is not, since a run started under that line is judged.
+export const overLine = (read = () => roomReadings(sysctlRun)): string | null => {
+  const { load, refuse } = loadAndLines(read)
+  return load > refuse ? `load ${load.toFixed(2)} is over the refuse line ${refuse}` : null
+}
+
+// Waits up to waitMs for this machine's load to fall under the wait line, the one spawn.sh's load gate holds a dispatcher's start to, and says how long it waited; null once a box may run, else why none may, the load still over the refuse line.
+export const waitForRoom = async (
+  read = () => roomReadings(sysctlRun),
+  waitMs = ROOM_WAIT_MS,
+): Promise<string | null> => {
+  let { line, load: last, refuse } = loadAndLines(read)
+  if (last < line) return null
   const started = Date.now()
-  console.log(
-    `gate: load ${last.toFixed(2)} is at or over the wait line ${line}; waiting up to ${waitMs / 60_000} minutes`,
-  )
-  const fell = await waitFor(() => {
-    last = load()
-    return last < line
-  }, waitMs)
+  let fell = false
+  if (waitMs > 0) {
+    console.log(
+      `gate: load ${last.toFixed(2)} is at or over the wait line ${line}; waiting up to ${waitMs / 60_000} minutes`,
+    )
+    fell = await waitFor(() => {
+      last = loadAndLines(read).load
+      return last < line
+    }, waitMs)
+  }
   const waited = `${Math.round((Date.now() - started) / 1000)}s`
   if (last > refuse)
-    return `load ${last.toFixed(2)} is still over the refuse line ${refuse} after ${waited}, so no box ran; run it again once the load falls`
+    return `load ${last.toFixed(2)} is still over the refuse line ${refuse}${waitMs > 0 ? ` after ${waited}` : ""}, so no box ran; run it again once the load falls`
   console.log(
     fell
       ? `gate: waited ${waited}; load ${last.toFixed(2)} is under the wait line ${line}`
@@ -764,6 +869,75 @@ export const afterRoom = async (
   return LOAD_EXIT
 }
 
+// A run from its waits on. With queue (--slot) it waits for another gate run's lock, lets go of it, and waits for the load, then starts a copy of itself in a slot, which takes the lock. A wait there would keep the slot from other work, so the copy (held) asks for the lock and reads the load once, and leaves when another gate beat it to the lock, for the run that started it to wait again.
+export const gated = async ({
+  box,
+  held,
+  lock,
+  post,
+  queue,
+  read,
+  sha,
+  waitMs = ROOM_WAIT_MS,
+}: {
+  box: () => Promise<number>
+  held: boolean
+  lock: (body: () => Promise<number>, inSlot: boolean) => Promise<number>
+  post: (line: string) => void
+  queue: (() => Promise<number>) | null
+  read?: () => ReturnType<typeof roomReadings>
+  sha: string
+  waitMs?: number
+}): Promise<number> => {
+  if (queue)
+    for (;;) {
+      const free = await lock(async () => 0, false)
+      if (free !== 0) return free
+      const code = await afterRoom(sha, () => waitForRoom(read, waitMs), queue, post)
+      if (code !== LOCK_EXIT) return code
+    }
+  return lock(() => afterRoom(sha, () => waitForRoom(read, held ? 0 : waitMs), box, post), held)
+}
+
+// Pure: args without --slot and its name.
+const withoutSlot = (args: string[]): string[] => {
+  const at = args.indexOf("--slot")
+  return args.filter((_, i) => at < 0 || (i !== at && i !== at + 1))
+}
+
+// Pure: the copy of this run that run-slot starts as who, marked by COPY_ENV.
+export const slotArgv = (script: string, who: string, args: string[]): string[] => {
+  const gate = ["bun", "run", "--cwd", REPO, "gate:new-user", ...withoutSlot(args)]
+  return [script, who, "--", "env", `${COPY_ENV}=1`, ...gate]
+}
+
+// Pure: why a run started inside run-slot is refused at any load, with the command to run instead; null for a run outside one and for the copy a run starts there.
+export const slotRefusal = (
+  env: Record<string, string | undefined>,
+  args: string[],
+): string | null => {
+  if (env.RUN_SLOT_HELD === undefined || env[COPY_ENV] !== undefined) return null
+  const who = args.includes("--slot") ? args[args.indexOf("--slot") + 1] : "<your name>"
+  const command = ["bun run gate:new-user", ...withoutSlot(args), "--slot", who].join(" ")
+  return `a run started inside run-slot is refused, since its waits would hold that slot; run \`${command}\` outside run-slot, which takes a slot once its waits end`
+}
+
+// Starts the copy from this checkout, since run-slot records its owner by the folder it starts in, and hands it a stop until it ends; fault takes why it could not start.
+export const startCopy = async (argv: string[], fault: (why: string) => void): Promise<number> => {
+  const started = spawnOrFault(argv[0]!, REPO, () =>
+    Bun.spawn(argv, { cwd: REPO, stdio: ["ignore", "inherit", "inherit"] }),
+  )
+  if ("fault" in started) {
+    fault(started.fault)
+    return 1
+  }
+  const stop = (signal: NodeJS.Signals) => started.child.kill(signal)
+  process.on("SIGINT", stop).on("SIGTERM", stop)
+  const code = await started.child.exited
+  process.off("SIGINT", stop).off("SIGTERM", stop)
+  return code
+}
+
 // Posts line on PR n from a file in dir, and says whether it landed.
 const postVerdict = (n: string, line: string, dir: string): boolean => {
   const posted = run(verdictPost(Number(n), line, dir), { cwd: REPO })
@@ -771,6 +945,80 @@ const postVerdict = (n: string, line: string, dir: string): boolean => {
     console.error(`gate: posting the verdict on #${n} failed: ${posted.err.trim()}`)
   else console.log(`gate: posted the verdict on #${n}: ${posted.out.trim()}`)
   return posted.code === 0
+}
+
+// The pid the box's own heartbeat records for job, once its command line runs a script inside the box, else null: the one process steps 5 and 6 stop.
+export const boxJobPid = (home: string, job: string): number | null => {
+  const beat = join(home, ".playground", "ops", `${job}.json`)
+  // the box's folder name is its own, however the path before it is spelled (/tmp or /private/tmp)
+  const inside = `/${basename(dirname(home))}/${basename(home)}/`
+  try {
+    const pid = Number(JSON.parse(readFileSync(beat, "utf8")).pid)
+    if (!Number.isInteger(pid) || pid < 2) return null
+    return run(["ps", "-o", "command=", "-p", String(pid)]).out.includes(inside) ? pid : null
+  } catch {
+    return null
+  }
+}
+
+// Stops the box's job by that pid, and waits for it to go.
+export const stopJob = async (home: string, job: string, waitMs = STOP_WAIT_MS) => {
+  const pid = boxJobPid(home, job)
+  if (pid === null) throw new CouldNotAct(`the box records no running ${job} to stop`)
+  process.kill(pid, "SIGTERM")
+  if (!(await waitFor(() => boxJobPid(home, job) === null, waitMs)))
+    throw new CouldNotAct(`${job} (pid ${pid}) still ran ${waitMs / 1000}s after its stop`)
+}
+
+// When up.py last started the box's job, in ms, 0 when its state names no start.
+const lastStart = (home: string, job: string): number => {
+  try {
+    const starts = JSON.parse(
+      readFileSync(join(home, ".playground", "ops", "up-state.json"), "utf8"),
+    )
+    return Number(starts[job]) * 1000 || 0
+  } catch {
+    return 0
+  }
+}
+
+// Starts the box's stopped job through up.py, as an update does, once its last start is past START_WINDOW_MS, and waits for its first beat; up.py waits out a running pass, so its own time is limited too.
+export const startJob = async (home: string, path: string, job: string, upMs = UP_WAIT_MS) => {
+  const up = join(home, "playground", ".claude", "worktrees", "desk", "scripts", "ops", "up.py")
+  const left = lastStart(home, job) + START_WINDOW_MS - Date.now()
+  if (left > 0) await Bun.sleep(Math.min(left, START_WINDOW_MS))
+  const { code, err, out } = run(["python3", "-I", up, "--restarted", job], {
+    env: boxEnv(home, { PATH: path }),
+    timeout: upMs,
+  })
+  if (code === null)
+    throw new CouldNotAct(`up.py still ran ${upMs / 1000}s after it was asked to start ${job}`)
+  if (code !== 0) throw new CouldNotAct(`up.py exited ${code}: ${(err || out).trim().slice(-200)}`)
+  if (!(await waitFor(() => boxJobPid(home, job) !== null, BEAT_WAIT_MS)))
+    throw new CouldNotAct(`${job} did not beat within ${BEAT_WAIT_MS / 1000}s of its start`)
+}
+
+// Puts one empty commit on each branch of the box's bare repo.
+export const pushHeads = (source: string, branches: string[]) => {
+  const who = ["-c", "user.name=gate", "-c", "user.email=gate@example.com"]
+  for (const branch of branches) {
+    const ref = `refs/heads/${branch}`
+    const made = run([
+      "git",
+      "-C",
+      source,
+      ...who,
+      "commit-tree",
+      `${ref}^{tree}`,
+      "-p",
+      ref,
+      "-m",
+      "chore: the new-user gate moves this branch",
+    ])
+    const moved = run(["git", "-C", source, "update-ref", ref, made.out.trim()])
+    if (made.code !== 0 || moved.code !== 0)
+      throw new CouldNotAct(`could not move ${branch}: ${(made.err || moved.err).trim()}`)
+  }
 }
 
 // Stops what the box started, each by its own handle: herdr's servers (whose panes run the ops jobs) through ops-herdr's own stop, the supervisor by the pid its job wrote, the dashboard's stack by the process groups procs.sh recorded, the box's proxy through portless on its own port, since a bare stop probes 443, 80 and 1355 and stops the machine's proxy there, and the gate's containers by the names its label lists.
@@ -818,15 +1066,29 @@ export const clean = (box: string, home: string, portless = PORTLESS, docker = "
 
 const main = async (args: string[]) => {
   if (args[0] === "--clean" && args[1]) {
-    clean(resolve(args[1]), join(resolve(args[1]), "h"))
-    return 0
+    const box = resolve(args[1])
+    return withGateLock(dataDir(), async () => {
+      clean(box, join(box, "h"))
+      return 0
+    })
   }
   const sha = args.find((a) => !a.startsWith("--"))
   const pr = args.includes("--pr") ? (args[args.indexOf("--pr") + 1] ?? "") : null
-  if (!sha || (pr !== null && !/^\d+$/.test(pr))) {
+  const who = args.includes("--slot") ? (args[args.indexOf("--slot") + 1] ?? "") : null
+  if (!sha || (pr !== null && !/^\d+$/.test(pr)) || (who !== null && !/^\w[\w-]*$/.test(who))) {
     console.error(
-      "usage: bun run gate:new-user <tag|sha> [--box <parent dir>] [--keep] [--pr <n>] | --clean <box>",
+      "usage: bun run gate:new-user <tag|sha> [--box <parent dir>] [--keep] [--pr <n>] [--slot <name>] | --clean <box>",
     )
+    return 2
+  }
+  const refusal = slotRefusal(process.env, args)
+  if (refusal) {
+    console.error(`gate: ${refusal}`)
+    return 2
+  }
+  // the box's stand-ins are checked through zsh (strayStandIns), so a machine without it stops before any wait, with no verdict
+  if (!Bun.which("zsh")) {
+    console.error("gate: needs zsh, which is not installed here; run it on a machine that has it")
     return 2
   }
   // a tag reads from origin, since a checkout can hold a stale local tag of the same name
@@ -853,12 +1115,22 @@ const main = async (args: string[]) => {
     return 2
   }
   const parent = args.includes("--box") ? resolve(args[args.indexOf("--box") + 1]!) : "/tmp"
-  return afterRoom(
-    full,
-    waitForRoom,
-    () => runBox(full, parent, pr, args.includes("--keep")),
-    (line) => pr !== null && postVerdict(pr, line, parent),
-  )
+  const post = (line: string) => pr !== null && postVerdict(pr, line, parent)
+  const fault = (why: string) => {
+    console.error(`gate: ${why}`)
+    post(verdictLine(full, [], why))
+    console.log(gateLine(full, "FAIL"))
+  }
+  const script = join(dataDir(), "ops", "run-slot.sh")
+  return gated({
+    box: () => runBox(full, parent, pr, args.includes("--keep")),
+    held: process.env[COPY_ENV] !== undefined,
+    lock: (body, inSlot) =>
+      withGateLock(dataDir(), body, inSlot ? { busy: LOCK_EXIT, waitMs: 0 } : {}),
+    post,
+    queue: who === null ? null : () => startCopy(slotArgv(script, who, args), fault),
+    sha: full,
+  })
 }
 
 // The box's whole run at full: its install, its steps, its clean and its verdict.
@@ -881,201 +1153,224 @@ const runBox = async (full: string, parent: string, pr: string | null, keep: boo
     `gate: the box sets PLAYGROUND_LOAD_MULT=${BOX_LOAD_MULT}, so spawn.sh's load gate there is relaxed to ${BOX_LOAD_MULT}x the cores; its memory and usage gates are not`,
   )
   // each step is judged against the capacity refusals since the one before it ended, the first since before the install
-  const capacity = { log: join(home, ".playground", "ops", "capacity.jsonl"), since: isoNow() }
-  const check = async (name: string, judge: () => Promise<Omit<Step, "name">>) => {
-    await judgeStep(steps, name, judge, capacity)
+  const capacity = {
+    busy: () => overLine(),
+    log: join(home, ".playground", "ops", "capacity.jsonl"),
+    since: isoNow(),
+  }
+  const check = async <R>(name: string, shot: () => string, proof: Proof<R>) => {
+    await judgeStep(steps, name, proof, capacity, shot)
     capacity.since = isoNow()
   }
+  const textOf = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : "")
+  const calls = join(box, "calls.log")
   let postFailed = false
   let fault: string | undefined
   try {
-    const installed = await install(box, home, path)
-    if ("fault" in installed) {
-      fault = installed.fault
+    // the bare name the live checkout aliases, as a new user opens it, on the box's own proxy
+    const dashboard = `http://playground.localhost:${PROXY_PORT}/dashboard`
+    // the page opened again and settled, as a reload shows it
+    const fresh = () => {
+      browser.cmd("open", dashboard)
+      return readAfter(
+        () => browser.cmd("wait", "--load", "networkidle"),
+        () => browser.text(),
+      )
+    }
+    const log = join(box, "install.log")
+    const installed = () => installReading(existsSync(log) ? readFileSync(log, "utf8") : null)
+    await check(
+      "curl | bash exits 0 with no Left for you",
+      () =>
+        browser.shot("1-install", () => {
+          browser.cmd("open", dashboard)
+          browser.cmd("wait", "--load", "networkidle")
+        }),
+      {
+        act: async () => {
+          const ran = await install(box, home, path)
+          if ("fault" in ran) {
+            fault = ran.fault
+            throw new Error(fault)
+          }
+        },
+        after: installed,
+        before: installed,
+        change: installChange,
+      },
+    )
+    if (fault) {
       console.error(`gate: ${fault}`)
       return 1
     }
-    const { out } = installed
-    // the bare name the live checkout aliases, as a new user opens it, on the box's own proxy
-    const web = `http://playground.localhost:${PROXY_PORT}`
-    await check("curl | bash exits 0 with no Left for you", async () => {
-      return installCheck(out, () =>
-        browser.shot("1-install", () => {
-          browser.cmd("open", `${web}/dashboard`)
-          browser.cmd("wait", "--load", "networkidle")
-        }),
-      )
-    })
     const own = boxContainer(box)
-    const seeded = run(seedArgv(home, own), { env: boxEnv(home) })
-    await check("first run starts the database with one click", async () => {
-      if (seeded.code !== 0) {
-        return ownDatabaseVerdict({
-          error: (seeded.err || seeded.out).trim().slice(-200),
-          made: 0,
-          own,
-          saved: { detail: "", ok: true },
-          seeded: false,
-        })
-      }
-      const env = join(desk, ".env")
-      const saved = await databaseCheck(
-        () => browser.clickEnabled("Start the database"),
-        () => existsSync(env) && /^POSTGRES_URL=\S/m.test(readFileSync(env, "utf8")),
-        undefined,
-        () => {
-          try {
-            if (/\b404\b/.test(browser.text())) browser.cmd("open", `${web}/dashboard`)
-          } catch {}
-        },
-      )
+    const env = join(desk, ".env")
+    let saved: DatabaseReading["saved"] = { detail: "", ok: false }
+    const database = (): DatabaseReading => {
       const made = boxContainers(run(["docker", "ps", "-a", "--format", "{{.Names}}"]).out, own)
-      const calls = join(box, "calls.log")
-      const refused = dockerRefusal(existsSync(calls) ? readFileSync(calls, "utf8") : "")
-      const port = saved.ok ? urlPort(postgresUrl(readFileSync(env, "utf8"))) : NaN
-      const ports = made.flatMap((name) => hostPorts(run(["docker", "port", name, "5432"]).out))
-      const verdict = ownDatabaseVerdict({
-        error: "",
-        made: made.length,
-        own,
+      return {
+        made,
+        port: urlPort(postgresUrl(textOf(env))),
+        ports: made.flatMap((name) => hostPorts(run(["docker", "port", name, "5432"]).out)),
+        refused: dockerRefusal(textOf(calls)),
         saved,
-        seeded: true,
-        port,
-        ports,
-        refused,
-      })
-      return {
-        ...verdict,
-        shot: browser.shot("2-database"),
       }
+    }
+    await check("first run starts the database with one click", () => browser.shot("2-database"), {
+      act: async () => {
+        const seeded = run(seedArgv(home, own), { env: boxEnv(home) })
+        if (seeded.code !== 0) {
+          const error = (seeded.err || seeded.out).trim().slice(-200)
+          const { detail } = ownDatabaseVerdict({ error, made: 0, own, saved, seeded: false })
+          throw new Error(detail)
+        }
+        saved = await databaseCheck(
+          () => browser.clickEnabled("Start the database"),
+          () => /^POSTGRES_URL=\S/m.test(textOf(env)),
+          undefined,
+          () => {
+            try {
+              if (/\b404\b/.test(browser.text())) browser.cmd("open", dashboard)
+            } catch {}
+          },
+        )
+      },
+      after: database,
+      before: database,
+      change: databaseChange(own),
     })
-    await check("the Dashboard shows Alpha", async () => {
-      browser.cmd("open", `${web}/dashboard`)
+    await check("the Dashboard shows Alpha", () => browser.shot("3-alpha"), {
       // first run's Continue makes and signs in the owner once every needed check passes; a click before the page hydrates does nothing, so it is clicked again until the dashboard shows
-      let firstRun = false
-      const shown = await waitFor(() => {
-        const text = browser.text()
-        if (text.includes("Alpha")) return true
-        firstRun = text.includes("Let's check this Mac")
-        if (firstRun) browser.clickEnabled("Continue")
-        return false
-      }, 120_000)
-      return {
-        detail: shown
-          ? ""
-          : firstRun
-            ? "first run still showed after 120s of Continue"
-            : "no Alpha on /dashboard after 120s",
-        ok: shown,
-        shot: browser.shot("3-alpha"),
-      }
+      act: async () => {
+        await waitFor(() => {
+          const { alpha, firstRun } = alphaReading(browser.text())
+          if (!alpha && firstRun) browser.clickEnabled("Continue")
+          return alpha
+        }, 120_000)
+      },
+      after: () => alphaReading(browser.text()),
+      // the page opens on a spinner, which shows neither
+      before: async () => {
+        browser.cmd("open", dashboard)
+        let read = alphaReading("")
+        await waitFor(() => {
+          read = alphaReading(browser.text())
+          return read.alpha || read.firstRun
+        }, FIRST_RUN_WAIT_MS)
+        return read
+      },
+      change: alphaChange,
     })
+    const opened = () =>
+      textOf(calls)
+        .split("\n")
+        .filter((line) => line.startsWith("gh pr create")).length
     await check(
       "Alpha routes one small task: a manager starts and a worker opens a PR",
-      async () => {
-        const clicked = await alphaClick(() => browser.clickInView("Alpha"))
-        if (!clicked.ok) return { ...clicked, shot: browser.shot("4-route") }
-        // Alpha's chat opens once it runs; until then its pane names the step it waits on, the first numbered one, or offers Start Alpha once every step is done
-        const waitsOn = () => {
-          const text = browser.text()
-          const at = text.indexOf("Alpha is not running")
-          if (at < 0) return null
-          // the pane alone, which ends on its System line, since the panes beside it hold counts too
-          const pane = text.slice(at).split("Every agent's state")[0]!
-          const step = /\n\s*\d+\s*\n\s*([^\n]+)/.exec(pane)?.[1]?.trim()
-          return step ?? (pane.includes("Start Alpha") ? "Start Alpha" : "")
-        }
-        if (waitsOn() === "Claude account") {
-          const added = addAccount(browser, box, home)
-          if (added) return { detail: added, ok: false, shot: browser.shot("4-route") }
-          await waitFor(() => waitsOn() !== "Claude account", 30_000)
-        }
-        if (waitsOn() === "Start Alpha") {
-          browser.clickEnabled("Start Alpha")
-          await waitFor(() => waitsOn() === null, 60_000)
-        }
-        const waiting = waitsOn()
-        if (waiting !== null)
-          return {
-            detail:
+      () => browser.shot("4-route"),
+      {
+        act: async () => {
+          const already = opened()
+          const clicked = await alphaClick(() => browser.clickInView("Alpha"))
+          if (!clicked.ok) throw new Error(clicked.detail)
+          // Alpha's chat opens once it runs; until then its pane names the step it waits on, the first numbered one, or offers Start Alpha once every step is done
+          const waitsOn = () => {
+            const text = browser.text()
+            const at = text.indexOf("Alpha is not running")
+            if (at < 0) return null
+            // the pane alone, which ends on its System line, since the panes beside it hold counts too
+            const pane = text.slice(at).split("Every agent's state")[0]!
+            const step = /\n\s*\d+\s*\n\s*([^\n]+)/.exec(pane)?.[1]?.trim()
+            return step ?? (pane.includes("Start Alpha") ? "Start Alpha" : "")
+          }
+          if (waitsOn() === "Claude account") {
+            const added = addAccount(browser, box, home)
+            if (added) throw new Error(added)
+            await waitFor(() => waitsOn() !== "Claude account", 30_000)
+          }
+          if (waitsOn() === "Start Alpha") {
+            browser.clickEnabled("Start Alpha")
+            await waitFor(() => waitsOn() === null, 60_000)
+          }
+          const waiting = waitsOn()
+          if (waiting !== null)
+            throw new Error(
               waiting === "Start Alpha"
                 ? "Alpha is not running 60s after Start Alpha"
                 : `Alpha is not running${waiting ? `; it waits on ${waiting}` : ""}`,
-            ok: false,
-            shot: browser.shot("4-route"),
-          }
-        browser.cmd("find", "role", "textbox", "fill", "Add a line to the README saying hello")
-        browser.cmd("press", "Enter")
-        const calls = join(box, "calls.log")
-        const opened = await waitFor(
-          () => existsSync(calls) && readFileSync(calls, "utf8").includes("gh pr create"),
-          ROUTE_WAIT_MS,
-        )
-        return {
-          detail: opened ? "" : `no gh pr create in ${ROUTE_WAIT_MS / 1000}s`,
-          ok: opened,
-          shot: browser.shot("4-route"),
-        }
+            )
+          browser.cmd("find", "role", "textbox", "fill", "Add a line to the README saying hello")
+          browser.cmd("press", "Enter")
+          await waitFor(() => opened() > already, ROUTE_WAIT_MS)
+        },
+        after: opened,
+        before: opened,
+        change: routeChange(ROUTE_WAIT_MS),
       },
     )
-    await check("Usage shows", async () => {
-      // a read can land before the machine's reading does, when the row still says Not read yet, so the last read is the one judged
-      let text = ""
+    const usage = usageChange(NEW_FIVE_HOUR)
+    // a read can land before the machine's reading does, so the last read is the one judged
+    const usageUntil = async (done: (words: string | null) => boolean) => {
+      let words: string | null = null
       await waitFor(() => {
-        browser.cmd("open", `${web}/dashboard`)
-        text = readAfter(
-          () => browser.cmd("wait", "--load", "networkidle"),
-          () => browser.text(),
-        )
-        return usageWords(text) !== null
+        words = usageWords(fresh())
+        return done(words)
       }, USAGE_WAIT_MS)
-      const words = usageWords(text)
-      return {
-        detail: words ?? "no usage reading on the dispatcher's row",
-        ok: words !== null,
-        shot: browser.shot("5-usage"),
-      }
+      return words
+    }
+    await check("Usage shows", () => browser.shot("5-usage"), {
+      act: async () => {
+        const reading = usageReading("", Date.now()).usage
+        reading.five_hour.utilization = NEW_FIVE_HOUR
+        writeFileSync(join(box, "usage-api", "usage"), JSON.stringify(reading))
+        await stopJob(home, USAGE_JOB)
+        await startJob(home, path, USAGE_JOB)
+      },
+      after: () => usageUntil((words) => usage("", words) === null),
+      // the install's own job shows a reading with no help, as a new user meets it
+      before: async () => firstUsage(await usageUntil((words) => words !== null)),
+      change: usage,
     })
-    await check("the Scripts group has no Failing row", async () => {
-      // the supervisor checks its follower each 30s, so a row that failed before the database started has a few ticks to clear
-      // a read can land before the sidebar renders, so the last read that shows the group is the one judged
-      let text = ""
+    // a read can land before the sidebar renders, so the last read that shows the group is the one judged
+    const scriptsUntil = async (done: (read: ScriptsReading) => boolean, waitMs: number) => {
+      let last = scriptsReading("")
       await waitFor(() => {
-        browser.cmd("open", `${web}/dashboard`)
-        const read = readAfter(
-          () => browser.cmd("wait", "--load", "networkidle"),
-          () => browser.text(),
-        )
-        if (scriptsGroup(read) || !text) text = read
-        return scriptsGroup(read) && !/\bFailing\b/.test(read)
-      }, SCRIPTS_WAIT_MS)
-      const failing = text.split("\n").filter((line) => /\bFailing\b/.test(line))
-      const listed = scriptsGroup(text)
-      const results = join(home, ".playground", "ops", "dashboard", "results.log")
-      const last = existsSync(results)
-        ? readFileSync(results, "utf8").trim().split("\n").at(-1)?.slice(21, 200)
-        : ""
-      return {
-        detail: listed
-          ? failing.length
-            ? `${failing.join(" | ")} after ${SCRIPTS_WAIT_MS / 1000}s; results.log: ${last}`
-            : ""
-          : "no Scripts group on /dashboard",
-        ok: listed && failing.length === 0,
-        shot: browser.shot("6-scripts"),
-      }
+        const read = scriptsReading(fresh())
+        if (read.listed) last = read
+        return read.listed && done(read)
+      }, waitMs)
+      return last
+    }
+    await check("the Scripts group has no Failing row", () => browser.shot("6-scripts"), {
+      act: () => startJob(home, path, USAGE_JOB),
+      // the supervisor checks its follower each 30s, so a row that failed before the database started has a few ticks to clear
+      after: () =>
+        scriptsUntil(
+          ({ broken, failing }) => !failing.length && !broken.includes(USAGE_SCRIPT),
+          SCRIPTS_WAIT_MS,
+        ),
+      before: async () => {
+        await stopJob(home, USAGE_JOB)
+        return scriptsUntil(({ broken }) => broken.includes(USAGE_SCRIPT), RED_WAIT_MS)
+      },
+      change: scriptsChange(USAGE_SCRIPT),
     })
-    await check("the Dashboard follows main", async () => {
-      const upstream = run(["bash", join(desk, "scripts", "ops", "dashboard", "upstream.sh")], {
-        cwd: desk,
-      }).out.trim()
-      const log = join(home, ".playground", "ops", "dashboard", "supervisor.log")
-      const canary = existsSync(log) && readFileSync(log, "utf8").includes("canary moved")
-      return {
-        detail: `upstream.sh reads ${upstream || "nothing"}${canary ? "; supervisor.log rolled on canary" : ""}`,
-        ok: upstream === "main" && !canary,
-        shot: browser.shot("7-follows-main"),
-      }
+    const follows = () =>
+      followsReading(
+        textOf(join(home, ".playground", "ops", "dashboard", "supervisor.log")),
+        run(["bash", join(desk, "scripts", "ops", "dashboard", "upstream.sh")], {
+          cwd: desk,
+        }).out.trim(),
+      )
+    await check("the Dashboard follows main", () => browser.shot("7-follows-main"), {
+      act: async () => {
+        const { moved } = follows()
+        pushHeads(join(box, "source.git"), ["canary", "main"])
+        await waitFor(() => follows().moved !== moved || follows().canary, MOVE_WAIT_MS)
+      },
+      after: follows,
+      before: follows,
+      change: followsChange,
     })
   } finally {
     browser.close()
@@ -1110,4 +1405,4 @@ const runBox = async (full: string, parent: string, pr: string | null, keep: boo
   return boxExit(steps, postFailed)
 }
 
-if (import.meta.main) process.exit(await withGateLock(dataDir(), () => main(process.argv.slice(2))))
+if (import.meta.main) process.exit(await main(process.argv.slice(2)))

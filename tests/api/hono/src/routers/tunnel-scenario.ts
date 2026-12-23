@@ -1,4 +1,4 @@
-// Run by tunnel-app.test.ts as `bun -e` in api/hono, so the API's env loads fresh with or without a tunnel: makes the owner by the passwordless route, then prints one JSON line of what each request answered.
+// Run by tunnel-app.test.ts as `bun -e` in api/hono, so the API's env loads fresh with or without a tunnel: makes the owner by the passwordless route, then prints one JSON line of what each request answered, a banned user on each way in included.
 const { default: shape } = await import(process.env.LOCAL_APP!)
 const server = Bun.serve(shape)
 const api = `http://127.0.0.1:${server.port}`
@@ -32,13 +32,18 @@ const write = async (origin: string, cookie?: string) =>
       JSON.stringify({ ids: ["i1"] }),
     )
   ).status
-// the web's server render reads the session at the API's own address, with the browser's cookies and no Origin
-const session = (cookie: string) =>
+// the web's server render reads the session at the API's own address, with the browser's cookies and the page's host as the forwarded one
+const session = (cookie: string, page?: string) =>
   fetch(`${api}/api/auth/get-session`, {
-    headers: { cookie, host: new URL(process.env.HONO_APP_URL!).host },
+    headers: {
+      cookie,
+      host: new URL(process.env.HONO_APP_URL!).host,
+      ...(page && { "x-forwarded-host": new URL(page).host }),
+    },
   })
-const signedIn = async (cookie: string) =>
-  ((await (await session(cookie)).json()) as { user?: { id: string } } | null)?.user?.id ?? null
+const signedIn = async (cookie: string, page?: string) =>
+  ((await (await session(cookie, page)).json()) as { user?: { id: string } } | null)?.user?.id ??
+  null
 const socket = (origin: string, cookie: string) =>
   new Promise<string>((done) => {
     const ws = new WebSocket(`${api.replace("http", "ws")}/api/v1/ws`, {
@@ -64,6 +69,21 @@ const allowed = async (origin: string) => [
     })
   ).headers.get("access-control-allow-origin"),
 ]
+
+const { SQL } = await import("bun")
+const sql = new SQL(process.env.POSTGRES_URL!, { max: 1 })
+const sessions = async () => (await sql`select count(*)::int as n from "session"`)[0].n
+const banned = async (signIn: () => Promise<Response>) => {
+  const before = await sessions()
+  await sql`update "user" set banned = true`
+  const response = await signIn()
+  await sql`update "user" set banned = false`
+  return {
+    cookies: tokens(response),
+    refused: response.status >= 400,
+    sessions: (await sessions()) - before,
+  }
+}
 
 const out: Record<string, unknown> = { bound: shape.hostname }
 out.allowed = await allowed(tunnel)
@@ -133,9 +153,33 @@ if (process.env.PLAYGROUND_TUNNEL_HOST) {
   out.ownWrite = await write(local, cookieOf(here))
   out.signOut = tokens(await signOut(tunnel, cookie))
   out.afterSignOut = await write(tunnel, cookie)
+  const again = cookieOf(await link(mintLink(dataDir())))
+  const rewrite = async (cookie: string, page: string) =>
+    (
+      await fetch(`${api}/api/v1/agents`, {
+        headers: { cookie, "x-forwarded-host": new URL(page).host },
+      })
+    ).status
+  // Chrome sends the https address's cookie to the tunnel's too, whose session goes on there
+  out.otherCookie = await write(tunnel, own)
+  out.otherCookieSocket = await socket(tunnel, own)
+  // a picture's request names no Origin, only the address it asks
+  out.otherCookieHost = (
+    await fetch(`${api}/api/v1/agents`, {
+      headers: { cookie: own, host: "api.spark.playground.localhost:14000" },
+    })
+  ).status
+  // the web's own /api rewrite and its server render call the API by its own name, and forward the page's
+  out.otherCookieRender = await signedIn(own, tunnel)
+  out.renders = await Promise.all([signedIn(again, tunnel), signedIn(own, local)])
+  out.otherCookieRewrite = await rewrite(own, tunnel)
+  out.rewrites = await Promise.all([rewrite(again, tunnel), rewrite(own, local)])
+  out.otherCookieHere = await write(local, own)
   out.ownStillIn = await write(local, cookieOf(here))
   out.ownSignOut = tokens(await signOut(local, cookieOf(here)))
   out.afterOwnSignOut = await write(local, cookieOf(here))
+  out.bannedLink = await banned(() => link(mintLink(dataDir())))
+  out.bannedOwnLink = await banned(() => link(mintLink(dataDir()), local))
 } else {
   const signed = await post("/api/v1/onboard/sign-in", { origin: local })
   out.passwordless = signed.status
@@ -148,6 +192,8 @@ if (process.env.PLAYGROUND_TUNNEL_HOST) {
   const renamed = `tunnel.session_token=${cookieOf(signed).split("=").slice(1).join("=")}`
   out.tunnelCookie = await write(local, renamed)
   out.tunnelSession = await signedIn(renamed)
+  out.bannedAgent = await banned(() => post("/api/agents/sign-in-as", { origin: local }))
+  out.bannedPasswordless = await banned(() => post("/api/v1/onboard/sign-in", { origin: local }))
 }
 console.log(JSON.stringify(out))
 process.exit(0)

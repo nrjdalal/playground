@@ -35,14 +35,14 @@ CANARY=$(gh api repos/{owner}/{repo}/branches/canary --jq .commit.sha)
 A ship still short of step 4 as the freeze nears its lapse ([pr-merge's Holds and rulings](../../../packages/scripts/src/pr-merge/README.md#holds-and-rulings)) runs `bun run ship:freeze vX.Y.Z` again, which restarts it.
 A ship that stops before its tag ends the freeze with `bun run ship:freeze --end`, which clears this machine's marker too, so the held PRs merge again on every install, and clears its rehearsal's scratch folder (the rehearsal's **Clear**).
 
-Run the new-user gate on it from a detached worktree at `$CANARY`, through run-slot as `ops-ship`, so it runs at class 0, beside the runs that gate a merge, and a ship needs no focus (`.agents/testing.md`, End-to-end tests).
+Run the new-user gate on it from a detached worktree at `$CANARY`, with `--slot ops-ship`, so it waits for the load with no run slot held and then takes one as `ops-ship`, at class 0, beside the runs that gate a merge, and a ship needs no focus (`.agents/testing.md`, End-to-end tests).
 The box is the calling checkout's gate code, so the gate runs from the pin's own: the gate stops with exit 2 in a checkout whose gate code differs from the sha's, since a main checkout's older gate once let its box reach the live dashboard's database.
 
 ```bash
 GATE="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/.claude/worktrees/ship-gate-${CANARY:0:7}"
 git worktree add --detach "$GATE" "$CANARY"
 ~/.playground/ops/run-slot.sh ops-ship -- bun install --cwd "$GATE"
-~/.playground/ops/run-slot.sh ops-ship -- bun run --cwd "$GATE" gate:new-user "$CANARY"
+bun run --cwd "$GATE" gate:new-user "$CANARY" --slot ops-ship
 playground rm --worktree "$GATE" --reason "ship gate at ${CANARY:0:7}"
 ```
 
@@ -206,6 +206,7 @@ A reset or merge of the main checkout made outside `playground update`, with no 
 5. Restart each ops job whose source the merge changed ([ops-restart](../../../scripts/ops/README.md#when-a-job-restarts-onto-new-code)).
 6. Move each peer's Playground clone to the commit `HEAD` reached (`peer-sync.ts`), for each machine the Dashboard's `.env` names in `PLAYGROUND_PEERS`, so a job run from a peer's clone (the relay) runs the same code: over ssh, as the System panel reads a peer, it reads the status of the peer's clone at the same place under its home as the main checkout (`cloneOf`), then fetches, checks out that sha detached and runs a frozen `bun install` under `nice`.
    A clone with changes of its own, committed or not, on a branch other than `main`, or with another worktree cut from it (a replay run, whose hooks read through the clone's git dir) is left as it is, and each peer prints one `peer <name>:` line, `at <sha7>` or why not, never failing the update.
+   Each line also goes to `~/.playground/ops/peer-sync.json`, with each ship in a row the clone was left behind on; the health beat warns on each such clone, and a clone left behind on a second ship sends Ops one line.
 7. Roll the Dashboard, which answers `Already up to date` when the branch it follows has not moved.
    The update gives its run slot back first (`gave its run slot back`), since the roll's own steps queue in run-slot; a roll queued there reads `Waiting for load: load5 is <n>…` or another `Waiting for …` line naming its queue, never `Failed`, and one still waiting at 30 minutes exits 0 and finishes by itself, so this item is done once `ops/dashboard/results.log` holds that roll's `ROLL … PASS` line.
 

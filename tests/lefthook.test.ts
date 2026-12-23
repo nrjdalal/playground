@@ -16,13 +16,15 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { LIGHT } from "../packages/scripts/src/commit-slot"
+
 const ROOT = join(import.meta.dir, "..")
 // run through bun, since node_modules/.bin/lefthook is an npm wrapper whose shebang wants node
 const LEFTHOOK_BIN = "node_modules/.bin/lefthook"
 const OWN_LEFTHOOK = `bun ${LEFTHOOK_BIN}`
 // what a hook prints in a worktree with no lefthook installed, as AGENTS.md quotes it
 const NO_LEFTHOOK = `error: Script not found "${LEFTHOOK_BIN}"`
-// how every pre-commit test job runs its tests: through commit-slot.ts, so a commit in a worktree runs them under the commit slot
+// how every pre-commit test job runs its tests: through commit-slot.ts, which gives the commit slot to any its LIGHT list does not name
 const SLOTTED_TEST = "bun --no-env-file packages/scripts/src/commit-slot.ts bun run test:file "
 
 // Of the hooks a checkout runs, git writes to stdin only for these. Anywhere else use_stdin reads nothing under git, but a hand-run `lefthook run <hook>` reads the caller's stdin to its end, so from an agent's shell, whose stdin never closes, it hangs.
@@ -196,7 +198,7 @@ test("the pre-commit build skips a commit of docs and Python tests alone", async
   }
 }, 60_000)
 
-// lefthook on this repo's own type-check steps, through this checkout's commit-slot.ts and tsc, in a scratch repo holding a minimal tests/ and packages/scripts: a staged type error in either tree fails the commit, as CI's check-types does, and a commit staging neither runs neither, whatever the working tree holds
+// lefthook on this repo's own type-check steps, through this checkout's commit-slot.ts and bun check, in a scratch repo holding a minimal tests/ and packages/scripts: a staged type error in either tree fails the commit, as CI's check-types does, and a commit staging neither runs neither, whatever the working tree holds
 test("the pre-commit type checks fail a staged type error in a test or a packages/scripts file", async () => {
   const config = Bun.YAML.parse(await Bun.file(join(ROOT, "lefthook.yml")).text()) as {
     "pre-commit": { commands: Record<string, Record<string, unknown>>; piped?: boolean }
@@ -265,6 +267,7 @@ test("the pre-commit type checks fail a staged type error in a test or a package
     )
     const broken = await commitWith({ "tests/a.test.ts": 'export const n: number = "one"\n' })
     expect(broken.code).not.toBe(0)
+    expect(broken.out).toContain("bun check")
     expect(broken.out).toContain("TS2322")
     // TS1375: a top-level await in a file with no import or export, which reached CI alone on 3 Nov
     const script = await commitWith({
@@ -284,7 +287,7 @@ test("the pre-commit type checks fail a staged type error in a test or a package
     await Bun.write(join(dir, "tests/a.test.ts"), 'export const n: number = "one"\n')
     const neither = await commitWith({ "api/hono/src/y.ts": "export {}\n", "README.md": "x\n" })
     expect(neither).toMatchObject({ code: 0 })
-    expect(neither.out).not.toContain("tsc")
+    expect(neither.out).not.toContain("bun check")
   } finally {
     rmSync(dir, { force: true, recursive: true })
   }
@@ -644,6 +647,10 @@ describe("the pre-push trailer check reads the remote's live branches, not its t
     const unread = push(held, join(dir, "nowhere.git"))
     expect(unread.code).not.toBe(0)
     expect(unread.out).toContain(`${held.slice(0, 9)} chore: held`)
+    expect(unread.out).toContain("could not read the remote's branches")
+    expect(unread.out.indexOf("Run the same push again")).toBeLessThan(
+      unread.out.indexOf("drop it with"),
+    )
   })
 
   test("a commit only a stale tracking ref holds, its branch deleted on the remote, is read", () => {
@@ -1030,6 +1037,83 @@ test("a commit through the pre-commit's lint-staged leaves the stash list as it 
   }
 }, 60_000)
 
+// this repo's own lint-staged step and config in a scratch repo, deps-manager.ts held back a second: it still ends before the formatter reads, so the commit holds its rewrite formatted, with the member it wrote and without the unstaged edit of one it did not
+test("a committed package.json holds what deps-manager wrote, formatted", async () => {
+  const config = Bun.YAML.parse(await Bun.file(join(ROOT, "lefthook.yml")).text()) as {
+    "pre-commit": { commands: Record<string, Record<string, unknown>>; piped?: boolean }
+  }
+  const lint = config["pre-commit"].commands["lint-staged"]!
+  const bin = join(ROOT, "node_modules/.bin")
+  const dir = mkdtempSync(join(tmpdir(), "lefthook-manifest-"))
+  const env = { ...SCRATCH_ENV, PATH: `${bin}:${SCRATCH_ENV.PATH}` }
+  const run = (argv: string[]) => {
+    const result = Bun.spawnSync(argv, { cwd: dir, env, stdin: "ignore" })
+    return { code: result.exitCode, out: result.stdout.toString() + result.stderr.toString() }
+  }
+  const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`
+  const member = { name: "a", dependencies: { left: "1.0.0" } }
+  try {
+    for (const argv of [
+      ["git", "init", "-q"],
+      ["git", "config", "user.email", "t@t"],
+      ["git", "config", "user.name", "t"],
+    ])
+      expect(run(argv)).toMatchObject({ code: 0 })
+    for (const file of [".lintstagedrc.json", ".oxfmtrc.jsonc"])
+      copyFileSync(join(ROOT, file), join(dir, file))
+    await Bun.write(
+      join(dir, "packages/scripts/src/deps-manager.ts"),
+      `await Bun.sleep(1000)\nBun.spawnSync(["bun", ${JSON.stringify(join(ROOT, "packages/scripts/src/deps-manager.ts"))}], { stdio: ["ignore", "inherit", "inherit"] })\n`,
+    )
+    await Bun.write(join(dir, "packages/a/package.json"), json(member))
+    await Bun.write(join(dir, "packages/b/package.json"), json({ name: "b" }))
+    expect(run(["git", "add", "-A"])).toMatchObject({ code: 0 })
+    expect(run(["git", "commit", "-qm", "init"])).toMatchObject({ code: 0 })
+    await Bun.write(
+      join(dir, "lefthook.yml"),
+      JSON.stringify({
+        "pre-commit": {
+          commands: {
+            "lint-staged": {
+              ...lint,
+              run: String(lint.run).replace("bunx lint-staged", join(bin, "lint-staged")),
+            },
+          },
+          piped: config["pre-commit"].piped,
+        },
+      }),
+    )
+    await Bun.write(join(dir, "packages/b/package.json"), json({ name: "b", private: true }))
+    // no catalog yet, and a key that sorts after it: deps-manager appends the catalog last, and only a formatter that reads later puts it back
+    await Bun.write(
+      join(dir, "package.json"),
+      json({
+        name: "root",
+        workspaces: ["packages/*"],
+        dependencies: { right: "2.0.0" },
+        zzz: true,
+      }),
+    )
+    expect(run(["git", "add", "package.json"])).toMatchObject({ code: 0 })
+    // installed, so the commit itself runs the hook, once
+    expect(run(["bun", join(ROOT, LEFTHOOK_BIN), "install"])).toMatchObject({ code: 0 })
+    expect(run(["git", "commit", "-qm", "root"])).toMatchObject({ code: 0 })
+    const committed = run(["git", "show", "HEAD:package.json"]).out
+    expect(JSON.parse(committed).catalog).toEqual({ left: "^1.0.0", right: "^2.0.0" })
+    const formatted = Bun.spawnSync([join(bin, "oxfmt"), "--stdin-filepath", "package.json"], {
+      cwd: dir,
+      env,
+      stdin: Buffer.from(committed),
+    })
+    expect(committed).toBe(formatted.stdout.toString())
+    expect(run(["git", "show", "--name-only", "--format=", "HEAD"]).out.trim().split("\n")).toEqual(
+      ["package.json", "packages/a/package.json"],
+    )
+  } finally {
+    rmSync(dir, { force: true, recursive: true })
+  }
+}, 60_000)
+
 // lefthook on this repo's own env-keys and build steps (each run swapped for an echo, env-keys's failing or passing), in a scratch repo: a .env with gaps stops the commit at env-keys, named in one step, before the build fails on its first missing key
 test("the pre-commit env-keys step runs before the build and stops it on a short .env", async () => {
   const config = Bun.YAML.parse(await Bun.file(join(ROOT, "lefthook.yml")).text()) as {
@@ -1093,6 +1177,7 @@ test("the pre-commit rule test runs when the rules change, and a broken pin refu
   const topics = [...new Bun.Glob(".agents/dashboard/*.md").scanSync({ cwd: ROOT, dot: true })]
   const files = [
     ".agents/shipping.md",
+    ".claude/rules/dashboard.md",
     ".claude/settings.json",
     "AGENTS.md",
     "tests/AGENTS.test.ts",
@@ -1391,8 +1476,8 @@ test("the pre-commit build and env-keys' build go through commit-slot, which slo
   )
 })
 
-// every pre-commit test run goes through commit-slot.ts as the build does, so a commit in a worktree runs its tests under the commit slot (PG-3433: on 9 Dec the sweep flagged a suite git commit itself had started outside every slot)
-test("every pre-commit job that runs test:file runs it through commit-slot", async () => {
+// every pre-commit test run goes through commit-slot.ts as the build does, and its LIGHT list names each one, so a new or longer test step is a choice made there, never a run outside the slot by accident
+test("every pre-commit job that runs test:file runs it through commit-slot, whose LIGHT list names them all and nothing else", async () => {
   const config = Bun.YAML.parse(await Bun.file(join(ROOT, "lefthook.yml")).text()) as {
     "pre-commit": { commands: Record<string, { run: string }> }
   }
@@ -1401,20 +1486,21 @@ test("every pre-commit job that runs test:file runs it through commit-slot", asy
       .split("&&")
       .map((part) => part.trim())
       .filter((part) => part.includes("test:file"))
-      .map((part) => [name, part.startsWith(SLOTTED_TEST) ? "slotted" : part]),
+      .map((part) => ({ name, part })),
   )
-  expect(runs.map(([name]) => name)).toEqual(
-    expect.arrayContaining([
-      "agents-rules",
-      "dashboard-map",
-      "native-title",
-      "no-raw-delete",
-      "text-tests",
-      "trace-count",
-      "workflow-runners",
-    ]),
+  expect(runs.map(({ name }) => name).sort()).toEqual([
+    "agents-rules",
+    "dashboard-map",
+    "native-title",
+    "no-raw-delete",
+    "text-tests",
+    "trace-count",
+    "workflow-runners",
+  ])
+  expect(runs.filter(({ part }) => !part.startsWith(SLOTTED_TEST))).toEqual([])
+  expect(runs.map(({ part }) => part.slice(part.indexOf("bun run test:file "))).sort()).toEqual(
+    [...LIGHT].sort(),
   )
-  expect(runs.filter(([, state]) => state !== "slotted")).toEqual([])
 })
 
 // lefthook on this repo's own main-checkout step, in scratch repos under a scratch HOME: a commit in the factory's main checkout (where link-skills.sh's run-slot.sh link points) is refused whatever command made it, while one in its worktree, a plain clone of a person's own or a clone beside it goes through

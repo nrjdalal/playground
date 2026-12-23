@@ -22,8 +22,11 @@ import "./scratch-config"
 import { PR_TEMPLATE } from "./bodies"
 import { greenChecks, reviewedAnswer } from "./suite"
 
-// The repo's own tsc, run on a three-file project, so the gate's run stays fast.
-const TSC = join(import.meta.dir, "../../../../../node_modules/.bin/tsc")
+const ROOT = join(import.meta.dir, "../../../../..")
+const checkTypes = async (path: string): Promise<string> =>
+  (await Bun.file(join(ROOT, path)).json()).scripts["check-types"]
+// The checker packages/scripts' own check-types runs, on a three-file project, so the gate's run stays fast; under CLAUDECODE, as an agent's pr:merge runs it, since bun check words its errors another way there.
+const CHECK = (await checkTypes("packages/scripts/package.json")).split(" ")
 const REPO = "acme/factory"
 const N = 7
 
@@ -174,7 +177,7 @@ const gh = (head: string, aheadBy: string) => {
           ],
         }),
       )
-    if (joined.includes("/actions/variables/SHIP_MARKER"))
+    if (joined.includes("/actions/variables/"))
       return { code: 1, stderr: "gh: Not Found (HTTP 404)", stdout: "" }
     if (joined.includes("/files")) return ok("extra.ts\n")
     if (joined.includes("/comments"))
@@ -187,7 +190,8 @@ const gh = (head: string, aheadBy: string) => {
       )
     if (joined.includes("/compare/")) return ok(aheadBy)
     if (joined.startsWith("api graphql")) return ok(reviewedAnswer())
-    if (joined.startsWith("pr view") && joined.includes("--json body")) return ok("Closes #360")
+    if (joined.startsWith("pr view") && joined.includes("--json body,title"))
+      return ok(JSON.stringify({ body: "Closes #360", title: "feat(PG-360): x" }))
     if (joined.startsWith("pr merge")) return ok("")
     if (joined.startsWith("pr view") && joined.includes("mergeCommit"))
       return ok(JSON.stringify({ mergeCommit: { oid: "abc1234def" }, state: "MERGED" }))
@@ -200,7 +204,9 @@ const gh = (head: string, aheadBy: string) => {
 const squashes = (calls: string[][]) =>
   calls.filter((args) => args[0] === "pr" && args[1] === "merge")
 
-const tsc = () => [{ argv: [TSC, "-p", "."], name: "tsc", types: true }]
+const check = () => [
+  { argv: ["env", "CLAUDECODE=1", ...CHECK, "-p", "."], name: "check-types", types: true },
+]
 
 describe("the types gate", () => {
   test("refuses a head green alone whose clean merge with canary fails the type check, naming the error", async () => {
@@ -210,7 +216,7 @@ describe("the types gate", () => {
       git,
       lockRoot,
       store: null,
-      types: tsc,
+      types: check,
     })
     expect(outcome.kind).toBe("refused")
     expect(outcome.gates.filter((gate) => !gate.ok).map((gate) => gate.name)).toEqual(["types"])
@@ -233,6 +239,15 @@ describe("the types gate", () => {
       },
     })
     expect(again.gates.find((gate) => gate.name === "types")?.detail).toBe(types?.detail ?? "")
+  })
+
+  test("every package's check-types ends in that same checker, so the gate reads its errors", async () => {
+    const paths = [...new Bun.Glob("{api,packages,web}/*/package.json").scanSync(ROOT)]
+    expect(paths.length).toBeGreaterThan(0)
+    const last = await Promise.all(
+      paths.map(async (path) => [path, (await checkTypes(path)).split(" && ").at(-1)]),
+    )
+    expect(last.filter(([, step]) => step !== CHECK.join(" "))).toEqual([])
   })
 
   test("merges a clean merged tree that type-checks, with each step's time", async () => {
@@ -388,7 +403,7 @@ describe("the types gate", () => {
     ]
     expect(await r.check(leaves)).toMatchObject({ ok: true })
     await r.canary({ "other.ts": "export const other = 1\n" })
-    expect(await r.check(tsc)).toMatchObject({ ok: true })
+    expect(await r.check(check)).toMatchObject({ ok: true })
     expect(existsSync(join(worktree, "leak.ts"))).toBe(false)
     expect(existsSync(join(worktree, "out", "leak.ts"))).toBe(false)
     expect(existsSync(join(worktree, "node_modules", "kept"))).toBe(true)

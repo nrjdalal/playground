@@ -1,4 +1,4 @@
-import { unlink, writeFile } from "node:fs/promises"
+import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { ownFolder } from "./habits"
@@ -54,6 +54,15 @@ export const stdoutRun =
     return { code: await proc.exited, out }
   }
 
+// A run that fails once it takes over ms: Baileys sets no limit on a download, and one queue handles every message, so one that hangs would hold back all that come after it.
+export const within = async <T>(ms: number, run: Promise<T>): Promise<T> => {
+  let timer: Timer | undefined
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`took over ${ms / 1000} s`)), ms)
+  })
+  return Promise.race([run, late]).finally(() => clearTimeout(timer))
+}
+
 // A voice note's or a video's words through whisper.cpp on this Mac, after ffmpeg turns it into the 16 kHz wav whisper-cli reads; undefined while ffmpeg, whisper-cli or the model is missing, or either run fails, so the note goes on not transcribed.
 export const transcriber =
   (model: string, has: (command: string) => boolean, exists: (path: string) => boolean, run: Run) =>
@@ -76,10 +85,12 @@ export const transcriber =
         wav,
       ])
       if (made.code !== 0) return undefined
-      const heard = await run(["whisper-cli", "-m", model, "-nt", "-np", "-f", wav])
+      const heard = await run(["whisper-cli", "-m", model, "-l", "auto", "-nt", "-np", "-f", wav])
       const words = heard.out.trim()
       return heard.code === 0 && words ? words : undefined
     } finally {
-      await unlink(wav).catch(() => {})
+      await Bun.file(wav)
+        .delete()
+        .catch(() => {})
     }
   }

@@ -117,6 +117,11 @@ gh pr comment <n> --body-file body.md \
 
 `--attach` takes `<file>#<alt text>`, repeats, and needs gh 2.100 or newer (`brew upgrade gh` on an older one); it is the one place a screenshot or video goes. A video takes its bare path, since gh refuses alt text on one ("cannot set alt text on video", gh 2.106, measured), so the body names the videos in the order they are attached, before then after. A `![alt](./before.png)` in the body is rewritten to the uploaded asset; files the body does not reference are appended.
 
+In the `pr` skill's Before | After table, each shot is its own pair: one page or state per row, large enough to read. One big image of several pages goes in only when the point is how they look side by side: as a row after the single ones, never in their place, its label saying why.
+
 To view an image on a private repo's PR, send gh's token to `github.com/user-attachments` alone: it answers with a redirect to a signed URL, which you fetch with no token (`printf 'Authorization: token %s\n' "$(gh auth token)" | curl -sS -o /dev/null -w '%{redirect_url}' -H @- <attachment URL>` prints it, keeping the token out of curl's argv, then `curl -sS -o <file> '<that URL>'`).
 
-Done when every screenshot and video (a before and after pair of each for a visual change or a flow) is on the PR.
+On a Playground PR whose diff holds a visible file (the `preview` gate in `packages/scripts/src/pr-merge/README.md`), the shots include each changed surface before and after at laptop width (1280) and phone width (414), in light and in dark, from a fixture stack, since the owner's card shows them.
+When every pair looks the same, say so in the verdict's line, `## TesterBot · PASS at <sha7> · no visible change`.
+
+Done when every screenshot and video (a before and after pair of each for a visual change or a flow) is on the PR, those eight shots a surface included where the `preview` gate applies.

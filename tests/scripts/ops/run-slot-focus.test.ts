@@ -67,6 +67,58 @@ describe("run-slot.focus", () => {
     await stop(older.p)
   })
 
+  // PG-3457 and PG-3237: a commit's short test:file step and the focused session's own commit steps run under focus, while a build, a merge and a clone still wait
+  describe("a commit's steps", () => {
+    const stepOf = (name: string) => ["sh", "-c", 'touch "$1"', name]
+    const focused = async (owner: string) => {
+      const m = machine()
+      await set(m, "worker-f", "focus", "--for", "30m", "--reason", "demo")
+      mkdirSync(join(m.ops, "run-slot.owner"), { recursive: true })
+      writeFileSync(join(m.ops, "run-slot.owner", "wt"), `${owner}\n`)
+      return m
+    }
+    const env = { RUN_SLOT_COMMIT_STEP: "1" }
+
+    test("another session's test:file step runs under focus", async () => {
+      const m = await focused("worker-x")
+      expect(await m.start("commit-wt", env, SCRIPT, stepOf("test:file")).ran()).toBe(true)
+    })
+
+    test("its build waits", async () => {
+      const m = await focused("worker-x")
+      const run = m.start("commit-wt", env, SCRIPT, stepOf("build"))
+      expect(await run.saw(/waiting for worker-f's focus to end/gm)).toBe(true)
+      await stop(run.p)
+    })
+
+    test("the focused session's own build step runs", async () => {
+      const m = await focused("worker-f")
+      expect(await m.start("commit-wt", env, SCRIPT, stepOf("build")).ran()).toBe(true)
+    })
+
+    test("a test:file run with no commit mark waits", async () => {
+      const m = await focused("worker-x")
+      const run = m.start("commit-wt", {}, SCRIPT, stepOf("test:file"))
+      expect(await run.saw(/waiting for worker-f's focus to end/gm)).toBe(true)
+      await stop(run.p)
+    })
+
+    test("a step with no owner file waits", async () => {
+      const m = machine()
+      await set(m, "worker-f", "focus", "--for", "30m", "--reason", "demo")
+      const run = m.start("commit-wt", env, SCRIPT, stepOf("build"))
+      expect(await run.saw(/waiting for worker-f's focus to end/gm)).toBe(true)
+      await stop(run.p)
+    })
+
+    test("a merge by another session waits", async () => {
+      const m = await focused("worker-x")
+      const run = m.start("worker-x", {}, SCRIPT, ["git", "merge"])
+      expect(await run.saw(/waiting for worker-f's focus to end/gm)).toBe(true)
+      await stop(run.p)
+    })
+  })
+
   test("off, lifted through the .lifted move, the heavy run goes on", async () => {
     const m = machine()
     await set(m, "worker-f", "focus", "--for", "30m", "--reason", "demo")
@@ -183,6 +235,36 @@ describe("run-slot.sh preempt", () => {
     expect(readFileSync(join(m.ops, "run-slot.runs.log"), "utf8")).toMatch(/ preempt worker-x \d+ /)
     expect(own.p.exitCode).toBeNull()
     await stop(own.p)
+  })
+
+  // PG-3457: a commit-<worktree> step counts as its worktree's session, so preempt spares the focused session's own step and stops another session's
+  const commitStep = (m: ReturnType<typeof machine>, owner: string) => {
+    mkdirSync(join(m.ops, "run-slot.owner"), { recursive: true })
+    writeFileSync(join(m.ops, "run-slot.owner", "wt"), `${owner}\n`)
+    return m.start("commit-wt", { RUN_SLOT_COMMIT_STEP: "1" }, SCRIPT, ["hang"])
+  }
+
+  test("spares the focused session's own commit step", async () => {
+    const m = machine()
+    hang(m)
+    const step = commitStep(m, "worker-f")
+    await started(step)
+    await set(m, "worker-f", "focus", "--for", "30m", "--reason", "an urgent ticket")
+    const r = await preempt(m)
+    expect(r.out).not.toContain("commit-wt")
+    expect(step.p.exitCode).toBeNull()
+    await stop(step.p)
+  })
+
+  test("stops another session's commit step", async () => {
+    const m = machine()
+    hang(m)
+    const step = commitStep(m, "worker-x")
+    await started(step)
+    await set(m, "worker-f", "focus", "--for", "30m", "--reason", "an urgent ticket")
+    const r = await preempt(m)
+    expect(r.out).toContain("preempted commit-wt's run")
+    expect(await step.p.exited).toBe(143)
   })
 
   test("leaves the run of the focused session's checker with an id of its own, which its roster row names", async () => {

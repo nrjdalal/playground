@@ -6,6 +6,7 @@ import { takeLock } from "../playground/spawn"
 export const GATE_LOCK = "new-user-gate.lock"
 
 export type Wait = {
+  busy?: number
   everyMs?: number
   now?: () => number
   say?: (line: string) => void
@@ -13,11 +14,12 @@ export type Wait = {
   waitMs?: number
 }
 
-// Runs body under the gate lock in dir, waiting every everyMs for up to waitMs while another run holds it, saying so once and then each minute; past the wait it exits 2 with no run, and a lock whose holder has gone is taken at once by takeLock.
+// Runs body under the gate lock in dir, waiting every everyMs for up to waitMs while another run holds it, saying so once and then each minute; past the wait it exits busy (2) with no run, and a lock whose holder has gone is taken at once by takeLock.
 export const withGateLock = async (
   dir: string,
   body: () => Promise<number>,
   {
+    busy = 2,
     everyMs = 5_000,
     now = Date.now,
     say = console.error,
@@ -35,9 +37,11 @@ export const withGateLock = async (
     const waited = now() - start
     if (waited >= waitMs) {
       say(
-        `gate: another gate run (pid ${pid}) still holds ${path} after ${limit}; run again once it ends`,
+        waitMs > 0
+          ? `gate: another gate run (pid ${pid}) still holds ${path} after ${limit}; run again once it ends`
+          : `gate: another gate run (pid ${pid}) holds ${path}`,
       )
-      return 2
+      return busy
     }
     const minutes = Math.floor(waited / 60_000)
     if (said < 0)

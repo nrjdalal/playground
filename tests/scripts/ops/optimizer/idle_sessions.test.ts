@@ -5,9 +5,11 @@ import { join } from "node:path"
 
 import { costOf } from "../../../../api/hono/src/lib/usage/prices"
 import {
+  branchUnmergedLive,
   collect,
   formatRow,
   formatTotal,
+  liveInput,
   type PrState,
   prStateLive,
   type RegistryEntry,
@@ -44,6 +46,82 @@ const deps = (over: Partial<Deps> = {}): Deps => ({
 })
 
 const whys = (rows: Row[]) => rows.map((r) => r.why)
+
+// issue 4345: a row's branch is unmerged while it exists here and no merged PR has it as its head
+describe("branchUnmergedLive", () => {
+  const repo = () => {
+    const dir = emptyDir()
+    const git = (...args: string[]) =>
+      Bun.spawnSync([
+        "git",
+        "-C",
+        dir,
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@localhost",
+        ...args,
+      ])
+    git("init", "-q")
+    git("commit", "-q", "--allow-empty", "-m", "a")
+    git("branch", "pg-2100-next")
+    git("remote", "add", "origin", "https://github.com/acme/app.git")
+    return dir
+  }
+  const pulls = (merged: boolean) => async () => [
+    { merged_at: merged ? "2026-10-01T00:00:00Z" : null },
+  ]
+
+  test("an existing branch with no merged PR is unmerged; a merged one and a missing one are not", async () => {
+    const cwd = repo()
+    expect(await branchUnmergedLive(cwd, "acme/app", "pg-2100-next", pulls(false))).toBe(true)
+    expect(await branchUnmergedLive(cwd, "acme/app", "pg-2100-next", pulls(true))).toBe(false)
+    expect(await branchUnmergedLive(cwd, "acme/app", "pg-9-gone", pulls(false))).toBe(false)
+  })
+
+  test("a folder that is gone, not a checkout or of another repo says nothing about the branch", async () => {
+    for (const cwd of [undefined, join(emptyDir(), "gone"), emptyDir(), repo()]) {
+      const other = cwd ? "acme/other" : "acme/app"
+      expect(await branchUnmergedLive(cwd, other, "pg-9-gone", pulls(false))).toBe(true)
+      expect(await branchUnmergedLive(cwd, other, "pg-9-gone", pulls(true))).toBe(false)
+    }
+    expect(await branchUnmergedLive(repo(), null, "pg-2100-next", pulls(true))).toBe(true)
+  })
+
+  test("liveInput reads the worker's session folder and roster row for it", async () => {
+    const cwd = repo()
+    const config = emptyDir()
+    const data = emptyDir()
+    await Bun.write(
+      join(config, "sessions", "1.json"),
+      JSON.stringify({ cwd, name: "q6dmtb-worker", pid: process.pid }),
+    )
+    await Bun.write(join(data, "roster.json"), JSON.stringify({ agents: [] }))
+    const env = { CLAUDE_CONFIG_DIR: config, PLAYGROUND_DATA_DIR: data }
+    const before = Object.keys(env).map((k) => [k, process.env[k]] as const)
+    Object.assign(process.env, env)
+    try {
+      const asked: string[] = []
+      const { branchUnmerged } = await liveInput(1, NOW, async (path) => {
+        asked.push(path)
+        return []
+      })
+      expect(await branchUnmerged!("q6dmtb-worker", "pg-2100-next")).toBe(true)
+      expect(asked).toEqual(["repos/acme/app/pulls?head=acme:pg-2100-next&state=all"])
+    } finally {
+      for (const [k, v] of before) {
+        if (v === undefined) delete process.env[k]
+        else process.env[k] = v
+      }
+    }
+  })
+
+  test("an unreadable PR list keeps the branch unmerged", async () => {
+    expect(await branchUnmergedLive(repo(), "acme/app", "pg-2100-next", async () => null)).toBe(
+      true,
+    )
+  })
+})
 
 describe("collect: live sessions with nothing to do", () => {
   test("a busy session is never listed", async () => {
@@ -581,9 +659,9 @@ describe("collect: live sessions with nothing to do", () => {
       const cache = join(emptyDir(), "prs.json")
       const api = async (path: string) =>
         path.includes("/comments")
-          ? lines.map((body) => ({ body }))
+          ? lines.map((body) => ({ body, user: { login: "o" } }))
           : { comments: lines.length, head: { ref: "pg-3146-x", sha: HEAD }, state: "open" }
-      return (url: string) => prStateLive(url, NOW, cache, api)
+      return (url: string) => prStateLive(url, NOW, cache, api, () => ["o"])
     }
     const ended = async (lines: string[]) =>
       (
@@ -748,6 +826,31 @@ describe("collect: a session's PRs, from the roster first, then its transcript",
     ])
     expect(await worker([MERGED, OPEN])).toEqual([])
     expect(await worker([])).toEqual([])
+  })
+
+  test("worker-prs-done: a worker whose row names another branch, not merged, is kept; the merged PR's own branch or none ends it", async () => {
+    const asked: string[] = []
+    const worker = (branch: string | undefined, unmerged: boolean) =>
+      collect(
+        deps({
+          branchUnmerged: async (_name, b) => {
+            asked.push(b)
+            return unmerged
+          },
+          prState,
+          roster: {
+            "q6dmtb-worker": { branch, kind: "worker", name: "q6dmtb-worker", pr: MERGED },
+          },
+          sessions: { "q6dmtb-worker": entry({ name: "q6dmtb-worker" }) },
+          workerPrs: async () => [MERGED],
+        }),
+      )
+    expect(await worker("pg-2100-next", true)).toEqual([])
+    expect(asked).toEqual(["pg-2100-next"])
+    // the next branch merged or gone: ended as before
+    expect(whys(await worker("pg-2100-next", false))).toEqual([["worker-prs-done (merged)"]])
+    expect(whys(await worker("pg-2099-x", true))).toEqual([["worker-prs-done (merged)"]])
+    expect(whys(await worker(undefined, true))).toEqual([["worker-prs-done (merged)"]])
   })
 
   test("worker-prs-done: a worker in shell, its background task still running, is kept; the same worker idle is flagged", async () => {
@@ -990,6 +1093,53 @@ describe("prStateLive: the PR cache", () => {
     expect((await prStateLive(other, 1_000, cache, reopened.api))?.state).toBe("closed")
     expect((await prStateLive(other, 1_000_000, cache, reopened.api))?.state).toBe("open")
   })
+
+  // The live read whole, its logins from the data folder's settings and gh's own account, with gh a stub on PATH.
+  test.each([
+    ["acme/app", ["Acme", "acme-checker"]],
+    ["org/listed", ["org", "acme", "acme-checker"]],
+    ["org/other", ["org", "acme"]],
+  ])(
+    "on %s a verdict counts from a trusted login alone, the gh account's on another owner's repo too (#4108)",
+    (repo, counted) => {
+      const box = emptyDir()
+      mkdirSync(join(box, "extensions"))
+      const values = {
+        "github.reviewerRepos": ["org/listed"],
+        "github.reviewers": ["acme-checker"],
+      }
+      writeFileSync(
+        join(box, "extensions", "policy.json"),
+        JSON.stringify({ schemaVersion: 1, values }),
+      )
+      const logins = ["Acme", "acme", "acme-checker", "org", "stranger"]
+      const said = logins.map((login, i) => ({
+        body: `## ReviewBot · round 1: 5/5 at ${i}000000 · 0 blocking`,
+        user: { login },
+      }))
+      const comments = [...said, { body: "## TesterBot · PASS at 9000000", user: null }]
+      writeFileSync(join(box, "comments.json"), JSON.stringify(comments))
+      writeFileSync(join(box, "pull.json"), JSON.stringify({ ...pull("open"), comments: 6 }))
+      const gh = `#!/bin/sh
+case "$2" in
+user) echo acme ;;
+*/comments*) cat "${box}/comments.json" ;;
+*) cat "${box}/pull.json" ;;
+esac
+`
+      writeFileSync(join(box, "gh"), gh, { mode: 0o755 })
+      const module = join(import.meta.dir, "../../../../scripts/ops/optimizer/idle_sessions")
+      const code = `import { prStateLive } from ${JSON.stringify(module)}
+const url = "https://github.com/${repo}/pull/1"
+const read = await prStateLive(url, 1_000, ${JSON.stringify(join(box, "prs.json"))})
+console.log(JSON.stringify(read?.verdicts.map((v) => v.at)))`
+      const env = { ...process.env, PATH: `${box}:${process.env.PATH}`, PLAYGROUND_DATA_DIR: box }
+      const run = Bun.spawnSync([process.execPath, "-e", code], { env })
+      const at = JSON.parse(run.stdout.toString() || "null") as string[] | null
+      const names = [...new Set(at?.map((sha) => logins[Number(sha[0])]!.toLowerCase()))]
+      expect(names.sort()).toEqual(counted.map((login) => login.toLowerCase()).sort())
+    },
+  )
 
   // A checker's prs list names a PR not yet opened by its issue, open until the PR that closes it merges.
   test("an issue reads open or closed, with no head and no verdicts (#706)", async () => {

@@ -118,7 +118,7 @@ describe("the hosted dashboard writes only what a paired key signs", () => {
       ["inbox.tsx", '{!answers ? (\n          <p className="whitespace-pre-wrap">{draft}</p>'],
       [
         "inbox.tsx",
-        ') : unread && !config.hosted ? (\n      <button type="button" className="text-left" onClick={read}>',
+        'unread && !config.hosted ? (\n      <button type="button" className="text-left" onClick={read}>',
       ],
       [
         "../../plugins/changelog/view.tsx",

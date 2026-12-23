@@ -105,7 +105,7 @@ const shown = (word: Word): string =>
 const WHY_ROOT =
   "every guard reads its list and policy.json from there, so a session's write would change what a guard allows."
 
-const ROUTE = `${WHY_ROOT} A guard's setting changes through playground settings set or reset <key> --propose, where ops-wa asks the owner on WhatsApp and writes on their yes. A key ops-wa refuses to propose, a masked one included, goes to the owner as an Inbox guard decision (playground ask new), whose Approve sets or resets it. A guard's list changes only by the owner typing the playground command as a ! command in the dispatcher's terminal window, which runs without hooks: tell your lead, and the dispatcher hands the owner the command. A session writes nothing there by hand.`
+const ROUTE = `${WHY_ROOT} A guard's setting changes through playground settings set or reset <key> --propose, where ops-wa asks the owner on WhatsApp and writes on their yes. A key ops-wa refuses to propose, a masked one included, goes to the owner as an Inbox guard decision (playground ask new), whose Approve sets or resets it. A guard's list changes only by the owner typing the playground command as a ! command in the dispatcher's terminal window, which runs without hooks: tell your lead, and the dispatcher hands the owner the command. A session writes nothing there by hand. When what it names is text of your own script and no file, make the edit with Edit or Write, one real path in each call.`
 
 // The ext verbs ops-wa runs on the owner's yes to playground owner-run (packages/scripts/src/ops-wa/owner-run.ts), so a refusal of one names that ask as its route
 const OWNER_RUNS = new Set(["init", "sync"])
@@ -123,17 +123,33 @@ const HOOK_TEXT = "which a hook file may not hold"
 const HOOK_ROUTE =
   "a hook learns a remover's target only when it runs, so no reading of its text can rule out the guarded folder. Write the hook as text the hook can read, with no remover word (in a comment too), no program built from a variable or a substitution or named by a glob, and no eval, or tell your lead what it needs to remove."
 const hookRemoval = (file: string, what: string) => `${file} written with ${what}, ${HOOK_TEXT}`
+// The same for a file whose path the hook cannot read, so it may be a hook file, which names a literal path as its route
+const UNREAD_PATH = "at a path the hook cannot read, so it may be a hook file"
+const UNREAD_PATH_ROUTE =
+  "a hook file may not hold such text. Write the file's path literally, so the hook can see whether it is a hook file."
+// A playground call with a word the hook cannot read or that is missing, which asks for literal words ahead of the owner's route, since the word may name what a guard reads
+const UNREAD_WORD = "with a word that is missing or that it cannot read"
+const UNREAD_WORD_ROUTE = `write every word of the call literally, a file's path included, with no variable and no substitution, so the hook can read it. A call that then changes what a guard reads stays refused, since ${ROUTE}`
 // A hook file written on a line whose other text holds a remover or names the root (PG-2258), which names its own route
 const LINE_TEXT = "which the hook reads as the hook's own text"
 const LINE_ROUTE =
   "a line that writes a hook file has every text on it read as the hook's, since text can reach a hook by many paths. Run the hook's write as a call of its own, apart from the command that holds that text."
 
+// each refusal's route by how its text ends, else the owner's (ROUTE)
+const ROUTES = [
+  [PRIVACY, PRIVACY_ROUTE],
+  [OWNER_RUN, OWNER_RUN_ROUTE],
+  [HOOK_TEXT, HOOK_ROUTE],
+  [LINE_TEXT, LINE_ROUTE],
+  [UNREAD_PATH, UNREAD_PATH_ROUTE],
+  [UNREAD_WORD, UNREAD_WORD_ROUTE],
+]
 const refuse = (what: string) =>
-  `no-extensions-write hook refuses ${what}: ${what.endsWith(PRIVACY) ? PRIVACY_ROUTE : what.endsWith(OWNER_RUN) ? OWNER_RUN_ROUTE : what.endsWith(HOOK_TEXT) ? HOOK_ROUTE : what.endsWith(LINE_TEXT) ? LINE_ROUTE : ROUTE}`
+  `no-extensions-write hook refuses ${what}: ${ROUTES.find(([ending]) => what.endsWith(ending))?.[1] ?? ROUTE}`
 
 // A refusal that likely names no write (`unwritten`), which the reader most often reaches by reading text as a path, so it routes to the lead as a likely false positive
 const refuseUnwritten = (what: string) =>
-  `no-extensions-write hook refuses ${what}: ${WHY_ROOT} If this command writes nothing, report it to your lead as a false positive.`
+  `no-extensions-write hook refuses ${what}: ${WHY_ROOT} For what the command was to do, use Edit or Write for a file of your own, or report the refusal to your lead, as a false positive if this command writes nothing.`
 // The same, for code bun or node runs inline from a folder in or above the root, which may write there by a relative path, so it names the form that runs
 const refuseNearEval = (program: string) => (what: string) =>
   `no-extensions-write hook refuses ${what}: ${WHY_ROOT} Code ${program} -e runs from this folder may write there by a relative path; run ${program} -e from a worktree, with absolute paths built from process.env.HOME.`
@@ -1041,7 +1057,17 @@ const loneCall = (commands: Command[]): boolean => {
 const BY_APPROVE =
   "a key only the owner sets: post a guard decision with playground ask new (.agents/dashboard/asks.md), whose Approve writes it"
 // ext verbs that change a scope's lists or settings, or which scopes the lists and policy.json render from
-const EXT_WRITES = new Set(["add", "import", "init", "link", "order", "remove", "sync", "unlink"])
+const EXT_WRITES = new Set([
+  "add",
+  "import",
+  "import-scripts",
+  "init",
+  "link",
+  "order",
+  "remove",
+  "sync",
+  "unlink",
+])
 // the ext verbs whose --dry-run writes nothing
 const EXT_DRY = new Set(["add", "import", "init"])
 // Each command's bare switches, as its parseWords call names them; every other -- word takes the next word as its value.
@@ -2547,8 +2573,7 @@ function runsOf(
 // What of a playground call changes what a guard reads, or undefined; its words split as that command's parseWords splits them, and a word the hook cannot read taken as the worst.
 function cliWrite(words: Word[], tuning: Tuning): string | undefined {
   const [command, verb, ...rest] = words.map((w) => (marked(w.value) ? undefined : w.value))
-  if (command === undefined)
-    return words.length ? "playground with a command word it cannot read" : undefined
+  if (command === undefined) return words.length ? `playground ${UNREAD_WORD}` : undefined
   if (command === "migrate") return "playground migrate, which seeds the lists and settings"
   if (command === "uninstall")
     return words.some((w) => w.value === "--purge")
@@ -2556,7 +2581,7 @@ function cliWrite(words: Word[], tuning: Tuning): string | undefined {
       : undefined
   const switches = SWITCHES[command]
   if (!switches) return
-  if (verb === undefined) return `playground ${command} with a verb it cannot read`
+  if (verb === undefined) return `playground ${command} ${UNREAD_WORD}`
   const unread = rest.includes(undefined)
   const positional: (string | undefined)[] = []
   let dry = false
@@ -2593,7 +2618,7 @@ function cliWrite(words: Word[], tuning: Tuning): string | undefined {
         : `playground settings import-jobs, which writes each listed job's jobs.<name>, ${BY_APPROVE}`
     if (verb !== "set" && verb !== "reset") return
     const key = positional[0]
-    if (unread || key === undefined) return `playground settings ${verb} with a word it cannot read`
+    if (unread || key === undefined) return `playground settings ${verb} ${UNREAD_WORD}`
     // the CLI only asks ops-wa, which proves the owner's own WhatsApp message and writes it itself (ADR 0035)
     if (verb === "set" && ownerMsg) return
     if (proposal) return
@@ -2610,9 +2635,11 @@ function cliWrite(words: Word[], tuning: Tuning): string | undefined {
   if (verb === "accept")
     return "playground ext accept, the owner's own call: post it as an accept decision with playground ask new (.agents/dashboard/asks.md), whose Approve has the dashboard run it with no role, since the CLI refuses an accept with PLAYGROUND_ROLE set"
   if (verb === "put")
-    return unread || positional[1] === "list"
-      ? "playground ext put of a list, or with a word it cannot read, which may render into a guard's list"
-      : undefined
+    return positional[1] === "list"
+      ? "playground ext put of a list, which renders into a guard's list"
+      : unread
+        ? `playground ext put ${UNREAD_WORD}`
+        : undefined
   if (EXT_WRITES.has(verb) && !(dry && EXT_DRY.has(verb)))
     return `playground ext ${verb}, which changes what the guards' lists and policy.json render from${OWNER_RUNS.has(verb) ? `, ${OWNER_RUN}` : ""}`
 }
@@ -3148,7 +3175,10 @@ async function inspect(
             text,
             (sure) => !!(into = targets.find((word) => hookWord(word, here, sure))),
           )
-          if (removes && into) return hookRemoval(shown(into), removes)
+          if (removes && into)
+            return marked(into.value) && !hookWord(into, here, true)
+              ? `${shown(into)} written with ${removes}, ${UNREAD_PATH}`
+              : hookRemoval(shown(into), removes)
           if (text === undefined) continue
           const named = scriptNames(text, here)
           const hook = named && targets.find((word) => hookWord(word, here))

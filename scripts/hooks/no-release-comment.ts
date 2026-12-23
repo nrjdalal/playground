@@ -66,7 +66,7 @@ const SPECS = new Map<string, Spec>([
   ["pr reopen", CLOSING],
   ["pr review", spec(["-b", "--body"], ["-F", "--body-file"])],
 ])
-// gh pr create's and gh pr edit's body flags, and every other flag of theirs that takes a value but --attach, left out since its alt text is no body
+// the body flags of gh pr create, edit and revert, and every other flag of theirs that takes a value but --attach, left out since its alt text is no body
 const PR_BODY = spec(
   ["-b", "--body"],
   ["-F", "--body-file"],
@@ -101,8 +101,10 @@ const PR_BODY = spec(
   ],
 )
 // gh pr new is gh's own alias of gh pr create
-const PR_BODIES = new Set(["pr create", "pr edit", "pr new"])
-const PULL_PATH = /^pulls(?:\/\d+)?\/?$/
+const PR_BODIES = new Set(["pr create", "pr edit", "pr new", "pr revert"])
+const NUMBER = `(?:\\d+|[${UNKNOWN}${READ}]+)`
+const PULL_PATH = new RegExp(`^pulls(?:/${NUMBER})?/?$`)
+const PR_MUTATION = /\b(?:createPullRequest|revertPullRequest|updatePullRequest)\b/
 const PR_URL = /^https?:\/\/[^/]+\/[^/]+\/[^/]+\/(?:issues|pull)\/\d+/i
 const API_URL = /api\.github\.com\/repos\/([^/\s]+)\/([^/\s]+)\/([^\s?#]+)/i
 const COMMENT_PATH = /(?:^|\/)(?:comments|replies|reviews)(?:\/|$)/
@@ -110,10 +112,73 @@ const COMMENT_MUTATION =
   /\b(?:addComment|addPullRequestReview(?:Comment|Thread|ThreadReply)?|submitPullRequestReview|updateIssueComment|updatePullRequestReview(?:Comment)?)\b/
 const MCP_COMMENT =
   /^mcp__.+__(?:add_comment_to_pending_review|add_issue_comment|add_reply_to_pull_request_comment|pull_request_review_write|update_issue_comment)$/
+const READS = ["DELETE", "GET", "HEAD"]
 const BODY_KEY = /body/i
 const GH = /\bgh\b|github/i
+const NODE_ONLY = "a repository named only by a GraphQL node id"
+const GRAPHQL_BODY = /\bbody ?: ?(?:\$ ?(\w+)|"""((?:\\"""|[\s\S])*?)"""|("(?:\\.|[^"\\])*"))/g
+const GRAPHQL_INPUT = /\binput ?: ?\$ ?(\w+)/g
+// GraphQL ignores commas, comments and whitespace between two tokens, so each run of them outside a string reads as one space.
+const GRAPHQL_IGNORED = /("""(?:\\"""|[\s\S])*?"""|"(?:\\.|[^"\\])*")|(?:#.*|[\s,\uFEFF])+/g
+// The body of each pull request mutation in a gh api graphql call, whatever carries it: an inline string or block string, a variable by its own name, or an input object variable; a variable it cannot find reads as unreadable.
+async function prMutationBodies(
+  fields: { key: string; text: Text }[],
+  inputs: Text[],
+  env: Env,
+): Promise<Text[] | undefined> {
+  const documents: string[] = []
+  const variables = new Map<string, Text>()
+  for (const f of fields) {
+    if (f.key === "query") documents.push((await resolveText(f.text, env)).value)
+    else variables.set(f.key, f.text)
+  }
+  for (const input of inputs) {
+    const text = await resolveText(input, env)
+    let parsed: { query?: unknown; variables?: Record<string, unknown> } | undefined
+    try {
+      parsed = JSON.parse(text.value)
+    } catch {
+      parsed = undefined
+    }
+    if (parsed && typeof parsed === "object") {
+      if (typeof parsed.query === "string") documents.push(parsed.query)
+      for (const [k, v] of Object.entries(parsed.variables ?? {}))
+        variables.set(k, { value: typeof v === "string" ? v : JSON.stringify(v) })
+    } else documents.push(text.value)
+  }
+  const found = documents.filter((d) =>
+    PR_MUTATION.test(d.replace(GRAPHQL_IGNORED, (_, text?: string) => (text ? '""' : " "))),
+  )
+  if (found.length === 0) return
+  const bodies: Text[] = []
+  const named = (name: string): Text =>
+    variables.get(name) ?? unknown(`the GraphQL variable ${name}`)
+  for (const raw of found) {
+    const document = raw.replace(GRAPHQL_IGNORED, (_, text?: string) => text ?? " ")
+    for (const m of document.matchAll(GRAPHQL_BODY)) {
+      if (m[1]) bodies.push(named(m[1]))
+      else if (m[2] !== undefined) bodies.push({ value: m[2].trimStart() })
+      else bodies.push(jsonText(m[3]))
+    }
+    for (const m of document.matchAll(GRAPHQL_INPUT)) {
+      const name = m[1] ?? ""
+      const nested = [...variables].filter(([key]) => key.startsWith(`${name}[`))
+      if (nested.length === 0) bodies.push(await bodyOf(named(name), env))
+      else bodies.push(...nested.filter(([key]) => BODY_KEY.test(key)).map(([, text]) => text))
+    }
+  }
+  return bodies
+}
+
+const jsonText = (literal: string | undefined): Text => {
+  try {
+    return { value: JSON.parse(literal ?? '""') as string }
+  } catch {
+    return unknown("an inline GraphQL body")
+  }
+}
 // A comment verb or an API call: a Bash command naming neither is left alone before any parsing.
-const MAYBE_COMMENT = /\b(?:api|close|comment|create|edit|new|reopen|review)/i
+const MAYBE_COMMENT = /\b(?:api|close|comment|create|edit|new|reopen|revert|review)/i
 // What an internal error still refuses: a call that reads as a comment, a review or a comment endpoint.
 const COMMENT_CALL =
   /(?:\b|_)(?:close|comment|reopen|review)(?:\b|_)|\bapi\b[\s\S]*(?:comments|graphql|replies|reviews)/i
@@ -199,15 +264,25 @@ async function api(
   xargs: Xargs,
 ): Promise<string | undefined> {
   const request = await ghApi(args, cmd, env, xargs)
-  if (!request || ["DELETE", "GET", "HEAD"].includes(request.method)) return
+  if (!request || READS.includes(request.method)) return
   const { endpoint, fields, inputs } = request
   if (endpoint.value === "graphql") {
     const documents = [...fields.filter((f) => f.key === "query").map((f) => f.text), ...inputs]
     const resolved = await Promise.all(documents.map((d) => resolveText(d, env)))
+    const mutation = await prMutationBodies(fields, inputs, env)
+    if (mutation) {
+      const found = await order(
+        "gh api graphql",
+        { guarded: true, label: NODE_ONLY },
+        mutation,
+        env,
+      )
+      if (found) return found
+    }
     if (!resolved.some((d) => d.unknown || COMMENT_MUTATION.test(d.value))) return
     return judge(
       "gh api graphql",
-      { guarded: true, label: "a repository named only by a GraphQL node id" },
+      { guarded: true, label: NODE_ONLY },
       [...fields.map((f) => f.text), ...inputs],
       env,
       INLINE_QUERY,
@@ -221,8 +296,8 @@ async function api(
   const match = /^repos\/([^/]+)\/([^/]+)\/(.+)$/.exec(path)
   const rest = match?.[3] ?? /^repositories\/[^/]+\/(.+)$/.exec(path)?.[1]
   const open = marked(path) || fromXargs(endpoint, xargs)
-  const pull = rest !== undefined && PULL_PATH.test(rest)
-  if (rest !== undefined ? !COMMENT_PATH.test(rest) && !pull && !open : !open) return
+  const sets = rest !== undefined && PULL_PATH.test(rest)
+  if (rest !== undefined ? !COMMENT_PATH.test(rest) && !sets && !open : !open) return
   let candidates: (Repo | undefined)[] = [undefined]
   if (match?.[1] === "{owner}") candidates = implicitRepos(env, local)
   else if (match && !marked(match[1]) && !fromXargs({ value: `${match[1]}/${match[2]}` }, xargs)) {
@@ -232,12 +307,11 @@ async function api(
     ...fields.filter((f) => marked(f.key) || BODY_KEY.test(f.key)).map((f) => f.text),
     ...(await Promise.all(inputs.map((i) => bodyOf(i, env)))),
   ]
-  return (pull ? order : judge)(
-    `gh api ${path.replaceAll(UNKNOWN, "*").replaceAll(READ, "*")}`,
-    decide(candidates),
-    bodies,
-    env,
-  )
+  const what = `gh api ${path.replaceAll(UNKNOWN, "*").replaceAll(READ, "*")}`
+  const target = decide(candidates)
+  const word = !sets || marked(rest ?? "") ? await judge(what, target, bodies, env) : undefined
+  if (word || !sets) return word
+  return order(what, target, bodies, env)
 }
 
 // The text a JSON payload would post: every string under a key holding "body", or the whole text when it is not JSON.
@@ -267,11 +341,17 @@ async function curl(args: Word[], cmd: Command, env: Env): Promise<string | unde
   const url = curlUrls(flags, positionals)
     .map((u) => API_URL.exec(u.value))
     .find((m) => m !== null)
-  if (!url || !COMMENT_PATH.test(url[3])) return
+  // curl sends the last -X it is given
+  const method = flags.findLast((f) => f.name === "-X" || f.name === "--request")?.value
+  const read =
+    flags.some((f) => f.name === "-G" || f.name === "--get") ||
+    READS.includes(method?.value.toUpperCase() ?? "")
+  const sets = url !== undefined && !read && PULL_PATH.test(url[3])
+  if (!url || !(COMMENT_PATH.test(url[3]) || sets)) return
   const data = await curlData(flags, cmd, env)
   if (data.length === 0) return
   const owner = marked(url[1]) ? undefined : { owner: url[1], repo: url[2] }
-  return judge(
+  return (sets ? order : judge)(
     `curl to api.github.com/repos/${url[1]}/${url[2]}`,
     decide([owner]),
     await Promise.all(data.map((d) => bodyOf(d, env))),

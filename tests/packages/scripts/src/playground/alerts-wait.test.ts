@@ -3,7 +3,7 @@ import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { alertsWait } from "../../../../../packages/scripts/src/playground/alerts-wait"
+import { alertsWait, QUIET_LOG } from "../../../../../packages/scripts/src/playground/alerts-wait"
 import { waiterPidPath } from "../../../../../packages/scripts/src/stuck-alert"
 
 const dir = mkdtempSync(join(tmpdir(), "alerts-wait-"))
@@ -51,7 +51,7 @@ describe("playground alerts-wait (PG-2184)", () => {
     )
     const began = new Date("2026-11-07T07:16:00Z")
     expect(await alertsWait("builder", outbox, 5, began)).toBe(
-      "[ops-stuck-alert] (skipped 2 older alerts, queued over 5 minutes before this wait began; the relay sent each) 2026-11-07T07:12:00Z 4 minutes before",
+      "[ops-stuck-alert] (skipped 2 older alerts, queued over 5 minutes before this wait began; the relay sends each) 2026-11-07T07:12:00Z 4 minutes before",
     )
   })
 
@@ -160,5 +160,37 @@ describe("playground alerts-wait (PG-2184)", () => {
     writeFileSync(join(dir, "ignored"), "")
     await Bun.write(join(outbox, "ops-stuck-alert.jsonl"), line("ops", "z-runner is stuck"))
     expect(await waiting).toBe("[ops-stuck-alert] 2026-10-26T05:40:00Z z-runner is stuck")
+  })
+
+  test("a --quiet line goes to the batch log and the wait goes on, while a must-wake line returns (PG-4173)", async () => {
+    const outbox = join(dir, "quiet", "ops", "outbox")
+    const file = join(outbox, "ops-tick.jsonl")
+    await Bun.write(file, "")
+    await Bun.write(join(outbox, "alerts-wait", "ops"), "{}")
+    const waiting = alertsWait("ops", outbox, 5, BEGAN, /carried|due to ship/)
+    await Bun.sleep(30)
+    appendFileSync(file, line("ops", "a cleanup carried"))
+    appendFileSync(file, line("ops", "#9 is due to ship: 3 merges; ship it by the release skill"))
+    expect(await waiting).toBe(
+      "[ops-tick] 2026-10-26T05:40:00Z #9 is due to ship: 3 merges; ship it by the release skill",
+    )
+    expect(await Bun.file(join(outbox, "..", "log", QUIET_LOG)).text()).toBe(
+      "[ops-tick] 2026-10-26T05:40:00Z a cleanup carried\n",
+    )
+  })
+
+  test("a quiet line the watch read is left out of the relay's drain (PG-4173)", async () => {
+    const outbox = join(dir, "quiet2", "ops", "outbox")
+    const file = join(outbox, "ops-tick.jsonl")
+    await Bun.write(file, "")
+    await Bun.write(join(outbox, "alerts-wait", "ops"), "{}")
+    await Bun.write(join(outbox, "cursor.json"), JSON.stringify({ "ops-tick.jsonl": 0 }))
+    const waiting = alertsWait("ops", outbox, 5, BEGAN, /carried/)
+    await Bun.sleep(30)
+    appendFileSync(file, line("ops", "a cleanup carried"))
+    appendFileSync(file, line("ops", "next"))
+    await waiting
+    const { drain } = await import("../../../../../packages/scripts/src/ops-outbox/drain")
+    expect((await drain(outbox, new Set())).map((q) => q.text)).toEqual([])
   })
 })

@@ -10,10 +10,13 @@ import {
 import { homedir, hostname } from "node:os"
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path"
 
+import { targetWords } from "@packages/config/delete-targets"
 import { dispatcherOf, managerOf } from "@packages/config/kinds"
 import { cloneOf } from "@packages/config/org"
 import { dataDir } from "@packages/env/data-dir"
 import {
+  bareWorktree,
+  bytesOf,
   type Clone,
   deleteWeights,
   isAgentBrowser,
@@ -46,12 +49,17 @@ import {
   type CardState,
   listOf,
 } from "../ops-tick/unused-card"
+import { cardRefusals, type InboxItem, readItem, runPlayground } from "../pr-merge/inbox-card"
 import { sessionName } from "../trash"
 import { liveBranch } from "./probe"
-import { removeSet, shardSet } from "./shards"
+import { removeSet, shardSet, type Sized } from "./shards"
+import { takeLock } from "./spawn"
+
+// The most playground rm --wait waits in all, for the lock and the cap together.
+export const WAIT_MAX_MS = 5 * 60_000
 
 export const RM_USAGE =
-  'usage: playground rm <path> [--card <id>] [--peer <machine>] [--reason "<why>"] | --approve <id> <path> [--peer <machine>] [--keep] | --worktree <path> [--peer <machine>] [--discard] [--pr <url>] [--reason "<why>"] | --stray <path> [--reason "<why>"] | --list | --restore <id>'
+  'usage: playground rm <path> [[--card <id>] [--peer <machine>] | --wait] [--reason "<why>"] | --approve <id> <path> [--peer <machine>] [--keep] | --worktree <path> [--peer <machine> | --wait] [--discard] [--pr <url>] [--reason "<why>"] | --stray <path> [--reason "<why>"] | --list | --restore <id>'
 
 export type RmArgs =
   | { approve: string; keep: boolean; path: string; peer?: string }
@@ -65,10 +73,11 @@ export type RmArgs =
       pr?: string
       reason: string
       stray?: true
+      wait?: true
       worktree: boolean
     }
 
-// playground rm's words: one path with an optional --card and --peer, --worktree's with an optional --peer, --discard and --pr, or --stray's, each with an optional --reason; --approve's list id and path with an optional --peer and --keep; --list or --restore <id> alone.
+// playground rm's words: one path with an optional --card and --peer, --worktree's with an optional --peer, --discard and --pr, or --stray's, each with an optional --reason; an optional --wait on a path or a worktree that takes no --card or --peer; --approve's list id and path with an optional --peer and --keep; --list or --restore <id> alone.
 export const rmArgs = (words: string[]): RmArgs | { error: string } => {
   if (words[0] === "--approve") {
     const [, approve, path, ...rest] = words
@@ -110,6 +119,7 @@ export const rmArgs = (words: string[]): RmArgs | { error: string } => {
   let pr: string | undefined
   let card: string | undefined
   let peer: string | undefined
+  let wait = false
   for (let i = 0; i < words.length; i++) {
     const word = words[i]!
     if (word === "--reason" && words[i + 1] !== undefined) {
@@ -120,6 +130,7 @@ export const rmArgs = (words: string[]): RmArgs | { error: string } => {
     else if (word === "--peer" && words[i + 1] !== undefined && peer === undefined)
       peer = words[++i]!
     else if (word === "--discard" && !discard) discard = true
+    else if (word === "--wait" && !wait) wait = true
     else if (word === "--pr" && words[i + 1] !== undefined && pr === undefined) pr = words[++i]!
     else if (word === "--worktree" && words[i + 1] !== undefined && path === undefined) {
       worktree = true
@@ -131,6 +142,7 @@ export const rmArgs = (words: string[]): RmArgs | { error: string } => {
     (discard && !worktree) ||
     (pr !== undefined && !worktree) ||
     (card !== undefined && worktree) ||
+    (wait && (card !== undefined || peer !== undefined)) ||
     (peer !== undefined && card !== undefined && reasonGiven)
     ? { error: RM_USAGE }
     : {
@@ -140,6 +152,7 @@ export const rmArgs = (words: string[]): RmArgs | { error: string } => {
         ...(peer === undefined ? {} : { peer }),
         ...(pr === undefined ? {} : { pr }),
         reason,
+        ...(wait ? { wait } : {}),
         worktree,
       }
 }
@@ -158,10 +171,12 @@ export const freedOf = (
 
 // What playground rm reads and calls beyond its words, so a test hands it a mkdtemp machine: the running clones, the folders it starts from, the default branch gh names for a worktree's repo, whether a merged PR holds a commit, every process with a working folder, the ops notify line to the dispatcher, the folders read for links into a worktree, a worktree's PR read by its --pr or else its branch (PrRead), and the session's name.
 export type RmDeps = {
-  // Each Remove approved on a nightly-clean list, read from the approvals file against the list nightly-clean saved or the last list's items it sent to Ops for a peer (listOf), or why none counts; absent where none is read, which refuses every --card.
+  // Each Remove approved on a nightly-clean list, read from the approvals file against the list nightly-clean saved or the last list's items it sent to Ops for a peer (listOf), or why none counts; absent where none is read.
   approvals?: (card: string) => Promise<CardPick[] | string>
   clones: () => Clone[]
   data: string
+  // The Inbox item a --card names when it is no nightly-clean list, or why it did not read; absent where no Inbox is read.
+  decision?: (card: string) => Promise<InboxItem | string>
   defaultBranch: (at: string) => string | null
   home: string
   // The live.branch setting, whose worktree rm never removes; it throws when the policy does not parse.
@@ -173,6 +188,8 @@ export type RmDeps = {
   // The head of the PR at url once it reads MERGED, from gh in the worktree, else null.
   mergedHead: (path: string, url: string) => string | null
   notify: (text: string) => void
+  // The clock the per-minute cap and --wait read, this machine's when absent.
+  now?: () => Date
   // The one ssh to a peer: one command it runs on the named peer, or why the peer cannot be reached.
   peer?: (
     machine: string,
@@ -187,6 +204,8 @@ export type RmDeps = {
   // The roster the hold check reads, <data>/roster.json unless a peer's far end was sent the roster's machine's own.
   roster?: string
   session: () => Promise<string>
+  // What --wait sleeps with, Bun.sleep when absent.
+  sleep?: (ms: number) => Promise<void>
 }
 
 // lsof -F's names for each pid: its "p<pid>" line, then each "n<name>" line under it.
@@ -413,6 +432,7 @@ export const rmDeps = (repo: string): RmDeps => ({
       return (error as Error).message
     }
   },
+  decision: (card) => readItem(runPlayground, card),
   machine: hostname().split(".")[0]!,
 })
 
@@ -532,7 +552,7 @@ export async function runRm(words: string[], deps: RmDeps): Promise<number> {
     )
   if (args.card !== undefined) {
     if (!CARD_ID.test(args.card)) {
-      console.error(`playground: ${args.card} is not a nightly-clean card id`)
+      console.error(`playground: ${args.card} is not a card's id`)
       return 2
     }
     return removeApproved(args, args.card, folders, roots, deps)
@@ -556,7 +576,8 @@ export async function runRm(words: string[], deps: RmDeps): Promise<number> {
     console.log(`Removed the replay worktree ${args.path}; its work is kept in ${done.diff}`)
     return 0
   }
-  const moved = await removePath(args, await deps.session(), deps, (line) =>
+  const move = args.wait ? removeWaiting : removePath
+  const moved = await move(args, await deps.session(), deps, (line) =>
     console.log(`playground: ${line}`),
   )
   if (!moved.ok) {
@@ -698,7 +719,53 @@ const approvedWeights = (
   return { paths: done.paths, size: done.size, shards: set.length }
 }
 
-// playground rm --card: the path removed only as an approved Remove on that nightly-clean list names it, on this machine at the size it listed: weights deleted outright (deleteWeights), anything else moved to the trash whole (quarantine's approved), and its machine record entry dropped once it is gone.
+// Pure: the far end's read-only command for the sizes of one weights path on a peer.
+export const rmPeerBytesCommand = (path: string): string => rmPeerWords(["--bytes", path])
+
+// The bytes a path holds now, when the Inbox's delete decision card approves its removal, or why it does not: the owner's Approve on a delete unchanged since (cardRefusals), whose what names the path whole, as <machine>:<path> for a peer's; a path made after the yes is not the one approved. A peer deletes outright, with no trash to bring it back from, so its card must say `cannot be undone` and name every shard of the set the path is one of, and nothing in the path may have changed after the yes; its size, which a decision does not name, is read there first.
+async function decisionBytes(
+  args: { path: string; peer?: string },
+  card: string,
+  deps: RmDeps,
+): Promise<number | string> {
+  const at = `card ${card}`
+  const item = deps.decision ? await deps.decision(card) : "no Inbox is read here"
+  const refusals = cardRefusals(at, item, {
+    typed: "delete",
+    unnamed: ({ preview }) => (preview?.what ? [] : [`${at} names nothing in its what`]),
+    use: "a removal",
+  })
+  if (refusals.length || typeof item === "string") return refusals.join("; ")
+  const named = targetWords(item.preview!.what!)
+  const word = (path: string) => (args.peer === undefined ? path : `${args.peer}:${path}`)
+  if (!named.includes(word(args.path))) return `${at} does not name ${word(args.path)} whole`
+  const made = lstatSync(args.path, { throwIfNoEntry: false })?.birthtimeMs ?? 0
+  let files: Sized[] = [{ bytes: bytesOf(args.path), newest: Math.floor(made), path: args.path }]
+  if (args.peer !== undefined) {
+    if (!/cannot be undone/i.test(`${item.preview!.what} ${item.preview!.why ?? ""}`))
+      return `${args.path} on ${args.peer} is deleted outright, and ${at} does not say \`cannot be undone\`: post a new card that says so`
+    if (!deps.peer) return `${args.path} is on ${args.peer}, not this machine`
+    const ran = await deps.peer(args.peer, rmPeerBytesCommand(args.path))
+    const said = ran.out.trim()
+    files = said.split("\n").flatMap((line) => {
+      const [, bytes, newest, path] = /^(\d+) (\d+) (\/.+)$/.exec(line) ?? []
+      return path ? [{ bytes: Number(bytes), newest: Number(newest), path }] : []
+    })
+    if (ran.code !== 0 || !files.length)
+      return `${args.peer}: ${said.replace(/^playground: /, "") || "the peer did not answer"}`
+  }
+  const other = files.find((file) => !named.includes(word(file.path)))
+  if (other) return `${at} does not name ${word(other.path)}, a shard of the same set`
+  const since = Date.parse(item.answer?.at ?? "")
+  const newer = files.find((file) => !(file.newest <= since))
+  if (newer)
+    return args.peer === undefined
+      ? `${newer.path} was made after ${at}'s yes: post a new card`
+      : `something in ${word(newer.path)} changed after ${at}'s yes: post a new card`
+  return files.reduce((sum, file) => sum + file.bytes, 0)
+}
+
+// playground rm --card: the path removed only as an approved Remove on that nightly-clean list names it, on this machine at the size it listed, or as an approved delete decision in the Inbox names it (decisionBytes): the list's weights deleted outright (deleteWeights), anything else, an ended session's folder and a decision's weights included, moved to the trash whole at any size (quarantine's approved), and its machine record entry dropped once it is gone.
 async function removeApproved(
   args: { path: string; peer?: string; reason: string },
   card: string,
@@ -707,13 +774,20 @@ async function removeApproved(
   deps: RmDeps,
 ): Promise<number> {
   const picks = deps.approvals ? await deps.approvals(card) : "no approvals are read here"
+  const decided = typeof picks === "string"
+  let bytes: number | undefined
   if (typeof picks === "string") {
-    console.error(`playground: card ${card} did not read: ${picks}`)
-    return 1
+    const found = await decisionBytes(args, card, deps)
+    if (typeof found === "string") {
+      console.error(`playground: ${args.path} stays: ${picks}, and ${found}`)
+      return 1
+    }
+    bytes = found
+  } else {
+    const machine = args.peer ?? deps.machine
+    bytes = picks.find((p) => p.path === args.path && p.machine === machine)?.bytes
   }
-  const machine = args.peer ?? deps.machine
-  const pick = picks.find((p) => p.path === args.path && p.machine === machine)
-  if (!pick) {
+  if (bytes === undefined) {
     console.error(
       `playground: card ${card} holds no approved Remove for ${args.path} on ${args.peer ?? deps.machine ?? "this machine"}, so it stays`,
     )
@@ -726,13 +800,17 @@ async function removeApproved(
       console.error(`playground: ${args.path} is on ${args.peer}, not this machine, so it stays`)
       return 1
     }
-    const ran = await deps.peer(args.peer, rmPeerCommand(args.path, pick.bytes, card))
+    if (decided)
+      console.log(
+        `playground: deleting ${args.path} on ${args.peer} outright (${bytes} bytes), which cannot be undone`,
+      )
+    const ran = await deps.peer(args.peer, rmPeerCommand(args.path, bytes, card))
     return relayPeer(ran, args.peer, session, deps)
   }
-  const approved = { bytes: pick.bytes, card }
+  const approved = { bytes, card }
   let line: string
   let drop: string[]
-  if (isWeights(args.path, deps.home, folders)) {
+  if (!decided && isWeights(args.path, deps.home, folders)) {
     const done = approvedWeights(
       args.path,
       { approved, folders, reason: args.reason, session },
@@ -748,13 +826,22 @@ async function removeApproved(
       : `Deleted ${args.path} outright (${done.size} bytes), as card ${card} approved; ${join(roots.trash, "deleted.jsonl")} logs it`
     drop = done.paths
   } else {
-    const done = quarantine(args.path, { approved, reason: args.reason, session }, roots)
+    const done = quarantine(
+      args.path,
+      {
+        approved,
+        ended: { live: STATUSES.live, roster: deps.roster ?? join(deps.data, "roster.json") },
+        reason: args.reason,
+        session,
+      },
+      roots,
+    )
     if ("refused" in done) {
       if (done.kind !== "refused") deps.notify(`${session}: ${done.refused}`)
       console.error(`playground: ${done.refused}`)
       return 1
     }
-    line = `Moved to the trash as ${done.id} (${done.files} files), as card ${card} approved; playground rm --restore ${done.id} brings it back`
+    line = `Moved to the trash as ${done.id} (${done.files} files), as card ${card} approved; playground rm --restore ${done.id} brings it back, and its disk space comes back once the trash lets it go, after 7 days or sooner while the disk has under 50 GB free${done.stripped ? "; a bun install in it rebuilds what the strip removed" : ""}`
     drop = [args.path]
   }
   const dropped = await dropPaths(deps.data, drop).catch(() => [])
@@ -903,19 +990,58 @@ async function removeStray(
   return 0
 }
 
-// One move into the trash charged to session, the name whose per-minute cap it spends: playground rm's with the session's own name, and auto-end's with the ended session's, so the holder checks, the cap and the move live here alone; a protected or tripwire refusal goes to the dispatcher.
-export async function removePath(
-  args: { discard: boolean; path: string; pr?: string; reason: string; worktree: boolean },
+// playground rm --wait: removePath again and again, each try the whole removal with its every check, until it moves the path or refuses it for anything but the per-minute cap, whose wait it says and sleeps; one waiting call of the session's tries at a time, under a lock held for the try alone, so of two that wake at one free slot the second counts the first's move; past WAIT_MAX_MS it refuses as a call without --wait does.
+async function removeWaiting(
+  args: Parameters<typeof removePath>[0],
   session: string,
   deps: RmDeps,
   note: (line: string) => void,
-): Promise<{ line: string; ok: boolean; protected?: true }> {
+): ReturnType<typeof removePath> {
+  const now = () => (deps.now?.() ?? new Date()).getTime()
+  const sleep = deps.sleep ?? Bun.sleep
+  const until = now() + WAIT_MAX_MS
+  for (;;) {
+    const lock = takeLock(join(deps.data, "trash"), `.wait-${session}.lock`)
+    if ("held" in lock) {
+      if (now() >= until)
+        return { line: `another playground rm --wait of ${session} is still running`, ok: false }
+      await sleep(250)
+      continue
+    }
+    let moved: Awaited<ReturnType<typeof removePath>>
+    try {
+      moved = await removePath(args, session, deps, note)
+    } finally {
+      lock.release()
+    }
+    if (moved.waitMs === undefined || now() + moved.waitMs > until) return moved
+    note(`waiting ${Math.ceil(moved.waitMs / 1000)} s for the per-minute cap`)
+    await sleep(moved.waitMs)
+  }
+}
+
+// One move into the trash charged to session, the name whose per-minute cap it spends: playground rm's with the session's own name, and auto-end's with the ended session's, so the holder checks, the cap and the move live here alone; a protected or tripwire refusal goes to the dispatcher.
+export async function removePath(
+  args: {
+    discard: boolean
+    path: string
+    pr?: string
+    reason: string
+    wait?: true
+    worktree: boolean
+  },
+  session: string,
+  deps: RmDeps,
+  note: (line: string) => void,
+): Promise<{ line: string; ok: boolean; protected?: true; waitMs?: number }> {
   const roots: Roots = { home: deps.home, main: deps.main, trash: join(deps.data, "trash") }
   const roster = deps.roster ?? join(deps.data, "roster.json")
-  const git = args.worktree ? worktreeGit(args.path) : undefined
+  // git and gh asked in a bare folder answer for the main checkout around it, so neither is asked there
+  const read = args.worktree && !bareWorktree(args.path, deps.main)
+  const git = read ? worktreeGit(args.path) : undefined
   const repo = args.worktree ? worktreeRepo(args.path, roots) : null
   // a MERGED or CLOSED PR frees its worktree from a roster row naming its branch; an unreadable one keeps the row's hold; on gh's clean answer of no PR alone, another repo's worktree may go once archiveUnlanded, with every remote read, archives its commits no remote holds
-  const own = args.worktree ? await deps.prState(args.path, args.pr) : undefined
+  const own = read ? await deps.prState(args.path, args.pr) : undefined
   if (isUnreachable(own))
     return {
       line: `gh unreachable: can't check the branch's PR; retry once gh answers (${own.unreachable})`,
@@ -939,6 +1065,7 @@ export async function removePath(
       ended: { live: STATUSES.live, roster },
       reason: args.reason,
       session,
+      ...(args.wait ? { waits: true as const } : {}),
       worktree: args.worktree
         ? {
             ...(own === "none" ? { archive: join(deps.data, "scratchpad", "archive") } : {}),
@@ -960,9 +1087,12 @@ export async function removePath(
         : undefined,
     },
     roots,
+    deps.now && { now: deps.now() },
   )
   if ("refused" in done) {
-    if (done.kind === "refused") return { line: done.refused, ok: false }
+    const { waitMs } = done
+    if (done.kind === "refused")
+      return { line: done.refused, ok: false, ...(waitMs === undefined ? {} : { waitMs }) }
     deps.notify(`${session}: ${done.refused}`)
     return { line: done.refused, ok: false, protected: true }
   }

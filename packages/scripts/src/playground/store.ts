@@ -18,6 +18,7 @@ import {
   lostModes,
   type Outcome,
   putItem,
+  readSessionNames,
   type Ref,
   SCOPE_NAME,
   searchItems,
@@ -32,7 +33,7 @@ import { SETTINGS_USAGE, settingsCommand } from "./settings"
 export type Out = (line: string) => void
 
 export const EXT_USAGE =
-  "usage: playground ext init [--yes | --dry-run] | add <name> [<owner/name>] [--yes | --dry-run] | order <name>... | link <name> <org|*> | unlink <name> <org|*> | lock | unlock | remove <name> | sync [<scope>] | list [--scope <scope>] [--kind <kind>] | show <scope> <kind> <key> [--rev <sha>] | put <scope> <kind> <key> <path|-> --reason <why> [--attach <path>]... | which <skill> [--repo <dir> | --org <org>] (no flag: the home set's copy, else the one org scope holding it) | why <scope> <kind> <key> | why <skill> [--repo <dir> | --org <org>] | diff <scope> <kind> <key> --from <sha> --to <sha> | search <words> [--kind <kind>] | export <dir> | import <dir> [--dry-run] | import --from-tree <dir> [--dry-run] | import-scripts <ops-dir> <job>... --org <org> [--dry-run] | score <scope> <kind> <key> <sha> <0-5> --reason <why> | accept|reject <scope> <kind> <key> <sha> --reason <why> | check-modes"
+  "usage: playground ext init [--yes | --dry-run] | add <name> [<owner/name>] [--yes | --dry-run] | order <name>... | link <name> <org|*> | unlink <name> <org|*> | lock | unlock | remove <name> | sync [<scope>] | list [--scope <scope>] [--kind <kind>] | show <scope> <kind> <key> [--rev <sha>] | put <scope> <kind> <key> <path|-> --reason <why> [--attach <path>]... | which <skill> [--repo <dir> | --org <org>] (no flag: the home set's copy, else the one org scope holding it) | why <scope> <kind> <key> | why <skill> [--repo <dir> | --org <org>] | diff <scope> <kind> <key> --from <sha> --to <sha> | search <words> [--kind <kind>] | export <dir> | import <dir> [--dry-run] | import --from-tree <dir> [--dry-run] | score <scope> <kind> <key> <sha> <0-5> --reason <why> | accept|reject <scope> <kind> <key> <sha> --reason <why> | check-modes"
 
 const MIME: Record<string, string> = {
   ".json": "application/json",
@@ -301,6 +302,17 @@ export async function extCommand(words: string[], io: Io): Promise<number> {
     const verdict: Verdict = verb === "score" ? { kind: "score", score: score! } : { kind: verb }
     const judged = done(judgeItem(io.data, at, rev, verdict, who))
     io.out(`rev ${judged.rev} is ${judged.state}`)
+    if (score === 5 && judged.state === "proposed") {
+      const card = {
+        from: readSessionNames(io.data).names.dispatcher,
+        title: `Accept the ${at.key} ${at.kind} in ${at.scope}?`,
+        preview: { type: "accept", ...at, rev: judged.proposal, why: who.reason },
+      }
+      io.out(
+        "it waits for the owner's yes: send this accept card up the chain, and the dispatcher posts it",
+      )
+      io.out(`playground ask new <<'EOF'\n${JSON.stringify(card, null, 2)}\nEOF`)
+    }
   } else if (verb === "check-modes") {
     const lost = lostModes(io.data)
     for (const line of lost) io.out(line)
@@ -308,19 +320,6 @@ export async function extCommand(words: string[], io: Io): Promise<number> {
       lost.length
         ? "put each again, which stores it executable: playground ext put <scope> <kind> <key> <path> --reason <why>"
         : "every stored file that starts with #! keeps its executable bit",
-    )
-  } else if (verb === "import-scripts") {
-    need(positional[1], "a job folder to import")
-    return (await import("./import-scripts")).importScripts(
-      io.data,
-      positional[0]!,
-      positional.slice(1),
-      {
-        dryRun: Boolean(options["--dry-run"]),
-        org: need(one(options, "--org"), "--org"),
-        reason: one(options, "--reason"),
-      },
-      io.out,
     )
   } else throw new Usage(`no ext command ${verb ?? ""}`.trim())
   return 0

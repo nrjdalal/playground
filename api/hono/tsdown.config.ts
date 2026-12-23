@@ -4,7 +4,7 @@ import { env } from "@packages/env/api-hono"
 
 export default definePackageConfig({
   name: "@api/hono",
-  // Its top-level entries alone, so a src/bin script that imports from packages/ gets no declaration written beside that file
+  // Its top-level entries alone, since TypeScript 7.0 wrote a declaration beside each packages/ file a src/bin script imports, which 7.1 does not
   tsconfig: "tsconfig.build.json",
   // Scalar's single-file bundle beside the API's code, so /api/docs/scalar.js serves it where no node_modules exist (the Docker image ships bundle/ alone)
   copy: [

@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { inboxInputSchema } from "../../../../../api/hono/src/lib/dashboard/inbox"
 import {
   parseWords,
   runStore,
@@ -127,6 +128,116 @@ describe("playground ext", () => {
       reason: string
     }[]
     expect(why.map((entry) => entry.reason)).toEqual(["clear", "shorter replies"])
+  })
+
+  test("a 5 on a script answers that it waits for the owner's yes, with the accept card the dispatcher posts", async () => {
+    const at = folder("owner-accepts")
+    writeFileSync(join(scratch, "job.sh"), "echo made-up\n")
+    const put = await ext(
+      at,
+      ["put", "tester", "script", "job", join(scratch, "job.sh"), "--reason", "r"],
+      "",
+      "worker",
+      "a-worker",
+    )
+    const { rev } = JSON.parse(put.out) as { rev: string }
+    const score = (n: string) =>
+      ext(
+        at,
+        ["score", "tester", "script", "job", rev.slice(0, 5), n, "--reason", "it's clear"],
+        "",
+        "reviewer",
+        "b-reviewer",
+      )
+    expect((await score("4")).out).toBe(
+      `rev ${git(at, "tester", ["rev-parse", "HEAD"])} is proposed`,
+    )
+    const scored = await score("5")
+    expect(scored.code).toBe(0)
+    const [state, waits, ...card] = scored.out.split("\n")
+    expect(state).toBe(`rev ${git(at, "tester", ["rev-parse", "HEAD"])} is proposed`)
+    expect(waits).toBe(
+      "it waits for the owner's yes: send this accept card up the chain, and the dispatcher posts it",
+    )
+    expect(card[0]).toBe("playground ask new <<'EOF'")
+    expect(card.at(-1)).toBe("EOF")
+    expect(inboxInputSchema.parse(JSON.parse(card.slice(1, -1).join("\n")))).toMatchObject({
+      from: "dispatcher",
+      preview: {
+        key: "job",
+        kind: "script",
+        rev,
+        scope: "tester",
+        type: "accept",
+        why: "it's clear",
+      },
+      title: "Accept the job script in tester?",
+    })
+  })
+
+  test("a 5 on a script an import brought in prints the card too, with the proposal's own commit", async () => {
+    const at = folder("owner-accepts-import")
+    const from = join(scratch, "owner-accepts-from")
+    mkdirSync(join(from, "acme/proposed/scripts"), { recursive: true })
+    writeFileSync(join(from, "acme/proposed/scripts/job"), "echo made-up\n")
+    expect((await ext(at, ["import", from])).code).toBe(0)
+    const rev = git(at, "acme", ["log", "-1", "--format=%H", "--", "proposed/scripts/job"])
+    const scored = await ext(
+      at,
+      ["score", "acme", "script", "job", rev.slice(0, 7), "5", "--reason", "clear"],
+      "",
+      "reviewer",
+      "b-reviewer",
+    )
+    expect(scored).toMatchObject({ code: 0, err: "" })
+    expect(JSON.parse(scored.out.split("\n").slice(3, -1).join("\n")).preview.rev).toBe(rev)
+  })
+
+  // an ops job runs the accepted copy in place, so what stands there is what runs
+  describe("a new revision over an accepted script", () => {
+    const revised = async (name: string) => {
+      const at = folder(name)
+      const from = join(scratch, `${name}-from`)
+      const live = () =>
+        readFileSync(join(scopeDir(at, "tester"), "scripts/watch/watch.ts"), "utf8")
+      const put = async (text: string) => {
+        mkdirSync(from, { recursive: true })
+        writeFileSync(join(from, "watch.ts"), text)
+        const words = ["put", "tester", "script", "watch", from, "--reason", "r"]
+        const { out } = await ext(at, words, "", "worker", "a-worker")
+        return (JSON.parse(out) as { rev: string }).rev
+      }
+      const judge = (verb: string, rev: string, ...score: string[]) =>
+        ext(
+          at,
+          [verb, "tester", "script", "watch", rev, ...score, "--reason", "r"],
+          "",
+          verb === "score" ? "reviewer" : undefined,
+          verb === "score" ? "b-reviewer" : undefined,
+        )
+      expect((await judge("accept", await put("one\n"))).code).toBe(0)
+      expect(live()).toBe("one\n")
+      return { judge, live, rev: await put("two\n") }
+    }
+
+    test("leaves the live folder as it was through a 4 and a 5, until the owner's accept", async () => {
+      const { judge, live, rev } = await revised("script-revised")
+      expect(live()).toBe("one\n")
+      for (const score of ["4", "5"]) {
+        expect((await judge("score", rev, score)).code).toBe(0)
+        expect(live()).toBe("one\n")
+      }
+      expect((await judge("accept", rev)).code).toBe(0)
+      expect(live()).toBe("two\n")
+    })
+
+    test("leaves the live folder at the accepted revision once rejected", async () => {
+      const { judge, live, rev } = await revised("script-rejected")
+      const rejected = await judge("reject", rev)
+      expect(rejected).toMatchObject({ code: 0, err: "" })
+      expect(rejected.out).toEndWith(" is rejected")
+      expect(live()).toBe("one\n")
+    })
   })
 
   test("why keeps a score below 5 with its reason between the revision it scored and the next one, and a 5 that accepts, and lists no other item's commit", async () => {

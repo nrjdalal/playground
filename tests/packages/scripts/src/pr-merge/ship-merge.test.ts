@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { approvedWords } from "../../../../../api/hono/src/lib/dashboard/approved-words"
 import type { Check } from "../../../../../packages/scripts/src/pr-merge/gates"
 import {
   FREEZE_LAPSE_MS,
@@ -251,6 +252,20 @@ describe("shipRefusals takes a new-user gate waived by an approved Inbox decisio
     expect(waiver({ preview: padded })).toEqual([])
   })
 
+  test("a waiver edited after the yes is refused, while one whose answer kept no fingerprint still counts", () => {
+    const { preview = {}, title = "" } = decision()
+    const answer = { choice: "approve", option: 0, words: approvedWords({ preview, title }) }
+    expect(waiver({ answer })).toEqual([])
+    expect(waiver({ answer: { choice: "approve", option: 0 } })).toEqual([])
+    expect(waiver({ answer: { choice: "approve", option: 0, via: "whatsapp" } })).toEqual([
+      expect.stringContaining("post a new card and have it approved in the Inbox"),
+    ])
+    const edited = { ...preview, text: `${preview.text} And more.` }
+    expect(waiver({ answer, preview: edited })).toEqual([
+      expect.stringContaining("was edited after the owner's yes: post a new card"),
+    ])
+  })
+
   test("an Approve on any other row refuses, a negation or a near wording included, as does an Edit", () => {
     const not = (option: number, label: string) =>
       `gate: Inbox ${ID} approved option ${option} "${label}", not "${WAIVER_LABEL}"`
@@ -333,6 +348,8 @@ const stub = (
       )
     if (joined.includes("releases/latest")) return ok("v0.0.83\n")
     if (joined.includes("/actions/variables/SHIP_MARKER")) return marker
+    if (joined.includes("/actions/variables/HOLD_"))
+      return { code: 1, stderr: "gh: Not Found (HTTP 404)", stdout: "" }
     if (joined.startsWith("pr merge")) return ok("")
     if (joined.includes("mergeCommit")) return ok("c400e3cb57db6a8addfabacaea06c703ae1fa964\n")
     return { code: 1, stderr: `unexpected gh ${joined}`, stdout: "" }

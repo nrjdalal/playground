@@ -4,12 +4,21 @@ import { join } from "node:path"
 import { kindOf, placedKindOf, SDK_PROBE } from "@packages/config/kinds"
 import { type SshLaunch, sshLaunchOf, sshProcessOf } from "@packages/config/ssh-probe"
 import { atHead, verdictOf } from "@packages/config/verdicts"
-import { accountKey, accountSettings, accountsOf, readPolicy, RETIRED } from "@packages/settings"
+import {
+  accountKey,
+  accountSettings,
+  accountsOf,
+  readPolicy,
+  RETIRED,
+  trustedAuthor,
+  verdictLogins,
+} from "@packages/settings"
 
 import STATUSES from "../../../../scripts/roster-statuses.json"
 import { askItemText } from "../ops-job/ask-item"
 import { leadName } from "../ops-session-resume/resume"
 import { factoryRepoOf } from "../playground/setting"
+import { userSystemctl } from "../user-systemctl"
 import { writeAtomic } from "../write-atomic"
 import { shipNowSweep } from "./ship-now"
 
@@ -29,6 +38,7 @@ export type Context = {
   main: string
   now: () => number
   ops: string
+  platform: NodeJS.Platform
   repo: string
   run: Run
 }
@@ -403,6 +413,84 @@ export async function chaseStale(ctx: Context, live: Map<string, string>): Promi
   return out
 }
 
+// Each user timer's service whose last run failed, on Linux alone: one line to the dispatcher a failed run, at most one a unit a day, by the run and time in timer-told.json. A unit jobs.json holds is left to opsDown, and a machine with no systemctl or user bus has none to read.
+export async function failedTimers(ctx: Context): Promise<string[]> {
+  if (ctx.platform !== "linux") return []
+  const read = (...args: string[]) => ctx.run(userSystemctl(args), { timeoutMs: 60_000 })
+  const list = await read("list-timers", "--all", "--output=json")
+  if (list.code === 127 || /Failed to connect to .*\bbus\b/.test(list.err)) return []
+  let services: string[]
+  try {
+    if (list.code) throw new Error("failed")
+    services = (JSON.parse(list.out) as { activates?: string }[]).flatMap((t) => t.activates ?? [])
+  } catch {
+    return [`timers-unreadable (${readCause(list)})`]
+  }
+  const jobs = await readJson<{ jobs?: { launchd?: string }[] }>(join(ctx.ops, "jobs.json"), {})
+  const held = new Set((jobs.jobs ?? []).map((j) => `${j.launchd}.service`))
+  const units = services.filter((s) => s.endsWith(".service") && !held.has(s))
+  if (!units.length) return []
+  const shown = await read(
+    "show",
+    "--timestamp=utc",
+    "--property=Id,Result,ExecMainStatus,ExecMainExitTimestamp,InvocationID",
+    ...units,
+  )
+  if (shown.code) return [`timers-unreadable (${readCause(shown)})`]
+  const path = join(here(ctx), "timer-told.json")
+  const now = seconds(ctx)
+  const told = (await readJson<Record<string, { at: number; run: string }>>(path, {})) ?? {}
+  const keep = Object.fromEntries(Object.entries(told).filter(([id]) => units.includes(id)))
+  for (const block of shown.out.split("\n\n")) {
+    const unit = Object.fromEntries(
+      block.split("\n").map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]),
+    )
+    // exec-condition is a run the unit chose to skip, which systemd does not mark failed
+    if (!unit.Id || !unit.Result || ["exec-condition", "success"].includes(unit.Result)) continue
+    const run = unit.InvocationID || (unit.ExecMainExitTimestamp ?? "")
+    const last = keep[unit.Id]
+    if (last && (last.run === run || now - last.at < 86_400)) continue
+    keep[unit.Id] = { at: now, run }
+    const text = `User timer unit ${unit.Id} failed: result ${unit.Result}, exit status ${unit.ExecMainStatus}, at ${unit.ExecMainExitTimestamp || "a time systemd does not give"}.`
+    await ctx.run(notifyArgv(ctx, text), {
+      env: { ...process.env, NOTIFY_TO: "dispatcher" },
+      timeoutMs: 60_000,
+    })
+  }
+  await writeAtomic(path, JSON.stringify(keep))
+  return []
+}
+
+// Files a build or a script writes, and tests, which two PRs share with no conflict to plan around
+const SHARED_ANYWAY = /^(tests\/|scripts\/hooks\/bundled\/|bun\.lock$|counts\.json$)/
+
+// One line to the Builder for each pair of open PRs that edit one file, and again for a file the pair newly shares; overlap-told.json keeps the pairs still sharing.
+async function sharedFiles(ctx: Context, prs: { files: string[]; number: number }[]) {
+  const path = join(here(ctx), "overlap-told.json")
+  const told = (await readJson<Record<string, string[]>>(path, {})) ?? {}
+  const keep: Record<string, string[]> = {}
+  const sorted = prs.toSorted((a, b) => a.number - b.number)
+  for (const [i, a] of sorted.entries()) {
+    const own = new Set(a.files.filter((f) => !SHARED_ANYWAY.test(f)))
+    for (const b of sorted.slice(i + 1)) {
+      const both = b.files.filter((f) => own.has(f)).sort()
+      if (!both.length) continue
+      const pair = `${a.number}-${b.number}`
+      const before = told[pair] ?? []
+      keep[pair] = [...new Set([...before, ...both])]
+      if (both.every((f) => before.includes(f))) continue
+      const named = both.toSorted((x, y) => Number(before.includes(x)) - Number(before.includes(y)))
+      const more = both.length > 4 ? ` and ${both.length - 4} more` : ""
+      const text = `PRs #${a.number} and #${b.number} both edit ${named.slice(0, 4).join(", ")}${more}: merge one first or fold them into one lane (DISPATCH.md).`
+      await ctx.run(notifyArgv(ctx, text), {
+        env: { ...process.env, NOTIFY_TO: "builder" },
+        timeoutMs: 60_000,
+      })
+    }
+  }
+  await writeAtomic(path, JSON.stringify(keep))
+}
+
 const pullOf = (pr: unknown, repo: string): number | undefined => {
   const m =
     /^#?(\d+)$/.exec(String(pr ?? "").trim()) ??
@@ -433,14 +521,17 @@ export async function lateReviewers(
   }
   if (!workers.size) return []
   const fields =
-    "state headRefName headRefOid isDraft mergeable mergeStateStatus comments(last: 100) { nodes { body } } commits(last: 1) { nodes { commit { checkSuites(first: 1, filterBy: { appId: 15368 }) { totalCount } statusCheckRollup { state contexts(first: 100) { nodes { ... on CheckRun { completedAt } ... on StatusContext { createdAt } } } } } } }"
+    "state headRefName headRefOid isDraft mergeable mergeStateStatus comments(last: 100) { nodes { author { login } body } } commits(last: 1) { nodes { commit { checkSuites(first: 1, filterBy: { appId: 15368 }) { totalCount } statusCheckRollup { state contexts(first: 100) { nodes { ... on CheckRun { completedAt } ... on StatusContext { createdAt } } } } } } }"
   const [owner, name] = repo.split("/")
-  const query = `{ repository(owner: "${owner}", name: "${name}") { ${[...workers.keys()].map((n) => `p${n}: pullRequest(number: ${n}) { ${fields} }`).join(" ")} } }`
+  const query = `{ viewer { login } repository(owner: "${owner}", name: "${name}") { ${[...workers.keys()].map((n) => `p${n}: pullRequest(number: ${n}) { ${fields} }`).join(" ")} } }`
   const r = await ctx.run(["gh", "api", "graphql", "-f", `query=${query}`], { timeoutMs: 60_000 })
   let pulls: Record<string, Json | null>
+  let trusted: string[]
   try {
-    pulls = JSON.parse(r.out).data.repository
+    const { data } = JSON.parse(r.out)
+    pulls = data.repository
     if (!pulls) throw new Error("no repository")
+    trusted = verdictLogins(ctx.data, repo, () => data.viewer?.login ?? "")
   } catch {
     return [`reviewer-check-unreadable (${readCause(r)})`]
   }
@@ -455,7 +546,7 @@ export async function lateReviewers(
   const now = seconds(ctx)
   for (const [n, worker] of workers) {
     const pr = pulls?.[`p${n}`] as {
-      comments?: { nodes?: { body?: string }[] }
+      comments?: { nodes?: { author?: { login?: string } | null; body?: string }[] }
       commits?: {
         nodes?: {
           commit?: {
@@ -511,7 +602,13 @@ export async function lateReviewers(
       ),
     )
     if (!readyAt || now - readyAt < REVIEWER_LATE) continue
-    if ((pr.comments?.nodes ?? []).some((c) => verdictOf(c.body ?? "")?.gate === "review")) continue
+    if (
+      (pr.comments?.nodes ?? []).some(
+        (c) =>
+          trustedAuthor(trusted, c.author?.login) && verdictOf(c.body ?? "")?.gate === "review",
+      )
+    )
+      continue
     const reviewers = open.filter(
       (a) =>
         kindOf(String(a.name), a.kind) === "reviewer" &&
@@ -588,7 +685,7 @@ export async function prlessBranches(ctx: Context, agents: Json[]): Promise<stri
   return []
 }
 
-// Each open PR of ours in the factory repo, and each PR a live roster row names (pr or prs) in any other repo, read in one GraphQL search into ops/alerts-prs.json, which ops-unstick folds into alerts-pending.json: one whose last REPEATS review verdicts hold one score below 5 (a fresh round resets the idle clock, so a 3/5 every 20 minutes never idles), and one with no opening, new commit, verdict or comment for STALL_AFTER seconds that waits on neither its checks, merge-on-ready nor, in another repo, the owner's merge word (out of draft, green, its newest verdict 5/5 at the head). A PR held on purpose is left out: a park or hold label, or a line of its body or newest comment opening with Held: or Parked:.
+// Each open PR of ours in the factory repo, and each PR a live roster row names (pr or prs) in any other repo, read in one GraphQL search, whose factory PRs' files (their first 100) sharedFiles compares, into ops/alerts-prs.json, which ops-unstick folds into alerts-pending.json: one whose last REPEATS review verdicts hold one score below 5 (a fresh round resets the idle clock, so a 3/5 every 20 minutes never idles), and one with no opening, new commit, verdict or comment for STALL_AFTER seconds that waits on neither its checks, merge-on-ready nor, in another repo, the owner's merge word (out of draft, green, its newest verdict 5/5 at the head). A PR held on purpose is left out: a park or hold label, or a line of its body or newest comment opening with Held: or Parked:.
 export async function stalledPrs(ctx: Context, agents: Json[]): Promise<string[]> {
   let factory: string
   try {
@@ -612,12 +709,14 @@ export async function stalledPrs(ctx: Context, agents: Json[]): Promise<string[]
     .map((r) => `repo:${r}`)
     .join(" ")}`
   const fields =
-    "number body createdAt headRefOid isDraft repository { nameWithOwner } labels(first: 20) { nodes { name } } comments(last: 100) { nodes { body createdAt } } reviews(last: 1) { nodes { submittedAt } } commits(last: 1) { nodes { commit { checkSuites(first: 10) { nodes { createdAt } } committedDate statusCheckRollup { state } } } }"
-  const query = `{ search(query: ${JSON.stringify(search)}, type: ISSUE, first: 50) { nodes { ... on PullRequest { ${fields} } } } }`
+    "number body createdAt files(first: 100) { nodes { path } } headRefOid isDraft repository { nameWithOwner } labels(first: 20) { nodes { name } } comments(last: 100) { nodes { author { login } body createdAt } } reviews(last: 1) { nodes { submittedAt } } commits(last: 1) { nodes { commit { checkSuites(first: 10) { nodes { createdAt } } committedDate statusCheckRollup { state } } } }"
+  const query = `{ viewer { login } search(query: ${JSON.stringify(search)}, type: ISSUE, first: 50) { nodes { ... on PullRequest { ${fields} } } } }`
   const r = await ctx.run(["gh", "api", "graphql", "-f", `query=${query}`], { timeoutMs: 60_000 })
   let prs: {
     body?: string
-    comments?: { nodes?: { body?: string; createdAt?: string }[] }
+    comments?: {
+      nodes?: { author?: { login?: string } | null; body?: string; createdAt?: string }[]
+    }
     commits?: {
       nodes?: {
         commit?: {
@@ -628,6 +727,7 @@ export async function stalledPrs(ctx: Context, agents: Json[]): Promise<string[]
       }[]
     }
     createdAt?: string
+    files?: { nodes?: { path?: string }[] } | null
     headRefOid?: string
     isDraft?: boolean
     labels?: { nodes?: { name?: string }[] }
@@ -635,12 +735,23 @@ export async function stalledPrs(ctx: Context, agents: Json[]): Promise<string[]
     repository?: { nameWithOwner?: string }
     reviews?: { nodes?: { submittedAt?: string }[] }
   }[]
+  let me: string
   try {
-    prs = JSON.parse(r.out).data.search.nodes
+    const { data } = JSON.parse(r.out)
+    prs = data.search.nodes
     if (!Array.isArray(prs)) throw new Error("no nodes")
+    me = data.viewer?.login ?? ""
   } catch {
     return [`stalled-check-unreadable (${readCause(r)})`]
   }
+  await sharedFiles(
+    ctx,
+    prs.flatMap((pr) =>
+      pr?.repository?.nameWithOwner?.toLowerCase() === factory && typeof pr.number === "number"
+        ? [{ files: (pr.files?.nodes ?? []).flatMap((f) => f.path ?? []), number: pr.number }]
+        : [],
+    ),
+  )
   const queue = await readJson<{ queue?: { pr?: unknown; readyAt?: unknown }[] }>(
     join(ctx.data, "merge-queue.json"),
     {},
@@ -678,8 +789,9 @@ export async function stalledPrs(ctx: Context, agents: Json[]): Promise<string[]
       Number.isFinite(pushed) ? pushed : 0,
     )
     const reasons: string[] = []
+    const trusted = verdictLogins(ctx.data, repo, () => me)
     const scores = comments.flatMap((c) => {
-      const v = verdictOf(c.body ?? "")
+      const v = trustedAuthor(trusted, c.author?.login) ? verdictOf(c.body ?? "") : null
       return v?.gate === "review" ? [v] : []
     })
     const tail = scores.slice(-REPEATS)
@@ -810,7 +922,7 @@ export async function leakedTests(
   return removed
 }
 
-// One read of runners, probes, the managers' asks, unclosed answers, the ops jobs, idle databases, the runner-box route, late reviewers and conflicting PRs, branches with no PR, stalled PRs, the ship-now PRs the shipping install has not sent yet and the usage forecast.
+// One read of runners, probes, the managers' asks, unclosed answers, the ops jobs, failed user timers, idle databases, the runner-box route, late reviewers and conflicting PRs, branches with no PR, stalled PRs, the ship-now PRs the shipping install has not sent yet and the usage forecast.
 export async function check(ctx: Context): Promise<string[]> {
   let roster: Json
   try {
@@ -869,6 +981,7 @@ export async function check(ctx: Context): Promise<string[]> {
   await writeAtomic(seenPath, JSON.stringify(seen))
   found.push(...(await chaseStale(ctx, live)))
   found.push(...(await opsDown(ctx)))
+  found.push(...(await failedTimers(ctx)))
   found.push(...(await idleDbs(ctx)))
   found.push(...(await boxRoute(ctx)))
   found.push(...(await lateReviewers(ctx, agents, live)))

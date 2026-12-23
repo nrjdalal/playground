@@ -28,7 +28,7 @@ Each item is a card of one of three kinds:
 - **Update**: an outcome you should know, such as a merge, a ship, an alert, a finding or a decision.
   Yard posts three kinds of update once you set it up ([CLI](/docs/cli#yard-playground-yard)).
   One says someone mentioned you, with the sender and their words in a quoted block whose links do not open.
-  One says a bot of yours wrote in its DM with you, in the same quoted block, and names the bot as a bot ([Connect a bot](/docs/yard-bot)).
+  One says a member asked to invite someone to your Yard, and its **Approve** opens the request in a new tab, where you see who asked and for whom, and approve or deny it.
   The last says Yard holds one of your posts for your approval, and its **Approve** opens Yard's approve page in a new tab, since only your signed-in browser can approve there.
 
 An update its session marks to stay in view, such as one meant for the whole day, keeps needing you, read or not, until its session resolves it or you press Done or Dismiss.
@@ -73,14 +73,14 @@ A folded card keeps the buttons you can press without reading further, such as L
 
 The icon beside the title is the item's state, drawn like an agent's status icon:
 
-| Icon         | Means                                             |
-| ------------ | ------------------------------------------------- |
-| Orange eye   | It waits on you.                                  |
-| Blue spinner | Your answer is being carried out.                 |
-| Green check  | It is done, with a green link to where it landed. |
-| Red error    | Your answer failed to send, or a secret failed.   |
-| Gray circle  | It was denied, discarded, archived or closed.     |
-| Dot          | An update you have not read.                      |
+| Icon         | Means                                                       |
+| ------------ | ----------------------------------------------------------- |
+| Orange eye   | It waits on you.                                            |
+| Blue spinner | Your answer is being carried out.                           |
+| Green check  | It is done, with a link above its title to where it landed. |
+| Red error    | Your answer failed to send, or a secret failed.             |
+| Gray circle  | It was denied, discarded, archived or closed.               |
+| Dot          | An update you have not read.                                |
 
 ## Answer a decision
 
@@ -141,7 +141,7 @@ The card names the item in full, such as `playground-glm`, and why you need it.
 The value comes from the secret store only when you click, and is kept nowhere else: not in the Inbox, the chat, a log or the session.
 Once you answer, dismiss or archive the card, it shows nothing more.
 A comment on the card that holds the value, such as a Copy pasted into its comment box by mistake, is refused before it is sent, for a value of 8 characters or more.
-Only your own click on this Mac shows a value, so a session never reads one through the Inbox.
+Only your own click on this machine shows a value, so a session never reads one through the Inbox.
 
 ## Send a draft
 
@@ -201,7 +201,7 @@ Every card has the buttons its state takes, beside its own answers:
 | Archive   | a decision, draft or update in the list, or a card on Done you have not dismissed | to Archive                                                             | hears nothing; what waits keeps waiting                                        |
 | Move back | a planned or archived card, or one dismissed while it waited                      | back to the top of the list, or an answered one to In progress or Done | hears nothing                                                                  |
 | Dismiss   | every card, until it is dismissed                                                 | to Done, marked dismissed                                              | while it waits on you, hears that you set it aside; otherwise hears to drop it |
-| Pin       | every card                                                                        | to the top of its tab; Unpin puts it back                              | hears nothing                                                                  |
+| Pin       | every card                                                                        | to the top of its tab; Unpin lets it go, above cards you placed        | hears nothing                                                                  |
 
 **Pin**, the pin button in a card's top line right beside its drag handle, keeps the card at the top of its tab, and its pin fills in while it is pinned.
 A session can pin a card too (`playground ask pin`), but once you unpin a card no session can pin it again; your own Pin always works.
@@ -240,7 +240,7 @@ It opens here once it is up, a minute or so; until then it reads Starting, with 
 **Stop**, in the bar while a Vibeground is open, stops it and drops its copy; the worktree stays.
 Under the bar, an open Vibeground wears a **Vibeground** badge with its branch, which its own tab wears too beside Playground and in its title.
 **Done** there asks Alpha, your chat, to have the session working in that worktree push the work to its branch's open PR, or open one into the branch it came from when none is open; it never merges.
-While your Mac is busy only one Vibeground runs at a time, and none when it is very busy.
+While your machine is busy only one Vibeground runs at a time, and none when it is very busy.
 
 ## Reply
 

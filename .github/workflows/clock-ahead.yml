@@ -1,0 +1,16 @@
+name: clock-ahead
+
+# The suite with every test's clock 30 days on, once a day on canary, the default branch: an ordinary pull request leaves the pass out, so a test that takes its clock from two sources goes red here within a day. A workflow of its own, since a run of auto-check-build on canary's tip would put a second set of its check names on the ship PR's head.
+on:
+  schedule:
+    - cron: "0 22 * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  suite:
+    name: Clock ahead
+    uses: ./.github/workflows/auto-check-build.yml

@@ -63,6 +63,7 @@ const ctx: Context = {
   main,
   now: () => Date.now(),
   ops,
+  platform: process.platform,
   repo: join(import.meta.dir, "..", "..", "..", ".."),
   run,
 }

@@ -126,6 +126,8 @@ var SEATLESS = new Set(["ended", "parked"]);
 // packages/safe-delete/src/live-refs.ts
 import { AsyncLocalStorage } from "async_hooks";
 var budget = new AsyncLocalStorage;
+var UNREAD_READ = "The guard could not read the remote's branches, so it cannot tell which commits the push adds.";
+var UNREAD_REMOTE = `${UNREAD_READ} Run the same push again, and if it is refused again, report to your lead.`;
 
 // packages/safe-delete/src/index.ts
 var LIMITS = { bytes: 2 * 1024 ** 3, files: 5000, perMinute: 3 };
@@ -157,6 +159,12 @@ var CARVE_OUTS = {
     files: 1,
     folder: "previews",
     name: /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}\.(?:html|pdf|txt)$/
+  },
+  "wa-media": {
+    bytes: LIMITS.bytes,
+    files: 1,
+    folder: "wa/media",
+    name: /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-[0-9a-f]{8}\.[a-z0-9]{1,8}(?:\.wav)?$/
   }
 };
 
@@ -8896,7 +8904,7 @@ async function scoped(path, env) {
   const zerostarter = /^skills\/zerostarter\/([^/]+)\//.exec(rel)?.[1];
   if (zerostarter)
     return !await vendored(repo, zerostarter);
-  return rel.startsWith("skills/") || /^extensions\/[^/]+\/(skills|rules)\//.test(rel) || rel.startsWith(".agents/dashboard/") || rel.startsWith("docs/") || /^\.agents\/[^/]+\.md$/.test(rel) || ["AGENTS.md", "CLAUDE.md", "scripts/README.md", "scripts/hooks/README.md"].includes(rel);
+  return rel.startsWith("skills/") || /^extensions\/[^/]+\/(skills|rules)\//.test(rel) || rel.startsWith(".agents/dashboard/") || rel.startsWith(".claude/rules/") || rel.startsWith("docs/") || /^\.agents\/[^/]+\.md$/.test(rel) || ["AGENTS.md", "CLAUDE.md", "scripts/README.md", "scripts/hooks/README.md"].includes(rel);
 }
 var plugins = async (env, cwd) => {
   const read = async (file) => {

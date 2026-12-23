@@ -3,7 +3,7 @@
 // Guards: only a worker, reviewer or tester is ever ended, never a manager, the dispatcher, a runner, the optimizer or a probe; it must be not busy for 10+ minutes (a reviewer or tester whose own PRs are all merged or closed once it reads `idle`), and a worker not in `shell`, since its background task is a step of its chore; uncommitted or unpushed work in a worktree it used keeps it open, told to its lead.
 // After a close, each worktree the session used is cleaned (cleanWorktree): its dev stack stopped, the worktree moved to the trash, its containers and branch removed, or kept with the reason; a checker's end cleans the other kind's clones of its PR an earlier end kept the same way, once no other live checker row names that PR as its pr, or, until that PR reads merged or closed, in its prs.
 // Then its leftovers go to the trash too: its scratch and scratchpad folders, its own settings files and its temp folders. Every move is charged to the ended session under safe-delete's cap of 3 a minute, and a move past the cap is carried to the next auto-end beat.
-// Every end and every refusal is one line for its lead; it signals nothing itself but through bun run dev:stop, which signals only the process groups that worktree's stack recorded.
+// Every end and every refusal is one line for its lead, but an idle reviewer's end is for its live worker; it signals nothing itself but through bun run dev:stop, which signals only the process groups that worktree's stack recorded.
 
 import {
   existsSync,
@@ -35,6 +35,7 @@ import {
   type CollectInput,
   collect,
   liveInput,
+  onNextBranch,
   type Row,
   sessionPrs,
   workerOf,
@@ -55,6 +56,8 @@ export type Target = {
   refs: string[]
   sessionId?: string
   worker?: string
+  // the worker has a live session and a roster row that has not finished, so a parked one is not live
+  workerLive?: boolean
 }
 
 export type Line = { text: string; to: string }
@@ -85,7 +88,7 @@ export function endsOn(row: Row): string | null {
 const leadOf = (lead?: string, worker?: string) =>
   lead ?? (managerKindOfName(worker ?? "") === "ops" ? "ops" : "builder")
 
-// One session ended, its unsaved work checked first; the line for its lead either way, and a reviewer ended idle tells its worker too, who resumes it in the folder and by the session id its resume record names, read before the close, on the workers' side while ops-session-resume reads one, else on its record's account.
+// One session ended, its unsaved work checked first; the line for its lead either way, but a reviewer ended idle tells its worker alone while that worker is live, who resumes it in the folder and by the session id its resume record names, read before the close, on the workers' side while ops-session-resume reads one, else on its record's account.
 export async function endOne(target: Target, why: string, deps: EndDeps): Promise<Line[]> {
   const to = leadOf(target.lead, target.worker)
   if (!ENDABLE.has(target.kind ?? ""))
@@ -113,12 +116,7 @@ export async function endOne(target: Target, why: string, deps: EndDeps): Promis
   const { dir = "<dir>", sessionId = "<session id>" } = record ?? {}
   const account = (await deps.side?.()) ?? record?.account
   const text = `Ended ${target.name}: ${why}${after}; resume it on the next push${missing}: scripts/spawn.sh resume ${target.name} ${dir} ${sessionId} --force --pr ${target.pr ?? "<PR url>"}${account ? ` --account ${account}` : ""}`
-  return target.worker && target.worker !== to
-    ? [
-        { text, to },
-        { text, to: target.worker },
-      ]
-    : [{ text, to }]
+  return [{ text, to: target.worker && target.workerLive ? target.worker : to }]
 }
 
 // A worker start refused this recently keeps a done worker, for this long after its last PR closed.
@@ -188,12 +186,14 @@ export async function sweep(input: CollectInput, deps: EndDeps): Promise<Line[]>
       })
       continue
     }
-    out.push(...(await endOne(row, `${why}${mark}`, deps)))
+    const worker = row.worker ?? ""
+    const workerLive = !!input.sessions[worker] && !FINISHED.has(input.roster[worker]?.status ?? "")
+    out.push(...(await endOne({ ...row, workerLive }, `${why}${mark}`, deps)))
   }
   return out
 }
 
-// Right after a merge: the PR's worker, reviewer and tester by their roster pr. A worker the roster gave a next task holds no pr of this PR (assign clears it), and a checker whose worker's row names another PR is left to the sweep, which ends it once its own PRs are all merged or closed, so neither is ended here, nor is one with another of its PRs open, as the sweep holds it, nor one whose roster prs list holds a PR or issue not merged or closed. One with no live session has its row ended; a busy one, one quiet under 10 minutes, a worker in `shell` or a worker while capacity.jsonl holds a worker start refused in the last 15 minutes is left to the sweep, which keeps the last.
+// Right after a merge: the PR's worker, reviewer and tester by their roster pr. A worker the roster gave a next task holds no pr of this PR (assign clears it), a live worker whose row names another, unmerged branch stays as in the sweep, and a checker whose worker's row names another PR is left to the sweep, which ends it once its own PRs are all merged or closed, so neither is ended here, nor is one with another of its PRs open, as the sweep holds it, nor one whose roster prs list holds a PR or issue not merged or closed. One with no live session has its row ended; a busy one, one quiet under 10 minutes, a worker in `shell` or a worker while capacity.jsonl holds a worker start refused in the last 15 minutes is left to the sweep, which keeps the last.
 export async function endMerged(
   url: string,
   sha: string,
@@ -228,6 +228,7 @@ export async function endMerged(
     const quiet = (input.now - (d.statusUpdatedAt || d.updatedAt || input.now * 1000) / 1000) / 60
     if (d.status === "busy" || !(quiet >= QUIET_MINUTES)) continue
     if (kind === "worker" && (d.status === "shell" || (await refusing(deps, input.now)))) continue
+    if (kind === "worker" && (await onNextBranch(input, name, pr?.ref))) continue
     const others = (await sessionPrs(input, name, worker, d.sessionId)).filter((u) => u !== url)
     const states = await Promise.all(others.map((u) => input.prState(u)))
     // A failed read (null) holds too, as collect holds on it: a rate limit is no proof a PR closed.
@@ -564,8 +565,15 @@ export type CleanupDeps = {
   room?: (who: string) => boolean
 }
 
-// A move the per-minute cap held back, which the next auto-end beat makes.
-export type Carried = { path: string; pr?: string; reason: string; who: string; worktree: boolean }
+// A move the per-minute cap held back, which the next auto-end beat makes, its line sent to lead, who read the end's own line (ops for an item with none).
+export type Carried = {
+  lead?: string
+  path: string
+  pr?: string
+  reason: string
+  who: string
+  worktree: boolean
+}
 
 // The cap check before a move charged to an ended session: true when it may go now, else the item carried and false.
 const roomFor = async (item: Carried, deps: CleanupDeps): Promise<boolean> => {
@@ -573,6 +581,12 @@ const roomFor = async (item: Carried, deps: CleanupDeps): Promise<boolean> => {
   await deps.carry?.(item)
   return false
 }
+
+// The deps whose carried moves name the lead their line goes to.
+const carryFor = (lead: string, deps: CleanupDeps): CleanupDeps => ({
+  ...deps,
+  carry: async (item) => deps.carry?.({ ...item, lead }),
+})
 
 const carriedLine = ({ path, who }: Carried) =>
   `kept ${path}: carried to the next auto-end beat, since ${who} has made its moves for this minute`
@@ -862,22 +876,23 @@ export const leftoversOf = (
 // The record of each move the cap held back, which the next auto-end beat takes.
 const CARRIED = join(dataDir(), "ops", "tick", "auto-end-carried.jsonl")
 
-// The moves an earlier end carried, each whose path is still there made now, or carried again.
+// The moves an earlier end carried, each whose path is still there made now, or carried again for the same lead, whom its line goes to, since that line alone holds a leftover's restore command.
 export async function drainCarried(
   items: Carried[],
   deps: CleanupDeps,
   exists: (path: string) => boolean = existsSync,
-): Promise<string[]> {
-  const lines: string[] = []
-  for (const item of items.filter((it) => exists(it.path)))
-    lines.push(
-      item.worktree
-        ? await cleanWorktree(item.path, item.reason, deps, {
-            ...(item.pr ? { pr: item.pr } : {}),
-            who: item.who,
-          })
-        : await cleanLeftover(item.path, item.reason, item.who, deps),
-    )
+): Promise<Line[]> {
+  const lines: Line[] = []
+  for (const item of items.filter((it) => exists(it.path))) {
+    const its = item.lead ? carryFor(item.lead, deps) : deps
+    const line = item.worktree
+      ? await cleanWorktree(item.path, item.reason, its, {
+          ...(item.pr ? { pr: item.pr } : {}),
+          who: item.who,
+        })
+      : await cleanLeftover(item.path, item.reason, item.who, its)
+    lines.push({ text: `Cleanup an earlier end carried: ${line}`, to: item.lead ?? "ops" })
+  }
   return lines
 }
 
@@ -885,7 +900,8 @@ export async function drainCarried(
 export const cleanupLive =
   (projectsDir: string, depsOf: () => Promise<CleanupDeps | null> = cleanupDeps) =>
   async (target: Target): Promise<string[]> => {
-    const deps = await depsOf()
+    const live = await depsOf()
+    const deps = live && carryFor(leadOf(target.lead, target.worker), live)
     const dirs = await worktreesOf(target, projectsDir, deps?.main)
     if (!dirs) return [`could not read its transcript in ${projectsDir}, so nothing was cleaned`]
     const leftovers = deps?.leftovers?.(target.name) ?? []
@@ -917,7 +933,7 @@ export const cleanupLive =
     return lines
   }
 
-// One leftover of an ended session, moved to the trash charged to it, or kept with why: carried to the next beat by the cap, or safe-delete's refusal (a folder over the tripwire among them).
+// One leftover of an ended session, moved to the trash charged to it with the command that brings it back, or kept with why: carried to the next beat by the cap, or safe-delete's refusal (a folder over the tripwire among them).
 async function cleanLeftover(
   path: string,
   reason: string,
@@ -930,7 +946,9 @@ async function cleanLeftover(
   const item = { path, reason, who, worktree: false }
   if (!(await roomFor(item, deps))) return carriedLine(item)
   const moved = await deps.rmOwn(path, reason, who)
-  return moved.ok ? `removed ${path}` : `kept ${path}: ${moved.out}`
+  if (!moved.ok) return `kept ${path}: ${moved.out}`
+  const back = /playground rm --restore \S+/.exec(moved.out)?.[0]
+  return `removed ${path}${back ? ` (${back} brings it back)` : ""}`
 }
 
 // Pure: the roster write that ends a row, its endReason the flag that ended it (the why's first word, a merge's "merged"), so spawn.sh resume brings it back only with --force.
@@ -969,7 +987,7 @@ export const liveDeps = (projectsDir: string): EndDeps => ({
     }
     const lines = await drainCarried(items, deps)
     await Bun.file(taking).delete()
-    return lines.map((line) => ({ text: `Cleanup an earlier end carried: ${line}`, to: "ops" }))
+    return lines
   },
   cleanup: cleanupLive(projectsDir),
   close: async (name) => {

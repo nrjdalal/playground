@@ -192,6 +192,7 @@ describe("addCommand", () => {
     "claude-opus-5-5",
     "claude-fable-5-2",
     "claude-fable-5-1",
+    "claude-sonnet-5-6",
     "claude-sonnet-5-5",
     "claude-haiku-5-5",
   ]
@@ -317,7 +318,7 @@ describe("addCommand", () => {
     [["--manager", "builder"], "--manager is not ready yet"],
     [
       ["otter", "--model", "claude-opus-4"],
-      "--model takes claude-opus-5-6, claude-opus-5-5, claude-fable-5-2, claude-fable-5-1, claude-sonnet-5-5 or claude-haiku-5-5, not claude-opus-4",
+      "--model takes claude-opus-5-6, claude-opus-5-5, claude-fable-5-2, claude-fable-5-1, claude-sonnet-5-6, claude-sonnet-5-5 or claude-haiku-5-5, not claude-opus-4",
     ],
     [["otter", "--backend", "gpt"], "--backend takes claude, glm or local, not gpt"],
     [
@@ -844,11 +845,12 @@ describe("playground view", () => {
 
   test("alerts-wait takes exactly one name, and picker takes its session, answer, key and reason", () => {
     expect(extraWordRefusal(["alerts-wait", "builder"])).toBeNull()
+    expect(extraWordRefusal(["alerts-wait", "builder", "--quiet", "carried"])).toBeNull()
     expect(extraWordRefusal(["alerts-wait"])).toBe(
-      "usage: playground alerts-wait <name> (your own session's name)",
+      "usage: playground alerts-wait <name> [--quiet <pattern>] (your own session's name)",
     )
     expect(extraWordRefusal(["alerts-wait", "builder", "now"])).toBe(
-      "playground alerts-wait takes no now\nusage: playground alerts-wait <name>",
+      "playground alerts-wait takes no now\nusage: playground alerts-wait <name> [--quiet <pattern>]",
     )
     expect(
       extraWordRefusal(["picker", "k3m9px-worker", "deny", "0a1b2c3d", "use", "mv"]),

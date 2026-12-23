@@ -343,7 +343,7 @@ describe("set", () => {
       worker: "x7mh4d-worker",
     }
     const { pr: _pr, prs: _prs, worker: _worker, ...bare } = checker
-    const FIX = "roster.ts assign k3v9q2-reviewer <title> <task> worker=<live worker> pr=<n>"
+    const FIX = "roster.ts assign k3v9q2-reviewer <title> <task> worker=<live worker> pr=<PR url>"
 
     for (const [why, agents, args] of [
       [
@@ -578,6 +578,191 @@ describe("set", () => {
     expect(agentOf(kept.roster, "worker-envy")?.pr).toBe(full)
   })
 
+  // a bare pr number resolves to this repo's PR of that number, so a checker of another repo's PR names the full URL (#3456, #4146, #2988)
+  test("a bare pr number on a call whose worker= holds a PR in another repo is refused, naming the full URL form", async () => {
+    const elsewhere = {
+      kind: "worker",
+      name: "b4n8tz-worker",
+      pr: "https://github.com/acme-labs/acme-app/pull/7",
+      repo: "acme-labs/acme-app",
+      role: "worker",
+      status: "working",
+      task: "Port the fixtures",
+    }
+    const checker = {
+      kind: "reviewer",
+      name: "k3v9q2-reviewer",
+      role: "worker",
+      status: "working",
+      task: "Review #7",
+      worker: "b4n8tz-worker",
+    }
+    for (const args of [
+      ["assign", "k3v9q2-reviewer", "Review", "Review #7", "worker=b4n8tz-worker", "pr=7"],
+      ["set", "k3v9q2-reviewer", "worker=b4n8tz-worker", "pr=7"],
+      ["report", "k3v9q2-reviewer", "Scored", "worker=b4n8tz-worker", "pr=7"],
+    ]) {
+      const r = await run(configWith([elsewhere, checker]), args)
+      expect(r.code).toBe(2)
+      expect(r.err).toContain("pr=https://github.com/acme-labs/acme-app/pull/<n>")
+      expect(r.roster).toMatchObject({
+        agents: [elsewhere, checker],
+        updatedAt: "2026-10-01T00:00:00Z",
+      })
+    }
+  })
+
+  test("repo= given, the full URL, or a worker whose PR is in this repo: the pr still stores", async () => {
+    const elsewhere = {
+      kind: "worker",
+      name: "b4n8tz-worker",
+      pr: "https://github.com/acme-labs/acme-app/pull/7",
+      repo: "acme-labs/acme-app",
+      role: "worker",
+      status: "working",
+      task: "Port the fixtures",
+    }
+    const checker = {
+      kind: "reviewer",
+      name: "k3v9q2-reviewer",
+      role: "worker",
+      status: "working",
+      task: "Review #7",
+      worker: "b4n8tz-worker",
+    }
+    const named = await run(configWith([elsewhere, checker]), [
+      "assign",
+      "k3v9q2-reviewer",
+      "Review",
+      "Review #7",
+      "worker=b4n8tz-worker",
+      "pr=7",
+      "repo=acme-labs/acme-app",
+    ])
+    expect(named.code).toBe(0)
+    expect(agentOf(named.roster, "k3v9q2-reviewer")?.pr).toBe(
+      "https://github.com/acme-labs/acme-app/pull/7",
+    )
+    const full = await run(configWith([elsewhere, checker]), [
+      "assign",
+      "k3v9q2-reviewer",
+      "Review",
+      "Review #7",
+      "worker=b4n8tz-worker",
+      "pr=https://github.com/acme-labs/acme-app/pull/7",
+    ])
+    expect(full.code).toBe(0)
+    expect(agentOf(full.roster, "k3v9q2-reviewer")?.pr).toBe(
+      "https://github.com/acme-labs/acme-app/pull/7",
+    )
+    const here = { ...elsewhere, pr: "https://github.com/acme/app/pull/7", repo: "acme/app" }
+    const same = await run(configWith([here, checker]), [
+      "assign",
+      "k3v9q2-reviewer",
+      "Review",
+      "Review #7",
+      "worker=b4n8tz-worker",
+      "pr=7",
+    ])
+    expect(same.code).toBe(0)
+    expect(agentOf(same.roster, "k3v9q2-reviewer")?.pr).toBe("https://github.com/acme/app/pull/7")
+  })
+
+  // the check reads the repo the write will use: an assign clears the row's repo first, and a repo= in the call wins (#3456)
+  test("a bare pr on a checker row that holds a repo is checked against the repo the write uses", async () => {
+    const worker = (name: string, pr: string) => ({
+      kind: "worker",
+      name,
+      pr,
+      role: "worker",
+      status: "working",
+      task: "Port the fixtures",
+    })
+    const there = worker("b4n8tz-worker", "https://github.com/acme-labs/acme-app/pull/7")
+    const here = worker("c5m1xw-worker", "https://github.com/acme/app/pull/5")
+    const checker = {
+      kind: "reviewer",
+      name: "k3v9q2-reviewer",
+      repo: "acme-labs/acme-app",
+      role: "worker",
+      status: "working",
+      task: "Review #7",
+      worker: "b4n8tz-worker",
+    }
+    const elsewhere = await run(configWith([there, here, checker]), [
+      "assign",
+      "k3v9q2-reviewer",
+      "Review",
+      "Review #7",
+      "worker=b4n8tz-worker",
+      "pr=7",
+    ])
+    expect(elsewhere.code).toBe(2)
+    const set = await run(configWith([there, here, checker]), [
+      "set",
+      "k3v9q2-reviewer",
+      "repo=",
+      "pr=7",
+      "worker=b4n8tz-worker",
+    ])
+    expect(set.code).toBe(2)
+    const factory = await run(configWith([there, here, checker]), [
+      "assign",
+      "k3v9q2-reviewer",
+      "Review",
+      "Review #5",
+      "worker=c5m1xw-worker",
+      "pr=5",
+    ])
+    expect(factory.code).toBe(0)
+    expect(agentOf(factory.roster, "k3v9q2-reviewer")?.pr).toBe(
+      "https://github.com/acme/app/pull/5",
+    )
+  })
+
+  test("a bare number in prs or prs+ is refused beside another repo's worker, and the repo name is read in any case", async () => {
+    const worker = {
+      kind: "worker",
+      name: "b4n8tz-worker",
+      pr: "https://github.com/Acme-Labs/Acme-App/pull/7",
+      role: "worker",
+      status: "working",
+      task: "Port the fixtures",
+    }
+    const checker = {
+      kind: "reviewer",
+      name: "k3v9q2-reviewer",
+      pr: "https://github.com/Acme-Labs/Acme-App/pull/7",
+      role: "worker",
+      status: "working",
+      task: "Review #7",
+      worker: "b4n8tz-worker",
+    }
+    for (const [arg, key] of [
+      ["prs+=7", "prs+"],
+      ["prs=7,8", "prs"],
+    ]) {
+      const r = await run(configWith([worker, checker]), ["set", "k3v9q2-reviewer", arg])
+      expect(r.code).toBe(2)
+      expect(r.err).toContain(`${key}=https://github.com/Acme-Labs/Acme-App/pull/<n>`)
+    }
+    const sameRepo = { ...worker, pr: "https://github.com/ACME/APP/pull/7" }
+    const ok = await run(configWith([sameRepo, checker]), ["set", "k3v9q2-reviewer", "prs+=8"])
+    expect(ok.code).toBe(0)
+  })
+
+  // issue 4345: a new branch beside an old pr is how a finished-looking row ends a working worker
+  test("set branch= on a row holding a pr says the row still holds it, unless the call sets pr or keeps the branch", async () => {
+    const warned = await run(configWith([WITH_PR]), ["set", "worker-greed", "branch=pg-2-y"])
+    expect(warned.code).toBe(0)
+    expect(warned.err).toContain("still holds pr https://github.com/acme/app/pull/1")
+    for (const args of [["branch=pg-1-x"], ["branch=pg-2-y", "pr="], ["branch=pg-2-y", "pr=2"]]) {
+      const quiet = await run(configWith([WITH_PR]), ["set", "worker-greed", ...args])
+      expect(quiet.code).toBe(0)
+      expect(quiet.err).not.toContain("still holds pr")
+    }
+  })
+
   test("any other pr value is refused, naming the URL form, and the roster is left as it was", async () => {
     const config = configWith([WITH_PR])
     for (const args of [
@@ -753,7 +938,7 @@ describe("an extension item as a checker's pr (#1851)", () => {
     const r = await run(configWith(agents), assign(REF, "x7mh4d-worker"))
     expect(r.code).toBe(1)
     expect(r.err).toContain(
-      "roster.ts assign k3v9q2-reviewer <title> <task> worker=<live worker> pr=<n>",
+      "roster.ts assign k3v9q2-reviewer <title> <task> worker=<live worker> pr=<PR url>",
     )
     expect(r.roster?.agents).toEqual(agents)
   })
@@ -1273,13 +1458,21 @@ describe("hold", () => {
     ]) {
       const r = await run(configWith([WITH_PR]), args)
       expect(r.code).toBe(2)
-      expect(r.err).toContain("add hold=#<n>, hold=#i<n> or hold=d-<n>")
+      expect(r.err).toContain("add hold=#<n>, hold=#i<n>, hold=d-<n>")
       expect(r.roster).toMatchObject({ agents: [WITH_PR], updatedAt: "2026-10-01T00:00:00Z" })
     }
   })
 
-  test("a park on an issue or PR, an Inbox item or a decision is stored", async () => {
-    for (const hold of ["#12", "#i5", "d-215"]) {
+  // a hold on another repo's issue or PR names its repo, so the sweep reads it there (#3406, #3302)
+  test("a park on an issue or PR, an Inbox item, a decision, or another repo's issue or PR is stored", async () => {
+    for (const [hold, stored] of [
+      ["#12", "#12"],
+      ["#i5", "#i5"],
+      ["d-215", "d-215"],
+      ["acme-labs/acme-app#12", "acme-labs/acme-app#12"],
+      ["https://github.com/acme-labs/acme-app/pull/12", "acme-labs/acme-app#12"],
+      ["https://github.com/acme-labs/acme-app/issues/12", "acme-labs/acme-app#12"],
+    ] as const) {
       const r = await run(configWith([WITH_PR]), [
         "set",
         "worker-greed",
@@ -1287,7 +1480,7 @@ describe("hold", () => {
         `hold=${hold}`,
       ])
       expect(r.code).toBe(0)
-      expect(agentOf(r.roster, "worker-greed")).toMatchObject({ hold, status: "parked" })
+      expect(agentOf(r.roster, "worker-greed")).toMatchObject({ hold: stored, status: "parked" })
     }
   })
 
@@ -1295,7 +1488,7 @@ describe("hold", () => {
     const r = await run(configWith([WITH_PR]), ["set", "worker-greed", "status=parked", "hold=abc"])
     expect(r.code).toBe(2)
     expect(r.err).toContain(
-      "hold takes #<n> (an issue or PR), #i<n> (an Inbox item) or d-<n> (a decision), not abc",
+      "hold takes #<n> (an issue or PR), #i<n> (an Inbox item), d-<n> (a decision), owner/repo#<n> or a PR or issue URL, not abc",
     )
     expect(r.roster).toMatchObject({ agents: [WITH_PR], updatedAt: "2026-10-01T00:00:00Z" })
   })
@@ -1304,7 +1497,7 @@ describe("hold", () => {
     const parked = { ...WITH_PR, hold: "#12", status: "parked" }
     const refused = await run(configWith([parked]), ["set", "worker-greed", "hold="])
     expect(refused.code).toBe(2)
-    expect(refused.err).toContain("add hold=#<n>, hold=#i<n> or hold=d-<n>")
+    expect(refused.err).toContain("add hold=#<n>, hold=#i<n>, hold=d-<n>")
     const cleared = await run(configWith([{ ...WITH_PR, hold: "#12" }]), [
       "set",
       "worker-greed",
@@ -1826,8 +2019,9 @@ const lockSet = async (
   return { code, err: await new Response(proc.stderr).text() }
 }
 
-// Waits for a held call to reach its gate, or for `ms` when the lock may keep it from there.
+// Waits for a held call to reach its gate, or for `ms` from its start when the lock may keep it from there.
 const reached = async (gate: string, ms = 30_000): Promise<void> => {
+  while (!existsSync(`${gate}.up`)) await Bun.sleep(5)
   const end = Date.now() + ms
   while (!existsSync(`${gate}.at`) && Date.now() < end) await Bun.sleep(5)
 }
@@ -2051,14 +2245,17 @@ describe("the write lock (#2966)", () => {
   }, 60_000)
 
   // SQLite opens a file it cannot write read-only, where its exclusive transaction locks nothing.
-  test("a system lock file it cannot write stops a write, leaving the roster as it was", async () => {
-    const config = lockConfig()
-    writeFileSync(`${lockPathFor(config)}.db`, "", { mode: 0o444 })
-    const { code, err } = await lockSet(config, "lock-r0", inMinutes(60))
-    expect(code).toBe(1)
-    expect(err).toContain("roster.json.lock.db")
-    expect(lockEtas(config)).toEqual([undefined, undefined, undefined])
-  })
+  test.skipIf(process.getuid?.() === 0)(
+    "a system lock file it cannot write stops a write, leaving the roster as it was",
+    async () => {
+      const config = lockConfig()
+      writeFileSync(`${lockPathFor(config)}.db`, "", { mode: 0o444 })
+      const { code, err } = await lockSet(config, "lock-r0", inMinutes(60))
+      expect(code).toBe(1)
+      expect(err).toContain("roster.json.lock.db")
+      expect(lockEtas(config)).toEqual([undefined, undefined, undefined])
+    },
+  )
 
   // An empty lock from a write killed between open and writeFile, its mtime over 30 s old, is still taken over, says so on stderr, and the next write lands.
   test("an empty lock over 30 s old is taken over, saying so on stderr, so the next write lands", async () => {

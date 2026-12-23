@@ -11,10 +11,12 @@ import {
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { approvedWords } from "../../../../../api/hono/src/lib/dashboard/approved-words"
 import type { LockStore } from "../../../../../packages/redis/src/index"
 import { checkChangesOf, codeGate } from "../../../../../packages/scripts/src/pr-merge/gates"
 import { FREEZE_LAPSE_MS } from "../../../../../packages/scripts/src/pr-merge/held"
 import {
+  factsOf,
   gateCodeOf,
   gateOptions,
   isServerError,
@@ -23,17 +25,20 @@ import {
   realLockRoot,
   prMerge,
   runGh,
+  runGit,
   shipNowLine,
   takeLock,
   unfoundTokens,
   type Run,
   type RunResult,
 } from "../../../../../packages/scripts/src/pr-merge/merge"
+import { mergeReady } from "../../../../../packages/scripts/src/pr-merge/ready"
 import {
   readShipNowSeen,
   shipNowSeenPath,
   thisMachine,
 } from "../../../../../packages/scripts/src/pr-merge/ship-marker"
+import { gatedOf } from "../../../../../packages/scripts/src/pr-merge/train"
 import "./scratch-config"
 import { withGhDown } from "../../../../gh-down"
 import { storeWith } from "../../../../scripts/hooks/render-set"
@@ -150,6 +155,8 @@ function stub({
   comments = PASSING,
   files = ["AGENTS.md", "packages/scripts/src/ship/cli.ts"],
   labels = [] as string[],
+  allBut = NO_MARKER,
+  hold = NO_MARKER,
   marker = NO_MARKER,
   merges = [ok("")],
   parents = {},
@@ -167,6 +174,8 @@ function stub({
   ready?: RunResult
   files?: string[]
   labels?: string[]
+  allBut?: RunResult
+  hold?: RunResult
   marker?: RunResult
   merges?: RunResult[]
   parents?: Record<number, RunResult>
@@ -201,13 +210,17 @@ function stub({
       )
     }
     if (joined.includes("/actions/variables/SHIP_MARKER")) return marker
+    if (joined.includes("/actions/variables/HOLD_ALL_BUT ")) return allBut
+    if (joined.includes("/actions/variables/HOLD_PR_112 ")) return hold
+    if (joined.includes("/actions/variables/HOLD_PR_")) return NO_MARKER
     if (joined.includes("/files")) return ok(files.map((file) => `${file}\n`).join(""))
     if (joined.includes("/comments")) return ok(comments)
     if (joined.includes("/compare/") && joined.includes("...canary")) return ok(aheadBy)
     if (joined.startsWith("api graphql")) return ok(reviewedAnswer(threads))
     if (joined.startsWith("pr comment")) return ok("")
     if (joined.startsWith("pr ready")) return ready
-    if (joined.startsWith("pr view") && joined.includes("--json body")) return ok(body)
+    if (joined.startsWith("pr view") && joined.includes("--json body,title"))
+      return ok(JSON.stringify({ body, title }))
     if (joined.startsWith("pr merge")) return merges[merge++] ?? ok("")
     if (joined.startsWith("pr view") && joined.includes("mergeCommit")) {
       const state = stateAfter[Math.min(view++, stateAfter.length - 1)] ?? "OPEN"
@@ -237,6 +250,113 @@ describe("prMerge", () => {
     expect(merges(calls)).toEqual([])
   })
 
+  // a visible web change once merged with nobody asked (PG-3949); the card is read through playground ask, never a PR comment
+  test("a visible web change merges only once the Inbox card its body names is approved", async () => {
+    const id = "5f0c2a7e-3b1d-4c8e-9a6f-2d4b8e1c7a90"
+    const page = "web/next/src/page.tsx"
+    const checkout = mkdtempSync(join(scratch, "preview-"))
+    const work = async (...args: string[]) => {
+      const { code, stderr, stdout } = await runGit(["-C", checkout, ...args])
+      if (code !== 0) throw new Error(stderr)
+      return stdout.trim()
+    }
+    const save = async (text: string) => {
+      mkdirSync(join(checkout, "web/next/src"), { recursive: true })
+      writeFileSync(join(checkout, page), text)
+      await work("add", "-A")
+      await work(
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@example.com",
+        "commit",
+        "-q",
+        "--no-verify",
+        "-m",
+        "x",
+      )
+      return work("rev-parse", "HEAD")
+    }
+    await work("init", "-q", "-b", "canary")
+    const base = await save("old\n")
+    const shot = await save("new\n")
+    const real = local()
+    // the reads sameAt makes run on the scratch repo, whose shot stands in for the head
+    const git: Run = (args) => {
+      const at = args.map((arg) => (arg === HEAD ? shot : arg === CANARY ? base : arg))
+      return ["cat-file", "merge-base"].includes(args[0] ?? "") || args.includes("--binary")
+        ? runGit(["-C", checkout, ...at])
+        : real.git(args)
+    }
+    const answer = (status: string): Run => {
+      const shown = {
+        preview: {
+          options: [{ label: "Merge #112 as shown" }],
+          text: `https://github.com/${REPO}/pull/112 at ${HEAD}`,
+          type: "ask",
+        },
+        title: "Merge it?",
+      }
+      const item = {
+        ...shown,
+        answer: { choice: "approve", option: 0, words: approvedWords(shown) },
+        from: "dispatcher",
+        id,
+        kind: "decision",
+        status,
+      }
+      return async (args) =>
+        args.join(" ") === `ask get ${id}`
+          ? ok(JSON.stringify(item))
+          : { code: 1, stderr: "unexpected", stdout: "" }
+    }
+    const merged = async (status: string) => {
+      const { calls, run } = stub({
+        comments: [
+          REVIEWED,
+          comment("## TesterBot · PASS at 69a6a4c · both shots", "2026-10-06T19:01:00Z"),
+        ].join("\n"),
+        files: [page],
+        viewBody: `${SKILL_BODY}\nUI preview at ${HEAD}: Inbox ${id}\n`,
+      })
+      const outcome = await prMerge(112, { repo: REPO }, run, {
+        ...real,
+        ask: answer(status),
+        git,
+        lockRoot: mkdtempSync(join(scratch, "lock-")),
+      })
+      return { failed: outcome.gates.filter((gate) => !gate.ok), merges: merges(calls).length }
+    }
+    expect(await merged("open")).toEqual({
+      failed: [
+        {
+          detail: `Inbox ${id} reads open, not approved by the owner`,
+          name: "preview",
+          ok: false,
+        },
+      ],
+      merges: 0,
+    })
+    expect(await merged("approved")).toEqual({ failed: [], merges: 1 })
+  })
+
+  test("a new docs page, renamed or added, waits for the owner's yes, and a changed one does not", async () => {
+    const page = "web/next/content/docs/new.mdx"
+    const comments = [
+      REVIEWED,
+      comment("## TesterBot · PASS at 69a6a4c · the page", "2026-10-06T19:01:00Z"),
+    ].join("\n")
+    const previewOn = async (row: string) => {
+      const viewBody = SKILL_BODY.replace("**After:** one.", `**After:** one. \`${page}\``)
+      const { run } = stub({ comments, files: [row], viewBody })
+      const { gates } = await prMerge(112, { repo: REPO }, run, local())
+      return gates.find((gate) => gate.name === "preview")?.ok
+    }
+    expect(await previewOn(`${page}\t\t0\tadded`)).toBe(false)
+    expect(await previewOn(`${page}\tweb/next/content/docs/old.mdx\t0\trenamed`)).toBe(false)
+    expect(await previewOn(`${page}\t\t1\tmodified`)).toBe(undefined)
+  })
+
   test("merges a PR that passed every gate, at exactly its head, and returns the merge SHA", async () => {
     const { calls, run } = stub()
     const outcome = await prMerge(112, { repo: REPO }, run, local())
@@ -249,6 +369,8 @@ describe("prMerge", () => {
         "-R",
         REPO,
         "--squash",
+        "--subject",
+        "feat(PG-112): x (#112)",
         "--body",
         "Closes #112",
         "--match-head-commit",
@@ -257,6 +379,16 @@ describe("prMerge", () => {
     ])
     expect(calls.find((args) => args.join(" ").includes("/compare/"))?.[1]).toBe(
       `repos/${REPO}/compare/${HEAD}...canary`,
+    )
+  })
+
+  // GitHub names a one-commit PR's squash by that commit's subject, so canary's log lost the title the PR was reviewed under (#3150).
+  test("squashes under the PR's own title, whatever its commit is called", async () => {
+    const { calls, run } = stub({ title: "fix(PG-112): the title the reviewer read" })
+    expect(await prMerge(112, { repo: REPO }, run, local())).toMatchObject({ kind: "merged" })
+    const squash = merges(calls)[0] ?? []
+    expect(squash[squash.indexOf("--subject") + 1]).toBe(
+      "fix(PG-112): the title the reviewer read (#112)",
     )
   })
 
@@ -386,6 +518,134 @@ describe("prMerge", () => {
     expect(await prMerge(112, { repo: REPO }, lapsed.run, local())).toMatchObject({
       kind: "merged",
     })
+  })
+
+  const heldGate = (outcome: Awaited<ReturnType<typeof prMerge>>) =>
+    outcome.gates.find((gate) => gate.name === "held")
+  const SINCE = "2026-11-23T12:00:00.000Z"
+
+  // a hold lived in one machine's held-prs.json, so pr:merge on a second machine merged what the first one held (#4314)
+  test("a PR held on another machine refuses here with no local file, by its hold on GitHub", async () => {
+    rmSync(HELD, { force: true })
+    const { calls, run } = stub({ hold: ok(`${SINCE}\n`) })
+    const outcome = await prMerge(112, { repo: REPO }, run, local())
+    expect(outcome.kind).toBe("refused")
+    expect(outcome.gates.filter((gate) => !gate.ok).map((gate) => gate.name)).toEqual(["held"])
+    expect(heldGate(outcome)?.detail).toContain(`held on every machine since ${SINCE}`)
+    expect(merges(calls)).toEqual([])
+  })
+
+  test("merge-on-ready passes over a PR held on another machine, and takes it once the hold is lifted", async () => {
+    const queue = join(scratch, "hold-queue.json")
+    writeFileSync(queue, JSON.stringify({ queue: [{ pr: 112 }] }))
+    const taken = async (hold?: RunResult) => {
+      const { run } = stub({ hold })
+      const asked: number[] = []
+      await mergeReady(
+        { repo: REPO },
+        (args) =>
+          args[1] === "list"
+            ? Promise.resolve(ok(JSON.stringify({ author: "acme", draft: false, n: 112 })))
+            : run(args),
+        {
+          ...local(),
+          merge: async (n) => {
+            asked.push(n)
+            return { gates: [], kind: "merged", sha: "abc1234def" }
+          },
+          queue,
+        },
+      )
+      return asked
+    }
+    expect(await taken(ok(`${SINCE}\n`))).toEqual([])
+    expect(await taken()).toEqual([112])
+  })
+
+  test("a shared hold set during the type check refuses at the re-read and never calls gh pr merge", async () => {
+    const { calls, run } = stub()
+    let reads = 0
+    const outcome = await prMerge(
+      112,
+      { repo: REPO },
+      (args) =>
+        args.join(" ").includes("/HOLD_PR_112 ") && ++reads > 1
+          ? Promise.resolve(ok(`${SINCE}\n`))
+          : run(args),
+      local(),
+    )
+    expect(outcome.kind).toBe("refused")
+    expect(heldGate(outcome)?.detail).toStartWith("read again before the merge: held on every")
+    expect(merges(calls)).toEqual([])
+  })
+
+  test("a shared hold's read that fails for any reason but a 404 holds the merge, naming why, and so does a value that is no time", async () => {
+    for (const [stderr, code, stdout] of [
+      ["gh: You must have repository read permissions (HTTP 403)", 1, ""],
+      ["gh: Server Error (HTTP 502)", 1, ""],
+      ["gh timed out after 10 s", 1, ""],
+      ["", 0, "\n"],
+    ] as const) {
+      const { calls, run } = stub({ hold: { code, stderr, stdout } })
+      const outcome = await prMerge(112, { repo: REPO }, run, local())
+      expect(heldGate(outcome)).toMatchObject({
+        detail: expect.stringContaining(stderr || "held on every machine since no time"),
+        ok: false,
+      })
+      expect(merges(calls)).toEqual([])
+    }
+  })
+
+  test("a line marked shared merges once GitHub says its hold is gone, and holds on any other answer; a line written by hand, over an old mark too, holds through a 404", async () => {
+    const key = `${REPO}#112`
+    const file = (shared: object) =>
+      writeFileSync(HELD, JSON.stringify({ held: { [key]: "waits for a yes" }, ...shared }))
+    try {
+      const shared = { shared: { "ACME/factory#112": "waits for a yes" } }
+      file(shared)
+      expect((await prMerge(112, { repo: REPO }, stub().run, local())).kind).toBe("merged")
+      const hold = { code: 1, stderr: "gh: Server Error (HTTP 502)", stdout: "" }
+      const failing = await prMerge(112, { repo: REPO }, stub({ hold }).run, local())
+      expect(heldGate(failing)).toMatchObject({ detail: "waits for a yes", ok: false })
+      for (const mark of [{}, { shared: { [key]: "an older hold" } }]) {
+        file(mark)
+        const byHand = await prMerge(112, { repo: REPO }, stub().run, local())
+        expect(heldGate(byHand)).toMatchObject({ detail: "waits for a yes", ok: false })
+      }
+    } finally {
+      rmSync(HELD, { force: true })
+    }
+  })
+
+  test("a hold on every PR but the named ones refuses another, and lets a named one merge", async () => {
+    const until = new Date(Date.now() + 60_000).toISOString()
+    const { calls, run } = stub({ allBut: ok(`${until} 111\n`) })
+    const outcome = await prMerge(112, { repo: REPO }, run, local())
+    expect(heldGate(outcome)).toMatchObject({ detail: expect.stringContaining(until), ok: false })
+    expect(merges(calls)).toEqual([])
+    const named = stub({ allBut: ok(`${until} 112\n`) })
+    expect((await prMerge(112, { repo: REPO }, named.run, local())).kind).toBe("merged")
+  })
+
+  test("merge-on-ready reads the same hold: it takes a named PR and holds another", async () => {
+    const until = new Date(Date.now() + 60_000).toISOString()
+    for (const [named, taken] of [
+      [112, [112]],
+      [111, []],
+    ] as const) {
+      const { run } = stub({ allBut: ok(`${until} ${named}\n`) })
+      const listed: Run = async (args) =>
+        args.join(" ").startsWith("pr list")
+          ? ok(JSON.stringify({ author: REPO.split("/")[0], draft: false, n: 112 }))
+          : run(args)
+      const { order } = await gatedOf(
+        listed,
+        REPO,
+        (gh, repo, n) => factsOf(gh, repo, n, local().git),
+        join(HELD, "..", "no-queue.json"),
+      )
+      expect(order.map(({ n }) => n)).toEqual([...taken])
+    }
   })
 
   test("a PR on a repo other than factory.repo reads no ship marker, which the freeze sets on the factory's repository alone", async () => {

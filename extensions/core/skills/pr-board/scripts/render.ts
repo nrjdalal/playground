@@ -2,6 +2,7 @@
 import { join } from "node:path"
 
 import { type Board, boardPath, type Row } from "./fetch"
+import { draftClear, mergeClear } from "./go"
 
 export type Config = {
   hide: string[]
@@ -128,12 +129,11 @@ const isManual = (r: Row, manual: string[]): boolean =>
 const state = (r: Row, { manual, repos }: Config): string => {
   const own = isManual(r, manual)
   const held = r.draft ? "📝" : "🟠"
-  if (r.draft && !own) return held
-  const rabbit = r.merge === "UNSTABLE" && r.red.length && r.red.every((c) => c === "CodeRabbit")
-  if (r.merge !== "CLEAN" && !rabbit) return held
+  if (!draftClear(r.draft, own)) return held
+  if (!mergeClear(r.merge, r.red)) return held
   if (!own && !repos.includes(r.repo)) return "🟢"
   if (!r.scored || !r.tested || r.threads) return held
-  return !rabbit && r.rollup && r.rollup !== "SUCCESS" ? held : "🟢"
+  return r.merge === "CLEAN" && r.rollup && r.rollup !== "SUCCESS" ? held : "🟢"
 }
 
 export const build = (
@@ -272,6 +272,9 @@ export const build = (
   const today = board.merged
     .filter((m) => !hide.includes(m.repo) && day(m.mergedAt, zone) === day(now, zone))
     .sort((a, b) => b.mergedAt.localeCompare(a.mergedAt))
+  const ship = board.ships
+    .filter((s) => !hide.includes(s.repo))
+    .sort((a, b) => b.at.localeCompare(a.at))[0]
   const notes = [
     ready.length &&
       `- 🟢 Ready on your word: ${ready.map((r) => `${link(r)} ${short(r)}`).join(" · ")}`,
@@ -281,8 +284,7 @@ export const build = (
         (r) =>
           `- ${state(r, config)} ${link(r)} ${short(r)}: about ${when(etas[keyOf(r)]!, now, zone)}`,
       ),
-    board.ship &&
-      `- 🚀 Last ship: [${board.ship.name}](${board.ship.url}), ${when(board.ship.at, now, zone)}`,
+    ship && `- 🚀 Last ship: [${ship.name}](${ship.url}), ${when(ship.at, now, zone)}`,
     today.length &&
       `- ✅ Merged today: ${today.map((m) => `[#${m.n}](https://github.com/${m.repo}/pull/${m.n})`).join(", ")}`,
   ].filter(Boolean)

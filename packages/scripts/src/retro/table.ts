@@ -1,8 +1,9 @@
 // The retro's per-PR table: every factory PR updated since a time (and before one, with --until), read through GraphQL's search a page at a time, each page asked again when it fails, one tab-separated row each, from its first commit to its merge (or now), with its commits, force pushes, review rounds and their scores, and tester verdicts, each verdict read as the merge gate reads it.
 import { verdictsOf } from "@packages/config/verdicts"
-import { readReviewers } from "@packages/settings"
+import { readReviewers, trustedAuthor } from "@packages/settings"
 
 import { dataDir } from "../../../env/src/data-dir"
+import { GH_LONG_MS, ghCall } from "../gh-read"
 import { factoryRepoOf } from "../playground/setting"
 
 export const QUERY = `query ($q: String!, $after: String) {
@@ -95,7 +96,7 @@ const clock = (iso: string | null | undefined) => iso?.slice(11, 16) ?? "-"
 
 // Pure: the table's header, one row per PR by number, then a line for each PR whose comments ran past one read, since its later verdicts are missing from its row. Only the owner's and the reviewer logins' comments count, as the merge gate counts them.
 export const rowsOf = (prs: Pr[], owner: string, now: Date, reviewers: string[] = []): string[] => {
-  const trusted = [owner, ...reviewers].map((login) => login.toLowerCase())
+  const trusted = [owner, ...reviewers]
   const sorted = [...prs].sort((a, b) => a.number - b.number)
   return [
     "pr\tstate\tfirst\tmerged\ttook\tcommits\tfp\trounds\tscores\ttests\ttitle",
@@ -103,7 +104,7 @@ export const rowsOf = (prs: Pr[], owner: string, now: Date, reviewers: string[] 
       const first = p.firstCommit.nodes[0]?.commit.authoredDate
       const end = p.mergedAt ?? now.toISOString()
       const verdicts = p.comments.nodes.flatMap((c) =>
-        c?.author && trusted.includes(c.author.login.toLowerCase()) ? verdictsOf(c.body) : [],
+        trustedAuthor(trusted, c?.author?.login) ? verdictsOf(c!.body) : [],
       )
       const reviews = verdicts.filter((v) => v.gate === "review")
       const tests = verdicts.filter((v) => v.gate === "tester")
@@ -150,9 +151,8 @@ if (import.meta.main) {
   let seen = 0
   const prs = await readAll(async (after) => {
     const ask = () => {
-      const gh = Bun.spawnSync(
+      const gh = ghCall(
         [
-          "gh",
           "api",
           "graphql",
           "-f",
@@ -161,9 +161,9 @@ if (import.meta.main) {
           `q=${searchOf(repo, since, until ?? undefined)}`,
           ...(after ? ["-f", `after=${after}`] : []),
         ],
-        { stderr: "pipe", stdout: "pipe" },
+        { timeoutMs: GH_LONG_MS },
       )
-      return { stderr: gh.stderr.toString(), stdout: gh.stdout.toString() }
+      return { stderr: gh.stderr, stdout: gh.stdout.toString() }
     }
     const page = await pageOf(ask, after).catch((error: Error) => {
       console.error(error.message)

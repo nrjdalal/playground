@@ -29,6 +29,7 @@ import {
 import { liveInput } from "../../../../scripts/ops/optimizer/idle_sessions"
 import STATUSES from "../../../../scripts/roster-statuses.json"
 import { GH_HANGS, GH_TIMEOUT_MS, type GhAuth, ghDown, KEYRING_LOCKED } from "../gh-read"
+import { dueLine, lateLine, relayDownLine } from "../must-wake"
 import { procSource, readBootTime, readSysctl, readUpSince } from "../ops-machine/readings"
 import { pending } from "../ops-outbox/drain"
 import { focusCard, ownersFocus } from "../playground/focus"
@@ -143,12 +144,15 @@ const rollGate = async (ctx: Context) => {
     await Bun.write(told, "")
 }
 
-// The four processes using the most CPU, each `<command> pid <pid>: <cpu>% CPU`, so a load line names what to look at.
+// The four processes using the most CPU, leaving out the scan's own ps and any under 5 s old, each `<command> pid <pid>: <cpu>% CPU`, so a load line names what to look at.
 const loadReport = async (ctx: Context): Promise<string[]> =>
-  lines((await ctx.run(["ps", "-A", "-o", "pcpu=,pid=,comm="])).out)
-    .map((line) => line.trim().match(/^([\d.]+)\s+(\d+)\s+(.+)$/))
-    .filter((m): m is RegExpMatchArray => m !== null)
-    .map(([, cpu, pid, command]) => ({ command: basename(command!), cpu: Number(cpu), pid }))
+  lines((await ctx.run(["ps", "-A", "-o", "etime=,pcpu=,pid=,comm="])).out)
+    .map((line) => line.trim().match(/^(\S+)\s+([\d.]+)\s+(\d+)\s+(.+)$/))
+    .filter(
+      (m): m is RegExpMatchArray =>
+        m !== null && !/^00:0[0-4]$/.test(m[1]!) && basename(m[4]!) !== "ps",
+    )
+    .map(([, , cpu, pid, command]) => ({ command: basename(command!), cpu: Number(cpu), pid }))
     .sort((a, b) => b.cpu - a.cpu)
     .slice(0, 4)
     .map(({ command, cpu, pid }) => `${command} pid ${pid}: ${Math.round(cpu)}% CPU`)
@@ -352,7 +356,7 @@ const weekOf = (usage: unknown, account: string): number | undefined => {
   return typeof week === "number" ? week : undefined
 }
 
-// Each week alert the tick posted, kept in tick/week-alerts.json, resolves once usage.json reads its account's week back under its mark, which its reset does; one whose resolve fails stays for the next tick, and the first failure throws after the rest are tried.
+// Each week alert card an earlier tick posted, kept in tick/week-alerts.json, resolves once usage.json reads its account's week back under its mark, which its reset does; one whose resolve fails stays for the next tick, and the first failure throws after the rest are tried.
 const settleWeekAlerts = async (ctx: Context) => {
   const path = join(ctx.ops, "tick", "week-alerts.json")
   const alerts = ((await readJson(path).catch(() => [])) ?? []) as WeekAlert[]
@@ -382,33 +386,11 @@ const settleWeekAlerts = async (ctx: Context) => {
   if (failed) throw failed
 }
 
-// A posted week alert kept by its account and mark, read from its line, so settleWeekAlerts can resolve it
-const keepWeekAlert = async (ctx: Context, line: string, posted: { by: string; id: string }) => {
-  const [, mark, account] = /^ALERT (9[78]) (\S+):/.exec(line) ?? []
-  if (!mark || !account) return
-  const path = join(ctx.ops, "tick", "week-alerts.json")
-  const alerts = ((await readJson(path).catch(() => [])) ?? []) as WeekAlert[]
-  await writeAtomic(path, JSON.stringify([...alerts, { account, mark: Number(mark), ...posted }]))
-}
-
 // The usage marks, the login flip, the load, the train's slot wait and the near-limit marks, each routed as the old tick routed it.
 const tick = async (ctx: Context) => {
   const marks = lines((await python(ctx, "usage/week-marks.py", false)).out)
   for (const line of marks.filter((l) => l.includes("ALERT"))) {
-    // an alert that fails to post is named to the builder beside its line, which prints once a week and so goes out either way
-    if (/ALERT 9[78]\b/.test(line)) {
-      const posted = await postAlert(ctx, line, USAGE_LINK).catch(async (error: Error) => {
-        await ctx.send("builder", `Inbox alert not posted: ${error.message}`)
-        return null
-      })
-      if (posted)
-        await keepWeekAlert(ctx, line, posted).catch((error: Error) =>
-          ctx.send(
-            "builder",
-            `Inbox week alert not kept, so it will not resolve itself: ${error.message}`,
-          ),
-        )
-    }
+    if (/ALERT 9[78]\b/.test(line)) await ctx.send("dispatcher", line)
     await ctx.send("builder", line)
   }
   if (ctx.now.getMinutes() === 3 && marks[0]) await ctx.send("builder", `usage: ${marks[0]}`, true)
@@ -425,6 +407,7 @@ const tick = async (ctx: Context) => {
   await settleWeekAlerts(ctx)
   await staleSweeps(ctx)
   await shipDue(ctx)
+  await clockAheadRed(ctx)
 }
 
 // The account the switch watch reads, the one the factory moves off at a full week: usage.switchAccount in the data folder's policy, none while it is unset or the policy cannot be read.
@@ -632,7 +615,7 @@ const liveEnds = async (now: Date): Promise<Line[]> => {
   return autoEndSweep(input, liveDeps(input.projectsDir ?? ""))
 }
 
-// Ends each worker, reviewer and tester whose work is done (auto_end.ts), one line to its lead for each; a session it could not end is told once until its line changes.
+// Ends each worker, reviewer and tester whose work is done (auto_end.ts), one line for each to its lead, or to an idle reviewer's live worker; a session it could not end is told once until its line changes.
 export const autoEnd =
   (ends: (now: Date) => Promise<Line[]> = liveEnds) =>
   async (ctx: Context) => {
@@ -725,7 +708,7 @@ const freeBytes = (dir: string): number => {
   return fs.bavail * fs.bsize
 }
 
-// The trash playground rm fills, beside ops in the data folder, emptied hourly: purgeTrash (@packages/safe-delete) takes each batch over 7 days old, then the oldest while its disk has under 50 GB free, deleting being cheap whatever the load, and stripTrash beside it removes each batch's node_modules folders and web/next/.next, oldest first and paced, which an install or a build rebuilds; one line in ops/log/trash-purge.log, naming once each batch it cannot remove.
+// The trash playground rm fills, beside ops in the data folder, emptied hourly: purgeTrash (@packages/safe-delete) takes each batch over 7 days old, then the oldest while its disk has under 50 GB free, a session's scratchpad kept for its first day, deleting being cheap whatever the load, and stripTrash beside it removes each batch's node_modules folders and web/next/.next, oldest first and paced, which an install or a build rebuilds; one line in ops/log/trash-purge.log, naming once each batch it cannot remove, and each scratchpad batch kept while the disk stays short.
 export const trashPurge =
   (
     trash?: string,
@@ -734,12 +717,12 @@ export const trashPurge =
   ) =>
   async (ctx: Context) => {
     const root = trash ?? join(dirname(ctx.ops), "trash")
-    const { removed, skipped, stuck } = purgeTrash(root, {
+    const { held, removed, skipped, stuck } = purgeTrash(root, {
       free: () => free(root),
       now: ctx.now,
     })
     const strip = await stripTrash(root, { sleep })
-    const line = `removed ${removed.length}${removed.length ? ` (${removed.join(", ")})` : ""}${skipped.length ? `, skipped ${skipped.join(", ")}` : ""}${stuck.length ? `, cannot remove ${stuck.join(", ")}` : ""}${strip.folders ? `, stripped ${strip.folders} folders (${strip.batches.join(", ")})` : ""}${strip.failed.length ? `, not finished (${strip.failed.join(", ")})` : ""}`
+    const line = `removed ${removed.length}${removed.length ? ` (${removed.join(", ")})` : ""}${skipped.length ? `, skipped ${skipped.join(", ")}` : ""}${stuck.length ? `, cannot remove ${stuck.join(", ")}` : ""}${held.length ? `, still under 50 GB free with first-day scratchpads kept (${held.join(", ")})` : ""}${strip.folders ? `, stripped ${strip.folders} folders (${strip.batches.join(", ")})` : ""}${strip.failed.length ? `, not finished (${strip.failed.join(", ")})` : ""}`
     await mkdir(join(ctx.ops, "log"), { recursive: true })
     await appendFile(join(ctx.ops, "log", "trash-purge.log"), `${isoSeconds(ctx.now)} ${line}\n`)
   }
@@ -879,6 +862,31 @@ const ghJson = async (ctx: Context, path: string): Promise<unknown> => {
   return JSON.parse(read.out)
 }
 
+// The checkout's own GitHub repo, or undefined with no such origin and while the sign-in probe reads gh failed, when every repeated gh read skips gh, as LIFECYCLE.md's ops-tick list says.
+const readableRepo = async (ctx: Context) => {
+  const origin = await ctx.run(["git", "-C", ctx.repo, "remote", "get-url", "origin"])
+  const slug = /github\.com[:/]([^/]+\/[^/]+?)(?:\.git)?\s*$/.exec(origin.out)?.[1]
+  return ghDown(join(ctx.ops, "tick", "gh-auth.json"), ctx.now.getTime()) ? undefined : slug
+}
+
+// The newest finished clock-ahead run on canary, read by the one tick in an hour's first quarter, once it did not pass: one line to the builder a run, marked in tick/clock-ahead-red.json.
+const clockAheadRed = async (ctx: Context) => {
+  if (ctx.now.getMinutes() >= 15) return
+  const slug = await readableRepo(ctx)
+  if (!slug) return
+  const { workflow_runs: [newest] = [] } = (await ghJson(
+    ctx,
+    `repos/${slug}/actions/workflows/clock-ahead.yml/runs?branch=canary&status=completed&per_page=1`,
+  )) as { workflow_runs?: { conclusion: string; html_url: string; id: number }[] }
+  if (!newest || newest.conclusion === "success") return
+  const path = join(ctx.ops, "tick", "clock-ahead-red.json")
+  const told = (await readJson(path).catch(() => null)) as { run?: number } | null
+  if (told?.run === newest.id) return
+  const text = `the daily clock-ahead run on canary ended ${newest.conclusion}: ${newest.html_url}; its fix comes before other test work`
+  if (await ctx.send("builder", text, true))
+    await writeAtomic(path, JSON.stringify({ run: newest.id }))
+}
+
 // What makes the open ship PR due by the release rule, or undefined while it is not: its required checks green, no merge lock held, and release.merges user-facing merges or release.hours since the first merge after the last ship.
 const dueBy = async (
   ctx: Context,
@@ -933,10 +941,8 @@ export const shipDue = async (ctx: Context, lockRoot = lockRootOf()) => {
   const path = join(ctx.ops, "tick", "ship-due.json")
   const before = JSON.stringify((await readJson(path).catch(() => null)) ?? null)
   let mark = JSON.parse(before) as ShipMark | null
-  const origin = await ctx.run(["git", "-C", ctx.repo, "remote", "get-url", "origin"])
-  const slug = /github\.com[:/]([^/]+\/[^/]+?)(?:\.git)?\s*$/.exec(origin.out)?.[1]
-  // while the sign-in probe reads gh failed, every repeated gh read skips gh, as LIFECYCLE.md's ops-tick list says
-  if (!slug || ghDown(join(ctx.ops, "tick", "gh-auth.json"), ctx.now.getTime())) return
+  const slug = await readableRepo(ctx)
+  if (!slug) return
   const open = (
     (await ghJson(ctx, `repos/${slug}/pulls?base=main&state=open&per_page=10`)) as {
       head: { ref: string; sha: string }
@@ -948,14 +954,10 @@ export const shipDue = async (ctx: Context, lockRoot = lockRootOf()) => {
     if (!mark || mark.pr !== open.number) mark = { pr: open.number }
     if (!mark.opsAt) {
       const why = await dueBy(ctx, slug, open.head.sha, lockRoot)
-      const text = `#${open.number} is due to ship: ${why}; ship it by the release skill`
-      if (why && (await ctx.send("ops", text, true))) mark.opsAt = isoSeconds(ctx.now)
+      if (why && (await ctx.send("ops", dueLine(open.number, why), true)))
+        mark.opsAt = isoSeconds(ctx.now)
     } else if (!mark.dispatcher && ctx.now.getTime() - Date.parse(mark.opsAt) >= SHIP_ESCALATE_MS)
-      mark.dispatcher = await ctx.send(
-        "dispatcher",
-        `#${open.number} is still open an hour after Ops was told it is due to ship (${mark.opsAt})`,
-        true,
-      )
+      mark.dispatcher = await ctx.send("dispatcher", lateLine(open.number, mark.opsAt), true)
   }
   if (JSON.stringify(mark) !== before) await writeAtomic(path, JSON.stringify(mark))
 }
@@ -1083,21 +1085,6 @@ const neverRanSince = async (ctx: Context, outbox: string): Promise<string | und
   return ctx.now.toISOString()
 }
 
-// The week-usage alert's link, a dashboard path the card resolves against the app's own URL, so no host is written here.
-export const USAGE_LINK = "- 💰 Each account's week shows on the [System page](/dashboard/system)."
-
-// The late-stop line's text: the relay's own on a machine that runs it, else the sweep's, each with the next step and naming only what this machine runs.
-const relayDown = (relay: boolean, moved: number): string => {
-  const since = moved ? `since ${isoSeconds(new Date(moved))}` : "since the watch began"
-  if (relay)
-    return moved
-      ? `The ops relay is down: no ops line has gone out ${since}. Resume ${RELAY}.`
-      : `The ops relay has never run: no ops line has gone out ${since}. Resume ${RELAY}.`
-  return moved
-    ? `Ops' sweep is late: no ops line has gone out ${since}. Ops runs its sweep, whose step 2 runs ops:outbox.`
-    : `The outbox relay has never run: no ops line has gone out ${since}, and this machine relays through Ops' sweep. Ops runs its sweep, whose step 2 runs ops:outbox.`
-}
-
 type RelayWatch = {
   at?: string
   by?: string
@@ -1182,7 +1169,7 @@ const relayWatch = async (ctx: Context) => {
   const escalate = await escalateMs(join(ctx.ops, ".."))
   const from = Math.max(since, (await readUpSince(ctx.run)) + escalate)
   if (ctx.now.getTime() - from < 2 * (relay ? RELAY_CYCLE_MS : SWEEP_CYCLE_MS)) return
-  const line = relayDown(relay, moved)
+  const line = relayDownLine(relay, moved, RELAY)
   const roster = (await readJson(join(ctx.ops, "..", "roster.json")).catch(() => null)) as {
     agents?: unknown
   } | null
@@ -1310,7 +1297,7 @@ export const ghAuth =
     await writeAtomic(path, JSON.stringify({ ...failing, ...posted }))
   }
 
-// boot-check: once per boot, never a wake, inside BOOT_MS (bootCheckPass in boot-check.ts): a merge lock and each run-slot lane taken before the boot let go, git fsck on the shared store, a gate-owned worktree's torn object repaired, and every other break two runs show, with each worktree caught mid-commit, one line to Ops' waiter queue and one Inbox alert; a check that never finished inside BOOT_MS is one line to Ops after it.
+// boot-check: once per boot, never a wake, inside BOOT_MS (bootCheckPass in boot-check.ts): a merge lock and each run-slot lane taken before the boot let go, git fsck on the shared store, a gate-owned worktree's torn object repaired, and every other break two runs show, with each worktree caught mid-commit, one line to Ops' waiter queue and one line to the dispatcher; a check that never finished inside BOOT_MS is one line to each after it.
 export const bootCheck =
   (lockRoot?: string, wait = () => Bun.sleep(30_000)) =>
   async (ctx: Context) => {
@@ -1320,9 +1307,8 @@ export const bootCheck =
     } | null
     const ops = managerOf(roster?.agents, "ops")
     await bootCheckPass(ctx, boot, ctx.now.getTime() - boot < BOOT_MS, {
-      alert: async (title, text) => {
-        await postAlert(ctx, title, text)
-      },
+      alert: (title, text) =>
+        queueWaiterLine(ctx, dispatcherOf(roster?.agents, 1), `${title}\n${text}`),
       lockRoot: lockRoot ?? lockRootOf(),
       tell: (text) => queueWaiterLine(ctx, ops, text),
       wait,
@@ -1335,7 +1321,7 @@ export const BEATS: Beat[] = [
   { cron: "*/5 * * * *", name: "up", run: up, to: "ops" },
   { cron: "3,18,33,48 * * * *", name: "tick", run: tick, to: "builder, dispatcher, ops" },
   { cron: "7,37 * * * *", name: "sweep", run: sweep, to: "the session's lead, ops, dispatcher" },
-  { cron: "*/5 * * * *", name: "auto-end", run: autoEnd(), to: "the session's lead" },
+  { cron: "*/5 * * * *", name: "auto-end", run: autoEnd(), to: "the session's lead or worker" },
   { cron: "43 * * * *", name: "glm-credits", run: glmCredits, to: "ops/log/glm-credits.log" },
   {
     cron: "21,51 * * * *",
@@ -1356,7 +1342,7 @@ export const BEATS: Beat[] = [
     cron: "*/5 * * * *",
     name: "model-watch",
     run: modelWatch(),
-    to: "the Inbox by bun run ask, ops/log/model-watch.log a skipped read",
+    to: "the Inbox by bun run ask, the dispatcher a line a newer Claude, ops/log/model-watch.log a skipped read",
   },
   { cron: "17 * * * *", name: "trash-purge", run: trashPurge(), to: "ops/log/trash-purge.log" },
   { cron: "*/5 * * * *", name: "idle-compact", run: idleCompact, to: "ops/log/idle-compact.log" },
@@ -1384,7 +1370,7 @@ export const BEATS: Beat[] = [
     cron: "* * * * *",
     name: "boot-check",
     run: bootCheck(),
-    to: "ops, and the Inbox for a break it leaves",
+    to: "ops, and the dispatcher for a break it leaves",
   },
   {
     cron: "* * * * *",

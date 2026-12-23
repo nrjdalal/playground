@@ -76,6 +76,40 @@ describe("playground sweep", () => {
     ])
   })
 
+  test.each([
+    ["a live manager its reportsTo names", "ops", "working", "ops"],
+    ["the builder once the manager its reportsTo names is not live", "ops", "ended", "builder"],
+    ["the builder with no reportsTo", undefined, "working", "builder"],
+  ])("a worker's row goes to %s", async (_, reportsTo, status, lead) => {
+    const eta = "2026-10-23T11:00:00Z"
+    const dir = folder([
+      { kind: "ops", name: "ops", status },
+      { eta, kind: "worker", name: "k3m9px-worker", reportsTo, status: "working" },
+    ])
+    for (const each of ["builder", "ops"])
+      expect(await runSweep(each, dir, NOW, 4)).toEqual(
+        each === lead ? [`eta passed: k3m9px-worker ${eta}`] : ["quiet"],
+      )
+  })
+
+  test("a worker whose reportsTo names the Planner, which runs no sweep, stays the builder's", async () => {
+    const eta = "2026-10-23T11:00:00Z"
+    const dir = folder([
+      { kind: "planner", name: "planner", status: "working" },
+      { eta, kind: "worker", name: "k3m9px-worker", reportsTo: "planner", status: "working" },
+    ])
+    expect(await sweep(dir)).toEqual([`eta passed: k3m9px-worker ${eta}`])
+  })
+
+  test("a worker with no reportsTo is never owned by a live row with no name", async () => {
+    const eta = "2026-10-23T11:00:00Z"
+    const dir = folder([
+      { status: "working" },
+      { eta, kind: "worker", name: "k3m9px-worker", status: "working" },
+    ])
+    expect(await sweep(dir)).toEqual([`eta passed: k3m9px-worker ${eta}`])
+  })
+
   test("a probe's passed ETA goes to the ops lead, who takes every probe as its own", async () => {
     const dir = folder([
       {
@@ -323,6 +357,44 @@ describe("playground sweep", () => {
       expect(await runSweep("builder", dir, NOW, 4, reader.read)).toEqual(["quiet"])
       expect(reader.asked).toEqual([])
     })
+
+    // a parked row's bare #<n> hold is the factory's whatever repo the row's PR is in
+    test("whose bare hold is on a row whose PR is in another repo, is still read in the factory's", async () => {
+      const dir = folder([
+        parked({
+          eta: "2026-10-23T13:00:00Z",
+          hold: "#12",
+          pr: "https://github.com/acme-labs/acme-app/pull/9",
+        }),
+      ])
+      const reader = holds({ "#12": "open" })
+      expect(await runSweep("builder", dir, NOW, 4, reader.read)).toEqual(["quiet"])
+      expect(reader.asked).toEqual(["#12"])
+    })
+
+    // a hold on another repo's issue or PR names its repo, so a number closed here does not close it (#3406)
+    test("whose hold names another repo is read in that repo, open there prints no line", async () => {
+      const dir = folder([parked({ eta: "2026-10-23T13:00:00Z", hold: "acme-labs/acme-app#12" })])
+      const asked: string[] = []
+      const read = async (hold: string) => {
+        asked.push(hold)
+        return hold.startsWith("acme-labs/acme-app#") ? "open" : "closed"
+      }
+      expect(await runSweep("builder", dir, NOW, 4, read)).toEqual(["quiet"])
+      expect(asked).toEqual(["acme-labs/acme-app#12"])
+    })
+
+    // a hold naming a repo is read in that repo even when the row's own PR is in another
+    test("whose hold names a repo reads it over the row's own PR's repo", async () => {
+      const dir = folder([
+        parked({ hold: "acme-labs/acme-app#12", pr: "https://github.com/other/repo/pull/3" }),
+      ])
+      const reader = holds({ "acme-labs/acme-app#12": "closed" })
+      expect(await runSweep("builder", dir, NOW, 4, reader.read)).toEqual([
+        "parked on closed hold: q7r2tn-worker acme-labs/acme-app#12 (https://github.com/other/repo/pull/3)",
+      ])
+      expect(reader.asked).toEqual(["acme-labs/acme-app#12"])
+    })
   })
 
   // issue 2030: a worker's merge-tree check reads the queue, so the Builder's sweep says when it is missing or out of step with the open PRs
@@ -482,6 +554,31 @@ describe("a gh that cannot read", () => {
       })
       expect(await readOpenPrs("acme/archive")()).toEqual({ unreachable: "gh token invalid" })
       expect(existsSync(called)).toBe(false)
+    } finally {
+      process.env.PATH = saved.path
+      if (saved.data === undefined) delete process.env.PLAYGROUND_DATA_DIR
+      else process.env.PLAYGROUND_DATA_DIR = saved.data
+    }
+  })
+})
+
+// a hold on another repo's issue or PR is read in the repo it names, a bare #<n> in the factory's (#3302, #3406)
+describe("readHold reads each hold in the repo it belongs to", () => {
+  test("a named hold reads the repo it names, a bare one the factory's", async () => {
+    const dir = folder()
+    const bin = mkdtempSync(join(root, "bin-"))
+    const calls = join(bin, "calls")
+    writeFileSync(join(bin, "gh"), `#!/bin/sh\necho "$@" >> "${calls}"\necho open\n`)
+    chmodSync(join(bin, "gh"), 0o755)
+    const saved = { data: process.env.PLAYGROUND_DATA_DIR, path: process.env.PATH }
+    process.env.PATH = `${bin}:${process.env.PATH}`
+    process.env.PLAYGROUND_DATA_DIR = dir
+    try {
+      expect(await readHold(dir, "acme/archive")("acme-labs/acme-app#12")).toBe("open")
+      expect(await readHold(dir, "acme/archive")("#12")).toBe("open")
+      const logged = readFileSync(calls, "utf8").trim().split("\n")
+      expect(logged[0]).toBe("api repos/acme-labs/acme-app/issues/12 --jq .state")
+      expect(logged[1]).toBe("api repos/acme/archive/issues/12 --jq .state")
     } finally {
       process.env.PATH = saved.path
       if (saved.data === undefined) delete process.env.PLAYGROUND_DATA_DIR

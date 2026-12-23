@@ -2,7 +2,7 @@ import "@packages/env/aliases"
 import { appendFile, mkdir, readdir, stat } from "node:fs/promises"
 import { join } from "node:path"
 
-import { dispatcherOf, isManagerKind, managerOf } from "@packages/config/kinds"
+import { dispatcherOf, isManagerKind, kindOf, managerOf } from "@packages/config/kinds"
 import {
   parseSessionState,
   type SessionState,
@@ -13,8 +13,11 @@ import { dataDirOf } from "@packages/env/data-dir"
 import { readPin } from "@packages/settings"
 
 import { roleOfName } from "../../../../scripts/hooks/role"
+import STATUSES from "../../../../scripts/roster-statuses.json"
 import { metricsBusy } from "../local-model/model"
+import { TUNNEL_OFFSET } from "../local-model/state"
 import { escalateMs, leadOf } from "../ops-tick/tick"
+import { TUNNEL_PORTS } from "../spawn/local-cap"
 import {
   alertText,
   callKey,
@@ -39,6 +42,19 @@ export const localBusyOn = async (
   if (pin?.backend !== "local") return false
   const port = pin.port && !(await night()) ? pin.port : undefined
   return metricsBusy(await metrics(port ? `http://127.0.0.1:${port}` : undefined))
+}
+
+// Whether the model a session runs on is down for an eval night (PG-4141). <url> is its process's own base URL, never its pin, since spawn.sh resumes a tunnel session on this machine's model while a lease stands and keeps its pin. It is down when a lease holds the peer's server it runs on, or holds another of the peer's while this one does not answer; anything unknown reads up, so its line still goes.
+export const modelDownOn = async (
+  url: string | undefined,
+  held: () => Promise<number[]>,
+  metrics: (url?: string) => Promise<string | null>,
+): Promise<boolean> => {
+  const port = TUNNEL_PORTS.find((each) => url === `http://127.0.0.1:${each}`)
+  if (!port) return false
+  const ports = await held()
+  if (ports.includes(port - TUNNEL_OFFSET)) return true
+  return ports.length > 0 && (await metrics(url)) === null
 }
 
 // ops-session-resume: a session whose turn ended on a usage limit sits idle after its reset, since nothing wakes it (GLM's, and a claude.ai limit Claude Code does not continue itself). Each cycle this job reads the state files the session-state hook writes and queues one resume line for each session past its reset, in the ops outbox the relay sends with SendMessage (ADR 0010), so the line arrives from a session and never as keys typed into the pane.
@@ -115,6 +131,18 @@ export const failedAlert = (
   again: boolean,
 ): string =>
   `${name} stopped on ${thrash ? "autocompact thrashing" : `an API error (${record.reason ?? "unknown"})`} ${again ? "again " : ""}at ${record.at.replace(/\.\d{3}Z$/, "Z")}, ${again ? `within ${FAILED_WINDOW_MS / 60_000}m of its last carry-on line` : `and has stood ${Math.round((now.getTime() - Date.parse(record.at)) / 60_000)}m since, a pass after its carry-on line was queued`}. ${thrash ? "Start it fresh from its brief." : "Resume it by SendMessage or respawn it from its brief."}`
+
+// The API error a turn ends on when the account's organisation refuses its Claude subscription (a plan past due, or access turned off): it never resets by itself, so the account move holds the account with no end (PG-3980).
+export const REFUSED = "oauth_org_not_allowed"
+
+export const refusedAlert = (name: string, record: SessionState): string =>
+  `${name} stopped at ${record.at.replace(/\.\d{3}Z$/, "Z")}: its account's organisation refused its Claude subscription (${REFUSED}), and a carry-on line does not fix that, so none was sent. The account move resumes it on another account once one has room; with none, renew the subscription or turn its access back on.`
+
+// One key a session, with no time in it, so each later refusal stays told until a turn ends with none (kept in cycle).
+const refusedKey = (sessionId: string): string => `${sessionId} refused`
+
+const isRefused = (record: SessionState): boolean =>
+  record.state === "failed" && record.reason === REFUSED
 
 const failedKey = (record: SessionState, step: "alert" | "line"): string =>
   `${record.sessionId} failed-${step} ${record.at}`
@@ -240,8 +268,12 @@ async function newestWrite(path: string): Promise<number | undefined> {
   return own === undefined ? undefined : Math.max(own, ...theirs)
 }
 
-// Pure: what a failed record is due on this pass: its carry-on line first, its alert on a later pass once the line went, then nothing; a record that follows the session's last line within the window is due its alert at once ("again").
-function failedStep(record: SessionState, sent: Set<string>): "again" | "alert" | "line" | null {
+// Pure: what a failed record is due on this pass: its carry-on line first, its alert on a later pass once the line went, then nothing; a record that follows the session's last line within the window is due its alert at once ("again"). A refusal is due its one alert and never a line.
+function failedStep(
+  record: SessionState,
+  sent: Set<string>,
+): "again" | "alert" | "line" | "refused" | null {
+  if (isRefused(record)) return sent.has(refusedKey(record.sessionId)) ? null : "refused"
   if (record.state !== "failed" || sent.has(failedKey(record, "alert"))) return null
   if (sent.has(failedKey(record, "line"))) return "alert"
   const at = Date.parse(record.at)
@@ -322,10 +354,14 @@ export async function liveSessions(configDir: string): Promise<Map<string, LiveS
 // The hook runs in every session that loads this checkout's project settings, the owner's own included, so only a factory session gets a line, and never a probe, whose spawner answers it, as ops-unstick does.
 const resumable = (name: string): boolean => !["", "probe"].includes(roleOfName(name))
 
-// The lead told of a failed turn, by tick.ts's leadOf over the roster beside the ops folder: the builder's seat, else the primary dispatcher (dispatcherOf), whose own goes to the builder's.
+// The lead told of a failed turn: a worker's live reportsTo, else by tick.ts's leadOf over the roster beside the ops folder: the builder's seat, else the primary dispatcher (dispatcherOf), whose own goes to the builder's.
 export async function leadName(ops: string, name: string): Promise<string> {
   const agents = await rosterAgents(ops)
   const agent = agents?.find((entry) => entry?.name === name)
+  const to = agent?.reportsTo
+  const boss = typeof to === "string" ? agents?.find((entry) => entry?.name === to) : undefined
+  if (kindOf(name, agent?.kind) === "worker" && STATUSES.live.includes(String(boss?.status)))
+    return String(boss?.name)
   const primary = dispatcherOf(agents, 1)
   const kind = name === primary ? "builder" : leadOf(name, agent?.worker, agent?.kind)
   return isManagerKind(kind) ? managerOf(agents, kind) : primary
@@ -343,6 +379,8 @@ export const rosterAgents = async (ops: string) => {
       kind?: unknown
       name?: unknown
       priority?: unknown
+      reportsTo?: unknown
+      status?: unknown
       task?: unknown
       worker?: unknown
     }[]
@@ -356,6 +394,8 @@ export async function cycle(options: {
   live: () => Promise<Map<string, LiveSession>>
   // whether the local model serves the session and reads busy, so its quiet flag is held back
   localBusy?: (name: string) => Promise<boolean>
+  // whether the model that serves the session is down on purpose, so a failed turn's line would only fail again
+  modelDown?: (session: LiveSession) => Promise<boolean>
   now?: Date
 }): Promise<{ result: string; resumed: number }> {
   const { configDir, now = new Date() } = options
@@ -401,10 +441,23 @@ export async function cycle(options: {
         sent.add(key)
       else if (await queue(session.name, restartLine(session.startedAt!))) sent.add(key)
     }
+    const agents = (await rosterAgents(ops)) ?? []
     for (const record of all) {
       const session = sessions.get(record.sessionId)
       const step = session && failedStep(record, sent)
       if (!session || !step) continue
+      // held on purpose, by its row or its model's lease: nothing is recorded, so the stop is due again once the hold ends
+      const status = agents.find((entry) => entry?.name === session.name)?.status
+      if (status === "parked" || status === "paused" || (await options.modelDown?.(session)))
+        continue
+      // the account move may have just resumed it, and its first prompt writes a newer record
+      const startedAt = session.startedAt ?? 0
+      if (
+        step === "refused" &&
+        Date.parse(record.at) < startedAt &&
+        now.getTime() < startedAt + RESTART_GRACE_MS
+      )
+        continue
       const thrash = thrashed(await transcriptTail(configDir, record.sessionId))
       if (step === "line") {
         if (await queue(session.name, failedLine(record.reason, thrash)))
@@ -414,12 +467,14 @@ export async function cycle(options: {
       const to = new Set([await leadName(ops, session.name), await primaryDispatcher(ops)])
       to.delete(session.name)
       let told = false
-      for (const name of to)
-        if (await queue(name, failedAlert(session.name, record, now, thrash, step === "again")))
-          told = true
-      if (told) sent.add(failedKey(record, "alert"))
+      const text =
+        step === "refused"
+          ? refusedAlert(session.name, record)
+          : failedAlert(session.name, record, now, thrash, step === "again")
+      for (const name of to) if (await queue(name, text)) told = true
+      if (told)
+        sent.add(step === "refused" ? refusedKey(record.sessionId) : failedKey(record, "alert"))
     }
-    const agents = (await rosterAgents(ops)) ?? []
     const dispatcher = dispatcherOf(agents, 1)
     const names = new Set([...sessions.values()].map((session) => session.name))
     const quiet = new Set<string>()
@@ -461,13 +516,17 @@ export async function cycle(options: {
       })
       if (to && (await queue(to, text))) sent.add(key)
     }
-    const current = new Map(all.map((record) => [record.sessionId, record.at]))
+    const current = new Map(all.map((record) => [record.sessionId, record]))
     const kept = (key: string): boolean => {
       const [sessionId, step, at] = key.split(" ")
-      if (!current.has(sessionId!)) return false
+      const record = current.get(sessionId!)
+      if (!record) return false
+      // a turn that ended, clean or on another error, ends the refusal; a turn still running does not
+      if (step === "refused")
+        return isRefused(record) || (record.state !== "idle" && record.event !== "StopFailure")
       if (step === "quiet") return quiet.has(key)
-      if (step === "stuck-escalate") return at === current.get(sessionId!)
-      if (!step?.startsWith("failed-") || at === current.get(sessionId!)) return true
+      if (step === "stuck-escalate") return at === record.at
+      if (!step?.startsWith("failed-") || at === record.at) return true
       return now.getTime() - Date.parse(at ?? "") <= FAILED_WINDOW_MS
     }
     await writeAtomic(ledgerPath, `${JSON.stringify([...sent].filter(kept))}\n`)

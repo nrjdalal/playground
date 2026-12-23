@@ -1,7 +1,7 @@
 import type { Session } from "@packages/auth"
 import { site } from "@packages/config/site"
+import { namesTunnel } from "@packages/config/tunnel"
 import { env } from "@packages/env/api-hono"
-import type { Context } from "hono"
 import { getConnInfo } from "hono/bun"
 import { createMiddleware } from "hono/factory"
 
@@ -36,19 +36,7 @@ export const requireLoopback = createMiddleware(async (c, next) => {
   await next()
 })
 
-// Whether a request names the ssh tunnel: its Host, or the host a proxy forwarded it for, is the tunnel's name or its API's (portless's `api` label), since a tunnel's peer is loopback like this machine's own.
-const namesTunnel = (c: Context): boolean => {
-  const tunnel = org.tunnel.host
-  if (!tunnel) return false
-  return [c.req.header("host"), ...(c.req.header("x-forwarded-host") ?? "").split(",")].some(
-    (value) => {
-      const host = (value ?? "").trim().toLowerCase().replace(/:\d+$/, "").replace(/\.$/, "")
-      return host === tunnel || host === `api.${tunnel}` || host.replace(".api.", ".") === tunnel
-    },
-  )
-}
-
-// Behind portless or tailscale serve the peer is a proxy on loopback, so the client a proxy names counts too: a tailnet identity header, any hop it forwarded from off loopback, or the tunnel's name is refused.
+// Behind portless or tailscale serve the peer is a proxy on loopback, so the client a proxy names counts too: a tailnet identity header, any hop it forwarded from off loopback, or the tunnel's name, whose peer is loopback too, is refused.
 export const requireThisMachine = createMiddleware(async (c, next) => {
   const hops = (c.req.header("x-forwarded-for") ?? "")
     .split(",")
@@ -57,7 +45,7 @@ export const requireThisMachine = createMiddleware(async (c, next) => {
   if (
     c.req.header("tailscale-user-login") ||
     hops.some((hop) => !LOOPBACK_RE.test(hop)) ||
-    namesTunnel(c)
+    namesTunnel(org.tunnel.host, c.req.header("host"), c.req.header("x-forwarded-host"))
   ) {
     throw new ApiError(403, "FORBIDDEN", "Writes are taken from this machine only")
   }

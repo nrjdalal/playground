@@ -16,7 +16,7 @@ import { stackIn } from "../../../../api/hono/src/lib/dev/stop"
 import { registryName } from "../../../../scripts/hooks/role"
 import { withoutShebang } from "../shebang"
 
-// verify, pr:merge, the dev launcher, ask, thread, test:file and check-types:tests reach each workspace package through its built dist (its `types` always, its code where the entry has no `bun` condition), which a fresh worktree lacks, and which a pulled change can outgrow; it builds them only then, since a rebuild cleans the dist a running stack in this worktree imports (`bun run dev` refuses before this runs while one does). A dist that exists counts as unbuilt when a file under its package's `src` is newer than it while no stack runs in this worktree (since `bun run verify` runs beside this worktree's stack, and a rebuild under it hangs it), or when it lacks a name the target's sources import from it, those it reaches through relative, `@/` and absolute imports into this checkout included.
+// verify, pr:merge, the dev launcher, ask, thread, test:file and check-types:tests reach each workspace package through its built dist (its `types` always, its code where the entry has no `bun` condition), which a fresh worktree lacks, and which a pulled change can outgrow; it builds them only then, since a rebuild cleans the dist a running stack in this worktree imports (`bun run dev` refuses before this runs while one does). A dist that exists counts as unbuilt when a file under its package's `src`, or for test:file under that of a built package it depends on, is newer than it while no stack runs in this worktree (since `bun run verify` runs beside this worktree's stack, and a rebuild under it hangs it), or when it lacks a name the target's sources import from it, those it reaches through relative, `@/` and absolute imports into this checkout included.
 const VERIFY = import.meta.dir
 const SRC = join(VERIFY, "..")
 const ROOT = join(VERIFY, "../../../..")
@@ -56,7 +56,7 @@ const parsed = <T>(
 }
 // What a build makes: a workspace package's dist, the API's for the web's types, and the data table's metrics.
 const BUILT = /^(?:@packages\/|@api\/hono(?:\/|$)|generated\/)/
-// A type-only import at the start of a line, which Bun's scan drops and tsc still resolves; a string that spells one inside a line stays text.
+// A type-only import at the start of a line, which Bun's scan drops and bun check still resolves; a string that spells one inside a line stays text.
 const TYPE_IMPORT =
   /^(?:(?:import|export)\s+type\s+(?:\{[^}]*\}|\*(?:\s+as\s+[\w$]+)?|[\w$]+)|import\s*\{[^}]*\btype\s[^}]*\})\s*from\s+["']([^"']+)["']/gm
 
@@ -265,7 +265,7 @@ export const testSpecifiers = (
     : []),
 ]
 
-// Where a built import's file lives, by its workspace's exports and the conditions the reader takes (Bun's runtime, or tsc's types), so a test file outside any workspace resolves as the code it imports does; it throws when the file is not there yet.
+// Where a built import's file lives, by its workspace's exports and the conditions the reader takes (Bun's runtime, or bun check's types), so a test file outside any workspace resolves as the code it imports does; it throws when the file is not there yet.
 export const builtFile = (specifier: string, root: string, conditions: string[]): string => {
   if (
     specifier.startsWith("generated/") ||
@@ -360,7 +360,7 @@ export const inCommitHook = (root: string, env: Record<string, string | undefine
   }
 }
 
-// The name the build asks its slot under: inside a commit's hook in a worktree under `.claude/worktrees/` (inCommitHook), `commit-<worktree>`, which run-slot gives `run-slot-commit` under RUN_SLOT_COMMIT_STEP=1 as it does commit-slot.ts' steps, for a commit hook's step that reaches prebuild outside commit-slot.ts (PG-3235: lefthook's `bun run test:file` steps did until PG-3433 put them under it); else the session running the build, its name in Claude Code's registry (`session`), so a dev stack's build in a fresh clone takes its session's class, priority window and focus (PG-3398); else the session run-slot records as the worktree's owner (`run-slot.owner/<worktree>`, written by each named run from it), where run-slot knows no `prebuild-<worktree>`; else `prebuild-<worktree>`.
+// The name the build asks its slot under: inside a commit's hook in a worktree under `.claude/worktrees/` (inCommitHook), `commit-<worktree>`, which run-slot gives `run-slot-commit` under RUN_SLOT_COMMIT_STEP=1 as it does commit-slot.ts' steps, for a commit hook's step that reaches prebuild outside the slot, as each test step commit-slot.ts's LIGHT names does (PG-3235), and under that mark outside a hook too, as precommit:light runs trace-count's test; else the session running the build, its name in Claude Code's registry (`session`), so a dev stack's build in a fresh clone takes its session's class, priority window and focus (PG-3398); else the session run-slot records as the worktree's owner (`run-slot.owner/<worktree>`, written by each named run from it), where run-slot knows no `prebuild-<worktree>`; else `prebuild-<worktree>`.
 export const slotWho = (
   root: string,
   ops: string,
@@ -368,7 +368,8 @@ export const slotWho = (
   session?: string,
 ): string => {
   const tree = basename(root).replace(/[^A-Za-z0-9._#-]/g, "-")
-  if (/\/\.claude\/worktrees\/[^/]+$/.test(root) && inCommitHook(root, env)) return `commit-${tree}`
+  const step = env.RUN_SLOT_COMMIT_STEP === "1" || inCommitHook(root, env)
+  if (/\/\.claude\/worktrees\/[^/]+$/.test(root) && step) return `commit-${tree}`
   const named = (name: string) =>
     /^[A-Za-z0-9._-]+$/.test(name) && !/^(commit|prebuild)-/.test(name)
   if (session && named(session)) return session
@@ -458,7 +459,30 @@ const prebuild = async (target: string, missing: string[]): Promise<number> => {
   return 0
 }
 
-// test:file's step before bun test, and with `types` check-types:tests' before tsc: what the given test paths reach, by the conditions each reader takes.
+// A test's child process may load code no source names (a path read at run time, an aliased spawn), so test:file builds every shared package whose dist is missing, or older than the newest src of the package and of every built workspace package it depends on (a clone kept across rounds, whose src a push or canary moved; a package inlines its dependencies' code), whatever the files import, but the named ones; a current dist stays as it is, and none is rebuilt while a stack runs in this worktree.
+const sharedToBuild = (named: Set<string>): string[] => {
+  const stackUp = Boolean(stackIn(ROOT))
+  const newestSrc = new Map(
+    workspaces(ROOT)
+      .filter(({ path, pkg }) => pkg.scripts?.build && existsSync(join(path, "src")))
+      .map(({ path }) => [path, newestUnder(join(path, "src"))]),
+  )
+  return workspaces(ROOT)
+    .filter(
+      ({ dir, path, pkg }) =>
+        pkg.scripts?.build &&
+        /^(?:api|packages)\//.test(dir) &&
+        (!existsSync(join(path, "dist")) ||
+          (!stackUp &&
+            Math.max(0, ...builtWith([packageOf(dir)]).map((built) => newestSrc.get(built) ?? 0)) >
+              newestUnder(join(path, "dist")))) &&
+        !named.has(packageOf(dir)),
+    )
+    .map(({ dir }) => `${dir}/dist`)
+    .sort()
+}
+
+// test:file's step before bun test, and with `types` check-types:tests' before bun check: what the given test paths reach, by the conditions each reader takes.
 export const prebuildTests = async (paths: string[], types = false): Promise<number> => {
   const sources = await reach(testFiles(paths))
   const conditions = types ? ["types", "import", "default"] : ["bun", "import", "default"]
@@ -476,22 +500,7 @@ export const prebuildTests = async (paths: string[], types = false): Promise<num
     types ? {} : importedNames(sources),
     (specifier) => builtFile(specifier, ROOT, conditions),
   )
-  // a test's child process may load code no source names (a path read at run time, an aliased spawn), so test:file also builds every shared package whose dist is missing, whatever its files import; a dist that is present stays as it is
-  if (!types) {
-    const named = new Set(missing.map(packageOf))
-    missing.push(
-      ...workspaces(ROOT)
-        .filter(
-          ({ dir, path, pkg }) =>
-            pkg.scripts?.build &&
-            /^(?:api|packages)\//.test(dir) &&
-            !existsSync(join(path, "dist")) &&
-            !named.has(packageOf(dir)),
-        )
-        .map(({ dir }) => `${dir}/dist`)
-        .sort(),
-    )
-  }
+  if (!types) missing.push(...sharedToBuild(new Set(missing.map(packageOf))))
   return prebuild(types ? "check-types:tests" : "test:file", missing)
 }
 
