@@ -14,9 +14,9 @@ import {
   type PublicList,
   readPast,
   type Repos,
-  UNSET_REPOS,
 } from "./kinds"
 import { macOnlyAt, macOnlyLines } from "./mac-only"
+import { UNSET_REPOS } from "./unset-repos"
 
 // Each kind the ratchet holds: the private traces kinds.ts patterns, and the Mac-only calls mac-only.ts counts, which no guard refuses.
 export type Counted = Kind | "macOnly"

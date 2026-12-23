@@ -83,6 +83,18 @@ export const setupBody = ({ email, label }: { email: string; label: string }) =>
   ...(label ? { label } : {}),
 })
 
+// A sign-in's start, kept only while the dialog that asked for it stays open: one that answers after a close is ended at once, so its window never opens.
+export const startWhileOpen = async <A extends { data: { id: string } | null }>(
+  start: () => Promise<A>,
+  closed: () => boolean,
+  end: (id: string) => void,
+): Promise<A | null> => {
+  const answer = await start()
+  if (!closed()) return answer
+  if (answer.data) end(answer.data.id)
+  return null
+}
+
 // Pure: the open button's words: Open sign-in before a sign-in starts, then the browser it opens a new window of on a fresh profile; null once a sign-in started on a computer with no browser that takes a profile (Safari alone) or no display, where the link and Copy link are the way in.
 export const openSignInLabel = (signIn: Pick<SignIn, "browser"> | null): string | null =>
   !signIn
