@@ -22,7 +22,7 @@ const MAX_LINKS = 200
 const WHAT = 28
 const WEEK = 7 * 24 * 3600_000
 const LEGEND =
-  "_🟢 ready · 📝 draft · 🟠 in work · 💤 later · 🚫 do not merge · code 🟩 to 125 · 🟨 to 250 · 🟧 to 500 · 🟥 over 500 lines, no tests, docs, lockfiles or generated files_"
+  "_🟢 ready · 🔔 waits on you · 📝 draft · 🟠 in work · 💤 later · 🚫 do not merge · code 🟩 to 125 · 🟨 to 250 · 🟧 to 500 · 🟥 over 500 lines, no tests, docs, lockfiles or generated files_"
 
 // A line's width in a monospace card: an emoji takes 2 columns, its variation selector none, an ellipsis or a box-drawing glyph 1.
 export const width = (line: string): number => {
@@ -136,12 +136,58 @@ const state = (r: Row, { manual, repos }: Config): string => {
   return r.merge === "CLEAN" && r.rollup && r.rollup !== "SUCCESS" ? held : "🟢"
 }
 
+// An Inbox item as `ask open --json` prints it, one a line.
+export type Ask = {
+  answer?: Record<string, unknown> | null
+  kind: string
+  preview: unknown
+  ref: number
+  title: string
+}
+
+// The open cards, or none when the read fails, which leaves every row as its PR reads.
+export const asksOf = (read: () => string): Ask[] => {
+  try {
+    return read()
+      .split("\n")
+      .filter((line) => line.startsWith("{"))
+      .map((line) => JSON.parse(line) as Ask)
+  } catch {
+    return []
+  }
+}
+
+const strings = (value: unknown): string[] =>
+  typeof value === "string"
+    ? [value]
+    : value && typeof value === "object"
+      ? Object.values(value).flatMap(strings)
+      : []
+
+// The first open decision or draft that names the PR, which waits on the owner until answered: by its link, as owner/name#n, or by #n alone on the factory's repo or in a card that names the row's repo.
+const cardOf = (r: Row, cards: Ask[], factory: string): number | undefined => {
+  const repo = r.repo.replaceAll(".", "\\.")
+  const names = (text: string, pattern: string) => new RegExp(pattern, "i").test(text)
+  return cards.find((card) => {
+    if (card.kind === "update" || (card.answer && "at" in card.answer)) return false
+    const text = [card.title, ...strings(card.preview)].join("\n")
+    return (
+      names(text, `github\\.com/${repo}/pull/${r.n}(?!\\d)`) ||
+      names(text, `(?<![\\w./-])${repo}#${r.n}(?!\\d)`) ||
+      (names(text, `(?<![\\w&/#])#${r.n}(?!\\d)`) &&
+        (r.repo === factory || names(text, `(?<![\\w./-])${repo}(?![\\w/-])`)))
+    )
+  })?.ref
+}
+
 export const build = (
   board: Board,
   config: Config,
   etas: Record<string, string>,
   now: Date,
   tasks = "",
+  cards: Ask[] = [],
+  factory = "",
 ): Card => {
   const { hide, zone } = config
   const rows = board.rows.filter(
@@ -162,6 +208,11 @@ export const build = (
   const later = listed.filter((r) => config.later.includes(keyOf(r)))
   const never = listed.filter((r) => config.never.includes(keyOf(r)))
   const live = (r: Row) => !later.includes(r) && !never.includes(r)
+  // A ready or in-work row an open card names reads 🔔, since its next step is the owner's.
+  const mark = (r: Row): string => {
+    const own = state(r, config)
+    return own !== "📝" && cardOf(r, cards, factory) !== undefined ? "🔔" : own
+  }
   // prBoard.order's live rows, each key once, so the chain closes up once one merges or closes.
   const order = [...new Set(config.order)].filter((key) =>
     listed.some((r) => live(r) && keyOf(r) === key),
@@ -211,14 +262,13 @@ export const build = (
     const links: Card["links"] = {}
     const head = `⬛️ ${"PR".padStart(W)}  ${"what".padEnd(whatWidth)}  ⬛️ ${"code".padStart(CW)}  ${"updated".padStart(UW)}  last`
     const lastCol = width(head.slice(0, head.indexOf("last")))
-    const group = (name: string, count: number, to?: string) => {
-      const tag = to ? (config.manual.includes(to) ? " (manual)" : " (agentic)") : ""
+    const group = (name: string, count: number) => {
+      const tag = config.manual.includes(name) ? " (manual)" : " (agentic)"
       const start = `⬛️${" ".repeat(W + 3)}${name}${tag}`
-      if (to)
-        links[name] = {
-          [name]: `https://github.com/${to}`,
-          [`${count} open`]: `https://github.com/${to}/pulls`,
-        }
+      links[name] = {
+        [name]: `https://github.com/${name}`,
+        [`${count} open`]: `https://github.com/${name}/pulls`,
+      }
       return `${start}${" ".repeat(Math.max(1, lastCol - width(start) - 3))}⬛️ ${count} open`
     }
     const keyed: [string, string][] = []
@@ -227,28 +277,29 @@ export const build = (
       // A PR marked alone says so on its row; a manual repo's header already does.
       const mark =
         config.manual.includes(keyOf(r)) && !config.manual.includes(r.repo) ? " (manual)" : ""
-      const label = glyph + fit(what(r), Math.max(2, whatWidth - glyph.length - mark.length)) + mark
+      // A tree too deep for the column loses its outer levels once the title is down to 2 columns.
+      const tree = glyph.slice(-Math.max(2, whatWidth - mark.length - 2))
+      const label = tree + fit(what(r), Math.max(2, whatWidth - tree.length - mark.length)) + mark
+      const card = st === "🔔" ? cardOf(r, cards, factory) : undefined
+      const last = card === undefined ? r.last : `#i${card}`
       const key = `#${r.n}  ${label.padEnd(whatWidth)}`
       links[key] = {
         [`#${r.n}`]: urlOf(r),
         [square(r.code)]: urlOf(r).replace("https://github.com/", "https://diffshub.com/"),
-        [r.last]: r.lastUrl || urlOf(r),
+        ...(card === undefined && { [r.last]: r.lastUrl || urlOf(r) }),
       }
       keyed.push([key, `#${r.n}`])
-      return `${st} ${`#${r.n}`.padStart(W)}  ${label.padEnd(whatWidth)}  ${square(r.code)} ${String(r.code).padStart(CW)}  ${when(r.updated, now, zone).padStart(UW)}  ${r.last}`
+      return `${st} ${`#${r.n}`.padStart(W)}  ${label.padEnd(whatWidth)}  ${square(r.code)} ${String(r.code).padStart(CW)}  ${when(r.updated, now, zone).padStart(UW)}  ${last}`
     }
     const lines = [head]
     for (const repo of recent) {
-      lines.push("", group(repo, by.get(repo)!.length, repo))
-      for (const [r, glyph] of stacked(by.get(repo)!.filter(live)))
-        lines.push(line([r, glyph], state(r, config)))
+      const own = by.get(repo)!
+      lines.push("", group(repo, own.length))
+      for (const [r, glyph] of stacked(own.filter(live))) lines.push(line([r, glyph], mark(r)))
+      for (const r of stacked(own.filter((r) => later.includes(r) && !never.includes(r))))
+        lines.push(line(r, "💤"))
+      for (const r of stacked(own.filter((r) => never.includes(r)))) lines.push(line(r, "🚫"))
     }
-    for (const [name, set, st] of [
-      ["later", later, "💤"],
-      ["do not merge", never, "🚫"],
-    ] as const)
-      if (set.length)
-        lines.push("", group(name, set.length), ...stacked(set).map((r) => line(r, st)))
     // Past ask's cap on a card's links, the lowest rows keep their number's link alone.
     const count = () => Object.values(links).reduce((sum, map) => sum + Object.keys(map).length, 0)
     for (const [key, number] of keyed.reverse()) {
@@ -280,10 +331,7 @@ export const build = (
       `- 🟢 Ready on your word: ${ready.map((r) => `${link(r)} ${short(r)}`).join(" · ")}`,
     ...listed
       .filter((r) => live(r) && etas[keyOf(r)] && state(r, config) !== "🟢")
-      .map(
-        (r) =>
-          `- ${state(r, config)} ${link(r)} ${short(r)}: about ${when(etas[keyOf(r)]!, now, zone)}`,
-      ),
+      .map((r) => `- ${mark(r)} ${link(r)} ${short(r)}: about ${when(etas[keyOf(r)]!, now, zone)}`),
     ship && `- 🚀 Last ship: [${ship.name}](${ship.url}), ${when(ship.at, now, zone)}`,
     today.length &&
       `- ✅ Merged today: ${today.map((m) => `[#${m.n}](https://github.com/${m.repo}/pull/${m.n})`).join(", ")}`,
@@ -359,6 +407,12 @@ export const etasOf = (roster: Record<string, any>): Record<string, string> => {
   return etas
 }
 
+// The checkout's GitHub origin, the factory's repo while factory.repo is unset.
+const originRepo = (): string =>
+  /github\.com[:/]([^/]+\/[^/\s]+?)(\.git)?\s*$/.exec(
+    run(["git", "-C", import.meta.dir, "remote", "get-url", "origin"]),
+  )?.[1] ?? ""
+
 const main = async (args: string[]) => {
   const data = join(boardPath(), "..", "..")
   const config: Config = {
@@ -378,6 +432,8 @@ const main = async (args: string[]) => {
     etasOf((await roster.exists()) ? await roster.json() : {}),
     new Date(),
     await readTasks(join(data, "pr-board", "tasks.txt")),
+    asksOf(() => run(["playground", "ask", "open", "--json"])),
+    settingOr("factory.repo", "", setting) || originRepo(),
   )
   console.log(next.text)
   const id: string = setting("prBoard.card")
