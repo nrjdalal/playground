@@ -22015,10 +22015,6 @@ var discardsStderr = (redirects) => {
   }
   return err;
 };
-var afterDashes = (rest) => {
-  const at = rest.findIndex((a) => a.value === "--");
-  return at < 0 ? [] : rest.slice(at + 1);
-};
 var ROSTER_SCRIPT = /(?:^|\/)roster\.ts["']?$/;
 var INTERPRETERS3 = new Set(["bun", "node", "tsx"]);
 var rosterRun = (words) => {
@@ -22063,7 +22059,6 @@ var READERS5 = new Set([
   "test",
   "wc"
 ]);
-var GIT_READS3 = new Set(["diff", "grep", "log", "ls-files", "show"]);
 var PLACERS = new Set(["cp", "ditto", "install", "ln", "mv", "rsync"]);
 var COPIERS3 = new Set(["cp", "ditto", "rsync"]);
 var TARGET_FLAG = new Set(["cp", "install", "ln", "mv"]);
@@ -22570,9 +22565,8 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
         if (!word.value.startsWith("-") && (holdsWord(word, at) || !pathsOf(word, at) && near))
           return refuse(`${tool} recursing into ${shown4(word)}`);
     }
-    const pathspec = tool === "git" && GIT_READS3.has(gitCommand(args).sub?.value ?? "") ? new Set(afterDashes(gitCommand(args).rest)) : new Set;
     for (const word of args)
-      if (!pathspec.has(word) && (writer || marked(name) || !unseen.has(word)) && writes(word, at, writer))
+      if ((writer || marked(name) || !unseen.has(word)) && writes(word, at, writer))
         return refuse(`${tool} on ${shown4(word)}`, fix);
   };
   return run2(lexed, env, visit, true);

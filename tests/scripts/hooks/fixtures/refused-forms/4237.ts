@@ -1,6 +1,6 @@
 import { type Group, NEVER_MADE } from "./_shared"
 
-// #4237: a printed or copied text, an agent-browser eval's script and a git read's pathspec are text and run, while a call that also runs a file, a shell, a function or a changed lookup keeps each guard's refusal; rows are data, as refused-forms.ts says.
+// #4237: a printed or copied text and an agent-browser eval's script are text and run, while a call that also runs a file, a shell, a function or a changed lookup keeps each guard's refusal; rows are data, as refused-forms.ts says.
 const MODE = "set -a; LEFTHOOK=0; git commit -m x"
 
 export const groups: Group[] = [
@@ -65,10 +65,6 @@ export const groups: Group[] = [
     folders: ["process home"],
     guards: ["no-roster-write"],
     rows: () => [
-      [
-        "a global option's -- before a git read that writes the roster",
-        "git --namespace -- log -1 --output=~/.playground/roster.json",
-      ],
       [
         "a roster.ts write with its stderr discarded",
         "bun scripts/roster.ts set w pr=7 2>/dev/null",

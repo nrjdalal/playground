@@ -763,36 +763,6 @@ describe("the unused-space approvals log", () => {
   })
 })
 
-describe("a git read's pathspec is text to match, never a file it writes", () => {
-  test.each([
-    "git grep -n word -- '.tests/**/*.ts'",
-    "git grep -n word -- .tests/**/*.ts",
-    "git grep -n word -- **/*.ts",
-    "git log --oneline -- **/*.ts",
-    "git ls-files -- tests/**/*.ts",
-    "git diff --stat -- **/*.md",
-    "git show HEAD -- src/**",
-    "git log --oneline -- ~/.playground/roster.json",
-    "git show HEAD -- ~/.playground/roster.json",
-  ])("runs %s", async (command) => {
-    expect(await bash(command)).toBeUndefined()
-  })
-
-  test.each([
-    "git checkout -- **/*.ts",
-    "git checkout -- **/roster.json",
-    "git diff --output=~/.playground/roster.json -- **/*.ts",
-    "git diff --output=~/.playground/roster.json -- '**/*.ts'",
-    "git --namespace -- log -1 --output=~/.playground/roster.json",
-    "git --namespace -- diff --output=~/.playground/roster.json",
-    "git grep -n word -- '**' > ~/.playground/roster.json",
-    "git grep -n word -- '*' | tee ~/.playground/roster.json",
-    "rm -- **/roster.json",
-  ])("%s is still refused", async (command) => {
-    expect(await bash(command)).toContain("no-roster-write hook refuses")
-  })
-})
-
 // roster.ts reports a refused write on stderr and exits 2, so a call that discards stderr hides it
 describe("a roster.ts call that discards its stderr is refused", () => {
   const SET = "bun scripts/roster.ts set w pr=7"

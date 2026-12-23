@@ -5,7 +5,6 @@ import { basename, dirname, posix, resolve } from "node:path"
 
 import { dataDirOf } from "../../packages/env/src/data-dir"
 import { eachInput } from "./codex"
-import { gitCommand } from "./no-stash"
 import {
   braceWords,
   type Command,
@@ -76,12 +75,6 @@ const discardsStderr = (redirects: { fd: string; op: string; target?: Word }[]):
   return err
 }
 
-// The words after the first -- of a git subcommand's own words, which are its pathspec
-const afterDashes = (rest: Word[]) => {
-  const at = rest.findIndex((a) => a.value === "--")
-  return at < 0 ? [] : rest.slice(at + 1)
-}
-
 // The word of a command that is the roster.ts script it runs: the program itself, or the word an interpreter or a wrapper's -- hands on; its subcommand is the next word
 const ROSTER_SCRIPT = /(?:^|\/)roster\.ts["']?$/
 const INTERPRETERS = new Set(["bun", "node", "tsx"])
@@ -136,9 +129,6 @@ const READERS = new Set([
   "test",
   "wc",
 ])
-
-// The git subcommands that read, whose pathspec after -- is text to match, never a file they write
-const GIT_READS = new Set(["diff", "grep", "log", "ls-files", "show"])
 
 // Programs that place their operands at the last one, or into its folder: a copier only reads its sources, the rest move or link them too.
 const PLACERS = new Set(["cp", "ditto", "install", "ln", "mv", "rsync"])
@@ -809,18 +799,9 @@ async function judgeBash(
       for (const word of args)
         if (!word.value.startsWith("-") && (holdsWord(word, at) || (!pathsOf(word, at) && near)))
           return refuse(`${tool} recursing into ${shown(word)}`)
-    // a git read's pathspec, the words after its --, is matched and never written
-    const pathspec =
-      tool === "git" && GIT_READS.has(gitCommand(args).sub?.value ?? "")
-        ? new Set(afterDashes(gitCommand(args).rest))
-        : new Set<Word>()
     // the unseen roster reaches a writer, and a program the hook cannot name, which may be one
     for (const word of args)
-      if (
-        !pathspec.has(word) &&
-        (writer || marked(name) || !unseen.has(word)) &&
-        writes(word, at, writer)
-      )
+      if ((writer || marked(name) || !unseen.has(word)) && writes(word, at, writer))
         return refuse(`${tool} on ${shown(word)}`, fix)
   }
   return run(lexed, env, visit, true)
