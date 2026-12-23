@@ -5,12 +5,10 @@ export const FORBIDDEN_LABELS = ["Linux", "X64", "mac", "playground", "self-host
 
 const HOSTED = /^(ubuntu|macos|windows)-[\w.]+$/
 const LOCAL_WORKFLOW = /^\.\/\.github\/workflows\/[\w.-]+\.ya?ml$/
-// The triggers a workflow here may have: an account that can write to this repo starts it, a fork's pull request starts it with a read-only token and no secrets, or its caller answers for it. Any other is refused whole, whatever its steps fetch or call, since many run with this repo's secrets on an outsider's act, and so is one GitHub adds later.
+// The triggers a workflow here may have: an account that can write to this repo starts it, a pull request's push starts it, a fork's with a read-only token and no secrets, or its caller answers for it. A review is not one: anyone may review a pull request from inside the repo, whose run gets the secrets. Any other is refused whole, whatever its steps fetch or call, since many run with this repo's secrets on an outsider's act, and so is one GitHub adds later.
 const TRIGGERS = [
   "merge_group",
   "pull_request",
-  "pull_request_review",
-  "pull_request_review_comment",
   "push",
   "schedule",
   "workflow_call",

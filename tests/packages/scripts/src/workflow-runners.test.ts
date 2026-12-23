@@ -30,6 +30,8 @@ const OPEN = [
   "milestone",
   "page_build",
   "public",
+  "pull_request_review",
+  "pull_request_review_comment",
   "pull_request_target",
   "registry_package",
   "release",
@@ -41,8 +43,6 @@ const OPEN = [
 const ACCEPTED = [
   "merge_group",
   "pull_request",
-  "pull_request_review",
-  "pull_request_review_comment",
   "push",
   "schedule",
   "workflow_call",
