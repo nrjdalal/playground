@@ -1,12 +1,16 @@
-// Merge-on-ready: a PR ready before another merges straight away, so each gated PR, in queue order, merges at once through pr:merge when every gate passes, GitHub's checks at its head included. One merge a call. Each call first writes every read PR's failing gates to gates.json, which the Dashboard's Ready reads.
+// Merge-on-ready: a PR ready before another merges straight away, so each gated PR, in queue order, merges at once through pr:merge when every gate passes, GitHub's checks at its head included, and the call goes on down the list it read until the list or its time budget ends. Each call first writes every read PR's failing gates to gates.json, which the Dashboard's Ready reads.
 import { gatesOf, marksReady } from "./gates"
 import { gatesFile, writeGates } from "./gates-file"
 import { gateOptions, prMerge, repoOf, runGh, type Outcome, type Run } from "./merge"
 import { gatedOf, resolve, type TrainLocal } from "./train"
 import { TYPES_BUDGET_MS } from "./types"
 
+type Merged = { n: number; sha: string; why: string }
+
+// merges: every PR the call merged, in order. merged: the first of them, which a run.py older than merges reads, since the merge train's job runs from the main checkout, behind canary, whose pr:train it calls.
 export type Readied = {
-  merged?: { n: number; sha: string; why: string }
+  merged?: Merged
+  merges: Merged[]
   refused: { n: number; why: string }[]
   unreadable: { n: number; why: string }[]
 }
@@ -34,7 +38,7 @@ export async function mergeReady(
   const { facts, gates, queue } = resolve(local)
   const name = await repoOf(run, repo)
   const options = await gateOptions(name)
-  // every types gate in one call shares one budget, so a call that refuses several PRs still ends inside the merge train's 900s
+  // every types gate in one call shares one budget, and no merge starts after another once it is spent, so a call still ends inside the merge train's 900s
   const deadline = Date.now() + TYPES_BUDGET_MS
   const merge =
     local.merge ??
@@ -49,20 +53,28 @@ export async function mergeReady(
         ),
     )
   const unreadable = held.filter(({ why }) => why.startsWith("not gated: facts unreadable"))
-  const readied: Readied = { refused: [], unreadable }
+  const readied: Readied = { merges: [], refused: [], unreadable }
   for (const { facts: pr, n } of order) {
+    if (readied.merged && Date.now() >= deadline) break
     const all = gatesOf(pr, options)
     // a draft is marked ready on every other gate, as gatedOf does
     const marked = marksReady(pr, all)
     const failing = all.filter((gate) => !gate.ok && !(marked && gate.name === "ready"))
     if (failing.length > 0) continue
     const why = all.find((gate) => gate.name === "ci")?.detail ?? ""
-    const outcome = await merge(n, deadline - Date.now())
+    // a read that throws after a merge is that PR's refusal, so the merges before it are still reported
+    const outcome = await merge(n, deadline - Date.now()).catch((err: unknown): Outcome => {
+      if (!readied.merged) throw err
+      return { gates: [], kind: "failed", reason: err instanceof Error ? err.message : String(err) }
+    })
     if (outcome.kind === "merged") {
-      readied.merged = { n, sha: outcome.sha, why }
-      return readied
+      readied.merges.push({ n, sha: outcome.sha, why })
+      readied.merged ??= readied.merges[0]
+      continue
     }
     readied.refused.push({ n, why: refusal(outcome) })
+    // canary's gate code moved past this checkout's, which refuses every PR left, so the next call, from a synced checkout, goes on
+    if (outcome.gates.some((gate) => gate.name === "code" && !gate.ok)) break
   }
   return readied
 }
@@ -72,9 +84,9 @@ export const readyReport = (readied: Readied) => ({
   code: readied.unreadable.length > 0 && !readied.merged ? 1 : 0,
   errors: readied.unreadable.map(({ n, why }) => `✗ #${n} ${why}`),
   lines: [
-    readied.merged
-      ? `Merged #${readied.merged.n} on ready at ${readied.merged.sha}: ${readied.merged.why}`
-      : "Nothing merged on ready.",
+    ...(readied.merged
+      ? readied.merges.map(({ n, sha, why }) => `Merged #${n} on ready at ${sha}: ${why}`)
+      : ["Nothing merged on ready."]),
     ...readied.refused.map((r) => `- #${r.n} refused: ${r.why}`),
   ],
 })

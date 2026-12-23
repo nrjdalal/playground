@@ -56,7 +56,7 @@ at that head and the head is up to date with canary:
 A gate reads only comments the repo's owner or a listed reviewer login wrote; the newest review at the head wins, so a
 lower score after a 5/5 refuses.
 
-Merge-on-ready (bun run pr:train ready) merges the first gated PR in queue order.
+Merge-on-ready (bun run pr:train ready) merges each gated PR in queue order.
 
 It merges under the factory's merge lock (~/.playground/merge.lock, or
 PLAYGROUND_MERGE_LOCK_DIR): one merge into canary at a time, every gate read inside it, and

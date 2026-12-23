@@ -83,15 +83,15 @@ class MergeReady(unittest.TestCase):
         finally:
             ns.update(saved)
 
-    def test_a_pr_pr_train_ready_merged_is_told_to_its_owner_and_the_lead(self):
-        out = '{"merged": {"n": 7, "sha": "abcdef1234", "why": "2 checks passed"}, "refused": []}'
-        detail, told, sent = self.ready_with((0, out, ""))
-        self.assertEqual(detail, "merged #7 on ready as abcdef1")
-        self.assertEqual(told, [(7, "#7: merged on ready as abcdef1")])
-        self.assertEqual(sent, ["merged #7 abcdef1 (merge-on-ready)"])
+    def test_each_pr_pr_train_ready_merged_is_told_to_its_owner_and_the_lead(self):
+        merges = [{"n": 7, "sha": "abcdef1234", "why": "2 checks passed"}, {"n": 8, "sha": "1234567890", "why": "2 checks passed"}]
+        detail, told, sent = self.ready_with((0, json.dumps({"merged": merges[0], "merges": merges, "refused": []}), ""))
+        self.assertEqual(detail, "merged on ready: #7 abcdef1, #8 1234567")
+        self.assertEqual(told, [(7, "#7: merged on ready as abcdef1"), (8, "#8: merged on ready as 1234567")])
+        self.assertEqual(sent, ["merged #7 abcdef1, #8 1234567 (merge-on-ready)"])
 
     def test_nothing_merged_or_a_failed_run_merges_nothing(self):
-        self.assertEqual(self.ready_with((0, '{"refused": []}', ""))[0], None)
+        self.assertEqual(self.ready_with((0, '{"merges": [], "refused": []}', ""))[0], None)
         self.assertEqual(self.ready_with((1, "", "boom"))[0], None)
 
 
