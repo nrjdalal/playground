@@ -16,16 +16,19 @@ export const tunnelApiUrl = (
   hostname: string | undefined,
 ) => (tunnel && hostname === tunnel ? `http://api.${tunnel}:${port}` : undefined)
 
+// Set in a browser on the tunnel's address alone.
+const tunneled =
+  typeof window === "undefined"
+    ? undefined
+    : tunnelApiUrl(
+        process.env.NEXT_PUBLIC_PLAYGROUND_TUNNEL_HOST,
+        process.env.NEXT_PUBLIC_PLAYGROUND_TUNNEL_API_PORT,
+        window.location.hostname,
+      )
+
 // On a public hosting suffix (baked NEXT_PUBLIC_IS_PRIVATE) the api is a sibling site the browser cannot share a cookie with, so client calls target the app origin and Next's /api rewrite proxies them to the api; the session cookie then lands first-party on the web. Server-side keeps the real api url (SSR reaches the api via internalUrl).
 const getClientApiUrl = () => {
-  if (typeof window !== "undefined") {
-    const tunneled = tunnelApiUrl(
-      process.env.NEXT_PUBLIC_PLAYGROUND_TUNNEL_HOST,
-      process.env.NEXT_PUBLIC_PLAYGROUND_TUNNEL_API_PORT,
-      window.location.hostname,
-    )
-    if (tunneled) return tunneled
-  }
+  if (tunneled) return tunneled
   if (typeof window !== "undefined" && process.env.NEXT_PUBLIC_IS_PRIVATE === "true") {
     return env.NEXT_PUBLIC_APP_URL
   }
@@ -47,4 +50,7 @@ export const config = {
 
   // Playground's hosted build (Yard): the dashboard's local pages answer 404 (lib/local-pages.ts) and sign-in is GitHub's
   hosted: env.NEXT_PUBLIC_PLAYGROUND_HOSTED,
+
+  // This browser is on the tunnel's address, so another machine runs the Dashboard; false on the server.
+  tunnel: Boolean(tunneled),
 } as const
