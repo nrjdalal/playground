@@ -10,6 +10,7 @@ import { AgentLink } from "@/components/dashboard/agent-link"
 import { AttachmentChips, chipsFromEntry } from "@/components/dashboard/attachments"
 import { Composer } from "@/components/dashboard/composer"
 import { useDashboard } from "@/components/dashboard/dashboard"
+import { HEADER_GAP, LastReadLine } from "@/components/dashboard/last-read-line"
 import { OwnerOnly } from "@/components/dashboard/owner-only"
 import { PageHeader } from "@/components/shell/page-header"
 import { TranscriptMessage } from "@/components/transcript-message"
@@ -124,7 +125,7 @@ function Thread({ id }: { id: string }) {
       </>
     )
   }
-  if (read.isError) {
+  if (read.isLoadingError) {
     return (
       <>
         <PageHeader title="Thread" actions={back} />
@@ -144,7 +145,8 @@ function Thread({ id }: { id: string }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-6">
       <PageHeader title={thread.title} description={`Thread · ${count}`} actions={back} />
-      <div className="grid min-w-0 flex-1 content-start gap-6">
+      <div className="relative grid min-w-0 flex-1 content-start gap-6">
+        {read.isRefetchError && <LastReadLine className={HEADER_GAP} />}
         {sections.asked && (
           <Section dispatcher={dispatcher} entries={[sections.asked]} label="You asked" now={now} />
         )}

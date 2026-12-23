@@ -1,6 +1,6 @@
 import { z } from "zod"
 
-import { apiClient, unwrap } from "@/lib/api/client"
+import { apiClient, readError, unwrap } from "@/lib/api/client"
 
 // The two settings Settings > Privacy holds: the names you go by, and the archive repository whose links are private history; trace-count counts nothing while either is unset.
 export const PRIVACY_KEYS = { archive: "factory.archiveRepo", names: "owner.names" } as const
@@ -64,7 +64,7 @@ export const readPrivacySetting = async (key: PrivacyKey): Promise<unknown> => {
   const { data, error } = await unwrap(
     apiClient.v1.settings[":key"].$get({ param: { key }, query: {} }),
   )
-  if (error) throw new Error(error.message)
+  if (error) throw readError(error)
   return data.value
 }
 
