@@ -8981,19 +8981,42 @@ var FAMILIES2 = {
   ruby: { attached: true, code: "e", rest: "ix0", takes: [], values: "CEIr" }
 };
 var FAMILY2 = /^(bun|deno|node|nodejs|perl|python|ruby)[\d.]*$/;
-var QUOTED2 = /(["'])\s*(?:\+?>{1,2}\s*)?([^\s'"`()[\]{},;:=<>|&$*?!]+)\1/g;
-var WRITES_FILE = /\b(?:\w*write\w*|append\w*|copy\w*|rename\w*|move|os\.replace)\s*\(|["'](?:[wax][bt]?\+?|r[bt]?\+)["']|["']\s*\+?>/i;
-var READ_OPEN = /(?:\bopen|\bBun\.file|\breadFile(?:Sync)?|\breadTextFile(?:Sync)?|\bPath)\(\s*((?:[\w.]+\(\s*)*)$/;
-var readOnly = (before, after) => {
-  const opened = READ_OPEN.exec(before);
-  if (!opened)
-    return false;
-  const wraps = opened[1].split("(").length - 1;
-  const rest = after.replace(new RegExp(`^(?:\\s*\\)){${wraps}}`), "");
-  if (/^open/.test(opened[0]))
-    return /^\s*(?:,\s*["']r[bt]?["']\s*)?(?:,\s*encoding\s*=\s*["'][\w-]+["']\s*)?\)/.test(rest);
-  return /^read/.test(opened[0]) || /^\s*\)\s*\.(?:exists|json|read_\w+|size|text)\b/.test(rest);
+var PATHLIKE = /[^\s'"`()[\]{},;:=<>|&$*?!]+/g;
+var fileWords = (words) => words.filter((w) => w.includes("/") || w.endsWith(".md"));
+var STARTS = /\b(?:eval|exec\w*|popen|spawn\w*|system)\s*\(|\bsubprocess\b|\$`|\$\{[^}]*`/i;
+var CHANGES = /appendFile|\bch(?:mod|own)|copy|\bcp|\bdelete\b|inplace|link|mkdir|\bmove|O_(?:APPEND|CREAT|RDWR|TRUNC|WRONLY)|\bos\.replace|\bremove\b|rename|\.replace\s*\([^,()]*\)|\brm|\btouch\b|trunc|utime|(?<!std(?:err|out)\.)write|\bopen(?:Sync)?\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\)){0,300}?["'](?:[wax][bt+]*|r[bt]*\+[bt]*)["']/i;
+var STRINGS = {
+  js: /(?<=(?:^|[(,=:[!&|?{};])\s*)\/(?![*/])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n[])+\/|(["'])((?:\\[\s\S]|(?!\1)[^\\\n])*)\1|(`)((?:\\[\s\S]|[^\\`])*)`/g,
+  python: /("""|''')([\s\S]*?)\1|(["'])((?:\\[\s\S]|(?!\3)[^\\\n])*)\3/g
 };
+var READ_CALL = /\b(open|Bun\.file|Path|readFile(?:Sync)?|readTextFile(?:Sync)?)\(\s*((?:[\w.]+\(\s*){0,3})[rR]?$/;
+var OPEN_READS = /^\s*(?:,\s*["']r[bt]?["']\s*)?(?:,\s*encoding\s*=\s*["'][\w-]+["']\s*)?\)(?!\s*\.\s*write)/;
+var FILE_READS = /^\s*\)\s*\.(?:exists|json|read_\w+|size|text)\b/;
+function onlyRead(before, after) {
+  const [, call, wraps] = READ_CALL.exec(before) ?? [];
+  if (!call)
+    return false;
+  const depth = wraps.split("(").length - 1;
+  const rest = after.replace(new RegExp(`^(?:\\s*\\)){${depth}}`), "");
+  if (call.startsWith("read"))
+    return true;
+  return (call === "open" ? OPEN_READS : FILE_READS).test(rest);
+}
+function codeWords(text, language) {
+  const strings = STRINGS[language];
+  if (!strings || STARTS.test(text))
+    return fileWords(text.match(PATHLIKE) ?? []);
+  if (!CHANGES.test(text))
+    return [];
+  return [...text.matchAll(strings)].flatMap((m) => {
+    const body = (m[2] ?? m[4] ?? "").trim();
+    const words = /\s/.test(body) ? [] : fileWords(body.match(PATHLIKE) ?? []);
+    if (words.length === 0)
+      return [];
+    const end = m.index + m[0].length;
+    return onlyRead(text.slice(Math.max(0, m.index - 200), m.index), text.slice(end, end + 200)) ? [] : words;
+  });
+}
 function inlineCode(family, args) {
   const code = [];
   let k = 0;
@@ -9053,13 +9076,10 @@ async function inlineTargets(name, args, cmd, here) {
       return [];
     code.push(fed.value);
   }
-  if (!code.some((text) => WRITES_FILE.test(text)))
-    return [];
-  const words = [
-    ...code.flatMap((text) => [...text.matchAll(QUOTED2)].filter((m) => !readOnly(text.slice(0, m.index), text.slice(m.index + m[0].length))).map((m) => m[2])),
-    ...args.slice(k).map((a) => a.value)
-  ];
-  return words.filter((w) => w.includes("/") || w.endsWith(".md"));
+  const language = /^(?:bun|deno|node)/.test(base) ? "js" : base;
+  const operands = fileWords(args.slice(k).map((a) => a.value));
+  const reads = language in STRINGS && code.every((text) => !STARTS.test(text) && !CHANGES.test(text));
+  return [...code.flatMap((text) => codeWords(text, language)), ...reads ? [] : operands];
 }
 var COPY_VALUES = new Set(["-g", "-m", "-o", "-S"]);
 function copiedInto(name, args) {

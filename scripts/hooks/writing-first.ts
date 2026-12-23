@@ -238,22 +238,47 @@ const FAMILIES: Record<string, Family> = {
   ruby: { attached: true, code: "e", rest: "ix0", takes: [], values: "CEIr" },
 }
 const FAMILY = /^(bun|deno|node|nodejs|perl|python|ruby)[\d.]*$/
-// a quoted string of code text that is one path whole, perl's leading > aside, so a path a sentence names is none
-const QUOTED = /(["'])\s*(?:\+?>{1,2}\s*)?([^\s'"`()[\]{},;:=<>|&$*?!]+)\1/g
-// a call that writes a file, or a mode that opens one to write
-const WRITES_FILE =
-  /\b(?:\w*write\w*|append\w*|copy\w*|rename\w*|move|os\.replace)\s*\(|["'](?:[wax][bt]?\+?|r[bt]?\+)["']|["']\s*\+?>/i
-// what stands before and after a path that a call only reads: open's with no write mode, or a file's own read
-const READ_OPEN =
-  /(?:\bopen|\bBun\.file|\breadFile(?:Sync)?|\breadTextFile(?:Sync)?|\bPath)\(\s*((?:[\w.]+\(\s*)*)$/
-const readOnly = (before: string, after: string): boolean => {
-  const opened = READ_OPEN.exec(before)
-  if (!opened) return false
-  const wraps = opened[1]!.split("(").length - 1
-  const rest = after.replace(new RegExp(`^(?:\\s*\\)){${wraps}}`), "")
-  if (/^open/.test(opened[0]))
-    return /^\s*(?:,\s*["']r[bt]?["']\s*)?(?:,\s*encoding\s*=\s*["'][\w-]+["']\s*)?\)/.test(rest)
-  return /^read/.test(opened[0]) || /^\s*\)\s*\.(?:exists|json|read_\w+|size|text)\b/.test(rest)
+// a word of code text that may name a file: one holding a slash, or a .md file's name
+const PATHLIKE = /[^\s'"`()[\]{},;:=<>|&$*?!]+/g
+const fileWords = (words: string[]) => words.filter((w) => w.includes("/") || w.endsWith(".md"))
+// a program that starts another, evaluates text or nests template strings: any string of it may hold a command line
+const STARTS = /\b(?:eval|exec\w*|popen|spawn\w*|system)\s*\(|\bsubprocess\b|\$`|\$\{[^}]*`/i
+// a call that changes a file by its name, or an open with a mode or a flag that does; read widely, but not a write to stdout or stderr
+const CHANGES =
+  /appendFile|\bch(?:mod|own)|copy|\bcp|\bdelete\b|inplace|link|mkdir|\bmove|O_(?:APPEND|CREAT|RDWR|TRUNC|WRONLY)|\bos\.replace|\bremove\b|rename|\.replace\s*\([^,()]*\)|\brm|\btouch\b|trunc|utime|(?<!std(?:err|out)\.)write|\bopen(?:Sync)?\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\)){0,300}?["'](?:[wax][bt+]*|r[bt]*\+[bt]*)["']/i
+// a language's strings, in the order its reader meets them; JavaScript's regular expressions too, whose quotes open none
+const STRINGS: Record<string, RegExp> = {
+  js: /(?<=(?:^|[(,=:[!&|?{};])\s*)\/(?![*/])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n[])+\/|(["'])((?:\\[\s\S]|(?!\1)[^\\\n])*)\1|(`)((?:\\[\s\S]|[^\\`])*)`/g,
+  python: /("""|''')([\s\S]*?)\1|(["'])((?:\\[\s\S]|(?!\3)[^\\\n])*)\3/g,
+}
+const READ_CALL =
+  /\b(open|Bun\.file|Path|readFile(?:Sync)?|readTextFile(?:Sync)?)\(\s*((?:[\w.]+\(\s*){0,3})[rR]?$/
+const OPEN_READS =
+  /^\s*(?:,\s*["']r[bt]?["']\s*)?(?:,\s*encoding\s*=\s*["'][\w-]+["']\s*)?\)(?!\s*\.\s*write)/
+const FILE_READS = /^\s*\)\s*\.(?:exists|json|read_\w+|size|text)\b/
+// Whether the call a string stands in only reads the file it names: an open with no writing mode, or a file's own read, through calls such as os.path.expanduser around the name
+function onlyRead(before: string, after: string): boolean {
+  const [, call, wraps] = READ_CALL.exec(before) ?? []
+  if (!call) return false
+  const depth = wraps!.split("(").length - 1
+  const rest = after.replace(new RegExp(`^(?:\\s*\\)){${depth}}`), "")
+  if (call.startsWith("read")) return true
+  return (call === "open" ? OPEN_READS : FILE_READS).test(rest)
+}
+// The path-like words an inline program may write to: every one it holds, as a language with no STRINGS or a program that starts another keeps; else, for one that changes a file, those of each string with no blank in it, since one with a blank is a sentence, but a string a call only reads
+function codeWords(text: string, language: string): string[] {
+  const strings = STRINGS[language]
+  if (!strings || STARTS.test(text)) return fileWords(text.match(PATHLIKE) ?? [])
+  if (!CHANGES.test(text)) return []
+  return [...text.matchAll(strings)].flatMap((m) => {
+    const body = (m[2] ?? m[4] ?? "").trim()
+    const words = /\s/.test(body) ? [] : fileWords(body.match(PATHLIKE) ?? [])
+    if (words.length === 0) return []
+    const end = m.index + m[0].length
+    return onlyRead(text.slice(Math.max(0, m.index - 200), m.index), text.slice(end, end + 200))
+      ? []
+      : words
+  })
 }
 
 // An interpreter call's inline code (a -c or -e program, attached, in a cluster, or as --eval=), and the index of its first operand; module is set when it runs a program by name (python -m)
@@ -289,7 +314,7 @@ function inlineCode(family: Family, args: Word[]): { code: string[]; k: number; 
   return { code, k, module: false }
 }
 
-// The files an inline interpreter script may write to, when its code (an inline program, deno's eval, or a heredoc or here-string it reads as its script) writes one at all: each path it quotes whole and does not only read, and each of its arguments; none for a script or module run by name, which is the repo's own or the caller's file.
+// The files an inline interpreter script may write to: its code's (an inline program, deno's eval, or a heredoc or here-string it reads as its script), and each of its arguments; none for a script or module run by name, which is the repo's own or the caller's file.
 async function inlineTargets(
   name: string,
   args: Word[],
@@ -312,16 +337,12 @@ async function inlineTargets(
     if (fed.unknown) return []
     code.push(fed.value)
   }
-  if (!code.some((text) => WRITES_FILE.test(text))) return []
-  const words = [
-    ...code.flatMap((text) =>
-      [...text.matchAll(QUOTED)]
-        .filter((m) => !readOnly(text.slice(0, m.index), text.slice(m.index + m[0].length)))
-        .map((m) => m[2]!),
-    ),
-    ...args.slice(k).map((a) => a.value),
-  ]
-  return words.filter((w) => w.includes("/") || w.endsWith(".md"))
+  const language = /^(?:bun|deno|node)/.test(base) ? "js" : base
+  const operands = fileWords(args.slice(k).map((a) => a.value))
+  // a program that changes no file only reads the ones it is handed
+  const reads =
+    language in STRINGS && code.every((text) => !STARTS.test(text) && !CHANGES.test(text))
+  return [...code.flatMap((text) => codeWords(text, language)), ...(reads ? [] : operands)]
 }
 
 // The options of cp, mv and install whose next word is a value, not an operand (install's mode, owner, group and suffix, GNU's suffix); -t names the target folder

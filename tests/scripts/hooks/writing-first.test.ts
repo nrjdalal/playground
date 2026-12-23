@@ -229,6 +229,36 @@ describe("a Bash call's direct write to an agent-facing doc waits for writing-fo
     ],
     ["a pathlib write", `python3 -c 'from pathlib import Path; Path("AGENTS.md").write_text("x")'`],
     ["perl's own open", `perl -e 'open(F, ">AGENTS.md"); print F "x"'`],
+    ["node's file copy", `node -e 'require("fs").cpSync("/tmp/x", "AGENTS.md")'`],
+    ["a promised copy", `node -e 'require("fs/promises").cp("/tmp/x", "AGENTS.md")'`],
+    [
+      "a shell line node starts",
+      `node -e 'require("child_process").execSync("sed -i s/a/b/ AGENTS.md")'`,
+    ],
+    ["a shell line bun starts", `bun -e 'await Bun.$\`echo x > AGENTS.md\`'`],
+    ["a path in a template string", `bun -e 'await Bun.write(\`AGENTS.md\`, "x")'`],
+    [
+      "a pathlib replace",
+      `python3 -c 'from pathlib import Path; Path("/tmp/x").replace("AGENTS.md")'`,
+    ],
+    ["an open that only truncates", `python3 -c 'open("AGENTS.md", "w+b").truncate()'`],
+    [
+      "a program python starts",
+      `python3 -c 'import subprocess; subprocess.run(["sed", "-i", "s/a/b/", "AGENTS.md"])'`,
+    ],
+    ["a shell line python starts", `python3 -c 'import os; os.system("sed -i s/a/b/ AGENTS.md")'`],
+    ["ruby's copy", `ruby -e 'FileUtils.cp("/tmp/x", "AGENTS.md")'`],
+    ["ruby's move", `ruby -e 'FileUtils.mv("/tmp/x", "AGENTS.md")'`],
+    ["perl's rename", `perl -e 'rename "/tmp/x", "AGENTS.md"'`],
+    ["perl's own quoting", `perl -e 'open(F, q(>AGENTS.md)); print F "x"'`],
+    [
+      "a doc read through a variable by a script that writes another file",
+      `python3 - <<'PY'\np = "AGENTS.md"\nopen("/tmp/x", "w").write(open(p).read())\nPY`,
+    ],
+    [
+      "a write after a regular expression that holds a quote",
+      `bun -e 'const t = "a".replace(/"/g, "b"); await Bun.write("AGENTS.md", t)'`,
+    ],
   ])("%s", async (_, command) => {
     const reason = (await bash(session(), command)) ?? ""
     expect(reason).toContain("writing-first hook refuses this Bash")
@@ -257,6 +287,22 @@ describe("a Bash call's direct write to an agent-facing doc waits for writing-fo
     ["a copy of a doc out to a folder elsewhere", "cp AGENTS.md /tmp/"],
     ["an in-place perl on a file that is no doc", "perl -pi -e 's/a/b/' README.md"],
     ["an in-place sed on a file that is no doc", "sed -i 's/a/b/' README.md"],
+    [
+      "an inline script that prints a doc through stdout, its path in a loop",
+      `python3 -c 'import sys\nfor p in ["AGENTS.md", "docs/x.md"]: sys.stdout.write(open(p).read())'`,
+    ],
+    [
+      "a node script that prints a doc through stdout",
+      `node -e 'const p = "AGENTS.md"; process.stdout.write(require("fs").readFileSync(p, "utf8"))'`,
+    ],
+    [
+      "an inline script that counts a letter in a doc",
+      `python3 -c 'p = "AGENTS.md"; print(open(p).read().count("a"))'`,
+    ],
+    [
+      "an inline script that compares a doc's text with a quoted string",
+      `python3 -c 'p = "AGENTS.md"; print("m" > open(p).read())'`,
+    ],
     ["a line the hook cannot read", 'echo x > "$(pick-a-doc)"'],
     ["an inline script that only reads a doc", `python3 -c "print(open('AGENTS.md').read())"`],
     [

@@ -79,7 +79,7 @@ describe("guards.ts runs every Bash guard", () => {
     expect(GUARDS.map((g) => g.name)).toEqual(BASH_GUARDS)
   })
 
-  // Each settings file runs a Bash call's guards through guards.ts alone, so a guard a later PR registers on Bash fails here until GUARDS runs it; writing-first, which fails open, keeps a process of its own.
+  // Each settings file runs a Bash call's guards through guards.ts alone, so a guard a later PR registers on Bash fails here until GUARDS runs it; writing-first, whose check() lets a call run when it cannot read it, keeps a process of its own.
   test.each(["scripts/factory-settings.json", ".claude/settings.json"])(
     "%s registers guards.ts once on Bash, blocking on a failure, and writing-first alone beside it",
     async (file) => {
