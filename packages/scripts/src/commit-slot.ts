@@ -7,7 +7,7 @@ import { unlinked } from "./playground/unlinked"
 
 const WORKTREE = /\/\.claude\/worktrees\/([^/]+)/
 
-// The pre-commit test steps that skip the slot, each its whole command: each ends in a second or so and waited minutes behind another commit's long step, and a commit runs them one after another, so it adds one short process at most. tests/lefthook.test.ts holds this to lefthook.yml's test steps, and LIGHT_STEPS in scripts/ops/unstick/run.py names the same runs to its outside-slot alert. A build such a run finds due still asks for the slot (verify/prebuild.ts).
+// The pre-commit test steps that skip the slot, each its whole command: each ends in a second or so and waited minutes behind another commit's long step, and a commit runs them one after another, so it adds one short process at most. tests/lefthook.test.ts holds this to lefthook.yml's test steps, and LIGHT_STEPS in scripts/ops/unstick/run.py names the same runs to its outside-slot alert. A build such a run finds due still asks for the slot, in a commit's hook or by hand, since the run carries the mark (verify/prebuild.ts).
 export const LIGHT = [
   "bun run test:file tests/AGENTS.test.ts",
   "bun run test:file tests/cmux.test.ts tests/shell-read-redirect.test.ts",
@@ -98,7 +98,10 @@ if (import.meta.main) {
     home: process.env.HOME || homedir(),
   })
   const child = Bun.spawn(argv, {
-    env: argv === step ? process.env : { ...process.env, RUN_SLOT_COMMIT_STEP: "1" },
+    env:
+      argv === step && !LIGHT.includes(step.join(" "))
+        ? process.env
+        : { ...process.env, RUN_SLOT_COMMIT_STEP: "1" },
     stdio: ["inherit", "inherit", "inherit"],
   })
   process.exit(await child.exited)

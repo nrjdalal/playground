@@ -360,7 +360,7 @@ export const inCommitHook = (root: string, env: Record<string, string | undefine
   }
 }
 
-// The name the build asks its slot under: inside a commit's hook in a worktree under `.claude/worktrees/` (inCommitHook), `commit-<worktree>`, which run-slot gives `run-slot-commit` under RUN_SLOT_COMMIT_STEP=1 as it does commit-slot.ts' steps, for a commit hook's step that reaches prebuild outside the slot, as each test step commit-slot.ts's LIGHT names does (PG-3235); else the session running the build, its name in Claude Code's registry (`session`), so a dev stack's build in a fresh clone takes its session's class, priority window and focus (PG-3398); else the session run-slot records as the worktree's owner (`run-slot.owner/<worktree>`, written by each named run from it), where run-slot knows no `prebuild-<worktree>`; else `prebuild-<worktree>`.
+// The name the build asks its slot under: inside a commit's hook in a worktree under `.claude/worktrees/` (inCommitHook), `commit-<worktree>`, which run-slot gives `run-slot-commit` under RUN_SLOT_COMMIT_STEP=1 as it does commit-slot.ts' steps, for a commit hook's step that reaches prebuild outside the slot, as each test step commit-slot.ts's LIGHT names does (PG-3235), and under that mark outside a hook too, as precommit:light runs trace-count's test; else the session running the build, its name in Claude Code's registry (`session`), so a dev stack's build in a fresh clone takes its session's class, priority window and focus (PG-3398); else the session run-slot records as the worktree's owner (`run-slot.owner/<worktree>`, written by each named run from it), where run-slot knows no `prebuild-<worktree>`; else `prebuild-<worktree>`.
 export const slotWho = (
   root: string,
   ops: string,
@@ -368,7 +368,8 @@ export const slotWho = (
   session?: string,
 ): string => {
   const tree = basename(root).replace(/[^A-Za-z0-9._#-]/g, "-")
-  if (/\/\.claude\/worktrees\/[^/]+$/.test(root) && inCommitHook(root, env)) return `commit-${tree}`
+  const step = env.RUN_SLOT_COMMIT_STEP === "1" || inCommitHook(root, env)
+  if (/\/\.claude\/worktrees\/[^/]+$/.test(root) && step) return `commit-${tree}`
   const named = (name: string) =>
     /^[A-Za-z0-9._-]+$/.test(name) && !/^(commit|prebuild)-/.test(name)
   if (session && named(session)) return session
