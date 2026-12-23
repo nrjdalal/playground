@@ -30,6 +30,13 @@ describe("readSession", () => {
     expect(calls()).toBe(3)
   })
 
+  test("a 404 from the local proxy while the API restarts is waited out", async () => {
+    const gone = new Response("No app registered", { status: 404 })
+    const { calls, fetchOnce } = replies(gone, gone, ok(session))
+    expect(await readSession<typeof session>(fetchOnce, noWait)).toEqual(session)
+    expect(calls()).toBe(3)
+  })
+
   // A 429 tried every second for the whole wait kept spending the budget it waited on, and the page it then threw into next's error document reloaded on every dev sync (T2 on c813034219)
   test("a 429 from the rate limit gives up at once as ApiUnavailable, never read as signed out", async () => {
     const { calls, fetchOnce } = replies(new Response("", { status: 429 }), ok(session))
@@ -61,6 +68,68 @@ describe("readSession", () => {
     expect(
       await readSession(replies(new Response("", { status: 200 })).fetchOnce, noWait),
     ).toBeNull()
+  })
+
+  test.each([204, 400, 403, 418])(
+    "a %i is no word on the session: ApiUnavailable at once, never read as signed out",
+    async (status) => {
+      const { calls, fetchOnce } = replies(new Response(status === 204 ? null : "{}", { status }))
+      await expect(readSession(fetchOnce, noWait)).rejects.toBeInstanceOf(ApiUnavailable)
+      expect(calls()).toBe(1)
+    },
+  )
+
+  test("a 200 that is no JSON, another app's page, is ApiUnavailable", async () => {
+    const page = replies(new Response("<!doctype html>", { status: 200 }))
+    await expect(readSession(page.fetchOnce, noWait)).rejects.toBeInstanceOf(ApiUnavailable)
+  })
+
+  test.each([
+    "{}",
+    "[]",
+    "false",
+    "0",
+    '"ok"',
+    '{"status":"ok"}',
+    '{"user":{"id":"u-1"}}',
+    '{"session":{},"user":null}',
+  ])("a 200 that holds %s is no session and no sign-out: ApiUnavailable", async (body) => {
+    const { calls, fetchOnce } = replies(new Response(body, { status: 200 }))
+    await expect(readSession(fetchOnce, noWait)).rejects.toBeInstanceOf(ApiUnavailable)
+    expect(calls()).toBe(1)
+  })
+
+  test("a 200 whose body is cut is no answer: it is read again", async () => {
+    const cut = () =>
+      Promise.resolve(
+        new Response(new ReadableStream({ start: (c) => c.error(new TypeError("terminated")) })),
+      )
+    const { calls, fetchOnce } = replies(cut, ok(session))
+    expect(await readSession<typeof session>(fetchOnce, noWait)).toEqual(session)
+    expect(calls()).toBe(2)
+  })
+
+  test("a 200 whose body never ends is cut at the wait's end", async () => {
+    const hung = () => Promise.resolve(new Response(new ReadableStream()))
+    const started = performance.now()
+    await expect(readSession(hung, { waitMs: 50 })).rejects.toBeInstanceOf(ApiUnavailable)
+    expect(performance.now() - started).toBeLessThan(1_000)
+  })
+
+  // A local proxy's 404 for a wrong route showed the sign-in pane to a signed-in owner, over and over (#4310)
+  test.each([
+    ["a dead API", down],
+    ["a 404 that stays", new Response("{}", { status: 404 })],
+  ])("with no wait named, %s is given up at 20 s, not before", async (_, answer) => {
+    let clock = 0
+    const { calls, fetchOnce } = replies(answer)
+    const read = readSession(fetchOnce, {
+      now: () => clock,
+      sleep: async (ms) => void (clock += ms),
+    })
+    await expect(read).rejects.toBeInstanceOf(ApiUnavailable)
+    expect(clock).toBe(20_000)
+    expect(calls()).toBe(21)
   })
 
   test("an API that stays down past the wait throws ApiUnavailable, never reads as signed out", async () => {

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 
 import { REPLY_RE } from "../../../../../../api/hono/src/lib/dashboard/inbox"
+import * as protocol from "../../../../../../api/hono/src/lib/relay/protocol"
 import {
   BOT_GETS,
   cardsOf,
@@ -11,8 +12,15 @@ import {
   relayAllowed,
 } from "../../../../../../api/hono/src/lib/relay/protocol"
 import { answerKind, RELAY_ANSWER_KINDS } from "../../../../../../packages/message/src/index"
+import { namesGuard } from "../../../../../../packages/settings/src/guard-keys"
 
 describe("the relay's allowlist", () => {
+  test("exports each list of reads by a name the owner's accept looks for in a rule or a skill", () => {
+    const lists = Object.keys(protocol).filter((name) => name.endsWith("_GETS"))
+    expect(lists.sort()).toEqual(["BOT_GETS", "RELAY_GETS"])
+    for (const name of lists) expect(namesGuard(`Read ${name} first.`), name).toBe(true)
+  })
+
   test("carries the dashboard's reads, a query included", () => {
     for (const target of [
       "/api/health",

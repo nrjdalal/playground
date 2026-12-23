@@ -129,7 +129,7 @@ describe.skipIf(!dockerUp())("the local API behind a tunnel", () => {
     "__Secure-made-up.session_token; Domain=.playground.localhost; HttpOnly; Path=/; SameSite=Lax; Secure"
   const PLAIN =
     "tunnel.session_token; Domain=spark.playground.localhost; HttpOnly; Path=/; SameSite=Lax"
-  const REFUSED = { cookies: [], refused: true, sessions: 0 }
+  const REFUSED = { code: "FORBIDDEN", cookies: [], sessions: 0, status: 403 }
 
   test("with no tunnel set, signs in, a banned user gets no session, and the tunnel's origin and cookie mean nothing", async () => {
     const { kept, ...answers } = await run({})

@@ -93,7 +93,7 @@ function MessageList({ dispatcher, entries, label, now }: Messages) {
 function Section(props: Messages) {
   return (
     <section aria-label={props.label} className="grid gap-4">
-      <h2 className="text-muted-foreground text-xs font-medium">{props.label}</h2>
+      <h2 className="text-muted-foreground text-sm font-medium">{props.label}</h2>
       <MessageList {...props} />
     </section>
   )
