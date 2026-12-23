@@ -524,18 +524,15 @@ describe("doctor.ts --tools", () => {
     expect(code).toBe(0)
     expect(out).toMatch(/^optional +gh +not needed on a peer$/m)
     expect(out).toMatch(/^optional +node +not needed on a peer$/m)
+    const names = (json: string) => (JSON.parse(json) as { name: string }[]).map((c) => c.name)
     const json = runOn(peer, tools, "--json")
     expect(json.code).toBe(0)
-    expect((JSON.parse(json.out) as { name: string }[]).map((c) => c.name)).toEqual([
-      "bun",
-      "claude",
-      "docker",
-      "git",
-      "python3",
-      "uv",
-      "whisper-cli",
-    ])
-    expect(run(tools).code).toBe(1)
+    const unnamed = run(tools, "--json")
+    expect(unnamed.code).toBe(1)
+    expect(names(unnamed.out)).toEqual(expect.arrayContaining(["gh", "node"]))
+    expect(names(json.out)).toEqual(
+      names(unnamed.out).filter((name) => name !== "gh" && name !== "node"),
+    )
   })
 
   test("a required tool missing exits 1 and names it", () => {
