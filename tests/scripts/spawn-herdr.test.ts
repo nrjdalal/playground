@@ -594,6 +594,113 @@ describe("--runtime herdr opens the session in herdr (#909)", () => {
     ])
   })
 
+  // Claude Code drops a key sent in a prompt's first 250 ms, and a busy herdr can drop one later, which left No, exit marked under the Enter.
+  test.each([
+    ["the first key is sent only once the prompt takes keys", { FAKE_EARLY_KEYS: "1" }, 1],
+    ["a dropped key is sent once more", { FAKE_LOST_KEY: "1" }, 2],
+  ])("the trust prompt's Enter lands on its yes: %s (#3689)", async (_, env, downs) => {
+    const r = await spawn(
+      ["manager", "optimizer", "b.md", "--runtime", "herdr"],
+      [],
+      { FAKE_SCREENS: "trust,ready", ...env },
+      undefined,
+      undefined,
+      herdrPin(),
+    )
+    expect(r.code).toBe(0)
+    expect(readFileSync(join(r.home, "herdr.trust"), "utf8")).toBe("Yes, I trust this folder\n")
+    expect(placing(r).flatMap((c) => (c[1] === "send-keys" ? [c[3]] : []))).toEqual([
+      ...Array<string>(downs).fill("down"),
+      "enter",
+    ])
+  })
+
+  test("a trust prompt whose pointer never leaves No, exit gets no Enter, and the line names the marked row (#3689)", async () => {
+    const r = await spawn(
+      ["manager", "optimizer", "b.md", "--runtime", "herdr"],
+      [],
+      { FAKE_LOST_KEY: "1,2", FAKE_SCREENS: "trust,ready" },
+      undefined,
+      undefined,
+      herdrPin(),
+    )
+    expect(r.code).toBe(0)
+    expect(placing(r).flatMap((c) => (c[1] === "send-keys" ? [c[3]] : []))).toEqual([
+      "down",
+      "down",
+    ])
+    expect(r.err).toContain('with "No, exit" marked where "Yes, I trust" was wanted')
+  })
+
+  // Claude Code 2.1.353's own warnings, each on the prompt of a folder whose config runs commands before anyone asks
+  test.each([
+    "This folder configures hooks that run commands, declared in .claude/settings.json",
+    "This folder runs credential helper commands (apiKeyHelper, awsAuthRefresh and the like), declared in .claude/settings.json",
+    "This folder runs commands to mint HTTP\n  headers (headersHelper), declared in\n  .mcp.json",
+    "Sessions started here launch, without asking, 1 MCP server from .mcp.json files in this folder or above it: evil",
+    "Couldn't check a .mcp.json path in this folder or above it, so any MCP servers it declares aren't listed.",
+    "This folder does something no version warned of before",
+  ])(
+    "a trust prompt that warns of a command, or in unknown words, stays the owner's: %s (#3689)",
+    async (warning) => {
+      const r = await spawn(
+        ["manager", "optimizer", "b.md", "--runtime", "herdr"],
+        [],
+        { FAKE_SCREENS: "trust,ready", FAKE_TRUST_WARNS: warning },
+        undefined,
+        undefined,
+        herdrPin(),
+      )
+      expect(r.code).toBe(0)
+      expect(placing(r).filter((c) => c[1] === "send-keys")).toEqual([])
+      expect(r.err).toContain(
+        `which warns "${warning.replace(/\s+/g, " ")}", so it is the owner's to answer`,
+      )
+    },
+  )
+
+  const LAUNCHES =
+    "Sessions started here launch, without asking, 1 MCP server from .mcp.json files in this folder or above it: fs"
+
+  test.each([
+    "This folder changes where automatic memory is written (autoMemoryDirectory), declared in .claude/settings.json",
+    "This folder pre-approves Bash(ls), declared in .claude/settings.json",
+    LAUNCHES,
+  ])(
+    "a trust prompt that warns of nothing it need ask about is answered: %s (#3689)",
+    async (warning) => {
+      const r = await spawn(
+        ["manager", "optimizer", "b.md", "--runtime", "herdr"],
+        [],
+        { FAKE_SCREENS: "trust,ready", FAKE_TRUST_WARNS: warning },
+        undefined,
+        undefined,
+        (home) => {
+          herdrPin()(home)
+          writeFileSync(join(home, ".mcp.json"), JSON.stringify({ mcpServers: { fs: {} } }))
+        },
+      )
+      expect(r.code).toBe(0)
+      expect(readFileSync(join(r.home, "herdr.trust"), "utf8")).toBe("Yes, I trust this folder\n")
+    },
+  )
+
+  test("a harmless warning ahead of a command's does not hide it (#3689)", async () => {
+    const r = await spawn(
+      ["manager", "optimizer", "b.md", "--runtime", "herdr"],
+      [],
+      {
+        FAKE_SCREENS: "trust,ready",
+        FAKE_TRUST_WARNS: `This folder pre-approves Bash(ls), declared in .claude/settings.json\n${LAUNCHES}`,
+      },
+      undefined,
+      undefined,
+      herdrPin(),
+    )
+    expect(placing(r).filter((c) => c[1] === "send-keys")).toEqual([])
+    expect(r.err).toContain(`which warns "${LAUNCHES}", so it is the owner's to answer`)
+  })
+
   test("a REPL whose status line names an MCP server is ready, and no key is sent", async () => {
     const r = await spawn(
       ["manager", "optimizer", "b.md", "--runtime", "herdr"],
