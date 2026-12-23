@@ -197,26 +197,33 @@ const argvOf = (claude = which("claude")): string[] | undefined => {
   return claude ? [claude, "setup-token"] : undefined
 }
 
-const dropProfile = (profile: string, profiles?: string) => {
+// Runs a clean-up and logs why a profile stays, its answer or its throw, so neither an ending sign-in nor the API's start fails on one.
+const clean = (run: () => string | null) => {
   let kept: string | null
   try {
-    kept = removeScratch(profile, profiles)
+    kept = run()
   } catch (error) {
     kept = (error as Error).message
   }
-  if (kept) console.error(`claude-setup: the sign-in's profile stays: ${kept}`)
+  if (kept) console.error(`claude-setup: a sign-in's profile stays: ${kept}`)
 }
 
 // Removes each profile a sign-in of an earlier run left, once neither the API that made it nor a browser opened on it runs, so a sign-in another stack has open keeps its own; a folder whose name carries no pid stays, since nothing says whose it is.
 export function clearLeftProfiles(profiles = tmpdir()): void {
-  for (const name of readdirSync(profiles)) {
-    const api = name.startsWith(PROFILE) && name.slice(PROFILE.length).match(/^(\d+)-/)?.[1]
-    if (!api) continue
-    const profile = join(profiles, name)
-    const pids = join(profile, PIDS)
-    const browsers = existsSync(pids) ? readFileSync(pids, "utf8").trim().split("\n") : []
-    if (![api, ...browsers].some((pid) => running(Number(pid)))) dropProfile(profile, profiles)
-  }
+  clean(() => {
+    for (const name of readdirSync(profiles)) {
+      const api = name.startsWith(PROFILE) && name.slice(PROFILE.length).match(/^(\d+)-/)?.[1]
+      if (!api) continue
+      const profile = join(profiles, name)
+      const pids = join(profile, PIDS)
+      clean(() => {
+        const browsers = existsSync(pids) ? readFileSync(pids, "utf8").trim().split("\n") : []
+        const held = [api, ...browsers].some((pid) => running(Number(pid)))
+        return held ? null : removeScratch(profile, profiles)
+      })
+    }
+    return null
+  })
 }
 
 const end = (signIn: SignIn | undefined) => {
@@ -229,7 +236,7 @@ const end = (signIn: SignIn | undefined) => {
   const { profile, profiles } = signIn
   if (profile)
     void Promise.all(signIn.browsers.map((browser) => browser.exited)).then(() =>
-      dropProfile(profile, profiles),
+      clean(() => removeScratch(profile, profiles)),
     )
   if (current === signIn) current = undefined
   for (const wake of signIn.wake) wake()

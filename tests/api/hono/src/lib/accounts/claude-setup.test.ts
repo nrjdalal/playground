@@ -86,7 +86,7 @@ beforeEach(() => writeFileSync(log, ""))
 const browserIn = (folder: string, name: string) => {
   writeFileSync(
     join(folder, name),
-    `#!/bin/sh\nprintf '${name} %s display %s auth %s\\npid %s\\n' "$*" "$DISPLAY" "$XAUTHORITY" "$$" >> "${log}"\nexec /bin/sleep 30\n`,
+    `#!/bin/sh\nprintf '${name} %s display %s auth %s\\npid %s\\n' "$*" "$DISPLAY" "$XAUTHORITY" "$$" >> "${log}"\nexec /bin/sleep 15\n`,
   )
   chmodSync(join(folder, name), 0o755)
 }
@@ -103,9 +103,10 @@ const browserPid = async () => {
   await opened()
   return Number(logged().match(/^pid (\d+)$/m)?.[1])
 }
+// Asked of its process group, which a detached browser leads, since a dead pid can go to a new process.
 const runs = (pid: number) => {
   try {
-    process.kill(pid, 0)
+    process.kill(-pid, 0)
     return true
   } catch {
     return false
@@ -621,14 +622,17 @@ describe("the sign-in's browser window", () => {
   test("a start removes the profile of a sign-in whose API and browser are both gone, and leaves every other folder", async () => {
     const tmp = join(bin, "left")
     mkdirSync(tmp)
-    const dead = Bun.spawnSync(["true"]).pid
+    const dead = 4_194_305 // above every system's pid limit
     const profile = (api: number | string, ...browsers: number[]) => {
       const dir = makeScratch(`playground-sign-in-${api}`, tmp)
       if (browsers.length) writeFileSync(join(dir, "browser-pids"), `${browsers.join("\n")}\n`)
       return dir
     }
     const gone = [profile(`${dead}-`), profile(`${dead}-`, dead)]
+    const unreadable = profile(`${dead}-`)
+    mkdirSync(join(unreadable, "browser-pids"))
     const stay = [
+      unreadable,
       profile(`${process.pid}-`),
       profile(`${process.pid}-`, dead),
       profile(`${dead}-`, dead, process.pid),
@@ -639,6 +643,35 @@ describe("the sign-in's browser window", () => {
     clearLeftProfiles(tmp)
     expect(gone.map(existsSync)).toEqual([false, false])
     expect(stay.map(existsSync)).toEqual(stay.map(() => true))
+  })
+
+  test("a temp folder that cannot be read stops nothing, and the API's start runs the clean on a stack that reads this machine", async () => {
+    expect(() => clearLeftProfiles(join(bin, "no-such-folder"))).not.toThrow()
+    const local = join(import.meta.dir, "../../../../../../api/hono/src/local.ts")
+    expect(await Bun.file(local).text()).toContain("\nif (readsLive()) clearLeftProfiles()\n")
+  })
+
+  test("the profile stays until its browser has exited", async () => {
+    const slow = join(bin, "slow-path")
+    mkdirSync(slow)
+    writeFileSync(
+      join(slow, "helium"),
+      `#!/bin/sh
+profile="\${1#--user-data-dir=}"
+trap '/bin/sleep 0.3; [ -d "$profile" ] && echo "profile kept" >> "${log}" || echo "profile gone" >> "${log}"; exit 0' TERM
+echo "pid $$" >> "${log}"
+for i in $(/usr/bin/seq 300); do /bin/sleep 0.05; done
+`,
+    )
+    chmodSync(join(slow, "helium"), 0o755)
+    const deps = { ...systems.Linux, env: { DISPLAY: ":7", PATH: slow } }
+    const started = await startSetup({ email: EMAIL }, { ...deps, data: fresh() })
+    if (!started.ok) throw new Error(started.message)
+    await openPrivate(started.id, deps)
+    await browserPid()
+    await submitCode(started.id, "refused", who, fakes)
+    await soon(() => logged().includes("profile "))
+    expect(logged()).toContain("profile kept")
   })
 
   test("an open sign-in's profile names its API and its browser, so another stack's start leaves it", async () => {
