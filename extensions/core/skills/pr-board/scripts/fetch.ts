@@ -315,10 +315,16 @@ const main = async () => {
     )
   const board: Board = { rows, ...notesOf(repos, new Date()) }
   await Bun.write(boardPath(), JSON.stringify(board, null, 1))
-  logSpent(process.env.GH_TOKEN || process.env.GITHUB_TOKEN ? "env token" : me, rest, spent)
   console.log(
     `${rows.length} open PRs, ${board.merged.length} merged lately, ${spent} GraphQL points: ${boardPath()}`,
   )
 }
 
-if (import.meta.main) await main()
+// A run that fails partway logs what it had spent too.
+if (import.meta.main)
+  try {
+    await main()
+  } finally {
+    if (spent + rest > 0)
+      logSpent(process.env.GH_TOKEN || process.env.GITHUB_TOKEN ? "env token" : me, rest, spent)
+  }

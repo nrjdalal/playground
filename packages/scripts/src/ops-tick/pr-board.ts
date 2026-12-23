@@ -3,13 +3,14 @@ import { dirname, join } from "node:path"
 
 import { prBoardSettings, readPolicyOrDefaults } from "@packages/settings"
 
+import { ghDown } from "../gh-read"
 import { writeAtomic } from "../write-atomic"
 import type { Context } from "./tick"
 
-// Under this many GraphQL points a run would only fail, so the beat leaves them until GitHub's reset.
+// The beat leaves the last points of the hour to the account's other callers, until GitHub's reset.
 const FLOOR = 50
 
-// The PR board card kept fresh by the pr-board skill's own two scripts, which edit it only when its words changed; nothing runs while prBoard.card is unset. Ops hears of the second failure in a row, and once when it works again. Every run logs one line, since an unchanged card keeps its old time and shows nothing of a beat that has stopped.
+// The PR board card kept fresh by the pr-board skill's own two scripts, which edit it only when its words changed; nothing runs while prBoard.card is unset, or while the gh-auth beat reads gh as failing. Ops hears of the second failure in a row, and once when it works again. Every run logs one line, since an unchanged card keeps its old time and shows nothing of a beat that has stopped.
 export const prBoard = async (ctx: Context) => {
   const read = readPolicyOrDefaults(dirname(ctx.ops))
   if (read.refusal !== undefined) throw new Error(read.refusal)
@@ -18,6 +19,8 @@ export const prBoard = async (ctx: Context) => {
     await mkdir(join(ctx.ops, "log"), { recursive: true })
     await appendFile(join(ctx.ops, "log", "pr-board.log"), `${ctx.now.toISOString()} ${line}\n`)
   }
+  const down = ghDown(join(ctx.ops, "tick", "gh-auth.json"), ctx.now.getTime())
+  if (down) return log(`waits: ${down}`)
   const left = await ctx.run(
     ["gh", "api", "rate_limit", "--jq", ".resources.graphql.remaining"],
     30_000,
@@ -28,7 +31,10 @@ export const prBoard = async (ctx: Context) => {
   let pass = await ctx.run(["bun", "--no-env-file", join(scripts, "fetch.ts")])
   if (pass.code === 0)
     pass = await ctx.run(["bun", "--no-env-file", join(scripts, "render.ts"), "--edit"])
-  const last = pass.out.trim().split("\n").at(-1) ?? ""
+  const lines = pass.out.trim().split("\n")
+  // A script that throws ends on Bun's version, its error line above that.
+  const why = pass.code === 0 ? undefined : lines.findLast((line) => line.startsWith("error:"))
+  const last = why ?? lines.at(-1) ?? ""
   const path = join(ctx.ops, "tick", "pr-board.json")
   const { fails } = (await Bun.file(path)
     .json()

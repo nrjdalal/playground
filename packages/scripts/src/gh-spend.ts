@@ -91,15 +91,19 @@ export const logSpent = (caller: string, points: Points, login = ghLogin): void 
   } catch {}
 }
 
+// One line of the log, or nothing for one a power cut left short.
+export const lineOf = (line: string): Reading | Spent | undefined => {
+  try {
+    return JSON.parse(line)
+  } catch {}
+}
+
 const WINDOW_MS = 3600_000
 const clock = (ms: number): string => `${new Date(ms).toISOString().slice(11, 16)}Z`
 
-// One reading against the callers' lines: GitHub counts used from its window's start, an hour before the reset, so the lines from that start to the reading are the ones it holds, and what they leave is the sessions'.
+// One reading against the callers' lines: GitHub counts used from its window's start, an hour before the reset, so the lines from that start to the reading are the ones it holds, and what they leave is the sessions'. The callers' lines from there to the reset stand apart, with no count to take them from.
 export const summary = (log: string, hour?: string): string => {
-  const lines = log
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => JSON.parse(line) as Reading | Spent)
+  const lines = log.split("\n").flatMap((line) => lineOf(line) ?? [])
   const reading = lines.findLast(
     (line): line is Reading => "limits" in line && (!hour || line.at.startsWith(hour)),
   )
@@ -110,22 +114,31 @@ export const summary = (log: string, hour?: string): string => {
   return LIMITS.map((name) => {
     const { limit, reset, used } = reading.limits[name]
     const from = reset * 1000 - WINDOW_MS
-    const callers = new Map<string, Points>()
+    const until = reset * 1000
+    const before = new Map<string, Points>()
+    const after = new Map<string, Points>()
     for (const line of lines) {
       const time = Date.parse(line.at)
-      if ("limits" in line || line.login !== reading.login || time < from || time > at) continue
+      if ("limits" in line || line.login !== reading.login || time < from || time >= until) continue
+      const callers = time > at ? after : before
       if (line[name] > 0)
         callers.set(line.caller, plus(callers.get(line.caller) ?? { core: 0, graphql: 0 }, line))
     }
-    const rows = [...callers].sort(([a], [b]) => a.localeCompare(b))
-    const known = rows.reduce((sum, [, points]) => sum + points[name], 0)
-    const loose = rows.some(([, points]) => points.atLeast)
+    const rowsOf = (callers: Map<string, Points>) =>
+      [...callers]
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([caller, points]) => ({
+          sum: `${points.atLeast ? "at least " : ""}${points[name]}`,
+          caller,
+        }))
+    const known = [...before.values()].reduce((sum, points) => sum + points[name], 0)
+    const loose = [...before.values()].some((points) => points.atLeast)
+    const later = rowsOf(after).map(({ caller, sum }) => `${caller} ${sum}`)
     return [
       `${name}, ${clock(from)} to ${clock(at)}, ${reading.login}: ${used} of ${limit} points`,
-      ...rows.map(
-        ([caller, points]) => `  ${caller}: ${points.atLeast ? "at least " : ""}${points[name]}`,
-      ),
+      ...rowsOf(before).map(({ caller, sum }) => `  ${caller}: ${sum}`),
       `  sessions and other callers: ${loose ? "at most " : ""}${Math.max(0, used - known)}`,
+      ...(later.length > 0 ? [`  after the reading, to ${clock(until)}: ${later.join(", ")}`] : []),
     ].join("\n")
   }).join("\n")
 }
