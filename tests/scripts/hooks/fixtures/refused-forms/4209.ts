@@ -5,7 +5,7 @@ export const groups: Group[] = [
   {
     folders: ["process worktree", "process home"],
     guards: ["no-extensions-write"],
-    rows: () => [
+    rows: ({ CLI_DIR }) => [
       [
         "a proposed reset through an alias, given a reason after it",
         "alias p='playground settings reset wa.replyPolicy --propose'; p --reason x",
@@ -224,7 +224,7 @@ export const groups: Group[] = [
       ],
       [
         "ext add by the CLI's file in a runner's folder, under an option the hook does not know",
-        "parallel --frob bun --cwd packages/scripts/src/playground cli.ts ext ::: add",
+        `parallel --frob bun --cwd=${CLI_DIR} cli.ts ext ::: add`,
       ],
       ["ext add whose words a -g alias gives", "alias -g A='ext add'; playground A acme /tmp/a"],
       [
