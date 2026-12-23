@@ -7,6 +7,7 @@ import { parsePlan } from "../../../../../api/hono/src/lib/apps/plan"
 import { runPlan } from "../../../../../packages/scripts/src/playground/plan-lanes"
 
 const LANES = join(import.meta.dir, "../../../../../packages/scripts/src/playground/plan-lanes.ts")
+const CLI = join(import.meta.dir, "../../../../../packages/scripts/src/playground/cli.ts")
 const root = mkdtempSync(join(tmpdir(), "plan-lanes-"))
 afterAll(() => rmSync(root, { force: true, recursive: true }))
 
@@ -107,6 +108,21 @@ describe("plan move, claim and done", () => {
     ])
   })
 
+  test("claim keeps what the in-flight row holds, and clears an old finish", () => {
+    const { path } = seed()
+    const flying = raw(path)
+    const eta = "2026-10-08T00:00:00Z"
+    const pr = "https://github.com/example/app/pull/7"
+    Object.assign(flying.lanes[0].items[0], { finish: AT, status: "DONE" })
+    flying.inFlight = [{ eta, id: "1", note: "kept", outcome: "old", pr, worker: "worker-a" }]
+    writeFileSync(path, JSON.stringify(flying))
+    expect(run(path, ["claim", "1", "worker-b"]).code).toBe(0)
+    expect(raw(path).inFlight).toEqual([
+      { eta, id: "1", note: "kept", outcome: "What 1 does.", pr, since: AT, worker: "worker-b" },
+    ])
+    expect(raw(path).lanes[0].items[0].finish).toBeNull()
+  })
+
   test("done stamps the finish and takes the item out of flight", () => {
     const { path } = seed()
     run(path, ["claim", "1", "worker-a"])
@@ -179,6 +195,23 @@ describe("what a command leaves alone", () => {
     })
     expect(readFileSync(path, "utf8")).toBe(other)
     expect(existsSync(`${path}.bak`)).toBe(false)
+  })
+})
+
+describe("playground plan", () => {
+  test("edits the data folder's plan from a factory session", () => {
+    const { data, path } = seed()
+    const out = Bun.spawnSync([process.execPath, "--no-env-file", CLI, "plan", ...ADD], {
+      env: {
+        HOME: data,
+        PATH: process.env.PATH,
+        PLAYGROUND_DATA_DIR: data,
+        PLAYGROUND_ROLE: "worker",
+      },
+    })
+    expect(out.stderr.toString()).toBe("")
+    expect(out.exitCode).toBe(0)
+    expect(raw(path).lanes[0].items.map((i: { id: string }) => i.id)).toEqual(["1", "2", "3"])
   })
 })
 

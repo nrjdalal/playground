@@ -1,9 +1,12 @@
 import { Database } from "bun:sqlite"
 import { copyFileSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
 import { parseArgs } from "node:util"
 
+import { dataDir } from "@packages/env/data-dir"
+
 // Relative: this file runs from packages/scripts, where @/ is not api/hono's.
-import { parsePlan, planPath } from "../../../../api/hono/src/lib/apps/plan"
+import { parsePlan } from "../../../../api/hono/src/lib/apps/plan"
 
 const USAGE = `usage: playground plan add <lane> <id> --title <title> --outcome <line> [--rank <n>]
        playground plan move <id> <lane>
@@ -74,8 +77,13 @@ const editOf = (words: string[]) => {
       edit: (file: File, at: string) => {
         const { item } = itemOf(file, first)
         Object.assign(item, { start: at, status: "IN FLIGHT", worker: second })
-        const others = (file.inFlight ?? []).filter((row) => row.id !== first)
-        file.inFlight = [...others, { id: first, outcome: item.outcome, since: at, worker: second }]
+        if (item.finish) item.finish = null
+        const rows = file.inFlight ?? []
+        const row = rows.find((r) => r.id === first)
+        file.inFlight = [
+          ...rows.filter((r) => r.id !== first),
+          { ...row, id: first, outcome: item.outcome, since: at, worker: second },
+        ]
       },
     }
   if (verb === "done" && !second)
@@ -102,10 +110,14 @@ const locked = <T>(path: string, run: () => T): T => {
   }
 }
 
+// The default is the CLI's data folder, never the API's planPath(), which names the fixture's in a factory session.
 // playground plan: one edit of the plan file under its lock, written by rename with the file before it kept as .bak, and only when the Dashboard's reader reads the edited item back.
 export const runPlan = (
   words: string[],
-  { now = () => new Date(), path = planPath() }: { now?: () => Date; path?: string } = {},
+  {
+    now = () => new Date(),
+    path = join(dataDir(), "bundles", "plan.json"),
+  }: { now?: () => Date; path?: string } = {},
 ): Result => {
   let command: ReturnType<typeof editOf>
   try {
