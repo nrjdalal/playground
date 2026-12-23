@@ -43,6 +43,7 @@ import {
   parseFlags,
   pastDeadline,
   pathOf,
+  places,
   PRINTERS,
   program,
   readPath,
@@ -512,11 +513,17 @@ async function judge(
   const fix = hit && (where?.fix ? `${hit.fix} ${where.fix}` : hit.fix)
   if (target.where === "unknown") {
     if (!hit) return
+    // a bare number names no repository, and the folder gives none
+    const group = /^gh (pr|issue) /.exec(what)?.[1]
+    const ways =
+      group && extras.some((t) => /^\d+$/.test(t.value))
+        ? `Pass its full URL (https://github.com/<owner>/<repo>/${group === "pr" ? "pull" : "issues"}/<n>) or -R <owner>/<repo>, so the hook can read which repository it is`
+        : "Name where it goes by its literal value in a call of its own (gh -R <owner>/<repo>, the pull request number or URL, git -C /abs/checkout, the URL itself, or a REST endpoint naming the repository in place of a GraphQL node id)"
     return refuse(
       what,
       target,
       `the hook cannot tell whether it writes to ${state().policy.place}, and its text holds ${holds}`,
-      `Name where it goes by its literal value in a call of its own (gh -R <owner>/<repo>, the pull request number or URL, git -C /abs/checkout, the URL itself, or a REST endpoint naming the repository in place of a GraphQL node id), or ${lower(fix ?? "")} ${NOT_RUN}`,
+      `${ways}, or ${lower(fix ?? "")} ${NOT_RUN}`,
     )
   }
   if (hit) return refuse(what, target, `its text holds ${holds}`, fix ?? hit.fix)
@@ -544,6 +551,21 @@ function decide(candidates: (Repo | undefined)[]): Target {
 // Under anyWrite, the arguments an xargs with no replace string appends from its input, which the hook cannot read.
 const XARGS_INPUT: Word = { quoted: false, unknown: "xargs's input", value: UNKNOWN }
 
+// Where the reader names no one folder, a command is judged in each folder it may run in, and in none named too when one of them cannot be named
+function folders(env: Env): Env[] {
+  if (env.cwd) return [env]
+  const named = places(env)
+  const unnamed = env.cwdUnread || env.cwdAnywhere
+  return unnamed ? [...named, { ...env, cwd: undefined, cwdSure: undefined }] : named
+}
+
+async function inFolders(env: Env, judged: (here: Env) => Promise<string | undefined>) {
+  for (const here of folders(env)) {
+    const verdict = await judged(here)
+    if (verdict) return verdict
+  }
+}
+
 const leak: Visit = async (cmd, parsed, env) => {
   const { first, name, xargs } = parsed
   if (state().policy.anyWrite) pastDeadline()
@@ -559,14 +581,16 @@ const leak: Visit = async (cmd, parsed, env) => {
   const group =
     GH_GROUPS.has(head) || (state().policy.anyWrite && (head === "alias" || head === "repo"))
   if (name === "gh" || (first?.unknown && group)) {
-    const verdict = await gh(args, cmd, env, parsed.local, xargs)
+    const verdict = await inFolders(env, (here) => gh(args, cmd, here, parsed.local, xargs))
     // Under anyWrite, an unknown program whose words read as no gh write may still run one after them.
     if (verdict || name === "gh" || !state().policy.anyWrite) return verdict
   }
   const pusher = state().policy.anyWrite && (head === "send-pack" || head === "subtree")
   if (name === "git" || (first?.unknown && (head === "commit" || head === "push" || pusher)))
-    return state().policy.git ? git(args, cmd, env, parsed.local) : undefined
-  if (name === "curl") return curl(args, cmd, env, xargs)
+    return state().policy.git
+      ? inFolders(env, (here) => git(args, cmd, here, parsed.local))
+      : undefined
+  if (name === "curl") return inFolders(env, (here) => curl(args, cmd, here, xargs))
   if (PRINTERS.has(name)) return
   // A wrapper the reader does not know (`vault run -- gh ...`, `uv run git ...`) runs the command after it.
   const at = args.findIndex((a) => INNER.has(program(a.value)))
@@ -1865,6 +1889,7 @@ async function inspect(raw: string, environment: Environment): Promise<string | 
     const own = knownVariables(command, environment, directory)
     const env: Env = {
       cwd: directory,
+      cwdSure: directory,
       files: new Map(),
       // a variable of the session's starting environment is read as its value, so `git -C "$PLAYGROUND_REPO" push` is placed by the clone it names
       known: { ...own, ...startingVariables(command, environment, own) },
