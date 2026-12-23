@@ -204,6 +204,19 @@ describe("links", () => {
         ).toContain(view)
     })
 
+    // a message on screen keeps its words, so its links move with a session only through a prop Streamdown compares; the first line going red means it compares remarkPlugins itself, and places can go
+    test("Streamdown redraws unchanged words for a new linkSafety and not for new remarkPlugins, and a message gives it one by its links' places", async () => {
+      const { Streamdown } = (await import(Bun.resolveSync("streamdown", web))) as {
+        Streamdown: { compare: (before: object, after: object) => boolean }
+      }
+      const props = { children: "ask @ops", linkSafety: { enabled: false }, remarkPlugins: [] }
+      expect(Streamdown.compare(props, { ...props, remarkPlugins: [] })).toBe(true)
+      expect(Streamdown.compare(props, { ...props, linkSafety: { enabled: false } })).toBe(false)
+      const source = await Bun.file(join(web, "src/components/transcript-markdown.tsx")).text()
+      expect(source).toContain("useMemo(() => ({ ...LINK_SAFETY, places }), [places])")
+      expect(source).toContain("linkSafety={linkSafety}")
+    })
+
     test("a mention that names no live agent stays words with no anchor", () => {
       const html = inDashboard("ask @nobody-here to look")
       expect(anchors(html)).toEqual([])

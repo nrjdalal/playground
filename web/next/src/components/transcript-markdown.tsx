@@ -51,7 +51,7 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { useHighlightedCode } from "@/hooks/use-highlighted-code"
-import { remarkMentions } from "@/lib/agent-label"
+import { remarkMentions, viewsIn } from "@/lib/agent-label"
 import { config } from "@/lib/config"
 import { remarkLineBreaks, viewWorker } from "@/lib/dashboard"
 import {
@@ -497,6 +497,12 @@ export function TranscriptMarkdown({
     ],
     [mentions, hrefs],
   )
+  // Streamdown redraws words it has drawn only when a prop it compares changes, and remarkPlugins is none of them, so linkSafety, which is one, is a new object when a session or a card these words name moves
+  const places = useMemo(
+    () => JSON.stringify([hrefs, mentions ? viewsIn(children, mentions) : ""]),
+    [children, hrefs, mentions],
+  )
+  const linkSafety = useMemo(() => ({ ...LINK_SAFETY, places }), [places])
   const links = useMemo(() => {
     if (!card) return null
     const entries = Object.entries(own ?? {})
@@ -524,7 +530,7 @@ export function TranscriptMarkdown({
         <Streamdown
           className={ON_BUBBLE[on]}
           components={card ? CARD_COMPONENTS : TRANSCRIPT_COMPONENTS}
-          linkSafety={LINK_SAFETY}
+          linkSafety={linkSafety}
           portal={transcriptOverlays}
           rehypePlugins={REHYPE_PLUGINS}
           remarkPlugins={plugins}

@@ -207,6 +207,15 @@ export function remarkMentions({ hrefs }: { hrefs: Readonly<Record<string, strin
     })
 }
 
+// Pure: the names of hrefs a message's markdown may hold, each with its view, as one string, so it changes when a session the message names moves and holds when any other does. It takes a name anywhere in the words, a backslash aside, since a name too many costs one redraw.
+export function viewsIn(markdown: string, hrefs: Readonly<Record<string, string>>): string {
+  const words = markdown.replaceAll("\\", "").toLowerCase()
+  return Object.entries(hrefs)
+    .filter(([name]) => words.includes(name))
+    .flat()
+    .join(" ")
+}
+
 // A recipient as SendMessage takes it may carry its ` [ref]`; the session it names goes by the name alone.
 export const withoutRef = (to: string): string => to.trim().replace(/\s*\[[^\]]*\]$/, "")
 
