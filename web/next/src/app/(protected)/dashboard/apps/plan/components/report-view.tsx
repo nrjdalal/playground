@@ -290,7 +290,7 @@ export function ReportPanel({ now }: { now: Date }) {
         <Empty>
           <EmptyHeader>
             <EmptyTitle>No report yet</EmptyTitle>
-            <EmptyDescription>
+            <EmptyDescription className="text-xs">
               The ops-report job writes it to ops/report.json in the Dashboard's data folder.
             </EmptyDescription>
           </EmptyHeader>
