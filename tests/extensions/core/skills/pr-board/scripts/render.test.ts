@@ -153,7 +153,7 @@ test("PG-4284 the board and the go check agree on a draft: ready only where prBo
   for (const manual of [[], ["acme/app"]]) {
     const config = { ...CONFIG, manual, repos: ["acme/app"] }
     const card = build(
-      { merged: [], rows: [row({ draft: true, n: 9 })], ship: null },
+      { merged: [], rows: [row({ draft: true, n: 9 })], ships: [] },
       config,
       {},
       NOW,
