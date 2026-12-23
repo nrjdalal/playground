@@ -4615,3 +4615,23 @@ describe("an unread path is named as one", () => {
     expect(reason).not.toContain("Write the file's path literally")
   })
 })
+
+// #4209: a playground call is judged with the words an alias or GNU parallel adds to it; refused-forms/4209.ts holds the refused forms
+describe("a harmless call through an alias or parallel runs", () => {
+  test.each([
+    ["an alias of a plain program", "alias ll='ls -l'; ll /usr/share"],
+    ["an alias of its own name", "alias ls='ls -l'; ls /usr/share"],
+    ["an alias of the CLI given a reading verb", "alias p=playground; p roster"],
+    ["an alias's name as another program's argument", "alias p=playground; echo p ext add acme"],
+    ["an alias of a chain", "alias t='cd /usr/share && ls'; t -l"],
+    ["a listing of the aliases", "alias"],
+    ["parallel running a plain program", "ls /usr/share | parallel echo {}"],
+    [
+      "parallel running the CLI's reading verb",
+      "ls /usr/share | parallel playground ext search {}",
+    ],
+    ["parallel given its words after :::", "parallel -j 4 bun test {} ::: a b"],
+  ])("%s", async (_, command) => {
+    expect(await bash(command, WORK)).toBeUndefined()
+  })
+})

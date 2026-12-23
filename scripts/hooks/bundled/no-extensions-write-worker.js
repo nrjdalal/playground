@@ -11880,6 +11880,37 @@ function cliCalls(parsed, env) {
   const unique = [...new Set(dirs)];
   return words.flatMap((word, at) => isCli(word, unique) ? [words.slice(at + 1)] : []);
 }
+var PARALLEL = new Set(["env_parallel", "parallel", "sem"]);
+var parallelWords = (words) => [
+  ...words.map((word) => word.value.includes("{") ? { ...word, value: UNKNOWN } : word),
+  { quoted: false, value: UNKNOWN }
+];
+function aliasesOf(args) {
+  const anywhere = args.some((word) => /^[-+][a-zA-Z]*g/.test(word.value));
+  return args.flatMap(({ value }) => {
+    const eq = value.indexOf("=");
+    return eq > 0 && !/^[-+]/.test(value) ? [[value.slice(0, eq), { anywhere, text: value.slice(eq + 1) }]] : [];
+  });
+}
+function unaliased(words, aliases) {
+  let commands;
+  let open = true;
+  for (const [k, word] of words.entries()) {
+    const alias = word.quoted ? undefined : aliases.get(word.value);
+    const put = alias && (open || alias.anywhere) ? lex(alias.text).commands : undefined;
+    open = !!put && /\s$/.test(alias.text);
+    if (put && put.length > 0) {
+      commands ??= [{ redirects: [], scope: 0, words: words.slice(0, k) }];
+      const last = commands.at(-1);
+      last.words = [...last.words, ...put[0].words];
+      commands.push(...put.slice(1));
+    } else if (commands) {
+      const last = commands.at(-1);
+      last.words = [...last.words, word];
+    }
+  }
+  return commands;
+}
 var IDENTITY = ["CLAUDE_CODE_SESSION_ID", "CLAUDE_CONFIG_DIR", "PLAYGROUND_ROLE"];
 var SETS = /^(?:CLAUDE_CODE_SESSION_ID|CLAUDE_CONFIG_DIR|PLAYGROUND_ROLE)\+?=/;
 var CLEARS = /^(?:-[^-\s]*i|--ignore-environment$|-$)/;
@@ -13278,6 +13309,7 @@ async function inspect(raw, environment, rootNames, unknown = false) {
   let lineTexts = [];
   let lineWritten = [];
   let lineLinks = false;
+  let aliases = new Map;
   let nearEval;
   let textDepth = 0;
   const varsRead = new WeakMap;
@@ -13592,9 +13624,22 @@ async function inspect(raw, environment, rootNames, unknown = false) {
       ...argWord ? [argWord] : []
     ];
     const calls = reader ? [] : cliCalls(parsed, env);
-    const write = calls.map((words) => cliWrite(xargs?.replace ? words : [...words, ...stdinWords], tuning)).find(Boolean) ?? (calls.some((words) => scoreAsOther(words, cmd, parsed, env)) ? SCORE_AS_OTHER : undefined);
+    const write = calls.map((words) => PARALLEL.has(program(name)) ? parallelWords(words) : words).map((words) => cliWrite(xargs?.replace ? words : [...words, ...stdinWords], tuning)).find(Boolean) ?? (calls.some((words) => scoreAsOther(words, cmd, parsed, env)) ? SCORE_AS_OTHER : undefined);
     if (write)
       return refuse(write);
+    if (name === "alias")
+      for (const [key, alias] of aliasesOf(args))
+        aliases.set(key, alias);
+    else if (first && aliases.size > 0) {
+      const held = aliases;
+      const grown = unaliased(cmd.words.slice(cmd.words.indexOf(first)), held);
+      if (grown) {
+        aliases = new Map([...held].filter(([key]) => !cmd.words.some((w) => w.value === key)));
+        const verdict = await run({ ...lexed, commands: grown }, { ...env }, visit, true).finally(() => aliases = held);
+        if (verdict)
+          return verdict;
+      }
+    }
     const vars = !reader && first ? since(varsRead, env.vars, "") : [];
     const unreadEval = name === "eval" && args.find(unreadWord);
     if (unreadEval)
