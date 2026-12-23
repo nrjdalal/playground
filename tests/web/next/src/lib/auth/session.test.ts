@@ -30,6 +30,13 @@ describe("readSession", () => {
     expect(calls()).toBe(3)
   })
 
+  test("a 404 from the local proxy while the API restarts is waited out", async () => {
+    const gone = new Response("No app registered", { status: 404 })
+    const { calls, fetchOnce } = replies(gone, gone, ok(session))
+    expect(await readSession<typeof session>(fetchOnce, noWait)).toEqual(session)
+    expect(calls()).toBe(3)
+  })
+
   // A 429 tried every second for the whole wait kept spending the budget it waited on, and the page it then threw into next's error document reloaded on every dev sync (T2 on c813034219)
   test("a 429 from the rate limit gives up at once as ApiUnavailable, never read as signed out", async () => {
     const { calls, fetchOnce } = replies(new Response("", { status: 429 }), ok(session))
@@ -63,8 +70,7 @@ describe("readSession", () => {
     ).toBeNull()
   })
 
-  // A local proxy's 404 for a wrong route showed the sign-in pane to a signed-in owner, over and over (#4310)
-  test.each([204, 400, 403, 404, 418])(
+  test.each([204, 400, 403, 418])(
     "a %i is no word on the session: ApiUnavailable at once, never read as signed out",
     async (status) => {
       const { calls, fetchOnce } = replies(new Response(status === 204 ? null : "{}", { status }))
@@ -110,9 +116,13 @@ describe("readSession", () => {
     expect(performance.now() - started).toBeLessThan(1_000)
   })
 
-  test("with no wait named, a dead API is given up at 20 s, not before", async () => {
+  // A local proxy's 404 for a wrong route showed the sign-in pane to a signed-in owner, over and over (#4310)
+  test.each([
+    ["a dead API", down],
+    ["a 404 that stays", new Response("{}", { status: 404 })],
+  ])("with no wait named, %s is given up at 20 s, not before", async (_, answer) => {
     let clock = 0
-    const { calls, fetchOnce } = replies(down)
+    const { calls, fetchOnce } = replies(answer)
     const read = readSession(fetchOnce, {
       now: () => clock,
       sleep: async (ms) => void (clock += ms),

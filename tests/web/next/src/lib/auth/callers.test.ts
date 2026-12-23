@@ -30,7 +30,7 @@ describe("each server read of the session, when the API's answer is no word on i
   let api: ReturnType<typeof Bun.serve>
   beforeAll(() => {
     api = Bun.serve({
-      fetch: () => Response.json({ error: "not_found" }, { status: 404 }),
+      fetch: () => Response.json({ error: "forbidden" }, { status: 403 }),
       hostname: "127.0.0.1",
       port: 0,
     })
