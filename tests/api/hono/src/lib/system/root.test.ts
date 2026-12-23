@@ -31,6 +31,7 @@ import {
   ROOT_CA,
   ROOT_DIR,
   ROOT_NAMES,
+  ROOT_STEPS,
 } from "../../../../../../packages/config/src/inbox"
 
 const scratch = mkdtempSync(join(tmpdir(), "root-step-"))
@@ -357,6 +358,13 @@ describe("the chromium-ca step (PG-2458)", () => {
   test("reads the CA the install kept", () => {
     expect(source).toContain(`der=${ROOT_CA}\n`)
     for (const folder of FOLDERS) expect(source).toContain(folder)
+  })
+
+  // the card shows `what`, and Helium reads the system policy folder the script writes
+  test("its card warns that Helium may show the managed line", () => {
+    expect(ROOT_STEPS["chromium-ca"].what).toContain(
+      "Helium may then show Managed by your organization in its menu",
+    )
   })
 
   test("writes each policy, mode 644, trusting the kept CA for localhost names alone", async () => {
