@@ -11971,7 +11971,7 @@ function unaliased(words, aliases) {
   let ways = [{ line: "", open: true, put: false, read: [] }];
   for (const word of words)
     ways = ways.flatMap((way) => {
-      tick();
+      tick2();
       const line = way.line && way.line + " ";
       const typed = word.source ?? word.raw ?? `'${word.value.replaceAll("'", () => "'\\''")}'`;
       const texts = (word.quoted ? [] : aliases.get(word.value) ?? []).filter((alias) => way.open || alias.anywhere);
