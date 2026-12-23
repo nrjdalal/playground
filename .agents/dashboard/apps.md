@@ -52,7 +52,7 @@
   `bun run changelog seed --refresh-detail` rewrites every merge's detail by that rule and removes the rows of the publish step's bookkeeping PRs.
   Each version is one accordion row on the shelf classes in `web/next/src/components/shelf.ts`, its header an `h2`, the top row open and the rest folded, every version left open while a search or filter is set and a linked entry's version open (`openVersions` in `groups.ts`).
   A stuck header sticks up over its pane's top padding, which `dashboard-aside.tsx` names as `--pane-top` on each scrolling pane, so no row shows above it.
-  WhatsApp (`/dashboard/apps/whatsapp`, API `/api/v1/apps/whatsapp/chat`, `api/hono/src/lib/apps/whatsapp.ts`), shows Live or Sandbox by the toggle at its top.
+  WhatsApp (`/dashboard/apps/whatsapp`, API `/api/v1/apps/whatsapp/chat`, `api/hono/src/lib/apps/whatsapp.ts`) shows Live or Sandbox by the toggle at its top.
   Live is a read-only mirror of the chat between ops-wa and the owner's number, and sends nothing.
   Its record is ops-wa's `chat.jsonl` in `<data>/whatsapp/`, one line a message or an update, kept for 24 hours (ADR 0045), whose shape is the route's response schema (`chatLineSchema` in `api/hono/src/lib/apps/whatsapp-chat.ts`), so ops-wa's writer and reader match it: an id, a time, `from` (`owner` or `playground`) and a `kind`, a file kept by its kind, name and size, never its bytes.
   ops-wa's `record.ts` writes it from the sender's one send path, the bridge's owner gate (the alert number, a guest and a group write nothing) and the owner's receipts, off the send and receive chains, so a failed write is only a missing line.
