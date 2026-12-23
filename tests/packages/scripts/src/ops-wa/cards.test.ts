@@ -1,7 +1,4 @@
 import { describe, expect, test } from "bun:test"
-import { mkdtempSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
 
 import {
   answerOf,
@@ -20,8 +17,7 @@ import {
   yesNoOf,
   waits,
 } from "../../../../../packages/scripts/src/ops-wa/cards"
-import { reposOf } from "../../../../../packages/scripts/src/trace-count/kinds"
-import { originCheckout } from "../../../../machine"
+import { stubRepos } from "../../../../machine"
 
 // A made-up list for no-public-leak: none of its words is a real person, handle, company, channel or ticket key.
 const LIST = {
@@ -31,11 +27,7 @@ const LIST = {
   names: ["Quillon Barr"],
   slackIds: ["C0FAKE0001"],
 }
-// A stub origin list, the same on every machine, so the terms row names a made-up repo, not the running checkout's, which a clone with none lacks.
-const REPOS = reposOf(
-  { schemaVersion: 1, values: {} },
-  originCheckout(mkdtempSync(join(tmpdir(), "pg-2616-origin")), "example-owner/example-repo"),
-)
+const REPOS = stubRepos()
 
 const TERMS = termsOf(LIST, REPOS)
 
@@ -383,10 +375,6 @@ describe("reading a reply", () => {
     expect(answerOf(letters, 1)).toEqual({ action: "approve", option: 1 })
     expect(answerOf(letters, 2)).toEqual({ action: "deny" })
   })
-})
-
-test("the repo list its origin rows read names the stub repo, so a clone with no origin still checks them", () => {
-  expect(REPOS.public).toEqual(["example-owner/example-repo"])
 })
 
 describe("a multiSelect ask on WhatsApp (PG-3177)", () => {
