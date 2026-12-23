@@ -1696,7 +1696,7 @@ describe("a quoted argument is read as a command line only where a program runs 
   test("a refusal of a command that shows no write asks for a false-positive report", async () => {
     const reason = await at("lsof -nP | awk 'NR>1 {print $2/1}'", homedir())
     expect(reason).toContain(
-      "If this command writes nothing, report it to your lead as a false positive.",
+      "use Edit or Write for a file of your own, or report the refusal to your lead, as a false positive if this command writes nothing.",
     )
     expect(reason).not.toContain("the dispatcher hands the owner the command")
   })
@@ -2715,6 +2715,10 @@ describe("a playground CLI call that changes what a guard reads is refused, nami
     ["ext link", "playground ext link acme '*'"],
     ["ext unlink", "playground ext unlink acme acme-org"],
     ["ext order", "playground ext order acme login"],
+    [
+      "a one-time import command an older CLI still has",
+      "playground ext import-scripts /tmp/ops job --org acme",
+    ],
     ["ext remove with a --dry-run it ignores", "playground ext remove acme --dry-run"],
     ["settings set of ext.links", "playground settings set ext.links '{}' --reason x"],
     [
@@ -4551,4 +4555,63 @@ describe("a sed script with another delimiter, and a mount lookup by a reader (P
       expect(await as("linux", () => bash(command))).toContain("no-extensions-write hook refuses")
     },
   )
+})
+
+// #4127: a refusal of a path or a word the hook cannot read asks for a literal one; refused-forms/4127.ts holds the forms that stay refused
+describe("an unread path is named as one", () => {
+  test.each([
+    [
+      "a script written to an unread path ahead of a URL glob",
+      `cat > "$S/a.js" <<'EOF'\nconsole.log(document.title)\nEOF\nagent-browser network route '**/api/v1/*' --abort`,
+      "Write the file's path literally",
+    ],
+    [
+      "playground ext put of a file in a variable",
+      'playground ext put me doc x "$F" --reason "why"',
+      "write every word of the call literally, a file's path included",
+    ],
+    [
+      "playground ext put of a file in a variable the same call sets",
+      'F=/tmp/x.md; playground ext put me doc x "$F" --reason "why"',
+      "write every word of the call literally, a file's path included",
+    ],
+    [
+      "playground settings set of a value in a variable",
+      'playground settings set ui.theme "$V"',
+      "write every word of the call literally, a file's path included",
+    ],
+    [
+      "a playground command word in a variable",
+      'playground "$C" list',
+      "write every word of the call literally, a file's path included",
+    ],
+    [
+      "a playground ext verb in a variable",
+      'playground ext "$V" me',
+      "write every word of the call literally, a file's path included",
+    ],
+    [
+      "a playground ext call with no verb",
+      "playground ext",
+      "with a word that is missing or that it cannot read",
+    ],
+    [
+      "a remover written to an unread name in a repo's hooks folder",
+      `echo 'rm x' > ".git/hooks/$H"`,
+      "so the hook can see whether it is a hook file",
+    ],
+  ])("%s is refused, asking for a literal", async (_, command, route) => {
+    expect(await bash(command, WORK)).toContain(route)
+  })
+
+  test("a script written to a held path ahead of a URL glob runs", async () => {
+    const command = `S=/tmp/s; cat > "$S/a.js" <<'EOF'\nconsole.log(document.title)\nEOF\nagent-browser network route '**/api/v1/*' --abort`
+    expect(await bash(command, WORK)).toBeUndefined()
+  })
+
+  test("a script holding a remover written into a git hook keeps the hook's route", async () => {
+    const reason = await bash("echo 'rm x' > .git/hooks/pre-commit", WORK)
+    expect(reason).toContain("Write the hook as text the hook can read")
+    expect(reason).not.toContain("Write the file's path literally")
+  })
 })

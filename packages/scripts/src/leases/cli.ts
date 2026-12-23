@@ -5,7 +5,7 @@ import { parseArgs } from "node:util"
 import type { Peer } from "@packages/config/org"
 import { dataDirOf } from "@packages/env/data-dir"
 
-import { thisMachine } from "../local-model/state"
+import { thisMachine, TUNNEL_OFFSET } from "../local-model/state"
 import { clusterOf, envKeysOf } from "../ops-peer-relay/relay"
 import { FILE, type Lease, list, machineOf, RESOURCE, release, standing, take } from "./table"
 
@@ -15,36 +15,47 @@ const USAGE = `usage: bun run leases take <resource> --holder <name> --reason <w
        bun run leases holds <cpu|gpu|model> [<host>]
 a resource is cpu:<machine>, gpu:<machine> or model:<machine>:<port>; take also reads 'cpu --host <address>' and 'model --tunnel <local port>'; --file <path> names another table than ops/${FILE}`
 
-// Pure: the exclusive row of <kind> that keeps <host> from taking work: never one on this machine; with a host, a row on the machine PLAYGROUND_PEERS maps to that address, and a host or machine it cannot map counts every machine but this one as held, so a night stays idle; with no host, the tunnel's peer, any row on another machine.
-export const holding = (
+// Pure: the exclusive rows of <kind> that keep <host> from taking work: never one on this machine; with a host, a row on the machine PLAYGROUND_PEERS maps to that address, and a host or machine it cannot map counts every machine but this one as held, so a night stays idle; with no host, the tunnel's peer, any row on another machine.
+const holdings = (
   rows: Lease[],
   kind: string,
   host: string | null,
   peers: Peer[] | null,
   here: string,
   now: Date,
-): Lease | null =>
-  standing(rows, now).find((row) => {
+): Lease[] =>
+  standing(rows, now).filter((row) => {
     if (row.mode !== "exclusive" || !row.resource.startsWith(`${kind}:`)) return false
     const machine = machineOf(row.resource)
     if (machine === here) return false
     const peer = peers?.find((each) => each.name === machine)
     if (!peer || host === null) return true
     return peer.target.split("@")[1] === host
-  }) ?? null
+  })
+
+// Pure: the first of them, else null.
+export const holding = (...args: Parameters<typeof holdings>): Lease | null =>
+  holdings(...args)[0] ?? null
+
+// The leases that hold the peer's model now; a table that does not read counts as none, with one line.
+const modelLeases = async (path: string, warn: (line: string) => void): Promise<Lease[]> => {
+  try {
+    return holdings(await list(path), "model", null, null, thisMachine(), new Date())
+  } catch {
+    warn(`leases: ${path} does not read, so it counts as no lease`)
+    return []
+  }
+}
 
 // Whether an eval night's or a started `model-eval serve`'s exclusive model lease holds the peer's model now, which sends a tunnel start back to this machine's own.
 export const modelHeld = async (
   path: string,
   warn: (line: string) => void = console.error,
-): Promise<boolean> => {
-  try {
-    return holding(await list(path), "model", null, null, thisMachine(), new Date()) !== null
-  } catch {
-    warn(`leases: ${path} does not read, so it counts as no lease`)
-    return false
-  }
-}
+): Promise<boolean> => (await modelLeases(path, warn)).length > 0
+
+// The ports of the peer's model servers those leases hold now.
+export const modelHeldPorts = async (path: string): Promise<number[]> =>
+  (await modelLeases(path, console.error)).map((row) => Number(row.resource.split(":")[2]))
 
 const peersOf = async (): Promise<Peer[] | null> => {
   const keys =
@@ -79,7 +90,7 @@ if (import.meta.main) {
     const peerName = async () => (await peersOf())?.[0]?.name ?? "peer"
     const named =
       arg === "model" && /^[1-9][0-9]*$/.test(values.tunnel ?? "")
-        ? `model:${await peerName()}:${Number(values.tunnel) - 10000}`
+        ? `model:${await peerName()}:${Number(values.tunnel) - TUNNEL_OFFSET}`
         : arg && /^(?:cpu|gpu)$/.test(arg) && values.host
           ? `${arg}:${(await peersOf())?.find((each) => each.target.split("@")[1] === values.host)?.name ?? values.host}`
           : arg

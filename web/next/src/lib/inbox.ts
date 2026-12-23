@@ -582,7 +582,7 @@ export function pinnedView(
       ? []
       : shown.filter((item) => !order.includes(item.id)).sort((a, b) => b.ref - a.ref)
   const [base, waiting] = placed.length === 0 ? [held, []] : [placed, held]
-  // a card pinned, by him or a session, rises at once and an unpinned one goes back to its place, since kept, the order he keeps, holds no pin
+  // a card pinned, by him or a session, rises at once and one he unpins goes back to its place among the cards never placed, above the placed, since kept, the order he keeps, holds no pin
   return { held: waiting, kept: base.map((item) => item.id), rows: orderInboxItems(base) }
 }
 
@@ -943,7 +943,7 @@ const stepLine = (answer: Steps): string | null => {
   return null
 }
 
-// Pure: what a link points to, named from the link itself when its poster gave no label: a Linear ticket's ID, a pull request or issue as owner/repo#N, Open thread for a Slack link, else the site.
+// Pure: what a link points to, named from the link itself: a Linear ticket's ID, a pull request or issue as owner/repo#N, Open thread for a Slack link, else the site.
 const linkName = (url: URL): string => {
   const host = url.hostname
   if (host === "slack.com" || host.endsWith(".slack.com")) return "Open thread"
@@ -956,18 +956,18 @@ const linkName = (url: URL): string => {
   return compare ? `${compare[1]}/${compare[2]} compare` : host
 }
 
-// Pure: a link the dashboard opens, https alone; null for anything else.
-const httpsUrl = (link?: string): URL | null => {
+// Pure: a link the dashboard opens, https alone unless told otherwise; null for anything else.
+const httpsUrl = (link?: string, protocols = ["https:"]): URL | null => {
   if (!link) return null
   try {
     const url = new URL(link)
-    return url.protocol === "https:" ? url : null
+    return protocols.includes(url.protocol) ? url : null
   } catch {
     return null
   }
 }
 
-// Pure: where an item will land, given upfront, for its place line: a draft's thread as Open thread, a slack, ship or ticket decision's place by its link's name, or why there is none yet; null once its poster's ack links where it landed, which the result line shows instead.
+// Pure: where an item will land, given upfront, for its place line: a draft's thread as Open thread, a slack, ship or ticket decision's place by its link's name, or why there is none yet; null once its poster's ack links where it landed, which cardLink shows instead.
 export function upfrontLink(
   item: InboxItem,
 ): { href: string; label: string } | { reason: string } | null {
@@ -980,16 +980,32 @@ export function upfrontLink(
   return "noLink" in preview && preview.noLink ? { reason: preview.noLink } : null
 }
 
+// Pure: the one link a card shows, in one place above its title: an update's own link, where an answered item was carried out, else where the item will land or why it has no link; null without one.
+export function cardLink(
+  item: InboxItem,
+): { href: string; label: string } | { reason: string } | null {
+  if (item.kind === "update") {
+    const url = httpsUrl(item.preview.link, ["http:", "https:"])
+    return url ? { href: url.href, label: linkName(url) } : null
+  }
+  return resultLink(item) ?? upfrontLink(item)
+}
+
 // The decisions whose preview names where they land, the API's PLACED_TYPES restated (a test holds the two equal).
 export const PLACED_TYPES = ["ship", "slack", "ticket"] as const
 
-// Pure: where an answered item was carried out, named for what was done: the poster's https URL and its label, else a name drawn from the link; null without one.
+// Pure: where an answered item was carried out: the poster's https URL, named by the link's own name, with the poster's label in front as a verb (an old label that already ends with the name shows once); null without one.
 export function resultLink(item: InboxItem): { href: string; label: string } | null {
   if (item.kind === "update") return null
   const answer = chosen(item)
   const url = httpsUrl(answer?.link)
   if (!url) return null
-  return { href: url.href, label: answer?.linkLabel ?? linkName(url) }
+  const name = linkName(url)
+  const verb = answer?.linkLabel
+  return {
+    href: url.href,
+    label: !verb || verb === name || verb.endsWith(` ${name}`) ? (verb ?? name) : `${verb} ${name}`,
+  }
 }
 
 // Pure: the oldest open decision or draft a session posted, which it depends on, so it reads Waiting on your inbox, with the orange eye, linked to that item; null when it posted none still open, or is a probe, which waits on its spawner, never the owner.

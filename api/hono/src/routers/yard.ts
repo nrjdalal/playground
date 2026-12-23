@@ -152,17 +152,23 @@ export const yardRouter = new Hono<{ Variables: YardVariables }>()
       webOrigin,
     }),
   )
-  // who a token or a session belongs to, so the local Playground knows which @login is its owner's
+  // who a token or a session belongs to, so the local Playground knows which @login is its owner's; the owner's own token also reads the ids of the pending invite requests, which only a browser answers
   .get(
     "/me",
     doc(
-      "Who you are on Yard: your login, and whether you are its owner",
-      z.object({ login: z.string(), owner: z.boolean() }),
+      "Who you are on Yard: your login, and whether you are its owner; the owner's own token also gets the ids of the invite requests that wait for an answer",
+      z.object({
+        login: z.string(),
+        owner: z.boolean(),
+        pendingInvites: z.array(z.string()).optional(),
+      }),
     ),
     member,
-    (c) => {
-      const { login, owner } = c.get("caller")
-      return c.json({ data: { login, owner } })
+    async (c) => {
+      const { login, owner, via } = c.get("caller")
+      const pending =
+        owner && via === "token" ? { pendingInvites: await store.pendingInvites(db) } : {}
+      return c.json({ data: { login, owner, ...pending } })
     },
   )
   // what the local Playground cards in its Inbox (mentions, a thread's replies included, which a channel's page of top-level messages leaves out, and your own held posts) or tells its dispatcher (your bots' messages)

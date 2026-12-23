@@ -7,6 +7,8 @@ on:
   pull_request:
     types: [opened, synchronize, reopened]
     branches: ["canary", "main"]
+  # clock-ahead.yml's daily run, which takes the Shards and Suite jobs alone
+  workflow_call:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
@@ -18,6 +20,7 @@ permissions:
 jobs:
   auto-check-build:
     name: Lint and Build
+    if: github.event_name == 'pull_request'
     timeout-minutes: 20
     runs-on: ubuntu-latest
     steps:
@@ -76,7 +79,7 @@ jobs:
           NODE_ENV: production
           SKIP_ENV_VALIDATION: true
 
-  # the suite's shards and the clock-ahead pass's jobs, by tests/timings.json with the last passing run's shard timings merged over it: test-shards.ts legs gives each as many as its budget needs
+  # the suite's shards and, on a ship PR, a PR that changes the pass's set-up and the daily run, the clock-ahead pass's jobs (clocksFor), by tests/timings.json with the last passing run's shard timings merged over it: test-shards.ts legs gives each as many as its budget needs
   shards:
     name: Shards
     timeout-minutes: 20
@@ -89,6 +92,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # the merge and its parents, so legs reads what the pull request changes
+          fetch-depth: 2
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
@@ -122,7 +128,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
-      # every real-clock shard, and beside them the clock-ahead pass (CLOCK_AHEAD_DAYS, test-sandbox.ts) split on its own, since it leaves out clock-exempt.ts's files, so a test that takes its clock from two sources goes red on its own PR, not on the day the real clock reaches it
+      # the shards of each clock this run takes, the clock-ahead pass (CLOCK_AHEAD_DAYS, test-sandbox.ts) split on its own, since it leaves out clock-exempt.ts's files
       matrix: ${{ fromJSON(needs.shards.outputs.matrix) }}
     steps:
       - name: Checkout
@@ -190,11 +196,11 @@ jobs:
           path: ${{ runner.temp }}/timings
           retention-days: 7
 
-  # the gate's check name (REQUIRED_CHECKS in pr-merge/gates.ts): one result, green only when the lint and build job and every shard, on both clocks, passed
+  # the gate's check name (REQUIRED_CHECKS in pr-merge/gates.ts): one result, green only when the lint and build job and every shard the run started, on either clock, passed
   audit-lint-build:
     name: Audit, Lint, and Build
     needs: [auto-check-build, suite]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
     timeout-minutes: 20
     runs-on: ubuntu-latest
     steps:

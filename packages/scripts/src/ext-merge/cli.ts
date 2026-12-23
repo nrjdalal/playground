@@ -27,6 +27,11 @@ at that head:
   independent  a reviewer session other than the PR's author lists the PR in the roster
   ci           every check at the head finished and passed; a head with none passes only when
                the repository has no workflow file at the head or on the default branch
+  owner        a change the owner alone accepts, as the store holds it (a file under .github/,
+               lists/ or scripts/, one that can run, a setting a guard or a job reads, a rule or a
+               skill that names a guard), has his yes at this head: Owner yes at <sha>: Inbox <id>
+               in the body, naming a card approved for this repository, PR and head
+  code         this checkout's gate code is canary's
   mergeable    GitHub reads the PR as merging clean
 
 Options

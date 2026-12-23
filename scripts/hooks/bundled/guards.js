@@ -87,7 +87,9 @@ function pushRemote(at, branch = run(at, ["symbolic-ref", "-q", "--short", "HEAD
   const config = (key) => run(at, ["config", "--get", key]).out.trim() || undefined;
   return branch && config(`branch.${branch}.pushRemote`) || config("remote.pushDefault") || branch && config(`branch.${branch}.remote`) || "origin";
 }
-function heldBy(at, remote, timeout = 5000) {
+var UNREAD_READ = "The guard could not read the remote's branches, so it cannot tell which commits the push adds.";
+var UNREAD_REMOTE = `${UNREAD_READ} Run the same push again, and if it is refused again, report to your lead.`;
+function readHeld(at, remote, timeout = 5000) {
   const call = budget.getStore();
   const key = `${at}\x00${remote}`;
   let live = call?.reads.get(key);
@@ -96,8 +98,10 @@ function heldBy(at, remote, timeout = 5000) {
     live = left > 0 ? liveHeads(at, remote, Math.min(timeout, left)) : null;
     call?.reads.set(key, live);
   }
-  if (!live?.length)
-    return [];
+  if (!live)
+    return { held: [], unread: true };
+  if (!live.length)
+    return { held: [], unread: false };
   const here = present(at, live) ?? [];
   const had = new Set(here.map((t) => t.ref));
   const tracked = new Map;
@@ -112,10 +116,13 @@ function heldBy(at, remote, timeout = 5000) {
       if (sha && ref)
         tracked.set(ref.slice("refs/remotes/".length), sha);
     }
-  return [
-    ...here.map((t) => t.sha),
-    ...live.flatMap((t) => had.has(t.ref) || !tracked.has(t.ref) ? [] : [tracked.get(t.ref)])
-  ];
+  return {
+    held: [
+      ...here.map((t) => t.sha),
+      ...live.flatMap((t) => had.has(t.ref) || !tracked.has(t.ref) ? [] : [tracked.get(t.ref)])
+    ],
+    unread: false
+  };
 }
 
 // scripts/hooks/input.ts
@@ -4663,8 +4670,10 @@ import { join as join12 } from "path";
 import {
   appendFileSync,
   chmodSync,
+  closeSync,
   existsSync as existsSync4,
   mkdirSync,
+  openSync,
   readdirSync as readdirSync2,
   readFileSync as readFileSync4,
   renameSync,
@@ -11100,6 +11109,81 @@ var contentFields = {
   meta: record2(string2(), unknown2()).nullable(),
   value: union([array(unknown2()), record2(string2(), unknown2())]).nullable()
 };
+// packages/settings/src/guard-keys.ts
+var GUARD_SETTING_KEYS = [
+  "ext.links",
+  "ext.order",
+  "ext.repos",
+  "factory.archiveRepo",
+  "factory.deployDomains",
+  "factory.publicRepo",
+  "github.pollMinutes",
+  "github.reviewerRepos",
+  "github.reviewers",
+  "glm.readOnlyLoad5",
+  "live.branch",
+  "owner.names",
+  "paths.codeRoot",
+  "sessions.aliases",
+  "sessions.names",
+  "slack.gatedSends",
+  "usage.keychainService",
+  "wa.alert",
+  "wa.alertCheck",
+  "wa.device",
+  "wa.guestPolicy",
+  "wa.owner",
+  "wa.replyPolicy",
+  "yard.logReaders"
+];
+var GUARD_HOOKS = [
+  "after-compact",
+  "after-resume",
+  "guards",
+  "no-bare-slack-link",
+  "no-chat-question",
+  "no-desktop-owner-app",
+  "no-env-dump",
+  "no-extension-repo-write",
+  "no-extensions-write",
+  "no-false-green",
+  "no-glm-heavy-path",
+  "no-headed-browser",
+  "no-headless-login",
+  "no-hidden-program",
+  "no-kill-by-name",
+  "no-linear-ticket",
+  "no-live-sign-in",
+  "no-mac-web-build",
+  "no-main-checkout",
+  "no-off-palette-label",
+  "no-ours-merge",
+  "no-outside-pr-code",
+  "no-playground-leak",
+  "no-prepare-write",
+  "no-prompt-stop",
+  "no-protected-push",
+  "no-public-leak",
+  "no-raw-delete",
+  "no-raw-spawn",
+  "no-raw-vercel",
+  "no-raw-wa",
+  "no-release-comment",
+  "no-roster-write",
+  "no-sleep-poll",
+  "no-stash",
+  "no-unslotted-run",
+  "rules",
+  "session-state",
+  "writing-first"
+];
+var READ_GRANTS = ["BOT_GETS", "RELAY_GETS", "yard bot add"];
+var GUARD_WORDS = [
+  ...GUARD_HOOKS.flatMap((name) => name.includes("-") ? [name] : [`${name}.ts`, `\`${name}\``]),
+  ...GUARD_SETTING_KEYS,
+  ...READ_GRANTS
+].map((word) => word.toLowerCase());
+
 // packages/settings/src/items.ts
 var ATTACHMENT_LIMIT = 50 * 1024 * 1024;
 
@@ -12656,14 +12740,22 @@ function judgeCurl(args, factory) {
   const call = unread ? "curl call, whose method it cannot read," : `curl ${method} call`;
   const globs = !has("-g", "--globoff");
   for (const url of curlUrls(flags, positionals)) {
-    const host = /^(?:https?:\/\/)?(?:[^/@]*@)?api\.github\.com\.?(?::\d+)?(\/.*)?$/i.exec(url.value);
+    const host = /^(?:https?:\/\/)?(?:[^/@]*@)?api\.github\.com\.?(?::\d+)?(.*)$/i.exec(url.value);
     if (!host)
       continue;
     const raw = host[1] ?? "";
+    const rest = /^[^/?#]*/.exec(raw)[0];
+    if (rest && !marked(rest))
+      continue;
     const glob = globs && /[{}[\]]/.test(raw);
     if (marked(raw) || glob)
-      return `no-protected-push hook refuses this ${call}: its path on GitHub's API ${glob ? "holds a glob curl expands" : "is built at run time"}, so it may write a repository other than the factory's through the contents or git-data API, whose commits GitHub writes under the token account's email and signs with no key of the owner's. ${CONTENTS_FIX}`;
-    const m = REPO_PATH.exec(routed(apiPath(raw)).path);
+      return `no-protected-push hook refuses this ${call}: its path ${glob ? "on GitHub's API holds a glob curl expands" : "or port on GitHub's API is built at run time"}, so it may write a repository other than the factory's through the contents or git-data API, whose commits GitHub writes under the token account's email and signs with no key of the owner's. ${CONTENTS_FIX}`;
+    const { path } = routed(apiPath(raw));
+    const byId = /^repositories\/[^/]+(?:\/(.*))?$/i.exec(path);
+    const idApi = byId && unsignedApi(byId[1] ?? "", method);
+    if (idApi)
+      return `no-protected-push hook refuses this ${call}: repositories/<id>/ names a repository by its id, which the hook cannot place, and ${unsignedWhy(idApi, "one other than the factory's", true)}`;
+    const m = REPO_PATH.exec(path);
     if (!m || named({ owner: m[1], repo: m[2] }, factory))
       continue;
     const api = unsignedApi(m[3] ?? "", method);
@@ -13409,6 +13501,15 @@ function setterCounts(named, commands, parses) {
   }
   return counts;
 }
+var CHECKED = /^\[ -n "\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})" \]$/;
+var checkedKey = (cmd, next) => {
+  if (next?.follows !== "||" || next.detached || !/^exit \d+$/.test(written(next)))
+    return;
+  const key = CHECKED.exec(written(cmd));
+  return key?.[1] ?? key?.[2];
+};
+var EXPORTS_READ = /^export ([A-Za-z_]\w*)="?\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})"?$/;
+var written = (cmd) => cmd.words.map((w) => w.source ?? "").join(" ");
 function steadyNames(named, commands, past = false) {
   const parses = commands.map((cmd) => parse(cmd));
   const counts = setterCounts(named, commands, parses);
@@ -13416,6 +13517,7 @@ function steadyNames(named, commands, past = false) {
     return () => NONE2;
   const set = new Map;
   const pasts = new Map;
+  const checks = new Map;
   let moves = false;
   const exports = new Map;
   const where = new Map;
@@ -13456,6 +13558,12 @@ function steadyNames(named, commands, past = false) {
     moves = (always || moved) && (isMove || moved && parses[at].name === "");
     if (!top || cmd.detached || !always && cmd.follows !== "&&")
       continue;
+    const key = checkedKey(cmd, commands[at + 1]);
+    if (key !== undefined && set.has(key))
+      checks.set(key, at + 1);
+    const [, given, plain, braced] = always && EXPORTS_READ.exec(written(cmd)) || [];
+    if (given && (checks.get(plain ?? braced) ?? at) < at && holdable(given, named, named.counts))
+      checks.set(given, at);
     if (bareExport(parses[at])) {
       for (const w of parses[at].args) {
         const key = w.value.slice(0, w.value.indexOf("="));
@@ -13485,6 +13593,7 @@ function steadyNames(named, commands, past = false) {
       return NONE2;
     const before = (from) => !!from && from.at < here.at && (from.chain === undefined || from.chain === here.chain);
     return {
+      checked: (key) => (checks.get(key) ?? here.at) < here.at,
       exported: (key) => before(exports.get(key)),
       has: (key) => before(set.get(key)),
       loop: (key) => loops.get(cmd)?.get(key),
@@ -14112,8 +14221,10 @@ function prCreate2(rest, flags, env) {
   const values = rest.map((w) => w.value);
   const texts = [];
   const head = flags.findLast((f) => f.name === "-H" || f.name === "--head")?.value;
-  if (!head || unreadable(head) || !head.value.trim() || /[$`*?[\]'"]/.test(head.value))
-    texts.push(...commitTexts(env.cwd, ["HEAD", "--not", ...env.cwd ? heldBy(env.cwd, pushRemote(env.cwd)) : []], "the commits it may push", ", which it may push"), withPlace(branch(env.cwd), "the branch it opens from"));
+  if (!head || unreadable(head) || !head.value.trim() || /[$`*?[\]'"]/.test(head.value)) {
+    const read = env.cwd ? readHeld(env.cwd, pushRemote(env.cwd)) : undefined;
+    texts.push(...commitTexts(env.cwd, ["HEAD", "--not", ...read?.held ?? []], "the commits it may push", ", which it may push", read?.unread), withPlace(branch(env.cwd), "the branch it opens from"));
+  }
   if (values.some((v) => v === "-f" || v.startsWith("--fill"))) {
     const at = values.findIndex((v) => /^(?:-B|--base)(?:=|$)/.test(v));
     const base = at === -1 ? "HEAD" : values[at].includes("=") ? values[at].split("=")[1] : values[at + 1];
@@ -14372,7 +14483,7 @@ function clearedPost(what, input, at, signedOnly) {
   return `no-playground-leak hook refused ${what} to ${name}: every post there ends with the line ${signature}, since it goes out through the owner's Slack account and must never read as the owner's own. Put that line last in its text, with no attachments or markdown_text; blocks pass only as rich_text sections of text and links whose last line is that signature as italic text, then run it again.`;
 }
 var COMMIT_FIX = "Reword that commit's message (git commit --amend for the newest one), then run it again.";
-function commitTexts(dir, range, what, after = "") {
+function commitTexts(dir, range, what, after = "", unread = false) {
   const log = gitText(dir, ["log", "--format=%h%x00%B%x1e", "-n", "500", ...range], what);
   if (log.unknown)
     return [log];
@@ -14382,7 +14493,7 @@ function commitTexts(dir, range, what, after = "") {
     const last = texts.at(-1);
     if (sha) {
       const name = `the message of commit ${sha[1]}${after}`;
-      texts.push(withPlace({ value: entry.slice(sha[0].length) }, name, COMMIT_FIX));
+      texts.push(withPlace({ value: entry.slice(sha[0].length) }, name, unread ? `${UNREAD_READ} Run the same push again first, and only if it is refused again: ${lower(COMMIT_FIX)}` : COMMIT_FIX));
     } else if (last)
       last.value += `\x1E${entry}`;
     else
@@ -14709,8 +14820,8 @@ async function push(rest, env, checkout, takes = PUSH_TAKES2, plain = false) {
     sources.push("HEAD");
   }
   if (sources.length > 0) {
-    const held = env.cwd && pushTo ? heldBy(env.cwd, pushTo) : [];
-    texts.push(...commitTexts(env.cwd, [...sources, "--not", ...held], "the messages of the commits it pushes"));
+    const read = env.cwd && pushTo ? readHeld(env.cwd, pushTo) : undefined;
+    texts.push(...commitTexts(env.cwd, [...sources, "--not", ...read?.held ?? []], "the messages of the commits it pushes", "", read?.unread));
   }
   return judge3("git push", target, texts, env);
 }
@@ -15775,9 +15886,21 @@ var PRIVACY = "at your login's scope, which Privacy on the Dashboard's Settings 
 var PRIVACY_ROUTE = "every guard reads policy.json from there, so a session's write would change what a guard allows: tell your lead, and the dispatcher asks the owner to save it in Privacy on the Dashboard's Settings page. A session writes nothing there by hand.";
 var HOOK_TEXT = "which a hook file may not hold";
 var HOOK_ROUTE = "a hook learns a remover's target only when it runs, so no reading of its text can rule out the guarded folder. Write the hook as text the hook can read, with no remover word (in a comment too), no program built from a variable or a substitution or named by a glob, and no eval, or tell your lead what it needs to remove.";
+var UNREAD_PATH = "at a path the hook cannot read, so it may be a hook file";
+var UNREAD_PATH_ROUTE = "a hook file may not hold such text. Write the file's path literally, so the hook can see whether it is a hook file.";
+var UNREAD_WORD = "with a word that is missing or that it cannot read";
+var UNREAD_WORD_ROUTE = `write every word of the call literally, a file's path included, with no variable and no substitution, so the hook can read it. A call that then changes what a guard reads stays refused, since ${ROUTE2}`;
 var LINE_TEXT = "which the hook reads as the hook's own text";
 var LINE_ROUTE = "a line that writes a hook file has every text on it read as the hook's, since text can reach a hook by many paths. Run the hook's write as a call of its own, apart from the command that holds that text.";
-var refuse7 = (what) => `no-extensions-write hook refuses ${what}: ${what.endsWith(PRIVACY) ? PRIVACY_ROUTE : what.endsWith(OWNER_RUN) ? OWNER_RUN_ROUTE : what.endsWith(HOOK_TEXT) ? HOOK_ROUTE : what.endsWith(LINE_TEXT) ? LINE_ROUTE : ROUTE2}`;
+var ROUTES = [
+  [PRIVACY, PRIVACY_ROUTE],
+  [OWNER_RUN, OWNER_RUN_ROUTE],
+  [HOOK_TEXT, HOOK_ROUTE],
+  [LINE_TEXT, LINE_ROUTE],
+  [UNREAD_PATH, UNREAD_PATH_ROUTE],
+  [UNREAD_WORD, UNREAD_WORD_ROUTE]
+];
+var refuse7 = (what) => `no-extensions-write hook refuses ${what}: ${ROUTES.find(([ending]) => what.endsWith(ending))?.[1] ?? ROUTE2}`;
 var TOO_LONG = "a command too long or nested too deep to read inside the hook's time: split it into shorter calls";
 var NO_WORKER = "no-extensions-write hook refuses this call: its check's Worker did not start or failed, so the hook has no verdict for it. Rebuild the bundles (bun run hooks:bundle) or tell your lead.";
 var READERS2 = new Set([
@@ -15914,7 +16037,17 @@ var GUARD_KEYS = new Set([
   "wa.replyPolicy",
   "yard.logReaders"
 ]);
-var EXT_WRITES = new Set(["add", "import", "init", "link", "order", "remove", "sync", "unlink"]);
+var EXT_WRITES = new Set([
+  "add",
+  "import",
+  "import-scripts",
+  "init",
+  "link",
+  "order",
+  "remove",
+  "sync",
+  "unlink"
+]);
 var EXT_DRY = new Set(["add", "import", "init"]);
 var IDENTITY = ["CLAUDE_CODE_SESSION_ID", "CLAUDE_CONFIG_DIR", "PLAYGROUND_ROLE"];
 var SCORE_AS_OTHER = `playground ext score on a line that clears or sets ${IDENTITY.join(", ")}, which reads as another author than the calling session`;
@@ -16155,13 +16288,13 @@ import {
   statSync as statSync5
 } from "fs";
 import { loadavg } from "os";
-import { basename as basename5, dirname as dirname6, isAbsolute as isAbsolute6, join as join16, relative as relative2, resolve as resolve8 } from "path";
+import { basename as basename6, dirname as dirname6, isAbsolute as isAbsolute6, join as join16, relative as relative2, resolve as resolve8 } from "path";
 
 // packages/scripts/src/local-model/state.ts
 var PORTS = [8000, 8001];
 
 // scripts/hooks/no-headless-login.ts
-import { join as join15 } from "path";
+import { basename as basename5, join as join15 } from "path";
 var TOKEN = "CLAUDE_CODE_OAUTH_TOKEN";
 var ROLE = "PLAYGROUND_ROLE";
 var KEYCHAIN_SERVICE = "playground-claude-oauth";
@@ -16170,7 +16303,7 @@ var keychainOf = async (environment) => {
   const service = read.settings?.values["usage.keychainService"];
   return typeof service === "string" && service ? service : KEYCHAIN_SERVICE;
 };
-async function accountOf(id, environment) {
+async function recordOf(id, environment) {
   if (typeof id !== "string")
     return;
   try {
@@ -16178,17 +16311,50 @@ async function accountOf(id, environment) {
     if (!name)
       return;
     const record = await Bun.file(join15(dataDir(environment), "resume", `${name}.sh`)).text();
-    return /^# account: (\S+)/m.exec(record)?.[1] ?? /--account (\S+)/.exec(record)?.[1];
+    const account = /^# account: (\S+)/m.exec(record)?.[1] ?? /--account (\S+)/.exec(record)?.[1];
+    return { account };
   } catch {
     return;
   }
+}
+async function onStoredLogin(id, environment) {
+  const record = await recordOf(id, environment);
+  if (!record?.account)
+    return !!record;
+  try {
+    const folder = environment.CLAUDE_CONFIG_DIR || environment.HOME || "";
+    const { oauthAccount } = await Bun.file(join15(folder, ".claude.json")).json();
+    return oauthAccount.emailAddress.toLowerCase() === record.account.toLowerCase();
+  } catch {
+    return false;
+  }
+}
+var PICKS_LOGIN = /^(?:ANTHROPIC_\w+|CLAUDE_\w+|HOME)$/;
+var SWITCHES = new Set(["doas", "env", "pkexec", "sudo"]);
+var READS2 = /^\w+="?\$(?:(\w+)|\{(\w+)\})"?$/;
+function setsToken(cmd, parsed, env, steadyAt) {
+  const steady = steadyAt(cmd);
+  const own = parsed.local.get(TOKEN);
+  if (!own && !steady.has(TOKEN) && steady.checked?.(TOKEN))
+    return true;
+  const token = own ?? (steady.exported?.(TOKEN) ? env.vars.get(TOKEN) : undefined);
+  if (!token)
+    return false;
+  if (!marked(token.value))
+    return token.value !== "";
+  const read = READS2.exec("source" in token ? String(token.source) : "");
+  const key = read?.[1] ?? read?.[2];
+  if (!own || !key)
+    return false;
+  const value = steady.has(key) ? env.vars.get(key)?.value : undefined;
+  return !!steady.checked?.(key) || !!value && !marked(value);
 }
 var headless = ({ args }) => args.some((a) => a.value === "--print" || /^-[A-Za-z]*p[A-Za-z]*$/.test(a.value));
 var sets = (key, { local }, env) => {
   const value = local.get(key) ?? env.vars.get(key);
   return value !== undefined && value.value !== "";
 };
-async function check10(raw, environment = process.env) {
+async function check10(raw, environment = process.env, platform = process.platform) {
   try {
     const { tool_input: toolInput, tool_name: tool } = JSON.parse(raw);
     if (tool !== "Bash" || typeof toolInput?.command !== "string")
@@ -16200,20 +16366,24 @@ async function check10(raw, environment = process.env) {
     if (!role)
       return;
     const missing = [];
-    const visit = async (_cmd, parsed, shell) => {
+    const lexed = lex(toolInput.command);
+    const named = namings2(toolInput.command);
+    const steadyAt = steadyNames(named, lexed.commands);
+    const visit = async (cmd, parsed, shell) => {
       if (parsed.name !== "claude" || !headless(parsed))
         return;
-      if (!sets(TOKEN, parsed, shell))
+      const ownLogin = platform === "linux" && steadyAt(cmd) !== NONE2 && !cmd.words.some((w) => SWITCHES.has(basename5(w.value))) && ![...named.counts.keys()].some((key) => PICKS_LOGIN.test(key)) && await onStoredLogin(id, environment);
+      if (!ownLogin && !setsToken(cmd, parsed, shell, steadyAt))
         missing.push(TOKEN);
       if (!environment[ROLE] && !sets(ROLE, parsed, shell))
         missing.push(ROLE);
       return missing.length ? "refuse" : undefined;
     };
     const env = { files: new Map, known: {}, process: {}, vars: new Map };
-    if (!await run2(lex(toolInput.command), env, visit))
+    if (!await run2(lexed, env, visit))
       return;
-    const account = await accountOf(id, environment) ?? "<your --account>";
-    return `no-headless-login hook refuses a headless claude that does not set ${missing.join(" or ")}: without the token it bills this machine's own login, not your account, and without the role the factory's hooks pass it. Run it as: tk="$(security find-generic-password -s ${await keychainOf(environment)} -a ${account} -w)"; ${TOKEN}="$tk" ${ROLE}=${role} env -u CLAUDE_CONFIG_DIR -u ANTHROPIC_API_KEY claude -p ...`;
+    const account = (await recordOf(id, environment))?.account ?? "<your --account>";
+    return `no-headless-login hook refuses a headless claude that does not set ${missing.join(" or ")}: without the token, or with an empty one, it bills this machine's own login, not your account, and without the role the factory's hooks pass it. The token is set once on the line, then checked, so a lookup that finds nothing stops the run; an account it finds nothing for is not stored, and playground accounts list names those that are. Run it as: tk="$(security find-generic-password -s ${await keychainOf(environment)} -a ${account} -w)"; [ -n "$tk" ] || exit 1; ${TOKEN}="$tk" ${ROLE}=${role} env -u CLAUDE_CONFIG_DIR -u ANTHROPIC_API_KEY claude -p ...`;
   } catch {
     return;
   }
@@ -16299,7 +16469,7 @@ async function onGlm(raw, environment = process.env) {
   if (/(?:^|\/\/|\.)api\.z\.ai(?:[:/]|$)/.test(base))
     return true;
   const local = /^https?:\/\/(?:127\.0\.0\.1|localhost):(\d+)(?:\/|$)/.exec(base)?.[1];
-  if (local && [PORTS[0], ...PORTS.map((port) => port + 1e4)].includes(Number(local)))
+  if (local && [...PORTS, ...PORTS.map((port) => port + 1e4)].includes(Number(local)))
     return true;
   const id = sessionOf(raw);
   if (typeof id !== "string")
@@ -16516,7 +16686,7 @@ function push2(rest, dir, branchReads) {
   if (deleting && sources.length === 0)
     return;
   const name = remote && !/[:/]/.test(remote.value) ? remote.value : undefined;
-  const held = heldBy(dir, remote?.value ?? pushRemote(dir));
+  const { held, unread: remoteUnread } = readHeld(dir, remote?.value ?? pushRemote(dir));
   const listed = pathsOf(dir, [
     "log",
     "--name-only",
@@ -16564,7 +16734,9 @@ function push2(rest, dir, branchReads) {
   if (bases)
     beyondMerge(files, bases[0], bases[1], (tree) => [pathsOf(dir, ["diff", "--name-only", "--no-renames", tree, sources[0]])], dir);
   const heavyFiles = [...files].filter(heavy).sort();
-  return heavyFiles.length > 0 ? refuse8("git push", heavyFiles) : undefined;
+  if (heavyFiles.length === 0)
+    return;
+  return remoteUnread ? `no-glm-heavy-path hook refuses this git push: ${UNREAD_REMOTE}` : refuse8("git push", heavyFiles);
 }
 function forcedPaths(rest, dir) {
   const { flags, positionals } = parseFlags(rest, ADD_TAKES);
@@ -16811,7 +16983,7 @@ var realOf2 = (path, depth = 0) => {
     return realOf2(resolve8(dirname6(path), readlinkSync(path)), depth + 1);
   } catch {}
   const parent = dirname6(path);
-  return parent === path ? path : join16(realOf2(parent, depth + 1), basename5(path));
+  return parent === path ? path : join16(realOf2(parent, depth + 1), basename6(path));
 };
 function checkoutOf(path, orgs, roots) {
   if (!path)
@@ -17215,7 +17387,7 @@ function pureFilled(raw, cwd) {
       const path = word.replace(/^["']|["']$/g, "");
       if (!QUIET_PATH.test(path))
         return m;
-      return program === "dirname" ? dirname6(path) : basename5(path);
+      return program === "dirname" ? dirname6(path) : basename6(path);
     });
     if (out === before)
       break;
@@ -17874,7 +18046,7 @@ async function check13(raw, environment = process.env) {
 }
 
 // scripts/hooks/no-kill-by-name.ts
-import { basename as basename6 } from "path";
+import { basename as basename7 } from "path";
 var BY_NAME = new Set(["killall", "pkill"]);
 var KILLS = ["fuser", "kill", "killall", "pkill"];
 var SEARCHES = new Set(["fuser", "lsof", "pgrep", "pidof", "ps"]);
@@ -17946,7 +18118,7 @@ var parents = (pid, procs) => {
   return chain;
 };
 var ownGroup = (pgid, { procs, self }) => {
-  const claude = parents(self, procs).find((pid) => basename6(procs.get(pid).comm) === "claude");
+  const claude = parents(self, procs).find((pid) => basename7(procs.get(pid).comm) === "claude");
   if (!claude || procs.get(pgid)?.pgid !== pgid)
     return false;
   return parents(pgid, procs).slice(1).includes(claude);
@@ -18051,7 +18223,7 @@ if (false) {}
 
 // scripts/hooks/no-linear-ticket.ts
 import { realpath } from "fs/promises";
-import { basename as basename7, dirname as dirname7, isAbsolute as isAbsolute7, join as join17, resolve as resolve9, sep as sep3 } from "path";
+import { basename as basename8, dirname as dirname7, isAbsolute as isAbsolute7, join as join17, resolve as resolve9, sep as sep3 } from "path";
 var CREATE = /\bissue(?:batch)?create\b/i;
 var LINEAR = /linear\.app/i;
 var GITHUB = /^https?:\/\/(?:[\w-]+\.)*github\.com(?:[/:?#]|$)/i;
@@ -18096,7 +18268,7 @@ async function inApprovals(path, environment) {
   const dir = approvalsDir(environment);
   const dirs = [dir, await real2(dir)];
   const target = resolve9(path);
-  const targets = [target, join17(await real2(dirname7(target)), basename7(target))];
+  const targets = [target, join17(await real2(dirname7(target)), basename8(target))];
   return targets.some((t) => dirs.some((d) => within(t, d)));
 }
 function refuseApprovals(what, environment) {
@@ -18351,7 +18523,7 @@ import { join as join19 } from "path";
 // api/hono/src/lib/dev/proxy.ts
 import { existsSync as existsSync9, mkdirSync as mkdirSync3, readFileSync as readFileSync8, rmSync as rmSync2, writeFileSync as writeFileSync2 } from "fs";
 import { homedir as homedir4 } from "os";
-import { basename as basename8, dirname as dirname8, join as join18 } from "path";
+import { basename as basename9, dirname as dirname8, join as join18 } from "path";
 var serving = (dir) => {
   try {
     const pid = Number(readFileSync8(join18(dir, "proxy.pid"), "utf8").trim());
@@ -19439,7 +19611,7 @@ function hooksPathSave(rest, line) {
     return `no-ours-merge hook refuses git config ${visible(names[at].source ?? names[at].value)}: it saves core.hooksPath in a git config file, and ${HOOKS_PATH_WHY}`;
 }
 var AGAIN = "Run it again without --no-verify (or a commit's -n), so git runs the hooks of the commit it makes. A reviewer's local merge of canary drops --no-verify too: git -C <clone> merge --no-edit origin/canary runs the clone's own hooks.";
-var SWITCHES = ["LEFTHOOK", "LEFTHOOK_BIN", "LEFTHOOK_CONFIG", "LEFTHOOK_EXCLUDE"];
+var SWITCHES2 = ["LEFTHOOK", "LEFTHOOK_BIN", "LEFTHOOK_CONFIG", "LEFTHOOK_EXCLUDE"];
 var HOOKED = new Set(["commit", "merge", "pull", "push"]);
 var WITHOUT = "Run the same git call without the variable, so git runs its hooks.";
 var MODE = "a mode that exports every variable the line sets";
@@ -19694,7 +19866,7 @@ var judged = (args) => {
   const sub = gitCommand(args).sub?.value;
   return sub !== undefined && (HOOKED.has(sub) || sub === "config" || marked(sub));
 };
-var switchIn = (vars) => SWITCHES.find((key) => vars.has(key));
+var switchIn = (vars) => SWITCHES2.find((key) => vars.has(key));
 var expanded = (args) => args.flatMap((w) => {
   if (w.unknown !== BRACE)
     return [w];
@@ -19707,7 +19879,7 @@ var visitor2 = (depth, base) => async (cmd, { args: typed, first, local, name },
   if (cmd.bareOf || !name)
     return;
   if (EXPORTS.has(name)) {
-    base.seen.named ??= SWITCHES.find((key) => typed.some((a) => a.value.split("=")[0] === key));
+    base.seen.named ??= SWITCHES2.find((key) => typed.some((a) => a.value.split("=")[0] === key));
     base.seen.unread ??= typed.find((a) => !a.value.startsWith("-") && marked(a.value.split("=")[0]));
     return;
   }
@@ -19726,7 +19898,7 @@ var visitor2 = (depth, base) => async (cmd, { args: typed, first, local, name },
   if (nested === -1)
     return own && HOOKED_LINE.test(BARE4(base.line)) ? `no-ours-merge hook refuses ${visible(name)} with ${own} in its environment on a line that runs a git commit, merge, pull or push, which it may run with its hooks skipped. ${WITHOUT}` : undefined;
   const before = args.slice(0, nested);
-  const assigned = SWITCHES.find((key) => before.some((a) => a.value.startsWith(`${key}=`)));
+  const assigned = SWITCHES2.find((key) => before.some((a) => a.value.startsWith(`${key}=`)));
   const hidden = first && marked(first.value) ? first : before.find((a, j) => marked(a.value) && before.slice(0, j).some((w) => program(w.value) === "env"));
   return judgeGit2(args.slice(nested + 1), env, depth, ctx, {
     cluster: false,
@@ -19775,7 +19947,7 @@ var ALLEXPORT = [
   new RegExp(`\\b(?:setopt|${SHELL_WORDS})\\b${OPTIONS}${AFTER_C}\\s+[-+]\\S*[$\`]`),
   new RegExp(`\\b(?:setopt|${SHELL_WORDS})\\s+[$\`]`)
 ];
-var exported = (bare) => namesMode(bare) || ALLEXPORT.some((mode) => mode.test(bare)) ? SWITCHES.find((key) => new RegExp(`(?<!\\w)${key}(?!\\w)`).test(bare)) ?? MODE : undefined;
+var exported = (bare) => namesMode(bare) || ALLEXPORT.some((mode) => mode.test(bare)) ? SWITCHES2.find((key) => new RegExp(`(?<!\\w)${key}(?!\\w)`).test(bare)) ?? MODE : undefined;
 var candidate5 = (command) => command.includes("$'") || /ours|veri|alias|config-env|hookspath|--ren|rename-section|lefthook|(?:^|\s)-c\s|(?:^|[\s{,])-[^\s-]*n|\{[^}]*(?:,|\.\.)/i.test(BARE4(command)) || /[$`]/.test(command) && HOOKED_LINE.test(command);
 var mergeCall = (command) => {
   const bare = BARE4(command);
@@ -19844,7 +20016,7 @@ if (false) {}
 
 // scripts/hooks/no-outside-pr-code.ts
 import { existsSync as existsSync10, lstatSync as lstatSync2, mkdirSync as mkdirSync4, readFileSync as readFileSync9, realpathSync as realpathSync5 } from "fs";
-import { basename as basename9, dirname as dirname9, isAbsolute as isAbsolute8, join as join22, resolve as resolve10 } from "path";
+import { basename as basename10, dirname as dirname9, isAbsolute as isAbsolute8, join as join22, resolve as resolve10 } from "path";
 var CHECKERS = new Set(["reviewer", "tester"]);
 var TOOLS3 = new Set(["Bash", "Monitor"]);
 var FILE_TOOLS4 = new Map([
@@ -19981,7 +20153,7 @@ function real3(path) {
 }
 function bareAt(folder, lookup) {
   for (let at = folder;; at = dirname9(at)) {
-    if (basename9(at) === ".git" || lookup.holds(at, ".git"))
+    if (basename10(at) === ".git" || lookup.holds(at, ".git"))
       return false;
     if (lookup.holds(at, "HEAD") && lookup.holds(at, "objects") && lookup.holds(at, "refs"))
       return true;
@@ -20337,8 +20509,8 @@ var runnerOf = (line) => {
   const [interpreter, ...rest] = line.slice(2).trim().split(/\s+/);
   if (!interpreter)
     return;
-  if (basename9(interpreter) !== "env")
-    return basename9(interpreter);
+  if (basename10(interpreter) !== "env")
+    return basename10(interpreter);
   for (let i = 0;i < rest.length; i++) {
     const word = rest[i];
     if (ENV_VALUED.has(word))
@@ -20348,11 +20520,11 @@ var runnerOf = (line) => {
     else if (/^(?:--(?:chdir|unset)=|-[CPu].)/.test(word) || word === "--ignore-environment")
       continue;
     else if (word.startsWith("-S"))
-      return /[$\\]/.test(word) ? "" : basename9(word.slice(2));
+      return /[$\\]/.test(word) ? "" : basename10(word.slice(2));
     else if (word.startsWith("-"))
       return "";
     else if (!word.includes("="))
-      return /[$\\]/.test(word) ? "" : basename9(word);
+      return /[$\\]/.test(word) ? "" : basename10(word);
   }
   return "";
 };
@@ -20694,7 +20866,7 @@ if (false) {}
 
 // scripts/hooks/no-raw-delete.ts
 import { realpathSync as realpathSync6 } from "fs";
-import { basename as basename10, dirname as dirname10, join as join23, resolve as resolve11, sep as sep4 } from "path";
+import { basename as basename11, dirname as dirname10, join as join23, resolve as resolve11, sep as sep4 } from "path";
 var INSTEAD4 = "Move it to the 7-day trash with playground rm <path> (a worktree: playground rm --worktree <path>), which takes up to 5,000 files or 2 GB; leave a bigger tree or a scratch folder in place for your lead's cleanup, and let bun install rebuild a node_modules in place. A plain rm of a file inside your own worktree or scratchpad, with no -r, still runs.";
 var OWN_PAD = "It sits in your own scratchpad folder, where playground rm <path> moves it whole to the 7-day trash up to 2 GB, with no file limit and its node_modules not counted: run it yourself, since your lead cannot move a live session's scratchpad. A plain rm of a file inside your own worktree or scratchpad, with no -r, still runs.";
 var WORKTREE = "Remove a worktree with playground rm --worktree <path>, which moves it to the 7-day trash once no live session holds it (a clean worktree, detached at a commit canary already has, counts as held by none), it holds no uncommitted change and its work has landed on canary or on a branch origin still holds.";
@@ -20795,7 +20967,7 @@ function real4(path) {
     return realpathSync6(path);
   } catch {
     const parent = dirname10(path);
-    return parent === path ? path : resolve11(real4(parent), basename10(path));
+    return parent === path ? path : resolve11(real4(parent), basename11(path));
   }
 }
 async function rootsOf(cwd, session, command, environment) {
@@ -21322,7 +21494,7 @@ async function check24(raw, environment = process.env) {
 if (false) {}
 
 // scripts/hooks/no-raw-vercel.ts
-import { basename as basename11, isAbsolute as isAbsolute9, resolve as resolve13 } from "path";
+import { basename as basename12, isAbsolute as isAbsolute9, resolve as resolve13 } from "path";
 var NAMES2 = ["vc", "vercel"];
 var words = (text) => new Set(text.split(" "));
 var GLOBAL = {
@@ -21387,7 +21559,7 @@ var ALIASES = new Map(Object.entries({
   webhook: "webhooks"
 }));
 var COMMANDS2 = words("activity agent agent-runs ai-gateway alerts alias api bisect blob budgets build builders buy cache certs changelog ci comments config connect contract crons curl daemons deploy deploy-hooks dev dns domains drains env environments experiments feedback firewall flags git global-config guidance health help httpstat image images init inspect install integration integration-resource kms link list login logout logs mcp metrics microfrontends monitors notifications open organizations page-integrity permissions pricing project promote pull redeploy redirects remove rollback rolling-release routes sandbox schedules security setup signup skills storage tag teams telemetry tokens traces upgrade usage vcr version webhooks whoami");
-var READS2 = words("help inspect list logs whoami");
+var READS3 = words("help inspect list logs whoami");
 var LISTS = words("dns domains integration project teams");
 var HELP2 = new Set(["--help", "--version", "-h", "-v"]);
 var API_BODY = new Set(["--field", "--input", "--raw-field", "-F", "-f"]);
@@ -21518,7 +21690,7 @@ function judgeAll(args, fed, allowed) {
     return unread;
   const verdicts = [];
   for (const name of new Set(first.map((r) => commandOf4(r.positionals[0])))) {
-    if (name !== undefined && READS2.has(name))
+    if (name !== undefined && READS3.has(name))
       continue;
     const own = OWN2[name !== undefined && COMMANDS2.has(name) ? name : "deploy"];
     const options = own ? {
@@ -21616,7 +21788,7 @@ function yardStep(name, args, shell) {
   if (file === undefined)
     return false;
   const path = isAbsolute9(file) ? file : chained ? resolve13(chained, file) : undefined;
-  const step = file === "ship:yard" || (path ? STEP_FILE.test(path) : basename11(file) === "yard.ts");
+  const step = file === "ship:yard" || (path ? STEP_FILE.test(path) : basename12(file) === "yard.ts");
   const end = args.findIndex((a, k) => k > at && a.value === "--");
   return step && !args.slice(at + 1, end === -1 ? undefined : end).some((a) => STEP_HELP.has(a.value));
 }
@@ -21774,7 +21946,7 @@ import { resolve as resolve15 } from "path";
 // scripts/hooks/no-roster-write.ts
 import { realpathSync as realpathSync7 } from "fs";
 import { homedir as homedir5 } from "os";
-import { basename as basename12, dirname as dirname11, posix as posix2, resolve as resolve14 } from "path";
+import { basename as basename13, dirname as dirname11, posix as posix2, resolve as resolve14 } from "path";
 var GUARDED2 = [
   {
     file: "roster.json",
@@ -21904,7 +22076,7 @@ var namesRoster = (text, targets, file) => {
   return targets.some((t) => new RegExp(`${escape3(t)}(?![\\w.-])`).test(plain)) || new RegExp(`(?:\\.playground|playground_data_dir\\}?)\\/+${escape3(file).replaceAll("/", "\\/+")}(?![\\w.-])`).test(plain);
 };
 var plainOf = (text) => text.replace(/["'\\]/g, "").toLowerCase().replace(/(?<![\w.-])(?:\.\/)+/g, "");
-var namesBare = (text, file) => new RegExp(`(?<![\\w.-]\\/)(?<![\\w.-])${escape3(basename12(file))}(?![\\w.-])`).test(plainOf(text));
+var namesBare = (text, file) => new RegExp(`(?<![\\w.-]\\/)(?<![\\w.-])${escape3(basename13(file))}(?![\\w.-])`).test(plainOf(text));
 var namesApart = (text, targets, file) => {
   const plain = plainOf(text);
   const parts = file.split("/");
@@ -22029,7 +22201,7 @@ var destinationOf = (tool, args) => {
   return args.filter((a) => !a.value.startsWith("-")).at(-1);
 };
 async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
-  const base = basename12(file);
+  const base = basename13(file);
   const targets = targetsOf(environment, file);
   const named = namesRoster(command, targets, file);
   const env = {
@@ -22211,7 +22383,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
       w,
       ...w.value.split(/\s+/).filter(Boolean).map((value) => ({ glob: /[*?[]/.test(value), quoted: false, value }))
     ];
-    return namesRoster(w.value, targets, file) || /^~[^/]/.test(w.value) && basename12(w.value) === base || marked(w.value) && builtToward(w, at) || reads.some((r) => holdsWord(r, at) || writes(r, at) || r.value.includes("/") && ownFolder({ ...r, glob: false, value: dirname11(r.value) }, at) || !!pathsOf(r, at)?.some(({ path }) => targets.some((t) => t.startsWith(resolve14(path).toLowerCase()))));
+    return namesRoster(w.value, targets, file) || /^~[^/]/.test(w.value) && basename13(w.value) === base || marked(w.value) && builtToward(w, at) || reads.some((r) => holdsWord(r, at) || writes(r, at) || r.value.includes("/") && ownFolder({ ...r, glob: false, value: dirname11(r.value) }, at) || !!pathsOf(r, at)?.some(({ path }) => targets.some((t) => t.startsWith(resolve14(path).toLowerCase()))));
   };
   const mayWrite = async ({ scripts, words }, at) => {
     if (scripts.some((s) => /\$\{?[~=^+#]*~/.test(s)) && words.some((w) => w.value.includes("(")))
@@ -22302,7 +22474,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
         return refuse(`${tool} onto ${shown4(dest)}`, fix);
       const into = dest ? pathsOf(dest, at) ?? [] : [];
       const sources = args.filter((a) => a !== dest && !a.value.startsWith("-"));
-      if (sources.some((s) => basename12(s.value).toLowerCase() === base) && into.some(({ path }) => isRoster(resolve14(path, base), targets)))
+      if (sources.some((s) => basename13(s.value).toLowerCase() === base) && into.some(({ path }) => isRoster(resolve14(path, base), targets)))
         return refuse(`${tool} of a ${base} into ${dest && shown4(dest)}`);
       if (COPIERS2.has(tool))
         return;
@@ -22540,6 +22712,28 @@ if (false) {}
 
 // scripts/hooks/no-release-comment.ts
 import { join as join25 } from "path";
+
+// packages/scripts/src/pr-merge/body.ts
+function fencedLines(lines) {
+  let open = "";
+  return lines.map((line) => {
+    if (!open) {
+      open = /^\s*(`{3,}|~{3,})/.exec(line)?.[1] ?? "";
+      return open !== "";
+    }
+    const close = /^\s*(`{3,}|~{3,})\s*$/.exec(line)?.[1] ?? "";
+    if (close[0] === open[0] && close.length >= open.length)
+      open = "";
+    return true;
+  });
+}
+function headingsOf(lines) {
+  const fenced = fencedLines(lines);
+  return lines.map((line, i) => fenced[i] ? "" : /^##\s+(.+?)\s*$/.exec(line)?.[1]?.toLowerCase().replace(/^tldr$/, "tl;dr") ?? "");
+}
+var tldrFirst = (body) => headingsOf(body.split(/\r?\n/).filter((line) => line.trim()))[0] === "tl;dr";
+
+// scripts/hooks/no-release-comment.ts
 var guardedOwners = new Set;
 var WORD2 = /release/i;
 var UNRESOLVED = "a repository the hook cannot resolve";
@@ -22560,6 +22754,37 @@ var SPECS2 = new Map([
   ["pr reopen", CLOSING2],
   ["pr review", spec2(["-b", "--body"], ["-F", "--body-file"])]
 ]);
+var PR_BODY = spec2(["-b", "--body"], ["-F", "--body-file"], [
+  "--add-assignee",
+  "--add-label",
+  "--add-project",
+  "--add-reviewer",
+  "--assignee",
+  "--base",
+  "--head",
+  "--label",
+  "--milestone",
+  "--project",
+  "--recover",
+  "--remove-assignee",
+  "--remove-label",
+  "--remove-project",
+  "--remove-reviewer",
+  "--reviewer",
+  "--template",
+  "--title",
+  "-a",
+  "-B",
+  "-H",
+  "-l",
+  "-m",
+  "-p",
+  "-r",
+  "-T",
+  "-t"
+]);
+var PR_BODIES = new Set(["pr create", "pr edit", "pr new"]);
+var PULL_PATH = /^pulls(?:\/\d+)?\/?$/;
 var PR_URL2 = /^https?:\/\/[^/]+\/[^/]+\/[^/]+\/(?:issues|pull)\/\d+/i;
 var API_URL = /api\.github\.com\/repos\/([^/\s]+)\/([^/\s]+)\/([^\s?#]+)/i;
 var COMMENT_PATH = /(?:^|\/)(?:comments|replies|reviews)(?:\/|$)/;
@@ -22567,7 +22792,7 @@ var COMMENT_MUTATION = /\b(?:addComment|addPullRequestReview(?:Comment|Thread|Th
 var MCP_COMMENT = /^mcp__.+__(?:add_comment_to_pending_review|add_issue_comment|add_reply_to_pull_request_comment|pull_request_review_write|update_issue_comment)$/;
 var BODY_KEY = /body/i;
 var GH3 = /\bgh\b|github/i;
-var MAYBE_COMMENT = /\b(?:api|close|comment|reopen|review)/i;
+var MAYBE_COMMENT = /\b(?:api|close|comment|create|edit|new|reopen|review)/i;
 var COMMENT_CALL = /(?:\b|_)(?:close|comment|reopen|review)(?:\b|_)|\bapi\b[\s\S]*(?:comments|graphql|replies|reviews)/i;
 var comment = async (cmd, { args, first, local, name, xargs }, env) => {
   if (name === "gh")
@@ -22586,7 +22811,7 @@ async function gh4(args, cmd, env, local, xargs) {
   if (head[0] === "api")
     return api4(rest, cmd, env, local, xargs);
   const key = head.join(" ");
-  const found = SPECS2.get(key);
+  const found = SPECS2.get(key) ?? (PR_BODIES.has(key) ? PR_BODY : undefined);
   if (!found)
     return;
   const { flags, positionals } = parseFlags(rest, found.takes);
@@ -22622,7 +22847,7 @@ async function gh4(args, cmd, env, local, xargs) {
     ...xargs && !xargs.replace ? [undefined] : []
   ];
   const target = decide2(named.length > 0 ? named : implicitRepos(env, local));
-  return judge9(`gh ${key}`, target, bodies.map((b) => viaXargs(b, xargs)), env);
+  return (PR_BODIES.has(key) ? order : judge9)(`gh ${key}`, target, bodies.map((b) => viaXargs(b, xargs)), env);
 }
 function altText(value) {
   const tail = Math.max(value.value.lastIndexOf(UNKNOWN), value.value.lastIndexOf(READ)) + 1;
@@ -22647,7 +22872,8 @@ async function api4(args, cmd, env, local, xargs) {
   const match = /^repos\/([^/]+)\/([^/]+)\/(.+)$/.exec(path);
   const rest = match?.[3] ?? /^repositories\/[^/]+\/(.+)$/.exec(path)?.[1];
   const open = marked(path) || fromXargs(endpoint, xargs);
-  if (rest !== undefined ? !COMMENT_PATH.test(rest) && !open : !open)
+  const pull = rest !== undefined && PULL_PATH.test(rest);
+  if (rest !== undefined ? !COMMENT_PATH.test(rest) && !pull && !open : !open)
     return;
   let candidates = [undefined];
   if (match?.[1] === "{owner}")
@@ -22659,7 +22885,7 @@ async function api4(args, cmd, env, local, xargs) {
     ...fields.filter((f) => marked(f.key) || BODY_KEY.test(f.key)).map((f) => f.text),
     ...await Promise.all(inputs.map((i) => bodyOf2(i, env)))
   ];
-  return judge9(`gh api ${path.replaceAll(UNKNOWN, "*").replaceAll(READ, "*")}`, decide2(candidates), bodies, env);
+  return (pull ? order : judge9)(`gh api ${path.replaceAll(UNKNOWN, "*").replaceAll(READ, "*")}`, decide2(candidates), bodies, env);
 }
 async function bodyOf2(payload, env) {
   const text = await resolveText(payload, env);
@@ -22723,6 +22949,19 @@ async function judge9(what, target, bodies, env, fix = READABLE2) {
   if (hidden) {
     return refuse17(what, target, `the hook cannot read its text before the command runs (it comes from ${hidden.unknown})`, fix);
   }
+}
+var ORDER = "Start the body with `## TL;DR`, move every measurement, table and before/after under `## Evidence`, then run the command again.";
+async function order(what, target, bodies, env) {
+  if (!target.guarded)
+    return;
+  const texts = (await Promise.all(bodies.map((b) => resolveText(b, env)))).filter((t) => t.unknown || t.value.trim());
+  const why = (detail, fix) => `no-release-comment hook refused ${what} on ${target.label}: ${detail}. On a guarded owner's repos a pull request body opens with \`## TL;DR\` and keeps the pr skill's template order, with every measurement under \`## Evidence\`, whatever a brief says. ${fix}`;
+  const hidden = texts.find((t) => t.unknown);
+  if (hidden) {
+    return why(`the hook cannot read its body before the command runs (it comes from ${hidden.unknown})`, READABLE2);
+  }
+  if (texts.some((t) => !tldrFirst(t.value)))
+    return why("its body does not open with `## TL;DR`", ORDER);
 }
 function mcp4(tool, input) {
   const what = tool.replace(/^mcp__/, "");
