@@ -762,3 +762,87 @@ describe("the unused-space approvals log", () => {
     expect(await bash(command)).toBeUndefined()
   })
 })
+
+// roster.ts reports a refused write on stderr and exits 2, so a call that discards stderr hides it
+describe("a roster.ts call that discards its stderr is refused", () => {
+  const SET = "bun scripts/roster.ts set w pr=7"
+  const T = "scripts/roster.ts set w pr=7 2>/dev/null"
+  test.each([
+    `${SET} 2>/dev/null`,
+    `${SET} 2> /dev/null`,
+    `${SET} 2>>/dev/null`,
+    `${SET} &>/dev/null`,
+    `${SET} &>>/dev/null`,
+    `${SET} >/dev/null 2>&1`,
+    `${SET} 2>&-`,
+    `${SET} >&/dev/null`,
+    `${SET} >|/dev/null 2>&1`,
+    `${SET} 2>|/dev/null`,
+    "~/.playground/ops/run-slot.sh w -- ./scripts/roster.ts set w pr=7 2>/dev/null",
+    `bun "\${PLAYGROUND_REPO:?}/scripts/roster.ts" set w pr=7 2>/dev/null; echo next`,
+    `~/.playground/ops/run-slot.sh w -- ${SET} 2>/dev/null`,
+    `bun scripts/roster.ts get w 2>/dev/null`,
+    `bun scripts/roster.ts report w text 2>/dev/null`,
+    `bun scripts/roster.ts assign w t u 2>/dev/null`,
+    `bun scripts/roster.ts backlog text 2>/dev/null`,
+    `bun scripts/roster.ts backlog-done 0 9 &>/dev/null`,
+    `bun scripts/roster.ts backfill >/dev/null 2>&1`,
+    `bun scripts/roster.ts $SUB w pr=7 2>/dev/null`,
+    "bun scripts/roster.ts 2>/dev/null",
+    "bun scripts/roster.ts -h 2>/dev/null",
+    "bun scripts/roster.ts '' 2>/dev/null",
+    `bun run ${T}`,
+    `bun --no-env-file ${T}`,
+    `bun --cwd /x ${T}`,
+    `~/.bun/bin/bun ${T}`,
+    `X=1 ${T}`,
+    `env X=1 ${T}`,
+    `timeout 5 ${T}`,
+    `nohup ${T}`,
+    `command ${T}`,
+    `if ! ${T}; then echo no; fi`,
+    `R=scripts/roster.ts; bun "$R" set w pr=7 2>/dev/null`,
+  ])("%s", async (command) => {
+    const reason = await bash(command)
+    expect(reason).toContain("no-roster-write hook refuses")
+    expect(reason).toContain("roster.ts reports a refused write on stderr with exit 2")
+  })
+
+  test.each([
+    SET,
+    `${SET} >/dev/null`,
+    `${SET} 1>/dev/null`,
+    `${SET} 2>&1`,
+    `${SET} 2>&1 >/dev/null`,
+    `${SET} 2>/tmp/roster-err.log`,
+    `${SET} 2>&1 | tail -3`,
+    "bun scripts/roster.ts who builder 2>/dev/null",
+    "bun scripts/roster.ts --help 2>/dev/null | head -1",
+    "bun scripts/roster.ts holders 4328 >/dev/null 2>&1",
+    'bun "${PLAYGROUND_REPO:?}/scripts/roster.ts" holders 4328 &>/dev/null',
+    "cat scripts/roster.ts 2>/dev/null",
+    "grep -n holders scripts/roster.ts 2>/dev/null",
+    "ls scripts/roster.ts 2>/dev/null",
+    "wc -l scripts/roster.ts 2>/dev/null",
+    "test -f scripts/roster.ts 2>/dev/null",
+    "echo scripts/roster.ts set 2>/dev/null",
+    "git log --oneline -- scripts/roster.ts 2>/dev/null",
+    "bun scripts/other.ts set w pr=7 2>/dev/null",
+    'bun "$PLAYGROUND_REPO/scripts/foo.ts" 2>/dev/null',
+    'node "$DIR/server.js" 2>/dev/null',
+    'for c in a b; do bun run "$c" 2>/dev/null; done',
+    "bun -e 'console.log(`$HOME`)' 2>/dev/null",
+    "node -p '`$HOME`' 2>/dev/null",
+    "cat notes.txt 2>/dev/null",
+  ])("%s runs", async (command) => {
+    expect(await bash(command)).toBeUndefined()
+  })
+})
+
+describe("a git option whose value is -- does not hide an output flag", () => {
+  test(`git log --author -- --output=roster.json`, async () => {
+    expect(await bash(`git log --author -- --output=${ROSTER}`)).toContain(
+      "no-roster-write hook refuses",
+    )
+  })
+})

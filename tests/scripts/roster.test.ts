@@ -953,6 +953,17 @@ describe("an extension item as a checker's pr (#1851)", () => {
     expect(agentOf(removed.roster, "k3v9q2-reviewer")?.prs).toEqual([pull(1)])
   })
 
+  test("a pr that is an issue URL is refused on stderr with exit 2, which no-roster-write relies on, and writes nothing", async () => {
+    const r = await run(configWith([WITH_PR]), [
+      "set",
+      "worker-greed",
+      "pr=https://github.com/acme/app/issues/9",
+    ])
+    expect(r.code).toBe(2)
+    expect(r.err).toContain("roster.ts: pr takes https://github.com/<owner>/<name>/pull/<n>")
+    expect(agentOf(r.roster, "worker-greed")?.pr).toBe(WITH_PR.pr)
+  })
+
   test("a worker's pr takes no item ref", async () => {
     const r = await run(configWith([live]), ["set", "b4n8tz-worker", `pr=${REF}`])
     expect(r.code).toBe(2)
