@@ -96,7 +96,7 @@ A branch that has merged canary pushes with a plain `git push` after `git fetch`
 
 - Never commit directly to canary (the default branch); branch first, then PR.
 - On a branch that changes code, commit the real code change first and alone, then the tests, docs and comment-only edits after it, so the pr skill's What Matters links one code-only commit, the change a reviewer reads first, in one PR and one CI run.
-- Give each `git commit`, `git merge` and `git push` a call of its own, and in a factory session run `git commit` plain, outside run-slot, since its pre-commit steps take the commit slot themselves.
+- Give each `git commit`, `git merge` and `git push` a call of its own, and in a factory session run `git commit` plain, outside run-slot, since its heavier pre-commit steps take the commit slot themselves.
 - Squash a branch with `git reset --soft $(git merge-base HEAD origin/<base>)`, never onto a base that has moved: the soft reset keeps the branch's old copies of whatever the base changed since, and the squash reverts it. Check the file list after.
 - Start a subject lower-case, and put a capitalised name in backticks after a lower-case verb (`` cover `Gated` in the gates ``), since commitlint's `subject-case` refuses a subject that opens on a capital (`Gated covers…`), whatever the name.
 - The pre-commit build prints the size table only. Refresh the graph svg manually: `bun packages/scripts/src/build-sizes.ts --graph`.
