@@ -29,7 +29,7 @@ When asked to update all packages to their latest versions, bump every range at 
 bun update --latest --recursive
 ```
 
-`--recursive` reaches the root `catalog` and every workspace, and `--latest` ignores their ranges, so it crosses majors: read each major's release notes before you accept it. The catalog entries keep their caret ([Catalog ranges](../../../docs/dependencies.md#catalog-ranges)). A version published minutes ago can fail to resolve (`No version matching`) while the registry's metadata catches up; run it again a few minutes later. Done when `package.json` and `bun.lock` hold the new versions; then run steps 1 to 4, where step 2's proof gates the whole update.
+`--recursive` reaches the root `catalog` and every workspace, and `--latest` ignores their ranges, so it crosses majors: read each major's release notes before you accept it. The catalog entries keep their caret ([Catalog ranges](../../../docs/dependencies.md#catalog-ranges)). It takes a version at least one day old, and an older one still when several came out close together ([A new version waits one day](../../../docs/dependencies.md#a-new-version-waits-one-day)). Done when `package.json` and `bun.lock` hold the new versions; then run steps 1 to 4, where step 2's proof gates the whole update.
 
 ## 1. Run
 
@@ -56,6 +56,10 @@ Fix each advisory on the highest rung that lifts the whole tree; drop a rung onl
 `bun audit fix` applies the first two rungs mechanically when a patched version exists within the ranges parents allow; `--dry-run` previews and `--latest` also crosses majors, so review what it picks before accepting. Read the advisory's affected ranges before reaching for a lower rung: the audit header lists every installed version of the package, not only the vulnerable ones. Follow with `bun dedupe` to collapse duplicate versions the tree accumulated.
 
 Then `bun i` and prove nothing broke. If a consumer's type vanished after a TypeScript bump, it may be a declaration error tsdown wrote as `any` (TS 7.1+), from a package that references another's types without listing it, so grep each workspace package's `dist/**/*.d.mts` for `: any` and diff it against the base branch's build before blaming the consumer. Done when `bun run check-types && bun run build` pass and `bun audit --audit-level moderate` reports no advisory but the ignored ones.
+
+A fix younger than one day needs its entries in `bunfig.toml` before any command above takes it in, `bun audit fix` included: one `<package>@<version>` for it, one for each per-platform package and one for any dependency as young, by the steps in [A new version waits one day](../../../docs/dependencies.md#a-new-version-waits-one-day).
+The session that added the entries takes them out in its own follow-up once the version is a day old.
+Done when `bun.lock` holds the fix and each of its per-platform packages.
 
 ## 3. Record every override and ignore
 

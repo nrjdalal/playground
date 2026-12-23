@@ -34,7 +34,7 @@ const settled = (node: Node): boolean => {
   })
 }
 
-// In bun:test an `expect(...).rejects` or `.resolves` that is neither awaited nor returned passes while checking nothing. oxlint's jest/valid-expect catches it only for a global expect, never one imported from bun:test, so this reads every test file's syntax instead.
+// In bun:test an `expect(...).rejects` or `.resolves` that is neither awaited nor returned passes while checking nothing. bun lint's jest/valid-expect catches it only for a global expect, never one imported from bun:test, so this reads every test file's syntax instead.
 const unawaited = (file: string, source: string): string[] => {
   const project = new Project({ useInMemoryFileSystem: true })
   return project

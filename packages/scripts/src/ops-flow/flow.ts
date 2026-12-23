@@ -3,7 +3,7 @@ import { join } from "node:path"
 
 import { writeAtomic } from "../write-atomic"
 
-// ops-flow: a run-slot holder over 15 min alerts the leads. Each cycle reads the process table and the run-slot holders, and queues one line for each lead in the ops outbox per hold, which the relay sends with SendMessage (ADR 0010). It signals nothing.
+// ops-flow, run as ops-tick's flow beat: a run-slot holder over 15 min alerts the leads. Each cycle reads the process table and the run-slot holders, and queues one line for each lead in the ops outbox per hold, which the relay sends with SendMessage (ADR 0010). It signals nothing.
 export const CYCLE_SECONDS = 60
 export const HOLD_MS = 15 * 60_000
 // A model-bound slot's holder mostly waits on a model, so it is judged by its own limit: a 10-run parity replay holds one for about 75 minutes (measured once).
@@ -123,7 +123,40 @@ export async function cycle(options: {
   }
 }
 
-// The heartbeat api/hono/src/lib/dashboard/ops.ts reads.
+const PS_TIMEOUT_MS = 10_000
+
+const text = async (argv: string[]) => {
+  const child = Bun.spawn(argv, {
+    env: { ...process.env, LC_ALL: "C" },
+    stderr: "ignore",
+    stdin: "ignore",
+    stdout: "pipe",
+    timeout: PS_TIMEOUT_MS,
+  })
+  const out = await new Response(child.stdout).text()
+  return { code: await child.exited, out }
+}
+
+// The process table, read with ps: the beat only reads it, never signals a pid.
+export const readProcs = async (): Promise<Proc[]> => {
+  const { code, out } = await text(["ps", "-axo", "pid=,command="])
+  if (code !== 0) throw new Error("ps could not be read")
+  return out.split("\n").flatMap((line) => {
+    const m = /^\s*(\d+)\s+(.*)$/.exec(line)
+    return m ? [{ command: m[2]!, pid: Number(m[1]) }] : []
+  })
+}
+
+const roster = join(import.meta.dir, "..", "..", "..", "..", "scripts", "roster.ts")
+
+// A lead's seat by its roster kind, as notify.sh resolves it, today's name when roster.ts cannot say.
+export const whoOfRoster = async (kind: string): Promise<string> => {
+  const { code, out } = await text([process.execPath, roster, "who", kind])
+  const name = code === 0 ? out.trim() : ""
+  return /^[a-z0-9-]+$/.test(name) ? name : LEADS[kind]!
+}
+
+// The heartbeat api/hono/src/lib/dashboard/ops.ts reads, ops/ops-flow.json, written by the flow beat each minute it runs.
 export const beat = (path: string, startedAt: Date, now: Date, lastResult: string) =>
   writeAtomic(
     path,

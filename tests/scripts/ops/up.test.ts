@@ -723,6 +723,34 @@ test("a launchd job down 3 passes in a row is told to ops once, and again only a
   expect(JSON.parse(child.stdout.toString())).toEqual([told, told])
 })
 
+// a job ops-tick runs as one of its beats has no process or unit of its own, so ops-up leaves it alone whatever its heartbeat reads: ops-tick's own launchd job is what keeps the beat alive.
+test("a job ops-tick runs as a beat is never started, reported or told as down by ops-up", () => {
+  const config = mkdtempSync(join(scratch, "tick-"))
+  const ops = join(dataOf(config), "ops")
+  mkdirSync(ops, { recursive: true })
+  writeFileSync(
+    join(ops, "jobs.json"),
+    JSON.stringify({ jobs: [{ heartbeat: "ops-flow", name: "ops-flow", tick: "flow" }] }),
+  )
+  const down = [false, "no heartbeat"]
+  const child = Bun.spawnSync(
+    ["python3", "-I", "-c", DOWN, upPy, JSON.stringify([down, down, down, down])],
+    {
+      env: {
+        CLAUDE_CONFIG_DIR: config,
+        PLAYGROUND_DATA_DIR: join(config, "playground"),
+        HOME: scratch,
+        PATH: SYS_PATH,
+        ...SYSTEMD_ENV,
+      },
+      stderr: "pipe",
+      stdout: "pipe",
+    },
+  )
+  expect(child.stderr.toString()).toBe("")
+  expect(JSON.parse(child.stdout.toString())).toEqual([])
+})
+
 // Loads up.py and runs one pass per step, the herdr job ops-h always down and started, GRACE off; a step's "last" is written to ops/ops-h.last first, "age" seconds old, as once.py's reader leaves a dead copy's line. Prints each pass's started line, then every notify.sh call.
 const LAST = `${LOAD}import os, time
 calls, said = [], []

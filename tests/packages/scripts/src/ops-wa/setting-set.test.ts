@@ -33,7 +33,6 @@ import {
   applyOwnerSetting,
   CONFIRM_MS,
   confirm as confirmOf,
-  guarded,
   holds,
   ownerResets,
   ownerSettings,
@@ -42,6 +41,7 @@ import {
   type SettingSetIo,
 } from "../../../../../packages/scripts/src/ops-wa/setting-set"
 import { type Io, runStore } from "../../../../../packages/scripts/src/playground/store"
+import { guardedSetting } from "../../../../../packages/settings/src/jobs"
 import { scopeDir } from "../../../../../packages/settings/src/rendered"
 import { ALERT, fakeSocket, jid, OWNER, SPARE, STRANGER } from "./fake-socket"
 
@@ -233,9 +233,9 @@ describe("settings set from the owner's message", () => {
   test("a guarded key asks the owner yes or no, and applies on a yes within 10 minutes", async () => {
     const o = owned()
     await keepMessage(o.dir, "own1", "reply policy: factory status only", START, OWNER)
-    expect(guarded("wa.replyPolicy")).toBe(true)
-    expect(guarded("jobs.ops-wa")).toBe(true)
-    expect(guarded("factory.repo")).toBe(false)
+    expect(guardedSetting("wa.replyPolicy")).toBe(true)
+    expect(guardedSetting("jobs.ops-wa")).toBe(true)
+    expect(guardedSetting("factory.repo")).toBe(false)
     const said = await settingSet(o.io, "own1", "wa.replyPolicy", "factory status only")
     expect(said).toContain("asked the owner on WhatsApp to confirm")
     expect(o.told).toEqual(["set wa.replyPolicy to factory status only? yes or no"])

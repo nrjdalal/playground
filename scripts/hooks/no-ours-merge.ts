@@ -145,7 +145,7 @@ const MODE = "a mode that exports every variable the line sets"
 // The fix for a call run with a switch, naming the mode when the mode alone may set it
 const without = (skip?: string) =>
   skip === MODE
-    ? "Run the same git call without the variable, and without turning that mode on, so git runs its hooks."
+    ? "Run the same git call without the variable, and without turning that mode on, so git runs its hooks. If the call sets no such mode, write the path or the branch out in place of the variable. To write text that quotes these words, use the Write or Edit tool."
     : WITHOUT
 
 // What the hooks-off exception reads beside the call: the command visited, whether its program is git itself, the line's one command (none when it holds more), the line, the call's own assignments (GIT_DIR=x git commit -n), the clock, the Inbox reader and its budget, and the setters seen earlier on the line.
