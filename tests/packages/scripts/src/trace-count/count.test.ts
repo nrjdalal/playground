@@ -24,18 +24,14 @@ import {
   tree,
 } from "../../../../../packages/scripts/src/trace-count/count"
 import { EMPTY_LIST, reposOf } from "../../../../../packages/scripts/src/trace-count/kinds"
-import { originCheckout } from "../../../../machine"
+import { stubRepos } from "../../../../machine"
 import { capital } from "../../../../session-names"
 
 const root = join(import.meta.dir, "..", "..", "..", "..", "..")
 // Built at run time, so this file's own text adds no trace to the tree's count.
 const ref = (n: number) => `#${n}`
 
-// A stub origin list, the same on every machine, so the count rows name a made-up repo, not the running checkout's, which a clone with none lacks.
-const REPOS = reposOf(
-  { schemaVersion: 1, values: {} },
-  originCheckout(mkdtempSync(join(tmpdir(), "pg-2616-origin")), "example-owner/example-repo"),
-)
+const REPOS = stubRepos()
 const OLD = ["light", "kid"].join("")
 const OLD_NAME = { builder: OLD, dispatcher: ["light", "man"].join("") }
 const OLD_SKILL = ["light", "review"].join("")
@@ -685,8 +681,4 @@ describe("the pull request's list gate", () => {
     ])
     expect(listKindsIn("plain words", LIST)).toEqual([])
   })
-})
-
-test("the repo list its origin rows read names the stub repo, so a clone with no origin still checks them", () => {
-  expect(REPOS.public).toEqual(["example-owner/example-repo"])
 })

@@ -177,7 +177,7 @@ const gh = (head: string, aheadBy: string) => {
           ],
         }),
       )
-    if (joined.includes("/actions/variables/SHIP_MARKER"))
+    if (joined.includes("/actions/variables/"))
       return { code: 1, stderr: "gh: Not Found (HTTP 404)", stdout: "" }
     if (joined.includes("/files")) return ok("extra.ts\n")
     if (joined.includes("/comments"))
@@ -190,7 +190,8 @@ const gh = (head: string, aheadBy: string) => {
       )
     if (joined.includes("/compare/")) return ok(aheadBy)
     if (joined.startsWith("api graphql")) return ok(reviewedAnswer())
-    if (joined.startsWith("pr view") && joined.includes("--json body")) return ok("Closes #360")
+    if (joined.startsWith("pr view") && joined.includes("--json body,title"))
+      return ok(JSON.stringify({ body: "Closes #360", title: "feat(PG-360): x" }))
     if (joined.startsWith("pr merge")) return ok("")
     if (joined.startsWith("pr view") && joined.includes("mergeCommit"))
       return ok(JSON.stringify({ mergeCommit: { oid: "abc1234def" }, state: "MERGED" }))

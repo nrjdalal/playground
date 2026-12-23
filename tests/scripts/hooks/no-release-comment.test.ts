@@ -42,6 +42,35 @@ beforeAll(async () => {
   for (const dir of [guarded, other]) {
     await Bun.write(join(dir, "table-first.md"), TABLE_FIRST)
     await Bun.write(join(dir, "tldr.md"), TLDR_FIRST)
+    const mutation = (body: string) =>
+      `mutation($b: String) { updatePullRequest(input: {pullRequestId: "X", body: ${body}}) { clientMutationId } }`
+    await Bun.write(
+      join(dir, "gql-variable-table.json"),
+      JSON.stringify({ query: mutation("$b"), variables: { b: "| Before | After |" } }),
+    )
+    await Bun.write(
+      join(dir, "gql-variable-tldr.json"),
+      JSON.stringify({ query: mutation("$b"), variables: { b: "## TL;DR\n\n- Faster." } }),
+    )
+    await Bun.write(
+      join(dir, "gql-inline-table.json"),
+      JSON.stringify({ query: mutation('"| Before | After |"') }),
+    )
+    await Bun.write(
+      join(dir, "gql-inline-tldr.json"),
+      JSON.stringify({ query: mutation('"## TL;DR\\n\\n- Faster."') }),
+    )
+    await Bun.write(
+      join(dir, "input-table.json"),
+      JSON.stringify({ body: "| Before | After |", pullRequestId: "X" }),
+    )
+    await Bun.write(
+      join(dir, "input-tldr.json"),
+      JSON.stringify({ body: "## TL;DR\n\n- Faster.", pullRequestId: "X" }),
+    )
+    await Bun.write(join(dir, "tldr-clean.md"), "## TL;DR\n\n- Faster.\n")
+    await Bun.write(join(dir, "table-first.json"), JSON.stringify({ body: TABLE_FIRST }))
+    await Bun.write(join(dir, "tldr.json"), JSON.stringify({ body: TLDR_FIRST }))
   }
 })
 
@@ -354,6 +383,241 @@ describe("a pull request body on a guarded owner's repo opens with ## TL;DR", ()
     ["gh api read of a pull", "gh api repos/qmarsh/demo/pulls/12", "other"],
   ] as const)("%s passes", async (_, command, dir) => {
     expect(await bash(command, where(dir))).toBeUndefined()
+  })
+})
+
+describe("every route that sets a pull request's body keeps the ## TL;DR check", () => {
+  const TABLE = "| Before | After |"
+  const TLDR = "## TL;DR\\n\\n- Faster."
+  const refused = [
+    ["a GraphQL body in a --input file, inline", "gh api graphql --input gql-inline-table.json"],
+    [
+      "a GraphQL body in a --input file, as a variable",
+      "gh api graphql --input gql-variable-table.json",
+    ],
+    [
+      "a GraphQL body under another variable's name",
+      "gh api graphql -f query='mutation($b: String) { updatePullRequest(input: {pullRequestId: \"X\", body: $b}) { clientMutationId } }' -F b=@table-first.md",
+    ],
+    [
+      "a GraphQL block string body",
+      'gh api graphql -f query=\'mutation { updatePullRequest(input: {pullRequestId: "X", body: """| Before |"""}) { clientMutationId } }\'',
+    ],
+    [
+      "a GraphQL body with a space before its colon",
+      'gh api graphql -f query=\'mutation { updatePullRequest(input: {pullRequestId: "X", body : "| Before |"}) { clientMutationId } }\'',
+    ],
+    [
+      "a GraphQL input object variable",
+      "gh api graphql -f query='mutation($i: UpdatePullRequestInput!) { updatePullRequest(input: $i) { clientMutationId } }' -F i=@input-table.json",
+    ],
+    [
+      "a GraphQL body variable nothing sets",
+      "gh api graphql -f query='mutation($b: String) { updatePullRequest(input: {pullRequestId: \"X\", body: $b}) { clientMutationId } }'",
+    ],
+    [
+      "the GraphQL create mutation",
+      'gh api graphql -f query=\'mutation { createPullRequest(input: {repositoryId: "R", baseRefName: "a", headRefName: "b", title: "t", body: "| Before |"}) { clientMutationId } }\'',
+    ],
+    [
+      "the GraphQL revert mutation",
+      'gh api graphql -f query=\'mutation { revertPullRequest(input: {pullRequestId: "X", title: "t", body: "| Before |"}) { clientMutationId } }\'',
+    ],
+    ["gh pr revert", "gh pr revert 12 --body-file table-first.md"],
+    [
+      "curl creating a pull",
+      'curl -X POST https://api.github.com/repos/qmarsh/demo/pulls -d \'{"title":"t","body":"| Before |"}\'',
+    ],
+    [
+      "a JSON body on the pulls update route",
+      "gh api -X PATCH repos/qmarsh/demo/pulls/12 --input table-first.json",
+    ],
+    [
+      "a JSON body on stdin of the pulls update route",
+      'gh api -X PATCH repos/qmarsh/demo/pulls/12 --input - <<\'EOF\'\n{"body": "| Before | After |"}\nEOF',
+    ],
+    [
+      "a pull number in a variable",
+      "N=12; gh api -X PATCH repos/qmarsh/demo/pulls/$N -F body=@table-first.md",
+    ],
+    [
+      "a pull number in a loop variable",
+      "for n in 1 2; do gh api -X PATCH repos/qmarsh/demo/pulls/$n -F body=@table-first.md; done",
+    ],
+    [
+      "the GraphQL update mutation, inline",
+      `gh api graphql -f query='mutation { updatePullRequest(input: {pullRequestId: "X", body: "${TABLE}"}) { clientMutationId } }'`,
+    ],
+    [
+      "the GraphQL update mutation, a body variable",
+      "gh api graphql -f query='mutation($body: String) { updatePullRequest(input: {pullRequestId: \"X\", body: $body}) { clientMutationId } }' -F body=@table-first.md",
+    ],
+    [
+      "a GraphQL body after a comma",
+      'gh api graphql -f query=\'mutation($b: String, $input: UpdatePullRequestInput!) { updatePullRequest(input: {pullRequestId: "X", body:, "| Before |"}) { clientMutationId } }\'',
+    ],
+    [
+      "a GraphQL body after a comment",
+      'gh api graphql -f query=\'mutation($b: String, $input: UpdatePullRequestInput!) { updatePullRequest(input: {pullRequestId: "X", body: #c\n "| Before |"}) { clientMutationId } }\'',
+    ],
+    [
+      "a GraphQL body key before a comment",
+      'gh api graphql -f query=\'mutation($b: String, $input: UpdatePullRequestInput!) { updatePullRequest(input: {pullRequestId: "X", body #c\n : "| Before |"}) { clientMutationId } }\'',
+    ],
+    [
+      "a GraphQL input variable after a comment",
+      "gh api graphql -f query='mutation($b: String, $input: UpdatePullRequestInput!) { updatePullRequest(input: #c\n $input) { clientMutationId } }' -F 'input[body]=@table-first.md'",
+    ],
+    [
+      "a GraphQL variable with a space after the dollar",
+      "gh api graphql -f query='mutation($b: String, $input: UpdatePullRequestInput!) { updatePullRequest(input: {pullRequestId: \"X\", body: $ b}) { clientMutationId } }' -F b=@table-first.md",
+    ],
+    [
+      "the last -X wins on a curl",
+      'curl -X GET -X PATCH https://api.github.com/repos/qmarsh/demo/pulls/12 -d \'{"body":"| Before |"}\'',
+    ],
+    [
+      "a GraphQL body variable holding JSON with no body key",
+      'gh api graphql -f query=\'mutation($b: String, $input: UpdatePullRequestInput!) { updatePullRequest(input: {pullRequestId: "X", body: $b}) { clientMutationId } }\' -f b=\'{"x":"| Before |"}\'',
+    ],
+    [
+      "curl on the pulls update route",
+      `curl -X PATCH https://api.github.com/repos/qmarsh/demo/pulls/12 -d '{"body":"${TABLE}"}'`,
+    ],
+  ] as const
+  const passing = [
+    ["a GraphQL body in a --input file, inline", "gh api graphql --input gql-inline-tldr.json"],
+    [
+      "a GraphQL body in a --input file, as a variable",
+      "gh api graphql --input gql-variable-tldr.json",
+    ],
+    [
+      "a GraphQL body under another variable's name",
+      "gh api graphql -f query='mutation($b: String) { updatePullRequest(input: {pullRequestId: \"X\", body: $b}) { clientMutationId } }' -F b=@tldr-clean.md",
+    ],
+    [
+      "a GraphQL block string body",
+      'gh api graphql -f query=\'mutation { updatePullRequest(input: {pullRequestId: "X", body: """## TL;DR\n\n- Faster."""}) { clientMutationId } }\'',
+    ],
+    [
+      "a GraphQL input object variable",
+      "gh api graphql -f query='mutation($i: UpdatePullRequestInput!) { updatePullRequest(input: $i) { clientMutationId } }' -F i=@input-tldr.json",
+    ],
+    [
+      "the GraphQL create mutation",
+      'gh api graphql -f query=\'mutation { createPullRequest(input: {repositoryId: "R", baseRefName: "a", headRefName: "b", title: "t", body: "## TL;DR"}) { clientMutationId } }\'',
+    ],
+    ["gh pr revert", "gh pr revert 12 --body-file tldr-clean.md"],
+    ["gh pr revert with no body", "gh pr revert 12"],
+    [
+      "a curl -G read with a query",
+      "curl -G https://api.github.com/repos/qmarsh/demo/pulls -d state=open",
+    ],
+    [
+      "a curl --get read with a url-encoded query",
+      "curl --get --data-urlencode 'state=open' https://api.github.com/repos/qmarsh/demo/pulls",
+    ],
+    ["a curl -X HEAD of a pull", "curl -X HEAD https://api.github.com/repos/qmarsh/demo/pulls/12"],
+    [
+      "a JSON body on the pulls update route",
+      "gh api -X PATCH repos/qmarsh/demo/pulls/12 --input tldr.json",
+    ],
+    [
+      "a JSON body on stdin of the pulls update route",
+      'gh api -X PATCH repos/qmarsh/demo/pulls/12 --input - <<\'EOF\'\n{"body": "## TL;DR\\n\\n- Faster."}\nEOF',
+    ],
+    [
+      "a pull number in a variable",
+      "N=12; gh api -X PATCH repos/qmarsh/demo/pulls/$N -F body=@tldr-clean.md",
+    ],
+    [
+      "a pull number in a loop variable",
+      "for n in 1 2; do gh api -X PATCH repos/qmarsh/demo/pulls/$n -F body=@tldr-clean.md; done",
+    ],
+    [
+      "the GraphQL update mutation, inline",
+      `gh api graphql -f query='mutation { updatePullRequest(input: {pullRequestId: "X", body: "${TLDR}"}) { clientMutationId } }'`,
+    ],
+    [
+      "the GraphQL update mutation, a body variable",
+      "gh api graphql -f query='mutation($body: String) { updatePullRequest(input: {pullRequestId: \"X\", body: $body}) { clientMutationId } }' -F body=@tldr.md",
+    ],
+    [
+      "curl on the pulls update route",
+      `curl -X PATCH https://api.github.com/repos/qmarsh/demo/pulls/12 -d '{"body":"${TLDR}"}'`,
+    ],
+    [
+      "a curl read of a pull",
+      "curl -H 'Accept: application/json' https://api.github.com/repos/qmarsh/demo/pulls/12",
+    ],
+    [
+      "a curl PATCH with headers and a titled body",
+      `curl -X PATCH -H 'Accept: application/json' https://api.github.com/repos/qmarsh/demo/pulls/12 -d '{"body":"${TLDR}"}'`,
+    ],
+    [
+      "curl on the issue route is not read",
+      'curl -X PATCH https://api.github.com/repos/qmarsh/demo/issues/12 -d \'{"body":"| Before |"}\'',
+    ],
+    [
+      "the issue edit route is not read",
+      "gh api -X PATCH repos/qmarsh/demo/issues/12 -F body=@table-first.md",
+    ],
+    ["gh issue edit is not read", "gh issue edit 12 --body-file table-first.md"],
+    [
+      "a JSON body on the issue edit route is not read",
+      "gh api -X PATCH repos/qmarsh/demo/issues/12 --input table-first.json",
+    ],
+    [
+      "a GraphQL input object set by nested fields, good body",
+      "gh api graphql -f query='mutation($b: String, $input: UpdatePullRequestInput!) { updatePullRequest(input: $input) { clientMutationId } }' -F 'input[body]=@tldr-clean.md'",
+    ],
+    [
+      "a GraphQL input object set by nested fields, title only",
+      "gh api graphql -f query='mutation($b: String, $input: UpdatePullRequestInput!) { updatePullRequest(input: $input) { clientMutationId } }' -F 'input[title]=t'",
+    ],
+    [
+      "a GraphQL block string indented under a heading",
+      'gh api graphql -f query=\'mutation($b: String, $input: UpdatePullRequestInput!) { updatePullRequest(input: {pullRequestId: "X", body: """\n    ## TL;DR\n\n    - Faster.\n    """}) { clientMutationId } }\'',
+    ],
+    [
+      "the GraphQL revert mutation",
+      'gh api graphql -f query=\'mutation { revertPullRequest(input: {pullRequestId: "X", title: "t", body: "## TL;DR\\n\\n- Faster."}) { clientMutationId } }\'',
+    ],
+    [
+      "curl creating a pull",
+      `curl -X POST https://api.github.com/repos/qmarsh/demo/pulls -d '{"title":"t","body":"${TLDR}"}'`,
+    ],
+    [
+      "a variable repository on a good body that holds the word",
+      "R=demo; gh api -X PATCH repos/qmarsh/$R/pulls/12 -F body=@tldr.md",
+    ],
+    [
+      "a variable owner and repository on a good body that holds the word",
+      "O=qmarsh; R=demo; gh api -X PATCH repos/$O/$R/pulls/12 -F body=@tldr.md",
+    ],
+    [
+      "a GraphQL comment whose text names a pull request mutation",
+      `gh api graphql -f query='mutation { addComment(input: {subjectId: "X", body: "see updatePullRequest"}) { clientMutationId } }'`,
+    ],
+    [
+      "a variable pull number with no body",
+      "N=12; gh api -X PATCH repos/qmarsh/demo/pulls/$N -f state=closed",
+    ],
+    [
+      "a GraphQL update with no body",
+      `gh api graphql -f query='mutation { updatePullRequest(input: {pullRequestId: "X", title: "t"}) { clientMutationId } }'`,
+    ],
+  ] as const
+  test.each(refused)("%s is refused", async (_, command) => {
+    const reason = await bash(command)
+    expect(reason).toContain("## TL;DR")
+  })
+  test.each(passing)("%s passes", async (_, command) => {
+    expect(await bash(command)).toBeUndefined()
+  })
+  test("the word check stays on a pull number in a variable", async () => {
+    const reason = await bash("N=12; gh api -X PATCH repos/qmarsh/demo/pulls/$N -F body=@notes.md")
+    expect(reason).toContain('contains "release"')
   })
 })
 
@@ -796,6 +1060,30 @@ describe("curl to the GitHub API", () => {
   })
 })
 
+describe("GitHub MCP pull request bodies", () => {
+  const call = (tool: string, body?: string) =>
+    mcp(`mcp__github-shared__${tool}`, { body, owner: "qmarsh", repo: "demo", title: "t" })
+
+  test.each(["create_pull_request", "update_pull_request"])(
+    "refuses %s with a body not opening with ## TL;DR",
+    async (tool) => {
+      const reason = await call(tool, "| Before | After |")
+      expect(reason).toContain(`refused github-shared__${tool} on qmarsh/demo`)
+      expect(reason).toContain("## TL;DR")
+    },
+  )
+
+  test.each(["create_pull_request", "update_pull_request"])(
+    "passes %s with a body opening with ## TL;DR that holds the word, and with no body",
+    async (tool) => {
+      expect(
+        await call(tool, "## TL;DR\n\n- Faster, and its release notes say so."),
+      ).toBeUndefined()
+      expect(await call(tool)).toBeUndefined()
+    },
+  )
+})
+
 describe("GitHub MCP comments", () => {
   const tools = [
     "add_comment_to_pending_review",
@@ -914,12 +1202,14 @@ describe("as Claude Code runs it", () => {
     return found
   }
 
-  test("the matcher takes every GitHub MCP comment tool, and nothing else, Bash reaching it through guards", async () => {
+  test("the matcher takes every GitHub MCP comment and pull request body tool, and nothing else, Bash reaching it through guards", async () => {
     const matcher = new RegExp((await entry()).matcher)
     for (const tool of [
       "mcp__github-shared__add_comment_to_pending_review",
       "mcp__github-shared__add_issue_comment",
       "mcp__github-shared__add_reply_to_pull_request_comment",
+      "mcp__github-shared__create_pull_request",
+      "mcp__github-shared__update_pull_request",
       "mcp__github-shared__pull_request_review_write",
       "mcp__github-shared__update_issue_comment",
       "mcp__github__add_issue_comment",
@@ -932,6 +1222,8 @@ describe("as Claude Code runs it", () => {
       "Read",
       "BashOutput",
       "mcp__github-shared__issue_read",
+      "mcp__github-shared__create_pull_request_with_copilot",
+      "mcp__github-shared__update_pull_request_branch",
       "mcp__slack-shared__chat_post_message",
     ]) {
       expect(matcher.test(tool)).toBe(false)
