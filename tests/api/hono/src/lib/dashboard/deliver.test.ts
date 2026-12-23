@@ -1037,6 +1037,7 @@ const ROOT = join(import.meta.dir, "../../../../../..")
 const DELIVER = "api/hono/src/lib/dashboard/deliver.ts"
 const CALLERS = [
   "api/hono/src/bin/dashboard-ask.ts",
+  "api/hono/src/lib/dashboard/update-now.ts",
   "api/hono/src/local.ts",
   "api/hono/src/routers/dashboard.ts",
   "api/hono/src/routers/inbox.ts",
@@ -1062,7 +1063,7 @@ const deliverCallers = (files: Record<string, string>): string[] =>
     .map(([path]) => path)
 
 describe("who calls deliver()", () => {
-  test("only the composer's route, the inbox's, its answer and its Reply, ask whatsapp, and the owner's Approve answer sent after an API restart cut its root run off", async () => {
+  test("only the composer's route, the inbox's, its answer and its Reply, ask whatsapp, Update now, and the owner's Approve answer sent after an API restart cut its root run off", async () => {
     const listed = Bun.spawnSync(
       ["git", "ls-files", "--cached", "--others", "--exclude-standard"],
       {
