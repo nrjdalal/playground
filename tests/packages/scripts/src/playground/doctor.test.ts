@@ -19,7 +19,7 @@ import {
   chromeDir,
   dataCheck,
   forPeer,
-  ghLoginCheck,
+  ghLoginChecks,
   herdrCheck,
   jobChecks,
   launchdChecks,
@@ -292,14 +292,48 @@ describe("jobLoaded", () => {
   })
 })
 
-test("ghLoginCheck says when gh's login lies in the keyring, is ok on its own file, and gives no line without either", () => {
-  expect(ghLoginCheck("default")).toEqual([
-    { detail: expect.stringContaining("a restart locks"), name: "gh login", status: "optional" },
-  ])
-  expect(ghLoginCheck("/home/me/.config/gh/hosts.yml")).toEqual([
-    { detail: "/home/me/.config/gh/hosts.yml", name: "gh login", status: "ok" },
-  ])
-  for (const none of ["GH_TOKEN", null]) expect(ghLoginCheck(none)).toEqual([])
+// a made-up gh first on PATH, which names the login of the config folder it is given
+test("ghLoginChecks names which of gh's own login and the reviewers' lies in the keyring, and gives no line for one that is not set up", () => {
+  const data = mkdtempSync(join(tmpdir(), "gh-logins-"))
+  const reviewer = join(data, "gh-reviewer")
+  const path = process.env.PATH
+  const answer = (main: string, second: string) => {
+    const hosts = (source: string) =>
+      JSON.stringify({ hosts: { "github.com": [{ active: true, tokenSource: source }] } })
+    writeFileSync(
+      join(data, "gh"),
+      `#!/bin/sh\n[ "$GH_CONFIG_DIR" = "${reviewer}" ] && echo '${hosts(second)}' || echo '${hosts(main)}'\n`,
+      { mode: 0o755 },
+    )
+  }
+  const kept = (name: string) => ({
+    detail: expect.stringContaining("a restart locks"),
+    name,
+    status: "optional" as const,
+  })
+  try {
+    process.env.PATH = `${data}:${path}`
+    answer("default", "default")
+    expect(ghLoginChecks(data)).toEqual([kept("gh login storage")])
+    mkdirSync(reviewer)
+    writeFileSync(join(reviewer, "hosts.yml"), "github.com:\n")
+    expect(ghLoginChecks(data)).toEqual([
+      kept("gh login storage"),
+      kept("gh reviewer login storage"),
+    ])
+    answer("/home/me/.config/gh/hosts.yml", "default")
+    expect(ghLoginChecks(data)).toEqual([
+      { detail: "/home/me/.config/gh/hosts.yml", name: "gh login storage", status: "ok" },
+      kept("gh reviewer login storage"),
+    ])
+    answer("GH_TOKEN", join(reviewer, "hosts.yml"))
+    expect(ghLoginChecks(data)).toEqual([
+      { detail: join(reviewer, "hosts.yml"), name: "gh reviewer login storage", status: "ok" },
+    ])
+  } finally {
+    process.env.PATH = path
+    rmSync(data, { recursive: true })
+  }
 })
 
 // #2314: the linger row names the command that turns it on for this uid, and stays optional, so doctor still passes while it is off

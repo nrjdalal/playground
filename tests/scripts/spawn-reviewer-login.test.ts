@@ -67,4 +67,15 @@ describe("a checker's gh login", () => {
     expect(r.code).toBe(1)
     expect(r.err).toContain("gh-reviewer")
   })
+
+  test("the refusal's command keeps the login in its file on Linux, whose keyring a restart locks, and in the Keychain on a Mac", async () => {
+    for (const [system, command] of [
+      ["LINUX_GETCONF", "gh auth login --insecure-storage, or empty"],
+      ["FAKE_MAC", "gh auth login, or empty"],
+    ] as const) {
+      const r = await review(pull("acme/app"), SETTINGS, () => {}, { [system]: "1" })
+      expect(r.code).toBe(1)
+      expect(r.err).toContain(command)
+    }
+  })
 })

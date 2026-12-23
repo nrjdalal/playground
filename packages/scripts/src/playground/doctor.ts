@@ -457,28 +457,39 @@ export const lingerCheck = (linger: string | null, uid: number): Check =>
     "keeps the ops jobs running with no one logged in",
   )
 
-// Pure: where gh keeps its login (ghLoginSource), optional in the keyring, which a restart leaves locked; no line for a login it names nowhere, or a token from a variable.
-export const ghLoginCheck = (source: string | null): Check[] => {
-  if (source === "default")
-    return [
-      {
-        detail:
-          "in the login keyring, which a restart locks until you sign in at the desktop, so gh and the ops jobs read no GitHub until then",
-        name: "gh login",
-        status: "optional",
-      },
-    ]
-  return source?.startsWith("/") ? [{ detail: source, name: "gh login", status: "ok" }] : []
-}
-
-const readGhLogin = (): string | null => {
+// Where gh keeps the login of a config folder, gh's own by default, or null when it names none.
+const readGhLogin = (folder?: string): string | null => {
   try {
-    return ghLoginSource(
-      Bun.spawnSync(GH_LOGIN, { stderr: "ignore", timeout: 10_000 }).stdout.toString(),
-    )
+    const env = folder ? { ...process.env, GH_CONFIG_DIR: folder } : process.env
+    const run = Bun.spawnSync(GH_LOGIN, { env, stderr: "ignore", timeout: 10_000 })
+    return ghLoginSource(run.stdout.toString())
   } catch {
     return null
   }
+}
+
+// Where gh keeps its own login, and the reviewers' once the data folder holds one (spawn.sh): optional in the keyring, which a restart leaves locked; no line for a login gh names nowhere, or a token from a variable.
+export const ghLoginChecks = (data: string): Check[] => {
+  const reviewer = join(data, "gh-reviewer")
+  const row = (name: string, source: string | null): Check[] =>
+    source === "default"
+      ? [
+          {
+            detail:
+              "in the login keyring, which a restart locks until you sign in at the desktop, so gh reads no GitHub with it until then",
+            name,
+            status: "optional",
+          },
+        ]
+      : source?.startsWith("/")
+        ? [{ detail: source, name, status: "ok" }]
+        : []
+  return [
+    ...row("gh login storage", readGhLogin()),
+    ...(existsSync(join(reviewer, "hosts.yml"))
+      ? row("gh reviewer login storage", readGhLogin(reviewer))
+      : []),
+  ]
 }
 
 const readLinger = (uid: number): string | null => {
@@ -524,7 +535,7 @@ export const peerOf = async (
   }
 }
 
-// Every check on this machine, whatever its role: the tools, the data folder, the pinned herdr, the links into the checkout, the release it is at, on macOS portless's proxy service, on Linux arm64 the test browser, on Linux the browsers' trust of portless's CA, the jobs launchd, or on Linux systemd, should hold, on Linux where gh keeps its login and linger, each peer's needs (peer-check.ts), and the tunnel's state while its job is on.
+// Every check on this machine, whatever its role: the tools, the data folder, the pinned herdr, the links into the checkout, the release it is at, on macOS portless's proxy service, on Linux arm64 the test browser, on Linux the browsers' trust of portless's CA, the jobs launchd, or on Linux systemd, should hold, on Linux where gh keeps its logins and linger, each peer's needs (peer-check.ts), and the tunnel's state while its job is on.
 const everyCheck = async (repo: string, home: string, data: string): Promise<Check[]> => [
   ...tools(),
   dataCheck(data, existsSync),
@@ -546,10 +557,7 @@ const everyCheck = async (repo: string, home: string, data: string): Promise<Che
     ? await launchdChecks(data, jobLoaded(process.platform))
     : []),
   ...(process.platform === "linux"
-    ? [
-        ...ghLoginCheck(readGhLogin()),
-        lingerCheck(readLinger(process.getuid!()), process.getuid!()),
-      ]
+    ? [...ghLoginChecks(data), lingerCheck(readLinger(process.getuid!()), process.getuid!())]
     : []),
   ...(await peerOf(repo, data)),
   ...tunnelOfData(data),
