@@ -109,8 +109,8 @@ playground add [--kind worker|runner] [<name>] [--title "<title>"] [--brief <fil
                       start a worker (or a runner) through spawn.sh, under the name given or one bun run name picks, on handoffs/new-worker.md by default, a worker in a worktree of its own it cuts first, <main checkout>/.claude/worktrees/<name> on a new branch <name> from origin's canary, with its .env; a worker needs --title, a plain title of up to 40 characters, and a runner takes its name and no --title; --account names the Claude login, which a worker needs while usage.accounts lists a Claude account
 playground add --dispatcher --backend glm
                       start a second dispatcher on GLM
-playground alerts-wait <name>
-                      for a manager's background task, or a session on another machine's: wait for the next outbox line addressed to <name>, a stuck alert first, else any job's line such as a heads-up or a playground send from the other machine, led by [ops-peer] and its sender's name, print it and exit, so it wakes without waiting on the relay
+playground alerts-wait <name> [--quiet <pattern>]
+                      for a manager's background task, or a session on another machine's: wait for the next outbox line addressed to <name>, a stuck alert first, else any job's line such as a heads-up or a playground send from the other machine, led by [ops-peer] and its sender's name, print it and exit, so it wakes without waiting on the relay; --quiet <pattern> logs each line it matches to ops/log/alerts-quiet.log and waits on, but never a line a manager must act on
 playground ci-wait <pr> [--repo <owner/name>]
                       wait on a PR's CI, as a background task: poll its head over REST every 5 minutes until the two required checks (Audit, Lint, and Build and test) exist there and have concluded, then print each conclusion and exit 0 when all passed, else 1; a required check whose workflow (auto-check-build, auto-test) the repo lacks is skipped with a line naming it, and a repo with neither exits 1; a rate limit waits for its reset, a head that moves is waited on afresh, a check whose workflow run ended without creating it exits 1 with its rerun, a PR that conflicts with its base exits 1 at once naming the merge it needs (no CI runs on one), and a PR or repo GitHub does not know, or a refused login, exits 2; --repo is the factory's own repo when left out
 playground owner-run ext-init|ext-sync [--on <peer>]
@@ -267,9 +267,9 @@ export const extraWordRefusal = ([command, ...rest]: string[]): string | null =>
   if (command === "sweep")
     return rest.length === 1 ? null : "usage: playground sweep <lead> (builder or ops)"
   if (command === "alerts-wait")
-    return rest.length === 1
+    return rest.length === 1 || (rest.length === 3 && rest[1] === "--quiet")
       ? null
-      : "usage: playground alerts-wait <name> (your own session's name)"
+      : "usage: playground alerts-wait <name> [--quiet <pattern>] (your own session's name)"
   if (command === "owner-run")
     return rest.length === 1 || (rest.length === 3 && rest[1] === "--on")
       ? null

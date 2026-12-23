@@ -378,6 +378,12 @@ const update = (to?: string): Promise<number> =>
         join(dashboardCheckout(REPO) ?? REPO, ".env"),
         sha,
         cloneOf(mainCheckout(REPO), homedir()),
+        {
+          keep: {
+            file: join(dataDir(), "ops", "peer-sync.json"),
+            send: async (text) => (await import("../ops-job/job")).sendAs("peer-sync")("ops", text),
+          },
+        },
       )
     },
   )
@@ -468,10 +474,34 @@ const picker = async (args: string[]): Promise<number> => {
   return code
 }
 
-// playground alerts-wait: blocks until the next outbox line for a manager, a stuck session's alert, the relay watch's late-stop line or any job's line addressed to it (alerts-wait.ts), then prints it.
-const alertsWaitFor = async (name: string): Promise<number> => {
+// playground alerts-wait <name> [--quiet <pattern>]: blocks until the next outbox line for a manager, a stuck session's alert, the relay watch's late-stop line or any job's line addressed to it (alerts-wait.ts), then prints it; a line the pattern matches goes to ops/log/alerts-quiet.log and the wait goes on, unless it is on the must-wake list, which a pattern matching one is refused for (must-wake.ts).
+const alertsWaitFor = async ([name, ...flags]: string[]): Promise<number> => {
   const { alertsWait } = await import("./alerts-wait")
-  console.log(await alertsWait(name, join(dataDir(), "ops", "outbox")))
+  const { quietRefusal } = await import("../must-wake")
+  let quiet: RegExp | undefined
+  if (flags[0] === "--quiet") {
+    try {
+      quiet = new RegExp(flags[1] ?? "")
+    } catch {
+      console.error(`playground: --quiet ${flags[1]} is not a pattern`)
+      return 2
+    }
+    if (!flags[1]) {
+      console.error("playground: --quiet takes a pattern")
+      return 2
+    }
+    const line = quietRefusal(quiet)
+    if (line) {
+      console.error(
+        `playground: --quiet ${flags[1]} would silence a line a manager must act on: ${line}`,
+      )
+      return 2
+    }
+  } else if (flags.length) {
+    console.error(`playground: alerts-wait takes only --quiet <pattern>, not ${flags.join(" ")}`)
+    return 2
+  }
+  console.log(await alertsWait(name!, join(dataDir(), "ops", "outbox"), 1000, new Date(), quiet))
   return 0
 }
 
@@ -599,7 +629,7 @@ const code =
                   : command === "picker"
                     ? await picker(rest)
                     : command === "alerts-wait"
-                      ? await alertsWaitFor(rest[0]!)
+                      ? await alertsWaitFor(rest)
                       : command === "send"
                         ? await sendTo(rest)
                         : command === "doctor"

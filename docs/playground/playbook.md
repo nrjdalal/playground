@@ -96,6 +96,7 @@ Each night at 3:00 am, ops-tick's nightly clean removes what no merge's cleanup 
 It keeps a worktree that another worktree or a scratch folder still links into, and names the first three links.
 A reviewer's or tester's clone left half removed, its folder there with no `.git`, goes to the trash too, unless a live session holds it.
 A merged or closed PR's worktree goes to the trash whatever it holds, and one whose merge or close `playground rm` cannot confirm goes there too under the owner's standing approval, each move restorable with `playground rm --restore`.
+Each photo, voice note, video and document WhatsApp brought goes to the trash 7 days after it came; a link, a folder and any file under another name stay.
 It spaces its deletes under `playground rm`'s limit of 3 a minute, so none is refused, and leaves what does not fit in a 10-minute wait for the next night.
 It then ends each script the factory left running after its worktree was removed, one whose parent process is gone, by its own process id, so no one ends it by hand in Activity Monitor; each one is named in the same log and outbox line.
 The same night it sweeps every other repo the factory works in: each checkout directly in the code root, or in `~/<org>` for an org `ext.links` guards.
@@ -124,7 +125,7 @@ The list is its one decision: a container or unused volume over 1 GB that no rul
 Each machine keeps a record of every path the factory put on it, `machine-record.json` in the data folder, written by `playground record add` and the steps that make such a path: an Inbox root card that ran, `link-skills.sh`'s links outside the data folder, and the run folder and Postgres image the runner box's heavy runs use (`ci.sh`).
 A path the OS made, a snapd unit under `~/.config` for example, goes through `playground record known <path> --why "<who made it>"` so the nightly check skips it.
 Every night at 3:45 a check compares it with the watched places here and on each peer: the home folder's top level, `~/.bun/bin`, `~/.cache`, `~/.config`, systemd user units, `~/.local/bin`, Docker's images and containers, and the root-step folders.
-It sends ops one line a finding: a new path the record lacks (misplaced outside `paths.factoryHomes`, unrecorded inside, Finder's `.DS_Store` and Claude Code's leftover `.claude.json.tmp.<pid>.<hex>` aside), a recorded path that is gone,
+It sends ops one line a finding: a new path the record lacks (misplaced outside `paths.factoryHomes`, unrecorded inside, Finder's `.DS_Store` and Claude Code's leftover `.claude.json.tmp.<pid>.<hex>`, agent-desktop's `.agent-desktop`, zsh's `.zcompdump*` and the links in `~/.config/systemd/user`'s `.wants` folders that resolve into `/etc` or `/usr` aside), a recorded path that is gone,
 a root-only place the user cannot list and the record holds a path in (known with its reason, never unreadable, and left out where the record holds none), or one it cannot read.
 A worker spawns its own reviewer and tester, each briefed from a template it fills in, and the Dashboard nests them under it; the reviewer scores the PR through [code-review-loop](./code-review-loop.md).
 A probe lives for one test and never waits on the owner.
