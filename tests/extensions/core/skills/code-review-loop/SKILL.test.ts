@@ -390,7 +390,7 @@ describe("a diff that loosens a guard is reviewed by a refusal table (PG-439)", 
   })
 })
 
-describe("code-review-loop runs its newest text every round (PG-213)", () => {
+describe("code-review-loop runs its newest text (PG-213)", () => {
   test("step 1 opens by reading the skill from the main checkout when its text moved, and its Done when names the sha (PG-3379)", async () => {
     const recover = (await skill()).match(/^1\. \*\*Recover\.\*\*.*$/m)?.[0] ?? ""
     expect(recover).toStartWith(
@@ -401,7 +401,7 @@ describe("code-review-loop runs its newest text every round (PG-213)", () => {
       "That folder is the one `${CLAUDE_SKILL_DIR}` stands for in every command the round runs, `scripts/state.ts` included",
     )
     expect(recover.split("**Done when**")[1] ?? "").toContain(
-      "you can name the sha that `git log` prints this round and your last read of code-review-loop's SKILL.md and references from the main checkout was at it, the round's scripts and references come from that folder",
+      "you can name the sha that `git log` prints this round, and your last read of code-review-loop's SKILL.md and references from the main checkout came after it first printed that sha and after your last compaction, the round's scripts and references come from that folder",
     )
     expect(await page()).toContain(
       "The reviewer reads the skill's newest text from the main checkout at its first round, after a compaction and whenever a commit there has changed the skill since its last read, and runs its scripts from there every round, so a fix to the skill reaches it at its next round.",
@@ -427,7 +427,7 @@ describe("code-review-loop's findings can be applied as written", () => {
     expect(await verify()).toContain(
       "In a repo whose check refuses issue numbers in docs (Playground's trace-count), a doc finding asks for the case in words and puts the link in the PR body.",
     )
-    expect(await skill()).toContain("a doc patch names no issue number by step 4's **Verify**")
+    expect(await skill()).toContain("A doc patch keeps to step 4's **Verify** on issue numbers.")
   })
 
   test("COMMENTS.md's Spec bullet cites a file the ship rule guards by the rule's name (PG-3969)", async () => {

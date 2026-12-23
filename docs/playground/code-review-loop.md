@@ -47,7 +47,7 @@ After a `canary` merge into a JSON fixture whose rows are near-identical, the re
 Its waiter for the next push polls GitHub's REST API, so a waiting reviewer spends none of the GraphQL budget every session shares.
 While the head's gate checks are not all green, its `checks` waiter takes the next push's waiter's place: it also ends once each concludes at the head, and started again after a red it waits for that check's re-run, so a red that clears on a re-run, which moves no head, is still seen.
 The gate checks are `Audit, Lint, and Build` and `test`, or, on a repo whose required checks have other names, the names `gh pr checks <n> --required` lists that the head's check runs also carry, passed after the head, since the waiter reads check runs alone and a required commit status never ends it.
-Any other repo that requires none passes its own gate checks, read from its workflows at the head, ZeroStarter's being `test e2e cli-check 'Audit, Lint, and Build'`, since the waiter waits for every name it is given.
+Playground requires none and passes no names; any other repo that requires none passes its own gate checks, read from its workflows at the head, ZeroStarter's being `test e2e cli-check 'Audit, Lint, and Build'`, since the waiter waits for every name it is given.
 The reviewer leaves every other check on the head, `GitGuardian` on `factory.repo` included, to pr:merge.
 
 ## It's working if
