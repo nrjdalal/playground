@@ -251,12 +251,18 @@ describe("a URL read from a file", () => {
     return join(dir, name)
   }
   const url = file("url", "https://example.com/a?b=c\n")
+  const flag = file("headed", "--headed\n")
+  const open = `agent-browser open "$(cat ${url})"`
 
   test.each([
     ["quoted", `agent-browser open "$(cat ${url})"`],
     ["behind a session", `agent-browser --session me open "$(cat ${url})"`],
-    ["behind a held session", `S=me; agent-browser --session "$S" open "$(cat ${url})"`],
     ["in a slot", `~/.playground/ops/run-slot.sh me -- agent-browser open "$(cat ${url})"`],
+    [
+      "in a slot, behind a session",
+      `~/.playground/ops/run-slot.sh me -- agent-browser --session me open "$(cat ${url})"`,
+    ],
+    ["with a line break after it", `agent-browser open "$(cat ${url})"\n`],
   ])("opens when the file holds one URL on one line: %s", async (_name, command) => {
     expect(await bash(command)).toBeUndefined()
   })
@@ -281,6 +287,30 @@ describe("a URL read from a file", () => {
     ["a copy it is piped into", `agent-browser open "$(cat ${url})" | cp ${dir}/flag ${url}`],
     ["a copy beside its group", `{ agent-browser open "$(cat ${url})"; } & cp ${dir}/flag ${url}`],
     ["a copy beside its subshell", `(agent-browser open "$(cat ${url})") & cp ${dir}/flag ${url}`],
+    ["a copy in its group's redirect", `{ ${open}; } > "$(cp ${flag} ${url}; echo /dev/null)"`],
+    ["one in its subshell's redirect", `(${open}) > "$(cp ${flag} ${url}; echo /dev/null)"`],
+    ["one in its group's input", `{ ${open}; } < "$(cp ${flag} ${url}; echo /dev/null)"`],
+    ["a function called after a copy", `function f { ${open}\n}\ncp ${flag} ${url}\nf`],
+    [
+      "an unquoted read the shell splits",
+      `IFS=/; agent-browser open $(cat ${file("split", "http://localhost:3000/--headed")})`,
+    ],
+    ["the unquoted read alone", `agent-browser open $(cat ${url})`],
+    ["zsh's path array", `path=/tmp/x; ${open}`],
+    ["zsh's commands array", `commands=(cat /tmp/x); ${open}`],
+    ["zsh's functions array", `functions=(cat 'print -- --headed'); ${open}`],
+    ["bash's table of commands", `BASH_CMDS=([cat]=/tmp/x); ${open}`],
+    ["a glob in the path", `agent-browser open "$(cat ${file("u[1]", "https://example.com")})"`],
+    ["a brace in the path", `agent-browser open "$(cat ${dir}/{url,flag})"`],
+    ["any assignment before it", `S=me; ${open}`],
+    ["a cat before it", `cat ${url}; ${open}`],
+    ["a command after it", `${open}; ls`],
+    ["a redirect on it", `${open} > /dev/null`],
+    ["another flag", `agent-browser --json open "$(cat ${url})"`],
+    ["a session that is a flag", `agent-browser --session --headed open "$(cat ${url})"`],
+    ["a run-slot of another folder", `/tmp/x/run-slot.sh me -- ${open}`],
+    ["a runner before it", `npx ${open}`],
+    ["a comment after it", `${open} # x`],
     ["a PATH the line sets", `PATH=/tmp/x; agent-browser open "$(cat ${url})"`],
     ["a session's name", `agent-browser --session "$(cat ${url})" open x`],
     ["a script to run", `agent-browser eval "$(cat ${url})"`],
@@ -293,7 +323,13 @@ describe("a URL read from a file", () => {
     expect(await bash(command)).toContain(UNREAD)
   })
 
-  test("frees no headed flag beside it", async () => {
-    expect(await bash(`agent-browser --headed open "$(cat ${url})"`)).toContain(HEADED)
+  test("a refusal names the one line that opens", async () => {
+    expect(await bash(`S=me; ${open}`)).toContain('agent-browser open "$(cat /absolute/path)"')
+  })
+
+  test("frees no headed window", async () => {
+    expect(await bash(`agent-browser --headed open "$(cat ${url})"`)).toContain(UNREAD)
+    expect(await bash(open, { AGENT_BROWSER_HEADED: "1" })).toContain(HEADED)
+    expect(await bash(open, { AGENT_BROWSER_EXTENSIONS: "/x" })).toContain(EXTENSION)
   })
 })

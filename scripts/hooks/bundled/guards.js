@@ -18179,12 +18179,11 @@ var OFF = new Set(["", "0", "false"]);
 var HEADLESS = new Set(["--headless", "--headless=new"]);
 var FIND_RUNS2 = new Set(["-exec", "-execdir", "-ok", "-okdir"]);
 var refused = (form, tool = "agent-browser") => `${GUARD3} hook refused this ${tool} call: it opens a headed browser window (${form}), and every browser test runs headless (ui-verify skill). A headed window opens only on the owner's yes: tell your lead, who asks the owner with an Inbox decision (playground ask new); on that yes the owner runs the command with the ! prefix in the dispatcher's terminal, where it runs outside the hooks. To test, run it headless: drop --headed, leave AGENT_BROWSER_HEADED unset, and give an --extension session --args "--headless=new".`;
-var unread3 = (what) => `${GUARD3} hook refused this browser call: it cannot read ${what} before the command runs, so it cannot tell whether the call opens a headed window. Write each agent-browser or playwright word, and each AGENT_BROWSER_ variable it sets, literally.`;
+var unread3 = (what) => `${GUARD3} hook refused this browser call: it cannot read ${what} before the command runs, so it cannot tell whether the call opens a headed window. Write each agent-browser or playwright word, and each AGENT_BROWSER_ variable it sets, literally. For a URL known only at run time, write it alone to a file in one call, then run this one line alone in the next: agent-browser open "$(cat /absolute/path)"`;
 var flagValues = (values, flag) => values.flatMap((v, k) => v === flag && values[k + 1] !== undefined ? [values[k + 1]] : v.startsWith(`${flag}=`) ? [v.slice(flag.length + 1)] : []);
+var URL_FILE_LINE = /^\s*(?:~\/\.playground\/ops\/run-slot\.sh \w[\w.-]* -- )?agent-browser (?:--session \w[\w.-]* )?open "\$\(cat \/[\w./-]+\)"\s*$/;
 async function urlFromFile(word, env) {
   const [path] = word.reads ?? [];
-  if (!/^"?\$\(cat [^\s|&;<>()]+\)"?$/.test(word.source ?? ""))
-    return;
   if (!path || unreadable(path) || !isAbsolute8(path.value))
     return;
   const { unknown, value } = await resolveText(word, env);
@@ -18248,18 +18247,6 @@ async function check12(raw, environment = process.env) {
     const lexed = lex(command, env.known);
     const steadyAt = steadyNames(namings2(command), lexed.commands);
     const outer = new WeakMap;
-    const opens = (cmd, before) => {
-      const place = lexed.commands.indexOf(outer.get(cmd) ?? cmd);
-      const upTo = lexed.commands.slice(0, place + 1);
-      const pathSet = upTo.some((c) => c.words.some((w) => /^PATH\+?=/.test(w.value)));
-      const quiet = upTo.slice(0, -1).every((c) => {
-        const ran = c.words.find((w) => !ASSIGN.test(w.value));
-        return (!ran || ran.value === "cat") && c.redirects.length === 0 && !c.words.some(unreadable);
-      });
-      const alone = cmd.words.filter((w) => /`|[$<>]\(/.test(w.source ?? w.value)).length === 1;
-      const alongside = cmd.repeated || lexed.commands.some((c) => c.detached);
-      return before?.value === "open" && place >= 0 && !alongside && !pathSet && alone && quiet;
-    };
     const visit = async (cmd, parsed, at) => {
       const { args, first, local, name, unread: hidden, xargs } = parsed;
       const before = first ? cmd.words.slice(0, Math.max(cmd.words.indexOf(first), 0)) : [];
@@ -18289,7 +18276,7 @@ async function check12(raw, environment = process.env) {
       if (xargs !== undefined)
         return unread3("the words xargs appends");
       const steady = steadyAt(outer.get(cmd) ?? cmd);
-      const words = await Promise.all(args.map(async (w, k) => unreadable(w) ? heldWord(w, at, steady) ?? (browser === "agent-browser" && opens(cmd, args[k - 1]) ? await urlFromFile(w, at) : undefined) ?? w : w));
+      const words = await Promise.all(args.map(async (w) => unreadable(w) ? heldWord(w, at, steady) ?? (URL_FILE_LINE.test(command) ? await urlFromFile(w, at) : undefined) ?? w : w));
       return judge5(browser, words, (key) => {
         const set = local.get(key) ?? at.vars.get(key);
         if (set)
