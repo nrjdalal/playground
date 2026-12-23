@@ -12767,12 +12767,12 @@ function judgeCurl(args, factory) {
   const call = unread ? "curl call, whose method it cannot read," : `curl ${method} call`;
   const globs = !has("-g", "--globoff");
   for (const url of curlUrls(flags, positionals)) {
-    const host = /^(?:https?:\/\/)?(?:[^/@]*@)?api\.github\.com\.?(?::\d+)?(.*)$/i.exec(url.value);
+    const host = /^(?:https?:\/\/)?(?:[^/@]*@)?api\.github\.com\.?(?::\d*)?(.*)$/i.exec(url.value);
     if (!host)
       continue;
     const raw = host[1] ?? "";
     const rest = /^[^/?#]*/.exec(raw)[0];
-    if (rest && !marked(rest))
+    if (rest && !marked(rest) && !(globs && /^[{[]/.test(rest)))
       continue;
     const glob = globs && /[{}[\]]/.test(raw);
     if (marked(raw) || glob)
