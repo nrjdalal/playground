@@ -58,6 +58,15 @@ describe("ApiRetry", () => {
   })
 })
 
+// A static render runs no effect, so the wiring is read from the source
+test("the countdown runs on the page, and asks through the router or the error page's own retry", async () => {
+  const source = (file: string) => Bun.file(join(web, "src/components/common", file)).text()
+  const retry = await source("api-retry.tsx")
+  expect(retry).toContain("useEffect(() => countdown(setLeft, retry), [retry])")
+  expect(retry).toContain("retry={refresh}")
+  expect(await source("route-error.tsx")).toMatch(/<RetryState[^>]* retry=\{retry\}/)
+})
+
 describe("RouteError", () => {
   const show = (error: Error & { digest?: string }) =>
     renderToStaticMarkup(createElement(RouteError, { error, reset: () => {}, retry: () => {} }))

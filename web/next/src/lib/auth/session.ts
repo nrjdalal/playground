@@ -1,4 +1,4 @@
-// How long a session read waits on an API that is restarting (a dashboard roll takes seconds) before the page shows an error, never the first-run pane.
+// How long a session read waits on an API that is restarting (a dashboard roll takes seconds) before the page says that it can't reach the API, never the first-run pane.
 export const SESSION_WAIT_MS = 20_000
 const SESSION_RETRY_MS = 1_000
 
@@ -17,7 +17,7 @@ export class ApiUnavailable extends Error {
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
-type Answer = { ok: boolean; status: number; text: string }
+type Answer = { status: number; text: string }
 
 // One try, its body included, bounded by the time the wait has left: an API that takes the connection and never answers, or never ends its answer, is aborted and read as no answer.
 async function tryOnce(
@@ -28,8 +28,8 @@ async function tryOnce(
   let timer: ReturnType<typeof setTimeout> | undefined
   const read = async (): Promise<Answer> => {
     const response = await fetchOnce(controller.signal)
-    const { ok, status } = response
-    return { ok, status, text: ok ? await response.text() : "" }
+    const { status } = response
+    return { status, text: status === 200 ? await response.text() : "" }
   }
   const late = new Promise<null>((resolve) => {
     timer = setTimeout(() => {
@@ -72,7 +72,7 @@ export async function readSession<S>(
     const answer = await tryOnce(fetchOnce, Math.max(0, until - now()))
     if (answer && answer.status < 500) {
       if (answer.status === 401) return null
-      if (!answer.ok) throw new ApiUnavailable()
+      if (answer.status !== 200) throw new ApiUnavailable()
       return sessionIn<S>(answer.text)
     }
     if (now() >= until) throw new ApiUnavailable()

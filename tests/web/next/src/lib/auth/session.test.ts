@@ -64,10 +64,10 @@ describe("readSession", () => {
   })
 
   // A local proxy's 404 for a wrong route showed the sign-in pane to a signed-in owner, over and over (#4310)
-  test.each([400, 403, 404, 418])(
+  test.each([204, 400, 403, 404, 418])(
     "a %i is no word on the session: ApiUnavailable at once, never read as signed out",
     async (status) => {
-      const { calls, fetchOnce } = replies(Response.json({ error: "not_found" }, { status }))
+      const { calls, fetchOnce } = replies(new Response(status === 204 ? null : "{}", { status }))
       await expect(readSession(fetchOnce, noWait)).rejects.toBeInstanceOf(ApiUnavailable)
       expect(calls()).toBe(1)
     },
