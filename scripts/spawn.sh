@@ -217,12 +217,12 @@ restore_waits() {
   [[ $line =~ $wait_re ]] && ! [[ $line =~ $fault_re ]]
 }
 
-# The live sessions: a registry file whose pid is alive with the start time the file records, in the form it records it, as the Dashboard reads them, but for a `claude -p` run (entrypoint sdk-cli), which holds no name. It prints a line, tab-separated pid, session id, folder and process start ("-" for a field the file lacks), for each live session named $1, the lowest pid first.
+# The live sessions: a registry file whose pid is alive with the start time the file records, in the form it records it, as the Dashboard reads them, but for a `claude -p` run (entrypoint sdk-cli), which holds no name. It prints a line, tab-separated pid, session id, folder and process start ("-" for a field the file lacks), for each live session named $1, the lowest pid first; with a folder in $2, for each one of another name whose folder is in it, its name last.
 live_holders() {
-  python3 - "$REGISTRY" "$1" "$REPO" <<'PY'
+  python3 - "$REGISTRY" "$1" "$REPO" "${2:-}" <<'PY'
 import json, os, subprocess, sys
 
-folder, wanted, repo = sys.argv[1:4]
+folder, wanted, repo, inside = sys.argv[1:5]
 entries = {}
 # Claude Code makes its sessions folder with its first session, so a Mac that never ran one holds no live session.
 try:
@@ -277,8 +277,15 @@ for pid, data in sorted(entries.items()):
     now = ticks(pid) if isinstance(start, str) and start.isascii() and start.isdigit() else starts.get(pid)
     if now is None or (isinstance(start, str) and " ".join(start.split()) != now):
         continue
-    if data.get("name") == wanted and data.get("entrypoint") != "sdk-cli":
-        print(pid, field(data.get("sessionId")), field(data.get("cwd")), now, sep="\t")
+    if data.get("entrypoint") == "sdk-cli":
+        continue
+    line = [pid, field(data.get("sessionId")), field(data.get("cwd")), now]
+    if inside:
+        cwd = data.get("cwd")
+        if data.get("name") != wanted and isinstance(cwd, str) and (os.path.realpath(cwd) + "/").startswith(os.path.realpath(inside) + "/"):
+            print(*line, field(data.get("name")), sep="\t")
+    elif data.get("name") == wanted:
+        print(*line, sep="\t")
 PY
 }
 # The capacity gate, whose gates and rules playbook's SPAWN.md, Capacity gate, holds in order; python exits 0 printing a past line for each skip and then ok, or the refusal for refuse() to print.
@@ -1865,6 +1872,19 @@ case "$MODE" in
       t=$(ls -t "$PROJECTS"/*/"$SESSION.jsonl" 2>/dev/null | head -1) || true
       [ -z "$t" ] || found=1
     fi
+    # EnterWorktree moves a session's transcript to the worktree's project folder while its record still names the main checkout, so it resumes in that worktree, found by folder name alone among the ones git lists, unless another live session runs there.
+    trees=
+    if [ -n "$t" ] && [ "$(cd -P "$DIR" 2>/dev/null && pwd -P)" = "$MAIN" ] && [ "$(dirname "$t")" != "$(project_of "$MAIN")" ]; then
+      trees=$(git -C "$MAIN" worktree list --porcelain | sed -n 's/^worktree //p') || trees=
+      while IFS= read -r entered; do
+        [[ $entered == "$MAIN/.claude/worktrees/"* && -d $entered && $(project_of "$entered") == "$(dirname "$t")" ]] || continue
+        other=$(live_holders "$NAME" "$entered") || refuse "it cannot read the live sessions in $REGISTRY"
+        [ -z "$other" ] || refuse "its transcript moved to the worktree $entered, where $(cut -f 5 <<<"$other" | paste -sd , -) runs now, and two sessions never share a worktree: close that one first, then resume $NAME again"
+        echo "spawn.sh: $NAME resumes in $entered, the worktree its transcript moved to, not in the main checkout" >&2
+        DIR=$entered
+        break
+      done <<<"$trees"
+    fi
     # Only a refusal reads the whole transcript, since a long one takes seconds and herdr gives up on a restore at 10s.
     trail() {
       if [ -n "$found" ]; then
@@ -1907,7 +1927,11 @@ case "$MODE" in
       if [ -z "$started" ]; then
         trail
         back="resume it in ${ran:-the folder it ran in}"
-        [ -z "$ran" ] || [ -d "$ran" ] || back=$(way_back "$ran")
+        if [ -n "$ran" ] && [ ! -d "$ran" ]; then
+          back=$(way_back "$ran")
+        elif [ "$(dirname "$ran")" = "$MAIN/.claude/worktrees" ] && ! grep -qxF -- "$ran" <<<"$trees"; then
+          back+=", which git lists as no worktree of this checkout"
+        fi
         refuse "$DIR is the main checkout, and $NAME ran in ${ran:-another folder}: $back"
       fi
     fi
