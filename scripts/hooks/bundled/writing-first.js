@@ -8939,7 +8939,7 @@ async function refusal(input, env, target) {
   if (!await installed(env, cwd))
     return;
   const who = typeof input.agent_id === "string" && input.agent_id ? "this subagent" : "this session";
-  return `writing-first hook refuses this ${String(input.tool_name)} to ${target}: it is an agent-facing doc, and ${who} has not loaded ${SKILL} since its last compaction. Call the Skill tool with skill "${SKILL}", or the scoped name your skill list shows for it (such as "ws-home:${SKILL}"), follow it, then retry this write (playbook's **writing** rule).`;
+  return `writing-first hook refuses this ${String(input.tool_name)} to ${target}: it is an agent-facing doc, and ${who} has not loaded ${SKILL} since its last compaction. If your tool list has no Skill tool, load it with ToolSearch \`select:Skill\` first. Call the Skill tool with skill "${SKILL}", or the scoped name your skill list shows for it (such as "ws-home:${SKILL}"), follow it, then retry this write (playbook's **writing** rule).`;
 }
 async function judge(input, env) {
   const target = input.tool_input?.file_path;
@@ -8981,7 +8981,19 @@ var FAMILIES2 = {
   ruby: { attached: true, code: "e", rest: "ix0", takes: [], values: "CEIr" }
 };
 var FAMILY2 = /^(bun|deno|node|nodejs|perl|python|ruby)[\d.]*$/;
-var PATHLIKE = /[^\s'"`()[\]{},;:=<>|&$*?!]+/g;
+var QUOTED2 = /(["'])\s*(?:\+?>{1,2}\s*)?([^\s'"`()[\]{},;:=<>|&$*?!]+)\1/g;
+var WRITES_FILE = /\b(?:\w*write\w*|append\w*|copy\w*|rename\w*|move|os\.replace)\s*\(|["'](?:[wax][bt]?\+?|r[bt]?\+)["']|["']\s*\+?>/i;
+var READ_OPEN = /(?:\bopen|\bBun\.file|\breadFile(?:Sync)?|\breadTextFile(?:Sync)?|\bPath)\(\s*((?:[\w.]+\(\s*)*)$/;
+var readOnly = (before, after) => {
+  const opened = READ_OPEN.exec(before);
+  if (!opened)
+    return false;
+  const wraps = opened[1].split("(").length - 1;
+  const rest = after.replace(new RegExp(`^(?:\\s*\\)){${wraps}}`), "");
+  if (/^open/.test(opened[0]))
+    return /^\s*(?:,\s*["']r[bt]?["']\s*)?(?:,\s*encoding\s*=\s*["'][\w-]+["']\s*)?\)/.test(rest);
+  return /^read/.test(opened[0]) || /^\s*\)\s*\.(?:exists|json|read_\w+|size|text)\b/.test(rest);
+};
 function inlineCode(family, args) {
   const code = [];
   let k = 0;
@@ -9041,8 +9053,10 @@ async function inlineTargets(name, args, cmd, here) {
       return [];
     code.push(fed.value);
   }
+  if (!code.some((text) => WRITES_FILE.test(text)))
+    return [];
   const words = [
-    ...code.flatMap((text) => text.match(PATHLIKE) ?? []),
+    ...code.flatMap((text) => [...text.matchAll(QUOTED2)].filter((m) => !readOnly(text.slice(0, m.index), text.slice(m.index + m[0].length))).map((m) => m[2])),
     ...args.slice(k).map((a) => a.value)
   ];
   return words.filter((w) => w.includes("/") || w.endsWith(".md"));

@@ -1,4 +1,4 @@
-// Hook on PreToolUse (Edit, MultiEdit, Skill, Write), UserPromptSubmit and SessionStart: refuses a write to an agent-facing doc until the session has loaded writing-for-agents (playbook's **writing** rule); its check() reads a Bash call's direct write too, which the matcher reaches once it names Bash.
+// Hook on PreToolUse (Bash, Edit, MultiEdit, Skill, Write), UserPromptSubmit and SessionStart: refuses a write to an agent-facing doc, a Bash call's direct one included, until the session has loaded writing-for-agents (playbook's **writing** rule).
 import { existsSync, readdirSync, realpathSync, unlinkSync } from "node:fs"
 import { homedir } from "node:os"
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
@@ -187,7 +187,7 @@ async function refusal(
   if (!(await installed(env, cwd))) return
   const who =
     typeof input.agent_id === "string" && input.agent_id ? "this subagent" : "this session"
-  return `writing-first hook refuses this ${String(input.tool_name)} to ${target}: it is an agent-facing doc, and ${who} has not loaded ${SKILL} since its last compaction. Call the Skill tool with skill "${SKILL}", or the scoped name your skill list shows for it (such as "ws-home:${SKILL}"), follow it, then retry this write (playbook's **writing** rule).`
+  return `writing-first hook refuses this ${String(input.tool_name)} to ${target}: it is an agent-facing doc, and ${who} has not loaded ${SKILL} since its last compaction. If your tool list has no Skill tool, load it with ToolSearch \`select:Skill\` first. Call the Skill tool with skill "${SKILL}", or the scoped name your skill list shows for it (such as "ws-home:${SKILL}"), follow it, then retry this write (playbook's **writing** rule).`
 }
 
 async function judge(input: Input, env: Environment): Promise<string | undefined> {
@@ -238,8 +238,23 @@ const FAMILIES: Record<string, Family> = {
   ruby: { attached: true, code: "e", rest: "ix0", takes: [], values: "CEIr" },
 }
 const FAMILY = /^(bun|deno|node|nodejs|perl|python|ruby)[\d.]*$/
-// a word of code text that may name a file: one holding a slash, or a .md file's name
-const PATHLIKE = /[^\s'"`()[\]{},;:=<>|&$*?!]+/g
+// a quoted string of code text that is one path whole, perl's leading > aside, so a path a sentence names is none
+const QUOTED = /(["'])\s*(?:\+?>{1,2}\s*)?([^\s'"`()[\]{},;:=<>|&$*?!]+)\1/g
+// a call that writes a file, or a mode that opens one to write
+const WRITES_FILE =
+  /\b(?:\w*write\w*|append\w*|copy\w*|rename\w*|move|os\.replace)\s*\(|["'](?:[wax][bt]?\+?|r[bt]?\+)["']|["']\s*\+?>/i
+// what stands before and after a path that a call only reads: open's with no write mode, or a file's own read
+const READ_OPEN =
+  /(?:\bopen|\bBun\.file|\breadFile(?:Sync)?|\breadTextFile(?:Sync)?|\bPath)\(\s*((?:[\w.]+\(\s*)*)$/
+const readOnly = (before: string, after: string): boolean => {
+  const opened = READ_OPEN.exec(before)
+  if (!opened) return false
+  const wraps = opened[1]!.split("(").length - 1
+  const rest = after.replace(new RegExp(`^(?:\\s*\\)){${wraps}}`), "")
+  if (/^open/.test(opened[0]))
+    return /^\s*(?:,\s*["']r[bt]?["']\s*)?(?:,\s*encoding\s*=\s*["'][\w-]+["']\s*)?\)/.test(rest)
+  return /^read/.test(opened[0]) || /^\s*\)\s*\.(?:exists|json|read_\w+|size|text)\b/.test(rest)
+}
 
 // An interpreter call's inline code (a -c or -e program, attached, in a cluster, or as --eval=), and the index of its first operand; module is set when it runs a program by name (python -m)
 function inlineCode(family: Family, args: Word[]): { code: string[]; k: number; module: boolean } {
@@ -274,7 +289,7 @@ function inlineCode(family: Family, args: Word[]): { code: string[]; k: number; 
   return { code, k, module: false }
 }
 
-// The words an inline interpreter script may write to: each path-like word of its code (an inline program, deno's eval, or a heredoc or here-string it reads as its script) and of its arguments; none for a script or module run by name, which is the repo's own or the caller's file.
+// The files an inline interpreter script may write to, when its code (an inline program, deno's eval, or a heredoc or here-string it reads as its script) writes one at all: each path it quotes whole and does not only read, and each of its arguments; none for a script or module run by name, which is the repo's own or the caller's file.
 async function inlineTargets(
   name: string,
   args: Word[],
@@ -297,8 +312,13 @@ async function inlineTargets(
     if (fed.unknown) return []
     code.push(fed.value)
   }
+  if (!code.some((text) => WRITES_FILE.test(text))) return []
   const words = [
-    ...code.flatMap((text) => text.match(PATHLIKE) ?? []),
+    ...code.flatMap((text) =>
+      [...text.matchAll(QUOTED)]
+        .filter((m) => !readOnly(text.slice(0, m.index), text.slice(m.index + m[0].length)))
+        .map((m) => m[2]!),
+    ),
     ...args.slice(k).map((a) => a.value),
   ]
   return words.filter((w) => w.includes("/") || w.endsWith(".md"))
@@ -330,7 +350,7 @@ function copiedInto(name: string, args: Word[]): Word[] {
   ]
 }
 
-// The first agent-facing doc a Bash call writes directly, as the call names it: a redirect's, tee's, cp's, mv's, install's or an in-place sed's or perl's target, a cp's, mv's or install's file in the folder it is given, or a path an inline interpreter script names; a target the reader cannot place is passed, since the hook nudges and fails open.
+// The first agent-facing doc a Bash call writes directly, as the call names it: a redirect's, tee's, cp's, mv's, install's or an in-place sed's or perl's target, a cp's, mv's or install's file in the folder it is given, or a path an inline interpreter script writes; a target the reader cannot place is passed, since the hook nudges and fails open.
 async function bashTarget(input: Input, env: Environment): Promise<string | undefined> {
   const command = input.tool_input?.command
   if (typeof command !== "string") return
