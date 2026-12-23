@@ -74,6 +74,7 @@ export function Harness() {
         </Button>
       </div>
       <HarnessCards
+        compact
         cards={cards}
         onPick={setPick}
         onSettled={() => void harnesses.refetch()}
