@@ -1608,6 +1608,27 @@ test("10z touched-tests: an entry's @/ import counts as its relative one does, a
   ])
 })
 
+test("10zb touched-tests: a path joined in parts names the entry, whole or from its package's folder, and parts of another path do not (#3032)", () => {
+  const repo = scratch()
+  scratchRepo(repo, {
+    "api/one/src/bin/run.ts": 'import { steady } from "../steady"\n',
+    "api/one/src/steady.ts": "x\n",
+    "tests/lines.test.ts":
+      'const RUN = join(\n  root,\n  "api",\n  "one",\n  "src",\n  "bin",\n  "run.ts",\n)\nBun.spawn(["bun", RUN])\n',
+    "tests/other.test.ts": 'Bun.spawn(["bun", join(root, "api", "two", "src", "bin", "run.ts")])\n',
+    "tests/package.test.ts": 'Bun.spawn(["bun", join(API, "src", "bin", "run.ts")])\n',
+    "tests/reads.test.ts": 'readFileSync(join(root, "api", "one", "src", "bin", "run.ts"))\n',
+    "tests/up.test.ts": 'Bun.spawn([join(import.meta.dir, "..", "api/one", "src/bin/run.ts")])\n',
+  })
+  writeFiles(repo, { "api/one/src/steady.ts": "y\n" })
+  git(repo, "commit", "-qam", "change the import")
+  expect(touched(repo).listed).toEqual([
+    "tests/lines.test.ts",
+    "tests/package.test.ts",
+    "tests/up.test.ts",
+  ])
+})
+
 test("10za touched-tests: an entry that imports a folder counts as importing its index file (#3032)", () => {
   const repo = scratch()
   scratchRepo(repo, {
