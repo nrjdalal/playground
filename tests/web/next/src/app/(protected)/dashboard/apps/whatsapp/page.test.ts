@@ -116,9 +116,13 @@ describe("an act on the chat's viewport", () => {
 
   test.each([
     ["a wheel down", "onWheel", { deltaY: 1 }],
+    ["a wheel sideways", "onWheel", { deltaY: 0 }],
     ["ArrowDown", "onKeyDown", { key: "ArrowDown" }],
     ["End", "onKeyDown", { key: "End" }],
     ["PageDown", "onKeyDown", { key: "PageDown" }],
+    ["PageDown with Shift", "onKeyDown", { key: "PageDown", shiftKey: true }],
+    ["End with Shift", "onKeyDown", { key: "End", shiftKey: true }],
+    ["Home with Shift", "onKeyDown", { key: "Home", shiftKey: true }],
     ["Space", "onKeyDown", { key: " " }],
     ["a touch that ends", "onTouchEnd", {}],
   ] as const)("%s goes on following at the end, and up to 8px from it", (_, on, act) => {

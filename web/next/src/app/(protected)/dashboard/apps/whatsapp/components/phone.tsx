@@ -16,7 +16,7 @@ import { type Bubble as BubbleData, dayLabel, previewOf } from "@/lib/whatsapp-c
 
 const DOWN_KEYS = new Set(["ArrowDown", "End", "PageDown", " "])
 
-// The stock scroller stops following on any wheel, touch or scroll key and starts again on a scroll event, which a view already at its end never fires, so an act that scrolls down fires one there.
+// The stock scroller stops following on any wheel, touch or scroll key and starts again on a scroll event, which a view already at its end never fires, so an act that does not scroll up fires one there.
 function followAtEnd({ currentTarget: view }: { currentTarget: HTMLElement }) {
   if (view.scrollHeight - view.clientHeight - view.scrollTop <= 8) {
     view.dispatchEvent(new Event("scroll"))
@@ -65,11 +65,12 @@ export function Phone({
           <MessageScrollerViewport
             aria-label="WhatsApp chat"
             onKeyDown={(e) => {
-              if (DOWN_KEYS.has(e.key) && !e.shiftKey) followAtEnd(e)
+              // with Shift, Space alone scrolls, and up; the others select text
+              if (e.shiftKey ? e.key !== " " : DOWN_KEYS.has(e.key)) followAtEnd(e)
             }}
             onTouchEnd={followAtEnd}
             onWheel={(e) => {
-              if (e.deltaY > 0) followAtEnd(e)
+              if (e.deltaY >= 0) followAtEnd(e)
             }}
           >
             <MessageScrollerContent className="gap-1.5 p-3">
