@@ -11001,9 +11001,21 @@ var PRIVACY_ROUTE = "every guard reads policy.json from there, so a session's wr
 var HOOK_TEXT = "which a hook file may not hold";
 var HOOK_ROUTE = "a hook learns a remover's target only when it runs, so no reading of its text can rule out the guarded folder. Write the hook as text the hook can read, with no remover word (in a comment too), no program built from a variable or a substitution or named by a glob, and no eval, or tell your lead what it needs to remove.";
 var hookRemoval = (file, what) => `${file} written with ${what}, ${HOOK_TEXT}`;
+var UNREAD_PATH = "at a path the hook cannot read, so it may be a hook file";
+var UNREAD_PATH_ROUTE = "a hook file may not hold such text. Write the file's path literally, so the hook can see that it is no hook file.";
+var UNREAD_WORD = "with a word it cannot read";
+var UNREAD_WORD_ROUTE = `write every word of the call literally, a file's path included, with no variable and no substitution, so the hook can read it. A call that then changes what a guard reads stays refused, since ${ROUTE}`;
 var LINE_TEXT = "which the hook reads as the hook's own text";
 var LINE_ROUTE = "a line that writes a hook file has every text on it read as the hook's, since text can reach a hook by many paths. Run the hook's write as a call of its own, apart from the command that holds that text.";
-var refuse = (what) => `no-extensions-write hook refuses ${what}: ${what.endsWith(PRIVACY) ? PRIVACY_ROUTE : what.endsWith(OWNER_RUN) ? OWNER_RUN_ROUTE : what.endsWith(HOOK_TEXT) ? HOOK_ROUTE : what.endsWith(LINE_TEXT) ? LINE_ROUTE : ROUTE}`;
+var ROUTES = [
+  [PRIVACY, PRIVACY_ROUTE],
+  [OWNER_RUN, OWNER_RUN_ROUTE],
+  [HOOK_TEXT, HOOK_ROUTE],
+  [LINE_TEXT, LINE_ROUTE],
+  [UNREAD_PATH, UNREAD_PATH_ROUTE],
+  [UNREAD_WORD, UNREAD_WORD_ROUTE]
+];
+var refuse = (what) => `no-extensions-write hook refuses ${what}: ${ROUTES.find(([ending]) => what.endsWith(ending))?.[1] ?? ROUTE}`;
 var refuseUnwritten = (what) => `no-extensions-write hook refuses ${what}: ${WHY_ROOT} If this command writes nothing, report it to your lead as a false positive.`;
 var refuseNearEval = (program) => (what) => `no-extensions-write hook refuses ${what}: ${WHY_ROOT} Code ${program} -e runs from this folder may write there by a relative path; run ${program} -e from a worktree, with absolute paths built from process.env.HOME.`;
 var EVALUATES_ROOT = "text the shell runs as code (a glob qualifier, a parameter flag, a zsh =(\u2026) or a prompt expansion) that names the guarded folder; run its commands as calls of their own, with no expansion that evaluates";
@@ -13060,7 +13072,7 @@ function cliWrite(words, tuning) {
       return;
     const key = positional[0];
     if (unread || key === undefined)
-      return `playground settings ${verb} with a word it cannot read`;
+      return `playground settings ${verb} ${UNREAD_WORD}`;
     if (verb === "set" && ownerMsg)
       return;
     if (proposal)
@@ -13076,7 +13088,7 @@ function cliWrite(words, tuning) {
   if (verb === "accept")
     return "playground ext accept, the owner's own call: post it as an accept decision with playground ask new (.agents/dashboard/asks.md), whose Approve has the dashboard run it with no role, since the CLI refuses an accept with PLAYGROUND_ROLE set";
   if (verb === "put")
-    return unread || positional[1] === "list" ? "playground ext put of a list, or with a word it cannot read, which may render into a guard's list" : undefined;
+    return positional[1] === "list" ? "playground ext put of a list, which renders into a guard's list" : unread ? `playground ext put ${UNREAD_WORD}` : undefined;
   if (EXT_WRITES.has(verb) && !(dry && EXT_DRY.has(verb)))
     return `playground ext ${verb}, which changes what the guards' lists and policy.json render from${OWNER_RUNS.has(verb) ? `, ${OWNER_RUN}` : ""}`;
 }
@@ -13453,7 +13465,7 @@ async function inspect(raw, environment, rootNames, unknown = false) {
           let into;
           const removes = hookRemover(text, (sure) => !!(into = targets.find((word) => hookWord(word, here, sure))));
           if (removes && into)
-            return hookRemoval(shown(into), removes);
+            return marked(into.value) && !hookWord(into, here, true) ? `${shown(into)} written with ${removes}, ${UNREAD_PATH}` : hookRemoval(shown(into), removes);
           if (text === undefined)
             continue;
           const named = scriptNames(text, here);
