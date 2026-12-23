@@ -20,10 +20,11 @@ export const baseApp = () => {
       maxAge: 600,
       credentials: true,
     }),
-    // the referrer rule is set below; the opener, resource and frame rules stay off, since the web frames a preview and reads a file from its own origin, and strict transport is the host's to set; these overwrite a route's own value, so a policy or a frame rule is a route's alone
+    // the referrer rule is set below; the opener, resource, agent cluster and frame rules stay off, since the web frames a preview and reads a file from its own origin, and strict transport is the host's to set; these overwrite a route's own value, so a policy or a frame rule is a route's alone
     secureHeaders({
       crossOriginOpenerPolicy: false,
       crossOriginResourcePolicy: false,
+      originAgentCluster: false,
       referrerPolicy: false,
       strictTransportSecurity: false,
       xFrameOptions: false,

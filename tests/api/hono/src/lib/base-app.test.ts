@@ -113,6 +113,7 @@ describe("response headers", () => {
       "content-security-policy-report-only",
       "cross-origin-opener-policy",
       "cross-origin-resource-policy",
+      "origin-agent-cluster",
       "strict-transport-security",
       "x-frame-options",
     ])
