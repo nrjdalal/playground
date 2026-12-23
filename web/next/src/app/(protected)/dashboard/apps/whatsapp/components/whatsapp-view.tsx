@@ -10,7 +10,7 @@ import { useDashboard } from "@/components/dashboard/dashboard"
 import { OwnerOnly } from "@/components/dashboard/owner-only"
 import { PageHeader } from "@/components/shell/page-header"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { Spinner } from "@/components/ui/spinner"
+import { CenterSpinner } from "@/components/ui/spinner"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { appById } from "@/lib/apps"
 import { bubblesOf, fetchChat, WHATSAPP_POLL_MS, WHATSAPP_QUERY_KEY } from "@/lib/whatsapp-chat"
@@ -26,8 +26,8 @@ function Chat() {
   if (chat.isPending) {
     return (
       <PhoneFrame>
-        <div aria-busy="true" className="flex justify-center py-8">
-          <Spinner />
+        <div aria-busy="true">
+          <CenterSpinner />
         </div>
       </PhoneFrame>
     )
@@ -76,7 +76,7 @@ function useCovered() {
   return { covered, ref }
 }
 
-// Live, the chat between ops-wa and your number, read-only, or the sandbox, one picked at a time, so only the one that shows is read. The controls stand on the phone's left in a pane wide enough for both, and in one row above it in a narrower one.
+// Live, the chat between ops-wa and your number, read-only, or the sandbox, one picked at a time, so only the one that shows is read. The controls stand on the phone's left in a pane wide enough for both, and in one row above it in a narrower one, where the sandbox's note is for a screen reader alone, so the phone has one place in every state.
 function Modes() {
   const [mode, setMode] = useState<keyof typeof MODES>("live")
   const { covered, ref } = useCovered()
@@ -84,7 +84,7 @@ function Modes() {
     <div
       ref={ref}
       style={{ marginBottom: covered }}
-      className="grid min-h-0 flex-1 grid-cols-[auto_minmax(0,1fr)_auto] grid-rows-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-4 @md/whatsapp:grid-cols-[clamp(9rem,30cqw,16rem)_minmax(0,1fr)] @md/whatsapp:grid-rows-[auto_auto_minmax(0,1fr)] @md/whatsapp:items-start @md/whatsapp:gap-x-6 [@media(height<32rem)]:min-h-96"
+      className="grid min-h-0 flex-1 grid-cols-[auto_minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-4 @md/whatsapp:grid-cols-[clamp(9rem,30cqw,16rem)_minmax(0,1fr)] @md/whatsapp:grid-rows-[auto_auto_minmax(0,1fr)] @md/whatsapp:items-start @md/whatsapp:gap-x-6 [@media(height<32rem)]:min-h-96"
     >
       <ToggleGroup
         aria-label="Which chat shows"

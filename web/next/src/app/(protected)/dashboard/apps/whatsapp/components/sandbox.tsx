@@ -10,7 +10,7 @@ import { PhoneFrame } from "@/app/(protected)/dashboard/apps/whatsapp/components
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Spinner } from "@/components/ui/spinner"
+import { CenterSpinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import { type Bubble, bubblesOf, previewOf } from "@/lib/whatsapp-chat"
 import { openSandbox, playSandbox, SANDBOX_QUERY_KEY } from "@/lib/whatsapp-sandbox"
@@ -39,8 +39,8 @@ export function Sandbox() {
   if (chat.isPending) {
     return (
       <PhoneFrame>
-        <div aria-busy="true" className="flex justify-center py-8">
-          <Spinner />
+        <div aria-busy="true">
+          <CenterSpinner />
         </div>
       </PhoneFrame>
     )
@@ -57,11 +57,11 @@ export function Sandbox() {
   }
   return (
     <>
-      <p className="text-muted-foreground text-xs @max-xs/whatsapp:sr-only">
+      <p className="text-muted-foreground text-xs @max-md/whatsapp:sr-only">
         Made-up cards. Nothing here reaches your phone, your Inbox or an agent.
       </p>
       <Button
-        className="justify-self-start"
+        className="justify-self-end @md/whatsapp:justify-self-start"
         variant="outline"
         size="sm"
         disabled={play.isPending}
