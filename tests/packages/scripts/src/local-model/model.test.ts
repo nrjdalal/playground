@@ -47,6 +47,8 @@ type Box = {
   // a null reading is a /metrics that does not answer
   busy: Record<number, (number | null)[]>
   containers: Set<string>
+  // the containers Docker brought back after a crash
+  crashed?: Set<string>
   health: string[]
   memory: number[]
   // a port's whole /metrics pages, read before busy when set
@@ -109,14 +111,20 @@ const stub = (box: Box, data: string, overrides: Partial<ModelDeps> = {}) => {
         box.containers.add(found[1]!)
         return { code: 0, out: "0123abcd\n" }
       }
-      if ((found = /^docker inspect --format '\{\{\.State\.Running\}\}' (\S+)$/.exec(command))) {
+      if (
+        (found =
+          /^docker inspect --format '\{\{and \.State\.Running \(eq \.RestartCount 0\)\}\}' (\S+)$/.exec(
+            command,
+          ))
+      ) {
         steps.push(`inspect ${found[1]}`)
         return box.containers.has(found[1]!)
-          ? { code: 0, out: "true\n" }
+          ? { code: 0, out: `${!box.crashed?.has(found[1]!)}\n` }
           : { code: 1, out: "Error: No such object" }
       }
       if ((found = /^docker rm -fv (\S+)$/.exec(command))) {
         steps.push(`stop ${found[1]}`)
+        box.crashed?.delete(found[1]!)
         return box.containers.delete(found[1]!)
           ? { code: 0, out: `${found[1]}\n` }
           : { code: 1, out: "Error: No such container" }
@@ -537,6 +545,60 @@ describe("playground model use (PG-2543)", () => {
       "; docker update --restart unless-stopped local-vllm-k-model failed, so a reboot leaves it down: Restart policy cannot be updated",
     )
     expect(steps).not.toContain("stop local-vllm-k-model")
+    expect(Object.keys(await modelServers(data, PEER.name))).toEqual(["k-model"])
+  })
+
+  test("PG-3784 a kept model Docker brought back after a crash is sized and started again, not read as serving", async () => {
+    const data = scratch()
+    await writeMachineState(data, PEER.name, { servers: { "k-model": kServer } })
+    const container = "local-vllm-k-model"
+    const peer = box({
+      containers: new Set([container]),
+      crashed: new Set([container]),
+      health: ["000", "200"],
+      memory: [60],
+    })
+    const { deps, steps } = stub(peer, data)
+    expect(await keepUp(deps)).toBe(
+      "k-model serves on spark-test at 127.0.0.1:8000, share 0.33, up to 14 sessions, with 60 GiB free",
+    )
+    expect(steps).toEqual([
+      "metrics 8000",
+      "serves k-model",
+      `inspect ${container}`,
+      "health 8000",
+      `stop ${container}`,
+      "memory",
+      `serve k-model as ${container} on 8000 at 0.33 for 14`,
+      `inspect ${container}`,
+      `restart ${container}`,
+      "memory",
+      "health 8000",
+    ])
+  })
+
+  test("PG-3784 a kept model that crashed and answers again is left to serve", async () => {
+    const data = scratch()
+    await writeMachineState(data, PEER.name, { servers: { "k-model": kServer } })
+    const container = "local-vllm-k-model"
+    const peer = box({ containers: new Set([container]), crashed: new Set([container]) })
+    const { deps, steps } = stub(peer, data)
+    expect(await keepUp(deps)).toBeNull()
+    expect(steps).toEqual(["metrics 8000", "serves k-model", `inspect ${container}`, "health 8000"])
+  })
+
+  test("PG-3784 another model that keeps crashing is silent, not busy, so its idle stop brings the kept one back", async () => {
+    const data = scratch()
+    const container = "local-vllm-m-model"
+    await writeMachineState(data, PEER.name, { servers: { "m-model": { ...kServer, container } } })
+    const peer = box({
+      busy: { 8000: [null] },
+      containers: new Set([container]),
+      crashed: new Set([container]),
+    })
+    const { deps, steps } = stub(peer, data)
+    expect(await keepUp(deps)).toStartWith("m-model sat idle 30 minutes on spark-test")
+    expect(steps.slice(0, 3)).toEqual(["metrics 8000", `inspect ${container}`, `stop ${container}`])
     expect(Object.keys(await modelServers(data, PEER.name))).toEqual(["k-model"])
   })
 

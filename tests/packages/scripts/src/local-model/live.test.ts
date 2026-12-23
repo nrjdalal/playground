@@ -82,7 +82,7 @@ describe("this machine's /metrics, read with no url", () => {
 describe("PG-3784 the keep beat reports this machine's engine when it is down", () => {
   const start = Date.parse("2026-11-23T02:15:00.000Z")
   let asked: string[] = []
-  let box = { containers: [] as string[], health: "" }
+  let box = { containers: [] as string[] | null, health: "" }
   let data = ""
   let ran: Mock<typeof job.run>
   beforeEach(() => {
@@ -92,12 +92,14 @@ describe("PG-3784 the keep beat reports this machine's engine when it is down", 
       const command = argv.at(-1)!
       asked.push(command)
       if (command.startsWith("docker ps -a --filter name=local-vllm "))
-        return { code: 0, out: `${box.containers.join("\n")}\n` }
+        return box.containers
+          ? { code: 0, out: `${box.containers.join("\n")}\n` }
+          : { code: 1, out: "Cannot connect to the Docker daemon" }
       if (command.startsWith("docker inspect "))
         return {
           code: 0,
-          out: box.containers
-            .filter((each) => command.split(" ").includes(each))
+          out: box
+            .containers!.filter((each) => command.split(" ").includes(each))
             .map((each) => `/${each} exited with code 255\n`)
             .join(""),
         }
@@ -110,7 +112,8 @@ describe("PG-3784 the keep beat reports this machine's engine when it is down", 
     setSystemTime()
   })
 
-  const machine = (containers: string[], health: string) => {
+  // null containers is a docker that does not answer
+  const machine = (containers: string[] | null, health: string) => {
     box = { containers, health }
   }
   const beat = (minutes: number) => {
@@ -139,7 +142,7 @@ describe("PG-3784 the keep beat reports this machine's engine when it is down", 
     },
   )
 
-  test("one missed beat says nothing, then or once it answers", async () => {
+  test("one missed beat says nothing, and neither does the answer after it", async () => {
     machine(["local-vllm"], "000")
     expect(await beat(0)).toEqual([])
     machine(["local-vllm"], "200")
@@ -162,6 +165,20 @@ describe("PG-3784 the keep beat reports this machine's engine when it is down", 
     machine([], "000")
     expect(await beat(10)).toEqual([])
     expect(await beat(365)).toEqual([])
+  })
+
+  test("a docker that does not answer for a beat changes nothing ops was told", async () => {
+    machine(["local-vllm"], "000")
+    await beat(0)
+    expect(await beat(5)).toEqual([down("local-vllm")])
+    machine(null, "000")
+    expect(await beat(10)).toEqual([])
+    machine(["local-vllm"], "000")
+    for (const minutes of [15, 20]) expect(await beat(minutes)).toEqual([])
+    machine(null, "000")
+    expect(await beat(25)).toEqual([])
+    machine(["local-vllm"], "200")
+    expect(await beat(30)).toEqual([back])
   })
 
   test("the address is the one this machine's state names, and a server still loading is not down", async () => {

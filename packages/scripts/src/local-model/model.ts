@@ -167,7 +167,9 @@ const commands = {
     `docker ps -a --filter name=${container} --format '{{.Names}}'`,
   health: (port: number) =>
     `curl -s --max-time 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:${port}/health`,
-  inspect: (container: string) => `docker inspect --format '{{.State.Running}}' ${container}`,
+  // true while the start's own run lasts: Docker reads a container it brings back after a crash as running too, and counts that restart, where one a reboot brings back counts none
+  inspect: (container: string) =>
+    `docker inspect --format '{{and .State.Running (eq .RestartCount 0)}}' ${container}`,
   memory: "cat /proc/meminfo",
   metrics: (port: number) => `curl -sf --max-time 5 http://127.0.0.1:${port}/metrics`,
   restart: (container: string) => `docker update --restart unless-stopped ${container}`,
@@ -249,7 +251,13 @@ export async function useModel(name: string, deps: ModelDeps): Promise<Result> {
     return refuse(
       `${container} on ${machine} was not started by playground model use, so it is left as it is: stop it by hand, then run playground model use ${name}`,
     )
-  if (mine && inspected.code === 0 && inspected.out.trim() === "true")
+  // one that crashed and answers again is left to serve
+  if (
+    mine &&
+    inspected.code === 0 &&
+    (inspected.out.trim() === "true" ||
+      (await run(commands.health(mine.port))).out.trim() === "200")
+  )
     return { code: 0, line: `${name} already serves on ${machine} at 127.0.0.1:${mine.port}` }
   if (mine) {
     // started by this command and since stopped: its name is freed before the new start
@@ -468,7 +476,10 @@ export async function watchServer(deps: ModelDeps): Promise<string | null> {
   const { config, data, now } = deps
   const machine = deps.machine.name
   const run = (command: string) => deps.run(commandArgv(deps.machine, deps.key, command))
-  const containers = (await run(commands.containers(config.container))).out
+  const listed = await run(commands.containers(config.container))
+  // a docker that does not answer says nothing of the server, so what ops was told stands
+  if (listed.code !== 0) return null
+  const containers = listed.out
     .split("\n")
     .filter(
       (name) =>
