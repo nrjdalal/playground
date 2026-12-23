@@ -239,7 +239,7 @@ function ExtensionCard({
     <Item
       ref={setNodeRef}
       role="listitem"
-      size="sm"
+      size="xs"
       variant="outline"
       style={{ transform: CSS.Translate.toString(transform), transition }}
       className={cn("items-start", isDragging && "opacity-40")}
@@ -294,7 +294,7 @@ function ExtensionCard({
 
 function CoreCard({ place, row }: { place: number; row: ExtensionRow }) {
   return (
-    <Item role="listitem" size="sm" variant="outline" className="items-start">
+    <Item role="listitem" size="xs" variant="outline" className="items-start">
       <Hint content="Core stays last">
         <span className="text-muted-foreground flex size-8 items-center justify-center">
           <RiLockLine className="size-4" />
@@ -322,7 +322,7 @@ function ExtensionBody({
 }) {
   const now = useNow()
   return (
-    <ItemContent className="min-w-0 gap-1.5 py-1 text-xs">
+    <ItemContent className="min-w-0 py-1 text-xs group-data-[size=xs]/item:gap-1">
       <div className="flex items-baseline justify-between gap-2">
         <span className="truncate font-medium">
           <span className="text-muted-foreground mr-2 tabular-nums">{place}</span>

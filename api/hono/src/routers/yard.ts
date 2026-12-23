@@ -556,9 +556,9 @@ export const yardRouter = new Hono<{ Variables: YardVariables }>()
   .post(
     "/invites/request",
     doc(
-      "Asks the owner to let a GitHub login in",
+      "Asks the owner to let a GitHub login in, once while that login waits and 20 times a UTC day at most",
       z.object({ invite: inviteSchema }),
-      [validationErrorResponses],
+      [validationErrorResponses, conflictErrorResponses],
       201,
     ),
     web,

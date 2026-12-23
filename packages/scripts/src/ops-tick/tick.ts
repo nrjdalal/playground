@@ -18,7 +18,9 @@ import {
   accountSettings,
   accountsOf,
   readPolicy,
+  readPolicyOrDefaults,
   ruleSettings,
+  settingValue,
 } from "@packages/settings"
 
 import {
@@ -29,6 +31,8 @@ import {
 import { liveInput } from "../../../../scripts/ops/optimizer/idle_sessions"
 import STATUSES from "../../../../scripts/roster-statuses.json"
 import { GH_HANGS, GH_TIMEOUT_MS, type GhAuth, ghDown, KEYRING_LOCKED } from "../gh-read"
+import { dueLine, lateLine, relayDownLine } from "../must-wake"
+import { beat as flowPulse, cycle as flowCycle, readProcs, whoOfRoster } from "../ops-flow/flow"
 import { procSource, readBootTime, readSysctl, readUpSince } from "../ops-machine/readings"
 import { pending } from "../ops-outbox/drain"
 import { focusCard, ownersFocus } from "../playground/focus"
@@ -310,6 +314,39 @@ export const runSlotHold = async (ctx: Context) => {
     }
   }
   if (JSON.stringify(told) !== before) await writeAtomic(toldPath, JSON.stringify(told))
+}
+
+// The ops-flow job's cycle, run as a beat of ops-tick while its setting jobs.opsFlow is on (off in a fresh store): a run-slot holder over 15 minutes, or a model slot's over 120, alerts the builder and ops seats once per hold, through the same state and outbox file the old job kept, so the two never alert one hold twice. A slow run holds no other beat, since each beat runs on its own; a line for each alert or failure goes to ops/flow/launchd.log, the file the old job logged to.
+export const flowBeat = async (ctx: Context) => {
+  const data = dirname(ctx.ops)
+  const read = readPolicyOrDefaults(data)
+  if (read.refusal !== undefined) return
+  const job = settingValue(read.settings, "jobs.opsFlow")?.value as
+    | { enabled?: unknown }
+    | undefined
+  if (job?.enabled !== true) return
+  let alerted = 0
+  let result: string
+  try {
+    ;({ alerted, result } = await flowCycle({
+      data,
+      now: ctx.now,
+      procs: await readProcs(),
+      whoOf: whoOfRoster,
+    }))
+  } catch (err) {
+    result = err instanceof Error ? err.message : String(err)
+  }
+  const startedAt = new Date(ctx.now.getTime() - process.uptime() * 1000)
+  await flowPulse(join(ctx.ops, "ops-flow.json"), startedAt, ctx.now, result)
+  if (alerted || result !== "ok") {
+    await mkdir(join(ctx.ops, "flow"), { recursive: true })
+    await appendFile(
+      join(ctx.ops, "flow", "launchd.log"),
+      `${ctx.now.toISOString()} ${result}, ${alerted} queued\n`,
+    )
+  }
+  if (result !== "ok") throw new Error(`ops-flow: ${result}`)
 }
 
 // One kept focus card resolved, true, once no ask posted in its window is open and awake (ask open --awake leaves out what the owner archived or put off with Later); false while one is
@@ -953,14 +990,10 @@ export const shipDue = async (ctx: Context, lockRoot = lockRootOf()) => {
     if (!mark || mark.pr !== open.number) mark = { pr: open.number }
     if (!mark.opsAt) {
       const why = await dueBy(ctx, slug, open.head.sha, lockRoot)
-      const text = `#${open.number} is due to ship: ${why}; ship it by the release skill`
-      if (why && (await ctx.send("ops", text, true))) mark.opsAt = isoSeconds(ctx.now)
+      if (why && (await ctx.send("ops", dueLine(open.number, why), true)))
+        mark.opsAt = isoSeconds(ctx.now)
     } else if (!mark.dispatcher && ctx.now.getTime() - Date.parse(mark.opsAt) >= SHIP_ESCALATE_MS)
-      mark.dispatcher = await ctx.send(
-        "dispatcher",
-        `#${open.number} is still open an hour after Ops was told it is due to ship (${mark.opsAt})`,
-        true,
-      )
+      mark.dispatcher = await ctx.send("dispatcher", lateLine(open.number, mark.opsAt), true)
   }
   if (JSON.stringify(mark) !== before) await writeAtomic(path, JSON.stringify(mark))
 }
@@ -1088,18 +1121,6 @@ const neverRanSince = async (ctx: Context, outbox: string): Promise<string | und
   return ctx.now.toISOString()
 }
 
-// The late-stop line's text: the relay's own on a machine that runs it, else the sweep's, each with the next step and naming only what this machine runs.
-const relayDown = (relay: boolean, moved: number): string => {
-  const since = moved ? `since ${isoSeconds(new Date(moved))}` : "since the watch began"
-  if (relay)
-    return moved
-      ? `The ops relay is down: no ops line has gone out ${since}. Resume ${RELAY}.`
-      : `The ops relay has never run: no ops line has gone out ${since}. Resume ${RELAY}.`
-  return moved
-    ? `Ops' sweep is late: no ops line has gone out ${since}. Ops runs its sweep, whose step 2 runs ops:outbox.`
-    : `The outbox relay has never run: no ops line has gone out ${since}, and this machine relays through Ops' sweep. Ops runs its sweep, whose step 2 runs ops:outbox.`
-}
-
 type RelayWatch = {
   at?: string
   by?: string
@@ -1184,7 +1205,7 @@ const relayWatch = async (ctx: Context) => {
   const escalate = await escalateMs(join(ctx.ops, ".."))
   const from = Math.max(since, (await readUpSince(ctx.run)) + escalate)
   if (ctx.now.getTime() - from < 2 * (relay ? RELAY_CYCLE_MS : SWEEP_CYCLE_MS)) return
-  const line = relayDown(relay, moved)
+  const line = relayDownLine(relay, moved, RELAY)
   const roster = (await readJson(join(ctx.ops, "..", "roster.json")).catch(() => null)) as {
     agents?: unknown
   } | null
@@ -1357,7 +1378,7 @@ export const BEATS: Beat[] = [
     cron: "*/5 * * * *",
     name: "model-watch",
     run: modelWatch(),
-    to: "the Inbox by bun run ask, ops/log/model-watch.log a skipped read",
+    to: "the Inbox by bun run ask, the dispatcher a line a newer Claude, ops/log/model-watch.log a skipped read",
   },
   { cron: "17 * * * *", name: "trash-purge", run: trashPurge(), to: "ops/log/trash-purge.log" },
   { cron: "*/5 * * * *", name: "idle-compact", run: idleCompact, to: "ops/log/idle-compact.log" },
@@ -1379,6 +1400,7 @@ export const BEATS: Beat[] = [
     to: "the dispatcher, or the Inbox by bun run ask for the owner's own focus",
   },
   { cron: "*/5 * * * *", name: "priority-lapse", run: priorityLapse, to: "ops" },
+  { cron: "* * * * *", name: "flow", run: flowBeat, to: "the builder and ops" },
   { cron: "*/5 * * * *", name: "run-slot-hold", run: runSlotHold, to: "ops" },
   { cron: "* * * * *", name: "gh-auth", run: ghAuth(), to: "ops and the Inbox, once a failure" },
   {

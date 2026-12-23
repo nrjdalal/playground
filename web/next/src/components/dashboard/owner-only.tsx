@@ -21,7 +21,7 @@ export function OwnerOnly({
           <RiLockLine />
         </EmptyMedia>
         <EmptyTitle>{title}</EmptyTitle>
-        <EmptyDescription>
+        <EmptyDescription className="text-xs">
           {why}, so they need the owner rung, which this {computer}'s owner holds.
         </EmptyDescription>
       </EmptyHeader>

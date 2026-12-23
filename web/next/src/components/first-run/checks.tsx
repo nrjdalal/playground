@@ -135,17 +135,24 @@ function FixButton({
 // One check as a row: its mark, its name and what it found; while it is not ok, its plain words and what it is for, and the fix the app runs for it, if any.
 export function CheckRow({
   check,
+  className,
   onSettled,
   signedIn,
 }: {
   check: Check
+  className?: string
   onSettled: () => void
   signedIn: boolean
 }) {
   const action = runnable(check)
   const need = needOf(check)
   return (
-    <li className="grid grid-cols-[1rem_6rem_1fr] items-baseline gap-x-2 gap-y-1 text-sm sm:grid-cols-[1rem_6rem_1fr_auto]">
+    <li
+      className={cn(
+        "grid grid-cols-[1rem_6rem_1fr] items-baseline gap-x-2 gap-y-1 text-sm sm:grid-cols-[1rem_6rem_1fr_auto]",
+        className,
+      )}
+    >
       <span
         aria-hidden="true"
         className={cn(check.status === "MISSING" ? "text-destructive" : "text-muted-foreground")}

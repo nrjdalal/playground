@@ -13,6 +13,7 @@ import {
   REMOTE_OPEN,
   SESSION_OPEN,
   takeLink,
+  TIMED_OUT,
 } from "../../../../../api/hono/src/lib/tunnel-link"
 
 const dir = mkdtempSync(join(tmpdir(), "tunnel-link-"))
@@ -126,11 +127,16 @@ describe("the one-time sign-in link", () => {
   })
 
   test("opens an owner-only file on this machine and removes it", async () => {
-    const { argv, file } = await opened(null, "darwin", 0)
-    expect(argv[0]).toBe("open")
-    expect(file!.mode).toBe(0o600)
-    await Bun.sleep(20)
-    expect(existsSync(file!.path)).toBe(false)
+    for (const [platform, opener] of [
+      ["darwin", "open"],
+      ["linux", "xdg-open"],
+    ] as const) {
+      const { argv, file } = await opened(null, platform, 0)
+      expect(argv[0]).toBe(opener)
+      expect(file!.mode).toBe(0o600)
+      await Bun.sleep(20)
+      expect(existsSync(file!.path)).toBe(false)
+    }
   })
 
   test("on Linux, a process with a display of its own opens it itself", async () => {
@@ -138,7 +144,7 @@ describe("the one-time sign-in link", () => {
       ["DISPLAY", ":1"],
       ["WAYLAND_DISPLAY", "wayland-0"],
     ].map((pair) => Object.fromEntries([pair]))) {
-      const { argv, file } = await opened(null, "linux", 60_000, env)
+      const { argv, file } = await opened(null, "linux", 60_000, env, 3)
       expect(argv).toEqual(["xdg-open", file!.path])
     }
   })
@@ -164,6 +170,17 @@ describe("the one-time sign-in link", () => {
       ])
       expect(file!.mode).toBe(0o600)
     }
+  })
+
+  test("an opener that goes on past the timeout has opened the link on Linux, and nowhere else", async () => {
+    const child = Bun.spawn(["sleep", "5"], { timeout: 50 })
+    expect(await child.exited).toBe(TIMED_OUT)
+    const answer = (target: string | null, platform: string, env: Record<string, string>) =>
+      openLink(url, target, { env, platform, spawn: async () => TIMED_OUT, uid: 1000 })
+    expect(await answer(null, "linux", { DISPLAY: ":1" })).toBe(0)
+    expect(await answer(null, "linux", {})).toBe(0)
+    expect(await answer("mac", "linux", {})).toBe(TIMED_OUT)
+    expect(await answer(null, "darwin", {})).toBe(TIMED_OUT)
   })
 
   test("a session with no display opens nothing and answers non-zero", () => {

@@ -83,7 +83,7 @@ describe("the hosted dashboard writes only what a paired key signs", () => {
     )
     expect(source).toContain("!folded && answers && (noted || !config.hosted) ? (")
     expect(source).toMatch(
-      /answerItem\(\s+item,\s+action,\s+text,\s+note\.trim\(\) \|\| undefined,\s+option,\s+options,\s+carries \? questionComments\(comments\) : undefined,\s+\)/,
+      /answerItem\(\s+item,\s+action,\s+text,\s+note\.trim\(\) \|\| undefined,\s+option,\s+options,\s+carries \? questionComments\(comments\) : undefined,\s+action === "approve" && changes\.length > 0\s+\? changes\.map\(\(read\) => read\.data\?\.base \?\? ""\)\s+: undefined,\s+\)/,
     )
   })
 
@@ -106,7 +106,7 @@ describe("the hosted dashboard writes only what a paired key signs", () => {
   test("every other write button on the dashboard stands down on the hosted build", async () => {
     const writes: [string, string][] = [
       ["app-sidebar.tsx", "i === 0 && !muted && !config.hosted ? ("],
-      ["app-sidebar.tsx", "!message || config.hosted) return null"],
+      ["app-sidebar.tsx", "!hover || config.hosted) return null"],
       ["app-sidebar.tsx", "menu={\n          !config.hosted && (\n            <ContextMenuItem"],
       ["app-sidebar.tsx", ") : muted || config.hosted ? ("],
       ["app-sidebar.tsx", "{!config.hosted && (\n                <DropdownMenu>"],

@@ -1037,6 +1037,7 @@ const ROOT = join(import.meta.dir, "../../../../../..")
 const DELIVER = "api/hono/src/lib/dashboard/deliver.ts"
 const CALLERS = [
   "api/hono/src/bin/dashboard-ask.ts",
+  "api/hono/src/lib/dashboard/update-now.ts",
   "api/hono/src/local.ts",
   "api/hono/src/routers/dashboard.ts",
   "api/hono/src/routers/inbox.ts",
@@ -1062,7 +1063,7 @@ const deliverCallers = (files: Record<string, string>): string[] =>
     .map(([path]) => path)
 
 describe("who calls deliver()", () => {
-  test("only the composer's route, the inbox's, its answer and its Reply, ask whatsapp, and the owner's Approve answer sent after an API restart cut its root run off", async () => {
+  test("only the composer's route, the inbox's, its answer and its Reply, ask whatsapp, Update now, and the owner's Approve answer sent after an API restart cut its root run off", async () => {
     const listed = Bun.spawnSync(
       ["git", "ls-files", "--cached", "--others", "--exclude-standard"],
       {
@@ -1259,6 +1260,12 @@ describe("deliver to a herdr session", () => {
       expect(run.recorded).toEqual(["Set dispatcher's model to sonnet"])
     })
 
+    // Claude Code shows a model it does not know by its raw id
+    test("a status line naming the picked model by its raw id reads done", async () => {
+      const run = switchRun(running("claude-sonnet-9-9"))
+      expect(await run.send()).toMatchObject({ ok: true })
+    })
+
     test("today's confirm gets its Yes, and the switch reads done on the new model", async () => {
       const run = switchRun(TODAY)
       expect(await run.send()).toMatchObject({ ok: true })
@@ -1341,6 +1348,15 @@ describe("deliver to a herdr session", () => {
       const run = switchRun(branch("Sonnet 9.9"))
       run.deps.readScreen = async () =>
         !run.sent.length ? branch("Opus 9.9") : branch("Sonnet 9.9")
+      expect(await run.send()).toMatchObject({ ok: true })
+    })
+
+    test("a branch holding a raw model id is not the model the session runs", async () => {
+      const branch = (label: string) =>
+        running(label).replace("  💡", "  📂 playground · 🌱 PG-1-claude-opus-9-9\n  💡")
+      const run = switchRun(branch("claude-sonnet-9-9"))
+      run.deps.readScreen = async () =>
+        !run.sent.length ? branch("Opus 9.9") : branch("claude-sonnet-9-9")
       expect(await run.send()).toMatchObject({ ok: true })
     })
 
