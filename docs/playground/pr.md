@@ -54,6 +54,7 @@ The first TL;DR bullet is load-bearing: the Changelog reads a merge's line from 
 On any repo, Summary opens with 2 to 4 plain sentences (the problem, what the PR changes, why it works), then the picture, a diff, a tree or pseudocode, with its own one-line note when it needs one.
 On every PR with a shot or a flow, on any repo, Evidence ends with a Before | After table, after its text: an HTML table whose cells take `width="50%" valign="top"` and whose images take `width="100%"`, so each pair lines up top to top.
 Each pair sits under a label row, each video row comes first with its direct asset link on its own line, then a still row of one frame from each video at the same timestamp, then the screenshot rows; both sides of a pair share one viewport, scroll position and crop, and a browser's measure of the two boxes checks it.
+Each screenshot row holds one page or state, large enough to read, and one big image of several pages goes in only when the point is how they look side by side.
 Each shot is cropped to the changed region at the viewport size, the same crop on both sides, and stays under about 300 KB.
 A PR whose only evidence is its CI run leaves the table out; [the skill's own Evidence section](../../extensions/core/skills/pr/SKILL.md) holds the form.
 What Matters, on a PR that changes code, opens with the link to the commit that holds the code alone, then one dropdown per code file with its +/- counts and its diff; [the skill's own What Matters section](../../extensions/core/skills/pr/SKILL.md) holds the form.

@@ -24,7 +24,8 @@
   another local pick while it loads is `BUSY`, a cloud pick cancels the switch while the server goes on starting, and the next model pick clears a failed line.
   An API restart starts the session on the default endpoint again, as it does its mode.
   A model pick to a herdr session is refused as `BUSY` before anything is typed while the session works a turn or compacts, since Claude Code would run it later and draw its confirm with no one to answer it.
-  Otherwise it is done only once its end state shows it (`switchedTo` in deliver.ts): the box empty and the status line under it naming the picked model by its alias and version (`Sonnet 5.5`, so a folder or branch named for a model is not one), read for up to `SWITCH_READS`, since Claude Code may draw a confirm over the box, a reworded one or none.
+  Otherwise it is done only once its end state shows it (`switchedTo` in deliver.ts): the box empty and the status line under it naming the picked model by its alias and version (`Sonnet 5.5`) or its raw id (`claude-sonnet-5-6`, which Claude Code shows for a model it does not know), so a folder or branch named for a model is not one,
+  read for up to `SWITCH_READS`, since Claude Code may draw a confirm over the box, a reworded one or none.
   It presses a key only on what it has read: the one option of a prompt drawn over the box whose own words name the picked model and none turn it down, under a question and in words that name no tool, file or permission, or with none, the one that reads as going ahead (a bare Yes) when the prompt's own question, between its top edge and its options, names the model or a model switch,
   no other model but one it switches from (`from Opus to Sonnet`), and no tool,
   file or permission (`switchKeys()` in herdr.ts),

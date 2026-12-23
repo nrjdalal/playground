@@ -1,6 +1,6 @@
 import { parseArgs } from "node:util"
 
-import type { Run } from "./merge"
+import { runGh as run } from "./merge"
 import { readyOf } from "./reviewed"
 
 const USAGE = `Usage: bun run pr:ready <n> [-R <owner/repo>]
@@ -12,16 +12,6 @@ the command that lists them, while one is open.
 A read that fails refuses too, naming it. It runs from any Playground checkout, the main one
 included, on any repository: bun run --cwd "$PLAYGROUND_REPO" pr:ready <n> -R <owner/repo>.
 The repository is -R's, else the one gh sees from the folder it runs in.`
-
-const run: Run = async (args) => {
-  const proc = Bun.spawn(["gh", ...args], { stderr: "pipe", stdin: "ignore", stdout: "pipe" })
-  const [stdout, stderr, code] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ])
-  return { code, stderr, stdout }
-}
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
