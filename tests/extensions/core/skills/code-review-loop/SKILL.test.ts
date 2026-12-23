@@ -390,21 +390,68 @@ describe("a diff that loosens a guard is reviewed by a refusal table (PG-439)", 
   })
 })
 
-describe("code-review-loop runs its newest text every round (PG-213)", () => {
-  test("step 1 opens by reading the skill from the main checkout, and its Done when checks it", async () => {
+describe("code-review-loop runs its newest text (PG-213)", () => {
+  test("step 1 opens by reading the skill from the main checkout when its text moved, and its Done when names the sha (PG-3379)", async () => {
     const recover = (await skill()).match(/^1\. \*\*Recover\.\*\*.*$/m)?.[0] ?? ""
     expect(recover).toStartWith(
-      "1. **Recover.** Read this skill's newest text from its folder in the main checkout, `$PLAYGROUND_REPO/extensions/core/skills/code-review-loop`,",
+      "1. **Recover.** At your first round, after a compaction, and when `git -C <main> log -1 --format=%H -- extensions/core/skills/code-review-loop` prints another sha than at your last read, read this skill's newest text from its folder in the main checkout, `$PLAYGROUND_REPO/extensions/core/skills/code-review-loop`,",
     )
+    expect(recover).toContain("its SKILL.md and every file under `references/`")
     expect(recover).toContain(
       "That folder is the one `${CLAUDE_SKILL_DIR}` stands for in every command the round runs, `scripts/state.ts` included",
     )
     expect(recover.split("**Done when**")[1] ?? "").toContain(
-      "read code-review-loop's SKILL.md from the main checkout this round and the round's scripts and references come from that folder",
+      "you can name the sha that `git log` prints this round, and your last read of code-review-loop's SKILL.md and references from the main checkout came after it first printed that sha and after your last compaction, the round's scripts and references come from that folder",
     )
     expect(await page()).toContain(
-      "reads the skill's newest text, its scripts included, from the main checkout at the start of every round",
+      "The reviewer reads the skill's newest text from the main checkout at its first round, after a compaction and whenever a commit there has changed the skill since its last read, and runs its scripts from there every round, so a fix to the skill reaches it at its next round.",
     )
+  })
+})
+
+describe("code-review-loop's findings can be applied as written", () => {
+  const verify = async () => (await skill()).match(/^ {3}- \*\*Verify:\*\*.*$/m)?.[0] ?? ""
+
+  test("Verify greps the repo's own skills before a Fix that moves a file or picks a path (PG-4150)", async () => {
+    expect(await verify()).toContain(
+      "Before you post a Fix that moves a file, or picks a path or a pattern, grep the repo's own skills for it (`git -C <clone> grep -n '<path or term>' -- ':(glob)**/skills/**'`), since the worker applies it as written.",
+    )
+    const [, skills] = (await verify()).match(/ -- '([^']+)'`/)!
+    const hits = Bun.spawnSync(["git", "-C", root, "grep", "-l", "state.ts merge", "--", skills!], {
+      stdout: "pipe",
+    })
+    expect(hits.stdout.toString()).toContain("extensions/core/skills/code-review-loop/SKILL.md")
+  })
+
+  test("Verify holds the rule on issue numbers in docs, and step 5 points at it (PG-1366)", async () => {
+    expect(await verify()).toContain(
+      "In a repo whose check refuses issue numbers in docs (Playground's trace-count), a doc finding asks for the case in words and puts the link in the PR body.",
+    )
+    expect(await skill()).toContain("A doc patch keeps to step 4's **Verify** on issue numbers.")
+  })
+
+  test("COMMENTS.md's Spec bullet cites a file the ship rule guards by the rule's name (PG-3969)", async () => {
+    const comments = await Bun.file(
+      join(root, "extensions/core/skills/code-review-loop/references/COMMENTS.md"),
+    ).text()
+    expect(comments.match(/^- \*\*Spec\*\*.*$/m)?.[0] ?? "").toContain(
+      "Cite a file the ship rule guards by the rule's name (the ship rule's test), never by its path, since a verdict quoting the path is refused.",
+    )
+  })
+})
+
+describe("code-review-loop names ZeroStarter's gate checks", () => {
+  test("the waiter and the docs page name them, and the last 5/5 asks for each", async () => {
+    const text = await skill()
+    expect(text).toContain(
+      "On ZeroStarter the gate checks step 8 names stand for those two, wherever this section says both or either: each must read `CHECK success`, the run base comes from a `test-shard` job's Checkout line, and the verdict links the `test` run, which holds the repo's own unit suite, in place of the `Audit, Lint, and Build` one.",
+    )
+    expect(text).toContain(
+      "Any other repo that requires none takes its own gate checks by name, since a gate check no run carries keeps the waiter up. ZeroStarter's are `test e2e cli-check 'Audit, Lint, and Build'`, the last job of each workflow there that builds or tests a pull request: read them in `.github/workflows/` at the head, since that list changes.",
+    )
+    expect(await page()).toContain("`test e2e cli-check 'Audit, Lint, and Build'`")
+    for (const t of [text, await page()])
+      expect(t).not.toContain("one gate job runs the whole suite")
   })
 })
 
