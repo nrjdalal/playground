@@ -38,7 +38,7 @@ To let an urgent fix in before its day is up:
 2. Take the fix in by the command that fits:
    - Its range or its override has to change: change it, then run `bun install`.
    - Its range already meets the fix, as for most transitive packages: run `bun update <package> --recursive`, since `bun install` keeps the locked version.
-   - `bun audit fix`: it takes a young fix without waiting, while the per-platform packages still wait and drop out of `bun.lock`, so step 1 comes first.
+   - `bun audit fix`: it takes a young fix with no entry, exits 0 and drops the per-platform packages, which still wait, from `bun.lock` (`esbuild` 0.25.0: 25 before, 0 after, 25 with the entries in first), so step 1 comes first.
      Its `--dry-run` marks such a fix `(newer than --minimum-release-age)`.
      After a run without the entries, restore `package.json` and `bun.lock`, then start at step 1.
 3. Check that `bun.lock` holds the fix and each of its per-platform packages.
