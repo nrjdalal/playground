@@ -6596,7 +6596,7 @@ var factorySettings = defineSettings({
   },
   "factory.repo": {
     default: "",
-    description: "The repository the factory's pull requests land in, the checkout's origin when unset: pr:merge needs GitGuardian's check there, Checks reads its PRs, and the roster links a bare PR number into it.",
+    description: "The repository the factory's pull requests land in, the checkout's origin when unset: pr:merge needs GitGuardian's check there, Checks reads its PRs, the roster links a bare PR number into it, and gates.openPrCap counts the pull requests open there, or none while this is unset.",
     schema: repo
   },
   "factory.shipper": {
@@ -6621,6 +6621,11 @@ var gateSettings = defineSettings({
     default: 8,
     description: "The free memory share, in percent, a Claude session starts at or over.",
     schema: number2().int().min(0).max(100)
+  },
+  "gates.openPrCap": {
+    default: 25,
+    description: "The open pull requests, less the ship's and the held ones, at which a worker for new build work does not start, so finished work merges first; 100 at most, the one page the count reads.",
+    schema: number2().int().positive().max(100)
   },
   "gates.reviewReserve": {
     default: 0.125,
