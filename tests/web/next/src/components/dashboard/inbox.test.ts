@@ -39,6 +39,7 @@ import {
   INBOX_QUERY_KEY,
   SHELF_LABELS,
   type Shelf,
+  useLanded,
 } from "../../../../../../web/next/src/lib/inbox"
 import { makeQueryClient } from "../../../../../../web/next/src/lib/query"
 import { tipsOf } from "../../tooltips"
@@ -2105,6 +2106,57 @@ describe("the Inbox when a read fails", () => {
     expect(html).toContain(message)
     expect(html).not.toContain(NOTE)
     expect(html).not.toContain(decision.title)
+  })
+
+  // the list cannot say that an answer went through, so the card does
+  describe("a card whose answer the API took", () => {
+    const IN = "Your answer is in. This card moves once the list loads again."
+    const answer = (client: Reads, item: InboxItem = decision) => {
+      let land = () => {}
+      const Probe = () => {
+        land = useLanded(item).land
+        return null
+      }
+      renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(Probe)))
+      land()
+    }
+    const secret = {
+      ...decision,
+      id: "id-42",
+      preview: { key: "MADE_UP_KEY", sink: { item: "made-up", type: "keychain" }, type: "secret" },
+    } as unknown as InboxItem
+
+    test.each([
+      ["a decision", decision],
+      ["a secret ask", secret],
+    ])("%s says so with its buttons off while the list does not load", async (_, item) => {
+      const client = new QueryClient() as Reads
+      const card = (now = item) => render(false, now, false, { defaultOpen: true }, client)
+      await read(client, good)
+      await read(client, failed)
+      expect(card()).not.toContain(IN)
+      expect(named(card(), "Later")).not.toContain('disabled=""')
+      answer(client, item)
+      expect(card()).toContain(IN)
+      expect(named(card(), "Later")).toContain('disabled=""')
+      // the next good read brings the item changed
+      expect(card({ ...item, updatedAt: "2026-10-12T10:26:00.000Z" })).not.toContain(IN)
+    })
+
+    test("says nothing while the list loads, since the card moves at once", async () => {
+      const client = new QueryClient() as Reads
+      await read(client, good)
+      answer(client)
+      expect(render(false, decision, false, { defaultOpen: true }, client)).not.toContain(IN)
+    })
+
+    test("is marked by an answer and by a secret's Submit, each once it is sent", async () => {
+      const source = await Bun.file(join(web, "src/components/dashboard/inbox.tsx")).text()
+      for (const handler of ["const onProvide = async", "const onAnswer: Answer = async"]) {
+        const body = source.slice(source.indexOf(handler)).split("\n  }\n")[0]
+        expect(body).toMatch(/const sent = await settle\([\s\S]*if \(sent\) land\(\)/)
+      }
+    })
   })
 
   test("with no good one yet, shows the error alone", async () => {
