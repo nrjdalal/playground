@@ -40,6 +40,7 @@ describe("a waiting run looks at the runner host again", () => {
       const p = runSlot(["bash", SCRIPT, who, "--", "bun", "test", ...FOUR], {
         cwd: m.root,
         env: m.env({
+          RUN_SLOT_BOX_LOOK_AFTER: "0",
           RUN_SLOT_BOX_LOOK_NO: "1",
           RUN_SLOT_BOX_LOOK_YES: "30",
           RUN_SLOT_SIZE: "small",

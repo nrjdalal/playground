@@ -2446,11 +2446,13 @@ hard_peer() {
   BOX_WHY="box=${there% *}/${there#* } here=$(loadavg | awk '{print $2}')/$(clone_brake)"
   rlog peer "hard-stop host=${RUNNER_HOST:-$(cat "$OPS/runner-host/ip" 2> /dev/null)} $BOX_WHY"
 }
-# a waiting run the box takes goes there once the box has room, so a run no load rule sent at its start is not stuck behind a queue here while the box idles (PG-4274, 22 Dec: 13 runs waited over 30 minutes while 3 of the box's 4 places stood free); only the first waiter in the queue's order that box_fits takes, since the head may be a run that must stay here, and one look sends one run; one stamp file, runner-host/look, holds the last look's time and verdict for the whole queue, so the ssh calls are one per QLOOK_NO s after a no and one per QLOOK_YES s after a yes (at most 120 an hour, all yes); the same rules as the box route keep it here otherwise (box_fits, an exclusive cpu lease on the box, runner-host/off and runner-host/slot-off); it takes when the load rule of box_wins holds, or a place is free and the box's load a core reads under BOX_FLOOR
-QLOOK_NO=${RUN_SLOT_BOX_LOOK_NO:-180} QLOOK_YES=${RUN_SLOT_BOX_LOOK_YES:-30} QPEER_OFF= QBOX=
+# a waiting run the box takes goes there once the box has room, so a run no load rule sent at its start is not stuck behind a queue here while the box idles (PG-4274, 22 Dec: 13 runs waited over 30 minutes while 3 of the box's 4 places stood free); only the first waiter in the queue's order that box_fits takes, since the head may be a run that must stay here, and one look sends one run; a run looks only after it has waited QLOOK_AFTER s (60), so one that starts here asks no one; one stamp file, runner-host/look, holds the last look's time and verdict for the whole queue, so the ssh calls are one per QLOOK_NO s after a no and one per QLOOK_YES s after a yes (at most 120 an hour, all yes); the same rules as the box route keep it here otherwise (box_fits, an exclusive cpu lease on the box, runner-host/off and runner-host/slot-off); it takes when the load rule of box_wins holds, or a place is free and the box's load a core reads under BOX_FLOOR
+QLOOK_AFTER=${RUN_SLOT_BOX_LOOK_AFTER:-60} QLOOK_NO=${RUN_SLOT_BOX_LOOK_NO:-180} QLOOK_YES=${RUN_SLOT_BOX_LOOK_YES:-30} QPEER_OFF= QBOX=
 queue_peer() {
   local stamp="$OPS/runner-host/look" at=0 verdict=no gap t first="" there b c f h n
   [ -z "$QPEER_OFF" ] && [ -z "$KIND_ONLY$CAN_TAKE$MODEL_BOUND" ] && [ -n "$TICKET" ] && [ -x "$OPS/runner-host/ci.sh" ] && ! switch_on runner-host/off && ! switch_on runner-host/slot-off || return 1
+  # a run that has waited under QLOOK_AFTER s may still start here, so it asks no one
+  if [ "${waited:-0}" -lt "$QLOOK_AFTER" ]; then PEER_DUE=$((SECONDS + QLOOK_AFTER - ${waited:-0})); return 1; fi
   if [ -z "$QBOX" ]; then
     QBOX=0
     if box_fits "$@" && [ -z "$(quick_kind "$@")" ]; then QBOX=1 QBOXNAME=${TICKET##*/}; mkdir -p "$BOXABLE" && : > "$BOXABLE/$QBOXNAME"; fi
