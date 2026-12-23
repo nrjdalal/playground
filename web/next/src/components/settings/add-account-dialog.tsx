@@ -100,6 +100,7 @@ export function AddAccountDialog({
         : { data: null, error: { message: codeFailure(answer.error, signal.aborted) } }
     })
     if ("refused" in outcome && !closed()) {
+      endSignIn(signIn.id)
       setSignIn(null)
       setAgain(true)
     }
@@ -144,6 +145,7 @@ export function AddAccountDialog({
     closes.current++
     if (signIn) endSignIn(signIn.id)
     setOpen(false)
+    add.reset()
     form.reset()
     setRefused(null)
     setSignIn(null)

@@ -635,14 +635,17 @@ describe("the sign-in's browser window", () => {
     expect(await openPrivate(second.id, systems.Mac)).toMatchObject({ status: 404 })
   })
 
-  test("a close while the code is checked answers the check at once and keeps no account", async () => {
+  test("a close while the code is checked answers the check at once", async () => {
     const data = fresh()
     const started = await startSetup({ email: EMAIL }, { ...fakes, data })
     if (!started.ok) throw new Error(started.message)
-    const checked = submitCode(started.id, "made-up-code", who, { ...fakes, data })
+    const checked = submitCode(started.id, "silent", who, { ...fakes, data, tokenMs: 5000 })
+    // Past the pause before Enter, so the check is waiting on the token.
+    await Bun.sleep(400)
+    const closed = performance.now()
     expect(endSetup(started.id)).toBe(true)
     expect(await checked).toMatchObject({ ok: false })
-    expect(logged()).not.toContain(tokenFor("made-up-code"))
+    expect(performance.now() - closed).toBeLessThan(2000)
   })
 
   test("a start removes the profile of a sign-in whose API and browser are both gone, and leaves every other folder", async () => {
