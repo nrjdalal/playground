@@ -10,6 +10,7 @@ import { deliver } from "@/lib/dashboard/deliver"
 import { readsLive } from "@/lib/dashboard/fixture"
 import { standingFocus } from "@/lib/dashboard/focus"
 import {
+  acceptUnread,
   answerInputSchema,
   answerItem,
   attachmentDownloadName,
@@ -209,6 +210,7 @@ export const inboxRouter = new Hono<{ Variables: Session }>()
             ? (argv, input) => runArgv(argv, ROOT_TIMEOUT_MS, input)
             : undefined,
         settingsData: dataDir(),
+        unread: (preview) => acceptUnread(dataDir(), preview),
         upload: slackUpload(),
       })
       if (!result.ok) throw new ApiError(STATUS[result.code], result.code, result.message)

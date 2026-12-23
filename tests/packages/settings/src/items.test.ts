@@ -21,12 +21,14 @@ import {
   type Who,
 } from "../../../../packages/settings/src"
 import {
+  CHANGE_LIMIT,
   type Content,
   exportTo,
   importFrom,
   itemHistory,
   judgeItem,
   listItems,
+  proposalChange,
   putItem,
   type Ref,
   searchItems,
@@ -490,6 +492,20 @@ describe("a 5 on an item the owner accepts", () => {
     expect(showItem(data, item)).toMatchObject({ content: { files: copy("b").files } })
   })
 
+  test("a doc another session scores 5 is accepted, and its history names who accepted it and why", () => {
+    const item = { key: "audit-made-up", kind: "doc" as const, scope: ME }
+    const { rev, scored } = five(item, doc("What the audit found."))
+    expect(scored).toMatchObject({ proposal: rev, state: "accepted" })
+    const [last] = itemHistory(data, item)
+    expect(last).toMatchObject({ author: REVIEWER.author, reason: REVIEWER.reason })
+    expect(Object.fromEntries(last!.trailers)).toMatchObject({
+      Reviewer: REVIEWER.author,
+      Score: "5",
+      State: "accepted",
+      Verdict: "score",
+    })
+  })
+
   test("a rule whose key names a guard stays proposed", () => {
     const item = { key: "no-stash", kind: "rule" as const, scope: ME }
     expect(five(item, doc("Set work aside with a commit.")).scored).toMatchObject({
@@ -502,5 +518,154 @@ describe("a 5 on an item the owner accepts", () => {
     revOf(putItem(data, item, doc("no-stash refuses a stash."), OWNER, true))
     expect(five(item, doc("Stash as you like.")).scored).toMatchObject({ state: "proposed" })
     expect(showItem(data, item)).toMatchObject({ content: { body: "no-stash refuses a stash." } })
+  })
+})
+
+describe("what an accept changes, read for its card", () => {
+  const change = (item: Ref, rev: string) => {
+    const read = proposalChange(scratch, item, rev)
+    return read.ok ? read.files : read.message
+  }
+  const text = (body: string) => ({ bytes: Buffer.byteLength(body), mode: "100644", text: body })
+  const inFolder = (path: string) => join(scopeDir(scratch, ME), path)
+  const commit = (why: string) => {
+    mustGit(scopeDir(scratch, ME), ["add", "-A"])
+    mustGit(scopeDir(scratch, ME), [
+      "-c",
+      "user.name=made-up",
+      "-c",
+      "user.email=made-up",
+      "commit",
+      "-qm",
+      why,
+    ])
+    return mustGit(scopeDir(scratch, ME), ["rev-parse", "HEAD"])
+  }
+  // a proposed skill as an import can bring one in, its files written whole and committed outside put
+  const imported = (key: string, held: Record<string, Buffer | string>, runs: string[] = []) => {
+    const at = inFolder(`proposed/skills/${key}`)
+    mkdirSync(at, { recursive: true })
+    for (const [name, bytes] of Object.entries(held)) writeFileSync(join(at, name), bytes)
+    for (const name of runs) chmodSync(join(at, name), 0o755)
+    return { item: { key, kind: "skill" as const, scope: ME }, rev: commit(`bring in ${key}`) }
+  }
+
+  test("a new doc gives its whole text, and an edit its accepted copy beside the proposal", () => {
+    const item = { key: "card-doc", kind: "doc" as const, scope: ME }
+    const first = revOf(putItem(scratch, item, doc("one\n"), WORKER, false))
+    expect(change(item, first)).toEqual([{ is: text("one\n"), name: "card-doc.md", was: null }])
+    expect(change(item, first.slice(0, 8))).toEqual(change(item, first))
+    judgeItem(scratch, item, first, { kind: "accept" }, OWNER)
+    const second = revOf(putItem(scratch, item, doc("two\n"), WORKER, false))
+    expect(change(item, second)).toEqual([
+      { is: text("two\n"), name: "card-doc.md", was: text("one\n") },
+    ])
+  })
+
+  test("a skill gives each file added, removed or made to run, and none that stays as it was", () => {
+    const item = { key: "card-skill", kind: "skill" as const, scope: ME }
+    const skill = (held: Record<string, string>, executable: string[] = []): Content => ({
+      attachments: [],
+      body: null,
+      executable,
+      files: held,
+      value: null,
+    })
+    const first = revOf(
+      putItem(
+        scratch,
+        item,
+        skill({ "SKILL.md": "same", "go.sh": "true", "old.md": "old" }),
+        WORKER,
+        false,
+      ),
+    )
+    judgeItem(scratch, item, first, { kind: "accept" }, OWNER)
+    const second = revOf(
+      putItem(
+        scratch,
+        item,
+        skill({ "SKILL.md": "same", "go.sh": "true", "new.md": "new" }, ["go.sh"]),
+        WORKER,
+        false,
+      ),
+    )
+    expect(change(item, second)).toEqual([
+      { is: { ...text("true"), mode: "100755" }, name: "go.sh", was: text("true") },
+      { is: text("new"), name: "new.md", was: null },
+      { is: null, name: "old.md", was: text("old") },
+    ])
+  })
+
+  test("a proposal written since, one that is gone and one changed outside git give no change", () => {
+    const item = { key: "card-stale", kind: "doc" as const, scope: ME }
+    const first = revOf(putItem(scratch, item, doc("one"), WORKER, false))
+    const second = revOf(putItem(scratch, item, doc("two"), WORKER, false))
+    expect(change(item, first)).toBe(
+      `the proposal of doc card-stale changed after this card was posted: it is at ${second.slice(0, 7)}, not ${first.slice(0, 7)}`,
+    )
+    writeFileSync(inFolder("proposed/docs/card-stale.md"), "three")
+    expect(change(item, second)).toBe("doc card-stale holds changes no commit has")
+    writeFileSync(inFolder("proposed/docs/card-stale.md"), "two")
+    expect(change(item, second)).toHaveLength(1)
+    judgeItem(scratch, item, second, { kind: "reject" }, OWNER)
+    expect(change(item, second)).toBe(`no proposal of doc card-stale in ${ME}`)
+  })
+
+  test("a character that hides or reorders text reads as its code, in a file and in its name, and the code typed out reads apart from it", () => {
+    const { item, rev } = imported("card-hidden", {
+      "SKILL.md": "a\u202eb\u200bc\u2028d\r\n\te\u00a0f\ufeff\u{e0041}\u3164",
+      "n\u202eame.md": "plain",
+      "typed.md": "[U+202E] ⚠\ufe0f x\ufe0f",
+    })
+    expect(change(item, rev)).toMatchObject([
+      {
+        is: {
+          text: "a[U+202E]b[U+200B]c[U+2028]d[U+000D]\n\te[U+00A0]f[U+FEFF][U+E0041][U+3164]",
+        },
+        name: "SKILL.md",
+      },
+      { name: "n[U+202E]ame.md" },
+      { is: { text: "[U+005B]U+202E] ⚠\ufe0f x[U+FE0F]" }, name: "typed.md" },
+    ])
+  })
+
+  test("an image by its first bytes and its name gives its size alone, and any other file with no text to read refuses the whole change by name", () => {
+    const png = Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), Buffer.alloc(8)])
+    const shown = imported("card-image", { "SKILL.md": "a", "logo.png": png })
+    expect(change(shown.item, shown.rev)).toMatchObject([
+      { name: "SKILL.md" },
+      { is: { bytes: 16, mode: "100644", text: null }, name: "logo.png" },
+    ])
+    for (const [key, name, bytes, runs] of [
+      ["card-blob", "tool.bin", Buffer.from([1, 0, 2]), []],
+      ["card-latin", "notes.md", Buffer.from([0x61, 0xe9, 0x62]), []],
+      ["card-png-sh", "logo.sh", png, []],
+      ["card-png-runs", "logo.png", png, ["logo.png"]],
+    ] as const) {
+      const made = imported(key, { "SKILL.md": "a", [name]: bytes }, [...runs])
+      expect(change(made.item, made.rev)).toBe(
+        `${name} in skill ${key} is neither text nor a picture`,
+      )
+    }
+  })
+
+  test("a link gives where it points and is never read through", () => {
+    const { item } = imported("card-link", { "SKILL.md": "a" })
+    symlinkSync("/etc/hostname", inFolder("proposed/skills/card-link/out.md"))
+    expect(change(item, commit("add a link"))).toMatchObject([
+      { name: "SKILL.md" },
+      { is: { mode: "120000", text: "/etc/hostname" }, name: "out.md" },
+    ])
+  })
+
+  test("a change is given whole up to the limit and refused past it", () => {
+    const item = { key: "card-long", kind: "doc" as const, scope: ME }
+    const whole = revOf(putItem(scratch, item, doc("a".repeat(CHANGE_LIMIT)), WORKER, false))
+    expect(change(item, whole)).toHaveLength(1)
+    const past = revOf(putItem(scratch, item, doc("a".repeat(CHANGE_LIMIT + 1)), WORKER, false))
+    expect(change(item, past)).toBe(
+      "the change to doc card-long is too large to show: 200001 characters, over the limit of 200000",
+    )
   })
 })

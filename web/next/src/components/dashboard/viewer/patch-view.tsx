@@ -1,7 +1,8 @@
 "use client"
 
-import { parsePatchFiles } from "@pierre/diffs"
+import { parseDiffFromFile, parsePatchFiles } from "@pierre/diffs"
 import { FileDiff } from "@pierre/diffs/react"
+import { useTheme } from "next-themes"
 import { Component, type CSSProperties, type ReactNode, useMemo } from "react"
 
 import { useIsMobile } from "@/hooks/use-mobile"
@@ -52,6 +53,49 @@ export default function PatchView({ fallback, text }: { fallback: ReactNode; tex
             }}
           />
         ))}
+      </div>
+    </Fallback>
+  )
+}
+
+// Two copies of a file, the old one null when it is new and the new one null when it goes, as the package draws them on a card: one column, in the page's own theme, with no name above it, since the card names each file itself.
+export function TextChange({
+  fallback,
+  is,
+  name,
+  was,
+}: {
+  fallback: ReactNode
+  is: string | null
+  name: string
+  was: string | null
+}) {
+  const { resolvedTheme } = useTheme()
+  const file = useMemo(() => {
+    const copy = (contents: string | null) => (contents === null ? null : { contents, name })
+    try {
+      return parseDiffFromFile(copy(was), copy(is), undefined, true)
+    } catch {
+      return null
+    }
+  }, [is, name, was])
+  if (!file) return fallback
+  return (
+    <Fallback fallback={fallback}>
+      <div
+        data-slot="text-change"
+        style={{ "--diffs-font-family": "var(--font-mono)" } as CSSProperties}
+      >
+        <FileDiff
+          fileDiff={file}
+          options={{
+            diffStyle: "unified",
+            disableFileHeader: true,
+            overflow: "wrap",
+            theme: { dark: "github-dark", light: "github-light" },
+            themeType: resolvedTheme === "light" ? "light" : "dark",
+          }}
+        />
       </div>
     </Fallback>
   )

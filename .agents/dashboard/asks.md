@@ -484,6 +484,11 @@
   Its `scope`, `kind` and `key` name the proposal in the store's own patterns, none able to start as a flag; its `rev` (7 to 40 hex) is the proposal's head the poster read, so a proposal written since is refused with a 409 (`acceptSchema` in `api/hono/src/lib/dashboard/inbox.ts`); `why` says why to accept it.
   A set the owner reads as one change is one card: `more` lists 1 to 20 further proposals, each with its own `scope`, `kind`, `key` and `rev` by the same rules, accepted after the first in the order written, so a proposal that needs another lands after it.
   Its card reads `On Approve, the dashboard accepts the proposed <kind> <key> in <scope>, as it reads at <rev>.` and the why, or with `more` one numbered line a proposal, in order, and an Approve of `Accept the <kind> <key> and N more`; Edit is refused, so the words approved are the words posted.
+  While it is open it shows each proposal's change whole, read from the store by `GET /api/v1/ext/items/:scope/:kind/:key/change?rev=` (`proposalChange` in `packages/settings/src/items.ts`), never from the poster's words: each file that differs from the accepted copy, a new item's in full,
+  by its name, whether it is new or goes, runs, is a link or a picture, and its lines in the viewer's patch view (`accept-change.tsx`).
+  A character that hides or reorders text shows as its code, such as `[U+202E]`.
+  Approve is off, on the card and in `answerItem` (`acceptUnread`), while any proposal on it does not read whole, and the card says why: the proposal is no longer at `rev`, its files hold a change no commit has, a file is neither text nor a png, jpg, gif or webp picture that cannot run, or its text passes 200,000 characters, old and new together (`CHANGE_LIMIT`).
+  Split a change past the limit into smaller proposals before you post its card.
   Approve is claimed in `answerItem`'s one versioned write, so a double click runs once, then runs `ext accept <scope> <kind> <key> <rev> --reason "the owner approved it in the Inbox (#iN)"` for each proposal in order through `runCli()` (`api/hono/src/lib/store/extensions.ts`):
   one fixed argv a proposal (`acceptArgs`), no shell, no `PLAYGROUND_ROLE`, against the stack's data folder, a fixture stack's own.
   A list stops at its first failed accept and leaves the rest untried (`acceptAll`).

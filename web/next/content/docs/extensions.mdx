@@ -267,6 +267,7 @@ playground ext reject <scope> <kind> <key> <sha> --reason "<why>"
 - An accepted proposal moves out of `proposed/` over the accepted copy, and sessions read it at once.
 - `accept` is your own call: the CLI refuses it whenever `PLAYGROUND_ROLE` is set.
   For a proposal no 5 has accepted, a session asks for one as an `accept` decision in your Inbox, naming the proposal's scope, kind, key and sha: your Approve has the dashboard run the accept itself, with no role and the sha as you read it, and the card shows what it gave.
+  The card shows the whole change, each file of the proposal against your accepted copy, and turns Approve off, saying why, when it cannot: the proposal was rewritten since, a file is neither text nor a picture, or the change is over 200,000 characters.
   One card can hold a set of up to 21 proposals that land as one change: your Approve accepts them in the order listed and stops at the first that fails, and the card names which were accepted and which were not tried.
 - `reject` removes the proposal.
 - Each judges only the proposal the sha names: one rewritten since is refused, so read it again first.

@@ -39,6 +39,7 @@ import {
   KINDS,
   orgJobKey,
   ownerSettings,
+  proposalChange,
   readPolicyOrDefaults,
   readSetting,
   resetSetting,
@@ -323,6 +324,15 @@ export const proposalsOf = (preview: InboxAccept): InboxProposal[] => [
   { key: preview.key, kind: preview.kind, rev: preview.rev, scope: preview.scope },
   ...(preview.more ?? []),
 ]
+
+// Why an accept's card cannot show all of what Approve would accept, as the store at data stands: the first proposal whose change it cannot read whole (proposalChange), or null when every one reads.
+export const acceptUnread = (data: string, preview: InboxAccept): string | null => {
+  for (const proposal of proposalsOf(preview)) {
+    const change = proposalChange(data, proposal, proposal.rev)
+    if (!change.ok) return change.message
+  }
+  return null
+}
 
 // Accepts each proposal in order through `playground ext accept`, stopping at the first that fails: a list of one gives the CLI's own result, a longer one a line naming those accepted, the one that failed with its reason and those not tried.
 async function acceptAll(accept: ExtRun, preview: InboxAccept, ref: number): Promise<RunResult> {
@@ -2206,6 +2216,7 @@ export async function answerItem(
     reveal,
     root,
     settingsData,
+    unread,
     upload,
     via,
     wait,
@@ -2221,6 +2232,7 @@ export async function answerItem(
     reveal?: KeychainRead
     root?: ArgvRun
     settingsData?: string
+    unread?: (preview: InboxAccept) => string | null
     via?: InboxAnswer["via"]
   } & Pick<Sending, "upload" | "wait">,
 ): Promise<{ item: InboxItem; ok: true } | Refused> {
@@ -2292,6 +2304,7 @@ export async function answerItem(
           grant,
           root,
           settingsData,
+          unread,
         })
       : undefined
   if (step && "refusal" in step)
@@ -2443,6 +2456,7 @@ function stepOf(
     grant,
     root,
     settingsData,
+    unread,
   }: {
     accept?: ExtRun
     actor: string
@@ -2451,6 +2465,7 @@ function stepOf(
     grant?: ArgvRun
     root?: ArgvRun
     settingsData?: string
+    unread?: (preview: InboxAccept) => string | null
   },
 ):
   | {
@@ -2461,7 +2476,9 @@ function stepOf(
   | { refusal: string }
   | undefined {
   if (preview.type === "accept") {
-    if (!accept) return { refusal: "This dashboard cannot run an accept" }
+    if (!accept || !unread) return { refusal: "This dashboard cannot run an accept" }
+    const why = unread(preview)
+    if (why !== null) return { refusal: `Approve is off: ${why}` }
     return { key: "accepted", run: () => acceptAll(accept, preview, ref) }
   }
   // checked again as it runs, since the stored card or the machine may have changed since it was posted
