@@ -127,11 +127,16 @@ describe("the one-time sign-in link", () => {
   })
 
   test("opens an owner-only file on this machine and removes it", async () => {
-    const { argv, file } = await opened(null, "darwin", 0)
-    expect(argv[0]).toBe("open")
-    expect(file!.mode).toBe(0o600)
-    await Bun.sleep(20)
-    expect(existsSync(file!.path)).toBe(false)
+    for (const [platform, opener] of [
+      ["darwin", "open"],
+      ["linux", "xdg-open"],
+    ] as const) {
+      const { argv, file } = await opened(null, platform, 0)
+      expect(argv[0]).toBe(opener)
+      expect(file!.mode).toBe(0o600)
+      await Bun.sleep(20)
+      expect(existsSync(file!.path)).toBe(false)
+    }
   })
 
   test("on Linux, a process with a display of its own opens it itself", async () => {
@@ -139,7 +144,7 @@ describe("the one-time sign-in link", () => {
       ["DISPLAY", ":1"],
       ["WAYLAND_DISPLAY", "wayland-0"],
     ].map((pair) => Object.fromEntries([pair]))) {
-      const { argv, file } = await opened(null, "linux", 60_000, env)
+      const { argv, file } = await opened(null, "linux", 60_000, env, 3)
       expect(argv).toEqual(["xdg-open", file!.path])
     }
   })

@@ -117,6 +117,7 @@ import {
   validationErrorResponses,
   type ErrorCode,
 } from "@/lib/error"
+import { keepOpen } from "@/lib/keep-open"
 import { org } from "@/lib/org"
 import { upgradeWebSocket } from "@/lib/server"
 import { dataDir } from "@/lib/sessions/paths"
@@ -608,11 +609,8 @@ const dashboardRoutes = new Hono<{ Variables: Session }>()
       },
     }),
     async (c) => {
-      // a restore (a run-slot wait, an install, link-skills.sh) outlasts Bun.serve's 10 s idle limit, so this one request waits for its words
-      ;(c.env as { timeout?: (request: Request, seconds: number) => void } | undefined)?.timeout?.(
-        c.req.raw,
-        0,
-      )
+      // a run-slot wait, an install and link-skills.sh
+      keepOpen(c)
       try {
         return c.json({ data: await restoreCheckout() })
       } catch (error) {
