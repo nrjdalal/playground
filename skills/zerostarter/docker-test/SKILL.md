@@ -69,6 +69,8 @@ docker diff t-offline | grep .bun/install/cache   # must print nothing
 docker rm -fv t-offline
 ```
 
+The offline probe's `.env.docker` takes a database address on `localhost`. With no network, `host.docker.internal` stalls each database call about 5 s (measured in zerostarter).
+
 Health alone proves nothing about sign-in: the telemetry import fires on the first Better Auth call, not at boot. Before `--no-install`, this container fetched `@opentelemetry/api` (some 640 files) on that call whenever it had a network, and stalled on it when it did not. Run the same `docker diff` on the online container after a sign-in; entries under `.bun/install/cache` mean a runtime install got past the flag (history: `--external hono` in the bundle build fetched hono from npm at cold start).
 
 ## Single-libc check (web image, catches silent re-bloat)
@@ -93,4 +95,5 @@ document.body.appendChild(Object.assign(document.createElement("form"), { method
 ## Notes
 
 - Start the daemon if needed: `open -a Docker`, then poll `docker info` until ready.
+- `--no-cache` skips turbo's cache folder too, so such a build never tests a cached replay. To test one, change a build argument that turbo does not read, build without `--no-cache`, and look for `FULL TURBO`.
 - `.dockerignore` excludes real `.env*` from the build context (only `.env.example` enters), so the context itself carries no secret.
