@@ -26,8 +26,10 @@ import {
 
 import {
   sweep as autoEndSweep,
+  faulted,
   type Line,
   liveDeps,
+  notEnded,
 } from "../../../../scripts/ops/optimizer/auto_end"
 import { liveInput } from "../../../../scripts/ops/optimizer/idle_sessions"
 import STATUSES from "../../../../scripts/roster-statuses.json"
@@ -737,7 +739,7 @@ const liveEnds = async (now: Date): Promise<Line[]> => {
   return autoEndSweep(input, liveDeps(input.projectsDir ?? ""))
 }
 
-// Ends each worker, reviewer and tester whose work is done (auto_end.ts), one line for each to its lead, or to an idle reviewer's live worker; a session it could not end is told once until its line changes.
+// Ends each worker, reviewer and tester whose work is done (auto_end.ts), one line for each to its lead, or to an idle checker's live worker, told once until it changes; a session it could not end is told twice for one reason, then once as a fault.
 export const autoEnd =
   (ends: (now: Date) => Promise<Line[]> = liveEnds) =>
   async (ctx: Context) => {
@@ -750,9 +752,14 @@ export const autoEnd =
       ),
     )
     const said = await ends(ctx.now)
-    for (const line of said) if (!told.has(line.text)) await ctx.send(line.to, line.text)
+    const counts = join(ctx.ops, "tick", "auto-end-not-ended.json")
+    for (const line of await faulted(said, counts, ctx.now.getTime() / 1000))
+      if (!told.has(line.text)) await ctx.send(line.to, line.text)
     await mkdir(join(ctx.ops, "tick"), { recursive: true })
-    await Bun.write(toldPath, said.map((line) => `${line.text}\n`).join(""))
+    await Bun.write(
+      toldPath,
+      said.flatMap((line) => (notEnded(line) ? [] : [`${line.text}\n`])).join(""),
+    )
   }
 
 // One GLM credits line in ops/log/glm-credits.log: ops-zai-usage's file while its beat is ok within 15 minutes, else the endpoint read once.
