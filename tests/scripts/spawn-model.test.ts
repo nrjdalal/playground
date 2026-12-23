@@ -452,8 +452,8 @@ describe("a worker brief's Class: line picks its model and effort", () => {
     expect(launchAfterRm(r)).not.toContain("ANTHROPIC_BASE_URL")
   })
 
-  test("--backend glm keeps GLM's high effort under Class: sonnet", async () => {
-    const r = await spawn([...start, "--backend", "glm"], [], { BRIEF_CLASS: "Class: sonnet" })
+  test("--backend glm keeps GLM's high effort under Class: haiku", async () => {
+    const r = await spawn([...start, "--backend", "glm"], [], { BRIEF_CLASS: "Class: haiku" })
     expect(r.code).toBe(0)
     expect(launchAfterRm(r)).toContain(" --effort high ")
   })
