@@ -1347,6 +1347,11 @@ export function refusedForms(part: number) {
         "#356 rm -rf of the data folder above it | -rf",
         "#356 rm -rf of the data folder in ${X:-…} | -rf",
         "#356 rm -rf of the root | -rf",
+        // a --cwd that a word beside the bunx line brings to turbo, which no path flag spells
+        "#3667 a function by bunx's name | --cwd",
+        "#3667 a word from a substitution | --cwd",
+        "#3667 a word xargs replaces | --cwd",
+        "#3667 words xargs adds | --cwd",
         "#402 rm of a glob with a .. after it | -rf",
         "#402 rm of a link to the root through a missing folder and .. | -rf",
         "#402 rm through a missing folder, .., then a link to the data folder | -rf",
