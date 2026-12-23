@@ -18,13 +18,44 @@ export function requireConsoleRole(minimum: ConsoleRole) {
       throw new ApiError(401, "UNAUTHORIZED", "Unauthorized")
     }
     if (!reachesConsole(session.user, minimum)) {
-      throw new ApiError(403, "FORBIDDEN", "Console access required")
+      throw new ApiError(
+        403,
+        "FORBIDDEN",
+        minimum === "user" ? "This account is not active" : "Console access required",
+      )
     }
     // Hand the uncached session to downstream handlers.
     c.set("session", session.session)
     c.set("user", session.user)
     return next()
   })
+}
+
+const WATCH_MS = 30_000
+const WATCH_RETRY_MS = 5_000
+
+// The same gate for a connection that stays open: reads its session past the cookie cache every WATCH_MS and calls refused once, on a clear refusal alone, since a read that fails says nothing about the account and is tried again after WATCH_RETRY_MS. Returns what stops the watch. disableRefresh, since no cookie can follow a session extended here.
+export function watchConsoleRole(headers: Headers, minimum: ConsoleRole, refused: () => void) {
+  let stopped = false
+  const beat = async () => {
+    let next = WATCH_MS
+    try {
+      const session = await auth.api.getSession({
+        headers,
+        query: { disableCookieCache: true, disableRefresh: true },
+      })
+      if (stopped) return
+      if (!session || !reachesConsole(session.user, minimum)) return refused()
+    } catch {
+      next = WATCH_RETRY_MS
+    }
+    if (!stopped) timer = setTimeout(beat, next)
+  }
+  let timer = setTimeout(beat, WATCH_MS)
+  return () => {
+    stopped = true
+    clearTimeout(timer)
+  }
 }
 
 // The console's own surfaces, and so every route serving them, are an admin concern. A surface meant for a member calls the factory with its own rung rather than reusing this.

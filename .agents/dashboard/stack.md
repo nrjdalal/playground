@@ -211,7 +211,8 @@
   They rebuild `packages/*` (a commit through its pre-commit build), and a rebuild deletes the `dist` the running servers import; pre-commit's `dev-stack` step (`api/hono/src/bin/dev-running.ts`) refuses a commit while the launcher's record names a stack still running there.
 - ALWAYS: Keep the dashboard on the owner rung: every route and the WebSocket pass `requireConsoleRole("owner")`, but first run's setup routes, which serve before any user exists (the setup rule above).
   Under `PLAYGROUND_HOSTED=1` Yard's routes take the `member` rung, or the one their route names, instead (the hosted rule above).
-  An open WebSocket is authorised once, at its upgrade, so a demotion or sign-out elsewhere takes effect when it next reconnects.
+  An open dashboard WebSocket keeps to the rung too: `watchConsoleRole` (`api/hono/src/middlewares/console.ts`) reads its session again every 30 s and closes it on a clear refusal, while a read that fails keeps it open and is tried again 5 s later.
+  `GET /api/v1/session` and `GET /api/v1/user` pass `requireConsoleRole("user")`, which any active account reaches, and the signed-in pages answer an account that is not active with the app's 404 (`activeAccountOnly` in `web/next/src/lib/local-pages.ts`).
   The hosted app answers a refused upgrade as a socket closed at once with close code 4000 + the status (4401, 4403) and the refusal's message as its reason (`refusedUpgradeCloses` in `api/hono/src/lib/server.ts`), since on Vercel a status thrown before `upgradeWebSocket` reaches no client.
 - ALWAYS: Keep the `claude_*` tables (`packages/db/src/schema/claude.ts`: every Claude Code and Codex session the ingest stores, Playground's own on a stack that reads this machine (above), each transcript line as a `claude_entry`, and how far each file has been read) in the dashboard's local Postgres on 127.0.0.1, never a shared database:
   they hold whatever a session read or ran, secrets and customer data included.
