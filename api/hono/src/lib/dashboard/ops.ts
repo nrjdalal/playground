@@ -25,7 +25,7 @@ export const OPS_DOES: Record<string, string> = {
   "ops-herdr": "Keeps the herdr terminal servers up",
   "ops-keep-awake": "Keeps an idle Mac awake, so the jobs run on",
   "ops-mac-tunnel": "Brings the Dashboard to another machine over ssh",
-  "ops-machine": "Saves this Mac's load and memory",
+  "ops-machine": `Saves this ${process.platform === "darwin" ? "Mac" : "computer"}'s load and memory`,
   "ops-merge-train": "Merges ready pull requests together",
   "ops-model-tunnel": "Keeps the link to the model servers on the other machine open",
   "ops-peer-relay": "Carries messages between sessions on this machine and the other one",
@@ -91,7 +91,7 @@ export const heartbeatSchema = z.object({
 
 export type Heartbeat = z.infer<typeof heartbeatSchema>
 
-export type OpsStatus = "down" | "failing" | "running" | "waiting"
+export type OpsStatus = "down" | "failing" | "restarting" | "running" | "waiting"
 
 // One job as its row shows it: its plain name, whether it calls a model and which, what it does, its status, the reason when it is not running, when it last beat, whether jobs.json pauses it, its schedule from jobs.json, and a problem when that schedule and its heartbeat disagree.
 export type OpsRow = {
@@ -115,6 +115,23 @@ export const STALE_CYCLES = 3
 
 const EXITED = /^(supervisor exited|loop exited)/
 
+// How long a job ops-restart stopped reads Restarting before it reads as any other down job.
+export const RESTARTING_MS = 2 * 60_000
+
+// What ops-restart writes to <job>.stopped beside the heartbeat as it stops a job.
+const stopSchema = z.object({ at: isoTime, pid: z.number().int().positive() })
+
+const restarting = (mark: string | null, pid: number, now: number): boolean => {
+  try {
+    const parsed = stopSchema.safeParse(JSON.parse(mark ?? ""))
+    return (
+      parsed.success && parsed.data.pid === pid && now - Date.parse(parsed.data.at) <= RESTARTING_MS
+    )
+  } catch {
+    return false
+  }
+}
+
 // A job's steady healthy beat that is not `ok` but is not a failure, up: for the tunnels and idle: for the relay: a copy of HEALTHY_PREFIXES in packages/scripts/src/ops-sweep/sweep.ts, kept in step with it by a test (tests/api/hono/src/lib/dashboard/ops.test.ts).
 export const HEALTHY_PREFIXES: Record<string, string[]> = {
   "ops-mac-tunnel": ["up: "],
@@ -131,7 +148,7 @@ function healthyBeat(job: string, result: string): boolean {
 // What jobs.json says a job calls, beside its pause mark.
 export type JobCalls = { callsModel: boolean; model: string | null }
 
-// Pure: a job's row from its heartbeat file's text (null when the file is missing) and whether its pid is still running (null when that could not be read). Down when the file is missing, does not read or names another job, the loop has exited, the pid is gone or the last beat is older than STALE_CYCLES cycles; Waiting when the last result starts `waiting: ` (a job with nothing to read yet, the reason after it); Failing when it is not `ok` and not one of its job's steady healthy beats; a healthy steady beat, and `ok`, reads Running.
+// Pure: a job's row from its heartbeat file's text (null when the file is missing) and whether its pid is still running (null when that could not be read). Down when the file is missing, does not read or names another job, the loop has exited, the pid is gone or the last beat is older than STALE_CYCLES cycles; Restarting while the loop has exited or the pid is gone and the stop mark names that pid within RESTARTING_MS; Waiting when the last result starts `waiting: ` (a job with nothing to read yet, the reason after it); Failing when it is not `ok` and not one of its job's steady healthy beats; a healthy steady beat, and `ok`, reads Running.
 export function opsRowOf(
   job: string,
   text: string | null,
@@ -141,6 +158,7 @@ export function opsRowOf(
   calls: JobCalls = { callsModel: false, model: null },
   schedule: Schedule | null = null,
   description: string | null = null,
+  stopped: string | null = null,
 ): OpsRow {
   const row = {
     ...calls,
@@ -185,6 +203,9 @@ export function opsRowOf(
     reason,
     status: "down",
   })
+  if ((alive === false || EXITED.test(beat.lastResult)) && restarting(stopped, beat.pid, now)) {
+    return { ...withRefused, lastBeatAt, problem, reason: null, status: "restarting" }
+  }
   if (EXITED.test(beat.lastResult)) return down(beat.lastResult)
   if (alive === false) return down(`Process ${beat.pid} is gone`)
   if (now - Date.parse(beat.lastBeatAt) > STALE_CYCLES * beat.cycleSeconds * 1000) {
@@ -296,6 +317,9 @@ export async function readOps(dir = opsDir(), now = Date.now()): Promise<OpsRow[
   const texts = await Promise.all(
     jobs.map((job) => readText(join(dir, `${job}.json`)).catch(() => null)),
   )
+  const stops = await Promise.all(
+    jobs.map((job) => readText(join(dir, `${job}.stopped`)).catch(() => null)),
+  )
   const pids = texts.map(pidOf)
   const starts = await processStarts(pids.filter((pid): pid is number => pid !== null))
   return jobs.map((job, i) => {
@@ -310,6 +334,7 @@ export async function readOps(dir = opsDir(), now = Date.now()): Promise<OpsRow[
       listed.calls.get(job),
       listed.schedules.get(job) ?? null,
       listed.descriptions.get(job) ?? null,
+      stops[i] ?? null,
     )
   })
 }

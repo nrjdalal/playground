@@ -95,12 +95,12 @@ function MacRemote() {
       {key || pending ? (
         <ItemGroup className="gap-2">
           {pending && (
-            <Item variant="outline" size="sm">
+            <Item variant="outline" size="xs">
               <ItemMedia variant="icon">
                 <RiShieldKeyholeLine />
               </ItemMedia>
               <ItemContent>
-                <ItemTitle>
+                <ItemTitle className="text-xs">
                   Pair request from <span className="whitespace-nowrap">@{pending.login}</span>
                 </ItemTitle>
                 <ItemDescription>
@@ -123,12 +123,12 @@ function MacRemote() {
             </Item>
           )}
           {key && (
-            <Item variant="outline" size="sm">
+            <Item variant="outline" size="xs">
               <ItemMedia variant="icon">
                 <RiKey2Line />
               </ItemMedia>
               <ItemContent>
-                <ItemTitle>Paired browser key</ItemTitle>
+                <ItemTitle className="text-xs">Paired browser key</ItemTitle>
                 <ItemDescription>
                   <span className="font-mono">{key.fingerprint}</span> ·{" "}
                   <span className="whitespace-nowrap">@{key.login}</span> · paired{" "}
@@ -147,7 +147,7 @@ function MacRemote() {
         <Empty>
           <EmptyHeader>
             <EmptyTitle>No browser key paired</EmptyTitle>
-            <EmptyDescription>
+            <EmptyDescription className="text-xs">
               Pair from Settings on the hosted Yard: the browser's request waits here for your
               Approve.
             </EmptyDescription>
@@ -194,7 +194,8 @@ async function sendPair(pair: PairBody): Promise<string> {
     data?: { fingerprint: string }
     error?: { message: string }
   } | null
-  if (!response.ok || !body?.data) throw new Error(body?.error?.message ?? "The Mac did not answer")
+  if (!response.ok || !body?.data)
+    throw new Error(body?.error?.message ?? "Your computer did not answer")
   return body.data.fingerprint
 }
 
@@ -217,25 +218,25 @@ function PairThisBrowser() {
   if (isPending) return <div aria-busy="true" className="h-14" />
   return (
     <ItemGroup className="gap-2">
-      <Item variant="outline" size="sm">
+      <Item variant="outline" size="xs">
         <ItemMedia variant="icon">
           <RiKey2Line />
         </ItemMedia>
         <ItemContent>
-          <ItemTitle>This browser's key</ItemTitle>
+          <ItemTitle className="text-xs">This browser's key</ItemTitle>
           <ItemDescription>
             {sent ? (
               <>
-                Approve <span className="font-mono">{sent}</span> in your Mac's Settings, under
+                Approve <span className="font-mono">{sent}</span> in your computer's Settings, under
                 Remote.
               </>
             ) : browserKey ? (
               <>
-                <span className="font-mono">{browserKey.fingerprint}</span>. Pair it with your Mac
-                to send from Yard.
+                <span className="font-mono">{browserKey.fingerprint}</span>. Pair it with your
+                computer to send from Yard.
               </>
             ) : (
-              "Pair this browser with your Mac to send from Yard. Its key stays in this browser."
+              "Pair this browser with your computer to send from Yard. Its key stays in this browser."
             )}
           </ItemDescription>
         </ItemContent>

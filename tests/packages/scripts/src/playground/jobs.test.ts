@@ -19,6 +19,7 @@ import {
 } from "../../../../../packages/scripts/src/playground/jobs"
 import { extGit, writeFiles, writeRoot } from "../../../../../packages/settings/src/folder"
 import { judgeItem, putItem } from "../../../../../packages/settings/src/items"
+import { JOBS } from "../../../../../packages/settings/src/jobs"
 import { extensionsDir, scopeDir } from "../../../../../packages/settings/src/rendered"
 import { liveBusLines } from "../../../../systemd-stand-ins"
 
@@ -262,6 +263,25 @@ test("a launchd job turned off is booted out and its installed plist moved to th
   expect(readFileSync(join(agents, "com.other.agent.plist"), "utf8")).toBe("theirs")
   expect((await render()).out).toBe("jobs: unchanged")
   expect(changes()).toHaveLength(1)
+})
+
+test("a tick job's old launchd job is booted out and its installed plist moved to the trash, while the job is on or off", async () => {
+  for (const enabled of [true, false]) {
+    const { agents, changes, data, render } = await installRun(
+      `install-tick-${enabled}`,
+      { "jobs.opsFlow": { ...JOBS["ops-flow"]!, enabled } },
+      { loaded: ["com.playground.ops-flow"] },
+    )
+    const flowPlist = join(agents, "com.playground.ops-flow.plist")
+    writeFileSync(flowPlist, "installed")
+    const done = await render()
+    expect(done).toMatchObject({ code: 0, err: "" })
+    expect(changes()).toEqual([["bootout", "gui/501/com.playground.ops-flow"]])
+    expect(existsSync(flowPlist)).toBe(false)
+    expect(readdirSync(join(data, "trash"))).toHaveLength(1)
+    expect((await render()).out).toBe("jobs: unchanged")
+    expect(changes()).toHaveLength(1)
+  }
 })
 
 // ops-tick runs the render through up.py, so turning ops-tick off boots out the job the render runs under, which ends the render inside that call.
@@ -594,6 +614,26 @@ test("on Linux a launchd job turned on is written as a user unit and enabled onc
   expect(readFileSync(herdr, "utf8")).toBe("installed by hand")
   expect((await render()).out).toBe("jobs: unchanged")
   expect(changes()).toHaveLength(1)
+})
+
+test("on Linux a tick job's old unit is disabled, trashed and stopped, while the job is on or off", async () => {
+  for (const enabled of [true, false]) {
+    const { changes, data, render, units } = await unitRun(
+      `unit-tick-${enabled}`,
+      { "jobs.opsFlow": { ...JOBS["ops-flow"]!, enabled } },
+      { active: ["com.playground.ops-flow.service"] },
+    )
+    const flowUnit = join(units, "com.playground.ops-flow.service")
+    writeFileSync(flowUnit, "installed")
+    expect(await render()).toMatchObject({ code: 0, err: "" })
+    expect(changes()).toEqual([
+      ["disable", "com.playground.ops-flow.service"],
+      ["daemon-reload"],
+      ["stop", "com.playground.ops-flow.service"],
+    ])
+    expect(existsSync(flowUnit)).toBe(false)
+    expect(readdirSync(join(data, "trash"))).toHaveLength(1)
+  }
 })
 
 test("on Linux a launchd job turned off is disabled, its unit moved to the trash and systemd reloaded, then stopped, and another unit left alone", async () => {

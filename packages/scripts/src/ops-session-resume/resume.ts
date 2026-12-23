@@ -15,9 +15,8 @@ import { readPin } from "@packages/settings"
 import { roleOfName } from "../../../../scripts/hooks/role"
 import STATUSES from "../../../../scripts/roster-statuses.json"
 import { metricsBusy } from "../local-model/model"
-import { TUNNEL_OFFSET } from "../local-model/state"
+import { TUNNEL_OFFSET, TUNNEL_PORTS } from "../local-model/state"
 import { escalateMs, leadOf } from "../ops-tick/tick"
-import { TUNNEL_PORTS } from "../spawn/local-cap"
 import {
   alertText,
   callKey,
