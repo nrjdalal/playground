@@ -1,8 +1,9 @@
 import { afterAll, describe, expect, test } from "bun:test"
 import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 
+import { CARVE_OUTS } from "../../../../../packages/safe-delete/src"
 import {
   extensionOf,
   keep,
@@ -11,6 +12,7 @@ import {
   type Run,
   stdoutRun,
   transcriber,
+  within,
 } from "../../../../../packages/scripts/src/ops-wa/media"
 
 const dirs: string[] = []
@@ -61,6 +63,21 @@ describe("where a photo or voice note is kept", () => {
     expect(await Bun.file(a).text()).toBe("one")
     expect(statSync(a).mode & 0o777).toBe(0o600)
     expect(statSync(dir).mode & 0o777).toBe(0o700)
+  })
+
+  test("each name, and its transcription's wav, is one the nightly clean may move", async () => {
+    const dir = join(scratch(), "wa", "media")
+    const { folder, name } = CARVE_OUTS["wa-media"]!
+    expect(mediaDir("/data")).toBe(join("/data", folder))
+    for (const [mime, given] of [
+      ["audio/ogg; codecs=opus", undefined],
+      [undefined, "made up.DOCX"],
+      [undefined, undefined],
+    ]) {
+      const path = await keep(dir, Date.now(), mime, new Uint8Array(1), given)
+      expect(basename(path)).toMatch(name!)
+      expect(`${basename(path)}.wav`).toMatch(name!)
+    }
   })
 })
 
@@ -133,7 +150,7 @@ describe("reading a voice note on this Mac", () => {
         "1",
         `${note}.wav`,
       ],
-      ["whisper-cli", "-m", MODEL, "-nt", "-np", "-f", `${note}.wav`],
+      ["whisper-cli", "-m", MODEL, "-l", "auto", "-nt", "-np", "-f", `${note}.wav`],
     ])
     expect(existsSync(`${note}.wav`)).toBe(false)
   })
@@ -154,6 +171,19 @@ describe("reading a voice note on this Mac", () => {
       )(note),
     ).toBeUndefined()
     expect(existsSync(`${note}.wav`)).toBe(false)
+  })
+})
+
+describe("a download's time limit", () => {
+  test("one that ends in time gives its bytes, and one that fails gives its own error", async () => {
+    expect(await within(10_000, Promise.resolve("bytes"))).toBe("bytes")
+    await expect(within(10_000, Promise.reject(new Error("media gone")))).rejects.toThrow(
+      "media gone",
+    )
+  })
+
+  test("one that never ends fails at the limit, so the next message is not held back", async () => {
+    await expect(within(20, new Promise(() => {}))).rejects.toThrow("took over 0.02 s")
   })
 })
 

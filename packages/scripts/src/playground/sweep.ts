@@ -4,6 +4,7 @@ import { join } from "node:path"
 
 import { dispatcherOf, isManagerKind, kindOf, managerOf } from "@packages/config/kinds"
 
+import STATUSES from "../../../../scripts/roster-statuses.json"
 import { ghRead, isUnreachable, type Unreachable } from "../gh-read"
 import { leadOf } from "../ops-tick/tick"
 import { writeAtomic } from "../write-atomic"
@@ -69,6 +70,7 @@ type Row = {
   lead?: unknown
   name?: unknown
   pr?: unknown
+  reportsTo?: unknown
   status?: unknown
   task?: unknown
   worker?: unknown
@@ -221,11 +223,23 @@ function sweep(
   }
 }
 
-// The lead a row reports to: its own lead=, else every probe's is ops' and a manager kind's its seat holder, else the dispatcher.
+// The leads a sweep serves: whoever holds the builder's and ops' seats in the roster.
+const leadsOf = (roster: unknown): string[] =>
+  (["builder", "ops"] as const).map((kind) => managerOf(listOf(roster, "agents"), kind))
+
+// The lead a row reports to: its own lead=, else a worker's live reportsTo that runs a sweep, else every probe's is ops' and a manager kind's its seat holder, else the dispatcher.
 const ownerOf = (agents: Row[], row: Row): string => {
   const name = row.name as string
   const kind = kindOf(name, row.kind) === "probe" ? "ops" : leadOf(name, row.worker, row.kind)
   if (typeof row.lead === "string") return row.lead
+  const to = row.reportsTo
+  const boss = typeof to === "string" ? agents.find((each) => each.name === to) : undefined
+  if (
+    kindOf(name, row.kind) === "worker" &&
+    STATUSES.live.includes(String(boss?.status)) &&
+    leadsOf({ agents }).includes(String(boss?.name))
+  )
+    return String(boss?.name)
   return isManagerKind(kind) ? managerOf(agents, kind) : dispatcherOf(agents, 1)
 }
 
@@ -293,10 +307,6 @@ export const readHold =
       return null
     }
   }
-
-// The leads a sweep serves: whoever holds the builder's and ops' seats in the roster.
-const leadsOf = (roster: unknown): string[] =>
-  (["builder", "ops"] as const).map((kind) => managerOf(listOf(roster, "agents"), kind))
 
 // A cursor file of another shape counts as no cursor, so the sweep after it starts afresh.
 const isState = (value: unknown): SweepState | null => {
