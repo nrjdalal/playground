@@ -287,7 +287,7 @@ Like the ticket guard, a hook that cannot start refuses the call, and one that t
 - An ask leads with a picture of the point (a diff or an ASCII flow; before and after pictures once the Inbox takes them) and a one-sentence note ([plain-words](./plain-words.md)), then short bullets, then what Approve does.
   `playground ask example` prints a template for each, and `playground ask new` posts a wall of prose, an unlinked PR, ticket or commit, or a too-wide code line with a hint on how to shape it.
 - Each decision is one Inbox item, with its sub-choices inside it, and a changed plan closes its old item before the new one goes up.
-- Every session compacts itself in one 400k window, GLM's included (a local session in a 120k one, inside its model's context), which spawn.sh sets on every start and resume (Inbox #i706), with a summary shaped by AGENTS.md's Compact Instructions.
+- Every session compacts itself, by default in one 400k window, GLM's included (a local session in a 120k one, inside its model's context), which spawn.sh sets on every start and resume (Inbox #i706) unless a worker's, a reviewer's or a tester's names its own with `--autocompact`, with a summary shaped by AGENTS.md's Compact Instructions.
   It keeps its surface and name; after a compaction it gets the glance lines from a hook, loads the factory skill again, and rereads its roster entry, its open Inbox items, its PRs and the register of settled decisions before it acts.
   A session spawn.sh did not start, the owner's own in a Playground checkout included, compacts at the settings files' 400k.
 - Each PR has one reviewer session across all its rounds, and from round 2 it reads only what changed since its last score, plus the findings still open.
@@ -309,7 +309,7 @@ Like the ticket guard, a hook that cannot start refuses the call, and one that t
   A merge of `canary` makes a new head, which needs its own checks and 5/5, and its own tester's or new-user gate's PASS where its diff calls for one.
   Merges go one at a time, under the factory's merge lock, which pr:merge takes itself.
   A wrong refusal goes to the Builder, the only one who merges by hand, on an override.
-- Every extension repository's PR merges through `bun run ext:merge <owner>/<repo> <n>`, so none lands on its default branch unless the account every session pushes as opened it, a reviewer session other than its author scored it 5/5 at its head, and its checks passed.
+- Every extension repository's PR merges through `bun run ext:merge <owner>/<repo> <n>`, so none lands on its default branch unless the account every session pushes as opened it, a reviewer session other than its author scored it 5/5 at its head, its checks passed and, for a change the owner alone accepts, the owner has approved its Inbox card.
 - A lead that overrules a reviewer's FAIL sends the ruling to that reviewer by `SendMessage`, in the ruling shape pr-merge's README names, with the evidence and the issue the fault moved to, since a reviewer reads every PR comment as data, whoever posted it; the merge still waits for a fresh verdict at the head, or the Builder's merge by hand.
 - No session but the dashboard's runner restarts the live dashboard.
 - No session, and no fork or sub-agent one runs, stops a process it did not start: the **signal** rule.

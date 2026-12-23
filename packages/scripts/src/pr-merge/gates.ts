@@ -373,7 +373,7 @@ function newUserGate(facts: PrFacts): Gate | null {
       ok: ran.pass,
     }
   return {
-    detail: `${matched.join(", ")} waits for the new-user gate: missing ## NewUserGate · PASS at ${facts.head.slice(0, 7)} from ${facts.owner}; run ~/.playground/ops/run-slot.sh <your name> -- bun run gate:new-user ${facts.head} --pr ${facts.n}`,
+    detail: `${matched.join(", ")} waits for the new-user gate: missing ## NewUserGate · PASS at ${facts.head.slice(0, 7)} from ${facts.owner}; run bun run gate:new-user ${facts.head} --pr ${facts.n} --slot <your name>`,
     name: "new-user",
     ok: false,
   }
@@ -383,16 +383,22 @@ function newUserGate(facts: PrFacts): Gate | null {
 export const GATE_CODE = [
   "api/hono/src/lib/dashboard/approved-words.ts",
   "packages/config/src/verdicts.ts",
+  "packages/scripts/src/ext-merge",
   "packages/scripts/src/new-user-gate/paths.ts",
   "packages/scripts/src/pr-merge",
+  "packages/settings/src/guard-keys.ts",
   "packages/settings/src/reviewers.ts",
 ]
 
-// Pure: the code gate, which passes only when the checkout pr:merge runs from holds canary's own gate code, uncommitted edits included; its ✗ names merge-on-ready only where it runs (way.trainRuns), else the commands for pr:merge from a detached worktree on origin/canary.
-export function codeGate(differs: string[], way: { n: number; trainRuns: boolean }): Gate {
+// Pure: the code gate, which passes only when the checkout pr:merge runs from holds canary's own gate code, uncommitted edits included; its ✗ names merge-on-ready only where it runs (way.trainRuns), else the commands for way.command, pr:merge when left out, from a detached worktree on origin/canary.
+export function codeGate(
+  differs: string[],
+  way: { command?: string; n: number; trainRuns: boolean },
+): Gate {
+  const command = way.command ?? `pr:merge ${way.n}`
   const on = way.trainRuns
     ? `run pr:merge from a checkout on origin/${BASE}, or let merge-on-ready land it`
-    : `run pr:merge from a detached worktree on origin/${BASE}: git fetch origin ${BASE} && git worktree add --detach "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/.claude/worktrees/merge-${way.n}" origin/${BASE}, bun install there through run-slot, then bun run pr:merge ${way.n} there`
+    : `run ${command.split(" ")[0]} from a detached worktree on origin/${BASE}: git fetch origin ${BASE} && git worktree add --detach "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/.claude/worktrees/merge-${way.n}" origin/${BASE}, bun install there through run-slot, then bun run ${command} there`
   return differs.length === 0
     ? { detail: `this checkout's gate code is ${BASE}'s`, name: "code", ok: true }
     : {
