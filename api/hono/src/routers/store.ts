@@ -8,6 +8,7 @@ import {
   judgeItem,
   KINDS,
   listItems,
+  proposalChange,
   putItem,
   SCOPE_NAME,
   searchItems,
@@ -201,6 +202,20 @@ export const extRouter = new Hono<{ Variables: StoreVariables }>()
       ...responses(validationErrorResponses),
     }),
     (c) => c.json({ data: itemHistory(dataDir(), refOf(c)) }),
+  )
+  .get(
+    "/items/:scope/:kind/:key/change",
+    describeRoute({
+      tags: ["Extensions"],
+      description:
+        "What accepting the proposal at rev changes: each file that differs from the accepted copy, both copies whole, with base, the id of the accepted copy it was read against, which an Approve names; or why it cannot be shown",
+      ...responses(validationErrorResponses, notFoundErrorResponses, conflictErrorResponses),
+    }),
+    sValidator("query", z.strictObject({ rev: revSchema }), invalid),
+    (c) => {
+      const { base, files } = done(proposalChange(dataDir(), refOf(c), c.req.valid("query").rev))
+      return c.json({ data: { base, files } })
+    },
   )
   .get(
     "/items/:scope/:kind/:key/diff",
