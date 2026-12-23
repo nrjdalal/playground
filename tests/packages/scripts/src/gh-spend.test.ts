@@ -218,25 +218,27 @@ esac
           .map((line) => JSON.parse(line))
       : []
 
-  test("pr:merge, on a run that refuses too", () => {
-    const data = join(dir, "merge")
+  test.each([
+    ["pr:merge", "cli.ts", ["9", "--explain"]],
+    ["pr:train", "train-cli.ts", ["forecast"]],
+  ])("%s, on a run that refuses too", (caller, file, args) => {
+    const data = join(dir, file)
     mkdirSync(data)
     storeWith(data, {}, { "factory.repo": "acme/factory" })
     const run = Bun.spawnSync(
       [
         process.execPath,
         "--no-env-file",
-        join(ROOT, "packages/scripts/src/pr-merge/cli.ts"),
-        "9",
+        join(ROOT, "packages/scripts/src/pr-merge", file),
+        ...args,
         "--repo",
         "acme/app",
-        "--explain",
       ],
       { cwd: ROOT, env: envAt(data), stderr: "pipe", timeout: 30_000 },
     )
     expect(run.exitCode).toBe(1)
     const [line] = linesAt(data)
-    expect(line, run.stderr.toString()).toMatchObject({ caller: "pr:merge", login: "me" })
+    expect(line, run.stderr.toString()).toMatchObject({ caller, login: "me" })
     expect(line!.core + line!.graphql).toBeGreaterThan(0)
   })
 

@@ -327,7 +327,7 @@ Every session and job reads GitHub as one account, with one hourly limit for Gra
 
 - ops-tick's `gh-spend` beat adds GitHub's own count once an hour: `used`, `remaining` and `reset` for both limits, from `gh api rate_limit`, which costs no points.
   A reading whose `used` and `remaining` cannot both be true is marked `suspect`, since GitHub once answered 0 left with 0 used, which was no drain.
-- ops-sweep, pr:merge and the pr-board skill's `fetch.ts` each add the points of one run under their own name.
+- ops-sweep, pr:merge, pr:train and the pr-board skill's `fetch.ts` each add the points of one run under their own name, pr:train's with the merges it makes.
   A GraphQL query asks GitHub for its cost and a REST call counts as 1.
 - `login` names the account, or reads `env token` when `GH_TOKEN` or `GITHUB_TOKEN` is set; nothing of the token is written.
 
