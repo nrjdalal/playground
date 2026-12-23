@@ -85,7 +85,7 @@ export const MUST_WAKE: Entry[] = [
   },
   { example: "ops-down:dashboard", id: "job down (sweep)", test: /ops-down:/ },
   {
-    example: "idle-db:playground-x-db ops-failing:ops-wa ops-stale:ops-wa",
+    example: "ops-failing:ops-wa ops-stale:ops-wa",
     id: "job stopped (sweep)",
     test: /ops-(failing|stale):/,
   },
