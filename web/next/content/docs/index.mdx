@@ -10,7 +10,7 @@ Playground runs the Claude Code sessions on your computer as a factory, with a D
 You talk to one session, the dispatcher, and it hands each ask to the managers and workers that own it ([The factory](/docs/factory)).
 The Dashboard shows what every session is doing, what waits on you, and what they made.
 
-Playground runs on your own computer, a Mac or Linux on arm64. It is not yet checked on Linux x64.
+Playground runs on your own computer, a Mac, or Linux on arm64. It is not yet checked on Linux x64.
 It reads every session's transcript, so it is never put on a server.
 
 ## What it does
@@ -26,7 +26,7 @@ It reads every session's transcript, so it is never put on a server.
 
 ## What you need
 
-- A Mac or Linux on arm64, and a Claude account: the installer signs Claude Code in.
+- A Mac (or Linux on arm64) and a Claude account: the installer signs Claude Code in.
 - A GitHub account: your settings, your list of Claude accounts among them, live in a private repo under its login ([Where to start](#where-to-start), step 3).
 - Nothing else: the installer installs every tool that is missing, `bun`, `docker`, `gh`, `git`, `node` and `python3` among them, and lists what it cannot do.
   On Linux it installs `bun`, `claude`, herdr and `uv`, and lists the rest with each one's fix ([Install](/docs/install#what-it-installs)).

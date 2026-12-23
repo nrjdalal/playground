@@ -10,7 +10,7 @@ Playground runs the Claude Code sessions on your computer as a team, with a Dash
 You talk to one session, the dispatcher. It hands each ask to the managers and workers that own it, and each worker builds in a git worktree of its own.
 The Dashboard shows what every session is doing, what waits on you, and what they made.
 
-Playground runs on your own computer, a Mac or Linux on arm64. It is not yet checked on Linux x64.
+Playground runs on your own computer, a Mac, or Linux on arm64. It is not yet checked on Linux x64.
 It reads every session's transcript, so it never goes on a server.
 
 Built on top of [ZeroStarter](https://zerostarter.dev).
@@ -28,7 +28,7 @@ curl -fsSL https://raw.githubusercontent.com/nrjdalal/playground/main/install.sh
 
 `install.sh` installs every tool Playground needs that is missing (`bun`, `claude`, `docker`, `gh`, `git`, `node`, `python3`, `uv` and herdr, the terminal your sessions run in), signs Claude Code and GitHub in when it runs in a terminal, clones Playground into `~/playground`, builds it, links the `playground` command into `~/.bun/bin`, and starts it once every required tool is there. On Linux it installs `bun`, `claude`, herdr and `uv`, and lists the rest with each one's fix. It prints a **Left for you** list of anything it could not do. A second run changes nothing.
 
-You need a Mac or Linux on arm64, a Claude account and a GitHub account.
+You need a Mac (or Linux on arm64), a Claude account and a GitHub account.
 
 ## Get started
 
