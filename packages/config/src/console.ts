@@ -50,7 +50,7 @@ export const MAKER_NAME = "[A-Za-z0-9][A-Za-z0-9._-]{0,95}"
 // The name every local model is served under (scripts/spawn.sh's LOCAL_SERVED, which a test holds to this, and serve.sh's --served-model-name), so a local session's transcript records it as its model whatever the server loaded.
 export const LOCAL_SERVED = "local"
 
-// Where a --backend local start looks for this machine's model server first (scripts/spawn.sh's LOCAL_URL, which a test holds to this); a reader of that server asks hereUrl (packages/scripts/src/local-model/state.ts), since the state can name another port.
+// Where a --backend local start finds this machine's model server unless models/state.json names one on 8001 alone (scripts/spawn.sh's LOCAL_URL, which a test holds to this); a reader of that server asks hereUrl (packages/scripts/src/local-model/state.ts), which reads that state.
 export const LOCAL_URL = "http://127.0.0.1:8000"
 
 // A session nothing names, as people read it (the owner's ask: give the random ids a name): `session <folder>`, from the folder it runs in, since its first ask already shows beside its name wherever it is listed. Leading with the word keeps it from matching a role by name or prefix (a folder named dispatcher, worker-x or probe-x), so it is always other. null with no folder.

@@ -1,6 +1,6 @@
 import { LOCAL_SERVED, MAKER_NAME } from "@packages/config/console"
 import { dataDir } from "@packages/env/data-dir"
-import { hereUrl } from "@packages/scripts/local-model"
+import { hereUrl } from "@packages/scripts/local-model/state"
 
 import { readFixtureMachine, readsLive } from "@/lib/dashboard/fixture"
 
