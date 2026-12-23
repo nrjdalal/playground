@@ -1,7 +1,6 @@
 import { homedir } from "node:os"
 import { join } from "node:path"
 
-import { LOCAL_URL } from "@packages/config/console"
 import { cloneOf } from "@packages/config/org"
 import { dataDir } from "@packages/env/data-dir"
 import { localModelSettings, readPolicyOrDefaults } from "@packages/settings"
@@ -12,7 +11,7 @@ import { REPO, run } from "../ops-job/job"
 import { dashboardCheckout } from "../playground/probe"
 import { FIXED, keepUp, type Machine, type ModelDeps, recordServer, useModel } from "./model"
 import { peerOf } from "./peer"
-import { thisMachine } from "./state"
+import { hereUrl, thisMachine } from "./state"
 
 // The live seams of playground model use and the keep beat: the settings, this machine and the peer from the Dashboard's .env, commands through ops-job's run, and the machine record here and on the peer.
 
@@ -164,10 +163,12 @@ export const keepBeat = async (data: string): Promise<string[]> => {
   return lines
 }
 
-// The local model's current /metrics, read at LOCAL_URL, where every local session reaches it with or without a model record, so a session's stuck read can skip a session the model still serves; null when the read fails or its status is not 200.
-export const readModelMetrics = async (url = LOCAL_URL): Promise<string | null> => {
+// A local model's current /metrics, this machine's own with no url given (hereUrl), so a session's stuck read can skip a session the model still serves; null when the read fails, the state's included, or its status is not 200.
+export const readModelMetrics = async (url?: string): Promise<string | null> => {
   try {
-    const res = await fetch(`${url}/metrics`, { signal: AbortSignal.timeout(5_000) })
+    const res = await fetch(`${url ?? (await hereUrl(dataDir()))}/metrics`, {
+      signal: AbortSignal.timeout(5_000),
+    })
     return res.status === 200 ? await res.text() : null
   } catch {
     return null
