@@ -237,3 +237,77 @@ describe("a line ending in a pipe or a chain keeps its newline, so a heredoc or 
     },
   )
 })
+
+describe("a lone & is a background wherever it ends, and a split chain or a heredoc keeps its reading", () => {
+  const W = "playground alerts-wait ops"
+  test.each([
+    `${W} & # start the watcher`,
+    `${W} > /tmp/l 2>&1 < /dev/null & # bg\necho started`,
+    `(${W}) & # bg`,
+    `{ ${W}; } & # bg`,
+    `${W} && echo x & # bg`,
+    `${W} | cat & # bg`,
+    `bash -c '${W} & # x'`,
+    `${W} & # don't wait`,
+    `{\n crontab -l\n echo '* * * * * ${W}'\n} | crontab -`,
+    `(\n crontab -l\n echo '* * * * * ${W}'\n) | crontab -`,
+    `{ crontab -l\n echo '* * * * * ${W}'\n} | crontab -`,
+    `{ crontab -l; { echo '* * * * * ${W}'; }; } | crontab -`,
+    `(crontab -l; (echo '* * * * * ${W}')) | crontab -`,
+    `${W} && # why\n echo x &`,
+    `${W} &&\n # why\n echo x &`,
+    `${W} |\n\n cat &`,
+    `${W} ||\n\n  # a\n\n true &`,
+    `case x in a) ${W} & ;; esac`,
+    `case x in a) ${W} &;; b) echo b;; esac`,
+    `sleep 1 & "playground" alerts-wait ops & disown`,
+    `while true; do sleep 1 & 'playground' alerts-wait ops; done`,
+    `sleep 1 & "nohup" ${W}`,
+    `cat > /tmp/b.md <<'EOF' &&\ndon't\nEOF\n${W} &`,
+    `cat > /tmp/b.md <<'EOF' &&\nit's a line\nmore\nEOF\nnohup ${W}`,
+    `cat <<'EOF' |\ndon't\nEOF\ntee /tmp/a; ${W} &`,
+    `${W} & wait`,
+    `${W} & : ; echo a`,
+    `${W} &; echo a`,
+    `${W} &|`,
+    `if true; then ${W} & fi # x`,
+    `for i in 1; do sleep 1 & done; ${W} & # x`,
+  ])("refused: %s", async (command) => {
+    expect(await check(input(command))).toContain("one-shot")
+  })
+
+  test.each([
+    `${W} # & not a background`,
+    `echo a & # x\n${W}`,
+    `(echo a) & # x\n${W}`,
+    `echo a & "echo" b; ${W}`,
+    `case x in a) echo a & ;; esac; ${W}`,
+    `case x in a) echo a ;& b) ${W} ;; esac`,
+    `case x in a) ${W} ;; esac`,
+    `echo a && # why\n ${W}`,
+    `${W} && # why\n echo x`,
+    `${W} |\n\n cat`,
+    `${W} |\n # c\n cat\necho b &`,
+    `cat > /tmp/b.md <<'EOF' &&\n${W} &\nEOF\necho ok`,
+    `cat > /tmp/b.md <<'EOF' &&\ndon't\nEOF\n${W}`,
+    `cat <<'EOF' |\n${W} &\nEOF\ntee /tmp/b.md`,
+    `n=$((a & 3)); ${W}`,
+    `(( n & 1 )) && ${W}`,
+    `curl -s "https://x.y/?a=1&b=2" > /tmp/a; ${W}`,
+    `sed -i 's/a/& b/' /tmp/a; ${W}`,
+    `[[ $a =~ 'x&y' ]]; ${W}`,
+    `echo "a | # b"\n${W}`,
+    `echo "a |\n# b"\n${W}`,
+    `echo "a & b" && ${W}`,
+    `x="a & b"; echo "$x"; ${W}`,
+    `ls &> /tmp/a; ${W}`,
+    `ls >& /tmp/a; ${W} 2>&1`,
+    `ls &>> /tmp/a && ${W}`,
+    `{\n crontab -l\n echo '* * * * * true'\n} | crontab -; ${W}`,
+    `playground send ops "start ${W} & then act"`,
+    `gh pr comment 1 --body "run '${W} &' never"`,
+    `${W} --quiet 'a & b'`,
+  ])("runs: %s", async (command) => {
+    expect(await check(input(command))).toBe(undefined)
+  })
+})

@@ -18371,10 +18371,13 @@ var DEPTH = 4;
 var REASON = `no-keepalive-watcher hook refuses to launch a reachability watcher (playground alerts-wait) as a persistent process: a for, while or until loop, a background &, nohup or setsid, or a crontab, screen, systemd-run, tmux or watch detach makes the watcher never exit, so the harness never wakes the session and the owner's message waits instead of reaching you. It is a one-shot: it blocks until the next line addressed to its name, prints it and exits, and the harness wakes the session on exit. Run it plain, or let the harness run it in the background, and start a fresh one each time it fires. A loop that reads a line and then breaks is refused too: to skip lines that match a pattern, run playground alerts-wait <name> --quiet <pattern> instead of a loop.`;
 var base = (word) => word.slice(word.lastIndexOf("/") + 1);
 var direct = (name, args) => base(name) === "playground" && args[0]?.value === "alerts-wait" || args.some((a, k) => /(?:^|\/)playground\/cli\.ts$/.test(a.value) && args[k + 1]?.value === "alerts-wait");
-var ended = (text) => text.replace(/(&&|\|\||\|&?)[ \t]*\n/g, "$1 \\\n").replace(/(?<![&|<>\\])&[ \t]*(?=\n|$|\)|['"])/g, "& :");
+var ended = (text) => text.replace(/(&&|\|\||\|&?)(?:[ \t]*(?:#[^\n'"`]*)?\n)+/g, (all, op, at) => text.slice(text.lastIndexOf(`
+`, at) + 1, at).includes("<<") ? all : `${op} ${"\\\n".repeat(all.split(`
+`).length - 1)}`).replace(/(?<![&|<>;\\])&(?![&>])/g, "& :;");
 var word0 = (c) => c?.words[0]?.value ?? "";
 var OPENERS2 = new Set(["{", "if", "case", "for", "select", "until", "while"]);
 var CLOSERS2 = new Set(["}", "fi", "esac", "done"]);
+var CONTINUES = new Set([undefined, "&&", "||", "|", "|&"]);
 function marks(all) {
   const out = new Set;
   const holds = (i) => {
@@ -18382,6 +18385,16 @@ function marks(all) {
     while (k > 0 && all[k - 1].scope > all[i].scope)
       k--;
     return k;
+  };
+  const joined = (i) => {
+    const c = all[i];
+    if (CONTINUES.has(c.follows))
+      return true;
+    const first = all[holds(i)];
+    const before = all[holds(i) - 1];
+    if (!c.group || before?.scope !== c.scope)
+      return false;
+    return !!c.chained || !!first.orRun || !!before.detached && before.chain === first.chain;
   };
   for (const [i, c] of all.entries()) {
     if (c.repeated) {
@@ -18404,7 +18417,7 @@ function marks(all) {
       if (OPENERS2.has(lead ?? ""))
         depth--;
       const from = holds(k);
-      if (depth <= 0 && !CONTINUES.has(all[k].follows)) {
+      if (depth <= 0 && !joined(k)) {
         k = from;
         break;
       }
@@ -18438,7 +18451,7 @@ async function walk2(command, environment, cwd, marked = new Set) {
   });
   return seen;
 }
-async function runsWatcher({ cmd, parsed }, environment, depth, fed = []) {
+async function runsWatcher({ cmd, parsed }, environment, depth) {
   if (direct(parsed.name, parsed.args))
     return true;
   if (depth >= DEPTH)
@@ -18454,11 +18467,8 @@ async function runsWatcher({ cmd, parsed }, environment, depth, fed = []) {
     if (args.some((a, k) => direct(a.value, args.slice(k + 1))))
       return true;
     texts.push(args.map((a) => a.value).join(" "), ...args.map((a) => a.value));
-    if (cmd.stdin)
-      texts.push(...cmd.stdin.words.slice(1).map((w) => w.value.replace(CRON_TIME, "")));
-    if (cmd.stdin)
-      for (const f of fed)
-        texts.push(...f.cmd.words.slice(1).map((w) => w.value.replace(CRON_TIME, "")));
+    for (const f of feeds(cmd.stdin))
+      texts.push(...f.words.slice(1).map((w) => w.value.replace(CRON_TIME, "")));
   }
   for (const text of texts)
     for (const inner of await walk2(text, environment))
@@ -18466,37 +18476,13 @@ async function runsWatcher({ cmd, parsed }, environment, depth, fed = []) {
         return true;
   return false;
 }
-var CONTINUES = new Set([undefined, "&&", "||", "|", "|&"]);
-function persistent(seen, k, marked) {
-  const { cmd, parsed } = seen[k];
+function persistent({ cmd, parsed }, marked) {
   if (marked.has(cmd) || cmd.bareOf && marked.has(cmd.bareOf) || cmd.repeated || DETACHERS.has(base(parsed.name)))
     return true;
   const program = cmd.words.findIndex((w) => w === parsed.first);
-  if (cmd.words.slice(0, Math.max(program, 0)).some((w) => WRAPPERS2.has(base(w.value))))
-    return true;
-  for (let end = k;end < seen.length - 1; end++) {
-    if (end > k && !CONTINUES.has(seen[end].cmd.follows))
-      return false;
-    if (seen[end + 1].cmd.follows === "&" && seen[end + 1].cmd.scope <= cmd.scope)
-      return true;
-  }
-  return false;
+  return cmd.words.slice(0, Math.max(program, 0)).some((w) => WRAPPERS2.has(base(w.value)));
 }
-var group = (seen, k) => {
-  const at = seen[k].cmd.scope;
-  const inner = [];
-  for (let i = k - 1;i >= 0 && seen[i].cmd.scope > at; i--)
-    inner.push(seen[i]);
-  if (inner.length)
-    return inner;
-  const same = [];
-  for (let i = k - 1;i >= 0 && seen[i].cmd.scope === at; i--) {
-    same.push(seen[i]);
-    if (seen[i].cmd.words[0]?.value === "{")
-      return same;
-  }
-  return [];
-};
+var feeds = (cmd) => cmd ? cmd.inner?.().flatMap(feeds) ?? [cmd] : [];
 async function scripts(text, environment, cwd) {
   const known = knownVariables(text, environment, cwd);
   const env = { cwd, files: new Map, known, process: environment, vars: new Map };
@@ -18519,8 +18505,8 @@ async function scripts(text, environment, cwd) {
 async function refused2(text, environment, cwd, depth = 0) {
   const marked = new Set;
   const seen = await walk2(text, environment, cwd, marked);
-  for (const [k, s] of seen.entries())
-    if (persistent(seen, k, marked) && await runsWatcher(s, environment, 0, group(seen, k)))
+  for (const s of seen)
+    if (persistent(s, marked) && await runsWatcher(s, environment, 0))
       return true;
   if (depth < DEPTH) {
     for (const script of await scripts(text, environment, cwd))

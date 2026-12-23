@@ -33,15 +33,20 @@ const direct = (name: string, args: Word[]) =>
     (a, k) => /(?:^|\/)playground\/cli\.ts$/.test(a.value) && args[k + 1]?.value === "alerts-wait",
   )
 
-// A lone & that ends the text, a line or a group leaves no trace on the lexed commands, so a no-op after it makes the next command follow it
+// The lexer drops a lone & no command follows, and ends a chain at a newline, so each lone & gets a no-op of its own after it, and a chain's line end, with the blank and comment lines after it, becomes a line continuation, but on a line that opens a heredoc, whose body starts at that newline
 const ended = (text: string) =>
   text
-    .replace(/(&&|\|\||\|&?)[ \t]*\n/g, "$1 \\\n")
-    .replace(/(?<![&|<>\\])&[ \t]*(?=\n|$|\)|['"])/g, "& :")
+    .replace(/(&&|\|\||\|&?)(?:[ \t]*(?:#[^\n'"`]*)?\n)+/g, (all, op: string, at: number) =>
+      text.slice(text.lastIndexOf("\n", at) + 1, at).includes("<<")
+        ? all
+        : `${op} ${"\\\n".repeat(all.split("\n").length - 1)}`,
+    )
+    .replace(/(?<![&|<>;\\])&(?![&>])/g, "& :;")
 
 const word0 = (c?: Command) => c?.words[0]?.value ?? ""
 const OPENERS = new Set(["{", "if", "case", "for", "select", "until", "while"])
 const CLOSERS = new Set(["}", "fi", "esac", "done"])
+const CONTINUES = new Set([undefined, "&&", "||", "|", "|&"])
 
 // Every command a loop repeats or a lone & sends to the background, read off the whole lexed list, so a holder the walk never visits (an assignment, a group) counts
 function marks(all: Command[]): Set<Command> {
@@ -51,6 +56,15 @@ function marks(all: Command[]): Set<Command> {
     let k = i
     while (k > 0 && all[k - 1]!.scope > all[i]!.scope) k--
     return k
+  }
+  // whether a chain or a pipe joins command i to the one before it; a subshell's follows reads ; whatever came before it, so its join is read off its chain
+  const joined = (i: number) => {
+    const c = all[i]!
+    if (CONTINUES.has(c.follows)) return true
+    const first = all[holds(i)]!
+    const before = all[holds(i) - 1]
+    if (!c.group || before?.scope !== c.scope) return false
+    return !!c.chained || !!first.orRun || (!!before.detached && before.chain === first.chain)
   }
   for (const [i, c] of all.entries()) {
     if (c.repeated) {
@@ -68,7 +82,7 @@ function marks(all: Command[]): Set<Command> {
       const lead = ["then", "do", "else"].includes(w[0] ?? "") ? w[1] : w[0]
       if (OPENERS.has(lead ?? "")) depth--
       const from = holds(k)
-      if (depth <= 0 && !CONTINUES.has(all[k]!.follows)) {
+      if (depth <= 0 && !joined(k)) {
         k = from
         break
       }
@@ -112,7 +126,6 @@ async function runsWatcher(
   { cmd, parsed }: Seen,
   environment: Environment,
   depth: number,
-  fed: Seen[] = [],
 ): Promise<boolean> {
   if (direct(parsed.name, parsed.args)) return true
   if (depth >= DEPTH) return false
@@ -125,11 +138,8 @@ async function runsWatcher(
   if (DETACHERS.has(base(name))) {
     if (args.some((a, k) => direct(a.value, args.slice(k + 1)))) return true
     texts.push(args.map((a) => a.value).join(" "), ...args.map((a) => a.value))
-    if (cmd.stdin)
-      texts.push(...cmd.stdin.words.slice(1).map((w) => w.value.replace(CRON_TIME, "")))
-    if (cmd.stdin)
-      for (const f of fed)
-        texts.push(...f.cmd.words.slice(1).map((w) => w.value.replace(CRON_TIME, "")))
+    for (const f of feeds(cmd.stdin))
+      texts.push(...f.words.slice(1).map((w) => w.value.replace(CRON_TIME, "")))
   }
   for (const text of texts)
     for (const inner of await walk(text, environment))
@@ -137,11 +147,8 @@ async function runsWatcher(
   return false
 }
 
-const CONTINUES = new Set([undefined, "&&", "||", "|", "|&"])
-
 // A loop's pass, the watcher in a substitution or group whose holder a loop repeats, a detacher, a nohup or setsid before the program, or a list a lone & ends
-function persistent(seen: Seen[], k: number, marked: Set<Command>): boolean {
-  const { cmd, parsed } = seen[k]!
+function persistent({ cmd, parsed }: Seen, marked: Set<Command>): boolean {
   if (
     marked.has(cmd) ||
     (cmd.bareOf && marked.has(cmd.bareOf)) ||
@@ -150,28 +157,11 @@ function persistent(seen: Seen[], k: number, marked: Set<Command>): boolean {
   )
     return true
   const program = cmd.words.findIndex((w) => w === parsed.first)
-  if (cmd.words.slice(0, Math.max(program, 0)).some((w) => WRAPPERS.has(base(w.value)))) return true
-  // the list a lone & ends, in the watcher's own scope or an outer one
-  for (let end = k; end < seen.length - 1; end++) {
-    if (end > k && !CONTINUES.has(seen[end]!.cmd.follows)) return false
-    if (seen[end + 1]!.cmd.follows === "&" && seen[end + 1]!.cmd.scope <= cmd.scope) return true
-  }
-  return false
+  return cmd.words.slice(0, Math.max(program, 0)).some((w) => WRAPPERS.has(base(w.value)))
 }
 
-// The commands of the group right before one, a subshell's or a brace group's up to its opening brace, which a pipe into it may feed
-const group = (seen: Seen[], k: number): Seen[] => {
-  const at = seen[k]!.cmd.scope
-  const inner: Seen[] = []
-  for (let i = k - 1; i >= 0 && seen[i]!.cmd.scope > at; i--) inner.push(seen[i]!)
-  if (inner.length) return inner
-  const same: Seen[] = []
-  for (let i = k - 1; i >= 0 && seen[i]!.cmd.scope === at; i--) {
-    same.push(seen[i]!)
-    if (seen[i]!.cmd.words[0]?.value === "{") return same
-  }
-  return []
-}
+// The commands whose output a pipe into this one carries, those of a group, nested ones too, in place of its closing word
+const feeds = (cmd?: Command): Command[] => (cmd ? (cmd.inner?.().flatMap(feeds) ?? [cmd]) : [])
 
 // The scripts a line hands a shell or an eval, each judged as a line of its own, since its commands are lexed apart from the line's
 async function scripts(text: string, environment: Environment, cwd?: string): Promise<string[]> {
@@ -197,9 +187,8 @@ async function refused(
 ): Promise<boolean> {
   const marked = new Set<Command>()
   const seen = await walk(text, environment, cwd, marked)
-  for (const [k, s] of seen.entries())
-    if (persistent(seen, k, marked) && (await runsWatcher(s, environment, 0, group(seen, k))))
-      return true
+  for (const s of seen)
+    if (persistent(s, marked) && (await runsWatcher(s, environment, 0))) return true
   if (depth < DEPTH)
     for (const script of await scripts(text, environment, cwd))
       if (await refused(script, environment, cwd, depth + 1)) return true
