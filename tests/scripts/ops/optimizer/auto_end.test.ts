@@ -1295,6 +1295,34 @@ describe("unsavedLive: the worktrees a session used, read for unsaved work", () 
     }
   })
 
+  // PG-4489 round 3: a clone under another name is the checker's by its make call, one through $PLAYGROUND_REPO or in a chain that failed later too
+  test("a checker is held by uncommitted work in a clone it made through $PLAYGROUND_REPO or in a chain that failed", async () => {
+    const { checker, main, projects, reading } = oldFolder()
+    const clone = join(main, ".claude", "worktrees", "base-7")
+    sh(main, "git", "worktree", "add", "-q", "--detach", clone)
+    writeFileSync(join(clone, "wip.txt"), "x\n")
+    const held = `uncommitted work in ${clone}`
+    for (const [command, failed] of [
+      ['git -C "$PLAYGROUND_REPO" worktree add --detach .claude/worktrees/base-7', false],
+      [
+        'git -C "$PLAYGROUND_REPO" worktree move .claude/worktrees/x "$PLAYGROUND_REPO/.claude/worktrees/base-7"',
+        false,
+      ],
+      [`git -C "\${PLAYGROUND_REPO:?}" worktree add .claude/worktrees/base-7`, false],
+      [`git worktree add ${clone} && bun test x`, true],
+    ] as const) {
+      const use = { type: "tool_use", id: "1", name: "Bash", input: { command } }
+      const result = { type: "tool_result", tool_use_id: "1", is_error: failed }
+      writeFileSync(
+        join(projects, "-scratch", "sess-1.jsonl"),
+        `${JSON.stringify({ cwd: clone, message: { content: [use] } })}\n${JSON.stringify({ cwd: clone, message: { content: [result] } })}\n`,
+      )
+      expect(await unsavedLive(checker, projects, reading(null))).toBe(held)
+    }
+    // the cleanup keeps its rule: what only a failed call names is not the session's to move
+    expect(await worktreesOf(checker, projects, main)).toEqual([])
+  })
+
   test("a worker's folder whose own PR merged at its head holds nobody, while commits past it, an open or unread PR and uncommitted work still do", async () => {
     const { checker, head, old, projects, reading } = oldFolder()
     const worker: Target = { ...checker, kind: "worker", name: "pyctkg-worker" }

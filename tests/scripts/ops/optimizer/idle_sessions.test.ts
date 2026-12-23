@@ -688,6 +688,8 @@ describe("collect: live sessions with nothing to do", () => {
     expect(await checking("k1-tester", failed)).toEqual([])
     const passed = { ...open(), verdicts: [fail, { ...fail, pass: true }] }
     expect(await checking("k1-tester", passed)).toEqual(["checker-nothing (head scored)"])
+    const after = { ...open(), verdicts: [{ ...fail, pass: true }, fail] }
+    expect(await checking("k1-tester", after)).toEqual([])
   })
 
   test("a checker in the middle of a round stays", async () => {

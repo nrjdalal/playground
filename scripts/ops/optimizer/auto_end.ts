@@ -336,18 +336,22 @@ async function cwdsOf(sessionId: string, projectsDir: string): Promise<string[] 
 // The managers' shared worktree under a main checkout, where spawn.sh's manager mode starts every manager, so what sits there is no single session's work (a test pins it to spawn.sh's line).
 export const LEADS_WORKTREE = ".claude/worktrees/leads"
 
-// The worktrees a session used: each linked worktree its transcript ran in, but the managers' leads worktree and, given the main checkout, a .claude/worktrees folder a checker only ran in (neither its clone of one of its PRs nor one it made), for a worker each worktree on its PRs' branches, and, given the main checkout, a checker's clones of each PR n of that checkout's in its pr or prs, a reviewer's review-<n> and a tester's test-<n> and test-<n>-before, which no cwd names when read from outside (the other kind's clones of its pr are cleanupLive's); null when its transcript cannot be read.
+// The worktrees a session used (holding, for the unsaved check, also a folder it ran in that a failed make call of its own names): each linked worktree its transcript ran in, but the managers' leads worktree and, given the main checkout, a .claude/worktrees folder a checker only ran in (neither its clone of one of its PRs nor one it made), for a worker each worktree on its PRs' branches, and, given the main checkout, a checker's clones of each PR n of that checkout's in its pr or prs, a reviewer's review-<n> and a tester's test-<n> and test-<n>-before, which no cwd names when read from outside (the other kind's clones of its pr are cleanupLive's); null when its transcript cannot be read.
 export async function worktreesOf(
   target: Target,
   projectsDir: string,
   main?: string,
+  holding = false,
 ): Promise<string[] | null> {
   const dirs = new Set<string>()
   const cwds = target.sessionId ? await cwdsOf(target.sessionId, projectsDir) : []
   if (!cwds) return null
   const leaves = CLONES[target.kind ?? ""]
-  const made = main && leaves && target.sessionId ? await madeBy(target.sessionId, projectsDir) : []
-  const madeReal = new Set(made.map((dir) => realpathSync(dir)))
+  const { made, tried } =
+    main && leaves && target.sessionId
+      ? await madeBy(target.sessionId, projectsDir, main)
+      : { made: [], tried: [] }
+  const its = new Set((holding ? [...made, ...tried] : made).map((dir) => realpathSync(dir)))
   const own = ownUrls(target)
   // a checker whose row names no PR cannot be told its own clone, so every folder it ran in stays
   const names =
@@ -368,8 +372,7 @@ export async function worktreesOf(
     // The managers' leads worktree is theirs alone, so a session that ran there, a worker resumed from it included, neither waits on its files nor cleans it.
     const leads = !!commonDir && top === join(dirname(commonDir), LEADS_WORKTREE)
     const passed = !!names && inWorktrees(top) && !names.includes(basename(top))
-    if ((!gitDir || gitDir !== commonDir) && !leads && !(passed && !madeReal.has(top)))
-      dirs.add(top)
+    if ((!gitDir || gitDir !== commonDir) && !leads && !(passed && !its.has(top))) dirs.add(top)
     if (target.kind !== "worker" || !target.refs.length) continue
     const list = (await git(top, ["worktree", "list", "--porcelain"])) ?? ""
     for (const block of list.split("\n\n")) {
@@ -405,9 +408,14 @@ type Part = {
   type?: unknown
 } | null
 
-// The folders a session's own Bash calls made with git clone, worktree add or worktree move, a call whose result reads as an error aside, that sit directly in a .claude/worktrees folder, the leads worktree aside, and still exist, the last made first, so a worktree goes before the clone it hangs off; a folder it only entered or read, or a clone's or a move's source, is none of them.
-async function madeBy(sessionId: string, projectsDir: string): Promise<string[]> {
+// The folders a session's own Bash calls made with git clone, worktree add or worktree move (made, a call whose result reads as an error aside; tried, what only such a call names), that sit directly in a .claude/worktrees folder, the leads worktree aside, and still exist, the last made first, so a worktree goes before the clone it hangs off; a folder it only entered or read, or a clone's or a move's source, is none of them.
+async function madeBy(
+  sessionId: string,
+  projectsDir: string,
+  main: string,
+): Promise<{ made: string[]; tried: string[] }> {
   const made: string[] = []
+  const tried: string[] = []
   for (const rel of new Bun.Glob(`*/${sessionId}.jsonl`).scanSync({ cwd: projectsDir })) {
     const text = await Bun.file(join(projectsDir, rel))
       .text()
@@ -435,11 +443,13 @@ async function madeBy(sessionId: string, projectsDir: string): Promise<string[]>
       }
     }
     for (const call of calls)
-      if (!failed.has(call.id)) made.push(...(await gitMade(call.command, call.cwd)))
+      (failed.has(call.id) ? tried : made).push(...(await gitMade(call.command, call.cwd, main)))
   }
-  return [...new Set(made.toReversed())].filter(
-    (dir) => inWorktrees(dir) && basename(dir) !== basename(LEADS_WORKTREE) && existsSync(dir),
-  )
+  const standing = (dirs: string[]) =>
+    [...new Set(dirs.toReversed())].filter(
+      (dir) => inWorktrees(dir) && basename(dir) !== basename(LEADS_WORKTREE) && existsSync(dir),
+    )
+  return { made: standing(made), tried: standing(tried) }
 }
 
 // Whether a folder sits directly in a .claude/worktrees folder, any checkout's.
@@ -474,16 +484,20 @@ const MAKE_TAKES = new Set([
 ])
 
 // The folder each git clone, worktree add and worktree move one command runs makes: clone's directory, else its repository's last part, worktree add's path and worktree move's new path, resolved against the folder it ran in and its -C, as the hooks' shell reader reads them, a variable set once on the line read through its value; one it cannot read is none.
-async function gitMade(command: string, cwd: string | undefined): Promise<string[]> {
+async function gitMade(command: string, cwd: string | undefined, main: string): Promise<string[]> {
   const out: string[] = []
-  const lexed = lex(command)
+  // a session's PLAYGROUND_REPO names the main checkout, as the review skill's move writes it, unless the line sets its own
+  const known: Record<string, string> = /\bPLAYGROUND_REPO=|\bunset\b/.test(command)
+    ? {}
+    : { PLAYGROUND_REPO: main }
+  const lexed = lex(command, known)
   const steadyAt = steadyNames(namings(command), lexed.commands)
   const env: Env = {
     cwd,
     cwdSure: cwd,
     files: new Map(),
     hold: (word, cmd, here) => heldWord(word, here, steadyAt(cmd)),
-    known: {},
+    known,
     process: { HOME: homedir() },
     vars: new Map(),
   }
@@ -578,7 +592,7 @@ export async function unsavedLive(
   projectsDir: string,
   done?: Pick<CleanupDeps, "finished" | "landed" | "main">,
 ): Promise<string | null> {
-  const dirs = await worktreesOf(target, projectsDir, done?.main)
+  const dirs = await worktreesOf(target, projectsDir, done?.main, true)
   if (!dirs) return `could not check its transcript in ${projectsDir}`
   // A failed read is no proof the work is saved, so it holds the end too.
   for (const dir of dirs) {
@@ -612,8 +626,8 @@ export type CleanupDeps = {
   finished: (path: string, pr?: string) => Promise<boolean>
   git: (dir: string, args: string[]) => Promise<string | null>
   held: (path: string, pr?: string) => Promise<string | null>
-  landed?: (path: string) => Promise<boolean>
   heldBy?: (path: string) => string | null
+  landed?: (path: string) => Promise<boolean>
   leftovers?: (name: string) => string[]
   live: (container: string) => boolean
   liveBranch: string
