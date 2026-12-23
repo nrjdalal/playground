@@ -50,7 +50,7 @@
       "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/package.json"],
       "outputs": ["dist/**"]
     },
-    // @packages/scripts has no build script, but its build task's hash reaches every workspace that depends on it (web and auth run its generators in their builds) through ^build; hashing only the generators keeps a stale build from a generator edit out of the cache, while an edit to any other script (pr-merge, hooks, ops jobs) leaves every build's cache whole (tests/turbo.test.ts keeps this list whole)
+    // @packages/scripts has no build script, but its build task's hash reaches every workspace that depends on it (web and auth run its generators in their builds) through ^build; hashing only the generators keeps a stale build from a generator edit out of the cache, while an edit to a script no build runs or bundles (pr-merge, hooks) leaves every build's cache whole (tests/turbo.test.ts keeps this list whole)
     "@packages/scripts#build": {
       "dependsOn": ["^build"],
       "inputs": [
