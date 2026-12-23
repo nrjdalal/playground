@@ -18,6 +18,7 @@ type Reply = {
   pages?: unknown[]
   path: string
   status?: string
+  stderr?: string
 }
 
 const pr = (sha: string, mergeable: boolean | null = true, state = "open"): Reply => ({
@@ -53,6 +54,9 @@ const atBase = (...names: string[]): Reply => ({
   body: names.map((name) => `.github/workflows/${name}.yml`),
   path: BASE,
 })
+const RULES = `repos/${REPO}/rules/branches/canary`
+// the required status checks the base branch rule names; a reply list with no such read stands for a repo with no rule
+const rules = (...checks: string[]): Reply => ({ body: checks, path: RULES })
 const BOTH = ["auto-check-build", "auto-test"]
 const limited = (path: string, reset: number): Reply => ({
   headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(reset) },
@@ -63,6 +67,8 @@ const limited = (path: string, reset: number): Reply => ({
 const fakeGh = (replies: Reply[]) => {
   const left = [...replies]
   return (args: string[]) => {
+    if (args[2] === RULES && left[0]?.path !== RULES)
+      return { code: 0, stderr: "", stdout: "HTTP/2.0 200 OK\n\n[]" }
     const next = left.shift()
     if (!next) throw new Error(`no reply left for ${args.join(" ")}`)
     expect(args.slice(0, 3)).toEqual(["api", "-i", next.path])
@@ -76,7 +82,11 @@ const fakeGh = (replies: Reply[]) => {
         stdout: next.pages.map((page) => `${head}\n\n${JSON.stringify(page)}\n`).join(""),
       }
     if (next.body === undefined)
-      return { code: 1, stderr: "gh: API rate limit exceeded", stdout: `${head}\n\n{}` }
+      return {
+        code: 1,
+        stderr: next.stderr ?? "gh: API rate limit exceeded",
+        stdout: `${head}\n\n{}`,
+      }
     return { code: 0, stderr: "", stdout: `${head}\n\n${JSON.stringify(next.body)}` }
   }
 }
@@ -404,6 +414,49 @@ describe("playground ci-wait (PG-2113)", () => {
     ])
     expect(refused.code).toBe(2)
     expect(refused.lines.join("\n")).not.toContain("not waiting on")
+  })
+
+  const GUARD = "GitGuardian Security Checks"
+
+  test("a repo whose base rule names no test check waits on the checks it names, and ends when they pass", async () => {
+    const { code, lines, sleeps } = await wait([
+      pr(A),
+      rules(BUILD, GUARD),
+      runs(A, [BUILD, "completed", "success", 3]),
+      pr(A),
+      runs(A, [BUILD, "completed", "success", 3], [GUARD, "completed", "success", 4]),
+    ])
+    expect(code).toBe(0)
+    expect(sleeps).toEqual([POLL_SECONDS])
+    expect(lines).toEqual([
+      `waiting on ${BUILD} and ${GUARD} at ${A.slice(0, 7)}`,
+      `success ${BUILD}`,
+      `success ${GUARD}`,
+    ])
+  })
+
+  test("a repo whose rules GitHub serves no plan for is waited on as one with no rule", async () => {
+    const stderr =
+      "gh: Upgrade to GitHub Pro or make this repository public to enable this feature."
+    const { code, sleeps } = await wait([
+      pr(A),
+      { path: RULES, status: "403 Forbidden", stderr },
+      runs(A, [BUILD, "completed", "success", 3], ["test", "completed", "success", 4]),
+    ])
+    expect(code).toBe(0)
+    expect(sleeps).toEqual([])
+  })
+
+  test("a rules read that fails waits a poll and reads them again, never dropping to the default", async () => {
+    const { code, sleeps } = await wait([
+      pr(A),
+      { path: RULES, status: "500 Internal Server Error" },
+      pr(A),
+      rules(BUILD),
+      runs(A, [BUILD, "completed", "failure", 3]),
+    ])
+    expect(code).toBe(1)
+    expect(sleeps).toEqual([POLL_SECONDS])
   })
 
   test("a PR or repo GitHub does not know, or a login it refuses, exits 2 at once rather than waiting for good", async () => {

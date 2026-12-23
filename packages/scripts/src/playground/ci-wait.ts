@@ -1,4 +1,4 @@
-// playground ci-wait <pr> [--repo <owner/name>]: one wait on a PR's CI for every session, so none writes its own loop, which once read a required check GitHub had not yet created as done. It waits until each of pr:merge's REQUIRED_CHECKS whose workflow the repo has (active with its file on the PR's base, or a run at the head) exists at the PR's current head and has concluded, naming each check it skips (1 when the repo has none of them), then prints each conclusion and exits 0 when all passed, 1 when any did not, 1 at once on a PR GitHub reads as conflicting with its base (it starts no pull_request run on one), and 2 on a PR or repo GitHub does not know; it reads over REST every POLL_SECONDS (the github rule), waits out a rate limit's reset, and waits afresh on a head that moves.
+// playground ci-wait <pr> [--repo <owner/name>]: one wait on a PR's CI for every session, so none writes its own loop, which once read a required check GitHub had not yet created as done. It waits until each check the base branch's required status checks rule names has concluded, or, on a repo with no such rule, until each of pr:merge's REQUIRED_CHECKS whose workflow the repo has (active with its file on the PR's base, or a run at the head) exists at the PR's current head and has concluded, naming each check it skips (1 when the repo has none of them), then prints each conclusion and exits 0 when all passed, 1 when any did not, 1 at once on a PR GitHub reads as conflicting with its base (it starts no pull_request run on one), and 2 on a PR or repo GitHub does not know; it reads over REST every POLL_SECONDS (the github rule), waits out a rate limit's reset, and waits afresh on a head that moves.
 import { GH_LONG_MS, ghCall } from "../gh-read"
 import { PASSED, REQUIRED_CHECKS, REQUIRED_WORKFLOWS } from "../pr-merge/gates"
 
@@ -38,7 +38,7 @@ const split = (text: string): [Record<string, string>, string] => {
 // A read that no wait can mend: a PR or repo GitHub does not know (404), or a login it refuses (401).
 class Unreadable extends Error {}
 
-// One REST read, or null once a failed read has waited out its pause: a spent rate limit until its reset, any other failure a poll; a 404 answers `absent` when given, else it or a 401 throws Unreadable, since reading again would wait for good. A paginated read answers one body per page, each after its own headers.
+// One REST read, or null once a failed read has waited out its pause: a spent rate limit until its reset, any other failure a poll; a 404, or a plan that serves no such read, answers `absent` when given, else it or a 401 throws Unreadable, since reading again would wait for good. A paginated read answers one body per page, each after its own headers.
 const read = async <T>(
   deps: CiWaitDeps,
   path: string,
@@ -53,7 +53,8 @@ const read = async <T>(
       .map((page) => JSON.parse(split(page)[1])) as T
   if (answer.code === 0) return JSON.parse(split(answer.stdout)[1]) as T
   const status = answer.stdout.split("\n", 1)[0]!.trim()
-  if (absent !== undefined && /^HTTP\/\S+ 404\b/.test(status)) return absent
+  const unserved = /^HTTP\/\S+ 403\b/.test(status) && answer.stderr.includes("Upgrade to ")
+  if (absent !== undefined && (unserved || /^HTTP\/\S+ 404\b/.test(status))) return absent
   if (/^HTTP\/\S+ 40[14]\b/.test(status)) throw new Unreadable(`gh api ${path}: ${status}`)
   const [headers] = split(answer.stdout)
   const reset = headers["x-ratelimit-reset"] ?? ""
@@ -78,6 +79,7 @@ export async function ciWait(repo: string, n: string, deps: CiWaitDeps): Promise
   let head = ""
   let required = REQUIRED_CHECKS
   let listed = false
+  let ruled = false
   for (;;) {
     const pr = await read<{ base: string; mergeable: boolean | null; sha: string; state: string }>(
       deps,
@@ -93,6 +95,21 @@ export async function ciWait(repo: string, n: string, deps: CiWaitDeps): Promise
     if (pr.mergeable === null && pr.state === "open") {
       await deps.sleep(POLL_SECONDS)
       continue
+    }
+    if (!ruled) {
+      const named = await read<string[]>(
+        deps,
+        `repos/${repo}/rules/branches/${encodeURIComponent(pr.base)}`,
+        '[.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context]',
+        { absent: [] },
+      )
+      if (!named) continue
+      ruled = true
+      // a rule's own list is waited on whole, with no check dropped for a workflow the repo lacks
+      if (named.length) {
+        required = [...new Set(named)]
+        listed = true
+      }
     }
     if (pr.sha !== head) {
       deps.out(
@@ -163,7 +180,7 @@ export async function ciWait(repo: string, n: string, deps: CiWaitDeps): Promise
       for (const run of newest) deps.out(`${run!.conclusion} ${run!.name}`)
       return newest.every((run) => PASSED.has(run!.conclusion?.toUpperCase() ?? "")) ? 0 : 1
     }
-    const missing = required.filter((_, i) => !newest[i])
+    const missing = required.filter((name, i) => !newest[i] && REQUIRED_WORKFLOWS[name])
     if (missing.length) {
       const workflows = await read<{ id: number; name: string; status: string }[]>(
         deps,
