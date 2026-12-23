@@ -65,8 +65,10 @@ var dataDir = (env = process.env) => dataDirOf(env);
 import {
   appendFileSync,
   chmodSync,
+  closeSync,
   existsSync as existsSync2,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync as readFileSync2,
   renameSync,
@@ -144,6 +146,8 @@ var SEATLESS = new Set(["ended", "parked"]);
 // packages/safe-delete/src/live-refs.ts
 import { AsyncLocalStorage } from "async_hooks";
 var budget = new AsyncLocalStorage;
+var UNREAD_READ = "The guard could not read the remote's branches, so it cannot tell which commits the push adds.";
+var UNREAD_REMOTE = `${UNREAD_READ} Run the same push again, and if it is refused again, report to your lead.`;
 
 // packages/safe-delete/src/index.ts
 var LIMITS = { bytes: 2 * 1024 ** 3, files: 5000, perMinute: 3 };
@@ -11810,7 +11814,17 @@ var loneCall = (commands) => {
   return commands.length === 1 && cmd.words[0]?.value === "playground" && !cmd.inner && [...cmd.words, ...cmd.redirects.flatMap((r) => r.target ? [r.target] : [])].every((word) => !word.procs);
 };
 var BY_APPROVE = "a key only the owner sets: post a guard decision with playground ask new (.agents/dashboard/asks.md), whose Approve writes it";
-var EXT_WRITES = new Set(["add", "import", "init", "link", "order", "remove", "sync", "unlink"]);
+var EXT_WRITES = new Set([
+  "add",
+  "import",
+  "import-scripts",
+  "init",
+  "link",
+  "order",
+  "remove",
+  "sync",
+  "unlink"
+]);
 var EXT_DRY = new Set(["add", "import", "init"]);
 var SWITCHES = {
   ext: ["--dry-run", "--yes"],

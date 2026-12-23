@@ -1,6 +1,6 @@
 import { reachesConsole } from "@packages/auth/access"
 import type { Metadata } from "next"
-import { cookies, headers } from "next/headers"
+import { cookies } from "next/headers"
 
 import { ApiRetry } from "@/components/common/api-retry"
 import {
@@ -17,7 +17,7 @@ import { TabDot } from "@/components/dashboard/tab-dot"
 import { FirstRun, SignInKept } from "@/components/first-run/first-run"
 import { SidebarShell } from "@/components/shell/sidebar-shell"
 import { YardLive } from "@/components/yard/yard-live"
-import { auth } from "@/lib/auth"
+import { apiHeaders, auth } from "@/lib/auth"
 import { sessionOrUnavailable, UNAVAILABLE } from "@/lib/auth/session"
 import { config } from "@/lib/config"
 import { gateOf, readSetup } from "@/lib/first-run"
@@ -65,11 +65,10 @@ export default async function Layout({ children }: { children: React.ReactNode }
     const lastOrgId = cookieStore.get(`last-active-org_${session.user.id}`)?.value
     if (lastOrgId) {
       const url = `${config.api.internalUrl || config.api.url}/api/auth/organization/set-active`
-      const reqHeaders = Object.fromEntries((await headers()).entries())
       try {
         const response = await fetch(url, {
           method: "POST",
-          headers: { ...reqHeaders, "content-type": "application/json" },
+          headers: { ...(await apiHeaders()), "content-type": "application/json" },
           body: JSON.stringify({ organizationId: lastOrgId }),
         })
         if (!response.ok) {
