@@ -10,6 +10,7 @@ export type Reviewed = {
 }
 
 const QUERY = `query($owner: String!, $name: String!, $n: Int!) {
+  rateLimit { cost }
   repository(owner: $owner, name: $name) {
     pullRequest(number: $n) {
       reviewThreads(first: 100) { pageInfo { hasNextPage } nodes { isResolved } }

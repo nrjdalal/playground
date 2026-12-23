@@ -1,6 +1,6 @@
 ---
 name: pr-board
-description: "Build and refresh the open-PR board, the Inbox card with one row per open PR and lean notes: fetch the rows, render the card, edit it only when its words changed. Use on your cron tick or after a merge or a PR going ready while you keep the board, and before any merge on the owner's word, for the fresh head check."
+description: "Build and refresh the open-PR board, the Inbox card with one row per open PR and lean notes: fetch the rows, render the card, edit it only when its words changed. Use to make its first card or check the board by hand, and before any merge on the owner's word, for the fresh head check."
 license: Complete terms in the repository's NOTICE
 ---
 
@@ -52,11 +52,11 @@ A **trusted login** is the gh account's own, and, on a repo the gh account owns 
 
 ## 1. Refresh
 
-Refresh on your cron tick and right after each merge or PR going ready, while you keep the board.
+ops-tick's `pr-board` beat runs these steps every 5 minutes while `prBoard.card` is set, so no session keeps a tick of its own. Run them by hand for a manual check, or when the newest line of the data folder's `ops/log/pr-board.log` is over 15 minutes old, which means the beat has stopped: tell Ops. The card's own time says nothing of it, since an unchanged card keeps the time of its last edit.
 
 1. Run `fetch.ts`. It prints the open PRs it read and the GraphQL points it spent, about 5 a run.
 2. Run `render.ts`. It prints the card, then one last line: `card <id> unchanged: no edit`, `card <id> changed: a dry run, --edit writes it`, or `prBoard.card is unset: printed only, no card edited`.
-3. On `changed`, while you keep the board (the session the card was handed to), run `render.ts --edit`. It edits the card with `playground ask edit` as the card's poster, so the Inbox shows it updated only when the table, the tasks or the notes changed.
+3. On `changed`, run `render.ts --edit`, or leave it to the beat's next run. It edits the card with `playground ask edit` as the card's poster, so the Inbox shows it updated only when the table, the tasks or the notes changed.
 
 Done when `render.ts` last printed `card <id> unchanged: no edit` or `card <id> edited`, or, with no card set, the printed board.
 
