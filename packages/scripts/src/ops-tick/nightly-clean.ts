@@ -6,6 +6,7 @@ import { basename, dirname, join, resolve } from "node:path"
 import { configDirOf } from "@packages/env/data-dir"
 import {
   archiveUnlanded,
+  bareWorktree,
   bundleToTrash,
   quarantine,
   removeStale,
@@ -115,6 +116,16 @@ export const foreignWorktrees = (main: string): string[] => {
     return at && !own.some((o) => at.startsWith(`${o}/`)) ? [{ linked: true, path }] : []
   })
   return [...found.filter((f) => f.linked), ...found.filter((f) => !f.linked)].map((f) => f.path)
+}
+
+// The half-removed checker clones directly in <main>/.claude/worktrees: each review-* or test-* folder with no .git of its own (bareWorktree), which git run in it answers for the main checkout.
+export const bareClones = (main: string): string[] => {
+  const dir = join(main, ".claude", "worktrees")
+  if (!existsSync(dir)) return []
+  return readdirSync(dir)
+    .filter((name) => /^(?:review|test)-/.test(name))
+    .map((name) => join(dir, name))
+    .filter((path) => bareWorktree(path, main))
 }
 
 // Pure: the PR number a review-<n>, test-<n> or test-<n>-before clone's folder names, else undefined.
@@ -527,8 +538,9 @@ export const nightlyClean =
           kept.push(`worktree ${w.path} kept: its trash move failed`)
         }
       }
-      // Other repos' checkouts in Playground's own .claude/worktrees, which git worktree list never names: one a live roster row's text names, one on no branch, on its repo's default branch or with no origin, or one with no PR, an open PR, PRs gh could not read or a HEAD not at or behind its PR's head (merge-base exits 1 past it, 128 when the PR's head is not in the checkout) stays, named, and every one stays while the roster cannot be read; the rest go through plain playground rm --worktree, never --discard, so rm's own holds (a clone its linked worktrees use, work not landed, a dirty tree) keep each, named.
-      const foreign = foreignWorktrees(main)
+      // Other repos' checkouts in Playground's own .claude/worktrees, which git worktree list never names: one a live roster row's text names, one on no branch, on its repo's default branch or with no origin, or one with no PR, an open PR, PRs gh could not read or a HEAD not at or behind its PR's head (merge-base exits 1 past it, 128 when the PR's head is not in the checkout) stays, named, and every one stays while the roster cannot be read; the rest go through plain playground rm --worktree, never --discard, so rm's own holds (a clone its linked worktrees use, work not landed, a dirty tree) keep each, named. A half-removed checker clone (bareClones) holds no git to read, so a live roster row's text and rm's holds alone keep it.
+      const bare = new Set(bareClones(main))
+      const foreign = [...foreignWorktrees(main), ...bare]
       const roster = foreign.length
         ? await readRoster(data, (row) => row?.status !== "ended")
         : null
@@ -541,7 +553,7 @@ export const nightlyClean =
       for (const path of foreign) {
         if (roster === null) keep.set(path, "the roster could not be read")
         else if (roster.texts.some((t) => t.includes(path))) keep.set(path, "the roster names it")
-        if (keep.has(path)) continue
+        if (keep.has(path) || bare.has(path)) continue
         const branch = await read(path, ["symbolic-ref", "--quiet", "--short", "HEAD"])
         const origin = await read(path, ["remote", "get-url", "origin"])
         const trunk = await read(path, [

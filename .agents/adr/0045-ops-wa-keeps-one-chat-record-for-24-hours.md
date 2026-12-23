@@ -17,4 +17,5 @@ So by [ADR 0015](0015-versions-the-old-one-stays-the-latest-is-used.md) this ADR
 
 - The panel can draw every message and update of the last day, polls, files, reactions and edits included, from one file.
 - The owner's and ops-wa's words, a poll's options and a file's name sit in `chat.jsonl` for 24 hours, beside `messages.json`, until the next message after them comes in.
-- The send and receive paths that write the record come in a later change; until then the file stays empty.
+- The bridge and the sender write the record (`record.ts`), the owner's own chat alone: the alert number, a guest and a group write nothing, a line with the same id and kind is kept once, and a queue past 200 waiting lines drops the newest.
+  A failed write is logged by kind and code, and a failed or slow one never delays or repeats a message; a restart between a send and its write can leave that one line missing, never a second send.

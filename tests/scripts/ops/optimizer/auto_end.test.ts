@@ -1654,7 +1654,7 @@ describe("cleanWorktree: each worktree a closed session used, removed with its c
       held: (path, pr) => cleanupHeld(path, pr, rm),
     })
     expect(await cleanWorktree(wt, "r ended", deps)).toBe(
-      `kept ${wt}: ${wt} is held by def456-reviewer, which the roster lists as working`,
+      `kept ${wt}: ${wt} is held by def456-reviewer, which the roster lists as working, by its PR https://github.com/o/r/pull/2435`,
     )
     expect(calls).toEqual([])
     expect(existsSync(wt)).toBe(true)

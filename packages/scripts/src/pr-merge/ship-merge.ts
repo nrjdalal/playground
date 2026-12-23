@@ -109,7 +109,7 @@ export function shipRefusals(facts: ShipFacts): string[] {
     if (id) refusals.push(...waiverRefusals(id, facts.decision, facts.version, facts.dispatcher))
     else
       refusals.push(
-        `gate: the body holds no "${pass}" line nor a "${waiverLine(facts.head, "<id>")}" line: run bun run gate:new-user ${facts.head} and write its last line into the body on a line of its own, or name the owner's approved Inbox decision that skips it`,
+        `gate: the body holds no "${pass}" line nor a "${waiverLine(facts.head, "<id>")}" line: run bun run gate:new-user ${facts.head} --slot <your name> and write its last line into the body on a line of its own, or name the owner's approved Inbox decision that skips it`,
       )
   }
   const box = rehearsalBoxOf(facts.body, facts.head)
