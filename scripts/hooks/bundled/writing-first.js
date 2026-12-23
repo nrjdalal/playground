@@ -8989,7 +8989,7 @@ var STRINGS = {
   js: /(?<=(?:^|[(,=:[!&|?{};])\s*)\/(?![*/])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n[])+\/|(["'])((?:\\[\s\S]|(?!\1)[^\\\n])*)\1|(`)((?:\\[\s\S]|[^\\`])*)`/g,
   python: /("""|''')([\s\S]*?)\1|(["'])((?:\\[\s\S]|(?!\3)[^\\\n])*)\3/g
 };
-var READ_CALL = /\b(open|Bun\.file|Path|readFile(?:Sync)?|readTextFile(?:Sync)?)\(\s*((?:[\w.]+\(\s*){0,3})[rR]?$/;
+var READ_CALL = /\b(Bun\.file|open|Path|readFile(?:Sync)?|readTextFile(?:Sync)?)\(\s*((?:[\w.]+\(\s*){0,3})[rR]?$/;
 var OPEN_READS = /^\s*(?:,\s*["']r[bt]?["']\s*)?(?:,\s*encoding\s*=\s*["'][\w-]+["']\s*)?\)(?!\s*\.\s*write)/;
 var FILE_READS = /^\s*\)\s*\.(?:exists|json|read_\w+|size|text)\b/;
 function onlyRead(before, after) {
