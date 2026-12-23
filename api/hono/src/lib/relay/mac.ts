@@ -28,6 +28,8 @@ import { checkoutEnvValues, redact } from "@/lib/relay/redact"
 import { markRelayed } from "@/lib/relay/relayed"
 import { remoteWriteIds, type WriteIdStore } from "@/lib/relay/write-ids"
 
+const COMPUTER = process.platform === "darwin" ? "Mac" : "computer"
+
 // This Mac's side of the relay: it dials out to the hosted hub and answers the owner's reads, the writes the paired key signed, and a bot's read of the dispatcher's log, from its own dashboard, in process, so no port opens here.
 
 // The ids this Mac has answered, each kept until it is too old to come again.
@@ -64,7 +66,7 @@ export function refuseStale(
     return json(frame.id, 409, "CONFLICT", "This request was answered already")
   seen.set(frame.id, at + RELAY_MAX_AGE_MS)
   if (!sameLogin(frame.login, login))
-    return json(frame.id, 403, "FORBIDDEN", "This Mac answers its own owner alone")
+    return json(frame.id, 403, "FORBIDDEN", `This ${COMPUTER} answers its own owner alone`)
   return null
 }
 
@@ -105,10 +107,10 @@ export async function requireSignedWrite(
   if (stale) return { refused: stale }
   const refuse = (message: string) => ({ refused: json(write.id, 403, "FORBIDDEN", message) })
   if (key && !sameLogin(write.login, key.login))
-    return refuse("This Mac answers its own owner alone")
+    return refuse(`This ${COMPUTER} answers its own owner alone`)
   if (!pathOn(writes, write.path)) return refuse("Send it on the Mac")
   if (!key || write.keyId !== key.id)
-    return refuse("This browser's key is not paired with this Mac")
+    return refuse(`This browser's key is not paired with this ${COMPUTER}`)
   const verified = await crypto.subtle
     .importKey("jwk", key.key, { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"])
     .then(async (publicKey) =>
@@ -155,7 +157,9 @@ export function requireBotRead(
   const stale = refuseStale(read, deps)
   if (stale) return { refused: stale }
   if (!Object.entries(readers()).some(([bot, dm]) => sameLogin(bot, read.bot) && dm === read.dm))
-    return { refused: json(read.id, 403, "FORBIDDEN", "This Mac lets no such bot read its log") }
+    return {
+      refused: json(read.id, 403, "FORBIDDEN", `This ${COMPUTER} lets no such bot read its log`),
+    }
   if (!pathOn(BOT_GETS, read.path))
     return { refused: json(read.id, 403, "FORBIDDEN", "A bot reads the dispatcher's log alone") }
   return { read }
@@ -214,7 +218,7 @@ async function runWrite(
     return await framed(write.id, await dispatch(markRelayed(request)))
   } catch (error) {
     console.error("[relay] a write failed", error)
-    return json(write.id, 500, "INTERNAL_SERVER_ERROR", "This Mac could not run it")
+    return json(write.id, 500, "INTERNAL_SERVER_ERROR", `This ${COMPUTER} could not run it`)
   }
 }
 
@@ -268,7 +272,7 @@ export async function answerRelay(
         return null
       })
     if (claimed === null)
-      return json(write.id, 500, "INTERNAL_SERVER_ERROR", "This Mac could not run it")
+      return json(write.id, 500, "INTERNAL_SERVER_ERROR", `This ${COMPUTER} could not run it`)
     if (!claimed) return json(write.id, 409, "CONFLICT", "This request was answered already")
     const answer = await runWrite(write, { cookie, dispatch, kindOf })
     await audit
@@ -294,7 +298,7 @@ export async function answerRelay(
       return { ...answer, body: Buffer.from(redact(said, secretValues())).toString("base64") }
     } catch (error) {
       console.error("[relay] a bot's read failed", error)
-      return json(read.id, 500, "INTERNAL_SERVER_ERROR", "This Mac could not read it")
+      return json(read.id, 500, "INTERNAL_SERVER_ERROR", `This ${COMPUTER} could not read it`)
     }
   }
   const checked = requireRelay(raw, { login, now, seen })
@@ -307,7 +311,7 @@ export async function answerRelay(
     return await framed(request.id, response)
   } catch (error) {
     console.error("[relay] a read failed", error)
-    return json(request.id, 500, "INTERNAL_SERVER_ERROR", "This Mac could not read it")
+    return json(request.id, 500, "INTERNAL_SERVER_ERROR", `This ${COMPUTER} could not read it`)
   }
 }
 

@@ -52,6 +52,8 @@ const deps = (dispatch: (request: Request) => Promise<Response>) => ({
   seen: new Map<string, number>(),
 })
 
+const COMPUTER = process.platform === "darwin" ? "Mac" : "computer"
+
 describe("requireRelay, on this Mac", () => {
   test("passes a fresh GET on the allowlist for this Mac's own owner, the login in any case", () => {
     const checked = requireRelay(frame(), { login: "OWNER", now: NOW, seen: new Map() })
@@ -97,7 +99,7 @@ describe("a relayed read refused never reaches a route", () => {
     const { answer, message, reached } = await refused(frame({ login: "someone" }))
     expect([answer?.status, message, reached]).toEqual([
       403,
-      "This Mac answers its own owner alone",
+      `This ${COMPUTER} answers its own owner alone`,
       [],
     ])
   })
@@ -261,11 +263,11 @@ describe("requireSignedWrite, a write from Yard signed by the paired key", () =>
 
   test("refuses a login other than this Mac's token's, or other than the paired key's", async () => {
     const raw = await signed(browser.privateKey, browser.id, { login: "someone" })
-    expect(await refusal(raw)).toEqual([403, "This Mac answers its own owner alone"])
+    expect(await refusal(raw)).toEqual([403, `This ${COMPUTER} answers its own owner alone`])
     const theirs = await signed(browser.privateKey, browser.id, { login: "someone" })
     expect(await refusal(theirs, { login: "someone" })).toEqual([
       403,
-      "This Mac answers its own owner alone",
+      `This ${COMPUTER} answers its own owner alone`,
     ])
   })
 
@@ -281,11 +283,11 @@ describe("requireSignedWrite, a write from Yard signed by the paired key", () =>
     const other = await browserKey()
     expect(await refusal(await signed(other.privateKey, other.id))).toEqual([
       403,
-      "This browser's key is not paired with this Mac",
+      `This browser's key is not paired with this ${COMPUTER}`,
     ])
     expect(await refusal(await signed(browser.privateKey, browser.id), { key: null })).toEqual([
       403,
-      "This browser's key is not paired with this Mac",
+      `This browser's key is not paired with this ${COMPUTER}`,
     ])
   })
 

@@ -3,6 +3,7 @@ import type { Metadata } from "next"
 import { cookies } from "next/headers"
 
 import { ApiRetry } from "@/components/common/api-retry"
+import { ComputerProvider } from "@/components/common/computer"
 import {
   DashboardDispatchers,
   DashboardMark,
@@ -107,6 +108,11 @@ export default async function Layout({ children }: { children: React.ReactNode }
       </SidebarShell>
     </DashboardProvider>
   )
+  const named = (
+    <ComputerProvider value={process.platform === "darwin" ? "Mac" : "computer"}>
+      {shell}
+    </ComputerProvider>
+  )
   // the hosted build draws the dashboard only while the owner's Mac holds the relay
-  return config.hosted ? <RelayGate>{shell}</RelayGate> : shell
+  return config.hosted ? <RelayGate>{named}</RelayGate> : named
 }

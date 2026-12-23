@@ -1323,6 +1323,7 @@ describe("what each step reads", () => {
 
   test("the page reads Alpha and first run's checks apart", () => {
     expect(alphaReading("Let's check this Mac\nContinue")).toEqual({ alpha: false, firstRun: true })
+    expect(alphaReading("Let's check this computer\nContinue").firstRun).toBe(true)
     expect(alphaReading("Alpha\nScripts 2")).toEqual({ alpha: true, firstRun: false })
   })
 

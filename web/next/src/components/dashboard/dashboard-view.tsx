@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation"
 import { useQueryState } from "nuqs"
 import { useEffect } from "react"
 
+import { useComputer } from "@/components/common/computer"
 import { FEED_LABELS } from "@/components/dashboard/app-sidebar"
 import { Composer } from "@/components/dashboard/composer"
 import { useDashboard } from "@/components/dashboard/dashboard"
@@ -289,6 +290,7 @@ function NoChat({
 
 // /dashboard: your chat with the dispatcher, the dashboard's home, since the owner talks to the dispatcher alone, or with ?worker= that session's own view: its steps as they happen with its Feed prompts under the latest step, and for a dispatcher, the assistant or a session the dashboard hosts a composer under them (hasChat). The aside window beside it (DashboardAside) holds the Inbox, Playground's chat on another session's view, and the session's Pages. A session the URL names that has ended shows your chat; every agent's status is on the System page.
 export function DashboardView() {
+  const computer = useComputer()
   const {
     allowed,
     approvals,
@@ -360,7 +362,7 @@ export function DashboardView() {
           {home === "error" ? (
             <NoChat
               title={empty.title}
-              why={`This Mac's checks could not be read: ${checks.error?.message.replace(/\.$/, "")}. Reload the page to try again.`}
+              why={`This ${computer}'s checks could not be read: ${checks.error?.message.replace(/\.$/, "")}. Reload the page to try again.`}
             />
           ) : home === "checks" && checks.data ? (
             <div className="flex justify-center">
@@ -375,7 +377,7 @@ export function DashboardView() {
             <NoChat title={empty.title} why={empty.why} />
           ) : home === "steps" ? (
             <NoChat title={empty.title} why={empty.why}>
-              <CheckedLine />
+              <CheckedLine computer={computer} />
               <Checklist name={title ?? "the dispatcher"} />
             </NoChat>
           ) : (

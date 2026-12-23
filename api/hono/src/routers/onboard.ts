@@ -157,7 +157,13 @@ export const onboardRoutes = (deps: OnboardDeps) => {
             content: {
               "application/json": {
                 schema: resolver(
-                  z.object({ data: z.object({ checks: z.array(checkSchema), done: z.boolean() }) }),
+                  z.object({
+                    data: z.object({
+                      checks: z.array(checkSchema),
+                      done: z.boolean(),
+                      platform: z.string(),
+                    }),
+                  }),
                 ),
               },
             },

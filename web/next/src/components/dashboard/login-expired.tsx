@@ -4,6 +4,7 @@ import type { Worker } from "@api/hono"
 import { useMutation } from "@tanstack/react-query"
 import * as React from "react"
 
+import { useComputer } from "@/components/common/computer"
 import { ReadOnlyLine } from "@/components/dashboard/read-only-line"
 import { AddAccountDialog } from "@/components/settings/add-account-dialog"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -24,6 +25,7 @@ const restartSession = (sessionId: string, account?: string) =>
 
 // A session whose Claude login expired: Add account opens Settings' own dialog, and the account it keeps restarts the session on it, its conversation kept; Restart reopens it on this Mac's own login, for a sign-in made since. Neither needs a terminal.
 export function LoginExpired({ label, worker }: { label: string; worker: Worker }) {
+  const computer = useComputer()
   const [refused, setRefused] = React.useState<string | null>(null)
   const restart = useMutation({
     mutationFn: async (account?: string) => {
@@ -46,7 +48,7 @@ export function LoginExpired({ label, worker }: { label: string; worker: Worker 
       <AlertDescription>
         <p>
           Add a Claude account and {label} restarts on it, with its conversation kept. Signed in
-          again on this Mac already? Restart it on that login.
+          again on this {computer} already? Restart it on that login.
         </p>
         {config.hosted ? (
           <ReadOnlyLine className="mt-2" />

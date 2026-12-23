@@ -16,7 +16,7 @@ After each fix, run `playground` again: it starts what is down.
 ## Docker is not running
 
 The Dashboard keeps its data in a Postgres container on your Mac, so it starts only while Docker (or OrbStack) runs.
-On a first run, **Start a local container** on the Database row of **Let's check this Mac** makes that container, listening on 127.0.0.1 alone with a random password ([Install](/docs/install#the-dashboards-database)).
+On a first run, **Start a local container** on the Database row of **Let's check this Mac** (**Let's check this computer** on Linux) makes that container, listening on 127.0.0.1 alone with a random password ([Install](/docs/install#the-dashboards-database)).
 
 - **Docker is not running** on the Database row: start Docker or OrbStack, then click **Start a local container** again.
 - **`<.env path>` already names a database (POSTGRES_URL)** on the Database row: `.env` already holds a database address, which setup never overwrites.
@@ -24,7 +24,7 @@ On a first run, **Start a local container** on the Database row of **Let's check
 - **`docker run <container> failed`** on the Database row: Docker could not start the container, and the row shows what it printed.
   Fix what it names, then click **Start a local container** again.
 - **`<container> publishes port <port> beyond loopback`**: the database was made before it listened on 127.0.0.1 alone, so other devices on your network can reach it, and the Dashboard refuses to write to it.
-  On the Database row, click **Move the database onto this Mac alone**; otherwise `playground update` moves it as the Dashboard rolls.
+  On the Database row, click **Move the database onto this Mac alone** (**this computer** on Linux); otherwise `playground update` moves it as the Dashboard rolls.
   Before it moves, it saves a backup of the database in the data folder (`~/.playground`, or the one `PLAYGROUND_DATA_DIR` names) as `pg_dump_<UTC time>.dump`, readable by you alone.
   It then restores that backup into a temporary container to check that it works, and removes that container.
   When the backup or the check fails, or the disk has too little room for the check, nothing moves, the database keeps running, and the move names why.

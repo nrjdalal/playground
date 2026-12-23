@@ -62,7 +62,7 @@ describe("the hosted dashboard writes only what a paired key signs", () => {
       "{!config.hosted && (\n                    <>\n                      <input {...attachments.pickerProps} />",
     )
     expect(source).toContain("{!config.hosted && <SettingPicker label={label} worker={worker} />}")
-    expect(READ_ONLY_LINE).toBe("Read-only on Yard: send from your Mac")
+    expect(READ_ONLY_LINE).toBe("Read-only on Yard: send from your computer")
   })
 
   test("the outbox sends only once the page has read that this browser keeps a paired key", async () => {

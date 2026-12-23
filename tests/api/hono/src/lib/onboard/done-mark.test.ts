@@ -114,7 +114,7 @@ describe.skipIf(!dockerUp())("the done mark in app_state", () => {
 
   test("once written, every read is done with no rows, even with a probe that would fail now", async () => {
     const before = await rows()
-    expect(await read([GH_SIGNED_OUT])).toEqual({ checks: [], done: true })
+    expect(await read([GH_SIGNED_OUT])).toMatchObject({ checks: [], done: true })
     await mark.doneMark(db, () => true).write()
     expect(await rows()).toEqual(before)
   })

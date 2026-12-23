@@ -3,6 +3,8 @@ import { hostname } from "node:os"
 
 import { FIXTURE_MACHINE, machineName, thisMachine } from "../../../../../web/next/src/lib/machine"
 
+const UNNAMED = `This ${process.platform === "darwin" ? "Mac" : "computer"}`
+
 describe("machineName", () => {
   test("drops macOS's .local suffix", () => {
     expect(machineName("Studio-Mac.local")).toBe("Studio-Mac")
@@ -10,9 +12,9 @@ describe("machineName", () => {
     expect(machineName("Studio-Mac")).toBe("Studio-Mac")
   })
 
-  test("an empty host name reads This Mac", () => {
-    expect(machineName(".local")).toBe("This Mac")
-    expect(machineName("")).toBe("This Mac")
+  test("an empty host name reads this Mac or computer, by platform", () => {
+    expect(machineName(".local")).toBe(UNNAMED)
+    expect(machineName("")).toBe(UNNAMED)
   })
 })
 
@@ -28,8 +30,8 @@ describe("thisMachine", () => {
   })
 
   test("a health read that failed, timed out or was refused names no Mac, since a fixture stack under load lands here too", () => {
-    expect(thisMachine(undefined)).toBe("This Mac")
-    expect(thisMachine(null)).toBe("This Mac")
-    expect(thisMachine(health("refused"))).toBe("This Mac")
+    expect(thisMachine(undefined)).toBe(UNNAMED)
+    expect(thisMachine(null)).toBe(UNNAMED)
+    expect(thisMachine(health("refused"))).toBe(UNNAMED)
   })
 })
