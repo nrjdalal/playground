@@ -30,6 +30,7 @@ import { cn } from "cn"
 import { createParser, parseAsArrayOf, parseAsString, useQueryStates } from "nuqs"
 import * as React from "react"
 
+import { LastReadLine } from "@/components/dashboard/last-read-line"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -381,11 +382,13 @@ export function useDataTable<TRow extends RowData>({
     tableProps: {
       hasMore: query.hasNextPage,
       errorMessage: query.error ? query.error.message : undefined,
-      isError: query.isError,
+      // a failed refresh keeps the rows under its own line, and leaves the next batch free to load
+      isError: query.isError && !query.isRefetchError,
       isLoading: query.isPending,
       isLoadingMore: query.isFetchingNextPage,
       onLoadMore,
       onRetry: query.refetch,
+      stale: query.isRefetchError,
       table,
       total,
     },
@@ -448,6 +451,7 @@ export function DataTable<TData extends RowData>({
   pending,
   selectionActions,
   size = "default",
+  stale = false,
   table,
   total,
 }: {
@@ -465,6 +469,8 @@ export function DataTable<TData extends RowData>({
   // What can be done to the selected rows. Rendered in a bar that floats in over the bottom of the table while anything is selected, next to the rows it acts on rather than up in the toolbar with the filters.
   selectionActions?: React.ReactNode
   size?: DataTableSize
+  // Whether the newest read failed after a good one, whose rows stay under the one line, in the 16px gap below the toolbar.
+  stale?: boolean
   table: TableInstance<Features, TData>
   total?: number
 }) {
@@ -535,6 +541,7 @@ export function DataTable<TData extends RowData>({
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col gap-2">
+      {stale && <LastReadLine className="absolute inset-x-0 -top-4 truncate" />}
       <div
         ref={containerRef}
         role="region"

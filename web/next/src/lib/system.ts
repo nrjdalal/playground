@@ -11,7 +11,7 @@ import type {
 } from "@api/hono"
 import { useQuery } from "@tanstack/react-query"
 
-import { apiClient, unwrap } from "@/lib/api/client"
+import { apiClient, readError, unwrap } from "@/lib/api/client"
 import { messageTime, relativeTime } from "@/lib/time"
 
 export const SYSTEM_QUERY_KEY = ["dashboard", "system"] as const
@@ -21,7 +21,7 @@ export const SYSTEM_REFRESH_MS = 30_000
 
 export async function fetchSystem(): Promise<SystemReport> {
   const { data, error } = await unwrap(apiClient.v1.system.$get())
-  if (error) throw new Error(error.message)
+  if (error) throw readError(error)
   return data
 }
 

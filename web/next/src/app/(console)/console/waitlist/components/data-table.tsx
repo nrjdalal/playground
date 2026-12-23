@@ -22,7 +22,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
 import { runBatched, toastBulk } from "@/lib/api/bulk"
-import { apiClient, unwrap } from "@/lib/api/client"
+import { apiClient, readError, unwrap } from "@/lib/api/client"
 import { copyToClipboard } from "@/lib/clipboard"
 import { resolveSort } from "@/lib/data-table-layout"
 import { waitlistEmails } from "@/lib/waitlist"
@@ -60,7 +60,7 @@ async function fetchSignups({
       },
     }),
   )
-  if (error) throw new Error(error.message)
+  if (error) throw readError(error)
   return { rows: data.signups, hasNextPage: data.hasNextPage, page: data.page, total: data.total }
 }
 

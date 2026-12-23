@@ -1,12 +1,12 @@
 import { useQuery } from "@tanstack/react-query"
 
-import { apiClient, unwrap } from "@/lib/api/client"
+import { apiClient, readError, unwrap } from "@/lib/api/client"
 
 const readOwnerZone = async (): Promise<string> => {
   const { data, error } = await unwrap(
     apiClient.v1.settings[":key"].$get({ param: { key: "clock.ownerZone" }, query: {} }),
   )
-  if (error) throw new Error(error.message)
+  if (error) throw readError(error)
   return String(data.value)
 }
 

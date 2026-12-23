@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 
-import { apiClient, unwrap } from "@/lib/api/client"
+import { apiClient, readError, unwrap } from "@/lib/api/client"
 import { isVerifyVisit } from "@/lib/verify-visit"
 
 export const CHANGELOG_QUERY_KEY = ["apps", "changelog"] as const
@@ -36,7 +36,7 @@ export const seenMark = (newest: string | null, seenAt: string | null): string |
 
 async function fetchUnread() {
   const { data, error } = await unwrap(apiClient.v1.apps.changelog.unread.$get())
-  if (error) throw new Error(error.message)
+  if (error) throw readError(error)
   return data.unread
 }
 

@@ -25,6 +25,7 @@ import {
   readPrivacySetting,
   savePrivacySetting,
 } from "@/lib/privacy"
+import { failedOf } from "@/lib/query"
 
 const text = (value: unknown) => (typeof value === "string" ? value : "")
 const list = (value: unknown) =>
@@ -41,8 +42,7 @@ export function Privacy() {
     queryKey: privacyQueryKey(PRIVACY_KEYS.names),
     queryFn: () => readPrivacySetting(PRIVACY_KEYS.names),
   })
-  const reads = [login, archive, names]
-  const error = reads.find((read) => read.isLoadingError)?.error
+  const { error, stale } = failedOf([login, archive, names])
   const scope = login.data?.scope
   return (
     <section aria-labelledby="settings-privacy" className="flex flex-col gap-2">
@@ -50,9 +50,7 @@ export function Privacy() {
         <h2 id="settings-privacy" className="text-muted-foreground text-sm font-medium">
           Privacy
         </h2>
-        {!error && reads.some((read) => read.isRefetchError) && (
-          <LastReadLine className="truncate" />
-        )}
+        {stale && <LastReadLine className="truncate" />}
       </div>
       {login.data?.login === false ? (
         <SetUpSettings />

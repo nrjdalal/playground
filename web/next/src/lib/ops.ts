@@ -4,7 +4,7 @@ import type { OpsRow, OpsStatus } from "@api/hono"
 import { scheduleWords } from "@packages/config/schedule"
 import { useQuery } from "@tanstack/react-query"
 
-import { apiClient, unwrap } from "@/lib/api/client"
+import { apiClient, readError, unwrap } from "@/lib/api/client"
 import { relativeTime } from "@/lib/time"
 
 export const OPS_QUERY_KEY = ["dashboard", "ops"] as const
@@ -14,7 +14,7 @@ export const OPS_REFRESH_MS = 15_000
 
 export async function fetchOps(): Promise<OpsRow[]> {
   const { data, error } = await unwrap(apiClient.v1.ops.$get())
-  if (error) throw new Error(error.message)
+  if (error) throw readError(error)
   return data
 }
 

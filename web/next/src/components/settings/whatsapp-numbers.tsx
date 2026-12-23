@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import { ACCOUNTS_QUERY_KEY, readAccounts } from "@/lib/accounts"
+import { failedOf } from "@/lib/query"
 import {
   readWhatsappSetting,
   saveWhatsappSetting,
@@ -32,17 +33,32 @@ const FIELDS = [
   },
 ] as const
 
-// The WhatsApp card's two numbers, each saved at your login's scope when you type one in, as Privacy saves its fields. A saved number comes back by its last 4 digits alone, shown as the field's placeholder, so the field starts empty and an empty field keeps what is saved.
-export function WhatsappNumbers() {
-  const login = useQuery({ queryKey: ACCOUNTS_QUERY_KEY, queryFn: readAccounts })
+// The form's three reads, which the Extensions section reads too, for the one line it shows while a read fails.
+export function useWhatsappNumbers(enabled = true) {
+  const login = useQuery({ enabled, queryKey: ACCOUNTS_QUERY_KEY, queryFn: readAccounts })
   const device = useQuery({
+    enabled,
     queryKey: whatsappQueryKey(WHATSAPP_KEYS.device),
     queryFn: () => readWhatsappSetting(WHATSAPP_KEYS.device),
   })
   const owner = useQuery({
+    enabled,
     queryKey: whatsappQueryKey(WHATSAPP_KEYS.owner),
     queryFn: () => readWhatsappSetting(WHATSAPP_KEYS.owner),
   })
+  return { device, login, owner }
+}
+
+// The WhatsApp card's two numbers, each saved at your login's scope when you type one in, as Privacy saves its fields. A saved number comes back by its last 4 digits alone, shown as the field's placeholder, so the field starts empty and an empty field keeps what is saved.
+export function WhatsappNumbers() {
+  const { device, login, owner } = useWhatsappNumbers()
+  const { error } = failedOf([login, device, owner])
+  if (error)
+    return (
+      <p className="text-destructive pt-2 text-xs">
+        The numbers could not be read: {error.message}
+      </p>
+    )
   const scope = login.data?.scope
   // a failed read keeps the last one's data, so what is typed here stays
   if (!scope || device.data === undefined || owner.data === undefined) return null

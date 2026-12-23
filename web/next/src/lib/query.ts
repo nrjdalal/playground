@@ -25,6 +25,14 @@ export const queryRetryDelay = (failureCount: number, error: unknown): number =>
     ? (RATE_LIMIT_DELAYS_MS[failureCount] ?? RATE_LIMIT_DELAYS_MS.at(-1) ?? 0)
     : Math.min(1000 * 2 ** failureCount, 30_000)
 
+type Read = { error: Error | null; isLoadingError: boolean; isRefetchError: boolean }
+
+// Pure: what a section drawn from several reads says: the error of one that has never landed, else whether one keeps what it holds after a failed read.
+export const failedOf = (reads: Read[]) => {
+  const error = reads.find((read) => read.isLoadingError)?.error
+  return { error, stale: !error && reads.some((read) => read.isRefetchError) }
+}
+
 // Every page's reads share these: a 429 is transient, so a read keeps its last data and backs off rather than showing an error at once. A refused read is not tried again, and what it held goes with it, so its page shows the refusal alone, and still shows it while the next read runs: React Query sets a read that holds nothing back to pending as it starts, which would swap the refusal for a first load on every timed read. Writes (mutations) keep React Query's default of no retry.
 export function makeQueryClient() {
   const refusals = new WeakMap<Query<unknown, unknown, unknown>, Error>()

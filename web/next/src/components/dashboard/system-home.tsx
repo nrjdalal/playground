@@ -5,6 +5,7 @@ import { cn } from "cn"
 import * as React from "react"
 
 import { useDashboard } from "@/components/dashboard/dashboard"
+import { HEADER_GAP, LastReadLine } from "@/components/dashboard/last-read-line"
 import { NeedsYou } from "@/components/dashboard/needs-you"
 import { NextUp } from "@/components/dashboard/next-up"
 import { OwnerOnly } from "@/components/dashboard/owner-only"
@@ -18,7 +19,9 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { useInbox } from "@/lib/inbox"
+import { useOps } from "@/lib/ops"
 import { rosterSetup, sessionsSetup } from "@/lib/setup"
+import { useSystem } from "@/lib/system"
 
 export const SYSTEM_DESCRIPTION =
   "What every agent is doing, what is queued, what needs you, and this machine's room."
@@ -38,6 +41,9 @@ export function SystemHome({ storedRows: stored = null }: { storedRows?: number 
   const rosterLine =
     roster && !roster.updatedAt && !roster.problem ? rosterSetup(roster.path) : null
   const inbox = useInbox(allowed)
+  // one line for the page, whichever of its reads failed
+  const reads = [inbox, useOps(allowed), useSystem(allowed)]
+  const stale = Boolean(data && error) || reads.some((read) => read.isRefetchError)
   const [held, setHeld] = React.useState(true)
   React.useEffect(() => {
     const timer = window.setTimeout(() => setHeld(false), HOLD_MS)
@@ -82,7 +88,8 @@ export function SystemHome({ storedRows: stored = null }: { storedRows?: number 
   return (
     <>
       <PageHeader title="System" description={SYSTEM_DESCRIPTION} />
-      <div className="flex flex-col gap-6">
+      <div className="relative flex flex-col gap-6">
+        {stale && <LastReadLine className={HEADER_GAP} />}
         {problem && (
           <Alert variant="destructive">
             <AlertTitle>Live sessions cannot be read</AlertTitle>
@@ -95,7 +102,7 @@ export function SystemHome({ storedRows: stored = null }: { storedRows?: number 
             <AlertDescription>{data.liveProblem}</AlertDescription>
           </Alert>
         )}
-        {error && (
+        {error && !data && (
           <Alert variant="destructive">
             <AlertTitle>The agents could not be read</AlertTitle>
             <AlertDescription>
@@ -137,8 +144,13 @@ export function SystemHome({ storedRows: stored = null }: { storedRows?: number 
               {rosterLine.title}. {rosterLine.description}
             </p>
           )}
-          <NextUp backlog={roster?.backlog ?? []} />
-          <NeedsYou agents={agents ?? []} />
+          {/* both draw from the agents' read, and Needs you from the Inbox's too, so each stays out while its read holds nothing; the count stays up while a failed read runs again, as error does not */}
+          {(data || !error) && (
+            <>
+              <NextUp backlog={roster?.backlog ?? []} />
+              {(inbox.data || !inbox.errorUpdateCount) && <NeedsYou agents={agents ?? []} />}
+            </>
+          )}
           <SystemPanel />
           {/* last, since it shows only once the ops jobs are read and only when one is paused, so its arrival moves nothing below it */}
           <PausedOps />

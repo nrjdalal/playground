@@ -23,7 +23,7 @@ export const LOCAL_MODEL = "local"
 
 export async function readTemplates(): Promise<TemplateRow[]> {
   const { data, error } = await unwrap(apiClient.v1.sessions.templates.$get())
-  if (error) throw new Error(error.message)
+  if (error) throw readError(error)
   return data
 }
 

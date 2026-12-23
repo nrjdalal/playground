@@ -19,7 +19,7 @@ import {
   type DataTablePageInput,
 } from "@/components/data-table"
 import { agentLabel } from "@/lib/agent-label"
-import { apiClient, unwrap } from "@/lib/api/client"
+import { apiClient, readError, unwrap } from "@/lib/api/client"
 import { acceptedFacet, resolveSort } from "@/lib/data-table-layout"
 import { KIND_LABELS, SESSION_KINDS, type SessionSummary } from "@/lib/sessions"
 import { SETUP } from "@/lib/setup"
@@ -61,7 +61,7 @@ async function fetchSessions({
       },
     }),
   )
-  if (error) throw new Error(error.message)
+  if (error) throw readError(error)
   return { rows: data.sessions, hasNextPage: data.hasNextPage, page: data.page, total: data.total }
 }
 

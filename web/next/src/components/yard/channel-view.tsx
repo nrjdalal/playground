@@ -9,6 +9,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react"
 
 import { STREAM_ROW } from "@/components/dashboard/chat-scroll"
 import { sendsOnEnter } from "@/components/dashboard/composer"
+import { LastReadLine } from "@/components/dashboard/last-read-line"
 import { Hint } from "@/components/hint"
 import { PageShell } from "@/components/shell/page-shell"
 import { TranscriptMessage } from "@/components/transcript-message"
@@ -60,7 +61,7 @@ export function ChannelView({
   role: string | null | undefined
   shell: YardShell
 }) {
-  const { data: channels, error, isLoadingError, isPending } = useYardChannels()
+  const { data: channels, error, isLoadingError, isPending, isRefetchError } = useYardChannels()
   const channel = channels?.find((row) => row.id === id)
   const read = useYardMessages(id)
   const { data: messages } = read
@@ -106,7 +107,10 @@ export function ChannelView({
   return (
     <PageShell size="full" className="flex h-full flex-col py-0 sm:py-0 md:px-7">
       <header className="border-b py-3">
-        <h1 className="text-sm font-medium">{channelTitle(channel)}</h1>
+        <div className="flex min-w-0 items-baseline gap-2">
+          <h1 className="max-w-full shrink-0 text-sm font-medium">{channelTitle(channel)}</h1>
+          {(isRefetchError || read.isRefetchError) && <LastReadLine className="truncate" />}
+        </div>
         {channel.topic && <p className="text-muted-foreground text-xs">{channel.topic}</p>}
       </header>
       {/* opens at the newest message and follows a new one only while the reader is at the end; each row at its real height (STREAM_ROW), so the stock 10rem guess for a row off screen never moves the view */}

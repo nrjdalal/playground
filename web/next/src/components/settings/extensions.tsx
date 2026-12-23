@@ -31,8 +31,9 @@ import { useComputer } from "@/components/common/computer"
 import { ConfirmDialog } from "@/components/common/confirm-dialog"
 import { LastReadLine } from "@/components/dashboard/last-read-line"
 import { Hint } from "@/components/hint"
-import { BundledExtensions } from "@/components/settings/bundled-extensions"
+import { BundledExtensions, useBundled } from "@/components/settings/bundled-extensions"
 import { SetUpSettings } from "@/components/settings/set-up-settings"
+import { useWhatsappNumbers } from "@/components/settings/whatsapp-numbers"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -108,6 +109,11 @@ export function Extensions() {
     queryKey: EXTENSIONS_QUERY_KEY,
     queryFn: readExtensions,
   })
+  // one line for the section, whichever of its reads failed
+  const bundled = useBundled()
+  const numbers = useWhatsappNumbers(Boolean(bundled.data?.bundled))
+  const stale =
+    isRefetchError || [bundled, ...Object.values(numbers)].some((read) => read.isRefetchError)
   const [why, setWhy] = React.useState<ExtensionRow | null>(null)
   const [removing, setRemoving] = React.useState<ExtensionRow | null>(null)
   const shown = React.useRef<ExtensionRow | null>(null)
@@ -144,7 +150,7 @@ export function Extensions() {
           <h2 id="settings-extensions" className="text-muted-foreground text-sm font-medium">
             Extensions
           </h2>
-          {isRefetchError && <LastReadLine className="truncate" />}
+          {rows !== undefined && stale && <LastReadLine className="truncate" />}
         </div>
         {rows && <AddExtensionDialog />}
       </div>

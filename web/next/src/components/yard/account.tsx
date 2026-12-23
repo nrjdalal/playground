@@ -8,6 +8,7 @@ import Link from "next/link"
 import { useState } from "react"
 import { z } from "zod"
 
+import { HEADER_GAP, LastReadLine } from "@/components/dashboard/last-read-line"
 import { PageHeader } from "@/components/shell/page-header"
 import { PageShell } from "@/components/shell/page-shell"
 import { Button } from "@/components/ui/button"
@@ -19,13 +20,31 @@ import { toast } from "@/components/ui/toast"
 import { inviteRequests } from "@/lib/yard"
 import { BOTS_KEY, INVITES_KEY, TOKENS_KEY, yardApi } from "@/lib/yard-api"
 
+const useBots = (enabled = true) =>
+  useQuery({
+    enabled,
+    queryFn: async () => (await yardApi.bots()).bots,
+    queryKey: BOTS_KEY,
+  })
+
+const useInviteRequests = (enabled = true) =>
+  useQuery({
+    enabled,
+    queryFn: async () => inviteRequests((await yardApi.invites()).invites),
+    queryKey: INVITES_KEY,
+  })
+
 // Account and tokens: each token is a device's way to post without a browser, named for that device (never "web"), its secret shown once: with its Relay switch on it reads and posts, and the owner's holds the Mac's relay; with it off it reads alone. A member asks the owner to let someone in here, and the owner sees those requests and the bots `playground yard bot add` made.
 export function Account({ role }: { role: string | null | undefined }) {
   const client = useQueryClient()
-  const { data: tokens } = useQuery({
+  const owner = roleAtLeast(role, "owner")
+  const read = useQuery({
     queryFn: async () => (await yardApi.tokens()).tokens,
     queryKey: TOKENS_KEY,
   })
+  const { data: tokens } = read
+  // one line for the page, whichever of its reads failed
+  const stale = [read, useBots(owner), useInviteRequests(owner)].some((each) => each.isRefetchError)
   const [secret, setSecret] = useState<string | null>(null)
   const form = useForm({
     defaultValues: { name: "", relay: false },
@@ -55,7 +74,8 @@ export function Account({ role }: { role: string | null | undefined }) {
         title="Account and tokens"
         description="Your devices' tokens, and who you let into Yard."
       />
-      <div className="flex flex-col gap-6">
+      <div className="relative flex flex-col gap-6">
+        {stale && <LastReadLine className={HEADER_GAP} />}
         <form
           onSubmit={(event) => {
             event.preventDefault()
@@ -96,7 +116,7 @@ export function Account({ role }: { role: string | null | undefined }) {
                     onCheckedChange={(checked) => field.handleChange(checked)}
                     size="sm"
                   />
-                  {roleAtLeast(role, "owner")
+                  {owner
                     ? "Relay: posts and connects your computer. Off: read-only"
                     : "Relay: posts. Off: read-only"}
                 </label>
@@ -110,7 +130,9 @@ export function Account({ role }: { role: string | null | undefined }) {
             <code className="break-all">{secret}</code>
           </div>
         )}
-        {tokens?.length === 0 ? (
+        {read.isLoadingError ? (
+          <None>{`The tokens could not be read: ${read.error.message}`}</None>
+        ) : tokens?.length === 0 ? (
           <None>No tokens yet.</None>
         ) : (
           <ul className="divide-y rounded-md border text-sm">
@@ -138,7 +160,7 @@ export function Account({ role }: { role: string | null | undefined }) {
             ))}
           </ul>
         )}
-        {roleAtLeast(role, "owner") ? (
+        {owner ? (
           <>
             <Bots />
             <InviteRequests />
@@ -151,7 +173,7 @@ export function Account({ role }: { role: string | null | undefined }) {
   )
 }
 
-// An empty list, in the Empty primitive.
+// A list with no rows, in the Empty primitive: why it holds none.
 const None = ({ children }: { children: string }) => (
   <Empty className="rounded-md border p-4">
     <EmptyHeader>
@@ -163,10 +185,7 @@ const None = ({ children }: { children: string }) => (
 // The bots the owner made from the Mac, each with its log switch, which lets it read the dispatcher's log through the Mac (off until the switch turns it on, and read only while the Mac lists it too), and Revoke, which cuts its token and its DM at once.
 function Bots() {
   const client = useQueryClient()
-  const { data: bots } = useQuery({
-    queryFn: async () => (await yardApi.bots()).bots,
-    queryKey: BOTS_KEY,
-  })
+  const { data: bots, error, isLoadingError } = useBots()
   const revoke = async (name: string) => {
     try {
       await yardApi.revokeBot(name)
@@ -186,7 +205,9 @@ function Bots() {
   return (
     <section className="flex flex-col gap-2">
       <h2 className="text-sm font-medium">Bots</h2>
-      {bots?.length === 0 ? (
+      {isLoadingError ? (
+        <None>{`The bots could not be read: ${error.message}`}</None>
+      ) : bots?.length === 0 ? (
         <None>No bots yet. playground yard bot add makes one from your computer.</None>
       ) : (
         <ul className="divide-y rounded-md border text-sm">
@@ -219,14 +240,13 @@ function Bots() {
 
 // Each member's request to let someone in, opening its own page to approve or deny it.
 function InviteRequests() {
-  const { data: requests } = useQuery({
-    queryFn: async () => inviteRequests((await yardApi.invites()).invites),
-    queryKey: INVITES_KEY,
-  })
+  const { data: requests, error, isLoadingError } = useInviteRequests()
   return (
     <section className="flex flex-col gap-2">
       <h2 className="text-sm font-medium">Invite requests</h2>
-      {requests?.length === 0 ? (
+      {isLoadingError ? (
+        <None>{`The invite requests could not be read: ${error.message}`}</None>
+      ) : requests?.length === 0 ? (
         <None>None waiting.</None>
       ) : (
         <ul className="divide-y rounded-md border text-sm">
