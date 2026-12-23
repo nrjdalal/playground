@@ -1333,6 +1333,7 @@ describe("endReason", () => {
     await run(config, ["set", "worker-greed", "status=done"])
     const assigned = await run(config, ["assign", "worker-greed", "Next", "Do the next one"])
     expect(agentOf(assigned.roster, "worker-greed")?.endReason).toBeUndefined()
+    expect(agentOf(assigned.roster, "worker-greed")?.status).toBe("working")
   })
 
   test("a plain ended write records none, so a close then a resume needs no --force", async () => {
