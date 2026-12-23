@@ -115,6 +115,35 @@ describe("the capacity gate refuses and spawns nothing", () => {
     expect(launchOf(r)).toContain(`-a ${on} -w`)
   })
 
+  // #4011: a login the factory no longer holds leaves its last reading behind, and a bare start could pick it by the room it shows.
+  const gone = "gone@example.com"
+  test.each([
+    ["its usage file", (h: string) => loginFiles({ "usage-gone.json": login(gone, 10) })(h)],
+    ["login-flip.json's seen", (h: string) => probedFiles({ [gone]: probed(10) }, {})(h)],
+  ])(
+    "a bare spawn never picks a login usage.accounts no longer lists, from %s",
+    async (_, reading) => {
+      const r = await spawn(
+        ["runner", "runner-calm-heron", "b.md"],
+        [],
+        { SETTINGS_JSON: ordered, USAGE_JSON: weekAt(100) },
+        script,
+        undefined,
+        (h) => {
+          loginFiles({
+            "usage-blue.json": login("blue@example.com", 100),
+            "usage-co.json": login("co@example.com", 100),
+          })(h)
+          reading(h)
+        },
+      )
+      expect(r.code).not.toBe(0)
+      expect(r.err).toContain("every login is over it")
+      expect(r.err).not.toContain(gone)
+      expect(placing(r)).toEqual([])
+    },
+  )
+
   // An own account (the Own account switch, `own` on its row) is spent last: the order pick passes over it while a listed login without `own` has room.
   const ownFirst = JSON.stringify({
     "usage.accounts": [
@@ -553,6 +582,27 @@ describe("the capacity gate refuses and spawns nothing", () => {
     expect(r.err).toContain(
       "own@example.com (stored-login.json): the week is at 100% (ops/usage/stored-login.json seven_day.used_percentage)",
     )
+  })
+
+  test("a bare start never picks usage.json's own account once usage.accounts no longer lists it (#4011)", async () => {
+    const r = await spawn(
+      ["runner", "runner-calm-heron", "b.md"],
+      [],
+      { CLAUDE_JSON: ownLogin, SETTINGS_JSON: ordered, USAGE_JSON: login(gone, 10) },
+      script,
+      undefined,
+      (h) => {
+        storedLogin("own@example.com", 100)(h)
+        loginFiles({
+          "usage-blue.json": login("blue@example.com", 100),
+          "usage-co.json": login("co@example.com", 100),
+        })(h)
+      },
+    )
+    expect(r.code).not.toBe(0)
+    expect(r.err).toContain("every login is over it: own@example.com (stored-login.json)")
+    expect(r.err).not.toContain(gone)
+    expect(placing(r)).toEqual([])
   })
 
   test("a bare start stays on its own stored login when that has the most room, and names it", async () => {
@@ -1124,6 +1174,7 @@ describe("the capacity gate refuses and spawns nothing", () => {
     JSON.stringify({
       "usage.accounts": [
         { email: "spare@example.com", parkedUntil },
+        { email: "second@example.com" },
         { label: "zai", provider: "glm" },
       ],
     })
@@ -1135,7 +1186,7 @@ describe("the capacity gate refuses and spawns nothing", () => {
     splitFiles({ "spare@example.com": 0.7, "second@example.com": 0.3 })(h)
   }
 
-  test("a parked login is passed over for the next one in the split, though it has the larger share and the most room", async () => {
+  test("a parked login is passed over for the next account with room, though it has the larger share and the most room", async () => {
     const r = await spawn(
       ["runner", "runner-calm-heron", "b.md"],
       [],
@@ -1146,7 +1197,7 @@ describe("the capacity gate refuses and spawns nothing", () => {
     )
     expect(r.code).toBe(0)
     expect(r.out).toContain(
-      "no --account, so it starts on second@example.com, next in the account split",
+      "no --account, so it starts on second@example.com, the first login in usage.accounts with room",
     )
     expect(launchOf(r)).toContain("-a second@example.com -w")
   })
