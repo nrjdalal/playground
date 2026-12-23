@@ -3701,6 +3701,17 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
       expect((edited.item.answer as { choice: string }).choice).toBe("approve")
     })
 
+    test("a card changed after its yes, as an earlier version let it, stays unapproved when an edit changes nothing", async () => {
+      const approved = await approve(card)
+      const sql = new SQL(url)
+      await sql`update inbox_item set preview = jsonb_set(preview, '{text}', '"two"') where id = ${approved.id}`
+      await sql.close()
+      const edited = await store.editItem(db, approved.id, decision({ ...card, text: "two" }))
+      if (!edited.ok) throw new Error(edited.message)
+      expect(edited.item.answer).toEqual(approved.answer)
+      expect(approvedWords(edited.item)).not.toBe((edited.item.answer as { words: string }).words)
+    })
+
     test("the refusal names both commands with the card's own number", async () => {
       const approved = await approve(card)
       expect(await store.editItem(db, approved.id, decision({ ...card, text: "two" }))).toEqual({

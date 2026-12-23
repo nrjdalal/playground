@@ -19,7 +19,9 @@ const one = card(file("a.png", "a"), file("b.png", "b"))
 
 describe("approvedWords tells a card's files apart by their bytes (#4512)", () => {
   test("the same files copied again under new ids read the same", () => {
-    expect(approvedWords(card(file("c.png", "a"), file("d.png", "b")))).toBe(approvedWords(one))
+    const copied = card(file("c.png", "a"), file("d.png", "b"))
+    expect(approvedWords(copied)).toBe(approvedWords(one))
+    expect(stillApproved(copied, approvedWords(one))).toBe(true)
   })
 
   test("changed bytes, or the files in another order, read differently", () => {
