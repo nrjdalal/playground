@@ -96,6 +96,7 @@ function WhatsappForm({
                     {entry.label}
                   </FieldLabel>
                   <Input
+                    className="text-xs md:text-xs"
                     id={id}
                     name={id}
                     autoComplete="off"
@@ -107,7 +108,10 @@ function WhatsappForm({
                     aria-invalid={isInvalid}
                   />
                   {isInvalid ? (
-                    <FieldError errors={field.state.meta.errors as { message?: string }[]} />
+                    <FieldError
+                      className="text-xs"
+                      errors={field.state.meta.errors as { message?: string }[]}
+                    />
                   ) : (
                     <FieldDescription className="text-xs">
                       {entry.description}

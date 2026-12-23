@@ -88,12 +88,12 @@ function JobList({ jobs, scope }: { jobs: JobRow[]; scope: string }) {
           <Item
             key={`${job.key} ${job.scope}`}
             role="listitem"
-            size="sm"
+            size="xs"
             variant="outline"
             className="items-start"
           >
-            <ItemContent className="min-w-0 gap-1.5 py-1 text-xs">
-              <ItemTitle className="font-mono">{job.name}</ItemTitle>
+            <ItemContent className="min-w-0 gap-1 text-xs">
+              <ItemTitle className="font-mono text-xs">{job.name}</ItemTitle>
               <ItemDescription className="text-xs">{job.description}</ItemDescription>
               <p className="text-muted-foreground text-2xs">
                 {[
@@ -221,7 +221,7 @@ function JobConfig({
                     spellCheck={false}
                     value={field.state.value}
                   />
-                  {error && <FieldError>{String(error)}</FieldError>}
+                  {error && <FieldError className="text-xs">{String(error)}</FieldError>}
                   {refused && (
                     <FieldDescription className="text-destructive text-xs">
                       The job refused its config: {refused}

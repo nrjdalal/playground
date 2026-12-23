@@ -54,12 +54,12 @@ export function BundledExtensions() {
             <Item
               key={row.name}
               role="listitem"
-              size="sm"
+              size="xs"
               variant="outline"
               className="items-start"
             >
-              <ItemContent className="min-w-0 gap-1.5 py-1 text-xs">
-                <ItemTitle>{words?.title ?? row.name}</ItemTitle>
+              <ItemContent className="min-w-0 gap-1 text-xs">
+                <ItemTitle className="text-xs">{words?.title ?? row.name}</ItemTitle>
                 {words && (
                   <ItemDescription className="text-xs">{words.description}</ItemDescription>
                 )}
