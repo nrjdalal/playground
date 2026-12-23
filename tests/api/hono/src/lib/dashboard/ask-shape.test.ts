@@ -754,7 +754,7 @@ describe("progressCardRefusal", () => {
     expect(refusal).toContain("#i5")
     expect(refusal).toContain("not one a poster may start")
     expect(refusal).toContain(
-      "send its progress up the chain, for the dispatcher to add as a row on",
+      "put its progress on your roster row, or, as a manager, send it up the chain, for the dispatcher to add as a row on",
     )
   })
 

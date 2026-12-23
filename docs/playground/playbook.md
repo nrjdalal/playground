@@ -51,7 +51,7 @@ then to the Builder, whose workers build, review and merge it; then to Ops, whic
 The Optimizer runs retros over everything the factory did and routes each lesson to the dispatcher as a fix, parking later ideas in its icebox, and never builds.
 The Assistant runs the owner's personal errands and the dispatcher's tracker, and reports to the dispatcher.
 The Builder and Ops send merges, staffing and plan updates to the Planner directly.
-Workers put their PR numbers and ETAs on their own roster rows, where the Planner and the dispatcher read them, and a message goes out only when it carries news: a result, a status, a blocker, a question or a decision.
+Workers put their PR numbers and ETAs on their own roster rows, where the Planner and the dispatcher read them, and a message goes out only when it carries news: a result, a blocker, a question or a decision; a worker's or checker's progress goes on its roster row, never in a message.
 A manager sends at once news its reader acts on now or a change to one of the owner's own asks, and holds the rest for one message an hour.
 The Builder and Ops send the dispatcher only what the owner must see or decide:
 the status of the owner's own asks, any org work, a blocker or slip on something the owner waits for, a decision only the owner can make, and a finding for the playbook.
@@ -149,7 +149,7 @@ for the Builder, a merge queue file that is missing or out of step with the open
 and on news it checks its own agents for a picker waiting, a permission prompt, silence with no report, or a session gone, and acts on it.
 A stuck session tells its manager at once: the manager allows a permission prompt when the command is needed and otherwise denies it with a simpler way to do it (`playground picker`), citing the standing rule that settles the answer when one does, and a session still stuck after 5 minutes goes to Playground;
 what only the owner can answer becomes a decision in Playground's Inbox, since he reads the Inbox rather than every chat.
-A worker silent for an hour after a review round, with no push and no report, is asked why, and a bug it found outside its chore goes to its lead, who files it as an issue of its own at once rather than a detour, unless it blocks the PR.
+A worker silent for an hour after a review round, with no push and no new report on its roster row, is asked why, and a bug it found outside its chore goes to its lead, who files it as an issue of its own at once rather than a detour, unless it blocks the PR.
 The Builder also chases any open PR of ours that has seen no opening, commit, verdict or comment for 30 minutes and is not just waiting on its checks, on merge-on-ready or, in another repo, on the owner's merge word (out of draft, green, its newest verdict 5/5 at the head), and any whose last 4 review scores are the same score below 5, where it narrows the change,
 moves the check to a simpler layer,
 or parks the PR.
@@ -271,6 +271,7 @@ Like the ticket guard, a hook that cannot start refuses the call, and one that t
 - Every session runs on `models.default` (Opus) unless it was started on GLM, on the local model, as a worker of a `Class: sonnet` or `haiku` brief, or with spawn.sh's `--model` naming another of `models.claude`, and every subagent it starts for work runs on Sonnet unless its call names a model,
   from the factory settings' `CLAUDE_CODE_SUBAGENT_MODEL=sonnet` (the owner approved #i492, 17 Oct; on GLM the alias maps to GLM), so a brief or subagent call that needs Opus names `model: opus`.
   A Claude start or resume sets `ANTHROPIC_DEFAULT_SONNET_MODEL` to the first `claude-sonnet-` id in `models.claude`, so the alias reads as that model.
+  The same settings' `CLAUDE_CODE_SUBAGENT_EFFORT=high` starts a subagent that names no effort of its own at high; forks, forked skills and teammates are outside its reach.
   The owner picks another model for a dispatcher, the Assistant or the hosted session in the menu left of Send in its Dashboard composer.
 - A suggestion, from anyone, is tested before a session acts on it or repeats it, and a decision that claims no change for this machine or the owner's setup cites the command and output that measured it.
 - No worker is spawned while the System panel reads No room, and the panel's idle line stays empty: no worker's dev stack idles 15 minutes.

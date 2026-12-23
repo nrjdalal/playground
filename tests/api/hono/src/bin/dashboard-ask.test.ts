@@ -1291,7 +1291,7 @@ describe.skipIf(!dockerUp())("the bun run ask CLI", () => {
       expect(refused.code).toBe(1)
       expect(refused.stderr).toContain("not one a poster may start")
       expect(refused.stderr).toContain(
-        "send its progress up the chain, for the dispatcher to add as a row on",
+        "put its progress on your roster row, or, as a manager, send it up the chain, for the dispatcher to add as a row on",
       )
       expect(refused.stderr).toContain(card.tag)
       expect(refused.stdout).toBe("")

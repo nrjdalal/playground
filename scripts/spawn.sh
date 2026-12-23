@@ -51,7 +51,7 @@ set -euo pipefail
 #     The runtime is recorded at every start and resume in ~/.playground/runtimes/<name>, a resume rewriting whatever word the pin held.
 #
 # <name> is lowercase words joined by hyphens that give its kind: a new one from `bun run name <kind>` (<id>-<kind>), an old `<kind>-<words>` one, or a manager's own; the mode gives the kind, and a name that gives none or another is refused, but on a resume.
-# <brief> is a file under ~/.playground, a worker's holding one line "Class: opus|sonnet|haiku|local [effort]": opus (models.default) at high, sonnet and haiku at medium, local as --backend local; --model, --effort and --backend win. Every other session runs at high effort unless --effort names another,
+# <brief> is a file under ~/.playground, a worker's holding one line "Class: opus|sonnet|haiku|local [effort]": opus (models.default) and sonnet at high, haiku at medium, local as --backend local; --model, --effort and --backend win. Every other session runs at high effort unless --effort names another,
 # on models.default unless --model names another of models.claude, on models.glm with --backend glm, or on the local model with --backend local. The first dispatcher reports to no one: its <reports-to> is the lead that briefs it.
 # Each start lands in the roster.
 
@@ -1972,7 +1972,8 @@ if [ "$MODE" = worker ]; then
     case "$class" in
       opus) level=${level:-high} ;;
       sonnet | haiku)
-        level=${level:-medium}
+        [ "$class" = sonnet ] || level=${level:-medium}
+        level=${level:-high}
         model=$(printf '%s\n' $CLAUDE_MODELS | grep -m1 "^claude-$class-" || true)
         [ -n "$model" ] || refuse "$BRIEF names Class: $class, and models.claude lists no claude-$class model: list one, or name another class"
         ;;
