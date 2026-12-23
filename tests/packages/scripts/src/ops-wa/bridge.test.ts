@@ -1791,30 +1791,35 @@ describe("an answer names the version of the card that went (#4280)", () => {
     expect(h.polls()).toHaveLength(2)
   })
 
-  test("a vote on the old poll and a yes quoting it, once the newest copy went, get the line and no third copy", async () => {
-    const h = await withCards([card(12)])
+  test("a vote on the old poll and any answer quoting it, once the newest copy went, get the line and no third copy", async () => {
+    const posted = { createdAt: "2026-11-11T02:00:00.000Z", from: "dispatcher" }
+    const merge = { approve: "Merge #39 as shown", text: "https://github.com/a/b/pull/39" }
+    const h = await withCards([card(12, posted, merge)])
     const old = `m${h.fake.sent.indexOf(h.polls()[0]!) + 1}`
-    edit(h.open[0]!, "Merge tomorrow?")
+    edit(h.open[0]!, "https://github.com/a/b/pull/39 with new shots")
     await say(h, "1 #i12")
     await h.pass()
-    expect(await vote(h, ["1. merge it"])).toEqual([olderCopy(12)])
-    const before = h.fake.sent.length
-    h.fake.upsert([
-      {
-        ...h.fake.message(jid(OWNER), ""),
-        message: { extendedTextMessage: { contextInfo: { stanzaId: old }, text: "yes" } },
-      },
-    ])
-    await h.settle()
-    expect(h.fake.sent.slice(before).map((s) => s.content.text)).toEqual([olderCopy(12)])
+    h.advance(5000)
+    expect(await vote(h, ["1. merge #39 as shown"])).toEqual([olderCopy(12)])
+    for (const text of ["yes", "1 #i12", "39 lgtm"]) {
+      const before = h.fake.sent.length
+      h.fake.upsert([
+        {
+          ...h.fake.message(jid(OWNER), ""),
+          message: { extendedTextMessage: { contextInfo: { stanzaId: old }, text } },
+        },
+      ])
+      await h.settle()
+      expect(h.fake.sent.slice(before).map((s) => s.content.text)).toEqual([olderCopy(12)])
+    }
     await h.pass()
     expect(h.polls()).toHaveLength(2)
     // the first copy is still known as an old one after a third went
-    edit(h.open[0]!, "Merge on Monday?")
+    edit(h.open[0]!, "https://github.com/a/b/pull/39 with newer shots")
     await say(h, "1 #i12")
     await h.pass()
     expect(h.polls()).toHaveLength(3)
-    expect(await vote(h, ["1. merge it"])).toEqual([olderCopy(12)])
+    expect(await vote(h, ["1. merge #39 as shown"])).toEqual([olderCopy(12)])
     expect(h.answers).toEqual([])
   })
 

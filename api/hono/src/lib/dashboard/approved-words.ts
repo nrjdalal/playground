@@ -36,10 +36,18 @@ const withoutProgress = (text: string): string => {
   return [...kept, ...rows].join("\n")
 }
 
-// Pure: the version of a card WhatsApp showed: approvedWords but for its progress rows, which the poster moves while the card waits. ops-wa keeps it for each card it sends, and each answer names it.
+// Pure: the version of a card WhatsApp showed: approvedWords but for its progress rows, which the poster moves while the card waits, and with each file by its bytes' hash, since an edit copies it in again under a new id. ops-wa keeps it for each card it sends, and each answer names it.
 export const shownWords = ({ preview, title }: { preview: object; title: string }): string => {
-  const { text } = preview as { text?: string }
-  return approvedWords({ preview: { ...preview, text: text && withoutProgress(text) }, title })
+  const { attachments, text } = preview as {
+    attachments?: { id: string; sha256?: string }[]
+    text?: string
+  }
+  const shown = {
+    ...preview,
+    attachments: attachments?.map(({ id, ...file }) => (file.sha256 ? file : { ...file, id })),
+    text: text && withoutProgress(text),
+  }
+  return approvedWords({ preview: shown, title })
 }
 
 // Why an answer that names an older version records nothing, the words ops-wa knows it by.

@@ -318,7 +318,7 @@ export const noRow = (ref: number, rows: number) =>
     : `${tag(ref)} has no choice like that, so this answers nothing: reply with 1 to ${rows} and its id.`
 export const answered = (ref: number, label: string) => `answered ${tag(ref)}: ${label}.`
 export const olderCopy = (ref: number) =>
-  `${tag(ref)} changed after this copy went out, so this answers nothing: answer its newest one, here or in the Inbox.`
+  `${tag(ref)} changed after this copy went out, so this answers nothing: while it still waits, answer its newest one, here or in the Inbox.`
 export const oneRow = (ref: number) =>
   `${tag(ref)} takes one choice, so this answers nothing: reply with one number and its id.`
 export const noneAlone = (ref: number, label: string) =>
