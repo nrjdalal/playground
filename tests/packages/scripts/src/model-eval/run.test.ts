@@ -438,4 +438,80 @@ describe("modelEval on sets the builder writes", () => {
       rmSync(built, { force: true, recursive: true })
     }
   }, 30_000)
+
+  test("a llama-benchy that fell back to gpt2 and exits 0 fails its cell, naming the tokenizer", async () => {
+    const built = mkdtempSync(join(tmpdir(), "model-eval-gpt2-"))
+    try {
+      mkdirSync(join(built, "config/runner"), { recursive: true })
+      writeFileSync(
+        join(built, "config/runner/v1.json"),
+        JSON.stringify({ ...config, speed: { ...config.speed, cells: [], runs: 2 } }),
+      )
+      const sources = [{ path: "made-up.ts", text: "export const madeUp = 1\n".repeat(20) }]
+      const shape = { bookChars: 100, chars: 40, outputTokens: 8, prompts: 2, runs: 2 }
+      await writeSet(built, "speed", speedFiles(sources, shape), { sha: "0".repeat(40) })
+      const refs = join(built, "hf/hub/models--made-up--model-1/refs")
+      mkdirSync(refs, { recursive: true })
+      writeFileSync(join(refs, "main"), "1".repeat(40))
+      const box = fakeBox()
+      let benches = 0
+      const served = {
+        ...box,
+        run: async (argv: string[]) => {
+          const line = argv.join(" ")
+          if (line.startsWith("docker inspect"))
+            return {
+              code: 0,
+              out: JSON.stringify([
+                {
+                  ...INSPECT[0],
+                  Config: { Env: ["HF_HOME=/models/hf"], Image: "made-up-image" },
+                  Mounts: [{ Destination: "/models/hf", Source: join(built, "hf") }],
+                },
+              ]),
+            }
+          if (line === "llama-benchy --version")
+            return { code: 0, out: "llama-benchy 0.4.1.dev3+ge9be344\n" }
+          if (argv[0] === "llama-benchy") {
+            benches++
+            // the lines llama-benchy prints at the pinned e9be344, from src/llama_benchy/corpus.py's _get_tokenizer
+            return {
+              code: 0,
+              out: "Error loading tokenizer 'x': no file (lightweight tokenizer error: none)\nFalling back to 'gpt2' tokenizer as approximation.\n",
+            }
+          }
+          return box.run(argv)
+        },
+      }
+      const said: string[] = []
+      const result = await modelEval(
+        {
+          endpoint: "http://127.0.0.1:18001",
+          name: "model-1",
+          root: built,
+          setPins: {},
+          suites: ["speed"],
+        },
+        {
+          ...quietDeps(served),
+          readHost: async (path) => {
+            if (/\/B-(cold|cached)-r\d-t\d\.json$/.test(path))
+              return JSON.stringify({ benchmarks: [] })
+            try {
+              return readFileSync(path, "utf8")
+            } catch {
+              return null
+            }
+          },
+          say: (line: string) => said.push(line),
+        },
+      )
+      expect(result.row?.flags).toEqual(["B cold no tokenizer", "B cached no tokenizer"])
+      expect(result.row?.speed).toEqual({})
+      expect(benches).toBe(2)
+      expect(said.join("\n")).toContain(`${join(built, "hf")}/hub/models--made-up--model-1`)
+    } finally {
+      rmSync(built, { force: true, recursive: true })
+    }
+  }, 30_000)
 })

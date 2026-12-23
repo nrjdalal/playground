@@ -115,7 +115,7 @@ export function startRotation({
       } catch (error) {
         if (!last.alerted)
           await alert(
-            `The Mac could not swap its Yard token, and keeps trying with no further line until a swap goes through: ${error instanceof Error ? error.message : String(error)}`,
+            `The ${process.platform === "darwin" ? "Mac" : "computer"} could not swap its Yard token, and keeps trying with no further line until a swap goes through: ${error instanceof Error ? error.message : String(error)}`,
           )
         alerted = true
       }

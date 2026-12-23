@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { ShownText } from "../../../../../../../web/next/src/components/dashboard/viewer/documents"
 import PatchView, {
   patchFiles,
+  textChange,
 } from "../../../../../../../web/next/src/components/dashboard/viewer/patch-view"
 
 // React resolves from the web app's own packages, which this directory cannot see; the calls the test makes are typed here rather than through a path into node_modules.
@@ -62,6 +63,26 @@ describe("the patch view", () => {
     expect(shown("limit.ts")).toContain('data-slot="code-block"')
     expect(shown("limit.ts")).not.toContain('role="status"')
   })
+})
+
+// what an accept card draws of a file: the lines it takes out and the lines it puts in
+test("two copies of a file give the old one's lines as removed and the new one's as added", () => {
+  const lines = (was: string | null, is: string | null) => {
+    const { additionLines, deletionLines, hunks } = textChange("a.md", was, is)!
+    return hunks.flatMap(({ hunkContent }) =>
+      hunkContent.flatMap((part) =>
+        part.type === "change"
+          ? {
+              added: additionLines.slice(part.additionLineIndex).slice(0, part.additions),
+              removed: deletionLines.slice(part.deletionLineIndex).slice(0, part.deletions),
+            }
+          : [],
+      ),
+    )
+  }
+  expect(lines("same\nold\n", "same\nnew\n")).toEqual([{ added: ["new\n"], removed: ["old\n"] }])
+  expect(lines(null, "one\ntwo\n")).toEqual([{ added: ["one\n", "two\n"], removed: [] }])
+  expect(lines("one\n", null)).toEqual([{ added: [], removed: ["one\n"] }])
 })
 
 // A page with no diff open loads none of the package: only the patch view imports it, and the viewer reaches the patch view through a dynamic import alone.

@@ -13,7 +13,6 @@ import { join } from "node:path"
 
 import {
   answerKeys,
-  bringsBack,
   codexLaunches,
   FIXTURE_SOCKET,
   HerdrDown,
@@ -1392,7 +1391,7 @@ describe.skipIf(!existsSync(HERDR))("herdr's schema", () => {
   })
 })
 
-// Every herdr call in the dashboard goes through herdr.ts, and only deliver.ts sends a message, beside the idle compact's `/compact` (ADR 0020).
+// Every herdr call in the dashboard goes through herdr.ts, and only deliver.ts sends a message.
 const API = join(import.meta.dir, "../../../../../../api/hono/src")
 const sources = () =>
   [...new Bun.Glob("**/*.ts").scanSync({ cwd: API })].map((file) => ({
@@ -1413,7 +1412,7 @@ describe("herdr's boundary", () => {
   })
 
   // prompt() or pressEnter() named from any path to herdr (`@/lib/dashboard/herdr`, `./herdr`, `../dashboard/herdr`), imported or re-exported, and the whole module taken (a namespace import, `export *`, `import()`), which reaches both too
-  test("only deliver.ts and idle-compact.ts import herdr's prompt and pressEnter", () => {
+  test("only deliver.ts imports herdr's prompt and pressEnter", () => {
     const from = String.raw`\s*from\s*["'][^"']*\/herdr["']`
     const reaches = new RegExp(
       [
@@ -1428,7 +1427,7 @@ describe("herdr's boundary", () => {
         .filter(({ text }) => reaches.test(text))
         .map((s) => s.file)
         .sort(),
-    ).toEqual(["lib/dashboard/deliver.ts", "lib/dashboard/idle-compact.ts"])
+    ).toEqual(["lib/dashboard/deliver.ts"])
     for (const form of [
       'import { prompt } from "../dashboard/herdr"',
       'export { prompt } from "@/lib/dashboard/herdr"',
@@ -1485,7 +1484,7 @@ const repoFiles = async (keep: (path: string) => boolean): Promise<Record<string
   return files
 }
 
-// Text typed into a pane lands as a user turn and reads as the owner's, and nothing may speak for the owner, so only herdr.ts's writes type, for the owner's own acts and the idle compact's `/compact` the owner approved (ADR 0020); sessions talk through SendMessage. A cmux command that types is held here while cmux can still be installed, and a script's key into a herdr pane further below, to run.py's Escape and `playground picker`.
+// Text typed into a pane lands as a user turn and reads as the owner's, and nothing may speak for the owner, so only herdr.ts's writes type, for the owner's own acts; sessions talk through SendMessage. A cmux command that types is held here while cmux can still be installed, and a script's key into a herdr pane further below, to run.py's Escape and `playground picker`.
 const PANE_TYPING = [
   /(?:^|[^\w-])[$"'{]*[\w./~-]*cmux\b[}"']?(?:\s+--?[\w-]+(?:=\S+)?)*\s+send(?:-key)?\s+(?!(?:or|and)\b)[^\s`]/i,
   /["']cmux["']\s*,\s*["']send(?:-key)?["']/i,
@@ -1529,13 +1528,13 @@ describe("typing into a pane", () => {
   })
 })
 
-// herdr's pane writes, the one way the dashboard types into a pane: herdr.ts alone names them, and of those that type, prompt() and pressEnter() reach only deliver.ts (the owner's composer, the Linear app's row actions and the owner's inbox answers), with prompt() also reaching idle-compact.ts, the one ops pass the owner approved (ADR 0020), and typeKeys() only feed.ts, whose answerHerdr() serves the herdr answer route, POST /api/v1/workers/:sessionId/feed/:requestId, the owner's own Submit on a prompt's card, since an answer from the card is the owner's own Submit, and deliver.ts, whose model switch answers the confirm its own /model drew, and clears its own paste left unsent, since the owner's pick in the menu is the consent.
+// herdr's pane writes, the one way the dashboard types into a pane: herdr.ts alone names them, and of those that type, prompt() and pressEnter() reach only deliver.ts (the owner's composer, the Linear app's row actions and the owner's inbox answers), and typeKeys() only feed.ts, whose answerHerdr() serves the herdr answer route, POST /api/v1/workers/:sessionId/feed/:requestId, the owner's own Submit on a prompt's card, since an answer from the card is the owner's own Submit, and deliver.ts, whose model switch answers the confirm its own /model drew, and clears its own paste left unsent, since the owner's pick in the menu is the consent.
 const HERDR_TS = "api/hono/src/lib/dashboard/herdr.ts"
 const HERDR_WRITES =
   /["'`](?:agent\.(?:prompt|send_keys)|pane\.(?:send_input|send_keys|send_text))["'`]/
 const HERDR_TYPERS: Record<string, string[]> = {
   pressEnter: ["api/hono/src/lib/dashboard/deliver.ts"],
-  prompt: ["api/hono/src/lib/dashboard/deliver.ts", "api/hono/src/lib/dashboard/idle-compact.ts"],
+  prompt: ["api/hono/src/lib/dashboard/deliver.ts"],
   typeKeys: ["api/hono/src/lib/dashboard/deliver.ts", "api/hono/src/lib/dashboard/feed.ts"],
 }
 
@@ -1582,7 +1581,7 @@ describe("herdr's pane writes", () => {
     ).toEqual([])
   })
 
-  test("prompt() reaches only deliver.ts and idle-compact.ts, pressEnter() only deliver.ts, and typeKeys() only deliver.ts's model switch and feed.ts's herdr answer route", async () => {
+  test("prompt() and pressEnter() reach only deliver.ts, and typeKeys() only deliver.ts's model switch and feed.ts's herdr answer route", async () => {
     const files = await sourceFiles()
     for (const [name, allowed] of Object.entries(HERDR_TYPERS)) {
       expect([name, herdrTypers(files, name).sort()]).toEqual([name, allowed])
@@ -1626,56 +1625,6 @@ describe("a script's key into a pane or answer to a prompt", () => {
       "packages/scripts/src/playground/picker.ts",
       "scripts/ops/unstick/run.py",
     ])
-  })
-})
-
-// #1682: ops-herdr keeps <server>.restore beside the server's socket from its start until no session its restore owes waits on a gate or focus, and writes each restore's lines to <server>.restore.log, so the home reads whether this restore can still bring the dispatcher back.
-describe("bringsBack", () => {
-  const at = Date.parse("2026-11-10T18:14:47Z")
-  const minute = 60_000
-  const ran = (log: string, logAt = at + minute) =>
-    bringsBack({ dispatcher: "dispatcher", log, logAt, now: logAt + 1000, owedAt: at })
-
-  test("before the restore's first run since the owe, for up to 5 minutes, so a start or restore that never runs gives Start back", () => {
-    const owed = { dispatcher: "dispatcher", log: "", logAt: null, owedAt: at }
-    expect(bringsBack({ ...owed, now: at + 4 * minute })).toBe(true)
-    expect(bringsBack({ ...owed, now: at + 6 * minute })).toBe(false)
-    const older = { ...owed, log: "restored dispatcher\n", logAt: at - minute }
-    expect(bringsBack({ ...older, now: at + minute })).toBe(true)
-    expect(bringsBack({ ...older, now: at + 6 * minute })).toBe(false)
-  })
-
-  test("while the dispatcher waits, or for 2 minutes after it was restored, as its pane comes up", () => {
-    expect(
-      ran("waiting dispatcher: focus holds it\nwaiting a-worker: the load gate holds it\n"),
-    ).toBe(true)
-    expect(ran("restored dispatcher\nwaiting a-worker: the load gate holds it\n")).toBe(true)
-    const restored = {
-      dispatcher: "dispatcher",
-      log: "restored dispatcher\n",
-      logAt: at,
-      owedAt: at,
-    }
-    expect(bringsBack({ ...restored, now: at + 3 * minute })).toBe(false)
-  })
-
-  test("never once the run failed the dispatcher, skipped it, or held no line for it, whatever else still waits", () => {
-    const wait = "waiting a-worker: the load gate holds it\n"
-    expect(ran(`not restored dispatcher: herdr refused\n${wait}`)).toBe(false)
-    expect(ran(`skipped dispatcher: its roster row reads ended\n${wait}`)).toBe(false)
-    expect(ran(wait)).toBe(false)
-    expect(ran("waiting dispatcher-2: focus holds it\n")).toBe(false)
-  })
-
-  test("a run that named no session, such as another restore's lock, counts as not run yet", () => {
-    const locked = {
-      dispatcher: "dispatcher",
-      log: "restore: another restore runs\n",
-      logAt: at + minute,
-      owedAt: at,
-    }
-    expect(bringsBack({ ...locked, now: at + 2 * minute })).toBe(true)
-    expect(bringsBack({ ...locked, now: at + 6 * minute })).toBe(false)
   })
 })
 

@@ -3,6 +3,7 @@
 import { RiRefreshLine } from "@remixicon/react"
 import { useEffect } from "react"
 
+import { RetryState } from "@/components/common/api-retry"
 import { Button } from "@/components/ui/button"
 import {
   Empty,
@@ -11,19 +12,28 @@ import {
   EmptyHeader,
   EmptyTitle,
 } from "@/components/ui/empty"
+import { API_UNAVAILABLE } from "@/lib/auth/session"
+
+export type RouteErrorProps = {
+  error: Error & { digest?: string }
+  reset: () => void
+  retry: () => void
+}
 
 export function RouteError({
   error,
   reset,
+  retry,
   className,
-}: {
-  error: Error & { digest?: string }
-  reset: () => void
-  className?: string
-}) {
+}: RouteErrorProps & { className?: string }) {
+  const apiDown = error.digest === API_UNAVAILABLE
+
   useEffect(() => {
-    console.error(error)
-  }, [error])
+    if (!apiDown) console.error(error)
+  }, [apiDown, error])
+
+  // A page opened by a click runs no layout again, so its own session read lands here
+  if (apiDown) return <RetryState className={className} retry={retry} />
 
   return (
     <Empty className={className}>

@@ -8,9 +8,9 @@ export function NextUp({ backlog }: { backlog: string[] }) {
         Next up
       </h2>
       {backlog.length === 0 ? (
-        <p className="text-muted-foreground text-sm">Nothing queued.</p>
+        <p className="text-muted-foreground text-xs">Nothing queued.</p>
       ) : (
-        <ol className="flex list-inside list-decimal flex-col gap-1 text-sm">
+        <ol className="flex list-inside list-decimal flex-col gap-1 text-xs">
           {backlog.map((item, i) => (
             <Hint key={`${i}:${item}`} content={item}>
               <li className="truncate">{item}</li>

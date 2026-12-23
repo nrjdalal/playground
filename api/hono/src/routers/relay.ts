@@ -43,9 +43,10 @@ export function relayRouter({
   }
   // the Mac's answer, or the 503 that says why there is none
   const online = (answer: Forwarded) => {
-    if (answer.type === "offline") throw new ApiError(503, "MAC_OFFLINE", "Your Mac is offline")
+    if (answer.type === "offline")
+      throw new ApiError(503, "MAC_OFFLINE", "Your computer is offline")
     if (answer.type === "timeout")
-      throw new ApiError(503, "MAC_OFFLINE", "Your Mac did not answer in time")
+      throw new ApiError(503, "MAC_OFFLINE", "Your computer did not answer in time")
     return answer
   }
   return new Hono<{ Variables: YardVariables }>()
@@ -100,13 +101,13 @@ export function relayRouter({
       "/pair",
       describeRoute({
         description:
-          "Sends the owner's browser's public key, with its box key and the key's signature over it, to the owner's Mac as a pair request, which the owner approves on the Mac's own Settings; the Mac answers with the key's fingerprint, and pairs nothing until then",
+          "Sends the owner's browser's public key, with its box key and the key's signature over it, to the owner's computer as a pair request, which the owner approves on that computer's own Settings; it answers with the key's fingerprint, and pairs nothing until then",
         responses: {
           202: { description: "The Mac holds the request, with the key's fingerprint" },
           ...authErrorResponses,
           ...forbiddenErrorResponses,
           ...validationErrorResponses,
-          503: errorResponse("MAC_OFFLINE", "Your Mac is offline"),
+          503: errorResponse("MAC_OFFLINE", "Your computer is offline"),
         },
         tags: ["Yard"],
       }),
@@ -135,7 +136,7 @@ export function relayRouter({
           ...authErrorResponses,
           ...forbiddenErrorResponses,
           ...validationErrorResponses,
-          503: errorResponse("MAC_OFFLINE", "Your Mac is offline"),
+          503: errorResponse("MAC_OFFLINE", "Your computer is offline"),
         },
         tags: ["Yard"],
       }),
@@ -180,7 +181,7 @@ export function relayRouter({
           200: { description: "The Mac's answer" },
           ...authErrorResponses,
           ...forbiddenErrorResponses,
-          503: errorResponse("MAC_OFFLINE", "Your Mac is offline"),
+          503: errorResponse("MAC_OFFLINE", "Your computer is offline"),
         },
         tags: ["Yard"],
       }),
