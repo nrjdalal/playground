@@ -145,12 +145,35 @@ describe("the aside window on every dashboard page", () => {
   })
 })
 
-// a reviewer: Update now sends from the sidebar, so on a phone the Chat tab must come forward to show it
+// a send from outside the chat, such as the Preview pane's hand-back, must bring a phone's Chat tab forward
 describe("a message sent from outside the chat", () => {
   test("brings the phone's Chat tab forward once it joins the outbox", async () => {
     expect(await source("components/dashboard/dashboard-aside.tsx")).toContain(
       'if (seen.current && sentSince(seen.current, his)) setTab(home ? "page" : "chat")',
     )
+  })
+})
+
+describe("a row's ticket link", () => {
+  test("is a sibling of the row's own link, opening the issue in a new tab", async () => {
+    const sidebar = await source("components/dashboard/app-sidebar.tsx")
+    const link = sidebar.slice(sidebar.indexOf("function TicketLink("))
+    expect(link.slice(0, link.indexOf("\n}\n"))).toContain('target="_blank"')
+    const row = sidebar.slice(sidebar.indexOf("const issue = ticketHref(lines.ticket"))
+    const use = row.indexOf("<TicketLink href={issue}")
+    expect(use).toBeGreaterThan(row.indexOf("</SidebarMenuButton>"))
+    expect(row.indexOf("{action}")).toBeLessThan(use)
+  })
+})
+
+describe("Update now", () => {
+  test("posts the click to its own route, which writes the words, and says where they went", async () => {
+    const hook = (await source("components/dashboard/app-sidebar.tsx")).match(
+      /export function useDashboardUpdate[\s\S]*?\n}\n/,
+    )![0]
+    expect(hook).toContain('apiClient.v1["update-now"].$post()')
+    expect(hook).not.toContain("outbox")
+    expect(hook).toContain("toast.add")
   })
 })
 

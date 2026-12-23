@@ -97,7 +97,7 @@ export function SetUpSettings({
     <Empty>
       <EmptyHeader>
         <EmptyTitle>Your settings aren&apos;t set up yet</EmptyTitle>
-        <EmptyDescription>{SET_UP_SETTINGS_WHY}</EmptyDescription>
+        <EmptyDescription className="text-xs">{SET_UP_SETTINGS_WHY}</EmptyDescription>
       </EmptyHeader>
       <EmptyContent>{controls}</EmptyContent>
     </Empty>
