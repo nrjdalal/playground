@@ -1342,7 +1342,7 @@ export const BEATS: Beat[] = [
     cron: "*/5 * * * *",
     name: "model-watch",
     run: modelWatch(),
-    to: "the Inbox by bun run ask, ops/log/model-watch.log a skipped read",
+    to: "the Inbox by bun run ask, the dispatcher a line a newer Claude, ops/log/model-watch.log a skipped read",
   },
   { cron: "17 * * * *", name: "trash-purge", run: trashPurge(), to: "ops/log/trash-purge.log" },
   { cron: "*/5 * * * *", name: "idle-compact", run: idleCompact, to: "ops/log/idle-compact.log" },
