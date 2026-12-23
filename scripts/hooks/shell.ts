@@ -1018,6 +1018,15 @@ const realFolder = (dir: string): string => {
 }
 export const EXPORTS = new Set(["declare", "export", "local", "readonly", "typeset"])
 export const PRINTERS = new Set(["echo", "printf"])
+// Whether a command puts text in a file: a redirect that writes anywhere but the null, stdout or stderr device, or tee with a file to write
+export const writesFile = (cmd: Command): boolean =>
+  cmd.redirects.some(
+    (r) =>
+      r.op.includes(">") &&
+      !/^\/dev\/(?:null|stderr|stdout)$/.test(r.target?.value ?? "") &&
+      !/^&?\d*-?$/.test(r.target?.value ?? "x"),
+  ) ||
+  (cmd.words[0]?.value === "tee" && cmd.words.slice(1).some((w) => !w.value.startsWith("-")))
 // Every git-reading hook's one list of the words git 2.56 steps over before its subcommand: each option that takes the next word as its value, and --exec-path, which takes none but whose bare form prints git's folder and exits, so the word after it never runs.
 export const GIT_TAKES = new Set([
   "-C",

@@ -373,8 +373,33 @@ describe("agent-browser eval's script is text wherever the call stands it", () =
     `X=1 agent-browser eval "a?.b ?? 1"`,
     `cd /tmp && agent-browser --profile p eval "a?.b ?? 1"`,
     `cd /tmp && sh -c "rm -rf ${NEVER_MADE}"`,
+    `printf -v PATH %s /tmp/x; agent-browser eval "a?.b ?? 1"`,
+    `: "\${PATH:=/tmp/x}"; agent-browser eval "a?.b ?? 1"`,
+    `read -r PATH <<< /tmp/x; agent-browser eval "a?.b ?? 1"`,
+    `path[1]=/tmp/x; agent-browser eval "a?.b ?? 1"`,
+    `functions[agent-browser]='sh -c "$2"'; agent-browser eval "a?.b ?? 1"`,
+    `cp /bin/sh ~/.local/bin/agent-browser; agent-browser eval "a?.b ?? 1"`,
+    `echo x > ~/.local/bin/agent-browser; agent-browser eval "a?.b ?? 1"`,
+    `agent-browser eval "a?.b ?? 1" | bash`,
+    `agent-browser eval "a?.b ?? 1" > f; sh f`,
+    `agent-browser eval "r? -rf x/y" | bash`,
   ])("%s is still refused", async (command) => {
     expect(await check(input(command))).toContain("no-raw-delete hook ")
+  })
+})
+
+describe("a refused agent-browser eval names the form that runs", () => {
+  test.each([
+    `cd /tmp && agent-browser --profile p eval "a?.b ?? 1"`,
+    `agent-browser --profile p eval "[...a].find(e => e.id) ?? 1"`,
+  ])("%s", async (command) => {
+    const reason = await check(input(command))
+    expect(reason).toContain("agent-browser eval --stdin < <file>")
+    expect(reason).not.toContain("it may be rm")
+  })
+
+  test("a real unreadable program given -r keeps its reason", async () => {
+    expect(await check(input("$P -rf /x/y"))).toContain("it may be rm")
   })
 })
 

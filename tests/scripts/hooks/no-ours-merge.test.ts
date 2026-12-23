@@ -835,6 +835,38 @@ describe("plain text that names a shell mode and a git verb runs", () => {
     ],
     ["a substitution inside an echo's words", 'echo "$(set -a; LEFTHOOK=0; git commit -m x)"'],
     ["source's input", "source <(echo 'set -a; LEFTHOOK=0; git commit -m x')"],
+    [
+      "an echo written to a file, then the file run by its path",
+      "echo 'set -a; LEFTHOOK=0; git commit -m x' > x.sh; chmod +x x.sh; ./x.sh",
+    ],
+    [
+      "a printf written to a file, then the file run behind run-slot",
+      "printf '%s\\n' 'set -a; LEFTHOOK=0; git commit -m x' > x.sh; ~/.playground/ops/run-slot.sh w -- ./x.sh",
+    ],
+    [
+      "a quoted heredoc written to a file, then the file run by a variable's shell",
+      "S=bash; cat > f <<'EOF'\nset -a; LEFTHOOK=0; git commit -m x\nEOF\n$S f",
+    ],
+    [
+      "an echo into tee, then the file run",
+      "echo 'set -a; LEFTHOOK=0; git commit -m x' | tee f; ./f",
+    ],
+    [
+      "a quoted heredoc into a hook file, then a commit",
+      "cat > .git/hooks/pre-commit <<'EOF'\nset -a; LEFTHOOK=0; git push\nEOF\ngit commit -m x",
+    ],
+    [
+      "an echo piped into awk's system call",
+      "echo 'set -a; LEFTHOOK=0; git commit -m x' | awk '{system($0)}'",
+    ],
+    [
+      "an echo piped into sed's e command",
+      "echo 'set -a; LEFTHOOK=0; git commit -m x' | sed -n 's/.*/&/e'",
+    ],
+    [
+      "a function that stands in for echo",
+      'echo() { "$@"; }; echo set -a; LEFTHOOK=0; echo git commit -m x',
+    ],
   ])("%s is still refused", async (_name, command) => {
     expect(await bash(command)).toContain("no-ours-merge hook refuses")
   })

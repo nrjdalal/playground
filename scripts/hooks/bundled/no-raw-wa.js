@@ -4484,14 +4484,17 @@ var GUARDED = [
     refuse: (what, fix = "") => `no-roster-write hook refuses ${what}: the unused-space approvals log changes only through playground rm --approve, run by the Ops lead or a dispatcher, so each line names who approved it and nightly-clean removes only what they approved.${fix} Approve with playground rm --approve <id> <path> [--peer <machine>] [--keep], and read it with cat, jq or grep.`
   }
 ];
-var STDERR_KEPT = " roster.ts reports a refused write on stderr with exit 2, so keep stderr: drop the redirect that discards it, or send it to a file you read.";
+var ROSTER_READS = new Set(["", "--help", "-h", "holders", "who"]);
+var STDERR_KEPT = " roster.ts reports a refused write on stderr with exit 2, so keep stderr: drop the redirect that discards it, or send it to a file you read; only who, holders and its usage, which write nothing, may discard it.";
 var discardsStderr = (redirects) => {
   let out = false;
   let err = false;
   for (const { fd, op, target } of redirects) {
     const to = target?.value;
-    const write = op === ">" || op === ">>";
-    if (write && to === "/dev/null") {
+    const write = op === ">" || op === ">>" || op === ">|";
+    if (op === ">&" && (fd === "" || fd === "1") && to === "/dev/null")
+      out = err = true;
+    else if (write && to === "/dev/null") {
       if (fd === "2")
         err = true;
       else if (fd === "&")
@@ -4504,6 +4507,16 @@ var discardsStderr = (redirects) => {
       err = false;
   }
   return err;
+};
+var afterDashes = (rest) => {
+  const at = rest.findIndex((a) => a.value === "--");
+  return at < 0 ? [] : rest.slice(at + 1);
+};
+var ROSTER_SCRIPT = /(?:^|\/)roster\.ts["']?$/;
+var INTERPRETERS = new Set(["bun", "node", "tsx"]);
+var rosterRun = (words) => {
+  const at = words.findIndex((w, i) => ROSTER_SCRIPT.test(w.source ?? w.raw ?? w.value) && (i === 0 || INTERPRETERS.has(words[i - 1].value) || words[i - 1].value === "--" && /run-slot\.sh$/.test(words[0].value)));
+  return at < 0 ? undefined : words[at + 1] ?? { ...words[at], value: "" };
 };
 var escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 var READERS = new Set([
@@ -4962,7 +4975,8 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
     for (const r of cmd.redirects)
       if (r.target && r.op.includes(">") && writes(sharpened(r.target, at), at, true))
         return refuse(`a redirect onto ${shown(r.target)}`, fix);
-    if (base === "roster.json" && cmd.words.some((w) => /(?:^|\/)roster\.ts["']?$/.test(w.source ?? w.raw ?? w.value)) && discardsStderr(cmd.redirects))
+    const subcommand = rosterRun(cmd.words);
+    if (base === "roster.json" && subcommand && !ROSTER_READS.has(subcommand.value) && discardsStderr(cmd.redirects))
       return refuse("a roster.ts call that discards its stderr", STDERR_KEPT);
     if (!program(name))
       return;
@@ -5049,7 +5063,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
         if (!word.value.startsWith("-") && (holdsWord(word, at) || !pathsOf(word, at) && near))
           return refuse(`${tool} recursing into ${shown(word)}`);
     }
-    const pathspec = tool === "git" && GIT_READS.has(gitCommand(args).sub?.value ?? "") ? new Set(args.slice(args.findIndex((a) => a.value === "--") + 1 || args.length)) : new Set;
+    const pathspec = tool === "git" && GIT_READS.has(gitCommand(args).sub?.value ?? "") ? new Set(afterDashes(gitCommand(args).rest)) : new Set;
     for (const word of args)
       if (!pathspec.has(word) && (writer || marked(name) || !unseen.has(word)) && writes(word, at, writer))
         return refuse(`${tool} on ${shown(word)}`, fix);

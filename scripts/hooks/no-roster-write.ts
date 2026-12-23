@@ -53,8 +53,10 @@ const GUARDED: Guarded[] = [
   },
 ]
 
+// The roster.ts subcommands that only read, whose refusal nobody needs to see (`who` and `holders`), and the usage it prints for no subcommand or --help
+const ROSTER_READS = new Set(["", "--help", "-h", "holders", "who"])
 const STDERR_KEPT =
-  " roster.ts reports a refused write on stderr with exit 2, so keep stderr: drop the redirect that discards it, or send it to a file you read."
+  " roster.ts reports a refused write on stderr with exit 2, so keep stderr: drop the redirect that discards it, or send it to a file you read; only who, holders and its usage, which write nothing, may discard it."
 
 // Whether a command's redirects, applied left to right, leave its stderr nowhere: 2> or &> to /dev/null, 2>&- , or 2>&1 after stdout went there
 const discardsStderr = (redirects: { fd: string; op: string; target?: Word }[]): boolean => {
@@ -62,8 +64,9 @@ const discardsStderr = (redirects: { fd: string; op: string; target?: Word }[]):
   let err = false
   for (const { fd, op, target } of redirects) {
     const to = target?.value
-    const write = op === ">" || op === ">>"
-    if (write && to === "/dev/null") {
+    const write = op === ">" || op === ">>" || op === ">|"
+    if (op === ">&" && (fd === "" || fd === "1") && to === "/dev/null") out = err = true
+    else if (write && to === "/dev/null") {
       if (fd === "2") err = true
       else if (fd === "&") out = err = true
       else if (fd === "" || fd === "1") out = true
@@ -71,6 +74,26 @@ const discardsStderr = (redirects: { fd: string; op: string; target?: Word }[]):
     else if (fd === "2" && write) err = false
   }
   return err
+}
+
+// The words after the first -- of a git subcommand's own words, which are its pathspec
+const afterDashes = (rest: Word[]) => {
+  const at = rest.findIndex((a) => a.value === "--")
+  return at < 0 ? [] : rest.slice(at + 1)
+}
+
+// The word of a command that is the roster.ts script it runs: the program itself, or the word an interpreter or a wrapper's -- hands on; its subcommand is the next word
+const ROSTER_SCRIPT = /(?:^|\/)roster\.ts["']?$/
+const INTERPRETERS = new Set(["bun", "node", "tsx"])
+const rosterRun = (words: Word[]): Word | undefined => {
+  const at = words.findIndex(
+    (w, i) =>
+      ROSTER_SCRIPT.test(w.source ?? w.raw ?? w.value) &&
+      (i === 0 ||
+        INTERPRETERS.has(words[i - 1]!.value) ||
+        (words[i - 1]!.value === "--" && /run-slot\.sh$/.test(words[0]!.value))),
+  )
+  return at < 0 ? undefined : (words[at + 1] ?? { ...words[at]!, value: "" })
 }
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
@@ -114,9 +137,10 @@ const READERS = new Set([
   "wc",
 ])
 
-// Programs that place their operands at the last one, or into its folder: a copier only reads its sources, the rest move or link them too.
 // The git subcommands that read, whose pathspec after -- is text to match, never a file they write
 const GIT_READS = new Set(["diff", "grep", "log", "ls-files", "show"])
+
+// Programs that place their operands at the last one, or into its folder: a copier only reads its sources, the rest move or link them too.
 const PLACERS = new Set(["cp", "ditto", "install", "ln", "mv", "rsync"])
 const COPIERS = new Set(["cp", "ditto", "rsync"])
 // The placers whose -t or --target-directory names the folder they place into; rsync's -t keeps times.
@@ -679,9 +703,11 @@ async function judgeBash(
     for (const r of cmd.redirects)
       if (r.target && r.op.includes(">") && writes(sharpened(r.target, at), at, true))
         return refuse(`a redirect onto ${shown(r.target)}`, fix)
+    const subcommand = rosterRun(cmd.words)
     if (
       base === "roster.json" &&
-      cmd.words.some((w) => /(?:^|\/)roster\.ts["']?$/.test(w.source ?? w.raw ?? w.value)) &&
+      subcommand &&
+      !ROSTER_READS.has(subcommand.value) &&
       discardsStderr(cmd.redirects)
     )
       return refuse("a roster.ts call that discards its stderr", STDERR_KEPT)
@@ -786,7 +812,7 @@ async function judgeBash(
     // a git read's pathspec, the words after its --, is matched and never written
     const pathspec =
       tool === "git" && GIT_READS.has(gitCommand(args).sub?.value ?? "")
-        ? new Set(args.slice(args.findIndex((a) => a.value === "--") + 1 || args.length))
+        ? new Set(afterDashes(gitCommand(args).rest))
         : new Set<Word>()
     // the unseen roster reaches a writer, and a program the hook cannot name, which may be one
     for (const word of args)

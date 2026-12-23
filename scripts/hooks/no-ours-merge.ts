@@ -24,6 +24,7 @@ import {
   marked,
   parse,
   PRINTERS,
+  writesFile,
   program,
   run,
   RUNS_TEXT,
@@ -594,7 +595,6 @@ const mergeCall = (command: string): boolean => {
 
 // The programs a pipe may feed or a heredoc may reach with text they only read, search or copy
 const READERS = new Set([
-  "awk",
   "cat",
   "cut",
   "egrep",
@@ -604,7 +604,6 @@ const READERS = new Set([
   "jq",
   "less",
   "rg",
-  "sed",
   "sort",
   "tail",
   "tee",
@@ -616,12 +615,26 @@ const READERS = new Set([
 const SEARCHERS = new Set(["cat", "cut", "egrep", "fgrep", "grep", "head", "rg", "tail", "wc"])
 // The programs whose quoted heredoc is text they copy
 const COPIERS = new Set(["cat", "tee"])
+// The programs that run nothing and start none, so a call of them alone leaves every text they carry unread
+const INERT = new Set(["cd", "ls", "pwd", "sort", "tr", "true", "uniq", ":"])
 
 // The words the shell runs, leaving out the text a printer prints, a searcher matches and a quoted heredoc a copier copies; the whole call when a command on it is a shell or loads text, or when a pipe feeds a program that may run what it reads
 const ranText = (command: string, commands: Command[]): string => {
   const parsed = commands.map((cmd) => ({ cmd, ...parse(cmd) }))
+  const reading = (name: string, args: Word[]) =>
+    (name === "bun" && args[0]?.value === "install") ||
+    PRINTERS.has(name) ||
+    SEARCHERS.has(name) ||
+    COPIERS.has(name) ||
+    READERS.has(name) ||
+    INERT.has(name)
+  const keeps =
+    parsed.some(({ name }) => name === "git") && parsed.some(({ cmd }) => writesFile(cmd))
   const plain = parsed.every(
-    ({ also, capped, cmd, name }) =>
+    ({ also, args, capped, cmd, name }) =>
+      (reading(name, args) || name === "git") &&
+      !cmd.held &&
+      !cmd.kept &&
       !SHELLS.has(name) &&
       !RUNS_TEXT.has(name) &&
       !cmd.runsStdin &&
@@ -630,7 +643,7 @@ const ranText = (command: string, commands: Command[]): string => {
       !capped &&
       (!cmd.stdin || READERS.has(name)),
   )
-  if (!plain) return command
+  if (!plain || keeps) return command
   return parsed
     .map(({ cmd, name }) =>
       [

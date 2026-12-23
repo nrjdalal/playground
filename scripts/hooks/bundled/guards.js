@@ -1015,6 +1015,7 @@ var realFolder = (dir) => {
 };
 var EXPORTS = new Set(["declare", "export", "local", "readonly", "typeset"]);
 var PRINTERS = new Set(["echo", "printf"]);
+var writesFile = (cmd) => cmd.redirects.some((r) => r.op.includes(">") && !/^\/dev\/(?:null|stderr|stdout)$/.test(r.target?.value ?? "") && !/^&?\d*-?$/.test(r.target?.value ?? "x")) || cmd.words[0]?.value === "tee" && cmd.words.slice(1).some((w) => !w.value.startsWith("-"));
 var GIT_TAKES = new Set([
   "-C",
   "-c",
@@ -19850,7 +19851,6 @@ var mergeCall = (command) => {
   return /\bcommit\b/.test(bare) && /(?:^|[\s{,])-[^\s-]*n/.test(bare);
 };
 var READERS3 = new Set([
-  "awk",
   "cat",
   "cut",
   "egrep",
@@ -19860,7 +19860,6 @@ var READERS3 = new Set([
   "jq",
   "less",
   "rg",
-  "sed",
   "sort",
   "tail",
   "tee",
@@ -19870,10 +19869,13 @@ var READERS3 = new Set([
 ]);
 var SEARCHERS2 = new Set(["cat", "cut", "egrep", "fgrep", "grep", "head", "rg", "tail", "wc"]);
 var COPIERS2 = new Set(["cat", "tee"]);
+var INERT = new Set(["cd", "ls", "pwd", "sort", "tr", "true", "uniq", ":"]);
 var ranText = (command, commands) => {
   const parsed = commands.map((cmd) => ({ cmd, ...parse(cmd) }));
-  const plain = parsed.every(({ also, capped, cmd, name }) => !SHELLS.has(name) && !RUNS_TEXT.has(name) && !cmd.runsStdin && !cmd.feedsShell && also.length === 0 && !capped && (!cmd.stdin || READERS3.has(name)));
-  if (!plain)
+  const reading = (name, args) => name === "bun" && args[0]?.value === "install" || PRINTERS.has(name) || SEARCHERS2.has(name) || COPIERS2.has(name) || READERS3.has(name) || INERT.has(name);
+  const keeps = parsed.some(({ name }) => name === "git") && parsed.some(({ cmd }) => writesFile(cmd));
+  const plain = parsed.every(({ also, args, capped, cmd, name }) => (reading(name, args) || name === "git") && !cmd.held && !cmd.kept && !SHELLS.has(name) && !RUNS_TEXT.has(name) && !cmd.runsStdin && !cmd.feedsShell && also.length === 0 && !capped && (!cmd.stdin || READERS3.has(name)));
+  if (!plain || keeps)
     return command;
   return parsed.map(({ cmd, name }) => [
     ...PRINTERS.has(name) || SEARCHERS2.has(name) ? [] : cmd.words.map((w) => w.source ?? w.value),
@@ -20807,12 +20809,23 @@ var DATA = new Set([
   "sed"
 ]);
 var isData = (name) => DATA.has(name) || /^python[\d.]*$/.test(name);
-var LOOKUP = new Set(["hash", "set", "setopt", "unset", "unsetopt"]);
-var redefines = (c) => {
-  const { name } = parse(c);
-  return !!c.held || !!c.kept || RUNS_TEXT.has(name) || EXPORTS.has(name) || LOOKUP.has(name) || /^[\w]+\+?=/.test(c.words[0]?.value ?? "");
-};
+var BESIDE = new Set([
+  "agent-browser",
+  "cd",
+  "echo",
+  "git",
+  "grep",
+  "head",
+  "ls",
+  "pwd",
+  "sleep",
+  "tail",
+  "true",
+  "wc"
+]);
+var inert = (c) => BESIDE.has(c.words[0]?.value ?? "") && c.words[0]?.source === c.words[0]?.value && !c.held && !c.kept && !writesFile(c);
 var scriptStaysText = (cmd, args, browserOnly) => browserOnly.has(cmd) && browserEval(args);
+var EVAL_REASON = "the eval's inline script runs as JavaScript and deletes nothing; run it as agent-browser eval --stdin < <file>";
 var BROWSER_FLAGS = new Set(["--ignore-https-errors", "--json"]);
 var BROWSER_VALUES = new Set(["--args", "--session"]);
 var BROWSER_SELECTORS = new Set(["click", "dblclick", "fill", "focus", "hover", "scrollintoview"]);
@@ -20986,7 +20999,7 @@ async function inspect16(raw, environment) {
     vars: new Map
   };
   const lexed = lex(command, env.known);
-  const browserOnly = new Set(lexed.commands.every((c) => !redefines(c)) ? lexed.commands.filter((c) => c.words[0]?.source === "agent-browser") : []);
+  const browserOnly = new Set(lexed.commands.every(inert) ? lexed.commands.filter((c) => c.words[0]?.source === "agent-browser") : []);
   const line = (text, at) => run2(lex(text, at.known), { ...at, vars: new Map(at.vars) }, visit);
   const visitAs = (reach) => async (cmd, parsed, at) => {
     if (cmd.casePattern)
@@ -21099,7 +21112,9 @@ async function inspect16(raw, environment) {
           return found;
       }
   };
-  return run2(lexed, env, visit);
+  const refused = await run2(lexed, env, visit);
+  const evalCall = lexed.commands.some((c) => c.words[0]?.source === "agent-browser" && c.words.some((w) => w.value === "eval"));
+  return evalCall ? refused?.replace("given -r: it may be rm", `given -r: ${EVAL_REASON}`) : refused;
 }
 var bare = (command) => command.replace(/[\\'"]/g, "");
 var SPELLED = [...RM, ...DELETER_PROGRAMS, ...SHRED, "chflags", "chmod"];
@@ -21880,14 +21895,17 @@ var GUARDED2 = [
     refuse: (what, fix = "") => `no-roster-write hook refuses ${what}: the unused-space approvals log changes only through playground rm --approve, run by the Ops lead or a dispatcher, so each line names who approved it and nightly-clean removes only what they approved.${fix} Approve with playground rm --approve <id> <path> [--peer <machine>] [--keep], and read it with cat, jq or grep.`
   }
 ];
-var STDERR_KEPT = " roster.ts reports a refused write on stderr with exit 2, so keep stderr: drop the redirect that discards it, or send it to a file you read.";
+var ROSTER_READS = new Set(["", "--help", "-h", "holders", "who"]);
+var STDERR_KEPT = " roster.ts reports a refused write on stderr with exit 2, so keep stderr: drop the redirect that discards it, or send it to a file you read; only who, holders and its usage, which write nothing, may discard it.";
 var discardsStderr = (redirects) => {
   let out = false;
   let err = false;
   for (const { fd, op, target } of redirects) {
     const to = target?.value;
-    const write = op === ">" || op === ">>";
-    if (write && to === "/dev/null") {
+    const write = op === ">" || op === ">>" || op === ">|";
+    if (op === ">&" && (fd === "" || fd === "1") && to === "/dev/null")
+      out = err = true;
+    else if (write && to === "/dev/null") {
       if (fd === "2")
         err = true;
       else if (fd === "&")
@@ -21900,6 +21918,16 @@ var discardsStderr = (redirects) => {
       err = false;
   }
   return err;
+};
+var afterDashes = (rest) => {
+  const at = rest.findIndex((a) => a.value === "--");
+  return at < 0 ? [] : rest.slice(at + 1);
+};
+var ROSTER_SCRIPT = /(?:^|\/)roster\.ts["']?$/;
+var INTERPRETERS3 = new Set(["bun", "node", "tsx"]);
+var rosterRun = (words) => {
+  const at = words.findIndex((w, i) => ROSTER_SCRIPT.test(w.source ?? w.raw ?? w.value) && (i === 0 || INTERPRETERS3.has(words[i - 1].value) || words[i - 1].value === "--" && /run-slot\.sh$/.test(words[0].value)));
+  return at < 0 ? undefined : words[at + 1] ?? { ...words[at], value: "" };
 };
 var escape3 = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 var READERS5 = new Set([
@@ -22358,7 +22386,8 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
     for (const r of cmd.redirects)
       if (r.target && r.op.includes(">") && writes(sharpened(r.target, at), at, true))
         return refuse(`a redirect onto ${shown4(r.target)}`, fix);
-    if (base === "roster.json" && cmd.words.some((w) => /(?:^|\/)roster\.ts["']?$/.test(w.source ?? w.raw ?? w.value)) && discardsStderr(cmd.redirects))
+    const subcommand = rosterRun(cmd.words);
+    if (base === "roster.json" && subcommand && !ROSTER_READS.has(subcommand.value) && discardsStderr(cmd.redirects))
       return refuse("a roster.ts call that discards its stderr", STDERR_KEPT);
     if (!program(name))
       return;
@@ -22445,7 +22474,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
         if (!word.value.startsWith("-") && (holdsWord(word, at) || !pathsOf(word, at) && near))
           return refuse(`${tool} recursing into ${shown4(word)}`);
     }
-    const pathspec = tool === "git" && GIT_READS3.has(gitCommand(args).sub?.value ?? "") ? new Set(args.slice(args.findIndex((a) => a.value === "--") + 1 || args.length)) : new Set;
+    const pathspec = tool === "git" && GIT_READS3.has(gitCommand(args).sub?.value ?? "") ? new Set(afterDashes(gitCommand(args).rest)) : new Set;
     for (const word of args)
       if (!pathspec.has(word) && (writer || marked(name) || !unseen.has(word)) && writes(word, at, writer))
         return refuse(`${tool} on ${shown4(word)}`, fix);
