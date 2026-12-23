@@ -13,15 +13,14 @@ import {
   PORTS,
   statePath,
   thisMachine,
-  TUNNEL_OFFSET,
+  TUNNEL_PORTS,
 } from "../local-model/state"
 
 // K's measured limit, 6 sessions at once (the 2026-11-17 test's row K with MTP), for a machine the model switch has not sized.
 export const LOCAL_SESSION_CAP = 6
 
-// The ports a local start takes (spawn.sh's --server): this machine's own server, on the first of PORTS by default, and each port the peer's ops-model-tunnel forwards here, at TUNNEL_OFFSET more.
+// The port a local start names for this machine's own server (spawn.sh's --server); for the peer's it names one of TUNNEL_PORTS.
 export const HERE_PORT = PORTS[0]
-export const TUNNEL_PORTS: number[] = PORTS.map((port) => port + TUNNEL_OFFSET)
 
 // The peer serves 4 requests at once beside its other checks, so a session through the tunnel starts low.
 export const TUNNEL_SESSION_CAP = 2
@@ -37,7 +36,7 @@ export type LocalGate = {
   speed: Speed | null
 }
 
-// Pure: what the local gate reads for the server on <port>: the most sessions it takes at once and where that figure came from, a state that names no such server falling back to K's limit, and its speed while fresh; a tunnel port takes the peer's low cap, with no speed, since this machine's state sizes none of the peer's servers.
+// Pure: what the local gate reads for the server on <port>: the most sessions it takes at once and where that figure came from, a state that names no such server falling back to K's limit, and its speed while fresh; a tunnel port takes the peer's low cap, since the peer serves 4 requests at once beside its other checks, and no speed.
 export const gateOf = (
   servers: Record<string, ModelServer>,
   port: number,

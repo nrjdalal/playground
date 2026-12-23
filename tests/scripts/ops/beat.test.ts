@@ -82,7 +82,7 @@ describe("gh_down", () => {
     expect(ghDownOf("{", at)).toBe("None")
   })
 
-  // the nightly clean stalls ops-tick 5 to 10 minutes, so a failed result counts as down for 15 (#3777)
+  // a failed result counts as down for 15 minutes (#3777)
   test("a failed result 10 minutes old reads down", () => {
     expect(ghDownOf({ at: AT, ok: false, reason: "x" }, at + 10 * 60_000)).toBe("x")
   })

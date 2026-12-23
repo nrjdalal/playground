@@ -83,7 +83,7 @@ describe("a write from the hosted dashboard", () => {
     })
     expect([answer.status, (await answer.json()).error.message, sent]).toEqual([
       403,
-      "Pair this browser with your Mac in Settings, under Remote, to send from Yard",
+      "Pair this browser with your computer in Settings, under Remote, to send from Yard",
       [],
     ])
   })

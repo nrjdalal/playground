@@ -27,6 +27,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { cn } from "cn"
 import * as React from "react"
 
+import { useComputer } from "@/components/common/computer"
 import { ConfirmDialog } from "@/components/common/confirm-dialog"
 import { Hint } from "@/components/hint"
 import { BundledExtensions } from "@/components/settings/bundled-extensions"
@@ -95,6 +96,7 @@ const own = { onKeyDown: (event: React.KeyboardEvent) => event.stopPropagation()
 
 // Settings > Extensions: every extension in the order sessions read them, first wins, each with its links, its items by kind, its last sync and a menu (Sync now, Open on GitHub, Why, Remove); core stays last and locked. Drag a card's handle, or focus it and use Space and the arrows, to move it.
 export function Extensions() {
+  const computer = useComputer()
   // rows null is the API's word for no login; a failed read leaves them undefined and says so instead
   const {
     data: rows,
@@ -200,7 +202,7 @@ export function Extensions() {
           if (!open) setRemoving(null)
         }}
         title={`Remove ${shown.current?.name ?? ""}?`}
-        description="No session reads it once it leaves the order, links and repos. Its folder stays on this Mac, and Add brings it back."
+        description={`No session reads it once it leaves the order, links and repos. Its folder stays on this ${computer}, and Add brings it back.`}
         action="Remove"
         variant="destructive"
         pending={remove.isPending}
@@ -237,7 +239,7 @@ function ExtensionCard({
     <Item
       ref={setNodeRef}
       role="listitem"
-      size="sm"
+      size="xs"
       variant="outline"
       style={{ transform: CSS.Translate.toString(transform), transition }}
       className={cn("items-start", isDragging && "opacity-40")}
@@ -292,7 +294,7 @@ function ExtensionCard({
 
 function CoreCard({ place, row }: { place: number; row: ExtensionRow }) {
   return (
-    <Item role="listitem" size="sm" variant="outline" className="items-start">
+    <Item role="listitem" size="xs" variant="outline" className="items-start">
       <Hint content="Core stays last">
         <span className="text-muted-foreground flex size-8 items-center justify-center">
           <RiLockLine className="size-4" />
@@ -320,7 +322,7 @@ function ExtensionBody({
 }) {
   const now = useNow()
   return (
-    <ItemContent className="min-w-0 gap-1.5 py-1 text-xs">
+    <ItemContent className="min-w-0 py-1 text-xs group-data-[size=xs]/item:gap-1">
       <div className="flex items-baseline justify-between gap-2">
         <span className="truncate font-medium">
           <span className="text-muted-foreground mr-2 tabular-nums">{place}</span>

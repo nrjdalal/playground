@@ -1096,6 +1096,30 @@ describe("curl to the GitHub API", () => {
   })
 })
 
+describe("GitHub MCP pull request bodies", () => {
+  const call = (tool: string, body?: string) =>
+    mcp(`mcp__github-shared__${tool}`, { body, owner: "qmarsh", repo: "demo", title: "t" })
+
+  test.each(["create_pull_request", "update_pull_request"])(
+    "refuses %s with a body not opening with ## TL;DR",
+    async (tool) => {
+      const reason = await call(tool, "| Before | After |")
+      expect(reason).toContain(`refused github-shared__${tool} on qmarsh/demo`)
+      expect(reason).toContain("## TL;DR")
+    },
+  )
+
+  test.each(["create_pull_request", "update_pull_request"])(
+    "passes %s with a body opening with ## TL;DR that holds the word, and with no body",
+    async (tool) => {
+      expect(
+        await call(tool, "## TL;DR\n\n- Faster, and its release notes say so."),
+      ).toBeUndefined()
+      expect(await call(tool)).toBeUndefined()
+    },
+  )
+})
+
 describe("GitHub MCP comments", () => {
   const tools = [
     "add_comment_to_pending_review",
@@ -1214,12 +1238,14 @@ describe("as Claude Code runs it", () => {
     return found
   }
 
-  test("the matcher takes every GitHub MCP comment tool, and nothing else, Bash reaching it through guards", async () => {
+  test("the matcher takes every GitHub MCP comment and pull request body tool, and nothing else, Bash reaching it through guards", async () => {
     const matcher = new RegExp((await entry()).matcher)
     for (const tool of [
       "mcp__github-shared__add_comment_to_pending_review",
       "mcp__github-shared__add_issue_comment",
       "mcp__github-shared__add_reply_to_pull_request_comment",
+      "mcp__github-shared__create_pull_request",
+      "mcp__github-shared__update_pull_request",
       "mcp__github-shared__pull_request_review_write",
       "mcp__github-shared__update_issue_comment",
       "mcp__github__add_issue_comment",
@@ -1232,6 +1258,8 @@ describe("as Claude Code runs it", () => {
       "Read",
       "BashOutput",
       "mcp__github-shared__issue_read",
+      "mcp__github-shared__create_pull_request_with_copilot",
+      "mcp__github-shared__update_pull_request_branch",
       "mcp__slack-shared__chat_post_message",
     ]) {
       expect(matcher.test(tool)).toBe(false)

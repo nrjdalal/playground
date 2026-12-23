@@ -2,7 +2,6 @@
 
 import { RiDashboardLine, RiKey2Line, RiLogoutBoxLine } from "@remixicon/react"
 import Link from "next/link"
-import { useRouter } from "next/navigation"
 
 import { SidebarDropdownMenu } from "@/components/shell/sidebar-dropdown-menu"
 import { userIdentity } from "@/components/shell/sidebar-user-menu"
@@ -13,7 +12,6 @@ import { authClient } from "@/lib/auth/client"
 
 // The hosted sidebar's footer: who is signed in, the owner's way back to the dashboard, Account and tokens, and Log out.
 export function YardFooter({ login, owner }: { login: string; owner: boolean }) {
-  const router = useRouter()
   const identity = userIdentity(login, "Yard")
   return (
     <SidebarMenu>
@@ -33,7 +31,7 @@ export function YardFooter({ login, owner }: { login: string; owner: boolean }) 
             onClick={async () => {
               try {
                 await authClient.signOut()
-                router.push("/")
+                window.location.assign("/")
               } catch {
                 toast.add({ title: "Failed to sign out. Please try again.", type: "error" })
               }

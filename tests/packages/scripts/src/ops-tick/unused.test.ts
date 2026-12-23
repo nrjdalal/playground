@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   rmSync,
   statSync,
+  symlinkSync,
   truncateSync,
   utimesSync,
   writeFileSync,
@@ -22,6 +23,7 @@ import {
   type Unused,
   unusedEverywhere,
   unusedImages,
+  unusedSnapshots,
 } from "../../../../../packages/scripts/src/ops-tick/unused"
 
 const HERE = hostname().split(".")[0]!
@@ -550,13 +552,64 @@ test("a skill snapshot over 7 days old that no running session and no marketplac
   ])
 })
 
-test("no snapshot is listed when ps does not answer, since a live session's snapshot cannot be told apart", async () => {
-  const { data, home } = snapshotsSetUp()
+test("no snapshot is listed when ps or the marketplace does not answer, since a loaded snapshot cannot be told apart", async () => {
+  const { data, home, ps } = snapshotsSetUp()
+  const marketplace = join(data, "orgs", ".claude-plugin", "marketplace.json")
+  const read = (answer: { code: number; out: string }) =>
+    unusedSnapshots({ data, now: NOW, run: async () => answer })
+  expect(await read({ code: 0, out: ps })).toHaveLength(1)
+  expect(await read({ code: 1, out: ps })).toBeNull()
+  expect(await read({ code: 0, out: "" })).toBeNull()
+  for (const text of ["{", "{}", '{"plugins":[]}']) {
+    writeFileSync(marketplace, text)
+    expect(await read({ code: 0, out: ps })).toBeNull()
+  }
+  rmSync(marketplace)
+  expect(await read({ code: 0, out: ps })).toBeNull()
   const { items } = await measureUnused({
     data,
     home,
     now: NOW,
-    run: async () => ({ code: 1, out: "" }),
+    run: async () => ({ code: 0, out: ps }),
   })
   expect(items).toEqual([])
+})
+
+test("a snapshot named only at the far end of a long command line is loaded, so ps is read at full width", async () => {
+  const { data, unused } = snapshotsSetUp()
+  // the real ps on an 80-column terminal, which cuts each line there unless it is asked for the full width
+  const run = async (argv: string[]) => {
+    const ps = Bun.spawn(argv, { env: { ...process.env, COLUMNS: "80" }, stdout: "pipe" })
+    return { code: await ps.exited, out: await new Response(ps.stdout).text() }
+  }
+  expect(await unusedSnapshots({ data, now: NOW, run })).toContain(unused)
+  const session = Bun.spawn(
+    [
+      process.execPath,
+      "-e",
+      "console.log(1); setInterval(() => {}, 1000)",
+      "x".repeat(8000),
+      "--plugin-dir",
+      unused,
+    ],
+    { stdout: "pipe" },
+  )
+  try {
+    await session.stdout.getReader().read()
+    expect(await unusedSnapshots({ data, now: NOW, run })).not.toContain(unused)
+  } finally {
+    session.kill()
+    await session.exited
+  }
+})
+
+test("a link in a snapshot's place or its set's, and a name that is not 16 hex, are never listed", async () => {
+  const { data, ps, unused } = snapshotsSetUp()
+  const orgs = join(data, "orgs")
+  symlinkSync(unused, join(orgs, "home", "eeeeeeeeeeeeeeee"))
+  symlinkSync(join(orgs, "home"), join(orgs, "linked"))
+  mkdirSync(join(orgs, "home", "eeeeeeeeeeeeeee"))
+  utimesSync(join(orgs, "home", "eeeeeeeeeeeeeee"), 1, 1)
+  const run = async () => ({ code: 0, out: ps })
+  expect(await unusedSnapshots({ data, now: NOW, run })).toEqual([unused])
 })

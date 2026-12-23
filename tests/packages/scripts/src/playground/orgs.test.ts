@@ -8,7 +8,9 @@ import {
   readFileSync,
   readlinkSync,
   rmSync,
+  statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
@@ -236,7 +238,10 @@ test("with no extensions the home set is core's alone, and the same winners reus
   expect(first.code).toBe(0)
   expect(first.skills).toEqual(["ask", "dev", "grill-me", "tdd", "xyz"])
   expect(first.body("tdd")).toBe("CORE-TDD")
+  utimesSync(first.plugin, 1, 1)
   expect((await resolve(data)).plugin).toBe(first.plugin)
+  // a reused folder is dated anew, so nightly-clean's 7 days count from its last use
+  expect(Date.now() - statSync(first.plugin).mtimeMs).toBeLessThan(60_000)
   expect(readdirSync(join(data, "orgs", "home"))).toHaveLength(1)
   expect(existsSync(join(first.plugin, MARKER))).toBe(false)
 })

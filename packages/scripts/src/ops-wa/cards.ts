@@ -8,6 +8,7 @@ import {
 import { roleOfName } from "@packages/config/kinds"
 import { hideSecrets } from "@packages/settings"
 
+import { shownWords } from "../../../../api/hono/src/lib/dashboard/approved-words"
 import { mergedBy } from "../pr-merge/preview"
 import { type Kind, type PublicList, patterns, type Repos } from "../trace-count/kinds"
 
@@ -52,9 +53,15 @@ export type Sent = {
   id: string
   // set once the settled card's text has its ✅
   marked?: true
+  // the message ids of its older copies, text and poll, so an answer to one says that a newer copy went
+  past?: string[]
   // the card's poll, when one went: its message id and its secret in base64, so the owner's vote reads back as a row
   poll?: { id: string; secret: string }
   rows: { go: boolean; label: string }[]
+  // the version that went (shownWords), which each answer names; none on a card sent before ops-wa kept it
+  shown?: string
+  // set once an answer found the card changed, so the next pass sends its newest text once
+  stale?: true
   // a multiSelect poll's newest vote, by its rows and when it came, which answers the card once no newer vote comes for VOTE_SETTLE_MS
   ticked?: { at: number; rows: number[] }
   // its text's message id, which the ✅ goes on once it settles
@@ -169,6 +176,7 @@ export function cardOf(
   poll: ReturnType<typeof pollOf>
   replies: string
   rows: Sent["rows"]
+  shown: string
   text: string
   ticking?: true
 } {
@@ -198,20 +206,24 @@ export function cardOf(
     poll,
     replies: said(answers.join("\n")),
     rows,
+    shown: shownWords(card),
     text: said(lines.filter(Boolean).join("\n")),
   }
 }
 
 export const WAITING_SHOWN = 5
 
-// Pure: the live status's waiting part, the cards kept in the Inbox as one line with no emoji: their count, then each card's title alone, redacted and in the owner's casing, never its text or files, at most WAITING_SHOWN, then +N for the rest and every card whose title holds a term goesOut() keeps back; while the terms cannot be read, the count alone; empty with no card kept.
-export const waitingLine = (cards: Pick<Card, "title">[], terms: Terms | undefined): string => {
+// Pure: the live status's waiting part, the cards kept in the Inbox as one line with no emoji: their count, then each card's #iN and its title alone, redacted and in the owner's casing, never its text or files, at most WAITING_SHOWN, then +N for the rest and every card whose title holds a term goesOut() keeps back; while the terms cannot be read, the count alone; empty with no card kept.
+export const waitingLine = (
+  cards: Pick<Card, "ref" | "title">[],
+  terms: Terms | undefined,
+): string => {
   if (cards.length === 0) return ""
   const shown = terms
     ? cards
         .filter((card) => !holds(card.title, terms.org))
         .slice(0, WAITING_SHOWN)
-        .map((card) => redact(ownerCase(redact(card.title, terms)), terms))
+        .map((card) => `${tag(card.ref)} ${redact(ownerCase(redact(card.title, terms)), terms)}`)
     : []
   const rest = cards.length - shown.length
   const count = `${cards.length} in the Inbox`
@@ -285,10 +297,15 @@ export function lgtmRow(
   return { card, repo: hit.repos[0]!, row: hit.alone[0]!, rows }
 }
 
-// Pure: the line a typed lgtm gets back, naming what it approved, the repo redacted; a card changed since its post says that its yes does not count for the merge, since WhatsApp does not say which version was read.
-export const lgtmLine = (card: Card, repo: string, n: number, terms: Terms | undefined): string => {
+// Pure: the line a typed lgtm gets back, naming what it approved, the repo redacted; a yes that names no version (a card ops-wa never sent) on a card changed since its post says that it does not count for the merge.
+export const lgtmLine = (
+  card: Card,
+  repo: string,
+  n: number,
+  { shown, terms }: { shown: string | undefined; terms: Terms | undefined },
+): string => {
   const pr = terms ? redact(`${repo}#${n}`, terms) : `#${n}`
-  return card.updatedAt === card.createdAt
+  return shown !== undefined || card.updatedAt === card.createdAt
     ? `approved ${pr} on ${tag(card.ref)}.`
     : `your yes to ${pr} is recorded on ${tag(card.ref)}, but that card changed after it was posted, so the merge does not count it: the card must be posted again.`
 }
@@ -303,6 +320,8 @@ export const noRow = (ref: number, rows: number) =>
     ? `${tag(ref)} asks nothing, so this answers nothing.`
     : `${tag(ref)} has no choice like that, so this answers nothing: reply with 1 to ${rows} and its id.`
 export const answered = (ref: number, label: string) => `answered ${tag(ref)}: ${label}.`
+export const olderCopy = (ref: number) =>
+  `${tag(ref)} changed after this copy went out, so this answers nothing: while it still waits, answer its newest one, here or in the Inbox.`
 export const oneRow = (ref: number) =>
   `${tag(ref)} takes one choice, so this answers nothing: reply with one number and its id.`
 export const noneAlone = (ref: number, label: string) =>

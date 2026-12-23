@@ -32,8 +32,11 @@ export default function Layout({ children }: { children: React.ReactNode }) {
         </SidebarFooter>
         <SidebarToggleRail />
       </Sidebar>
-      <main>
-        <SidebarFloatingTrigger />
+      {/* on a phone the button's row sticks under the site header, so the contents bar sticks 40px lower and a linked heading rests below both */}
+      <main className="max-md:[--fd-banner-height:6rem] max-md:[&_:is(h2,h3,h4,h5,h6)]:scroll-mt-38">
+        <div className="bg-background sticky top-14 z-20 flex h-10 items-center border-b px-4 md:contents">
+          <SidebarFloatingTrigger className="max-md:static max-md:m-0 max-md:-ml-3" />
+        </div>
         <RootProvider
           theme={{
             enabled: false,

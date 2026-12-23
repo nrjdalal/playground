@@ -112,6 +112,7 @@ const COMMENT_MUTATION =
   /\b(?:addComment|addPullRequestReview(?:Comment|Thread|ThreadReply)?|submitPullRequestReview|updateIssueComment|updatePullRequestReview(?:Comment)?)\b/
 const MCP_COMMENT =
   /^mcp__.+__(?:add_comment_to_pending_review|add_issue_comment|add_reply_to_pull_request_comment|pull_request_review_write|update_issue_comment)$/
+const MCP_PR_BODY = /^mcp__.+__(?:create|update)_pull_request$/
 const READS = ["DELETE", "GET", "HEAD"]
 const BODY_KEY = /body/i
 const GH = /\bgh\b|github/i
@@ -404,6 +405,9 @@ async function judge(
 const ORDER =
   "Start the body with `## TL;DR`, move every measurement, table and before/after under `## Evidence`, then run the command again."
 
+const unordered = (what: string, target: Target, detail: string, fix: string): string =>
+  `no-release-comment hook refused ${what} on ${target.label}: ${detail}. On a guarded owner's repos a pull request body opens with \`## TL;DR\` and keeps the pr skill's template order, with every measurement under \`## Evidence\`, whatever a brief says. ${fix}`
+
 // A pull request body on a guarded owner's repo opens with ## TL;DR, whatever a brief asks to put first; an empty body is left to the body gate.
 async function order(
   what: string,
@@ -416,8 +420,7 @@ async function order(
   const texts = (await Promise.all(bodies.map((b) => resolveText(b, env)))).filter(
     (t) => t.unknown || t.value.trim(),
   )
-  const why = (detail: string, fix: string) =>
-    `no-release-comment hook refused ${what} on ${target.label}: ${detail}. On a guarded owner's repos a pull request body opens with \`## TL;DR\` and keeps the pr skill's template order, with every measurement under \`## Evidence\`, whatever a brief says. ${fix}`
+  const why = (detail: string, fix: string) => unordered(what, target, detail, fix)
   const hidden = texts.find((t) => t.unknown)
   if (hidden) {
     return why(
@@ -454,6 +457,10 @@ function mcp(tool: string, input: Record<string, unknown> | undefined): string |
   if (!target.guarded) return
   if (typeof body !== "string")
     return refuse(what, target, "its body is not text the hook can read", REWORD)
+  if (MCP_PR_BODY.test(tool))
+    return body.trim() && !tldrFirst(body)
+      ? unordered(what, target, "its body does not open with `## TL;DR`", ORDER)
+      : undefined
   if (WORD.test(body)) return refuse(what, target, 'its text contains "release"', REWORD)
 }
 
@@ -541,7 +548,8 @@ async function inspect(
     }
     return run(lexed, env, comment)
   }
-  if (typeof tool === "string" && MCP_COMMENT.test(tool)) return mcp(tool, input)
+  if (typeof tool === "string" && (MCP_COMMENT.test(tool) || MCP_PR_BODY.test(tool)))
+    return mcp(tool, input)
 }
 
 if (import.meta.main) {

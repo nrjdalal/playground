@@ -4,6 +4,7 @@ import { spawnEnv } from "@packages/env/api-hono"
 import { type HarnessId, readSetting } from "@packages/settings"
 
 import { checkoutRoot, fixtureStart, readsLive } from "@/lib/dashboard/fixture"
+import { bringingBack } from "@/lib/dashboard/restoring"
 import { DISPATCHER } from "@/lib/dashboard/workers"
 import { CODEX_LIVE_REFUSAL, isLiveFolder } from "@/lib/onboard/harness"
 import { dataDir } from "@/lib/sessions/paths"
@@ -15,7 +16,7 @@ export type Run = (argv: string[]) => Promise<{ code: number; stderr: string; st
 export type Started =
   | { name: string; status: "running" }
   | { name: string; status: "started" }
-  | { detail: string; name: string; status: "failed" | "refused" }
+  | { detail: string; name: string; status: "failed" | "refused" | "restoring" }
 
 export const dispatcherArgv = (
   root: string,
@@ -77,7 +78,12 @@ export async function startDispatcher({
   if (!root) return { detail: "this API has no checkout to start it from", name, status: "failed" }
   const result = await runCli(dispatcherArgv(root, harness, brief))
   if (result.code === 0) return { name, status: "started" }
-  if (result.code === 3) return { name, status: "running" }
+  if (result.code === 3) {
+    const back = bringingBack(name)
+    return said(result.stderr).endsWith(back)
+      ? { detail: back, name, status: "restoring" }
+      : { name, status: "running" }
+  }
   const detail = said(result.stderr) || said(result.stdout) || `exit ${result.code}`
   return { detail, name, status: result.code === 1 ? "refused" : "failed" }
 }

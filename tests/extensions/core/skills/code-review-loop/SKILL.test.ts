@@ -46,10 +46,11 @@ describe("code-review-loop names CI green only from state.ts checks (#2517)", ()
 })
 
 describe("code-review-loop keeps its reviewer for the merge (#1067)", () => {
-  test("after a 5/5 the reviewer stays up until the PR merges", async () => {
+  test("after a 5/5 the reviewer keeps its waiter, and auto-end closes it on a scored head (#4489)", async () => {
     const step = (await skill()).match(/^8\. \*\*Report and wait\.\*\*.*$/m)?.[0] ?? ""
-    expect(step).toContain("until the waiter ends with `CLOSED`")
-    expect(await page()).toContain("stays up after its 5/5")
+    expect(step).toContain("the waiter running")
+    expect(step).toContain("closes you once you are 10 minutes quiet")
+    expect(await page()).toContain("keeps a reviewer open no longer than any scored head")
   })
 
   test("a PR its lead names a full hold keeps no waiter until the lead's resume word, and any other held line holds the merge alone (#2343)", async () => {
@@ -704,7 +705,9 @@ describe("code-review-loop runs the touched tests as the sandbox and the repo al
     expect(line).toContain("`state.ts merge` runs it in chunks of 200 files a call itself")
     expect(line).toContain("200 files per `bun run test:file` call")
     expect(line).toContain("1200 s deadline")
-    expect(line).toContain("CI's green run does not stand in for it")
+    expect(line).toContain(
+      "CI's green run stands in for it only when the head already holds `canary`, on step 2's two conditions, so on any other head the verdict cites every chunk's `Ran N tests` line.",
+    )
   })
 
   test("a wait on a bun test log ends on its summary line, never its first error line", async () => {
@@ -803,6 +806,26 @@ describe("code-review-loop's step 7 reads the base in a call apart from the post
     expect(done ?? "").toContain("the head compared to the fetched base in a call before the post,")
     expect(await page()).toContain(
       "The base is fetched and compared to the head in a call of its own, before the post, and the verdict's words about the base come from what it printed.",
+    )
+  })
+})
+
+// a merge check that ran no test leaves CI's run as the only evidence, so what makes that run count is pinned
+describe("a head that already holds canary is scored on its own CI run (#4109)", () => {
+  test("step 2 takes that run only when it ran the whole suite there and canary, read fresh at the post, has not moved, and the docs page says so", async () => {
+    const step =
+      (await skill()).match(/^2\. \*\*Check the merge, then place the push\.\*\*.*$/m)?.[0] ?? ""
+    expect(step).toContain(
+      "It ran the whole suite at `<head>`: every shard, nothing skipped by a path filter and nothing served from a cache.",
+    )
+    expect(step).toContain(
+      "a `cache hit, replaying logs` line under a `test` task means its tests did not run",
+    )
+    expect(step).toContain(
+      "when `git -C <clone> merge-base --is-ancestor origin/canary <head>` exits 1 it has moved, so the head counts as any other head and the local run is due",
+    )
+    expect(await page()).toContain(
+      "once it ran the whole suite there (every shard, nothing skipped by a path filter or served from a cache) and canary, fetched again right before the verdict posts, has not moved past the head.",
     )
   })
 })

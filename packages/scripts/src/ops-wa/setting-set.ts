@@ -2,7 +2,7 @@ import { join } from "node:path"
 
 import {
   checkSetting,
-  GUARD_SETTING_KEYS,
+  guardedSetting,
   loginOf,
   resetSetting,
   resolveKey,
@@ -74,12 +74,6 @@ const serial = <T>(step: () => Promise<T>): Promise<T> => {
 // The keys that name the channel which proves the owner, which never change through that channel (ADR 0035)
 const CHANNEL_KEYS = new Set(["wa.device", "wa.owner"])
 
-// Whether a key is one a guard reads, which waits for the owner's confirm on WhatsApp: a guard key or any ops job's jobs.<name>.
-export const guarded = (key: string) => {
-  const name = resolveKey(key) ?? key
-  return (GUARD_SETTING_KEYS as readonly string[]).includes(name) || name.startsWith("jobs.")
-}
-
 // Whether the value's words stand in a row in the message's words, so a value the owner did not write is refused.
 export const holds = (words: string[], value: string, key: Buffer) => {
   const want = wordHashes(value, key)
@@ -105,7 +99,7 @@ const ownRow = (data: string, name: string) =>
 
 // The line that undoes an owner's set or reset: a guarded key's asks ops-wa again, so a session can run it as printed; a masked key takes no proposal and any other key needs none, so theirs writes with its reason.
 const undoOf = (name: string, old: { value: unknown } | undefined, why: string) =>
-  `playground settings ${old ? `set ${name} ${quoted(JSON.stringify(old.value))}` : `reset ${name}`} ${guarded(name) && !masked(name) ? "--propose" : `--reason ${quoted(why)}`}`
+  `playground settings ${old ? `set ${name} ${quoted(JSON.stringify(old.value))}` : `reset ${name}`} ${guardedSetting(name) && !masked(name) ? "--propose" : `--reason ${quoted(why)}`}`
 
 // Sets a key at the login's scope as the owner's act, as the Inbox's Approve writes it, and gives the undo: the old value's set, or a reset when the scope held none; id is the owner's message that held the value, or, for a proposal, the question his yes answered.
 export function applyOwnerSetting(
@@ -231,7 +225,7 @@ const stillWaits = (open: Kept) =>
 const refuseChannelKey = (name: string) => {
   if (CHANNEL_KEYS.has(name))
     throw new Error(
-      `${name} names the WhatsApp that proves the owner, so set ${name} on this Mac by the Inbox card or your own terminal`,
+      `${name} names the WhatsApp that proves the owner, so set ${name} on this ${process.platform === "darwin" ? "Mac" : "computer"} by the Inbox card or your own terminal`,
     )
 }
 
@@ -248,7 +242,7 @@ async function askFromMessage(io: SettingSetIo, id: string, key: string, value: 
   if (!secret) throw new Error("ops-wa has no word key, so no message can be matched")
   if (!holds(hit.words, value, secret))
     throw new Error(`the owner's message ${id} does not hold the value`)
-  if (!guarded(key)) return applied(io, { key, value }, id)
+  if (!guardedSetting(key)) return applied(io, { key, value }, id)
   const earlier = await waiting(io)
   // a session's proposal holds until the owner settles it, so the owner's own ask never replaces the question his yes may be on its way to
   if (earlier?.proposed) throw new Error(stillWaits(earlier))
@@ -274,7 +268,7 @@ async function propose(io: SettingSetIo, key: string, value?: string) {
         ? `${name} is masked, so no proposal changes it: post an Inbox guard decision with no value, which resets it`
         : `${name} is masked, so the owner's question would show its last 4 alone and his yes could not vouch for the rest: ask for it with an Inbox secret ask`,
     )
-  if (!guarded(key))
+  if (!guardedSetting(key))
     throw new Error(
       `${name} is no key a guard reads, so no yes is needed: ${reset ? `reset it with playground settings reset ${name}` : `set it with playground settings set ${name} <value>`} --reason <why>`,
     )

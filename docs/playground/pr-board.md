@@ -6,19 +6,22 @@ The card, the repos it puts first, the repos it leaves off, the manual, later an
 
 ## When to reach for it
 
-A session loads it on its own while it keeps the board, and before any merge you said yes to.
+ops-tick's `pr-board` beat keeps the card fresh by the skill's own two scripts, every 5 minutes while a card is set.
+A session loads the skill to make the first card, to check the board by hand, and before any merge you said yes to.
 
-| Case                                     | What the skill does                                                                                            |
-| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| A cron tick, a merge or a PR going ready | Reads every open PR again, renders the card and edits it only when the table, the tasks or the notes changed   |
-| No card set yet                          | Prints the board and edits nothing, until the keeper makes the card once and sets `prBoard.card` to its id     |
-| A merge on your word                     | Reads the PR fresh at its head, writes each fact with its value, and merges only that head, or reports why not |
+| Case                               | What the skill does                                                                                            |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| The beat's run, or a check by hand | Reads every open PR again, renders the card and edits it only when the table, the tasks or the notes changed   |
+| No card set yet                    | Prints the board and edits nothing, until the keeper makes the card once and sets `prBoard.card` to its id     |
+| A merge on your word               | Reads the PR fresh at its head, writes each fact with its value, and merges only that head, or reports why not |
 
 ## How the board reads
 
 Each row is one PR: its state, its number, what it does, a square for its size with its code lines, when it was last updated in your zone, and its last event, such as `review 5/5`, `tester PASS` or `pushed`.
 A stacked PR, one built on another open PR's branch, sits right under that PR, unless your merge order places it, with a tree line (`├` or `└`), a level deeper for each PR in the chain, and keeps its own state, size, time and last event.
-The states are 🟢 ready, 📝 draft, 🟠 in work, 💤 later and 🚫 do not merge.
+The states are 🟢 ready, 🔔 waits on you, 📝 draft, 🟠 in work, 💤 later and 🚫 do not merge.
+A PR that one of your open decision or draft cards names reads 🔔 in place of 🟢 or 🟠, with that card's number as its last event.
+Each repo lists its live rows first, then the later ones, then the do-not-merge ones, under one header.
 Each repo's header reads (manual), when its merges wait on your word, or (agentic), when they merge at their gates; `prBoard.manual` lists the manual repos, and single PRs, whose rows carry (manual).
 A manual PR that passes every gate reads 🟢 and joins the ready line, a draft included.
 A row is 🟢 only when GitHub reads its merge state as clean, or as unstable with CodeRabbit the only check not green, so one GitHub is still working out waits.
