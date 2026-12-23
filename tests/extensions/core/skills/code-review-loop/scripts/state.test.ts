@@ -3245,7 +3245,7 @@ test("io.run skips gh while the gh sign-in probe's fresh result reads failed, an
   expect(state.GH_STALE_SECONDS * 1000).toBe(GH_STALE_MS)
 })
 
-// the nightly clean stalls ops-tick 5 to 10 minutes, so a failed result counts as down for 15 (#3777)
+// a failed result counts as down for 15 minutes (#3777)
 const agedDown = (minutes: number) => {
   const data = mkdtempSync(join(tmpdir(), "state-gh-stale-"))
   dirs.push(data)

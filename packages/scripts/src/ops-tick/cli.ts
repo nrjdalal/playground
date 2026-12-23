@@ -10,8 +10,8 @@ import {
   CYCLE_SECONDS,
   lastRunPath,
   nextDue,
-  resultOf,
   once,
+  resultOf,
   runner,
 } from "./tick"
 

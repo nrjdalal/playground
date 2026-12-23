@@ -243,7 +243,7 @@ Sessions that work together share a workspace as full-height columns ([SPAWN.md]
   Its first failure sends one line to Ops' waiter queue and posts one Inbox alert naming the fix: `sign in at the desktop to unlock the keyring`, `gh token invalid`, `gh hangs: keyring locked` or, when gh's error names a failed dial or gh hangs while a HEAD of `https://github.com` gets no answer, `GitHub unreachable (network)`.
   It stays quiet while gh keeps failing, and the pass after it tells Ops and resolves the alert.
   While the locked keyring was its last result and no desktop session is up, it starts no gh, since each gh start leaks fds in the keyring daemon until gh hangs: it rewrites the result each minute, so the reads below keep skipping, and probes again once a desktop session is up, on the first beat after a boot or wake, or 6 hours after its last probe.
-  While that result reads failed and is under 15 minutes old, every gh read that repeats skips gh and reads `gh unreachable`, so none floods a broken gh; 15 minutes outlasts the nightly clean's 5 to 10 minute stall of ops-tick.
+  While that result reads failed and is under 15 minutes old, every gh read that repeats skips gh and reads `gh unreachable`, so none floods a broken gh.
   Those reads are `ghRead`, `ghCall` and `ghSkipped` in `packages/scripts/src/gh-read.ts` (`playground sweep`, `playground rm`, `playground ci-wait`, `ship:title`, `ship:yard`, the train's `runGh`, ops-sweep, auto-end and the Dashboard's PR reads),
   `ghDown` in code-review-loop's `state.ts`, ops-tick's `shipDue` and `clockAheadRed`, ops-changelog's sync, and `gh_down` in `scripts/ops/beat.py` (ops-merge-train and ops-unstick).
   ops-changelog and ops-unstick log one line per outage.
