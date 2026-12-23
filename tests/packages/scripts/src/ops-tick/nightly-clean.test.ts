@@ -2429,7 +2429,7 @@ describe("ops-wa's kept WhatsApp files", () => {
     const line = await t.run()
     expect(existsSync(old)).toBe(false)
     expect(existsSync(recent)).toBe(true)
-    expect(t.log()).toContain("WhatsApp files: trashed 1 kept over 7 days")
+    expect(t.log()).toContain("WhatsApp files: moved 1 over 7 days old to the trash")
     const id = new RegExp(`WhatsApp file ${old} as trash (\\S+) `).exec(line)?.[1]
     expect(restore(id!, t.roots)).toEqual({ path: old })
   })
@@ -2473,13 +2473,13 @@ describe("ops-wa's kept WhatsApp files", () => {
     await t.run()
     expect(waits).toHaveLength(10)
     expect(files.filter((path) => !existsSync(path))).toHaveLength(33)
-    expect(t.log()).toContain("trashed 33 kept over 7 days, left 7 for the next night")
+    expect(t.log()).toContain("moved 33 over 7 days old to the trash, left 7 for the next night")
   })
 
   test("with no media folder the step reads none", async () => {
     const t = goneNight([], [])
     await t.run()
-    expect(t.log()).toContain("WhatsApp files: trashed 0 kept over 7 days")
+    expect(t.log()).toContain("WhatsApp files: moved 0 over 7 days old to the trash")
   })
 })
 

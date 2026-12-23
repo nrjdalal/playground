@@ -56,7 +56,7 @@ A file of any other type, or outside the outbox, is refused, and a text document
 
 Each send prints the ids of the messages it sent, `wa send: sent (id <id>)`, or `(ids <id>, <id>)` for several, and an edit or a delete takes one of those ids alone.
 
-A photo, voice note, video or document from the owner arrives as a path in `<data>/wa/media/`: read a photo or document there with the Read tool, and take a voice note's or video's words from the line itself, or, when the line says it was not transcribed, ask the owner to write it out; a line that says ops-wa could not save a file names its kind and no path.
+A photo, voice note, video or document from the owner arrives as a path in `<data>/wa/media/`: read a photo or document there with the Read tool, and take a voice note's or video's words from the line itself, or, when the line says it was not transcribed, ask the owner to write it out; a line that says ops-wa could not save a file names its kind and no path. A file there goes to the trash 7 days after it came.
 A line ending `No reply is needed.` (a delete, or the owner's reaction on a reply) asks no `wa send`.
 
 ## Inbox cards on WhatsApp
