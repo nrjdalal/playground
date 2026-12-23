@@ -50,11 +50,12 @@ import { ONBOARD_QUERY_KEY, refusalOf } from "@/lib/onboard"
 
 const HOME_DESCRIPTION = "Your chat: what you ask, and what the factory reports."
 
-// Pure: what the home says once the board is read and no dispatcher's chat can open. While the feed reconnects the board is its last read, so it says so in the sidebar's words rather than that the dispatcher is not running; while a restore still brings sessions back after a restart, it says the factory is coming back.
+// Pure: what the home says once the board is read and no dispatcher's chat can open. While the feed reconnects the board is its last read, so it says so in the sidebar's words rather than that the dispatcher is not running; while a restore still brings sessions back after a restart, it says the factory is coming back; on the tunnel's address (far), it says where to start the dispatcher.
 export const noChat = (
   live: LiveState,
   title: string,
   restoring = false,
+  far = false,
 ): { title: string; why: string } =>
   live === "Reconnecting"
     ? {
@@ -66,28 +67,33 @@ export const noChat = (
           title: "The factory is coming back",
           why: `Your sessions are coming back after a restart. ${title}'s chat opens here once it is running.`,
         }
-      : { title: `${title} is not running`, why: `${title}'s chat opens here once it is running.` }
+      : {
+          title: `${title} is not running`,
+          why: `${far ? "Start it on the Dashboard's own machine. " : ""}${title}'s chat opens here once it is running.`,
+        }
 
-// Pure: what the home shows while no dispatcher's chat is open, the first that holds of: the neutral frame until the board is read, the checks' failed read, the checks, the feed reconnecting, a restore still bringing sessions back (no Start, since the restore brings the dispatcher back itself), then the steps. First run leads whatever the board holds, since a fresh Mac runs no session yet.
+// Pure: what the home shows while no dispatcher's chat is open, the first that holds of: the neutral frame until the board is read, the checks' failed read, the checks, the feed reconnecting, a restore still bringing sessions back (no Start, since the restore brings the dispatcher back itself), then the steps. First run leads whatever the board holds, since a fresh Mac runs no session yet. The tunnel's address (far) reads no checks, which the API keeps to its own machine, so it shows no steps.
 export const homeOf = ({
   boardRead,
   checksFailed,
+  far = false,
   live,
   restoring = false,
   view,
 }: {
   boardRead: boolean
   checksFailed: boolean
+  far?: boolean
   live: LiveState
   restoring?: boolean
   view: FirstRunView
-}): "checks" | "error" | "frame" | "reconnecting" | "restoring" | "steps" => {
+}): "checks" | "error" | "far" | "frame" | "reconnecting" | "restoring" | "steps" => {
   if (!boardRead) return "frame"
   if (checksFailed) return "error"
   if (view === "checks") return "checks"
   if (live === "Reconnecting") return "reconnecting"
-  if (restoring && view === "steps") return "restoring"
-  return view
+  if (restoring && (far || view === "steps")) return "restoring"
+  return far ? "far" : view
 }
 
 // The home's onboarding rows in order, each ticked once done; Start shows once all are. The Claude account row is Claude Code's alone, so a Codex pick drops it.
@@ -307,7 +313,7 @@ export function DashboardView() {
   const inbox = useInbox(allowed)
   const router = useRouter()
   const checks = useQuery({
-    enabled: allowed && !selected,
+    enabled: allowed && !selected && !config.tunnel,
     queryFn: readChecks,
     queryKey: ONBOARD_QUERY_KEY,
   })
@@ -340,10 +346,11 @@ export function DashboardView() {
   // While no dispatcher is live, the page keeps the heading your chat will have, for screen readers alone as your chat's is, and its chat's top edge (no top padding), so nothing moves when the chat arrives; until the API names the dispatcher, it has none.
   if (!selected) {
     const live = liveState(connected, workers, feedProblem)
-    const empty = noChat(live, title ?? "The dispatcher", restoring)
+    const empty = noChat(live, title ?? "The dispatcher", restoring, config.tunnel)
     const home = homeOf({
       boardRead: workers !== null || problem !== null,
       checksFailed: Boolean(checks.error),
+      far: config.tunnel,
       live,
       restoring,
       view: firstRunView({ done: checks.data?.done, gate: "normal", signedIn: true }),
@@ -373,7 +380,7 @@ export function DashboardView() {
                 signedIn
               />
             </div>
-          ) : home === "reconnecting" || home === "restoring" ? (
+          ) : home === "far" || home === "reconnecting" || home === "restoring" ? (
             <NoChat title={empty.title} why={empty.why} />
           ) : home === "steps" ? (
             <NoChat title={empty.title} why={empty.why}>
