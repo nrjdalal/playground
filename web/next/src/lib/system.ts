@@ -258,7 +258,26 @@ export const READING_LEVELS: Record<LevelKey, ReadingLevels> = {
   week: { critical: 90, unit: "%", warn: 70 },
 }
 
-// One account's row in a combined window's tooltip: its share as a 10-cell bar in its level's colour, its next reset, and its status, exhausted or its pace; none marks a 5-hour row for an account that has no 5-hour window.
+// A usage row is orange when its share would pass the first at the window's end, red past the second; under FORECAST_FLOOR of the window gone, it is read as that much gone.
+export const FORECAST_LEVELS = { critical: 100, warn: 90 }
+export const FORECAST_FLOOR = 0.1
+
+const forecastLevel = (
+  used: number,
+  until: number,
+  length: number,
+  resetsAt: number,
+  now: number,
+) => {
+  if (used >= 100) return "red"
+  const start = resetsAt - length
+  const gone = Math.max((now - start) / (until - start), FORECAST_FLOOR)
+  const forecast = until > now ? used / gone : used
+  if (forecast > FORECAST_LEVELS.critical) return "red"
+  return forecast > FORECAST_LEVELS.warn ? "amber" : "green"
+}
+
+// One account's row in a combined window's tooltip: its share as a 10-cell bar in its forecast's colour, its next reset, and its status, exhausted or its pace; none marks a 5-hour row for an account that has no 5-hour window.
 export type UsageRow = {
   account: string
   cells: number
@@ -759,6 +778,7 @@ export function usageRows(key: "fiveHour" | "week", report: UsageReport, now: nu
           ]
             .filter(Boolean)
             .join(" · ")
+      const length = key === "week" ? WEEK_MS : 5 * HOUR_MS
       const row: UsageRow = {
         account,
         cells: own.used === null ? 0 : Math.round(own.used / 10),
@@ -767,7 +787,9 @@ export function usageRows(key: "fiveHour" | "week", report: UsageReport, now: nu
         level:
           own.used === null
             ? "green"
-            : (levelOf(key, own.used, `${account} ${own.used}%`).hit?.level ?? "green"),
+            : until === null || own.resetsAt === null
+              ? (levelOf(key, own.used, `${account} ${own.used}%`).hit?.level ?? "green")
+              : forecastLevel(own.used, until, length, own.resetsAt, now),
         name: account.split("@")[0]!,
         ...(key === "fiveHour" && usage.fiveHourNone && { none: true as const }),
         reset: own.resetsAt === null ? "-" : slotLabel(own.resetsAt),
@@ -950,12 +972,3 @@ export const accountLine = (
   read: { account: SystemReport["account"] | undefined; owner: boolean; pending: boolean },
 ): string | null =>
   !read.owner ? signIn : read.pending ? null : (read.account?.email ?? "No Claude account")
-
-// Pure: the line a click on the user menu's Update now sends to the dispatcher's chat, or null while the build is current: the live dashboard asks for its roll now, naming the changes and the newest; anywhere else the hover's facts and how to take them, on one line in the owner's lowercase.
-export const updateMessage = (update: Update | null | undefined, now: Date): string | null => {
-  if (!update || update.behind < 1) return null
-  const changes = `${update.behind} new ${update.behind === 1 ? "change" : "changes"} on ${update.upstream}, newest "${update.newest.title}"`
-  if (update.live) return `update the dashboard now: ${changes}`
-  const hint = updateHint(update)
-  return `update available: ${changes} ${relativeTime(update.newest.at, now)}. ${hint[0]?.toLowerCase()}${hint.slice(1)}.`
-}

@@ -10306,6 +10306,7 @@ var GUARD_WORDS = [
 
 // packages/settings/src/items.ts
 var ATTACHMENT_LIMIT = 50 * 1024 * 1024;
+var UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 // packages/settings/src/jobs.ts
 var jobSchema = strictObject({
@@ -10700,6 +10701,14 @@ var localModelSettings = defineSettings({
     default: "",
     description: "The model the peer keeps up, such as M for the Dashboard's chat; empty, the default, keeps none. Another model loads there on request, and this one comes back after localModels.idleMinutes.",
     schema: union([literal(""), folder2])
+  }
+});
+// packages/settings/src/machine.ts
+var machineSettings = defineSettings({
+  "machine.role": {
+    default: {},
+    description: "Each machine's role by its short hostname (hostname -s): peer for one that works for the main machine, where playground doctor reads the tools and jobs it has no use for as not needed; one not named here is factory.",
+    schema: record(string2().regex(/^[A-Za-z0-9][A-Za-z0-9-]*$/, "a machine's short hostname"), _enum(["factory", "peer"]))
   }
 });
 // packages/settings/src/owner.ts
@@ -13080,7 +13089,7 @@ var policy2 = (repos) => ({
   hosts: false,
   place: "an extension repository",
   what: "a write to an extension repository",
-  why: `The sync renders each extension repository's main into every session's store. A session commits in its clone on a branch other than the default, as a git commit call of its own, pushes that branch by its remote and refspec (git push origin HEAD:<branch>), opens a pull request, and lands it with bun run ext:merge <owner>/<repo> <n> at the review's 5/5. For anything else: ${OWNER_ROUTE}`
+  why: `The sync renders each extension repository's main into every session's store. A session commits in its clone on a branch other than the default, as a git commit call of its own, pushes that branch by its remote and refspec (git push origin HEAD:<branch>), opens a pull request, and lands it with bun run ext:merge <owner>/<repo> <n> at the review's 5/5, with the owner's yes on a change the owner alone accepts. For anything else: ${OWNER_ROUTE}`
 });
 async function check(raw, environment = process.env, budget = 8000) {
   const data = dataDir(environment);

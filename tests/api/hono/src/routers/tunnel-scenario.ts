@@ -78,10 +78,12 @@ const banned = async (signIn: () => Promise<Response>) => {
   await sql`update "user" set banned = true`
   const response = await signIn()
   await sql`update "user" set banned = false`
+  const { error } = (await response.json().catch(() => ({}))) as { error?: { code: string } }
   return {
+    code: error?.code,
     cookies: tokens(response),
-    refused: response.status >= 400,
     sessions: (await sessions()) - before,
+    status: response.status,
   }
 }
 
