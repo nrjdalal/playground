@@ -111,7 +111,7 @@ The repo is public: write every file in it by the Commits section's people rule,
 - ALWAYS: Keep app copy generic, so anyone can run the app: the app speaks to the signed-in owner as you and names no person, and an org-specific value (a GitHub org, a Linear team, a Slack channel, the dispatcher's name, a path) comes from config with a sensible default, while the skills stay the owner's own.
 - A new worktree takes a full `bun install` through run-slot, worktrees are removed one at a time, and one review worktree is kept across a PR's rounds ([scripts/README.md](./scripts/README.md#a-worktrees-node_modules), the cold-cache clone included).
 - Every worktree of a checkout shares one `git stash` list, so a pop can take another worker's entry: set work aside with a commit, and take a before-shot from a separate worktree on `origin/canary`.
-- Commit before a red-first swap, a chain stopping if it fails (`git commit ... || exit 1`), and restore with `git checkout HEAD -- <file>` ([.agents/testing.md](./.agents/testing.md#traps)); squash by the `gh-commit` skill's Notes.
+- Commit before a red-first swap, start the swap only after the commit exits 0, since a swap over uncommitted edits loses them, and restore with `git checkout HEAD -- <file>` ([.agents/testing.md](./.agents/testing.md#traps)); squash by the `gh-commit` skill's Notes.
 - When the owner asks to see a message draft (a chat message or a reply), post it to the Inbox as a `draft`, in to-inbox's shape.
 - When the owner asks to see a file's draft, a tree or a restructure, show it in chat and change no file until told to apply it.
 - Run inscope as `npx -y inscope@0.18.0 <command>`; it is not on `PATH`.

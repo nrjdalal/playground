@@ -25,6 +25,7 @@ A PR whose diff changes docs alone takes ui-verify's docs-only shortcut, in its 
 - The factory Mac's ffmpeg (9.1) lists no `drawtext` in `ffmpeg -filters` (measured on 11 Dec), so put captions in the PR comment beside the video rather than burned into a joined one.
 
 Run one plain command per call, with absolute paths and `git -C`, and no `cd`, `rm` or `sh -c` wrapper, under the factory's **signal** rule and **slots** for every heavy run; a dev stack starts as a plain background task (steps 2 and 3).
+A refusal by any guard, a hook of ours or Claude Code's own check, reaches your lead at once. When its message names a form that passes, use exactly that form; when it names none, stop and wait for your lead's answer, since a refused command moved into a file, another tool or another session is the same command.
 Run `ask`, and every script that writes a stack's database, as `bun --cwd=<that stack's worktree> run <script>`, since the Bash tool keeps a `cd` from one call into the next and a plain `bun run` then writes the other worktree's database: one drive posted its first three items into the before stack's.
 In a GitHub comment, write "lifted" or "ended" for a hold or a lock let go, since `no-release-comment` refuses its word in every sense, not only for a publish step.
 Open agent-browser in a session of your own, `--session <your name>` on every command, and close that session by name, `agent-browser --session <your name> close`, since a bare `close` is refused and the default session is every session's.
