@@ -231,7 +231,11 @@ export function workerOf(name: string, linked?: string): string | undefined {
 }
 
 // A worker on a next branch whose PR is not yet open holds a merged pr of another branch, so its row is not finished.
-async function nextBranch(input: CollectInput, name: string, merged?: string): Promise<boolean> {
+export async function onNextBranch(
+  input: CollectInput,
+  name: string,
+  merged?: string,
+): Promise<boolean> {
   const branch = input.roster[name]?.branch
   if (!branch || branch === merged) return false
   return Boolean(await input.branchUnmerged?.(name, branch))
@@ -324,7 +328,7 @@ export async function collect(input: CollectInput): Promise<Row[]> {
         if (checker) why.push(`checker-pr-done (${how})`)
         else if (how === "closed")
           why.push(`worker-pr-closed (closed${donePr ? ` #${donePr}` : ""})`)
-        else if (status !== "shell" && !(await nextBranch(input, name, states[newest!]?.ref)))
+        else if (status !== "shell" && !(await onNextBranch(input, name, states[newest!]?.ref)))
           why.push("worker-prs-done (merged)")
       } else if (
         checker &&
@@ -536,16 +540,19 @@ async function originRepo(cwd: string): Promise<string | null> {
   return m ? `${m[1]}/${m[2]}` : null
 }
 
-// A branch that exists here, local or on origin, with no merged PR: one the reads cannot tell about counts as unmerged, so a worker is never ended on a failed read.
+// A branch with no merged PR, unless a checkout of the row's repo says it exists neither here nor on origin: whatever the reads cannot tell about counts as unmerged, so a worker is never ended on a failed read.
 export async function branchUnmergedLive(
-  cwd: string,
-  repo: string,
+  cwd: string | undefined,
+  repo: string | null,
   branch: string,
   api: (path: string) => Promise<unknown> = ghApi,
 ): Promise<boolean> {
-  const has = async (ref: string) => (await gitIn(cwd, ["rev-parse", "--verify", ref])) !== null
-  if (!(await has(`refs/heads/${branch}`)) && !(await has(`refs/remotes/origin/${branch}`)))
-    return false
+  if (!repo) return true
+  if (cwd && (await originRepo(cwd))?.toLowerCase() === repo.toLowerCase()) {
+    const has = async (ref: string) => (await gitIn(cwd, ["rev-parse", "--verify", ref])) !== null
+    if (!(await has(`refs/heads/${branch}`)) && !(await has(`refs/remotes/origin/${branch}`)))
+      return false
+  }
   const owner = repo.split("/")[0]
   const prs = await api(`repos/${repo}/pulls?head=${owner}:${branch}&state=all`)
   return !Array.isArray(prs) || !(prs as { merged_at?: string | null }[]).some((p) => p.merged_at)
@@ -591,7 +598,11 @@ export async function linkedPrsLive(sessionId: string, projectsDir: string): Pro
 }
 
 // The live machine's inputs: Claude's registry, the roster, the resume records, each herdr server's latest restore log, GitHub through the PR cache and the transcripts.
-export async function liveInput(hours: number, now: number): Promise<CollectInput> {
+export async function liveInput(
+  hours: number,
+  now: number,
+  api: (path: string) => Promise<unknown> = ghApi,
+): Promise<CollectInput> {
   const configDir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude")
   const lw = dataDirOf(process.env)
   const projectsDir = join(configDir, "projects")
@@ -602,7 +613,7 @@ export async function liveInput(hours: number, now: number): Promise<CollectInpu
     branchUnmerged: async (worker, branch) => {
       const cwd = sessions[worker]?.cwd
       const repo = roster[worker]?.repo ?? (cwd ? await originRepo(cwd) : null)
-      return Boolean(cwd && repo && (await branchUnmergedLive(cwd, repo, branch)))
+      return branchUnmergedLive(cwd, repo, branch, api)
     },
     hours,
     linkedPrs: (sessionId) => linkedPrsLive(sessionId, projectsDir),

@@ -9,6 +9,7 @@ import {
   collect,
   formatRow,
   formatTotal,
+  liveInput,
   type PrState,
   prStateLive,
   type RegistryEntry,
@@ -64,6 +65,7 @@ describe("branchUnmergedLive", () => {
     git("init", "-q")
     git("commit", "-q", "--allow-empty", "-m", "a")
     git("branch", "pg-2100-next")
+    git("remote", "add", "origin", "https://github.com/acme/app.git")
     return dir
   }
   const pulls = (merged: boolean) => async () => [
@@ -75,6 +77,43 @@ describe("branchUnmergedLive", () => {
     expect(await branchUnmergedLive(cwd, "acme/app", "pg-2100-next", pulls(false))).toBe(true)
     expect(await branchUnmergedLive(cwd, "acme/app", "pg-2100-next", pulls(true))).toBe(false)
     expect(await branchUnmergedLive(cwd, "acme/app", "pg-9-gone", pulls(false))).toBe(false)
+  })
+
+  test("a folder that is gone, not a checkout or of another repo says nothing about the branch", async () => {
+    for (const cwd of [undefined, join(emptyDir(), "gone"), emptyDir(), repo()]) {
+      const other = cwd ? "acme/other" : "acme/app"
+      expect(await branchUnmergedLive(cwd, other, "pg-9-gone", pulls(false))).toBe(true)
+      expect(await branchUnmergedLive(cwd, other, "pg-9-gone", pulls(true))).toBe(false)
+    }
+    expect(await branchUnmergedLive(repo(), null, "pg-2100-next", pulls(true))).toBe(true)
+  })
+
+  test("liveInput reads the worker's session folder and roster row for it", async () => {
+    const cwd = repo()
+    const config = emptyDir()
+    const data = emptyDir()
+    await Bun.write(
+      join(config, "sessions", "1.json"),
+      JSON.stringify({ cwd, name: "q6dmtb-worker", pid: process.pid }),
+    )
+    await Bun.write(join(data, "roster.json"), JSON.stringify({ agents: [] }))
+    const env = { CLAUDE_CONFIG_DIR: config, PLAYGROUND_DATA_DIR: data }
+    const before = Object.keys(env).map((k) => [k, process.env[k]] as const)
+    Object.assign(process.env, env)
+    try {
+      const asked: string[] = []
+      const { branchUnmerged } = await liveInput(1, NOW, async (path) => {
+        asked.push(path)
+        return []
+      })
+      expect(await branchUnmerged!("q6dmtb-worker", "pg-2100-next")).toBe(true)
+      expect(asked).toEqual(["repos/acme/app/pulls?head=acme:pg-2100-next&state=all"])
+    } finally {
+      for (const [k, v] of before) {
+        if (v === undefined) delete process.env[k]
+        else process.env[k] = v
+      }
+    }
   })
 
   test("an unreadable PR list keeps the branch unmerged", async () => {
