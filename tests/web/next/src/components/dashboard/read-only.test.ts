@@ -104,7 +104,7 @@ describe("the hosted dashboard writes only what a paired key signs", () => {
   test("every other write button on the dashboard stands down on the hosted build", async () => {
     const writes: [string, string][] = [
       ["app-sidebar.tsx", "i === 0 && !muted && !config.hosted ? ("],
-      ["app-sidebar.tsx", "!message || config.hosted) return null"],
+      ["app-sidebar.tsx", "!hover || config.hosted) return null"],
       ["app-sidebar.tsx", "menu={\n          !config.hosted && (\n            <ContextMenuItem"],
       ["app-sidebar.tsx", ") : muted || config.hosted ? ("],
       ["app-sidebar.tsx", "{!config.hosted && (\n                <DropdownMenu>"],
