@@ -20189,7 +20189,7 @@ var GITHUB_URL2 = /^(?:https:\/\/github\.com\/|git@github\.com:)[\w.-]+\/[\w.-]+
 var unread4 = (what, again = "It reads again on the first call once the github rule's poll interval (github.pollMinutes, 5 minutes by default) has passed since the failed read.") => `GitHub did not answer for ${what}, so the hook counts the PR as an outside author's until a read of it succeeds. ${again}`;
 var READ_INSTEAD = "Read the PR instead: the Read, Grep and Glob tools, gh pr diff, git diff and git show <rev> in the clone, and move a clone with no node_modules (a fresh one, never an installed one, whose git hooks would run) with git fetch and git checkout --detach. Score on the PR's own GitHub checks, and say in the verdict that its code was read, not run.";
 var REASONS = {
-  foreign: `it serves the gh account's own PR, but a commit on it is one GitHub attributes to another login, whose tests, scripts and installs would run that login's code on this machine. ${READ_INSTEAD}`,
+  foreign: `it serves the gh account's own PR, but a commit on it is one GitHub attributes to another login or to none, whose tests, scripts and installs would run that login's code on this machine. ${READ_INSTEAD}`,
   none: "its roster row names no PR, so the hook cannot rule out an outside author's code. A row written before spawn.sh required a checker's --pr <pull url> has none; its worker or lead names the PR it serves from the main checkout: bun scripts/roster.ts set <this session's name> pr=<pull url>. An extension item's reviewer has no PR and stays in read mode: read each revision with playground ext show <scope> <kind> <key> --rev <sha> piped into jq (.content.files, .content.body), and say in the verdict that the item was read, not run.",
   outside: `it serves an outside author's PR, whose tests, scripts and installs run that author's code on this machine. ${READ_INSTEAD}`
 };
@@ -20448,7 +20448,7 @@ async function readMode(sessionId, lookup) {
       return unread4(`${repo}#${number}'s head through git ls-remote`, "It reads the head again on the next call.");
     const commits = await lookup.commits(repo, number, head);
     if (!commits)
-      return unread4(`${repo}#${number}'s commits at its head, or listed 250, the most it lists`);
+      return unread4(`${repo}#${number}'s commits at its head (the read failed, the list holds 250 commits, the most GitHub lists, or it does not end at that head)`);
     const own = ({ author, committer }) => ours(author) && (ours(committer) || committer === "web-flow");
     if (!commits.every(own))
       return REASONS.foreign;
