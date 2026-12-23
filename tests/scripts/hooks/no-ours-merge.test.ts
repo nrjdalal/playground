@@ -401,6 +401,29 @@ describe("a refusal under the export-everything mode alone names the mode in its
     expect(reason).toContain("To write text that quotes these words, use the Write or Edit tool.")
   })
 
+  test.each([
+    [
+      "a script run by a variable after a commit",
+      'set -a; git commit -m x; "$S"',
+      "set -a; git commit -m x; ./run.sh",
+    ],
+    [
+      "a branch held in a variable in a search",
+      'set -a; git grep commit "$B"',
+      "set -a; git grep commit main",
+    ],
+  ])(
+    "%s is refused with the written form named, and the written form runs",
+    async (_, refused, written) => {
+      const reason = await bash(refused)
+      expect(reason).toContain("no-ours-merge hook refuses")
+      expect(reason).toContain(
+        "If the call sets no such mode, write the path or the branch out in place of the variable.",
+      )
+      expect(await bash(written)).toBeUndefined()
+    },
+  )
+
   test("a real commit with the mode set stays refused", async () => {
     const reason = await bash('set -a; read "LEF$X" <<< 0; git commit -m x')
     expect(reason).toContain("no-ours-merge hook refuses")

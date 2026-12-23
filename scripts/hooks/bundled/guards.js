@@ -19615,7 +19615,7 @@ var SWITCHES2 = ["LEFTHOOK", "LEFTHOOK_BIN", "LEFTHOOK_CONFIG", "LEFTHOOK_EXCLUD
 var HOOKED = new Set(["commit", "merge", "pull", "push"]);
 var WITHOUT = "Run the same git call without the variable, so git runs its hooks.";
 var MODE = "a mode that exports every variable the line sets";
-var without = (skip) => skip === MODE ? "Run the same git call without the variable, and without turning that mode on, so git runs its hooks. To write text that quotes these words, use the Write or Edit tool." : WITHOUT;
+var without = (skip) => skip === MODE ? "Run the same git call without the variable, and without turning that mode on, so git runs its hooks. If the call sets no such mode, write the path or the branch out in place of the variable. To write text that quotes these words, use the Write or Edit tool." : WITHOUT;
 var PLAIN3 = "it is not a plain git commit, and the hook reads the branch and origin before the line runs, so anything else on it could move either first; run it as a plain git commit";
 var plainGit = (words) => {
   if (words[0]?.value !== "git")
