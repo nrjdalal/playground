@@ -26,7 +26,7 @@ Sessions run in bypass-permissions mode, yet some commands still prompt (`rm`, a
    the factory's `no-raw-spawn` hook refuses every cmux call but its help or version, a `claude --resume` or `--continue`, and every herdr call but its reads (`get`, `list`, `read`, `agent wait`, `pane wait-output` and the like)
    and a scratch world's of the session's own ([scripts/README.md](../../../../scripts/README.md#spawnsh)),
    naming the script; type every program by its literal name, since one held in a variable (`$V integration add`) reads as herdr when a herdr command group follows it.
-   A lead starting a checker runs `roster.ts assign <checker> "Review: <its worker's title>" <task> worker=<live worker> pr=<n>` (`Test: ` for a tester) before spawn.sh, since spawn.sh writes `worker=` only for a worker's column and roster.ts refuses a checker's PR with no live worker (step 4).
+   A lead starting a checker runs `roster.ts assign <checker> "Review: <its worker's title>" <task> worker=<live worker> pr=<PR url>` (`Test: ` for a tester) before spawn.sh, since spawn.sh writes `worker=` only for a worker's column and roster.ts refuses a checker's PR with no live worker (step 4).
    A column start names its spawner's pane as `$HERDR_PANE_ID`, which herdr sets in every pane's shell.
    `--account` takes the login's full email, never its domain alone, since one domain can match two logins, and a brief template's start resolves it into `$acct` in the start script ([SPAWN.md](SPAWN.md#--account)).
    A worker that only reads (research, a fetch, an investigation) starts with `--reads-only` ([SPAWN.md](SPAWN.md#capacity-gate) holds the gate it passes), and its brief bars every run-slot run (a build, a suite, a type check, an install), since its start took no room.
@@ -123,7 +123,7 @@ Sessions run in bypass-permissions mode, yet some commands still prompt (`rm`, a
    A rule that changes while a checker is live goes to it at once from its worker's lead by `SendMessage`, as an addition to its brief, since a checker that never heard of the change scores it as a finding (12 Oct).
 4. Record the start by [ROSTER.md](ROSTER.md)'s start rows (a session respawned after a restore, by the respawned-session row, which keeps the entry's work).
    A worker that spawned a checker or a probe sends the Builder its name, and adds `pr=<its PR's URL>` to a checker's entry beside the `worker=` spawn.sh wrote, which the Dashboard nests it under its worker by.
-   A checker's next PR goes on its row with `roster.ts assign <checker> <title> <task> worker=<live worker> pr=<n>` whenever its row's `worker` is unset or ended, since the checker reaper ends a checker whose worker has gone (`checker-worker-gone`).
+   A checker's next PR goes on its row with `roster.ts assign <checker> <title> <task> worker=<live worker> pr=<PR url>` whenever its row's `worker` is unset or ended, since the checker reaper ends a checker whose worker has gone (`checker-worker-gone`).
    roster.ts refuses `prs+=`, `prs=` or a new `pr` on such a row, spawn.sh's restart of an ended checker included, naming that assign.
    A checker whose worker has ended reports to that worker's lead by its kind, as playbook's Chain says ([SKILL.md](SKILL.md#chain)).
 
