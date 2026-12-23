@@ -2038,7 +2038,9 @@ export async function editItem(
     .update(inboxItem)
     .set({
       // the edit gives the files new ids, so a yes kept by ids is kept again by their bytes
-      ...(rekept && { answer: { ...item.answer!, words: approvedWords(item) } }),
+      ...(rekept && {
+        answer: sql`${inboxItem.answer} || jsonb_build_object('words', ${approvedWords(item)}::text)`,
+      }),
       // an edit answers his reply, so the card waits on him again
       ...(choiceOf(item) === "replied" && { answer: null }),
       ...(reopens && {
