@@ -2965,7 +2965,7 @@ test.each<[string, (tree: string) => InboxItem | string, string]>([
       const item = decisionOf(tree)
       return { ...item, answer: { ...item.answer, at: "2026-11-18T00:00:00.000Z" } }
     },
-    "is newer than",
+    "was made after",
   ],
   [
     "a yes with no time",
@@ -2973,7 +2973,7 @@ test.each<[string, (tree: string) => InboxItem | string, string]>([
       const item = decisionOf(tree)
       return { ...item, answer: { ...item.answer, at: undefined } }
     },
-    "is newer than",
+    "was made after",
   ],
   ["an Inbox that does not read", () => "playground ask get exited 1", "did not read"],
 ])("runRm --card refuses %s, and the path stays", async (_, item, said) => {
@@ -3118,7 +3118,7 @@ test.each<[string, string, string, number, string]>([
     "spark-b:/m/x.gguf",
     "7 99999999999999 /m/x.gguf",
     0,
-    "is newer than",
+    "something in spark-b:/m/x.gguf changed after",
   ],
   [
     "a shard the what leaves out",

@@ -758,7 +758,10 @@ async function decisionBytes(
   if (other) return `${at} does not name ${word(other.path)}, a shard of the same set`
   const since = Date.parse(item.answer?.at ?? "")
   const newer = files.find((file) => !(file.newest <= since))
-  if (newer) return `${word(newer.path)} is newer than ${at}'s yes: post a new card`
+  if (newer)
+    return args.peer === undefined
+      ? `${newer.path} was made after ${at}'s yes: post a new card`
+      : `something in ${word(newer.path)} changed after ${at}'s yes: post a new card`
   return files.reduce((sum, file) => sum + file.bytes, 0)
 }
 

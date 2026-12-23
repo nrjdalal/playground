@@ -103,7 +103,7 @@ test("runRmPeer --bytes prints each file a weights path names with its size and 
   expect([...shards, note].every((path) => existsSync(path))).toBe(true)
 })
 
-// Each case changes one file of a repo a moment after the yes, which must read older than the newest time printed.
+// Each case changes one file of a repo a moment after the yes, which must read older than the newest time printed; the yes is a file's change time, since CLOCK_AHEAD_DAYS moves Date.now() and not the disk's clock.
 test.each<[string, (file: string) => void]>([
   ["a new file in an old folder", (old) => writeFileSync(join(old, "..", "new.gguf"), "x")],
   [
@@ -129,10 +129,9 @@ test.each<[string, (file: string) => void]>([
     }
     return Number(line.split(" ")[1])
   }
-  await Bun.sleep(5)
-  const yes = Date.now()
+  const yes = Math.ceil(statSync(file(join(m.home, "yes"), "x")).ctimeMs)
   expect(await newest()).toBeLessThanOrEqual(yes)
-  await Bun.sleep(5)
+  await Bun.sleep(20)
   change(old)
   expect(await newest()).toBeGreaterThan(yes)
 })
