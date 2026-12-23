@@ -1028,12 +1028,12 @@ function judgeCurl(args: Word[], factory: string): string | undefined {
   const call = unread ? "curl call, whose method it cannot read," : `curl ${method} call`
   const globs = !has("-g", "--globoff")
   for (const url of curlUrls(flags, positionals)) {
-    const host = /^(?:https?:\/\/)?(?:[^/@]*@)?api\.github\.com\.?(?::\d+)?(.*)$/i.exec(url.value)
+    const host = /^(?:https?:\/\/)?(?:[^/@]*@)?api\.github\.com\.?(?::\d*)?(.*)$/i.exec(url.value)
     if (!host) continue
     const raw = host[1] ?? ""
-    // a rest before the path that is not built at run time names another host, such as api.github.com.example.com
+    // a rest before the path that is not built at run time names another host, such as api.github.com.example.com, unless it opens with a glob curl expands
     const rest = /^[^/?#]*/.exec(raw)![0]
-    if (rest && !marked(rest)) continue
+    if (rest && !marked(rest) && !(globs && /^[{[]/.test(rest))) continue
     const glob = globs && /[{}[\]]/.test(raw)
     if (marked(raw) || glob)
       return `no-protected-push hook refuses this ${call}: its path ${glob ? "on GitHub's API holds a glob curl expands" : "or port on GitHub's API is built at run time"}, so it may write a repository other than the factory's through the contents or git-data API, whose commits GitHub writes under the token account's email and signs with no key of the owner's. ${CONTENTS_FIX}`
