@@ -159,6 +159,12 @@ var CARVE_OUTS = {
     files: 1,
     folder: "previews",
     name: /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}\.(?:html|pdf|txt)$/
+  },
+  "wa-media": {
+    bytes: LIMITS.bytes,
+    files: 1,
+    folder: "wa/media",
+    name: /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-[0-9a-f]{8}\.[a-z0-9]{1,8}(?:\.wav)?$/
   }
 };
 
@@ -8983,13 +8989,13 @@ var FAMILIES2 = {
 var FAMILY2 = /^(bun|deno|node|nodejs|perl|python|ruby)[\d.]*$/;
 var PATHLIKE = /[^\s'"`()[\]{},;:=<>|&$*?!]+/g;
 var fileWords = (words) => words.filter((w) => w.includes("/") || w.endsWith(".md"));
-var STARTS = /\b(?:eval|exec\w*|fork|popen|spawn\w*|system)\s*\(|\bDeno\.(?:Command|run)\b|subprocess|\$`|\$\{[^}]*`/i;
+var STARTS = /\b(?:eval|exec\w*|fork|popen|spawn\w*|system)\s*\(|subprocess|\$`|\$\{[^}]*`/i;
 var CHANGES = /appendFile|\bch(?:mod|own)|copy|\bcp|\.create(?:Sync)?\s*\(|\bdelete\b|inplace|link|mkdir|\bmove|O_(?:APPEND|CREAT|RDWR|TRUNC|WRONLY)|\bos\.replace|\bremove\b|rename|\.replace\s*\([^,()]*\)|\brm|\btouch\b|trunc|urlretrieve|utime|(?<!std(?:err|out)\.)write|\bopen(?:Sync)?\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\)){0,300}?["'](?:[wax][bt+]*|r[bt]*\+[bt]*)["']/i;
 var STRINGS = {
   js: /(?<=(?:^|[(,=:[!&|?{};])\s*)\/(?![*/])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n[])+\/|(["'])((?:\\[\s\S]|(?!\1)[^\\\n])*)\1|(`)((?:\\[\s\S]|[^\\`])*)`/g,
   python: /("""|''')([\s\S]*?)\1|(["'])((?:\\[\s\S]|(?!\3)[^\\\n])*)\3/g
 };
-var READ_CALL = /\b(Bun\.file|open|Path|readFile(?:Sync)?|readTextFile(?:Sync)?)\(\s*((?:[\w.]+\(\s*){0,3})[rR]?$/;
+var READ_CALL = /\b(open|Bun\.file|Path|readFile(?:Sync)?|readTextFile(?:Sync)?)\(\s*((?:[\w.]+\(\s*){0,3})[rR]?$/;
 var OPEN_READS = /^\s*(?:,\s*["']r[bt]?["']\s*)?(?:,\s*encoding\s*=\s*["'][\w-]+["']\s*)?\)(?!\s*\.\s*write)/;
 var FILE_READS = /^\s*\)\s*\.(?:exists|json|read_\w+|size|text)\b/;
 function onlyRead(before, after) {

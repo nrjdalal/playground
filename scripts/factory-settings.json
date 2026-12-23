@@ -327,5 +327,7 @@
     ]
   },
   "promptSuggestionEnabled": false,
-  "skipDangerousModePermissionPrompt": true
+  "skipDangerousModePermissionPrompt": true,
+  "syncClaudeAiPlugins": false,
+  "syncClaudeAiSkills": false
 }

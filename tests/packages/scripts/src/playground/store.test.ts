@@ -193,6 +193,53 @@ describe("playground ext", () => {
     expect(JSON.parse(scored.out.split("\n").slice(3, -1).join("\n")).preview.rev).toBe(rev)
   })
 
+  // an ops job runs the accepted copy in place, so what stands there is what runs
+  describe("a new revision over an accepted script", () => {
+    const revised = async (name: string) => {
+      const at = folder(name)
+      const from = join(scratch, `${name}-from`)
+      const live = () =>
+        readFileSync(join(scopeDir(at, "tester"), "scripts/watch/watch.ts"), "utf8")
+      const put = async (text: string) => {
+        mkdirSync(from, { recursive: true })
+        writeFileSync(join(from, "watch.ts"), text)
+        const words = ["put", "tester", "script", "watch", from, "--reason", "r"]
+        const { out } = await ext(at, words, "", "worker", "a-worker")
+        return (JSON.parse(out) as { rev: string }).rev
+      }
+      const judge = (verb: string, rev: string, ...score: string[]) =>
+        ext(
+          at,
+          [verb, "tester", "script", "watch", rev, ...score, "--reason", "r"],
+          "",
+          verb === "score" ? "reviewer" : undefined,
+          verb === "score" ? "b-reviewer" : undefined,
+        )
+      expect((await judge("accept", await put("one\n"))).code).toBe(0)
+      expect(live()).toBe("one\n")
+      return { judge, live, rev: await put("two\n") }
+    }
+
+    test("leaves the live folder as it was through a 4 and a 5, until the owner's accept", async () => {
+      const { judge, live, rev } = await revised("script-revised")
+      expect(live()).toBe("one\n")
+      for (const score of ["4", "5"]) {
+        expect((await judge("score", rev, score)).code).toBe(0)
+        expect(live()).toBe("one\n")
+      }
+      expect((await judge("accept", rev)).code).toBe(0)
+      expect(live()).toBe("two\n")
+    })
+
+    test("leaves the live folder at the accepted revision once rejected", async () => {
+      const { judge, live, rev } = await revised("script-rejected")
+      const rejected = await judge("reject", rev)
+      expect(rejected).toMatchObject({ code: 0, err: "" })
+      expect(rejected.out).toEndWith(" is rejected")
+      expect(live()).toBe("one\n")
+    })
+  })
+
   test("why keeps a score below 5 with its reason between the revision it scored and the next one, and a 5 that accepts, and lists no other item's commit", async () => {
     const at = folder("why-rounds")
     const put = async (key: string, text: string, reason: string) => {

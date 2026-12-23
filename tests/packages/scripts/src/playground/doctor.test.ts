@@ -51,7 +51,13 @@ describe("toolChecks", () => {
       () => true,
     )
     expect(checks.filter((c) => c.status !== "ok")).toEqual([])
-    expect(checks.map((c) => c.name)).toEqual([...REQUIRED, "uv", "whisper-cli", "gh login"])
+    expect(checks.map((c) => c.name)).toEqual([
+      ...REQUIRED,
+      "ffmpeg",
+      "uv",
+      "whisper-cli",
+      "gh login",
+    ])
     expect(missing(checks)).toBe(false)
   })
 
@@ -66,11 +72,12 @@ describe("toolChecks", () => {
     expect(missing(checks)).toBe(true)
   })
 
-  test("uv, whisper-cli and the gh login are optional", () => {
+  test("ffmpeg, uv, whisper-cli and the gh login are optional", () => {
     const checks = toolChecks(
-      (cmd) => cmd !== "uv" && cmd !== "whisper-cli",
+      (cmd) => cmd !== "ffmpeg" && cmd !== "uv" && cmd !== "whisper-cli",
       () => false,
     )
+    expect(checks.find((c) => c.name === "ffmpeg")!.status).toBe("optional")
     expect(checks.find((c) => c.name === "uv")!.status).toBe("optional")
     expect(checks.find((c) => c.name === "whisper-cli")!.status).toBe("optional")
     expect(missing(checks)).toBe(false)
@@ -109,10 +116,13 @@ describe("toolChecks", () => {
       "uv: missing; fix: curl -LsSf https://astral.sh/uv/install.sh | sh (the skills' tests)",
     )
     expect(fixes("linux").find((fix) => fix.startsWith("whisper-cli: "))).toContain("whisper.cpp")
+    expect(fixes("linux").find((fix) => fix.startsWith("ffmpeg: "))).toContain(
+      "sudo apt install ffmpeg",
+    )
     expect(fixes("linux").find((fix) => fix.startsWith("node: "))).toContain("20.9 or newer")
     expect(fixes("darwin")).toContain("uv: missing; fix: brew install uv (the skills' tests)")
     expect(fixes("darwin").find((fix) => fix.startsWith("whisper-cli: "))).toContain(
-      "brew install whisper-cpp ffmpeg",
+      "brew install whisper-cpp, and a model",
     )
   })
 
@@ -381,6 +391,7 @@ describe("doctor.ts --tools", () => {
     const checks = JSON.parse(out) as { name: string; status: string }[]
     expect(checks.filter((c) => c.status !== "ok").map((c) => c.name)).toEqual([
       "claude",
+      "ffmpeg",
       "uv",
       "whisper-cli",
       "gh login",

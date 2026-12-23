@@ -3,6 +3,7 @@ import { verdictsOf } from "@packages/config/verdicts"
 import { readReviewers, trustedAuthor } from "@packages/settings"
 
 import { dataDir } from "../../../env/src/data-dir"
+import { GH_LONG_MS, ghCall } from "../gh-read"
 import { factoryRepoOf } from "../playground/setting"
 
 export const QUERY = `query ($q: String!, $after: String) {
@@ -150,9 +151,8 @@ if (import.meta.main) {
   let seen = 0
   const prs = await readAll(async (after) => {
     const ask = () => {
-      const gh = Bun.spawnSync(
+      const gh = ghCall(
         [
-          "gh",
           "api",
           "graphql",
           "-f",
@@ -161,9 +161,9 @@ if (import.meta.main) {
           `q=${searchOf(repo, since, until ?? undefined)}`,
           ...(after ? ["-f", `after=${after}`] : []),
         ],
-        { stderr: "pipe", stdout: "pipe" },
+        { timeoutMs: GH_LONG_MS },
       )
-      return { stderr: gh.stderr.toString(), stdout: gh.stdout.toString() }
+      return { stderr: gh.stderr, stdout: gh.stdout.toString() }
     }
     const page = await pageOf(ask, after).catch((error: Error) => {
       console.error(error.message)
