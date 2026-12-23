@@ -2,14 +2,14 @@ import { join } from "node:path"
 
 import type { RecordEntry } from "../local-model/model"
 import { peerOf } from "../local-model/peer"
-import { PORTS, TUNNEL_OFFSET } from "../local-model/state"
+import { PORTS, TUNNEL_PORTS } from "../local-model/state"
 import { beat, CYCLE_SECONDS } from "../ops-tick/tick"
 
-// ops-model-tunnel: holds one ssh from this machine's loopback to the peer's model servers, each port in PORTS forwarded to TUNNEL_OFFSET more here, bound to 127.0.0.1 at both ends, so this machine's sessions and the Dashboard's chat reach the peer's model and nothing else on the network does. Nothing of it runs on the peer.
+// ops-model-tunnel: holds one ssh from this machine's loopback to the peer's model servers, each port in PORTS forwarded to its own in TUNNEL_PORTS here, bound to 127.0.0.1 at both ends, so this machine's sessions and the Dashboard's chat reach the peer's model and nothing else on the network does. Nothing of it runs on the peer.
 export const JOB = "ops-model-tunnel"
 
 // [port on this machine, port on the peer]
-export const FORWARDS = PORTS.map((port) => [port + TUNNEL_OFFSET, port] as const)
+export const FORWARDS = PORTS.map((port, at) => [TUNNEL_PORTS[at]!, port] as const)
 
 // Pure: ssh's argv: no remote command, the key alone and no prompt, every forward on loopback at both ends; a forward that cannot bind ends ssh, so the job says why. -F none keeps the user's own ssh config out of it.
 export const tunnelArgv = (key: string, target: string): string[] => [

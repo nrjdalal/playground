@@ -1,7 +1,12 @@
 "use client"
 
 import type { Agent, DashboardFrame, Entry, Worker } from "@api/hono"
-import { isEndedStatus, kindOfName, setSessionNames } from "@packages/config/kinds"
+import {
+  isEndedStatus,
+  kindOfName,
+  managerKindOfName,
+  setSessionNames,
+} from "@packages/config/kinds"
 import { replaceEqualDeep } from "@tanstack/react-query"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
@@ -500,6 +505,12 @@ export const dispatcherOf = (
   workers: Worker[] | null,
   primary: string | null = null,
 ): Worker | null => workers?.find((w) => isPrimary(w, primary)) ?? null
+
+// The live Ops manager's session, found by its kind, never by a name written here.
+export const opsOf = (workers: Worker[] | null): Worker | null => {
+  const live = workers?.filter((w) => managerKindOfName(w.name) === "ops") ?? []
+  return live.length === 1 ? live[0]! : null
+}
 
 // Pure: the header's dispatcher slots, a list by role in the order the API names them (PLAYGROUND_DISPATCHER, then PLAYGROUND_DISPATCHER_SECONDARY), each the live session holding the role under that name, or none while it is down. The primary's slot is always kept; the second's only while its session is live or the roster lists it in a status that has not ended (rostered, the board's agents), so a machine that runs no second dispatcher, or ended it, shows no row for it.
 export const dispatchersOf = (
