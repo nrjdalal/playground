@@ -19,8 +19,7 @@ const chain = (...commands: string[]): Row[] =>
       i === commands.length - 1 ? 0 : commands[i + 1]!.startsWith("/sbin/init") ? 1 : SELF + i + 1,
   }))
 const WAITER = "bun --no-env-file /home/x/.bun/bin/playground alerts-wait builder"
-const above = (...commands: string[]) =>
-  sessionAbove(chain(WAITER, ...commands), SELF, commands[0]!.startsWith("/sbin/init") ? 1 : 101)
+const above = (...commands: string[]) => sessionAbove(chain(WAITER, ...commands), 101)
 
 describe("the session a command runs under (PG-4194)", () => {
   test("is the first process above it that is not a shell, past every wrapper", () => {
@@ -34,14 +33,17 @@ describe("the session a command runs under (PG-4194)", () => {
     expect(above("bash", "gnome-terminal-server", "/usr/lib/systemd/systemd --user")).toBe(102)
   })
 
-  test("is none once a reaper has taken the wait or its wrapper", () => {
-    expect(above("/sbin/init")).toBeUndefined()
-    expect(above("zsh -c x", "/sbin/init")).toBeUndefined()
-    expect(above("zsh -c x", "/usr/lib/systemd/systemd --user", "/sbin/init")).toBeUndefined()
+  test("is pid 1 in Claude Code's Linux sandbox or a container, whose pid view starts at its own first process", () => {
+    const rows = [
+      { command: WAITER, pid: 3, ppid: 2 },
+      { command: "zsh -c x", pid: 2, ppid: 1 },
+      { command: "apply-seccomp zsh -c x", pid: 1, ppid: 0 },
+    ]
+    expect(sessionAbove(rows, 2)).toBe(1)
   })
 
   test("is the parent where ps lists nothing", () => {
-    expect(sessionAbove([], SELF, 101)).toBe(101)
+    expect(sessionAbove([], 101)).toBe(101)
   })
 })
 
@@ -111,9 +113,12 @@ describe("whether that session has ended (PG-4194)", () => {
     expect(ended()).toBe(true)
   })
 
-  test("yes from the start for a wait already orphaned", () => {
-    const rows = () => [{ command: "sh -c x", pid: process.ppid, ppid: 1 }]
-    expect(sessionEnded(io({ rows }))()).toBe(true)
+  test("no in a sandbox, whose pid 1 stands for the live session", () => {
+    const rows = () => [
+      { command: "zsh -c x", pid: process.ppid, ppid: 1 },
+      { command: "apply-seccomp zsh -c x", pid: 1, ppid: 0 },
+    ]
+    expect(sessionEnded(io({ rows }))()).toBe(false)
   })
 })
 
@@ -124,13 +129,12 @@ describe("when a process started (PG-4194)", () => {
     else process.env.PLAYGROUND_PROC = proc
   })
 
-  test("is ps's own words where there is no /proc, as on macOS, the same at each read, and nothing for one that has gone", async () => {
+  test("is ps's own words where there is no /proc, as on macOS, the same at each read, and nothing for one that has gone", () => {
     process.env.PLAYGROUND_PROC = join(tmpdir(), "no-proc-here")
     const start = startOf(process.pid)
     expect(start).toMatch(/^[A-Z][a-z]{2} [A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d \d{4}$/)
     expect(startOf(process.pid)).toBe(start)
-    const gone = Bun.spawn(["true"])
-    await gone.exited
-    expect(startOf(gone.pid)).toBe("")
+    // above every system's pid limit, so no process ever holds it
+    expect(startOf(4194305)).toBe("")
   })
 })

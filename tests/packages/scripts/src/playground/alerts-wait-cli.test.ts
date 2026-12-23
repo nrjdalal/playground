@@ -101,6 +101,7 @@ describe("a waiter ends with the session that started it (PG-4194)", () => {
       },
       stdin: "pipe",
     })
+    children.push(session)
     while (!held() || held() === before) await Bun.sleep(5)
     const pid = Number(held())
     const gone = async (turns = 50) => {
