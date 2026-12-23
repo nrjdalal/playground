@@ -1266,6 +1266,24 @@ describe("unsavedLive: the worktrees a session used, read for unsaved work", () 
     expect(await Bun.file(join(old, "wip.txt")).text()).toBe("x\n")
   })
 
+  test("a make call that only goes on to read an old folder does not hold the checker", async () => {
+    const { checker, main, old, projects, reading } = oldFolder()
+    writeFileSync(join(old, "wip.txt"), "x\n")
+    for (const command of [
+      `git -C ${main} worktree add --detach .claude/worktrees/review-7 && ls ${old}`,
+      `git clone -q r .claude/worktrees/review-7\ngit -C ${old} status`,
+      `git clone -q r x | tail -1; git -C ${old} status`,
+      `grep -rn clone ${old}/scripts`,
+    ]) {
+      const use = { type: "tool_use", id: "1", name: "Bash", input: { command } }
+      writeFileSync(
+        join(projects, "-scratch", "sess-1.jsonl"),
+        `${JSON.stringify({ cwd: old, message: { content: [use] } })}\n`,
+      )
+      expect(await unsavedLive(checker, projects, reading(null))).toBeNull()
+    }
+  })
+
   test("a checker is still held by uncommitted work in its own clone, one named for its PR or one it made", async () => {
     const { checker, main, projects, reading } = oldFolder()
     for (const name of ["review-7", "review-r-7", "made-by-it"]) {

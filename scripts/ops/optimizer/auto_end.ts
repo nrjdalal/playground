@@ -401,10 +401,10 @@ const ownUrls = ({ pr, prs }: Pick<Target, "pr" | "prs">): string[] =>
 // A Bash call that may make a folder with git: a clone, a worktree add or a worktree move.
 const MAKES = /\b(?:clone|worktree)\b/
 
-// Whether a make call names a folder's .claude/worktrees path after its clone, add or move, however the rest of the path is written.
+// Whether one git clone, add or move in a make call names a folder's .claude/worktrees path, however the rest of the path is written.
 const namedByMake = (dir: string, command: string) =>
   new RegExp(
-    String.raw`\b(?:clone|worktree\s+(?:add|move))\b[\s\S]*\.claude/worktrees/${basename(dir).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\w-])`,
+    String.raw`\bgit\b(?:\\\n|[^\n;|&])*?\b(?:clone|worktree\s+(?:add|move))\b(?:\\\n|[^\n;|&])*\.claude/worktrees/${basename(dir).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\w-])`,
   ).test(command)
 
 type Part = {
@@ -496,7 +496,7 @@ const MAKE_TAKES = new Set([
 // The folder each git clone, worktree add and worktree move one command runs makes: clone's directory, else its repository's last part, worktree add's path and worktree move's new path, resolved against the folder it ran in and its -C, as the hooks' shell reader reads them, a variable set once on the line read through its value; one it cannot read is none.
 async function gitMade(command: string, cwd: string | undefined): Promise<string[]> {
   const out: string[] = []
-  const lexed = lex(command, {})
+  const lexed = lex(command)
   const steadyAt = steadyNames(namings(command), lexed.commands)
   const env: Env = {
     cwd,
