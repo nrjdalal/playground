@@ -1695,6 +1695,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   from `-b`, `--body`, `-F`, `--body-file`, `--input`, `-d` or a `body` field,
   since a body keeps the pr skill's template order, every measurement under `## Evidence`, whatever a brief says; its reason names that check, it refuses a body it cannot read with the literal-path recipe above, and it leaves an empty body to the body gate, and does not read the GitHub MCP's pull request tools, since its settings matcher does not name them, which a follow-up issue covers.
   On `gh pr create`, its alias `gh pr new` and `gh pr edit` it also refuses a body that lacks a `## TL;DR`, `## Summary`, `## Evidence`, `## Merge Danger` or `## Links` heading (`missingHeadings()` in `body.ts`), naming the ones it lacks and the pr skill; it does not read their order.
+  A release PR's body passes too: the headings `## TL;DR`, `## What ships` and `## Evidence`, in that order and no other, with no `--base` but `main`.
   An edit through an issue route is not read, so a pull request body set that way skips the check: the route cannot tell an issue from a pull request before it runs.
   A path it cannot read at all keeps the word check alone, since its variable could name a comments path.
   The owners it guards are its `release-owners` list, A to Z, read as [Guard lists](#guard-lists) says; core's `release-owners.json` names none, so a fresh clone guards no owner until one is added.

@@ -29,6 +29,8 @@ var TEMPLATE = [
   ["merge danger", "Merge Danger"],
   ["links", "Links"]
 ];
+var RELEASE = "tl;dr, what ships, evidence";
+var releaseBody = (body) => headingsOf(body.split(/\r?\n/).filter((line) => line.trim())).filter(Boolean).join(", ") === RELEASE;
 function missingHeadings(body) {
   const headings = headingsOf(body.split(/\r?\n/));
   return TEMPLATE.flatMap(([read, name]) => headings.includes(read) ? [] : [`## ${name}`]);
@@ -4607,7 +4609,9 @@ async function gh(args, cmd, env, local, xargs) {
     ...xargs && !xargs.replace ? [undefined] : []
   ];
   const target = decide(named.length > 0 ? named : implicitRepos(env, local));
-  return (PR_BODIES.has(key) ? order : judge)(`gh ${key}`, target, bodies.map((b) => viaXargs(b, xargs)), env);
+  const texts = bodies.map((b) => viaXargs(b, xargs));
+  const base = flags.findLast((f) => f.name === "-B" || f.name === "--base")?.value;
+  return PR_BODIES.has(key) ? order(`gh ${key}`, target, texts, env, base) : judge(`gh ${key}`, target, texts, env);
 }
 function altText(value) {
   const tail = Math.max(value.value.lastIndexOf(UNKNOWN), value.value.lastIndexOf(READ)) + 1;
@@ -4725,7 +4729,7 @@ async function judge(what, target, bodies, env, fix = READABLE) {
   }
 }
 var ORDER = "Start the body with `## TL;DR`, move every measurement, table and before/after under `## Evidence`, then run the command again.";
-async function order(what, target, bodies, env) {
+async function order(what, target, bodies, env, base) {
   if (!target.guarded)
     return;
   const texts = (await Promise.all(bodies.map((b) => resolveText(b, env)))).filter((t) => t.unknown || t.value.trim());
@@ -4738,7 +4742,8 @@ async function order(what, target, bodies, env) {
     return why("its body does not open with `## TL;DR`", ORDER);
   if (!/^gh pr (create|edit|new)$/.test(what))
     return;
-  const missing = texts.map((t) => missingHeadings(t.value)).find((m) => m.length > 0);
+  const release = (body) => (!base || base.value === "main") && releaseBody(body);
+  const missing = texts.map((t) => release(t.value) ? [] : missingHeadings(t.value)).find((m) => m.length > 0);
   if (missing)
     return why(`its body lacks ${new Intl.ListFormat("en").format(missing)}`, "Write the body by the pr skill's template (load the pr skill), then run the command again.");
 }

@@ -402,6 +402,21 @@ describe("a pull request body opened or edited with gh on a guarded owner's repo
     expect(reason).toContain("the pr skill")
   })
 
+  const SHIP = "## TL;DR\n\n- One fix.\n\n## What ships\n\n## Evidence\n"
+  test("a release pull request's own shape passes, into main or with no base named", async () => {
+    expect(await bash(`gh pr edit 12 -b '${SHIP}'`)).toBeUndefined()
+    expect(await bash(`gh pr create -t x --base main -b '${SHIP}'`)).toBeUndefined()
+  })
+
+  test.each([
+    ["into another base", `gh pr create -t x --base canary -b '${SHIP}'`],
+    ["with one release heading in a normal body", `gh pr edit 12 -b '${PARTIAL}## What ships\n'`],
+    ["out of order", `gh pr edit 12 -b '## TL;DR\n\n- x\n\n## Evidence\n## What ships\n'`],
+    ["with a heading more", `gh pr edit 12 -b '${SHIP}## Links\n'`],
+  ])("a release shape %s is refused", async (_, command) => {
+    expect(await bash(command)).toContain("its body lacks")
+  })
+
   test("the same body on another owner's repo passes", async () => {
     expect(await bash(`gh pr create -R acme-labs/demo -t x --body '${PARTIAL}'`)).toBeUndefined()
   })

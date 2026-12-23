@@ -36,6 +36,15 @@ const TEMPLATE = [
   ["links", "Links"],
 ] as const
 
+// A release PR's own shape, the release skill's: these headings, in this order, and no other
+const RELEASE = "tl;dr, what ships, evidence"
+
+// Pure: whether a PR body has a release PR's shape.
+export const releaseBody = (body: string): boolean =>
+  headingsOf(body.split(/\r?\n/).filter((line) => line.trim()))
+    .filter(Boolean)
+    .join(", ") === RELEASE
+
 // Pure: the template headings a PR body lacks, as the pr skill writes them.
 export function missingHeadings(body: string): string[] {
   const headings = headingsOf(body.split(/\r?\n/))
