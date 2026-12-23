@@ -1,6 +1,6 @@
-# A ZeroStarter stack for a tester
+# A ZeroStarter stack for a tester or worker
 
-Reference for a tester driving a ZeroStarter PR: how its stack starts on 127.0.0.1 alone, how the check reads it, and how it stops.
+Reference for a tester or worker driving a ZeroStarter PR: how its stack starts on 127.0.0.1 alone, how the check reads it, and how it stops.
 `new-tester.md` holds the two start lines and the check's call; this file holds the rest.
 
 ## Start
