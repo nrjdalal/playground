@@ -18,18 +18,35 @@ type Reply = {
   pages?: unknown[]
   path: string
   status?: string
+  stderr?: string
 }
 
 const pr = (sha: string, mergeable: boolean | null = true, state = "open"): Reply => ({
   body: { base: "canary", mergeable, sha, state },
   path: `repos/${REPO}/pulls/7`,
 })
-const runs = (sha: string, ...checks: [string, string, string | null, number][]): Reply => ({
-  body: checks.map(([name, status, conclusion, id]) => ({ conclusion, id, name, status })),
+const runs = (
+  sha: string,
+  ...checks: [string, string, string | null, number, number?][]
+): Reply => ({
+  body: checks.map(([name, status, conclusion, id, suite = -id]) => ({
+    conclusion,
+    id,
+    name,
+    status,
+    suite,
+  })),
   path: `repos/${REPO}/commits/${sha}/check-runs?per_page=100`,
 })
-const workflows = (sha: string, ...list: [string, string, number][]): Reply => ({
-  body: list.map(([name, status, id]) => ({ id, name, status })),
+const workflows = (sha: string, ...list: [string, string, number, string?, number?][]): Reply => ({
+  body: list.map(([name, status, id, started, suite = id]) => ({
+    id,
+    name,
+    started,
+    status,
+    suite,
+    workflow: name,
+  })),
   path: `repos/${REPO}/actions/runs?head_sha=${sha}&per_page=100`,
 })
 // the repo's workflows, read once at the first missing check, a page per list, each page holding the total GitHub counts; a name alone is an active workflow whose file is <name>.yml
@@ -53,6 +70,12 @@ const atBase = (...names: string[]): Reply => ({
   body: names.map((name) => `.github/workflows/${name}.yml`),
   path: BASE,
 })
+const RULES = `repos/${REPO}/rules/branches/canary`
+// the required status checks the base branch rule names; a reply list with no such read stands for a repo with no rule
+const rules = (...checks: string[]): Reply => ({ body: checks, path: RULES })
+const PROTECTED = `repos/${REPO}/branches/canary`
+// the checks classic branch protection names; a reply list with no such read stands for an unprotected base
+const protection = (...checks: string[]): Reply => ({ body: checks, path: PROTECTED })
 const BOTH = ["auto-check-build", "auto-test"]
 const limited = (path: string, reset: number): Reply => ({
   headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(reset) },
@@ -63,6 +86,11 @@ const limited = (path: string, reset: number): Reply => ({
 const fakeGh = (replies: Reply[]) => {
   const left = [...replies]
   return (args: string[]) => {
+    // an unlisted read of the rules or of the head's workflow runs answers empty
+    const unlisted =
+      args[2] === RULES || args[2] === PROTECTED || args[2]!.includes("/actions/runs?")
+    if (unlisted && left[0]?.path !== args[2])
+      return { code: 0, stderr: "", stdout: "HTTP/2.0 200 OK\n\n[]" }
     const next = left.shift()
     if (!next) throw new Error(`no reply left for ${args.join(" ")}`)
     expect(args.slice(0, 3)).toEqual(["api", "-i", next.path])
@@ -76,7 +104,11 @@ const fakeGh = (replies: Reply[]) => {
         stdout: next.pages.map((page) => `${head}\n\n${JSON.stringify(page)}\n`).join(""),
       }
     if (next.body === undefined)
-      return { code: 1, stderr: "gh: API rate limit exceeded", stdout: `${head}\n\n{}` }
+      return {
+        code: 1,
+        stderr: next.stderr ?? "gh: API rate limit exceeded",
+        stdout: `${head}\n\n{}`,
+      }
     return { code: 0, stderr: "", stdout: `${head}\n\n${JSON.stringify(next.body)}` }
   }
 }
@@ -405,6 +437,175 @@ describe("playground ci-wait (PG-2113)", () => {
     expect(refused.code).toBe(2)
     expect(refused.lines.join("\n")).not.toContain("not waiting on")
   })
+
+  const GUARD = "GitGuardian Security Checks"
+
+  test("a repo whose base rule names no test check waits on the checks it names, and ends when they pass", async () => {
+    const { code, lines, sleeps } = await wait([
+      pr(A),
+      rules(BUILD, GUARD),
+      runs(A, [BUILD, "completed", "success", 3]),
+      pr(A),
+      runs(A, [BUILD, "completed", "success", 3], [GUARD, "completed", "success", 4]),
+    ])
+    expect(code).toBe(0)
+    expect(sleeps).toEqual([POLL_SECONDS])
+    expect(lines).toEqual([
+      `waiting on ${BUILD} and ${GUARD} at ${A.slice(0, 7)}`,
+      `success ${BUILD}`,
+      `success ${GUARD}`,
+    ])
+  })
+
+  test("a repo whose rules GitHub serves no plan for is waited on as one with no rule", async () => {
+    const stderr =
+      "gh: Upgrade to GitHub Pro or make this repository public to enable this feature."
+    const { code, sleeps } = await wait([
+      pr(A),
+      { path: RULES, status: "403 Forbidden", stderr },
+      runs(A, [BUILD, "completed", "success", 3], ["test", "completed", "success", 4]),
+    ])
+    expect(code).toBe(0)
+    expect(sleeps).toEqual([])
+  })
+
+  test("a rules read that fails waits a poll and reads them again, never dropping to the default", async () => {
+    const { code, sleeps } = await wait([
+      pr(A),
+      { path: RULES, status: "500 Internal Server Error" },
+      pr(A),
+      rules(BUILD),
+      runs(A, [BUILD, "completed", "failure", 3]),
+    ])
+    expect(code).toBe(1)
+    expect(sleeps).toEqual([POLL_SECONDS])
+  })
+
+  // PG-4480: after a close and a reopen the old run's checks stand at the head until the new run creates its own
+  test.each([
+    ["red", "failure", "success", 0],
+    ["green", "success", "failure", 1],
+  ])(
+    "an old %s check is not the answer while a newer run of its workflow is going",
+    async (_, old, later, exit) => {
+      const { code, lines, sleeps } = await wait([
+        pr(A),
+        runs(A, [BUILD, "completed", old, 3], ["test", "completed", "success", 4]),
+        workflows(A, ["auto-check-build", "completed", 10], ["auto-check-build", "queued", 20]),
+        pr(A),
+        runs(
+          A,
+          [BUILD, "completed", old, 3],
+          ["test", "completed", "success", 4],
+          [BUILD, "completed", later, 9],
+        ),
+        workflows(A, ["auto-check-build", "completed", 10], ["auto-check-build", "completed", 20]),
+      ])
+      expect(code).toBe(exit)
+      expect(sleeps).toEqual([POLL_SECONDS])
+      expect(lines).toContain(`${later} ${BUILD}`)
+      expect(lines).not.toContain(`${old} ${BUILD}`)
+    },
+  )
+
+  test("a rerun of an older run counts as the newest, by its start time", async () => {
+    const { code, sleeps } = await wait([
+      pr(A),
+      runs(A, [BUILD, "completed", "failure", 3], ["test", "completed", "success", 4]),
+      workflows(
+        A,
+        ["auto-check-build", "in_progress", 10, "2026-11-14T07:50:00Z"],
+        ["auto-check-build", "completed", 20, "2026-11-14T07:00:00Z"],
+      ),
+      pr(A),
+      runs(A, [BUILD, "completed", "success", 9], ["test", "completed", "success", 4]),
+    ])
+    expect(code).toBe(0)
+    expect(sleeps).toEqual([POLL_SECONDS])
+  })
+
+  test("a base whose checks are named by classic protection alone is waited on by those", async () => {
+    const { code, lines } = await wait([
+      pr(A),
+      rules(),
+      protection("ci status"),
+      runs(A, ["ci status", "completed", "success", 3]),
+    ])
+    expect(code).toBe(0)
+    expect(lines).toContain("success ci status")
+  })
+
+  // the newest run finished without creating its check, so the older run's one is no answer
+  test.each(["success", "failure"])(
+    "an old %s check beside a newer finished run without one exits 1 naming the rerun",
+    async (old) => {
+      const { code, lines } = await wait([
+        pr(A),
+        runs(A, [BUILD, "completed", old, 3, 100], ["test", "completed", "success", 4]),
+        workflows(
+          A,
+          ["auto-check-build", "completed", 10, "2026-11-14T07:00:00Z", 100],
+          ["auto-check-build", "completed", 20, "2026-11-14T07:50:00Z", 200],
+        ),
+      ])
+      expect(code).toBe(1)
+      expect(lines.join("\n")).toContain("gh run rerun 20")
+      expect(lines).not.toContain(`${old} ${BUILD}`)
+    },
+  )
+
+  test.each([
+    ["failure", "success", 0],
+    ["success", "failure", 1],
+  ])(
+    "a rule's check outside our workflows waits past an old %s result while its newer run goes",
+    async (old, later, exit) => {
+      const flows = (status: string) =>
+        workflows(
+          A,
+          ["their ci", "completed", 10, "2026-11-14T07:00:00Z", 100],
+          ["their ci", status, 20, "2026-11-14T07:50:00Z", 200],
+        )
+      const { code, sleeps } = await wait([
+        pr(A),
+        rules("ci status"),
+        runs(A, ["ci status", "completed", old, 3, 100]),
+        flows("in_progress"),
+        pr(A),
+        runs(A, ["ci status", "completed", old, 3, 100], ["ci status", "completed", later, 9, 200]),
+        flows("completed"),
+      ])
+      expect(code).toBe(exit)
+      expect(sleeps).toEqual([POLL_SECONDS])
+    },
+  )
+
+  // a push run and a pull_request run of one workflow share a head, and the run that started first can create its check last
+  test.each([
+    ["success", "success", 0],
+    ["failure", "success", 1],
+  ])(
+    "the run that started last answers with its own %s check, though an older run's check has the higher id",
+    async (own, older, exit) => {
+      const { code, lines, sleeps } = await wait([
+        pr(A),
+        runs(
+          A,
+          [BUILD, "completed", own, 3, 200],
+          [BUILD, "completed", older, 9, 100],
+          ["test", "completed", "success", 4],
+        ),
+        workflows(
+          A,
+          ["auto-check-build", "completed", 10, "2026-11-14T07:00:00Z", 100],
+          ["auto-check-build", "completed", 20, "2026-11-14T07:50:00Z", 200],
+        ),
+      ])
+      expect(code).toBe(exit)
+      expect(sleeps).toEqual([])
+      expect(lines).toContain(`${own} ${BUILD}`)
+    },
+  )
 
   test("a PR or repo GitHub does not know, or a login it refuses, exits 2 at once rather than waiting for good", async () => {
     for (const status of ["404 Not Found", "401 Unauthorized"]) {
