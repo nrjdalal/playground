@@ -15,6 +15,7 @@ import { join } from "node:path"
 
 import {
   type Browser,
+  clearLeftProfiles,
   CODE_WAIT_MS,
   openPrivate,
   profileUrl,
@@ -22,11 +23,11 @@ import {
   submitCode,
   urlOf,
 } from "../../../../../../api/hono/src/lib/accounts/claude-setup"
-import { MARKER } from "../../../../../../packages/safe-delete/src"
+import { makeScratch, MARKER } from "../../../../../../packages/safe-delete/src"
 import { readSetting } from "../../../../../../packages/settings/src/settings-folder"
 import { liveReads } from "../../../../../live-reads"
 
-// The live branch runs `claude setup-token` through script's pty; here claude is the made-up one the fixture stacks run, first on PATH, beside a fake security and a fake open that log what reaches them.
+// The live branch runs `claude setup-token` through script's pty; here claude is the made-up one the fixture stacks run, first on PATH, beside a fake security and fake browsers that log what reaches them.
 liveReads()
 
 const FAKE = join(import.meta.dir, "../../../../../../api/hono/src/fixtures/setup-token.ts")
@@ -43,7 +44,6 @@ script(
 )
 // A claude that takes longer to print its link than a short expiry lasts, as a loaded machine does.
 script("slow-claude", `sleep 0.6\nexec "${join(bin, "claude")}" "$@"\n`)
-script("open", `printf 'open %s\\n' "$*" >> "${log}"\n`)
 script(
   "security",
   `printf 'argv %s\\n' "$*" >> "${log}"
@@ -69,8 +69,8 @@ globalThis.fetch = (async () => {
 const login = process.env.PLAYGROUND_LOGIN
 process.env.PATH = `${bin}:${path}`
 process.env.PLAYGROUND_LOGIN = "made-up-me"
-// Every case reaches only the fakes: the file stops here unless claude and open resolve to them.
-for (const name of ["claude", "open", "security"])
+// Every case reaches only the fakes: the file stops here unless claude and security resolve to them.
+for (const name of ["claude", "security"])
   if (Bun.which(name, { PATH: process.env.PATH }) !== join(bin, name))
     throw new Error(`${name} does not resolve to this test's fake, so no case runs`)
 afterAll(() => {
@@ -82,11 +82,46 @@ afterAll(() => {
 })
 beforeEach(() => writeFileSync(log, ""))
 
+// A made-up browser: it logs its argv, display and pid, then stays running as a real one's window does.
+const browserIn = (folder: string, name: string) => {
+  writeFileSync(
+    join(folder, name),
+    `#!/bin/sh\nprintf '${name} %s display %s auth %s\\npid %s\\n' "$*" "$DISPLAY" "$XAUTHORITY" "$$" >> "${log}"\nexec /bin/sleep 15\n`,
+  )
+  chmodSync(join(folder, name), 0o755)
+}
+const soon = async (done: () => boolean) => {
+  for (let i = 0; i < 250 && !done(); i++) await Bun.sleep(20)
+  return done()
+}
+// The log once a browser has written its lines, and that browser's pid.
+const opened = async () => {
+  await soon(() => /^pid \d+$/m.test(logged()))
+  return logged().replace(/^pid \d+\n/m, "")
+}
+const browserPid = async () => {
+  await opened()
+  return Number(logged().match(/^pid (\d+)$/m)?.[1])
+}
+// Asked of its process group, which a detached browser leads, since a dead pid can go to a new process.
+const runs = (pid: number) => {
+  try {
+    process.kill(-pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
 let n = 0
 const fresh = () => join(bin, `data-${n++}`)
 const apps = (...names: string[]) => {
   const dir = join(bin, `apps-${n++}`)
-  for (const name of names) mkdirSync(join(dir, `${name}.app`), { recursive: true })
+  for (const name of names) {
+    const folder = join(dir, `${name}.app`, "Contents", "MacOS")
+    mkdirSync(folder, { recursive: true })
+    browserIn(folder, name === "Firefox" ? "firefox" : name)
+  }
   return dir
 }
 const who = {
@@ -109,7 +144,6 @@ beforeEach(() => {
 const fakes = {
   account: async () => signedIn,
   claude: join(bin, "claude"),
-  open: join(bin, "open"),
   platform: "darwin" as const,
   profiles: bin,
 }
@@ -304,10 +338,11 @@ describe("the guided Claude sign-in", () => {
       browser: { app: "Google Chrome", name: "Chrome" },
       ok: true,
     })
-    const profile = profileIn(logged())
-    expect(profile).toStartWith(join(bin, "playground-sign-in-"))
-    expect(logged()).toContain(
-      `open -na Google Chrome --args --user-data-dir=${profile} --no-first-run ${started.url}\n`,
+    const line = await opened()
+    const profile = profileIn(line)
+    expect(profile).toStartWith(join(bin, `playground-sign-in-${process.pid}-`))
+    expect(line).toContain(
+      `Google Chrome --user-data-dir=${profile} --no-first-run ${started.url} display`,
     )
     expect(existsSync(join(profile, MARKER))).toBe(true)
     writeFileSync(log, "")
@@ -317,7 +352,7 @@ describe("the guided Claude sign-in", () => {
     })
     expect(logged()).toBe("")
     await submitCode(started.id, "made-up-code", who, { ...fakes, data })
-    expect(existsSync(profile)).toBe(false)
+    expect(await soon(() => !existsSync(profile))).toBe(true)
   })
 
   test("Firefox opens the sign-in on a fresh profile of its own, and the profile goes once setup-token exits", async () => {
@@ -329,13 +364,12 @@ describe("the guided Claude sign-in", () => {
       browser: { app: "Firefox", name: "Firefox" },
       ok: true,
     })
-    const profile = profileIn(logged())
-    expect(logged()).toContain(
-      `open -na Firefox --args -profile ${profile} -no-remote ${started.url}\n`,
-    )
+    const line = await opened()
+    const profile = profileIn(line)
+    expect(line).toContain(`firefox -profile ${profile} -no-remote ${started.url} display`)
     expect(existsSync(profile)).toBe(true)
     await submitCode(started.id, "refused", who, { ...fakes, data })
-    expect(existsSync(profile)).toBe(false)
+    expect(await soon(() => !existsSync(profile))).toBe(true)
   })
 
   test("a profile folder without the scratch marker is not removed, and the sign-in still ends", async () => {
@@ -344,10 +378,13 @@ describe("the guided Claude sign-in", () => {
     const started = await startSetup({ email: EMAIL }, { ...fakes, applications, data })
     if (!started.ok) throw new Error(started.message)
     await openPrivate(started.id, { ...fakes, applications })
+    const pid = await browserPid()
     const profile = profileIn(logged())
     renameSync(join(profile, MARKER), join(profile, "moved-marker"))
     const answer = await submitCode(started.id, "refused", who, { ...fakes, data })
     expect(answer.ok).toBe(false)
+    expect(await soon(() => !runs(pid))).toBe(true)
+    await Bun.sleep(50)
     expect(existsSync(join(profile, "moved-marker"))).toBe(true)
     expect(await submitCode(started.id, "made-up-code", who, { ...fakes, data })).toMatchObject({
       status: 404,
@@ -366,7 +403,7 @@ describe("the guided Claude sign-in", () => {
       browser: null,
       ok: true,
     })
-    expect(logged()).not.toContain("open ")
+    expect(logged()).not.toContain("display")
   })
 
   test("a token Ink draws with a cursor move before the next word is read to its own end, the real one's 108 characters", async () => {
@@ -464,13 +501,7 @@ describe("the guided Claude sign-in on Linux", () => {
     mkdirSync(x11)
     mkdirSync(join(runtime, "gdm"), { recursive: true })
     writeFileSync(join(runtime, "gdm", "Xauthority"), "")
-    for (const name of commands) {
-      writeFileSync(
-        join(path, name),
-        `#!/bin/sh\nprintf '${name} %s display %s auth %s\\n' "$*" "$DISPLAY" "$XAUTHORITY" >> "${log}"\n`,
-      )
-      chmodSync(join(path, name), 0o755)
-    }
+    for (const name of commands) browserIn(path, name)
     for (const name of sockets) writeFileSync(join(x11, name), "")
     return {
       ...fakes,
@@ -479,10 +510,6 @@ describe("the guided Claude sign-in on Linux", () => {
       runtime,
       x11,
     }
-  }
-  const opened = async () => {
-    for (let i = 0; i < 100 && !logged().includes("display"); i++) await Bun.sleep(20)
-    return logged()
   }
 
   test("each browser is picked by its command in order: Helium, Chrome, Chromium, then Firefox, and Brave or Edge alone finds none", async () => {
@@ -515,12 +542,12 @@ describe("the guided Claude sign-in on Linux", () => {
     })
     const line = await opened()
     const profile = profileIn(line)
-    expect(profile).toStartWith(join(bin, "playground-sign-in-"))
+    expect(profile).toStartWith(join(bin, `playground-sign-in-${process.pid}-`))
     expect(line).toBe(
       `helium --user-data-dir=${profile} --no-first-run ${started.url} display :1 auth ${join(deps.runtime, "gdm", "Xauthority")}\n`,
     )
     await submitCode(started.id, "made-up-code", who, { ...fakes, data })
-    expect(existsSync(profile)).toBe(false)
+    expect(await soon(() => !existsSync(profile))).toBe(true)
   })
 
   test("Firefox opens on a fresh profile of its own, on the display the environment names", async () => {
@@ -545,6 +572,119 @@ describe("the guided Claude sign-in on Linux", () => {
       expect(await openPrivate(started.id, deps)).toEqual({ browser: null, ok: true })
       expect(logged()).toBe("")
     }
+  })
+})
+
+describe("the sign-in's browser window", () => {
+  const path = join(bin, "window-path")
+  mkdirSync(path)
+  browserIn(path, "helium")
+  const systems = {
+    Linux: {
+      ...fakes,
+      env: { DISPLAY: ":7", PATH: path },
+      platform: "linux" as const,
+    },
+    Mac: { ...fakes, applications: apps("Google Chrome") },
+  }
+  const ends = {
+    "a new sign-in starts": async () => {
+      const next = await startSetup({ email: EMAIL }, { ...fakes, data: fresh() })
+      if (!next.ok) throw new Error(next.message)
+    },
+    "its code is taken": async (id: string, data: string) => {
+      const answer = await submitCode(id, "made-up-code", who, { ...fakes, data })
+      expect(answer.ok).toBe(true)
+    },
+    "its time runs out": async () => {},
+  }
+
+  for (const [system, deps] of Object.entries(systems))
+    for (const [why, finish] of Object.entries(ends))
+      test(`on ${system}, each browser the sign-in opened stops when ${why}, and its profile goes`, async () => {
+        const data = fresh()
+        const expiryMs = why === "its time runs out" ? 1500 : undefined
+        const started = await startSetup({ email: EMAIL }, { ...deps, data, expiryMs })
+        if (!started.ok) throw new Error(started.message)
+        await openPrivate(started.id, deps)
+        const first = await browserPid()
+        const profile = profileIn(logged())
+        writeFileSync(log, "")
+        await openPrivate(started.id, deps)
+        const second = await browserPid()
+        expect(profileIn(logged())).toBe(profile)
+        expect([first, second].map(runs)).toEqual([true, true])
+        await finish(started.id, data)
+        expect(await soon(() => !runs(first) && !runs(second))).toBe(true)
+        expect(await soon(() => !existsSync(profile))).toBe(true)
+      })
+
+  test("a start removes the profile of a sign-in whose API and browser are both gone, and leaves every other folder", async () => {
+    const tmp = join(bin, "left")
+    mkdirSync(tmp)
+    const dead = 4_194_305 // above every system's pid limit
+    const profile = (api: number | string, ...browsers: number[]) => {
+      const dir = makeScratch(`playground-sign-in-${api}`, tmp)
+      if (browsers.length) writeFileSync(join(dir, "browser-pids"), `${browsers.join("\n")}\n`)
+      return dir
+    }
+    const gone = [profile(`${dead}-`), profile(`${dead}-`, dead)]
+    const unreadable = profile(`${dead}-`)
+    mkdirSync(join(unreadable, "browser-pids"))
+    const stay = [
+      unreadable,
+      profile(`${process.pid}-`),
+      profile(`${process.pid}-`, dead),
+      profile(`${dead}-`, dead, process.pid),
+      profile(""),
+      makeScratch("another-thing-", tmp),
+      mkdtempSync(join(tmp, `playground-sign-in-${dead}-`)),
+    ]
+    clearLeftProfiles(tmp)
+    expect(gone.map(existsSync)).toEqual([false, false])
+    expect(stay.map(existsSync)).toEqual(stay.map(() => true))
+  })
+
+  test("a temp folder that cannot be read stops nothing, and the API's start runs the clean on a stack that reads this machine", async () => {
+    expect(() => clearLeftProfiles(join(bin, "no-such-folder"))).not.toThrow()
+    const local = join(import.meta.dir, "../../../../../../api/hono/src/local.ts")
+    expect(await Bun.file(local).text()).toContain("\nif (readsLive()) clearLeftProfiles()\n")
+  })
+
+  test("the profile stays until its browser has exited", async () => {
+    const slow = join(bin, "slow-path")
+    mkdirSync(slow)
+    writeFileSync(
+      join(slow, "helium"),
+      `#!/bin/sh
+profile="\${1#--user-data-dir=}"
+trap '/bin/sleep 0.3; [ -d "$profile" ] && echo "profile kept" >> "${log}" || echo "profile gone" >> "${log}"; exit 0' TERM
+echo "pid $$" >> "${log}"
+for i in $(/usr/bin/seq 300); do /bin/sleep 0.05; done
+`,
+    )
+    chmodSync(join(slow, "helium"), 0o755)
+    const deps = { ...systems.Linux, env: { DISPLAY: ":7", PATH: slow } }
+    const started = await startSetup({ email: EMAIL }, { ...deps, data: fresh() })
+    if (!started.ok) throw new Error(started.message)
+    await openPrivate(started.id, deps)
+    await browserPid()
+    await submitCode(started.id, "refused", who, fakes)
+    await soon(() => logged().includes("profile "))
+    expect(logged()).toContain("profile kept")
+  })
+
+  test("an open sign-in's profile names its API and its browser, so another stack's start leaves it", async () => {
+    const started = await startSetup({ email: EMAIL }, { ...systems.Mac, data: fresh() })
+    if (!started.ok) throw new Error(started.message)
+    await openPrivate(started.id, systems.Mac)
+    const pid = await browserPid()
+    const profile = profileIn(logged())
+    expect(readFileSync(join(profile, "browser-pids"), "utf8")).toBe(`${pid}\n`)
+    clearLeftProfiles(bin)
+    expect(existsSync(profile)).toBe(true)
+    await submitCode(started.id, "refused", who, fakes)
+    expect(await soon(() => !existsSync(profile))).toBe(true)
   })
 })
 

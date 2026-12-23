@@ -134,6 +134,15 @@ describe("Switch Alpha (#1835)", () => {
     expect(saved).toEqual([])
   })
 
+  test("a dispatcher the restore is bringing back is asked, closed and saved nothing, and the switch says why (#3266)", async () => {
+    const detail = "the restore is bringing dispatcher back"
+    const { calls, deps } = world({ starts: [{ detail, name: "dispatcher", status: "restoring" }] })
+    const sw = createSwitch()
+    await ((await sw.begin("claude-code", deps)) as { done: Promise<void> }).done
+    expect(sw.read()).toMatchObject({ ask: null, reason: detail, state: "failed" })
+    expect(calls).toEqual(["start claude-code"])
+  })
+
   test("Codex on the live data folder is refused before anything is saved or asked", async () => {
     const { calls, deps } = world()
     const sw = createSwitch()

@@ -405,6 +405,7 @@ if [ "${1:-}" = clear-stale ]; then
     else continue
     fi
     rm -f "$t" && echo "run-slot.waiters/$n: cleared a dead ticket ($why)"
+    rm -f "$OPS/run-slot.boxable/$n"
   done
   exit 0
 fi
@@ -1417,7 +1418,7 @@ docker_kind() {
     esac
   done < <(printf '%s\n' "$steps" | grep -iE "docker|portless")
 }
-# a light run, whatever its session's size: a quick kind, a bun install or add, a filtered turbo run, a plain tsc, or a check-types whose work is cached (retro 3, 31 Oct: a big session's 2s git push and 1s bun install each waited over 1,290s for the age bump)
+# a light run, whatever its session's size: a quick kind, a bun install or add, a filtered turbo run, a plain tsc or bun check, or a check-types whose work is cached (retro 3, 31 Oct: a big session's 2s git push and 1s bun install each waited over 1,290s for the age bump)
 light_run() {
   [ -n "$(quick_kind "$@")" ] && return
   local a first="" next="" turbo="" filter="" types=""
@@ -1426,6 +1427,8 @@ light_run() {
   [ "$(basename -- "$first")" = tsc ] && return
   case "$(basename -- "$first")" in bun|bunx) ;; *) return 1 ;; esac
   [ "$(basename -- "$first")" = bunx ] && [ "$next" = tsc ] && return
+  # a bare bun check is the type check too, whichever tool runs it (PG-3990)
+  [ "$(basename -- "$first")" = bun ] && [ "$next" = check ] && return
   for a in "$@"; do case "$a" in install|add) return 0 ;; turbo) turbo=1 ;; --filter|--filter=*|-F) filter=1 ;; check-types) types=1 ;; esac; done
   [ -n "$turbo" ] && [ -n "$filter" ] && return
   [ -n "$types" ] && types_cached "$@"
@@ -1730,6 +1733,7 @@ CLONE_WAIT_MAX=${RUN_SLOT_CLONE_WAIT_MAX:-600}
 # ticket, run-slot.waiters/<ns>-<pid>-<who>, and only the oldest ticket whose pid is alive, with no newer process on it (reused), may take a slot; a ticket goes once its slot is taken
 # or its waiter ends. The dashboard's own build and the merge train take run-slot-2 outside the queue, as in single-slot mode.
 QUEUE="$OPS/run-slot.waiters"
+BOXABLE="$OPS/run-slot.boxable" QBOXNAME=
 NEXTF="$OPS/run-slot.next"
 # OUTSIDE, 1 for a run outside the Playground cap (pg_lane): an org session's (CLASS 1), one whose session works outside factory.repo (AWAY), or one whose folder, the one a --cwd or -C word names or else its own (box_dir), sits in no checkout of the repo this script's checkout belongs to, as an org's or ZeroStarter's run does, run from the Playground checkout with bun --cwd or env -C included; a read subcommand counts as a Playground run (issue 3621)
 in_playground() {
@@ -1804,7 +1808,7 @@ ordered_waiters() {
   while read -r t mt; do
     [ -n "$t" ] || continue
     pid=${t#*-}; pid=${pid%%-*}
-    if ! alive "$pid" || reused "$t"; then rm -f "${QUEUE:?}/${t:?}"; continue; fi
+    if ! alive "$pid" || reused "$t"; then rm -f "${QUEUE:?}/${t:?}" "${BOXABLE:?}/${t:?}"; continue; fi
     # ST's format prints "<mtime> <path>", so the time alone is kept, since the path read as arithmetic ended the walk under set -u (issue 2508)
     if [ -z "$mt" ]; then mt=$(stat "${ST[0]}" "${ST[1]}" "$QUEUE/$t" 2>/dev/null); mt=${mt%% *}; fi
     [ -n "$mt" ] || continue
@@ -1880,6 +1884,7 @@ reread() {
   [ -r "$SELF" ] || return
   echo "run-slot.sh: $SELF changed while $WHO waited; running the new copy" >&2
   [ -n "$TICKET" ] && rm -f "$TICKET"
+  [ -n "$QBOXNAME" ] && rm -f "$BOXABLE/$QBOXNAME"
   RUN_SLOT_ASKED=$ASKED RUN_SLOT_ASK_STAMP=$ASK_STAMP RUN_SLOT_FILES=$FILES exec bash "$SELF" "${ARGS[@]}"
 }
 # A waiter's idle poll starts one process, its sleep (issue 1338, 7 Nov: sixteen waiters started about 60 processes a second between them, which held load5
@@ -2139,6 +2144,7 @@ free() {
   fi
   DOCKER_SLOT=""
   [ -n "$TICKET" ] && rm -f "$TICKET"
+  [ -n "$QBOXNAME" ] && rm -f "$BOXABLE/$QBOXNAME"
   [ -n "$CLONE_TICKET" ] && rm -f "$CLONE_TICKET"
   [ -e "$REF" ] && rm -f "$REF"
   [ -e "$CAP_REF" ] && rm -f "$CAP_REF"
@@ -2441,6 +2447,66 @@ hard_peer() {
   awk -v b="${there% *}" -v c="${there#* }" -v m="$PEER_LOW" 'BEGIN { exit !(b / c < m) }' || return 1
   BOX_WHY="box=${there% *}/${there#* } here=$(loadavg | awk '{print $2}')/$(clone_brake)"
   rlog peer "hard-stop host=${RUNNER_HOST:-$(cat "$OPS/runner-host/ip" 2> /dev/null)} $BOX_WHY"
+}
+# a waiting run the box takes goes there once the box has room, so a run no load rule sent at its start is not stuck behind a queue here while the box idles (PG-4274, 22 Dec: 13 runs waited over 30 minutes while 3 of the box's 4 places stood free); only the first waiter in the queue's order that box_fits takes, since the head may be a run that must stay here, and one look sends one run; a run looks only after it has waited QLOOK_AFTER s (60), so one that starts here asks no one; one stamp file, runner-host/look, holds the last look's time and verdict for the whole queue, so the ssh calls are one per QLOOK_NO s after a no and one per QLOOK_YES s after a yes (at most 120 an hour, all yes); the same rules as the box route keep it here otherwise (box_fits, an exclusive cpu lease on the box, runner-host/off and runner-host/slot-off); it takes only when a place is free on the box and box_wins' load rule holds or the box's load a core reads under BOX_FLOOR (a run that waits sees the box's places, which the start's own look never read, and a full box at an even load would only queue it there)
+QLOOK_AFTER=${RUN_SLOT_BOX_LOOK_AFTER:-60} QLOOK_NO=${RUN_SLOT_BOX_LOOK_NO:-180} QLOOK_YES=${RUN_SLOT_BOX_LOOK_YES:-30} QPEER_OFF= QBOX=
+# reads the queue's last look into queue_peer's at, verdict and gap, and succeeds once that gap is over
+look_over() {
+  read -r at verdict 2>/dev/null < "$stamp"
+  case "$at" in '' | *[!0-9]*) at=0 ;; esac
+  gap=$QLOOK_NO
+  [ "$verdict" = yes ] && gap=$QLOOK_YES
+  [ $((NOW - at)) -ge "$gap" ]
+}
+# runs the look leaves here: check-types:tests, whose refusal by its own floor would write a no for the whole queue, and a whole suite, which needs every place on the host (the same words suite.sh's TAKE reads)
+look_skips() {
+  local w skip=0 words=()
+  case " $* " in *" check-types:tests "*) return 0 ;; esac
+  for w; do
+    if [ "$skip" = 1 ]; then skip=0
+    elif [ "$w" = --cwd ]; then skip=1
+    elif [[ "$w" != --cwd=* ]]; then words+=("$w"); fi
+  done
+  [ "${words[*]}" = "bun run test" ] || [ "${words[*]}" = "bun run test:file" ]
+}
+queue_peer() {
+  local stamp="$OPS/runner-host/look" at=0 verdict=no gap t first="" there b c f h n
+  [ -z "$QPEER_OFF" ] && [ -z "$KIND_ONLY$CAN_TAKE$MODEL_BOUND" ] && [ -n "$TICKET" ] && [ -x "$OPS/runner-host/ci.sh" ] && ! switch_on runner-host/off && ! switch_on runner-host/slot-off || return 1
+  # a run that has waited under QLOOK_AFTER s may still start here, so it asks no one
+  if [ "${waited:-0}" -lt "$QLOOK_AFTER" ]; then PEER_DUE=$((SECONDS + QLOOK_AFTER - ${waited:-0})); return 1; fi
+  if [ -z "$QBOX" ]; then
+    QBOX=0
+    if box_fits "$@" && [ -z "$(quick_kind "$@")" ] && ! look_skips "$@"; then QBOX=1 QBOXNAME=${TICKET##*/}; mkdir -p "$BOXABLE" && : > "$BOXABLE/$QBOXNAME"; fi
+  fi
+  [ "$QBOX" = 1 ] || return 1
+  clock
+  # PEER_DUE wakes an idle waiter for the next look (cheap_idle), in SECONDS as DUE is
+  look_over || { PEER_DUE=$((SECONDS + gap - NOW + at)); return 1; }
+  PEER_DUE=$((SECONDS + QLOOK_NO))
+  for t in $(ordered_waiters | cut -d' ' -f2); do
+    [ -e "$BOXABLE/$t" ] && { first=$t; break; }
+  done
+  [ "$first" = "${TICKET##*/}" ] || return 1
+  # one waiter looks at a time: the lock is a link naming its holder, cleared only once that process has ended, however long its read takes
+  ln -s "$$" "$OPS/runner-host/look.lock" 2>/dev/null || { t=$(readlink "$OPS/runner-host/look.lock") && ! alive "$t" && rm -f "$OPS/runner-host/look.lock"; return 1; }
+  # a look that landed between the read above and the lock stands for this one
+  look_over || { rm -f "$OPS/runner-host/look.lock"; return 1; }
+  verdict=no
+  if ! box_reserved; then
+    there=$(bash "$OPS/runner-host/ci.sh" places 2>/dev/null)
+    if [[ "$there" =~ ^([0-9.]+)\ ([1-9][0-9]*)\ ([0-9]+)\ ([0-9]+)$ ]]; then
+      b=${BASH_REMATCH[1]} c=${BASH_REMATCH[2]} f=${BASH_REMATCH[3]}
+      n=$(clone_brake) h=$(loadavg | awk '{print $2}')
+      BOX_WHY="box=$b/$c here=$h/$n free=$f"
+      awk -v b="$b" -v c="$c" -v h="$h" -v n="$n" -v f="$f" -v l="$BOX_FLOOR" 'BEGIN { exit !(f >= 1 && (b / c <= h / n || b / c < l)) }' && verdict=yes
+    fi
+  fi
+  # the gap counts from the read's end, so a read slower than the gap after a yes sends no second run at once
+  clock
+  echo "$NOW $verdict" > "$stamp.$$" 2>/dev/null && mv -f "$stamp.$$" "$stamp" 2>/dev/null
+  rm -f "$OPS/runner-host/look.lock"
+  [ "$verdict" = yes ] && rlog peer "queue host=${RUNNER_HOST:-$(cat "$OPS/runner-host/ip" 2> /dev/null)} $BOX_WHY"
+  [ "$verdict" = yes ]
 }
 # whether the hard stop holds this run: the dashboard's build and the merge train pass it, as they pass every load hold
 hard_holds() {
@@ -3221,6 +3287,14 @@ while :; do
   # a waiter that comes to the head keeps its look's marks, which look_mark took before the look's reads
   LOOKER=0
   { [ -z "$TICKET" ] || [ "$HEAD" = 1 ] || [ "$S2" = 1 ] || oldest_is_me; } && LOOKER=1
+  # a run the box takes leaves the queue while the box has room (queue_peer), and takes its place back when the box could not take it, which also ends the tries for this run (255)
+  if ! hard_holds && queue_peer "$@" && mv "$TICKET" "$OPS/.run-slot.peer.$$" 2>/dev/null; then
+    # its mark goes before it does, so a run killed on the host leaves none
+    rm -f "$BOXABLE/$QBOXNAME"
+    BOX_SAYS=", since the box has room while this run waits here" BOX_SOFT=1 box_exec "$@"
+    mv "$OPS/.run-slot.peer.$$" "$TICKET" 2>/dev/null
+    QPEER_OFF=1
+  fi
   # the hard stop holds every waiter in its place but one the peer takes (hard_peer), the queue's head included, so a slot freed under it stays empty
   if hard_holds; then
     if [ "$waited" -ge "$KAT" ]; then echo "run-slot.sh: waiting for the hard stop to lift: $(hard_why)" >&2; KAT=$(((waited / 300 + 1) * 300)); fi
@@ -3286,6 +3360,7 @@ while :; do
       if [ -n "$OUTSIDE" ]; then echo "$$" > "$SLOT.outside"; else rm -f "$SLOT.outside"; fi
       echo "$WHO $$ $(date -u +%FT%TZ) $UNITS $SIZE${FILES:+ $FILES}" > "$SLOT.holder"
       [ -n "$TICKET" ] && rm -f "$TICKET" && TICKET=""
+      [ -n "$QBOXNAME" ] && rm -f "$BOXABLE/$QBOXNAME"
       break 2
     fi
     reclaim "$OPS/$s"

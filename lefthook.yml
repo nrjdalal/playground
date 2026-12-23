@@ -235,7 +235,7 @@ pre-push:
     "conflict-markers.sh":
       runner: bash
       use_stdin: true
-    # refuses a push whose canary merge dropped a line git merges clean, as pr:merge's keeps canary gate would a review round later
+    # refuses a push whose squash would undo canary (a merge that dropped a line, or a file written back to an older form), as pr:merge's keeps canary gate would a review round later
     "keeps-canary.sh":
       runner: bash
       use_stdin: true
