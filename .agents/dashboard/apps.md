@@ -52,7 +52,8 @@
   `bun run changelog seed --refresh-detail` rewrites every merge's detail by that rule and removes the rows of the publish step's bookkeeping PRs.
   Each version is one accordion row on the shelf classes in `web/next/src/components/shelf.ts`, its header an `h2`, the top row open and the rest folded, every version left open while a search or filter is set and a linked entry's version open (`openVersions` in `groups.ts`).
   A stuck header sticks up over its pane's top padding, which `dashboard-aside.tsx` names as `--pane-top` on each scrolling pane, so no row shows above it.
-  WhatsApp (`/dashboard/apps/whatsapp`, API `/api/v1/apps/whatsapp/chat`, `api/hono/src/lib/apps/whatsapp.ts`), a read-only mirror of the chat between ops-wa and the owner's number, sends nothing.
+  WhatsApp (`/dashboard/apps/whatsapp`, API `/api/v1/apps/whatsapp/chat`, `api/hono/src/lib/apps/whatsapp.ts`), shows Live or Sandbox by the toggle at its top.
+  Live is a read-only mirror of the chat between ops-wa and the owner's number, and sends nothing.
   Its record is ops-wa's `chat.jsonl` in `<data>/whatsapp/`, one line a message or an update, kept for 24 hours (ADR 0045), whose shape is the route's response schema (`chatLineSchema`), so ops-wa's writer and reader match it: an id, a time, `from` (`owner` or `playground`) and a `kind`, a file kept by its kind, name and size, never its bytes.
   ops-wa's `record.ts` writes it from the sender's one send path, the bridge's owner gate (the alert number, a guest and a group write nothing) and the owner's receipts, off the send and receive chains, so a failed write is only a missing line.
   A fixture stack reads its fixture's made-up record, a stack that reads this machine, ops-wa's own record through ops-wa's `readChat` and `openRecord()`, which opens it read-only with `O_NOFOLLOW` and `O_NONBLOCK` and answers 409 unless it is a regular file of this user's alone, mode 600, with one link, and a hosted stack an empty chat (`readChat()`).
@@ -61,4 +62,8 @@
   Both routes answer `Cache-Control: no-store`, log no message text, and refuse the agent sign-in off a fixture stack (`refuseAgentReadOffFixture` in `api/hono/src/middlewares/agent.ts`), so on a live stack only the owner's own browser reads them.
   The pane reads the route every 2 s while it is open (`WHATSAPP_POLL_MS`).
   `bubblesOf()` in `web/next/src/lib/whatsapp-chat.ts` folds each update into its message: an edit or delete by its sender, each sender's latest reaction and poll vote, the owner's best receipt on Playground's (the one kind ops-wa records) and the latest pin still on a message not deleted, an update for a message the chat no longer holds left out.
-  `runsOf()` there draws WhatsApp's own formatting (`*bold*`, `_italic_`, `~strike~`, `` `code` `` and triple-backtick monospace).
+  Sandbox (`POST /api/v1/apps/whatsapp/sandbox`, `api/hono/src/routers/whatsapp-sandbox.ts`) runs ops-wa's own sender and bridge over a socket in memory and a made-up deck (`packages/scripts/src/ops-wa/sim.ts`, `sim-socket.ts`), so a new card's shape is tried there before it is sent: add the card to `deck()`.
+  Its acts are `open` (a fresh deck), `reply` (a typed message, quoting one or not) and `vote`, each answering with the whole chat in the live chat's shape.
+  It has the same deck on every stack, a clock of its own, fiction-only numbers and an Inbox in memory, and keeps its state in a temp folder a fresh deck clears, so no act reaches a real number, card, session or the data folder.
+  Its router stands beside the apps router, not in it, so the live chat's routes still never import the sender or the bridge, and a test holds each graph: the sandbox's reaches no Baileys, no `votes.ts`, and none of ops-wa's `cli.ts`, `life.ts` or `server.ts`.
+  `runsOf()` in `web/next/src/lib/whatsapp-chat.ts` draws WhatsApp's own formatting (`*bold*`, `_italic_`, `~strike~`, `` `code` `` and triple-backtick monospace).
