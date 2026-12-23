@@ -470,7 +470,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   It lists the archive first, by `unzip -Z1` or `tar -tf` with the call's own members and excludes, and its reason names the excludes to add.
   It reads an extraction that `run-slot.sh --`, `find`'s run actions or `xargs` starts too.
   An archive it cannot list is refused, its reason asking to save it in a call of its own and extract it by its literal path: one whose path it cannot read, a pipe into `tar` included, one that a command before it on the line names or redirects to (a short list of readers, such as `ls`, aside), and a relative one after a `cd` it cannot place or under `find`'s `-execdir`.
-  An `unzip` with `-W` or a second `-x` is refused the same way, since its listing can differ from what it extracts.
+  An `unzip` with `-W` or a second `-x` is refused too, since its listing can differ from what it extracts, its reason asking for no `-W` and every exclude after one `-x`.
   One that takes over 8 s to list is refused with another way: decompress it in a call of its own, then extract the `.tar`, whose listing skips the files' contents.
   `tar`'s exclude files (`-X`, `--exclude-from`) are not read, and the value of a long option it does not know reads as a member, so such a call may be refused though it is safe: write `--exclude='<pattern>'` and `--option=value`.
   `unzip` with `-l`, `-p`, `-t`, `-v` or `-Z` writes no file, so it runs.

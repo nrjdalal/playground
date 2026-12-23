@@ -77,8 +77,13 @@ const TAR_TAKES = new Set([
 // The options that change which members a pattern matches, in the order the call gives them
 const TAR_MATCHES = /^--(?:(?:no-)?(?:anchored|ignore-case|wildcards|wildcards-match-slash))$/
 
-// `excludes` is set on an unzip that already has its one -x
-type Extraction = { archive?: Word; excludes?: boolean; list: (path: string) => string[] }
+// `excludes` is set on an unzip that already has its one -x, `unlike` on one whose options make its listing differ from what it extracts
+type Extraction = {
+  archive?: Word
+  excludes?: boolean
+  list: (path: string) => string[]
+  unlike?: boolean
+}
 
 // A word the hook reads whole; a glob the shell may expand is not one
 const literal = (word: Word) => !word.glob && !unreadable(word)
@@ -99,7 +104,7 @@ function unzipped(args: Word[]): Extraction | undefined {
     if (letters.includes("W")) unlike = true
     if (takes && !value) k++
   }
-  let archive: Word | undefined = args[k]
+  const archive: Word | undefined = args[k]
   const members: Word[] = []
   const excludes: Word[] = []
   let into = members
@@ -112,11 +117,11 @@ function unzipped(args: Word[]): Extraction | undefined {
       into = members
     } else into.push(args[k])
   }
-  if (unlike && archive) archive = { quoted: true, ...unknown("its options") }
   const kept = excludes.filter(literal).map((w) => w.value)
   return {
     archive,
     excludes: excludes.length > 0,
+    unlike: unlike && !!archive,
     list: (path) => [
       "unzip",
       anyCase ? "-Z1C" : "-Z1",
@@ -176,10 +181,12 @@ async function names(command: string[]): Promise<string[] | "slow" | undefined> 
 // The verdict on one extraction, its archive listed in every folder the shell may be in; `written` holds each word of a command before it that may name a file it wrote, whose listing now is not what the call extracts.
 async function judged(
   name: string,
-  { archive, excludes, list }: Extraction,
+  { archive, excludes, list, unlike }: Extraction,
   env: Env,
   written: string[],
 ): Promise<string | undefined> {
+  if (unlike)
+    return `no-env-dump hook refuses this extraction by ${name}: with -W or a second -x its listing can differ from what it extracts, so it may bring out login state or a token. Drop -W, and put every exclude after one -x.`
   const known =
     archive &&
     literal(archive) &&

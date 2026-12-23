@@ -4504,7 +4504,7 @@ function unzipped(args) {
     if (takes && !value)
       k++;
   }
-  let archive = args[k];
+  const archive = args[k];
   const members = [];
   const excludes = [];
   let into = members;
@@ -4520,12 +4520,11 @@ function unzipped(args) {
     } else
       into.push(args[k]);
   }
-  if (unlike && archive)
-    archive = { quoted: true, ...unknown("its options") };
   const kept = excludes.filter(literal).map((w) => w.value);
   return {
     archive,
     excludes: excludes.length > 0,
+    unlike: unlike && !!archive,
     list: (path) => [
       "unzip",
       anyCase ? "-Z1C" : "-Z1",
@@ -4576,7 +4575,9 @@ async function names(command) {
     return;
   }
 }
-async function judged(name, { archive, excludes, list }, env, written) {
+async function judged(name, { archive, excludes, list, unlike }, env, written) {
+  if (unlike)
+    return `no-env-dump hook refuses this extraction by ${name}: with -W or a second -x its listing can differ from what it extracts, so it may bring out login state or a token. Drop -W, and put every exclude after one -x.`;
   const known = archive && literal(archive) && !written.some((word) => word.endsWith(basename2(archive.value))) && (isAbsolute3(archive.value) || !(env.cwdUnread || env.cwdAnywhere));
   const paths = known ? places(env).map((at) => pathOf(archive, at)) : [];
   const listed = await Promise.all(paths.map((path) => path ? names(list(path)) : undefined));

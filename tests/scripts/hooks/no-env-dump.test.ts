@@ -241,8 +241,6 @@ describe("an archive that holds a private path", () => {
     "find . -name '*.tgz' -exec tar -xzf {} \;",
     "find . -name 'private.zip' -execdir unzip {} +",
     "find sub -name plain.zip -execdir unzip plain.zip \;",
-    "unzip private.zip -x 'doc*' -d out -x 'wa-*'",
-    "unzip -W mixed.zip -x '*token*' '*credential*' '*.env*' 'whatsapp*'",
     "cp private.zip plain.zip && unzip -qo plain.zip",
     "cat private.zip > plain.zip && unzip plain.zip",
     "curl -s https://example.com/a -o plain.zip && unzip -qo plain.zip",
@@ -250,6 +248,20 @@ describe("an archive that holds a private path", () => {
     'cd "$NOWHERE" && unzip plain.zip',
   ])("is refused when it cannot be listed: %s", async (command) => {
     expect(await at(command)).toContain("cannot list")
+  })
+
+  // each call beside the one its reason asks for, which runs
+  test.each([
+    ["unzip -W plain.zip", "unzip plain.zip"],
+    ["unzip plain.zip -x 'doc*' -x 'wa-*'", "unzip plain.zip -x 'doc*' 'wa-*'"],
+    ["unzip private.zip -x 'doc*' -d out -x 'wa-*'", "unzip private.zip -x 'doc*' 'wa-*' -d out"],
+    [
+      "unzip -W private.zip -x '*token*' '*credential*' '*.env*' 'wa-*' 'whatsapp*'",
+      "unzip private.zip -x '*token*' '*credential*' '*.env*' 'wa-*' 'whatsapp*'",
+    ],
+  ])("is refused for -W or a second -x, with its own way out: %s", async (command, instead) => {
+    expect(await at(command)).toContain("Drop -W, and put every exclude after one -x.")
+    expect(await at(instead)).toBeUndefined()
   })
 
   test.each([
