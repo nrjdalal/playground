@@ -356,6 +356,7 @@ After a restart, a PR body is pulled back with `gh pr view <n> --json body -q .b
 Every start and every end, with its reason, lands in the roster the moment it happens (**roster**).
 
 A session takes its skills from the copy written when it started (`~/.playground/orgs/<set>/<hash>/`), so after any `playground update` that prints `skills changed`, a ship or the user menu's Update now alike, the session that ran it sends each lead the folders that line names in the main checkout, and a live session reads each changed skill's files there (**release**).
+After a compaction, the `after-compact` hook names each skill that changed since the session's copy was written and the folder that holds it now: the session reads it there before its next use, and runs its scripts from there, until a resume loads them all.
 
 ## Updating Claude Code
 
