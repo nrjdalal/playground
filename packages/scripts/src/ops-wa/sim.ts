@@ -79,10 +79,7 @@ export type Sim = {
 const wordsOf = (line: ChatLine) =>
   line.kind === "text" ? line.text : line.kind === "poll" ? line.name : undefined
 
-export async function openSim(
-  now: () => number = Date.now,
-  log: (line: string) => void = () => {},
-): Promise<Sim> {
+export async function openSim(now: () => number = Date.now): Promise<Sim> {
   const scratch = makeScratch("wa-sim-")
   const dir = join(scratch, "whatsapp")
   await ownFolder(dir)
@@ -93,7 +90,7 @@ export async function openSim(
   const base = {
     chat: async (line: ChatLine) => void lines.push(line),
     dir,
-    log,
+    log: () => {},
     now: () => clock,
     owner: OWNER,
     sleep: async (ms: number) => void (clock += ms),

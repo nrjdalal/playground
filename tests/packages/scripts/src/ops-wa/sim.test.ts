@@ -15,13 +15,9 @@ afterAll(() => {
 
 const NOW = Date.parse("2026-11-11T09:00:00Z")
 
-// A fresh deck, its log, its polls by their card's place in the deck, and act giving only the lines an act added.
+// A fresh deck, its polls by their card's place in the deck, and act giving only the lines an act added.
 const open = async () => {
-  const logs: string[] = []
-  const sim = await openSim(
-    () => NOW,
-    (line) => logs.push(line),
-  )
+  const sim = await openSim(() => NOW)
   const polls = sim.lines.flatMap((line) => (line.kind === "poll" ? [line] : []))
   const act = async (what: Act) => {
     const from = sim.lines.length
@@ -29,7 +25,7 @@ const open = async () => {
   }
   const text = (start: string) =>
     sim.lines.find((line) => line.kind === "text" && line.text.startsWith(start))!
-  return { act, logs, polls, sim, text }
+  return { act, polls, sim, text }
 }
 const texts = (lines: ChatLine[] | null) =>
   (lines ?? []).flatMap((line) => (line.kind === "text" ? [line.text] : []))
