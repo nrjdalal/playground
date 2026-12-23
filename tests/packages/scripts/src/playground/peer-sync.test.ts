@@ -424,6 +424,17 @@ describe("the peer record", () => {
     })
   })
 
+  test("a peer that reached a ship and is left as it is when the update runs again at that ship has missed nothing", async () => {
+    const file = join(dir, `${crypto.randomUUID()}.json`)
+    const sent: string[] = []
+    await syncPeers(ONE, SHA, CLONE, { keep: keep(file, sent), run: stubSsh().run })
+    await syncPeers(ONE, SHA, CLONE, { keep: keep(file, sent), run: stubSsh(LEFT).run })
+    expect((await record(file))["spark-b"].missed).toEqual([])
+    await syncPeers(ONE, SHA2, CLONE, { keep: keep(file, sent), run: stubSsh(LEFT).run })
+    expect((await record(file))["spark-b"].missed).toEqual([SHA2])
+    expect(sent).toEqual([])
+  })
+
   test("a record that does not parse starts over, and a send that fails leaves the alert to the next ship", async () => {
     const file = join(dir, `${crypto.randomUUID()}.json`)
     writeFileSync(file, "not json")
