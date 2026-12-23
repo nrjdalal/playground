@@ -293,8 +293,8 @@ const rowsFor = (guard: string): string[] => [
 const REGISTERED = await bashGuards(CHECKOUT)
 
 describe("run screens the command through every registered Bash guard before it types", () => {
-  test("the guards come from the factory settings' Bash matchers: guards alone, which runs every Bash guard", () => {
-    expect(REGISTERED).toEqual(["guards"])
+  test("the guards come from the factory settings' Bash matchers: guards, which runs every Bash guard, and writing-first", () => {
+    expect(REGISTERED).toEqual(["guards", "writing-first"])
   })
 
   test("guards, registered as the factory registers it, refuses through run, and nothing is typed", async () => {
