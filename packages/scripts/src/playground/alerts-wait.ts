@@ -14,6 +14,7 @@ import {
 } from "../ops-outbox/drain"
 import { ALERT_JOB, WAITER_GRACE_MS, waiterPidPath } from "../stuck-alert"
 import { writeAtomic } from "../write-atomic"
+import { PEER_QUEUE } from "./send"
 
 const ALERTS = `ops-${ALERT_JOB}.jsonl`
 
@@ -26,7 +27,7 @@ const queues = async (outbox: string): Promise<string[]> =>
     .filter((f) => /^ops-.+\.jsonl$/.test(f))
     .sort((a, b) => Number(b === ALERTS) - Number(a === ALERTS) || a.localeCompare(b))
 
-// alerts-wait/<name> holds a byte offset per queue, each queue the outbox held when it was written, so a queue it does not name was made since and is read from its start; a bare number, from when the waiter read the stuck alerts alone, is that queue's offset, and the other queues start at their end, as every queue does on a first wait.
+// alerts-wait/<name> holds a byte offset per queue, each queue the outbox held when it was written, so a queue it does not name was made since and is read from its start; a bare number, from when the waiter read the stuck alerts alone, is that queue's offset, and the other queues start at their end, as every queue does on a first wait, but the send queue where no Ops drain has run.
 const readCursor = async (
   path: string,
 ): Promise<{ at: Record<string, number>; whole: boolean }> => {
@@ -71,7 +72,7 @@ async function recordHanded(
   await writeAtomic(handedPath(outbox, name), JSON.stringify(next))
 }
 
-// An alert queued WAITER_GRACE_MS before the wait began is past answering, since a prompt times out in 120s: a waiter started after days down skips its backlog rather than replaying it one run at a time (62 alerts on 7 Nov). A line ops-peer-relay copied in counts from its relayedAt, its arrival here, so one sent while the link was down still prints once it arrives.
+// An alert queued WAITER_GRACE_MS before the wait began is past answering, since a prompt times out in 120s: a waiter started after days down skips its backlog rather than replaying it one run at a time (62 alerts on 7 Nov). A `playground send` line (ops-peer.jsonl) never goes stale, so it prints at any age, oldest first, since no relay sends it on the second machine.
 
 export async function alertsWait(
   name: string,
@@ -84,8 +85,11 @@ export async function alertsWait(
   await mkdir(join(outbox, "alerts-wait"), { recursive: true })
   await Bun.write(waiterPidPath(outbox, name), String(process.pid))
   const { at, whole } = await readCursor(cursorPath)
-  if (!whole)
+  if (!whole) {
+    // where no Ops drain has run, nothing else sends a playground send line from before this wait
+    if (!(await Bun.file(join(outbox, "cursor.json")).exists())) at[PEER_QUEUE] ??= 0
     for (const file of await queues(outbox)) at[file] ??= Bun.file(join(outbox, file)).size
+  }
   let skipped = 0
   for (;;) {
     for (const file of await queues(outbox)) {
@@ -99,7 +103,7 @@ export async function alertsWait(
       let offset = from
       for (const line of whole.split("\n").slice(0, -1)) {
         offset += Buffer.byteLength(line) + 1
-        let entry: { at?: string; from?: string; relayedAt?: string; text?: string; to?: string }
+        let entry: { at?: string; from?: string; text?: string; to?: string }
         try {
           entry = JSON.parse(line)
         } catch {
@@ -108,7 +112,7 @@ export async function alertsWait(
         if (entry.to !== name) continue
         const relayed = await readKeys(relayedPath(outbox))
         if (relayed[file]?.includes(lineKey(offset, entry.at ?? ""))) continue
-        if (began.getTime() - Date.parse(entry.relayedAt ?? entry.at ?? "") > WAITER_GRACE_MS) {
+        if (file !== PEER_QUEUE && began.getTime() - Date.parse(entry.at ?? "") > WAITER_GRACE_MS) {
           skipped++
           continue
         }

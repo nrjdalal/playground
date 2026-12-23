@@ -10921,7 +10921,7 @@ var prBoardSettings = defineSettings({
   },
   "prBoard.later": {
     default: [],
-    description: "PRs the board lists under later with \uD83D\uDCA4, as owner/name#number, out of the ready line and the ETA lines.",
+    description: "PRs the board marks \uD83D\uDCA4 later, as owner/name#number, out of the ready line and the ETA lines.",
     schema: array(pr)
   },
   "prBoard.manual": {
@@ -10931,7 +10931,7 @@ var prBoardSettings = defineSettings({
   },
   "prBoard.never": {
     default: [],
-    description: "PRs the board lists under do not merge with \uD83D\uDEAB, as owner/name#number, out of the ready line and the ETA lines.",
+    description: "PRs the board marks \uD83D\uDEAB do not merge, as owner/name#number, out of the ready line and the ETA lines.",
     schema: array(pr)
   },
   "prBoard.order": {
@@ -12027,12 +12027,12 @@ function judgeCurl(args, factory) {
   const call = unread ? "curl call, whose method it cannot read," : `curl ${method} call`;
   const globs = !has("-g", "--globoff");
   for (const url of curlUrls(flags, positionals)) {
-    const host = /^(?:https?:\/\/)?(?:[^/@]*@)?api\.github\.com\.?(?::\d+)?(.*)$/i.exec(url.value);
+    const host = /^(?:https?:\/\/)?(?:[^/@]*@)?api\.github\.com\.?(?::\d*)?(.*)$/i.exec(url.value);
     if (!host)
       continue;
     const raw = host[1] ?? "";
     const rest = /^[^/?#]*/.exec(raw)[0];
-    if (rest && !marked(rest))
+    if (rest && !marked(rest) && !(globs && /^[{[]/.test(rest)))
       continue;
     const glob = globs && /[{}[\]]/.test(raw);
     if (marked(raw) || glob)

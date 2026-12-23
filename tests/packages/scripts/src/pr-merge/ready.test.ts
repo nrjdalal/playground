@@ -41,6 +41,7 @@ const factsOf = (over: Partial<PrFacts> = {}): PrFacts => ({
   head: HEAD,
   held: null,
   lost: [],
+  reverted: [],
   mergeTree: TREE,
   n: 7,
   owner: OWNER,

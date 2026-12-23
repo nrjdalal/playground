@@ -51,7 +51,7 @@ export async function linesFrom(
   return { end, reads, skipped }
 }
 
-// Appends a line another machine sent unless its id is already in the queue, stamped with relayedAt, its arrival here, which alerts-wait's backlog skip reads; its at stays the sender's.
+// Appends a line another machine sent unless its id is already in the queue, stamped with relayedAt, its arrival here, by which the relay never sends it back; its at stays the sender's.
 export async function appendOnce(path: string, line: PeerLine, now = new Date()): Promise<boolean> {
   const { reads } = await linesFrom(path, 0)
   if (reads.some((read) => read.line.id === line.id)) return false

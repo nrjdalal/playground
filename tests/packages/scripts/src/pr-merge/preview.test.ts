@@ -84,6 +84,7 @@ const facts = (patch: Partial<PrFacts> = {}): PrFacts => ({
   head: HEAD,
   held: null,
   lost: [],
+  reverted: [],
   mergeTree: "1bd05088cad7c561f74d8912abe76184760003d9",
   n: 12,
   owner: "acme",

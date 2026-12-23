@@ -10,6 +10,7 @@ import {
   readlinkSync,
   realpathSync,
   rmSync,
+  statSync,
   symlinkSync,
   truncateSync,
   utimesSync,
@@ -18,7 +19,7 @@ import {
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 
-import { makeScratch, restore } from "../../../../../packages/safe-delete/src"
+import { listTrash, makeScratch, restore } from "../../../../../packages/safe-delete/src"
 import {
   bytesOf,
   discardable,
@@ -844,6 +845,87 @@ describe("one night's run against a fixture data folder", () => {
     expect(state.card).toBeUndefined()
     // the list the peer's line names stays readable after the night drops its card (#3161)
     expect(state.sent).toEqual({ at: "2026-11-17T03:00:00.000Z", id: CARD, items: [items[1]] })
+  })
+
+  // the list's moves go under rm's 3-a-minute cap, as the worktree step's do (#4151)
+  test.each([
+    ["moves all 5, none refused by rm's cap", false, false],
+    ["moves all 5 after the worktree step used up the wait, one refused move retried", true, false],
+    ["still moves the rest at the next run, the clean ended in the middle of a wait", false, true],
+  ])("an approved list of 5 folders %s", async (_name, spent, ended) => {
+    const items = [1, 2, 3, 4, 5].map((n) => ({
+      bytes: 1024 ** 3,
+      kind: "rehearsal" as const,
+      machine: "spark-9dfb",
+      path: `/home/me/.playground/scratchpad/ops/rehearse${n}`,
+    }))
+    const { ctx, deps, ops } = night({}, () => ({
+      card: { at: "2026-11-17T03:00:00.000Z", id: CARD, items },
+    }))
+    writeFileSync(
+      join(ops, "tick", APPROVALS),
+      items
+        .map((item) =>
+          JSON.stringify({
+            at: "2026-11-17T09:00:00.000Z",
+            by: "ops",
+            bytes: item.bytes,
+            choice: "remove",
+            list: CARD,
+            machine: item.machine,
+            path: item.path,
+          }),
+        )
+        .join("\n"),
+    )
+    const gone = new Set<string>()
+    deps.unused = async () => [
+      {
+        items: items
+          .filter((i) => !gone.has(i.path))
+          .map(({ bytes, kind, path }) => ({ bytes, kind, path, recorded: true })),
+        machine: "spark-9dfb",
+      },
+    ]
+    // rm's own cap: a 4th move inside a minute is refused
+    let clock = 0
+    deps.now = () => clock
+    deps.sleep = async (ms) => void (clock += ms)
+    const moved: number[] = []
+    let refused = 0
+    let others = spent ? 1 : 0
+    const capped = {
+      code: 1,
+      out: "playground: refused a 4th removal: playground rm moved 3 paths in the last minute\n",
+    }
+    const run = ctx.run
+    ctx.run = async (argv, timeoutMs, stdin) => {
+      // the worktree step's move, refused for as long as it waits
+      if (spent && argv.includes("--worktree")) return capped
+      if (!argv.includes("--card")) return run(argv, timeoutMs, stdin)
+      // another session's moves fill the minute once, so the first is refused and goes again
+      if (others-- > 0) return capped
+      if (moved.filter((at) => clock - at < 60_000).length >= 3) {
+        refused++
+        return capped
+      }
+      moved.push(clock)
+      gone.add(argv[4]!)
+      return { code: 0, out: "moved\n" }
+    }
+    if (ended) {
+      // a process stopped mid-wait runs nothing after it, so this wait never ends
+      const waiting = Promise.withResolvers<void>()
+      deps.sleep = () => (waiting.resolve(), new Promise<void>(() => {}))
+      void nightlyClean(deps)(ctx)
+      await waiting.promise
+      expect(moved.length).toBeLessThan(5)
+      deps.sleep = async (ms) => void (clock += ms)
+      clock += 60_000
+    }
+    await nightlyClean(deps)(ctx)
+    expect({ moved: moved.length, refused }).toEqual({ moved: 5, refused: 0 })
+    if (spent) expect(clock).toBeGreaterThan(600_000)
   })
 
   test("an image of unknown age is kept off the night's lines, its first night written to the state file for the next run", async () => {
@@ -2396,7 +2478,12 @@ test("the folders other repos are read in: the code root, else the checkout's fo
 })
 
 // A data folder in a fake HOME with the given roster rows and live sessions, whose night runs the gone sessions step through safe-delete's real quarantine; run returns the ops line.
-const goneNight = (agents: object[], live: string[], over: Partial<NightDeps> = {}) => {
+const goneNight = (
+  agents: object[],
+  live: string[],
+  over: Partial<NightDeps> = {},
+  ps?: string,
+) => {
   const root = scratch()
   const home = join(root, "home")
   const data = join(home, ".playground")
@@ -2411,6 +2498,7 @@ const goneNight = (agents: object[], live: string[], over: Partial<NightDeps> = 
   const { run } = fakeRun({
     "docker ps": "",
     "docker system df": JSON.stringify({ Volumes: [] }),
+    ...(ps === undefined ? {} : { "ps -axww -o args=": ps }),
   })
   const sent: { text: string; to: string }[] = []
   const ctx: Context = {
@@ -2423,14 +2511,18 @@ const goneNight = (agents: object[], live: string[], over: Partial<NightDeps> = 
       return true
     },
   }
+  // the night's own clock, which a wait moves on
+  let clock = Date.now()
   const deps = {
     cleanup: async () => null,
     free: () => 100 * 1024 ** 3,
     live: async () => live,
-    now: () => Date.now(),
+    now: () => clock,
     prs: async () => prsOf({}),
     roots: async () => [],
-    sleep: async () => {},
+    sleep: async (ms: number) => {
+      clock += ms
+    },
     temps: () => [],
     trashRoots: () => roots,
     turbo: join(root, "turbo"),
@@ -2439,6 +2531,7 @@ const goneNight = (agents: object[], live: string[], over: Partial<NightDeps> = 
   } as NightDeps
   return {
     data,
+    deps,
     // the night's log line, where each step's own result goes
     log: () => readFileSync(join(ops, "log", "nightly-clean.log"), "utf8"),
     roots,
@@ -2552,6 +2645,116 @@ test("a scratch folder no live session and no roster row but an ended one names 
   expect(line).toMatch(new RegExp(`scratch ${gone} as trash \\d{8}T\\d{6}Z-qq1zzz-1700/1 `))
   expect(line).not.toContain(alive)
   expect(line).not.toContain(rostered)
+})
+
+// A night over five snapshots under orgs/home, each dated a month old but one: the marketplace's, one a live session loads, one written yesterday, and two nothing loads.
+const snapshotNight = () => {
+  const loaded = "cccccccccccccccc"
+  const night = goneNight(
+    [],
+    [],
+    {},
+    `claude --plugin-dir /elsewhere/.playground/orgs/home/${loaded} --model opus\n`,
+  )
+  const orgs = join(night.data, "orgs")
+  const at = Date.parse("2026-11-11T03:00:00Z") / 1000
+  const snap = (id: string, days: number) => {
+    const dir = join(orgs, "home", id)
+    mkdirSync(join(dir, "skills", "pr"), { recursive: true })
+    writeFileSync(join(dir, "skills", "pr", "SKILL.md"), id)
+    utimesSync(dir, at - days * 86_400, at - days * 86_400)
+    return dir
+  }
+  const old = [snap("aaaaaaaaaaaaaaaa", 30), snap("eeeeeeeeeeeeeeee", 8)]
+  const keep = [snap("bbbbbbbbbbbbbbbb", 30), snap(loaded, 30), snap("dddddddddddddddd", 6)]
+  const marketplace = join(orgs, ".claude-plugin", "marketplace.json")
+  mkdirSync(dirname(marketplace), { recursive: true })
+  writeFileSync(
+    marketplace,
+    JSON.stringify({ plugins: [{ name: "ws-home", source: "./home/bbbbbbbbbbbbbbbb" }] }),
+  )
+  return { keep, marketplace, night, old, snap }
+}
+
+test("an old skill snapshot nothing loads goes to the trash and comes back; the marketplace's, a live session's and a new one stay", async () => {
+  const { keep, night, old } = snapshotNight()
+  const line = await night.run()
+  expect(old.map((path) => existsSync(path))).toEqual([false, false])
+  expect(keep.map((path) => existsSync(path))).toEqual([true, true, true])
+  expect(line).toContain(`2 skill snapshots in ${join(night.data, "orgs")}`)
+  expect(night.log()).toContain("snapshots: trashed 2, 0 left for the next run")
+  const back = listTrash(night.roots.trash).find((entry) => entry.path === old[0])!
+  expect(restore(back.id, night.roots)).toEqual({ path: old[0]! })
+  expect(readFileSync(join(old[0]!, "skills", "pr", "SKILL.md"), "utf8")).toBe("aaaaaaaaaaaaaaaa")
+})
+
+test("skill snapshots go oldest first, 3 a minute, and what the 10-minute wait does not reach stays for the next night", async () => {
+  const { night, old, snap } = snapshotNight()
+  const more = Array.from({ length: 38 }, (_, i) => snap(i.toString(16).padStart(16, "0"), 100 - i))
+  const waits: number[] = []
+  const { sleep } = night.deps
+  night.deps.sleep = async (ms) => {
+    waits.push(ms)
+    await sleep(ms)
+  }
+  await night.run()
+  expect(waits).toEqual(Array.from({ length: 10 }, () => 60_000))
+  expect(more.map((path) => existsSync(path))).toEqual(more.map((_, i) => i >= 33))
+  expect(old.map((path) => existsSync(path))).toEqual([true, true])
+  expect(night.log()).toContain("snapshots: trashed 33, 7 left for the next run")
+  expect(listTrash(night.roots.trash).map((entry) => entry.session)).toEqual(
+    Array.from({ length: 33 }, () => "nightly-clean"),
+  )
+})
+
+test("a skill snapshot a session starts on while the clean waits stays", async () => {
+  const { night, old, snap } = snapshotNight()
+  for (let i = 0; i < 3; i++) snap(i.toString(16).padStart(16, "0"), 60)
+  const { sleep } = night.deps
+  night.deps.sleep = async (ms) => {
+    utimesSync(old[0]!, new Date(), new Date())
+    await sleep(ms)
+  }
+  await night.run()
+  expect(old.map((path) => existsSync(path))).toEqual([true, false])
+  expect(night.log()).toContain("snapshots: trashed 4, 0 left for the next run")
+})
+
+test("a marketplace that stops reading while the clean waits keeps the rest", async () => {
+  const { marketplace, night, old, snap } = snapshotNight()
+  for (let i = 0; i < 3; i++) snap(i.toString(16).padStart(16, "0"), 60)
+  const { sleep } = night.deps
+  night.deps.sleep = async (ms) => {
+    writeFileSync(marketplace, "{")
+    await sleep(ms)
+  }
+  await night.run()
+  expect(old.map((path) => existsSync(path))).toEqual([true, true])
+  expect(night.log()).toContain(
+    "snapshots: trashed 3, the rest kept: ps or the marketplace unreadable",
+  )
+})
+
+test("a skill snapshot the move refuses is tried and named once, and the others still go", async () => {
+  const { night, old, snap } = snapshotNight()
+  for (let i = 0; i < 3; i++) snap(i.toString(16).padStart(16, "0"), 60)
+  const refused = snap("ffffffffffffffff", 90)
+  const { atime, mtime } = statSync(refused)
+  writeFileSync(join(refused, "cache.bin"), "")
+  truncateSync(join(refused, "cache.bin"), 2 * 1024 ** 3 + 1)
+  utimesSync(refused, atime, mtime)
+  const line = await night.run()
+  expect(existsSync(refused)).toBe(true)
+  expect(old.map((path) => existsSync(path))).toEqual([false, false])
+  expect(line.split(`snapshot ${refused} kept: `)).toHaveLength(2)
+})
+
+test("a marketplace the night cannot read keeps every skill snapshot", async () => {
+  const { keep, marketplace, night, old } = snapshotNight()
+  writeFileSync(marketplace, "{")
+  await night.run()
+  expect([...keep, ...old].every((path) => existsSync(path))).toBe(true)
+  expect(night.log()).toContain("snapshots: ps or the marketplace unreadable, none removed")
 })
 
 // #3565, #3644: spawn.sh close ends a row and writes closes/<name>, and a resume brings it back (with --force after an auto-end's checker-nothing), so for 7 days from that record the row's scratch/ and scratchpad/ folders stay for the resume, whatever its endReason; past it, both go to the trash

@@ -142,6 +142,14 @@ async function input(name, kind, deadline = DEADLINE) {
   console.error(`${name} hook: the call's input did not arrive by its deadline, about ${deadline / 1000} s, inside the runner's 15 s timeout, so the call is refused; report it to your lead.`);
   process.exit(2);
 }
+function unreadText(raw) {
+  let text = raw;
+  try {
+    const command = JSON.parse(raw)?.tool_input?.command;
+    text = typeof command === "string" ? command : "";
+  } catch {}
+  return text.replace(/["'\\]/g, "");
+}
 
 // scripts/hooks/no-desktop-owner-app.ts
 import { realpathSync as realpathSync2 } from "fs";
@@ -4430,6 +4438,210 @@ async function check(raw, environment = process.env) {
 }
 if (false) {}
 
+// scripts/hooks/archive.ts
+import { basename as basename2, isAbsolute as isAbsolute3 } from "path";
+var anywhere = { tar: (w) => `*${w}*`, zip: (w) => [`*${w}*`] };
+var leading = { tar: (w) => `${w}*`, zip: (w) => [`${w}*`, `*/${w}*`] };
+var PRIVATE = [
+  { name: /credential/i, ...anywhere },
+  { name: /(?<=^|\/)\.env/i, ...leading },
+  { name: /token/i, ...anywhere },
+  { name: /(?<=^|\/)wa-/i, ...leading },
+  { name: /(?<=^|\/)whatsapp(?=\/)/i, tar: (w) => w, zip: (w) => [`${w}/*`, `*/${w}/*`] }
+];
+var SOURCE = /\.(?:[cm]?[jt]s|[jt]sx|map|md)$|(?:^|\/)\.env\.example$|(?:^|\/)packages\/db\/drizzle\/0010_claude_entry_token_index\.sql$/i;
+function privateWord(name, kind) {
+  const word = kind.name.exec(name)?.[0];
+  if (!word || name.endsWith("/"))
+    return;
+  return word.toLowerCase() === "wa-" || !SOURCE.test(name) ? word : undefined;
+}
+var READS_AS_EXTRACTION = /\bunzip\b|\b(?:bsd)?tar\b[^;|&]*\s-{0,2}(?:\w*x|get\b)/;
+var FIND_RUNS = new Set(["-exec", "-execdir", "-ok", "-okdir"]);
+var READERS = new Set([
+  "[",
+  "[[",
+  "du",
+  "echo",
+  "file",
+  "ls",
+  "md5sum",
+  "sha256sum",
+  "shasum",
+  "stat",
+  "test",
+  "unzip",
+  "wc"
+]);
+var LIST_MS = 8000;
+var TAR_LETTERS = "bCfFgHIKLNTVX";
+var TAR_TAKES = new Set([
+  ...[...TAR_LETTERS].map((letter) => `-${letter}`),
+  "--directory",
+  "--exclude",
+  "--exclude-from",
+  "--file",
+  "--files-from",
+  "--strip-components",
+  "--transform",
+  "--use-compress-program"
+]);
+var TAR_MATCHES = /^--(?:(?:no-)?(?:anchored|ignore-case|wildcards|wildcards-match-slash))$/;
+var literal = (word) => !word.glob && !unreadable(word);
+var chosen = (members) => members.every(literal) ? members.map((w) => w.value) : [];
+function unzipped(args) {
+  let k = 0;
+  let anyCase = false;
+  let unlike = false;
+  for (;/^-./.test(args[k]?.value ?? ""); k++) {
+    const [, letters, takes, value] = /^-([^dP]*)([dP]?)(.*)$/.exec(args[k].value) ?? [];
+    if (/[lptvZ]/.test(letters))
+      return;
+    if (letters.includes("C"))
+      anyCase = true;
+    if (letters.includes("W"))
+      unlike = true;
+    if (takes && !value)
+      k++;
+  }
+  const archive = args[k];
+  const members = [];
+  const excludes = [];
+  let into = members;
+  for (k++;k < args.length; k++) {
+    if (args[k].value === "-x") {
+      if (into === excludes || excludes.length > 0)
+        unlike = true;
+      into = excludes;
+    } else if (args[k].value.startsWith("-d")) {
+      if (args[k].value === "-d")
+        k++;
+      into = members;
+    } else
+      into.push(args[k]);
+  }
+  const kept = excludes.filter(literal).map((w) => w.value);
+  return {
+    archive,
+    excludes: excludes.length > 0,
+    unlike: unlike && !!archive,
+    list: (path) => [
+      "unzip",
+      anyCase ? "-Z1C" : "-Z1",
+      path,
+      ...chosen(members),
+      ...kept.length > 0 ? ["-x", ...kept] : []
+    ]
+  };
+}
+function untarred(name, args) {
+  const old = args[0] && !args[0].value.startsWith("-") ? args[0] : undefined;
+  let rest = args;
+  let archive;
+  if (old) {
+    const values = [...old.value].filter((letter) => TAR_LETTERS.includes(letter));
+    archive = values.includes("f") ? args[1 + values.indexOf("f")] : undefined;
+    rest = args.slice(1 + values.length);
+  }
+  const { flags, positionals } = parseFlags(rest, TAR_TAKES);
+  if (!old?.value.includes("x") && !flags.some((f) => /^(?:-x|--ext\w*|--get)$/.test(f.name)))
+    return;
+  archive = flags.find((f) => f.name === "-f" || f.name === "--file")?.value ?? archive;
+  const matching = flags.flatMap((f) => {
+    if (TAR_MATCHES.test(f.name))
+      return [f.name];
+    return f.name === "--exclude" && f.value && literal(f.value) ? [`--exclude=${f.value.value}`] : [];
+  });
+  return {
+    archive: archive?.value === "-" ? undefined : archive,
+    list: (path) => [name, "-tf", path, ...matching, "--", ...chosen(positionals)]
+  };
+}
+async function names(command) {
+  try {
+    const proc = Bun.spawn(command, {
+      env: { LC_ALL: "C", PATH: process.env.PATH },
+      stderr: "ignore",
+      stdin: "ignore",
+      timeout: LIST_MS
+    });
+    const [listed, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
+    if (proc.signalCode)
+      return "slow";
+    const read = code === 0 || command[0] === "unzip" && (code === 1 || code === 11);
+    return read ? listed.split(`
+`) : undefined;
+  } catch {
+    return;
+  }
+}
+async function judged(name, { archive, excludes, list, unlike }, env, written) {
+  if (unlike)
+    return `no-env-dump hook refuses this extraction by ${name}: with -W or a second -x its listing can differ from what it extracts, so it may bring out login state or a token. Drop -W, and put every exclude after one -x.`;
+  const known = archive && literal(archive) && !written.some((word) => word.endsWith(basename2(archive.value))) && (isAbsolute3(archive.value) || !(env.cwdUnread || env.cwdAnywhere));
+  const paths = known ? places(env).map((at) => pathOf(archive, at)) : [];
+  const listed = await Promise.all(paths.map((path) => path ? names(list(path)) : undefined));
+  if (listed.includes("slow"))
+    return `no-env-dump hook refuses this extraction by ${name}: its archive took over ${LIST_MS / 1000} s to list, so it may hold login state or a token. Decompress it with a call of its own (gunzip, unxz or zstd -d), then extract the .tar it leaves by its literal path, which lists fast.`;
+  if (listed.every((entries) => entries === undefined))
+    return `no-env-dump hook refuses an extraction by ${name} of an archive it cannot list, since it may hold login state or a token: save the archive with a call of its own, then extract it by its literal path, naming only members it holds and writing a long option's value with = (--owner=me).`;
+  const zip = name === "unzip";
+  const entries = listed.flatMap((found) => found ?? []);
+  const patterns = PRIVATE.flatMap((kind) => entries.flatMap((entry) => {
+    const word = privateWord(entry, kind);
+    if (!word)
+      return [];
+    return zip ? kind.zip(word).map((p) => `'${p}'`) : [`--exclude='${kind.tar(word)}'`];
+  }));
+  if (patterns.length === 0)
+    return;
+  const left = [...new Set(patterns)].join(" ");
+  const add = excludes ? `${left} to its -x` : `${zip ? "-x " : ""}${left}`;
+  return `no-env-dump hook refuses this extraction by ${name}: the archive holds a private path (login state or a token). Extract only the members you need, or add ${add}.`;
+}
+function extractions() {
+  const written = [];
+  const outer = new WeakMap;
+  const visit = async (cmd, parsed, env) => {
+    const { name, xargs } = parsed;
+    const line = outer.get(cmd) ?? cmd;
+    const inner = (words, at = env) => {
+      const ran = { ...cmd, words };
+      outer.set(ran, line);
+      return examine(ran, at, visit, false);
+    };
+    const slot = slotWords(parsed);
+    if (slot?.length)
+      return inner(slot);
+    if (name === "find")
+      for (const [k, word] of parsed.args.entries()) {
+        if (!FIND_RUNS.has(word.value))
+          continue;
+        const words = parsed.args.slice(k + 1);
+        const end = words.findIndex((w) => w.value === ";" || w.value === "+");
+        const at = word.value.endsWith("dir") ? { ...env, cwdUnread: true } : env;
+        const verdict = await inner(end === -1 ? words : words.slice(0, end), at);
+        if (verdict)
+          return verdict;
+      }
+    const args = parsed.args.map((w) => unreadable(w) ? env.hold?.(w, line, env) ?? w : w);
+    if (xargs)
+      args.push({ quoted: true, ...unknown("xargs' input") });
+    const tar = name === "bsdtar" || name === "tar";
+    const call = name === "unzip" ? unzipped(args) : tar ? untarred(name, args) : undefined;
+    if (call && (call.archive || tar)) {
+      const verdict = await judged(name, call, env, written);
+      if (verdict)
+        return verdict;
+    }
+    const reads = READERS.has(name) || tar && /^-?[tx]/.test(args[0]?.value ?? "");
+    for (const word of [...reads ? [] : args, ...cmd.redirects.map((r) => r.target)])
+      if (word)
+        written.push(word.value);
+  };
+  return visit;
+}
+
 // scripts/hooks/role.ts
 import { readFileSync as readFileSync3 } from "fs";
 import { homedir as homedir3 } from "os";
@@ -4522,9 +4734,9 @@ var dispatcherOf = (agents, slot) => dispatcherSeatOf(agents, slot) ?? `${getSes
 
 // scripts/hooks/role.ts
 var MANAGER_ROLES = new Set(["dispatcher", "lead", "manager"]);
-var names;
+var names2;
 function loadNames(environment = process.env) {
-  names ??= (async () => {
+  names2 ??= (async () => {
     try {
       const setting = join6(__CHECKOUT + "/scripts/hooks", "../../packages/scripts/src/playground/setting.ts");
       const read = Bun.spawn(["bun", setting, "sessions.names", "sessions.aliases"], {
@@ -4538,7 +4750,7 @@ function loadNames(environment = process.env) {
         setSessionNames({ aliases: JSON.parse(aliases), names: JSON.parse(names) });
     } catch {}
   })();
-  return names;
+  return names2;
 }
 async function registryName(sessionId, environment = process.env) {
   const dir = join6(environment.CLAUDE_CONFIG_DIR || join6(homedir3(), ".claude"), "sessions");
@@ -4625,6 +4837,608 @@ function sessionOf(raw) {
   }
 }
 
+// scripts/hooks/steady.ts
+var unquoted = (text) => text.replace(/\\\n|\$(?=["'])|["'\\]/g, "");
+var READS_ONLY = /^(?:\}|:?[-+?]|[#%/])/;
+var EVALUATES = [
+  /\(\([^)]*[A-Za-z_]/,
+  /\$\[[^\]]*[A-Za-z_]/,
+  /\[\[[\s\S]*\s-(?:eq|ge|gt|le|lt|ne)\s/,
+  /\$\{[#!]?\w+:(?![-+=?:])[^}]*[A-Za-z_]/,
+  /@P\}/
+];
+var SUBSCRIPT = /\w\[(?!(?:[@*]|[-\d:,\s]*)\]|\^)/;
+var INDIRECTS = /\$\{!(?!\}|[A-Za-z_]\w*(?:[*@]|\[[*@]\])\})/;
+var QUALIFIER = /[^\s(|&;<>$=]\((?:#q)?[^()\s|]*?(?:e(?:\[[^]*?\]|\{[^]*?\}|<[^]*?>|([^\s[{<])[^]*?\1)|\+\w+)[^()\s]*\)(?=$|[\s;&|)<>`}])/;
+function singleQuotesOut(command) {
+  if (command.includes("$'"))
+    return command;
+  let out = "";
+  let double = false;
+  const docs = [];
+  for (let i = 0;i < command.length; i++) {
+    const c = command[i];
+    if (c === "\\") {
+      out += command.slice(i, i + 2);
+      i++;
+    } else if (double) {
+      if (c === '"')
+        double = false;
+      out += c;
+    } else if (c === '"') {
+      double = true;
+      out += c;
+    } else if (c === "#" && (i === 0 || /[\s;&|(]/.test(command[i - 1]))) {
+      const end = command.indexOf(`
+`, i);
+      const stop = end === -1 ? command.length : end;
+      out += command.slice(i, stop);
+      i = stop - 1;
+    } else if (c === "'") {
+      const end = command.indexOf("'", i + 1);
+      if (end === -1)
+        return command;
+      out += "x";
+      i = end;
+    } else if (command.startsWith("<<<", i)) {
+      out += "<<<";
+      i += 2;
+    } else if (command.startsWith("<<", i)) {
+      const doc = command.slice(i).match(/^<<(-?)[ \t]*(?:'([^'\n]*)'|"([^"\n]*)"|\\?([\w.-]+))/);
+      if (!doc)
+        return command;
+      docs.push({ delim: doc[2] ?? doc[3] ?? doc[4], strip: doc[1] === "-" });
+      out += doc[0];
+      i += doc[0].length - 1;
+    } else if (c === `
+` && docs.length) {
+      out += c;
+      let at = i + 1;
+      for (const { delim, strip } of docs) {
+        for (;; ) {
+          if (at > command.length)
+            return command;
+          const end = command.indexOf(`
+`, at);
+          const stop = end === -1 ? command.length : end;
+          const line = command.slice(at, stop);
+          out += command.slice(at, Math.min(stop + 1, command.length));
+          at = stop + 1;
+          if ((strip ? line.replace(/^\t+/, "") : line) === delim)
+            break;
+          if (end === -1)
+            return command;
+        }
+      }
+      docs.length = 0;
+      i = at - 1;
+    } else
+      out += c;
+  }
+  return double || docs.length ? command : out;
+}
+var READ2 = /\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*\})(?!\[)/.source;
+var TEXT = /[^"$`\\]/.source;
+var WORD = new RegExp(String.raw`^(?:(?:[\w./:=@%+,~-]|${READ2})+|'[^']*'|"(?:${TEXT}|${READ2})*")`);
+var REDIRECT2 = /^(?:[<>]&(?:\d+|-)|<<<|&>>?|>>?\|?|<>?)/;
+var KEEPS_PROGRAM = /^(?:-|builtin|command|do|elif|else|exec|if|nocorrect|noglob|then|time|until|while)$/;
+var PROMPT_PARAM = /^(?:PS[0-4]|PROMPT[2-4]?|RPROMPT2?|RPS[12]|SPROMPT)(?!\w)/;
+var QUOTED_DOC = /^<<(-?)[ \t]*((?:[\w.-]*(?:'[^'\n]*'|"[^"\n$`\\]*"|\\[\w.-])[\w.-]*)+)(?=[\s;&|<>]|$)/;
+function quotedBodiesOut(command) {
+  let out = "";
+  const docs = [];
+  let program = true;
+  let target = false;
+  let word = "";
+  const endWord = () => {
+    if (word && target)
+      target = false;
+    else if (word && !/^[A-Za-z_]\w*=/.test(word) && !KEEPS_PROGRAM.test(word))
+      program = false;
+    word = "";
+  };
+  for (let i = 0;i < command.length; ) {
+    const rest = command.slice(i);
+    let token;
+    let doc = null;
+    if (rest[0] === `
+`) {
+      endWord();
+      out += `
+`;
+      i++;
+      for (const { delim, strip } of docs)
+        for (;; ) {
+          if (i >= command.length)
+            return command;
+          const end = command.indexOf(`
+`, i);
+          const stop = end === -1 ? command.length : end;
+          const line = command.slice(i, stop);
+          const last = (strip ? line.replace(/^\t+/, "") : line) === delim;
+          out += (last ? line : "") + (end === -1 ? "" : `
+`);
+          i = stop + 1;
+          if (last)
+            break;
+        }
+      docs.length = 0;
+      program = true;
+      continue;
+    } else if (token = rest.match(/^[ \t]+/)?.[0])
+      endWord();
+    else if (token = rest.match(/^(?:&&|\|\||[;|])/)?.[0]) {
+      endWord();
+      program = true;
+    } else if (rest.startsWith("<<") && !rest.startsWith("<<<")) {
+      doc = rest.match(QUOTED_DOC);
+      if (!doc)
+        return command;
+      if (/^\d+$/.test(word))
+        word = "";
+      endWord();
+      token = doc[0];
+      docs.push({
+        delim: doc[2].replace(/\\(.)/g, "$1").replace(/["']/g, ""),
+        strip: doc[1] === "-"
+      });
+    } else if (token = rest.match(REDIRECT2)?.[0]) {
+      if (/^\d+$/.test(word))
+        word = "";
+      endWord();
+      target = !/&(?:\d+|-)$/.test(token);
+    } else if (token = rest.match(WORD)?.[0]) {
+      word += token;
+      if (program && !target && token.includes("$") && !/^[A-Za-z_]\w*=/.test(word))
+        return command;
+      if (PROMPT_PARAM.test(word))
+        return command;
+    }
+    if (!token || docs.length && token.includes(`
+`))
+      return command;
+    out += token;
+    i += token.length;
+  }
+  return docs.length ? command : out;
+}
+function namings2(command) {
+  const counts = new Map;
+  const plain = new Set;
+  const add = (key) => counts.set(key, (counts.get(key) ?? 0) + 1);
+  const text = quotedBodiesOut(command);
+  const singleQuotedOut = singleQuotesOut(text);
+  let blind = EVALUATES.some((evaluates) => evaluates.test(text)) || SUBSCRIPT.test(singleQuotedOut) || SUBSCRIPT.test(unquoted(singleQuotedOut)) || QUALIFIER.test(singleQuotedOut) || INDIRECTS.test(text);
+  for (const [, flags, closed] of text.matchAll(/\$\{\(([^)]*)(\)?)/g))
+    if (!closed || !/^[\w@~^=!*-]*$/.test(flags) || /[eP]/.test(flags))
+      blind = true;
+  for (const m of command.matchAll(/(\$\{[#!]?)?(?<![\w$])([A-Za-z_]\w*)/g)) {
+    const [whole, expanded, key] = m;
+    const next = command.slice(m.index + whole.length);
+    if (expanded && READS_ONLY.test(next))
+      continue;
+    const assigns = next[0] === "=" ? "=" : undefined;
+    const at = m.index + (expanded?.length ?? 0);
+    if (!expanded && command[at - 1] === "-" && (at < 2 || /\s/.test(command[at - 2]))) {
+      for (let k = 0;k < key.length - 1; k++)
+        if (key[k] === "a" || key[k] === "v")
+          add(key.slice(k + 1));
+      continue;
+    }
+    add(key);
+    if (!expanded && assigns === "=" && (at === 0 || /[\s;&|(]/.test(command[at - 1])))
+      plain.add(key);
+  }
+  const from = [];
+  let joined = "";
+  for (let i = 0;i < command.length; i++)
+    if (!'\\\'"'.includes(command[i])) {
+      from.push(i);
+      joined += command[i];
+    }
+  for (const m of joined.matchAll(/(?<![\w$])[A-Za-z_]\w*/g)) {
+    const end = m.index + m[0].length - 1;
+    if (from[end] - from[m.index] !== end - m.index)
+      add(m[0]);
+  }
+  return { blind, counts, plain };
+}
+var SHELL_SETS = new Set([
+  "ARGC",
+  "BASH",
+  "BASHOPTS",
+  "BASHPID",
+  "COLUMNS",
+  "COPROC",
+  "CPUTYPE",
+  "DIRSTACK",
+  "EGID",
+  "EPOCHREALTIME",
+  "EPOCHSECONDS",
+  "ERRNO",
+  "EUID",
+  "FUNCNAME",
+  "FUNCNEST",
+  "GID",
+  "GROUPS",
+  "HISTCMD",
+  "HOST",
+  "HOSTNAME",
+  "HOSTTYPE",
+  "LINENO",
+  "LINES",
+  "LOGNAME",
+  "MACHTYPE",
+  "MAPFILE",
+  "MATCH",
+  "MBEGIN",
+  "MEND",
+  "OLDPWD",
+  "OPTARG",
+  "OPTIND",
+  "OSTYPE",
+  "PIPESTATUS",
+  "PPID",
+  "PWD",
+  "RANDOM",
+  "REPLY",
+  "SECONDS",
+  "SHELLOPTS",
+  "SHLVL",
+  "SRANDOM",
+  "TRY_BLOCK_ERROR",
+  "TRY_BLOCK_INTERRUPT",
+  "TTY",
+  "TTYIDLE",
+  "UID",
+  "USERNAME",
+  "VENDOR",
+  "ZCURSES_COLORS",
+  "ZCURSES_COLOR_PAIRS",
+  "ZPCRE_OP",
+  "_",
+  "aliases",
+  "argv",
+  "builtins",
+  "commands",
+  "dirstack",
+  "dis_aliases",
+  "dis_builtins",
+  "dis_functions",
+  "dis_functions_source",
+  "dis_galiases",
+  "dis_patchars",
+  "dis_reswords",
+  "dis_saliases",
+  "epochtime",
+  "errnos",
+  "funcfiletrace",
+  "funcsourcetrace",
+  "funcstack",
+  "functions",
+  "functions_source",
+  "functrace",
+  "galiases",
+  "history",
+  "historywords",
+  "jobdirs",
+  "jobstates",
+  "jobtexts",
+  "keymaps",
+  "langinfo",
+  "mapfile",
+  "match",
+  "mbegin",
+  "mend",
+  "modules",
+  "nameddirs",
+  "options",
+  "parameters",
+  "patchars",
+  "pipestatus",
+  "reply",
+  "reswords",
+  "saliases",
+  "signals",
+  "status",
+  "sysparams",
+  "termcap",
+  "terminfo",
+  "userdirs",
+  "usergroups",
+  "widgets",
+  "zcurses_attrs",
+  "zcurses_colors",
+  "zcurses_keycodes",
+  "zcurses_windows",
+  "zgdbm_tied"
+]);
+var SHELL_SETS_PREFIX = /^(?:BASH_|COMP_|READLINE_|ZFTP_|ZSH_|zsh_)/;
+var TIED = new Set([
+  "CDPATH",
+  "FIGNORE",
+  "FPATH",
+  "HISTCHARS",
+  "MAILPATH",
+  "MANPATH",
+  "MODULE_PATH",
+  "PATH",
+  "PROMPT",
+  "PROMPT2",
+  "PROMPT3",
+  "PROMPT4",
+  "PS1",
+  "PS2",
+  "PS3",
+  "PS4",
+  "PSVAR",
+  "WATCH",
+  "cdpath",
+  "fignore",
+  "fpath",
+  "histchars",
+  "mailpath",
+  "manpath",
+  "module_path",
+  "path",
+  "prompt",
+  "psvar",
+  "watch"
+]);
+function holdable(key, named, counts) {
+  return counts.get(key) === 1 && named.plain.has(key) && !SHELL_SETS.has(key) && !SHELL_SETS_PREFIX.test(key) && !TIED.has(key);
+}
+var NONE = { has: () => false };
+var NUMERIC = new Set(["float", "integer"]);
+var TYPESETS = new Set(["declare", "export", "local", "readonly", "typeset"]);
+var TESTS = new Set(["[", "[[", "test"]);
+var PLAIN_NAME = /^[A-Za-z_]\w*$/;
+var EXPANDS = /\$(?![A-Za-z_]\w*|\{[A-Za-z_]\w*\})|`|[<>]\(/;
+var BINARY = new Set([
+  "!=",
+  "-a",
+  "-ef",
+  "-eq",
+  "-ge",
+  "-gt",
+  "-le",
+  "-lt",
+  "-ne",
+  "-nt",
+  "-o",
+  "-ot",
+  "<",
+  "=",
+  "==",
+  "=~",
+  ">"
+]);
+var testsAName = (args, expands) => args.some((w, k) => {
+  const next = args[k + 1];
+  if (w.value === "-v")
+    return next !== undefined && !PLAIN_NAME.test(next.source ?? "");
+  if (!expands)
+    return false;
+  if (EXPANDS.test(w.source ?? "$"))
+    return true;
+  if (!marked(w.value))
+    return false;
+  return !w.quoted || next !== undefined && next.value !== "]" && !BINARY.has(next.value);
+});
+var OPENS2 = new Set(["case", "for", "if", "select", "until", "while", "{"]);
+var CLOSES2 = new Set(["done", "esac", "fi", "}"]);
+var LEADS = new Set(["!", "coproc", "do", "elif", "else", "then", "time"]);
+function setterCounts(named, commands, parses) {
+  if (named.blind || named.counts.has("IFS"))
+    return;
+  const counts = new Map(named.counts);
+  for (const [at, cmd] of commands.entries()) {
+    const { name } = parses[at];
+    if (RUNS_TEXT.has(name) || marked(name))
+      return;
+    const flagged = (letters) => cmd.words.some((w, k) => k > 0 && /^-[^-\s]/.test(w.value) && letters.test(w.value));
+    if (NUMERIC.has(name) || TYPESETS.has(name) && flagged(/[EFin]/))
+      return;
+    if (name === "let" && cmd.words.some((w, k) => k > 0 && /[A-Za-z_]/.test(w.value)))
+      return;
+    if (name === "print" && flagged(/P/))
+      return;
+    if (TESTS.has(name) && testsAName(parses[at].args, name !== "[["))
+      return;
+    const loop = cmd.words.findIndex((w) => !w.quoted && (w.value === "for" || w.value === "select"));
+    if (!NAME_SETTERS.has(name) && loop === -1)
+      continue;
+    if (bareExport(parses[at]))
+      continue;
+    const vNames = cmd.words.flatMap((w, k) => k > 0 && /^-[^-\s]*v/.test(w.value) ? [{ ...w, value: w.value.slice(w.value.indexOf("v") + 1) }, cmd.words[k + 1]] : []);
+    const names = loop !== -1 ? [cmd.words[loop + 1]] : PRINTS.has(name) ? vNames : cmd.words;
+    for (const word of names) {
+      if (!word)
+        continue;
+      if (marked(word.value.split("=")[0]))
+        return;
+      if (word.quoted && word.value.includes("["))
+        return;
+      for (const key of word.value.match(/[A-Za-z_]\w*/g) ?? [])
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+  }
+  return counts;
+}
+var CHECKED = /^\[ -n "\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})" \]$/;
+var checkedKey = (cmd, next) => {
+  if (next?.follows !== "||" || next.detached || !/^exit \d+$/.test(written(next)))
+    return;
+  const key = CHECKED.exec(written(cmd));
+  return key?.[1] ?? key?.[2];
+};
+var EXPORTS_READ = /^export ([A-Za-z_]\w*)="?\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})"?$/;
+var written = (cmd) => cmd.words.map((w) => w.source ?? "").join(" ");
+function steadyNames(named, commands, past = false) {
+  const parses = commands.map((cmd) => parse(cmd));
+  const counts = setterCounts(named, commands, parses);
+  if (!counts)
+    return () => NONE;
+  const set = new Map;
+  const pasts = new Map;
+  const checks = new Map;
+  let moves = false;
+  const exports = new Map;
+  const where = new Map;
+  const open = [];
+  const loops = new Map;
+  let chain = 0;
+  let depth = 0;
+  for (const [at, cmd] of commands.entries()) {
+    if (cmd.follows !== "&&")
+      chain++;
+    where.set(cmd, { at, chain });
+    const top = depth === 0 && cmd.scope === 0;
+    for (let k = 0;k < cmd.words.length; k++) {
+      const { quoted, value } = cmd.words[k];
+      if (quoted)
+        break;
+      if (value === "function")
+        k++;
+      else if (OPENS2.has(value))
+        depth++;
+      else if (CLOSES2.has(value))
+        depth--;
+      else if (!LEADS.has(value))
+        break;
+    }
+    if (depth < 0)
+      return () => NONE;
+    while (open.length > 0 && depth < open.at(-1).depth)
+      open.pop();
+    if (open.length > 0)
+      loops.set(cmd, new Map(open.map((o) => [o.key, o.values])));
+    const head = forList(cmd, named);
+    if (head)
+      open.push({ depth, ...head });
+    const always = !cmd.follows || cmd.follows === ";" || cmd.follows === "&";
+    const moved = moves && cmd.follows === "&&";
+    const isMove = top && !cmd.detached && ["cd", "pushd"].includes(parses[at].name);
+    moves = (always || moved) && (isMove || moved && parses[at].name === "");
+    if (!top || cmd.detached || !always && cmd.follows !== "&&")
+      continue;
+    const key = checkedKey(cmd, commands[at + 1]);
+    if (key !== undefined && set.has(key))
+      checks.set(key, at + 1);
+    const [, given, plain, braced] = always && EXPORTS_READ.exec(written(cmd)) || [];
+    if (given && (checks.get(plain ?? braced) ?? at) < at && holdable(given, named, named.counts))
+      checks.set(given, at);
+    if (bareExport(parses[at])) {
+      for (const w of parses[at].args) {
+        const key = w.value.slice(0, w.value.indexOf("="));
+        if (holdable(key, named, counts))
+          exports.set(key, always ? { at } : { at, chain });
+      }
+      continue;
+    }
+    const [first] = cmd.words;
+    if (!first || !ASSIGN.test(first.value) || parses[at].name !== "")
+      continue;
+    if (/^[A-Za-z_]\w*\+?=\(/.test(first.value))
+      continue;
+    for (const key of parses[at].local.keys())
+      if (holdable(key, named, counts))
+        set.set(key, always ? { at } : { at, chain });
+    const literal = first.source?.slice(first.source.indexOf("=") + 1) ?? "";
+    if (past && moved && cmd.words.length === 1 && LITERAL.test(literal) && /^["']?\//.test(literal)) {
+      for (const key of parses[at].local.keys())
+        if (holdable(key, named, counts))
+          pasts.set(key, at);
+    }
+  }
+  return (cmd) => {
+    const here = where.get(cmd);
+    if (!here)
+      return NONE;
+    const before = (from) => !!from && from.at < here.at && (from.chain === undefined || from.chain === here.chain);
+    return {
+      checked: (key) => (checks.get(key) ?? here.at) < here.at,
+      exported: (key) => before(exports.get(key)),
+      has: (key) => before(set.get(key)),
+      loop: (key) => loops.get(cmd)?.get(key),
+      past: (key) => (pasts.get(key) ?? here.at) < here.at
+    };
+  };
+}
+function startingVariables(command, environment, known) {
+  const commands = lex(command, known).commands;
+  const counts = setterCounts(namings2(command), commands, commands.map((cmd) => parse(cmd)));
+  const starting = {};
+  if (!counts)
+    return starting;
+  for (const [key, value] of Object.entries(environment)) {
+    if (!value || key in known || !/^[A-Z_][A-Z0-9_]*$/.test(key) || counts.has(key))
+      continue;
+    if (SHELL_SETS.has(key) || SHELL_SETS_PREFIX.test(key) || TIED.has(key))
+      continue;
+    if (key === "IFS" || key === "ZDOTDIR" || key.startsWith("CLAUDE"))
+      continue;
+    starting[key] = value;
+  }
+  return starting;
+}
+var LITERAL = /^(?:[\w./:@%+,-]|'[^'\s]*'|"[^"$`\\\s]*")+$/;
+var bareExport = ({ args, name }) => name === "export" && args.length > 0 && args.every((w) => !w.quoted && ASSIGN.test(w.value) && PLAIN_NAME.test(w.value.slice(0, w.value.indexOf("="))));
+function forList(cmd, named) {
+  const at = cmd.words.findIndex((w) => w.quoted || !(LEADS.has(w.value) || w.value === "{"));
+  if (at === -1 || cmd.words[at].quoted || cmd.words[at].value !== "for")
+    return;
+  const [key, word, ...values] = cmd.words.slice(at + 1);
+  if (!key || key.quoted || !PLAIN_NAME.test(key.value) || named.counts.get(key.value) !== 1)
+    return;
+  if (!word || word.quoted || word.value !== "in" || values.length === 0)
+    return;
+  if (values.some((w) => marked(w.value) || /[*?[\]{}]/.test(w.value)))
+    return;
+  return { key: key.value, values: values.map((w) => w.value) };
+}
+function heldReadings(word, env, steady) {
+  if (!word.raw || !marked(word.value))
+    return;
+  const known = heldVars(env, { has: (key) => steady.has(key) || !!steady.exported?.(key), past: steady.past }, word.raw);
+  let sets = [known];
+  for (const key of new Set(word.raw.match(/[A-Za-z_]\w*/g) ?? [])) {
+    const values = steady.loop?.(key);
+    if (!values)
+      continue;
+    sets = sets.flatMap((s) => values.map((v) => ({ ...s, [key]: v })));
+    if (sets.length > LOOP_READINGS)
+      return;
+  }
+  const words = sets.map((s) => relexed(word.raw, s));
+  return words.every(Boolean) ? words : undefined;
+}
+var LOOP_READINGS = 64;
+function heldWord(word, env, steady) {
+  return word.raw && marked(word.value) ? relexed(word.raw, heldVars(env, steady, word.raw)) : undefined;
+}
+function relexed(raw, known) {
+  const words = lex(raw, known).commands.at(-1)?.words ?? [];
+  return words.length === 1 && !marked(words[0].value) ? words[0] : undefined;
+}
+function heldVars(env, steady, raw) {
+  const alone = raw?.match(/^"\$\{?([A-Za-z_]\w*)\}?"$/)?.[1];
+  const known = { ...env.known };
+  for (const [key, text] of env.vars) {
+    const held = steady.has(key) || key === alone && !!steady.past?.(key) && env.process[key] === undefined;
+    if (key === "TMPDIR" || !held)
+      continue;
+    if (!text.unknown && !marked(text.value))
+      known[key] = tildeHome(text.value, "quoted" in text && text.quoted === true);
+    else if ("raw" in text && typeof text.raw === "string") {
+      const again = relexed(text.raw, known)?.value;
+      if (again?.startsWith(`${key}=`))
+        known[key] = tildeHome(again.slice(key.length + 1));
+    }
+  }
+  return known;
+}
+
 // scripts/hooks/no-env-dump.ts
 var DECLARES2 = new Set(["declare", "export", "typeset"]);
 var refuse = (what) => `no-env-dump hook refuses ${what}: it prints environment variables, tokens included, into the transcript. To check that a variable is set, run [ -n "\${VAR:-}" ] && echo set; to run a command with a variable, run env VAR=x <command>.`;
@@ -4645,19 +5459,44 @@ var visit = async (cmd, { args, name }) => {
     return refuse(`a bare ${name}`);
 };
 async function inspect(raw) {
-  const { tool_input: toolInput, tool_name: tool } = JSON.parse(raw);
+  const {
+    cwd,
+    tool_input: toolInput,
+    tool_name: tool
+  } = JSON.parse(raw);
   if (tool !== "Bash" || typeof toolInput?.command !== "string")
     return;
-  if (!/\b(?:declare|env|export|printenv|set|typeset)\b/.test(toolInput.command.replace(/["'\\]/g, "")))
+  const { command } = toolInput;
+  const bare = command.replace(/["'\\]/g, "");
+  if (/\b(?:declare|env|export|printenv|set|typeset)\b/.test(bare)) {
+    const env = { files: new Map, known: {}, process: {}, vars: new Map };
+    const reason = await run2(lex(command), env, visit, true);
+    if (reason)
+      return reason;
+  }
+  if (!/\b(?:bsdtar|tar|unzip)\b/.test(bare))
     return;
-  const env = { files: new Map, known: {}, process: {}, vars: new Map };
-  return run2(lex(toolInput.command), env, visit, true);
+  const known = knownVariables(command, process.env, cwd);
+  const lexed = lex(command, known);
+  const steadyAt = steadyNames(namings2(command), lexed.commands);
+  const env = {
+    cwd,
+    cwdSure: cwd,
+    files: new Map,
+    hold: (word, cmd, here) => heldWord(word, here, steadyAt(cmd)),
+    known,
+    process: process.env,
+    vars: new Map
+  };
+  return run2(lexed, env, extractions());
 }
 async function check2(raw) {
   try {
     return await inspect(raw);
-  } catch {
-    return;
+  } catch (error) {
+    if (!READS_AS_EXTRACTION.test(unreadText(raw)))
+      return;
+    return `no-env-dump hook could not read this call (${error}), which reads as an extraction by unzip or tar, so it refuses it. Split it into plain commands and run them again.`;
   }
 }
 if (false) {}
@@ -4683,7 +5522,7 @@ import {
   utimesSync,
   writeFileSync
 } from "fs";
-import { basename as basename2, dirname as dirname3, join as join7, relative } from "path";
+import { basename as basename3, dirname as dirname3, join as join7, relative } from "path";
 
 // packages/safe-delete/src/index.ts
 var LIMITS = { bytes: 2 * 1024 ** 3, files: 5000, perMinute: 3 };
@@ -4770,7 +5609,7 @@ function remotes(cwd) {
 // scripts/hooks/no-playground-leak.ts
 import { AsyncLocalStorage as AsyncLocalStorage3 } from "async_hooks";
 import { existsSync as existsSync5, readdirSync as readdirSync3, readFileSync as readFileSync5, statSync as statSync3 } from "fs";
-import { basename as basename3, join as join11 } from "path";
+import { basename as basename4, join as join11 } from "path";
 
 // node_modules/.bun/zod@4.6.7/node_modules/zod/v4/core/util.js
 function getEnumValues(entries) {
@@ -7701,17 +8540,17 @@ function cloneIssues(issues) {
   return issues.map((iss) => iss.path ? { ...iss, path: iss.path.slice() } : { ...iss });
 }
 var recursive = /* @__PURE__ */ new WeakMap;
-var NONE = 0;
+var NONE2 = 0;
 var ASSUMED = 1;
 var PROVEN = 2;
 function isRecursive(inst, stack, resolve) {
   const cached = recursive.get(inst);
   if (cached !== undefined)
-    return cached ? PROVEN : NONE;
+    return cached ? PROVEN : NONE2;
   if (stack.has(inst))
     return PROVEN;
   stack.add(inst);
-  let result = NONE;
+  let result = NONE2;
   const check = (child) => {
     if (result !== PROVEN && child?._zod) {
       const answer = isRecursive(child, stack, resolve);
@@ -7720,12 +8559,12 @@ function isRecursive(inst, stack, resolve) {
     }
   };
   const shape = (sh, spread) => {
-    let answer = NONE;
+    let answer = NONE2;
     for (const key of Reflect.ownKeys(sh)) {
       const desc = Object.getOwnPropertyDescriptor(sh, key);
       if (spread && !desc.enumerable)
         continue;
-      const child = desc.get ? ASSUMED : desc.value?._zod ? isRecursive(desc.value, stack, resolve) : NONE;
+      const child = desc.get ? ASSUMED : desc.value?._zod ? isRecursive(desc.value, stack, resolve) : NONE2;
       if (child > answer)
         answer = child;
     }
@@ -7885,7 +8724,7 @@ var memo = {
       const wrapped = (payload, ctx) => {
         if (isRecursiveInst === undefined) {
           const walked = isRecursive(inst, new Set, false);
-          if (walked === NONE) {
+          if (walked === NONE2) {
             inst._zod.parse = base;
             if (inst._zod.run === wrapped)
               inst._zod.run = base;
@@ -10447,7 +11286,7 @@ var ZodLiteral = /* @__PURE__ */ $constructor("ZodLiteral", (inst, def) => {
     }
   });
 });
-function literal(value, params) {
+function literal2(value, params) {
   return new ZodLiteral({
     type: "literal",
     values: Array.isArray(value) ? value : [value],
@@ -10717,7 +11556,7 @@ var slackSettings = defineSettings({
   "slack.gatedSends": {
     default: "",
     description: "An org's Slack gate, set in that org's extension: the MCP servers its workspace posts through, its self-DM and the send path every other post takes, as {path, selfDm, servers}; no-playground-leak then refuses every Slack MCP write on those servers but a post to the self-DM, and any curl to a Slack URL but an /api/ read. None when empty.",
-    schema: union([literal(""), gatedSendsSchema])
+    schema: union([literal2(""), gatedSendsSchema])
   },
   "slack.linkConverter": {
     default: "",
@@ -11041,11 +11880,11 @@ var claudeAccount = strictObject({
   nearLimit: boolean2().optional(),
   own: boolean2().optional(),
   parkedUntil: string2().datetime({ offset: true }).optional(),
-  provider: literal("claude").optional(),
+  provider: literal2("claude").optional(),
   renews: number2().int().min(1).max(31).nullable().optional(),
   weekReset: strictObject({ hour: number2().min(0).lt(24), weekday: number2().int().min(0).max(6) }).optional()
 });
-var glmAccount = strictObject({ label, provider: literal("glm") });
+var glmAccount = strictObject({ label, provider: literal2("glm") });
 var account = union([claudeAccount, glmAccount]);
 var providerOf = (row) => row.provider === "glm" ? "glm" : "claude";
 var accountKey = (row) => (providerOf(row) === "glm" ? row.label : row.email) ?? "";
@@ -11086,13 +11925,13 @@ var accountSettings = defineSettings({
     description: "The account ops-session-resume writes as the workers' and the dispatcher's side at each pass until its end (until), over the side it kept, while no usage limit holds the account, so a bare start and an ended checker's resume line take it; empty for none.",
     schema: union([
       strictObject({ account: email2, until: string2().datetime({ offset: true }) }),
-      literal("")
+      literal2("")
     ])
   },
   "usage.switchAccount": {
     default: "",
     description: "The account whose full week the ops tick tells the dispatchers and leads about, so the factory moves off it; empty for none.",
-    schema: union([email2, literal("")])
+    schema: union([email2, literal2("")])
   }
 });
 // packages/settings/src/channel.ts
@@ -11211,7 +12050,7 @@ var jobSchema = strictObject({
   program: array(string2().min(1)).min(1).optional(),
   runtime: _enum(["herdr"]).optional(),
   schedule: union([
-    strictObject({ always: literal(true) }),
+    strictObject({ always: literal2(true) }),
     strictObject({ every: number2().int().positive() })
   ]),
   stop: string2().min(1).optional(),
@@ -11550,7 +12389,7 @@ var localModelSettings = defineSettings({
   "localModels.hereModel": {
     default: "",
     description: "The model this machine keeps up, such as K for the local workers; empty, the default, keeps none. Another model loads here on request, and this one comes back after localModels.idleMinutes.",
-    schema: union([literal(""), folder2])
+    schema: union([literal2(""), folder2])
   },
   "localModels.hereReserveGiB": {
     default: 40,
@@ -11566,7 +12405,7 @@ var localModelSettings = defineSettings({
     default: "",
     description: "The PLAYGROUND_PEERS machine that runs the model servers; empty means the only machine PLAYGROUND_PEERS names.",
     schema: union([
-      literal(""),
+      literal2(""),
       string2().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/, "a peer's name")
     ])
   },
@@ -11607,7 +12446,7 @@ var localModelSettings = defineSettings({
   "localModels.peerModel": {
     default: "",
     description: "The model the peer keeps up, such as M for the Dashboard's chat; empty, the default, keeps none. Another model loads there on request, and this one comes back after localModels.idleMinutes.",
-    schema: union([literal(""), folder2])
+    schema: union([literal2(""), folder2])
   }
 });
 // packages/settings/src/machine.ts
@@ -11652,7 +12491,7 @@ var prBoardSettings = defineSettings({
   "prBoard.card": {
     default: "",
     description: "The Inbox card the pr-board skill edits in place with the board; empty, its render prints the board and edits nothing.",
-    schema: union([literal(""), uuid2()])
+    schema: union([literal2(""), uuid2()])
   },
   "prBoard.hide": {
     default: [],
@@ -11661,7 +12500,7 @@ var prBoardSettings = defineSettings({
   },
   "prBoard.later": {
     default: [],
-    description: "PRs the board lists under later with \uD83D\uDCA4, as owner/name#number, out of the ready line and the ETA lines.",
+    description: "PRs the board marks \uD83D\uDCA4 later, as owner/name#number, out of the ready line and the ETA lines.",
     schema: array(pr)
   },
   "prBoard.manual": {
@@ -11671,7 +12510,7 @@ var prBoardSettings = defineSettings({
   },
   "prBoard.never": {
     default: [],
-    description: "PRs the board lists under do not merge with \uD83D\uDEAB, as owner/name#number, out of the ready line and the ETA lines.",
+    description: "PRs the board marks \uD83D\uDEAB do not merge, as owner/name#number, out of the ready line and the ETA lines.",
     schema: array(pr)
   },
   "prBoard.order": {
@@ -11766,7 +12605,7 @@ var sessionTemplate = strictObject({
   account: string2().email().optional(),
   brief: string2().regex(BRIEF_NAME, "a brief is a file name, with no /").refine((brief) => !brief.includes(".."), "a brief is a file name, with no .."),
   effort: _enum(EFFORTS).optional(),
-  harness: literal("claude-code"),
+  harness: literal2("claude-code"),
   id: name,
   kind: _enum(TEMPLATE_KINDS),
   label: string2().min(1).max(40),
@@ -12767,12 +13606,12 @@ function judgeCurl(args, factory) {
   const call = unread ? "curl call, whose method it cannot read," : `curl ${method} call`;
   const globs = !has("-g", "--globoff");
   for (const url of curlUrls(flags, positionals)) {
-    const host = /^(?:https?:\/\/)?(?:[^/@]*@)?api\.github\.com\.?(?::\d+)?(.*)$/i.exec(url.value);
+    const host = /^(?:https?:\/\/)?(?:[^/@]*@)?api\.github\.com\.?(?::\d*)?(.*)$/i.exec(url.value);
     if (!host)
       continue;
     const raw = host[1] ?? "";
     const rest = /^[^/?#]*/.exec(raw)[0];
-    if (rest && !marked(rest))
+    if (rest && !marked(rest) && !(globs && /^[{[]/.test(rest)))
       continue;
     const glob = globs && /[{}[\]]/.test(raw);
     if (marked(raw) || glob)
@@ -12944,7 +13783,7 @@ var GH_VIEW = {
   operands: true,
   values: ["--jq", "--json", "-q", "-R", "--repo"]
 };
-var READERS = {
+var READERS2 = {
   cat: { flags: ["-n"], operands: true },
   cd: { operands: true },
   echo: { flags: ["-n"], operands: true },
@@ -13086,7 +13925,7 @@ function readsWords(words) {
     const shape = shapeOf(GH, `${args[0]} ${args[1]}`);
     return shape !== undefined && fits(args.slice(2), shape);
   }
-  const shape = shapeOf(READERS, name);
+  const shape = shapeOf(READERS2, name);
   return shape !== undefined && fits(args, shape);
 }
 function readOnly(raw) {
@@ -13098,608 +13937,6 @@ function readOnly(raw) {
   } catch {
     return false;
   }
-}
-
-// scripts/hooks/steady.ts
-var unquoted = (text) => text.replace(/\\\n|\$(?=["'])|["'\\]/g, "");
-var READS_ONLY = /^(?:\}|:?[-+?]|[#%/])/;
-var EVALUATES = [
-  /\(\([^)]*[A-Za-z_]/,
-  /\$\[[^\]]*[A-Za-z_]/,
-  /\[\[[\s\S]*\s-(?:eq|ge|gt|le|lt|ne)\s/,
-  /\$\{[#!]?\w+:(?![-+=?:])[^}]*[A-Za-z_]/,
-  /@P\}/
-];
-var SUBSCRIPT = /\w\[(?!(?:[@*]|[-\d:,\s]*)\]|\^)/;
-var INDIRECTS = /\$\{!(?!\}|[A-Za-z_]\w*(?:[*@]|\[[*@]\])\})/;
-var QUALIFIER = /[^\s(|&;<>$=]\((?:#q)?[^()\s|]*?(?:e(?:\[[^]*?\]|\{[^]*?\}|<[^]*?>|([^\s[{<])[^]*?\1)|\+\w+)[^()\s]*\)(?=$|[\s;&|)<>`}])/;
-function singleQuotesOut(command) {
-  if (command.includes("$'"))
-    return command;
-  let out = "";
-  let double = false;
-  const docs = [];
-  for (let i = 0;i < command.length; i++) {
-    const c = command[i];
-    if (c === "\\") {
-      out += command.slice(i, i + 2);
-      i++;
-    } else if (double) {
-      if (c === '"')
-        double = false;
-      out += c;
-    } else if (c === '"') {
-      double = true;
-      out += c;
-    } else if (c === "#" && (i === 0 || /[\s;&|(]/.test(command[i - 1]))) {
-      const end = command.indexOf(`
-`, i);
-      const stop = end === -1 ? command.length : end;
-      out += command.slice(i, stop);
-      i = stop - 1;
-    } else if (c === "'") {
-      const end = command.indexOf("'", i + 1);
-      if (end === -1)
-        return command;
-      out += "x";
-      i = end;
-    } else if (command.startsWith("<<<", i)) {
-      out += "<<<";
-      i += 2;
-    } else if (command.startsWith("<<", i)) {
-      const doc = command.slice(i).match(/^<<(-?)[ \t]*(?:'([^'\n]*)'|"([^"\n]*)"|\\?([\w.-]+))/);
-      if (!doc)
-        return command;
-      docs.push({ delim: doc[2] ?? doc[3] ?? doc[4], strip: doc[1] === "-" });
-      out += doc[0];
-      i += doc[0].length - 1;
-    } else if (c === `
-` && docs.length) {
-      out += c;
-      let at = i + 1;
-      for (const { delim, strip } of docs) {
-        for (;; ) {
-          if (at > command.length)
-            return command;
-          const end = command.indexOf(`
-`, at);
-          const stop = end === -1 ? command.length : end;
-          const line = command.slice(at, stop);
-          out += command.slice(at, Math.min(stop + 1, command.length));
-          at = stop + 1;
-          if ((strip ? line.replace(/^\t+/, "") : line) === delim)
-            break;
-          if (end === -1)
-            return command;
-        }
-      }
-      docs.length = 0;
-      i = at - 1;
-    } else
-      out += c;
-  }
-  return double || docs.length ? command : out;
-}
-var READ2 = /\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*\})(?!\[)/.source;
-var TEXT = /[^"$`\\]/.source;
-var WORD = new RegExp(String.raw`^(?:(?:[\w./:=@%+,~-]|${READ2})+|'[^']*'|"(?:${TEXT}|${READ2})*")`);
-var REDIRECT2 = /^(?:[<>]&(?:\d+|-)|<<<|&>>?|>>?\|?|<>?)/;
-var KEEPS_PROGRAM = /^(?:-|builtin|command|do|elif|else|exec|if|nocorrect|noglob|then|time|until|while)$/;
-var PROMPT_PARAM = /^(?:PS[0-4]|PROMPT[2-4]?|RPROMPT2?|RPS[12]|SPROMPT)(?!\w)/;
-var QUOTED_DOC = /^<<(-?)[ \t]*((?:[\w.-]*(?:'[^'\n]*'|"[^"\n$`\\]*"|\\[\w.-])[\w.-]*)+)(?=[\s;&|<>]|$)/;
-function quotedBodiesOut(command) {
-  let out = "";
-  const docs = [];
-  let program = true;
-  let target = false;
-  let word = "";
-  const endWord = () => {
-    if (word && target)
-      target = false;
-    else if (word && !/^[A-Za-z_]\w*=/.test(word) && !KEEPS_PROGRAM.test(word))
-      program = false;
-    word = "";
-  };
-  for (let i = 0;i < command.length; ) {
-    const rest = command.slice(i);
-    let token;
-    let doc = null;
-    if (rest[0] === `
-`) {
-      endWord();
-      out += `
-`;
-      i++;
-      for (const { delim, strip } of docs)
-        for (;; ) {
-          if (i >= command.length)
-            return command;
-          const end = command.indexOf(`
-`, i);
-          const stop = end === -1 ? command.length : end;
-          const line = command.slice(i, stop);
-          const last = (strip ? line.replace(/^\t+/, "") : line) === delim;
-          out += (last ? line : "") + (end === -1 ? "" : `
-`);
-          i = stop + 1;
-          if (last)
-            break;
-        }
-      docs.length = 0;
-      program = true;
-      continue;
-    } else if (token = rest.match(/^[ \t]+/)?.[0])
-      endWord();
-    else if (token = rest.match(/^(?:&&|\|\||[;|])/)?.[0]) {
-      endWord();
-      program = true;
-    } else if (rest.startsWith("<<") && !rest.startsWith("<<<")) {
-      doc = rest.match(QUOTED_DOC);
-      if (!doc)
-        return command;
-      if (/^\d+$/.test(word))
-        word = "";
-      endWord();
-      token = doc[0];
-      docs.push({
-        delim: doc[2].replace(/\\(.)/g, "$1").replace(/["']/g, ""),
-        strip: doc[1] === "-"
-      });
-    } else if (token = rest.match(REDIRECT2)?.[0]) {
-      if (/^\d+$/.test(word))
-        word = "";
-      endWord();
-      target = !/&(?:\d+|-)$/.test(token);
-    } else if (token = rest.match(WORD)?.[0]) {
-      word += token;
-      if (program && !target && token.includes("$") && !/^[A-Za-z_]\w*=/.test(word))
-        return command;
-      if (PROMPT_PARAM.test(word))
-        return command;
-    }
-    if (!token || docs.length && token.includes(`
-`))
-      return command;
-    out += token;
-    i += token.length;
-  }
-  return docs.length ? command : out;
-}
-function namings2(command) {
-  const counts = new Map;
-  const plain = new Set;
-  const add = (key) => counts.set(key, (counts.get(key) ?? 0) + 1);
-  const text = quotedBodiesOut(command);
-  const singleQuotedOut = singleQuotesOut(text);
-  let blind = EVALUATES.some((evaluates) => evaluates.test(text)) || SUBSCRIPT.test(singleQuotedOut) || SUBSCRIPT.test(unquoted(singleQuotedOut)) || QUALIFIER.test(singleQuotedOut) || INDIRECTS.test(text);
-  for (const [, flags, closed] of text.matchAll(/\$\{\(([^)]*)(\)?)/g))
-    if (!closed || !/^[\w@~^=!*-]*$/.test(flags) || /[eP]/.test(flags))
-      blind = true;
-  for (const m of command.matchAll(/(\$\{[#!]?)?(?<![\w$])([A-Za-z_]\w*)/g)) {
-    const [whole, expanded, key] = m;
-    const next = command.slice(m.index + whole.length);
-    if (expanded && READS_ONLY.test(next))
-      continue;
-    const assigns = next[0] === "=" ? "=" : undefined;
-    const at = m.index + (expanded?.length ?? 0);
-    if (!expanded && command[at - 1] === "-" && (at < 2 || /\s/.test(command[at - 2]))) {
-      for (let k = 0;k < key.length - 1; k++)
-        if (key[k] === "a" || key[k] === "v")
-          add(key.slice(k + 1));
-      continue;
-    }
-    add(key);
-    if (!expanded && assigns === "=" && (at === 0 || /[\s;&|(]/.test(command[at - 1])))
-      plain.add(key);
-  }
-  const from = [];
-  let joined = "";
-  for (let i = 0;i < command.length; i++)
-    if (!'\\\'"'.includes(command[i])) {
-      from.push(i);
-      joined += command[i];
-    }
-  for (const m of joined.matchAll(/(?<![\w$])[A-Za-z_]\w*/g)) {
-    const end = m.index + m[0].length - 1;
-    if (from[end] - from[m.index] !== end - m.index)
-      add(m[0]);
-  }
-  return { blind, counts, plain };
-}
-var SHELL_SETS = new Set([
-  "ARGC",
-  "BASH",
-  "BASHOPTS",
-  "BASHPID",
-  "COLUMNS",
-  "COPROC",
-  "CPUTYPE",
-  "DIRSTACK",
-  "EGID",
-  "EPOCHREALTIME",
-  "EPOCHSECONDS",
-  "ERRNO",
-  "EUID",
-  "FUNCNAME",
-  "FUNCNEST",
-  "GID",
-  "GROUPS",
-  "HISTCMD",
-  "HOST",
-  "HOSTNAME",
-  "HOSTTYPE",
-  "LINENO",
-  "LINES",
-  "LOGNAME",
-  "MACHTYPE",
-  "MAPFILE",
-  "MATCH",
-  "MBEGIN",
-  "MEND",
-  "OLDPWD",
-  "OPTARG",
-  "OPTIND",
-  "OSTYPE",
-  "PIPESTATUS",
-  "PPID",
-  "PWD",
-  "RANDOM",
-  "REPLY",
-  "SECONDS",
-  "SHELLOPTS",
-  "SHLVL",
-  "SRANDOM",
-  "TRY_BLOCK_ERROR",
-  "TRY_BLOCK_INTERRUPT",
-  "TTY",
-  "TTYIDLE",
-  "UID",
-  "USERNAME",
-  "VENDOR",
-  "ZCURSES_COLORS",
-  "ZCURSES_COLOR_PAIRS",
-  "ZPCRE_OP",
-  "_",
-  "aliases",
-  "argv",
-  "builtins",
-  "commands",
-  "dirstack",
-  "dis_aliases",
-  "dis_builtins",
-  "dis_functions",
-  "dis_functions_source",
-  "dis_galiases",
-  "dis_patchars",
-  "dis_reswords",
-  "dis_saliases",
-  "epochtime",
-  "errnos",
-  "funcfiletrace",
-  "funcsourcetrace",
-  "funcstack",
-  "functions",
-  "functions_source",
-  "functrace",
-  "galiases",
-  "history",
-  "historywords",
-  "jobdirs",
-  "jobstates",
-  "jobtexts",
-  "keymaps",
-  "langinfo",
-  "mapfile",
-  "match",
-  "mbegin",
-  "mend",
-  "modules",
-  "nameddirs",
-  "options",
-  "parameters",
-  "patchars",
-  "pipestatus",
-  "reply",
-  "reswords",
-  "saliases",
-  "signals",
-  "status",
-  "sysparams",
-  "termcap",
-  "terminfo",
-  "userdirs",
-  "usergroups",
-  "widgets",
-  "zcurses_attrs",
-  "zcurses_colors",
-  "zcurses_keycodes",
-  "zcurses_windows",
-  "zgdbm_tied"
-]);
-var SHELL_SETS_PREFIX = /^(?:BASH_|COMP_|READLINE_|ZFTP_|ZSH_|zsh_)/;
-var TIED = new Set([
-  "CDPATH",
-  "FIGNORE",
-  "FPATH",
-  "HISTCHARS",
-  "MAILPATH",
-  "MANPATH",
-  "MODULE_PATH",
-  "PATH",
-  "PROMPT",
-  "PROMPT2",
-  "PROMPT3",
-  "PROMPT4",
-  "PS1",
-  "PS2",
-  "PS3",
-  "PS4",
-  "PSVAR",
-  "WATCH",
-  "cdpath",
-  "fignore",
-  "fpath",
-  "histchars",
-  "mailpath",
-  "manpath",
-  "module_path",
-  "path",
-  "prompt",
-  "psvar",
-  "watch"
-]);
-function holdable(key, named, counts) {
-  return counts.get(key) === 1 && named.plain.has(key) && !SHELL_SETS.has(key) && !SHELL_SETS_PREFIX.test(key) && !TIED.has(key);
-}
-var NONE2 = { has: () => false };
-var NUMERIC = new Set(["float", "integer"]);
-var TYPESETS = new Set(["declare", "export", "local", "readonly", "typeset"]);
-var TESTS = new Set(["[", "[[", "test"]);
-var PLAIN_NAME = /^[A-Za-z_]\w*$/;
-var EXPANDS = /\$(?![A-Za-z_]\w*|\{[A-Za-z_]\w*\})|`|[<>]\(/;
-var BINARY = new Set([
-  "!=",
-  "-a",
-  "-ef",
-  "-eq",
-  "-ge",
-  "-gt",
-  "-le",
-  "-lt",
-  "-ne",
-  "-nt",
-  "-o",
-  "-ot",
-  "<",
-  "=",
-  "==",
-  "=~",
-  ">"
-]);
-var testsAName = (args, expands) => args.some((w, k) => {
-  const next = args[k + 1];
-  if (w.value === "-v")
-    return next !== undefined && !PLAIN_NAME.test(next.source ?? "");
-  if (!expands)
-    return false;
-  if (EXPANDS.test(w.source ?? "$"))
-    return true;
-  if (!marked(w.value))
-    return false;
-  return !w.quoted || next !== undefined && next.value !== "]" && !BINARY.has(next.value);
-});
-var OPENS2 = new Set(["case", "for", "if", "select", "until", "while", "{"]);
-var CLOSES2 = new Set(["done", "esac", "fi", "}"]);
-var LEADS = new Set(["!", "coproc", "do", "elif", "else", "then", "time"]);
-function setterCounts(named, commands, parses) {
-  if (named.blind || named.counts.has("IFS"))
-    return;
-  const counts = new Map(named.counts);
-  for (const [at, cmd] of commands.entries()) {
-    const { name } = parses[at];
-    if (RUNS_TEXT.has(name) || marked(name))
-      return;
-    const flagged = (letters) => cmd.words.some((w, k) => k > 0 && /^-[^-\s]/.test(w.value) && letters.test(w.value));
-    if (NUMERIC.has(name) || TYPESETS.has(name) && flagged(/[EFin]/))
-      return;
-    if (name === "let" && cmd.words.some((w, k) => k > 0 && /[A-Za-z_]/.test(w.value)))
-      return;
-    if (name === "print" && flagged(/P/))
-      return;
-    if (TESTS.has(name) && testsAName(parses[at].args, name !== "[["))
-      return;
-    const loop = cmd.words.findIndex((w) => !w.quoted && (w.value === "for" || w.value === "select"));
-    if (!NAME_SETTERS.has(name) && loop === -1)
-      continue;
-    if (bareExport(parses[at]))
-      continue;
-    const vNames = cmd.words.flatMap((w, k) => k > 0 && /^-[^-\s]*v/.test(w.value) ? [{ ...w, value: w.value.slice(w.value.indexOf("v") + 1) }, cmd.words[k + 1]] : []);
-    const names = loop !== -1 ? [cmd.words[loop + 1]] : PRINTS.has(name) ? vNames : cmd.words;
-    for (const word of names) {
-      if (!word)
-        continue;
-      if (marked(word.value.split("=")[0]))
-        return;
-      if (word.quoted && word.value.includes("["))
-        return;
-      for (const key of word.value.match(/[A-Za-z_]\w*/g) ?? [])
-        counts.set(key, (counts.get(key) ?? 0) + 1);
-    }
-  }
-  return counts;
-}
-var CHECKED = /^\[ -n "\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})" \]$/;
-var checkedKey = (cmd, next) => {
-  if (next?.follows !== "||" || next.detached || !/^exit \d+$/.test(written(next)))
-    return;
-  const key = CHECKED.exec(written(cmd));
-  return key?.[1] ?? key?.[2];
-};
-var EXPORTS_READ = /^export ([A-Za-z_]\w*)="?\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})"?$/;
-var written = (cmd) => cmd.words.map((w) => w.source ?? "").join(" ");
-function steadyNames(named, commands, past = false) {
-  const parses = commands.map((cmd) => parse(cmd));
-  const counts = setterCounts(named, commands, parses);
-  if (!counts)
-    return () => NONE2;
-  const set = new Map;
-  const pasts = new Map;
-  const checks = new Map;
-  let moves = false;
-  const exports = new Map;
-  const where = new Map;
-  const open = [];
-  const loops = new Map;
-  let chain = 0;
-  let depth = 0;
-  for (const [at, cmd] of commands.entries()) {
-    if (cmd.follows !== "&&")
-      chain++;
-    where.set(cmd, { at, chain });
-    const top = depth === 0 && cmd.scope === 0;
-    for (let k = 0;k < cmd.words.length; k++) {
-      const { quoted, value } = cmd.words[k];
-      if (quoted)
-        break;
-      if (value === "function")
-        k++;
-      else if (OPENS2.has(value))
-        depth++;
-      else if (CLOSES2.has(value))
-        depth--;
-      else if (!LEADS.has(value))
-        break;
-    }
-    if (depth < 0)
-      return () => NONE2;
-    while (open.length > 0 && depth < open.at(-1).depth)
-      open.pop();
-    if (open.length > 0)
-      loops.set(cmd, new Map(open.map((o) => [o.key, o.values])));
-    const head = forList(cmd, named);
-    if (head)
-      open.push({ depth, ...head });
-    const always = !cmd.follows || cmd.follows === ";" || cmd.follows === "&";
-    const moved = moves && cmd.follows === "&&";
-    const isMove = top && !cmd.detached && ["cd", "pushd"].includes(parses[at].name);
-    moves = (always || moved) && (isMove || moved && parses[at].name === "");
-    if (!top || cmd.detached || !always && cmd.follows !== "&&")
-      continue;
-    const key = checkedKey(cmd, commands[at + 1]);
-    if (key !== undefined && set.has(key))
-      checks.set(key, at + 1);
-    const [, given, plain, braced] = always && EXPORTS_READ.exec(written(cmd)) || [];
-    if (given && (checks.get(plain ?? braced) ?? at) < at && holdable(given, named, named.counts))
-      checks.set(given, at);
-    if (bareExport(parses[at])) {
-      for (const w of parses[at].args) {
-        const key = w.value.slice(0, w.value.indexOf("="));
-        if (holdable(key, named, counts))
-          exports.set(key, always ? { at } : { at, chain });
-      }
-      continue;
-    }
-    const [first] = cmd.words;
-    if (!first || !ASSIGN.test(first.value) || parses[at].name !== "")
-      continue;
-    if (/^[A-Za-z_]\w*\+?=\(/.test(first.value))
-      continue;
-    for (const key of parses[at].local.keys())
-      if (holdable(key, named, counts))
-        set.set(key, always ? { at } : { at, chain });
-    const literal = first.source?.slice(first.source.indexOf("=") + 1) ?? "";
-    if (past && moved && cmd.words.length === 1 && LITERAL.test(literal) && /^["']?\//.test(literal)) {
-      for (const key of parses[at].local.keys())
-        if (holdable(key, named, counts))
-          pasts.set(key, at);
-    }
-  }
-  return (cmd) => {
-    const here = where.get(cmd);
-    if (!here)
-      return NONE2;
-    const before = (from) => !!from && from.at < here.at && (from.chain === undefined || from.chain === here.chain);
-    return {
-      checked: (key) => (checks.get(key) ?? here.at) < here.at,
-      exported: (key) => before(exports.get(key)),
-      has: (key) => before(set.get(key)),
-      loop: (key) => loops.get(cmd)?.get(key),
-      past: (key) => (pasts.get(key) ?? here.at) < here.at
-    };
-  };
-}
-function startingVariables(command, environment, known) {
-  const commands = lex(command, known).commands;
-  const counts = setterCounts(namings2(command), commands, commands.map((cmd) => parse(cmd)));
-  const starting = {};
-  if (!counts)
-    return starting;
-  for (const [key, value] of Object.entries(environment)) {
-    if (!value || key in known || !/^[A-Z_][A-Z0-9_]*$/.test(key) || counts.has(key))
-      continue;
-    if (SHELL_SETS.has(key) || SHELL_SETS_PREFIX.test(key) || TIED.has(key))
-      continue;
-    if (key === "IFS" || key === "ZDOTDIR" || key.startsWith("CLAUDE"))
-      continue;
-    starting[key] = value;
-  }
-  return starting;
-}
-var LITERAL = /^(?:[\w./:@%+,-]|'[^'\s]*'|"[^"$`\\\s]*")+$/;
-var bareExport = ({ args, name }) => name === "export" && args.length > 0 && args.every((w) => !w.quoted && ASSIGN.test(w.value) && PLAIN_NAME.test(w.value.slice(0, w.value.indexOf("="))));
-function forList(cmd, named) {
-  const at = cmd.words.findIndex((w) => w.quoted || !(LEADS.has(w.value) || w.value === "{"));
-  if (at === -1 || cmd.words[at].quoted || cmd.words[at].value !== "for")
-    return;
-  const [key, word, ...values] = cmd.words.slice(at + 1);
-  if (!key || key.quoted || !PLAIN_NAME.test(key.value) || named.counts.get(key.value) !== 1)
-    return;
-  if (!word || word.quoted || word.value !== "in" || values.length === 0)
-    return;
-  if (values.some((w) => marked(w.value) || /[*?[\]{}]/.test(w.value)))
-    return;
-  return { key: key.value, values: values.map((w) => w.value) };
-}
-function heldReadings(word, env, steady) {
-  if (!word.raw || !marked(word.value))
-    return;
-  const known = heldVars(env, { has: (key) => steady.has(key) || !!steady.exported?.(key), past: steady.past }, word.raw);
-  let sets = [known];
-  for (const key of new Set(word.raw.match(/[A-Za-z_]\w*/g) ?? [])) {
-    const values = steady.loop?.(key);
-    if (!values)
-      continue;
-    sets = sets.flatMap((s) => values.map((v) => ({ ...s, [key]: v })));
-    if (sets.length > LOOP_READINGS)
-      return;
-  }
-  const words = sets.map((s) => relexed(word.raw, s));
-  return words.every(Boolean) ? words : undefined;
-}
-var LOOP_READINGS = 64;
-function heldWord(word, env, steady) {
-  return word.raw && marked(word.value) ? relexed(word.raw, heldVars(env, steady, word.raw)) : undefined;
-}
-function relexed(raw, known) {
-  const words = lex(raw, known).commands.at(-1)?.words ?? [];
-  return words.length === 1 && !marked(words[0].value) ? words[0] : undefined;
-}
-function heldVars(env, steady, raw) {
-  const alone = raw?.match(/^"\$\{?([A-Za-z_]\w*)\}?"$/)?.[1];
-  const known = { ...env.known };
-  for (const [key, text] of env.vars) {
-    const held = steady.has(key) || key === alone && !!steady.past?.(key) && env.process[key] === undefined;
-    if (key === "TMPDIR" || !held)
-      continue;
-    if (!text.unknown && !marked(text.value))
-      known[key] = tildeHome(text.value, "quoted" in text && text.quoted === true);
-    else if ("raw" in text && typeof text.raw === "string") {
-      const again = relexed(text.raw, known)?.value;
-      if (again?.startsWith(`${key}=`))
-        known[key] = tildeHome(again.slice(key.length + 1));
-    }
-  }
-  return known;
 }
 
 // scripts/hooks/no-playground-leak.ts
@@ -14223,7 +14460,7 @@ function created(key, rest, env, xargs) {
   }
   const source = flag("-s", "--source")?.value;
   const path = source && read(source) !== undefined ? pathOf(source, env) : undefined;
-  return destination(what, "*", path && basename3(path));
+  return destination(what, "*", path && basename4(path));
 }
 function repoWrite(key, rest, repos, env, local, xargs, takes) {
   const { flags, positionals } = parseFlags(rest, new Set([...takes, "-R", "--repo"]));
@@ -15148,10 +15385,10 @@ async function check7(raw, environment = process.env, budget = 8000) {
 if (false) {}
 
 // scripts/hooks/no-extensions-write.ts
-import { dirname as dirname5, isAbsolute as isAbsolute5, join as join14, resolve as resolve7, sep as sep2 } from "path";
+import { dirname as dirname5, isAbsolute as isAbsolute6, join as join14, resolve as resolve7, sep as sep2 } from "path";
 
 // scripts/hooks/codex.ts
-import { isAbsolute as isAbsolute3, resolve as resolve5 } from "path";
+import { isAbsolute as isAbsolute4, resolve as resolve5 } from "path";
 var HEADERS2 = ["*** Add File: ", "*** Delete File: ", "*** Update File: ", "*** Move to: "];
 var SHELL_PATCH = /(?:^|[\n;&|(`]|\$\()\s*(?:[A-Za-z_]\w*=\S*\s+)*(?:\S*\/)?(?:apply_patch|applypatch)(?=$|[\s;&|)<>'"`])/;
 var patchPaths = (text) => text.split(`
@@ -15164,7 +15401,7 @@ var writeOf2 = (input, path, patch) => {
   const cwd = typeof input.cwd === "string" ? input.cwd : "/";
   return JSON.stringify({
     ...input,
-    tool_input: { content: patch, file_path: isAbsolute3(path) ? path : resolve5(cwd, path) },
+    tool_input: { content: patch, file_path: isAbsolute4(path) ? path : resolve5(cwd, path) },
     tool_name: "Write"
   });
 };
@@ -15201,7 +15438,7 @@ async function eachInput(raw, guard, judge) {
 
 // scripts/hooks/no-main-checkout.ts
 import { existsSync as existsSync7, readdirSync as readdirSync4, readFileSync as readFileSync6, realpathSync as realpathSync3 } from "fs";
-import { basename as basename4, dirname as dirname4, isAbsolute as isAbsolute4, join as join13, normalize, resolve as resolve6, sep } from "path";
+import { basename as basename5, dirname as dirname4, isAbsolute as isAbsolute5, join as join13, normalize, resolve as resolve6, sep } from "path";
 function mainCheckout2(dir) {
   try {
     const gitdir = /^gitdir: (.+)$/m.exec(readFileSync6(join13(dir, ".git"), "utf8"))?.[1];
@@ -15240,7 +15477,7 @@ function inWorktree(path, worktrees) {
 }
 function real(path) {
   const found = resolved(path);
-  if (found !== undefined || !isAbsolute4(path))
+  if (found !== undefined || !isAbsolute5(path))
     return found ?? nearest(path);
   const parts = normalize(path).split(sep).filter(Boolean);
   let low = 0;
@@ -15269,7 +15506,7 @@ function nearest(path) {
       return join13(found, ...rest.reverse());
     if (dir === dirname4(dir))
       return path;
-    rest.push(basename4(dir));
+    rest.push(basename5(dir));
   }
 }
 var FILE_TOOLS2 = {
@@ -15282,7 +15519,13 @@ var INSTEAD2 = `the main checkout is what every installed skill follows, so it s
 var refuse6 = (what, fix = INSTEAD2) => `no-main-checkout hook refuses ${what}: ${fix}`;
 var UNKNOWN_FIX = "the hook cannot tell which folder it runs in, since a cd before it may not run, may run many times, or names a path it cannot read, so it reads every folder the shell may be in. Name the folder instead: git -C <your worktree>, bun --cwd <your worktree>, or cd by a literal path.";
 var ANYWHERE_FIX = "the line names more folders than the hook carries, so it cannot rule out the main checkout. Name the folder on the command instead: git -C <your worktree>, bun --cwd <your worktree>, or run it as a line of its own after a cd to a literal path.";
-var cdFix = (dirs) => `the shell's own folder is the main checkout, and bun x is judged there as well as in the folder you named. Run it from that folder instead: cd ${dirs.join(" or ")} first, then run the same command there without its --cwd (the env flags are for the main checkout's own build, not for this one).`;
+var cdFix = (dirs) => `the shell's own folder is the main checkout, and bun x is judged there as well as in the folder you named. Run it from that folder instead: cd ${dirs.join(" or ")} first, then run the same command there without its --cwd (the env flags are for the main checkout's own build, not for this one). A turbo run also passes from here as a whole line of its own, in plain words with no quote, its worktree by its absolute path with no link: ~/.playground/ops/run-slot.sh <your name> -- bunx --cwd <worktree> turbo run <task> --filter=<package>`;
+var RUNNER_LINE = /^(?![^]*\.\.)\s*(?:~\/\.playground\/ops\/run-slot\.sh \w[\w.-]* -- )?(?:bunx --cwd[ =](\/[\w./-]+)|bun --cwd[ =](\/[\w./-]+) x) turbo run(?: \w[\w:-]*)+(?: --filter=@?[\w-]+(?:\/[\w-]+)?)*\s*$/;
+function namesWorktree(command, checkout) {
+  const [, x, bun] = RUNNER_LINE.exec(command) ?? [];
+  const folder = x ?? bun;
+  return !!folder && resolved(folder) === folder && real(mainCheckout2(folder)) === checkout;
+}
 var fixFor2 = (sure, own = INSTEAD2) => sure ? own : UNKNOWN_FIX;
 var BUN_SCRIPTS = new Set(["build", "check-types", "test", "test:file"]);
 var RUNNERS4 = new Set(["npx"]);
@@ -15584,11 +15827,11 @@ var ranIn = (dir, also) => [
   ...also ?? []
 ];
 var unreadFolder = (also) => also?.includes(undefined) ?? false;
-function runs(name, args, local, env) {
+function runs(name, args, local, env, alone = false) {
   if (args[1] === UNREAD_CWD)
     return { also: [undefined], cwd: undefined, what: `${name} past the readings the hook makes` };
   if (name === "bunx")
-    return runs("bun", [X, ...args], local, env);
+    return runs("bun", [X, ...args], local, env, alone);
   const turbo = turboWords(name, args, env);
   if (turbo && packagesBuild(turbo)) {
     if (validationOff(local, env))
@@ -15628,9 +15871,10 @@ function runs(name, args, local, env) {
   const tool = [toolName(target), ...packaged].find((t) => TOOLS.has(t));
   if (tool) {
     const dir = words[0] === "x" ? env.cwd : cwd;
+    const also = runnerFolders(name, args, env, args.slice(at + 1));
     return {
-      also: runnerFolders(name, args, env, args.slice(at + 1)),
-      cwd: cwdFlag(args.slice(at + 1), { ...env, cwd: dir }),
+      also,
+      cwd: also && alone ? also[0] : cwdFlag(args.slice(at + 1), { ...env, cwd: dir }),
       what: `bun ${words.join(" ")}`
     };
   }
@@ -15819,6 +16063,7 @@ async function inspect5(raw, environment, main) {
   }
   const known = knownVariables(command, environment, directory);
   const lexed = lex(command, known);
+  const alone = namesWorktree(command, checkout);
   const fed = codeFed(lexed.commands);
   const browserOnly = new Set(lexed.commands.every((c) => c.words[0]?.source === "agent-browser") ? lexed.commands : []);
   const visit = async (cmd, parsed, env) => {
@@ -15840,7 +16085,7 @@ async function inspect5(raw, environment, main) {
     const { args, local, name } = parsed;
     if (env.cwdAnywhere) {
       const blind = { ...env, cwd: undefined };
-      const ran = runnerReadings(name, args).map((reading) => runs(name, reading, local, blind)).find((ran) => ran && ranIn(ran.cwd, ran.also).some((dir) => dir === undefined || inMain(dir)));
+      const ran = runnerReadings(name, args).map((reading) => runs(name, reading, local, blind, alone)).find((ran) => ran && ranIn(ran.cwd, ran.also).some((dir) => dir === undefined || inMain(dir)));
       if (ran)
         return refuse6(ran.what, ANYWHERE_FIX);
       const blindWrite = writeTargets(cmd, name, args).find((t) => {
@@ -15866,7 +16111,7 @@ async function inspect5(raw, environment, main) {
       const script = await fedScript(cmd, here, sure, inMain, visit);
       if (script)
         return script;
-      const ran = runnerReadings(name, args).map((reading) => runs(name, reading, local, here)).find((ran) => ran && (ranIn(ran.cwd, ran.also).some((dir) => inMain(dir)) || unreadFolder(ran.also)));
+      const ran = runnerReadings(name, args).map((reading) => runs(name, reading, local, here, alone)).find((ran) => ran && (ranIn(ran.cwd, ran.also).some((dir) => inMain(dir)) || unreadFolder(ran.also)));
       if (ran) {
         const named = (ran.also ?? []).filter((d) => d !== undefined);
         const cdOnly = STARTED_RUNNERS.has(name) && inMain(ran.cwd) && named.length > 0 && !unreadFolder(ran.also) && !named.some(inMain);
@@ -15930,7 +16175,7 @@ var ROUTES = [
 var refuse7 = (what) => `no-extensions-write hook refuses ${what}: ${ROUTES.find(([ending]) => what.endsWith(ending))?.[1] ?? ROUTE2}`;
 var TOO_LONG = "a command too long or nested too deep to read inside the hook's time: split it into shorter calls";
 var NO_WORKER = "no-extensions-write hook refuses this call: its check's Worker did not start or failed, so the hook has no verdict for it. Rebuild the bundles (bun run hooks:bundle) or tell your lead.";
-var READERS2 = new Set([
+var READERS3 = new Set([
   "[",
   "cat",
   "cmp",
@@ -15948,7 +16193,7 @@ var READERS2 = new Set([
   "test",
   "wc"
 ]);
-var PIPE_READERS = new Set([...READERS2, "cut", "tr"]);
+var PIPE_READERS = new Set([...READERS3, "cut", "tr"]);
 var GIT_READS = new Set([
   "blame",
   "cat-file",
@@ -16316,7 +16561,7 @@ import {
   statSync as statSync5
 } from "fs";
 import { loadavg } from "os";
-import { basename as basename6, dirname as dirname6, isAbsolute as isAbsolute6, join as join16, relative as relative2, resolve as resolve8 } from "path";
+import { basename as basename7, dirname as dirname6, isAbsolute as isAbsolute7, join as join16, relative as relative2, resolve as resolve8 } from "path";
 
 // packages/scripts/src/local-model/state.ts
 var PORTS = [8000, 8001];
@@ -16324,7 +16569,7 @@ var TUNNEL_OFFSET = 1e4;
 var TUNNEL_PORTS = PORTS.map((port) => port + TUNNEL_OFFSET);
 
 // scripts/hooks/no-headless-login.ts
-import { basename as basename5, join as join15 } from "path";
+import { basename as basename6, join as join15 } from "path";
 var TOKEN = "CLAUDE_CODE_OAUTH_TOKEN";
 var ROLE = "PLAYGROUND_ROLE";
 var KEYCHAIN_SERVICE = "playground-claude-oauth";
@@ -16402,7 +16647,7 @@ async function check10(raw, environment = process.env, platform = process.platfo
     const visit = async (cmd, parsed, shell) => {
       if (parsed.name !== "claude" || !headless(parsed))
         return;
-      const ownLogin = platform === "linux" && steadyAt(cmd) !== NONE2 && !cmd.words.some((w) => SWITCHES.has(basename5(w.value))) && ![...named.counts.keys()].some((key) => PICKS_LOGIN.test(key)) && await onStoredLogin(id, environment);
+      const ownLogin = platform === "linux" && steadyAt(cmd) !== NONE && !cmd.words.some((w) => SWITCHES.has(basename6(w.value))) && ![...named.counts.keys()].some((key) => PICKS_LOGIN.test(key)) && await onStoredLogin(id, environment);
       if (!ownLogin && !setsToken(cmd, parsed, shell, steadyAt))
         missing.push(TOKEN);
       if (!environment[ROLE] && !sets(ROLE, parsed, shell))
@@ -16546,7 +16791,7 @@ function installOrClone(name, args) {
   if ((PIP.test(name) || name === "pipx") && sub === "install")
     return `${name} install`;
 }
-function names2(dir, args, separator = `
+function names3(dir, args, separator = `
 `) {
   const proc = Bun.spawnSync(["git", "-C", dir, ...args], {
     env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
@@ -16556,10 +16801,10 @@ function names2(dir, args, separator = `
     return null;
   return proc.stdout.toString().split(separator).filter((line) => line !== "");
 }
-var pathsOf = (dir, [sub, ...rest]) => names2(dir, [sub, "-z", ...rest], "\x00");
+var pathsOf = (dir, [sub, ...rest]) => names3(dir, [sub, "-z", ...rest], "\x00");
 var plain = (w) => !unreadable(w);
 function changedBy(dir, ours, theirs) {
-  const base = names2(dir, ["merge-base", ours, theirs])?.[0];
+  const base = names3(dir, ["merge-base", ours, theirs])?.[0];
   return base ? pathsOf(dir, ["diff", "--name-only", "--no-renames", base, theirs]) : null;
 }
 function mergedTree(dir, ours, theirs) {
@@ -16583,7 +16828,7 @@ function beyondMerge(files, ours, theirs, read, dir) {
       files.delete(file);
 }
 async function mergeHeads(dir) {
-  const path = names2(dir, ["rev-parse", "--git-path", "MERGE_HEAD"])?.[0];
+  const path = names3(dir, ["rev-parse", "--git-path", "MERGE_HEAD"])?.[0];
   if (!path)
     return null;
   const file = Bun.file(resolve8(dir, path));
@@ -16632,7 +16877,7 @@ async function commit(rest, dir, chained, forced) {
     ...worktree ? [pathsOf(dir, ["diff", base, "--name-only", "--no-renames", "--", ...paths])] : [],
     untracked
   ];
-  const born = names2(dir, ["rev-parse", "-q", "--verify", "HEAD"]) !== null;
+  const born = names3(dir, ["rev-parse", "-q", "--verify", "HEAD"]) !== null;
   const lists = against(born ? "HEAD" : EMPTY_TREE);
   if (lists.some((l) => l === null))
     return unread2("git commit", "the files it commits");
@@ -16663,11 +16908,11 @@ async function commit(rest, dir, chained, forced) {
   return refuse8("git commit", heavyFiles);
 }
 function rebased(dir, named, source, dest, held) {
-  const branch = dest === "HEAD" ? names2(dir, ["symbolic-ref", "-q", "--short", "HEAD"])?.[0] : dest.replace(/^refs\/heads\//, "");
+  const branch = dest === "HEAD" ? names3(dir, ["symbolic-ref", "-q", "--short", "HEAD"])?.[0] : dest.replace(/^refs\/heads\//, "");
   if (!branch)
     return;
   const remote = named ?? pushRemote(dir, branch);
-  const old = names2(dir, ["rev-parse", "-q", "--verify", `refs/remotes/${remote}/${branch}`])?.[0];
+  const old = names3(dir, ["rev-parse", "-q", "--verify", `refs/remotes/${remote}/${branch}`])?.[0];
   if (!old)
     return;
   const ancestor = Bun.spawnSync(["git", "-C", dir, "merge-base", "--is-ancestor", old, source], {
@@ -16676,7 +16921,7 @@ function rebased(dir, named, source, dest, held) {
   });
   if (ancestor.exitCode !== 1)
     return;
-  const oldest = names2(dir, [
+  const oldest = names3(dir, [
     "rev-list",
     "--reverse",
     "--topo-order",
@@ -16684,7 +16929,7 @@ function rebased(dir, named, source, dest, held) {
     "--not",
     ...held
   ])?.[0];
-  const base = oldest && names2(dir, ["rev-parse", "-q", "--verify", `${oldest}^`])?.[0];
+  const base = oldest && names3(dir, ["rev-parse", "-q", "--verify", `${oldest}^`])?.[0];
   return base ? [old, base] : undefined;
 }
 function push2(rest, dir, branchReads) {
@@ -16727,12 +16972,12 @@ function push2(rest, dir, branchReads) {
     "--not",
     ...held
   ]);
-  const merges = names2(dir, ["rev-list", "--merges", ...sources, "--not", ...held]);
+  const merges = names3(dir, ["rev-list", "--merges", ...sources, "--not", ...held]);
   if (listed === null || merges === null)
     return unread2("git push", "the files of the commits it pushes");
   const files = new Set(listed);
   for (const merge of merges) {
-    const [first, ...others] = names2(dir, ["rev-parse", `${merge}^@`]) ?? [];
+    const [first, ...others] = names3(dir, ["rev-parse", `${merge}^@`]) ?? [];
     if (!first)
       return unread2("git push", "the parents of a merge it pushes");
     const own = pathsOf(dir, [
@@ -16853,7 +17098,7 @@ function packageScripts2(dir) {
   }
 }
 var FOLDER_FIX = "Name the folder literally, in a call of its own, or report to your lead.";
-var programWord = (w, env) => (w.raw && marked(w.value) ? heldWord({ ...w, raw: defaulted(w.raw, env.known, () => false) }, env, NONE2) : undefined) ?? w;
+var programWord = (w, env) => (w.raw && marked(w.value) ? heldWord({ ...w, raw: defaulted(w.raw, env.known, () => false) }, env, NONE) : undefined) ?? w;
 function orgScript(parsed, env) {
   const { args, first, name } = parsed;
   if (first?.value.includes("/")) {
@@ -17013,7 +17258,7 @@ var realOf2 = (path, depth = 0) => {
     return realOf2(resolve8(dirname6(path), readlinkSync(path)), depth + 1);
   } catch {}
   const parent = dirname6(path);
-  return parent === path ? path : join16(realOf2(parent, depth + 1), basename6(path));
+  return parent === path ? path : join16(realOf2(parent, depth + 1), basename7(path));
 };
 function checkoutOf(path, orgs, roots) {
   if (!path)
@@ -17196,7 +17441,7 @@ var isFolder2 = (path) => {
   }
 };
 function globRoot(pattern, base) {
-  const full = isAbsolute6(pattern) ? pattern : base && join16(base, pattern);
+  const full = isAbsolute7(pattern) ? pattern : base && join16(base, pattern);
   if (!full)
     return;
   const segments = full.split("/");
@@ -17215,13 +17460,29 @@ var EDIT_TOOLS = {
   NotebookEdit: "notebook_path",
   Write: "file_path"
 };
-function fromCheckout(file) {
+function checkoutRoot(file) {
   for (let at = dirname6(file);; at = dirname6(at)) {
     if (existsSync8(join16(at, ".git")))
-      return relative2(at, file);
+      return at;
     if (dirname6(at) === at)
       return;
   }
+}
+function bundledRefusal(what, root, path) {
+  const folder = join16(root, "scripts/hooks/bundled");
+  if (!existsSync8(folder))
+    return;
+  let carriers;
+  try {
+    carriers = readdirSync5(folder).filter((name) => readFileSync7(join16(folder, name), "utf8").includes(`
+// ${path}
+`)).sort();
+  } catch {
+    return unread2(what, "the hook bundles in scripts/hooks/bundled");
+  }
+  if (carriers.length === 0)
+    return;
+  return `no-glm-heavy-path hook refuses this ${what}: it touches ${path}, which ${carriers.join(", ")} carries, and this session runs on GLM, which may not commit the rebuilt bundle. Put the new code in a module no hook imports, and run bun packages/scripts/src/hooks-bundle.ts --check before the commit, or report to your lead.`;
 }
 var READ_TOOLS = { Glob: "path", Grep: "path", Read: "file_path" };
 var READS_NOTHING = new Set(["date", "echo", "printf", "pwd", "true"]);
@@ -17365,7 +17626,7 @@ function globRegex(segment) {
 function globbed(value, cwd, deep = []) {
   const out = [];
   for (const pattern of braces(value)) {
-    const root = isAbsolute6(pattern) ? "/" : cwd;
+    const root = isAbsolute7(pattern) ? "/" : cwd;
     if (!root)
       continue;
     let candidates = [root];
@@ -17411,13 +17672,13 @@ function pureFilled(raw, cwd) {
       if (!cwd)
         return m;
       const dir = resolve8(cwd, at ? at.replace(/^["']|["']$/g, "") : ".");
-      const answer = names2(dir, ["rev-parse", ...flags.trim().split(/\s+/)])?.[0];
+      const answer = names3(dir, ["rev-parse", ...flags.trim().split(/\s+/)])?.[0];
       return answer && QUIET_PATH.test(answer) ? resolve8(dir, answer) : m;
     }).replace(PATH_NAME, (m, program, word) => {
       const path = word.replace(/^["']|["']$/g, "");
       if (!QUIET_PATH.test(path))
         return m;
-      return program === "dirname" ? dirname6(path) : basename6(path);
+      return program === "dirname" ? dirname6(path) : basename7(path);
     });
     if (out === before)
       break;
@@ -17505,8 +17766,10 @@ var DB_CLIENTS = new Set([
   "psql",
   "redis-cli"
 ]);
+var CLIENT_NAMES = [...DB_CLIENTS, "pg_\\w+"].join("|");
+var DB_CALL = new RegExp(`\\b(?:${CLIENT_NAMES})\\b`, "i");
 var dbClient = (name) => DB_CLIENTS.has(name) || /^pg_\w+$/.test(name);
-var RUNNER_CALL = new RegExp(`\\b(?:${["bash", "bun", "bunx", "cd", "deno", "node", "npm", "npx", "pnpm", "pushd", "sh", "tsx", "yarn", "zsh", ...DB_CLIENTS, "pg_\\w+"].join("|")})\\b|/`, "i");
+var RUNNER_CALL = new RegExp(`\\b(?:${["bash", "bun", "bunx", "cd", "deno", "node", "npm", "npx", "pnpm", "pushd", "sh", "tsx", "yarn", "zsh", CLIENT_NAMES].join("|")})\\b|/`, "i");
 var pgClient = (name) => name === "pgbench" || name === "pgcli" || name === "psql" || name.startsWith("pg_");
 var mysqlClient = (name) => name === "mycli" || name === "mysql" || name === "mysqldump";
 var mongoClient = (name) => name === "mongo" || name === "mongosh";
@@ -17745,7 +18008,7 @@ function orgCall(parsed, env, dir, sub, orgs) {
       return orgRefusal(`this ${name} call`, `it reaches ${hit}, a guarded org's repository`);
   }
 }
-var UNHELD = { own: {}, steadyAt: () => NONE2, unset: () => false };
+var UNHELD = { own: {}, steadyAt: () => NONE, unset: () => false };
 var PATH_FIX = "Name the path literally, in a call of its own, or report to your lead.";
 var visitor = (load5, limit, orgs, roots, held = UNHELD) => {
   const busy = load5 > limit;
@@ -17830,16 +18093,20 @@ async function inspect7(raw, environment, load5, limit) {
   const directory = typeof cwd === "string" ? cwd : undefined;
   if (typeof tool === "string" && tool in EDIT_TOOLS) {
     const given = toolInput?.[EDIT_TOOLS[tool]];
-    const file = typeof given !== "string" || given === "" ? undefined : isAbsolute6(given) ? given : directory && resolve8(directory, given);
-    const path = file ? fromCheckout(file) : undefined;
-    return path && heavy(path) ? refuse8(`${tool} call`, [path]) : undefined;
+    const file = typeof given !== "string" || given === "" ? undefined : isAbsolute7(given) ? given : directory && resolve8(directory, given);
+    const top = file && checkoutRoot(file);
+    if (!top)
+      return;
+    const path = relative2(top, file);
+    const what = `${tool} call`;
+    return heavy(path) ? refuse8(what, [path]) : bundledRefusal(what, top, path);
   }
   if (typeof tool === "string" && tool in READ_TOOLS) {
     const orgs = await guardedOf(environment);
     if (!Array.isArray(orgs))
       return;
     const given = toolInput?.[READ_TOOLS[tool]];
-    const path = typeof given !== "string" || given === "" ? directory : given.startsWith("~/") && environment.HOME ? join16(environment.HOME, given.slice(2)) : isAbsolute6(given) ? given : directory && resolve8(directory, given);
+    const path = typeof given !== "string" || given === "" ? directory : given.startsWith("~/") && environment.HOME ? join16(environment.HOME, given.slice(2)) : isAbsolute7(given) ? given : directory && resolve8(directory, given);
     if (orgs.length === 0)
       return;
     const roots = new Map;
@@ -17906,9 +18173,10 @@ async function check11(raw, environment = process.env, load5 = currentLoad5()) {
   try {
     return await withLiveBudget(() => inspect7(raw, environment, load5, limit));
   } catch (error) {
-    if (!mayRefuse(raw, load5, limit))
+    const text = unreadText(raw);
+    if (!mayRefuse(raw, load5, limit) && !mayRefuse(text, load5, limit) && !DB_CALL.test(text))
       return;
-    return `no-glm-heavy-path hook could not read this call (${error}), which reads as a git commit or push, an org tool, or an install or clone on a busy machine, from a GLM session, so it refuses it, as the glm rule (playground rules glm) asks of an org tool it cannot read. Run it as one plain command, or report to your lead.`;
+    return `no-glm-heavy-path hook could not read this call (${error}), which reads as a git commit or push, an org tool, a database client, or an install or clone on a busy machine, from a GLM session, so it refuses it, as the glm rule (playground rules glm) asks of an org tool it cannot read. Run it as one plain command, or report to your lead.`;
   }
 }
 async function refusal(raw, environment = process.env, load5 = currentLoad5()) {
@@ -17917,15 +18185,34 @@ async function refusal(raw, environment = process.env, load5 = currentLoad5()) {
 if (false) {}
 
 // scripts/hooks/no-headed-browser.ts
+import { realpathSync as realpathSync5, statSync as statSync6 } from "fs";
 var GUARD3 = "no-headed-browser";
 var TOOLS2 = /^(agent-browser|playwright)(?:@.*)?$/;
 var MENTION2 = /agent-browser|playwright/i;
 var OFF = new Set(["", "0", "false"]);
 var HEADLESS = new Set(["--headless", "--headless=new"]);
-var FIND_RUNS = new Set(["-exec", "-execdir", "-ok", "-okdir"]);
+var FIND_RUNS2 = new Set(["-exec", "-execdir", "-ok", "-okdir"]);
 var refused = (form, tool = "agent-browser") => `${GUARD3} hook refused this ${tool} call: it opens a headed browser window (${form}), and every browser test runs headless (ui-verify skill). A headed window opens only on the owner's yes: tell your lead, who asks the owner with an Inbox decision (playground ask new); on that yes the owner runs the command with the ! prefix in the dispatcher's terminal, where it runs outside the hooks. To test, run it headless: drop --headed, leave AGENT_BROWSER_HEADED unset, and give an --extension session --args "--headless=new".`;
-var unread3 = (what) => `${GUARD3} hook refused this browser call: it cannot read ${what} before the command runs, so it cannot tell whether the call opens a headed window. Write each agent-browser or playwright word, and each AGENT_BROWSER_ variable it sets, literally.`;
+var unread3 = (what) => `${GUARD3} hook refused this browser call: it cannot read ${what} before the command runs, so it cannot tell whether the call opens a headed window. Write each agent-browser or playwright word, and each AGENT_BROWSER_ variable it sets, literally. For a URL known only at run time, write it alone to an ordinary file, by a path with no link in it, in one call, then run this one line alone in the next: agent-browser open "$(cat /absolute/path)"`;
 var flagValues = (values, flag) => values.flatMap((v, k) => v === flag && values[k + 1] !== undefined ? [values[k + 1]] : v.startsWith(`${flag}=`) ? [v.slice(flag.length + 1)] : []);
+var URL_FILE_LINE = /^(?![^]*\.\.)\s*(?:~\/\.playground\/ops\/run-slot\.sh \w[\w.-]* -- )?agent-browser (?:--session \w[\w.-]* )?open "\$\(cat \/[\w./-]+\)"\s*$/;
+function ordinary(path) {
+  try {
+    const real = realpathSync5(path);
+    if (real !== path && real !== `/private${path}`)
+      return false;
+    return !/^\/(?:dev|proc)\//.test(real) && statSync6(real).isFile();
+  } catch {
+    return false;
+  }
+}
+async function urlFromFile(word, env) {
+  const [path] = word.reads ?? [];
+  if (!path || unreadable(path) || !ordinary(path.value))
+    return;
+  const { unknown, value } = await resolveText(word, env);
+  return !unknown && /^https?:\/\/\S+\n*$/.test(value) ? { quoted: true, value } : undefined;
+}
 function judge5(tool, words, variable) {
   const hidden = words.find((w) => unreadable(w));
   if (hidden)
@@ -17997,7 +18284,7 @@ async function check12(raw, environment = process.env) {
         return inner(slotted);
       if (program(name) === "find")
         for (const [k, a] of args.entries()) {
-          if (!FIND_RUNS.has(a.value))
+          if (!FIND_RUNS2.has(a.value))
             continue;
           const rest = args.slice(k + 1);
           const end = rest.findIndex((w) => w.value === ";" || w.value === "+");
@@ -18013,7 +18300,7 @@ async function check12(raw, environment = process.env) {
       if (xargs !== undefined)
         return unread3("the words xargs appends");
       const steady = steadyAt(outer.get(cmd) ?? cmd);
-      const words = args.map((w) => unreadable(w) ? heldWord(w, at, steady) ?? w : w);
+      const words = await Promise.all(args.map(async (w) => unreadable(w) ? heldWord(w, at, steady) ?? (URL_FILE_LINE.test(command) ? await urlFromFile(w, at) : undefined) ?? w : w));
       return judge5(browser, words, (key) => {
         const set = local.get(key) ?? at.vars.get(key);
         if (set)
@@ -18076,7 +18363,7 @@ async function check13(raw, environment = process.env) {
 }
 
 // scripts/hooks/no-kill-by-name.ts
-import { basename as basename7 } from "path";
+import { basename as basename8 } from "path";
 var BY_NAME = new Set(["killall", "pkill"]);
 var KILLS = ["fuser", "kill", "killall", "pkill"];
 var SEARCHES = new Set(["fuser", "lsof", "pgrep", "pidof", "ps"]);
@@ -18148,7 +18435,7 @@ var parents = (pid, procs) => {
   return chain;
 };
 var ownGroup = (pgid, { procs, self }) => {
-  const claude = parents(self, procs).find((pid) => basename7(procs.get(pid).comm) === "claude");
+  const claude = parents(self, procs).find((pid) => basename8(procs.get(pid).comm) === "claude");
   if (!claude || procs.get(pgid)?.pgid !== pgid)
     return false;
   return parents(pgid, procs).slice(1).includes(claude);
@@ -18242,18 +18529,21 @@ async function inspect9(raw, readProcs) {
   };
   return run2(lexed, { ...fresh(), visitShells: true }, visit);
 }
+var readsAsKill = (text) => /(?:fkill|killall|pkill)\b/.test(text) || /\bkill\b/.test(text) && /\b(?:fuser|lsof|pgrep|pidof)\b/.test(text);
 async function check14(raw, readProcs = readTable) {
   try {
     return await inspect9(raw, readProcs);
-  } catch {
-    return;
+  } catch (error) {
+    if (!readsAsKill(unreadText(raw)))
+      return;
+    return `no-kill-by-name hook could not read this call (${error}), which reads as a kill by name, so it refuses it. Split it into plain commands and run them again.`;
   }
 }
 if (false) {}
 
 // scripts/hooks/no-linear-ticket.ts
 import { realpath } from "fs/promises";
-import { basename as basename8, dirname as dirname7, isAbsolute as isAbsolute7, join as join17, resolve as resolve9, sep as sep3 } from "path";
+import { basename as basename9, dirname as dirname7, isAbsolute as isAbsolute8, join as join17, resolve as resolve9, sep as sep3 } from "path";
 var CREATE = /\bissue(?:batch)?create\b/i;
 var LINEAR = /linear\.app/i;
 var GITHUB = /^https?:\/\/(?:[\w-]+\.)*github\.com(?:[/:?#]|$)/i;
@@ -18298,7 +18588,7 @@ async function inApprovals(path, environment) {
   const dir = approvalsDir(environment);
   const dirs = [dir, await real2(dir)];
   const target = resolve9(path);
-  const targets = [target, join17(await real2(dirname7(target)), basename8(target))];
+  const targets = [target, join17(await real2(dirname7(target)), basename9(target))];
   return targets.some((t) => dirs.some((d) => within(t, d)));
 }
 function refuseApprovals(what, environment) {
@@ -18480,7 +18770,7 @@ async function readApproval(path) {
 async function fileTool(tool, path, cwd, environment) {
   if (isDispatcher(environment) || typeof path !== "string" || path === "")
     return;
-  const absolute = isAbsolute7(path) ? path : resolve9(typeof cwd === "string" ? cwd : "/", path);
+  const absolute = isAbsolute8(path) ? path : resolve9(typeof cwd === "string" ? cwd : "/", path);
   if (await inApprovals(absolute, environment))
     return refuseApprovals(tool, environment);
 }
@@ -18553,7 +18843,7 @@ import { join as join19 } from "path";
 // api/hono/src/lib/dev/proxy.ts
 import { existsSync as existsSync9, mkdirSync as mkdirSync3, readFileSync as readFileSync8, rmSync as rmSync2, writeFileSync as writeFileSync2 } from "fs";
 import { homedir as homedir4 } from "os";
-import { basename as basename9, dirname as dirname8, join as join18 } from "path";
+import { basename as basename10, dirname as dirname8, join as join18 } from "path";
 var serving = (dir) => {
   try {
     const pid = Number(readFileSync8(join18(dir, "proxy.pid"), "utf8").trim());
@@ -18592,7 +18882,7 @@ async function liveOf(environment) {
   } catch {}
   return { hosts, ports };
 }
-var names3 = (text, host) => new RegExp(`(?<![\\w.-])${host.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`).test(text);
+var names4 = (text, host) => new RegExp(`(?<![\\w.-])${host.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`).test(text);
 async function check16(raw, environment = process.env) {
   try {
     const { tool_input: toolInput, tool_name: tool } = JSON.parse(raw);
@@ -18602,7 +18892,7 @@ async function check16(raw, environment = process.env) {
     if (!SIGN_IN.test(text))
       return;
     const live = await liveOf(environment);
-    const host = [...live.hosts].find((name) => names3(text, name));
+    const host = [...live.hosts].find((name) => names4(text, name));
     const port = [...text.matchAll(LOOPBACK)].map((m) => Number(m[1])).find((p) => live.ports.has(p));
     if (!host && port === undefined)
       return;
@@ -19230,7 +19520,7 @@ var answerPayloadSchema = strictObject({
     question: string2().min(1)
   })).optional(),
   ref: string2().regex(/^#i\d+$/),
-  relay: strictObject({ for: string2().min(1), why: literal("poster-ended") }).optional(),
+  relay: strictObject({ for: string2().min(1), why: literal2("poster-ended") }).optional(),
   results: array(strictObject({
     environment: string2(),
     exitCode: number2().int().nullable(),
@@ -19241,7 +19531,7 @@ var answerPayloadSchema = strictObject({
   text: string2().optional(),
   title: string2(),
   type: string2().optional(),
-  v: literal(1),
+  v: literal2(1),
   verb: _enum(ANSWER_VERBS)
 });
 var defaultLabels = (preview) => {
@@ -19892,7 +20182,7 @@ var verified = (args) => {
   const sub = gitCommand(args).sub?.value ?? "";
   return VERIFIED.has(sub) || sub === "config";
 };
-var judged = (args) => {
+var judged2 = (args) => {
   const sub = gitCommand(args).sub?.value;
   return sub !== undefined && (HOOKED.has(sub) || sub === "config" || marked(sub));
 };
@@ -19923,7 +20213,7 @@ var visitor2 = (depth, base) => async (cmd, { args: typed, first, local, name },
     return judgeGit2(args, env, depth, ctx, { git: false, skip });
   if (PRINTERS.has(name))
     return;
-  const nested = args.findIndex((a, j) => program(a.value) === "git" && (judged(args.slice(j + 1)) || aliasDefined(args.slice(j + 1), false)));
+  const nested = args.findIndex((a, j) => program(a.value) === "git" && (judged2(args.slice(j + 1)) || aliasDefined(args.slice(j + 1), false)));
   const own = switchIn(local) ?? switchIn(env.vars) ?? unread(base.seen.unread);
   if (nested === -1)
     return own && HOOKED_LINE.test(BARE4(base.line)) ? `no-ours-merge hook refuses ${visible(name)} with ${own} in its environment on a line that runs a git commit, merge, pull or push, which it may run with its hooks skipped. ${WITHOUT}` : undefined;
@@ -20062,8 +20352,8 @@ async function check19(raw, environment = process.env, now = new Date, read = li
 if (false) {}
 
 // scripts/hooks/no-outside-pr-code.ts
-import { existsSync as existsSync10, lstatSync as lstatSync2, mkdirSync as mkdirSync4, readFileSync as readFileSync9, realpathSync as realpathSync5 } from "fs";
-import { basename as basename10, dirname as dirname9, isAbsolute as isAbsolute8, join as join22, resolve as resolve10 } from "path";
+import { existsSync as existsSync10, lstatSync as lstatSync2, mkdirSync as mkdirSync4, readFileSync as readFileSync9, realpathSync as realpathSync6 } from "fs";
+import { basename as basename11, dirname as dirname9, isAbsolute as isAbsolute9, join as join22, resolve as resolve10 } from "path";
 var CHECKERS = new Set(["reviewer", "tester"]);
 var TOOLS3 = new Set(["Bash", "Monitor"]);
 var FILE_TOOLS4 = new Map([
@@ -20193,14 +20483,14 @@ var REASONS = {
 };
 function real3(path) {
   try {
-    return realpathSync5.native(path);
+    return realpathSync6.native(path);
   } catch {
     return resolve10(path);
   }
 }
 function bareAt(folder, lookup) {
   for (let at = folder;; at = dirname9(at)) {
-    if (basename10(at) === ".git" || lookup.holds(at, ".git"))
+    if (basename11(at) === ".git" || lookup.holds(at, ".git"))
       return false;
     if (lookup.holds(at, "HEAD") && lookup.holds(at, "objects") && lookup.holds(at, "refs"))
       return true;
@@ -20243,7 +20533,7 @@ function gitAllows(words, folder, lookup, environment) {
     return false;
   const dashC = words[1] === "-C";
   const [sub, ...all] = words.slice(dashC ? 3 : 1);
-  const written = dashC && folder ? isAbsolute8(words[2]) ? words[2] : `${folder}/${words[2]}` : folder;
+  const written = dashC && folder ? isAbsolute9(words[2]) ? words[2] : `${folder}/${words[2]}` : folder;
   const at = written === undefined ? undefined : real3(written);
   if (at === undefined || bareAt(at, lookup) || all.some((w) => gitRuns(w, sub)))
     return false;
@@ -20474,7 +20764,7 @@ async function check20(raw, environment = process.env, lookup = live2(environmen
   const why = await readMode(sessionId, lookup);
   if (!why)
     return;
-  const directory = typeof cwd === "string" && isAbsolute8(cwd) ? cwd : undefined;
+  const directory = typeof cwd === "string" && isAbsolute9(cwd) ? cwd : undefined;
   if (key !== undefined || patch) {
     const named = patch ? typeof command === "string" ? patchPaths(command) : [] : [toolInput?.[key]];
     let git = named.length === 0;
@@ -20482,7 +20772,7 @@ async function check20(raw, environment = process.env, lookup = live2(environmen
       git ||= named.some((path) => {
         if (typeof path !== "string")
           return true;
-        const at = isAbsolute8(path) ? path : patch && directory ? resolve10(directory, path) : undefined;
+        const at = isAbsolute9(path) ? path : patch && directory ? resolve10(directory, path) : undefined;
         return gitFolder(at === undefined ? undefined : placed(at), lookup);
       });
     } catch {
@@ -20556,8 +20846,8 @@ var runnerOf = (line) => {
   const [interpreter, ...rest] = line.slice(2).trim().split(/\s+/);
   if (!interpreter)
     return;
-  if (basename10(interpreter) !== "env")
-    return basename10(interpreter);
+  if (basename11(interpreter) !== "env")
+    return basename11(interpreter);
   for (let i = 0;i < rest.length; i++) {
     const word = rest[i];
     if (ENV_VALUED.has(word))
@@ -20567,11 +20857,11 @@ var runnerOf = (line) => {
     else if (/^(?:--(?:chdir|unset)=|-[CPu].)/.test(word) || word === "--ignore-environment")
       continue;
     else if (word.startsWith("-S"))
-      return /[$\\]/.test(word) ? "" : basename10(word.slice(2));
+      return /[$\\]/.test(word) ? "" : basename11(word.slice(2));
     else if (word.startsWith("-"))
       return "";
     else if (!word.includes("="))
-      return /[$\\]/.test(word) ? "" : basename10(word);
+      return /[$\\]/.test(word) ? "" : basename11(word);
   }
   return "";
 };
@@ -20912,8 +21202,8 @@ async function check22(raw, environment = process.env, checkout) {
 if (false) {}
 
 // scripts/hooks/no-raw-delete.ts
-import { realpathSync as realpathSync6 } from "fs";
-import { basename as basename11, dirname as dirname10, join as join23, resolve as resolve11, sep as sep4 } from "path";
+import { realpathSync as realpathSync7 } from "fs";
+import { basename as basename12, dirname as dirname10, join as join23, resolve as resolve11, sep as sep4 } from "path";
 var INSTEAD4 = "Move it to the 7-day trash with playground rm <path> (a worktree: playground rm --worktree <path>), which takes up to 5,000 files or 2 GB; leave a bigger tree or a scratch folder in place for your lead's cleanup, and let bun install rebuild a node_modules in place. A plain rm of a file inside your own worktree or Claude Code's session scratchpad under /tmp/claude-<uid>/, with no -r, still runs.";
 var UNREAD2 = `${INSTEAD4} If the call deletes nothing, write the program's path out in place of the variable; for playground rm, put the path in double quotes.`;
 var OWN_PAD = "It sits in your own scratchpad folder, where playground rm <path> moves it whole to the 7-day trash up to 2 GB, with no file limit and its node_modules not counted: run it yourself, since your lead cannot move a live session's scratchpad. A plain rm of a file inside your own worktree or Claude Code's session scratchpad under /tmp/claude-<uid>/, with no -r, still runs.";
@@ -20997,7 +21287,7 @@ function packageOf(name, args) {
     return words[0];
   return words[0] && subs.includes(words[0].value) ? words[1] : undefined;
 }
-var READERS3 = new Set([...PRINTERS, "egrep", "fgrep", "grep", "rg"]);
+var READERS4 = new Set([...PRINTERS, "egrep", "fgrep", "grep", "rg"]);
 var APPENDS = new Set(["gxargs", "parallel"]);
 var RUNS2 = {
   fd: new Set(["--exec", "--exec-batch", "-X", "-x"]),
@@ -21013,10 +21303,10 @@ var hidden = (word) => unreadable(word) || !!word.glob && /[*?]|\[[^\]]*\]/.test
 var prefixOf = (v, option, shortest) => v.length >= shortest && option.startsWith(v);
 function real4(path) {
   try {
-    return realpathSync6(path);
+    return realpathSync7(path);
   } catch {
     const parent = dirname10(path);
-    return parent === path ? path : resolve11(real4(parent), basename11(path));
+    return parent === path ? path : resolve11(real4(parent), basename12(path));
   }
 }
 async function rootsOf(cwd, session, command, environment) {
@@ -21131,7 +21421,7 @@ async function inspect16(raw, environment) {
       }
     }
     const pkg = packageOf(name, args);
-    if (!READERS3.has(name) && !JUDGED.has(name))
+    if (!READERS4.has(name) && !JUDGED.has(name))
       for (const [k, a] of args.entries()) {
         if (hidden(a)) {
           if (!isData(name) && args.slice(k).some((w) => spellsRecursive(w.value)))
@@ -21543,7 +21833,7 @@ async function check24(raw, environment = process.env) {
 if (false) {}
 
 // scripts/hooks/no-raw-vercel.ts
-import { basename as basename12, isAbsolute as isAbsolute9, resolve as resolve13 } from "path";
+import { basename as basename13, isAbsolute as isAbsolute10, resolve as resolve13 } from "path";
 var NAMES2 = ["vc", "vercel"];
 var words = (text) => new Set(text.split(" "));
 var GLOBAL = {
@@ -21836,8 +22126,8 @@ function yardStep(name, args, shell) {
   const file = words[0] === "run" ? words[1] : words[0];
   if (file === undefined)
     return false;
-  const path = isAbsolute9(file) ? file : chained ? resolve13(chained, file) : undefined;
-  const step = file === "ship:yard" || (path ? STEP_FILE.test(path) : basename12(file) === "yard.ts");
+  const path = isAbsolute10(file) ? file : chained ? resolve13(chained, file) : undefined;
+  const step = file === "ship:yard" || (path ? STEP_FILE.test(path) : basename13(file) === "yard.ts");
   const end = args.findIndex((a, k) => k > at && a.value === "--");
   return step && !args.slice(at + 1, end === -1 ? undefined : end).some((a) => STEP_HELP.has(a.value));
 }
@@ -21988,14 +22278,14 @@ async function check25(raw, environment = process.env) {
 }
 
 // scripts/hooks/no-raw-wa.ts
-import { realpathSync as realpathSync8 } from "fs";
+import { realpathSync as realpathSync9 } from "fs";
 import { homedir as homedir6 } from "os";
 import { resolve as resolve15 } from "path";
 
 // scripts/hooks/no-roster-write.ts
-import { realpathSync as realpathSync7 } from "fs";
+import { realpathSync as realpathSync8 } from "fs";
 import { homedir as homedir5 } from "os";
-import { basename as basename13, dirname as dirname11, posix as posix2, resolve as resolve14 } from "path";
+import { basename as basename14, dirname as dirname11, posix as posix2, resolve as resolve14 } from "path";
 var GUARDED2 = [
   {
     file: "roster.json",
@@ -22059,7 +22349,7 @@ var rosterRun = (cmd, parsed, at) => {
   }
 };
 var escape3 = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-var READERS4 = new Set([
+var READERS5 = new Set([
   "[",
   "basename",
   "bat",
@@ -22158,7 +22448,7 @@ var targetsOf = (environment, file) => {
   const data = dataDirOf(environment);
   let real = data;
   try {
-    real = realpathSync7(data);
+    real = realpathSync8(data);
   } catch {}
   return [...new Set([data, real].map((d) => resolve14(d, file).toLowerCase()))];
 };
@@ -22175,7 +22465,7 @@ var namesRoster = (text, targets, file) => {
   return targets.some((t) => new RegExp(`${escape3(t)}(?![\\w.-])`).test(plain)) || new RegExp(`(?:\\.playground|playground_data_dir\\}?)\\/+${escape3(file).replaceAll("/", "\\/+")}(?![\\w.-])`).test(plain);
 };
 var plainOf = (text) => text.replace(/["'\\]/g, "").toLowerCase().replace(/(?<![\w.-])(?:\.\/)+/g, "");
-var namesBare = (text, file) => new RegExp(`(?<![\\w.-]\\/)(?<![\\w.-])${escape3(basename13(file))}(?![\\w.-])`).test(plainOf(text));
+var namesBare = (text, file) => new RegExp(`(?<![\\w.-]\\/)(?<![\\w.-])${escape3(basename14(file))}(?![\\w.-])`).test(plainOf(text));
 var namesApart = (text, targets, file) => {
   const plain = plainOf(text);
   const parts = file.split("/");
@@ -22278,7 +22568,7 @@ var FIND_FILES = new Set(["-fls", "-fprint", "-fprint0", "-fprintf"]);
 var FIND_OR = new Set(["!", ",", "-not", "-o", "-or"]);
 var ITEMS = 100;
 var FIND_FLAGS = /^-(?:[EHLPXdsx]+|O\d*|D\S+)$/;
-var KNOWN = new Set([...FINDS, ...PLACERS, ...READERS4, ...SEDS3, ...WRITERS2]);
+var KNOWN = new Set([...FINDS, ...PLACERS, ...READERS5, ...SEDS3, ...WRITERS2]);
 var shown4 = (word) => word.source ?? visible(word.value);
 var inPlace2 = (args) => args.some((a) => /^-[A-Za-z]*i|^--in-place/.test(a.value));
 var sortOutputs = (args) => args.flatMap((a, i) => {
@@ -22300,7 +22590,7 @@ var destinationOf = (tool, args) => {
   return args.filter((a) => !a.value.startsWith("-")).at(-1);
 };
 async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
-  const base = basename13(file);
+  const base = basename14(file);
   const targets = targetsOf(environment, file);
   const named = namesRoster(command, targets, file);
   const env = {
@@ -22482,7 +22772,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
       w,
       ...w.value.split(/\s+/).filter(Boolean).map((value) => ({ glob: /[*?[]/.test(value), quoted: false, value }))
     ];
-    return namesRoster(w.value, targets, file) || /^~[^/]/.test(w.value) && basename13(w.value) === base || marked(w.value) && builtToward(w, at) || reads.some((r) => holdsWord(r, at) || writes(r, at) || r.value.includes("/") && ownFolder({ ...r, glob: false, value: dirname11(r.value) }, at) || !!pathsOf(r, at)?.some(({ path }) => targets.some((t) => t.startsWith(resolve14(path).toLowerCase()))));
+    return namesRoster(w.value, targets, file) || /^~[^/]/.test(w.value) && basename14(w.value) === base || marked(w.value) && builtToward(w, at) || reads.some((r) => holdsWord(r, at) || writes(r, at) || r.value.includes("/") && ownFolder({ ...r, glob: false, value: dirname11(r.value) }, at) || !!pathsOf(r, at)?.some(({ path }) => targets.some((t) => t.startsWith(resolve14(path).toLowerCase()))));
   };
   const mayWrite = async ({ scripts, words }, at) => {
     if (scripts.some((s) => /\$\{?[~=^+#]*~/.test(s)) && words.some((w) => w.value.includes("(")))
@@ -22492,7 +22782,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
       return true;
     let found = false;
     const note = async (_, p) => {
-      if (!READERS4.has(toolOf(p.name)))
+      if (!READERS5.has(toolOf(p.name)))
         found = true;
       return;
     };
@@ -22576,7 +22866,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
         return refuse(`${tool} onto ${shown4(dest)}`, fix);
       const into = dest ? pathsOf(dest, at) ?? [] : [];
       const sources = args.filter((a) => a !== dest && !a.value.startsWith("-"));
-      if (sources.some((s) => basename13(s.value).toLowerCase() === base) && into.some(({ path }) => isRoster(resolve14(path, base), targets)))
+      if (sources.some((s) => basename14(s.value).toLowerCase() === base) && into.some(({ path }) => isRoster(resolve14(path, base), targets)))
         return refuse(`${tool} of a ${base} into ${dest && shown4(dest)}`);
       if (COPIERS2.has(tool))
         return;
@@ -22593,7 +22883,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
         if (writes(out, at, true))
           return refuse(`sort -o onto ${shown4(out)}`, fix);
     }
-    if (READERS4.has(tool))
+    if (READERS5.has(tool))
       return;
     const writer = WRITERS2.has(tool) || SEDS3.has(tool);
     const flag = RECURSIVE.get(tool);
@@ -22655,7 +22945,7 @@ var targetsOf2 = (environment) => {
   const typed = resolve15(dataDirOf(environment), "whatsapp");
   let real = typed;
   try {
-    real = resolve15(realpathSync8(dataDirOf(environment)), "whatsapp");
+    real = resolve15(realpathSync9(dataDirOf(environment)), "whatsapp");
   } catch {}
   return [...new Set([typed, real].map((p) => p.toLowerCase()))];
 };
@@ -22663,7 +22953,7 @@ var queuesOf = (environment) => {
   const data = dataDirOf(environment);
   let real = data;
   try {
-    real = realpathSync8(data);
+    real = realpathSync9(data);
   } catch {}
   return [
     ...new Set([data, real].flatMap((d) => [...OWNER_JOBS].map((job) => resolve15(d, "ops", "outbox", `ops-${job}.jsonl`).toLowerCase())))
@@ -23413,7 +23703,7 @@ ${problems.join(`
 `)}
 Fix the message by the gh-commit skill's Commit step, then commit again.`;
 }
-var anywhere = (what, command) => `no-unslotted-run hook refuses ${what} on a line that names more folders than the hook carries, since it cannot rule out a worktree: every heavy run goes through run-slot (playbook's **slots**). Run it as ~/.playground/ops/run-slot.sh <your name> -- ${command}, or as a line of its own after a cd to a literal path.`;
+var anywhere2 = (what, command) => `no-unslotted-run hook refuses ${what} on a line that names more folders than the hook carries, since it cannot rule out a worktree: every heavy run goes through run-slot (playbook's **slots**). Run it as ~/.playground/ops/run-slot.sh <your name> -- ${command}, or as a line of its own after a cd to a literal path.`;
 var BUN_SCRIPTS2 = new Set(["build", "check-types", "test"]);
 var RUNNERS9 = new Set(["bunx", "npx"]);
 var TEST_TAKES = new Set([
@@ -23636,7 +23926,7 @@ function inspect22(raw, environment, main) {
       if (found?.anywhere && line !== undefined)
         return refuseDocker(found.what, "", line, found.fix);
       if (found && line !== undefined)
-        return anywhere(found.what, line);
+        return anywhere2(found.what, line);
     }
     for (const here of places(env)) {
       const found = runnerReadings(name, args).map((reading) => heavy2(name, reading, here)).find((found) => found && (found.anywhere || unreadFolder(found.also) || ranIn(found.dir, found.also).some(inWorktree)));
