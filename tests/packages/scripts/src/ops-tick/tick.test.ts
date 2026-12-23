@@ -3426,3 +3426,70 @@ describe("gh-auth", () => {
     expect(failed.runs.filter((argv) => argv[0] === "curl")).toEqual([])
   })
 })
+
+// #3787: a long clean reads folders synchronously, which in this process stops every other beat and the heartbeat
+describe("a beat that runs as a child", () => {
+  test("is started as cli.ts --once, so a tick beat starts in the same minute while it runs", async () => {
+    expect(beat("nightly-clean").child).toBe(true)
+    const ran: string[] = []
+    const { ctx, runs } = fake(scratch(), at(3, 0))
+    let done = (_: { code: number; out: string }) => {}
+    const child = new Promise<{ code: number; out: string }>((resolve) => (done = resolve))
+    const run = ctx.run
+    ctx.run = async (argv, timeoutMs, stdin) => {
+      const first = await run(argv, timeoutMs, stdin)
+      return argv.includes("--once") ? child : first
+    }
+    const state = runner()
+    const beats = [
+      {
+        child: true as const,
+        cron: "0 3 * * *",
+        name: "nightly-clean",
+        run: async () => void ran.push("clean"),
+        to: "ops",
+      },
+      { cron: "0 3 * * *", name: "tick", run: async () => void ran.push("tick"), to: "ops" },
+    ]
+    const started = cycle(ctx, state, beats)
+    await started[1]
+    expect(ran).toEqual(["tick"])
+    expect(state.running.has("nightly-clean")).toBe(true)
+    done({ code: 1, out: "ops-tick: nightly-clean send to ops failed: notify.sh exited 1\n" })
+    await started[0]
+    expect(runs.find((argv) => argv.includes("--once"))?.slice(1)).toEqual([
+      expect.stringMatching(/ops-tick\/cli\.ts$/),
+      "--once",
+      "nightly-clean",
+    ])
+    expect(resultOf(state)).toBe("nightly-clean: send to ops failed: notify.sh exited 1")
+  })
+
+  test("a line the child could not send goes again at the beat's next run", async () => {
+    const { ctx, sent } = fake(scratch(), at(3, 0))
+    const run = ctx.run
+    ctx.run = async (argv, timeoutMs, stdin) => {
+      await run(argv, timeoutMs, stdin)
+      return {
+        code: 1,
+        out: 'ops-tick: unsent [{"text":"nightly line","to":"ops"}]\nops-tick: nightly-clean send to ops failed\n',
+      }
+    }
+    const state = runner()
+    const beats = [
+      {
+        child: true as const,
+        cron: "0 3 * * *",
+        name: "nightly-clean",
+        run: async () => {},
+        to: "ops",
+      },
+    ]
+    await Promise.all(cycle(ctx, state, beats))
+    expect(sent).toEqual([])
+    const next = fake(scratch(), new Date(2026, 9, 20, 3, 0, 10))
+    next.ctx.run = ctx.run
+    await Promise.all(cycle(next.ctx, state, beats))
+    expect(next.sent).toEqual([{ text: "nightly line", to: "ops" }])
+  })
+})

@@ -844,6 +844,59 @@ describe("one night's run against a fixture data folder", () => {
     expect(state.sent).toEqual({ at: "2026-11-17T03:00:00.000Z", id: CARD, items: [items[1]] })
   })
 
+  // the list's moves go under rm's 3-a-minute cap, as the worktree step's do (#4151)
+  test("an approved list of 5 folders moves all 5, none refused by rm's cap", async () => {
+    const items = [1, 2, 3, 4, 5].map((n) => ({
+      bytes: 1024 ** 3,
+      kind: "rehearsal" as const,
+      machine: "spark-9dfb",
+      path: `/home/me/.playground/scratchpad/ops/rehearse${n}`,
+    }))
+    const { ctx, deps, ops } = night({}, () => ({
+      card: { at: "2026-11-17T03:00:00.000Z", id: CARD, items },
+    }))
+    writeFileSync(
+      join(ops, "tick", APPROVALS),
+      items
+        .map((item) =>
+          JSON.stringify({
+            at: "2026-11-17T09:00:00.000Z",
+            by: "ops",
+            bytes: item.bytes,
+            choice: "remove",
+            list: CARD,
+            machine: item.machine,
+            path: item.path,
+          }),
+        )
+        .join("\n"),
+    )
+    deps.unused = async () => [
+      {
+        items: items.map(({ bytes, kind, path }) => ({ bytes, kind, path, recorded: true })),
+        machine: "spark-9dfb",
+      },
+    ]
+    // rm's own cap: a 4th move inside a minute is refused
+    let clock = 0
+    deps.now = () => clock
+    deps.sleep = async (ms) => void (clock += ms)
+    const moved: number[] = []
+    let refused = 0
+    const run = ctx.run
+    ctx.run = async (argv, timeoutMs, stdin) => {
+      if (!argv.includes("--card")) return run(argv, timeoutMs, stdin)
+      if (moved.filter((at) => clock - at < 60_000).length >= 3) {
+        refused++
+        return { code: 1, out: "playground: refused a 4th removal in the last minute\n" }
+      }
+      moved.push(clock)
+      return { code: 0, out: "moved\n" }
+    }
+    await nightlyClean(deps)(ctx)
+    expect({ moved: moved.length, refused }).toEqual({ moved: 5, refused: 0 })
+  })
+
   test("an image of unknown age is kept off the night's lines, its first night written to the state file for the next run", async () => {
     const { ctx, deps, ops, sent } = night()
     const path = "docker image pulled:1"

@@ -13,6 +13,8 @@ import {
   nextDue,
   resultOf,
   runner,
+  UNSENT,
+  type Unsent,
 } from "./tick"
 
 const ops = opsDir()
@@ -43,7 +45,9 @@ if (once !== -1) {
     process.exit(1)
   }
   const failed: string[] = []
-  await b.run(guard(context(new Date()), failed))
+  const unsent: Unsent[] = []
+  await b.run(guard(context(new Date()), failed, unsent))
+  if (unsent.length) console.log(`${UNSENT}${JSON.stringify(unsent)}`)
   console.log(`ops-tick: ${name} ${failed.length ? failed.join("; ") : "ran"}`)
   process.exit(failed.length ? 1 : 0)
 }

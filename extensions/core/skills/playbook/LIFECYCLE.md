@@ -198,7 +198,8 @@ Sessions that work together share a workspace as full-height columns ([SPAWN.md]
   a sharded model (the files in one folder that share a stem and end `-NNNNN-of-NNNNN.gguf` or `.safetensors`) one item at its shards' total, whose Remove checks every shard before it deletes any,
   but each under `~/models/kit/runs` or `~/models/kit/logs` (the trial record's) and each rehearsal whose `v0.0.<N>` tag is not out yet, kept in `ops/tick/nightly-clean.json` as `card` with its id and write time, a new list each night;
   an approval counts only for an item on the list the clean saved, at its size, written at or after that list's write time, the last line for an item its choice;
-  the next night, each approved Remove still listed at the list's size is removed on this machine, an image by `docker image rm <id>` and a path by `playground rm <path> --card <id> --reason nightly-clean`, which reads the list and its approvals again itself, and each peer's goes to Ops as one outbox line naming the machine, the list and `playground rm --card <id> --peer <machine> <path>`,
+  the next night, each approved Remove still listed at the list's size is removed on this machine, an image by `docker image rm <id>` and a path by `playground rm <path> --card <id> --reason nightly-clean`, which reads the list and its approvals again itself,
+  these removes under the worktree moves' own pace, and each peer's goes to Ops as one outbox line naming the machine, the list and `playground rm --card <id> --peer <machine> <path>`,
   which re-checks the path on that peer before it deletes; nothing approved crosses ssh as a raw delete;
   the items sent to Ops stay in the state file's `sent` under that list's id and write time until the next night, so that line still reads after the new list is saved;
   each Keep is held in the state file's `kept` at its size and stays off later lists until that size changes, while an item no approval counts for comes back on the next night's list;

@@ -69,7 +69,14 @@ export type Context = {
   send: Send
 }
 
-export type Beat = { cron: string; name: string; run: (ctx: Context) => Promise<void>; to: string }
+export type Beat = {
+  // run as cli.ts --once in a process of its own, for a beat whose synchronous reads would stop every other beat
+  child?: true
+  cron: string
+  name: string
+  run: (ctx: Context) => Promise<void>
+  to: string
+}
 
 const fieldOf = (field: string, min: number, max: number): Set<number> | null => {
   const values = new Set<number>()
@@ -1437,6 +1444,7 @@ export const BEATS: Beat[] = [
   { cron: "7 */2 * * *", name: "optimizer-tick", run: words("optimizer tick"), to: "optimizer" },
   { cron: "13 21 * * *", name: "optimizer-daily", run: words("optimizer daily"), to: "optimizer" },
   {
+    child: true,
     cron: "0 3 * * *",
     name: "nightly-clean",
     run: nightlyClean(),
@@ -1548,6 +1556,8 @@ const missedOf = (b: Beat, state: Runner, now: Date): Date | null => {
 }
 
 export type Unsent = { text: string; to: string }
+// The line --once prints its unsent lines on, for the job that started it as a child
+export const UNSENT = "ops-tick: unsent "
 
 // The beat's context with a send that never throws: a failed send is named in failed and reads false, so the beat goes on and nothing it marks as told is lost, and is kept in unsent for the beat's next run unless the beat finds it again itself (again), so a line whose words change each run goes out once, as it reads then; each line is tried once a run, so a line still failing stays one copy in unsent.
 export const guard = (ctx: Context, failed: string[], unsent: Unsent[] = []): Context => {
@@ -1590,6 +1600,20 @@ const beatHold = (b: Beat, ctx: Context, state: Runner, minute: string): boolean
   return true
 }
 
+const CHILD_MS = 6 * 3_600_000
+
+// A child beat's run: cli.ts --once in its own process, the lines it could not send kept here for its next run, and its last line the reason when it fails.
+const runChild = async (name: string, ctx: Context, unsent: Unsent[]) => {
+  const ran = await ctx.run(
+    [process.execPath, join(import.meta.dir, "cli.ts"), "--once", name],
+    CHILD_MS,
+  )
+  const said = ran.out.trim().split("\n")
+  const kept = said.find((l) => l.startsWith(UNSENT))
+  if (kept) unsent.push(...(JSON.parse(kept.slice(UNSENT.length)) as Unsent[]))
+  if (ran.code !== 0) throw new Error(said.at(-1)!.replace(`ops-tick: ${name} `, ""))
+}
+
 // Starts every beat due this minute, and each daily beat whose minute passed unseen (missedOf), each on its own so a slow one holds no other; a beat whose hold-until file stands is skipped this minute, not put off; a beat that throws or fails a send is kept by name until it next runs clean.
 export function cycle(ctx: Context, state: Runner, beats: Beat[] = BEATS): Promise<void>[] {
   const minute = minuteOf(ctx.now)
@@ -1628,7 +1652,7 @@ export function cycle(ctx: Context, state: Runner, beats: Beat[] = BEATS): Promi
     const guarded = guard(seated(ctx), failed, unsent)
     try {
       for (const line of state.unsent.get(b.name) ?? []) await guarded.send(line.to, line.text)
-      await b.run(guarded)
+      await (b.child ? runChild(b.name, guarded, unsent) : b.run(guarded))
       if (failed.length) state.failures.set(b.name, failed.join("; "))
       else state.failures.delete(b.name)
     } catch (err) {
