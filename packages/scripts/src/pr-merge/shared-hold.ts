@@ -95,7 +95,7 @@ export async function holdAllBut(
       }
     : {
         kind: "failed",
-        line: `GitHub refused ${ALL_BUT} (${why(set)}), so count no PR as held by it; it needs admin rights on ${repo}`,
+        line: `GitHub refused ${ALL_BUT} (${why(set)}), so this hold is not set, and a standing one, if any, holds as before; it needs admin rights on ${repo}`,
       }
 }
 

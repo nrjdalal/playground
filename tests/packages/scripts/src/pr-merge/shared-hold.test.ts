@@ -230,6 +230,19 @@ describe("a hold on every factory.repo PR but the ones named", () => {
     expect(vars.get("HOLD_ALL_BUT")).toEndWith(" 113")
   })
 
+  test("a replace GitHub refuses leaves the standing one, and says so", async () => {
+    let refusing = false
+    const { run, vars } = github((joined) => refusing && joined.includes("-X PATCH"))
+    await holdAllBut(run, REPO, [112], UNTIL)
+    const before = vars.get("HOLD_ALL_BUT")
+    refusing = true
+    expect(await holdAllBut(run, REPO, [113], UNTIL + 1)).toMatchObject({
+      kind: "failed",
+      line: expect.stringContaining("a standing one, if any, holds as before"),
+    })
+    expect(vars.get("HOLD_ALL_BUT")).toBe(before)
+  })
+
   test("its lift and one PR's lift leave each other as they were", async () => {
     const { run, vars } = github()
     const path = heldFile()
@@ -325,11 +338,13 @@ else console.log(readFileSync(file, "utf8"))
   test("--all-but holds for 4 hours, or --hours, and --all-but --lift lifts it alone", async () => {
     const path = heldFile()
     const record = join(bin, "HOLD_ALL_BUT")
+    // the spawned CLI keeps the real clock under CLOCK_AHEAD_DAYS, so these bounds read it too, with a second for its drift from Date
+    const realNow = () => performance.timeOrigin + performance.now()
     for (const [args, hours] of [
       [[], 4],
       [["--hours", "1.5"], 1.5],
     ] as const) {
-      const before = Date.now()
+      const before = realNow() - 1000
       expect(await cli(path, "--all-but", "112", "114", ...args)).toMatchObject({
         code: 0,
         err: "",
@@ -337,7 +352,7 @@ else console.log(readFileSync(file, "utf8"))
       const [until, ...but] = readFileSync(record, "utf8").split(" ")
       expect(but).toEqual(["112", "114"])
       expect(Date.parse(until!)).toBeGreaterThanOrEqual(before + hours * 3_600_000)
-      expect(Date.parse(until!)).toBeLessThanOrEqual(Date.now() + hours * 3_600_000)
+      expect(Date.parse(until!)).toBeLessThanOrEqual(realNow() + 1000 + hours * 3_600_000)
     }
     expect(await cli(path, "--all-but", "--lift")).toMatchObject({ code: 0 })
     expect(existsSync(record)).toBe(false)
