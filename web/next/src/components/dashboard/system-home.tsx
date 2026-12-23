@@ -133,7 +133,7 @@ export function SystemHome({ storedRows: stored = null }: { storedRows?: number 
             </Alert>
           )}
           {rosterLine && (
-            <p className="text-muted-foreground text-sm">
+            <p className="text-muted-foreground text-xs">
               {rosterLine.title}. {rosterLine.description}
             </p>
           )}

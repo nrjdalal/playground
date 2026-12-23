@@ -220,6 +220,10 @@ export async function gateCodeOf(git: Run, canary: string): Promise<string[]> {
   return diff.stdout.split("\n").filter(Boolean)
 }
 
+// Whether a no-ready file pauses the merge train's job, which run.py reads before a pass and ready.ts before each merge after a pass's first.
+export const trainPaused = (data = dataDir()): boolean =>
+  existsSync(join(data, "ops", "merge-train", "no-ready"))
+
 // Whether merge-on-ready lands PRs on this machine: the merge train's job enabled in the data folder's store (jobs.opsMergeTrain, off by default) and no no-ready file pausing it (scripts/ops/merge-train/run.py); a store it cannot read reads false, so the code gate names the way on that always works
 export function mergeOnReadyRuns(
   environment: Record<string, string | undefined> = process.env,
@@ -230,7 +234,7 @@ export function mergeOnReadyRuns(
   const job = settingValue(read.settings, "jobs.opsMergeTrain")?.value as
     | { enabled?: unknown }
     | undefined
-  return job?.enabled === true && !existsSync(join(data, "ops", "merge-train", "no-ready"))
+  return job?.enabled === true && !trainPaused(data)
 }
 
 // The gate's own folders, whose code, docs and tests name sample tokens (SUITE_LINE), so the grep leaves them out and a sample stays unfound.

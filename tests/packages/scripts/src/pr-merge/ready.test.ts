@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test"
+import { afterAll, afterEach, describe, expect, setSystemTime, test } from "bun:test"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -112,7 +112,7 @@ describe("pr:train ready", () => {
       files: ["web/next/src/x.tsx"],
     })
     const waits = world(factsOf(seen("both shots attached")))
-    expect(await waits.ready()).toEqual({ refused: [], unreadable: [] })
+    expect(await waits.ready()).toEqual({ merges: [], refused: [], unreadable: [] })
     expect(waits.merges).toEqual([])
     const body = `${SKILL_BODY}\nUI preview at ${HEAD}: no visible change\n`
     const same = world(factsOf({ ...seen("no visible change"), body }))
@@ -138,16 +138,16 @@ describe("pr:train ready", () => {
       status: "IN_PROGRESS",
     }))
     const wait = world(factsOf({ checks: running }))
-    expect(await wait.ready()).toEqual({ refused: [], unreadable: [] })
+    expect(await wait.ready()).toEqual({ merges: [], refused: [], unreadable: [] })
     const none = world(factsOf({ checks: [] }))
-    expect(await none.ready()).toEqual({ refused: [], unreadable: [] })
+    expect(await none.ready()).toEqual({ merges: [], refused: [], unreadable: [] })
     expect([...wait.merges, ...none.merges]).toEqual([])
   })
 
   test("a PR template body merges, and a body that is not the template holds it", async () => {
     expect((await world(factsOf({ body: SKILL_BODY })).ready()).merged?.n).toBe(7)
     const short = world(factsOf({ body: "Outcome: one line.\n" }))
-    expect(await short.ready()).toEqual({ refused: [], unreadable: [] })
+    expect(await short.ready()).toEqual({ merges: [], refused: [], unreadable: [] })
     expect(short.merges).toEqual([])
   })
 
@@ -174,6 +174,96 @@ describe("pr:train ready", () => {
     expect(budgets).toHaveLength(2)
     expect(budgets[0]).toBeLessThanOrEqual(TYPES_BUDGET_MS)
     expect(budgets[1]).toBeLessThanOrEqual((budgets[0] ?? 0) - 20)
+  })
+
+  // each pass read every open PR, merged one and read them all again, so 40 green PRs took about 3 hours
+  describe("a pass goes on down the list it read", () => {
+    const train = join(process.env.PLAYGROUND_DATA_DIR!, "ops", "merge-train")
+    afterEach(() => {
+      setSystemTime()
+      rmSync(train, { force: true, recursive: true })
+    })
+    const sha = (n: number) => String(n).repeat(40)
+    const merged = (n: number): Outcome => ({ gates: [], kind: "merged", sha: sha(n) })
+    const refused = (name: string): Outcome => ({
+      gates: [{ detail: "read fresh", name, ok: false }],
+      kind: "refused",
+    })
+    // three green PRs, #7, #8 and #9 in queue order; outcome is what pr:merge says of each
+    const pass = async (outcome: (n: number) => Outcome) => {
+      const asked: number[] = []
+      const run: Run = async () =>
+        ok([7, 8, 9].map((n) => JSON.stringify({ author: OWNER, draft: false, n })).join("\n"))
+      const lockRoot = mkdtempSync(join(scratch, "lock-"))
+      const queue = join(lockRoot, "merge-queue.json")
+      writeFileSync(queue, JSON.stringify({ queue: [{ pr: 7 }, { pr: 8 }, { pr: 9 }] }))
+      const readied = await mergeReady({ repo: REPO }, run, {
+        facts: async (_run, _repo, n) => factsOf({ n }),
+        git: async () => ok(),
+        lockRoot,
+        merge: async (n) => {
+          asked.push(n)
+          return outcome(n)
+        },
+        queue,
+      })
+      return { asked, readied }
+    }
+
+    test("every green PR merges in one pass, each reported with its sha", async () => {
+      const { asked, readied } = await pass(merged)
+      expect(asked).toEqual([7, 8, 9])
+      const why = "2 checks passed"
+      expect(readied.merges).toEqual([7, 8, 9].map((n) => ({ n, sha: sha(n), why })))
+      expect(readied.merged).toEqual({ n: 7, sha: sha(7), why })
+      expect(readyReport(readied).lines).toEqual(
+        [7, 8, 9].map((n) => `Merged #${n} on ready at ${sha(n)}: ${why}`),
+      )
+    })
+
+    test("a PR held after the first merge is reported as refused, and the pass goes on", async () => {
+      const { asked, readied } = await pass((n) => (n === 8 ? refused("held") : merged(n)))
+      expect(asked).toEqual([7, 8, 9])
+      expect(readied.merges.map(({ n }) => n)).toEqual([7, 9])
+      expect(readied.refused).toEqual([{ n: 8, why: "has not passed held" }])
+    })
+
+    test("a budget that ends during a merge starts no other", async () => {
+      const { asked, readied } = await pass((n) => {
+        setSystemTime(Date.now() + TYPES_BUDGET_MS)
+        return merged(n)
+      })
+      expect(asked).toEqual([7])
+      expect(readied.merges.map(({ n }) => n)).toEqual([7])
+    })
+
+    test("a no-ready file written during a merge starts no other", async () => {
+      const { asked, readied } = await pass((n) => {
+        mkdirSync(train, { recursive: true })
+        writeFileSync(join(train, "no-ready"), "")
+        return merged(n)
+      })
+      expect(asked).toEqual([7])
+      expect(readied.merges.map(({ n }) => n)).toEqual([7])
+    })
+
+    test("a throw from pr:merge after a merge is that PR's refusal, and one before any merge ends the pass", async () => {
+      const throwsAt = (at: number) =>
+        pass((n) => {
+          if (n === at) throw new Error("API rate limit exceeded")
+          return merged(n)
+        })
+      const { readied } = await throwsAt(8)
+      expect(readied.merges.map(({ n }) => n)).toEqual([7, 9])
+      expect(readied.refused).toEqual([{ n: 8, why: "API rate limit exceeded" }])
+      await expect(throwsAt(7)).rejects.toThrow("API rate limit exceeded")
+    })
+
+    test("a merge that changed the gate code ends the pass at the next PR's code gate", async () => {
+      const { asked, readied } = await pass((n) => (n === 7 ? merged(n) : refused("code")))
+      expect(asked).toEqual([7, 8])
+      expect(readied.refused).toEqual([{ n: 8, why: "has not passed code" }])
+    })
   })
 
   // #1581: the merge train's job logs a failing run, so the error a held PR carries reaches its log as canary's throw did, while a call that merged exits 0 for the job to log the merge
