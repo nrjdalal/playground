@@ -195,7 +195,7 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
   That check reads every transcript in the project folder, so the capacity gate reads first, as `--check` runs it, and logs the resume's start only once the check passes.
   A `<dir>` under the Desktop folder resumes in the same tree under the code root, and with a session id its transcript is copied into that folder's project after `--check`, so a moved session keeps its conversation; with no code root folder, or one on the Desktop, it resumes in the Desktop folder itself.
   EnterWorktree moves a session's transcript to the worktree's project folder while its resume record still names the main checkout, so a resume into the main checkout goes on in that worktree and prints one line naming it, when `git worktree list` still holds it under the main checkout's `.claude/worktrees/`.
-  It refuses while another live session runs in that worktree, naming it, and refuses a folder there that git lists as no worktree, saying so.
+  It refuses while another live session runs in that worktree, naming it, and refuses a folder there that git lists as no worktree.
   At `--check`, before any close, a resume refuses the main checkout for any other session whose transcript is not already in its project folder, naming the folder the session ran in, and refuses a missing folder, naming its branch, and for a worktree under the main checkout's `.claude/worktrees/` the `git -C <main> worktree add` line that brings it back,
   from the newest transcript copy's last `cwd` and `gitBranch`;
   `spawn.sh restore` reports either as `not restored <name>:` and runs the rest.

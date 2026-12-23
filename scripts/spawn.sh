@@ -1879,7 +1879,7 @@ case "$MODE" in
       while IFS= read -r entered; do
         [[ $entered == "$MAIN/.claude/worktrees/"* && -d $entered && $(project_of "$entered") == "$(dirname "$t")" ]] || continue
         other=$(live_holders "$NAME" "$entered") || refuse "it cannot read the live sessions in $REGISTRY"
-        [ -z "$other" ] || refuse "its transcript moved to the worktree $entered, where $(cut -f 5 <<<"$other" | paste -sd , -) runs now, and two sessions never share a worktree: close that one first, then resume $NAME again"
+        [ -z "$other" ] || refuse "its transcript moved to the worktree $entered, where $(cut -f 5 <<<"$other" | paste -sd , -) runs now, so a resume there would put two sessions in one worktree: close that one first, then resume $NAME again"
         echo "spawn.sh: $NAME resumes in $entered, the worktree its transcript moved to, not in the main checkout" >&2
         DIR=$entered
         break
@@ -1929,7 +1929,7 @@ case "$MODE" in
         back="resume it in ${ran:-the folder it ran in}"
         if [ -n "$ran" ] && [ ! -d "$ran" ]; then
           back=$(way_back "$ran")
-        elif [ "$(dirname "$ran")" = "$MAIN/.claude/worktrees" ] && ! grep -qxF -- "$ran" <<<"$trees"; then
+        elif [ -n "$trees" ] && [ "$(dirname "$ran")" = "$MAIN/.claude/worktrees" ] && ! grep -qxF -- "$ran" <<<"$trees"; then
           back+=", which git lists as no worktree of this checkout"
         fi
         refuse "$DIR is the main checkout, and $NAME ran in ${ran:-another folder}: $back"

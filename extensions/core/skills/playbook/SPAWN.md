@@ -319,7 +319,7 @@ the session writes a handoff ([Write a handoff](SESSIONS.md#write-a-handoff), `~
 A resume's `<dir>` is a folder Claude Code already trusts (the Playground checkout or a worktree under it), never a scratchpad or /tmp path.
 In a folder it has never trusted, the session stops on the folder-trust dialog, which no session may approve, and `ListAgents` never lists it.
 A resumed session, a checker included, runs in the worktree or clone it ran in: when its record names the main checkout and EnterWorktree moved its transcript to a worktree under `.claude/worktrees/` that still stands, spawn.sh resume brings it back in that worktree.
-It refuses to move any other session into the main checkout unless it started there, and refuses a removed folder, naming its branch and, for a worktree of the main checkout, the `git worktree add` line that brings it back.
+It refuses that while another live session runs in the worktree, refuses to move any other session into the main checkout unless it started there, and refuses a removed folder, naming its branch and, for a worktree of the main checkout, the `git worktree add` line that brings it back.
 
 ## --sandbox
 

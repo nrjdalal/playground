@@ -245,7 +245,7 @@ describe("a resume keeps a session out of the main checkout and out of a removed
     )
     expect(r.code).toBe(1)
     expect(r.err).toContain(
-      `its transcript moved to the worktree ${tree}, where worker-y runs now, and two sessions never share a worktree`,
+      `its transcript moved to the worktree ${tree}, where worker-y runs now, so a resume there would put two sessions in one worktree`,
     )
     expect(placing(r)).toEqual([])
   })
