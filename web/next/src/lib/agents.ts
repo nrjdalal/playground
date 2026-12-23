@@ -189,6 +189,7 @@ export function factsOf(
     light,
     parked: agent.parked,
     pr: ownPr(agent),
+    reported: !agent.pr && agent.status === "done",
     rosterParked: agent.status === "parked",
     usageLimit: live.worker?.usageLimit ?? null,
     waits: waitsOf(agent, live, waitsOn),
