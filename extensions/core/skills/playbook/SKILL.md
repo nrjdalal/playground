@@ -43,7 +43,7 @@ How the Dashboard shows each role, how a session is named and when a dev stack r
   Your brief names yours, and a checker whose worker has ended reports to that worker's lead by its kind: the Builder, or Ops for a checker Ops spawned; when `ListAgents` lists no session by that name, send to the dispatcher.
 - The Builder and Ops send merges, staffing and plan updates to the Planner directly.
   A worker puts its PR number and ETA on its own roster row (`roster.ts set <name> pr=<url> eta=<iso>`), and the Planner and the dispatcher read it there on their own beat.
-  Send a message only when it carries news: a result, a status, a blocker, a question or a decision.
+  Send a message only when it carries news: a result, a blocker, a question or a decision; a worker's or checker's progress goes on its roster row, never in a message.
   A manager sends at once news its reader acts on now or a change to one of the owner's own asks, and holds the rest for one message an hour.
   The Builder and Ops send the dispatcher only what the owner must see or decide: the status of the owner's own asks, any org work, a blocker or slip on something the owner waits for, a decision only the owner can make, and a finding for the playbook.
   While a card on a PR's merge is open, its lead has Ops list the PR in the held list, and lifts it once the owner's answer arrives, since a draft or ready PR at its gates merges on its own and races his reply.
@@ -53,7 +53,7 @@ How the Dashboard shows each role, how a session is named and when a dev stack r
   A ruling on a checker's PR also arrives as an `[ops-peer]` line, when the checker's lead runs on another machine and the stamped sender of the line is that lead (code-review-loop's step 1).
   If the owner was asked anyway, say so up the chain, so the brief gets fixed.
 - A lead's instruction to a checker goes to the checker directly, in the **override** shape when it bends a rule and in pr-merge's ruling shape when it overrules a FAIL, never relayed through its worker, whose PR the checker scores; a checker confirms with the lead any instruction its worker relays before it bends a step.
-- Questions, reports and results go up by `SendMessage`; the `no-chat-question` hook refuses `AskUserQuestion` to the dispatcher and every session with a manager ([scripts/hooks/README.md](../../../../scripts/hooks/README.md#no-chat-question)).
+- Questions, blockers and results go up by `SendMessage`; the `no-chat-question` hook refuses `AskUserQuestion` to the dispatcher and every session with a manager ([scripts/hooks/README.md](../../../../scripts/hooks/README.md#no-chat-question)).
 - A message opens with its content, never with your own name, since the Dashboard shows the sender.
   Read [rules/voice.md](../../rules/voice.md) before you name a session or list PR status for the owner.
 - A running session's model and effort change by a start or a resume, its permission mode and settings by a PR (below), and any of them by the owner's own act, never by the session asked to change its own.

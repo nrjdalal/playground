@@ -422,9 +422,9 @@ describe("a worker brief's Class: line picks its model and effort", () => {
 
   test.each([
     { line: "Class: opus", model: "claude-opus-5-6", effort: "high" },
-    { line: "Class: sonnet", model: "claude-sonnet-5-6", effort: "medium" },
+    { line: "Class: sonnet", model: "claude-sonnet-5-6", effort: "high" },
     { line: "Class: haiku", model: "claude-haiku-5-5", effort: "medium" },
-    { line: "Class: sonnet high", model: "claude-sonnet-5-6", effort: "high" },
+    { line: "Class: sonnet medium", model: "claude-sonnet-5-6", effort: "medium" },
     { line: "Class: local", model: "local", effort: "high" },
   ])("$line launches on $model at $effort", async ({ line, model, effort }) => {
     const r = await spawn([...start], [], { BRIEF_CLASS: line })
@@ -436,8 +436,8 @@ describe("a worker brief's Class: line picks its model and effort", () => {
   test.each([
     { args: ["--model", "claude-opus-5-5"], launches: "claude-opus-5-5 --effort medium" },
     { args: ["--effort", "low"], launches: "claude-sonnet-5-6 --effort low" },
-  ])("$args wins over Class: sonnet", async ({ args, launches }) => {
-    const r = await spawn([...start, ...args], [], { BRIEF_CLASS: "Class: sonnet" })
+  ])("$args wins over Class: sonnet medium", async ({ args, launches }) => {
+    const r = await spawn([...start, ...args], [], { BRIEF_CLASS: "Class: sonnet medium" })
     expect(r.code).toBe(0)
     expect(launchAfterRm(r)).toContain(` --model ${launches} `)
   })
@@ -452,14 +452,14 @@ describe("a worker brief's Class: line picks its model and effort", () => {
     expect(launchAfterRm(r)).not.toContain("ANTHROPIC_BASE_URL")
   })
 
-  test("--backend glm keeps GLM's high effort under Class: sonnet", async () => {
-    const r = await spawn([...start, "--backend", "glm"], [], { BRIEF_CLASS: "Class: sonnet" })
+  test("--backend glm keeps GLM's high effort under Class: haiku", async () => {
+    const r = await spawn([...start, "--backend", "glm"], [], { BRIEF_CLASS: "Class: haiku" })
     expect(r.code).toBe(0)
     expect(launchAfterRm(r)).toContain(" --effort high ")
   })
 
   test("the resume record keeps the class's model and effort, so a restore runs on them", async () => {
-    const r = await spawn([...start], [], { BRIEF_CLASS: "Class: sonnet" })
+    const r = await spawn([...start], [], { BRIEF_CLASS: "Class: sonnet medium" })
     expect(record(r.home)).toContain("--model claude-sonnet-5-6 --effort medium")
   })
 
@@ -470,7 +470,7 @@ describe("a worker brief's Class: line picks its model and effort", () => {
     }
     const r = await spawn([...start], [], env)
     expect(r.code, r.err).toBe(0)
-    expect(launchAfterRm(r)).toContain(" --model claude-sonnet-6 --effort medium ")
+    expect(launchAfterRm(r)).toContain(" --model claude-sonnet-6 --effort high ")
   })
 
   test("Class: haiku with no claude-haiku model in models.claude is refused, naming the class and the setting", async () => {

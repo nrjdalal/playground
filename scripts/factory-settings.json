@@ -3,6 +3,7 @@
   "autoMemoryEnabled": false,
   "enableArtifact": false,
   "env": {
+    "CLAUDE_CODE_SUBAGENT_EFFORT": "high",
     "CLAUDE_CODE_SUBAGENT_MODEL": "sonnet",
     "DISABLE_AUTOUPDATER": "1",
     "HOMEBREW_NO_INSTALL_CLEANUP": "1",

@@ -94,8 +94,8 @@ const USAGE = `usage: bun run ask new [--thread <id>] < item.json
                                                 card, so new refuses it as a second card, a different title,
                                                 or a card another poster may start: the dispatcher edits it
                                                 in place (edit, or row for one line), any other poster
-                                                sends it up the chain, not its own card, so every job
-                                                stays one row
+                                                puts it on its roster row, or, as a manager, sends it
+                                                up the chain, so every job stays one row
 
        bun run ask edit <id|#iN> < item.json
                                                 replaces your own item's title, preview and attachments
