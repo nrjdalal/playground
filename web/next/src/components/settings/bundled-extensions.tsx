@@ -26,7 +26,7 @@ export function BundledExtensions() {
   const queryClient = useQueryClient()
   const { data } = useQuery({ queryFn: readBundled, queryKey: BUNDLED_QUERY_KEY })
   const toggle = useMutation({
-    mutationFn: ({ name, on }: { name: string; on: boolean }) =>
+    mutationFn: ({ name, on }: { name: BundledRow["name"]; on: boolean }) =>
       answer(
         unwrap(apiClient.v1.extensions.bundled[":name"].$put({ json: { on }, param: { name } })),
       ),
@@ -34,7 +34,7 @@ export function BundledExtensions() {
     onSuccess: (written, { name, on }) => {
       queryClient.setQueryData(BUNDLED_QUERY_KEY, written)
       toast.add({
-        title: `${BUNDLED_WORDS[name]?.title ?? name} turned ${on ? "on" : "off"}`,
+        title: `${BUNDLED_WORDS[name].title} turned ${on ? "on" : "off"}`,
         type: "success",
       })
     },
@@ -59,15 +59,13 @@ export function BundledExtensions() {
               className="items-start"
             >
               <ItemContent className="min-w-0 text-xs group-data-[size=xs]/item:gap-1">
-                <ItemTitle className="text-xs">{words?.title ?? row.name}</ItemTitle>
-                {words && (
-                  <ItemDescription className="text-xs">{words.description}</ItemDescription>
-                )}
+                <ItemTitle className="text-xs">{words.title}</ItemTitle>
+                <ItemDescription className="text-xs">{words.description}</ItemDescription>
                 {row.name === "whatsapp" && <WhatsappNumbers />}
               </ItemContent>
               <ItemActions>
                 <Switch
-                  aria-label={`${words?.title ?? row.name} on`}
+                  aria-label={`${words.title} on`}
                   checked={row.on}
                   disabled={toggle.isPending}
                   onCheckedChange={(on) => toggle.mutate({ name: row.name, on })}

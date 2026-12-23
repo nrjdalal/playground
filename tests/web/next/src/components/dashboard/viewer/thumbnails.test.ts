@@ -364,6 +364,34 @@ describe("a file whose fetch fails", () => {
     })
   }
 
+  // a press on a Download of a file the page knows is gone could only fail
+  const downloads = (html: string) => html.match(/aria-label="Download/g)?.length ?? 0
+  for (const [layout, list, count] of [
+    [...LAYOUTS[0]!, 2],
+    [...LAYOUTS[1]!, 2],
+    [...LAYOUTS[2]!, 1],
+  ] as const) {
+    test(`${layout} that reads Missing shows no Download, and one that loads or did not load keeps its own`, async () => {
+      expect(downloads(await settled(list, "a 404"))).toBe(0)
+      expect(downloads(await settled(list, "a 200"))).toBe(count)
+      expect(downloads(await settled(list, "a 500"))).toBe(count)
+    })
+  }
+
+  test("one side of a lone pair that is gone loses its Download alone", async () => {
+    const html = await settled(LAYOUTS[1]![1], "a 200", "a 404")
+    expect(html).toContain('aria-label="Download shot-0.png"')
+    expect(html).not.toContain('aria-label="Download shot-1.png"')
+  })
+
+  test("a folded pair in the grid keeps its Download while its before is there, and shows none once it is gone", async () => {
+    const pair: ViewerItem = { ...before!, pair: { after: after!, before: before! } }
+    const [, , a, b] = items(4)
+    const other: ViewerItem = { ...a!, pair: { after: b!, before: a! } }
+    expect(downloads(await settled([pair, other], "a 200", "a 404"))).toBe(2)
+    expect(downloads(await settled([pair, other], "a 404", "a 200"))).toBe(0)
+  })
+
   // a folded pair whose after did not load shows its before alone, as one whose after is missing does
   test.each(["a 500", "a network error"] as const)(
     "a grid of folded pairs shows each before's picture when its after fails with %s",

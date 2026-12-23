@@ -50,11 +50,11 @@ describe("playground dm and the bundled slack extension", () => {
     expect(await dm(data, ["send", body])).toEqual({ code: 2, stderr: `dm send: ${NOT_SET_UP}` })
   })
 
-  test("with the slack extension off, an upload says the same, since its code is the extension's", async () => {
+  test("with the slack extension off, an upload says only that, since the owner who pressed Send in the Inbox reads it", async () => {
     const { data } = machine({})
     expect(await dm(data, ["upload", "12345678-1234-1234-1234-123456789abc"])).toEqual({
       code: 2,
-      stderr: `dm upload: ${NOT_SET_UP}`,
+      stderr: "dm upload: Slack is not set up here",
     })
   })
 
