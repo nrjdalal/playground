@@ -22,6 +22,7 @@ export function Sandbox() {
   const chat = useQuery({
     queryFn: openSandbox,
     queryKey: SANDBOX_QUERY_KEY,
+    retry: false,
     staleTime: Number.POSITIVE_INFINITY,
   })
   const play = useMutation({

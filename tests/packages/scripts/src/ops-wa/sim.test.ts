@@ -72,7 +72,7 @@ describe("a fresh deck", () => {
     expect(text("#i5 reply to the design thread")).toBeDefined()
     expect(text("looks good to me")).toBeDefined()
     expect(texts([text("the backup finished")])[0]).toContain("#i4 is an update: it asks nothing.")
-    expect(texts([text("*Working on:*")])[0]).toEndWith("1 in the Inbox: accept a new skill")
+    expect(texts([text("*Working on:*")])[0]).toEndWith("1 in the Inbox: #i6 accept a new skill")
     await sim.close()
   })
 
