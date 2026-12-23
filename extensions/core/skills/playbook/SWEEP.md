@@ -84,6 +84,7 @@ For a round-4 line or a repeated score, the PR's lead picks one of three with th
 - park it with the workaround written down, in its body's line opening with `Parked:`.
 
 The Builder keeps `merge-queue.json` in the data folder, which every worker's merge-tree check before a review round and `pr:train` read: it writes the file on every PR open, merge and reorder, in merge order, the owner's items first, each open PR in `queue` (`pr`, its `item` and an `etaMerge` when known) or in `parked`, and a closed one taken out.
+A worker's `set eta=` moves its queued entry's `etaMerge` too, so write `etaMerge` by hand only for a PR whose worker has moved on.
 Done when a sweep after the write prints neither `merge queue missing` nor `merge queue stale`.
 
 Every clean-or-conflict call (a head that conflicts with canary, or one behind it) comes from a tool that reads git's exit code, never a tree line read by eye: `bun run pr:train forecast` for the queue, `bun run pr:merge <n> --explain` for one PR, whose first line says whether its head merges clean with canary now and as which tree,

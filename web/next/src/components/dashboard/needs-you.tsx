@@ -33,9 +33,9 @@ export function NeedsYou({ agents }: { agents: Agent[] }) {
         Needs you{total > 0 && <span className="font-normal"> · {total} waiting</span>}
       </h2>
       {total === 0 ? (
-        <p className="text-muted-foreground text-sm">Nothing waits on you.</p>
+        <p className="text-muted-foreground text-xs">Nothing waits on you.</p>
       ) : (
-        <ul className="flex flex-col gap-1 text-sm">
+        <ul className="flex flex-col gap-1 text-xs">
           {places.map((place) => (
             <li key={place.key}>
               <Hint content={place.sessionId ? place.name : undefined}>

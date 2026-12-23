@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test"
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -194,6 +195,16 @@ describe("restart", () => {
       "a1",
       "b2",
     ])
+  })
+
+  test("each job it stops gets a mark of its pid and the time beside its heartbeat", async () => {
+    const w = world(["packages/scripts/src/write-atomic.ts"])
+    const before = Date.now()
+    await w.pass()
+    const mark = JSON.parse(readFileSync(join(w.ops, "ops-sweep.stopped"), "utf8"))
+    expect(mark.pid).toBe(101)
+    expect(Date.parse(mark.at)).toBeGreaterThanOrEqual(before)
+    expect(existsSync(join(w.ops, "ops-tick.stopped"))).toBe(false)
   })
 
   test("an entry that starts with a shebang is still scanned for its imports", async () => {
