@@ -2,10 +2,12 @@ import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test"
 import {
   chmodSync,
   existsSync,
+  lutimesSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -2313,6 +2315,48 @@ describe("other repos' worktrees", () => {
       expect(outbox(sent)).toContain(`worktree ${z.hub} kept: the roster could not be read`)
     })
 
+    // #3693: a half-removed checker clone, whose git reads would answer for the main checkout
+    test("a review-* or test-* folder with no .git goes through playground rm --worktree, and one with a .git, or under another name, is left alone", async () => {
+      const { answers, ctx, deps, dir, rms, runs, sent } = zs()
+      const [half, before, kept, other] = [
+        "review-71",
+        "test-72-before",
+        "review-73",
+        "PG-74-half",
+      ].map((name) => {
+        mkdirSync(join(dir, name, "web"), { recursive: true })
+        return join(dir, name)
+      }) as [string, string, string, string]
+      writeFileSync(
+        join(kept, ".git"),
+        `gitdir: ${join(dirname(dirname(dir)), ".git", "worktrees", "review-73")}\n`,
+      )
+      for (const [i, path] of [half, before].entries())
+        answers[path] = { code: 0, out: `Moved to the trash as 20261111T03000${i}Z-shell/1\n` }
+      await nightlyClean(deps)(ctx)
+      for (const path of [half, before]) {
+        expect(rmOf(rms, path)).toHaveLength(1)
+        expect(rmOf(rms, path)[0]).not.toContain("--discard")
+        expect(outbox(sent)).toContain(`worktree ${path} as trash 20261111T03000`)
+        expect(runs.some((r) => r[0] === "git" && r.includes(path))).toBe(false)
+      }
+      for (const path of [kept, other]) expect(rmOf(rms, path)).toEqual([])
+    })
+
+    test("a half-removed checker clone a live roster row names stays, and so does every one while the roster cannot be read", async () => {
+      const { ctx, data, deps, dir, rms, sent } = zs()
+      const half = join(dir, "review-71")
+      mkdirSync(half)
+      const row = { name: "ghi789-reviewer", status: "working", task: `keep ${half}` }
+      writeFileSync(join(data, "roster.json"), JSON.stringify({ agents: [row] }))
+      await nightlyClean(deps)(ctx)
+      expect(rmOf(rms, half)).toEqual([])
+      expect(outbox(sent)).toContain(`worktree ${half} kept: the roster names it`)
+      writeFileSync(join(data, "roster.json"), "{")
+      await nightlyClean(deps)(ctx)
+      expect(rmOf(rms, half)).toEqual([])
+    })
+
     test("a checkout rm's cap holds past the wait bound is left for the next run, named", async () => {
       const { answers, ctx, deps, leaf, rms, sent } = zs()
       answers[leaf] = {
@@ -2352,7 +2396,7 @@ test("the folders other repos are read in: the code root, else the checkout's fo
 })
 
 // A data folder in a fake HOME with the given roster rows and live sessions, whose night runs the gone sessions step through safe-delete's real quarantine; run returns the ops line.
-const goneNight = (agents: object[], live: string[]) => {
+const goneNight = (agents: object[], live: string[], over: Partial<NightDeps> = {}) => {
   const root = scratch()
   const home = join(root, "home")
   const data = join(home, ".playground")
@@ -2391,6 +2435,7 @@ const goneNight = (agents: object[], live: string[]) => {
     trashRoots: () => roots,
     turbo: join(root, "turbo"),
     unused: async () => [],
+    ...over,
   } as NightDeps
   return {
     data,
@@ -2405,6 +2450,80 @@ const goneNight = (agents: object[], live: string[]) => {
     scratch: (name: string) => join(data, "scratch", name),
   }
 }
+
+describe("ops-wa's kept WhatsApp files", () => {
+  // a made-up file ops-wa kept that many days before the night, named as ops-wa names it
+  const keptFile = (data: string, n: number, days: number, name?: string) => {
+    const at = new Date(Date.parse("2026-11-11T03:00:00Z") - days * 86_400_000)
+    const dir = join(data, "wa", "media")
+    mkdirSync(dir, { recursive: true })
+    const stamp = at.toISOString().replace(/[:.]/g, "-")
+    const path = join(dir, name ?? `${stamp}-0000000${n}.ogg`)
+    writeFileSync(path, "made up")
+    utimesSync(path, at, at)
+    return path
+  }
+
+  test("one kept 8 days ago goes to the trash, restorable, and one kept 6 days ago stays", async () => {
+    const t = goneNight([], [])
+    const old = keptFile(t.data, 1, 8)
+    const recent = keptFile(t.data, 2, 6)
+    const line = await t.run()
+    expect(existsSync(old)).toBe(false)
+    expect(existsSync(recent)).toBe(true)
+    expect(t.log()).toContain("WhatsApp files: moved 1 over 7 days old to the trash")
+    const id = new RegExp(`WhatsApp file ${old} as trash (\\S+) `).exec(line)?.[1]
+    expect(restore(id!, t.roots)).toEqual({ path: old })
+  })
+
+  test("an old file ops-wa did not name stays and is named as kept", async () => {
+    const t = goneNight([], [])
+    const other = keptFile(t.data, 1, 8, "plan.pdf")
+    expect(await t.run()).toContain(`WhatsApp file ${other} kept: `)
+    expect(existsSync(other)).toBe(true)
+  })
+
+  test("a link and a folder under a name ops-wa writes both stay, and what the link leads to", async () => {
+    const t = goneNight([], [])
+    const target = keptFile(t.data, 1, 6)
+    const link = join(t.data, "wa", "media", "2026-11-03T03-00-00-000Z-0a1b2c3d.ogg")
+    symlinkSync(target, link)
+    const old = new Date("2026-11-01")
+    lutimesSync(link, old, old)
+    const folder = join(t.data, "wa", "media", "2026-11-03T03-00-00-000Z-0a1b2c3e.ogg")
+    mkdirSync(folder)
+    utimesSync(folder, old, old)
+    await t.run()
+    expect(readlinkSync(link)).toBe(target)
+    expect(existsSync(target)).toBe(true)
+    expect(existsSync(folder)).toBe(true)
+  })
+
+  test("a 4th move waits out safe-delete's minute, and past 10 minutes of waits the rest stay for the next night", async () => {
+    let clock = Date.parse("2026-11-11T03:00:00Z")
+    const waits: number[] = []
+    const t = goneNight([], [], {
+      now: () => clock,
+      sleep: async (ms) => {
+        waits.push(ms)
+        clock += ms
+      },
+    })
+    const files = Array.from({ length: 40 }, (_, i) =>
+      keptFile(t.data, i, 8, `2026-11-03T03-00-00-000Z-000000${String(i).padStart(2, "0")}.jpg`),
+    )
+    await t.run()
+    expect(waits).toHaveLength(10)
+    expect(files.filter((path) => !existsSync(path))).toHaveLength(33)
+    expect(t.log()).toContain("moved 33 over 7 days old to the trash, left 7 for the next night")
+  })
+
+  test("with no media folder the step reads none", async () => {
+    const t = goneNight([], [])
+    await t.run()
+    expect(t.log()).toContain("WhatsApp files: moved 0 over 7 days old to the trash")
+  })
+})
 
 // #1778's add: a gone session's scratch folder in the data folder, through safe-delete's quarantine with its gone option, no carve-out
 test("a scratch folder no live session and no roster row but an ended one names goes to the trash; a live session's and a working row's stay", async () => {

@@ -7,7 +7,8 @@ import { peerEnvText } from "../local-model/live"
 import { addEntries } from "../machine-record/record"
 import { engineData } from "../ops-job/job"
 import { beat } from "../ops-tick/tick"
-import { JOB, keep } from "./tunnel"
+import { linkAt } from "./link"
+import { JOB, keep, leaves } from "./tunnel"
 
 const data = engineData(JOB)
 
@@ -19,6 +20,8 @@ for (const name of ["SIGHUP", "SIGINT", "SIGTERM"] as const)
     stop.abort()
   })
 const startedAt = new Date()
+
+const link = linkAt(join(data, "ops", `${JOB}.ssh.json`))
 await keep({
   data,
   envText: () => peerEnvText(),
@@ -27,6 +30,8 @@ await keep({
     return () => clearInterval(timer)
   },
   home: process.env.HOME || homedir(),
+  leave: () => leaves(data, signal),
+  link,
   machine: () => {
     const read = readPolicyOrDefaults(data)
     return read.refusal === undefined
@@ -36,10 +41,16 @@ await keep({
   record: async (entries) => void (await addEntries(data, entries)),
   signal: stop.signal,
   spawn: (argv) => {
-    const child = Bun.spawn(argv, { stderr: "pipe", stdin: "ignore", stdout: "ignore" })
+    const child = Bun.spawn(argv, {
+      detached: true,
+      stderr: "pipe",
+      stdin: "ignore",
+      stdout: "ignore",
+    })
     return {
       exited: child.exited,
       kill: () => child.kill(),
+      pid: child.pid,
       stderr: new Response(child.stderr).text(),
     }
   },

@@ -870,6 +870,12 @@ test("slotWho names commit-<worktree> inside a commit's hook in a worktree under
       "abc1de-worker",
     )
     expect(prebuild.slotWho(main, ops, { GIT_INDEX_FILE: ".git/index" })).toBe("abc1de-worker")
+    // commit-slot.ts's mark alone, as precommit:light's trace-count step carries it outside a hook
+    const mark = { RUN_SLOT_COMMIT_STEP: "1" }
+    expect(prebuild.slotWho(tree, ops, mark, "g7h8i9-tester")).toBe(
+      prebuild.slotWho(tree, ops, { GIT_INDEX_FILE: join(treeGit, "index") }),
+    )
+    expect(prebuild.slotWho(main, ops, mark)).toBe("abc1de-worker")
   } finally {
     rmSync(root, { force: true, recursive: true })
   }

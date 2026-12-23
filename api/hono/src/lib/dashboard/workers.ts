@@ -67,7 +67,8 @@ export type Light = "idle" | "needs-you" | "unknown" | "working"
 
 export type Question = { multiSelect: boolean; options: string[]; prompt: string }
 
-export type FeedOption = { description: string | null; label: string }
+// preview is what the choice would look like, as text; a choice with none has no such key.
+export type FeedOption = { description: string | null; label: string; preview?: string }
 
 export type FeedQuestion = {
   header: string | null
@@ -323,7 +324,11 @@ export const feedItemOf = (item: Json): FeedItem | null => {
           (o, i, all) =>
             str(o.label).trim() && all.findIndex((x) => str(x.label) === str(o.label)) === i,
         )
-        .map((o) => ({ description: str(o.description) || null, label: str(o.label) })),
+        .map((o) => ({
+          description: str(o.description) || null,
+          label: str(o.label),
+          ...(str(o.preview).trim() && { preview: cut(str(o.preview), INPUT_LIMIT).text }),
+        })),
       prompt: str(q.prompt),
     }))
     return questions.length ? { at, kind: "question", questions, requestId } : null

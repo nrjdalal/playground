@@ -95,6 +95,22 @@ const hostPath = (mounts: Inspect["Mounts"], path: string) => {
   return mount ? mount.Source + path.slice(mount.Destination.length) : null
 }
 
+// A full commit sha, the one form of a revision that never moves.
+export const COMMIT = /^[0-9a-f]{40}$/
+
+// The commit sha the HF cache's refs/<name> holds for a model's repo, or unknown when the ref is missing or holds anything else.
+const readRef = async (
+  readHost: (path: string) => Promise<string | null>,
+  hfHome: string,
+  repo: string,
+  name: string,
+) => {
+  const text = (
+    await readHost(`${hfHome}/hub/models--${repo.replace("/", "--")}/refs/${name}`)
+  )?.trim()
+  return text && COMMIT.test(text) ? text : "unknown"
+}
+
 // The engine record from `docker inspect`'s first entry, the image's repo digests, the server's /version, and a reader for the host's files.
 export const engineOf = async (
   inspect: Inspect,
@@ -113,14 +129,14 @@ export const engineOf = async (
     ]),
   )
   const hfHome = env.HF_HOME ? hostPath(inspect.Mounts, env.HF_HOME) : null
-  // serve runs the --revision it was started with, which never moves refs/main, so the flag wins
+  // serve runs the --revision it was started with, which never moves refs/main, so the flag wins; a branch or tag name is read through the cache's refs/<name>, so the row holds a commit sha or unknown
   const pinned = argOf(args, "--revision")
+  const refName = typeof pinned === "string" ? pinned : "main"
   const revision =
-    typeof pinned === "string"
+    typeof pinned === "string" && COMMIT.test(pinned)
       ? pinned
       : hfHome
-        ? ((await readHost(`${hfHome}/hub/models--${repo.replace("/", "--")}/refs/main`))?.trim() ??
-          "unknown")
+        ? await readRef(readHost, hfHome, repo, refName)
         : "unknown"
   const template = argOf(args, "--chat-template")
   const templatePath = typeof template === "string" ? hostPath(inspect.Mounts, template) : null

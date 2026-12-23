@@ -844,11 +844,12 @@ describe("playground view", () => {
 
   test("alerts-wait takes exactly one name, and picker takes its session, answer, key and reason", () => {
     expect(extraWordRefusal(["alerts-wait", "builder"])).toBeNull()
+    expect(extraWordRefusal(["alerts-wait", "builder", "--quiet", "carried"])).toBeNull()
     expect(extraWordRefusal(["alerts-wait"])).toBe(
-      "usage: playground alerts-wait <name> (your own session's name)",
+      "usage: playground alerts-wait <name> [--quiet <pattern>] (your own session's name)",
     )
     expect(extraWordRefusal(["alerts-wait", "builder", "now"])).toBe(
-      "playground alerts-wait takes no now\nusage: playground alerts-wait <name>",
+      "playground alerts-wait takes no now\nusage: playground alerts-wait <name> [--quiet <pattern>]",
     )
     expect(
       extraWordRefusal(["picker", "k3m9px-worker", "deny", "0a1b2c3d", "use", "mv"]),
