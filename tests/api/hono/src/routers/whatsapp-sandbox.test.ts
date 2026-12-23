@@ -141,7 +141,20 @@ describe("the sandbox route", () => {
   test("reaches no WhatsApp client, linked device's keys or live ops-wa", () => {
     const { files, packages } = importGraph(join(SRC, "routers/whatsapp-sandbox.ts"))
     expect(packages.filter((name) => /baileys|sharp/i.test(name))).toEqual([])
-    expect(files.filter((file) => /ops-wa\/(cli|life|server|votes)\.ts$/.test(file))).toEqual([])
+    expect(
+      files.filter((file) =>
+        /ops-wa\/(cli|life|owner-run|photo|restore|server|votes)\.ts$/.test(file),
+      ),
+    ).toEqual([])
+  })
+
+  test("reaches nothing that answers a real card", () => {
+    const answers = (entry: string) =>
+      importGraph(join(SRC, entry)).files.filter((file) =>
+        /^(lib\/dashboard\/(inbox|whatsapp-answer)|routers\/inbox)\.ts$/.test(file),
+      )
+    expect(answers("routers/whatsapp-sandbox.ts")).toEqual([])
+    expect(answers("routers/inbox.ts")).toContain("lib/dashboard/inbox.ts")
   })
 
   test("reaches no live chat: neither the file that reads ops-wa's record nor the router that serves it", () => {

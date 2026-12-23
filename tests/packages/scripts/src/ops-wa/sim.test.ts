@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test"
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -61,7 +61,7 @@ describe("a fresh deck", () => {
     expect(text("looks good to me")).toBeDefined()
     expect(texts([text("the backup finished")])[0]).toContain("#i4 is an update: it asks nothing.")
     expect(texts([text("*Working on:*")])[0]).toEndWith("1 in the Inbox: accept a new skill")
-    sim.close()
+    await sim.close()
   })
 
   test("is the same each time, and its times never run ahead of the clock", async () => {
@@ -70,8 +70,8 @@ describe("a fresh deck", () => {
       one.sim.lines.map(({ id, kind }) => [id, kind]),
     )
     expect(one.sim.lines.every((line) => Date.parse(line.at) <= NOW)).toBe(true)
-    one.sim.close()
-    two.sim.close()
+    await one.sim.close()
+    await two.sim.close()
   })
 })
 
@@ -85,14 +85,14 @@ describe("what the owner does", () => {
     expect(texts(await act({ ...vote, values: [...vote.values] }))).toEqual([
       expect.stringContaining("it is already settled"),
     ])
-    sim.close()
+    await sim.close()
   })
 
   test("a vote of several picks settles at once, with no minute to wait", async () => {
     const { act, polls, sim } = await open()
     const lines = await act({ kind: "vote", of: polls[2]!.id, values: ["1. sales", "3. usage"] })
     expect(texts(lines)).toEqual(["answered #i3: sales · usage."])
-    sim.close()
+    await sim.close()
   })
 
   test("a typed number and id answer a card, a quoted yes answers a yes or no, and a quoted send posts the draft", async () => {
@@ -108,7 +108,7 @@ describe("what the owner does", () => {
     expect(texts(await act({ kind: "reply", quote: text("looks good").id, text: "send" }))).toEqual(
       ["send", "sent #i5 as written."],
     )
-    sim.close()
+    await sim.close()
   })
 
   test("a typed lgtm approves nothing: every card stays open", async () => {
@@ -117,7 +117,7 @@ describe("what the owner does", () => {
     expect(
       texts(await act({ kind: "vote", of: polls[0]!.id, values: ["1. yes, turn it on"] })),
     ).toEqual(["answered #i1: yes, turn it on."])
-    sim.close()
+    await sim.close()
   })
 
   test("a message, a poll or an option the chat does not hold, or two picks on a poll of one, is null and adds no line", async () => {
@@ -133,7 +133,7 @@ describe("what the owner does", () => {
     ] satisfies Act[])
       expect(await act(what)).toBeNull()
     expect(sim.lines).toHaveLength(before)
-    sim.close()
+    await sim.close()
   })
 })
 
@@ -154,7 +154,7 @@ describe("the machine around it", () => {
       const { act, polls, sim } = await open()
       await act({ kind: "vote", of: polls[0]!.id, values: ["2. not now"] })
       await act({ kind: "reply", text: "hello" })
-      sim.close()
+      await sim.close()
       expect(connections).toBe(0)
       expect(readdirSync(data)).toEqual(["whatsapp"])
       expect(readdirSync(live)).toEqual(["wa.sock"])
@@ -165,7 +165,7 @@ describe("the machine around it", () => {
     }
   })
 
-  test("close takes its temp folder away", async () => {
+  test("close waits for the act that runs, takes none after it, and leaves no temp folder behind", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "ops-wa-sim-tmp-"))
     dirs.push(tmp)
     const saved = process.env.TMPDIR
@@ -174,8 +174,12 @@ describe("the machine around it", () => {
       const { sim } = await open()
       const [made] = readdirSync(tmp)
       expect(made).toStartWith("wa-sim-")
-      sim.close()
-      expect(existsSync(join(tmp, made!))).toBe(false)
+      const running = sim.act({ kind: "reply", text: "hello" })
+      const closed = sim.close()
+      expect(await sim.act({ kind: "reply", text: "too late" })).toBeNull()
+      expect(texts(await running).at(-1)).toBe("hello")
+      await closed
+      expect(readdirSync(tmp)).toEqual([])
     } finally {
       if (saved === undefined) delete process.env.TMPDIR
       else process.env.TMPDIR = saved

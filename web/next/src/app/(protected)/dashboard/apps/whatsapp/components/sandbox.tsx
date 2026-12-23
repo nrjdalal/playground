@@ -64,7 +64,9 @@ export function Sandbox() {
           Start over
         </Button>
       </div>
+      {/* a fresh deck has the same message ids, so its first line's time tells it from the one before and drops picks not sent */}
       <Phone
+        key={chat.data.lines[0]?.at}
         {...bubblesOf(chat.data.lines)}
         status="Sandbox, made-up cards"
         onQuote={setQuote}

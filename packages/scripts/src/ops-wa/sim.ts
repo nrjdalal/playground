@@ -68,9 +68,10 @@ export type Act =
   | { kind: "vote"; of: string; values: string[] }
 
 export type Sim = {
-  // the chat after the act, or null when it names no message of this chat, or picks its poll does not take
+  // the chat after the act, or null when it names no message of this chat, picks its poll does not take, or comes after close
   act: (act: Act) => Promise<ChatLine[] | null>
-  close: () => void
+  // removes the temp folder once the act that runs has ended, since an act would make it again
+  close: () => Promise<void>
   lines: ChatLine[]
 }
 
@@ -144,43 +145,55 @@ export async function openSim(
   await send("*Working on:* the new button\n*Next:* the weekly summary", "reply", undefined, {
     status: true,
   })
-  return {
-    act: async (act) => {
-      if (act.kind === "vote") {
-        const poll = lines.find((line) => line.id === act.of)
-        if (poll?.kind !== "poll" || act.values.some((value) => !poll.values.includes(value)))
-          return null
-        // a phone takes one pick on a poll of one answer
-        if (poll.selectableCount === 1 && act.values.length > 1) return null
-        const encPayload = new TextEncoder().encode(JSON.stringify(act.values))
-        await turn(
-          {
-            pollUpdateMessage: {
-              pollCreationMessageKey: { id: act.of },
-              vote: { encPayload },
-            },
-          },
-          // a poll of several answers settles a minute after its last vote, which the sandbox's clock skips
-          poll.selectableCount === 0 ? VOTE_SETTLE_MS : 0,
-        )
-        return lines
-      }
-      const quoted = act.quote ? lines.find((line) => line.id === act.quote) : undefined
-      const words = quoted && wordsOf(quoted)
-      if (act.quote && !words) return null
+  const play: Sim["act"] = async (act) => {
+    if (act.kind === "vote") {
+      const poll = lines.find((line) => line.id === act.of)
+      if (poll?.kind !== "poll" || act.values.some((value) => !poll.values.includes(value)))
+        return null
+      // a phone takes one pick on a poll of one answer
+      if (poll.selectableCount === 1 && act.values.length > 1) return null
+      const encPayload = new TextEncoder().encode(JSON.stringify(act.values))
       await turn(
-        words
-          ? {
-              extendedTextMessage: {
-                contextInfo: { quotedMessage: { conversation: words }, stanzaId: act.quote },
-                text: act.text,
-              },
-            }
-          : { conversation: act.text },
+        {
+          pollUpdateMessage: {
+            pollCreationMessageKey: { id: act.of },
+            vote: { encPayload },
+          },
+        },
+        // a poll of several answers settles a minute after its last vote, which the sandbox's clock skips
+        poll.selectableCount === 0 ? VOTE_SETTLE_MS : 0,
       )
       return lines
+    }
+    const quoted = act.quote ? lines.find((line) => line.id === act.quote) : undefined
+    const words = quoted && wordsOf(quoted)
+    if (act.quote && !words) return null
+    await turn(
+      words
+        ? {
+            extendedTextMessage: {
+              contextInfo: { quotedMessage: { conversation: words }, stanzaId: act.quote },
+              text: act.text,
+            },
+          }
+        : { conversation: act.text },
+    )
+    return lines
+  }
+  let closed = false
+  let last: Promise<unknown> = Promise.resolve()
+  return {
+    act: (act) => {
+      if (closed) return Promise.resolve(null)
+      const played = last.then(() => play(act))
+      last = played.catch(() => {})
+      return played
     },
-    close: () => void removeScratch(scratch),
+    close: async () => {
+      closed = true
+      await last
+      removeScratch(scratch)
+    },
     lines,
   }
 }
