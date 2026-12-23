@@ -149,7 +149,7 @@ const refuse = (what: string) =>
 
 // A refusal that likely names no write (`unwritten`), which the reader most often reaches by reading text as a path, so it routes to the lead as a likely false positive
 const refuseUnwritten = (what: string) =>
-  `no-extensions-write hook refuses ${what}: ${WHY_ROOT} If this command writes nothing, report it to your lead as a false positive.`
+  `no-extensions-write hook refuses ${what}: ${WHY_ROOT} For what the command was to do, use Edit or Write for a file of your own, or report the refusal to your lead, as a false positive if this command writes nothing.`
 // The same, for code bun or node runs inline from a folder in or above the root, which may write there by a relative path, so it names the form that runs
 const refuseNearEval = (program: string) => (what: string) =>
   `no-extensions-write hook refuses ${what}: ${WHY_ROOT} Code ${program} -e runs from this folder may write there by a relative path; run ${program} -e from a worktree, with absolute paths built from process.env.HOME.`

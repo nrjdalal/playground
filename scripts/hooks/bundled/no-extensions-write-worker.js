@@ -10995,7 +10995,7 @@ var ROUTES = [
   [UNREAD_WORD, UNREAD_WORD_ROUTE]
 ];
 var refuse = (what) => `no-extensions-write hook refuses ${what}: ${ROUTES.find(([ending]) => what.endsWith(ending))?.[1] ?? ROUTE}`;
-var refuseUnwritten = (what) => `no-extensions-write hook refuses ${what}: ${WHY_ROOT} If this command writes nothing, report it to your lead as a false positive.`;
+var refuseUnwritten = (what) => `no-extensions-write hook refuses ${what}: ${WHY_ROOT} For what the command was to do, use Edit or Write for a file of your own, or report the refusal to your lead, as a false positive if this command writes nothing.`;
 var refuseNearEval = (program) => (what) => `no-extensions-write hook refuses ${what}: ${WHY_ROOT} Code ${program} -e runs from this folder may write there by a relative path; run ${program} -e from a worktree, with absolute paths built from process.env.HOME.`;
 var EVALUATES_ROOT = "text the shell runs as code (a glob qualifier, a parameter flag, a zsh =(\u2026) or a prompt expansion) that names the guarded folder; run its commands as calls of their own, with no expansion that evaluates";
 var GLOB_SWITCH = (found) => `no-extensions-write hook refuses a glob-option switch (${found.slice(0, 80)}) on a line a remote shell runs, which the hook refuses rather than reads, wider than the risk on purpose, since a switch can let a glob in the remote home match the data folder: drop the option, or run the line locally; a shell's options run there only as a cluster with no O or 4, and a -o or a long option (--login) naming ${[...NO_GLOB].join(", ")}, as in set -euo pipefail`;

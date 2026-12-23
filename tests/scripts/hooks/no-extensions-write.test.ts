@@ -1696,7 +1696,7 @@ describe("a quoted argument is read as a command line only where a program runs 
   test("a refusal of a command that shows no write asks for a false-positive report", async () => {
     const reason = await at("lsof -nP | awk 'NR>1 {print $2/1}'", homedir())
     expect(reason).toContain(
-      "If this command writes nothing, report it to your lead as a false positive.",
+      "use Edit or Write for a file of your own, or report the refusal to your lead, as a false positive if this command writes nothing.",
     )
     expect(reason).not.toContain("the dispatcher hands the owner the command")
   })
