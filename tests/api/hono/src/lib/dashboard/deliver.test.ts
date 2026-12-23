@@ -1350,6 +1350,15 @@ describe("deliver to a herdr session", () => {
       expect(await run.send()).toMatchObject({ ok: true })
     })
 
+    test("a branch holding a raw model id is not the model the session runs", async () => {
+      const branch = (label: string) =>
+        running(label).replace("  💡", "  📂 playground · 🌱 PG-1-claude-opus-9-9\n  💡")
+      const run = switchRun(branch("claude-sonnet-9-9"))
+      run.deps.readScreen = async () =>
+        !run.sent.length ? branch("Opus 9.9") : branch("claude-sonnet-9-9")
+      expect(await run.send()).toMatchObject({ ok: true })
+    })
+
     // a /model Claude Code holds until its turn or compaction ends draws its confirm later, with no one left to answer it
     describe("a busy session", () => {
       const COMPACTING = running("Opus 9.9").replace(

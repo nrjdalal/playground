@@ -295,7 +295,7 @@ const statusModel = (screen: string): string | null => {
   const status = statusLine(screen)
   return (
     SESSION_MODELS.find((alias) =>
-      new RegExp(`\\b(?:${alias} |claude-${alias}-)\\d`, "i").test(status),
+      new RegExp(`(?:\\b${alias} |(?<![\\w/-])claude-${alias}-)\\d`, "i").test(status),
     ) ?? null
   )
 }
