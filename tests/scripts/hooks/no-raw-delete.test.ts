@@ -461,3 +461,16 @@ describe("agent-browser's selector is text, never a shell command line (PG-3221)
     expect(await check(input(command))).toContain("no-raw-delete hook ")
   })
 })
+
+describe("an agent-browser eval whose output reaches a shell stays refused", () => {
+  const E = `agent-browser eval "a?.b ?? 1"`
+  test.each([
+    `(${E}) > f; git -c alias.r='!sh f' r`,
+    `${E} > "$F"; git -c alias.r='!sh "$F"' r`,
+    `${E} > >(sh)`,
+    `exec > f; ${E}`,
+    `echo $'x' 1<>f; ${E}`,
+  ])("%s", async (command) => {
+    expect(await check(input(command))).toContain("no-raw-delete hook ")
+  })
+})

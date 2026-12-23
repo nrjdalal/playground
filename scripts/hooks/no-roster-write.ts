@@ -81,19 +81,22 @@ const discardsStderr = (redirects: { fd: string; op: string; target?: Word }[]):
 const ROSTER_SCRIPT = /(?:^|\/)roster\.ts["']?$/
 const INTERPRETERS = new Set(["bun", "node", "tsx"])
 const OPTION_VALUES = new Set(["--cwd", "--filter", "-F", "--config", "-c"])
-const rosterRun = (cmd: Command, parsed: Parsed): Word | undefined => {
+const INLINE = new Set(["-e", "-p", "--eval", "--print"])
+const rosterRun = (cmd: Command, parsed: Parsed, at: Env): Word | undefined => {
   const slot = slotWords(parsed)
-  if (slot?.length) return rosterRun(cmd, parse({ ...cmd, words: slot }))
+  if (slot?.length) return rosterRun(cmd, parse({ ...cmd, words: slot }), at)
   const { args, name } = parsed
   const none = { ...(args[0] ?? {}), value: "" } as Word
   if (ROSTER_SCRIPT.test(name)) return args[0] ?? none
   if (!INTERPRETERS.has(program(name))) return
   for (let k = 0; k < args.length; k++) {
     const a = args[k]!
+    if (INLINE.has(a.value)) return
     if (OPTION_VALUES.has(a.value)) k++
     else if (a.value.startsWith("-") || a.value === "run") continue
     else
-      return ROSTER_SCRIPT.test(a.source ?? a.raw ?? a.value) || /[$`]/.test(a.source ?? a.value)
+      return ROSTER_SCRIPT.test(a.source ?? a.raw ?? a.value) ||
+        ROSTER_SCRIPT.test(sharpened(a, at).value)
         ? (args[k + 1] ?? none)
         : undefined
   }
@@ -703,7 +706,7 @@ async function judgeBash(
     for (const r of cmd.redirects)
       if (r.target && r.op.includes(">") && writes(sharpened(r.target, at), at, true))
         return refuse(`a redirect onto ${shown(r.target)}`, fix)
-    const subcommand = rosterRun(cmd, parsed)
+    const subcommand = rosterRun(cmd, parsed, at)
     if (
       base === "roster.json" &&
       subcommand &&

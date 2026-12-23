@@ -828,8 +828,21 @@ describe("a roster.ts call that discards its stderr is refused", () => {
     "echo scripts/roster.ts set 2>/dev/null",
     "git log --oneline -- scripts/roster.ts 2>/dev/null",
     "bun scripts/other.ts set w pr=7 2>/dev/null",
+    'bun "$PLAYGROUND_REPO/scripts/foo.ts" 2>/dev/null',
+    'node "$DIR/server.js" 2>/dev/null',
+    'for c in a b; do bun run "$c" 2>/dev/null; done',
+    "bun -e 'console.log(`$HOME`)' 2>/dev/null",
+    "node -p '`$HOME`' 2>/dev/null",
     "cat notes.txt 2>/dev/null",
   ])("%s runs", async (command) => {
     expect(await bash(command)).toBeUndefined()
+  })
+})
+
+describe("a git option whose value is -- does not hide an output flag", () => {
+  test(`git log --author -- --output=roster.json`, async () => {
+    expect(await bash(`git log --author -- --output=${ROSTER}`)).toContain(
+      "no-roster-write hook refuses",
+    )
   })
 })

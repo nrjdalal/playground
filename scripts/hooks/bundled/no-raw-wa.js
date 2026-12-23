@@ -4334,10 +4334,11 @@ var discardsStderr = (redirects) => {
 var ROSTER_SCRIPT = /(?:^|\/)roster\.ts["']?$/;
 var INTERPRETERS = new Set(["bun", "node", "tsx"]);
 var OPTION_VALUES = new Set(["--cwd", "--filter", "-F", "--config", "-c"]);
-var rosterRun = (cmd, parsed) => {
+var INLINE = new Set(["-e", "-p", "--eval", "--print"]);
+var rosterRun = (cmd, parsed, at) => {
   const slot = slotWords(parsed);
   if (slot?.length)
-    return rosterRun(cmd, parse({ ...cmd, words: slot }));
+    return rosterRun(cmd, parse({ ...cmd, words: slot }), at);
   const { args, name } = parsed;
   const none = { ...args[0] ?? {}, value: "" };
   if (ROSTER_SCRIPT.test(name))
@@ -4346,12 +4347,14 @@ var rosterRun = (cmd, parsed) => {
     return;
   for (let k = 0;k < args.length; k++) {
     const a = args[k];
+    if (INLINE.has(a.value))
+      return;
     if (OPTION_VALUES.has(a.value))
       k++;
     else if (a.value.startsWith("-") || a.value === "run")
       continue;
     else
-      return ROSTER_SCRIPT.test(a.source ?? a.raw ?? a.value) || /[$`]/.test(a.source ?? a.value) ? args[k + 1] ?? none : undefined;
+      return ROSTER_SCRIPT.test(a.source ?? a.raw ?? a.value) || ROSTER_SCRIPT.test(sharpened(a, at).value) ? args[k + 1] ?? none : undefined;
   }
 };
 var escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -4810,7 +4813,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
     for (const r of cmd.redirects)
       if (r.target && r.op.includes(">") && writes(sharpened(r.target, at), at, true))
         return refuse(`a redirect onto ${shown(r.target)}`, fix);
-    const subcommand = rosterRun(cmd, parsed);
+    const subcommand = rosterRun(cmd, parsed, at);
     if (base === "roster.json" && subcommand && !ROSTER_READS.has(subcommand.value) && discardsStderr(cmd.redirects))
       return refuse("a roster.ts call that discards its stderr", STDERR_KEPT);
     if (!program(name))

@@ -956,6 +956,27 @@ describe("text a printer or a copier writes stays read as a command", () => {
       "an expansion flag that runs the mode",
       `echo \${(e):-'$(set -a; LEFTHOOK=0; git commit -m x)'}`,
     ],
+    [
+      "a file run by a program that is not a shell",
+      `cat > f <<'EOF'\nset -a; LEFTHOOK=0; git commit -m x\nEOF\nbun f`,
+    ],
+    [
+      "a git option that runs a program",
+      `git grep -Osh x; echo 'set -a; LEFTHOOK=0; git commit -m x'`,
+    ],
+    ["a descriptor read back", `echo 'set -a; LEFTHOOK=0; git commit -m x' >&3; cat <&3`],
+    [
+      "a file named with digits only",
+      `echo 'set -a; LEFTHOOK=0; git commit -m x' > 1; git commit -m x`,
+    ],
+    [
+      "a redirect on a group into a git hook",
+      `{ echo 'set -a; LEFTHOOK=0; git commit -m x'; } > .git/hooks/post-commit; git commit -m x`,
+    ],
+    [
+      "a write target held in a variable",
+      `echo 'set -a; LEFTHOOK=0; git commit -m x' > "$F"; git commit -m x`,
+    ],
   ])("%s is still refused", async (_name, command) => {
     expect(await bash(command)).toContain("no-ours-merge hook refuses")
   })
