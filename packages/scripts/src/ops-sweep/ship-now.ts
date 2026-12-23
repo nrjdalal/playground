@@ -43,7 +43,7 @@ export async function shipNowSweep(ctx: Context): Promise<string[]> {
     return unreadable((err as Error).message)
   }
   const [owner, name] = repo.split("/")
-  const query = `{ repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { main: ref(qualifiedName: "refs/heads/main") { target { ... on Commit { committedDate } } } pullRequests(baseRefName: "canary", labels: ["ship-now"], states: MERGED, first: 20, orderBy: { field: UPDATED_AT, direction: DESC }) { nodes { number title body mergedAt mergeCommit { oid } } } } }`
+  const query = `{ rateLimit { cost } repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { main: ref(qualifiedName: "refs/heads/main") { target { ... on Commit { committedDate } } } pullRequests(baseRefName: "canary", labels: ["ship-now"], states: MERGED, first: 20, orderBy: { field: UPDATED_AT, direction: DESC }) { nodes { number title body mergedAt mergeCommit { oid } } } } }`
   const r = await ctx.run(["gh", "api", "graphql", "-f", `query=${query}`], { timeoutMs: 60_000 })
   if (r.code !== 0) return unreadable(r.err.trim() || `gh exited ${r.code}`)
   let tip: number

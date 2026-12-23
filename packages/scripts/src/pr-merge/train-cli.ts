@@ -1,5 +1,7 @@
 import { parseArgs } from "node:util"
 
+import { logSpent } from "../gh-spend"
+import { ghPoints } from "./merge"
 import { mergeReady, readyReport } from "./ready"
 import { forecast, type Drop } from "./train"
 
@@ -41,6 +43,8 @@ if (values.help || !command || positionals.length > 1) {
   console.log(USAGE)
   process.exit(values.help ? 0 : 1)
 }
+
+process.on("exit", () => logSpent("pr:train", ghPoints.take()))
 
 const options = { repo: values.repo }
 
