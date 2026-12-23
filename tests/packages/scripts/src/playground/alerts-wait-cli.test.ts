@@ -74,18 +74,25 @@ describe("the playground alerts-wait command with --quiet (PG-4173)", () => {
 describe("a waiter ends with the session that started it (PG-4194)", () => {
   // A stand-in session: it starts the command in a shell of its own, as a session's background task runs, and ends once its stdin closes.
   const SESSION = `Bun.spawn(["sh", "-c", process.env.COMMAND], { detached: true, stderr: "ignore", stdin: "ignore", stdout: "ignore" }); await Bun.stdin.text(); process.exit(0)`
-  const start = async (at: string, shell: (command: string) => string) => {
+  const start = async (
+    at: string,
+    shell: (command: string) => string,
+    { name = "probe-ops", outFile = "out" } = {},
+  ) => {
     const data = join(root, at)
     const outbox = join(data, "ops", "outbox")
     const queue = join(outbox, "ops-tick.jsonl")
-    const out = join(data, "out")
+    const out = join(data, outFile)
     mkdirSync(outbox, { recursive: true })
     appendFileSync(queue, "")
     // the installed command is a link named playground to cli.ts, whose first line finds bun on PATH
     const bin = join(data, "bin")
-    mkdirSync(bin)
-    symlinkSync(cli, join(bin, "playground"))
-    const command = `playground alerts-wait probe-ops > "${out}"`
+    mkdirSync(bin, { recursive: true })
+    if (!existsSync(join(bin, "playground"))) symlinkSync(cli, join(bin, "playground"))
+    const command = `playground alerts-wait ${name} > "${out}"`
+    const pidFile = waiterPidPath(outbox, name)
+    const held = () => (existsSync(pidFile) ? readFileSync(pidFile, "utf8") : "")
+    const before = held()
     const session = Bun.spawn([process.execPath, "--no-env-file", "-e", SESSION], {
       env: {
         ...scratchEnv(root, { PLAYGROUND_DATA_DIR: data }),
@@ -94,9 +101,8 @@ describe("a waiter ends with the session that started it (PG-4194)", () => {
       },
       stdin: "pipe",
     })
-    const pidFile = waiterPidPath(outbox, "probe-ops")
-    while (!existsSync(pidFile) || !readFileSync(pidFile, "utf8")) await Bun.sleep(5)
-    const pid = Number(readFileSync(pidFile, "utf8"))
+    while (!held() || held() === before) await Bun.sleep(5)
+    const pid = Number(held())
     const gone = async (turns = 50) => {
       for (let i = 0; i < turns && alive(pid); i++) await Bun.sleep(100)
       return !alive(pid)
@@ -109,11 +115,12 @@ describe("a waiter ends with the session that started it (PG-4194)", () => {
       },
       gone,
       out,
+      pid,
       pidFile,
       queue,
       // a waiter still up takes this line, prints it and exits, so no test leaves one behind
       stop: async () => {
-        appendFileSync(queue, line("probe-ops", "the test is over"))
+        appendFileSync(queue, line(name, "the test is over"))
         await gone()
       },
     }
@@ -153,6 +160,28 @@ describe("a waiter ends with the session that started it (PG-4194)", () => {
     } finally {
       await waiter.stop()
       await waiter.end()
+    }
+  }, 20_000)
+
+  test("a closed checker's watch goes though the checker is back under its name, whose own watch stays and prints the next line", async () => {
+    const name = "probe-reviewer"
+    const shell = (c: string) => `${c}; true`
+    const old = await start("resumed", shell, { name, outFile: "old" })
+    const back = await start("resumed", shell, { name, outFile: "back" })
+    try {
+      await old.end()
+      expect(await old.gone()).toBe(true)
+      expect(readFileSync(back.pidFile, "utf8")).toBe(String(back.pid))
+      expect(await back.gone(5)).toBe(false)
+      appendFileSync(back.queue, line(name, "round 2 is up"))
+      expect(await back.gone()).toBe(true)
+      expect(readFileSync(back.out, "utf8")).toContain("round 2 is up")
+      expect(readFileSync(old.out, "utf8")).toBe("")
+    } finally {
+      await old.stop()
+      await back.stop()
+      await old.end()
+      await back.end()
     }
   }, 20_000)
 
