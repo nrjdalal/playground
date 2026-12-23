@@ -191,7 +191,28 @@ describe("drain's ops-peer lines (PG-2444)", () => {
       JSON.stringify({ name: "probe-b", sessionId: "s1" }),
     )
     writeFileSync(join(config, "sessions", "2.json"), "not json")
-    expect([...(await localNames(config))]).toEqual(["probe-b"])
+    expect([...(await localNames([config]))]).toEqual(["probe-b"])
+  })
+
+  test("a session in another config dir's registry is one of this machine's, so its ops-peer line is delivered (PG-4218)", async () => {
+    const opsConfig = scratch()
+    const otherConfig = scratch()
+    mkdirSync(join(opsConfig, "sessions"))
+    mkdirSync(join(otherConfig, "sessions"))
+    writeFileSync(
+      join(otherConfig, "sessions", "1.json"),
+      JSON.stringify({ name: "x-reviewer", sessionId: "s1" }),
+    )
+    expect([...(await localNames([opsConfig]))]).toEqual([])
+    expect([...(await localNames([opsConfig, otherConfig]))]).toEqual(["x-reviewer"])
+    const outbox = scratch()
+    writeFileSync(join(outbox, "cursor.json"), JSON.stringify({}))
+    writeFileSync(
+      join(outbox, "ops-peer.jsonl"),
+      `${JSON.stringify({ at: "2026-10-19T05:33:19Z", from: "w", id: "i", text: "hi", to: "x-reviewer" })}\n`,
+    )
+    const out = await drain(outbox, await localNames([opsConfig, otherConfig]))
+    expect(out.map((q) => q.to)).toEqual(["x-reviewer"])
   })
 
   test("only returns lines for Ops' sweep to send: it reaches no pane and types into none, through any file it imports", () => {
@@ -424,6 +445,21 @@ describe("a line reaches its session once, by its watch or else by the relay (PG
     appendFileSync(join(dir, "ops-peer.jsonl"), to("builder", "on this machine"))
     appendFileSync(join(dir, "ops-peer.jsonl"), to("far", "on the other machine"))
     expect(await texts(dir)).toEqual(["[ops-dashboard] worker line", "[ops-peer] on this machine"])
+  })
+
+  test("an ops-peer line the drain sent hours ago stays out of the session's next watch, past later drains (PG-4218)", async () => {
+    const { dir, queue } = started()
+    await drain(dir)
+    const peer = join(dir, "ops-peer.jsonl")
+    const old = new Date(Date.now() - 2 * 3_600_000).toISOString().replace(/\.\d+Z$/, "Z")
+    appendFileSync(peer, `${JSON.stringify({ at: old, text: "sent once", to: "builder" })}\n`)
+    expect(await texts(dir)).toEqual(["[ops-peer] sent once"])
+    queue([to("x-worker", "another line")])
+    expect(await texts(dir)).toEqual(["[ops-dashboard] another line"])
+    const waiting = alertsWait("builder", dir, 5, BEGAN)
+    expect(await within(waiting)).toBe("still waiting")
+    appendFileSync(peer, to("builder", "new"))
+    expect(await within(waiting)).toBe(`[ops-peer] ${at} new`)
   })
 
   test("a record that is missing, cut off or not JSON loses no line", async () => {
