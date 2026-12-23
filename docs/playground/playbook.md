@@ -225,6 +225,7 @@ Like the ticket guard, a hook that cannot start refuses the call, and one that t
   or while the model's usage window is near its cap, naming what it read,
   and when a live session already holds the name, so a respawned session starts only once the old one has closed,
   and the `no-raw-spawn` hook refuses a session not started through it.
+  It also refuses a worker for new build work while 25 or more pull requests are open (`gates.openPrCap`), or while it cannot count them, so finished work merges first.
   A session started with `--account <email>` runs on that account, and its token shows in no command, message or log; a worker, reviewer or tester names one whenever your settings list a Claude account and no `ops/session-resume/sides.json` under 10 minutes old names the workers' side, so each starts on the login its lead picked or beside the other workers.
   An account your settings no longer list, but this machine's own login, is refused by name at a start or a resume, a restore brings its sessions back on an account you still hold, and Ops moves a running session off it, or off one whose organisation refuses its subscription, at once.
   A worker started with `--backend glm` runs on Z.ai's GLM model in place of Claude, with its key kept just as safe, and keeps that model when it is resumed; a reviewer or tester always runs on Claude.

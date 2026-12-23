@@ -649,6 +649,9 @@ describe("a launch names the main checkout in PLAYGROUND_REPO", () => {
         join(main, "packages", "env", "src", file),
         readFileSync(join(root, "packages", "env", "src", file)),
       )
+    // the open pull requests' count runs the checkout's own helper, and an empty one caps nothing
+    mkdirSync(join(main, "packages", "scripts", "src", "spawn"), { recursive: true })
+    writeFileSync(join(main, "packages", "scripts", "src", "spawn", "open-prs.ts"), "")
     git("init", "-q", "-b", "main")
     git("add", ".")
     git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "x")

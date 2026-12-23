@@ -2372,6 +2372,14 @@ if [ -n "$NAME_PROJECT" ]; then
   fi
   SESSION=$(basename "$named" .jsonl)
 fi
+# New build work waits while too many pull requests are open (playbook's SPAWN.md, Capacity gate); it reads before the capacity gate, whose pass logs a start.
+if [ "$MODE" = worker ] && [ -z "$READS_ONLY" ] && ! { org=$(checkout_org) && [ -n "$org" ]; }; then
+  if [ -n "$PRIORITY_FILE" ]; then
+    echo "spawn.sh: $NAME skips the open pull requests cap, as a priority start on ${PRIORITY_FILE##*/}"
+  else
+    said=$( (cd / && env $UNSET "$BUN" --no-env-file "$REPO/packages/scripts/src/spawn/open-prs.ts" "$(roster_field "$NAME" pr)") 2>&1) || refuse "$said"
+  fi
+fi
 gate_capacity
 # Codex runs on the login its CODEX_HOME holds, so a Claude login the usage gate picked stays off its launch.
 if [ "$HARNESS" = codex ]; then ACCOUNT= PICKED=; fi

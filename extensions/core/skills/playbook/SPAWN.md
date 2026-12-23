@@ -117,6 +117,12 @@ It also refuses while a live session already holds the name (below).
 A refusal names its gate and what it read: close a session that is done ([End](SESSIONS.md#end)), or wait for the reading to fall, and run it again.
 Its one bypass is the first dispatcher's (above); past the gate otherwise only the owner starts a session, from his own terminal, whose sessions load no factory hook, or a PR changes the gate.
 
+**Open pull requests**, read before gate 1: a worker for new build work is refused while 25 or more pull requests (`gates.openPrCap`) are open on `factory.repo`, leaving out the ship's and every one the held list names, so merge or close some first;
+a repair of a red `canary` starts with `--priority`, once the dispatcher has given the word for its window (`playground priority on <name> --reason "canary is red: <why>"`).
+A resume, a checker, a runner, a `--reads-only` worker, one in a guarded org's checkout and one whose roster row's `pr` is open there pass it, and any other `--priority` start skips it too, saying so.
+A count that does not read refuses the start, naming why, and an unset `factory.repo` caps nothing.
+The count is one GitHub call, kept 5 minutes in the data folder's `ops/open-prs.json` (`packages/scripts/src/spawn/open-prs.ts`), and its refusal writes no `capacity.jsonl` row.
+
 ## Layout
 
 A session that works with others opens as a full-height column to the right of the newest one in their workspace, never wrapped into a grid (side by side gives the most room, so nothing wraps): a worker's workspace reads worker | reviewer | tester, and the managers' reads `dispatcher` | `planner` | `builder` | `ops`.
