@@ -215,7 +215,7 @@
   An open dashboard WebSocket keeps to the rung too: `watchConsoleRole` (`api/hono/src/middlewares/console.ts`) reads its session again every 30 s and closes it on a clear refusal, while a read that fails keeps it open and is tried again 5 s later.
   The hosted app answers a refused upgrade as a socket closed at once with close code 4000 + the status (4401, 4403) and the refusal's message as its reason (`refusedUpgradeCloses` in `api/hono/src/lib/server.ts`), since on Vercel a status thrown before `upgradeWebSocket` reaches no client.
   `GET /api/v1/session` and `GET /api/v1/user` pass `requireConsoleRole("user")`, which any active account reaches.
-  An account that is not active gets the app's 404 from the Dashboard's pages (`activeAccountOnly` in `web/next/src/lib/local-pages.ts`), and the invite page from Yard's (`yardGate`).
+  An account that is not active gets the app's 404 from the Dashboard's pages (`activeAccountOnly` in `web/next/src/lib/local-pages.ts`).
 - ALWAYS: Keep the `claude_*` tables (`packages/db/src/schema/claude.ts`: every Claude Code and Codex session the ingest stores, Playground's own on a stack that reads this machine (above), each transcript line as a `claude_entry`, and how far each file has been read) in the dashboard's local Postgres on 127.0.0.1, never a shared database:
   they hold whatever a session read or ran, secrets and customer data included.
   `api/hono/src/lib/sessions/lines.ts` turns a transcript line into an entry and its session's facts.
