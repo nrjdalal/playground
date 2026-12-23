@@ -327,7 +327,8 @@ A finished worker, reviewer or tester ends automatically (`scripts/ops/optimizer
   and a reviewer idle 30+ minutes whose every head carries its verdict.
   A session's PRs are its roster `pr` and `prs` list, its open branch PRs, its worker's, and every PR its own or its worker's transcript links, so one still open keeps it; a checker's merged-or-closed end reads its own alone, never its worker's.
 - On both paths a worker whose status reads `shell` (a background task of its chore still running, such as a tidy after its merge) stays until that task ends, while a checker in `shell` ends by the rules above.
-- Each end runs `spawn.sh close <name>`, then `roster.ts report <name> "ended automatically: <why>" endReason=<the check that ended it> status=ended`, the merged sha in the why (`endReason=merged` at a merge), so `spawn.sh resume` brings the session back only with `--force`, and sends its lead one line: its roster `lead`, else its worker's.
+- Each end runs `spawn.sh close <name>`, then `roster.ts report <name> "ended automatically: <why>" endReason=<the check that ended it> status=ended`, the merged sha in the why (`endReason=merged` at a merge), so `spawn.sh resume` brings the session back only with `--force`,
+  and sends its lead one line: its roster `lead`, else its worker's; an idle reviewer's goes to its worker alone while that worker is live, since the worker resumes it.
 - Then it cleans each worktree the session used, one at a time (`cleanWorktree`), and the lead's line names what went and what stayed, with why; a reviewer ended idle keeps its worktrees for its resume.
   The worktrees a session used are each linked worktree its transcript ran in, for a worker each worktree on its PRs' branches, and, for a checker whose roster `pr` is the main checkout's own PR n, each of its clones in `.claude/worktrees/` that exists: a reviewer's `review-<n>`, a tester's `test-<n>` and `test-<n>-before` (`worktreesOf` in `scripts/ops/optimizer/auto_end.ts`).
   A checker's clones are also each folder its own transcript's `git clone`, `git worktree add` or `git worktree move` made, and that still exists, directly in a `.claude/worktrees` folder, whatever its name or its PR's repo: a linked worktree in any checkout's such folder, and a plain clone in `<main>/.claude/worktrees` alone; a folder it only entered or read is none of them (`madeBy`).
@@ -370,8 +371,7 @@ A finished worker, reviewer or tester ends automatically (`scripts/ops/optimizer
   `test-<n>`, `test-<n>-before`) whose HEAD sits at or behind its own PR's merged head,
   which the cleanup discards); otherwise its lead gets a `Not ended` line saying why, and the session waits.
 - A reviewer ended idle is resumed by its worker on the next push, under the same name (**rounds**): `"${PLAYGROUND_REPO:?}/scripts/spawn.sh" resume <name> <dir> <session id> --force --pr <its PR's URL> --account <its account>`, or its extension item as `<scope>/<kind>/<key>` (the `--pr` rule is [SPAWN.md](SPAWN.md#modes)'s).
-  Its `Ended` line goes to its worker too.
-  That line gives the whole command: its folder and session id are the ones its resume record's exec line names, kept as placeholders beside a note naming the missing record when there is none.
+  Its `Ended` line gives the whole command: its folder and session id are the ones its resume record's exec line names, kept as placeholders beside a note naming the missing record when there is none.
   Its `--account` names the account its resume record (`~/.playground/resume/<name>.sh`) held before the close, its `# account:` line, else its exec line's `--account`, and the line leaves it out when the record names none, so the resume stays on the reviewer's own seat.
 
 A session ends by closing its pane, so the workspace's other sessions live on, by the one it reports to, through spawn.sh, since the `no-raw-spawn` hook refuses `herdr pane close` to every factory session (herdr's socket has no access control):
