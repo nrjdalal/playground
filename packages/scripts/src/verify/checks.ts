@@ -760,7 +760,7 @@ export const SIDEBAR_READY = [
   `innerWidth < 768 || (!!document.querySelector('[data-sidebar="content"] [data-sidebar="menu"][data-agents="ready"]') && !document.querySelector('[data-sidebar="menu"][data-agents="loading"]'))`,
 ]
 
-// A page's data is in once no region outside the sidebar reads aria-busy, the app's loading mark (the aside's Inbox until its first data render, a settings panel, the status table); SIDEBAR_READY covers the sidebar, whose stored menu stays busy while it shows stored rows.
+// A page's data is in once no region outside the sidebar reads aria-busy, the app's loading mark (the aside's Inbox until its first data render, a session and its log, a settings panel, the status table); SIDEBAR_READY covers the sidebar, whose stored menu stays busy while it shows stored rows.
 export const DATA_READY = [
   "--fn",
   `![...document.querySelectorAll('[aria-busy="true"]')].some((el) => !el.closest('[data-sidebar]'))`,

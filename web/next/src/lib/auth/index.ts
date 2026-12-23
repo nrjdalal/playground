@@ -13,7 +13,7 @@ export const apiHeaders = async () => {
 
 export const auth = {
   api: {
-    // Signed out (null) only on the API's word; while it restarts the read waits, then throws ApiUnavailable for the error boundary, so a dashboard roll never drops the page to the first-run pane.
+    // Signed out (null) only on the API's word; while it restarts the read waits, then throws ApiUnavailable, which a layout or the error page draws as its retry state, so a dashboard roll never drops the page to the first-run pane.
     getSession: async (opts?: { disableCookieCache?: boolean }) => {
       const url = ownApiClient.auth["get-session"].$url()
       // Bypass the 300s session cookie cache so a just-changed role takes effect immediately (used by the console gate).

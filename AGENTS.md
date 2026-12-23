@@ -111,12 +111,12 @@ The repo is public: write every file in it by the Commits section's people rule,
 - ALWAYS: Keep app copy generic, so anyone can run the app: the app speaks to the signed-in owner as you and names no person, and an org-specific value (a GitHub org, a Linear team, a Slack channel, the dispatcher's name, a path) comes from config with a sensible default, while the skills stay the owner's own.
 - A new worktree takes a full `bun install` through run-slot, worktrees are removed one at a time, and one review worktree is kept across a PR's rounds ([scripts/README.md](./scripts/README.md#a-worktrees-node_modules), the cold-cache clone included).
 - Every worktree of a checkout shares one `git stash` list, so a pop can take another worker's entry: set work aside with a commit, and take a before-shot from a separate worktree on `origin/canary`.
-- Commit before a red-first swap, a chain stopping if it fails (`git commit ... || exit 1`), and restore with `git checkout HEAD -- <file>` ([.agents/testing.md](./.agents/testing.md#traps)); squash by the `gh-commit` skill's Notes.
+- Commit before a red-first swap, start the swap only after the commit exits 0, since a swap over uncommitted edits loses them, and restore with `git checkout HEAD -- <file>` ([.agents/testing.md](./.agents/testing.md#traps)); squash by the `gh-commit` skill's Notes.
 - When the owner asks to see a message draft (a chat message or a reply), post it to the Inbox as a `draft`, in to-inbox's shape.
 - When the owner asks to see a file's draft, a tree or a restructure, show it in chat and change no file until told to apply it.
 - Run inscope as `npx -y inscope@0.18.0 <command>`; it is not on `PATH`.
 - `~/.mcp.json` is Playground's shared list of MCP servers, for every Claude account.
-- Format with `bun run format` (oxfmt, `.oxfmtrc.jsonc`), not prettier, whose semicolons and 80-column wraps survive an oxfmt pass.
+- Format with `bun run format` (`bun fmt`, `.oxfmtrc.jsonc`), not prettier, whose semicolons and 80-column wraps survive a `bun fmt` pass.
 - Re-run `scripts/link-skills.sh`, which installs the home skill set and links the factory's files into the main checkout, after adding, renaming or removing a skill ([scripts/README.md](./scripts/README.md#link-skillssh-and-rerere)).
 - The main checkout stays clean, since every installed skill follows it, and a worktree runs its own `bun install` before it commits, pushes or merges: a git hook that stops on `error: Script not found "node_modules/.bin/lefthook"` needs it ([scripts/README.md](./scripts/README.md#shared-git-hooks-and-the-turbo-cache)).
 - Run `bun run test:skills` yourself before pushing a command that starts a database or stops a process, since pre-push runs it only when a push changes a file on its glob ([scripts/README.md](./scripts/README.md#bun-run-testskills)).

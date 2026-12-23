@@ -126,12 +126,12 @@ export function Accounts() {
           {accounts.map((row) => {
             const words = accountWords(row, login?.email)
             return (
-              <Item key={`${row.provider}:${row.key}`} variant="outline" size="sm">
+              <Item key={`${row.provider}:${row.key}`} variant="outline" size="xs">
                 <ItemMedia variant="icon">
                   <AccountIcon provider={row.provider} />
                 </ItemMedia>
                 <ItemContent>
-                  <ItemTitle>{words.title}</ItemTitle>
+                  <ItemTitle className="text-xs">{words.title}</ItemTitle>
                   <ItemDescription className={row.stored ? undefined : "text-warning"}>
                     {words.description}
                   </ItemDescription>
@@ -176,7 +176,7 @@ export function Accounts() {
         <Empty>
           <EmptyHeader>
             <EmptyTitle>No accounts yet</EmptyTitle>
-            <EmptyDescription>
+            <EmptyDescription className="text-xs">
               Add a Claude account by its email and a setup token, or a GLM key by a label.
             </EmptyDescription>
           </EmptyHeader>
