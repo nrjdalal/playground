@@ -2867,7 +2867,9 @@ export function Inbox({ viewing }: { viewing: boolean }) {
           {bulkError && <p className="text-destructive pt-4 text-xs">{bulkError}</p>}
           {/* no height of its own, its line in the pt-8 each panel keeps above its cards, so none moves as it comes and goes; Preview shows no list */}
           <div role="status" className="relative h-0">
-            {error && tab !== "preview" && <LastReadLine className="absolute top-2" />}
+            {error && tab !== "preview" && (
+              <LastReadLine className="absolute inset-x-0 top-2 truncate" />
+            )}
           </div>
           {/* every panel stays mounted while another shows, so a card keeps what it holds: a draft typed, a picked option, a half-set Later, a reopened card */}
           <TabsContent value="inbox" keepMounted className={SHELF_PANEL}>
