@@ -11192,6 +11192,7 @@ var GUARD_WORDS = [
 
 // packages/settings/src/items.ts
 var ATTACHMENT_LIMIT = 50 * 1024 * 1024;
+var UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 // packages/settings/src/jobs.ts
 var jobSchema = strictObject({
@@ -11213,7 +11214,8 @@ var jobSchema = strictObject({
     strictObject({ always: literal(true) }),
     strictObject({ every: number2().int().positive() })
   ]),
-  stop: string2().min(1).optional()
+  stop: string2().min(1).optional(),
+  tick: string2().min(1).optional()
 });
 var fromStored = (row) => {
   if (!row || typeof row !== "object" || Array.isArray(row))
@@ -11241,6 +11243,13 @@ var launchd = (name, job) => ({
   program: ["{bun}", "--no-env-file", `{checkout}/packages/scripts/src/${name}/cli.ts`],
   ...job
 });
+var tick2 = (name, beat, job) => ({
+  callsModel: false,
+  enabled: false,
+  heartbeat: name,
+  tick: beat,
+  ...job
+});
 var bunJob = (name, root = "{checkout}") => `{bun} --no-env-file ${root}/packages/scripts/src/${name}/cli.ts`;
 var JOBS = {
   "ops-changelog": terminal("ops-changelog", bunJob("ops-changelog", "{dashboard}"), {
@@ -11263,7 +11272,7 @@ var JOBS = {
     description: "Syncs each extension with its private repository, pushed only after a clean secrets scan, then on each peer: within 5 minutes of a change, and at 02:30.",
     schedule: { every: 300 }
   }),
-  "ops-flow": launchd("ops-flow", {
+  "ops-flow": tick2("ops-flow", "flow", {
     description: "Tells the leads when a session holds a run slot over 15 minutes, or a model slot over 120.",
     schedule: { every: 60 }
   }),
@@ -11596,6 +11605,14 @@ var localModelSettings = defineSettings({
     default: "",
     description: "The model the peer keeps up, such as M for the Dashboard's chat; empty, the default, keeps none. Another model loads there on request, and this one comes back after localModels.idleMinutes.",
     schema: union([literal(""), folder2])
+  }
+});
+// packages/settings/src/machine.ts
+var machineSettings = defineSettings({
+  "machine.role": {
+    default: {},
+    description: "Each machine's role by its short hostname (hostname -s): peer for one that works for the main machine, where playground doctor reads the tools and jobs it has no use for as not needed; one not named here is factory.",
+    schema: record2(string2().regex(/^[A-Za-z0-9][A-Za-z0-9-]*$/, "a machine's short hostname"), _enum(["factory", "peer"]))
   }
 });
 // packages/settings/src/owner.ts
@@ -15106,7 +15123,7 @@ var policy2 = (repos) => ({
   hosts: false,
   place: "an extension repository",
   what: "a write to an extension repository",
-  why: `The sync renders each extension repository's main into every session's store. A session commits in its clone on a branch other than the default, as a git commit call of its own, pushes that branch by its remote and refspec (git push origin HEAD:<branch>), opens a pull request, and lands it with bun run ext:merge <owner>/<repo> <n> at the review's 5/5. For anything else: ${OWNER_ROUTE}`
+  why: `The sync renders each extension repository's main into every session's store. A session commits in its clone on a branch other than the default, as a git commit call of its own, pushes that branch by its remote and refspec (git push origin HEAD:<branch>), opens a pull request, and lands it with bun run ext:merge <owner>/<repo> <n> at the review's 5/5, with the owner's yes on a change the owner alone accepts. For anything else: ${OWNER_ROUTE}`
 });
 async function check7(raw, environment = process.env, budget = 8000) {
   const data = dataDir(environment);
@@ -23594,6 +23611,43 @@ async function check30(raw, environment = process.env, main = mainCheckout2(reso
 }
 if (false) {}
 
+// scripts/hooks/zsh-ref-hint.ts
+var TRAP = /\$[A-Za-z_]\w*:[Ffgw]*[APQacehlqrstu]/;
+var OTHER_SHELL = /(?:^|[\s;&|(/])(?:ba|da|k|s)?sh\s/;
+var PARTS = /'[^']*'|\\[\s\S]|"(?:\\[\s\S]|[^"\\])*"/g;
+var read = (source) => source.replace(PARTS, (part) => part[0] === '"' ? part.replace(/\\[\s\S]/g, " ") : " ");
+var HINT = "zsh-ref-hint: this git call holds a ref of the form `$NAME:path`. zsh reads some letters after `$NAME:` as a modifier, such as t, r, e and s, inside double quotes too, so git can get a ref other than the one written. The form zsh leaves alone is `${NAME}:path`.";
+var visit7 = async (_cmd, { args, name }) => {
+  if (name !== "git")
+    return;
+  const { rest } = gitCommand(args);
+  const end = rest.findIndex((word) => word.value === "--");
+  const refs = end === -1 ? rest : rest.slice(0, end);
+  return refs.some(({ source }) => source && TRAP.test(read(source))) ? HINT : undefined;
+};
+async function hint(raw, environment = process.env) {
+  try {
+    const { cwd, tool_input, tool_name, turn_id } = JSON.parse(raw);
+    const command = tool_input?.command;
+    if (tool_name !== "Bash" || turn_id !== undefined || typeof command !== "string")
+      return;
+    if (!TRAP.test(command) || OTHER_SHELL.test(command))
+      return;
+    if (program(environment.SHELL ?? "zsh") !== "zsh" || !await fromFactory(raw, environment))
+      return;
+    const known = knownVariables(command, environment, cwd);
+    const env = { cwd, files: new Map, known, process: environment, vars: new Map };
+    return await Promise.race([
+      run2(lex(command, known), env, visit7),
+      Bun.sleep(1000).then(() => {
+        return;
+      })
+    ]);
+  } catch {
+    return;
+  }
+}
+
 // scripts/hooks/guards.ts
 var GUARDS = [
   { factory: false, name: "no-desktop-owner-app", run: (raw, env) => check(raw, env) },
@@ -23662,8 +23716,12 @@ async function check31(raw, environment = process.env, guards = GUARDS, wait = D
 async function hook(guards = GUARDS, deadline = DEADLINE) {
   const raw = await input("guards", "guard", deadline);
   const reason = await check31(raw, process.env, guards, deadline - performance.now());
-  if (!reason)
+  if (!reason) {
+    const additionalContext = await hint(raw);
+    if (additionalContext)
+      console.log(JSON.stringify({ hookSpecificOutput: { additionalContext, hookEventName: "PreToolUse" } }));
     return 0;
+  }
   console.error(reason);
   return 2;
 }

@@ -27,7 +27,6 @@ import {
   systemReadings,
   updateHint,
   updateHover,
-  updateMessage,
   usageLine,
   usageRows,
   weekPace,
@@ -616,6 +615,47 @@ describe("usage rows", () => {
       patch(r)
     })
 
+  test("a row's colour is its forecast at reset, not the share already used", () => {
+    // half the week gone, so each share forecasts twice itself; the last row is an hour into its week
+    const report = calm((r) => {
+      r.accounts = [
+        at("green@example.com", 45, 3.5),
+        at("amber@example.com", 47, 3.5),
+        at("red@example.com", 55, 3.5),
+        at("early@example.com", 5, 7 - 1 / 24),
+      ]
+    })
+    expect(
+      Object.fromEntries(usageRows("week", report, NOW).map((r) => [r.name, r.level])),
+    ).toEqual({ amber: "amber", early: "green", green: "green", red: "red" })
+    // the same share to a plan that ends in a day, not to the reset
+    const ending = calm((r) => {
+      r.accounts = [at("red@example.com", 55, 3.5)]
+      r.usage!.rotation = {
+        pool: [
+          {
+            account: "red@example.com",
+            ending: true,
+            endsAt: new Date(NOW + DAY).toISOString(),
+            renewsOn: null,
+          },
+        ],
+      }
+    })
+    expect(usageRows("week", ending, NOW)[0]!.level).toBe("green")
+    // the 5-hour window resets in 2 hours, so 3 of its 5 are gone
+    const five = calm((r) => {
+      r.accounts = [
+        at("green@example.com", 0, 3, 50),
+        at("amber@example.com", 0, 3, 57),
+        at("red@example.com", 0, 3, 65),
+      ]
+    })
+    expect(
+      Object.fromEntries(usageRows("fiveHour", five, NOW).map((r) => [r.name, r.level])),
+    ).toEqual({ amber: "amber", green: "green", red: "red" })
+  })
+
   test("a row an account, soonest week reset first, named by its address's local part, the current one marked", () => {
     const rows = usageRows("week", tonight(), NOW)
     expect(rows.map((r) => r.name)).toEqual(["pride", "merritt", "nd", "two", "lw"])
@@ -1134,29 +1174,6 @@ describe("updateHover", () => {
     expect(updateHover({ ...update, behind: 1 }, now)?.split("\n")[0]).toBe(
       "1 new change on canary",
     )
-  })
-
-  // A click on update sends its message straight into chat.
-  test("the message a click sends names the changes and the newest, and how to take them off the live dashboard", () => {
-    expect(updateMessage(null, now)).toBeNull()
-    expect(updateMessage({ ...update, behind: 0 }, now)).toBeNull()
-    expect(updateMessage(update, now)).toBe(
-      'update available: 3 new changes on canary, newest "feat: a new filter" 2 hr. ago. to update: git pull, then restart.',
-    )
-    expect(updateMessage({ ...update, behind: 1, pulled: true }, now)).toBe(
-      'update available: 1 new change on canary, newest "feat: a new filter" 2 hr. ago. pulled already: restart to pick it up.',
-    )
-  })
-
-  test("on the live dashboard it asks for the update now, with nothing about a roll to wait for", () => {
-    const line = updateMessage({ ...update, branch: "live/dashboard", live: true }, now)
-    expect(line).toBe(
-      'update the dashboard now: 3 new changes on canary, newest "feat: a new filter"',
-    )
-    expect(updateMessage({ ...update, behind: 1, branch: "live/dashboard", live: true }, now)).toBe(
-      'update the dashboard now: 1 new change on canary, newest "feat: a new filter"',
-    )
-    expect(line).not.toContain("nothing to do")
   })
 
   test("main and canary pull then restart, a pulled checkout only restarts, and the live dashboard rolls now or next", () => {
