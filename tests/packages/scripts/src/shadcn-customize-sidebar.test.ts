@@ -1,7 +1,12 @@
 import { describe, expect, test } from "bun:test"
 import { join } from "node:path"
 
-import { BODY_SCROLL, bodyScroll } from "../../../../packages/scripts/src/shadcn-customize"
+import {
+  BODY_SCROLL,
+  bodyScroll,
+  LABEL_HIDDEN,
+  labelLetsThrough,
+} from "../../../../packages/scripts/src/shadcn-customize"
 
 const SIDEBAR = join(import.meta.dir, "../../../../web/next/src/components/ui/sidebar.tsx")
 const REGISTRY =
@@ -29,5 +34,28 @@ describe("bodyScroll (PG-711)", () => {
     const source = await Bun.file(SIDEBAR).text()
     expect(source).toContain(BODY_SCROLL)
     expect(bodyScroll(source)).toBe(source)
+  })
+})
+
+describe("labelLetsThrough", () => {
+  const LABEL =
+    '"flex h-8 group-data-[collapsible=icon]:-mt-8 group-data-[collapsible=icon]:opacity-0 focus-visible:ring-2"'
+
+  test("gives the collapsed sidebar's hidden label no pointer, once", () => {
+    const patched = labelLetsThrough(LABEL)
+    expect(patched).toContain(LABEL_HIDDEN)
+    expect(labelLetsThrough(patched)).toBe(patched)
+  })
+
+  test("throws when the label hides another way", () => {
+    expect(() => labelLetsThrough('"flex h-8 group-data-[collapsible=icon]:hidden"')).toThrow(
+      "shape changed",
+    )
+  })
+
+  test("the checked-in sidebar.tsx carries it, so the label never covers the first icon", async () => {
+    const source = await Bun.file(SIDEBAR).text()
+    expect(source).toContain(LABEL_HIDDEN)
+    expect(labelLetsThrough(source)).toBe(source)
   })
 })

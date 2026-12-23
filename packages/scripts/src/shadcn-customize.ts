@@ -248,8 +248,30 @@ export function loader4(source: string): string {
   return source.replaceAll("RiLoaderLine", "RiLoader4Line")
 }
 
+// toast.tsx: the toasts sit at z-60, since at the registry's z-50 the dialog's own layer, later in the page, covers one raised while it is open; idempotent, and it throws when their box changes shape.
+const TOASTS_BOX = "inset-x-4 bottom-4 z-60"
+const REGISTRY_TOASTS_BOX = "inset-x-4 bottom-4 z-50"
+
+export function aboveDialogs(source: string): string {
+  if (source.includes(TOASTS_BOX)) return source
+  if (!source.includes(REGISTRY_TOASTS_BOX))
+    throw new Error(`shadcn-customize: the toasts' box not found in ${TOAST}; shape changed`)
+  return source.replace(REGISTRY_TOASTS_BOX, TOASTS_BOX)
+}
+
+// toast.tsx: ToastClose clears the aria-hidden Base UI sets on it until the stack is hovered or focused, so a screen reader finds the button; idempotent, and it throws when the button loses its label.
+const CLOSE_LABEL = 'aria-label="Close toast"'
+const CLOSE_SPOKEN = `${CLOSE_LABEL}\n      aria-hidden={undefined}`
+
+export function spokenClose(source: string): string {
+  if (source.includes(CLOSE_SPOKEN)) return source
+  if (!source.includes(CLOSE_LABEL))
+    throw new Error(`shadcn-customize: ToastClose's label not found in ${TOAST}; shape changed`)
+  return source.replace(CLOSE_LABEL, CLOSE_SPOKEN)
+}
+
 async function patchToast() {
-  await Bun.write(TOAST, loader4(await Bun.file(TOAST).text()))
+  await Bun.write(TOAST, spokenClose(aboveDialogs(loader4(await Bun.file(TOAST).text()))))
   log(`patched: ${TOAST}`)
 }
 
@@ -267,7 +289,22 @@ export function bodyScroll(source: string): string {
   return source.replace(REGISTRY_BODY_SCROLL, BODY_SCROLL)
 }
 
-// sidebar.tsx: SidebarTrigger gains an optional children label, SidebarContent scrolls up and down alone (bodyScroll, above), and SidebarRail drops its native title, since every hover is shadcn's Tooltip (the owner's rule: a tooltip everywhere instead of the default), which SidebarToggleRail puts on the rail.
+// sidebar.tsx: a group's label, see-through in the collapsed sidebar and pulled up over the group's first icon, takes no pointer there, so the icon keeps its whole face; idempotent, and it throws when the label hides another way.
+export const LABEL_HIDDEN =
+  "group-data-[collapsible=icon]:pointer-events-none group-data-[collapsible=icon]:-mt-8 group-data-[collapsible=icon]:opacity-0"
+const REGISTRY_LABEL_HIDDEN =
+  "group-data-[collapsible=icon]:-mt-8 group-data-[collapsible=icon]:opacity-0"
+
+export function labelLetsThrough(source: string): string {
+  if (source.includes(LABEL_HIDDEN)) return source
+  if (!source.includes(REGISTRY_LABEL_HIDDEN))
+    throw new Error(
+      `shadcn-customize: SidebarGroupLabel's hidden look not found in ${SIDEBAR}; shape changed`,
+    )
+  return source.replace(REGISTRY_LABEL_HIDDEN, LABEL_HIDDEN)
+}
+
+// sidebar.tsx: SidebarTrigger gains an optional children label, SidebarContent scrolls up and down alone (bodyScroll, above), a hidden group label lets the pointer through (labelLetsThrough, above), and SidebarRail drops its native title, since every hover is shadcn's Tooltip (the owner's rule: a tooltip everywhere instead of the default), which SidebarToggleRail puts on the rail.
 function patchSidebar() {
   const sf = project.addSourceFileAtPath(SIDEBAR)
   const binding = sf.getFunctionOrThrow("SidebarTrigger").getParameters()[0]?.getNameNode()
@@ -298,7 +335,7 @@ function patchSidebar() {
     .getDescendantsOfKind(SyntaxKind.JsxAttribute)
     .find((a) => a.getNameNode().getText() === "title")
     ?.remove()
-  sf.replaceWithText(bodyScroll(sf.getFullText()))
+  sf.replaceWithText(labelLetsThrough(bodyScroll(sf.getFullText())))
   sf.saveSync()
   log(`patched: ${SIDEBAR}`)
 }
