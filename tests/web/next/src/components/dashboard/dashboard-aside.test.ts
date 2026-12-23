@@ -167,13 +167,13 @@ describe("a row's ticket link", () => {
 })
 
 describe("Update now", () => {
-  test("goes to the live Ops manager, never the dispatcher, and opens Ops' view", async () => {
+  test("posts the click to its own route, which writes the words, and says where they went", async () => {
     const hook = (await source("components/dashboard/app-sidebar.tsx")).match(
       /export function useDashboardUpdate[\s\S]*?\n}\n/,
     )![0]
-    expect(hook).toContain("const live = opsOf(workers)")
-    expect(hook).toContain("outbox.send(live.name,")
-    expect(hook).not.toContain("dispatcher")
+    expect(hook).toContain('apiClient.v1["update-now"].$post()')
+    expect(hook).not.toContain("outbox")
+    expect(hook).toContain("toast.add")
   })
 })
 

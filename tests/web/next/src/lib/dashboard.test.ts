@@ -1306,6 +1306,7 @@ describe("opsOf", () => {
     const workers = [worker("dispatcher", "dispatcher"), worker("builder"), worker("ops")]
     expect(opsOf(workers as Parameters<typeof opsOf>[0])?.sessionId).toBe("s-ops")
     expect(opsOf(workers.slice(0, 2) as Parameters<typeof opsOf>[0])).toBeNull()
+    expect(opsOf([...workers, worker("ops")] as Parameters<typeof opsOf>[0])).toBeNull()
     expect(opsOf(null)).toBeNull()
   })
 })

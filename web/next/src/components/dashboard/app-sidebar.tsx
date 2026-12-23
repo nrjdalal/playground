@@ -129,6 +129,7 @@ import {
   statusParts,
   ticketHref,
 } from "@/lib/agents"
+import { apiClient, unwrap } from "@/lib/api/client"
 import { config } from "@/lib/config"
 import {
   checkerOf,
@@ -198,7 +199,6 @@ import {
   systemHealth,
   systemReadings,
   updateHover,
-  updateMessage,
   useSystem,
   zaiReadings,
   type Health,
@@ -583,27 +583,36 @@ export function DashboardStats() {
   return <SystemIcons icons={icons} onNavigate={close} />
 }
 
-// The user menu card's update, while the build is behind the branch its checkout follows (main or canary): its hover says how far, the newest change and how to take it (updateHover), and Update now sends that as one message to Ops through the outbox (updateMessage), the owner's own click, one send a click, then opens Ops' view; with no Ops live it sends nothing and opens the dispatcher's chat, whose hover says Ops is not running. It never updates by itself. Below the owner rung, or with no update, null.
+// The user menu card's update, while the build is behind the branch its checkout follows (main or canary): its hover says how far, the newest change and how to take it (updateHover), and Update now is the owner's own click, posted with no words of the browser's: the server writes them and types them into the single live Ops session, else the dispatcher, and a toast says which. It never updates by itself. Below the owner rung, or with no update, null.
 export function useDashboardUpdate(): MenuUpdate | null {
-  const { allowed, outbox, workers } = useDashboard()
+  const { allowed, dispatchers, workers } = useDashboard()
   const { data } = useSystem(allowed)
   const now = useNow()
   const router = useRouter()
   const close = useCloseSheet()
   const hover = updateHover(data?.update, new Date(now))
-  const live = opsOf(workers)
-  const label = agentLabel(live?.name ?? "ops")
-  const message = updateMessage(data?.update, new Date(now), label)
-  if (!allowed || !hover || !message || config.hosted) return null
-  const chat = live
-    ? `Update now sends this to ${label} in its chat`
-    : `Update now opens your chat, since ${label} is not running`
+  if (!allowed || !hover || config.hosted) return null
+  const primary = agentLabel(dispatchers?.[0] ?? "dispatcher")
+  const to = opsOf(workers) ? "Ops" : `${primary}, since no single Ops session is live`
   return {
-    hover: `${hover}\n${chat}`,
-    onUpdate: () => {
-      if (live) outbox.send(live.name, { attachments: [], text: message })
+    hover: `${hover}\nUpdate now sends this to ${to}`,
+    onUpdate: async () => {
       close()
-      router.push(live ? `/dashboard?worker=${encodeURIComponent(live.sessionId)}` : "/dashboard")
+      const { data: sent, error } = await unwrap(apiClient.v1["update-now"].$post())
+      if (error) {
+        toast.add({ title: error.message, type: "error" })
+        return
+      }
+      // a route with a limiter and no validator reaches the client untyped
+      const { name, sessionId, to } = sent as Record<"name" | "sessionId" | "to", string>
+      const ops = to === "ops"
+      toast.add({
+        title: ops
+          ? "Update now sent to Ops"
+          : `Update now sent to ${agentLabel(name)}, since no single Ops session is live`,
+        type: "success",
+      })
+      router.push(ops ? `/dashboard?worker=${encodeURIComponent(sessionId)}` : "/dashboard")
     },
   }
 }

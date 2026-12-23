@@ -150,6 +150,13 @@ describe("the dashboard routes", () => {
     expect((await post(path, { origin: trusted() }, body, from("127.0.0.1"))).status).toBe(401)
   })
 
+  test("Update now is a write: it needs the dashboard's origin, a loopback connection and a session, in that order", async () => {
+    const path = "/update-now"
+    expect((await post(path, {}, {}, from("127.0.0.1"))).status).toBe(403)
+    expect((await post(path, { origin: trusted() }, {}, from("192.168.1.20"))).status).toBe(403)
+    expect((await post(path, { origin: trusted() }, {}, from("127.0.0.1"))).status).toBe(401)
+  })
+
   test("a write from the dashboard's origin over loopback still needs a session", async () => {
     const body = { text: "hi", to: "dispatcher" }
     for (const address of ["127.0.0.1", "::1"]) {
@@ -365,10 +372,12 @@ describe("sendMessage", () => {
       sendMessage({ text: "hi", to }, actor, send, undefined, undefined, undefined, undefined, seat)
     expect(await message("errands")).toEqual({ at: "2026-11-03T21:00:00.000Z", sessionId: "s-a" })
     expect(sent).toEqual([expect.objectContaining({ actor, text: "hi", to: "errands" })])
-    expect(await message("builder").catch((error: unknown) => error)).toMatchObject({
-      code: "FORBIDDEN",
-      status: 403,
-    })
+    for (const to of ["builder", "ops"]) {
+      expect(await message(to).catch((error: unknown) => error)).toMatchObject({
+        code: "FORBIDDEN",
+        status: 403,
+      })
+    }
     const none = await sendMessage(
       { text: "hi", to: "errands" },
       actor,
@@ -380,43 +389,6 @@ describe("sendMessage", () => {
       async () => undefined,
     ).catch((error: unknown) => error)
     expect(none).toMatchObject({ code: "FORBIDDEN", status: 403 })
-    expect(sent).toHaveLength(1)
-  })
-
-  test("Update now's message to the session in the Ops seat goes through deliver()", async () => {
-    const sent: Delivery[] = []
-    const send = async (delivery: Delivery) => {
-      sent.push(delivery)
-      return { at: "2026-11-03T21:00:00.000Z", ok: true as const, sessionId: "s-o" }
-    }
-    const none = async () => undefined
-    const result = await sendMessage(
-      { text: "ops, update the dashboard", to: "ops" },
-      actor,
-      send,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      none,
-      async () => "ops",
-    )
-    expect(result).toEqual({ at: "2026-11-03T21:00:00.000Z", sessionId: "s-o" })
-    expect(sent).toEqual([expect.objectContaining({ to: "ops" })])
-    for (const to of ["builder", "planner", "worker-envy"]) {
-      const refused = await sendMessage(
-        { text: "hi", to },
-        actor,
-        send,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        none,
-        async () => "ops",
-      ).catch((error: unknown) => error)
-      expect(refused).toMatchObject({ code: "FORBIDDEN", status: 403 })
-    }
     expect(sent).toHaveLength(1)
   })
 

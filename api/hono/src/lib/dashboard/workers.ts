@@ -475,12 +475,6 @@ export const assistantOf = (
 export const assistantSeat = async (): Promise<string | undefined> =>
   assistantOf((await readRoster().catch(() => null))?.roster?.agents)
 
-// The session in the Ops seat as the roster reads now, for Update now's message; none on a redirected test stack, as the assistant's.
-export const opsSeat = async (): Promise<string | undefined> =>
-  env.PLAYGROUND_DISPATCHER
-    ? undefined
-    : seatOf((await readRoster().catch(() => null))?.roster?.agents, "ops")
-
 export const rosterFacts = (
   roster: Roster | null,
   redirected = Boolean(env.PLAYGROUND_DISPATCHER),

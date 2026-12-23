@@ -507,8 +507,10 @@ export const dispatcherOf = (
 ): Worker | null => workers?.find((w) => isPrimary(w, primary)) ?? null
 
 // The live Ops manager's session, found by its kind, never by a name written here.
-export const opsOf = (workers: Worker[] | null): Worker | null =>
-  workers?.find((w) => managerKindOfName(w.name) === "ops") ?? null
+export const opsOf = (workers: Worker[] | null): Worker | null => {
+  const live = workers?.filter((w) => managerKindOfName(w.name) === "ops") ?? []
+  return live.length === 1 ? live[0]! : null
+}
 
 // Pure: the header's dispatcher slots, a list by role in the order the API names them (PLAYGROUND_DISPATCHER, then PLAYGROUND_DISPATCHER_SECONDARY), each the live session holding the role under that name, or none while it is down. The primary's slot is always kept; the second's only while its session is live or the roster lists it in a status that has not ended (rostered, the board's agents), so a machine that runs no second dispatcher, or ended it, shows no row for it.
 export const dispatchersOf = (

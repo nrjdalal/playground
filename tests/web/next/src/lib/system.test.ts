@@ -27,7 +27,6 @@ import {
   systemReadings,
   updateHint,
   updateHover,
-  updateMessage,
   usageLine,
   usageRows,
   weekPace,
@@ -1134,36 +1133,6 @@ describe("updateHover", () => {
     expect(updateHover({ ...update, behind: 1 }, now)?.split("\n")[0]).toBe(
       "1 new change on canary",
     )
-  })
-
-  // A click on update sends its message straight into chat.
-  test("the message a click sends names the changes and the newest, and how to take them off the live dashboard", () => {
-    expect(updateMessage(null, now)).toBeNull()
-    expect(updateMessage({ ...update, behind: 0 }, now)).toBeNull()
-    expect(updateMessage(update, now)).toBe(
-      'update available: 3 new changes on canary, newest "feat: a new filter" 2 hr. ago. to update: git pull, then restart.',
-    )
-    expect(updateMessage({ ...update, behind: 1, pulled: true }, now)).toBe(
-      'update available: 1 new change on canary, newest "feat: a new filter" 2 hr. ago. pulled already: restart to pick it up.',
-    )
-  })
-
-  test("it opens with who it is for, in the owner's lowercase", () => {
-    expect(updateMessage({ ...update, behind: 1, live: true }, now, "Ops")).toBe(
-      'ops, update the dashboard now: 1 new change on canary, newest "feat: a new filter"',
-    )
-    expect(updateMessage({ ...update, behind: 0 }, now, "Ops")).toBeNull()
-  })
-
-  test("on the live dashboard it asks for the update now, with nothing about a roll to wait for", () => {
-    const line = updateMessage({ ...update, branch: "live/dashboard", live: true }, now)
-    expect(line).toBe(
-      'update the dashboard now: 3 new changes on canary, newest "feat: a new filter"',
-    )
-    expect(updateMessage({ ...update, behind: 1, branch: "live/dashboard", live: true }, now)).toBe(
-      'update the dashboard now: 1 new change on canary, newest "feat: a new filter"',
-    )
-    expect(line).not.toContain("nothing to do")
   })
 
   test("main and canary pull then restart, a pulled checkout only restarts, and the live dashboard rolls now or next", () => {
