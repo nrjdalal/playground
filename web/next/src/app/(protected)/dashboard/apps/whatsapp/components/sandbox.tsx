@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 
 import { Phone } from "@/app/(protected)/dashboard/apps/whatsapp/components/phone"
+import { PhoneFrame } from "@/app/(protected)/dashboard/apps/whatsapp/components/phone-frame"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -37,84 +38,89 @@ export function Sandbox() {
   })
   if (chat.isPending) {
     return (
-      <div aria-busy="true" className="flex justify-center py-8">
-        <Spinner />
-      </div>
+      <PhoneFrame>
+        <div aria-busy="true" className="flex justify-center py-8">
+          <Spinner />
+        </div>
+      </PhoneFrame>
     )
   }
   if (chat.isError) {
     return (
-      <Alert variant="destructive">
-        <AlertTitle>The sandbox did not start</AlertTitle>
-        <AlertDescription>{chat.error.message}</AlertDescription>
-      </Alert>
+      <PhoneFrame>
+        <Alert variant="destructive" className="rounded-none border-0">
+          <AlertTitle>The sandbox did not start</AlertTitle>
+          <AlertDescription>{chat.error.message}</AlertDescription>
+        </Alert>
+      </PhoneFrame>
     )
   }
   return (
     <>
-      <div className="mx-auto flex w-full max-w-sm items-center justify-between gap-3">
-        <p className="text-muted-foreground text-xs">
-          Made-up cards. Nothing here reaches your phone, your Inbox or an agent.
-        </p>
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={play.isPending}
-          onClick={() => play.mutate({ kind: "open" })}
-        >
-          Start over
-        </Button>
-      </div>
+      <p className="text-muted-foreground text-xs">
+        Made-up cards. Nothing here reaches your phone, your Inbox or an agent.
+      </p>
+      <Button
+        className="justify-self-start"
+        variant="outline"
+        size="sm"
+        disabled={play.isPending}
+        onClick={() => play.mutate({ kind: "open" })}
+      >
+        Start over
+      </Button>
       {/* a fresh deck has the same message ids, so its first line's time tells it from the one before and drops picks not sent */}
-      <Phone
-        key={chat.data.lines[0]?.at}
-        {...bubblesOf(chat.data.lines)}
-        status="Sandbox, made-up cards"
-        onQuote={setQuote}
-        onVote={(of, values) => play.mutate({ kind: "vote", of, values })}
-        footer={
-          <form
-            className="text-foreground flex flex-col gap-2"
-            onSubmit={(event) => {
-              event.preventDefault()
-              if (!text.trim() || play.isPending) return
-              play.mutate({ kind: "reply", text, ...(quote && { quote: quote.id }) })
-            }}
-          >
-            {quote ? (
-              <div className="bg-muted text-muted-foreground flex items-center gap-2 rounded px-2 py-1 text-xs">
-                <span className="flex-1 truncate">{previewOf(quote)}</span>
+      <PhoneFrame>
+        <Phone
+          key={chat.data.lines[0]?.at}
+          {...bubblesOf(chat.data.lines)}
+          status="Sandbox, made-up cards"
+          onQuote={setQuote}
+          onVote={(of, values) => play.mutate({ kind: "vote", of, values })}
+          footer={
+            <form
+              className="text-foreground flex flex-col gap-2"
+              onSubmit={(event) => {
+                event.preventDefault()
+                if (!text.trim() || play.isPending) return
+                play.mutate({ kind: "reply", text, ...(quote && { quote: quote.id }) })
+              }}
+            >
+              {quote ? (
+                <div className="bg-muted text-muted-foreground flex items-center gap-2 rounded px-2 py-1 text-xs">
+                  <span className="flex-1 truncate">{previewOf(quote)}</span>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label="Stop quoting"
+                    onClick={() => setQuote(null)}
+                  >
+                    <RiCloseLine />
+                  </Button>
+                </div>
+              ) : null}
+              <div className="flex items-center gap-2">
+                <Input
+                  aria-label="Reply in the sandbox"
+                  placeholder="Reply, such as 1 #i1"
+                  maxLength={2000}
+                  value={text}
+                  onChange={(event) => setText(event.target.value)}
+                />
                 <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  aria-label="Stop quoting"
-                  onClick={() => setQuote(null)}
+                  type="submit"
+                  size="icon"
+                  aria-label="Send in the sandbox"
+                  disabled={!text.trim() || play.isPending}
                 >
-                  <RiCloseLine />
+                  <RiSendPlaneLine />
                 </Button>
               </div>
-            ) : null}
-            <div className="flex items-center gap-2">
-              <Input
-                aria-label="Reply in the sandbox"
-                placeholder="Reply, such as 1 #i1"
-                maxLength={2000}
-                value={text}
-                onChange={(event) => setText(event.target.value)}
-              />
-              <Button
-                type="submit"
-                size="icon"
-                aria-label="Send in the sandbox"
-                disabled={!text.trim() || play.isPending}
-              >
-                <RiSendPlaneLine />
-              </Button>
-            </div>
-          </form>
-        }
-      />
+            </form>
+          }
+        />
+      </PhoneFrame>
     </>
   )
 }

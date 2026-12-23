@@ -1,9 +1,10 @@
 "use client"
 
 import { useQuery } from "@tanstack/react-query"
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 
 import { Phone } from "@/app/(protected)/dashboard/apps/whatsapp/components/phone"
+import { PhoneFrame } from "@/app/(protected)/dashboard/apps/whatsapp/components/phone-frame"
 import { Sandbox } from "@/app/(protected)/dashboard/apps/whatsapp/components/sandbox"
 import { useDashboard } from "@/components/dashboard/dashboard"
 import { OwnerOnly } from "@/components/dashboard/owner-only"
@@ -24,38 +25,71 @@ function Chat() {
   })
   if (chat.isPending) {
     return (
-      <div aria-busy="true" className="flex justify-center py-8">
-        <Spinner />
-      </div>
+      <PhoneFrame>
+        <div aria-busy="true" className="flex justify-center py-8">
+          <Spinner />
+        </div>
+      </PhoneFrame>
     )
   }
   if (chat.isError) {
     return (
-      <Alert variant="destructive">
-        <AlertTitle>The chat did not load</AlertTitle>
-        <AlertDescription>{chat.error.message}</AlertDescription>
-      </Alert>
+      <PhoneFrame>
+        <Alert variant="destructive" className="rounded-none border-0">
+          <AlertTitle>The chat did not load</AlertTitle>
+          <AlertDescription>{chat.error.message}</AlertDescription>
+        </Alert>
+      </PhoneFrame>
     )
   }
   return (
-    <Phone
-      {...bubblesOf(chat.data.lines)}
-      status="Live, read-only"
-      footer="Read-only: answer from your phone."
-    />
+    <PhoneFrame>
+      <Phone
+        {...bubblesOf(chat.data.lines)}
+        status="Live, read-only"
+        footer="Read-only: answer from your phone."
+      />
+    </PhoneFrame>
   )
 }
 
 const MODES = { live: "Live", sandbox: "Sandbox" } as const
 
-// Live, the chat between ops-wa and your number, read-only, or the sandbox, one picked at a time, so only the one that shows is read.
+// How many pixels at the page box's bottom a phone's keyboard covers, read from the visual viewport, since iOS shrinks neither the window nor dvh for it; a pinch zoom shrinks that viewport too and covers nothing.
+function useCovered() {
+  const ref = useRef<HTMLDivElement>(null)
+  const [covered, setCovered] = useState(0)
+  useEffect(() => {
+    const seen = window.visualViewport
+    const page = ref.current?.parentElement
+    if (!seen || !page) return
+    const read = () => {
+      const end = page.getBoundingClientRect().bottom
+      setCovered(seen.scale > 1 ? 0 : Math.max(0, Math.round(end - seen.offsetTop - seen.height)))
+    }
+    read()
+    seen.addEventListener("resize", read)
+    seen.addEventListener("scroll", read)
+    return () => {
+      seen.removeEventListener("resize", read)
+      seen.removeEventListener("scroll", read)
+    }
+  }, [])
+  return { covered, ref }
+}
+
+// Live, the chat between ops-wa and your number, read-only, or the sandbox, one picked at a time, so only the one that shows is read. The controls stand on the phone's left in a pane wide enough for both, and in one row above it in a narrower one.
 function Modes() {
   const [mode, setMode] = useState<keyof typeof MODES>("live")
+  const { covered, ref } = useCovered()
   return (
-    <div className="flex flex-col gap-4">
+    <div
+      ref={ref}
+      style={{ marginBottom: covered }}
+      className="grid min-h-0 flex-1 grid-cols-[auto_minmax(0,1fr)_auto] grid-rows-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-4 @md/whatsapp:grid-cols-[clamp(9rem,30cqw,16rem)_minmax(0,1fr)] @md/whatsapp:grid-rows-[auto_auto_minmax(0,1fr)] @md/whatsapp:items-start @md/whatsapp:gap-x-6"
+    >
       <ToggleGroup
         aria-label="Which chat shows"
-        className="mx-auto"
         variant="outline"
         value={[mode]}
         onValueChange={(value) => {
