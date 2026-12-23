@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { existsSync, readdirSync, statSync } from "node:fs"
+import { appendFileSync, existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -8,7 +8,7 @@ import { makeScratch, removeScratch } from "@packages/safe-delete"
 import type { Result, Who } from "@packages/settings"
 
 // Relative, not @/: the routes' types bring this file into web/next's type check, under its own @/ paths.
-import { readsLive } from "../dashboard/fixture"
+import { readsLive, running } from "../dashboard/fixture"
 import { type AccountRow, addAccount, refusalOf } from "../store/accounts"
 
 // Settings > Accounts' guided Add for Claude: `claude setup-token` runs here in Bun's own pty (script cannot take Bun's piped stdin, which is a socket), with BROWSER pointed at true so it never opens the default browser, which holds the owner's own sign-in; the link it prints goes to the page, which opens it in a new window on a fresh throwaway profile, on a Mac or on Linux, the code the page takes goes to its stdin, and the token it prints goes to the Keychain under the email once the account it names is that email. One sign-in runs at a time, in memory; nothing it prints is logged or answered but the link.
@@ -18,32 +18,32 @@ export type Browser = {
   name: "Brave" | "Chrome" | "Chromium" | "Edge" | "Firefox" | "Helium"
 }
 
-// Each browser that opens a link on a fresh profile, in the order one is picked: on a Mac by its app under /Applications when mac is set, on Linux by the first of its commands on PATH; Safari takes no profile from its argv, so a Mac with Safari alone gets the link to copy.
+// Each browser that opens a link on a fresh profile, in the order one is picked: on a Mac by its app's own executable under /Applications, which mac names, on Linux by the first of its commands on PATH; Safari takes no profile from its argv, so a Mac with Safari alone gets the link to copy.
 const BROWSERS = [
-  { app: "Helium", commands: ["helium"], engine: "chromium", mac: false, name: "Helium" },
+  { app: "Helium", commands: ["helium"], engine: "chromium", mac: null, name: "Helium" },
   {
     app: "Google Chrome",
     commands: ["google-chrome", "google-chrome-stable"],
     engine: "chromium",
-    mac: true,
+    mac: "Google Chrome",
     name: "Chrome",
   },
   {
     app: "Chromium",
     commands: ["chromium", "chromium-browser"],
     engine: "chromium",
-    mac: false,
+    mac: null,
     name: "Chromium",
   },
-  { app: "Brave Browser", commands: [], engine: "chromium", mac: true, name: "Brave" },
-  { app: "Microsoft Edge", commands: [], engine: "chromium", mac: true, name: "Edge" },
-  { app: "Firefox", commands: ["firefox"], engine: "firefox", mac: true, name: "Firefox" },
+  { app: "Brave Browser", commands: [], engine: "chromium", mac: "Brave Browser", name: "Brave" },
+  { app: "Microsoft Edge", commands: [], engine: "chromium", mac: "Microsoft Edge", name: "Edge" },
+  { app: "Firefox", commands: ["firefox"], engine: "firefox", mac: "firefox", name: "Firefox" },
 ] as const
 
-// A browser found to open the link: on Linux by its command's path, with the display its window goes to.
+// A browser found to open the link by its executable's path, on Linux with the display its window goes to.
 type Found = {
   browser: (typeof BROWSERS)[number]
-  command?: string
+  command: string
   display?: Record<string, string>
 }
 
@@ -52,11 +52,16 @@ const profileFlags = (browser: Found["browser"], profile: string) =>
     ? ["-profile", profile, "-no-remote"]
     : [`--user-data-dir=${profile}`, "--no-first-run"]
 
-// A new window on the profile folder, with its fixed argv as probe.ts's COMMANDS are: the folder and the sign-in's own link are its only values; a Mac goes through open, Linux runs the browser's command itself.
-const freshWindow = (open: string, found: Found, profile: string, url: string) =>
-  found.command
-    ? [found.command, ...profileFlags(found.browser, profile), url]
-    : [open, "-na", found.browser.app, "--args", ...profileFlags(found.browser, profile), url]
+// A new window on the profile folder, with its fixed argv as probe.ts's COMMANDS are: the folder and the sign-in's own link are its only values.
+const freshWindow = (found: Found, profile: string, url: string) => [
+  found.command,
+  ...profileFlags(found.browser, profile),
+  url,
+]
+
+// A profile folder's name carries the pid of the API that made it, and this file in it the pid of each browser opened on it, one a line.
+const PROFILE = "playground-sign-in-"
+const PIDS = "browser-pids"
 
 // Wider than any sign-in link or token, so setup-token's screen never wraps one onto a second line.
 const COLUMNS = 4096
@@ -80,7 +85,6 @@ type Deps = {
   data?: string
   env?: Record<string, string | undefined>
   expiryMs?: number
-  open?: string
   platform?: NodeJS.Platform
   profiles?: string
   runtime?: string
@@ -89,6 +93,8 @@ type Deps = {
 }
 
 type SignIn = {
+  // each browser opened on the profile, held so that end stops these and no other
+  browsers: Bun.Subprocess[]
   email: string
   ended: boolean
   id: string
@@ -142,10 +148,12 @@ const displayOf = (deps: Deps): Record<string, string> | undefined => {
 const browserOf = (deps: Deps): Found | undefined => {
   if ((deps.platform ?? process.platform) !== "linux") {
     const applications = deps.applications ?? "/Applications"
-    const browser = BROWSERS.find(
-      (each) => each.mac && existsSync(join(applications, `${each.app}.app`)),
-    )
-    return browser && { browser }
+    for (const browser of BROWSERS) {
+      if (!browser.mac) continue
+      const command = join(applications, `${browser.app}.app`, "Contents", "MacOS", browser.mac)
+      if (existsSync(command)) return { browser, command }
+    }
+    return undefined
   }
   const display = displayOf(deps)
   if (!display) return undefined
@@ -189,13 +197,47 @@ const argvOf = (claude = which("claude")): string[] | undefined => {
   return claude ? [claude, "setup-token"] : undefined
 }
 
+// Runs a clean-up and logs why a profile stays, its answer or its throw, so neither an ending sign-in nor the API's start fails on one.
+const clean = (run: () => string | null) => {
+  let kept: string | null
+  try {
+    kept = run()
+  } catch (error) {
+    kept = (error as Error).message
+  }
+  if (kept) console.error(`claude-setup: a sign-in's profile stays: ${kept}`)
+}
+
+// Removes each profile a sign-in of an earlier run left, once neither the API that made it nor a browser opened on it runs, so a sign-in another stack has open keeps its own; a folder whose name carries no pid stays, since nothing says whose it is.
+export function clearLeftProfiles(profiles = tmpdir()): void {
+  clean(() => {
+    for (const name of readdirSync(profiles)) {
+      const api = name.startsWith(PROFILE) && name.slice(PROFILE.length).match(/^(\d+)-/)?.[1]
+      if (!api) continue
+      const profile = join(profiles, name)
+      const pids = join(profile, PIDS)
+      clean(() => {
+        const browsers = existsSync(pids) ? readFileSync(pids, "utf8").trim().split("\n") : []
+        const held = [api, ...browsers].some((pid) => running(Number(pid)))
+        return held ? null : removeScratch(profile, profiles)
+      })
+    }
+    return null
+  })
+}
+
 const end = (signIn: SignIn | undefined) => {
   if (!signIn || signIn.ended) return
   signIn.ended = true
   clearTimeout(signIn.timer)
   signIn.proc.kill()
-  const kept = signIn.profile && removeScratch(signIn.profile, signIn.profiles)
-  if (kept) console.error(`claude-setup: the sign-in's profile stays: ${kept}`)
+  for (const browser of signIn.browsers) browser.kill()
+  // A browser writes to its profile until it has exited.
+  const { profile, profiles } = signIn
+  if (profile)
+    void Promise.all(signIn.browsers.map((browser) => browser.exited)).then(() =>
+      clean(() => removeScratch(profile, profiles)),
+    )
   if (current === signIn) current = undefined
   for (const wake of signIn.wake) wake()
 }
@@ -242,6 +284,7 @@ export async function startSetup(
     },
   })
   const signIn: SignIn = {
+    browsers: [],
     email: input.email,
     ended: false,
     id: randomUUID(),
@@ -341,7 +384,7 @@ export async function submitCode(
   return added.ok ? { ...added, confirmed: named !== null } : added
 }
 
-// Opens the sign-in in progress in a new window on a fresh profile of the first installed browser, a folder deleted when the sign-in ends; a fixture stack opens nothing and names the browser it would have used. A Linux browser stays running as its window, so it starts detached and is not waited on.
+// Opens the sign-in in progress in a new window on a fresh profile of the first installed browser, both gone when the sign-in ends; a fixture stack opens nothing and names the browser it would have used. The browser stays running as its window, so it starts detached and is not waited on.
 export async function openPrivate(
   id: string,
   deps: Deps = {},
@@ -351,19 +394,17 @@ export async function openPrivate(
   const found = browserOf(deps)
   if (!found) return { browser: null, ok: true }
   if (!readsLive()) return { browser: shown(found), ok: true }
-  const open = deps.open ?? which("open") ?? "/usr/bin/open"
   signIn.profiles ??= deps.profiles ?? tmpdir()
-  signIn.profile ??= makeScratch("playground-sign-in-", signIn.profiles)
-  const opened = Bun.spawn(freshWindow(open, found, signIn.profile, signIn.url), {
-    detached: Boolean(found.command),
+  signIn.profile ??= makeScratch(`${PROFILE}${process.pid}-`, signIn.profiles)
+  const opened = Bun.spawn(freshWindow(found, signIn.profile, signIn.url), {
+    detached: true,
     env: { ...(deps.env ?? process.env), ...found.display },
     stderr: "ignore",
     stdin: "ignore",
     stdout: "ignore",
   })
-  if (found.command) {
-    opened.unref()
-    return { browser: shown(found), ok: true }
-  }
-  return { browser: (await opened.exited) === 0 ? shown(found) : null, ok: true }
+  opened.unref()
+  signIn.browsers.push(opened)
+  appendFileSync(join(signIn.profile, PIDS), `${opened.pid}\n`)
+  return { browser: shown(found), ok: true }
 }

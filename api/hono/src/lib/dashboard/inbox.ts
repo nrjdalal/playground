@@ -3310,6 +3310,9 @@ export async function provideSecret(
   }
 }
 
+// What a secret's card calls the store a `keychain` sink writes to: elsewhere than macOS it is a file only the owner can read.
+const KEYCHAIN_MARK = process.platform === "darwin" ? "Keychain" : "Private file"
+
 // A keychain sink's one result: saved, or the writer's first line, which names the refusal and never the value.
 async function saveKeychain(
   item: string,
@@ -3317,13 +3320,13 @@ async function saveKeychain(
   keychain: KeychainSave | undefined,
 ): Promise<SinkResult> {
   if (!keychain)
-    return { environment: "Keychain", exitCode: 1, line: "no Keychain writer on this stack" }
+    return { environment: KEYCHAIN_MARK, exitCode: 1, line: "no Keychain writer on this stack" }
   try {
     await keychain(item, value)
-    return { environment: "Keychain", exitCode: 0, line: "saved" }
+    return { environment: KEYCHAIN_MARK, exitCode: 0, line: "saved" }
   } catch (error) {
     const line = (error instanceof Error ? error.message : "the save failed").split("\n")[0] ?? ""
-    return { environment: "Keychain", exitCode: 1, line: line.split(value).join("…") }
+    return { environment: KEYCHAIN_MARK, exitCode: 1, line: line.split(value).join("…") }
   }
 }
 
@@ -3343,7 +3346,11 @@ export async function revealSecret(
   }
   const value = await read(item.preview.service)
   if (value === null) {
-    return { code: "NOT_FOUND", message: "That Keychain item holds no value", ok: false }
+    return {
+      code: "NOT_FOUND",
+      message: `That ${process.platform === "darwin" ? "Keychain item" : "private file"} holds no value`,
+      ok: false,
+    }
   }
   return { ok: true, value }
 }

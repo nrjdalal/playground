@@ -11334,7 +11334,7 @@ var JOBS = {
   }),
   "ops-tunnel": terminal("ops-tunnel", `${bunJob("ops-tunnel")} --data {data}`, {
     config: { host: "", port: 1355 },
-    description: "Holds an ssh tunnel from this Mac's loopback to the Dashboard on the machine config.host names, and posts its link to the Inbox.",
+    description: `Holds an ssh tunnel from this ${process.platform === "darwin" ? "Mac" : "computer"}'s loopback to the Dashboard on the machine config.host names, and posts its link to the Inbox.`,
     schedule: { always: true }
   }),
   "ops-unstick": terminal("ops-unstick", "python3 -I {checkout}/scripts/ops/unstick/run.py", {
@@ -11457,10 +11457,13 @@ var GLM_MODEL = "glm";
 var LOCAL_MODEL = "local";
 var readPin = (text) => {
   const words = text.trim().split(/\s+/);
-  const port = words.length === 3 && words[1] === "local" && /^\d+$/.test(words[2]) ? Number(words.pop()) : undefined;
-  const [harnessId, backend] = words.length === 1 ? ["claude-code", words[0]] : words;
-  if (words.length > 2)
-    return null;
+  const [harnessId, backend, last] = words.length === 1 ? ["claude-code", words[0]] : words;
+  let port;
+  if (last !== undefined) {
+    if (words.length > 3 || backend !== "local" || !/^\d+$/.test(last))
+      return null;
+    port = Number(last);
+  }
   const harness = HARNESSES.find((h) => h.id === harnessId);
   const found = harness?.backends.find((b) => b === backend);
   return harness && found ? { backend: found, harness: harness.id, ...port !== undefined && { port } } : null;
@@ -11658,7 +11661,7 @@ var prBoardSettings = defineSettings({
   },
   "prBoard.later": {
     default: [],
-    description: "PRs the board lists under later with \uD83D\uDCA4, as owner/name#number, out of the ready line and the ETA lines.",
+    description: "PRs the board marks \uD83D\uDCA4 later, as owner/name#number, out of the ready line and the ETA lines.",
     schema: array(pr)
   },
   "prBoard.manual": {
@@ -11668,7 +11671,7 @@ var prBoardSettings = defineSettings({
   },
   "prBoard.never": {
     default: [],
-    description: "PRs the board lists under do not merge with \uD83D\uDEAB, as owner/name#number, out of the ready line and the ETA lines.",
+    description: "PRs the board marks \uD83D\uDEAB do not merge, as owner/name#number, out of the ready line and the ETA lines.",
     schema: array(pr)
   },
   "prBoard.order": {
@@ -12764,12 +12767,12 @@ function judgeCurl(args, factory) {
   const call = unread ? "curl call, whose method it cannot read," : `curl ${method} call`;
   const globs = !has("-g", "--globoff");
   for (const url of curlUrls(flags, positionals)) {
-    const host = /^(?:https?:\/\/)?(?:[^/@]*@)?api\.github\.com\.?(?::\d+)?(.*)$/i.exec(url.value);
+    const host = /^(?:https?:\/\/)?(?:[^/@]*@)?api\.github\.com\.?(?::\d*)?(.*)$/i.exec(url.value);
     if (!host)
       continue;
     const raw = host[1] ?? "";
     const rest = /^[^/?#]*/.exec(raw)[0];
-    if (rest && !marked(rest))
+    if (rest && !marked(rest) && !(globs && /^[{[]/.test(rest)))
       continue;
     const glob = globs && /[{}[\]]/.test(raw);
     if (marked(raw) || glob)
@@ -16317,6 +16320,8 @@ import { basename as basename6, dirname as dirname6, isAbsolute as isAbsolute6, 
 
 // packages/scripts/src/local-model/state.ts
 var PORTS = [8000, 8001];
+var TUNNEL_OFFSET = 1e4;
+var TUNNEL_PORTS = PORTS.map((port) => port + TUNNEL_OFFSET);
 
 // scripts/hooks/no-headless-login.ts
 import { basename as basename5, join as join15 } from "path";
@@ -16494,7 +16499,7 @@ async function onGlm(raw, environment = process.env) {
   if (/(?:^|\/\/|\.)api\.z\.ai(?:[:/]|$)/.test(base))
     return true;
   const local = /^https?:\/\/(?:127\.0\.0\.1|localhost):(\d+)(?:\/|$)/.exec(base)?.[1];
-  if (local && [...PORTS, ...PORTS.map((port) => port + 1e4)].includes(Number(local)))
+  if (local && [...PORTS, ...TUNNEL_PORTS].includes(Number(local)))
     return true;
   const id = sessionOf(raw);
   if (typeof id !== "string")

@@ -295,6 +295,69 @@ describe("codeLinkParts", () => {
     ])
   })
 
+  test("two anchors on one line that share a key each keep their own link, from their own place to the next anchor", () => {
+    const page = (row: string) => `https://example.com/${row}`
+    const own = (row: string) => new Map([["\u{1F7E8}", page(row)]])
+    // the map's order is not the line's, so the place on the line decides
+    const scoped = new Map([
+      ["#102", own("102")],
+      ["#101", own("101")],
+    ])
+    expect(codeLinkParts("\u{1F7E8} #101 \u{1F7E8} | #102 \u{1F7E8}", new Map(), scoped)).toEqual([
+      { href: page("101"), text: "\u{1F7E8}" },
+      " #101 ",
+      { href: page("101"), text: "\u{1F7E8}" },
+      " | #102 ",
+      { href: page("102"), text: "\u{1F7E8}" },
+    ])
+  })
+
+  test("an anchor inside a row's own linked title starts no part, so that row's links run on past it", () => {
+    const page = (row: string) => `https://example.com/${row}`
+    const scoped = new Map([
+      ["#101", new Map([["\u{1F7E8}", page("101")]])],
+      [
+        "#102",
+        new Map([
+          ["revert #101", page("revert")],
+          ["\u{1F7E8}", page("102")],
+        ]),
+      ],
+    ])
+    expect(codeLinkParts("#102 revert #101 \u{1F7E8} | #101 \u{1F7E8}", new Map(), scoped)).toEqual(
+      [
+        "#102 ",
+        { href: page("revert"), text: "revert #101" },
+        " ",
+        { href: page("102"), text: "\u{1F7E8}" },
+        " | #101 ",
+        { href: page("101"), text: "\u{1F7E8}" },
+      ],
+    )
+  })
+
+  test("a text that belongs to one anchor stays plain in the other's part, a card-wide link and an Inbox ref link in both", () => {
+    const scoped = new Map([
+      ["#101", new Map([["fix the export", "https://example.com/101"]])],
+      ["#102", new Map([["add a flag", "https://example.com/102"]])],
+    ])
+    const flat = new Map([["docs", "https://example.com/docs"]])
+    expect(
+      codeLinkParts("#101 add a flag docs #i4 #102 add a flag docs #i4", flat, scoped),
+    ).toEqual([
+      "#101 add a flag ",
+      { href: "https://example.com/docs", text: "docs" },
+      " ",
+      { ref: 4, text: "#i4" },
+      " #102 ",
+      { href: "https://example.com/102", text: "add a flag" },
+      " ",
+      { href: "https://example.com/docs", text: "docs" },
+      " ",
+      { ref: 4, text: "#i4" },
+    ])
+  })
+
   test("a black square is a blank, kept as written, with its emoji presentation mark", () => {
     expect(codeLinkParts("\u2B1B Name  \u2B1B\uFE0F", new Map())).toEqual([
       { blank: "\u2B1B" },

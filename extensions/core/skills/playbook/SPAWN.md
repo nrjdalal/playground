@@ -248,7 +248,7 @@ The 98% switch to GLM is retired by his decision on Inbox #i827: the account rot
 ## --backend local
 
 `--backend local` runs the session on this machine's local model (K) through Claude Code, on the loopback port its `models/state.json` names (8001 when it names a server there alone, else 8000), under GLM's limits: a lead picks it for the small, bounded build tasks **glm** makes it the default for.
-`--server <port>` runs it on the peer's model instead, through `ops-model-tunnel`'s loopback port, 18000 or 18001 (`TUNNEL_PORTS` in `packages/scripts/src/spawn/local-cap.ts`, each of `PORTS` at 10000 more); spawn.sh refuses any other port before any read, and `--server` without `--backend local`.
+`--server <port>` runs it on the peer's model instead, through `ops-model-tunnel`'s loopback port, 18000 or 18001 (`TUNNEL_PORTS` in `packages/scripts/src/local-model/state.ts`, each of `PORTS` at 10000 more); spawn.sh refuses any other port before any read, and `--server` without `--backend local`.
 While an eval night or a started `model-eval serve` holds the peer's model through an exclusive `model:<peer>:<port>` lease in the lease table (`bun run leases take`), a start on a tunnel port falls back to this machine's own model with one line naming the holder and its `until`,
 and a tunnel session holds a shared lease on that server from its start to `spawn.sh close`,
 and a resume falls back the same way while keeping its pin for after the night ([scripts/README.md](../../../../scripts/README.md#spawnsh)).
@@ -278,7 +278,8 @@ When herdr refuses a placement, spawn.sh quotes herdr's own error in its refusal
 It labels the session's pane with its name, and that label is where the session is found, so the session's roster entry records no `workspace` or `surface`.
 The Dashboard lists it by name, for any session to read; `herdr pane list` shows the labels only when run in a pane on the playground server, since from a pane on another server herdr's reads reach that server's socket.
 It waits for Claude's REPL with `pane wait-output`, and answers the folder trust and MCP picker for you (the picker by enabling its servers, when `~/.mcp.json` alone defines them) only under the code root (`paths.codeRoot`, else the folder that holds the main checkout) and `~/<org>` for each org `ext.links` guards;
-anywhere else the session waits at the prompt for the owner, and spawn.sh says so.
+anywhere else, and at a trust prompt whose warning says that the folder's config runs commands (hooks, a credential helper, a `headersHelper`, or an MCP server that `~/.mcp.json` does not define or that Claude Code could not check) or is one spawn.sh does not know, the session waits at the prompt for the owner, and spawn.sh says so.
+It presses Enter on the trust prompt only once `Yes, I trust` is marked; when the prompt drops its keys, spawn.sh names the marked row, and you close that session and start it again.
 In the main checkout and its worktrees it answers no folder trust prompt: it refuses a Claude start there until Claude Code's config holds the owner's yes for the checkout, which install.sh records for the checkout it cloned and first run's **Trust this folder** on Claude Code's card records.
 An `--ssh` probe skips that check, since its claude runs on the other machine and reads that machine's config.
 Every start and resume records its runtime, herdr, in `~/.playground/runtimes/<name>`, rewriting whatever word an older pin held.

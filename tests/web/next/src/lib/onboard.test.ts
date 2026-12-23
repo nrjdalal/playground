@@ -63,8 +63,17 @@ const settings: Check = {
 describe("checksOf", () => {
   test("reads the checks in the API's order with the done mark", () => {
     const checks = [docker, database, git, portless, settings]
-    expect(checksOf({ data: { checks, done: false } })).toEqual({ checks, done: false })
-    expect(checksOf({ data: { checks: [], done: true } })).toEqual({ checks: [], done: true })
+    expect(checksOf({ data: { checks, done: false } })).toEqual({
+      checks,
+      computer: "computer",
+      done: false,
+    })
+    expect(checksOf({ data: { checks: [], done: true } })).toEqual({
+      checks: [],
+      computer: "computer",
+      done: true,
+    })
+    expect(checksOf({ data: { checks: [], done: true, platform: "darwin" } })?.computer).toBe("Mac")
   })
 
   test("is undefined for a body that does not read as the contract's", () => {

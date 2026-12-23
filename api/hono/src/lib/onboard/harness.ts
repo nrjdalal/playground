@@ -74,8 +74,7 @@ export const HARNESS_COMMANDS = {
 } as const
 
 // What a Codex start says on the live data folder, which spawn.sh refuses until a later phase lifts it.
-export const CODEX_LIVE_REFUSAL =
-  "Codex can start Alpha only on a test copy of Playground for now, not on this Mac's own sessions. A later update turns this on."
+export const CODEX_LIVE_REFUSAL = `Codex can start Alpha only on a test copy of Playground for now, not on this ${process.platform === "darwin" ? "Mac" : "computer"}'s own sessions. A later update turns this on.`
 
 const versionOf = (stdout: string): string | null => /\d+\.\d+(?:\.\d+)?/.exec(stdout)?.[0] ?? null
 

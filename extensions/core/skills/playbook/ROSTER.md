@@ -51,7 +51,7 @@ Run each row as `bun <main checkout>/scripts/roster.ts <row>` (`$PLAYGROUND_REPO
 - `status` takes one word from `scripts/roster-statuses.json`: a `live` word while the session runs, a `finished` one once it stops, which ops-report reads so it never calls a finished session down.
   Progress text goes through `report <name> "<text>"` as `lastReport`: `set`, `report` and `assign` refuse any other `status`, naming `report`, and a row already holding text keeps it until its next `status=`.
 - `hold` names what a parked row waits on, which `playground sweep` reads to tell its lead once it closes:
-  `#<n>` (an issue or PR of the factory's repo), `#i<n>` (an Inbox item), `<owner>/<repo>#<n>` or a PR or issue URL (stored as `<owner>/<repo>#<n>`, read in that repo),
+  `#<n>` (an issue or PR of the repo the row's `pr` or `repo` names, else the factory's), `#i<n>` (an Inbox item), `<owner>/<repo>#<n>` or a PR or issue URL (stored as `<owner>/<repo>#<n>`, read in that repo),
   or `d-<n>` (a decision, for a wait on no item, such as a lane turn or a load hold, which never closes, so its row is caught by its passed ETA alone).
   `set`, `report` and `assign` refuse any other value, and refuse a call that parks a row, or clears a parked row's `hold`, unless the row ends it holding one, naming the forms; a call that moves a row off `parked` drops its `hold`.
   A call that names a non-empty `hold` on a row it leaves off `parked` is refused, naming `status=parked`.
