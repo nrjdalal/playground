@@ -141,6 +141,21 @@ describe("a waiter ends with the session that started it (PG-4194)", () => {
       }
     }, 20_000)
 
+  test("one whose shell ends while the session stays takes no line, since nobody reads it", async () => {
+    const waiter = await start(
+      "shell-gone",
+      (c) => `${c} & until [ -e "$PLAYGROUND_DATA_DIR/go" ]; do sleep 0.1; done`,
+    )
+    try {
+      writeFileSync(join(waiter.data, "go"), "")
+      expect(await waiter.gone()).toBe(true)
+      expect(readFileSync(waiter.out, "utf8")).toBe("")
+    } finally {
+      await waiter.stop()
+      await waiter.end()
+    }
+  }, 20_000)
+
   test("one whose session stays waits on, and prints the next line", async () => {
     const waiter = await start("stays", (c) => `${c}; true`)
     try {
