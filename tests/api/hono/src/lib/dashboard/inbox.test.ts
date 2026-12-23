@@ -6583,7 +6583,7 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
       const posted = await post(decision(REVEAL))
       expect(await store.revealSecret(db, posted.id, async () => null)).toEqual({
         code: "NOT_FOUND",
-        message: "That Keychain item holds no value",
+        message: `That ${process.platform === "darwin" ? "Keychain item" : "private file"} holds no value`,
         ok: false,
       })
     })

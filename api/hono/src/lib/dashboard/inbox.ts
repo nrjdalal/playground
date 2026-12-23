@@ -3332,7 +3332,11 @@ export async function revealSecret(
   }
   const value = await read(item.preview.service)
   if (value === null) {
-    return { code: "NOT_FOUND", message: "That Keychain item holds no value", ok: false }
+    return {
+      code: "NOT_FOUND",
+      message: `That ${process.platform === "darwin" ? "Keychain item" : "private file"} holds no value`,
+      ok: false,
+    }
   }
   return { ok: true, value }
 }

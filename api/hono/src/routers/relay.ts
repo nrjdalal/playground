@@ -101,7 +101,7 @@ export function relayRouter({
       "/pair",
       describeRoute({
         description:
-          "Sends the owner's browser's public key, with its box key and the key's signature over it, to the owner's computer as a pair request, which the owner approves on that computer's own Settings; the Mac answers with the key's fingerprint, and pairs nothing until then",
+          "Sends the owner's browser's public key, with its box key and the key's signature over it, to the owner's computer as a pair request, which the owner approves on that computer's own Settings; it answers with the key's fingerprint, and pairs nothing until then",
         responses: {
           202: { description: "The Mac holds the request, with the key's fingerprint" },
           ...authErrorResponses,

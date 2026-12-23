@@ -204,7 +204,7 @@ const PLANS: Record<
       detached: true,
       label: "Setting up the web address",
       ms: 5 * MINUTE,
-      ...(os === "linux"
+      ...(os !== "darwin"
         ? {
             // pkexec's own codes: 126 when the owner closes its window, 127 when no window could ask
             exits: {
