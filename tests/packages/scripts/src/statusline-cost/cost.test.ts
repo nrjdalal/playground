@@ -90,6 +90,13 @@ describe("the status line's retail $", () => {
     expect(usd("claude-opus-5-6", { ...none, cacheRead: 1e6 }, false)).toBeCloseTo(0.2)
   })
 
+  test("prices Sonnet 5.6 as Sonnet 5.5", () => {
+    const none = { cacheRead: 0, input: 0, output: 0, write1h: 0, write5m: 0 }
+    expect(usd("claude-sonnet-5-6", { ...none, input: 1e6 }, false)).toBe(2)
+    expect(usd("claude-sonnet-5-6", { ...none, output: 1e6 }, false)).toBe(10)
+    expect(usd("claude-sonnet-5-6", { ...none, cacheRead: 1e6 }, false)).toBeCloseTo(0.1)
+  })
+
   test("a message in two files counts once, by its id and request id", () => {
     const root = projects()
     const one = line({ at: "2026-11-05T10:00:00Z", id: "msg_a", output: M })

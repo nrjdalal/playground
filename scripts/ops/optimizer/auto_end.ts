@@ -35,6 +35,7 @@ import {
   type CollectInput,
   collect,
   liveInput,
+  onNextBranch,
   type Row,
   sessionPrs,
   workerOf,
@@ -192,7 +193,7 @@ export async function sweep(input: CollectInput, deps: EndDeps): Promise<Line[]>
   return out
 }
 
-// Right after a merge: the PR's worker, reviewer and tester by their roster pr. A worker the roster gave a next task holds no pr of this PR (assign clears it), and a checker whose worker's row names another PR is left to the sweep, which ends it once its own PRs are all merged or closed, so neither is ended here, nor is one with another of its PRs open, as the sweep holds it, nor one whose roster prs list holds a PR or issue not merged or closed. One with no live session has its row ended; a busy one, one quiet under 10 minutes, a worker in `shell` or a worker while capacity.jsonl holds a worker start refused in the last 15 minutes is left to the sweep, which keeps the last.
+// Right after a merge: the PR's worker, reviewer and tester by their roster pr. A worker the roster gave a next task holds no pr of this PR (assign clears it), a live worker whose row names another, unmerged branch stays as in the sweep, and a checker whose worker's row names another PR is left to the sweep, which ends it once its own PRs are all merged or closed, so neither is ended here, nor is one with another of its PRs open, as the sweep holds it, nor one whose roster prs list holds a PR or issue not merged or closed. One with no live session has its row ended; a busy one, one quiet under 10 minutes, a worker in `shell` or a worker while capacity.jsonl holds a worker start refused in the last 15 minutes is left to the sweep, which keeps the last.
 export async function endMerged(
   url: string,
   sha: string,
@@ -227,6 +228,7 @@ export async function endMerged(
     const quiet = (input.now - (d.statusUpdatedAt || d.updatedAt || input.now * 1000) / 1000) / 60
     if (d.status === "busy" || !(quiet >= QUIET_MINUTES)) continue
     if (kind === "worker" && (d.status === "shell" || (await refusing(deps, input.now)))) continue
+    if (kind === "worker" && (await onNextBranch(input, name, pr?.ref))) continue
     const others = (await sessionPrs(input, name, worker, d.sessionId)).filter((u) => u !== url)
     const states = await Promise.all(others.map((u) => input.prState(u)))
     // A failed read (null) holds too, as collect holds on it: a rate limit is no proof a PR closed.

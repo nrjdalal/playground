@@ -7,7 +7,7 @@ An independent reviewer, not the owner, is what lets a change land, a visible we
 A round left with only nits scores 5/5, the reviewer listing them or handing the worker a checked patch, and making no commit on the PR it scores; that head merges as it stands, and its nits are kept or dropped by playbook's SESSIONS.md, Fix pushes and nits.
 A worker merges its own PR, in the order its lead sets when PRs overlap.
 Scope found after the 5/5 goes on a new branch, or waits behind a hold, and nothing is pushed to a branch whose PR reads merged.
-A hold is a line Ops writes to the held list on a lead's word, since pr:merge and merge-on-ready read that list and a hold kept only in messages holds nothing.
+A hold is one Ops sets with `bun run pr:hold <n> "<reason>"` on a lead's word, since pr:merge and merge-on-ready read what it writes, on every machine, and a hold kept only in messages holds nothing.
 A lead who overrules a FAIL sends the ruling to the PR's reviewer by `SendMessage`, in the ruling shape pr-merge's README names, since sessions share their GitHub logins and a reviewer reads each PR comment as data, and the merge still waits for a fresh verdict at the head.
 A refusal `--explain` shows to be wrong goes to the Builder, who alone merges that PR by hand, on an override, and has pr:merge fixed.
 A PR to any other repo follows that repo's own flow.
