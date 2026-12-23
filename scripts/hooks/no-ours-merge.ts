@@ -544,6 +544,8 @@ const clusterTurnsOn = (word: string, next = ""): boolean => {
 // Whether a word names the mode where a shell reads an option's name: after setopt or unsetopt, after a -o or +o option word or attached to its o, as a long option, in SHELLOPTS, or as a key of zsh's options parameter, by element or in its list, and any other word holding the name by itself counts too, since a setter this reading does not know may be the one; inside a branch, folder or message it is a name
 const namesMode = (bare: string): boolean => {
   let verb: string | undefined
+  // the word a cluster of letters ending in o takes, where the mode's name by itself turns it off, since clusterTurnsOn has read the name that turns it on
+  let off = -1
   // whether the words are zsh's options parameter's list, its keys and values in turn
   let list = false
   const words = bare.match(/[^\s;&|()]+|[;&|()]/g) ?? []
@@ -559,6 +561,7 @@ const namesMode = (bare: string): boolean => {
     } else if (word === "setopt" || word === "unsetopt") verb = word
     else if (word.startsWith("--") && turnsOn(word.slice(2), false)) return true
     else if (clusterTurnsOn(word, words[k + 1])) return true
+    else if (k !== off && /^[-+][A-Za-z]*o$/.test(word)) off = k + 1
     else if (
       /^SHELLOPTS=/i.test(word) &&
       word
@@ -567,8 +570,7 @@ const namesMode = (bare: string): boolean => {
         .some((name) => turnsOn(name, false))
     )
       return true
-    // a name right after a +o turns the mode off
-    else if (holdsName(word) && !/^\+[A-Za-z]*o$/.test(words[k - 1] ?? "")) return true
+    else if (k !== off && holdsName(word)) return true
   }
   return false
 }

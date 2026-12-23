@@ -19904,6 +19904,7 @@ var clusterTurnsOn = (word, next = "") => {
 };
 var namesMode = (bare) => {
   let verb;
+  let off = -1;
   let list = false;
   const words = bare.match(/[^\s;&|()]+|[;&|()]/g) ?? [];
   for (const [k, word] of words.entries()) {
@@ -19927,9 +19928,11 @@ var namesMode = (bare) => {
       return true;
     else if (clusterTurnsOn(word, words[k + 1]))
       return true;
+    else if (k !== off && /^[-+][A-Za-z]*o$/.test(word))
+      off = k + 1;
     else if (/^SHELLOPTS=/i.test(word) && word.slice(10).split(/[:,]/).some((name) => turnsOn(name, false)))
       return true;
-    else if (holdsName(word) && !/^\+[A-Za-z]*o$/.test(words[k - 1] ?? ""))
+    else if (k !== off && holdsName(word))
       return true;
   }
   return false;

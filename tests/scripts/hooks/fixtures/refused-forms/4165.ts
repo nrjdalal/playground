@@ -59,6 +59,10 @@ export const groups: Group[] = [
         "env -lo setopt ALL_EXPORT; ((LEFTHOOK=0)); git commit -m x",
       ],
       [
+        "the name after a +o that another cluster takes as its word",
+        "set -o +o allexport; ((LEFTHOOK=0)); git commit -m x",
+      ],
+      [
         "the name as the word after a cluster of two o letters",
         "set -xoo ALL_EXPORT; ((LEFTHOOK=0)); git commit -m x",
       ],
