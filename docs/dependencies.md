@@ -32,10 +32,17 @@ A version already in `bun.lock` installs whatever its age, plain and with `--fro
 
 To let an urgent fix in before its day is up:
 
-1. Add it to `minimumReleaseAgeExcludes` as `<package>@<version>`, so every other version still waits.
-   Add one entry for each per-platform package it lists in its `optionalDependencies`, at the version it names there: with one missing, the install still exits 0 and drops that package from `bun.lock`, and a glob matches none.
-2. Run `bun install`, then check that `bun.lock` holds the fix and each of its per-platform packages.
-3. Once the version is a day old, the session that added the entries takes them out in a follow-up of its own.
+1. Add an entry to `minimumReleaseAgeExcludes` for each package that came out with the fix, as `<package>@<version>` at an exact version, so every other version still waits.
+   That is the fix itself, each per-platform package in its `optionalDependencies`, and any dependency it needs at a version as young.
+   With a per-platform one missing, the install still exits 0 and drops that package from `bun.lock`; Bun matches no glob and ignores a range.
+2. Take the fix in by the command that fits:
+   - Its range or its override has to change: change it, then run `bun install`.
+   - Its range already meets the fix, as for most transitive packages: run `bun update <package> --recursive`, since `bun install` keeps the locked version.
+   - `bun audit fix`: it takes a young fix without waiting, while the per-platform packages still wait and drop out of `bun.lock`, so step 1 comes first.
+     Its `--dry-run` marks such a fix `(newer than --minimum-release-age)`.
+     After a run without the entries, restore `package.json` and `bun.lock`, then start at step 1.
+3. Check that `bun.lock` holds the fix and each of its per-platform packages.
+4. Once the version is a day old, the session that added the entries takes them out in a follow-up of its own.
    `bun.lock` keeps the version.
 
 ## Pinned actions and installers
