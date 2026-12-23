@@ -44,5 +44,9 @@ describe("the machine model use goes to with no --machine (PG-4297)", () => {
       servers: { qwen36: { ...row, container: "local-vllm-qwen36" } },
     })
     expect(await machineFor(data, "qwen36", keeps())).toBe(thisMachine())
+    expect(await machineFor(data, "qwen36", keeps("qwen36", "qwen36"))).toBe(thisMachine())
+    // a swap or the idle stop drops the row with the container, and the name is the peer's again
+    await writeMachineState(data, thisMachine(), { servers: {} })
+    expect(await machineFor(data, "qwen36", keeps())).toBe("")
   })
 })

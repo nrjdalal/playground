@@ -186,6 +186,7 @@ The peer's servers reach this machine through the [`ops-model-tunnel` job](/docs
 The row's container is left blank, so the keep beat and a swap never stop that server.
 The port is 8000 or 8001, and the command refuses a port that another model's row holds.
 `playground model use <name>` on a recorded name goes to this machine unless `--machine` names another or `localModels.peerModel` names that model, and asks that port's `/health` first: a 200 says it already serves, a refused connection starts the model under the command, replacing the row, and anything else changes nothing.
+A model that a swap or the idle stop stopped is no longer remembered here, so name it in `localModels.hereModel` or pass `--machine`.
 
 To copy a model's folder to the other machine, use `rsync -a --copy-unsafe-links` (or `-L`), since a Hugging Face repo's files are links into its shared `hf/hub/blobs/` folder, which a plain `rsync -a` copies as links that point nowhere.
 Then check the copy: `find <dir> -xtype l` prints nothing once every link resolves.
