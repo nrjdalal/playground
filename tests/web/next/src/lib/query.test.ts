@@ -5,6 +5,7 @@ import {
   RATE_LIMITED_MESSAGE,
   RATE_LIMIT_DELAYS_MS,
   isRateLimited,
+  isRefused,
   makeQueryClient,
   queryRetry,
   queryRetryDelay,
@@ -74,6 +75,8 @@ function read(answers: string[]) {
     queryFn: async () => {
       const answer = answers[Math.min(calls++, answers.length - 1)]
       if (answer === "429") throw new Error(RATE_LIMITED_MESSAGE)
+      if (answer === "401") throw Object.assign(new Error("Unauthorized"), { code: "UNAUTHORIZED" })
+      if (answer === "403") throw Object.assign(new Error("Forbidden"), { code: "FORBIDDEN" })
       if (answer === "500") throw new Error("Internal Server Error")
       return answer
     },
@@ -116,6 +119,36 @@ describe("a rate-limited read", () => {
     await advance(7_000)
     expect(observer.getCurrentResult().error).toBeInstanceOf(Error)
     expect(calls()).toBe(4)
+    unsubscribe()
+  })
+})
+
+describe("a refused read", () => {
+  test.each(["401", "403"])(
+    "drops what it held on a %s, at once, until the next good read",
+    async (status) => {
+      const { calls, observer, unsubscribe } = read(["first", status, "second"])
+      await advance(0)
+      expect(observer.getCurrentResult().data).toBe("first")
+      void observer.refetch()
+      await advance(0)
+      expect(calls()).toBe(2)
+      expect(observer.getCurrentResult().data).toBeUndefined()
+      expect(isRefused(observer.getCurrentResult().error)).toBe(true)
+      void observer.refetch()
+      await advance(0)
+      expect(observer.getCurrentResult()).toMatchObject({ data: "second", error: null })
+      unsubscribe()
+    },
+  )
+
+  test("is no other failure: a 500 keeps what the read held", async () => {
+    const { observer, unsubscribe } = read(["first", "500"])
+    await advance(0)
+    void observer.refetch()
+    await advance(7_000)
+    expect(observer.getCurrentResult().error).toBeInstanceOf(Error)
+    expect(observer.getCurrentResult().data).toBe("first")
     unsubscribe()
   })
 })

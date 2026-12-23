@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test"
+import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 
@@ -34,7 +34,13 @@ import {
 import { CHANGE_QUERY_KEY } from "../../../../../../web/next/src/lib/accept-change"
 import { EMPTY_PICKS, readPicks, savePicks } from "../../../../../../web/next/src/lib/ask-picks"
 import { cardDraftKey, readDrafts, saveDraft } from "../../../../../../web/next/src/lib/drafts"
-import { INBOX_QUERY_KEY, SHELF_LABELS, type Shelf } from "../../../../../../web/next/src/lib/inbox"
+import {
+  fetchInbox,
+  INBOX_QUERY_KEY,
+  SHELF_LABELS,
+  type Shelf,
+} from "../../../../../../web/next/src/lib/inbox"
+import { makeQueryClient } from "../../../../../../web/next/src/lib/query"
 import { tipsOf } from "../../tooltips"
 
 // React and React Query resolve from the web app's own packages, which this directory cannot see; the calls the test makes are typed here rather than through a path into node_modules.
@@ -2079,6 +2085,26 @@ describe("the Inbox when a read fails", () => {
     expect(during.replace(new RegExp(`<p[^>]*>${NOTE}</p>`), "")).toBe(before)
     await read(client, good)
     expect(page(client)).toBe(before)
+  })
+
+  test.each([
+    [401, "UNAUTHORIZED", "Unauthorized"],
+    [403, "FORBIDDEN", "Forbidden"],
+  ])("a %i shows the refusal alone", async (status, code, message) => {
+    const client = makeQueryClient() as unknown as Reads
+    ;(client as unknown as { setDefaultOptions: (options: object) => void }).setDefaultOptions({
+      queries: { retryOnMount: false },
+    })
+    await read(client, good)
+    expect(page(client)).toContain(decision.title)
+    const api = spyOn(globalThis, "fetch").mockImplementation((async () =>
+      Response.json({ error: { code, message } }, { status })) as unknown as typeof fetch)
+    await read(client, fetchInbox)
+    api.mockRestore()
+    const html = page(client)
+    expect(html).toContain(message)
+    expect(html).not.toContain(NOTE)
+    expect(html).not.toContain(decision.title)
   })
 
   test("with no good one yet, shows the error alone", async () => {

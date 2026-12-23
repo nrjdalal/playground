@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, mock, spyOn, test } from "bun:test"
 import { join } from "node:path"
 
 import { PlanView } from "../../../../../../web/next/src/app/(protected)/dashboard/apps/plan/components/plan-view"
@@ -25,6 +25,7 @@ import { JOBS_QUERY_KEY } from "../../../../../../web/next/src/lib/jobs"
 import { PLAN_QUERY_KEY } from "../../../../../../web/next/src/lib/plan"
 import { PREVIEWS_QUERY_KEY } from "../../../../../../web/next/src/lib/previews"
 import { PRIVACY_KEYS, privacyQueryKey } from "../../../../../../web/next/src/lib/privacy"
+import { makeQueryClient } from "../../../../../../web/next/src/lib/query"
 import { REPORT_QUERY_KEY } from "../../../../../../web/next/src/lib/report"
 import { TEMPLATE_SETTING_QUERY_KEY } from "../../../../../../web/next/src/lib/templates"
 import { THREADS_QUERY_KEY } from "../../../../../../web/next/src/lib/threads"
@@ -44,14 +45,17 @@ const { NuqsTestingAdapter } = (await import(Bun.resolveSync("nuqs/adapters/test
   NuqsTestingAdapter: unknown
 }
 type Key = readonly unknown[]
+type Query = { fetch: () => Promise<unknown>; setState: (state: object) => void }
 type Client = {
   getQueryCache: () => {
-    build: (client: unknown, options: { queryKey: Key }) => { setState: (state: object) => void }
+    build: (client: unknown, options: { queryKey: Key }) => Query
+    find: (filters: { queryKey: Key }) => Query
   }
+  setDefaultOptions: (options: object) => void
 }
-const { QueryClient, QueryClientProvider } = (await import(
-  Bun.resolveSync("@tanstack/react-query", web)
-)) as { QueryClient: new (options: object) => Client; QueryClientProvider: unknown }
+const { QueryClientProvider } = (await import(Bun.resolveSync("@tanstack/react-query", web))) as {
+  QueryClientProvider: unknown
+}
 
 const NOTE = "Could not refresh. This is the last list that loaded."
 const REFUSED = "the API is away"
@@ -262,14 +266,17 @@ const PAGES: Page[] = [
 ]
 
 // The page with every read landed but the first, whose last try ended as told: it landed, it failed after one that landed, or it has never landed.
-const draw = (
-  { props, reads, view }: Omit<Page, "name">,
+const draw = (page: Omit<Page, "name">, first: "failed" | "good" | "never", state: object = {}) =>
+  html(page, clientOf(page, first, state))
+
+const clientOf = (
+  { reads }: Omit<Page, "name">,
   first: "failed" | "good" | "never",
-  state: object = {},
+  state = {},
 ) => {
-  const { search, ...rest } = { search: "", ...props }
   // a page that mounts on a failed read reads again at once and shows its first load, so this one holds that read back
-  const client = new QueryClient({ defaultOptions: { queries: { retryOnMount: false } } })
+  const client = makeQueryClient() as unknown as Client
+  client.setDefaultOptions({ queries: { retryOnMount: false } })
   for (const [i, [queryKey, data]] of reads.entries()) {
     const fails = i === 0 && first !== "good"
     client
@@ -283,6 +290,11 @@ const draw = (
         ...(i === 0 ? state : {}),
       })
   }
+  return client
+}
+
+const html = ({ props, view }: Omit<Page, "name">, client: Client) => {
+  const { search, ...rest } = { search: "", ...props }
   const board = {
     allowed: true,
     dispatcher: "dispatcher",
@@ -304,6 +316,10 @@ const draw = (
 
 // A page drew its error in place of what it held, so one failed read on its timer emptied it.
 describe("a page whose read fails", () => {
+  afterEach(() => {
+    mock.restore()
+  })
+
   test.each(PAGES.map((page) => [page.name, page] as const))(
     "%s keeps what it holds under one line, which goes at the next good read",
     (_, page) => {
@@ -325,6 +341,28 @@ describe("a page whose read fails", () => {
       expect(never).not.toContain(NOTE)
     },
   )
+
+  // the page's own read runs again, answered as the API answers a person who is signed out or has lost access
+  const refusals = [
+    [401, "UNAUTHORIZED", "Unauthorized"],
+    [403, "FORBIDDEN", "Forbidden"],
+  ] as const
+  test.each(
+    PAGES.flatMap((page) => refusals.map((refusal) => [page.name, ...refusal, page] as const)),
+  )("%s shows a %i alone, with nothing it held", async (_, status, code, message, page) => {
+    const client = clientOf(page, "good")
+    expect(html(page, client)).toContain(page.holds)
+    const api = spyOn(globalThis, "fetch").mockImplementation((async () =>
+      Response.json({ error: { code, message } }, { status })) as unknown as typeof fetch)
+    await expect(
+      client.getQueryCache().find({ queryKey: page.reads[0]![0] }).fetch(),
+    ).rejects.toThrow(message)
+    expect(api).toHaveBeenCalledTimes(1)
+    const refused = html(page, client)
+    expect(refused).toContain(message)
+    expect(refused).not.toContain(NOTE)
+    expect(refused).not.toContain(page.holds)
+  })
 
   test("the WhatsApp numbers form stays, so what is typed in it stays", () => {
     const form = {
