@@ -13,7 +13,7 @@ stand("@/lib/content", { contentSource: () => ({ getPageOr404: () => ({}), tree:
 stand("@/lib/fumadocs", { baseOptions: () => ({}), renderPageContent: () => "the doc" })
 const { default: draw } = await import(process.env.FILE)
 const said = await (async () => draw({ children: "the doc", params: Promise.resolve({}) }))().then(
-  () => "drawn",
+  (drawn) => (JSON.stringify(drawn)?.includes("the doc") ? "the doc" : "no doc"),
   (error) => error.digest ?? error.message,
 )
 console.log("SAID " + said)
@@ -57,7 +57,7 @@ describe("the Console's docs", () => {
     async (file) => {
       expect(await draw(file, null)).toBe("NEXT_HTTP_ERROR_FALLBACK;404")
       expect(await draw(file, "user")).toBe("NEXT_HTTP_ERROR_FALLBACK;404")
-      expect(await draw(file, "member")).toBe("drawn")
+      expect(await draw(file, "member")).toBe("the doc")
     },
   )
 })
