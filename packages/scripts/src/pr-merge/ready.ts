@@ -1,13 +1,13 @@
-// Merge-on-ready: a PR ready before another merges straight away, so each gated PR, in queue order, merges at once through pr:merge when every gate passes, GitHub's checks at its head included, and the call goes on down the list it read until the list or its time budget ends. Each call first writes every read PR's failing gates to gates.json, which the Dashboard's Ready reads.
+// Merge-on-ready: a PR ready before another merges straight away, so each gated PR, in queue order, merges at once through pr:merge when every gate passes, GitHub's checks at its head included, and the call goes on down the list it read until the list or its time budget ends or a no-ready file pauses it. Each call first writes every read PR's failing gates to gates.json, which the Dashboard's Ready reads.
 import { gatesOf, marksReady } from "./gates"
 import { gatesFile, writeGates } from "./gates-file"
-import { gateOptions, prMerge, repoOf, runGh, type Outcome, type Run } from "./merge"
+import { gateOptions, prMerge, repoOf, runGh, trainPaused, type Outcome, type Run } from "./merge"
 import { gatedOf, resolve, type TrainLocal } from "./train"
 import { TYPES_BUDGET_MS } from "./types"
 
 type Merged = { n: number; sha: string; why: string }
 
-// merges: every PR the call merged, in order. merged: the first of them, which a run.py older than merges reads, since the merge train's job runs from the main checkout, behind canary, whose pr:train it calls.
+// merges: every PR the call merged, in order. merged: the first of them, which a run.py older than merges reads, since the job's run.py comes from the main checkout, behind canary, while the pr:train it calls is canary's.
 export type Readied = {
   merged?: Merged
   merges: Merged[]
@@ -55,14 +55,14 @@ export async function mergeReady(
   const unreadable = held.filter(({ why }) => why.startsWith("not gated: facts unreadable"))
   const readied: Readied = { merges: [], refused: [], unreadable }
   for (const { facts: pr, n } of order) {
-    if (readied.merged && Date.now() >= deadline) break
+    if (readied.merged && (Date.now() >= deadline || trainPaused())) break
     const all = gatesOf(pr, options)
     // a draft is marked ready on every other gate, as gatedOf does
     const marked = marksReady(pr, all)
     const failing = all.filter((gate) => !gate.ok && !(marked && gate.name === "ready"))
     if (failing.length > 0) continue
     const why = all.find((gate) => gate.name === "ci")?.detail ?? ""
-    // a read that throws after a merge is that PR's refusal, so the merges before it are still reported
+    // a throw from pr:merge after a merge is listed as that PR's refusal, though its squash may have landed, so the merges before it are still reported
     const outcome = await merge(n, deadline - Date.now()).catch((err: unknown): Outcome => {
       if (!readied.merged) throw err
       return { gates: [], kind: "failed", reason: err instanceof Error ? err.message : String(err) }

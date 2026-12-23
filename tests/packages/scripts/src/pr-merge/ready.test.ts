@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, setSystemTime, test } from "bun:test"
+import { afterAll, afterEach, describe, expect, setSystemTime, test } from "bun:test"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -177,7 +177,11 @@ describe("pr:train ready", () => {
 
   // each pass read every open PR, merged one and read them all again, so 40 green PRs took about 3 hours
   describe("a pass goes on down the list it read", () => {
-    afterAll(() => setSystemTime())
+    const train = join(process.env.PLAYGROUND_DATA_DIR!, "ops", "merge-train")
+    afterEach(() => {
+      setSystemTime()
+      rmSync(train, { force: true, recursive: true })
+    })
     const sha = (n: number) => String(n).repeat(40)
     const merged = (n: number): Outcome => ({ gates: [], kind: "merged", sha: sha(n) })
     const refused = (name: string): Outcome => ({
@@ -232,7 +236,17 @@ describe("pr:train ready", () => {
       expect(readied.merges.map(({ n }) => n)).toEqual([7])
     })
 
-    test("a read that throws after a merge is that PR's refusal, and one before any merge ends the pass", async () => {
+    test("a no-ready file written during a merge starts no other", async () => {
+      const { asked, readied } = await pass((n) => {
+        mkdirSync(train, { recursive: true })
+        writeFileSync(join(train, "no-ready"), "")
+        return merged(n)
+      })
+      expect(asked).toEqual([7])
+      expect(readied.merges.map(({ n }) => n)).toEqual([7])
+    })
+
+    test("a throw from pr:merge after a merge is that PR's refusal, and one before any merge ends the pass", async () => {
       const throwsAt = (at: number) =>
         pass((n) => {
           if (n === at) throw new Error("API rate limit exceeded")

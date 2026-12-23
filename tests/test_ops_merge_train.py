@@ -73,11 +73,11 @@ def run_sync(fake):
 
 class MergeReady(unittest.TestCase):
     def ready_with(self, answer):
-        told, sent = [], []
+        told, sent, self.logged = [], [], []
         saved = {k: ns[k] for k in ("train", "tell_owner", "tell_lead", "log")}
         ns["train"] = lambda *args, timeout=900: answer
         ns["tell_owner"] = lambda n, text: told.append((n, text))
-        ns["tell_lead"], ns["log"] = sent.append, lambda line: None
+        ns["tell_lead"], ns["log"] = sent.append, self.logged.append
         try:
             return ns["merge_ready"](), told, sent
         finally:
@@ -89,6 +89,13 @@ class MergeReady(unittest.TestCase):
         self.assertEqual(detail, "merged on ready: #7 abcdef1, #8 1234567")
         self.assertEqual(told, [(7, "#7: merged on ready as abcdef1"), (8, "#8: merged on ready as 1234567")])
         self.assertEqual(sent, ["merged #7 abcdef1, #8 1234567 (merge-on-ready)"])
+
+    def test_each_refusal_of_a_pass_reaches_the_log(self):
+        # a throw after the pass's first merge exits 0 as a refusal, which train.log once never showed
+        refused = [{"n": 8, "why": "API rate limit exceeded"}]
+        for merges in ([{"n": 7, "sha": "abcdef1234", "why": "2 checks passed"}], []):
+            self.ready_with((0, json.dumps({"merges": merges, "refused": refused}), ""))
+            self.assertIn("merge-on-ready: #8 refused: API rate limit exceeded", self.logged)
 
     def test_nothing_merged_or_a_failed_run_merges_nothing(self):
         self.assertEqual(self.ready_with((0, '{"merges": [], "refused": []}', ""))[0], None)

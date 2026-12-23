@@ -126,9 +126,13 @@ def merge_ready():
         log(f"merge-on-ready: pr:train ready exited {code}: {first_error(err or out)}")
         return None
     try:
-        merges = json.loads(out[out.index("{"):]).get("merges")
+        report = json.loads(out[out.index("{"):])
     except ValueError:
         return None
+    # a throw after a pass's first merge exits 0 as that PR's refusal, so the log is where it shows
+    for r in report.get("refused") or []:
+        log(f"merge-on-ready: #{r['n']} refused: {r['why']}")
+    merges = report.get("merges")
     if not merges:
         return None
     for m in merges:
