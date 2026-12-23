@@ -93,7 +93,7 @@ function judge(
   }
   const flag = read("AGENT_BROWSER_HEADED")
   if (flag === null) return unread("the value of AGENT_BROWSER_HEADED")
-  // agent-browser lowercases the value and never trims it (env_var_is_truthy, cli/src/flags.rs at v0.43.0)
+  // agent-browser lowercases the value and never trims it (env_var_is_truthy, cli/src/flags.rs at v0.45.1)
   if (flag !== undefined && !OFF.has(flag.toLowerCase()))
     return refused(`AGENT_BROWSER_HEADED=${flag}`)
   const extensions = read("AGENT_BROWSER_EXTENSIONS")
@@ -101,7 +101,7 @@ function judge(
   if (flagValues(values, "--extension").length === 0 && !extensions) return
   const args = flagValues(values, "--args").at(-1) ?? read("AGENT_BROWSER_ARGS")
   if (args === null) return unread("the value of AGENT_BROWSER_ARGS")
-  // agent-browser splits at a line break, and at a comma only before spaces or tabs and -- (split_launch_args, cli/src/flags.rs at v0.43.0)
+  // agent-browser splits at a line break, and at a comma only before spaces or tabs and -- (split_launch_args, cli/src/flags.rs at v0.45.1)
   const launch = (args ?? "").split(/\r|\n|,(?=[ \t]*--)/).map((a) => a.trim())
   if (!launch.some((a) => HEADLESS.has(a)))
     return refused('an extension session with no "--headless=new" in its last --args')
