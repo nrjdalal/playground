@@ -24,10 +24,14 @@ const ps = (argv: string[]): string => {
   }
 }
 
+// When pid's process started: its clock ticks since boot on Linux, and on macOS, which has no /proc, ps's own words for it (`Mon Nov 16 07:02:17 2026`); nothing once it has gone.
+export const startOf = (pid: number): string =>
+  ticksOf(pid) ?? ps(["ps", "-o", "lstart=", "-p", String(pid)])
+
 const real = {
   alive,
   rows: () => rowsOf(ps(PS_ROWS)),
-  start: (pid: number) => ticksOf(pid) ?? ps(["ps", "-o", "lstart=", "-p", String(pid)]),
+  start: startOf,
 }
 
 // Reads the session above this process once, and returns the check a wait makes each turn: whether it has ended, its pid gone or passed to a process with another start, or this process handed to a new parent.

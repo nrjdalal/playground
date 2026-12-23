@@ -1,9 +1,12 @@
-import { describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, test } from "bun:test"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 
 import type { Row } from "../../../../../packages/scripts/src/orphan-reapers"
 import {
   sessionAbove,
   sessionEnded,
+  startOf,
 } from "../../../../../packages/scripts/src/playground/session-above"
 
 const SELF = 100
@@ -72,6 +75,21 @@ describe("whether that session has ended (PG-4194)", () => {
     expect(ended()).toBe(true)
   })
 
+  test("on macOS, by ps's own words for the start: the same second is the session, another is not", () => {
+    const rows = () => [
+      { command: "/bin/zsh -c source x", pid: process.ppid, ppid: 7 },
+      { command: "claude --name builder", pid: 7, ppid: 6 },
+      { command: "-zsh", pid: 6, ppid: 5 },
+      { command: "/Applications/Some Terminal.app/Contents/MacOS/x", pid: 5, ppid: 1 },
+      { command: "/sbin/launchd", pid: 1, ppid: 0 },
+    ]
+    let start = "Mon Nov 16 07:02:17 2026"
+    const ended = sessionEnded(io({ rows, start: (pid: number) => (pid === 7 ? start : "") }))
+    expect(ended()).toBe(false)
+    start = "Mon Nov 16 07:02:18 2026"
+    expect(ended()).toBe(true)
+  })
+
   test("no when its start cannot be read, then or now", () => {
     let start = "10"
     const ended = sessionEnded(io({ start: () => start }))
@@ -85,5 +103,23 @@ describe("whether that session has ended (PG-4194)", () => {
   test("yes from the start for a wait already orphaned", () => {
     const rows = () => [{ command: "sh -c x", pid: process.ppid, ppid: 1 }]
     expect(sessionEnded(io({ rows }))()).toBe(true)
+  })
+})
+
+describe("when a process started (PG-4194)", () => {
+  const proc = process.env.PLAYGROUND_PROC
+  afterEach(() => {
+    if (proc === undefined) delete process.env.PLAYGROUND_PROC
+    else process.env.PLAYGROUND_PROC = proc
+  })
+
+  test("is ps's own words where there is no /proc, as on macOS, the same at each read, and nothing for one that has gone", async () => {
+    process.env.PLAYGROUND_PROC = join(tmpdir(), "no-proc-here")
+    const start = startOf(process.pid)
+    expect(start).toMatch(/^[A-Z][a-z]{2} [A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d \d{4}$/)
+    expect(startOf(process.pid)).toBe(start)
+    const gone = Bun.spawn(["true"])
+    await gone.exited
+    expect(startOf(gone.pid)).toBe("")
   })
 })
