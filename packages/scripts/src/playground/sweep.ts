@@ -469,9 +469,9 @@ export async function runSweep(
     }),
   )
   // once one gh read is unreachable the sweep reads gh no more, its unread holds left out, so one line says why in place of a line a hold
-  const read: HoldsRead = wanted.size ? await readHeld([...wanted]) : { states: {} }
-  const holds = read.states
-  let unreachable = read.unreachable
+  const answer: HoldsRead = wanted.size ? await readHeld([...wanted]) : { states: {} }
+  const holds = answer.states
+  let unreachable = answer.unreachable
   let openPrs: OpenPrs | null = null
   if (lead === builderLead && !unreachable) {
     const read = await open()

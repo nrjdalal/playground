@@ -548,6 +548,35 @@ describe("a gh that cannot read", () => {
     ])
   })
 
+  test("a gh that fails after its first repo keeps that repo's states", async () => {
+    const dir = folder()
+    const bin = mkdtempSync(join(root, "bin-"))
+    mkdirSync(join(dir, "ops", "tick"), { recursive: true })
+    writeFileSync(
+      join(bin, "down.json"),
+      JSON.stringify({ at: new Date().toISOString(), ok: false, reason: "gh token invalid" }),
+    )
+    // the first call answers, then leaves a failed gh-auth result, which stops the second
+    writeFileSync(
+      join(bin, "gh"),
+      `#!/bin/sh\ncp "${bin}/down.json" "${dir}/ops/tick/gh-auth.json"\necho '{"data":{"repository":{"h0":{"state":"CLOSED"}}}}'\n`,
+    )
+    chmodSync(join(bin, "gh"), 0o755)
+    const saved = { data: process.env.PLAYGROUND_DATA_DIR, path: process.env.PATH }
+    process.env.PATH = `${bin}:${process.env.PATH}`
+    process.env.PLAYGROUND_DATA_DIR = dir
+    try {
+      expect(await readHolds(dir, "acme/archive")(["#12", "acme-labs/acme-app#13"])).toEqual({
+        states: { "#12": "closed" },
+        unreachable: "gh token invalid",
+      })
+    } finally {
+      process.env.PATH = saved.path
+      if (saved.data === undefined) delete process.env.PLAYGROUND_DATA_DIR
+      else process.env.PLAYGROUND_DATA_DIR = saved.data
+    }
+  })
+
   test("a gh that does not start reads each hold as null", async () => {
     const dir = folder()
     const saved = { data: process.env.PLAYGROUND_DATA_DIR, path: process.env.PATH }
