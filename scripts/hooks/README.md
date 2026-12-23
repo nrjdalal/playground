@@ -1757,7 +1757,8 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
 
 ## no-stash
 
-- Every worktree of a checkout shares one `git stash` list, so a pop can take another worker's entry (the pre-commit's lint-staged runs with `--no-stash`, so a commit adds none): take a before-shot from a separate worktree on `origin/canary`, or commit first.
+- Every worktree of a checkout shares one `git stash` list, so a pop can take another worker's entry: take a before-shot from a separate worktree on `origin/canary`, or commit first.
+  A commit of a partly staged file uses that list too: lefthook puts its own `lefthook auto backup` entry there while the hook runs and drops it by position, so two such commits at once can drop another worker's entry, and lint-staged's `--no-stash` stops lint-staged's entry alone.
   The factory's `scripts/hooks/no-stash.ts` (run on Bash by [guards](#guards), which both settings files register) refuses a stash that could take another worktree's work, and `agent-browser close --all`, which closes every session's browser on the machine.
   It finds git's subcommand past git's own options through `GIT_TAKES` in `scripts/hooks/shell.ts`, as [no-playground-leak](#no-playground-leak) does, so `git --attr-source HEAD stash pop` reads as a stash.
   An array run whole or a glob program word the shared reader marks `unread` (at the top: `unreadRun`) is refused in a call that names `stash`, and `git` written out, in an ANSI-C string, spelled by a brace list or zsh group (`spelledText`) or as a glob that may match it, since it may be any stash; its reason names the way out:
