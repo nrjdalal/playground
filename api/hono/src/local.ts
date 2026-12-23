@@ -9,6 +9,7 @@ import { readPolicyOrDefaults, yardSettings } from "@packages/settings"
 import { describeRoute, openAPIRouteHandler, resolver } from "hono-openapi"
 import { z } from "zod"
 
+import { clearLeftProfiles } from "@/lib/accounts/claude-setup"
 import { apiReference, serveScalarBundle } from "@/lib/api-reference"
 import { baseApp } from "@/lib/base-app"
 import { keepSweeping } from "@/lib/dashboard/attachments"
@@ -299,6 +300,9 @@ keepSweeping()
 
 // The session the dashboard hosts on the Agent SDK, when PLAYGROUND_SDK_PROBE_DIR names its folder.
 startSdkProbe()
+
+// The browser profile of a sign-in a restart cut off goes at the next start, on a stack that reads this machine alone.
+if (readsLive()) clearLeftProfiles()
 
 // A root step's run lives in the process that claimed its card, so each approved one with no result from before this start was lost: it reads failed and its poster is told, on a stack that reads this machine alone.
 if (readsLive()) {
