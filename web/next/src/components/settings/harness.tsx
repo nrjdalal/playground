@@ -5,7 +5,7 @@ import { useEffect, useState } from "react"
 
 import { ConfirmDialog } from "@/components/common/confirm-dialog"
 import { useDashboard } from "@/components/dashboard/dashboard"
-import { LastReadLine } from "@/components/dashboard/last-read-line"
+import { HEADER_GAP, LastReadLine } from "@/components/dashboard/last-read-line"
 import { HarnessCards } from "@/components/first-run/harness-cards"
 import { Button } from "@/components/ui/button"
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
@@ -67,14 +67,12 @@ export function Harness() {
   const failure =
     begin.error?.message ?? (status.data?.state === "failed" ? status.data.reason : null)
   return (
-    <section aria-labelledby="settings-harness" className="flex flex-col gap-2">
+    <section aria-labelledby="settings-harness" className="relative flex flex-col gap-2">
+      {stale && <LastReadLine className={HEADER_GAP} />}
       <div className="flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-baseline gap-2">
-          <h2 id="settings-harness" className="text-muted-foreground text-sm font-medium">
-            Harness
-          </h2>
-          {stale && <LastReadLine className="truncate" />}
-        </div>
+        <h2 id="settings-harness" className="text-muted-foreground text-sm font-medium">
+          Harness
+        </h2>
         <Button
           size="sm"
           disabled={

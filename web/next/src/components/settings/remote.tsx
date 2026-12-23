@@ -6,7 +6,7 @@ import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tan
 import * as React from "react"
 
 import { ConfirmDialog } from "@/components/common/confirm-dialog"
-import { LastReadLine } from "@/components/dashboard/last-read-line"
+import { HEADER_GAP, LastReadLine } from "@/components/dashboard/last-read-line"
 import { Button } from "@/components/ui/button"
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
 import {
@@ -45,13 +45,11 @@ export function Remote() {
     refetchInterval: REMOTE_POLL_MS,
   })
   return (
-    <section aria-labelledby="settings-remote" className="flex flex-col gap-2">
-      <div className="flex min-w-0 items-baseline gap-2">
-        <h2 id="settings-remote" className="text-muted-foreground text-sm font-medium">
-          Remote
-        </h2>
-        {read.isRefetchError && <LastReadLine className="truncate" />}
-      </div>
+    <section aria-labelledby="settings-remote" className="relative flex flex-col gap-2">
+      {read.isRefetchError && <LastReadLine className={HEADER_GAP} />}
+      <h2 id="settings-remote" className="text-muted-foreground text-sm font-medium">
+        Remote
+      </h2>
       {config.hosted ? <PairThisBrowser /> : <MacRemote read={read} />}
     </section>
   )

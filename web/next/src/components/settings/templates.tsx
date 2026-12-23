@@ -7,7 +7,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import * as React from "react"
 
 import { ConfirmDialog } from "@/components/common/confirm-dialog"
-import { LastReadLine } from "@/components/dashboard/last-read-line"
+import { HEADER_GAP, LastReadLine } from "@/components/dashboard/last-read-line"
 import { readLiveChecks } from "@/components/first-run/checks"
 import { Hint } from "@/components/hint"
 import { Button } from "@/components/ui/button"
@@ -182,15 +182,13 @@ export function Templates() {
       ref={section}
       id="templates"
       aria-labelledby="settings-templates"
-      className="flex scroll-mt-4 flex-col gap-2"
+      className="relative flex scroll-mt-4 flex-col gap-2"
     >
+      {setting.isRefetchError && <LastReadLine className={HEADER_GAP} />}
       <div className="flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-baseline gap-2">
-          <h2 id="settings-templates" className="text-muted-foreground text-sm font-medium">
-            Templates
-          </h2>
-          {setting.isRefetchError && <LastReadLine className="truncate" />}
-        </div>
+        <h2 id="settings-templates" className="text-muted-foreground text-sm font-medium">
+          Templates
+        </h2>
         <Button variant="outline" size="sm" disabled={!writable} onClick={() => setEditing({})}>
           Add template
         </Button>

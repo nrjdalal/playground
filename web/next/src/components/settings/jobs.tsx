@@ -4,7 +4,7 @@ import { useForm } from "@tanstack/react-form"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { cn } from "cn"
 
-import { LastReadLine } from "@/components/dashboard/last-read-line"
+import { HEADER_GAP, LastReadLine } from "@/components/dashboard/last-read-line"
 import { SetUpSettings } from "@/components/settings/set-up-settings"
 import { Button } from "@/components/ui/button"
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
@@ -46,13 +46,11 @@ export function Jobs() {
   })
   const { error, stale } = failedOf([login, jobs])
   return (
-    <section aria-labelledby="settings-jobs" className="flex flex-col gap-2">
-      <div className="flex min-w-0 items-baseline gap-2">
-        <h2 id="settings-jobs" className="text-muted-foreground text-sm font-medium">
-          Jobs
-        </h2>
-        {stale && <LastReadLine className="truncate" />}
-      </div>
+    <section aria-labelledby="settings-jobs" className="relative flex flex-col gap-2">
+      {stale && <LastReadLine className={HEADER_GAP} />}
+      <h2 id="settings-jobs" className="text-muted-foreground text-sm font-medium">
+        Jobs
+      </h2>
       {login.data?.login === false ? (
         <SetUpSettings />
       ) : error ? (

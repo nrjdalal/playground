@@ -2,7 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query"
 
-import { LastReadLine } from "@/components/dashboard/last-read-line"
+import { HEADER_GAP, LastReadLine } from "@/components/dashboard/last-read-line"
 import { CheckRow, readLiveChecks } from "@/components/first-run/checks"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
@@ -19,14 +19,12 @@ export function MacChecks() {
   const rows = toFix(data?.checks ?? [])
   if (!rows.length) return null
   return (
-    <section aria-labelledby="settings-mac" className="flex flex-col gap-2">
+    <section aria-labelledby="settings-mac" className="relative flex flex-col gap-2">
+      {isRefetchError && <LastReadLine className={HEADER_GAP} />}
       <div className="flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-baseline gap-2">
-          <h2 id="settings-mac" className="text-muted-foreground text-sm font-medium">
-            {fixTitle(rows.length)}
-          </h2>
-          {isRefetchError && <LastReadLine className="truncate" />}
-        </div>
+        <h2 id="settings-mac" className="text-muted-foreground text-sm font-medium">
+          {fixTitle(rows.length)}
+        </h2>
         <Button variant="outline" size="sm" disabled={isFetching} onClick={() => refetch()}>
           {isFetching && <Spinner />}
           Re-check

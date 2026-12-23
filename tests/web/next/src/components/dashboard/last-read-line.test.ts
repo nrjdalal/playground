@@ -582,6 +582,17 @@ describe("a page whose read fails", () => {
     expect(row).not.toContain(NOTE)
   })
 
+  test("each section of Settings says so in the gap over it, so the line is whole on a phone beside no button", () => {
+    const sections = PAGES.filter((page) => page.name.startsWith("Settings > "))
+    expect(sections.length).toBeGreaterThan(5)
+    for (const page of sections) {
+      const [over, row] = draw(page, "failed").split(/<h2 id="settings-/)
+      expect(over).toContain(NOTE)
+      expect(over!.slice(over!.lastIndexOf("<p"))).toContain(HEADER_GAP)
+      expect(row).not.toContain(NOTE)
+    }
+  })
+
   test("a session's Load older that fails keeps the log and says older lines did not load, not that the log is old", () => {
     const log = PAGES.find((page) => page.name === "a session's log")!
     const html = draw(log, "failed", { fetchMeta: { fetchMore: { direction: "forward" } } })
