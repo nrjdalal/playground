@@ -1,4 +1,15 @@
-import { describe, expect, test } from "bun:test"
+import { afterAll, describe, expect, test } from "bun:test"
+import {
+  closeSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 
 import { check } from "../../../scripts/hooks/no-headed-browser"
 
@@ -237,5 +248,116 @@ describe("no-headed-browser", () => {
       await check(JSON.stringify({ tool_input: { file_path: "/x" }, tool_name: "Read" })),
     ).toBeUndefined()
     expect(await check("not json")).toBeUndefined()
+  })
+})
+
+describe("a URL read from a file", () => {
+  const dir = mkdtempSync(join(tmpdir(), "no-headed-browser-"))
+  afterAll(() => rmSync(dir, { force: true, recursive: true }))
+  const file = (name: string, text: string) => {
+    writeFileSync(join(dir, name), text)
+    return join(dir, name)
+  }
+  const url = file("url", "https://example.com/a?b=c\n")
+  const flag = file("headed", "--headed\n")
+  const open = `agent-browser open "$(cat ${url})"`
+  const link = (name: string, target: string) => {
+    symlinkSync(target, join(dir, name))
+    return join(dir, name)
+  }
+  mkdirSync(join(dir, "folder"))
+  const fd = openSync(url, "r")
+  afterAll(() => closeSync(fd))
+
+  test.each([
+    ["quoted", `agent-browser open "$(cat ${url})"`],
+    ["behind a session", `agent-browser --session me open "$(cat ${url})"`],
+    ["in a slot", `~/.playground/ops/run-slot.sh me -- agent-browser open "$(cat ${url})"`],
+    [
+      "in a slot, behind a session",
+      `~/.playground/ops/run-slot.sh me -- agent-browser --session me open "$(cat ${url})"`,
+    ],
+    ["with a line break after it", `agent-browser open "$(cat ${url})"\n`],
+  ])("opens when the file holds one URL on one line: %s", async (_name, command) => {
+    expect(await bash(command)).toBeUndefined()
+  })
+
+  test.each([
+    ["a flag", `agent-browser open "$(cat ${file("flag", "--headed\n")})"`],
+    ["two lines", `agent-browser open "$(cat ${file("two", "https://example.com\n--headed\n")})"`],
+    ["two words", `agent-browser open $(cat ${file("words", "https://example.com --headed")})`],
+    ["another scheme", `agent-browser open "$(cat ${file("scheme", "file:///etc/hosts")})"`],
+    ["no file", `agent-browser open "$(cat ${dir}/missing)"`],
+    ["a relative path", 'agent-browser open "$(cat url)"'],
+    ["a path under /proc", `agent-browser open "$(cat /proc/self/root${url})"`],
+    ["a path under /dev", `agent-browser open "$(cat /dev/fd/${fd})"`],
+    [
+      "a link to one under /proc",
+      `agent-browser open "$(cat ${link("root", "/proc/self/root")}${url})"`,
+    ],
+    ["a link to one under /dev", `agent-browser open "$(cat ${link("fd", "/dev/fd")}/${fd})"`],
+    ["a link to a file", `agent-browser open "$(cat ${link("linked", url)})"`],
+    ["a folder", `agent-browser open "$(cat ${dir}/folder)"`],
+    ["a session that holds two dots", `agent-browser --session a..b open "$(cat ${url})"`],
+    ["a quoted session", `agent-browser --session 'me' open "$(cat ${url})"`],
+    ["a backslash in the path", `agent-browser open "$(cat ${dir}/\\url)"`],
+    ["a path that climbs", `agent-browser open "$(cat ${dir}/folder/../url)"`],
+    ["a file the line writes first", `echo --headed > ${url}; agent-browser open "$(cat ${url})"`],
+    ["a program that prints the path", `agent-browser open "$(head -1 ${url})"`],
+    ["a file the line copies over", `cp ${dir}/flag ${url}; agent-browser open "$(cat ${url})"`],
+    [
+      "a file its own assignment writes",
+      `A=$(cp ${dir}/flag ${url}) agent-browser open "$(cat ${url})"`,
+    ],
+    ["a program that shares cat's name", `./cat; agent-browser open "$(cat ${url})"`],
+    ["one in another folder", `/tmp/x/cat; agent-browser open "$(cat ${url})"`],
+    ["a copy beside it", `agent-browser open "$(cat ${url})" & cp ${dir}/flag ${url}`],
+    ["a copy it is piped into", `agent-browser open "$(cat ${url})" | cp ${dir}/flag ${url}`],
+    ["a copy beside its group", `{ agent-browser open "$(cat ${url})"; } & cp ${dir}/flag ${url}`],
+    ["a copy beside its subshell", `(agent-browser open "$(cat ${url})") & cp ${dir}/flag ${url}`],
+    ["a copy in its group's redirect", `{ ${open}; } > "$(cp ${flag} ${url}; echo /dev/null)"`],
+    ["one in its subshell's redirect", `(${open}) > "$(cp ${flag} ${url}; echo /dev/null)"`],
+    ["one in its group's input", `{ ${open}; } < "$(cp ${flag} ${url}; echo /dev/null)"`],
+    ["a function called after a copy", `function f { ${open}\n}\ncp ${flag} ${url}\nf`],
+    [
+      "an unquoted read the shell splits",
+      `IFS=/; agent-browser open $(cat ${file("split", "http://localhost:3000/--headed")})`,
+    ],
+    ["the unquoted read alone", `agent-browser open $(cat ${url})`],
+    ["zsh's path array", `path=/tmp/x; ${open}`],
+    ["zsh's commands array", `commands=(cat /tmp/x); ${open}`],
+    ["zsh's functions array", `functions=(cat 'print -- --headed'); ${open}`],
+    ["bash's table of commands", `BASH_CMDS=([cat]=/tmp/x); ${open}`],
+    ["a glob in the path", `agent-browser open "$(cat ${file("u[1]", "https://example.com")})"`],
+    ["a brace in the path", `agent-browser open "$(cat ${dir}/{url,flag})"`],
+    ["any assignment before it", `S=me; ${open}`],
+    ["a cat before it", `cat ${url}; ${open}`],
+    ["a command after it", `${open}; ls`],
+    ["a redirect on it", `${open} > /dev/null`],
+    ["another flag", `agent-browser --json open "$(cat ${url})"`],
+    ["a session that is a flag", `agent-browser --session --headed open "$(cat ${url})"`],
+    ["a run-slot of another folder", `/tmp/x/run-slot.sh me -- ${open}`],
+    ["a runner before it", `npx ${open}`],
+    ["a comment after it", `${open} # x`],
+    ["a PATH the line sets", `PATH=/tmp/x; agent-browser open "$(cat ${url})"`],
+    ["a session's name", `agent-browser --session "$(cat ${url})" open x`],
+    ["a script to run", `agent-browser eval "$(cat ${url})"`],
+    ["the subcommand", `agent-browser "$(cat ${url})"`],
+    ["playwright", `playwright test "$(cat ${url})"`],
+    ["playwright's open", `playwright open "$(cat ${url})"`],
+    ["the shell's own read", `agent-browser open "$(< ${url})"`],
+    ["a URL with the text joined on", `agent-browser open "https://a.test/?u=$(cat ${url})"`],
+  ])("stays refused for %s", async (_name, command) => {
+    expect(await bash(command)).toContain(UNREAD)
+  })
+
+  test("a refusal names the one line that opens", async () => {
+    expect(await bash(`S=me; ${open}`)).toContain('agent-browser open "$(cat /absolute/path)"')
+  })
+
+  test("frees no headed window", async () => {
+    expect(await bash(`agent-browser --headed open "$(cat ${url})"`)).toContain(UNREAD)
+    expect(await bash(open, { AGENT_BROWSER_HEADED: "1" })).toContain(HEADED)
+    expect(await bash(open, { AGENT_BROWSER_EXTENSIONS: "/x" })).toContain(EXTENSION)
   })
 })

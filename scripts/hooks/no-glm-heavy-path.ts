@@ -1,4 +1,4 @@
-// PreToolUse hook, acting for a factory session (role.ts) that runs on GLM alone: refuses a git commit whose staged files, or a git push whose commits the remote does not hold, touch a path that is Opus work (GLM was handed UI work three times, against "truly tiny" mechanical work only), and while load5 is over glm.readOnlyLoad5 (15 by default) any install, node_modules clone, commit or push (a GLM worker pushed twice at load5 20 to 30), and, by the glm rule, a headless Claude run, every org tool, a read of a guarded org's checkout and a database client aimed off this machine. It fails closed on a commit or push whose file list it cannot read, on an org tool whose repository or policy it cannot read, on a database client whose host or input it cannot read, on a read path it cannot read or a recursive read past its walk, and on a call it cannot parse inside a guarded checkout, and passes every other call.
+// PreToolUse hook, acting for a factory session (role.ts) that runs on GLM alone: refuses a git commit whose staged files, or a git push whose commits the remote does not hold, touch a path that is Opus work (GLM was handed UI work three times, against "truly tiny" mechanical work only), an edit to such a path or to a module a hook bundle carries, and while load5 is over glm.readOnlyLoad5 (15 by default) any install, node_modules clone, commit or push (a GLM worker pushed twice at load5 20 to 30), and, by the glm rule, a headless Claude run, every org tool, a read of a guarded org's checkout and a database client aimed off this machine. It fails closed on a commit or push whose file list it cannot read, on an org tool whose repository or policy it cannot read, on a database client whose host or input it cannot read, on a read path it cannot read or a recursive read past its walk, on a call it cannot parse inside a guarded checkout, and on any call its reader fails on whose text names one of these or a database client, and passes every other call.
 
 import {
   existsSync,
@@ -24,7 +24,7 @@ import { readPin } from "../../packages/settings/src/harnesses"
 import { readPolicy } from "../../packages/settings/src/rendered"
 import { ruleSettings } from "../../packages/settings/src/rules"
 import { implicitRepos, type Repo, remotes, repoOf } from "./github"
-import { input } from "./input"
+import { input, unreadText } from "./input"
 import { headless } from "./no-headless-login"
 import { fromFactory, registryName, sessionOf } from "./role"
 import {
@@ -1049,12 +1049,27 @@ const EDIT_TOOLS: Record<string, string> = {
   NotebookEdit: "notebook_path",
   Write: "file_path",
 }
-// A file's path from the root of the checkout that holds it, the nearest folder above it with a .git, as a commit names it; undefined outside any checkout
-function fromCheckout(file: string): string | undefined {
+// The root of the checkout that holds a file, the nearest folder above it with a .git; undefined outside any checkout
+function checkoutRoot(file: string): string | undefined {
   for (let at = dirname(file); ; at = dirname(at)) {
-    if (existsSync(join(at, ".git"))) return relative(at, file)
+    if (existsSync(join(at, ".git"))) return at
     if (dirname(at) === at) return
   }
+}
+// The refusal of an edit to a module a committed hook bundle carries, which each bundle names in a `// <path>` line, since its commit would need the bundle rebuilt, an Opus path; none in a checkout with no bundles
+function bundledRefusal(what: string, root: string, path: string): string | undefined {
+  const folder = join(root, "scripts/hooks/bundled")
+  if (!existsSync(folder)) return
+  let carriers: string[]
+  try {
+    carriers = readdirSync(folder)
+      .filter((name) => readFileSync(join(folder, name), "utf8").includes(`\n// ${path}\n`))
+      .sort()
+  } catch {
+    return unread(what, "the hook bundles in scripts/hooks/bundled")
+  }
+  if (carriers.length === 0) return
+  return `no-glm-heavy-path hook refuses this ${what}: it touches ${path}, which ${carriers.join(", ")} carries, and this session runs on GLM, which may not commit the rebuilt bundle. Put the new code in a module no hook imports, and run bun packages/scripts/src/hooks-bundle.ts --check before the commit, or report to your lead.`
 }
 // The read tools, each with the input that names what it reads; a Grep or a Glob with no path reads the session's folder
 const READ_TOOLS: Record<string, string> = { Glob: "path", Grep: "path", Read: "file_path" }
@@ -1340,10 +1355,12 @@ const DB_CLIENTS = new Set([
   "psql",
   "redis-cli",
 ])
+const CLIENT_NAMES = [...DB_CLIENTS, "pg_\\w+"].join("|")
+const DB_CALL = new RegExp(`\\b(?:${CLIENT_NAMES})\\b`, "i")
 const dbClient = (name: string) => DB_CLIENTS.has(name) || /^pg_\w+$/.test(name)
 // a runner, a path, a cd or a database client, any of which may run an org script, read an org's checkout or reach a database, which their rules read once the call parses; its clients are DB_CLIENTS and every pg_ program, so the prefilter reads each client dbCall does
 const RUNNER_CALL = new RegExp(
-  `\\b(?:${["bash", "bun", "bunx", "cd", "deno", "node", "npm", "npx", "pnpm", "pushd", "sh", "tsx", "yarn", "zsh", ...DB_CLIENTS, "pg_\\w+"].join("|")})\\b|/`,
+  `\\b(?:${["bash", "bun", "bunx", "cd", "deno", "node", "npm", "npx", "pnpm", "pushd", "sh", "tsx", "yarn", "zsh", CLIENT_NAMES].join("|")})\\b|/`,
   "i",
 )
 const pgClient = (name: string) =>
@@ -1743,8 +1760,11 @@ async function inspect(
         : isAbsolute(given)
           ? given
           : directory && resolve(directory, given)
-    const path = file ? fromCheckout(file) : undefined
-    return path && heavy(path) ? refuse(`${tool} call`, [path]) : undefined
+    const top = file && checkoutRoot(file)
+    if (!top) return
+    const path = relative(top, file)
+    const what = `${tool} call`
+    return heavy(path) ? refuse(what, [path]) : bundledRefusal(what, top, path)
   }
   if (typeof tool === "string" && tool in READ_TOOLS) {
     const orgs = await guardedOf(environment)
@@ -1841,8 +1861,11 @@ export async function check(
   try {
     return await withLiveBudget(() => inspect(raw, environment, load5, limit))
   } catch (error) {
-    if (!mayRefuse(raw, load5, limit)) return
-    return `no-glm-heavy-path hook could not read this call (${error}), which reads as a git commit or push, an org tool, or an install or clone on a busy machine, from a GLM session, so it refuses it, as the glm rule (playground rules glm) asks of an org tool it cannot read. Run it as one plain command, or report to your lead.`
+    const text = unreadText(raw)
+    // a database client is read in the command alone, since a folder or a description may name one
+    if (!mayRefuse(raw, load5, limit) && !mayRefuse(text, load5, limit) && !DB_CALL.test(text))
+      return
+    return `no-glm-heavy-path hook could not read this call (${error}), which reads as a git commit or push, an org tool, a database client, or an install or clone on a busy machine, from a GLM session, so it refuses it, as the glm rule (playground rules glm) asks of an org tool it cannot read. Run it as one plain command, or report to your lead.`
   }
 }
 

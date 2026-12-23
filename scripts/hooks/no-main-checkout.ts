@@ -144,7 +144,18 @@ const ANYWHERE_FIX =
 
 // The fix for a bun x, bunx or npx call whose --cwd folders are all outside the main checkout and only the shell's own folder is in it: bun x is judged there too, so the call runs from the folder it names.
 const cdFix = (dirs: string[]) =>
-  `the shell's own folder is the main checkout, and bun x is judged there as well as in the folder you named. Run it from that folder instead: cd ${dirs.join(" or ")} first, then run the same command there without its --cwd (the env flags are for the main checkout's own build, not for this one).`
+  `the shell's own folder is the main checkout, and bun x is judged there as well as in the folder you named. Run it from that folder instead: cd ${dirs.join(" or ")} first, then run the same command there without its --cwd (the env flags are for the main checkout's own build, not for this one). A turbo run also passes from here as a whole line of its own, in plain words with no quote, its worktree by its absolute path with no link: ~/.playground/ops/run-slot.sh <your name> -- bunx --cwd <worktree> turbo run <task> --filter=<package>`
+
+// The one line judged in the folder its --cwd names and not in the shell's own too, read whole and in plain words, since a quote, a path or a word beside the call can each hide a way back to the shell's folder: turbo's tasks and package filters, with an optional run-slot start
+const RUNNER_LINE =
+  /^(?![^]*\.\.)\s*(?:~\/\.playground\/ops\/run-slot\.sh \w[\w.-]* -- )?(?:bunx --cwd[ =](\/[\w./-]+)|bun --cwd[ =](\/[\w./-]+) x) turbo run(?: \w[\w:-]*)+(?: --filter=@?[\w-]+(?:\/[\w-]+)?)*\s*$/
+
+// Whether a command is that line, its folder one of this checkout's own worktrees written as its real path
+function namesWorktree(command: string, checkout: string): boolean {
+  const [, x, bun] = RUNNER_LINE.exec(command) ?? []
+  const folder = x ?? bun
+  return !!folder && resolved(folder) === folder && real(mainCheckout(folder)) === checkout
+}
 
 // A refusal's fix: the command's own where the reader named the folder it runs in, else the one for a folder the hook cannot pin down.
 const fixFor = (sure: boolean, own = INSTEAD) => (sure ? own : UNKNOWN_FIX)
@@ -532,19 +543,20 @@ export const ranIn = (dir: string | undefined, also?: (string | undefined)[]) =>
 // Whether a folder runnerFolders adds is one the hook cannot read, which could be any folder, so both hooks refuse it on every branch
 export const unreadFolder = (also?: (string | undefined)[]) => also?.includes(undefined) ?? false
 
-// What of the command would build, test, run lefthook or turbo, commit, or move the checkout with git, or undefined; fix, when set, replaces INSTEAD.
+// What of the command would build, test, run lefthook or turbo, commit, or move the checkout with git, or undefined; fix, when set, replaces INSTEAD, and alone says the command is RUNNER_LINE's one call on a worktree.
 function runs(
   name: string,
   args: Word[],
   local: Map<string, Text>,
   env: Env,
+  alone = false,
 ):
   | { also?: (string | undefined)[]; cwd: string | undefined; fix?: string; what: string }
   | undefined {
   // a call past the readings runnerReadings makes may run any program in any folder, so it fails closed at any depth
   if (args[1] === UNREAD_CWD)
     return { also: [undefined], cwd: undefined, what: `${name} past the readings the hook makes` }
-  if (name === "bunx") return runs("bun", [X, ...args], local, env)
+  if (name === "bunx") return runs("bun", [X, ...args], local, env, alone)
   const turbo = turboWords(name, args, env)
   if (turbo && packagesBuild(turbo)) {
     if (validationOff(local, env)) return
@@ -578,12 +590,13 @@ function runs(
   const target = words[0] === "run" || words[0] === "x" ? words[1] : words[0]
   const packaged = words[0] === "x" ? packagedTools(args.slice(sub + 1)) : []
   const tool = [toolName(target), ...packaged].find((t) => TOOLS.has(t))
-  // bun runs a tool by its path, as lefthook.yml does, or as a script or package by its name; a tool reads its own --cwd too, and bun x is judged in the shell's folder and in every folder runnerFolders names (also)
+  // bun runs a tool by its path, as lefthook.yml does, or as a script or package by its name; a tool reads its own --cwd too, and bun x is judged in every folder runnerFolders names (also), and in the shell's folder too unless it stands alone
   if (tool) {
     const dir = words[0] === "x" ? env.cwd : cwd
+    const also = runnerFolders(name, args, env, args.slice(at + 1))
     return {
-      also: runnerFolders(name, args, env, args.slice(at + 1)),
-      cwd: cwdFlag(args.slice(at + 1), { ...env, cwd: dir }),
+      also,
+      cwd: also && alone ? also[0] : cwdFlag(args.slice(at + 1), { ...env, cwd: dir }),
       what: `bun ${words.join(" ")}`,
     }
   }
@@ -807,6 +820,7 @@ async function inspect(raw: string, environment: Record<string, string | undefin
   }
   const known = knownVariables(command, environment, directory)
   const lexed = lex(command, known)
+  const alone = namesWorktree(command, checkout)
   // the shell each pipeline feeds, by the command whose output it reads, since the walk judges that command in the folder the pipeline runs in and never visits a shell of its own
   const fed = codeFed(lexed.commands)
   // the call's own commands, when each opens with the bare word agent-browser, as no-raw-delete reads an eval
@@ -843,7 +857,7 @@ async function inspect(raw: string, environment: Record<string, string | undefin
       const blind: Env = { ...env, cwd: undefined }
       // a folder the command names itself is judged by that path, as everywhere else; one the shell gives it could be the main checkout
       const ran = runnerReadings(name, args)
-        .map((reading) => runs(name, reading, local, blind))
+        .map((reading) => runs(name, reading, local, blind, alone))
         .find(
           (ran) => ran && ranIn(ran.cwd, ran.also).some((dir) => dir === undefined || inMain(dir)),
         )
@@ -883,7 +897,7 @@ async function inspect(raw: string, environment: Record<string, string | undefin
       const script = await fedScript(cmd, here, sure, inMain, visit)
       if (script) return script
       const ran = runnerReadings(name, args)
-        .map((reading) => runs(name, reading, local, here))
+        .map((reading) => runs(name, reading, local, here, alone))
         .find(
           (ran) =>
             ran && (ranIn(ran.cwd, ran.also).some((dir) => inMain(dir)) || unreadFolder(ran.also)),
