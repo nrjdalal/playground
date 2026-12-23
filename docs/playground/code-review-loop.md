@@ -47,7 +47,7 @@ After a `canary` merge into a JSON fixture whose rows are near-identical, the re
 Its waiter for the next push polls GitHub's REST API, so a waiting reviewer spends none of the GraphQL budget every session shares.
 While the head's gate checks are not all green, its `checks` waiter takes the next push's waiter's place: it also ends once each concludes at the head, and started again after a red it waits for that check's re-run, so a red that clears on a re-run, which moves no head, is still seen.
 The gate checks are `Audit, Lint, and Build` and `test`, or, on a repo whose required checks have other names, the names `gh pr checks <n> --required` lists that the head's check runs also carry, passed after the head, since the waiter reads check runs alone and a required commit status never ends it.
-A repo that requires none passes its own gate checks, ZeroStarter's being `test e2e 'Audit, Lint, and Build'`, since the waiter waits for every name it is given.
+Any other repo that requires none passes its own gate checks, read from its workflows at the head, ZeroStarter's being `test e2e cli-check 'Audit, Lint, and Build'`, since the waiter waits for every name it is given.
 The reviewer leaves every other check on the head, `GitGuardian` on `factory.repo` included, to pr:merge.
 
 ## It's working if
@@ -107,7 +107,7 @@ The reviewer leaves every other check on the head, `GitGuardian` on `factory.rep
   `state.ts touched-tests` lists them from the repo's test root, `tests/`, or `.tests/` in a repo that holds no `tests/`, naming a `.tests/` file `./.tests/<file>` since `bun test` skips a dot folder, and in a Python repo it adds each test that scans a folder holding a changed file and, when a prompt template changes, each test that pins a built prompt's digest.
   In any repo, a diff that adds a line of text also lists each Python test whose text holds `ls-files`, `os.walk` or `rglob`, a guard such as `tests/test_kill_by_name.py` that names no changed path.
 - When `state.ts checks` prints `CHECK success` for GitHub's `test` and `Audit, Lint, and Build` checks at the exact head, and canary has changed none of the PR's files since the base that run merged, the last 5/5 cites that run's link in place of a local run of the touched tests, since CI already ran the whole suite there.
-  On ZeroStarter, `test`, `e2e` and `Audit, Lint, and Build` must all be green, since the first two run its tests and the third runs none.
+  On ZeroStarter, every one of its gate checks must be green, and the 5/5 links the `test` run, since no one check runs all its tests.
   It fetches canary again once both checks are green and reads those conditions against it, since canary can move while CI runs.
   While those checks still run at the head, with canary unchanged on the PR's files, the reviewer waits for CI still running at the head with its `checks` waiter and cites it, queueing a local run only when a condition fails or a check goes red.
 - On a large app repo, when the touched tests run past about 100 files, green PR CI at the exact head stands as the merge evidence, and the reviewer runs the changed modules' own tests locally.
