@@ -334,8 +334,8 @@
   a weekday or a day and month written beside that time (`Mon 10:10 pm`, `10:10 pm on 23 Nov`) sets its day, read in the time's zone (`dayOffset`);
   an ETA or a finish carries neither word and posts, and plan.json's reader refuses its own now-stamps the same way (`.agents/dashboard/apps.md`).
   `bun run ask edit <id|#iN>` (`editItem()`) takes the same JSON as `new` and replaces the item's `title` and `preview`, its files copied the same way, bumping `updatedAt` and `version`, so one card carries a progress to its end;
-  an update edits until the owner presses Dismiss or its poster resolves it, and an ask until it closes, answered, archived, put away with Later or replied to alike, an edit to one he replied to taking the reply off so it waits on him again, but a decision he approved takes no new title, preview or file bytes, the refusal naming `ask new` and the old card's `ask ack`,
-  so a progress card is edited in place to its end;
+  an update edits until the owner presses Dismiss or its poster resolves it, and an ask until it closes, answered, archived, put away with Later or replied to alike, an edit to one he replied to taking the reply off so it waits on him again, so a progress card is edited in place to its end;
+  a decision he approved takes no new title, preview or file bytes, the refusal naming `ask new` and the old card's `ask ack`;
   the card's own answer carries `seen`, the `updatedAt` it showed, which `answerItem` refuses once it no longer matches (`This item changed since you read it`), so Approve never lands on words the owner did not read;
   it refuses another session's item (its `from` differs), a change of `kind`, and a closed item: done or dismissed by the owner, settled, resolved, or closed by its poster's ack (`closed()`),
   but for an update the owner sent to Done with Done, which an edit that changes its `title` or `preview` (its files compared by name, since each edit copies them under new ids) brings back to the list unread, dropping its `dismissedAt` and `readAt`, `ask edit` printing `reopened it` (`ownerDone()`, PG-1926);

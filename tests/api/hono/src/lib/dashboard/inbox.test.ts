@@ -3661,16 +3661,14 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
       await refuses(approved, decision({ ...options, text: "two" }))
     })
 
+    test("Edit with words is an approval too", async () => {
+      const approved = await approve(card, { action: "edit", text: "one, at noon" })
+      await refuses(approved, decision({ ...card, text: "two" }))
+    })
+
     test("a changed file under the same name is refused", async () => {
       const approved = await approve(card)
       await refuses(approved, decision({ ...card, attachments: [file(2, "b")] }))
-    })
-
-    test("the same words and files, copied again under new ids, still edit", async () => {
-      const approved = await approve(card)
-      expect(
-        await store.editItem(db, approved.id, decision({ ...card, attachments: [file(2, "a")] })),
-      ).toMatchObject({ item: { status: "approved" }, ok: true })
     })
 
     test("an edit that changes nothing keeps the yes (#4512)", async () => {
@@ -3681,6 +3679,7 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
         decision({ ...card, attachments: [file(2, "a")] }),
       )
       if (!edited.ok) throw new Error(edited.message)
+      expect(edited.item.status).toBe("approved")
       expect(approvedWords(edited.item)).toBe((edited.item.answer as { words: string }).words)
     })
 
@@ -3697,6 +3696,7 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
         decision({ ...card, attachments: [file(2, "a")] }),
       )
       if (!edited.ok) throw new Error(edited.message)
+      expect(edited.item.status).toBe("approved")
       expect(approvedWords(edited.item)).toBe((edited.item.answer as { words: string }).words)
       expect((edited.item.answer as { choice: string }).choice).toBe("approve")
     })
