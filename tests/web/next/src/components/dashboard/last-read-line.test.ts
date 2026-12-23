@@ -362,6 +362,34 @@ describe("a page whose read fails", () => {
     expect(refused).toContain(message)
     expect(refused).not.toContain(NOTE)
     expect(refused).not.toContain(page.holds)
+
+    // a page that reads on a timer asks again: its words stay up until that read is answered
+    let answer = (_: Response) => {}
+    api.mockImplementation(
+      (() =>
+        new Promise((resolve) => {
+          answer = resolve
+        })) as unknown as typeof fetch,
+    )
+    const next = client.getQueryCache().find({ queryKey: page.reads[0]![0] }).fetch()
+    expect(html(page, client)).toBe(refused)
+    answer(Response.json({ error: { code, message } }, { status }))
+    await expect(next).rejects.toThrow(message)
+    expect(html(page, client)).toBe(refused)
+  })
+
+  const later = PAGES.flatMap((page) =>
+    page.reads.slice(1).map((read, i) => {
+      const reads = [read, ...page.reads.filter((other) => other !== read)]
+      return [page.name, i + 2, { ...page, reads }] as const
+    }),
+  )
+  test.each(later)("%s follows the rule for its read %i too", (_, __, page) => {
+    const failed = draw(page, "failed")
+    expect(failed.split(NOTE)).toHaveLength(2)
+    expect(failed).not.toContain(REFUSED)
+    expect(failed).toContain(page.holds)
+    expect(draw(page, "never")).toContain(REFUSED)
   })
 
   test("the WhatsApp numbers form stays, so what is typed in it stays", () => {
@@ -385,5 +413,12 @@ describe("a page whose read fails", () => {
     expect(html).toContain(log.holds)
     expect(html).toContain(`Older lines did not load: ${REFUSED}`)
     expect(html).not.toContain(NOTE)
+  })
+
+  test("a session's Load older that is refused shows one error, since the log goes with it", () => {
+    const log = PAGES.find((page) => page.name === "a session's log")!
+    const html = draw(log, "never", { fetchMeta: { fetchMore: { direction: "forward" } } })
+    expect(html).toContain("The log did not load")
+    expect(html).not.toContain("Older lines did not load")
   })
 })

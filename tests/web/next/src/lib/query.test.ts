@@ -142,6 +142,30 @@ describe("a refused read", () => {
     },
   )
 
+  test("stays up while the next read runs, until a good one", async () => {
+    const { observer, unsubscribe } = read(["first", "401", "403", "401", "second"])
+    await advance(0)
+    void observer.refetch()
+    await advance(0)
+    for (const message of ["Unauthorized", "Forbidden"]) {
+      expect(observer.getCurrentResult()).toMatchObject({ data: undefined, error: { message } })
+      void observer.refetch()
+      expect(observer.getCurrentResult()).toMatchObject({
+        data: undefined,
+        error: { message },
+        isFetching: true,
+        isPending: false,
+      })
+      await advance(0)
+    }
+    void observer.refetch()
+    await advance(0)
+    expect(observer.getCurrentResult()).toMatchObject({ data: "second", error: null })
+    void observer.refetch()
+    expect(observer.getCurrentResult()).toMatchObject({ data: "second", error: null })
+    unsubscribe()
+  })
+
   test("is no other failure: a 500 keeps what the read held", async () => {
     const { observer, unsubscribe } = read(["first", "500"])
     await advance(0)
