@@ -97,7 +97,7 @@ export function Account({ role }: { role: string | null | undefined }) {
                     size="sm"
                   />
                   {roleAtLeast(role, "owner")
-                    ? "Relay: posts and connects your Mac. Off: read-only"
+                    ? "Relay: posts and connects your computer. Off: read-only"
                     : "Relay: posts. Off: read-only"}
                 </label>
               )}
@@ -187,7 +187,7 @@ function Bots() {
     <section className="flex flex-col gap-2">
       <h2 className="text-sm font-medium">Bots</h2>
       {bots?.length === 0 ? (
-        <None>No bots yet. playground yard bot add makes one from your Mac.</None>
+        <None>No bots yet. playground yard bot add makes one from your computer.</None>
       ) : (
         <ul className="divide-y rounded-md border text-sm">
           {bots?.map((bot) => (
