@@ -159,6 +159,7 @@ A reviewer's round sorts its findings into blocking, should-fix and nits; the wo
 Done when every finding of the round is fixed in the push, kept in the sort comment with its PR, or dropped there with its reason.
 
 An extension repository's PR merges through `bun run ext:merge <owner>/<repo> <n>`, its worker committing on a branch other than `main` in its clone, as a `git commit` call of its own, then pushing that branch by remote and refspec (`git push origin HEAD:<branch>`) and its reviewer spawned for the PR's URL; done when the PR reads merged.
+When its `owner` gate reads ✗, the line it prints gives the card for the dispatcher to post and the line for the PR's body; a new head needs a new yes.
 
 An extension item's revision goes up with `playground ext put`, and its reviewer scores it with `playground ext score`.
 A lead's hold on a put goes to the worker that put it, since a message cannot stop a score its reviewer already has in flight, and a reviewer in read mode rejects nothing: the worker rejects each proposed revision itself (`playground ext reject <scope> <kind> <key> <sha> --reason "<why>"`) and tells its reviewer, whose brief stops its next score.
@@ -276,9 +277,12 @@ It reads its stuck alerts first (ops-stuck-alert.jsonl, where a session's own ho
 
 ```bash
 playground alerts-wait <your name>
+playground alerts-wait <your name> --quiet '<pattern>'
 ```
 
 Its line leads with its queue's `[ops-<job>]` tag, as the relay's copy does.
+A manager that wants fewer wake-ups adds `--quiet <pattern>` and writes no loop of its own: a matching line goes to the batch log in the data folder and the wait goes on, and a line the code's must-wake list names (a message or an Inbox answer from the owner, a due or late ship, a stuck or failed session, a memory brake held past its limit, a peer or job down) always returns,
+since `--quiet` refuses a pattern that matches one.
 Run it with Bash `run_in_background`; when it exits it has printed one line: start it again at once, then act on the line, a stuck session's alert, a job's line such as a heads-up, or a late sweep's, whose line Ops answers by running its sweep or resuming the relay, and the dispatcher by resolving the stop, posting to the owner's Inbox only if it cannot.
 A waiter started after time down skips the alerts queued over 5 minutes before it began and names how many, since the relay sends each, a line copied from the other machine counted from its `relayedAt`, its arrival, so one sent while the link was down still prints;
 while none runs, each alert also goes to Ops to send on, which is fast only while Ops' own waiter runs, so each line to Ops names Ops' restart while it does not.
