@@ -433,6 +433,31 @@ test("a card names a row by its whole number on the factory repo, or by its repo
   expect(states("https://github.com/outside/lib/pull/51")).toEqual(["🟢", "🟠", "🟢"])
 })
 
+test("a number that labels a link or colours something names a PR only through the link", () => {
+  const states = (preview: Record<string, unknown>) =>
+    [3, 39, 5].map((n) => rowLine(asked([ask({ preview })]), n).slice(0, 2))
+  const other = "https://github.com/other/lib/pull/3"
+  expect(states({ text: `[#3](${other}) and #39a0ff` })).toEqual(["🟢", "🟠", "🟢"])
+  expect(states({ links: { "#3": other }, text: "#3 ready" })).toEqual(["🟢", "🟠", "🟢"])
+  expect(states({ text: "[#5](https://github.com/outside/lib/issues/5)" })).toEqual([
+    "🟢",
+    "🟠",
+    "🟢",
+  ])
+  expect(states({ text: "outside/lib and [#5](https://github.com/acme/app/pull/5)" })).toEqual([
+    "🟢",
+    "🟠",
+    "🟢",
+  ])
+  expect(states({ text: "[#3](https://github.com/acme/app/pull/3)" })).toEqual(["🔔", "🟠", "🟢"])
+})
+
+test("a card still in the list is named over an older one put away", () => {
+  const card = asked([ask({ ref: 2, view: "archived" }), ask({ ref: 9, view: "awake" })])
+  expect(rowLine(card, 3)).toEndWith("#i9")
+  expect(rowLine(asked([ask({ ref: 2, view: "later" })]), 3)).toEndWith("#i2")
+})
+
 test("a failed read of the open cards leaves the board as it was", () => {
   expect(
     asksOf(() => {

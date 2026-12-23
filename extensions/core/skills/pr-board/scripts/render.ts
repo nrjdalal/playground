@@ -143,6 +143,7 @@ export type Ask = {
   preview: unknown
   ref: number
   title: string
+  view?: string
 }
 
 // The open cards, or none when the read fails, which leaves every row as its PR reads.
@@ -164,20 +165,35 @@ const strings = (value: unknown): string[] =>
       ? Object.values(value).flatMap(strings)
       : []
 
-// The first open decision or draft that names the PR, which waits on the owner until answered: by its link, as owner/name#n, or by #n alone on the factory's repo or in a card that names the row's repo.
+// A card's words as a reader follows them: a GitHub link stands as its address alone, in markdown or in preview.links, so the #n that labels it names no other PR.
+const wordsOf = (card: Ask): string => {
+  const { links } = (card.preview ?? {}) as { links?: Record<string, unknown> }
+  const linked = Object.entries(links ?? {}).flatMap(([word, url]) =>
+    /^#\d+$/.test(word) && typeof url === "string" ? [word] : [],
+  )
+  return linked
+    .reduce(
+      (text, word) => text.replace(new RegExp(`${word}(?!\\w)`, "g"), ""),
+      [card.title, ...strings(card.preview)].join("\n"),
+    )
+    .replace(/\[[^\]]*\]\((https:\/\/github\.com\/[^)\s]*)\)/g, "$1")
+}
+
+// The open decision or draft that names the PR, one still in the list before one put away, which waits on the owner until answered: by its link, as owner/name#n, or by #n alone on the factory's repo or in a card that names the row's repo.
 const cardOf = (r: Row, cards: Ask[], factory: string): number | undefined => {
   const repo = r.repo.replaceAll(".", "\\.")
   const names = (text: string, pattern: string) => new RegExp(pattern, "i").test(text)
-  return cards.find((card) => {
+  const found = cards.filter((card) => {
     if (card.kind === "update" || (card.answer && "at" in card.answer)) return false
-    const text = [card.title, ...strings(card.preview)].join("\n")
+    const text = wordsOf(card)
     return (
-      names(text, `github\\.com/${repo}/pull/${r.n}(?!\\d)`) ||
-      names(text, `(?<![\\w./-])${repo}#${r.n}(?!\\d)`) ||
-      (names(text, `(?<![\\w&/#])#${r.n}(?!\\d)`) &&
+      names(text, `github\\.com/${repo}/pull/${r.n}(?!\\w)`) ||
+      names(text, `(?<![\\w./-])${repo}#${r.n}(?!\\w)`) ||
+      (names(text, `(?<![\\w&/#])#${r.n}(?!\\w)`) &&
         (r.repo === factory || names(text, `(?<![\\w./-])${repo}(?![\\w/-])`)))
     )
-  })?.ref
+  })
+  return (found.find((card) => card.view === "awake") ?? found[0])?.ref
 }
 
 export const build = (
@@ -407,11 +423,15 @@ export const etasOf = (roster: Record<string, any>): Record<string, string> => {
   return etas
 }
 
-// The checkout's GitHub origin, the factory's repo while factory.repo is unset.
-const originRepo = (): string =>
-  /github\.com[:/]([^/]+\/[^/\s]+?)(\.git)?\s*$/.exec(
-    run(["git", "-C", import.meta.dir, "remote", "get-url", "origin"]),
-  )?.[1] ?? ""
+// The checkout's GitHub origin, the factory's repo while factory.repo is unset, and "" when there is none to read.
+const originRepo = (): string => {
+  try {
+    const url = run(["git", "-C", import.meta.dir, "remote", "get-url", "origin"])
+    return /github\.com[:/]([^/]+\/[^/\s]+?)(\.git)?\s*$/.exec(url)?.[1] ?? ""
+  } catch {
+    return ""
+  }
+}
 
 const main = async (args: string[]) => {
   const data = join(boardPath(), "..", "..")
