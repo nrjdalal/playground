@@ -432,6 +432,20 @@ describe("code-review-loop's round 1 greps each changed term", () => {
     expect(agents).toContain("each list grep and changed-term grep with its hits")
   })
 
+  test("a PR that takes a word out everywhere lists every leftover before round 1, and round 1 compares the count (#4516)", async () => {
+    const shipping = await Bun.file(join(root, ".agents/shipping.md")).text()
+    expect(shipping).toContain(
+      "When the issue asks that no text says X any more, search the whole repo for every form of X before round 1",
+    )
+    expect(shipping).toContain(
+      "Put in Evidence the search command as it was run, its count of hits left, and why each one stays.",
+    )
+    expect((await part("Verify"))[0]).toContain(
+      "run Evidence's search command at the head in round 1, and compare its count",
+    )
+    expect(await page()).toContain("round 1 also runs the search command the PR's Evidence names")
+  })
+
   test("a PR that moves text out of a file greps the old file's name over the whole repo, on both sides (#1619)", async () => {
     const moved =
       "When the PR moves text out of a file, run `git grep -n <old file name>` over the whole repo too, code comments, `scripts/hooks/README.md` and `.agents/dashboard/` included, and check each hit against the moved text at the old base"
