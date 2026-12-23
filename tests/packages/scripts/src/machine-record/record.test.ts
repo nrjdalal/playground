@@ -193,8 +193,8 @@ describe("the daily check (PG-2538)", () => {
           "--output=json",
           "--output-fields=MESSAGE",
           `--since=@${NOW.getTime() / 1000}`,
-          "_COMM=pkexec",
-          "_COMM=sudo",
+          "SYSLOG_IDENTIFIER=pkexec",
+          "SYSLOG_IDENTIFIER=sudo",
         ],
       ])
       expect((await gone([sudo(command)])).lines).toEqual([

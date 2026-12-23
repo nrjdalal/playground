@@ -295,8 +295,8 @@ async function rootMoves(gone: Entry[], { home, run }: Places): Promise<Map<stri
     "--output=json",
     "--output-fields=MESSAGE",
     `--since=@${since}`,
-    "_COMM=pkexec",
-    "_COMM=sudo",
+    "SYSLOG_IDENTIFIER=pkexec",
+    "SYSLOG_IDENTIFIER=sudo",
   ]).catch(() => ({ out: "" }))
   const commands = rootCommands(out)
   return new Map(
