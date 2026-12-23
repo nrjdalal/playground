@@ -11585,7 +11585,7 @@ var READS = new Set(["list", "show"]);
 var WRITES = new Set(["create", "store"]);
 var INSTEAD = `Every worktree shares one stash list, so a stash taken by position or without a name can be another session's work. Commit a WIP commit on your own branch instead (git commit -m 'chore: wip <what>'), or take before-shots from a separate worktree on origin/canary, made by absolute path under the main checkout so it nests in no other worktree (git worktree add --detach "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/.claude/worktrees/<name>" origin/canary). git stash list, git stash show, git stash push -m <message> and git stash apply <full sha> stay allowed.`;
 var refuse2 = (what, why) => `no-stash hook refuses ${what}: ${why}. ${INSTEAD}`;
-var UNREAD = refuse2("a command built from a value it cannot read, in a call that names git stash", "it may be a stash by position. Write the program and its words out in the call, or write the script to a file and run it");
+var UNREAD = refuse2("a command built from a value it cannot read, in a call that names git stash", "it may be a stash by position. One of these: write the program and its words out in the call; use Edit or Write for a file of your own; run the script as a call of its own; or report the refusal to your lead");
 var BROWSER_CLOSE = new Set(["close", "exit", "quit"]);
 var BROWSER_INSTEAD = "Close only the browser you opened; pass --session <name>: agent-browser --session <name> close.";
 function judgeBrowser(args, session, named) {
@@ -12235,7 +12235,7 @@ var factorySettings = defineSettings({
   },
   "factory.repo": {
     default: "",
-    description: "The repository the factory's pull requests land in, the checkout's origin when unset: pr:merge needs GitGuardian's check there, Checks reads its PRs, and the roster links a bare PR number into it.",
+    description: "The repository the factory's pull requests land in, the checkout's origin when unset: pr:merge needs GitGuardian's check there, Checks reads its PRs, the roster links a bare PR number into it, and gates.openPrCap counts the pull requests open there, or none while this is unset.",
     schema: repo
   },
   "factory.shipper": {
@@ -12260,6 +12260,11 @@ var gateSettings = defineSettings({
     default: 8,
     description: "The free memory share, in percent, a Claude session starts at or over.",
     schema: number2().int().min(0).max(100)
+  },
+  "gates.openPrCap": {
+    default: 25,
+    description: "The open pull requests, less the ship's and the held ones, at which a worker for new build work does not start, so finished work merges first; 100 at most, the one page the count reads.",
+    schema: number2().int().positive().max(100)
   },
   "gates.reviewReserve": {
     default: 0.125,
@@ -21452,7 +21457,7 @@ async function inspect16(raw, environment) {
     const { args, first, xargs } = parsed;
     const name = unversioned(parsed.name);
     if (named && unreadRun(parsed))
-      return refuse14("a command built from a value it cannot read, in a call that names a delete", "it may be any delete", `Write the program and its words out in the call, or write the script to a file and run it. ${INSTEAD4}`);
+      return refuse14("a command built from a value it cannot read, in a call that names a delete", "it may be any delete", `One of these: write the program and its words out in the call; use Edit or Write for a file of your own; run the script as a call of its own; or report the refusal to your lead. ${INSTEAD4}`);
     const end = args.findIndex((a) => !a.value.startsWith("-") && !hidden(a));
     const lead = end < 0 ? args : args.slice(0, end);
     if (first && hidden(first) && (spellsRecursive(first.value) || args.some((a) => spellsRecursive(a.value)) || lead.some((a) => hidden(a) && !a.quoted)))
