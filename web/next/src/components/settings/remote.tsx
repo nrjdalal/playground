@@ -194,7 +194,8 @@ async function sendPair(pair: PairBody): Promise<string> {
     data?: { fingerprint: string }
     error?: { message: string }
   } | null
-  if (!response.ok || !body?.data) throw new Error(body?.error?.message ?? "The Mac did not answer")
+  if (!response.ok || !body?.data)
+    throw new Error(body?.error?.message ?? "Your computer did not answer")
   return body.data.fingerprint
 }
 

@@ -25,7 +25,7 @@ export const OPS_DOES: Record<string, string> = {
   "ops-herdr": "Keeps the herdr terminal servers up",
   "ops-keep-awake": "Keeps an idle Mac awake, so the jobs run on",
   "ops-mac-tunnel": "Brings the Dashboard to another machine over ssh",
-  "ops-machine": "Saves this Mac's load and memory",
+  "ops-machine": `Saves this ${process.platform === "darwin" ? "Mac" : "computer"}'s load and memory`,
   "ops-merge-train": "Merges ready pull requests together",
   "ops-model-tunnel": "Keeps the link to the model servers on the other machine open",
   "ops-peer-relay": "Carries messages between sessions on this machine and the other one",

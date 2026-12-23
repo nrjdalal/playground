@@ -31,7 +31,7 @@ On a first run, **Start a local container** on the Database row of **Let's check
   The move keeps its data and leaves the old container stopped as `<container>-old`; once the Dashboard shows your sessions, remove that one with `docker rm -v <container>-old`.
   A failed move starts the old container again as it was and names why.
 - **`<container>` holds this checkout's database but is not running** on the Database row: a move that did not finish left the database stopped, or set aside as `<container>-old`, so setup starts no empty database in its place.
-  Run the line the row names, `docker start <container>`, or `docker rename <container>-old <container> && docker start <container>`, then click **Move the database onto this Mac alone** again, which moves it with its data.
+  Run the line the row names, `docker start <container>`, or `docker rename <container>-old <container> && docker start <container>`, then click **Move the database onto this Mac alone** (**this computer** on Linux) again, which moves it with its data.
 - **Postgres in `<container>` did not start in 30 seconds** on the Database row: the container started, but its database did not answer.
   Click **Start a local container** again, which reuses that container; if it fails again, remove it with `docker rm -f -v <container>`, which deletes its data.
 - **`docker ps failed`** or **`docker inspect failed`**: Docker is not answering.

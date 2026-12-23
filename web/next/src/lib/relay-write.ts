@@ -26,7 +26,7 @@ export function signedFetch({
   return (async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(input, init)
     if (READS.has(request.method)) return send(request)
-    if (request.method !== "POST") return refuse("Send it on the Mac")
+    if (request.method !== "POST") return refuse("Send it on your computer")
     const key = await signer()
     if (!key)
       return refuse(

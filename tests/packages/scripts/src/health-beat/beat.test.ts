@@ -33,6 +33,8 @@ const reading = (over: Partial<Reading> = {}): Reading => ({
   ...over,
 })
 
+const HOST = process.platform === "darwin" ? "Mac" : "Computer"
+
 describe("memoryPasses, spawn.sh's memory gate", () => {
   test("passes at pressure 1 or 2 and refuses at 4", () => {
     expect(memoryPasses(1, 64, 8)).toBe(true)
@@ -54,7 +56,7 @@ describe("beatText", () => {
         "*Health, 6:05 pm UTC*",
         "🏷️ Main checkout: v0.0.23 + 1 local commit (8b6438a)",
         "🏗️ Dashboard: main build, at 1a1291d",
-        "✅ Mac: load 6 on 12 cores, 41% CPU idle",
+        `✅ ${HOST}: load 6 on 12 cores, 41% CPU idle`,
         "✅ Memory: pressure 1 (normal), 64% free",
         "✅ Sessions: 5 working, 3 idle, 0 stuck",
         "✅ Ops jobs: 9 ok",
@@ -86,7 +88,7 @@ describe("beatText", () => {
         sessions: { failed: 1, stuck: 1, working: 2 },
       }),
     ).split("\n")
-    expect(lines[3]).toBe("⚠️ Mac: load 16 on 12 cores, ?% CPU idle")
+    expect(lines[3]).toBe(`⚠️ ${HOST}: load 16 on 12 cores, ?% CPU idle`)
     expect(lines[5]).toBe("⚠️ Sessions: 2 working, 0 idle, 2 stuck")
     expect(lines[6]).toBe("⚠️ Ops jobs: 9 ok, late: ops-sweep, ops-tick")
   })

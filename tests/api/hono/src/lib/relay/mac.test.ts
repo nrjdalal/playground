@@ -111,7 +111,7 @@ describe("a relayed read refused never reaches a route", () => {
       "/api/v1/onboard/checks",
     ]) {
       const { answer, message, reached } = await refused(frame({ id: crypto.randomUUID(), path }))
-      expect([answer?.status, message, reached]).toEqual([403, "Answer on the Mac", []])
+      expect([answer?.status, message, reached]).toEqual([403, "Answer on your computer", []])
     }
   })
 
@@ -275,7 +275,7 @@ describe("requireSignedWrite, a write from Yard signed by the paired key", () =>
     for (const path of ["/api/v1/accounts", "/api/v1/workers", "/api/v1/messages/../accounts"])
       expect(await refusal(await signed(browser.privateKey, browser.id, { path }))).toEqual([
         403,
-        "Send it on the Mac",
+        "Send it on your computer",
       ])
   })
 
@@ -578,7 +578,7 @@ describe("a write from Yard through answerRelay", () => {
       expect([kind, answer?.status, answer && words(answer.body).error.message, ran]).toEqual([
         kind,
         403,
-        "Answer it on the Mac",
+        "Answer it on your computer",
         [],
       ])
       expect(audited).toEqual([
@@ -635,7 +635,7 @@ describe("a write from Yard through answerRelay", () => {
           answer?.status,
           answer && words(answer.body).error.message,
           ran,
-        ]).toEqual([kind, write.path, 403, "Answer it on the Mac", []])
+        ]).toEqual([kind, write.path, 403, "Answer it on your computer", []])
         expect(audited).toEqual([
           {
             at: NOW.toISOString(),
@@ -720,7 +720,7 @@ describe("a write from Yard through answerRelay", () => {
         answer && words(answer.body).error.message,
         ran,
         asked,
-      ]).toEqual([kind, 403, "Answer it on the Mac", [], ["#i3"]])
+      ]).toEqual([kind, 403, "Answer it on your computer", [], ["#i3"]])
       expect(audited).toEqual([
         {
           at: NOW.toISOString(),

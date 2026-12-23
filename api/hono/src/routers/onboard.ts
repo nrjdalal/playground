@@ -124,7 +124,7 @@ export const theOwner = (found: string[]): string => {
     "CONFLICT",
     found.length === 0
       ? "No owner yet; finish onboarding first"
-      : `This Mac has more than one owner, so ${site.name} cannot tell which one to sign in: from a browser still signed in as one, open the Console's Users page and make the other an admin`,
+      : `This ${process.platform === "darwin" ? "Mac" : "computer"} has more than one owner, so ${site.name} cannot tell which one to sign in: from a browser still signed in as one, open the Console's Users page and make the other an admin`,
   )
 }
 

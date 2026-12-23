@@ -74,7 +74,7 @@ describe("GET /checks", () => {
   test("once the done mark is written, answers done with no rows and writes nothing more", async () => {
     const { app, marks } = world([], true, true)
     const res = await app.request("http://127.0.0.1/checks")
-    expect((await res.json()).data).toMatchObject({ checks: [], done: true })
+    expect((await res.json()).data).toEqual({ checks: [], done: true, platform: process.platform })
     expect(marks.writes).toBe(0)
   })
 
@@ -132,7 +132,7 @@ describe("POST /sign-in", () => {
     const { app } = world(["owner-1", "owner-2"])
     const { message } = (await (await post(app, "/sign-in")).json()).error
     expect(message).toBe(
-      "This Mac has more than one owner, so Playground cannot tell which one to sign in: from a browser still signed in as one, open the Console's Users page and make the other an admin",
+      `This ${process.platform === "darwin" ? "Mac" : "computer"} has more than one owner, so Playground cannot tell which one to sign in: from a browser still signed in as one, open the Console's Users page and make the other an admin`,
     )
     expect(message).not.toMatch(/bun run|console:roles/)
   })

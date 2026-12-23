@@ -20,7 +20,7 @@ export const relayedBase = (base: string, hosted: boolean): string =>
 export const READ_ONLY_LINE = "Read-only on Yard: send from your computer"
 
 // What a paired hosted page shows on an Inbox card or a session's prompt whose answer the relay does not carry, in the Mac's own words for its refusal.
-export const ON_THE_MAC_LINE = "Answer it on the Mac"
+export const ON_THE_MAC_LINE = "Answer it on your computer"
 
 export type YardWrites = { answers: (card: AnswerCard) => boolean; send: boolean }
 

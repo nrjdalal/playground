@@ -81,7 +81,7 @@ export function requireRelay(
   const refused = refuseStale(request, deps)
   if (refused) return { refused }
   if (!relayAllowed(request.method, request.path))
-    return { refused: json(request.id, 403, "FORBIDDEN", "Answer on the Mac") }
+    return { refused: json(request.id, 403, "FORBIDDEN", "Answer on your computer") }
   return { request }
 }
 
@@ -108,7 +108,7 @@ export async function requireSignedWrite(
   const refuse = (message: string) => ({ refused: json(write.id, 403, "FORBIDDEN", message) })
   if (key && !sameLogin(write.login, key.login))
     return refuse(`This ${COMPUTER} answers its own owner alone`)
-  if (!pathOn(writes, write.path)) return refuse("Send it on the Mac")
+  if (!pathOn(writes, write.path)) return refuse("Send it on your computer")
   if (!key || write.keyId !== key.id)
     return refuse(`This browser's key is not paired with this ${COMPUTER}`)
   const verified = await crypto.subtle
@@ -203,11 +203,11 @@ async function runWrite(
   { cookie, dispatch, kindOf }: Pick<AnswerDeps, "cookie" | "dispatch" | "kindOf">,
 ): Promise<RelayResponse> {
   const reached = cardsOf(write)
-  if ("refuse" in reached) return json(write.id, 403, "FORBIDDEN", "Answer it on the Mac")
+  if ("refuse" in reached) return json(write.id, 403, "FORBIDDEN", "Answer it on your computer")
   for (const card of reached.cards) {
     const kind = await (kindOf?.(card) ?? Promise.resolve(null)).catch(() => null)
     if (kind === null || !(RELAY_ANSWER_KINDS as readonly string[]).includes(kind))
-      return json(write.id, 403, "FORBIDDEN", "Answer it on the Mac")
+      return json(write.id, 403, "FORBIDDEN", "Answer it on your computer")
   }
   try {
     const request = new Request(`http://127.0.0.1${write.path}`, {

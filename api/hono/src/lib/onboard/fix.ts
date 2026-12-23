@@ -231,12 +231,12 @@ const PLANS: Record<
       // no terminal of the API's, so portless's sudo retry after a cancelled window fails at once rather than asking in the Dashboard's pane
       detached: true,
       failed:
-        os === "linux"
-          ? "Your computer did not trust the certificate. Click Trust the certificate again, and answer its password window if it shows one."
-          : "Your Mac did not trust the certificate. Click Trust the certificate again, and answer your Mac's password window if it shows one.",
+        os === "darwin"
+          ? "Your Mac did not trust the certificate. Click Trust the certificate again, and answer your Mac's password window if it shows one."
+          : "Your computer did not trust the certificate. Click Trust the certificate again, and answer its password window if it shows one.",
       label: "Trusting the local web proxy's certificate",
       ms: 5 * MINUTE,
-      note: `Your ${os === "linux" ? "computer" : "Mac"} may ask for your password in its own window`,
+      note: `Your ${os === "darwin" ? "Mac" : "computer"} may ask for your password in its own window`,
     },
   ],
 }

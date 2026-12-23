@@ -3266,10 +3266,10 @@ export async function provideSecret(
   }
 }
 
-// A keychain sink's one result: saved, or the writer's first line, which names the refusal and never the value.
 // What a secret's card calls the store a `keychain` sink writes to: elsewhere than macOS it is a file only the owner can read.
 const KEYCHAIN_MARK = process.platform === "darwin" ? "Keychain" : "Private file"
 
+// A keychain sink's one result: saved, or the writer's first line, which names the refusal and never the value.
 async function saveKeychain(
   item: string,
   value: string,
