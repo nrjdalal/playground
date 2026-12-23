@@ -123,6 +123,14 @@ describe("/sign-in", () => {
     expect(signedIn).toEqual([])
   })
 
+  // a browser posts this form with Origin null, which guardWrites refuses, under the referrer rule baseApp sends
+  test("the page sets its own referrer rule before its form", async () => {
+    const page = await (await world().app.request("http://127.0.0.1/sign-in")).text()
+    const rule = page.indexOf('<meta name="referrer" content="same-origin">')
+    expect(rule).toBeGreaterThan(-1)
+    expect(rule).toBeLessThan(page.indexOf("<form"))
+  })
+
   test("signs in once with the link, then refuses it", async () => {
     const { app, signedIn } = world()
     const token = mintLink(dir)

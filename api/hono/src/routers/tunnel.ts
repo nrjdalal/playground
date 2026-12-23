@@ -16,8 +16,8 @@ import { guardWrites } from "@/middlewares/dashboard"
 import { owners, theOwner } from "@/routers/onboard"
 
 const SPENT = "This sign-in link is used or expired: ask for a new one"
-// Takes the token from the fragment, clears it from the address bar and sends it on, so no request line carries it.
-const PAGE = `<!doctype html><meta charset="utf-8"><meta name="color-scheme" content="light dark"><title>Sign in</title><form method="post"><input type="hidden" name="token"><button>Sign in to ${site.name}</button></form><script>const form=document.forms[0];form.token.value=location.hash.replace("#token=","");history.replaceState(null,"",location.pathname);if(form.token.value)form.submit()</script>`
+// Takes the token from the fragment, clears it from the address bar and sends it on, so no request line carries it. Its referrer rule stands in for baseApp's, under which a browser posts the form with no Origin to trust.
+const PAGE = `<!doctype html><meta charset="utf-8"><meta name="referrer" content="same-origin"><meta name="color-scheme" content="light dark"><title>Sign in</title><form method="post"><input type="hidden" name="token"><button>Sign in to ${site.name}</button></form><script>const form=document.forms[0];form.token.value=location.hash.replace("#token=","");history.replaceState(null,"",location.pathname);if(form.token.value)form.submit()</script>`
 
 export type TunnelDeps = {
   dir: () => string
