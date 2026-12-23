@@ -5,7 +5,12 @@ import { join } from "node:path"
 
 import { countsOn as inState } from "../../../../extensions/core/skills/code-review-loop/scripts/state"
 import { countsOn as inFetch } from "../../../../extensions/core/skills/pr-board/scripts/fetch"
-import { countsOn, reviewersFor } from "../../../../packages/settings/src/reviewers"
+import {
+  countsOn,
+  reviewersFor,
+  trustedAuthor,
+  verdictLogins,
+} from "../../../../packages/settings/src/reviewers"
 
 const settings = (values: Record<string, unknown>) => ({ schemaVersion: 1 as const, values })
 const set = settings({ "github.reviewerRepos": ["Org/App"], "github.reviewers": ["acme-checker"] })
@@ -24,6 +29,22 @@ test("no login counts on another owner's unlisted repo, or with no login set", (
   }
   const none = settings({ "github.reviewerRepos": ["org/app"] })
   expect(reviewersFor(none, "org/app", unasked)).toEqual([])
+})
+
+test("a verdict's author is trusted by its login in any case, and a comment with no author never is", () => {
+  expect(trustedAuthor(["Acme", "acme-checker"], "acme")).toBe(true)
+  expect(trustedAuthor(["acme"], "ACME")).toBe(true)
+  expect(trustedAuthor(["acme"], "acme-x")).toBe(false)
+  for (const none of ["", null, undefined]) expect(trustedAuthor(["acme", ""], none)).toBe(false)
+})
+
+test("the readers outside pr:merge trust the repo's owner, the gh account and the reviewer logins that count there", () => {
+  const box = mkdtempSync(join(tmpdir(), "reviewers-"))
+  mkdirSync(join(box, "extensions"))
+  writeFileSync(join(box, "extensions", "policy.json"), JSON.stringify(set))
+  expect(verdictLogins(box, "acme/app", me)).toEqual(["acme", "Acme", "acme-checker"])
+  expect(verdictLogins(box, "org/app", me)).toEqual(["org", "Acme", "acme-checker"])
+  expect(verdictLogins(box, "org/other", me)).toEqual(["org", "Acme"])
 })
 
 // spawn.sh's own Python, cut from the script: it exits 0 when the reviewer logins count on the pull request's repo.

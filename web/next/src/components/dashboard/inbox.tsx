@@ -174,6 +174,7 @@ import {
   canDraft,
   cardKey,
   type CardKey,
+  cardLink,
   changedAt,
   checkAnswerNote,
   commentRefused,
@@ -213,7 +214,6 @@ import {
   reopenable,
   reopenKey,
   replyItem,
-  resultLink,
   retryable,
   retryItem,
   revealSecret,
@@ -232,7 +232,6 @@ import {
   targetStep,
   tickRow,
   updatedSince,
-  upfrontLink,
   uploadsOn,
   useInbox,
   verbs,
@@ -448,9 +447,9 @@ function KindBand({
   )
 }
 
-// Where the item points, its PR, ticket or thread, above its title, or why it has no link.
-function Place({ item }: { item: InboxItem }) {
-  const place = upfrontLink(item)
+// Where the item points, its PR, ticket or thread, above its title, or why it has no link: the one place every card kind puts its link, an answered one's result included.
+function Place({ item, onOpen }: { item: InboxItem; onOpen?: () => void }) {
+  const place = cardLink(item)
   if (!place) return null
   return (
     <div className="text-muted-foreground flex gap-2 text-xs">
@@ -461,9 +460,10 @@ function Place({ item }: { item: InboxItem }) {
           target="_blank"
           rel="noopener noreferrer"
           className="text-foreground inline-flex min-w-0 items-center gap-1 hover:underline"
+          onClick={onOpen}
         >
           {place.label}
-          <RiExternalLinkLine className="size-3" aria-hidden />
+          <RiExternalLinkLine className="size-3 shrink-0" aria-hidden />
         </a>
       ) : (
         <span className="min-w-0">No link: {place.reason}</span>
@@ -1346,7 +1346,6 @@ export function InboxCard({
   // The taker's label in the outcome keeps the raw name on hover, as its band does: its first mention renders under the same Hint.
   const who = agentLabel(takenBy(item))
   const at = outcome === null ? -1 : outcome.indexOf(who)
-  const linked = resultLink(item)
   const untold = deliveryNote(item)
   // an answered multi-question ask's comment on each question, beside its pick
   const questionNoted =
@@ -1421,17 +1420,7 @@ export function InboxCard({
   }
 
   const title =
-    item.kind === "update" && item.preview.link ? (
-      <a
-        href={item.preview.link}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="hover:underline"
-        onClick={read}
-      >
-        {item.title}
-      </a>
-    ) : unread && !config.hosted ? (
+    unread && !config.hosted ? (
       <button type="button" className="text-left" onClick={read}>
         {item.title}
       </button>
@@ -1575,23 +1564,6 @@ export function InboxCard({
           </span>
         ))}
         {untold && <span className="text-muted-foreground mt-1 block">{untold}</span>}
-        {linked && (
-          <>
-            {" · "}
-            <a
-              href={linked.href}
-              target="_blank"
-              rel="noopener noreferrer"
-              className={cn(
-                "inline-flex items-center gap-1 hover:underline",
-                light === "done" && "text-success",
-              )}
-            >
-              {linked.label}
-              <RiExternalLinkLine className="size-3" aria-hidden />
-            </a>
-          </>
-        )}
       </>
     )
 
@@ -1694,7 +1666,7 @@ export function InboxCard({
         </Hint>
       </>
     ) : item.kind === "update" && item.preview.approve ? (
-      // a pending Yard post's Approve opens Yard's approve page in the browser, where the owner is signed in, since a token never approves (the tier-two rule)
+      // a pending Yard post's or invite request's Approve opens its page on Yard in the browser, where the owner is signed in, since a token never approves either
       <Button
         size="sm"
         variant="outline"
@@ -2054,7 +2026,7 @@ export function InboxCard({
               content={
                 held ??
                 (pinned
-                  ? "Unpin: it goes back to its place in this tab"
+                  ? "Unpin: it moves below the pinned cards, above any you placed in your own order"
                   : "Pin: it stays at the top of this tab, the newest pin first")
               }
             >
@@ -2062,10 +2034,10 @@ export function InboxCard({
                 type="button"
                 aria-label={`${pinned ? "Unpin" : "Pin"} ${itemTag(item)}`}
                 className={cn(BAND_BUTTON, "aria-disabled:opacity-50")}
-                disabled={pending}
-                aria-disabled={paused || undefined}
+                // stays enabled while the write runs, so a keypress keeps the focus on this pin
+                aria-disabled={busy || undefined}
                 onClick={() => {
-                  if (!paused) void settle(() => pinItem(item.id, !pinned))
+                  if (!busy) void settle(() => pinItem(item.id, !pinned))
                 }}
               >
                 {pinned ? (
@@ -2126,7 +2098,7 @@ export function InboxCard({
               <>
                 {/* a multi-question ask's title and words stand above its questions, outside any one of them, so they hold while the steps change under them */}
                 <CardHeader className="grid-cols-[minmax(0,1fr)]">
-                  <Place item={item} />
+                  <Place item={item} onOpen={read} />
                   <CardTitle
                     className={cn(
                       "flex items-start gap-2",
@@ -2198,7 +2170,7 @@ export function InboxCard({
               >
                 {/* one column no wider than the card, so a wide table or drawing in the ask scrolls inside it rather than stretching the card */}
                 <CardHeader className="grid-cols-[minmax(0,1fr)]">
-                  <Place item={item} />
+                  <Place item={item} onOpen={read} />
                   <QuestionnaireTitle
                     id={titleId}
                     render={<CardTitle />}

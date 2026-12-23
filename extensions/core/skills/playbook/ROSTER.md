@@ -49,11 +49,14 @@ Run each row as `bun <main checkout>/scripts/roster.ts <row>` (`$PLAYGROUND_REPO
 - `set`, `report` and `assign` take only the keys the roster knows and refuse any other, listing every known key and naming the nearest one when the key is within two edits of it (`did you mean "status"?`).
 - `status` takes one word from `scripts/roster-statuses.json`: a `live` word while the session runs, a `finished` one once it stops, which ops-report reads so it never calls a finished session down.
   Progress text goes through `report <name> "<text>"` as `lastReport`: `set`, `report` and `assign` refuse any other `status`, naming `report`, and a row already holding text keeps it until its next `status=`.
-- `hold` names what a parked row waits on, which `playground sweep` reads to tell its lead once it closes: `#<n>` (an issue or PR), `#i<n>` (an Inbox item), or `d-<n>` (a decision, for a wait on no item, such as a lane turn or a load hold, which never closes, so its row is caught by its passed ETA alone).
-  `set`, `report` and `assign` refuse any other value, and refuse a call that parks a row, or clears a parked row's `hold`, unless the row ends it holding one, naming the three forms; a call that moves a row off `parked` drops its `hold`.
+- `hold` names what a parked row waits on, which `playground sweep` reads to tell its lead once it closes:
+  `#<n>` (an issue or PR of the factory's repo), `#i<n>` (an Inbox item), `<owner>/<repo>#<n>` or a PR or issue URL (stored as `<owner>/<repo>#<n>`, read in that repo),
+  or `d-<n>` (a decision, for a wait on no item, such as a lane turn or a load hold, which never closes, so its row is caught by its passed ETA alone).
+  `set`, `report` and `assign` refuse any other value, and refuse a call that parks a row, or clears a parked row's `hold`, unless the row ends it holding one, naming the forms; a call that moves a row off `parked` drops its `hold`.
   A call that names a non-empty `hold` on a row it leaves off `parked` is refused, naming `status=parked`.
 - `pr` holds the PR's full URL, since the dashboard and code-review-loop's recovery scan read no other form.
-  A bare number (`1561`, or the same with a leading `#`) is expanded to `https://github.com/<repo>/pull/<n>`, `<repo>` being the same call's `repo=`, else the entry's, else `factory.repo`; any other value is refused.
+  A bare number (`1561`, or the same with a leading `#`) is expanded to `https://github.com/<repo>/pull/<n>`, `<repo>` being the same call's `repo=`, else the entry's (an `assign` clears it first), else `factory.repo`; any other value is refused.
+  A bare number in `pr=`, `prs=` or `prs+=` beside a `worker=` whose PR is in another repo, with no `repo=`, is refused, naming the full URL.
 - `item` is the extension item `assign`'s `item=` last gave a checker, `<scope>/<kind>/<key>` as `playground ext` names it, set on a reviewer or tester alone, refusing any other shape with the one it takes; spawn.sh's restart and a `prs-=` keep it as it stands, so `prs` holds what the checker still serves.
 - `prs` lists every PR a checker serves, its `pr` among them: each a PR URL, a bare number expanded as `pr`'s is, an issue's URL for a PR not yet opened, or an extension item as `<scope>/<kind>/<key>`; `prs=<url>,<url>` sets it, and the last `prs-=` drops the key, and a `prs-=` of the row's own `pr` clears `pr` too, so holders stops naming it and an assign has nothing to re-add.
 - `eta` is the UTC time a worker last set for its chore to be done (the **eta** rule).

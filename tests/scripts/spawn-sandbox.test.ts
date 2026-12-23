@@ -116,6 +116,9 @@ describe("a probe runs its shell commands in Claude Code's sandbox", () => {
   })
 
   test("a probe in the checkout the suite runs from writes its own folder alone: .git, every other worktree and the rest of the main checkout are denied", async () => {
+    // the worktrees there before the settings are built, less any gone by the check, since another session can add or remove one mid-row
+    const worktrees = join(main, ".claude", "worktrees")
+    const before = existsSync(worktrees) ? readdirSync(worktrees) : []
     const r = await spawn(["probe", "probe-x", "ops", "p.md"], [])
     expect(r.code, r.err).toBe(0)
     const { denyWrite } = builtOf(r, "factory-settings-sandbox-400k.json").sandbox.filesystem
@@ -125,12 +128,9 @@ describe("a probe runs its shell commands in Claude Code's sandbox", () => {
     expect(covered(own)).toBe(false)
     expect(covered(join(main, ".git"))).toBe(true)
     expect(covered(join(main, "scripts"))).toBe(true)
-    const worktrees = join(main, ".claude", "worktrees")
-    const others = existsSync(worktrees)
-      ? readdirSync(worktrees)
-          .map((name) => join(worktrees, name))
-          .filter((path) => path !== own)
-      : []
+    const others = before
+      .map((name) => join(worktrees, name))
+      .filter((path) => path !== own && existsSync(path))
     expect(others.filter((path) => !covered(path))).toEqual([])
     expect(
       denyWrite.filter(

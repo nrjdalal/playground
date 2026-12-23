@@ -18,16 +18,20 @@ import {
   accountKept,
   afterRoom,
   alphaClick,
+  alphaReading,
   BOX_LOAD_MULT,
   boxContainer,
   boxContainers,
   boxExit,
+  boxJobPid,
   boxPath,
   Browser,
   capacityRefusals,
   clean,
   clickInViewScript,
+  databaseChange,
   databaseCheck,
+  type DatabaseReading,
   dockerRefusal,
   dropBox,
   groupLimit,
@@ -35,27 +39,33 @@ import {
   hostPorts,
   hostTools,
   INSTALL_LIMIT_S,
-  installCheck,
+  followsReading,
+  installReading,
   installSpawn,
   installEnv,
   judgeStep,
   leftForYou,
   LOAD_EXIT,
   makeBox,
+  overLine,
   ownDatabaseVerdict,
   plantLogin,
   postgresUrl,
+  pushHeads,
   readAfter,
   report,
   resultLine,
   roomReadings,
   scriptsGroup,
+  scriptsReading,
   seedArgv,
   shotAfter,
   spawnOrFault,
+  startJob,
   STEP_COUNT,
   type Step,
   stopBox,
+  stopJob,
   strayStandIns,
   urlPort,
   usageWords,
@@ -65,6 +75,12 @@ import {
   zshStartup,
 } from "../../../../../packages/scripts/src/new-user-gate/cli"
 import { GATE_LOCK, withGateLock } from "../../../../../packages/scripts/src/new-user-gate/lock"
+import {
+  CouldNotAct,
+  installChange,
+  type Proof,
+  prove,
+} from "../../../../../packages/scripts/src/new-user-gate/proof"
 import { stubs, usageReading } from "../../../../../packages/scripts/src/new-user-gate/stubs"
 import { liveSettings } from "../../../../../packages/settings/src/live"
 import { checkSetting } from "../../../../../packages/settings/src/settings"
@@ -134,9 +150,31 @@ describe("a step's screenshot settle", () => {
     throw new Error("agent-browser wait: timed out after 25000ms")
   }
 
-  test("a settle wait that throws leaves a passing install step passing, and names itself in the shot's place", () => {
+  const capacity = { busy: () => null, log: "/no/capacity.jsonl", since: "" }
+  // the install step as main judges it: no log before it, then log
+  const judged = async (log: string, shot: () => string) => {
+    const steps: Step[] = []
+    let ran: string | null = null
+    await judgeStep(
+      steps,
+      "the install",
+      {
+        act: () => {
+          ran = log
+        },
+        after: () => installReading(ran),
+        before: () => installReading(ran),
+        change: installChange,
+      },
+      capacity,
+      shot,
+    )
+    return steps[0]!
+  }
+
+  test("a settle wait that throws leaves a passing install step passing, and names itself in the shot's place", async () => {
     const taken: string[] = []
-    const got = installCheck("Playground is ready.\ninstall.sh exit 0", () =>
+    const got = await judged("Playground is ready.\ninstall.sh exit 0", () =>
       shotAfter(() => {
         taken.push("1-install")
         return "/box/shots/1-install.png"
@@ -144,15 +182,16 @@ describe("a step's screenshot settle", () => {
     )
     expect(got).toEqual({
       detail: "",
+      name: "the install",
       ok: true,
       shot: "no shot: agent-browser wait: timed out after 25000ms",
     })
     expect(taken).toEqual([])
   })
 
-  test("a failing install still fails, its shot taken once", () => {
+  test("a failing install still fails, its shot taken once", async () => {
     const order: string[] = []
-    const got = installCheck(
+    const got = await judged(
       "Left for you:\n  - node: brew install node\ninstall.sh exit 1",
       () => {
         order.push("shot")
@@ -761,12 +800,24 @@ describe("the gate's room readings", () => {
 })
 
 // A run that went ahead over the line after its wait read the host's load as a code FAIL, and held a ship twice (#3528).
-// Runs that started between the two lines passed, so a run waits at the lower and is refused at the higher alone.
+// The ship runs measured between the two lines passed, so a run waits at the lower and is refused at the higher alone.
 describe("a run whose machine stays over the load line", () => {
   const SHA = "a11fb8850c8304a91ab714b2ff46ad89fe7411a7"
-  // each read takes the next load, the last one standing; waitForRoom's first read is for the cores alone
+  // each read takes the next load, the last one standing
   const loads = (...left: number[]) => {
     return () => ({ cores: 10, load: left.length > 1 ? left.shift()! : left[0]! })
+  }
+  // a step that goes from 0 to 1, its change taken or refused
+  const counted = (ok: boolean): Proof<number> => {
+    let n = 0
+    return {
+      act: () => {
+        n++
+      },
+      after: () => n,
+      before: () => n,
+      change: () => (ok ? null : "it failed"),
+    }
   }
   const ended = async (room: () => Promise<string | null>, box = async () => 0) => {
     const said: string[] = []
@@ -802,7 +853,7 @@ describe("a run whose machine stays over the load line", () => {
 
   test.each([
     ["under the wait line at once", loads(0)],
-    ["back under the wait line within its wait", loads(99, 99, 0)],
+    ["back under the wait line within its wait", loads(99, 0)],
   ])("%s, it runs its box and returns the box's own exit", async (_, read) => {
     const { boxes, code, posted } = await ended(() => waitForRoom(read, 5_000))
     expect({ boxes, code, posted }).toEqual({ boxes: 1, code: 0, posted: [] })
@@ -829,7 +880,11 @@ describe("a run whose machine stays over the load line", () => {
     ["any other failed step", false, "FAIL"],
   ])("a load that rises once the box is made: %s exits 1", async (_, refused, word) => {
     const dir = mkdtempSync(join(tmpdir(), "gate-late-load-"))
-    const capacity = { log: join(dir, "capacity.jsonl"), since: "2026-10-31T01:31:00Z" }
+    const capacity = {
+      busy: () => null,
+      log: join(dir, "capacity.jsonl"),
+      since: "2026-10-31T01:31:00Z",
+    }
     const refusal = {
       at: "2026-10-31T01:31:05Z",
       detail: "26.90",
@@ -839,16 +894,47 @@ describe("a run whose machine stays over the load line", () => {
     if (refused) writeFileSync(capacity.log, `${JSON.stringify(refusal)}\n`)
     const steps: Step[] = []
     const { code } = await ended(
-      () => waitForRoom(loads(0, 0, 99), 0),
+      () => waitForRoom(loads(0, 99), 0),
       async () => {
         for (let i = 0; i < STEP_COUNT; i++)
-          await judgeStep(steps, "step", async () => ({ detail: "", ok: i !== 3 }), capacity)
+          await judgeStep(steps, "step", counted(i !== 3), capacity)
         return boxExit(steps, false)
       },
     )
     rmSync(dir, { force: true, recursive: true })
     expect(code).toBe(1)
     expect(resultLine(SHA, steps)).toBe(`New-user gate at ${SHA}: ${word}`)
+  })
+
+  test.each([
+    [
+      "the gate's own action could not run, over the refuse line",
+      new CouldNotAct("the job stayed"),
+      99,
+      "INCONCLUSIVE",
+    ],
+    [
+      "the gate's own action could not run, between the two lines",
+      new CouldNotAct("the job stayed"),
+      12.5,
+      "FAIL",
+    ],
+    [
+      "the gate's own action could not run, under both lines",
+      new CouldNotAct("the job stayed"),
+      0,
+      "FAIL",
+    ],
+    ["the build failed, over the refuse line", new Error("no Alpha link"), 99, "FAIL"],
+  ])("a step reads by its cause and the load: %s", async (_, error, load, word) => {
+    const steps: Step[] = []
+    const proof = { ...counted(true), act: () => Promise.reject(error) }
+    const busy = () => overLine(loads(load))
+    await judgeStep(steps, "step", proof, { busy, log: "/no/capacity.jsonl", since: "" })
+    expect(report(steps)).toStartWith(`${word} 1. step: ${error.message}`)
+    expect(steps[0]!.detail.includes("load 99.00 is over the refuse line 12.5")).toBe(
+      word === "INCONCLUSIVE",
+    )
   })
 
   test("a box whose every step passed exits 0, and 1 when its verdict did not post", () => {
@@ -1061,6 +1147,166 @@ describe("the box's own database", () => {
       detail: `the box did not make its own database: the box's docker refused inspect ${own}; a container or call the box did not make`,
       ok: false,
     })
+  })
+})
+
+// Each reading is taken the same way before and after its step's action (#2811).
+describe("what each step reads", () => {
+  test("the install reads no exit before install.sh has run", () => {
+    expect(installReading(null)).toEqual({ exit: null, left: [] })
+    expect(installReading("ready\ninstall.sh exit 0")).toEqual({ exit: 0, left: [] })
+    expect(installReading("cut short")).toEqual({ exit: -1, left: [] })
+  })
+
+  test("the database step passes on a container and URL it made, and fails when both were there before it", async () => {
+    const own = "pg-gate-a11fb88-x-db"
+    const none: DatabaseReading = {
+      made: [],
+      port: NaN,
+      ports: [],
+      refused: null,
+      saved: { detail: "", ok: false },
+    }
+    const good = {
+      ...none,
+      made: [`${own}-Ab12`],
+      port: 33210,
+      ports: [33210],
+      saved: { detail: "", ok: true },
+    }
+    const change = databaseChange(own)
+    const proof = (was: DatabaseReading) => {
+      let now = was
+      return {
+        act: () => {
+          now = good
+        },
+        after: () => now,
+        before: () => now,
+        change,
+      }
+    }
+    expect(await prove(proof(none))).toEqual({ detail: "", ok: true })
+    expect((await prove(proof(good))).ok).toBe(false)
+  })
+
+  test("the page reads Alpha and first run's checks apart", () => {
+    expect(alphaReading("Let's check this Mac\nContinue")).toEqual({ alpha: false, firstRun: true })
+    expect(alphaReading("Alpha\nScripts 2")).toEqual({ alpha: true, firstRun: false })
+  })
+
+  test("the Scripts group names each Down or Failing row by the line above its state", () => {
+    const page =
+      "Scripts\n4\nClaude usage readings\nScript\u00a0· Down\u00a0· every 5 min\nSweep\nScript\u00a0· Failing\nTick\nScript\u00a0· Running"
+    expect(scriptsReading(page)).toEqual({
+      broken: ["Claude usage readings", "Sweep"],
+      failing: ["Script\u00a0· Failing"],
+      listed: true,
+    })
+    expect(scriptsReading("Alpha is not running")).toEqual({
+      broken: [],
+      failing: [],
+      listed: false,
+    })
+  })
+
+  test("the supervisor's log gives the last head main moved to, and any roll on canary", () => {
+    const log = "armed at a1a1a1a\nmain moved: a1a1a1a -> b2b2b2b\nmain moved: b2b2b2b -> c3c3c3c\n"
+    expect(followsReading(log, "main")).toEqual({
+      canary: false,
+      moved: "c3c3c3c",
+      upstream: "main",
+    })
+    expect(followsReading("canary moved: a1 -> b2", "canary")).toMatchObject({
+      canary: true,
+      moved: null,
+    })
+  })
+})
+
+describe("the actions steps 5 to 7 take in the box", () => {
+  const box = realpathSync(mkdtempSync(join(tmpdir(), "pg-gate-act-")))
+  const home = join(box, "h")
+  const ops = join(home, ".playground", "ops")
+  mkdirSync(ops, { recursive: true })
+  afterAll(() => rmSync(box, { force: true, recursive: true }))
+  const beat = (pid: unknown) => writeFileSync(join(ops, "ops-usage.json"), JSON.stringify({ pid }))
+
+  test("stops the job the box's heartbeat records, by that pid", async () => {
+    const job = join(home, "run.sh")
+    writeFileSync(job, "for i in {1..15}; do sleep 1; done\n")
+    const child = Bun.spawn(["bash", job], { stderr: "ignore", stdout: "ignore" })
+    beat(child.pid)
+    expect(boxJobPid(home, "ops-usage")).toBe(child.pid)
+    await stopJob(home, "ops-usage", 5_000)
+    expect(await child.exited).not.toBe(0)
+    expect(boxJobPid(home, "ops-usage")).toBeNull()
+  })
+
+  test("never signals a pid whose command runs outside the box, a missing beat or one that names no pid", async () => {
+    beat(process.pid)
+    expect(boxJobPid(home, "ops-usage")).toBeNull()
+    await expect(stopJob(home, "ops-usage", 0)).rejects.toBeInstanceOf(CouldNotAct)
+    for (const pid of [0, 1, -1, "x", null]) {
+      beat(pid)
+      expect(boxJobPid(home, "ops-usage")).toBeNull()
+    }
+    expect(boxJobPid(home, "ops-none")).toBeNull()
+  })
+
+  test("a start whose up.py never ends stops at its limit and reads as an action that could not run", async () => {
+    const scripts = join(home, "playground", ".claude", "worktrees", "desk", "scripts", "ops")
+    mkdirSync(scripts, { recursive: true })
+    writeFileSync(join(scripts, "up.py"), "import time\ntime.sleep(20)\n")
+    const started = Date.now()
+    const error = await startJob(home, process.env.PATH ?? "", "ops-usage", 300).catch((e) => e)
+    expect(error).toBeInstanceOf(CouldNotAct)
+    expect(error.message).toBe("up.py still ran 0.3s after it was asked to start ops-usage")
+    expect(Date.now() - started).toBeLessThan(10_000)
+  })
+
+  // up.py keeps a start made up to 10s before its call, so an ask inside that time can start nothing
+  test.each([
+    ["9s ago waits until it is over 10s old", 9, 1_500, 10_000],
+    ["20s ago is asked for at once", 20, 0, 1_500],
+  ])("a job whose last start was %s", async (_, ago, least, most) => {
+    const scripts = join(home, "playground", ".claude", "worktrees", "desk", "scripts", "ops")
+    mkdirSync(scripts, { recursive: true })
+    writeFileSync(join(scripts, "up.py"), "import sys\nsys.exit(3)\n")
+    const asked = Date.now()
+    writeFileSync(join(ops, "up-state.json"), JSON.stringify({ "ops-usage": asked / 1000 - ago }))
+    await expect(startJob(home, process.env.PATH ?? "", "ops-usage")).rejects.toThrow(
+      "up.py exited 3",
+    )
+    expect(Date.now() - asked).toBeGreaterThanOrEqual(least)
+    expect(Date.now() - asked).toBeLessThan(most)
+  })
+
+  test("moves main and canary by one commit each, and says when a branch is missing", () => {
+    const source = join(box, "source.git")
+    const git = (...args: string[]) =>
+      Bun.spawnSync([
+        "git",
+        "-C",
+        source,
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@example.com",
+        ...args,
+      ])
+        .stdout.toString()
+        .trim()
+    Bun.spawnSync(["git", "init", "-q", "--bare", source])
+    const tree = git("hash-object", "-t", "tree", "-w", "/dev/null")
+    const first = git("commit-tree", tree, "-m", "first")
+    for (const branch of ["canary", "main"]) git("update-ref", `refs/heads/${branch}`, first)
+    pushHeads(source, ["canary", "main"])
+    for (const branch of ["canary", "main"]) {
+      expect(git("rev-parse", branch)).not.toBe(first)
+      expect(git("rev-parse", `${branch}^`)).toBe(first)
+    }
+    expect(() => pushHeads(source, ["gone"])).toThrow(CouldNotAct)
   })
 })
 
