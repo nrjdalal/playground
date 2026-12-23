@@ -103,6 +103,19 @@ describe("listed, the open pull requests kept 5 minutes", () => {
     expect(called()).toHaveLength(5)
   })
 
+  test("a takeover the kept list does not hold is read again, and one it holds or another repo's is not", async () => {
+    const url = (n: number, slug = "Acme/Widget") => `https://github.com/${slug}/pull/${n}`
+    await listed(data, repo, now)
+    gh(`echo '${JSON.stringify(pulls(3))}'`)
+    await listed(data, repo, now + 1, url(2))
+    await listed(data, repo, now + 1, url(3, "acme/other"))
+    expect(called()).toHaveLength(1)
+    expect((await listed(data, repo, now + 1, url(3))).pulls).toEqual(pulls(3))
+    expect(called()).toHaveLength(2)
+    expect((await listed(data, repo, now + 2)).pulls).toEqual(pulls(3))
+    expect(called()).toHaveLength(2)
+  })
+
   test("a gh that fails throws its first line, and keeps nothing", async () => {
     gh(`echo "gh: run gh auth login" >&2; echo more >&2; exit 4`)
     await expect(listed(data, repo, now)).rejects.toThrow(/^gh: run gh auth login$/)

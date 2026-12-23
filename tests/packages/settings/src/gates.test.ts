@@ -29,10 +29,11 @@ test("a line no gate can hold is refused", () => {
   expect(checkSetting("gates.sessionCap", -1).ok).toBe(false)
   expect(checkSetting("gates.sessionCap", 2.5).ok).toBe(false)
   expect(checkSetting("gates.glmLoad5Max", 12.5).ok).toBe(true)
+  expect(checkSetting("gates.openPrCap", 100).ok).toBe(true)
 })
 
 test("a gates.openPrCap row of the wrong shape falls back to 25", () => {
-  for (const value of ["20", 0, -3, 2.5, [25]]) {
+  for (const value of ["20", 0, -3, 2.5, 101, [25]]) {
     const read = settingsFor([{ key: "gates.openPrCap", scope: "me", value }], "me")
     expect(gateSettings.get(read, "gates.openPrCap")).toBe(25)
   }

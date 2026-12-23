@@ -173,4 +173,27 @@ describe("new build work waits while gates.openPrCap pull requests or more are o
     expect(second.err).toContain(OVER)
     expect(listCalls(second.home)).toEqual([])
   })
+
+  test("a takeover of a pull request opened after the list was kept passes, on one new call", async () => {
+    const kept = JSON.stringify({ at: new Date().toISOString(), pulls: pulls(25), repo: REPO })
+    const row = {
+      name: "t4n7vx-worker",
+      pr: `https://github.com/${REPO}/pull/26`,
+      role: "worker",
+      status: "ended",
+      task: "t",
+    }
+    const r = await start(
+      worker,
+      pulls(26),
+      { ROSTER_JSON: JSON.stringify({ agents: [row] }) },
+      (home) => {
+        mkdirSync(join(home, ".playground", "ops"), { recursive: true })
+        writeFileSync(join(home, ".playground", "ops", "open-prs.json"), kept)
+      },
+    )
+    expect(r.err).toBe("")
+    expect(r.code).toBe(0)
+    expect(listCalls(r.home)).toHaveLength(1)
+  })
 })

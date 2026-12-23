@@ -10697,8 +10697,8 @@ var gateSettings = defineSettings({
   },
   "gates.openPrCap": {
     default: 25,
-    description: "The open pull requests, less the ship's and the held ones, at which a worker for new build work does not start, so finished work merges first.",
-    schema: number2().int().positive()
+    description: "The open pull requests, less the ship's and the held ones, at which a worker for new build work does not start, so finished work merges first; 100 at most, the one page the count reads.",
+    schema: number2().int().positive().max(100)
   },
   "gates.reviewReserve": {
     default: 0.125,

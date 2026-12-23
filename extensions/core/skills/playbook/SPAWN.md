@@ -121,7 +121,7 @@ Its one bypass is the first dispatcher's (above); past the gate otherwise only t
 a repair of a red `canary` starts with `--priority`, once the dispatcher has given the word for its window (`playground priority on <name> --reason "canary is red: <why>"`).
 A resume, a checker, a runner, a `--reads-only` worker, one in a guarded org's checkout and one whose roster row's `pr` is open there pass it, and any other `--priority` start skips it too, saying so.
 A count that does not read refuses the start, naming why, and an unset `factory.repo` caps nothing.
-The count is one GitHub call, kept 5 minutes in the data folder's `ops/open-prs.json` (`packages/scripts/src/spawn/open-prs.ts`), and its refusal writes no `capacity.jsonl` row.
+The count is one GitHub call, kept 5 minutes in the data folder's `ops/open-prs.json` (`packages/scripts/src/spawn/open-prs.ts`) and made again for a takeover whose pull request the kept list lacks, and its refusal writes no `capacity.jsonl` row.
 
 ## Layout
 
@@ -393,6 +393,7 @@ Both take a probe's own start, `spawn.sh probe <name> <reports-to> <brief>`, any
 2. Run the start here.
    It copies the brief into the peer's data folder under the same name, then runs `<main checkout>/scripts/spawn.sh worker <name> <brief> <the same words less --ssh and --key>` there over ssh, adding `--reports-to <the session here>` when the start names none.
    The peer checks the `--in` folder, the login and every gate; a refusal stops the start with the peer's words, and this machine writes nothing.
+   The open pull requests cap reads the peer's own roster and held list, so a takeover that only this machine's roster names waits there at the cap.
    The worker runs on the peer's own stored login, which the peer's account check reads; an `--account` names a login in the peer's store, and no token crosses from this machine.
    Done when spawn.sh exits 0 and this machine's roster row reads `machine=<user@host>`.
 3. Talk to it through the outbox: its prompt names `playground send <reports-to> <text>` and a background `playground alerts-wait <name>`, since SendMessage reaches no other machine ([SESSIONS.md](SESSIONS.md#message-a-session)).
