@@ -1,8 +1,10 @@
-// PreToolUse hook, acting for a factory session alone (role.ts): refuses a Bash command that prints the whole environment (a bare declare, env, export, printenv, set or typeset), since the environment holds tokens and the output lands in the transcript (13 Oct: a planning subagent's `env` printed this machine's GitHub and Slack tokens). `env VAR=x cmd` runs a command and passes, as do `set -e` and `export VAR=x`.
+// PreToolUse hook, acting for a factory session alone (role.ts): refuses a Bash command that prints the whole environment (a bare declare, env, export, printenv, set or typeset), since the environment holds tokens and the output lands in the transcript (13 Oct: a planning subagent's `env` printed this machine's GitHub and Slack tokens). `env VAR=x cmd` runs a command and passes, as do `set -e` and `export VAR=x`. It also refuses an unzip or a tar -x that would extract a private path (archive.ts).
 
+import { extraction } from "./archive"
 import { input } from "./input"
 import { fromFactory } from "./role"
-import { lex, program, run, type Visit } from "./shell"
+import { type Env, knownVariables, lex, program, run, type Visit } from "./shell"
+import { heldWord, namings, steadyNames } from "./steady"
 
 const DECLARES = new Set(["declare", "export", "typeset"])
 
@@ -26,20 +28,38 @@ const visit: Visit = async (cmd, { args, name }) => {
 }
 
 async function inspect(raw: string) {
-  const { tool_input: toolInput, tool_name: tool } = JSON.parse(raw) as {
+  const {
+    cwd,
+    tool_input: toolInput,
+    tool_name: tool,
+  } = JSON.parse(raw) as {
+    cwd?: string
     tool_input?: { command?: unknown }
     tool_name?: unknown
   }
   if (tool !== "Bash" || typeof toolInput?.command !== "string") return
+  const { command } = toolInput
   // quotes and backslashes go first, since the shell reads e"n"v and \env as env
-  if (
-    !/\b(?:declare|env|export|printenv|set|typeset)\b/.test(
-      toolInput.command.replace(/["'\\]/g, ""),
-    )
-  )
-    return
+  const bare = command.replace(/["'\\]/g, "")
+  if (/\b(?:bsdtar|tar|unzip)\b/.test(bare)) {
+    const known = knownVariables(command, process.env, cwd)
+    const lexed = lex(command, known)
+    const steadyAt = steadyNames(namings(command), lexed.commands)
+    const env: Env = {
+      cwd,
+      cwdSure: cwd,
+      files: new Map(),
+      hold: (word, cmd, here) => heldWord(word, here, steadyAt(cmd)),
+      known,
+      process: process.env,
+      vars: new Map(),
+    }
+    const reason = await run(lexed, env, extraction)
+    if (reason) return reason
+  }
+  if (!/\b(?:declare|env|export|printenv|set|typeset)\b/.test(bare)) return
   const env = { files: new Map(), known: {}, process: {}, vars: new Map() }
-  return run(lex(toolInput.command), env, visit, true)
+  return run(lex(command), env, visit, true)
 }
 
 // Fails open: a call the hook cannot read runs, so a parser bug never blocks a Bash command.

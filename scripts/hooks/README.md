@@ -464,6 +464,11 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
 - A factory session never prints its environment: `scripts/hooks/no-env-dump.ts`, run on Bash by [guards](#guards), refuses an `env` with no command (`env`, `env -0`, `env FOO=1`), `printenv`, a bare `set`, and a bare `declare`, `export` or `typeset`,
   since the environment holds tokens and the output lands in the transcript (13 Oct: a planning subagent's `env` printed this machine's GitHub and Slack tokens).
   `env VAR=x <command>`, `set -e` and `export VAR=x` run.
+  It also refuses an `unzip`, or a `tar` or `bsdtar` extraction, that would bring out a private path: `wa-*`, `whatsapp/`, `.env*`, or a name holding `token` or `credential` (`scripts/hooks/archive.ts`), since a whole backup's extract once left the WhatsApp link's state in a scratch folder.
+  A source file by its ending, `.md` and `.map` included, and `.env.example` are no private path unless named `wa-*`; `.sql` is one, since it may be a database dump.
+  It lists the archive first, by `unzip -Z1` or `tar -tf` with the call's own members and excludes, and its reason names the excludes to add.
+  An archive it cannot list within 8 s, or whose path it cannot read, a pipe into `tar` included, is refused, its reason asking to save it in a call of its own and extract it by its literal path.
+  `unzip` with `-l`, `-p`, `-t`, `-v` or `-Z` writes no file, so it runs.
   It fails open on a call it cannot read, and its tests are in `bun run test:file tests/scripts/hooks` too.
 
 ## no-extension-repo-write
@@ -969,6 +974,8 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   `scripts/hooks/`, `scripts/spawn.sh`, `web/next/`), naming the files and the fix: report to your lead, who moves the change to a Claude worker.
   What the remote lacks is read live ([The push scans' live read](#the-push-scans-live-read)).
   It refuses a GLM session's `Edit`, `MultiEdit`, `NotebookEdit` or `Write` of a file under an `OPUS_PATHS` entry too, read from the root of the checkout that holds the file (the nearest folder above it with a `.git`), with the same fix, so the GLM worker stops at its first edit rather than at its commit.
+  The same edit of a module a committed hook bundle carries, read from the `// <path>` lines of that checkout's `scripts/hooks/bundled/`, is refused too, its reason naming the bundle and the way round: new code goes in a module no hook imports, and `bun packages/scripts/src/hooks-bundle.ts --check` runs before the commit.
+  A bundles folder it cannot read refuses the edit.
   Concluding a merge, a file counts when it differs from HEAD and from every commit `MERGE_HEAD` lists, or when one of those sides changed it since its merge base and the result does not take that side's copy;
   a push reads each merge commit's own changes (`--diff-merges=dense-combined`) and, for each parent after the first, the files that parent changed that the merge does not take, so a `merge -s ours` counts too.
   A merge of two sides, and a push that rewrites a branch the remote holds (a rebase onto `canary`), are judged by the branch's own side: a file counts only when the result differs from git's own merge of the two sides (`git merge-tree --write-tree`), a rebase's two sides being the tip it replaces and the base it now sits on.
@@ -1049,6 +1056,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   It reads both behind `env` and the other wrappers `scripts/hooks/shell.ts` knows, `npx`, `bunx`, `bun x`, `bash -c`, `eval`, `run-slot.sh --` and `find`'s `-exec`, `-execdir`, `-ok` and `-okdir`, each with the assignments and wrappers before it,
   and refuses what it cannot read in a call that names either: a word built from a substitution or from a variable it cannot hold, a program in a variable, arguments xargs appends, and one of those `AGENT_BROWSER_` values it cannot read.
   A variable the line sets once at its top level reads as its value (`steadyNames` in `scripts/hooks/steady.ts`), so `S=me; agent-browser --session $S open <url>` runs and `F=--headed; agent-browser $F open <url>` is refused.
+  A URL known only at run time opens from a file, `agent-browser open "$(cat <absolute path>)"`, while that file holds one `http` or `https` URL on one line and nothing else.
   A text hook leaves open a config file's `headed` or `extensions` (`~/.agent-browser/config.json`, `./agent-browser.json`, `--config`), a `batch` command's words, `--cdp` or `--auto-connect` to an open browser,
   a Playwright config's `headless: false` or `channel: "chrome"`, Playwright's own windows (`--debug`, `--ui`, `codegen`, `open` and `PWDEBUG=1`), and either run from a script file or an interpreter's code.
   It fails open on a call it cannot parse, and its tests are in `bun run test:file tests/scripts/hooks` too.
@@ -1285,9 +1293,8 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   at most 16 readings are made, past which the call as typed and an unread folder are read beside 15 of them, and no-main-checkout and no-unslotted-run refuse that unread one at any depth of runners, as no-raw-vercel does on a line naming `vercel` or `vc`, so such a call fails closed.
   A runner such a runner starts (`npx npx`, `bunx npx`) is read by its own readings, and the three hooks follow the runner `npx` starts as they follow `bun x`'s program.
   [no-unslotted-run](#no-unslotted-run), [no-raw-vercel](#no-raw-vercel) and [no-extensions-write](#no-extensions-write) read their runners by the same readings.
-  `bunx` and `bun x` are judged in the shell's folder and in every folder `runnerFolders` names: the one bun runs the tool in (each `--cwd` among bun's own options and the runner's, read from the one before, then the tool's own `--cwd` from there), and the runner's last `--cwd`; a runner folder the hook cannot read is refused as one in the main checkout.
-  When only the shell's own folder is in the main checkout and every `--cwd` folder the hook reads is outside it, the reason says to `cd` into that folder first, in place of the worktree advice or the packages build's env flags.
-  So `bun --cwd=<clone> x turbo run build` with any filter passes from a shell in the clone, and from the main checkout, without the env flags, takes that same `cd` fix; a git call keeps its own fix.
+  `bunx` and `bun x` are judged in every folder `runnerFolders` names: the one bun runs the tool in (each `--cwd` among bun's own options and the runner's, read from the one before, then the tool's own `--cwd` from there), and the runner's last `--cwd`; a runner folder the hook cannot read is refused as one in the main checkout.
+  So from a shell in the main checkout, `bunx --cwd <worktree> turbo run build` and `bun --cwd=<worktree> x turbo run build` pass, and the same call aimed at the main checkout is refused.
   A program `bunx` or `bun x` runs is read as that program typed bare in the folder bun runs it in, and when bun reads an option's value as its subcommand, it drops the next word naming that subcommand and runs the word after it.
   A command run through `run-slot.sh`, typed bare or as a shell's script (`bash <path>/run-slot.sh <who> -- <command>`, `shellSlot`), is read as the words after its `--` (`slotWords` in `scripts/hooks/shell.ts`, which no-glm-heavy-path and no-false-green read it by too), so a commit, a build or a write through run-slot is refused as the same command typed bare.
   It reads those words on a copy of the line's env, as no-unslotted-run does: run-slot runs them in a process of its own, so a `cd` or `pushd` there moves no folder for the commands after the call, which are judged in the shell's own folder, while a command among those words is judged where its own `cd` lands.
@@ -1313,6 +1320,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   a script it cannot read, one only the shell's own reading reaches ([the stdin lines at the top](#the-factorys-hooks)) included, is refused where that shell may run in the main checkout.
   It reads the script a here-string, a heredoc, a file or a process substitution feeds a shell (`sudo -s <<< '<command>'`, `sh <<EOF`, `sudo -s < <(<reader>)`) the same way.
   A pipe into an interpreter there is refused from the main checkout whatever it carries, since the hook reads no other language, while one that runs a script file or a module of its own past options its family's table names (`| node x.js`, `| python3 -m json.tool`) runs, that file's text being outside the line.
+  Run such a pipe from your own worktree, or have the script open the archive or file itself, its path given as an argument.
   For bun and deno that file is a JavaScript or TypeScript name, since they run a bare name off PATH (`| bun run sh`).
   A root shell there is one as [no-extensions-write](#no-extensions-write) reads it (`<reader> | sudo '-s'`, `<reader> | sudo --sh`, `<reader> | env -S 'sudo -s'`, `<reader> | sudo su`, `<reader> | su root`).
   A script it reads is judged command by command: a root shell's here-string, heredoc, file or process substitution by this hook, and a plain shell's script and a root shell's piped one by the shared reader, which runs them itself.

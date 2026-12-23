@@ -1,4 +1,7 @@
-import { describe, expect, test } from "bun:test"
+import { afterAll, describe, expect, test } from "bun:test"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 
 import { check } from "../../../scripts/hooks/no-headed-browser"
 
@@ -237,5 +240,39 @@ describe("no-headed-browser", () => {
       await check(JSON.stringify({ tool_input: { file_path: "/x" }, tool_name: "Read" })),
     ).toBeUndefined()
     expect(await check("not json")).toBeUndefined()
+  })
+})
+
+describe("a URL read from a file", () => {
+  const dir = mkdtempSync(join(tmpdir(), "no-headed-browser-"))
+  afterAll(() => rmSync(dir, { force: true, recursive: true }))
+  const file = (name: string, text: string) => {
+    writeFileSync(join(dir, name), text)
+    return join(dir, name)
+  }
+  const url = file("url", "https://example.com/a?b=c\n")
+
+  test.each([
+    ["quoted", `agent-browser open "$(cat ${url})"`],
+    ["behind a session", `agent-browser --session me open "$(cat ${url})"`],
+  ])("opens when the file holds one URL on one line: %s", async (_name, command) => {
+    expect(await bash(command)).toBeUndefined()
+  })
+
+  test.each([
+    ["a flag", `agent-browser open "$(cat ${file("flag", "--headed\n")})"`],
+    ["two lines", `agent-browser open "$(cat ${file("two", "https://example.com\n--headed\n")})"`],
+    ["two words", `agent-browser open $(cat ${file("words", "https://example.com --headed")})`],
+    ["another scheme", `agent-browser open "$(cat ${file("scheme", "file:///etc/hosts")})"`],
+    ["no file", `agent-browser open "$(cat ${dir}/missing)"`],
+    ["a relative path", 'agent-browser open "$(cat url)"'],
+    ["a file the line writes first", `echo --headed > ${url}; agent-browser open "$(cat ${url})"`],
+    ["a program that prints the path", `agent-browser open "$(head -1 ${url})"`],
+  ])("stays refused for %s", async (_name, command) => {
+    expect(await bash(command)).toContain(UNREAD)
+  })
+
+  test("frees no headed flag beside it", async () => {
+    expect(await bash(`agent-browser --headed open "$(cat ${url})"`)).toContain(HEADED)
   })
 })

@@ -9177,7 +9177,6 @@ var INSTEAD = `the main checkout is what every installed skill follows, so it st
 var refuse = (what, fix = INSTEAD) => `no-main-checkout hook refuses ${what}: ${fix}`;
 var UNKNOWN_FIX = "the hook cannot tell which folder it runs in, since a cd before it may not run, may run many times, or names a path it cannot read, so it reads every folder the shell may be in. Name the folder instead: git -C <your worktree>, bun --cwd <your worktree>, or cd by a literal path.";
 var ANYWHERE_FIX = "the line names more folders than the hook carries, so it cannot rule out the main checkout. Name the folder on the command instead: git -C <your worktree>, bun --cwd <your worktree>, or run it as a line of its own after a cd to a literal path.";
-var cdFix = (dirs) => `the shell's own folder is the main checkout, and bun x is judged there as well as in the folder you named. Run it from that folder instead: cd ${dirs.join(" or ")} first, then run the same command there without its --cwd (the env flags are for the main checkout's own build, not for this one).`;
 var fixFor2 = (sure, own = INSTEAD) => sure ? own : UNKNOWN_FIX;
 var BUN_SCRIPTS = new Set(["build", "check-types", "test", "test:file"]);
 var RUNNERS2 = new Set(["npx"]);
@@ -9488,9 +9487,10 @@ function runs(name, args, local, env) {
   if (turbo && packagesBuild(turbo)) {
     if (validationOff(local, env))
       return;
+    const also = runnerFolders(name, args, env, turbo);
     return {
-      also: runnerFolders(name, args, env, turbo),
-      cwd: cwdFlag(turbo, env),
+      also,
+      cwd: also ? also[0] : cwdFlag(turbo, env),
       fix: BUILD_FIX,
       what: "the packages build without NODE_ENV and SKIP_ENV_VALIDATION=true"
     };
@@ -9522,10 +9522,10 @@ function runs(name, args, local, env) {
   const packaged = words[0] === "x" ? packagedTools(args.slice(sub + 1)) : [];
   const tool = [toolName(target), ...packaged].find((t) => TOOLS.has(t));
   if (tool) {
-    const dir = words[0] === "x" ? env.cwd : cwd;
+    const also = runnerFolders(name, args, env, args.slice(at + 1));
     return {
-      also: runnerFolders(name, args, env, args.slice(at + 1)),
-      cwd: cwdFlag(args.slice(at + 1), { ...env, cwd: dir }),
+      also,
+      cwd: also ? also[0] : cwdFlag(args.slice(at + 1), { ...env, cwd }),
       what: `bun ${words.join(" ")}`
     };
   }
@@ -9762,11 +9762,8 @@ async function inspect(raw, environment, main) {
       if (script)
         return script;
       const ran = runnerReadings(name, args).map((reading) => runs(name, reading, local, here)).find((ran) => ran && (ranIn(ran.cwd, ran.also).some((dir) => inMain(dir)) || unreadFolder(ran.also)));
-      if (ran) {
-        const named = (ran.also ?? []).filter((d) => d !== undefined);
-        const cdOnly = STARTED_RUNNERS.has(name) && inMain(ran.cwd) && named.length > 0 && !unreadFolder(ran.also) && !named.some(inMain);
-        return refuse(ran.what, fixFor2(sure, cdOnly ? cdFix([...new Set(named)]) : ran.fix));
-      }
+      if (ran)
+        return refuse(ran.what, fixFor2(sure, ran.fix));
       const moved = name === "git" ? await liveRefusal(args, local, here, inLive, fixFor2(sure, LIVE_FIX)) : undefined;
       if (moved)
         return moved;

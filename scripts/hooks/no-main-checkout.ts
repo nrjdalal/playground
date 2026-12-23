@@ -142,10 +142,6 @@ const UNKNOWN_FIX =
 const ANYWHERE_FIX =
   "the line names more folders than the hook carries, so it cannot rule out the main checkout. Name the folder on the command instead: git -C <your worktree>, bun --cwd <your worktree>, or run it as a line of its own after a cd to a literal path."
 
-// The fix for a bun x, bunx or npx call whose --cwd folders are all outside the main checkout and only the shell's own folder is in it: bun x is judged there too, so the call runs from the folder it names.
-const cdFix = (dirs: string[]) =>
-  `the shell's own folder is the main checkout, and bun x is judged there as well as in the folder you named. Run it from that folder instead: cd ${dirs.join(" or ")} first, then run the same command there without its --cwd (the env flags are for the main checkout's own build, not for this one).`
-
 // A refusal's fix: the command's own where the reader named the folder it runs in, else the one for a folder the hook cannot pin down.
 const fixFor = (sure: boolean, own = INSTEAD) => (sure ? own : UNKNOWN_FIX)
 
@@ -548,9 +544,10 @@ function runs(
   const turbo = turboWords(name, args, env)
   if (turbo && packagesBuild(turbo)) {
     if (validationOff(local, env)) return
+    const also = runnerFolders(name, args, env, turbo)
     return {
-      also: runnerFolders(name, args, env, turbo),
-      cwd: cwdFlag(turbo, env),
+      also,
+      cwd: also ? also[0] : cwdFlag(turbo, env),
       fix: BUILD_FIX,
       what: "the packages build without NODE_ENV and SKIP_ENV_VALIDATION=true",
     }
@@ -578,12 +575,12 @@ function runs(
   const target = words[0] === "run" || words[0] === "x" ? words[1] : words[0]
   const packaged = words[0] === "x" ? packagedTools(args.slice(sub + 1)) : []
   const tool = [toolName(target), ...packaged].find((t) => TOOLS.has(t))
-  // bun runs a tool by its path, as lefthook.yml does, or as a script or package by its name; a tool reads its own --cwd too, and bun x is judged in the shell's folder and in every folder runnerFolders names (also)
+  // bun runs a tool by its path, as lefthook.yml does, or as a script or package by its name; a tool reads its own --cwd too, and bun x is judged in every folder runnerFolders names (also)
   if (tool) {
-    const dir = words[0] === "x" ? env.cwd : cwd
+    const also = runnerFolders(name, args, env, args.slice(at + 1))
     return {
-      also: runnerFolders(name, args, env, args.slice(at + 1)),
-      cwd: cwdFlag(args.slice(at + 1), { ...env, cwd: dir }),
+      also,
+      cwd: also ? also[0] : cwdFlag(args.slice(at + 1), { ...env, cwd }),
       what: `bun ${words.join(" ")}`,
     }
   }
@@ -888,16 +885,7 @@ async function inspect(raw: string, environment: Record<string, string | undefin
           (ran) =>
             ran && (ranIn(ran.cwd, ran.also).some((dir) => inMain(dir)) || unreadFolder(ran.also)),
         )
-      if (ran) {
-        const named = (ran.also ?? []).filter((d): d is string => d !== undefined)
-        const cdOnly =
-          STARTED_RUNNERS.has(name) &&
-          inMain(ran.cwd) &&
-          named.length > 0 &&
-          !unreadFolder(ran.also) &&
-          !named.some(inMain)
-        return refuse(ran.what, fixFor(sure, cdOnly ? cdFix([...new Set(named)]) : ran.fix))
-      }
+      if (ran) return refuse(ran.what, fixFor(sure, ran.fix))
       const moved =
         name === "git"
           ? await liveRefusal(args, local, here, inLive, fixFor(sure, LIVE_FIX))

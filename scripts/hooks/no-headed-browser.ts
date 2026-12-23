@@ -1,3 +1,5 @@
+import { isAbsolute } from "node:path"
+
 // PreToolUse hook for every session run from this repo, through guards.ts: refuses an agent-browser call that opens a headed window (--headed, AGENT_BROWSER_HEADED set, or an extension with no headless launch arg), a playwright call with --headed, or one whose words it cannot read, as scripts/hooks/README.md's section states.
 import { input } from "./input"
 import {
@@ -7,6 +9,7 @@ import {
   knownVariables,
   lex,
   program,
+  resolveText,
   run,
   slotWords,
   type Text,
@@ -41,6 +44,14 @@ const flagValues = (values: string[], flag: string): string[] =>
         ? [v.slice(flag.length + 1)]
         : [],
   )
+
+// The one URL a word reads whole from a file by `$(cat <absolute path>)`, so a URL known only at run time can open; undefined when the file holds anything more
+async function urlFromFile(word: Word, env: Env): Promise<Word | undefined> {
+  const [path] = word.reads ?? []
+  if (!path || unreadable(path) || !isAbsolute(path.value)) return
+  const { unknown, value } = await resolveText(word, env)
+  return !unknown && /^https?:\/\/\S+\n*$/.test(value) ? { quoted: true, value } : undefined
+}
 
 // The verdict on one agent-browser or playwright call: its words, the program name excluded, and the variables it runs with; playwright takes no value after --headed, so any --headed is headed there.
 function judge(
@@ -139,7 +150,11 @@ export async function check(
       if (!browser) return
       if (xargs !== undefined) return unread("the words xargs appends")
       const steady = steadyAt(outer.get(cmd) ?? cmd)
-      const words = args.map((w) => (unreadable(w) ? (heldWord(w, at, steady) ?? w) : w))
+      const words = await Promise.all(
+        args.map(async (w) =>
+          unreadable(w) ? (heldWord(w, at, steady) ?? (await urlFromFile(w, at)) ?? w) : w,
+        ),
+      )
       return judge(browser, words, (key) => {
         const set = local.get(key) ?? at.vars.get(key)
         if (set) return set

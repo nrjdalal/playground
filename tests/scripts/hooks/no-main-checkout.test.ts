@@ -582,11 +582,11 @@ describe("what keeps the main checkout up to date, or only reads it, runs", () =
     ["a test run in a worktree by bun's --cwd", "bun run --cwd .claude/worktrees/a test"],
     ["a build in a worktree by bun's --cwd=", "bun --cwd=.claude/worktrees/a run build"],
     [
-      "the packages build through bun x past an ignored --cwd",
+      "the packages build through bun x in a worktree by bun's --cwd",
       `${OFF} bun --cwd=.claude/worktrees/a x turbo run build --filter='./packages/*'`,
     ],
     [
-      "the packages build through bunx past an ignored --cwd",
+      "the packages build through bunx in a worktree by its --cwd",
       `${OFF} bunx --cwd=.claude/worktrees/a turbo run build --filter='./packages/*'`,
     ],
   ])("%s", async (_name, command) => {
@@ -1277,23 +1277,27 @@ describe("a bun x turbo run names a worktree by --cwd while the shell sits in th
     ["a package-name filter", "--filter=@packages/config"],
   ]
 
-  test.each(FILTERS)("%s is refused with the cd fix, not the env flags", async (_name, filter) => {
-    const reason = await bash(`bun --cwd=${WORKTREE} x turbo run build ${filter}`)
-    expect(reason).toContain("no-main-checkout hook refuses")
-    expect(reason).toContain(`cd ${WORKTREE}`)
-    expect(reason).not.toContain(OFF)
+  test.each([
+    ...FILTERS.map(([name, filter]) => [name, `bun --cwd=${WORKTREE} x turbo run build ${filter}`]),
+    ["bun's --cwd before x", "bun --cwd=.claude/worktrees/a x turbo run build"],
+    ["bun's --cwd after x", "bun x --cwd=.claude/worktrees/a turbo run build"],
+    ["bunx's --cwd", "bunx --cwd .claude/worktrees/a turbo run build --filter=@api/hono"],
+    ["bunx's --cwd=", "bunx --cwd=.claude/worktrees/a turbo run build"],
+    ["lefthook through bunx", "bunx --cwd=.claude/worktrees/a lefthook run pre-commit"],
+  ])("%s passes, since bun runs the tool in that worktree", async (_name, command) => {
+    expect(await bash(command)).toBeUndefined()
   })
 
   test.each([
-    ["bun's --cwd before x", "bun --cwd=.claude/worktrees/a x turbo run build"],
-    ["bun's --cwd after x", "bun x --cwd=.claude/worktrees/a turbo run build"],
-    ["bunx's --cwd", "bunx --cwd=.claude/worktrees/a turbo run build"],
-    ["lefthook through bunx", "bunx --cwd=.claude/worktrees/a lefthook run pre-commit"],
-  ])("%s, a relative worktree, is refused with the cd fix", async (_name, command) => {
-    const reason = await bash(command)
-    expect(reason).toContain("no-main-checkout hook refuses")
-    expect(reason).toContain(`cd ${WORKTREE} first`)
-    expect(reason).toContain("without its --cwd")
+    ["bun's --cwd before x", `bun --cwd=${MAIN} x turbo run build`],
+    ["bunx's --cwd", `bunx --cwd ${MAIN} turbo run build`],
+    [
+      "turbo's own --cwd back to it",
+      `bunx --cwd .claude/worktrees/a turbo run build --cwd ${MAIN}`,
+    ],
+    ["a --cwd the hook cannot read", 'bunx --cwd "$NOT_SET" turbo run build'],
+  ])("%s aimed at the main checkout is refused", async (_name, command) => {
+    expect(await bash(command)).toContain("no-main-checkout hook refuses")
   })
 
   test.each([

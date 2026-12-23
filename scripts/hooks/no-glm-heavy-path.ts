@@ -1049,12 +1049,27 @@ const EDIT_TOOLS: Record<string, string> = {
   NotebookEdit: "notebook_path",
   Write: "file_path",
 }
-// A file's path from the root of the checkout that holds it, the nearest folder above it with a .git, as a commit names it; undefined outside any checkout
-function fromCheckout(file: string): string | undefined {
+// The root of the checkout that holds a file, the nearest folder above it with a .git; undefined outside any checkout
+function checkoutRoot(file: string): string | undefined {
   for (let at = dirname(file); ; at = dirname(at)) {
-    if (existsSync(join(at, ".git"))) return relative(at, file)
+    if (existsSync(join(at, ".git"))) return at
     if (dirname(at) === at) return
   }
+}
+// The refusal of an edit to a module a committed hook bundle carries, which each bundle names in a `// <path>` line, since its commit would need the bundle rebuilt, an Opus path; none in a checkout with no bundles
+function bundledRefusal(what: string, root: string, path: string): string | undefined {
+  const folder = join(root, "scripts/hooks/bundled")
+  if (!existsSync(folder)) return
+  let carriers: string[]
+  try {
+    carriers = readdirSync(folder)
+      .filter((name) => readFileSync(join(folder, name), "utf8").includes(`\n// ${path}\n`))
+      .sort()
+  } catch {
+    return unread(what, "the hook bundles in scripts/hooks/bundled")
+  }
+  if (carriers.length === 0) return
+  return `no-glm-heavy-path hook refuses this ${what}: it touches ${path}, which ${carriers.join(", ")} carries, and this session runs on GLM, which may not commit the rebuilt bundle. Put the new code in a module no hook imports, and run bun packages/scripts/src/hooks-bundle.ts --check before the commit, or report to your lead.`
 }
 // The read tools, each with the input that names what it reads; a Grep or a Glob with no path reads the session's folder
 const READ_TOOLS: Record<string, string> = { Glob: "path", Grep: "path", Read: "file_path" }
@@ -1745,8 +1760,11 @@ async function inspect(
         : isAbsolute(given)
           ? given
           : directory && resolve(directory, given)
-    const path = file ? fromCheckout(file) : undefined
-    return path && heavy(path) ? refuse(`${tool} call`, [path]) : undefined
+    const top = file && checkoutRoot(file)
+    if (!top) return
+    const path = relative(top, file)
+    const what = `${tool} call`
+    return heavy(path) ? refuse(what, [path]) : bundledRefusal(what, top, path)
   }
   if (typeof tool === "string" && tool in READ_TOOLS) {
     const orgs = await guardedOf(environment)

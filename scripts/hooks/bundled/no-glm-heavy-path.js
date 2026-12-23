@@ -10561,13 +10561,29 @@ var EDIT_TOOLS = {
   NotebookEdit: "notebook_path",
   Write: "file_path"
 };
-function fromCheckout(file) {
+function checkoutRoot(file) {
   for (let at = dirname2(file);; at = dirname2(at)) {
     if (existsSync2(join5(at, ".git")))
-      return relative(at, file);
+      return at;
     if (dirname2(at) === at)
       return;
   }
+}
+function bundledRefusal(what, root, path) {
+  const folder = join5(root, "scripts/hooks/bundled");
+  if (!existsSync2(folder))
+    return;
+  let carriers;
+  try {
+    carriers = readdirSync2(folder).filter((name) => readFileSync4(join5(folder, name), "utf8").includes(`
+// ${path}
+`)).sort();
+  } catch {
+    return unread(what, "the hook bundles in scripts/hooks/bundled");
+  }
+  if (carriers.length === 0)
+    return;
+  return `no-glm-heavy-path hook refuses this ${what}: it touches ${path}, which ${carriers.join(", ")} carries, and this session runs on GLM, which may not commit the rebuilt bundle. Put the new code in a module no hook imports, and run bun packages/scripts/src/hooks-bundle.ts --check before the commit, or report to your lead.`;
 }
 var READ_TOOLS = { Glob: "path", Grep: "path", Read: "file_path" };
 var READS_NOTHING = new Set(["date", "echo", "printf", "pwd", "true"]);
@@ -11179,8 +11195,12 @@ async function inspect(raw, environment, load5, limit) {
   if (typeof tool === "string" && tool in EDIT_TOOLS) {
     const given = toolInput?.[EDIT_TOOLS[tool]];
     const file = typeof given !== "string" || given === "" ? undefined : isAbsolute3(given) ? given : directory && resolve3(directory, given);
-    const path = file ? fromCheckout(file) : undefined;
-    return path && heavy(path) ? refuse(`${tool} call`, [path]) : undefined;
+    const top = file && checkoutRoot(file);
+    if (!top)
+      return;
+    const path = relative(top, file);
+    const what = `${tool} call`;
+    return heavy(path) ? refuse(what, [path]) : bundledRefusal(what, top, path);
   }
   if (typeof tool === "string" && tool in READ_TOOLS) {
     const orgs = await guardedOf(environment);
