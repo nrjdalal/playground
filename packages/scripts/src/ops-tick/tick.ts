@@ -31,7 +31,15 @@ import {
 } from "../../../../scripts/ops/optimizer/auto_end"
 import { liveInput } from "../../../../scripts/ops/optimizer/idle_sessions"
 import STATUSES from "../../../../scripts/roster-statuses.json"
-import { GH_HANGS, GH_TIMEOUT_MS, type GhAuth, ghDown, KEYRING_LOCKED } from "../gh-read"
+import { GH_LOGIN, ghLoginSource } from "../gh-login"
+import {
+  GH_HANGS,
+  GH_TIMEOUT_MS,
+  type GhAuth,
+  ghDown,
+  ghTimedOut,
+  KEYRING_LOCKED,
+} from "../gh-read"
 import { dueLine, lateLine, relayDownLine } from "../must-wake"
 import { beat as flowPulse, cycle as flowCycle, readProcs, whoOfRoster } from "../ops-flow/flow"
 import { procSource, readBootTime, readSysctl, readUpSince } from "../ops-machine/readings"
@@ -1349,7 +1357,13 @@ const keyringOpen = async (ctx: Context): Promise<boolean> => {
   return read?.code === 0 && read.out.trim() === "v b false"
 }
 
-// One probe of gh's sign-in, null when it reads, else why not: past timeoutMs gh hangs, the network's when a HEAD of https://github.com then fails too within 5 s (a proxy or route that never answers holds gh past the cap; github.com, not api.github.com, since the API's 60 token-free calls an hour are every other token-free read's on the machine), else the keyring's, a curl that cannot run (126, 127 or a throw) included; a failure whose Error line names a dial is the network's (gh calls the token invalid for any failed read), and a failure whose account line names the keyring as its store ("default" when the keyring gave no token, as a locked one gives none) with no desktop session up and no keyring that reads open is the locked keyring's. ctx.run is async, so a hang holds no other beat.
+// Whether gh keeps its login in its own file, so no keyring holds it back; false when gh gives no answer.
+const loginInFile = async (ctx: Context): Promise<boolean> => {
+  const read = await ctx.run(GH_LOGIN, 5000).catch(() => null)
+  return ghLoginSource(read?.out ?? "")?.startsWith("/") ?? false
+}
+
+// One probe of gh's sign-in, null when it reads, else why not: past timeoutMs gh hangs, the network's when a HEAD of https://github.com then fails too within 5 s (a proxy or route that never answers holds gh past the cap; github.com, not api.github.com, since the API's 60 token-free calls an hour are every other token-free read's on the machine), else a plain timeout when gh's login lies in its own file, else the keyring's, a curl that cannot run (126, 127 or a throw) included; a failure whose Error line names a dial is the network's (gh calls the token invalid for any failed read), and a failure whose account line names the keyring as its store ("default" when the keyring gave no token, as a locked one gives none) with no desktop session up and no keyring that reads open is the locked keyring's. ctx.run is async, so a hang holds no other beat.
 const ghProbe = async (ctx: Context, timeoutMs: number): Promise<string | null> => {
   const start = performance.now()
   const probe = await ctx
@@ -1359,7 +1373,8 @@ const ghProbe = async (ctx: Context, timeoutMs: number): Promise<string | null> 
     const reach = await ctx
       .run(["curl", "-sS", "-I", "-o", "/dev/null", "--max-time", "5", "https://github.com"], 6000)
       .catch(() => null)
-    return reach && ![0, 126, 127].includes(reach.code) ? GH_OFFLINE : GH_HANGS
+    if (reach && ![0, 126, 127].includes(reach.code)) return GH_OFFLINE
+    return (await loginInFile(ctx)) ? ghTimedOut(timeoutMs) : GH_HANGS
   }
   if (probe.code === 0) return null
   if (/- Error: .*\bdial tcp\b/.test(probe.out)) return GH_OFFLINE
@@ -1370,7 +1385,7 @@ const ghProbe = async (ctx: Context, timeoutMs: number): Promise<string | null> 
     : TOKEN_INVALID
 }
 
-// gh-auth: probes gh's sign-in each minute for BOOT_MS after boot or wake and while it fails, else hourly, its last result in tick/gh-auth.json, which ghRead reads so no caller floods a broken gh. While its last probe read the locked keyring (KEYRING_LOCKED or GH_HANGS) and no desktop session is up, it starts no gh, since each gh start leaks fds in the keyring daemon until gh hangs: it rewrites the result as KEYRING_WAITS with a fresh at, so ghDown stays fresh and the alert stays open (or is posted, when its first post failed), and probes again once the keyring reads open or a desktop session is up, on the first beat after a boot or wake, or KEYRING_PROBE_MS after its last probe. The first failure sends one line to Ops' waiter queue and posts one Inbox alert naming the fix; it stays quiet while gh keeps failing, and once gh reads again says so to Ops and resolves the alert.
+// gh-auth: probes gh's sign-in each minute for BOOT_MS after boot or wake and while it fails, else hourly, its last result in tick/gh-auth.json, which ghRead reads so no caller floods a broken gh. While its last probe read the locked keyring (KEYRING_LOCKED or GH_HANGS) and no desktop session is up, it starts no gh that reaches the keyring, since each such start leaks fds in the keyring daemon until gh hangs: it rewrites the result as KEYRING_WAITS with a fresh at, so ghDown stays fresh and the alert stays open (or is posted, when its first post failed), and probes again once the keyring reads open, gh's login lies in its own file or a desktop session is up, on the first beat after a boot or wake, or KEYRING_PROBE_MS after its last probe. The first failure sends one line to Ops' waiter queue and posts one Inbox alert naming the fix; it stays quiet while gh keeps failing, and once gh reads again says so to Ops and resolves the alert.
 export const ghAuth =
   (timeoutMs = GH_TIMEOUT_MS) =>
   async (ctx: Context) => {
@@ -1388,7 +1403,8 @@ export const ghAuth =
       probed >= upSince &&
       now - probed < KEYRING_PROBE_MS &&
       !(await desktopUp(ctx)) &&
-      !(await keyringOpen(ctx))
+      !(await keyringOpen(ctx)) &&
+      !(await loginInFile(ctx))
     const reason = waits ? KEYRING_WAITS : await ghProbe(ctx, timeoutMs)
     const alert = last?.id && last.by ? { by: last.by, id: last.id } : null
     const roster = (await readJson(join(ctx.ops, "..", "roster.json")).catch(() => null)) as {

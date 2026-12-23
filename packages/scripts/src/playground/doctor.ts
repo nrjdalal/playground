@@ -13,6 +13,7 @@ import {
 } from "../../../../api/hono/src/lib/dev/proxy"
 import { dataDir } from "../../../env/src/data-dir"
 import { readPolicyFile } from "../../../settings/src/rendered"
+import { GH_LOGIN, ghLoginSource } from "../gh-login"
 import { assetOf, herdrPath, PIN_SOURCE, pinnedSum } from "../ops-herdr/pin"
 import { userSystemctl } from "../user-systemctl"
 import { probe } from "./ca-trust"
@@ -456,15 +457,8 @@ export const lingerCheck = (linger: string | null, uid: number): Check =>
     "keeps the ops jobs running with no one logged in",
   )
 
-// Pure: where gh says its active github.com login lies, from `gh auth status --json hosts` read with no session bus, so no keyring answers and none is started: its own file's path, or "default" for one it finds nowhere but the keyring, which a restart leaves locked; no line without a login, or from a gh that prints no such list.
-export const ghLoginCheck = (hosts: string | null): Check[] => {
-  let source: unknown
-  try {
-    const logins = JSON.parse(hosts ?? "").hosts["github.com"] as Record<string, unknown>[]
-    source = logins.find((login) => login.active)?.tokenSource
-  } catch {
-    return []
-  }
+// Pure: where gh keeps its login (ghLoginSource), optional in the keyring, which a restart leaves locked; no line for a login it names nowhere, or a token from a variable.
+export const ghLoginCheck = (source: string | null): Check[] => {
   if (source === "default")
     return [
       {
@@ -474,18 +468,14 @@ export const ghLoginCheck = (hosts: string | null): Check[] => {
         status: "optional",
       },
     ]
-  return typeof source === "string" && source.startsWith("/")
-    ? [{ detail: source, name: "gh login", status: "ok" }]
-    : []
+  return source?.startsWith("/") ? [{ detail: source, name: "gh login", status: "ok" }] : []
 }
 
 const readGhLogin = (): string | null => {
   try {
-    return Bun.spawnSync(["gh", "auth", "status", "-h", "github.com", "--json", "hosts"], {
-      env: { ...process.env, DBUS_SESSION_BUS_ADDRESS: "disabled:" },
-      stderr: "ignore",
-      timeout: 10_000,
-    }).stdout.toString()
+    return ghLoginSource(
+      Bun.spawnSync(GH_LOGIN, { stderr: "ignore", timeout: 10_000 }).stdout.toString(),
+    )
   } catch {
     return null
   }

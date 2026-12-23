@@ -19,6 +19,7 @@ import { setSessionNames } from "../../../../../packages/config/src/kinds"
 import {
   GH_HANGS,
   GH_TIMEOUT_MS,
+  ghTimedOut,
   KEYRING_LOCKED,
 } from "../../../../../packages/scripts/src/gh-read"
 import { cycle as flowCycle, readProcs } from "../../../../../packages/scripts/src/ops-flow/flow"
@@ -3401,6 +3402,29 @@ describe("gh-auth", () => {
     expect(read).toContain("--auto-start=no")
     expect(read).toContain("call")
     expect(read.some((word) => word.startsWith("--address=unix:path=/run/user/"))).toBe(true)
+  })
+
+  test("with gh's login in its own file, a hang reads as a timeout the next beat tries again, and a wait on the keyring ends", async () => {
+    const login = (tokenSource: string) => ({
+      ...GREETER,
+      "--json hosts": JSON.stringify({ hosts: { "github.com": [{ active: true, tokenSource }] } }),
+      curl: { code: 0 },
+    })
+    const filed = login("/home/me/.config/gh/hosts.yml")
+    const ops = scratch()
+    const hung = await probe(ops, at(10, 0), HANGING, filed)
+    expect(result(ops).reason).toBe(ghTimedOut(300))
+    expect((await probe(ops, at(10, 1), PASSING, filed)).calls).toBe(1)
+    expect(result(ops)).toEqual({ at: at(10, 1).toISOString(), ok: true })
+    // no session bus, so the read starts no keyring service, and a proxy that refuses at once, since gh's own network read is what may hang
+    const read = hung.runs.find((argv) => argv.includes("--json"))!
+    expect(read).toContain("DBUS_SESSION_BUS_ADDRESS=disabled:")
+    expect(read).toContain("HTTPS_PROXY=http://127.0.0.1:9")
+    const moved = scratch()
+    await probe(moved, at(10, 0), HANGING, login("default"))
+    expect(result(moved).reason).toBe(GH_HANGS)
+    expect((await probe(moved, at(10, 1), PASSING, login("default"))).calls).toBe(0)
+    expect((await probe(moved, at(10, 2), PASSING, filed)).calls).toBe(1)
   })
 
   test("with no desktop, a locked keyring is probed again 6 hours after its last probe", async () => {

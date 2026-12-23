@@ -292,25 +292,14 @@ describe("jobLoaded", () => {
   })
 })
 
-// gh auth status --json hosts, as gh 2.104 prints it with no session bus
-test("ghLoginCheck says when gh's login lies in the keyring, is ok on its own file, and gives no line without a login", () => {
-  const hosts = (tokenSource: string) =>
-    JSON.stringify({
-      hosts: {
-        "github.com": [
-          { active: false, login: "other", tokenSource: "/home/me/.config/gh/hosts.yml" },
-          { active: true, login: "me", state: "error", tokenSource },
-        ],
-      },
-    })
-  expect(ghLoginCheck(hosts("default"))).toEqual([
+test("ghLoginCheck says when gh's login lies in the keyring, is ok on its own file, and gives no line without either", () => {
+  expect(ghLoginCheck("default")).toEqual([
     { detail: expect.stringContaining("a restart locks"), name: "gh login", status: "optional" },
   ])
-  expect(ghLoginCheck(hosts("/home/me/.config/gh/hosts.yml"))).toEqual([
+  expect(ghLoginCheck("/home/me/.config/gh/hosts.yml")).toEqual([
     { detail: "/home/me/.config/gh/hosts.yml", name: "gh login", status: "ok" },
   ])
-  for (const none of [hosts("GH_TOKEN"), '{"hosts":{}}', "unknown flag: --json", "", null])
-    expect(ghLoginCheck(none)).toEqual([])
+  for (const none of ["GH_TOKEN", null]) expect(ghLoginCheck(none)).toEqual([])
 })
 
 // #2314: the linger row names the command that turns it on for this uid, and stays optional, so doctor still passes while it is off
