@@ -77,21 +77,17 @@ const tear = (repo: string, sha: string, keep = 0) => {
 const kern = (ms: number) =>
   `{ sec = ${Math.floor(ms / 1000)}, usec = 0 } Tue Nov 17 10:01:45 2026\n`
 
-// ctx.run on the real git and the stub run-slot, with sysctl answering the boot (and the wake when asked for it, as macOS does) and bun run ask recording each alert.
+// ctx.run on the real git and the stub run-slot, with sysctl answering the boot (and the wake when asked for it, as macOS does) and the lines it queues for Ops and the dispatcher read back from the outbox.
 const context = (s: ReturnType<typeof store>, boot: number, now: Date, wake?: number) => {
   const runs: string[][] = []
-  const asks: string[] = []
-  const run: Context["run"] = async (argv, timeoutMs = 120_000, stdin) => {
+  const run: Context["run"] = async (argv, timeoutMs = 120_000) => {
     runs.push(argv)
     if (argv[0] === "sysctl")
       return {
         code: 0,
         out: kern(boot) + (wake && argv.includes("kern.waketime") ? kern(wake) : ""),
       }
-    if (argv[0] === "bun" && argv.includes("ask")) {
-      asks.push(stdin ?? "")
-      return { code: 0, out: "0b6f1c62-6a9e-4bb4-9c1e-2b1b3a4f5d6e\n" }
-    }
+    if (argv[0] === "bun" && argv.includes("ask")) throw new Error("the check posts no Inbox card")
     const proc = Bun.spawn(argv, {
       env: { ...process.env, ...IDENT },
       stderr: "pipe",
@@ -104,16 +100,26 @@ const context = (s: ReturnType<typeof store>, boot: number, now: Date, wake?: nu
     ])
     return { code: await proc.exited, out: out + err }
   }
-  const ctx: Context = { now, ops: s.ops, repo: s.repo, run, send: async () => true }
-  const told = () =>
+  const ctx: Context = {
+    now,
+    ops: s.ops,
+    repo: s.repo,
+    run,
+    send: async () => true,
+  }
+  const queued = (dispatcher: boolean) =>
     existsSync(join(s.ops, "outbox", "ops-stuck-alert.jsonl"))
       ? readFileSync(join(s.ops, "outbox", "ops-stuck-alert.jsonl"), "utf8")
           .trim()
           .split("\n")
-          .map((line) => JSON.parse(line).text as string)
+          .map((line) => JSON.parse(line) as { text: string; to: string })
+          .filter((line) => (line.to === "dispatcher") === dispatcher)
+          .map((line) => line.text)
       : []
+  const told = () => queued(false)
+  const toDispatcher = () => queued(true)
   const fscks = () => runs.filter((argv) => argv.includes("fsck")).length
-  return { asks, ctx, fscks, told }
+  return { ctx, fscks, told, toDispatcher }
 }
 
 const lockAt = (data: string, pr: string, ms: number) => {
@@ -164,7 +170,7 @@ describe("boot-check", () => {
     expect(git(s.repo, "fsck", "--no-dangling", "--no-progress")).toBe("")
     expect(c.told()).toEqual([expect.stringContaining(`repaired ${s.path}`)])
     expect(c.told()[0]).toContain(`HEAD re-pointed to ${s.good}`)
-    expect(c.asks).toEqual([])
+    expect(c.toDispatcher()).toEqual([])
     expect(existsSync(join(s.data, "merge.lock"))).toBe(false)
     expect(readdirSync(join(s.data, "merge-locks"))).toEqual([
       expect.stringMatching(/^boot-check-\d+-/),
@@ -186,7 +192,7 @@ describe("boot-check", () => {
     await bootCheck(s.data)(next.ctx)
     expect(next.fscks()).toBe(1)
     expect(next.told()).toHaveLength(1)
-    expect(next.asks).toEqual([])
+    expect(next.toDispatcher()).toEqual([])
   })
 
   test("a torn HEAD in any other worktree is told to Ops and alerted, and nothing changes", async () => {
@@ -198,8 +204,8 @@ describe("boot-check", () => {
     expect(existsSync(file)).toBe(true)
     expect(existsSync(join(s.ops, "git-torn"))).toBe(false)
     expect(c.told()).toEqual([expect.stringContaining(`${file} is torn, named by ${s.path}`)])
-    expect(c.asks).toHaveLength(1)
-    expect(JSON.parse(c.asks[0]!).preview.text).toContain(file)
+    expect(c.toDispatcher()).toHaveLength(1)
+    expect(c.toDispatcher()[0]!).toContain(file)
   })
 
   test("a clean store runs quietly", async () => {
@@ -208,7 +214,7 @@ describe("boot-check", () => {
     await bootCheck(s.data)(c.ctx)
     expect(c.fscks()).toBe(1)
     expect(c.told()).toEqual([])
-    expect(c.asks).toEqual([])
+    expect(c.toDispatcher()).toEqual([])
   })
 
   test("a torn object only merge-types' reflog names is moved aside, and its HEAD stays", async () => {
@@ -224,7 +230,7 @@ describe("boot-check", () => {
     ])
     expect(c.told()).toEqual([expect.stringContaining("HEAD was another commit and stays")])
     expect(c.fscks()).toBe(2)
-    expect(c.asks).toEqual([])
+    expect(c.toDispatcher()).toEqual([])
   })
 
   test("a wake is no boot: a merge lock taken before a sleep stays, and no fsck runs", async () => {
@@ -248,11 +254,11 @@ describe("boot-check", () => {
     expect(late.told()).toEqual([expect.stringContaining("did not finish inside its window")])
     expect(late.told()[0]).toContain("a live merge held the merge lock")
     expect(late.fscks()).toBe(0)
-    expect(late.asks).toHaveLength(1)
-    expect(JSON.parse(late.asks[0]!).preview.text).toContain("did not finish inside its window")
+    expect(late.toDispatcher()).toHaveLength(1)
+    expect(late.toDispatcher()[0]!).toContain("did not finish inside its window")
     await bootCheck(s.data)(late.ctx)
     expect(late.told()).toHaveLength(1)
-    expect(late.asks).toHaveLength(1)
+    expect(late.toDispatcher()).toHaveLength(1)
   })
 
   test("past the boot window it runs no fsck", async () => {
@@ -317,7 +323,7 @@ describe("boot-check", () => {
       expect.stringContaining("cleared run-slot lane run-slot-model-1,"),
     ])
     expect(c.told()[0]).toContain(`w ${process.pid} 2026-12-16T10:00:00Z`)
-    expect(c.asks).toEqual([])
+    expect(c.toDispatcher()).toEqual([])
   })
 
   test("a run-slot lane taken after the boot is never touched, and neither is one with no readable time", async () => {
@@ -395,7 +401,7 @@ describe("boot-check", () => {
     await bootCheck(s.data, async () => renameSync(join(s.data, "aside"), file))(c.ctx)
     expect(c.fscks()).toBe(2)
     expect(c.told()).toEqual([])
-    expect(c.asks).toEqual([])
+    expect(c.toDispatcher()).toEqual([])
     expect(JSON.parse(readFileSync(join(s.ops, "tick", "boot-check.json"), "utf8")).boot).toBe(boot)
   })
 
@@ -413,8 +419,8 @@ describe("boot-check", () => {
       rmSync(at(lost), { force: true })
     })(c.ctx)
     expect(c.fscks()).toBe(3)
-    expect(c.asks).toHaveLength(1)
-    const { text } = JSON.parse(c.asks[0]!).preview
+    expect(c.toDispatcher()).toHaveLength(1)
+    const text = c.toDispatcher()[0]!
     expect(text).toContain(`missing tree ${lost}`)
     expect(text).not.toContain(passing)
     expect(c.told()).toHaveLength(1)
@@ -439,9 +445,10 @@ describe("boot-check", () => {
   const alerted = async (s: ReturnType<typeof caught>) => {
     const c = context(s, boot, now)
     await bootCheck(s.data, noWait)(c.ctx)
-    expect(c.asks).toHaveLength(1)
+    expect(c.toDispatcher()).toHaveLength(1)
     expect(c.told()).toHaveLength(1)
-    const text = JSON.parse(c.asks[0]!).preview.text as string
+    const text = c.toDispatcher()[0]!
+    expect(text.length).toBeGreaterThan(400)
     for (const step of [
       "move the empty ref file aside",
       "copy the reflog, then drop its torn last line",
@@ -504,7 +511,7 @@ describe("boot-check", () => {
       writeFileSync(join(s.repo, ".git", "refs", "heads", `PG-2-${n + 1}`), "")
     const c = context(s, boot, now)
     await bootCheck(s.data, noWait)(c.ctx)
-    const { text } = JSON.parse(c.asks[0]!).preview
+    const text = c.toDispatcher()[0]!
     for (const path of trees) {
       expect(text).toContain(`${path}: its branch ref`)
       expect(c.told()[0]).toContain(`${path}: its branch ref`)

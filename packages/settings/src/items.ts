@@ -1,9 +1,11 @@
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   renameSync,
   rmSync,
   statSync,
@@ -26,11 +28,12 @@ import {
   writeAtomically,
   writeTree,
 } from "./folder"
+import { canRun, namesGuard } from "./guard-keys"
 import { CORE, coreDir, extensionsDir, GUARD_LISTS, itemPath, loginOf, scopeDir } from "./rendered"
 import { secretIn } from "./secrets"
 import { type Kind, KINDS, REVIEWED_KINDS } from "./settings"
 
-// An extension's items as files in its scope's folder: a list as lists/<key>.json, a skill, or a script added from a folder, as <kind>s/<key>/, any other script as scripts/<key>, every other kind as <kind>s/<key>.md. A write is a whole copy, never an edit, and lands as one commit: a list accepted at once, any other kind under proposed/ until a 5/5 or the owner's accept moves it out, but for the owner's own write, which is accepted at once. A revision is the commit that wrote it.
+// An extension's items as files in its scope's folder: a list as lists/<key>.json, a skill, or a script added from a folder, as <kind>s/<key>/, any other script as scripts/<key>, every other kind as <kind>s/<key>.md. A write is a whole copy, never an edit, and lands as one commit: a list accepted at once, any other kind under proposed/ until a 5/5 (but where ownerAccepts holds) or the owner's accept moves it out, but for the owner's own write, which is accepted at once. A revision is the commit that wrote it.
 
 export type Ref = { key: string; kind: Kind; scope: string }
 export type Content = {
@@ -201,16 +204,61 @@ export const putItem = (
   return { ok: true, rev: sha, state }
 }
 
+// The files of an item's copy at at, or . for a copy that is no folder, each with its bytes and its mode as git stores them, a link as its target and never read through: a proposal a merge brought in can hold bytes that are no text, and links, which Content does not show.
+const filesAt = (at: string): Map<string, { bytes: Buffer; mode: string }> => {
+  const fileAt = (path: string) =>
+    lstatSync(path).isSymbolicLink()
+      ? { bytes: readlinkSync(path, "buffer"), mode: "120000" }
+      : { bytes: readFileSync(path), mode: runs(path) ? "100755" : "100644" }
+  const stat = lstatSync(at, { throwIfNoEntry: false })
+  if (!stat) return new Map()
+  return new Map(
+    stat.isDirectory()
+      ? filesIn(at).map((file) => [file, fileAt(join(at, file))])
+      : [[".", fileAt(at)]],
+  )
+}
+
+// Whether the proposal of a rule or a skill adds, changes or removes a file that can run.
+const changesCode = (dir: string, ref: Ref): boolean => {
+  const [path] = candidates(ref.kind, ref.key)
+  const [before, after] = [filesAt(join(dir, path!)), filesAt(join(dir, PROPOSED, path!))]
+  return [...new Set([...before.keys(), ...after.keys()])].some((name) => {
+    const [was, is] = [before.get(name), after.get(name)]
+    if (was && is && was.mode === is.mode && was.bytes.equals(is.bytes)) return false
+    return [was, is].some(
+      (file) =>
+        file &&
+        canRun(name, { mode: file.mode, text: file.bytes.toString() }, ref.kind === "skill"),
+    )
+  })
+}
+
+// Whether the owner alone accepts the proposal of an item in the scope's folder at dir: a script, since ops jobs run them, a skill whose own code changes, a rule that can run or is a link, and a rule or a skill whose accepted copy or proposal names a guard or who may read a log or the owner's data (namesGuard), its key and file names read too.
+export const ownerAccepts = (dir: string, ref: Ref): boolean =>
+  ref.kind === "script" ||
+  ((ref.kind === "rule" || ref.kind === "skill") &&
+    (changesCode(dir, ref) ||
+      namesGuard(
+        [
+          ref.key,
+          ...[readIn(dir, ref), readIn(join(dir, PROPOSED), ref)].flatMap((copy) => [
+            copy?.body ?? "",
+            ...Object.entries(copy?.files ?? {}).flat(),
+          ]),
+        ].join("\n"),
+      )))
+
 export type Verdict = { kind: "accept" } | { kind: "reject" } | { kind: "score"; score: number }
 
-// A proposal judged: a score below 5 is recorded as an empty commit, a 5 or the owner's accept moves it out of proposed/ over the accepted copy, and a reject removes it. Each refuses unless the proposal is still the revision named, so a judge never decides a proposal written after it read, and a score is its author's, refused from the proposal's own author.
+// A proposal judged: a score below 5 is recorded as an empty commit, as is a 5 on a proposal the owner alone accepts, any other 5 or the owner's accept moves it out of proposed/ over the accepted copy, and a reject removes it. Each refuses unless the proposal is still the revision named, so a judge never decides a proposal written after it read, and answers with that revision whole; a score is its author's, refused from the proposal's own author.
 export const judgeItem = (
   data: string,
   ref: Ref,
   rev: string,
   verdict: Verdict,
   who: Who,
-): Outcome<{ rev: string; state: string }> => {
+): Outcome<{ proposal: string; rev: string; state: string }> => {
   if (verdict.kind === "accept" && who.author !== "owner")
     return { message: "accept is the owner's call; a reviewer scores it", ok: false, status: 400 }
   const dir = scopeDir(data, ref.scope)
@@ -238,7 +286,9 @@ export const judgeItem = (
         status: 400,
       }
   }
-  const accepts = verdict.kind === "accept" || (verdict.kind === "score" && verdict.score === 5)
+  const accepts =
+    verdict.kind === "accept" ||
+    (verdict.kind === "score" && verdict.score === 5 && !ownerAccepts(dir, ref))
   const state = accepts ? "accepted" : verdict.kind === "reject" ? "rejected" : "proposed"
   const extra: [string, string][] = [
     ["Verdict", verdict.kind],
@@ -274,7 +324,7 @@ export const judgeItem = (
   } catch (error) {
     return refused(error)
   }
-  return { ok: true, rev: sha!, state }
+  return { ok: true, proposal: head, rev: sha!, state }
 }
 
 const scopes = (data: string): string[] => [

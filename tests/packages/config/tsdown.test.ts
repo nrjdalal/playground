@@ -20,7 +20,7 @@ test("a package that names a tsconfig builds its declarations from it, else from
   expect(api).toContain('tsconfig: "tsconfig.build.json",')
 })
 
-// tsgo emits a declaration for every file its tsconfig includes and writes one for a file outside the package beside its source, so the API's declaration step includes its top-level entries alone, never a src/bin script that imports from packages/.
+// TypeScript 7.0 emitted a declaration for every file its tsconfig includes and wrote one for a file outside the package beside its source, which 7.1 does not, so the API's declaration step includes its top-level entries alone, never a src/bin script that imports from packages/.
 test("the API's declarations build from its top-level entries alone, which src/index.ts is one of (PG-294)", async () => {
   const build = await Bun.file(join(ROOT, "api/hono/tsconfig.build.json")).json()
   expect(build.extends).toBe("./tsconfig.json")

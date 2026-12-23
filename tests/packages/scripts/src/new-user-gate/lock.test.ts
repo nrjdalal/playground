@@ -66,6 +66,22 @@ describe("withGateLock", () => {
     expect(sleeps).toBe(0)
   })
 
+  test("with no wait, a held lock ends the run at once on the caller's own exit, naming the holder (#4264)", async () => {
+    const dir = held()
+    const said: string[] = []
+    let ran = 0
+    const code = await withGateLock(dir, async () => ++ran, {
+      busy: 4,
+      say: (line) => said.push(line),
+      sleep: () => Promise.reject(new Error("it slept")),
+      waitMs: 0,
+    })
+    expect({ code, ran }).toEqual({ code: 4, ran: 0 })
+    expect(said).toEqual([
+      `gate: another gate run (pid ${process.pid}) holds ${join(dir, GATE_LOCK)}`,
+    ])
+  })
+
   test("says it still waits once a minute, not at every check (#3612)", async () => {
     const dir = held()
     const said: string[] = []
