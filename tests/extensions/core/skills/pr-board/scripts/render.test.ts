@@ -10,6 +10,8 @@ import {
   mergeClear,
 } from "../../../../../../extensions/core/skills/pr-board/scripts/go"
 import {
+  type Ask,
+  asksOf,
   build,
   etasOf,
   readTasks,
@@ -297,7 +299,7 @@ test("settingOr reads a key the dashboard does not know yet as its default, and 
   ).toThrow("connection refused")
 })
 
-test("each row takes its state, and later and never PRs move to their own groups", () => {
+test("each row takes its state, later and never rows marked in place", () => {
   const card = build(
     {
       merged: [],
@@ -331,8 +333,154 @@ test("each row takes its state, and later and never PRs move to their own groups
     "🟢",
     "🟠",
   ])
-  expect(lines.some((line) => line.includes("later") && line.endsWith("1 open"))).toBe(true)
-  expect(lines.some((line) => line.includes("do not merge"))).toBe(true)
+})
+
+test("a repo lists its live rows, then 💤, then 🚫, under one header that counts them all", () => {
+  const card = build(
+    {
+      merged: [],
+      rows: [
+        row({ n: 1, updated: "2026-12-11T23:30:00Z" }),
+        row({ n: 2, updated: "2026-12-11T23:20:00Z" }),
+        row({ n: 3, updated: "2026-12-11T20:00:00Z" }),
+        row({ n: 4, repo: "outside/lib" }),
+      ],
+      ships: [],
+    },
+    {
+      ...CONFIG,
+      later: ["acme/app#2", "outside/lib#4"],
+      never: ["acme/app#1"],
+      order: ["acme/app#2", "acme/app#3"],
+    },
+    {},
+    NOW,
+  )
+  const lines = table(card).slice(1).filter(Boolean)
+  const seen = lines.map((l) =>
+    l.startsWith("⬛️")
+      ? l.replaceAll("⬛️", "").trim().replace(/ +/g, " ")
+      : `${l.slice(0, 2)} ${l.split("#")[1]![0]}`,
+  )
+  expect(seen).toEqual([
+    "acme/app (agentic) 3 open",
+    "🟢 3",
+    "💤 2",
+    "🚫 1",
+    "outside/lib (agentic) 1 open",
+    "💤 4",
+  ])
+})
+
+test("a row under many parents holds to 72 columns, its tree cut before the line runs past", () => {
+  const rows = Array.from({ length: 11 }, (_, i) =>
+    row({
+      base: i ? `b${i}` : "canary",
+      code: 123456,
+      head: `b${i + 1}`,
+      last: "tester PASS",
+      n: i + 1,
+      title: "feat: a title long enough to fill the what column and then some more",
+    }),
+  )
+  const card = build(
+    { merged: [], rows, ships: [] },
+    { ...CONFIG, manual: rows.map((r) => `acme/app#${r.n}`) },
+    {},
+    NOW,
+  )
+  for (const line of table(card)) expect(width(line)).toBeLessThanOrEqual(72)
+  expect(table(card).at(-1)).toContain("└ ")
+})
+
+const ask = (over: Partial<Ask>): Ask => ({
+  answer: null,
+  kind: "decision",
+  preview: { text: "Merge #3 now?" },
+  ref: 12,
+  title: "A merge call",
+  ...over,
+})
+const asked = (cards: Ask[], config: Partial<Config> = {}) =>
+  build(
+    {
+      merged: [],
+      rows: [
+        row({ n: 3 }),
+        row({ merge: "DIRTY", n: 39 }),
+        row({ draft: true, n: 4 }),
+        row({ n: 5, repo: "outside/lib" }),
+      ],
+      ships: [],
+    },
+    { ...CONFIG, ...config },
+    {},
+    NOW,
+    "",
+    cards,
+    "acme/app",
+  )
+const rowLine = (card: Card, n: number) => table(card).find((l) => l.includes(`#${n}  `))!
+
+test("a row an open card names waits on you and shows the card, until the card is answered", () => {
+  const open = asked([ask({})])
+  expect(rowLine(open, 3)).toMatch(/^🔔 .*  #i12$/)
+  expect(rowLine(open, 39)).toStartWith("🟠")
+  for (const gone of [ask({ answer: { at: "2026-12-11T00:00:00Z" } }), ask({ kind: "update" })])
+    expect(asked([gone])).toEqual(asked([]))
+  expect(rowLine(asked([ask({ answer: { snoozedUntil: "2027" } })]), 3)).toStartWith("🔔")
+})
+
+test("💤, 🚫 and 📝 win over 🔔", () => {
+  const cards = [ask({ preview: { text: "#3 #39 #4" } })]
+  const card = asked(cards, { later: ["acme/app#3"], never: ["acme/app#39"] })
+  expect([3, 39, 4].map((n) => rowLine(card, n).slice(0, 2))).toEqual(["💤", "🚫", "📝"])
+})
+
+test("a card names a row by its whole number on the factory repo, or by its repo or link", () => {
+  const states = (text: string) =>
+    [3, 39, 5].map((n) => rowLine(asked([ask({ preview: { text } })]), n).slice(0, 2))
+  expect(states("#39")).toEqual(["🟢", "🔔", "🟢"])
+  expect(states("_waits on #39_")).toEqual(["🟢", "🔔", "🟢"])
+  expect(states("#3952 #i3 other/lib#3")).toEqual(["🟢", "🟠", "🟢"])
+  expect(states("#5")).toEqual(["🟢", "🟠", "🟢"])
+  expect(states("outside/lib#5")).toEqual(["🟢", "🟠", "🔔"])
+  expect(states("outside/lib: merge #5?")).toEqual(["🟢", "🟠", "🔔"])
+  expect(states("https://github.com/outside/lib/pull/5")).toEqual(["🟢", "🟠", "🔔"])
+  expect(states("https://github.com/outside/lib/pull/51")).toEqual(["🟢", "🟠", "🟢"])
+})
+
+test("a number that labels a link or colours something names a PR only through the link", () => {
+  const states = (preview: Record<string, unknown>) =>
+    [3, 39, 5].map((n) => rowLine(asked([ask({ preview })]), n).slice(0, 2))
+  const other = "https://github.com/other/lib/pull/3"
+  expect(states({ text: `[#3](${other}) and #39a0ff` })).toEqual(["🟢", "🟠", "🟢"])
+  expect(states({ text: "[#5](https://github.com/outside/lib/issues/5)" })).toEqual([
+    "🟢",
+    "🟠",
+    "🟢",
+  ])
+  expect(states({ text: "outside/lib and [#5](https://github.com/acme/app/pull/5)" })).toEqual([
+    "🟢",
+    "🟠",
+    "🟢",
+  ])
+  expect(states({ text: "[#3](https://github.com/acme/app/pull/3)" })).toEqual(["🔔", "🟠", "🟢"])
+})
+
+test("a card still in the list is named over an older one put away", () => {
+  const card = asked([ask({ ref: 2, view: "archived" }), ask({ ref: 9, view: "awake" })])
+  expect(rowLine(card, 3)).toEndWith("#i9")
+  expect(rowLine(asked([ask({ ref: 2, view: "later" })]), 3)).toEndWith("#i2")
+})
+
+test("a failed read of the open cards leaves the board as it was", () => {
+  expect(
+    asksOf(() => {
+      throw new Error("no database")
+    }),
+  ).toEqual([])
+  expect(asksOf(() => `$ bun echo\n${JSON.stringify(ask({}))}\n`)).toEqual([ask({})])
 })
 
 test("the notes hold the ready line, each ETA, the last ship, today's merges and the legend", () => {
@@ -367,7 +515,7 @@ test("the notes hold the ready line, each ETA, the last ship, today's merges and
   )
   expect(notes).toContain("- ✅ Merged today: [#40](https://github.com/acme/app/pull/40)")
   expect(notes).toMatch(
-    /\n_🟢 ready · 📝 draft · 🟠 in work · 💤 later · 🚫 do not merge · code 🟩 to 125 · 🟨 to 250 · 🟧 to 500 · 🟥 over 500 lines, no tests, docs, lockfiles or generated files_\n?$/,
+    /\n_🟢 ready · 🔔 waits on you · 📝 draft · 🟠 in work · 💤 later · 🚫 do not merge · code 🟩 to 125 · 🟨 to 250 · 🟧 to 500 · 🟥 over 500 lines, no tests, docs, lockfiles or generated files_\n?$/,
   )
 })
 

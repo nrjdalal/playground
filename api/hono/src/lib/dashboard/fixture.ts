@@ -430,7 +430,7 @@ export const launcherRuns = (dir: string, start = startOf): boolean => {
 }
 
 // Signal 0 delivers nothing: it only asks whether the pid exists (EPERM means it does, under another user).
-const running = (pid: number): boolean => {
+export const running = (pid: number): boolean => {
   try {
     process.kill(pid, 0)
     return true

@@ -1,4 +1,4 @@
-// The lines canary added that a merge of canary into the PR dropped from git's own merge of the two in a file that merges without a conflict, and that the squash onto canary still lacks: a merge with -s ours drops them while every other gate reads green, since canary is then an ancestor of the head.
+// What the squash would take back from canary: the files it writes back to an older form (revertedFiles, below), and the lines canary added that a merge of canary into the PR dropped from git's own merge of the two in a file that merges without a conflict, and that the squash onto canary still lacks: a merge with -s ours drops them while every other gate reads green, since canary is then an ancestor of the head.
 
 import type { Run } from "./merge"
 
@@ -184,4 +184,61 @@ export async function lostLines(
     }
   }
   return lost
+}
+
+// A file the PR writes back as canary had it before one of its commits, with each commit that takes back, one row each.
+export type Reverted = { commit: string; path: string }
+
+// How far back a tree can be stale and still be caught.
+const REVERT_DEPTH = "50"
+const RAW_OPTIONS = ["--no-abbrev", "--no-renames", "--raw"]
+
+// One git --raw line: the path's blob before and after.
+const RAW = /^:\d+ \d+ ([0-9a-f]+) ([0-9a-f]+) \w+\t(.+)$/
+
+// The files the PR's own change (merge base to head) sets to a blob they held before a recent commit, or deletes though one added them, as an old tree committed on a newer canary does; a commit the range reverts by git revert's own line is meant, and a moved file is no loss.
+export async function revertedFiles(
+  git: Run,
+  canary: string,
+  head: string,
+): Promise<Reverted[] | string> {
+  const fork = await git(["merge-base", canary, head])
+  if (fork.code !== 0) return `git merge-base ${canary} exited ${fork.code}`
+  const base = fork.stdout.trim()
+  const diff = await git(["diff", ...RAW_OPTIONS, base, head])
+  if (diff.code !== 0) return `git diff ${base.slice(0, 7)} exited ${diff.code}`
+  const changes = diff.stdout.split("\n").flatMap((line) => {
+    const [, old, now, path] = RAW.exec(line) ?? []
+    return old !== now ? [{ now, old, path }] : []
+  })
+  if (changes.length === 0) return []
+  const log = await git([
+    "log",
+    "--first-parent",
+    "--format=%H",
+    "-n",
+    REVERT_DEPTH,
+    ...RAW_OPTIONS,
+    base,
+  ])
+  if (log.code !== 0) return `git log ${base.slice(0, 7)} exited ${log.code}`
+  // Each path's recent changes, newest first, as the commit and the blob it replaced.
+  const past = new Map<string, { commit: string; old: string }[]>()
+  let commit = ""
+  for (const line of log.stdout.split("\n")) {
+    const [, old, , path] = RAW.exec(line) ?? []
+    if (path) past.set(path, [...(past.get(path) ?? []), { commit, old }])
+    else if (/^[0-9a-f]{40}/.test(line)) commit = line
+  }
+  const added = new Set(changes.map((c) => c.now))
+  const found = changes.flatMap(({ now, old, path }) => {
+    if (/^0+$/.test(now) && added.has(old)) return []
+    const commits = past.get(path) ?? []
+    const undone = commits.slice(0, commits.findIndex((c) => c.old === now) + 1)
+    return undone.map((c) => ({ commit: c.commit, path: unquote(path) }))
+  })
+  if (found.length === 0) return []
+  const messages = await git(["log", "--format=%B", `${canary}..${head}`])
+  if (messages.code !== 0) return `git log ${canary}..${head.slice(0, 7)} exited ${messages.code}`
+  return found.filter((r) => !messages.stdout.includes(`This reverts commit ${r.commit}`))
 }
