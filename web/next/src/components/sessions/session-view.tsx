@@ -333,7 +333,7 @@ function Log({ label, session }: { label: string; session: SessionDetail }) {
           onLoad={() => void log.fetchNextPage()}
         />
       )}
-      {log.isFetchNextPageError && (
+      {log.isFetchNextPageError && !log.isLoadingError && (
         <p className="text-destructive text-xs">Older lines did not load: {log.error.message}</p>
       )}
       {log.isPending ? (

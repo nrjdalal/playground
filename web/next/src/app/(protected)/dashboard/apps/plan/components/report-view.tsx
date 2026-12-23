@@ -275,7 +275,14 @@ export function ReportPanel({ now }: { now: Date }) {
           }
         />
       )}
-      <Now now={now} plan={plan.data?.plan ?? null} />
+      {plan.isLoadingError ? (
+        <Alert variant="destructive">
+          <AlertTitle>The plan could not be read</AlertTitle>
+          <AlertDescription>{plan.error.message}</AlertDescription>
+        </Alert>
+      ) : (
+        <Now now={now} plan={plan.data?.plan ?? null} />
+      )}
       {report ? (
         <>
           <Attention report={report} />

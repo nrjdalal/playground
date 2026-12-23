@@ -1,4 +1,4 @@
-import { QueryCache, QueryClient } from "@tanstack/react-query"
+import { type Query, QueryCache, QueryClient } from "@tanstack/react-query"
 
 // The message the API's rate limiter answers a 429 with (api/hono/src/middlewares/rate-limiter.ts); every read throws its error's message, so this is how a read knows it was limited.
 export const RATE_LIMITED_MESSAGE = "Too Many Requests"
@@ -25,14 +25,25 @@ export const queryRetryDelay = (failureCount: number, error: unknown): number =>
     ? (RATE_LIMIT_DELAYS_MS[failureCount] ?? RATE_LIMIT_DELAYS_MS.at(-1) ?? 0)
     : Math.min(1000 * 2 ** failureCount, 30_000)
 
-// Every page's reads share these: a 429 is transient, so a read keeps its last data and backs off rather than showing an error at once. A refused read is not tried again, and what it held goes with it, so its page shows the refusal alone. Writes (mutations) keep React Query's default of no retry.
+// Every page's reads share these: a 429 is transient, so a read keeps its last data and backs off rather than showing an error at once. A refused read is not tried again, and what it held goes with it, so its page shows the refusal alone, and still shows it while the next read runs: React Query sets a read that holds nothing back to pending as it starts, which would swap the refusal for a first load on every timed read. Writes (mutations) keep React Query's default of no retry.
 export function makeQueryClient() {
+  const refusals = new WeakMap<Query<unknown, unknown, unknown>, Error>()
+  const queryCache = new QueryCache({
+    onError: (error, query) => {
+      if (!isRefused(error)) return void refusals.delete(query)
+      refusals.set(query, error)
+      query.setState({ data: undefined })
+    },
+    onSuccess: (_, query) => void refusals.delete(query),
+  })
+  queryCache.subscribe((event) => {
+    if (event.type !== "updated" || event.action.type !== "fetch") return
+    const error = refusals.get(event.query)
+    if (error && event.query.state.data === undefined)
+      event.query.setState({ error, status: "error" })
+  })
   return new QueryClient({
     defaultOptions: { queries: { retry: queryRetry, retryDelay: queryRetryDelay } },
-    queryCache: new QueryCache({
-      onError: (error, query) => {
-        if (isRefused(error)) query.setState({ data: undefined })
-      },
-    }),
+    queryCache,
   })
 }

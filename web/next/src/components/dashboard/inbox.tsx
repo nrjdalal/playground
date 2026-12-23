@@ -1308,10 +1308,16 @@ export function InboxCard({
       setPending(false)
     }
   }
-  const onProvide = () => {
+  // an answer the API took while the list's own read fails: the card says that it is in
+  const land = () => {
+    if (queryClient.getQueryState(INBOX_QUERY_KEY)?.status === "error") setLanded(item)
+  }
+  const onProvide = async () => {
     const value = secret
     setSecret("")
-    return settle(() => provideSecret(item, value))
+    const sent = await settle(() => provideSecret(item, value))
+    if (sent) land()
+    return sent
   }
   // Schedule's picked time, drawn as its own footer line, since the card's right group never wraps
   const [picking, setPicking] = useState(false)
@@ -1397,7 +1403,7 @@ export function InboxCard({
           : undefined,
       ),
     )
-    if (sent && queryClient.getQueryState(INBOX_QUERY_KEY)?.status === "error") setLanded(item)
+    if (sent) land()
     if (sent && carries) {
       setNote("")
       setComments(questions.map(() => ""))

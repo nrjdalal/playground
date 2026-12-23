@@ -70,7 +70,8 @@ export const PREVIEWABLE = new Set(["image/gif", "image/jpeg", "image/png", "ima
 
 // A file's size as the chips show it, in the binary units the dashboard's activity row uses, one under 1 KB with two decimals.
 export const byteLabel = (bytes: number): string => {
-  if (bytes < 1024) return `${(Math.ceil((bytes / 1024) * 100) / 100).toFixed(2)} KB`
+  const hundredths = Math.ceil((bytes / 1024) * 100)
+  if (hundredths < 100) return `${(hundredths / 100).toFixed(2)} KB`
   const kilobytes = Math.round(bytes / 1024)
   return kilobytes < 1024 ? `${kilobytes} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`
 }
