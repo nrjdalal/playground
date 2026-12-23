@@ -38,6 +38,7 @@ mkdirSync(join(OTHER, ".git"), { recursive: true })
 const CONFIG = join(BASE, "config")
 make(join(CONFIG, "skills", SKILL, "SKILL.md"))
 mkdirSync(join(CONFIG, "playground"), { recursive: true })
+const HANDOFF = join(CONFIG, "playground", "handoffs", "worker-skills.md")
 const BARE_CONFIG = join(BASE, "bare-config")
 mkdirSync(BARE_CONFIG, { recursive: true })
 // a config folder whose only copy is an installed plugin's, as once the user-scope copy is retired
@@ -190,6 +191,15 @@ describe("a Bash call's direct write to an agent-facing doc waits for writing-fo
     ],
     ["install", "install -m 644 /tmp/x scripts/README.md"],
     ["an in-place perl", "perl -pi -e 's/a/b/' AGENTS.md"],
+    ...[
+      "perl -pi -e",
+      "perl -i -pe",
+      "perl -i -p -e",
+      "perl -0777 -i.bak -pe",
+      "sed -i",
+      "sed -Ei",
+      "sed --in-place -e",
+    ].map((form) => [`${form} on a handoff`, `${form} 's/a/b/' ${HANDOFF}`]),
     ["cp into the repo root", "cp /tmp/AGENTS.md ."],
     ["cp into docs/", "cp /tmp/a.md docs/"],
     ["mv into the hooks folder", "mv /tmp/README.md scripts/hooks/"],
@@ -205,6 +215,20 @@ describe("a Bash call's direct write to an agent-facing doc waits for writing-fo
     ["node's --eval=", `node --eval="require('fs').writeFileSync('AGENTS.md', 'x')"`],
     ["node's -pe", `node -pe "require('fs').writeFileSync('AGENTS.md', 'x')"`],
     ["deno eval", `deno eval "Deno.writeTextFileSync('AGENTS.md', 'x')"`],
+    [
+      "a script that reads the doc, then writes it back",
+      `python3 - <<'PY'\np = "AGENTS.md"\ns = open(p).read()\nopen(p, "w").write(s + "x")\nPY`,
+    ],
+    [
+      "a script that hands the doc to a helper of its own",
+      `python3 - <<'PY'\ndef sub(p, a, b):\n    s = open(p).read()\n    open(p, "w").write(s.replace(a, b))\nsub("AGENTS.md", "a", "b")\nPY`,
+    ],
+    [
+      "a wrapped path opened to write",
+      `python3 -c 'import os; open(os.path.expanduser("AGENTS.md"), "a").write("x")'`,
+    ],
+    ["a pathlib write", `python3 -c 'from pathlib import Path; Path("AGENTS.md").write_text("x")'`],
+    ["perl's own open", `perl -e 'open(F, ">AGENTS.md"); print F "x"'`],
   ])("%s", async (_, command) => {
     const reason = (await bash(session(), command)) ?? ""
     expect(reason).toContain("writing-first hook refuses this Bash")
@@ -231,7 +255,42 @@ describe("a Bash call's direct write to an agent-facing doc waits for writing-fo
     ["a script run by name", "python3 tools/fix.py AGENTS.md"],
     ["a module run by name", "python3 -m tools.fix AGENTS.md"],
     ["a copy of a doc out to a folder elsewhere", "cp AGENTS.md /tmp/"],
+    ["an in-place perl on a file that is no doc", "perl -pi -e 's/a/b/' README.md"],
+    ["an in-place sed on a file that is no doc", "sed -i 's/a/b/' README.md"],
     ["a line the hook cannot read", 'echo x > "$(pick-a-doc)"'],
+    ["an inline script that only reads a doc", `python3 -c "print(open('AGENTS.md').read())"`],
+    [
+      "an inline script that only reads the doc it is handed",
+      `python3 - AGENTS.md <<'PY'\nimport sys\nprint(open(sys.argv[1]).read())\nPY`,
+    ],
+    [
+      "an inline script that reads a doc and writes another file",
+      `python3 - <<'PY'\nimport os\ns = open(os.path.expanduser("AGENTS.md")).read()\nopen("/tmp/x", "w").write(s)\nPY`,
+    ],
+    [
+      "a bun script that reads a doc and writes another file",
+      `bun -e 'await Bun.write("/tmp/x", await Bun.file("AGENTS.md").text())'`,
+    ],
+    [
+      "an inline script that compares two docs",
+      `python3 -I - <<'PY'\nimport difflib\na = open('AGENTS.md').read()\nb = open('docs/x.md').read().split('\\n')\nfor line in difflib.ndiff([a], b): print(line)\nPY`,
+    ],
+    [
+      "an inline script that fills a template kept in the handoffs folder, its text naming a doc",
+      `python3 -I - <<'PY'\nimport os\nt = open(os.path.expanduser("${HANDOFF}")).read()\nspec = """Scope: one row. scripts/README.md and .agents/x.md say so."""\nopen(os.path.expanduser("~/brief.md"), "w").write(t.replace("SPEC", spec))\nPY`,
+    ],
+    [
+      "an inline script that swaps a line of another file for one that names a doc",
+      `python3 - <<'PY'\np = "/tmp/body.md"\ns = open(p).read()\ns = s.replace("- Docs:", "- Docs: \`docs/x.md\` (one line) and AGENTS.md")\nopen(p, "w").write(s)\nPY`,
+    ],
+    [
+      "a bun script whose template string names a doc",
+      `bun -e 'const p="/tmp/body.md";const t=await Bun.file(p).text();const s=\`Docs: docs/x.md and AGENTS.md match.\`;await Bun.write(p,t+s)'`,
+    ],
+    [
+      "an inline script whose text names a doc",
+      `python3 - <<'PY'\nopen("/tmp/body.md", "w").write("- Docs: \`AGENTS.md\` and docs/x.md match.")\nPY`,
+    ],
   ])("%s runs", async (_, command) => {
     expect(await bash(session(), command)).toBeUndefined()
   })
@@ -260,7 +319,7 @@ describe("an agent-facing doc waits for writing-for-agents", () => {
     ["a skill in a worktree", join(WORKTREE, "skills", "playground", "end-of-day", "SKILL.md")],
     ["AGENTS.md in a worktree", join(WORKTREE, "AGENTS.md")],
     ["a skill reached through a symlink", join(LINKED, "engineering", "end-of-day", "SKILL.md")],
-    ["a handoff", join(CONFIG, "playground", "handoffs", "worker-skills.md")],
+    ["a handoff", HANDOFF],
   ])("%s", async (_, path) => {
     expect(await write(session(), path)).toContain("writing-first hook refuses")
   })
@@ -279,6 +338,10 @@ describe("an agent-facing doc waits for writing-for-agents", () => {
     )
     expect(reason).toContain("then retry")
     expect(reason).toContain("AGENTS.md")
+    // a compaction can leave the Skill tool deferred, its schema out of the session's tool list
+    expect(reason).toContain(
+      "If your tool list has no Skill tool, load it with ToolSearch `select:Skill` first.",
+    )
     // a compaction clears the mark, so a refused session knows the load is wanted again
     expect(reason).toContain("since its last compaction")
   })
@@ -560,7 +623,7 @@ describe("registration", () => {
           ?.filter((entry) => entry.hooks.some((hook) => hook.command === commandOf(event)))
           .map((entry) => entry.matcher ?? "") ?? []
       expect(commandOf("SessionStart")).toBe(commandOf("UserPromptSubmit"))
-      expect(matchers("PreToolUse")).toEqual(["^(Edit|MultiEdit|Skill|Write)$"])
+      expect(matchers("PreToolUse")).toEqual(["^(Bash|Edit|MultiEdit|Skill|Write)$"])
       expect(matchers("UserPromptSubmit")).toEqual([""])
       expect(matchers("SessionStart")).toEqual(["^compact$"])
     })

@@ -69,6 +69,17 @@ describe("a session cmux restored in a dispatcher checkout keeps the factory's h
     },
   )
 
+  // its reader of a Bash call's write stood unused while the matcher named no Bash
+  test.each([join("scripts", "factory-settings.json"), join(".claude", "settings.json")])(
+    "%s runs writing-first on a Bash call",
+    async (file) => {
+      const hook = (await preToolUse(file)).find((h) =>
+        h.hooks.some((x) => x.command.includes("scripts/hooks/bundled/writing-first.js")),
+      )
+      expect(new RegExp(hook?.matcher ?? "").test("Bash")).toBe(true)
+    },
+  )
+
   // a Write into the main checkout passed while no-main-checkout heard only Bash, which now reaches both through guards
   test.each(
     ["no-extensions-write", "no-main-checkout"].flatMap((name) =>
