@@ -38,7 +38,7 @@ const world = (name: string) => {
   const list = (rows: object[]) =>
     writeFileSync(join(ops, "local-builds.json"), JSON.stringify(rows))
   // The real commands, with GitHub's address read as the scratch remote and ssh to a machine that never answers.
-  const beat = async (minute: number) => {
+  const beat = async (minute: number, noise = "", late?: () => void) => {
     const sent: string[] = []
     const runs: string[][] = []
     const ctx: Context = {
@@ -48,7 +48,11 @@ const world = (name: string) => {
       run: async (argv) => {
         runs.push(argv)
         if (argv[0] === "ssh") return { code: 255, out: "ssh: connect: timed out" }
-        return sh(argv.map((word) => (word.startsWith("https://github.com/") ? remote : word)))
+        const { code, out } = sh(
+          argv.map((word) => (word.startsWith("https://github.com/") ? remote : word)),
+        )
+        if (argv.includes("ls-remote")) late?.()
+        return { code, out: out + noise }
       },
       send: async (_to, text) => sent.push(text) > 0,
     }
@@ -82,6 +86,48 @@ test("a copy behind its remote is fast-forwarded, and ops hears only when a brow
   expect(sent[0]).toContain("chrome://extensions")
 })
 
+test("a file git ignores is never overwritten by an upstream that starts to track it", async () => {
+  const w = world("ignored")
+  w.list([{ branch: "canary", path: w.copy, repo: "acme/app" }])
+  writeFileSync(join(w.remote, ".gitignore"), "local.json\n")
+  sh(["git", "-C", w.remote, "add", ".gitignore"])
+  w.commit()
+  await w.beat(0)
+  const old = w.headOf(w.copy)
+  writeFileSync(join(w.copy, "local.json"), "my own work")
+  writeFileSync(join(w.remote, "local.json"), "upstream")
+  sh(["git", "-C", w.remote, "add", "-f", "local.json"])
+  w.commit()
+  await w.beat(5)
+  expect(readFileSync(join(w.copy, "local.json"), "utf8")).toBe("my own work")
+  expect(w.headOf(w.copy)).toBe(old)
+  expect((await w.beat(20)).sent[0]).toContain("cannot fast-forward")
+})
+
+test("a line on stderr after the answer hides neither a copy's head nor its move", async () => {
+  const w = world("noise")
+  w.list([{ branch: "canary", browser: "Chrome", path: w.copy, repo: "acme/app" }])
+  w.commit()
+  expect((await w.beat(0, "Warning: a new host key was added\n")).sent).toHaveLength(1)
+  expect(w.headOf(w.copy)).toBe(w.headOf(w.remote))
+})
+
+test("a copy that lands past the tip read, on a commit made since, is a move ops hears of", async () => {
+  const w = world("past")
+  w.list([{ branch: "canary", browser: "Chrome", path: w.copy, repo: "acme/app" }])
+  w.commit()
+  const { sent } = await w.beat(0, "", w.commit)
+  expect(sent).toHaveLength(1)
+  expect(sent[0]).toContain(`-> ${w.headOf(w.remote).slice(0, 7)}`)
+  expect((await w.beat(5)).sent).toEqual([])
+})
+
+test("a list that is no JSON fails the beat, so ops-tick names it", async () => {
+  const w = world("broken")
+  writeFileSync(join(w.ops, "local-builds.json"), "[{")
+  await expect(w.beat(0)).rejects.toThrow()
+})
+
 test("a dirty copy is left as it is, told once after 15 minutes, and told again when it is current", async () => {
   const w = world("dirty")
   w.list([{ branch: "canary", path: w.copy, repo: "acme/app" }])
@@ -92,7 +138,8 @@ test("a dirty copy is left as it is, told once after 15 minutes, and told again 
   expect((await w.beat(10)).sent).toEqual([])
   const { sent } = await w.beat(15)
   expect(sent).toHaveLength(1)
-  expect(sent[0]).toContain("cannot fast-forward (dirty, off canary, or diverged) since 08:00Z")
+  expect(sent[0]).toContain("cannot fast-forward since 08:00Z")
+  w.commit()
   expect((await w.beat(20)).sent).toEqual([])
   expect(w.headOf(w.copy)).toBe(old)
   expect(readFileSync(join(w.copy, "mine.txt"), "utf8")).toBe("work")

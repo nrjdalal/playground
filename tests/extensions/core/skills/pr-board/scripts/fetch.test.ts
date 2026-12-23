@@ -302,4 +302,19 @@ test("a run adds its points to the spend log, and a log it cannot write never fa
   mkdirSync(blocked)
   writeFileSync(join(blocked, "ops"), "a file where the folder goes")
   expect(fetch(blocked).exitCode).toBe(0)
+  const failing = join(dir, "failing")
+  writeFileSync(
+    join(bin, "gh"),
+    `#!/bin/sh\ncase "$2 $*" in *mergedAt*latestRelease*) echo 'HTTP 502' >&2; exit 1 ;; graphql*) cat '${dir}/page.json' ;; *) printf '${files}\\n' ;; esac\n`,
+  )
+  writeFileSync(
+    join(bin, "playground"),
+    `#!/bin/sh\ncase "$3" in prBoard.repos) echo '{"value":["me/app"]}' ;; *) echo '{"value":[]}' ;; esac\n`,
+  )
+  expect(fetch(failing).exitCode).toBe(1)
+  expect(JSON.parse(readFileSync(join(failing, "ops/log/gh-spend.jsonl"), "utf8"))).toMatchObject({
+    caller: "pr-board",
+    core: 2,
+    graphql: 6,
+  })
 })

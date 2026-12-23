@@ -23,6 +23,7 @@ import {
   tally,
 } from "../../../../packages/scripts/src/gh-spend"
 import { scratchEnv } from "../../../scratch-env"
+import { storeWith } from "../../../scripts/hooks/render-set"
 
 const ROOT = join(import.meta.dir, "..", "..", "..", "..")
 const dir = mkdtempSync(join(tmpdir(), "gh-spend-"))
@@ -153,24 +154,33 @@ describe("the hour's sum", () => {
     spent("07:46", "pr-board", 50, 50, { login: "other" }),
     reading,
     spent("07:58", "pr-board", 0, 9),
+    spent("08:05", "pr:merge", 7, 3, { atLeast: true }),
+    spent("08:20", "pr-board", 0, 9),
+    spent("08:40", "pr-board", 0, 9),
   ]
     .map((line) => `${JSON.stringify(line)}\n`)
     .join("")
 
-  test("counts each caller from the start of GitHub's own window to the reading, and leaves the rest to the sessions", () => {
+  test("counts each caller from the start of GitHub's own window to the reading, leaves the rest to the sessions, and names what callers spent from there to the reset", () => {
     expect(summary(log, "2026-12-23T07")).toBe(
       [
         "core, 07:10Z to 07:53Z, me: 100 of 5000 points",
         "  pr-board: 2",
         "  pr:merge: at least 20",
         "  sessions and other callers: at most 78",
+        "  after the reading, to 08:10Z: pr:merge at least 7",
         "graphql, 07:30Z to 07:53Z, me: 60 of 5000 points",
         "  ops-sweep: 12",
         "  pr-board: 9",
         "  sessions and other callers: 39",
+        "  after the reading, to 08:30Z: pr-board 18, pr:merge at least 3",
       ].join("\n"),
     )
     expect(summary(log)).toBe(summary(log, "2026-12-23T07"))
+  })
+
+  test("skips a line cut short", () => {
+    expect(summary(`{"at":"2026-12-2\n${log}`)).toBe(summary(log))
   })
 
   test("sums nothing from a suspect reading, and says when an hour has none", () => {
@@ -211,6 +221,7 @@ esac
   test("pr:merge, on a run that refuses too", () => {
     const data = join(dir, "merge")
     mkdirSync(data)
+    storeWith(data, {}, { "factory.repo": "acme/factory" })
     const run = Bun.spawnSync(
       [
         process.execPath,
@@ -225,7 +236,7 @@ esac
     )
     expect(run.exitCode).toBe(1)
     const [line] = linesAt(data)
-    expect(line).toMatchObject({ caller: "pr:merge", login: "me" })
+    expect(line, run.stderr.toString()).toMatchObject({ caller: "pr:merge", login: "me" })
     expect(line!.core + line!.graphql).toBeGreaterThan(0)
   })
 

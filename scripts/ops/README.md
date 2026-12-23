@@ -331,17 +331,18 @@ Every session and job reads GitHub as one account, with one hourly limit for Gra
 - `login` names the account, or reads `env token` when `GH_TOKEN` or `GITHUB_TOKEN` is set; nothing of the token is written.
 
 `bun packages/scripts/src/gh-spend.ts [hour]`, the hour in UTC as `2026-12-23T07`, prints that hour's reading, or the newest, with each caller's sum and the rest as `sessions and other callers`.
-GitHub counts from its own window's start, an hour before `reset`, so the sum takes the lines from that start to the reading, and what is spent after the reading shows nowhere.
+GitHub counts from its own window's start, an hour before `reset`, so the sum takes the lines from that start to the reading.
+What the callers spent from the reading to the reset stands on a line of its own, `after the reading`, with no count of GitHub's to take it from, so the sessions' part of those minutes is not known.
 
 A sum that reads `at least` is no exact figure: `gh pr view` and its kind show no cost, and a paginated REST read shows no page count, so each counts as 1 point and the rest then reads `at most`.
-A log that cannot be written never stops its caller, and the beat drops the lines over 7 days old.
+A log that cannot be written never stops its caller, a line cut short is skipped, and the beat drops the lines over 7 days old.
 
 Tests: `tests/packages/scripts/src/gh-spend.test.ts` and `tests/packages/scripts/src/ops-tick/gh-spend.test.ts`.
 
 ## The PR board's beat
 
 ops-tick's `pr-board` beat runs the pr-board skill's `fetch.ts`, then `render.ts --edit`, every 5 minutes while `prBoard.card` names a card, so no session keeps a tick for it.
-Under 50 GraphQL points it waits for GitHub's reset.
+Under 50 GraphQL points it waits for GitHub's reset, and it waits while ops-tick's gh sign-in probe reads gh as failing.
 Ops hears of the second failure in a row and of the first run that works again, and `ops/log/pr-board.log` holds one line a run, an unchanged card's and a waiting run's included, so a newest line over 15 minutes old means the beat has stopped.
 
 Tests: `tests/packages/scripts/src/ops-tick/pr-board.test.ts`.
@@ -350,10 +351,10 @@ Tests: `tests/packages/scripts/src/ops-tick/pr-board.test.ts`.
 
 ops-tick's `copy-keeper` beat keeps each clone `ops/local-builds.json` lists at its remote branch's tip, every 5 minutes, and does nothing with no such file.
 A row holds `repo` (`owner/name`), `branch` and `path`, with `host` when the copy is on another machine, read over ssh, and `browser` when a browser loads it as an extension.
-It only fast-forwards: a copy with work of its own, off its branch or diverged is left as it is, and nothing is installed.
+It only fast-forwards: a copy with work of its own, off its branch or diverged is left as it is, as is one holding an ignored file the new commits would replace, and nothing is installed.
 
-Ops hears when a copy a browser loads has moved, once when a copy has stayed behind for 15 minutes, and when that one is current again.
-`ops/log/copy-keeper.log` holds each move.
+Ops hears when a copy a browser loads has moved, once when a copy could not be moved or reached for 15 minutes, and when that one is current again.
+`ops/log/copy-keeper.log` holds each move, and at each beat a row it skipped or a remote tip it could not read.
 
 Tests: `tests/packages/scripts/src/ops-tick/copy-keeper.test.ts`.
 

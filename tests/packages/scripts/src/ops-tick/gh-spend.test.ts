@@ -76,4 +76,7 @@ test("lines over 7 days old go once the first is over 8", async () => {
   writeFileSync(path, line(8.5) + line(7.5) + line(1))
   await beat("old", { rate_limit: answer(1, 4999) })
   expect(linesOf("old").map((l) => l.caller)).toEqual(["d1", undefined])
+  writeFileSync(path, `{"at":"2026-12-2\n${line(1)}`)
+  await beat("old", { rate_limit: answer(1, 4999) })
+  expect(linesOf("old").map((l) => l.caller)).toEqual(["d1", undefined])
 })

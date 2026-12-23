@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -59,14 +59,28 @@ test("under 50 points left it waits, and an unread count does not stop it", asyn
   expect((await beat("unread", { rate_limit: "", ...EDITED })).runs).toHaveLength(3)
 })
 
+test("no gh starts while the gh-auth beat reads it as failing, and the log says it waits", async () => {
+  mkdirSync(join(dir, "down", "ops", "tick"), { recursive: true })
+  writeFileSync(
+    join(dir, "down", "ops", "tick", "gh-auth.json"),
+    JSON.stringify({ at: "2026-12-23T07:55:00Z", ok: false, reason: "gh hangs" }),
+  )
+  expect(await beat("down", { ...LEFT, ...EDITED })).toEqual({ runs: [], sent: [] })
+  expect(logOf("down")).toContain("waits: gh hangs")
+})
+
+// Bun's own stderr for a script that throws, as measured: its version is the last line.
+const threw = (message: string) =>
+  `1 | throw new Error("x")\n          ^\nerror: ${message}\n      at /repo/fetch.ts:1:11\n\nBun v1.5.0 (Linux arm64)\n`
+
 test("ops hears of the second failure in a row, once, and of the first run that works again", async () => {
-  const bad = { ...LEFT, "fetch.ts": { code: 1, err: "gh api failed: HTTP 502" } }
+  const bad = { ...LEFT, "fetch.ts": { code: 1, err: threw("gh api failed: HTTP 502") } }
   const first = await beat("fail", bad)
   expect(first.sent).toEqual([])
   expect(first.runs).toHaveLength(2)
   expect((await beat("fail", bad)).sent).toEqual([
     {
-      text: "the PR board refresh failed twice in a row (exit 1): gh api failed: HTTP 502",
+      text: "the PR board refresh failed twice in a row (exit 1): error: gh api failed: HTTP 502",
       to: "ops",
     },
   ])
