@@ -29,6 +29,16 @@ const GIT_HOOKS = new Set([
 const run = (args: string[]) =>
   Bun.spawnSync(args, { stderr: "pipe", stdin: "ignore", stdout: "pipe" })
 
+// Each core.hooksPath set, after the file that holds it, while git reads hooks from a folder other than the repo's own; else "".
+const hooksElsewhere = () => {
+  const paths = ["--git-path", "hooks", "--git-common-dir"]
+  const { exitCode, stdout } = run(["git", "rev-parse", "--path-format=absolute", ...paths])
+  const [hooks, common] = stdout.toString().trim().split("\n")
+  if (exitCode !== 0 || hooks === `${common}/hooks`) return ""
+  const saved = run(["git", "config", "--show-origin", "--get-all", "core.hooksPath"])
+  return saved.stdout.toString().trim().replaceAll("\t", " ")
+}
+
 const hooksMatch = async () => {
   const config = Bun.file("lefthook.yml")
   if (!(await config.exists())) return false
@@ -43,6 +53,14 @@ const hooksMatch = async () => {
     if (!(await hook.exists()) || !(await hook.text()).includes("lefthook")) return false
   }
   return run(["bunx", "lefthook", "check-install"]).exitCode === 0
+}
+
+const elsewhere = hooksElsewhere()
+if (elsewhere) {
+  console.error(
+    `lefthook-prepare: core.hooksPath turns this repo's git hooks off, in every worktree that reads it:\n${elsewhere}\nRemove it with \`git config --file <that file> --unset-all core.hooksPath\`, then install again.`,
+  )
+  process.exit(1)
 }
 
 if (!(await hooksMatch())) {
