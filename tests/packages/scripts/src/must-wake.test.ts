@@ -84,6 +84,8 @@ describe("the must-wake list (PG-4173)", () => {
     expect(await source("scripts/ops/up.py")).toContain("has been unhealthy")
     expect(await source("scripts/ops/up.py")).toContain("is down, and herdr cannot start it")
     expect(await source("packages/scripts/src/ops-sweep/sweep.ts")).toContain("ops-down:")
+    expect(await source("packages/scripts/src/ops-sweep/sweep.ts")).toContain("ops-stale:")
+    expect(await source("packages/scripts/src/ops-sweep/sweep.ts")).toContain("ops-failing:")
     expect(await source("packages/scripts/src/ops-tick/dashboard-watch.ts")).toContain(
       "has not answered for",
     )
