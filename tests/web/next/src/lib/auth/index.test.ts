@@ -58,11 +58,12 @@ describe("the web server's session read", () => {
   }
 
   test.each(["far.playground.localhost:13000", "made-up.playground.localhost"])(
-    "a page opened at %s reaches the API by the API's own name, with the browser's cookie",
+    "a page opened at %s reaches the API by the API's own name, with the browser's cookie and the page's host as the forwarded one",
     async (host) => {
       const cookie = "tunnel.session_token=made-up"
-      expect(await read({ cookie, host })).toEqual(session)
-      expect(seen).toMatchObject({ cookie, host: proxy.url.host })
+      // next sets the forwarded host on each page request
+      expect(await read({ cookie, host, "x-forwarded-host": host })).toEqual(session)
+      expect(seen).toMatchObject({ cookie, host: proxy.url.host, "x-forwarded-host": host })
     },
   )
 

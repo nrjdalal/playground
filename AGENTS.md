@@ -146,7 +146,7 @@ The repo is public: write every file in it by the Commits section's people rule,
 
 ### Shipping a Playground PR
 
-The owner does not review Playground PRs: the review loop is the gate ([ADR 0004](./.agents/adr/0004-an-independent-reviewer-is-the-gate.md)), inside ZeroStarter's flow.
+The owner reviews no Playground PR but a visible web change, which also needs the owner's yes (pr-merge's `preview` gate): the review loop is the gate ([ADR 0004](./.agents/adr/0004-an-independent-reviewer-is-the-gate.md)), inside ZeroStarter's flow.
 
 1. Make the change on a branch from `origin/canary` in `.claude/worktrees/`, with a test or a red-first check when behaviour changes, and open it as a draft into `canary` whose body paraphrases its ask.
    Read [.agents/shipping.md](./.agents/shipping.md) before you write its body and again before the review's round 1.

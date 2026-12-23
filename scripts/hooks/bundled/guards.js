@@ -87,7 +87,9 @@ function pushRemote(at, branch = run(at, ["symbolic-ref", "-q", "--short", "HEAD
   const config = (key) => run(at, ["config", "--get", key]).out.trim() || undefined;
   return branch && config(`branch.${branch}.pushRemote`) || config("remote.pushDefault") || branch && config(`branch.${branch}.remote`) || "origin";
 }
-function heldBy(at, remote, timeout = 5000) {
+var UNREAD_READ = "The guard could not read the remote's branches, so it cannot tell which commits the push adds.";
+var UNREAD_REMOTE = `${UNREAD_READ} Run the same push again, and if it is refused again, report to your lead.`;
+function readHeld(at, remote, timeout = 5000) {
   const call = budget.getStore();
   const key = `${at}\x00${remote}`;
   let live = call?.reads.get(key);
@@ -96,8 +98,10 @@ function heldBy(at, remote, timeout = 5000) {
     live = left > 0 ? liveHeads(at, remote, Math.min(timeout, left)) : null;
     call?.reads.set(key, live);
   }
-  if (!live?.length)
-    return [];
+  if (!live)
+    return { held: [], unread: true };
+  if (!live.length)
+    return { held: [], unread: false };
   const here = present(at, live) ?? [];
   const had = new Set(here.map((t) => t.ref));
   const tracked = new Map;
@@ -112,10 +116,13 @@ function heldBy(at, remote, timeout = 5000) {
       if (sha && ref)
         tracked.set(ref.slice("refs/remotes/".length), sha);
     }
-  return [
-    ...here.map((t) => t.sha),
-    ...live.flatMap((t) => had.has(t.ref) || !tracked.has(t.ref) ? [] : [tracked.get(t.ref)])
-  ];
+  return {
+    held: [
+      ...here.map((t) => t.sha),
+      ...live.flatMap((t) => had.has(t.ref) || !tracked.has(t.ref) ? [] : [tracked.get(t.ref)])
+    ],
+    unread: false
+  };
 }
 
 // scripts/hooks/input.ts
@@ -14204,8 +14211,10 @@ function prCreate2(rest, flags, env) {
   const values = rest.map((w) => w.value);
   const texts = [];
   const head = flags.findLast((f) => f.name === "-H" || f.name === "--head")?.value;
-  if (!head || unreadable(head) || !head.value.trim() || /[$`*?[\]'"]/.test(head.value))
-    texts.push(...commitTexts(env.cwd, ["HEAD", "--not", ...env.cwd ? heldBy(env.cwd, pushRemote(env.cwd)) : []], "the commits it may push", ", which it may push"), withPlace(branch(env.cwd), "the branch it opens from"));
+  if (!head || unreadable(head) || !head.value.trim() || /[$`*?[\]'"]/.test(head.value)) {
+    const read = env.cwd ? readHeld(env.cwd, pushRemote(env.cwd)) : undefined;
+    texts.push(...commitTexts(env.cwd, ["HEAD", "--not", ...read?.held ?? []], "the commits it may push", ", which it may push", read?.unread), withPlace(branch(env.cwd), "the branch it opens from"));
+  }
   if (values.some((v) => v === "-f" || v.startsWith("--fill"))) {
     const at = values.findIndex((v) => /^(?:-B|--base)(?:=|$)/.test(v));
     const base = at === -1 ? "HEAD" : values[at].includes("=") ? values[at].split("=")[1] : values[at + 1];
@@ -14464,7 +14473,7 @@ function clearedPost(what, input, at, signedOnly) {
   return `no-playground-leak hook refused ${what} to ${name}: every post there ends with the line ${signature}, since it goes out through the owner's Slack account and must never read as the owner's own. Put that line last in its text, with no attachments or markdown_text; blocks pass only as rich_text sections of text and links whose last line is that signature as italic text, then run it again.`;
 }
 var COMMIT_FIX = "Reword that commit's message (git commit --amend for the newest one), then run it again.";
-function commitTexts(dir, range, what, after = "") {
+function commitTexts(dir, range, what, after = "", unread = false) {
   const log = gitText(dir, ["log", "--format=%h%x00%B%x1e", "-n", "500", ...range], what);
   if (log.unknown)
     return [log];
@@ -14474,7 +14483,7 @@ function commitTexts(dir, range, what, after = "") {
     const last = texts.at(-1);
     if (sha) {
       const name = `the message of commit ${sha[1]}${after}`;
-      texts.push(withPlace({ value: entry.slice(sha[0].length) }, name, COMMIT_FIX));
+      texts.push(withPlace({ value: entry.slice(sha[0].length) }, name, unread ? `${UNREAD_READ} Run the same push again first, and only if it is refused again: ${lower(COMMIT_FIX)}` : COMMIT_FIX));
     } else if (last)
       last.value += `\x1E${entry}`;
     else
@@ -14801,8 +14810,8 @@ async function push(rest, env, checkout, takes = PUSH_TAKES2, plain = false) {
     sources.push("HEAD");
   }
   if (sources.length > 0) {
-    const held = env.cwd && pushTo ? heldBy(env.cwd, pushTo) : [];
-    texts.push(...commitTexts(env.cwd, [...sources, "--not", ...held], "the messages of the commits it pushes"));
+    const read = env.cwd && pushTo ? readHeld(env.cwd, pushTo) : undefined;
+    texts.push(...commitTexts(env.cwd, [...sources, "--not", ...read?.held ?? []], "the messages of the commits it pushes", "", read?.unread));
   }
   return judge3("git push", target, texts, env);
 }
@@ -15867,21 +15876,9 @@ var PRIVACY = "at your login's scope, which Privacy on the Dashboard's Settings 
 var PRIVACY_ROUTE = "every guard reads policy.json from there, so a session's write would change what a guard allows: tell your lead, and the dispatcher asks the owner to save it in Privacy on the Dashboard's Settings page. A session writes nothing there by hand.";
 var HOOK_TEXT = "which a hook file may not hold";
 var HOOK_ROUTE = "a hook learns a remover's target only when it runs, so no reading of its text can rule out the guarded folder. Write the hook as text the hook can read, with no remover word (in a comment too), no program built from a variable or a substitution or named by a glob, and no eval, or tell your lead what it needs to remove.";
-var UNREAD_PATH = "at a path the hook cannot read, so it may be a hook file";
-var UNREAD_PATH_ROUTE = "a hook file may not hold such text. Write the file's path literally, so the hook can see that it is no hook file.";
-var UNREAD_WORD = "with a word it cannot read";
-var UNREAD_WORD_ROUTE = `write every word of the call literally, a file's path included, with no variable and no substitution, so the hook can read it. A call that then changes what a guard reads stays refused, since ${ROUTE2}`;
 var LINE_TEXT = "which the hook reads as the hook's own text";
 var LINE_ROUTE = "a line that writes a hook file has every text on it read as the hook's, since text can reach a hook by many paths. Run the hook's write as a call of its own, apart from the command that holds that text.";
-var ROUTES = [
-  [PRIVACY, PRIVACY_ROUTE],
-  [OWNER_RUN, OWNER_RUN_ROUTE],
-  [HOOK_TEXT, HOOK_ROUTE],
-  [LINE_TEXT, LINE_ROUTE],
-  [UNREAD_PATH, UNREAD_PATH_ROUTE],
-  [UNREAD_WORD, UNREAD_WORD_ROUTE]
-];
-var refuse7 = (what) => `no-extensions-write hook refuses ${what}: ${ROUTES.find(([ending]) => what.endsWith(ending))?.[1] ?? ROUTE2}`;
+var refuse7 = (what) => `no-extensions-write hook refuses ${what}: ${what.endsWith(PRIVACY) ? PRIVACY_ROUTE : what.endsWith(OWNER_RUN) ? OWNER_RUN_ROUTE : what.endsWith(HOOK_TEXT) ? HOOK_ROUTE : what.endsWith(LINE_TEXT) ? LINE_ROUTE : ROUTE2}`;
 var TOO_LONG = "a command too long or nested too deep to read inside the hook's time: split it into shorter calls";
 var NO_WORKER = "no-extensions-write hook refuses this call: its check's Worker did not start or failed, so the hook has no verdict for it. Rebuild the bundles (bun run hooks:bundle) or tell your lead.";
 var READERS2 = new Set([
@@ -16667,7 +16664,7 @@ function push2(rest, dir, branchReads) {
   if (deleting && sources.length === 0)
     return;
   const name = remote && !/[:/]/.test(remote.value) ? remote.value : undefined;
-  const held = heldBy(dir, remote?.value ?? pushRemote(dir));
+  const { held, unread: remoteUnread } = readHeld(dir, remote?.value ?? pushRemote(dir));
   const listed = pathsOf(dir, [
     "log",
     "--name-only",
@@ -16715,7 +16712,9 @@ function push2(rest, dir, branchReads) {
   if (bases)
     beyondMerge(files, bases[0], bases[1], (tree) => [pathsOf(dir, ["diff", "--name-only", "--no-renames", tree, sources[0]])], dir);
   const heavyFiles = [...files].filter(heavy).sort();
-  return heavyFiles.length > 0 ? refuse8("git push", heavyFiles) : undefined;
+  if (heavyFiles.length === 0)
+    return;
+  return remoteUnread ? `no-glm-heavy-path hook refuses this git push: ${UNREAD_REMOTE}` : refuse8("git push", heavyFiles);
 }
 function forcedPaths(rest, dir) {
   const { flags, positionals } = parseFlags(rest, ADD_TAKES);
