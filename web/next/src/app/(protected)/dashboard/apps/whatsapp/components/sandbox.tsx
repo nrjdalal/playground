@@ -70,57 +70,55 @@ export function Sandbox() {
         Start over
       </Button>
       {/* a fresh deck has the same message ids, so its first line's time tells it from the one before and drops picks not sent */}
-      <PhoneFrame>
-        <Phone
-          key={chat.data.lines[0]?.at}
-          {...bubblesOf(chat.data.lines)}
-          status="Sandbox, made-up cards"
-          onQuote={setQuote}
-          onVote={(of, values) => play.mutate({ kind: "vote", of, values })}
-          footer={
-            <form
-              className="text-foreground flex flex-col gap-2"
-              onSubmit={(event) => {
-                event.preventDefault()
-                if (!text.trim() || play.isPending) return
-                play.mutate({ kind: "reply", text, ...(quote && { quote: quote.id }) })
-              }}
-            >
-              {quote ? (
-                <div className="bg-muted text-muted-foreground flex items-center gap-2 rounded px-2 py-1 text-xs">
-                  <span className="flex-1 truncate">{previewOf(quote)}</span>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-xs"
-                    aria-label="Stop quoting"
-                    onClick={() => setQuote(null)}
-                  >
-                    <RiCloseLine />
-                  </Button>
-                </div>
-              ) : null}
-              <div className="flex items-center gap-2">
-                <Input
-                  aria-label="Reply in the sandbox"
-                  placeholder="Reply, such as 1 #i1"
-                  maxLength={2000}
-                  value={text}
-                  onChange={(event) => setText(event.target.value)}
-                />
+      <Phone
+        key={chat.data.lines[0]?.at}
+        {...bubblesOf(chat.data.lines)}
+        status="Sandbox, made-up cards"
+        onQuote={setQuote}
+        onVote={(of, values) => play.mutate({ kind: "vote", of, values })}
+        footer={
+          <form
+            className="text-foreground flex flex-col gap-2"
+            onSubmit={(event) => {
+              event.preventDefault()
+              if (!text.trim() || play.isPending) return
+              play.mutate({ kind: "reply", text, ...(quote && { quote: quote.id }) })
+            }}
+          >
+            {quote ? (
+              <div className="bg-muted text-muted-foreground flex items-center gap-2 rounded px-2 py-1 text-xs">
+                <span className="flex-1 truncate">{previewOf(quote)}</span>
                 <Button
-                  type="submit"
-                  size="icon"
-                  aria-label="Send in the sandbox"
-                  disabled={!text.trim() || play.isPending}
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label="Stop quoting"
+                  onClick={() => setQuote(null)}
                 >
-                  <RiSendPlaneLine />
+                  <RiCloseLine />
                 </Button>
               </div>
-            </form>
-          }
-        />
-      </PhoneFrame>
+            ) : null}
+            <div className="flex items-center gap-2">
+              <Input
+                aria-label="Reply in the sandbox"
+                placeholder="Reply, such as 1 #i1"
+                maxLength={2000}
+                value={text}
+                onChange={(event) => setText(event.target.value)}
+              />
+              <Button
+                type="submit"
+                size="icon"
+                aria-label="Send in the sandbox"
+                disabled={!text.trim() || play.isPending}
+              >
+                <RiSendPlaneLine />
+              </Button>
+            </div>
+          </form>
+        }
+      />
     </>
   )
 }

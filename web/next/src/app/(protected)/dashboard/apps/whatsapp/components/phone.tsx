@@ -4,6 +4,7 @@ import { RiPushpinLine, RiWhatsappLine } from "@remixicon/react"
 import { Fragment, type ReactNode } from "react"
 
 import { Bubble } from "@/app/(protected)/dashboard/apps/whatsapp/components/bubble"
+import { PhoneFrame } from "@/app/(protected)/dashboard/apps/whatsapp/components/phone-frame"
 import {
   MessageScroller,
   MessageScrollerContent,
@@ -31,7 +32,7 @@ export function Phone({
 }) {
   const now = new Date(useNow())
   return (
-    <>
+    <PhoneFrame>
       <div data-bar="name" className="bg-card flex items-center gap-2 border-b px-3 py-2">
         <span className="bg-muted grid size-8 place-items-center rounded-full">
           <RiWhatsappLine className="size-4" />
@@ -82,6 +83,6 @@ export function Phone({
       >
         {footer}
       </div>
-    </>
+    </PhoneFrame>
   )
 }

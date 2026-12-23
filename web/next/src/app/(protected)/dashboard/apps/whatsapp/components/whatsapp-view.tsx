@@ -43,13 +43,11 @@ function Chat() {
     )
   }
   return (
-    <PhoneFrame>
-      <Phone
-        {...bubblesOf(chat.data.lines)}
-        status="Live, read-only"
-        footer="Read-only: answer from your phone."
-      />
-    </PhoneFrame>
+    <Phone
+      {...bubblesOf(chat.data.lines)}
+      status="Live, read-only"
+      footer="Read-only: answer from your phone."
+    />
   )
 }
 
