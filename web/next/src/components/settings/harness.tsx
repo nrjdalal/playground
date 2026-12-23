@@ -8,6 +8,7 @@ import { useDashboard } from "@/components/dashboard/dashboard"
 import { HarnessCards } from "@/components/first-run/harness-cards"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
+import { config } from "@/lib/config"
 import {
   ALPHA_QUERY_KEY,
   canStart,
@@ -22,12 +23,16 @@ import {
 
 const POLL_MS = 2_000
 
-// Settings > Harness: the same cards first run picks from, the radio on the harness Alpha runs on, and Switch Alpha once another card is picked and ready, behind a confirm, since it ends the running Alpha: Alpha is asked for its handoff through the outbox, as this click, and the new Alpha starts on the other harness from it. While it runs the step it is on shows, and a failure says why.
+// Settings > Harness: the same cards first run picks from, the radio on the harness Alpha runs on, and Switch Alpha once another card is picked and ready, behind a confirm, since it ends the running Alpha: Alpha is asked for its handoff through the outbox, as this click, and the new Alpha starts on the other harness from it. While it runs the step it is on shows, and a failure says why. The tunnel's address, where the API refuses the cards, shows nothing here.
 export function Harness() {
   const queryClient = useQueryClient()
   const { outbox } = useDashboard()
   const alpha = useQuery({ queryFn: readAlpha, queryKey: ALPHA_QUERY_KEY })
-  const harnesses = useQuery({ queryFn: readHarnesses, queryKey: HARNESSES_QUERY_KEY })
+  const harnesses = useQuery({
+    enabled: !config.tunnel,
+    queryFn: readHarnesses,
+    queryKey: HARNESSES_QUERY_KEY,
+  })
   const [pick, setPick] = useState<HarnessId>()
   const [confirming, setConfirming] = useState(false)
   const status = useQuery({

@@ -78,7 +78,7 @@ describe("the home on the tunnel's address", () => {
   })
 
   // First run asks for them only until the API answers its sign-in with a link alone, as it does while a tunnel is set
-  test("no page asks for the checks there, which the API refuses", async () => {
+  test("no page asks for the checks there, nor Settings for the harnesses, which the API refuses", async () => {
     const src = join(import.meta.dir, "../../../../../../web/next/src")
     const files = [...new Bun.Glob("**/*.tsx").scanSync(src)].toSorted()
     const sources = await Promise.all(files.map((file) => Bun.file(join(src, file)).text()))
@@ -96,6 +96,9 @@ describe("the home on the tunnel's address", () => {
       { file: "components/settings/mac-checks.tsx", off: "!config.tunnel" },
       { file: "components/settings/templates.tsx", off: "!config.tunnel" },
     ])
+    expect(sources[files.indexOf("components/settings/harness.tsx")]).toMatch(
+      /enabled: !config\.tunnel,\s+queryFn: readHarnesses,/,
+    )
   })
 })
 
