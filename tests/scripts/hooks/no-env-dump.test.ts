@@ -147,6 +147,12 @@ describe("an archive that holds a private path", () => {
     expect(reason).toContain(command.includes("tar") ? "--exclude='wa-*'" : "-x 'wa-*' '*/wa-*'")
   })
 
+  // refused by its listing where bsdtar is installed, and as one the hook cannot list where it is not
+  test("is refused for bsdtar too", async () => {
+    expect(await at("bsdtar -xzf private.tgz")).toContain("no-env-dump hook refuses")
+    expect(await at("bsdtar -tzf private.tgz")).toBeUndefined()
+  })
+
   test("names an exclude for each kind it holds, and they pass", async () => {
     const zip = "-x '*credential*' '.env*' '*/.env*' '*token*' 'whatsapp/*' '*/whatsapp/*'"
     const tar =
@@ -227,6 +233,9 @@ describe("an archive that holds a private path", () => {
     "find . -name '*.zip' -exec unzip -qo {} -d out \;",
     "find . -name '*.tgz' -exec tar -xzf {} \;",
     "find . -name 'private.zip' -execdir unzip {} +",
+    "find sub -name plain.zip -execdir unzip plain.zip \;",
+    "unzip private.zip -x 'doc*' -d out -x 'wa-*'",
+    "unzip -W mixed.zip -x '*token*' '*credential*' '*.env*' 'whatsapp*'",
     "cp private.zip plain.zip && unzip -qo plain.zip",
     "cat private.zip > plain.zip && unzip plain.zip",
     "curl -s https://example.com/a -o plain.zip && unzip -qo plain.zip",

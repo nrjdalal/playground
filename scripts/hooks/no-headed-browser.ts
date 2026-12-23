@@ -125,7 +125,7 @@ export async function check(
     const steadyAt = steadyNames(namings(command), lexed.commands)
     // the line's command each inner command run-slot or find runs came from, whose steady variables it reads
     const outer = new WeakMap<Command, Command>()
-    // whether a word follows open with nothing before it on the line that may write a file: a literal assignment or cat alone, no redirect, and no PATH set, which picks the cat that runs
+    // whether a word follows open with nothing before it on the line, or beside it in a pipeline or the background, that may write a file: a literal assignment or a bare cat alone, no redirect, and no PATH set, which picks the cat that runs
     const opens = (cmd: Command, before: Word | undefined) => {
       const place = lexed.commands.indexOf(outer.get(cmd) ?? cmd)
       const upTo = lexed.commands.slice(0, place + 1)
@@ -133,13 +133,12 @@ export async function check(
       const quiet = upTo.slice(0, -1).every((c) => {
         const ran = c.words.find((w) => !ASSIGN.test(w.value))
         return (
-          (!ran || program(ran.value) === "cat") &&
-          c.redirects.length === 0 &&
-          !c.words.some(unreadable)
+          (!ran || ran.value === "cat") && c.redirects.length === 0 && !c.words.some(unreadable)
         )
       })
       const alone = cmd.words.filter((w) => /`|[$<>]\(/.test(w.source ?? w.value)).length === 1
-      return before?.value === "open" && place >= 0 && !cmd.repeated && !pathSet && alone && quiet
+      const alongside = cmd.repeated || lexed.commands.some((c) => c.detached)
+      return before?.value === "open" && place >= 0 && !alongside && !pathSet && alone && quiet
     }
     const visit: Visit = async (cmd, parsed, at) => {
       const { args, first, local, name, unread: hidden, xargs } = parsed

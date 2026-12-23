@@ -41,7 +41,7 @@ function privateWord(name: string, kind: Kind): string | undefined {
 export const READS_AS_EXTRACTION = /\bunzip\b|\b(?:bsd)?tar\b[^;|&]*\s-{0,2}(?:\w*x|get\b)/
 // find's actions that run the words after them as a command, up to a ; or +
 const FIND_RUNS = new Set(["-exec", "-execdir", "-ok", "-okdir"])
-// The programs that only read a file they name; any other one named beside the archive before it may have written it
+// The programs that only read a file they name; any other one that names the archive before the extraction may have written it
 const READERS = new Set([
   "[",
   "[[",
@@ -88,24 +88,30 @@ const chosen = (members: Word[]) => (members.every(literal) ? members.map((w) =>
 function unzipped(args: Word[]): Extraction | undefined {
   let k = 0
   let anyCase = false
+  // -W changes what a pattern matches, and a second -x is no exclude to unzip, so the listing cannot stand for either call
+  let unlike = false
   for (; /^-./.test(args[k]?.value ?? ""); k++) {
     // -d and -P take the rest of their word, or the next one
     const [, letters, takes, value] = /^-([^dP]*)([dP]?)(.*)$/.exec(args[k].value) ?? []
     if (/[lptvZ]/.test(letters)) return
     if (letters.includes("C")) anyCase = true
+    if (letters.includes("W")) unlike = true
     if (takes && !value) k++
   }
-  const archive = args[k]
+  let archive: Word | undefined = args[k]
   const members: Word[] = []
   const excludes: Word[] = []
   let into = members
   for (k++; k < args.length; k++) {
-    if (args[k].value === "-x") into = excludes
-    else if (args[k].value.startsWith("-d")) {
+    if (args[k].value === "-x") {
+      if (into === excludes || excludes.length > 0) unlike = true
+      into = excludes
+    } else if (args[k].value.startsWith("-d")) {
       if (args[k].value === "-d") k++
       into = members
     } else into.push(args[k])
   }
+  if (unlike && archive) archive = { quoted: true, ...unknown("its options") }
   const kept = excludes.filter(literal).map((w) => w.value)
   return {
     archive,
@@ -205,10 +211,10 @@ export function extractions(): Visit {
   const visit: Visit = async (cmd, parsed, env) => {
     const { name, xargs } = parsed
     const line = outer.get(cmd) ?? cmd
-    const inner = (words: Word[]) => {
+    const inner = (words: Word[], at = env) => {
       const ran = { ...cmd, words }
       outer.set(ran, line)
-      return examine(ran, env, visit, false)
+      return examine(ran, at, visit, false)
     }
     const slot = slotWords(parsed)
     if (slot?.length) return inner(slot)
@@ -217,7 +223,9 @@ export function extractions(): Visit {
         if (!FIND_RUNS.has(word.value)) continue
         const words = parsed.args.slice(k + 1)
         const end = words.findIndex((w) => w.value === ";" || w.value === "+")
-        const verdict = await inner(end === -1 ? words : words.slice(0, end))
+        // -execdir and -okdir run in each match's own folder
+        const at = word.value.endsWith("dir") ? { ...env, cwdUnread: true } : env
+        const verdict = await inner(end === -1 ? words : words.slice(0, end), at)
         if (verdict) return verdict
       }
     // a variable the line sets once reads as its value, and xargs adds words the hook cannot read

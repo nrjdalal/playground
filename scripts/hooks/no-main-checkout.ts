@@ -434,7 +434,7 @@ export function packagedTools(args: Word[]): string[] {
   return tools
 }
 
-// The folders bunx or bun x may run its tool in, judged beside the one runs() reads: the folder bun runs it in (each --cwd among bun's own options and bun x's read from the one before, as only x chains them, then the tool's own --cwd from there), and bun x's last --cwd read from the shell's folder; an entry is undefined when a path cannot be read, and the call is undefined for any other program or subcommand.
+// The folders bunx or bun x may run its tool in, the first of which runs() takes: the folder bun runs it in (each --cwd among bun's own options and bun x's read from the one before, as only x chains them, then the tool's own --cwd from there), and bun x's last --cwd read from the shell's folder; an entry is undefined when a path cannot be read, and the call is undefined for any other program or subcommand.
 export function runnerFolders(
   name: string,
   args: Word[],

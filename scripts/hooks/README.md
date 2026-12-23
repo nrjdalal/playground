@@ -466,10 +466,11 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   since the environment holds tokens and the output lands in the transcript (13 Oct: a planning subagent's `env` printed this machine's GitHub and Slack tokens).
   `env VAR=x <command>`, `set -e` and `export VAR=x` run.
   It also refuses an `unzip`, or a `tar` or `bsdtar` extraction, that would bring out a private path: `wa-*`, `whatsapp/`, `.env*`, or a name holding `token` or `credential`, each in any case (`scripts/hooks/archive.ts`), since a whole backup's extract once left the WhatsApp link's state in a scratch folder.
-  A source file by its ending, `.md` and `.map` included, and `.env.example` are no private path unless named `wa-*`; `.sql` is one, since it may be a database dump.
+  A source file by its ending, `.md` and `.map` included, and `.env.example` are no private path unless named `wa-*`; `.sql` is one, since it may be a database dump, but for this repo's own migration `0010_claude_entry_token_index.sql`.
   It lists the archive first, by `unzip -Z1` or `tar -tf` with the call's own members and excludes, and its reason names the excludes to add.
   It reads an extraction that `run-slot.sh --`, `find`'s run actions or `xargs` starts too.
-  An archive it cannot list is refused, its reason asking to save it in a call of its own and extract it by its literal path: one whose path it cannot read, a pipe into `tar` included, one a command before it on the line may write, and a relative one after a `cd` it cannot place.
+  An archive it cannot list is refused, its reason asking to save it in a call of its own and extract it by its literal path: one whose path it cannot read, a pipe into `tar` included, one that a command before it on the line names or redirects to (a pure reader such as `ls` or `sha256sum` aside), and a relative one after a `cd` it cannot place or under `find`'s `-execdir`.
+  An `unzip` with `-W` or a second `-x` is refused the same way, since its listing can differ from what it extracts.
   One that takes over 8 s to list is refused with another way: decompress it in a call of its own, then extract the `.tar`, whose listing skips the files' contents.
   `tar`'s exclude files (`-X`, `--exclude-from`) are not read, and the value of a long option it does not know reads as a member, so such a call may be refused though it is safe: write `--exclude='<pattern>'` and `--option=value`.
   `unzip` with `-l`, `-p`, `-t`, `-v` or `-Z` writes no file, so it runs.
@@ -1066,7 +1067,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   It reads both behind `env` and the other wrappers `scripts/hooks/shell.ts` knows, `npx`, `bunx`, `bun x`, `bash -c`, `eval`, `run-slot.sh --` and `find`'s `-exec`, `-execdir`, `-ok` and `-okdir`, each with the assignments and wrappers before it,
   and refuses what it cannot read in a call that names either: a word built from a substitution or from a variable it cannot hold, a program in a variable, arguments xargs appends, and one of those `AGENT_BROWSER_` values it cannot read.
   A variable the line sets once at its top level reads as its value (`steadyNames` in `scripts/hooks/steady.ts`), so `S=me; agent-browser --session $S open <url>` runs and `F=--headed; agent-browser $F open <url>` is refused.
-  A URL known only at run time opens from a file, `agent-browser open "$(cat <absolute path>)"`, while that file holds one `http` or `https` URL on one line and nothing else, and only assignments, none to `PATH`, or a `cat` come before the call on its line, since any other command may write the file.
+  A URL known only at run time opens from a file, `agent-browser open "$(cat <absolute path>)"`, while that file holds one `http` or `https` URL on one line and nothing else, and only assignments, none to `PATH`, or a bare `cat` come before the call on its line and nothing runs beside it (a pipeline, `&`), since any other command may write the file.
   A text hook leaves open a config file's `headed` or `extensions` (`~/.agent-browser/config.json`, `./agent-browser.json`, `--config`), a `batch` command's words, `--cdp` or `--auto-connect` to an open browser,
   a Playwright config's `headless: false` or `channel: "chrome"`, Playwright's own windows (`--debug`, `--ui`, `codegen`, `open` and `PWDEBUG=1`), and either run from a script file or an interpreter's code.
   It fails open on a call it cannot parse, and its tests are in `bun run test:file tests/scripts/hooks` too.

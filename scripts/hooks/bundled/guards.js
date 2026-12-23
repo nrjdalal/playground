@@ -4492,29 +4492,36 @@ var chosen = (members) => members.every(literal) ? members.map((w) => w.value) :
 function unzipped(args) {
   let k = 0;
   let anyCase = false;
+  let unlike = false;
   for (;/^-./.test(args[k]?.value ?? ""); k++) {
     const [, letters, takes, value] = /^-([^dP]*)([dP]?)(.*)$/.exec(args[k].value) ?? [];
     if (/[lptvZ]/.test(letters))
       return;
     if (letters.includes("C"))
       anyCase = true;
+    if (letters.includes("W"))
+      unlike = true;
     if (takes && !value)
       k++;
   }
-  const archive = args[k];
+  let archive = args[k];
   const members = [];
   const excludes = [];
   let into = members;
   for (k++;k < args.length; k++) {
-    if (args[k].value === "-x")
+    if (args[k].value === "-x") {
+      if (into === excludes || excludes.length > 0)
+        unlike = true;
       into = excludes;
-    else if (args[k].value.startsWith("-d")) {
+    } else if (args[k].value.startsWith("-d")) {
       if (args[k].value === "-d")
         k++;
       into = members;
     } else
       into.push(args[k]);
   }
+  if (unlike && archive)
+    archive = { quoted: true, ...unknown("its options") };
   const kept = excludes.filter(literal).map((w) => w.value);
   return {
     archive,
@@ -4595,10 +4602,10 @@ function extractions() {
   const visit = async (cmd, parsed, env) => {
     const { name, xargs } = parsed;
     const line = outer.get(cmd) ?? cmd;
-    const inner = (words) => {
+    const inner = (words, at = env) => {
       const ran = { ...cmd, words };
       outer.set(ran, line);
-      return examine(ran, env, visit, false);
+      return examine(ran, at, visit, false);
     };
     const slot = slotWords(parsed);
     if (slot?.length)
@@ -4609,7 +4616,8 @@ function extractions() {
           continue;
         const words = parsed.args.slice(k + 1);
         const end = words.findIndex((w) => w.value === ";" || w.value === "+");
-        const verdict = await inner(end === -1 ? words : words.slice(0, end));
+        const at = word.value.endsWith("dir") ? { ...env, cwdUnread: true } : env;
+        const verdict = await inner(end === -1 ? words : words.slice(0, end), at);
         if (verdict)
           return verdict;
       }
@@ -18241,10 +18249,11 @@ async function check12(raw, environment = process.env) {
       const pathSet = upTo.some((c) => c.words.some((w) => /^PATH\+?=/.test(w.value)));
       const quiet = upTo.slice(0, -1).every((c) => {
         const ran = c.words.find((w) => !ASSIGN.test(w.value));
-        return (!ran || program(ran.value) === "cat") && c.redirects.length === 0 && !c.words.some(unreadable);
+        return (!ran || ran.value === "cat") && c.redirects.length === 0 && !c.words.some(unreadable);
       });
       const alone = cmd.words.filter((w) => /`|[$<>]\(/.test(w.source ?? w.value)).length === 1;
-      return before?.value === "open" && place >= 0 && !cmd.repeated && !pathSet && alone && quiet;
+      const alongside = cmd.repeated || lexed.commands.some((c) => c.detached);
+      return before?.value === "open" && place >= 0 && !alongside && !pathSet && alone && quiet;
     };
     const visit = async (cmd, parsed, at) => {
       const { args, first, local, name, unread: hidden, xargs } = parsed;
