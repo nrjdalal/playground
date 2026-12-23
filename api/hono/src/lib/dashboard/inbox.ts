@@ -325,11 +325,17 @@ export const proposalsOf = (preview: InboxAccept): InboxProposal[] => [
   ...(preview.more ?? []),
 ]
 
-// Why an accept's card cannot show all of what Approve would accept, as the store at data stands: the first proposal whose change it cannot read whole (proposalChange), or null when every one reads.
-export const acceptUnread = (data: string, preview: InboxAccept): string | null => {
-  for (const proposal of proposalsOf(preview)) {
+// Why Approve would accept something the card did not show, as the store at data stands: the first proposal whose change does not read whole (proposalChange), or whose accepted copy is not the one the card drew it against, each named in drawn by its base, in the words the card shows; null when every one is as drawn.
+export const acceptUnread = (
+  data: string,
+  preview: InboxAccept,
+  drawn: string[] = [],
+): string | null => {
+  for (const [at, proposal] of proposalsOf(preview).entries()) {
     const change = proposalChange(data, proposal, proposal.rev)
-    if (!change.ok) return change.message
+    if (!change.ok) return `Approve is off: ${change.message}`
+    if (drawn[at] !== change.base)
+      return `Not approved: the accepted copy of ${proposal.kind} ${proposal.key} has changed since this card showed it, so the card now shows the change against the new copy`
   }
   return null
 }
@@ -1122,13 +1128,14 @@ const sent = (max: number) =>
 // a multi-question ask's question, numbered from 1 as its comments are keyed
 const QUESTION_KEY = /^q([1-9]\d?)$/
 
-// What the dashboard posts for an item: the action, the words that go with Edit or with a draft changed before Send or Draft, comments on a multi-question ask's questions, and seen, the updatedAt of the card he answered, so an answer never lands on words its poster edited after he read them.
+// What the dashboard posts for an item: the action, the words that go with Edit or with a draft changed before Send or Draft, comments on a multi-question ask's questions, drawn, the base of each change an accept card showed, in its proposals' order, and seen, the updatedAt of the card he answered, so an answer never lands on words its poster edited after he read them.
 export const answerInputSchema = z
   .strictObject({
     action: z.enum(ACTIONS),
     comments: z
       .record(z.string().regex(QUESTION_KEY, "Must name a question, q1 on"), sent(LIMITS.note))
       .optional(),
+    drawn: z.array(z.string().max(64)).max(21).optional(),
     note: sent(LIMITS.note).optional(),
     option: z
       .number()
@@ -2232,7 +2239,7 @@ export async function answerItem(
     reveal?: KeychainRead
     root?: ArgvRun
     settingsData?: string
-    unread?: (preview: InboxAccept) => string | null
+    unread?: (preview: InboxAccept, drawn?: string[]) => string | null
     via?: InboxAnswer["via"]
   } & Pick<Sending, "upload" | "wait">,
 ): Promise<{ item: InboxItem; ok: true } | Refused> {
@@ -2304,7 +2311,7 @@ export async function answerItem(
           grant,
           root,
           settingsData,
-          unread,
+          unread: unread && ((preview) => unread(preview, input.drawn)),
         })
       : undefined
   if (step && "refusal" in step)
@@ -2478,7 +2485,7 @@ function stepOf(
   if (preview.type === "accept") {
     if (!accept || !unread) return { refusal: "This dashboard cannot run an accept" }
     const why = unread(preview)
-    if (why !== null) return { refusal: `Approve is off: ${why}` }
+    if (why !== null) return { refusal: why }
     return { key: "accepted", run: () => acceptAll(accept, preview, ref) }
   }
   // checked again as it runs, since the stored card or the machine may have changed since it was posted

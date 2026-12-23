@@ -1388,6 +1388,7 @@ export function InboxCard({
   const quiet = (outcome !== null && !failed) || (item.kind === "update" && item.readAt !== null)
   // the comment rides an answer as its note where the card still takes one, a secret's Submit aside, so its value travels alone
   const noted = outcome === null && item.kind !== "update" && !secretAsk
+  const changes = useAcceptChanges(item)
   // an answer takes his comment as its note, and a multi-question ask's comment on each question with it, so the boxes empty once it is in; Archive and Move back, and any verb on a card that takes no answer, carry none, so his words stay
   const onAnswer: Answer = async (action, text, option, options) => {
     const carries = noted && action !== "archive" && action !== "unarchive"
@@ -1400,6 +1401,9 @@ export function InboxCard({
         option,
         options,
         carries ? questionComments(comments) : undefined,
+        action === "approve" && changes.length > 0
+          ? changes.map((read) => read.data?.base ?? "")
+          : undefined,
       ),
     )
     if (sent && carries) {
@@ -1443,7 +1447,7 @@ export function InboxCard({
     )
 
   // why Approve is off, while an accept card cannot show its change; an Approve picked before then counts as no pick
-  const off = approveOff(useAcceptChanges(item))
+  const off = approveOff(changes)
   // choices is the single ask's rows computed above, null for a multi-question ask; its footer sits in the form beside its Send while it is open, and every other card's answers from outside it
   const chosen = pick === null ? null : (choices?.rows[pick] ?? null)
   const picked = off !== null && chosen?.go ? null : chosen

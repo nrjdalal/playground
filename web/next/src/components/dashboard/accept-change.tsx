@@ -16,13 +16,13 @@ export function AcceptChange({ read }: { read: ChangeRead | undefined }) {
   if (!read) return null
   if (read.error) return <p className="text-destructive">Approve is off: {read.error.message}</p>
   if (!read.data) return <Spinner />
-  if (read.data.length === 0) return <p>It reads the same as the accepted copy.</p>
+  if (read.data.files.length === 0) return <p>It reads the same as the accepted copy.</p>
   return (
     <div className="flex min-w-0 flex-col gap-3" data-slot="accept-change">
-      {read.data.map((file) => {
+      {read.data.files.map((file, at) => {
         const [was, is] = [file.was?.text ?? null, file.is?.text ?? null]
         return (
-          <div key={file.name} className="min-w-0 overflow-hidden rounded-md border">
+          <div key={`${at} ${file.name}`} className="min-w-0 overflow-hidden rounded-md border">
             <p className="bg-muted/50 px-3 py-1.5 text-xs">
               <code className="text-foreground font-mono break-all">{file.name}</code>{" "}
               {fileFacts(file)}

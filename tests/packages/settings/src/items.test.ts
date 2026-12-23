@@ -616,6 +616,7 @@ describe("what an accept changes, read for its card", () => {
     const { item, rev } = imported("card-hidden", {
       "SKILL.md": "a\u202eb\u200bc\u2028d\r\n\te\u00a0f\ufeff\u{e0041}\u3164",
       "n\u202eame.md": "plain",
+      "two\nlines\t.md": "a\u2800b\u{1d159}c",
       "typed.md": "[U+202E] ⚠\ufe0f x\ufe0f",
     })
     expect(change(item, rev)).toMatchObject([
@@ -626,6 +627,7 @@ describe("what an accept changes, read for its card", () => {
         name: "SKILL.md",
       },
       { name: "n[U+202E]ame.md" },
+      { is: { text: "a[U+2800]b[U+1D159]c" }, name: "two[U+000A]lines[U+0009].md" },
       { is: { text: "[U+005B]U+202E] ⚠\ufe0f x[U+FE0F]" }, name: "typed.md" },
     ])
   })
@@ -648,6 +650,57 @@ describe("what an accept changes, read for its card", () => {
         `${name} in skill ${key} is neither text nor a picture`,
       )
     }
+  })
+
+  test("a copy that is a git repository, or holds one, refuses the whole change", () => {
+    const why = (key: string) =>
+      `skill ${key} holds a git repository, whose files a card cannot show`
+    const own = imported("card-repo", { "SKILL.md": "a" })
+    const at = inFolder("proposed/skills/card-repo")
+    mustGit(at, ["init", "-q"])
+    expect(change(own.item, own.rev)).toBe(why("card-repo"))
+    mustGit(scopeDir(scratch, ME), ["rm", "-rq", "--cached", "proposed/skills/card-repo"])
+    mustGit(at, ["add", "-A"])
+    mustGit(at, ["-c", "user.name=made-up", "-c", "user.email=made-up", "commit", "-qm", "in"])
+    expect(change(own.item, commit("a repository in place of the folder"))).toBe(why("card-repo"))
+    rmSync(at, { force: true, recursive: true })
+    commit("take the repository out")
+
+    const { item, rev } = imported("card-entry", { "SKILL.md": "a" })
+    const entry = `160000,${rev},proposed/skills/card-entry/sub`
+    mkdirSync(inFolder("proposed/skills/card-entry/sub"))
+    mustGit(scopeDir(scratch, ME), ["update-index", "--add", "--cacheinfo", entry])
+    mustGit(scopeDir(scratch, ME), [
+      "-c",
+      "user.name=made-up",
+      "-c",
+      "user.email=made-up",
+      "commit",
+      "-qm",
+      "an entry with no files",
+    ])
+    const head = mustGit(scopeDir(scratch, ME), ["rev-parse", "HEAD"])
+    expect(change(item, head)).toBe(why("card-entry"))
+    rmSync(inFolder("proposed/skills/card-entry"), { force: true, recursive: true })
+    commit("take the entry out")
+  })
+
+  test("its base names the accepted copy it was read against, and moves with that copy alone", () => {
+    const item = { key: "card-base", kind: "doc" as const, scope: ME }
+    const base = (rev: string) => {
+      const read = proposalChange(scratch, item, rev)
+      return read.ok ? read.base : read.message
+    }
+    const first = revOf(putItem(scratch, item, doc("one"), WORKER, false))
+    expect(base(first)).toBe("none")
+    judgeItem(scratch, item, first, { kind: "accept" }, OWNER)
+    const second = revOf(putItem(scratch, item, doc("two"), WORKER, false))
+    const before = base(second)
+    expect(before).toMatch(/^[0-9a-f]{40,}$/)
+    revOf(putItem(scratch, { ...item, key: "card-base-other" }, doc("x"), OWNER, true))
+    expect(base(second)).toBe(before)
+    revOf(putItem(scratch, item, doc("one, and a line since"), OWNER, true))
+    expect(base(second)).not.toBe(before)
   })
 
   test("a link gives where it points and is never read through", () => {

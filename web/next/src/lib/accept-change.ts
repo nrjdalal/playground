@@ -18,8 +18,9 @@ async function fetchChange({ key, kind, rev, scope }: InboxProposal) {
   return data
 }
 
-export type ChangedFile = Awaited<ReturnType<typeof fetchChange>>[number]
-export type ChangeRead = { data?: ChangedFile[]; error: Error | null }
+type Change = Awaited<ReturnType<typeof fetchChange>>
+export type ChangedFile = Change["files"][number]
+export type ChangeRead = { data?: Change; error: Error | null }
 
 // Pure: the proposals an open accept card shows the change of, in the order Approve accepts them; none for any other card, nor on the hosted build, whose relay carries no accept.
 export const shownProposals = (item: InboxItem, hosted = config.hosted): InboxProposal[] =>

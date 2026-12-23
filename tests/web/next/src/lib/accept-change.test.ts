@@ -44,11 +44,12 @@ describe("what a card says of a file beside its lines", () => {
 describe("when an accept card's Approve is off", () => {
   test("until every change is read, and with the first reason once one cannot be", () => {
     expect(approveOff([])).toBeNull()
-    expect(approveOff([{ data: [], error: null }])).toBeNull()
-    expect(approveOff([{ data: [], error: null }, { error: null }])).toBe(
+    const data = { base: "none", files: [] }
+    expect(approveOff([{ data, error: null }])).toBeNull()
+    expect(approveOff([{ data, error: null }, { error: null }])).toBe(
       "Approve is off until the change is read",
     )
-    expect(approveOff([{ error: null }, { data: [], error: new Error("too large") }])).toBe(
+    expect(approveOff([{ error: null }, { data, error: new Error("too large") }])).toBe(
       "Approve is off: too large",
     )
   })

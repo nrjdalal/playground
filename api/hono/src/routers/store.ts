@@ -208,13 +208,13 @@ export const extRouter = new Hono<{ Variables: StoreVariables }>()
     describeRoute({
       tags: ["Extensions"],
       description:
-        "What accepting the proposal at rev changes: each file that differs from the accepted copy, both copies whole, or why it cannot be shown",
+        "What accepting the proposal at rev changes: each file that differs from the accepted copy, both copies whole, with base, the id of the accepted copy it was read against, which an Approve names; or why it cannot be shown",
       ...responses(validationErrorResponses, notFoundErrorResponses, conflictErrorResponses),
     }),
     sValidator("query", z.strictObject({ rev: revSchema }), invalid),
     (c) => {
-      const change = done(proposalChange(dataDir(), refOf(c), c.req.valid("query").rev))
-      return c.json({ data: change.files })
+      const { base, files } = done(proposalChange(dataDir(), refOf(c), c.req.valid("query").rev))
+      return c.json({ data: { base, files } })
     },
   )
   .get(

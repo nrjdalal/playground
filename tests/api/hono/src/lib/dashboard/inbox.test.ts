@@ -92,6 +92,7 @@ import {
   CHANGE_LIMIT,
   importLists,
   judgeItem,
+  proposalChange,
   putItem,
   showItem,
 } from "../../../../../../packages/settings/src/items"
@@ -6775,9 +6776,11 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
             ? { code: 0, err: "", out: judged.state }
             : { code: 1, err: judged.message, out: "" }
         }
-        const unread = (preview: InboxAccept) => store.acceptUnread(data, preview)
+        const unread = (preview: InboxAccept, drawn?: string[]) =>
+          store.acceptUnread(data, preview, drawn)
         const deps = { accept, actor, unread }
-        const answered = await store.answerItem(db, posted.id, { action: "approve" }, deps)
+        const approve = { action: "approve" as const, drawn: ["none"] }
+        const answered = await store.answerItem(db, posted.id, approve, deps)
         expect(answered.ok && answered.item.answer).toMatchObject({ accepted: { exitCode: 0 } })
         expect(showItem(data, item)).toMatchObject({ content: { files }, state: "accepted" })
       } finally {
@@ -6900,8 +6903,10 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
         const deps = {
           accept: run.accept,
           actor,
-          unread: (preview: InboxAccept) => store.acceptUnread(data, preview),
+          unread: (preview: InboxAccept, drawn?: string[]) =>
+            store.acceptUnread(data, preview, drawn),
         }
+        const approve = { action: "approve" as const, drawn: ["none", "none"] }
         const first = propose("first", "one")
         const moved = propose("moved", "one")
         const long = propose("long", "a".repeat(CHANGE_LIMIT + 1))
@@ -6919,7 +6924,7 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
           ],
         ] as const) {
           const posted = await card([proposal])
-          expect(await store.answerItem(db, posted.id, { action: "approve" }, deps)).toMatchObject({
+          expect(await store.answerItem(db, posted.id, approve, deps)).toMatchObject({
             code: "VALIDATION_ERROR",
             message: `Approve is off: ${why}`,
             ok: false,
@@ -6939,9 +6944,25 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
             { accept: run.accept, actor },
           ),
         ).toMatchObject({ message: "This dashboard cannot run an accept", ok: false })
-        expect(await store.answerItem(db, whole.id, { action: "approve" }, deps)).toMatchObject({
-          ok: true,
-        })
+        // the owner's own write moves the accepted copy after the card drew it as new
+        const since = { attachments: [], body: "zero", files: null, value: null }
+        const written = putItem(data, { key: "moved", kind: "doc", scope }, since, owner, true)
+        if (!written.ok) throw new Error(written.message)
+        const unseen = (key: string) =>
+          `Not approved: the accepted copy of doc ${key} has changed since this card showed it, so the card now shows the change against the new copy`
+        for (const drawn of [["none", "none"], ["none"], undefined]) {
+          const answer = { action: "approve" as const, drawn }
+          expect(await store.answerItem(db, whole.id, answer, deps)).toMatchObject({
+            message: unseen(drawn ? "moved" : "first"),
+            ok: false,
+          })
+        }
+        expect(run.calls).toHaveLength(0)
+        const read = proposalChange(data, newer, newer.rev)
+        const drawn = ["none", read.ok ? read.base : ""]
+        expect(
+          await store.answerItem(db, whole.id, { action: "approve", drawn }, deps),
+        ).toMatchObject({ ok: true })
         expect(run.calls.map((args) => args[3])).toEqual(["first", "moved"])
       } finally {
         rmSync(data, { force: true, recursive: true })

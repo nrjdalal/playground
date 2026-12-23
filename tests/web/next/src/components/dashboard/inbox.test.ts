@@ -124,7 +124,11 @@ describe("an accept card shows what it accepts", () => {
   const card = (reads: Record<string, object[]>, item: InboxItem) => {
     const client = new QueryClient()
     for (const { key, kind, rev, scope } of [proposal, second])
-      if (reads[key]) client.setQueryData([...CHANGE_QUERY_KEY, scope, kind, key, rev], reads[key])
+      if (reads[key])
+        client.setQueryData([...CHANGE_QUERY_KEY, scope, kind, key, rev], {
+          base: "none",
+          files: reads[key],
+        })
     return render(false, item, false, {}, client)
   }
   // the label that holds the Approve or the Deny row
@@ -447,14 +451,14 @@ describe("one action where two overlapped, and Draft where the app has a draft A
       preview: { link, text: "hi", to: "Merritt DM" },
     }) as InboxItem
 
-  test("a card's answer names the updatedAt it showed, so the API refuses one to words its poster edited since", () => {
+  test("a card's answer names the updatedAt it showed and an accept's Approve the copies it drew against, so the API refuses one to words or a copy changed since", () => {
     const card = readFileSync(join(web, "src/components/dashboard/inbox.tsx"), "utf8")
     const client = readFileSync(join(web, "src/lib/inbox.ts"), "utf8")
     expect(card).toMatch(
-      /answerItem\(\s+item,\s+action,\s+text,\s+note\.trim\(\) \|\| undefined,\s+option,\s+options,\s+carries \? questionComments\(comments\) : undefined,\s+\)/,
+      /answerItem\(\s+item,\s+action,\s+text,\s+note\.trim\(\) \|\| undefined,\s+option,\s+options,\s+carries \? questionComments\(comments\) : undefined,\s+action === "approve" && changes\.length > 0\s+\? changes\.map\(\(read\) => read\.data\?\.base \?\? ""\)\s+: undefined,\s+\)/,
     )
     expect(client).toContain(
-      "json: { action, comments, note, option, options, seen: updatedAt, text }",
+      "json: { action, comments, drawn, note, option, options, seen: updatedAt, text }",
     )
   })
 

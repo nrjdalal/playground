@@ -262,13 +262,12 @@ export const CHANGE_LIMIT = 200_000
 
 // A character drawn as nothing, as a plain space or as a new line order, and the [ of such a character's code typed out, so a code always stands for the character; an emoji keeps its own style mark.
 const HIDDEN =
-  /(?<!\p{Extended_Pictographic})\uFE0F|(?!\uFE0F)[\p{Cf}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}]|(?![\t\n])\p{Cc}|(?! )\p{Zs}|\[(?=U\+)/gu
+  /(?<!\p{Extended_Pictographic})\uFE0F|(?!\uFE0F)[\p{Cf}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}]|(?![\t\n])\p{Cc}|(?! )\p{Zs}|[\u2800\u{1D159}]|\[(?=U\+)/gu
 
-const coded = (text: string): string =>
-  text.replace(
-    HIDDEN,
-    (char) => `[U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}]`,
-  )
+const codeOf = (char: string): string =>
+  `[U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}]`
+
+const coded = (text: string): string => text.replace(HIDDEN, codeOf)
 
 const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
 
@@ -294,12 +293,12 @@ const isPicture = (name: string, file: { bytes: Buffer; mode: string }): boolean
 export type ChangedCopy = { bytes: number; mode: string; text: string | null }
 export type ChangedFile = { is: ChangedCopy | null; name: string; was: ChangedCopy | null }
 
-// What accepting the proposal at rev changes, for its card: each file that differs between the accepted copy and the proposal, both whole. It reads the files judgeItem would move, and refuses what a card could not show in full: a proposal that is not rev's, files no commit holds, a file that is neither text nor a picture, and a change past CHANGE_LIMIT.
+// What accepting the proposal at rev changes, for its card: each file that differs between the accepted copy and the proposal, both whole, and base, git's id of the accepted copy it was read against, or none. It reads the files judgeItem would move, and refuses what a card could not show in full: a proposal that is not rev's, files no commit holds, a git repository of its own in either copy, a file that is neither text nor a picture, and a change past CHANGE_LIMIT.
 export const proposalChange = (
   data: string,
   ref: Ref,
   rev: string,
-): Outcome<{ files: ChangedFile[] }> => {
+): Outcome<{ base: string; files: ChangedFile[] }> => {
   const dir = scopeDir(data, ref.scope)
   const path = candidates(ref.kind, ref.key)[0]!
   const item = `${ref.kind} ${ref.key}`
@@ -311,14 +310,22 @@ export const proposalChange = (
     return refuse(
       `the proposal of ${item} changed after this card was posted: it is at ${head.slice(0, 7)}, not ${rev.slice(0, 7)}`,
     )
+  const copies = [path, join(PROPOSED, path)]
+  // git keeps a repository inside this one as a single entry, so neither its status nor filesIn names what it holds
+  const entries = extGit(dir, ["ls-files", "-s", "--", ...copies])
+  if (
+    entries.code !== 0 ||
+    /^160000 /m.test(entries.out) ||
+    copies.some((copy) => existsSync(join(dir, copy, ".git")))
+  )
+    return refuse(`${item} holds a git repository, whose files a card cannot show`)
   const status = extGit(dir, [
     "status",
     "--porcelain",
     "--ignored",
     "--untracked-files=all",
     "--",
-    path,
-    join(PROPOSED, path),
+    ...copies,
   ])
   if (status.code !== 0 || status.out) return refuse(`${item} holds changes no commit has`)
   const [before, after] = [filesAt(join(dir, path)), filesAt(join(dir, PROPOSED, path))]
@@ -327,20 +334,24 @@ export const proposalChange = (
   for (const at of [...new Set([...before.keys(), ...after.keys()])].sort()) {
     const [was, is] = [before.get(at), after.get(at)]
     if (was && is && was.mode === is.mode && was.bytes.equals(is.bytes)) continue
-    const name = coded(at === "." ? basename(path) : at)
-    const copies = [was, is].map((file) =>
+    const name = coded(at === "." ? basename(path) : at).replace(/[\t\n]/g, codeOf)
+    const shows = [was, is].map((file) =>
       file ? { bytes: file.bytes.length, mode: file.mode, text: textOf(file.bytes) } : null,
     )
-    if ([was, is].some((file, n) => file && copies[n]!.text === null && !isPicture(name, file)))
+    if ([was, is].some((file, n) => file && shows[n]!.text === null && !isPicture(name, file)))
       return refuse(`${name} in ${item} is neither text nor a picture`)
-    for (const copy of copies) shown += copy?.text?.length ?? 0
-    files.push({ is: copies[1]!, name, was: copies[0]! })
+    for (const copy of shows) shown += copy?.text?.length ?? 0
+    files.push({ is: shows[1]!, name, was: shows[0]! })
   }
   return shown > CHANGE_LIMIT
     ? refuse(
         `the change to ${item} is too large to show: ${shown} characters, over the limit of ${CHANGE_LIMIT}`,
       )
-    : { files, ok: true }
+    : {
+        base: extGit(dir, ["rev-parse", "--quiet", "--verify", `HEAD:${path}`]).out || "none",
+        files,
+        ok: true,
+      }
 }
 
 export type Verdict = { kind: "accept" } | { kind: "reject" } | { kind: "score"; score: number }

@@ -58,6 +58,16 @@ export default function PatchView({ fallback, text }: { fallback: ReactNode; tex
   )
 }
 
+// Pure: a file's old and new text as the package reads their difference, either null when that copy does not exist; null when it cannot be read.
+export const textChange = (name: string, was: string | null, is: string | null) => {
+  const copy = (contents: string | null) => (contents === null ? null : { contents, name })
+  try {
+    return parseDiffFromFile(copy(was), copy(is), undefined, true)
+  } catch {
+    return null
+  }
+}
+
 // Two copies of a file, the old one null when it is new and the new one null when it goes, as the package draws them on a card: one column, in the page's own theme, with no name above it, since the card names each file itself.
 export function TextChange({
   fallback,
@@ -71,14 +81,7 @@ export function TextChange({
   was: string | null
 }) {
   const { resolvedTheme } = useTheme()
-  const file = useMemo(() => {
-    const copy = (contents: string | null) => (contents === null ? null : { contents, name })
-    try {
-      return parseDiffFromFile(copy(was), copy(is), undefined, true)
-    } catch {
-      return null
-    }
-  }, [is, name, was])
+  const file = useMemo(() => textChange(name, was, is), [is, name, was])
   if (!file) return fallback
   return (
     <Fallback fallback={fallback}>
