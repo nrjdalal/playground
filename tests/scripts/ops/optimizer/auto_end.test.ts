@@ -303,6 +303,32 @@ describe("sweep: ops-tick ends what the detector flags", () => {
       ])
     })
 
+    test("a tester whose worker has ended leaves the resume to the lead", async () => {
+      const tester = "k8wjf3-tester"
+      const passed: PrState = {
+        ...scored,
+        updatedAt: new Date(NOW * 1000).toISOString(),
+        verdicts: [{ at: "abc1234", gate: "tester" }],
+      }
+      expect(
+        await ended({
+          prState: async () => passed,
+          roster: {
+            [tester]: { kind: "tester", lead: "ops", name: tester, prs: [NEXT], worker },
+            [worker]: { kind: "worker", name: worker, status: "ended" },
+          },
+          sessions: { [tester]: live(tester) },
+        }),
+      ).toEqual([
+        {
+          text: expect.stringMatching(
+            /^Ended k8wjf3-tester: checker-nothing.*resume it on the next push/,
+          ),
+          to: "ops",
+        },
+      ])
+    })
+
     test("a reviewer with no worker leaves it to the lead", async () => {
       const target: Target = { kind: "reviewer", lead: "ops", name: reviewer, refs: [] }
       expect(await endOne(target, "checker-nothing (head scored)", fakes().deps)).toEqual([

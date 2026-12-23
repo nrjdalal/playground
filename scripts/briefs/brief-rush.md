@@ -137,7 +137,7 @@ Standing lines:
 - When a PR gains scope after review, rebuild its body from the live one (`gh api repos/<repo>/pulls/<n> --jq .body`) before you edit it: reviewers edit bodies on GitHub, so a copy kept locally goes stale (worker-misty-tapir).
 - Cost rules (from the cost table: one hour of the factory cost ~9% of the week, review as much as build):
   - One reviewer per PR across all its rounds; never spawn a new reviewer per round. A delta re-score goes to the same reviewer.
-  - Leave each checker to auto-end's beat (playbook's LIFECYCLE.md), which closes it once its PR merges or closes, or once it has idled 30 minutes on a scored head.
+  - Leave each checker to auto-end's beat (playbook's LIFECYCLE.md), which closes it once its PR merges or closes, or once it is 10 minutes quiet with its verdict at the head.
 - Use `gh api` REST for PRs, issues and comments; GraphQL runs out. A sweep over many PRs is the exception: one batched GraphQL query (extensions/core/skills/playbook/GITHUB-BULK-READS.md).
 - A fresh scratch worktree has no `packages/*/dist`, so `bun run dev` dies at once on @packages/env: build `packages/*` once (`turbo run build --filter=./packages/*` in the worktree, never the main checkout), or clone the dist folders from a built sibling (`cp -cR` on macOS, `cp -R --reflink=auto` on Linux).
 - Slack links that reach the owner use the app form, never archives: take the form, with its workspace id, from the org's brief rules (above), and give a message's ts with its dot (p1700000000123456 becomes 1700000000.123456).
