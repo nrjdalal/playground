@@ -1259,6 +1259,12 @@ describe("deliver to a herdr session", () => {
       expect(run.recorded).toEqual(["Set dispatcher's model to sonnet"])
     })
 
+    // Claude Code shows a model it does not know by its raw id
+    test("a status line naming the picked model by its raw id reads done", async () => {
+      const run = switchRun(running("claude-sonnet-9-9"))
+      expect(await run.send()).toMatchObject({ ok: true })
+    })
+
     test("today's confirm gets its Yes, and the switch reads done on the new model", async () => {
       const run = switchRun(TODAY)
       expect(await run.send()).toMatchObject({ ok: true })

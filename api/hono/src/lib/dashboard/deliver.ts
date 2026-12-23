@@ -289,11 +289,15 @@ const statusLine = (screen: string): string => {
   return flat(lines.slice(lines.findLastIndex((line) => RULE.test(line)) + 1).join(" "))
 }
 
-// The model the session's status line names, by its alias followed by its version (Opus 5.5 reads opus), so a folder or branch named for a model is not one; null when it names none, or no box shows, since a prompt drawn over the box names models of its own.
+// The model the session's status line names, by its alias followed by its version (Opus 5.5 reads opus) or by its raw id (claude-opus-5-6, which Claude Code shows for a model it does not know), so a folder or branch named for a model is not one; null when it names none, or no box shows, since a prompt drawn over the box names models of its own.
 const statusModel = (screen: string): string | null => {
   if (!inputBox(screen)) return null
   const status = statusLine(screen)
-  return SESSION_MODELS.find((alias) => new RegExp(`\\b${alias} \\d`, "i").test(status)) ?? null
+  return (
+    SESSION_MODELS.find((alias) =>
+      new RegExp(`\\b(?:${alias} |claude-${alias}-)\\d`, "i").test(status),
+    ) ?? null
+  )
 }
 
 const cut = (words: string): string => (words.length > 300 ? `${words.slice(0, 299)}…` : words)
