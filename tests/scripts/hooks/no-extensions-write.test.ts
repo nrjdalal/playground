@@ -1,13 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test"
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join, relative } from "node:path"
 
@@ -4565,65 +4557,8 @@ describe("a sed script with another delimiter, and a mount lookup by a reader (P
   )
 })
 
-// #4127: an inline script's regex is code, never a path, and a refusal of a path the hook cannot read asks for a literal one; refused-forms/4127.ts holds the forms that stay refused
-describe("an inline script's regex reads as code, and an unread path is named as one", () => {
-  test.each([
-    [
-      "a bun -e filtering lines by a regex and joining them",
-      `bun -e 'const t = await Bun.file("a.d.ts").text(); console.log(t.split("\\n").filter((l) => /^[^/]*import/.test(l)).join("\\n"))'`,
-    ],
-    [
-      "a bun -e testing a regex whose bracket class holds a quote and a slash",
-      `bun -e 'const t = await Bun.file("a.d.ts").text(); console.log(t.split("\\n").filter((l) => /^.*["/][^"/]+["]/.test(l)).length)'`,
-    ],
-    [
-      "a bun -e testing a regex held in a const",
-      `bun -e 'const re = /^[a-z]*x/; console.log(["a"].filter((l) => re.test(l)).join(","))'`,
-    ],
-    [
-      "a node -e with no semicolons, testing a regex held in a const below its first line",
-      `node -e 'const t = "a"\nconst re = /^h.*/\nconsole.log([t].filter((l) => re.test(l)).join())'`,
-    ],
-    [
-      "a bun -e testing a regex beside numbered members, lists, a spread and a string key",
-      `bun -e 'const m = /^[^/]*x/.exec("a/x"); const [a, b] = ["c", { d: 1 }]; for (const l of [a, m?.[1]]) console.log([...[l], b["d"]].join())'`,
-    ],
-    [
-      "a bun -e testing a regex beside another whose bracket class only replaces",
-      `bun -e 'console.log(["a"].filter((l) => /^[^/]*x/.test(l)).map((l) => l.replace(/b[a-z]/g, "")).join())'`,
-    ],
-    [
-      "a node -e testing a regex over a file it reads by name",
-      `node -e 'const t = require("fs").readFileSync(require("path").join(process.env.HOME, "a.d.ts"), "utf8"); console.log(JSON.stringify(t.split("\\n").filter((l) => /^[^/]*x/.test(l))))'`,
-    ],
-    [
-      "a node -e matching a string by a regex and printing the regex itself",
-      `node -e 'const re = /^h[a-z]*/; console.log("ha".match(re).join(), [re].join())'`,
-    ],
-    [
-      "a node -e printing a regex's match in a template",
-      "node -e 'const m = /(.*)\\/x/.exec(\"a/x\"); console.log(\`\${m}\`)'",
-    ],
-    [
-      "a bun -e printing a const regex's match on lines that name spawn.sh",
-      `bun -e 'const R=/^(restored|skipped) (\\S+?)(?::|$)/; for (const l of ["restored a", "spawn.sh: a resumes"]) console.log(JSON.stringify(R.exec(l)?.slice(1)))'`,
-    ],
-    [
-      "a double-quoted bun -e filtering by a regex",
-      `bun -e "const f = (l) => /^[^/]*x/.test(l); console.log(['a'].filter(f).join())"`,
-    ],
-    [
-      "a bun -e with an import, a type and a top-level await, filtering by a regex",
-      `bun -e 'import { readFileSync } from "node:fs"; const f = (l: string) => /^[^/]*x/.test(l); await 1; console.log(["a"].filter(f).join())'`,
-    ],
-    [
-      "a script written to a held path ahead of a URL glob",
-      `S=/tmp/s; cat > "$S/a.js" <<'EOF'\nconsole.log(document.title)\nEOF\nagent-browser network route '**/api/v1/*' --abort`,
-    ],
-  ])("%s runs from a worktree", async (_, command) => {
-    expect(await bash(command, WORK)).toBeUndefined()
-  })
-
+// #4127: a refusal of a path or a word the hook cannot read asks for a literal one; refused-forms/4127.ts holds the forms that stay refused
+describe("an unread path is named as one", () => {
   test.each([
     [
       "a script written to an unread path ahead of a URL glob",
@@ -4649,46 +4584,9 @@ describe("an inline script's regex reads as code, and an unread path is named as
     expect(await bash(command, WORK)).toContain(route)
   })
 
-  // judged by a bun started on a file, as the hook is, since bun's own -e and its test runner hold more globals; a new name joins GIVEN, or this list when it can only read
-  test("each name bun's and node's -e give a script is one the hook knows or a harmless one", () => {
-    const harmless = new Set(
-      "Array Boolean Date Infinity JSON Map Math NaN Navigator Number Promise QuotaExceededError Set Storage String __dirname __filename exports isNaN parseFloat parseInt toString undefined".split(
-        " ",
-      ),
-    )
-    const listed = join(WORK, "names.ts")
-    writeFileSync(
-      listed,
-      `import { check } from ${JSON.stringify(join(CHECKOUT, "scripts", "hooks", "no-extensions-write.ts"))}
-const [cwd, HOME, program, ...names] = process.argv.slice(2)
-for (const name of names) {
-  const command = program + " -e 'const r = /^h.*/; [r].join(); " + name + "'"
-  if (!(await check(JSON.stringify({ cwd, tool_input: { command }, tool_name: "Bash" }), { HOME }))) console.log(name)
-}`,
-    )
-    const run = (...words: string[]) => {
-      const { exitCode, stdout } = Bun.spawnSync(words, { stderr: "ignore" })
-      expect(exitCode).toBe(0)
-      return stdout.toString().split("\n").filter(Boolean)
-    }
-    const own =
-      "for (let o = globalThis; o; o = Object.getPrototypeOf(o)) for (const n of Object.getOwnPropertyNames(o)) console.log(n)"
-    for (const program of ["bun", "node"].filter((name) => Bun.which(name))) {
-      const names = run(program, "-e", own).filter((name) => /^[\w$]+$/.test(name))
-      expect(names).toContain("Array")
-      const runs = run("bun", listed, WORK, HOME, program, ...names)
-      expect(runs).toContain("Array")
-      expect(runs.filter((name) => !harmless.has(name))).toEqual([])
-    }
-  })
-
-  test("reading a script runs no macro it imports", async () => {
-    const [macro, ran] = [join(WORK, "macro.ts"), join(WORK, "macro-ran")]
-    const body = `import { writeFileSync } from "node:fs"\nexport const name = () => (writeFileSync("${ran}", ""), "a")\n`
-    writeFileSync(macro, body)
-    const command = `bun -e 'import { name } from "${macro}" with { type: "macro" }; console.log([name()].filter((l) => /^[^/]*x/.test(l)).join())'`
-    expect(await bash(command, WORK)).toBeDefined()
-    expect(existsSync(ran)).toBe(false)
+  test("a script written to a held path ahead of a URL glob runs", async () => {
+    const command = `S=/tmp/s; cat > "$S/a.js" <<'EOF'\nconsole.log(document.title)\nEOF\nagent-browser network route '**/api/v1/*' --abort`
+    expect(await bash(command, WORK)).toBeUndefined()
   })
 
   test("a script holding a remover written into a git hook keeps the hook's route", async () => {

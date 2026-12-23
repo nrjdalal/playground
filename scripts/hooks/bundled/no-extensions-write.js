@@ -3,7 +3,6 @@ const __CHECKOUT = import.meta.dir.slice(0, import.meta.dir.lastIndexOf("/script
 
 // scripts/hooks/no-extensions-write.ts
 import { existsSync as existsSync4, lstatSync as lstatSync2, readdirSync as readdirSync4, readFileSync as readFileSync6, statSync as statSync3 } from "fs";
-import { builtinModules } from "module";
 import { homedir as homedir4 } from "os";
 import { dirname as dirname4, isAbsolute as isAbsolute5, join as join7, resolve as resolve5, sep as sep2 } from "path";
 
@@ -12012,64 +12011,10 @@ function evalProgram({ args, name }) {
 }
 var REGEX_AFTER = /(?:^|[(,=:[{;?~^%*&|]|=>|(?<![\w$)\]}"'`]\s*)!|(?<!\+)\+|(?<!-)-|(?<!\.\s*)(?<![\w$#])(?:case|delete|do|else|in|instanceof|new|return|throw|typeof|void))\s*$/;
 var STRINGIFIES = /\.source\b|\btoString\b|\bString\s*\(|\bJSON\s*\.\s*stringify\b|\.concat\s*\(|\.join\s*\(|\$\{/;
-var BUN_PARSERS = [(code) => new Bun.Transpiler({ loader: "tsx" }).scanImports(code)];
-var NODE_PARSERS = [Function, Object.getPrototypeOf(async () => {}).constructor].map((parser) => (code) => parser(code));
-function regexAt(source, before, rest, parsers) {
-  const error = (parse, code) => {
-    try {
-      parse(code);
-    } catch (e) {
-      return e.message || "an error";
-    }
-  };
-  const takes = parsers.filter((parse) => !error(parse, source));
-  const flags = /^(?:Duplicate flag "g"|Invalid regular expression: invalid flags)/;
-  return takes.length > 0 && takes.every((parse) => !error(parse, `${before}/M/${rest}`) && flags.test(error(parse, `${before}/M/gg${rest}`) ?? ""));
-}
-var PLAIN2 = `"[\\w\\s./@:*-]*"|'[\\w\\s./@:*-]*'`;
-var ARGUMENT = `(?!\\s*\\.\\.\\.)(?:[\\w\\s$.+?[\\]]|${PLAIN2}|\\((?:[\\w\\s$.+?,[\\]]|${PLAIN2})*\\))*`;
-var FS_READS = "existsSync|lstatSync|readdirSync|realpathSync|statSync";
-var PATHS = `["'](?:node:)?(?:os|path)["']`;
-var PATH_READS = "basename|dirname|extname|homedir|join|relative|resolve|sep|tmpdir";
-var BUN_READ = new RegExp(`\\bBun\\.file(\\(${ARGUMENT}\\))\\.(?:json|text)\\(\\)`, "g");
-var FILE_READ = new RegExp(`\\breadFileSync(\\(${ARGUMENT})(?:,\\s*["']utf-?8["'])?\\)`, "g");
-var READS = new RegExp(`(?<![\\w$])(?:${[
-  "Bun\\.(?:argv|env|stdin\\.(?:json|text)\\(\\))",
-  `import\\s*\\{\\s*(?:(?:${FS_READS}|readFileSync)(?:\\s*,)?\\s*)*\\}\\s*from\\s*["'](?:node:)?fs["']`,
-  `import\\s*\\{\\s*(?:(?:${PATH_READS})(?:\\s*,)?\\s*)*\\}\\s*from\\s*${PATHS}`,
-  `require\\((?:["'](?:node:)?fs["']\\)\\.(?:${FS_READS})|${PATHS}\\)\\.(?:${PATH_READS}))`,
-  "Object\\.(?:entries|fromEntries|keys|values)",
-  "console\\.(?:error|info|log|warn)",
-  "process\\.(?:argv|cwd|env|exit|platform|stdout\\.write)",
-  "Array|Boolean|Date|Infinity|JSON|Map|Math|NaN|Number|Promise|Set|String|isNaN|parseFloat|parseInt|test|toString|undefined"
-].join("|")})(?![\\w$])`, "g");
-var GIVEN = new Set([
-  ...builtinModules.map((name) => name.replace(/^\w+:/, "")),
-  "arguments",
-  "export",
-  "import",
-  "localStorage",
-  "readFileSync",
-  "require",
-  "sessionStorage",
-  "this"
-]);
-var ARRAY = /(?<=(?:^|[(,=:[{;&|<+*%^~?-]|=>|\.{3}|(?<![\w$#.\x80-\uffff]|\.\s+)(?:case|const|in|new|return|throw|typeof|var|void)|\bfor\s*\((?:const|let|var)\s+[\w$]+\s+of)\s*)\[/g;
-function onlyReads(code) {
-  if (/\/[/*>]|<\/|<!--|-->|\\/.test(code.replace(/\\[\\nrt"'`/]/g, " ")))
-    return false;
-  const members = code.replace(/\[\s*(?:\d+|"[^"\\]*"|'[^'\\]*')?\s*\]/g, " _ ");
-  if (/\]\s*[:(]/.test(members) || members.replace(ARRAY, "").includes("["))
-    return false;
-  const reads = code.replace(BUN_READ, " $1").replace(FILE_READ, "statSync$1)");
-  const names = reads.replace(READS, " ").match(/[\w$]+/g) ?? [];
-  return !names.some((name) => GIVEN.has(name) || name in globalThis);
-}
-function maskRegexes(source, guarded, parsers) {
-  const stringifies = STRINGIFIES.test(source);
+function maskRegexes(source, guarded) {
+  if (STRINGIFIES.test(source))
+    return source;
   let out = "";
-  let lifted = false;
-  let code = "";
   let k = 0;
   while (k < source.length) {
     const c = source[k];
@@ -12087,9 +12032,7 @@ function maskRegexes(source, guarded, parsers) {
     if (end === -1)
       return source;
     if (end !== undefined) {
-      const text = source.slice(k, end);
-      out += text;
-      code += text;
+      out += source.slice(k, end);
       k = end;
       continue;
     }
@@ -12113,22 +12056,15 @@ function maskRegexes(source, guarded, parsers) {
       while (/[a-z]/.test(source[flags] ?? ""))
         flags++;
       const body = source.slice(k + 1, j);
-      const rest = source.slice(flags);
-      const text = source.slice(k, flags);
-      const kept = guarded(body.replaceAll("\\/", "/"));
-      const read = regexAt(source, source.slice(0, k), rest, parsers);
-      const leaks = stringifies || /["'`]/.test(body) || /^\s*(?:\+|\.(?!\s*(?:test|exec)\b))/.test(rest);
-      lifted ||= leaks && read && !kept;
-      out += kept || leaks && !read ? text : "RE";
-      code += read ? "RE" : text;
+      const kept = guarded(body.replaceAll("\\/", "/")) || /["'`]/.test(body) || /^\s*(?:\+|\.(?!\s*(?:test|exec)\b))/.test(source.slice(flags));
+      out += kept ? source.slice(k, flags) : "RE";
       k = flags;
       continue;
     }
     out += c;
-    code += c;
     k++;
   }
-  return lifted && !onlyReads(code) ? maskRegexes(source, guarded, []) : out;
+  return out;
 }
 function programLines({ args, first }, rooted) {
   if (!AWKS.has(program(first?.value ?? "")))
@@ -13347,7 +13283,6 @@ async function inspect(raw, environment, rootNames, unknown = false) {
   const slotOf = new WeakMap;
   let whole = false;
   let rootLine = false;
-  let scriptAlone;
   let sshFed = new Set;
   const sshOwn = new WeakSet;
   let patterns = new Set;
@@ -13693,7 +13628,7 @@ async function inspect(raw, environment, rootNames, unknown = false) {
     const evaluated = rootLine || cmd.scope !== 0 || !away ? undefined : evalProgram(parsed);
     const near = !away && (name === "bun" || name === "node") && evalProgram(parsed) ? name : nearEval;
     const unwrittenRefusal = near ? refuseNearEval(near) : refuseUnwritten;
-    const masked = evaluated && !evaluated.glob && !marked(evaluated.value) ? maskRegexes(evaluated.value, (body) => guarded(body, env), cmd !== scriptAlone ? [] : name === "bun" ? BUN_PARSERS : NODE_PARSERS) : undefined;
+    const masked = evaluated && !evaluated.glob && !marked(evaluated.value) ? maskRegexes(evaluated.value, (body) => guarded(body, env)) : undefined;
     const shownEval = evaluated && masked !== undefined ? { ...evaluated, value: masked } : undefined;
     const own = (word) => word === evaluated && shownEval ? shownEval : word;
     const shownText = new Set([...wholeText].map(own));
@@ -13904,8 +13839,6 @@ async function inspect(raw, environment, rootNames, unknown = false) {
     return false;
   };
   const reader = (cmd) => plain(cmd) && PIPE_READERS.has(program(parse3(cmd).name)) && cmd.redirects.every((r) => r.op === ">&" && /^\d$/.test(r.target?.value ?? ""));
-  const [only, ...others] = lexed.commands;
-  scriptAlone = only && others.length === 0 && plain(only) && !only.detached && only.redirects.length === 0 && only.words.length === 3 && /^(?:bun|node) -[ep]$/.test(`${only.words[0].value} ${only.words[1].value}`) ? only : undefined;
   const feedUnwritten = !!fed && plain(fed) && lexed.commands.every((cmd, k) => k === shellAt || (k < shellAt || fedBy(cmd) ? reader(cmd) : plain(cmd) && !stdinShell(cmd) && cmd.follows !== "&"));
   rootLine = rooted(lexed.commands, feedUnwritten ? { from: /\b(?:cd|popd|pushd)\b/.test(command) ? undefined : directory } : undefined);
   sshFed = new Set([...codeFed(lexed.commands)].filter(([, { consumer }]) => !!sshCall(parse3(consumer))).map(([producer]) => producer));
