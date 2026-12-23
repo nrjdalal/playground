@@ -42,7 +42,7 @@ For every agent of yours that `ListAgents` lists, or the roster shows with a sta
   When a standing rule settles the answer, give it with `--rule <name>`, which records that rule.
   When the action itself prompted and no rule settles it (a delete, a protected path), deny it and send it to the dispatcher as a decision, which it posts (**ask**).
   An allow is your own call as its manager, never presented as the owner's, and the action never moves to another session to dodge the prompt.
-- **Idle**, and its last turn ended without a report to you: ask it for its report, unless it idles under an urgent ticket's stop, which holds it idle until the all-clear (its brief's **stop**).
+- **Idle**, and its last turn ended with neither a report to you nor a new `lastReportAt` on its roster row: ask it for its report, unless it idles under an urgent ticket's stop, which holds it idle until the all-clear (its brief's **stop**).
 - **Silent**: a worker with no push and no new `lastReportAt` on its roster row for 60 minutes after a review round, the time under a stop left out (one worker chased a side bug for 3.5 hours unreported).
   Ask it why, then record its answer in the roster or redirect it.
 - **Off scope**: a worker chasing a bug outside its chore.

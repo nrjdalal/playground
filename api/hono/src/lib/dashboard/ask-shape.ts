@@ -329,8 +329,8 @@ export function progressCardRefusal(
   }
   // a progress card is the dispatcher's, not one another poster may start
   return inFlight
-    ? `a progress block is the dispatcher's one card, not one a poster may start; send its progress up the chain, for the dispatcher to add as a row on #i${inFlight.ref}`
-    : `a progress block is the dispatcher's one card, not one a poster may start; send it up the chain, not as its own card`
+    ? `a progress block is the dispatcher's one card, not one a poster may start; put its progress on your roster row, or, as a manager, send it up the chain, for the dispatcher to add as a row on #i${inFlight.ref}`
+    : `a progress block is the dispatcher's one card, not one a poster may start; put its progress on your roster row, or, as a manager, send it up the chain, not as its own card`
 }
 
 // A template for each shape the docs work through, each picture with its one-sentence note under it: a code change led by a diff, a plain decision led by an ASCII flow, a UI change, whose before and after pictures join it as attachments once the card takes attachments, and a Slack message led by its thread so far.
