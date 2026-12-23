@@ -472,7 +472,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   One that takes over 8 s to list is refused with another way: decompress it in a call of its own, then extract the `.tar`, whose listing skips the files' contents.
   `tar`'s exclude files (`-X`, `--exclude-from`) are not read, and the value of a long option it does not know reads as a member, so such a call may be refused though it is safe: write `--exclude='<pattern>'` and `--option=value`.
   `unzip` with `-l`, `-p`, `-t`, `-v` or `-Z` writes no file, so it runs.
-  On a call it cannot read it fails closed when the text reads as an extraction, and open on any other; its tests are in `bun run test:file tests/scripts/hooks` too.
+  On a call it cannot read it fails closed when the text reads as an extraction, any `unzip` included, and open on any other; its tests are in `bun run test:file tests/scripts/hooks` too.
 
 ## no-extension-repo-write
 

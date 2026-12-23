@@ -685,6 +685,37 @@ describe("what it passes and how it fails", () => {
     expect(await check("{not json: cd $D && ./cli.ts", GLM, CALM)).toBeUndefined()
     expect(await check("{not json: gh pr list", GLM, CALM)).toContain("glm rule")
   })
+
+  test("a database client in a call whose reader throws is refused on GLM and runs on Claude", async () => {
+    // the shared reader throws past 256 scripts, each eval one more
+    const unread = `${"eval ".repeat(300)}ls`
+    for (const client of [
+      "mongo",
+      "mongosh",
+      "mycli",
+      "mysql",
+      "mysqldump",
+      "pg_dump",
+      "pgbench",
+      "pgcli",
+      "psql",
+      "redis-cli",
+    ]) {
+      const command = input(`${unread}; ${client} app`)
+      expect(await refusal(command, GLM, CALM)).toContain("could not read this call (RangeError")
+      expect(await refusal(command, {}, CALM)).toBeUndefined()
+    }
+    // a client the raw input glues to its newline's n, or splits by a quote
+    for (const spelled of ["\npsql app", '; p"sq"l app'])
+      expect(await refusal(input(unread + spelled), GLM, CALM)).toContain("(RangeError")
+    expect(await refusal(input(unread), GLM, CALM)).toBeUndefined()
+    // a client that only the session's folder or the call's description names, in a call the guard parses
+    const parsed = `bun x.ts; ${unread}`
+    expect(await refusal(input(parsed, "/home/x/mysql-notes"), GLM, CALM)).toBeUndefined()
+    const described = JSON.parse(input(parsed))
+    described.tool_input.description = "read the mongo docs"
+    expect(await refusal(JSON.stringify(described), GLM, CALM)).toBeUndefined()
+  })
 })
 
 describe("a GLM session while load5 is over 15", () => {
@@ -1425,6 +1456,7 @@ describe("a GLM session's reads of an org's checkout and its database calls", ()
       "pgcli -h db.example.com app",
       "pgbench -h db.example.com app",
       "mycli -h db.example.com app",
+      "mysql -h db.example.com app",
       "mysqldump -h db.example.com app",
       "mongo --host db.example.com",
       "mongosh --host db.example.com",
@@ -1699,6 +1731,28 @@ describe("a GLM session's edit", () => {
       ["NotebookEdit", { new_source: "x", notebook_path: join(REPO, "docs/n.ipynb") }],
     ] as const)
       expect(await refusal(edit(tool, toolInput), GLM, CALM)).toBeUndefined()
+  })
+
+  test("an edit to a module a hook bundle carries is refused on GLM, naming the bundle, and passes on Claude", async () => {
+    const bundled = join(DIR, "bundled-repo")
+    mkdirSync(join(bundled, ".git"), { recursive: true })
+    await Bun.write(
+      join(bundled, "scripts/hooks/bundled/no-chat-question.js"),
+      "// @bun\n// packages/config/src/inbox.ts\nvar a = 1\n",
+    )
+    const at = (name: string, tool = "Edit") =>
+      edit(tool, { file_path: join(bundled, "packages/config/src", name) })
+    for (const tool of ["Edit", "MultiEdit", "Write"]) {
+      const glm = await refusal(at("inbox.ts", tool), GLM, CALM)
+      expect(glm).toContain("packages/config/src/inbox.ts, which no-chat-question.js carries")
+      expect(glm).toContain("Put the new code in a module no hook imports")
+      expect(await refusal(at("inbox.ts", tool), CLAUDE, CALM)).toBeUndefined()
+    }
+    expect(await refusal(at("inbox-rows.ts"), GLM, CALM)).toBeUndefined()
+    // a bundle's folder no program can list
+    rmSync(join(bundled, "scripts/hooks/bundled"), { recursive: true })
+    writeFileSync(join(bundled, "scripts/hooks/bundled"), "")
+    expect(await refusal(at("inbox-rows.ts"), GLM, CALM)).toContain("cannot read the hook bundles")
   })
 })
 

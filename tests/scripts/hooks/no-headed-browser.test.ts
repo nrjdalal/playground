@@ -255,6 +255,8 @@ describe("a URL read from a file", () => {
   test.each([
     ["quoted", `agent-browser open "$(cat ${url})"`],
     ["behind a session", `agent-browser --session me open "$(cat ${url})"`],
+    ["behind a held session", `S=me; agent-browser --session "$S" open "$(cat ${url})"`],
+    ["in a slot", `~/.playground/ops/run-slot.sh me -- agent-browser open "$(cat ${url})"`],
   ])("opens when the file holds one URL on one line: %s", async (_name, command) => {
     expect(await bash(command)).toBeUndefined()
   })
@@ -268,6 +270,19 @@ describe("a URL read from a file", () => {
     ["a relative path", 'agent-browser open "$(cat url)"'],
     ["a file the line writes first", `echo --headed > ${url}; agent-browser open "$(cat ${url})"`],
     ["a program that prints the path", `agent-browser open "$(head -1 ${url})"`],
+    ["a file the line copies over", `cp ${dir}/flag ${url}; agent-browser open "$(cat ${url})"`],
+    [
+      "a file its own assignment writes",
+      `A=$(cp ${dir}/flag ${url}) agent-browser open "$(cat ${url})"`,
+    ],
+    ["a PATH the line sets", `PATH=/tmp/x; agent-browser open "$(cat ${url})"`],
+    ["a session's name", `agent-browser --session "$(cat ${url})" open x`],
+    ["a script to run", `agent-browser eval "$(cat ${url})"`],
+    ["the subcommand", `agent-browser "$(cat ${url})"`],
+    ["playwright", `playwright test "$(cat ${url})"`],
+    ["playwright's open", `playwright open "$(cat ${url})"`],
+    ["the shell's own read", `agent-browser open "$(< ${url})"`],
+    ["a URL with the text joined on", `agent-browser open "https://a.test/?u=$(cat ${url})"`],
   ])("stays refused for %s", async (_name, command) => {
     expect(await bash(command)).toContain(UNREAD)
   })

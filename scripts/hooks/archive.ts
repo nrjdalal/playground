@@ -3,6 +3,7 @@
 import { basename, isAbsolute } from "node:path"
 
 import {
+  type Command,
   type Env,
   examine,
   parseFlags,
@@ -43,11 +44,14 @@ const FIND_RUNS = new Set(["-exec", "-execdir", "-ok", "-okdir"])
 // The programs that only read a file they name; any other one named beside the archive before it may have written it
 const READERS = new Set([
   "[",
+  "[[",
   "du",
   "echo",
   "file",
   "ls",
+  "md5sum",
   "sha256sum",
+  "shasum",
   "stat",
   "test",
   "unzip",
@@ -196,9 +200,16 @@ async function judged(
 // One call's visit, run-slot's and find's own commands followed.
 export function extractions(): Visit {
   const written: string[] = []
+  // the line's command each inner command run-slot or find runs came from, whose steady variables it reads
+  const outer = new WeakMap<Command, Command>()
   const visit: Visit = async (cmd, parsed, env) => {
     const { name, xargs } = parsed
-    const inner = (words: Word[]) => examine({ ...cmd, words }, env, visit, false)
+    const line = outer.get(cmd) ?? cmd
+    const inner = (words: Word[]) => {
+      const ran = { ...cmd, words }
+      outer.set(ran, line)
+      return examine(ran, env, visit, false)
+    }
     const slot = slotWords(parsed)
     if (slot?.length) return inner(slot)
     if (name === "find")
@@ -210,7 +221,7 @@ export function extractions(): Visit {
         if (verdict) return verdict
       }
     // a variable the line sets once reads as its value, and xargs adds words the hook cannot read
-    const args = parsed.args.map((w) => (unreadable(w) ? (env.hold?.(w, cmd, env) ?? w) : w))
+    const args = parsed.args.map((w) => (unreadable(w) ? (env.hold?.(w, line, env) ?? w) : w))
     if (xargs) args.push({ quoted: true, ...unknown("xargs' input") })
     const tar = name === "bsdtar" || name === "tar"
     const call = name === "unzip" ? unzipped(args) : tar ? untarred(name, args) : undefined

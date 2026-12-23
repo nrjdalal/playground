@@ -4460,11 +4460,14 @@ var READS_AS_EXTRACTION = /\bunzip\b|\b(?:bsd)?tar\b[^;|&]*\s-{0,2}(?:\w*x|get\b
 var FIND_RUNS = new Set(["-exec", "-execdir", "-ok", "-okdir"]);
 var READERS = new Set([
   "[",
+  "[[",
   "du",
   "echo",
   "file",
   "ls",
+  "md5sum",
   "sha256sum",
+  "shasum",
   "stat",
   "test",
   "unzip",
@@ -4588,9 +4591,15 @@ async function judged(name, { archive, list }, env, written) {
 }
 function extractions() {
   const written = [];
+  const outer = new WeakMap;
   const visit = async (cmd, parsed, env) => {
     const { name, xargs } = parsed;
-    const inner = (words) => examine({ ...cmd, words }, env, visit, false);
+    const line = outer.get(cmd) ?? cmd;
+    const inner = (words) => {
+      const ran = { ...cmd, words };
+      outer.set(ran, line);
+      return examine(ran, env, visit, false);
+    };
     const slot = slotWords(parsed);
     if (slot?.length)
       return inner(slot);
@@ -4604,7 +4613,7 @@ function extractions() {
         if (verdict)
           return verdict;
       }
-    const args = parsed.args.map((w) => unreadable(w) ? env.hold?.(w, cmd, env) ?? w : w);
+    const args = parsed.args.map((w) => unreadable(w) ? env.hold?.(w, line, env) ?? w : w);
     if (xargs)
       args.push({ quoted: true, ...unknown("xargs' input") });
     const tar = name === "bsdtar" || name === "tar";

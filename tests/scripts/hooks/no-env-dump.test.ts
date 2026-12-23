@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 
@@ -16,6 +16,8 @@ const input = (command: string, cwd = root) =>
     tool_name: "Bash",
   })
 const bash = (command: string, cwd = root) => check(input(command, cwd))
+// the shared reader throws past 256 scripts, each eval one more
+const UNREAD = `${"eval ".repeat(300)}ls`
 
 describe("a command that prints the environment is refused, with the fix", () => {
   test.each([
@@ -219,8 +221,84 @@ describe("an archive that holds a private path", () => {
     "ls *.zip | xargs -n1 unzip",
     "cat private.tgz | tar xz",
     "tar xzf -",
+    "ls *.zip | xargs -n1 unzip -qo",
+    "ls *.zip | xargs -n1 unzip -d out",
+    "ls *.zip | xargs -n1 unzip -o -d out",
+    "find . -name '*.zip' -exec unzip -qo {} -d out \;",
+    "find . -name '*.tgz' -exec tar -xzf {} \;",
+    "find . -name 'private.zip' -execdir unzip {} +",
+    "cp private.zip plain.zip && unzip -qo plain.zip",
+    "cat private.zip > plain.zip && unzip plain.zip",
+    "curl -s https://example.com/a -o plain.zip && unzip -qo plain.zip",
+    "curl -s https://example.com/a --output=plain.zip && unzip -qo plain.zip",
+    'cd "$NOWHERE" && unzip plain.zip',
   ])("is refused when it cannot be listed: %s", async (command) => {
     expect(await at(command)).toContain("cannot list")
+  })
+
+  test.each([
+    "~/.playground/ops/run-slot.sh me -- unzip -qo private.zip",
+    "~/.playground/ops/run-slot.sh me -- tar -xzf private.tgz",
+    "F=private.zip; ~/.playground/ops/run-slot.sh me -- unzip -qo $F",
+    "unzip private.zip -x 'doc*' -d out 'wa-*'",
+  ])("is refused through run-slot, and for a member after -d: %s", async (command) => {
+    expect(await at(command)).toContain("the archive holds a private path")
+  })
+
+  test.each([
+    "~/.playground/ops/run-slot.sh me -- unzip -qo plain.zip",
+    "ls *.zip | xargs -n1 unzip -l",
+    "find . -name '*.zip' -exec unzip -l {} \;",
+    `cd "$NOWHERE" && unzip ${dir}/plain.zip`,
+    "ls -l plain.zip && unzip plain.zip",
+    "cp doc.txt out && unzip plain.zip",
+    "shasum -a 256 plain.zip && unzip plain.zip",
+    "[[ -f plain.zip ]] && unzip plain.zip",
+    "F=plain.zip; ~/.playground/ops/run-slot.sh me -- unzip -qo $F",
+  ])("runs when it only lists, or the archive reads: %s", async (command) => {
+    expect(await at(command)).toBeUndefined()
+  })
+
+  test("is refused when the reader throws on a call that reads as an extraction", async () => {
+    for (const command of [
+      "tar -xzf private.tgz",
+      "tar -C out -xzf private.tgz",
+      "tar xzf private.tgz",
+      "tar --get -f private.tgz",
+      "unzip private.zip",
+    ])
+      expect(await at(`${UNREAD}; ${command}`)).toContain("could not read this call (RangeError")
+    for (const command of ["ls", "tar -tzf private.tgz", "tar czf new.tgz private"])
+      expect(await at(`${UNREAD}; ${command}`)).toBeUndefined()
+  })
+
+  test("in capitals or a mixed case is refused, its excludes spelled as the archive spells it", async () => {
+    make("upper", ["TOKEN.json", "WA-1.json", "WHATSAPP/1", "doc.txt"])
+    make("cased", [".Env.local", "My-Credentials.json", "Src/Token.TS", "doc.txt"])
+    const upper = await at("unzip upper.zip")
+    expect(upper).toContain("-x '*TOKEN*' 'WA-*' '*/WA-*' 'WHATSAPP/*' '*/WHATSAPP/*'")
+    expect(await at("tar xf upper.tgz")).toContain(
+      "--exclude='*TOKEN*' --exclude='WA-*' --exclude='WHATSAPP'",
+    )
+    expect(await at("unzip cased.zip")).toContain("-x '*Credential*' '.Env*' '*/.Env*'.")
+    const excludes = "--exclude='*Credential*' --exclude='.Env*'"
+    expect(await at("tar xf cased.tgz")).toContain(`${excludes}.`)
+    expect(await at(`tar xf cased.tgz ${excludes} -C out`)).toBeUndefined()
+  })
+
+  test("that takes too long to list is refused with a way that lists fast", async () => {
+    // a tar that ends by the signal the hook's own time limit sends
+    const bin = join(dir, "bin")
+    mkdirSync(bin)
+    writeFileSync(join(bin, "tar"), "#!/bin/sh\nkill $$\n")
+    chmodSync(join(bin, "tar"), 0o755)
+    const { PATH } = process.env
+    process.env.PATH = `${bin}:${PATH}`
+    try {
+      expect(await at("tar xzf plain.tgz")).toContain("Decompress it with a call of its own")
+    } finally {
+      process.env.PATH = PATH
+    }
   })
 })
 
