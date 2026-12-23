@@ -10,7 +10,7 @@ Every gh call either makes goes through `runGh` in `merge.ts`, which skips gh an
 Every gate judges the PR's head as GitHub names it (`headRefOid`), which pr:merge and the train's forecast fetch from its pull ref, `refs/pull/<n>/head`, else, while GitHub has not made that ref yet, from its branch (`headRefName`), refusing a branch whose tip is another commit (`fetchHead` in `merge.ts`).
 
 A draft left green reaches `canary` too: when the owner's draft passes every gate but ready, pr:merge marks it ready (`gh pr ready`) just before its squash, merge-on-ready takes it, `--explain` names it, and an outside author's draft is never touched (`marksReady` in `gates.ts`).
-pr:merge refuses a PR the repo's owner did not open unless `--outside-author <login>` names its author (an outside PR's code runs here, so it merges only on a lead's go, after its read-only review), refuses a PR `~/.playground/ops/report/held-prs.json` lists at the gates or just before the merge call, naming its reason (`PLAYGROUND_HELD_PRS` moves it, as the tests do; a `"<owner>/<name>#*"` line holds every PR on that repo, and a `"*"` line until it lapses (Holds and rulings), or a file that does not read, holds every PR), and refuses unless:
+pr:merge refuses a PR the repo's owner did not open unless `--outside-author <login>` names its author (an outside PR's code runs here, so it merges only on a lead's go, after its read-only review), refuses a PR `~/.playground/ops/report/held-prs.json` lists at the gates or just before the merge call, naming its reason, or whose shared hold stands on GitHub (Holds and rulings; `PLAYGROUND_HELD_PRS` moves the file, as the tests do; a `"<owner>/<name>#*"` line holds every PR on that repo, and a `"*"` line until it lapses (Holds and rulings), or a file that does not read, holds every PR), and refuses unless:
 
 - `code`: the checkout pr:merge runs from holds `origin/canary`'s gate code, since a hand merge runs its own checkout's gates while the train runs from a worktree reset to `origin/canary` (a hand merge from a checkout behind `canary` once skipped a tester gate the train held its PR on).
   After the fetch, `git diff --name-only <canary> -- <GATE_CODE>` against the working tree, uncommitted edits included, must name no file under `packages/scripts/src/pr-merge/` or `packages/scripts/src/ext-merge/`, no `api/hono/src/lib/dashboard/approved-words.ts`, no `packages/config/src/verdicts.ts`, no `packages/scripts/src/new-user-gate/paths.ts`, no `packages/settings/src/guard-keys.ts` and no `packages/settings/src/reviewers.ts` (`gateCodeOf()` in `merge.ts`, `GATE_CODE` in `gates.ts`); else it refuses, naming each file, and `--explain` shows the same ✗.
@@ -77,6 +77,7 @@ The owner's yes to a visible change is an Inbox card, which the `preview` gate r
 The dispatcher posts the card, one for a PR or one for a batch: the PR's worker sends its shots to its lead, who sends them on.
 
 - An `ask` decision with `scope: "factory"`, its attachments each PR's shots before and after, at laptop and phone width, in light and in dark, on a fixture stack.
+  A card takes at most 20 attachments, and a video only as a gif (the `to-inbox` skill), so a card for two PRs holds one view of each: four pictures before and four after.
 - Its `text` gives each PR a line of its own holding that PR's link and the full sha its shots were taken at: `- https://github.com/<owner>/<repo>/pull/<n> at <sha>`.
 - Each go row reads `Merge #<n> as shown`, a batch's `Merge #<n>, #<n> as shown`; a batch may offer a second row for part of it.
 
@@ -97,7 +98,23 @@ So a merge of `canary` or a test fix needs no second yes, while a changed visibl
 
 ## Holds and rulings
 
-A hold is a line in the `held` object of `~/.playground/ops/report/held-prs.json`, `"<owner>/<name>#<n>": "<reason>"`, which Ops writes the moment a lead sends `hold <owner>/<name>#<n>: <reason>` and removes on the lead's word; pr:merge and merge-on-ready refuse a listed PR, naming the reason: each reads the file at the gates and again inside the merge lock, after the types gate and just before the merge call, so a hold written while the type check runs still stops the merge.
+Ops holds a PR the moment a lead sends `hold <owner>/<name>#<n>: <reason>`, with `bun run pr:hold <n> "<reason>"`, and lifts it on the lead's word, with `bun run pr:hold <n> --lift`.
+Both take several numbers at once, work through all of them, name each one GitHub refused, and then exit 1; a bare `<n>` is a PR of `factory.repo`, and `<owner>/<name>#<n>` one of any other repo.
+A hold lives in two places:
+
+- **On GitHub, for a PR of `factory.repo` alone:** the repository variable `HOLD_PR_<n>`, whose value is the time it was set (`shared-hold.ts`).
+  Every machine reads it, so a hold set on one stops the merge on all, and one lift, from any machine, lifts it on all.
+  It never holds the reason, since the repository is public, and setting it needs admin rights there for the machine's `gh` account.
+- **In the setting machine's `~/.playground/ops/report/held-prs.json`, for every PR:** a line in its `held` object, `"<owner>/<name>#<n>": "<reason>"`, written again in the file's `shared` object once the variable is set.
+  A hold on another repo's PR is this line alone, so it counts on this machine and nothing about it reaches GitHub.
+
+pr:merge and merge-on-ready refuse a held PR, naming the reason, or on a machine that has none the time and the variable.
+Each reads both places at the gates and again inside the merge lock, after the types gate and just before the merge call, so a hold set while the type check runs still stops the merge.
+Only GitHub's 404 for that one variable means no shared hold: any other failed read holds the PR, naming why, and a line that `shared` holds word for word stops counting on that 404 alone.
+After a lift from another machine the line stays in the setting machine's file, where the Dashboard and the unstick job still read it as held until `--lift` runs there too, and names its old reason if the PR is held anew elsewhere.
+A line written by hand holds on its own machine until it is removed there; `pr:hold <n> "<reason>"` shares it, keeping its reason.
+A PR held already keeps its first hold and reason, and the command ends with the lift for the PRs it newly held, so lifting a batch leaves a PR that was held before it.
+A hold never lapses.
 One `"<owner>/<name>#*": "<reason>"` line holds every PR on that repo, such as one whose PRs merge only by hand on the owner's word, and never lapses.
 A key's repo matches in any case, as GitHub takes either, so `--repo Acme/Starter` still meets an `acme/starter#*` line.
 One `"*": "<reason>"` line holds every PR at once, as a ship's merge hold does, while a PR's own line keeps its own reason.
