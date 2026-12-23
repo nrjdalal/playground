@@ -419,7 +419,7 @@
   An `ask`'s or an update's optional `scope` names whose work it is, unlike a `guard`'s or an `own`'s `scope`, the settings scope its write lands in.
   It is `factory` (`FACTORY_SCOPE` in `packages/config/src/inbox.ts`) for the factory's own and an org's name for an org's: ops-wa sends only a `factory` card to WhatsApp, and a card with no scope stays in the Inbox (ADR 0024);
   a multiSelect ask goes there as a poll that takes several answers, and a reply of several numbers with its id (`1 3 #i12`) counts as the same ticks (ADR 0043).
-  An update's is `{outcome, link?, text?, attachments?, pinned?, scope?}`, its outcome one of `alert`, `decision`, `finding`, `merged` or `shipped`, so progress or an ETA is no outcome of its own: a session carries its progress in the one item it keeps editing with `bun run ask edit`, never a new item a step, which keeps the Inbox one card a thread.
+  An update's is `{outcome, link?, text?, attachments?, pinned?, scope?}`, its outcome one of `alert`, `decision`, `finding`, `merged` or `shipped`, so progress or an ETA is no outcome of its own: an item's own progress is an edit of that item with `bun run ask edit`, never a new item a step, which keeps the Inbox one card a thread.
   An update with `text` or `attachments`, an ask's two fields, is the read-only card: it shows them as an ask's card does, with no Approve, Deny or On Approve line, for something the owner looks at and answers nothing to, such as a table or a preview.
   Unknown keys are refused, and so is an archives-style Slack link (`<workspace>.slack.com/archives/...`) anywhere in an item, a `--link`, a `--label` or a `--note`, naming the command `slack.linkConverter` holds, which rewrites a link to its app form, when that setting is set.
   A raw Slack mention token anywhere in an item (`<@U...>`, `<!subteam^...>`, `<!here>`, `<!channel>`, `<!everyone>`, `<#C...>`) is refused too, since a raw token shows the reader an ID, not who is tagged: mentions read as names (@teammate), and the poster resolves each ID by name when it posts.
@@ -665,7 +665,7 @@
      For several calls at once, a `questions` list in place of `options`: 2 to 20 questions, each its own 1 to 5 `options` and an optional `recommended` index, which the card asks one at a time and sends together.
 
   A factory session writes each item's words and pictures by the `to-inbox` skill (`extensions/core/skills/to-inbox/SKILL.md`), loaded before `bun run ask new`.
-  A job of several steps leads with to-inbox's work status block, on the dispatcher's one in-flight card, a read-only update the dispatcher edits in place as each step lands (`extensions/core/skills/to-inbox/references/PROGRESS.md`); every other session sends its progress up the chain.
+  A job of several steps leads with to-inbox's work status block, on the dispatcher's one in-flight card, a read-only update the dispatcher edits in place as each step lands (`extensions/core/skills/to-inbox/references/PROGRESS.md`); a worker or a checker puts its progress on its roster row, and a manager sends its own up the chain.
 
   `bun run ask example code|decision|delete|questions|slack|ui` prints each worked example as an item to fill in, the asks below and the delete and slack decisions above.
   `bun run ask new` prints a hint on stderr, and posts the item all the same, when an ask's text runs past 300 characters with no list, code block or attachment, an ask labels no options,

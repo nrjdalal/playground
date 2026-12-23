@@ -131,6 +131,12 @@ describe("subagent model", () => {
     )
   })
 
+  test("scripts/factory-settings.json defaults a subagent to effort high, since it does not take its session's", async () => {
+    expect((await env(join("scripts", "factory-settings.json"))).CLAUDE_CODE_SUBAGENT_EFFORT).toBe(
+      "high",
+    )
+  })
+
   test(".claude/settings.json sets no subagent model", async () => {
     expect((await env(join(".claude", "settings.json"))).CLAUDE_CODE_SUBAGENT_MODEL).toBeUndefined()
   })
