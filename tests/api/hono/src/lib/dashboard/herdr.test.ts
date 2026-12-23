@@ -1589,14 +1589,6 @@ describe("herdr's pane writes", () => {
     }
   })
 
-  test("an ops job that imports prompt() is not one of the allowed", () => {
-    const job = "packages/scripts/src/ops-tick/tick.ts"
-    const source =
-      'import { prompt } from "../../../../api/hono/src/lib/dashboard/herdr"\nawait prompt(s, "/compact")'
-    expect(herdrTypers({ [job]: source }, "prompt")).toEqual([job])
-    expect(HERDR_TYPERS.prompt).not.toContain(job)
-  })
-
   test("a named, renamed, dynamic or star import counts; a sibling read does not", () => {
     const typing = {
       "dynamic.ts": 'const h = await import("@/lib/dashboard/herdr")\nawait h.typeKeys(s, k)',

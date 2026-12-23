@@ -6,7 +6,7 @@ The mean was 213,569 over 48 returns from 16 to 22 Nov, and 194,860 over 97 retu
 
 ## Decision
 
-The beat, its bin and its script are removed. A session gets text in its pane only on the owner's own act again, and no ops job types into one.
+The beat, its bin and its script are removed. Text is typed into a session's pane only on the owner's own act again, and no ops job types a message or a command into one; ops-unstick's Escape is a key press alone.
 
 ## Consequences
 

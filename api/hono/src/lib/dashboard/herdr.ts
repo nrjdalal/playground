@@ -702,13 +702,13 @@ export async function readScreen(surface: string, lines: number): Promise<string
   return read.data.read.text
 }
 
-// A message into one session as one ordered submission, the text by bracketed paste and then Enter (`agent prompt`, Agent automation § Choose the control surface). herdr has no draft guard, so deliver() reads the input first. It sends only for deliver.ts (herdr.test.ts's "who prompts").
+// A message into one session as one ordered submission, the text by bracketed paste and then Enter (`agent prompt`, Agent automation § Choose the control surface). herdr has no draft guard, so deliver() reads the input first. It sends only for deliver.ts (herdr.test.ts's "herdr's pane writes").
 export async function prompt(surface: string, text: string): Promise<void> {
   const { pane, server } = paneAt(surface)
   await request(server.socket, "agent.prompt", { target: pane, text }, 10_000)
 }
 
-// One Enter into one session, for a message prompt() pasted whose own Enter did not land. It sends only for deliver.ts, after it has read the box holding that message (herdr.test.ts's "who prompts").
+// One Enter into one session, for a message prompt() pasted whose own Enter did not land. It sends only for deliver.ts, after it has read the box holding that message (herdr.test.ts's "herdr's pane writes").
 export async function pressEnter(surface: string): Promise<void> {
   const { pane, server } = paneAt(surface)
   await request(server.socket, "pane.send_keys", { keys: ["enter"], pane_id: pane })
