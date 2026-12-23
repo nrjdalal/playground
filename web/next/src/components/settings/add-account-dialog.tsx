@@ -42,6 +42,7 @@ import {
   setupBody,
   signInFor,
   signInServes,
+  startWhileOpen,
 } from "@/lib/accounts"
 import { apiClient, unwrap } from "@/lib/api/client"
 
@@ -73,11 +74,19 @@ export function AddAccountDialog({
   const [linkShown, setLinkShown] = React.useState(false)
   const [starting, setStarting] = React.useState(false)
   const [again, setAgain] = React.useState(false)
+  const closes = React.useRef(0)
+
+  // Whether the dialog has closed since this was called, so an answer that comes late changes nothing in the next one.
+  const watchClose = () => {
+    const at = closes.current
+    return () => closes.current !== at
+  }
 
   // A Claude account is added by its sign-in's code, waited on no longer than CODE_SUBMIT_MS; a code not taken ends that sign-in, so Start again opens another.
   const submitCode = async (value: AccountForm) => {
     if (!signInServes(signIn, value))
       return { refused: "Open sign-in first, then paste the code it shows" }
+    const closed = watchClose()
     const signal = AbortSignal.timeout(CODE_SUBMIT_MS)
     const outcome = await addOutcome(async () => {
       const answer = await unwrap(
@@ -90,7 +99,8 @@ export function AddAccountDialog({
         ? answer
         : { data: null, error: { message: codeFailure(answer.error, signal.aborted) } }
     })
-    if ("refused" in outcome) {
+    if ("refused" in outcome && !closed()) {
+      endSignIn(signIn.id)
       setSignIn(null)
       setAgain(true)
     }
@@ -102,9 +112,10 @@ export function AddAccountDialog({
       value.provider === "claude"
         ? submitCode(value)
         : addOutcome(() => unwrap(apiClient.v1.accounts.$post({ json: accountBody(value) }))),
-    onSuccess: (outcome) => {
-      if ("refused" in outcome) return setRefused(outcome.refused)
-      close()
+    onMutate: watchClose,
+    onSuccess: (outcome, _, closed) => {
+      if ("refused" in outcome) return closed() ? undefined : setRefused(outcome.refused)
+      if (!closed()) close()
       toast.add({
         title: addedTitle(
           outcome.account.key,
@@ -126,17 +137,25 @@ export function AddAccountDialog({
     validators: { onSubmit: accountFormSchema },
   })
 
+  const endSignIn = (id: string) =>
+    void unwrap(apiClient.v1.accounts.claude.setup[":id"].$delete({ param: { id } }))
+
+  // Every way the dialog closes, Cancel included: its sign-in ends, so the window it opened closes too.
   const close = () => {
+    closes.current++
+    if (signIn) endSignIn(signIn.id)
     setOpen(false)
+    add.reset()
     form.reset()
     setRefused(null)
     setSignIn(null)
     setLinkShown(false)
+    setStarting(false)
     setAgain(false)
   }
 
   // The sign-in the form's email and label serve, started when there is none yet.
-  const started = async (): Promise<SignIn | null> => {
+  const started = async (closed: () => boolean): Promise<SignIn | null> => {
     if (signInServes(signIn, form.state.values)) return signIn
     const wanted = signInFor(form.state.values)
     if ("refused" in wanted) {
@@ -144,9 +163,19 @@ export function AddAccountDialog({
       return null
     }
     const signal = AbortSignal.timeout(SETUP_START_MS)
-    const { data, error } = await unwrap(
-      apiClient.v1.accounts.claude.setup.$post({ json: setupBody(wanted) }, { init: { signal } }),
+    const answer = await startWhileOpen(
+      () =>
+        unwrap(
+          apiClient.v1.accounts.claude.setup.$post(
+            { json: setupBody(wanted) },
+            { init: { signal } },
+          ),
+        ),
+      closed,
+      endSignIn,
     )
+    if (!answer) return null
+    const { data, error } = answer
     if (!data) {
       setRefused(
         signal.aborted
@@ -161,23 +190,25 @@ export function AddAccountDialog({
     return next
   }
 
-  const step = (run: (signIn: SignIn) => Promise<void>) => async () => {
+  const step = (run: (signIn: SignIn, closed: () => boolean) => Promise<void>) => async () => {
+    const closed = watchClose()
     setRefused(null)
     setAgain(false)
     setStarting(true)
     try {
-      const current = await started()
-      if (current) await run(current)
+      const current = await started(closed)
+      if (current) await run(current, closed)
     } finally {
-      setStarting(false)
+      if (!closed()) setStarting(false)
     }
   }
 
-  const openPrivately = step(async (current) => {
+  const openPrivately = step(async (current, closed) => {
     if (!current.browser) return setLinkShown(true)
     const { data, error } = await unwrap(
       apiClient.v1.accounts.claude["open-private"].$post({ json: { id: current.id } }),
     )
+    if (closed()) return
     if (!data) return setRefused(error?.message ?? "The new window did not open")
     if (!data.browser) setLinkShown(true)
   })

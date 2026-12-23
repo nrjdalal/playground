@@ -6,7 +6,7 @@ import { UI_LANGUAGE, uiSpec } from "@packages/config/ui-spec"
 import { DEFAULT_POLICY, secretIn, shownValue } from "@packages/settings"
 
 import { CARD_CHANGED } from "../../../../api/hono/src/lib/dashboard/approved-words"
-import { handOn, type Stuck } from "../ops-job/dispatcher"
+import { handOn, type Stuck } from "../ops-job/hand-on"
 import { forwardLine } from "../stuck-alert"
 import { keepMessage } from "./alert-set"
 import {
@@ -67,7 +67,6 @@ import {
   PIN_SECONDS,
   pinOf,
   readOutbound,
-  readPhoto,
 } from "./outbound"
 import { incomingLines, receiptLine, recordLines, sentLines, voteLine } from "./record"
 import { alertSeedFile } from "./seed"
@@ -1585,6 +1584,8 @@ export function sender(
     device: string
     // where a failed write to the chat record is logged, by kind and code
     log?: (line: string) => void
+    // reads the photo wa photo names from the outbox (photo.ts); a sender with none sets no photo, and loads no image library
+    photo?: (outbox: string, path: string) => Promise<Buffer>
     // the quiet window, read afresh for each send; a sender with none, or one that reads none, has no quiet hours
     quiet?: () => Promise<Quiet | undefined>
     sock: Sock
@@ -2118,7 +2119,8 @@ export function sender(
   const photoNow = async (path: string) => {
     const own = io.sock.user?.id
     if (!own) throw new Error("ops-wa is not linked")
-    const bytes = await readPhoto(outboxDir(dirname(io.dir)), path)
+    if (!io.photo) throw new Error("this sender sets no photo")
+    const bytes = await io.photo(outboxDir(dirname(io.dir)), path)
     await io.sock.updateProfilePicture(own, bytes).catch((error: Error) => {
       throw new Error(`WhatsApp refused the photo: ${error.message}`)
     })

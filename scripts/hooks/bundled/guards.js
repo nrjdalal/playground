@@ -21067,7 +21067,6 @@ var reposOf = (settings, checkout) => {
     public: set.length ? set.map((repo) => repo.toLowerCase()) : [originRepo(checkout)].filter(Boolean)
   };
 };
-var UNSET_REPOS = reposOf({ schemaVersion: 1, values: {} });
 var LIST_KEYS = ["companies", "handles", "linearKeys", "names", "slackIds"];
 var EMPTY_LIST = {
   companies: [],

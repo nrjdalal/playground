@@ -307,6 +307,13 @@ export async function startSetup(
   return { browser: shown(browserOf(deps)), id: signIn.id, ok: true, url }
 }
 
+// Ends the sign-in the page closed its dialog on, its window with it; false when that one has ended already.
+export function endSetup(id: string): boolean {
+  if (current?.id !== id) return false
+  end(current)
+  return true
+}
+
 const gone = {
   message: `This sign-in has ended, most likely because ${site.name} restarted: start again for a new one`,
   ok: false,
