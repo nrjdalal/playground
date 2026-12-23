@@ -126,9 +126,9 @@ const hookRemoval = (file: string, what: string) => `${file} written with ${what
 // The same for a file whose path the hook cannot read, so it may be a hook file, which names a literal path as its route
 const UNREAD_PATH = "at a path the hook cannot read, so it may be a hook file"
 const UNREAD_PATH_ROUTE =
-  "a hook file may not hold such text. Write the file's path literally, so the hook can see that it is no hook file."
-// A playground call with a word the hook cannot read, which asks for literal words ahead of the owner's route, since the word may name what a guard reads
-const UNREAD_WORD = "with a word it cannot read"
+  "a hook file may not hold such text. Write the file's path literally, so the hook can see whether it is a hook file."
+// A playground call with a word the hook cannot read or that is missing, which asks for literal words ahead of the owner's route, since the word may name what a guard reads
+const UNREAD_WORD = "with a word that is missing or that it cannot read"
 const UNREAD_WORD_ROUTE = `write every word of the call literally, a file's path included, with no variable and no substitution, so the hook can read it. A call that then changes what a guard reads stays refused, since ${ROUTE}`
 // A hook file written on a line whose other text holds a remover or names the root (PG-2258), which names its own route
 const LINE_TEXT = "which the hook reads as the hook's own text"
@@ -2573,8 +2573,7 @@ function runsOf(
 // What of a playground call changes what a guard reads, or undefined; its words split as that command's parseWords splits them, and a word the hook cannot read taken as the worst.
 function cliWrite(words: Word[], tuning: Tuning): string | undefined {
   const [command, verb, ...rest] = words.map((w) => (marked(w.value) ? undefined : w.value))
-  if (command === undefined)
-    return words.length ? "playground with a command word it cannot read" : undefined
+  if (command === undefined) return words.length ? `playground ${UNREAD_WORD}` : undefined
   if (command === "migrate") return "playground migrate, which seeds the lists and settings"
   if (command === "uninstall")
     return words.some((w) => w.value === "--purge")
@@ -2582,7 +2581,7 @@ function cliWrite(words: Word[], tuning: Tuning): string | undefined {
       : undefined
   const switches = SWITCHES[command]
   if (!switches) return
-  if (verb === undefined) return `playground ${command} with a verb it cannot read`
+  if (verb === undefined) return `playground ${command} ${UNREAD_WORD}`
   const unread = rest.includes(undefined)
   const positional: (string | undefined)[] = []
   let dry = false

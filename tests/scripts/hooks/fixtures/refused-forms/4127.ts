@@ -11,7 +11,16 @@ export const groups: Group[] = [
         'playground ext put me list x "$F" --reason "why"',
       ],
       ["ext put of an unread kind", 'playground ext put me "$K" x /tmp/a.json --reason "why"'],
+      ["ext put of a doc whose file is unread", 'playground ext put me doc x "$F" --reason "why"'],
+      ["a settings set with an unread word", 'playground settings set ui.theme "$V"'],
+      ["a settings reset with an unread word", 'playground settings reset "$K" --reason "why"'],
+      ["an unread command word", 'playground "$C" list'],
+      ["an unread ext verb", 'playground ext "$V" me'],
       ["a remover written to an unread path", `echo 'rm -r ${NEVER_MADE}' > "$S/a.sh"`],
+      [
+        "a program named by a glob, written to an unread path",
+        `echo '/bin/r? -r ${NEVER_MADE}' > "$S/a.sh"`,
+      ],
     ],
   },
 ]

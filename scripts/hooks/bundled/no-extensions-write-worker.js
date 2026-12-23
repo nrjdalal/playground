@@ -10981,8 +10981,8 @@ var HOOK_TEXT = "which a hook file may not hold";
 var HOOK_ROUTE = "a hook learns a remover's target only when it runs, so no reading of its text can rule out the guarded folder. Write the hook as text the hook can read, with no remover word (in a comment too), no program built from a variable or a substitution or named by a glob, and no eval, or tell your lead what it needs to remove.";
 var hookRemoval = (file, what) => `${file} written with ${what}, ${HOOK_TEXT}`;
 var UNREAD_PATH = "at a path the hook cannot read, so it may be a hook file";
-var UNREAD_PATH_ROUTE = "a hook file may not hold such text. Write the file's path literally, so the hook can see that it is no hook file.";
-var UNREAD_WORD = "with a word it cannot read";
+var UNREAD_PATH_ROUTE = "a hook file may not hold such text. Write the file's path literally, so the hook can see whether it is a hook file.";
+var UNREAD_WORD = "with a word that is missing or that it cannot read";
 var UNREAD_WORD_ROUTE = `write every word of the call literally, a file's path included, with no variable and no substitution, so the hook can read it. A call that then changes what a guard reads stays refused, since ${ROUTE}`;
 var LINE_TEXT = "which the hook reads as the hook's own text";
 var LINE_ROUTE = "a line that writes a hook file has every text on it read as the hook's, since text can reach a hook by many paths. Run the hook's write as a call of its own, apart from the command that holds that text.";
@@ -13011,7 +13011,7 @@ function runsOf(parsed, vars, whole, rootLine, plain) {
 function cliWrite(words, tuning) {
   const [command, verb, ...rest] = words.map((w) => marked(w.value) ? undefined : w.value);
   if (command === undefined)
-    return words.length ? "playground with a command word it cannot read" : undefined;
+    return words.length ? `playground ${UNREAD_WORD}` : undefined;
   if (command === "migrate")
     return "playground migrate, which seeds the lists and settings";
   if (command === "uninstall")
@@ -13020,7 +13020,7 @@ function cliWrite(words, tuning) {
   if (!switches)
     return;
   if (verb === undefined)
-    return `playground ${command} with a verb it cannot read`;
+    return `playground ${command} ${UNREAD_WORD}`;
   const unread = rest.includes(undefined);
   const positional = [];
   let dry = false;

@@ -4580,6 +4580,26 @@ describe("an unread path is named as one", () => {
       'playground settings set ui.theme "$V"',
       "write every word of the call literally, a file's path included",
     ],
+    [
+      "a playground command word in a variable",
+      'playground "$C" list',
+      "write every word of the call literally, a file's path included",
+    ],
+    [
+      "a playground ext verb in a variable",
+      'playground ext "$V" me',
+      "write every word of the call literally, a file's path included",
+    ],
+    [
+      "a playground ext call with no verb",
+      "playground ext",
+      "with a word that is missing or that it cannot read",
+    ],
+    [
+      "a remover written to an unread name in a repo's hooks folder",
+      `echo 'rm x' > ".git/hooks/$H"`,
+      "so the hook can see whether it is a hook file",
+    ],
   ])("%s is refused, asking for a literal", async (_, command, route) => {
     expect(await bash(command, WORK)).toContain(route)
   })
