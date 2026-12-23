@@ -10,7 +10,7 @@ type Workflow = {
   on: Record<string, { types?: string[] }>
   permissions: Record<string, string>
 }
-type Comment = { body: string; user: { login: string } }
+type Comment = { author_association: string; body: string }
 
 const read = async () => Bun.YAML.parse(await Bun.file(FILE).text()) as Workflow
 
@@ -43,9 +43,9 @@ const run = async (labels: string[], comments: Comment[], status?: number) => {
   return removed
 }
 
-const verdict = (at: string, login = "acme") => ({
+const verdict = (at: string, association = "OWNER") => ({
+  author_association: association,
   body: `## ReviewBot · round 2: 5/5 at ${at} · 0 blocking, 0 should-fix, 1 nits\n\nbody`,
-  user: { login },
 })
 
 describe("auto-review-label", () => {
@@ -66,11 +66,26 @@ describe("auto-review-label", () => {
     expect(await run(["Review • 5/5"], [plain])).toEqual([])
   })
 
-  test("a verdict naming the head counts only from the repo's owner and only on its first line", async () => {
-    expect(await run(["Review • 5/5"], [verdict(HEAD.slice(0, 7), "someone")])).toEqual([
-      "Review • 5/5",
-    ])
-    const quoted = { body: `> earlier\n${verdict(HEAD.slice(0, 7)).body}`, user: { login: "acme" } }
+  // on #4287 a collaborator's 5/5 came before the push's queued run, which took its label off
+  test("a collaborator's verdict naming the new head keeps the label", async () => {
+    expect(await run(["Review • 5/5"], [verdict(HEAD.slice(0, 7), "COLLABORATOR")])).toEqual([])
+  })
+
+  test.each([
+    "CONTRIBUTOR",
+    "FIRST_TIMER",
+    "FIRST_TIME_CONTRIBUTOR",
+    "MANNEQUIN",
+    "MEMBER",
+    "NONE",
+  ])("a verdict from an author GitHub calls %s keeps no label", async (association) => {
+    const outside = verdict(HEAD.slice(0, 7), association)
+    expect(await run(["Review • 5/5"], [outside])).toEqual(["Review • 5/5"])
+  })
+
+  test("a verdict naming the head counts only on its first line", async () => {
+    const quoted = verdict(HEAD.slice(0, 7))
+    quoted.body = `> earlier\n${quoted.body}`
     expect(await run(["Review • 5/5"], [quoted])).toEqual(["Review • 5/5"])
   })
 

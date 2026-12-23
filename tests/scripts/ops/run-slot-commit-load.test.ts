@@ -48,6 +48,17 @@ describe("a commit-lane start", () => {
     expect(m.lane("worker-c")).toBe("run-slot-commit")
   })
 
+  // PG-3897: a bun install takes about 3 s of CPU, so no load wait holds it
+  test("a bun install over the cap starts at once, where a commit still waits", async () => {
+    const m = loaded(18, 15)
+    const install = m.start("worker-i", {}, undefined, ["bun", "install"])
+    expect(await install.ran()).toBe(true)
+    expect(install.stderr()).not.toMatch(WAIT)
+    const commit = m.start("worker-c", {}, undefined, ["git", "merge", "--no-edit"])
+    expect(await commit.saw(WAIT)).toBe(true)
+    await stop(commit.p)
+  })
+
   test("reads the cap again when its switch file changes, so a cap raised mid-wait lets it start", async () => {
     const m = loaded(18, 15)
     const run = m.start("worker-c", {}, undefined, ["git", "merge", "--no-edit"])
