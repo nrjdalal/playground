@@ -3,7 +3,7 @@ import { folderName } from "@packages/config/console"
 import type { InferResponseType } from "hono/client"
 
 import { agentLabel } from "@/lib/agent-label"
-import { apiClient, unwrap } from "@/lib/api/client"
+import { apiClient, readError, unwrap } from "@/lib/api/client"
 import { LIGHT_LABELS } from "@/lib/dashboard"
 import { fullTime } from "@/lib/time"
 
@@ -117,7 +117,7 @@ export const firstLine = (text: string): string => text.split("\n", 1)[0] ?? ""
 
 export async function fetchSession(id: string) {
   const { data, error } = await unwrap(apiClient.v1.sessions[":id"].$get({ param: { id } }))
-  if (error) throw new Error(error.message)
+  if (error) throw readError(error)
   return data
 }
 
@@ -132,6 +132,6 @@ export async function fetchEntries(id: string, before: number | null, everything
       },
     }),
   )
-  if (error) throw new Error(error.message)
+  if (error) throw readError(error)
   return data
 }

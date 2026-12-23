@@ -1,10 +1,10 @@
-import { apiClient, unwrap } from "@/lib/api/client"
+import { apiClient, readError, unwrap } from "@/lib/api/client"
 
 export const PLAN_QUERY_KEY = ["apps", "plan"] as const
 
 export async function fetchPlan() {
   const { data, error } = await unwrap(apiClient.v1.apps.plan.$get())
-  if (error) throw new Error(error.message)
+  if (error) throw readError(error)
   return data
 }
 

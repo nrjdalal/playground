@@ -7,6 +7,7 @@ import { useState } from "react"
 
 import { Phone } from "@/app/(protected)/dashboard/apps/whatsapp/components/phone"
 import { PhoneFrame } from "@/app/(protected)/dashboard/apps/whatsapp/components/phone-frame"
+import { HEADER_GAP, LastReadLine } from "@/components/dashboard/last-read-line"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -45,7 +46,7 @@ export function Sandbox() {
       </PhoneFrame>
     )
   }
-  if (chat.isError) {
+  if (chat.isLoadingError) {
     return (
       <PhoneFrame>
         <Alert variant="destructive" className="rounded-none border-0">
@@ -57,6 +58,7 @@ export function Sandbox() {
   }
   return (
     <>
+      {chat.isRefetchError && <LastReadLine className={HEADER_GAP} />}
       <p className="text-muted-foreground text-xs @max-md/whatsapp:sr-only">
         Made-up cards. Nothing here reaches your phone, your Inbox or an agent.
       </p>

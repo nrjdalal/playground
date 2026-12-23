@@ -10,6 +10,7 @@ import { parseAsString, useQueryState } from "nuqs"
 import * as React from "react"
 
 import { useDashboard } from "@/components/dashboard/dashboard"
+import { HEADER_GAP, LastReadLine } from "@/components/dashboard/last-read-line"
 import { OwnerOnly } from "@/components/dashboard/owner-only"
 import { SetupEmpty } from "@/components/dashboard/setup-empty"
 import {
@@ -35,7 +36,7 @@ import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from "@/components/ui/em
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable"
 import { Spinner } from "@/components/ui/spinner"
 import { useIsMobile } from "@/hooks/use-mobile"
-import { apiClient, unwrap } from "@/lib/api/client"
+import { apiClient, readError, unwrap } from "@/lib/api/client"
 import { appById } from "@/lib/apps"
 import { useInAside, useUrlKey } from "@/lib/aside-url"
 import { config } from "@/lib/config"
@@ -75,7 +76,7 @@ const NO_SORTING: never[] = []
 
 async function fetchChangelog() {
   const { data, error } = await unwrap(apiClient.v1.apps.changelog.$get())
-  if (error) throw new Error(error.message)
+  if (error) throw readError(error)
   return data
 }
 
@@ -294,7 +295,7 @@ function Changelog({ entries, seenAt }: { entries: ChangelogEntry[]; seenAt: str
 
 export function ChangelogView() {
   const { allowed } = useDashboard()
-  const { data, error, isPending } = useQuery({
+  const { data, error, isLoadingError, isPending, isRefetchError } = useQuery({
     enabled: allowed,
     queryFn: fetchChangelog,
     queryKey: CHANGELOG_QUERY_KEY,
@@ -303,9 +304,14 @@ export function ChangelogView() {
   return (
     <>
       <PageHeader title={TITLE} />
+      {isRefetchError && (
+        <div className="relative">
+          <LastReadLine className={HEADER_GAP} />
+        </div>
+      )}
       {isPending ? (
         <Spinner />
-      ) : error ? (
+      ) : isLoadingError ? (
         <p className="text-destructive text-sm">{error.message}</p>
       ) : (
         <Changelog entries={data.entries} seenAt={data.seenAt} />

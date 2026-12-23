@@ -5,6 +5,7 @@ import { useForm } from "@tanstack/react-form"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 
+import { LastReadLine } from "@/components/dashboard/last-read-line"
 import { SetUpSettings } from "@/components/settings/set-up-settings"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
@@ -40,13 +41,19 @@ export function Privacy() {
     queryKey: privacyQueryKey(PRIVACY_KEYS.names),
     queryFn: () => readPrivacySetting(PRIVACY_KEYS.names),
   })
-  const error = login.error ?? archive.error ?? names.error
+  const reads = [login, archive, names]
+  const error = reads.find((read) => read.isLoadingError)?.error
   const scope = login.data?.scope
   return (
     <section aria-labelledby="settings-privacy" className="flex flex-col gap-2">
-      <h2 id="settings-privacy" className="text-muted-foreground text-sm font-medium">
-        Privacy
-      </h2>
+      <div className="flex min-w-0 items-baseline gap-2">
+        <h2 id="settings-privacy" className="text-muted-foreground text-sm font-medium">
+          Privacy
+        </h2>
+        {!error && reads.some((read) => read.isRefetchError) && (
+          <LastReadLine className="truncate" />
+        )}
+      </div>
       {login.data?.login === false ? (
         <SetUpSettings />
       ) : error ? (
@@ -56,7 +63,7 @@ export function Privacy() {
             <EmptyDescription>{error.message}</EmptyDescription>
           </EmptyHeader>
         </Empty>
-      ) : scope && archive.isSuccess && names.isSuccess ? (
+      ) : scope && archive.data !== undefined && names.data !== undefined ? (
         <PrivacyFields
           saved={{ archive: text(archive.data), names: list(names.data) }}
           scope={scope}

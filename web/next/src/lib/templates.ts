@@ -1,7 +1,7 @@
 import { ROSTER_KINDS, ROSTER_ROLE_OF_KIND, type RosterKind } from "@packages/config/kinds"
 import type { InferResponseType } from "hono/client"
 
-import { apiClient, unwrap } from "@/lib/api/client"
+import { apiClient, readError, unwrap } from "@/lib/api/client"
 import {
   EFFORT_LABELS,
   isEffort,
@@ -213,7 +213,7 @@ export async function readTemplateSetting(): Promise<{ defaults: Template[]; row
   const { data, error } = await unwrap(
     apiClient.v1.settings[":key"].$get({ param: { key: TEMPLATES_KEY }, query: {} }),
   )
-  if (error) throw new Error(error.message)
+  if (error) throw readError(error)
   return { defaults: data.default as Template[], rows: data.value as Template[] }
 }
 

@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import * as React from "react"
 
 import { ConfirmDialog } from "@/components/common/confirm-dialog"
+import { LastReadLine } from "@/components/dashboard/last-read-line"
 import { Hint } from "@/components/hint"
 import { AddAccountDialog } from "@/components/settings/add-account-dialog"
 import { SetUpSettings } from "@/components/settings/set-up-settings"
@@ -39,7 +40,7 @@ const KEY = "usage.accounts"
 
 // Settings > Accounts: every Claude and GLM account the factory spends, each with whether its token is kept, Add account and Remove, and on a Claude row an Own account switch, whose account the login flip spends at a fifth unless it resets within a day; the token is pasted once and goes to this computer's secret store, never back to the page. While the first read is pending it holds its space empty, never a placeholder box.
 export function Accounts() {
-  const { data, error, isPending } = useQuery({
+  const { data, error, isLoadingError, isPending, isRefetchError } = useQuery({
     queryKey: ACCOUNTS_QUERY_KEY,
     queryFn: readAccounts,
   })
@@ -105,16 +106,19 @@ export function Accounts() {
   return (
     <section aria-labelledby="settings-accounts" className="flex flex-col gap-2">
       <div className="flex items-center justify-between gap-2">
-        <h2 id="settings-accounts" className="text-muted-foreground text-sm font-medium">
-          Accounts
-        </h2>
+        <div className="flex min-w-0 items-baseline gap-2">
+          <h2 id="settings-accounts" className="text-muted-foreground text-sm font-medium">
+            Accounts
+          </h2>
+          {isRefetchError && <LastReadLine className="truncate" />}
+        </div>
         <AddAccountDialog disabled={!setUp} onAdded={refresh} />
       </div>
       {isPending ? (
         <div aria-busy="true" className="h-14" />
       ) : unset ? (
         <SetUpSettings />
-      ) : error ? (
+      ) : isLoadingError ? (
         <Empty>
           <EmptyHeader>
             <EmptyTitle>Accounts could not be read</EmptyTitle>
