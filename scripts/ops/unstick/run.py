@@ -8,7 +8,7 @@ usage-limit dialog, a permission prompt, a picker (AskUserQuestion, plan approva
 resume record names, else the machine's own login, says it has room (and was written in the last 15 minutes: room());
 it checks 5s later that the dialog cleared and no limit line before its reset
 still shows. Nothing else is ever answered (no permission prompt is cancelled; the managers handle
-it"): a limit dialog with no room sends a probe's block to its spawner alone (limit_targets), since the capped account's own line names every session on it to the builder and ops once a reset (capped_alert), and every other
+it"): a limit dialog with no room sends a probe's block to its spawner alone (limit_targets), since the capped account's own line names every session on it to the builder and ops (capped_alert), and every other
 block goes to the session's manager (alert_to), each through the outbox at first sight and every 10 minutes while it waits, naming the session, the dialog and how long it has waited, unless the session's own session-state hook
 recorded it as stuck or failed (hook_owned), since that hook has told the manager already and ops-session-resume escalates it. During an account move (move.json in its state folder names the
 dispatcher running it and an `until`), the per-session limit alerts wait and that dispatcher gets one summary line every 10 minutes.
@@ -231,7 +231,7 @@ def move_summary(blocks):
 
 
 def limit_targets(name, transcript):
-    """Who hears of a session at its usage limit: a probe's spawner alone, since the capped account's own line names every session on it to the builder and ops once a reset (issue 1457)."""
+    """Who hears of a session at its usage limit: a probe's spawner alone, since the capped account's own line names every session on it to the builder and ops (issue 1457)."""
     return [alert_to(name, transcript)] if kind_of(name) == "probe" else []
 
 
@@ -252,7 +252,7 @@ def most_room(skip):
 
 def limit_alert(name, line, transcript=None):
     """A session at its usage limit goes to its spawner when it is a probe; the capped account's own line (capped_alert) names every session
-    on it to the builder and ops once a reset, since the owner does not slow down at a limit. The script takes no option on the dialog: a key other than Escape is not its to press (**voice**)."""
+    on it to the builder and ops, since the owner does not slow down at a limit. The script takes no option on the dialog: a key other than Escape is not its to press (**voice**)."""
     target = most_room(session_account(name))
     move = f"Most room: {target[0]} (week {target[1]:g}%)" if target else "No account in usage.json's accounts has room"
     msg = f"{name} is at its usage limit and is not continuing: {line}. {move}; decide its next step now (another account through spawn.sh close, then spawn.sh resume --account, a reviewer or tester adding --pr with the PRs its roster row lists, read before the close)."
@@ -1066,7 +1066,7 @@ def slot_idle_alerts(state, now_t):
 
 
 # A capped or ending account moves, it does not shut anything down: the owner's rule is to use a week to 100%, never to shut down at 98%.
-# Once a reset per capped account, one line names every live session on it and the account with the most room, to the builder and ops;
+# Once a reset per capped account, and again when its week reaches 100 after a refusal under 100, one line names every live session on it and the account with the most room, to the builder and ops;
 # an account that ends within a day with room left sends ops one line per plan end, so its weeks are spent, not dropped (issue 1457).
 CAPPED_SENT = os.path.join(HERE, "capped-sent.json")
 ENDING_SENT = os.path.join(HERE, "ending-sent.json")
@@ -1135,7 +1135,7 @@ def readings():
 
 
 def capped_alert(names, limited=None):
-    """One line per capped account a named live session runs on, to the builder and ops once a reset, naming every session on the account
+    """One line per capped account a named live session runs on, to the builder and ops once a reset, and again when its week reaches 100 after a refusal under 100, naming every session on the account
     and the account with the most room, since the owner's rule is to use a week to 100%, not to shut anything down: ops-session-resume's account
     move moves them (playbook's LIFECYCLE.md). limited holds the accounts the usage limit holds live; its key is the reset to the hour,
     which falls on the hour, since usage.json's resets_at wobbles by a second (1793026800 and 1793026799 sent the line twice), or the ISO
@@ -1166,10 +1166,12 @@ def capped_alert(names, limited=None):
         # limited holds a session limit's refusal too, so a week under 100 names neither a week nor its reset
         held = f"{acct}'s week is at {pct:.0f}% (resets {when})" if pct >= 100 else f"{acct}: a session hit a usage limit"
         line = f"CAP 100%: {held}; on it: {', '.join(sorted(by_acct[acct]))}. {move}; {'ops-session-resume moves them to the account with room on its own' if target else 'each waits for its reset'}."
-        if sent.get(acct) != key:
+        # a refusal under 100 is marked apart, so the week reaching 100 still sends its line, and a later refusal sends none
+        mark = key if pct >= 100 else f"{key} refused"
+        if sent.get(acct) not in (key, mark):
             for to in ("builder", "ops"):
                 notify(line, to=to)
-            sent[acct] = key
+            sent[acct] = mark
             with open(CAPPED_SENT + ".tmp", "w") as f:
                 json.dump({"at": now(), "keys": sent}, f)
             os.replace(CAPPED_SENT + ".tmp", CAPPED_SENT)
