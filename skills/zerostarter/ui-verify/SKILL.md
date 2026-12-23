@@ -117,7 +117,7 @@ gh pr comment <n> --body-file body.md \
 
 `--attach` takes `<file>#<alt text>`, repeats, and needs gh 2.100 or newer (`brew upgrade gh` on an older one); it is the one place a screenshot or video goes. A video takes its bare path, since gh refuses alt text on one ("cannot set alt text on video", gh 2.106, measured), so the body names the videos in the order they are attached, before then after. Files the body does not reference are appended.
 
-Keep each comment to about 8 attachments, since a comment with 16 drew an HTTP 502 from GitHub partway and every file after it was dropped. A row's before and after go up in the same comment, so that a failed upload never leaves half a pair.
+Keep each comment to about 8 attachments, since a comment with 16 drew an HTTP 502 from GitHub partway and every file after it was dropped. A row's before and after go up in the same comment, so a pair is read back, and fixed, in one place.
 
 In the comment that uploads, write each image as `![alt](<path>)`, in a table cell too, since an `<img>` tag with a local path stays a dead link. The PR body's table then uses `<img width="100%">` with the uploaded address.
 
@@ -130,4 +130,4 @@ To view an image on a private repo's PR, send gh's token to `github.com/user-att
 On a Playground PR whose diff holds a visible file (the `preview` gate in `packages/scripts/src/pr-merge/README.md`), the shots include each changed surface before and after at laptop width (1280) and phone width (414), in light and in dark, from a fixture stack, since the owner's card shows them.
 When every pair looks the same, say so in the verdict's line, `## TesterBot · PASS at <sha7> · no visible change`.
 
-Done when every screenshot and video (a before and after pair of each for a visual change or a flow) is on the PR, those eight shots a surface included where the `preview` gate applies, and the posted comment read back holds each attachment and no image with a local path.
+Done when every screenshot and video (a before and after pair of each for a visual change or a flow) is on the PR, those eight shots a surface included where the `preview` gate applies, and each posted comment read back holds each attachment and no image with a local path.
