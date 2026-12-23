@@ -106,7 +106,9 @@ describe("spawn.sh's launch lines stay byte for byte the same", () => {
 
 // #3778: the PR footer's poll runs gh auth token, which on a Linux machine with no desktop meets a locked keyring that keeps the file handles of each failed prompt.
 describe("a start turns Claude Code's PR footer off on Linux alone", () => {
+  // cut holds half an emoji, as a cut text leaves one in the config
   const CLAUDE_JSON = JSON.stringify({
+    cut: "\ud83d",
     numStartups: 3,
     oauthAccount: { emailAddress: "quilla@example.org" },
   })

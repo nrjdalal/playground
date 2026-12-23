@@ -1030,6 +1030,8 @@ try:
         held = {row["email"].lower() for row in gates["accounts"] if isinstance(row, dict) and isinstance(row.get("email"), str) and row.get("provider") in (None, "claude")}
         def passed_over(email):
             return email.lower() in known or bool(held) and email.lower() not in held
+        # usage.json's own account too, while it reads another than the machine's own login, which leads the list and always counts
+        logins = logins[:1] + [login for login in logins[1:] if not held or login[0].lower() in held]
         for path in sorted(glob.glob(os.path.join(data_dir, "usage-*.json"))):
             name = os.path.basename(path)
             try:
@@ -2437,7 +2439,7 @@ if [ "$BACKEND" = glm ]; then
   MODEL=$GLM_MODEL
 fi
 # The local model maps every model Claude Code asks for to the served name, on its loopback port and a placeholder token, the tool search deferred as on GLM.
-# One Read returns at most 8000 tokens, 25,000 by default, since a few whole large files filled a local session's 120k window in 25 minutes and its compaction never ended; a longer file reads by range.
+# One Read returns at most 8000 tokens unless it sets allow_large, 25,000 by default, since a few whole large files filled a local session's 120k window in 25 minutes and its compaction never ended; a longer file reads by range.
 # Its chat template reads no effort, so each effort sets Claude Code's thinking instead (measured on M, 17 Nov: vLLM ends thinking at the cap; off answered 10-30x sooner, and was wrong where uncapped thinking was right): low turns it off by sending thinking disabled in the request body, since Claude Code sends no thinking field at MAX_THINKING_TOKENS=0 off Anthropic's API and the server thinks without one (local-thinking-check.ts), medium caps it at 8192 tokens with adaptive thinking off, since adaptive thinking ignores MAX_THINKING_TOKENS, and high and above leave it uncapped.
 if [ "$BACKEND" = local ]; then
   case "${EFFORT:-high}" in
@@ -2722,7 +2724,7 @@ if config.get("prStatusFooterEnabled") is not False:
     config["prStatusFooterEnabled"] = False
     part = f"{path}.{os.getpid()}.tmp"
     with os.fdopen(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, os.stat(path).st_mode & 0o777), "w") as f:
-        json.dump(config, f, indent=2, ensure_ascii=False)
+        json.dump(config, f, indent=2)
     os.replace(part, path)
 PY
 fi
@@ -3054,7 +3056,7 @@ server.wait()
 sys.exit(0 if named else 1)
 PY
   fi
-  # The session's resume record, which spawn.sh restore reads after a server's restart, written once herdr runs the session. It is the one resume that brings it back, with the --account its start was given, the model it started with and an effort other than high, and never a token.
+  # The session's resume record, which spawn.sh restore reads after a server's restart, written once herdr runs the session. It is the one resume that brings it back, with the --account its start was given, the model it started with and an effort other than high (a local session's none), and never a token.
   record="exec $(printf %q "$MAIN/scripts/spawn.sh") resume $(printf '%q ' "$NAME" "$CWD" "$SID")"
   # A login the usage gate picked stays off the exec line, so a restore picks afresh, and on the account line, which ops-unstick and no-headless-login read.
   [ -n "$ACCOUNT" ] && [ -z "$PICKED" ] && record+="--account $ACCOUNT "

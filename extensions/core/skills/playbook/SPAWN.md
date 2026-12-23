@@ -154,7 +154,7 @@ Until phase 3 of the harness layer (the `plan-harness-layer` doc) lifts it, in t
 ## Resume
 
 After a restart, `python3 scripts/ops/up.py --sessions` prints the `spawn.sh resume <name> <dir> <session-id>` line that brings each session back, with `--backend glm` for a session whose newest turn ran on GLM,
-`--model` and `--effort` as its resume record names them (a reviewer or tester its `--effort` alone, since spawn.sh runs one on its checker model; a glm or local pin the effort with no model, a codex pin neither), and, for a reviewer or tester, `--pr` with the PRs its roster row serves, its `pr` first;
+`--model` and `--effort` as its resume record names them (a reviewer or tester its `--effort` alone, since spawn.sh runs one on its checker model; a glm pin the effort with no model, a local or a codex pin neither), and, for a reviewer or tester, `--pr` with the PRs its roster row serves, its `pr` first;
 `--brief <file>`, with resume alone, makes the resumed session's first prompt tell it to read `~/.playground/<file>` and follow it, so it comes back working rather than idle.
 Without it, the first prompt has the session act on the `after-resume` hook's instruction (the **context** rule's re-arm and re-send, a killed commit's edit put back, and the skill folder this launch resolved), so a session idle at the restart still takes a turn, and names whom it reports to now, from its roster row ([scripts/README.md](../../../../scripts/README.md#spawnsh) holds the order).
 A resume leaves a finished session down: it refuses a name whose roster row reads `done`, or `ended` with an `endReason` (auto-end writes the check that ended it, [ROSTER.md](ROSTER.md)), naming the status and reason, and `--force`, anywhere among its words, brings it back on purpose, as auto-end's own resume line for a reviewer does.
@@ -170,7 +170,7 @@ After a resume, restart any dev stack you served, then re-arm your watches: run 
 Done when the restarted stack answers its `/api/health` and each watch is armed once.
 Before a close that a resume follows (an account move), wait until the session has no run-slot run in flight, since the close kills that run.
 Before an account move, its dispatcher tells every session that serves a dev stack, so what it serves does not go down unannounced.
-A just-closed resume passes the load and sessions gates and meets the usage gate as a start does (the capacity gate, above); later resumes go about 2 minutes apart, since the gate counts recent starts and refuses a burst, and a refused resume waits and runs again.
+A just-closed resume passes the load and sessions gates and meets the usage gate and the local model's count as a start does (the capacity gate, above); later resumes go about 2 minutes apart, since the gate counts recent starts and refuses a burst, and a refused resume waits and runs again.
 
 ## What it records
 
@@ -260,7 +260,7 @@ M runs on the other machine, so no M swap holds a local start.
 The model's chat template reads no effort, so each `--effort` sets Claude Code's thinking instead: `low` turns it off (`CLAUDE_CODE_EXTRA_BODY='{"thinking":{"type":"disabled"}}'`), `medium` caps it at 8192 tokens (`MAX_THINKING_TOKENS=8192` with `CLAUDE_CODE_MODEL_CAPABILITIES=local=-adaptive_thinking`), and `high`, `xhigh` and `max` leave it uncapped.
 Off Anthropic's API Claude Code sends no `thinking` field at `MAX_THINKING_TOKENS=0` and adaptive thinking whatever the cap says, and the server thinks without a field, so low names `disabled` in the body itself; `bun packages/scripts/src/local-thinking-check.ts` prints what each level sends to a loopback stub.
 The launch starts with a no-op label naming both, such as `: effort low, thinking off;`, then those variables, then `ANTHROPIC_BASE_URL=http://127.0.0.1:8000` (the port the state names, or the `--server` port, in its place), `ANTHROPIC_AUTH_TOKEN=local` (a placeholder: no Keychain read), every model mapped to `local`, `CLAUDE_CODE_MAX_CONTEXT_TOKENS`,
-`CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS=8000` (one Read's most, 25,000 by default, so a few whole files no longer fill the window) and `ENABLE_TOOL_SEARCH=true`,
+`CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS=8000` (one Read's limit unless it sets `allow_large`, 25,000 by default, so a few whole files no longer fill the window) and `ENABLE_TOOL_SEARCH=true`,
 and runs `--model local --effort <effort>` with `--settings ~/.playground/factory-settings-local-120k.json`, GLM's file with the telemetry off, in a 120k window.
 `CLAUDE_CODE_MAX_CONTEXT_TOKENS` declares the server's own window, since Claude Code assumes 1M for a model name it does not know and so never compacted before the server refused: the `local` card's `max_model_len` from that GET, less 8192 for the reply, which shares the window; a card with no number above 16384 takes 120000.
 The 120k compact window is capped at the declared one, so a session on a smaller server compacts inside it.

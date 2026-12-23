@@ -584,6 +584,27 @@ describe("the capacity gate refuses and spawns nothing", () => {
     )
   })
 
+  test("a bare start never picks usage.json's own account once usage.accounts no longer lists it (#4011)", async () => {
+    const r = await spawn(
+      ["runner", "runner-calm-heron", "b.md"],
+      [],
+      { CLAUDE_JSON: ownLogin, SETTINGS_JSON: ordered, USAGE_JSON: login(gone, 10) },
+      script,
+      undefined,
+      (h) => {
+        storedLogin("own@example.com", 100)(h)
+        loginFiles({
+          "usage-blue.json": login("blue@example.com", 100),
+          "usage-co.json": login("co@example.com", 100),
+        })(h)
+      },
+    )
+    expect(r.code).not.toBe(0)
+    expect(r.err).toContain("every login is over it: own@example.com (stored-login.json)")
+    expect(r.err).not.toContain(gone)
+    expect(placing(r)).toEqual([])
+  })
+
   test("a bare start stays on its own stored login when that has the most room, and names it", async () => {
     const r = await spawn(
       ["worker", "worker-brave-otter", "b.md"],
