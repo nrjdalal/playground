@@ -130,7 +130,7 @@ describe("a waiter ends with the session that started it (PG-4194)", () => {
     [
       "wrapped",
       "whose shell outlives the session",
-      (c: string) => `${c}; echo $? > "$PLAYGROUND_DATA_DIR/code"`,
+      (c: string) => `${c}; code=$?; cd "$PLAYGROUND_DATA_DIR"; echo $code > part; mv part code`,
     ],
     ["direct", "that runs straight under the session", (c: string) => `exec ${c}`],
   ] as const)
@@ -141,8 +141,12 @@ describe("a waiter ends with the session that started it (PG-4194)", () => {
         expect(await waiter.gone()).toBe(true)
         expect(existsSync(waiter.pidFile)).toBe(false)
         expect(readFileSync(waiter.out, "utf8")).toBe("")
-        if (at === "wrapped")
-          expect(readFileSync(join(waiter.data, "code"), "utf8").trim()).toBe("3")
+        if (at === "wrapped") {
+          const code = join(waiter.data, "code")
+          // the shell writes it after the waiter has gone
+          while (!existsSync(code)) await Bun.sleep(5)
+          expect(readFileSync(code, "utf8").trim()).toBe("3")
+        }
       } finally {
         await waiter.stop()
       }
