@@ -21,6 +21,21 @@ A session cannot write a job's setting (the `no-extensions-write` hook refuses `
 The one exception is how often a job runs: the Ops lead may set a job's row whose only change from the row your scope stores is `schedule.every`, its interval, where the job already runs on one and no other scope stores a row for it.
 It does so with the `playground settings set` call alone on its line, since a variable set beside it could move the write to another scope.
 
+A session can also propose the change on WhatsApp, while the `ops-wa` job runs and is linked to your number:
+
+```bash
+playground settings set jobs.opsSweep '{"enabled": true}' --propose
+playground settings reset jobs.opsSweep --propose
+```
+
+The command writes nothing itself: `ops-wa` sends you a question that names the job and its new value, and your typed yes within 10 minutes writes it at your login's scope.
+A no, any other message you type, or 10 minutes passing drops the question, and only one question waits at a time.
+`--propose` stands alone, with no `--scope` and no `--reason`.
+
+- A proposed set replaces the whole value your login's scope holds, where an Approve keeps the rest of it, so it names every field to keep.
+- A proposed reset drops that value, so the job reads your org's value, or Playground's default where no org sets one. With no value at your login's scope there is nothing to reset, and the command is refused.
+- An org's own job ([below](#an-orgs-own-job)) changes by a guard decision instead: a proposal never writes at the org's scope, and the job has no default to reset to.
+
 From your own terminal, set your scope's value, which replaces any value it held, with a reason:
 
 ```bash
