@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -138,6 +138,47 @@ describe("plan move, claim and done", () => {
     expect(out.code).toBe(1)
     expect(out.line).toContain("outcome")
     expect(readFileSync(path, "utf8")).toBe(before)
+  })
+})
+
+describe("what a command leaves alone", () => {
+  test("every field it does not know, and a parked item's pr", () => {
+    const { path } = seed()
+    const parked = raw(path)
+    const pr = "https://github.com/example/app/pull/7"
+    Object.assign(parked.lanes[0].items[0], { note: { why: "parked" }, pr })
+    writeFileSync(path, JSON.stringify(parked))
+    for (const words of [
+      ["move", "1", "hard"],
+      ["claim", "1", "worker-a"],
+      ["done", "1"],
+    ])
+      expect(run(path, words).code).toBe(0)
+    expect(raw(path).lanes[1].items[0]).toMatchObject({
+      note: { why: "parked" },
+      pr,
+      size: "small",
+    })
+    expect(raw(path).lanes[1].testArea).toBe("tests")
+    expect(raw(path).later).toEqual([{ id: "12" }])
+  })
+
+  test("a file that changed between its read and its write, writing nothing", () => {
+    const { path } = seed()
+    const other = readFileSync(path, "utf8").replace("Item 2", "Item two")
+    const out = runPlan(["done", "1"], {
+      now: () => {
+        writeFileSync(path, other)
+        return NOW
+      },
+      path,
+    })
+    expect(out).toEqual({
+      code: 1,
+      line: "playground plan: the plan file changed while this ran; run it again",
+    })
+    expect(readFileSync(path, "utf8")).toBe(other)
+    expect(existsSync(`${path}.bak`)).toBe(false)
   })
 })
 

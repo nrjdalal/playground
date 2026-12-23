@@ -119,7 +119,8 @@ export const runPlan = (
     // A missing plan is named by its path here, rather than as a lock file that will not open.
     readFileSync(path)
     return locked(path, () => {
-      const file = JSON.parse(readFileSync(path, "utf8")) as File
+      const was = readFileSync(path, "utf8")
+      const file = JSON.parse(was) as File
       const time = now()
       const at = time.toISOString().replace(/\.\d{3}Z$/, "Z")
       edit(file, at)
@@ -128,6 +129,9 @@ export const runPlan = (
       const { plan, problems } = parsePlan(text, time)
       if (!plan?.lanes.some((lane) => lane.items.some((item) => item.id === id)))
         throw new Refusal(`the Dashboard would refuse it: ${problems.join("; ")}`)
+      // A hand edit takes no lock, so the file is read again before it is replaced.
+      if (readFileSync(path, "utf8") !== was)
+        throw new Refusal("the plan file changed while this ran; run it again")
       copyFileSync(path, `${path}.bak`)
       const temp = `${path}.${process.pid}.tmp`
       writeFileSync(temp, text, { mode: 0o600 })
