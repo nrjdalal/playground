@@ -1284,8 +1284,64 @@ describe("a bun x turbo run names a worktree by --cwd while the shell sits in th
     ["bunx's --cwd", "bunx --cwd .claude/worktrees/a turbo run build --filter=@api/hono"],
     ["bunx's --cwd=", "bunx --cwd=.claude/worktrees/a turbo run build"],
     ["lefthook through bunx", "bunx --cwd=.claude/worktrees/a lefthook run pre-commit"],
+    [
+      "a call in a slot",
+      "~/.playground/ops/run-slot.sh me -- bunx --cwd .claude/worktrees/a turbo run build",
+    ],
+    ["turbo's own --cwd below it", "bunx --cwd .claude/worktrees/a turbo run build --cwd api/hono"],
+    [
+      "a filter by what changed",
+      "bunx --cwd .claude/worktrees/a turbo run build --filter='...[HEAD]'",
+    ],
   ])("%s passes, since bun runs the tool in that worktree", async (_name, command) => {
     expect(await bash(command)).toBeUndefined()
+  })
+
+  const CALL = "bunx --cwd .claude/worktrees/a turbo run build"
+  symlinkSync(MAIN, join(WORKTREE, "up"))
+  test.each([
+    ["a word from a variable", `${CALL} "$X"`],
+    ["a word from a substitution", `${CALL} $(echo --cwd=${MAIN})`],
+    [
+      "bun's --cwd before x, a word from a variable",
+      'bun --cwd=.claude/worktrees/a x turbo run build "$X"',
+    ],
+    ["words xargs adds", `echo --cwd=${MAIN} | xargs ${CALL}`],
+    ["a word xargs replaces", `echo --cwd=${MAIN} | xargs -I{} ${CALL} {}`],
+    ["a glob", `${CALL} --cw*`],
+    ["a variable that splits", `X="--cwd ${MAIN}"; ${CALL} $X`],
+    ["a variable git reads", "GIT_DIR=.git bunx --cwd .claude/worktrees/a lefthook run pre-commit"],
+    [
+      "one exported before it",
+      "export GIT_DIR=.git; bunx --cwd .claude/worktrees/a lefthook run pre-commit",
+    ],
+    ["a function by bunx's name", `bunx() { command bunx "$@" --cwd ${MAIN}; }; ${CALL}`],
+    ["an alias of it", `alias bunx='bunx --cwd ${MAIN}'\n${CALL}`],
+    [
+      "a shell -p turbo gives",
+      `bunx --cwd .claude/worktrees/a -p turbo sh -c 'turbo run build --cwd ${MAIN}'`,
+    ],
+    ["a cache folder in it", `${CALL} --cache-dir=${MAIN}/.turbo`],
+    ["a cache folder in it, quoted", `${CALL} --cache-dir='${MAIN}/.turbo'`],
+    ["a cache folder up from it", `${CALL} --cache-dir ../../../.turbo`],
+    ["an env file of its own", "bunx --env-file=x --cwd .claude/worktrees/a turbo run build"],
+    ["a command before it", `true; ${CALL}`],
+    ["a command after it", `${CALL} && true`],
+    ["a pipe after it", `${CALL} | tail -1`],
+  ])("the same call with %s keeps the cd fix", async (_name, command) => {
+    const reason = await bash(command)
+    expect(reason).toContain("no-main-checkout hook refuses")
+    expect(reason).toContain(`cd ${WORKTREE} first`)
+    expect(reason).toContain("without its --cwd")
+  })
+
+  test.each([
+    ["a link to it", "bunx --cwd .claude/worktrees/a/up turbo run build"],
+    ["a path up to it", "bunx --cwd .claude/worktrees/a/../../.. turbo run build"],
+    ["turbo's own link to it", `${CALL} --cwd up`],
+    ["a brace that names it", `${CALL} --cwd={${MAIN},x}`],
+  ])("%s is refused", async (_name, command) => {
+    expect(await bash(command)).toContain("no-main-checkout hook refuses")
   })
 
   test.each([
@@ -1303,10 +1359,11 @@ describe("a bun x turbo run names a worktree by --cwd while the shell sits in th
   test.each([
     ["GIT_WORK_TREE", `GIT_WORK_TREE=${WORKTREE} git reset --hard`],
     ["GIT_DIR", `GIT_DIR=${WORKTREE}/.git git commit -m x`],
-  ])("a git call with %s set keeps its own fix", async (_name, command) => {
+  ])("a git call with %s set keeps its own fix, not the cd text", async (_name, command) => {
     const reason = await bash(command)
     expect(reason).toContain("no-main-checkout hook refuses")
     expect(reason).toMatch(/git -C|Run it in your own worktree/)
+    expect(reason).not.toContain("bun x is judged")
   })
 
   test.each(FILTERS)("%s passes when the shell sits in that worktree", async (_name, filter) => {

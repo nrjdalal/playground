@@ -41,7 +41,7 @@ function privateWord(name: string, kind: Kind): string | undefined {
 export const READS_AS_EXTRACTION = /\bunzip\b|\b(?:bsd)?tar\b[^;|&]*\s-{0,2}(?:\w*x|get\b)/
 // find's actions that run the words after them as a command, up to a ; or +
 const FIND_RUNS = new Set(["-exec", "-execdir", "-ok", "-okdir"])
-// The programs that only read a file they name; any other one that names the archive before the extraction may have written it
+// The programs that do not write the archive they name; any other one that names the archive before the extraction may have written it
 const READERS = new Set([
   "[",
   "[[",
@@ -77,7 +77,8 @@ const TAR_TAKES = new Set([
 // The options that change which members a pattern matches, in the order the call gives them
 const TAR_MATCHES = /^--(?:(?:no-)?(?:anchored|ignore-case|wildcards|wildcards-match-slash))$/
 
-type Extraction = { archive?: Word; list: (path: string) => string[] }
+// `excludes` is set on an unzip that already has its one -x
+type Extraction = { archive?: Word; excludes?: boolean; list: (path: string) => string[] }
 
 // A word the hook reads whole; a glob the shell may expand is not one
 const literal = (word: Word) => !word.glob && !unreadable(word)
@@ -115,6 +116,7 @@ function unzipped(args: Word[]): Extraction | undefined {
   const kept = excludes.filter(literal).map((w) => w.value)
   return {
     archive,
+    excludes: excludes.length > 0,
     list: (path) => [
       "unzip",
       anyCase ? "-Z1C" : "-Z1",
@@ -174,7 +176,7 @@ async function names(command: string[]): Promise<string[] | "slow" | undefined> 
 // The verdict on one extraction, its archive listed in every folder the shell may be in; `written` holds each word of a command before it that may name a file it wrote, whose listing now is not what the call extracts.
 async function judged(
   name: string,
-  { archive, list }: Extraction,
+  { archive, excludes, list }: Extraction,
   env: Env,
   written: string[],
 ): Promise<string | undefined> {
@@ -199,8 +201,9 @@ async function judged(
     }),
   )
   if (patterns.length === 0) return
-  const excludes = `${zip ? "-x " : ""}${[...new Set(patterns)].join(" ")}`
-  return `no-env-dump hook refuses this extraction by ${name}: the archive holds a private path (login state or a token). Extract only the members you need, or add ${excludes}.`
+  const left = [...new Set(patterns)].join(" ")
+  const add = excludes ? `${left} to its -x` : `${zip ? "-x " : ""}${left}`
+  return `no-env-dump hook refuses this extraction by ${name}: the archive holds a private path (login state or a token). Extract only the members you need, or add ${add}.`
 }
 
 // One call's visit, run-slot's and find's own commands followed.

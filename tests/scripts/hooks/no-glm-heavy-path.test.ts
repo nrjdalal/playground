@@ -1748,6 +1748,12 @@ describe("a GLM session's edit", () => {
       expect(glm).toContain("Put the new code in a module no hook imports")
       expect(await refusal(at("inbox.ts", tool), CLAUDE, CALM)).toBeUndefined()
     }
+    expect(await refusal(at("inbox.ts"), LOCAL, CALM)).toContain("no-chat-question.js carries")
+    const notebook = edit("NotebookEdit", {
+      new_source: "x",
+      notebook_path: join(bundled, "packages/config/src/inbox.ts"),
+    })
+    expect(await refusal(notebook, GLM, CALM)).toContain("no-chat-question.js carries")
     expect(await refusal(at("inbox-rows.ts"), GLM, CALM)).toBeUndefined()
     // a bundle's folder no program can list
     rmSync(join(bundled, "scripts/hooks/bundled"), { recursive: true })

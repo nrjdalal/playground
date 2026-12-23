@@ -10841,6 +10841,9 @@ var FILE_TOOLS = {
   NotebookEdit: "notebook_path",
   Write: "file_path"
 };
+var RUNNER_CWD = String.raw`--cwd[ =][\w@./-]+ `;
+var TOOL_WORD = String.raw`(?!(?:\S*[='])?/)(?!\S*(?<!\.)\.\.(?!\.))(?:[\w@.,:=^/-]|'[\w@.,:=*^{}![\]/-]*')+`;
+var RUNNER_LINE = new RegExp(String.raw`^\s*(?:~/\.playground/ops/run-slot\.sh \w[\w.-]* -- )?(?:(?:env )?NODE_ENV=production SKIP_ENV_VALIDATION=true )?(?:bunx (?:-p turbo )?${RUNNER_CWD}|bun ${RUNNER_CWD}x |bun x ${RUNNER_CWD})(?:lefthook|turbo)(?: ${TOOL_WORD})*\s*$`);
 var BUN_SCRIPTS = new Set(["build", "check-types", "test", "test:file"]);
 var RUNNERS2 = new Set(["npx"]);
 var X = { quoted: false, value: "x" };

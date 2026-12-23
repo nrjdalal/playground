@@ -142,6 +142,17 @@ const UNKNOWN_FIX =
 const ANYWHERE_FIX =
   "the line names more folders than the hook carries, so it cannot rule out the main checkout. Name the folder on the command instead: git -C <your worktree>, bun --cwd <your worktree>, or run it as a line of its own after a cd to a literal path."
 
+// The fix for a bun x, bunx or npx call whose --cwd folders are all outside the main checkout and only the shell's own folder is in it: bun x is judged there too, so the call runs from the folder it names.
+const cdFix = (dirs: string[]) =>
+  `the shell's own folder is the main checkout, and bun x is judged there as well as in the folder you named. Run it from that folder instead: cd ${dirs.join(" or ")} first, then run the same command there without its --cwd (the env flags are for the main checkout's own build, not for this one).`
+
+// The one line judged in the folder its --cwd names and not in the shell's own too, read whole: a list of what may stand near the call could never be complete, since a word the hook cannot read, words xargs adds, a variable or a function can each take the tool back to the shell's folder. No word after the tool names a path outside that folder.
+const RUNNER_CWD = String.raw`--cwd[ =][\w@./-]+ `
+const TOOL_WORD = String.raw`(?!(?:\S*[='])?/)(?!\S*(?<!\.)\.\.(?!\.))(?:[\w@.,:=^/-]|'[\w@.,:=*^{}![\]/-]*')+`
+const RUNNER_LINE = new RegExp(
+  String.raw`^\s*(?:~/\.playground/ops/run-slot\.sh \w[\w.-]* -- )?(?:(?:env )?NODE_ENV=production SKIP_ENV_VALIDATION=true )?(?:bunx (?:-p turbo )?${RUNNER_CWD}|bun ${RUNNER_CWD}x |bun x ${RUNNER_CWD})(?:lefthook|turbo)(?: ${TOOL_WORD})*\s*$`,
+)
+
 // A refusal's fix: the command's own where the reader named the folder it runs in, else the one for a folder the hook cannot pin down.
 const fixFor = (sure: boolean, own = INSTEAD) => (sure ? own : UNKNOWN_FIX)
 
@@ -434,7 +445,7 @@ export function packagedTools(args: Word[]): string[] {
   return tools
 }
 
-// The folders bunx or bun x may run its tool in, the first of which runs() takes: the folder bun runs it in (each --cwd among bun's own options and bun x's read from the one before, as only x chains them, then the tool's own --cwd from there), and bun x's last --cwd read from the shell's folder; an entry is undefined when a path cannot be read, and the call is undefined for any other program or subcommand.
+// The folders bunx or bun x may run its tool in, judged beside the one runs() reads: the folder bun runs it in (each --cwd among bun's own options and bun x's read from the one before, as only x chains them, then the tool's own --cwd from there), and bun x's last --cwd read from the shell's folder; an entry is undefined when a path cannot be read, and the call is undefined for any other program or subcommand.
 export function runnerFolders(
   name: string,
   args: Word[],
@@ -528,26 +539,27 @@ export const ranIn = (dir: string | undefined, also?: (string | undefined)[]) =>
 // Whether a folder runnerFolders adds is one the hook cannot read, which could be any folder, so both hooks refuse it on every branch
 export const unreadFolder = (also?: (string | undefined)[]) => also?.includes(undefined) ?? false
 
-// What of the command would build, test, run lefthook or turbo, commit, or move the checkout with git, or undefined; fix, when set, replaces INSTEAD.
+// What of the command would build, test, run lefthook or turbo, commit, or move the checkout with git, or undefined; fix, when set, replaces INSTEAD, and alone says the line is RUNNER_LINE's one call.
 function runs(
   name: string,
   args: Word[],
   local: Map<string, Text>,
   env: Env,
+  alone = false,
 ):
   | { also?: (string | undefined)[]; cwd: string | undefined; fix?: string; what: string }
   | undefined {
   // a call past the readings runnerReadings makes may run any program in any folder, so it fails closed at any depth
   if (args[1] === UNREAD_CWD)
     return { also: [undefined], cwd: undefined, what: `${name} past the readings the hook makes` }
-  if (name === "bunx") return runs("bun", [X, ...args], local, env)
+  if (name === "bunx") return runs("bun", [X, ...args], local, env, alone)
   const turbo = turboWords(name, args, env)
   if (turbo && packagesBuild(turbo)) {
     if (validationOff(local, env)) return
     const also = runnerFolders(name, args, env, turbo)
     return {
       also,
-      cwd: also ? also[0] : cwdFlag(turbo, env),
+      cwd: also && alone ? also[0] : cwdFlag(turbo, env),
       fix: BUILD_FIX,
       what: "the packages build without NODE_ENV and SKIP_ENV_VALIDATION=true",
     }
@@ -575,12 +587,13 @@ function runs(
   const target = words[0] === "run" || words[0] === "x" ? words[1] : words[0]
   const packaged = words[0] === "x" ? packagedTools(args.slice(sub + 1)) : []
   const tool = [toolName(target), ...packaged].find((t) => TOOLS.has(t))
-  // bun runs a tool by its path, as lefthook.yml does, or as a script or package by its name; a tool reads its own --cwd too, and bun x is judged in every folder runnerFolders names (also)
+  // bun runs a tool by its path, as lefthook.yml does, or as a script or package by its name; a tool reads its own --cwd too, and bun x is judged in every folder runnerFolders names (also), and in the shell's folder too unless it stands alone
   if (tool) {
+    const dir = words[0] === "x" ? env.cwd : cwd
     const also = runnerFolders(name, args, env, args.slice(at + 1))
     return {
       also,
-      cwd: also ? also[0] : cwdFlag(args.slice(at + 1), { ...env, cwd }),
+      cwd: also && alone ? also[0] : cwdFlag(args.slice(at + 1), { ...env, cwd: dir }),
       what: `bun ${words.join(" ")}`,
     }
   }
@@ -804,6 +817,7 @@ async function inspect(raw: string, environment: Record<string, string | undefin
   }
   const known = knownVariables(command, environment, directory)
   const lexed = lex(command, known)
+  const alone = RUNNER_LINE.test(command)
   // the shell each pipeline feeds, by the command whose output it reads, since the walk judges that command in the folder the pipeline runs in and never visits a shell of its own
   const fed = codeFed(lexed.commands)
   // the call's own commands, when each opens with the bare word agent-browser, as no-raw-delete reads an eval
@@ -840,7 +854,7 @@ async function inspect(raw: string, environment: Record<string, string | undefin
       const blind: Env = { ...env, cwd: undefined }
       // a folder the command names itself is judged by that path, as everywhere else; one the shell gives it could be the main checkout
       const ran = runnerReadings(name, args)
-        .map((reading) => runs(name, reading, local, blind))
+        .map((reading) => runs(name, reading, local, blind, alone))
         .find(
           (ran) => ran && ranIn(ran.cwd, ran.also).some((dir) => dir === undefined || inMain(dir)),
         )
@@ -880,12 +894,21 @@ async function inspect(raw: string, environment: Record<string, string | undefin
       const script = await fedScript(cmd, here, sure, inMain, visit)
       if (script) return script
       const ran = runnerReadings(name, args)
-        .map((reading) => runs(name, reading, local, here))
+        .map((reading) => runs(name, reading, local, here, alone))
         .find(
           (ran) =>
             ran && (ranIn(ran.cwd, ran.also).some((dir) => inMain(dir)) || unreadFolder(ran.also)),
         )
-      if (ran) return refuse(ran.what, fixFor(sure, ran.fix))
+      if (ran) {
+        const named = (ran.also ?? []).filter((d): d is string => d !== undefined)
+        const cdOnly =
+          STARTED_RUNNERS.has(name) &&
+          inMain(ran.cwd) &&
+          named.length > 0 &&
+          !unreadFolder(ran.also) &&
+          !named.some(inMain)
+        return refuse(ran.what, fixFor(sure, cdOnly ? cdFix([...new Set(named)]) : ran.fix))
+      }
       const moved =
         name === "git"
           ? await liveRefusal(args, local, here, inLive, fixFor(sure, LIVE_FIX))

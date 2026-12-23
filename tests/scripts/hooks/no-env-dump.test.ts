@@ -128,7 +128,6 @@ describe("an archive that holds a private path", () => {
     "unzip -qo private.zip -d out",
     "unzip -dlist private.zip",
     "unzip private",
-    "unzip private.zip -x 'doc*'",
     "unzip private.zip 'wa-*'",
     "/usr/bin/unzip private.zip",
     "F=private.zip; unzip $F",
@@ -145,6 +144,14 @@ describe("an archive that holds a private path", () => {
     const reason = await at(command)
     expect(reason).toContain("no-env-dump hook refuses")
     expect(reason).toContain(command.includes("tar") ? "--exclude='wa-*'" : "-x 'wa-*' '*/wa-*'")
+  })
+
+  test("names the excludes to add to an unzip's own -x, and the call that adds them runs", async () => {
+    for (const end of ["", " -d out"]) {
+      const reason = await at(`unzip private.zip -x 'doc*'${end}`)
+      expect(reason).toContain("or add 'wa-*' '*/wa-*' to its -x.")
+      expect(await at(`unzip private.zip -x 'doc*' 'wa-*' '*/wa-*'${end}`)).toBeUndefined()
+    }
   })
 
   // refused by its listing where bsdtar is installed, and as one the hook cannot list where it is not
