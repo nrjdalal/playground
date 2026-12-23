@@ -17,7 +17,7 @@ const NOT_KEPT =
   "You were signed in, but this browser did not keep the session. Allow cookies for this address, then try again."
 
 const FINISH_THERE =
-  "Finish setting up on the Dashboard's own machine, with no tunnel set. Then set the tunnel and open this page again."
+  "Finish the setup on the computer that runs Playground, with the tunnel off. Then turn the tunnel on and open this page again."
 
 // Pure: what the pane says in place of the checks: no answer or a link alone to a sign-in, else on the tunnel's address (far), where the API refuses the checks and every step of first run, where to finish it.
 export const saysInstead = (refusal: string | undefined, far: boolean): string | undefined =>

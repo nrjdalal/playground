@@ -35,7 +35,7 @@ describe("first run on the tunnel's address, where the API refuses it", () => {
   test("says where to finish it, with no database and with no owner yet", () => {
     for (const refusal of [undefined, "Finish first run with no tunnel set"])
       expect(saysInstead(refusal, true)).toStartWith(
-        "Finish setting up on the Dashboard's own machine, with no tunnel set.",
+        "Finish the setup on the computer that runs Playground, with the tunnel off.",
       )
   })
 
