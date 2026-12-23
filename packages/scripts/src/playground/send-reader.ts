@@ -26,7 +26,7 @@ export const readerOf = (
   if (row?.machine || wrote || (drains && row?.kind === "probe"))
     return { reader: `its alerts-wait on ${row?.machine ?? "the other machine"} prints it` }
   const checker = ["reviewer", "tester"].includes(kindOfName(to) ?? "")
-  if (!drains || (!row && checker && roster.some((r) => r.machine)))
+  if (!drains || (!row && checker))
     return {
       reader: "this machine does not know where it runs; its alerts-wait there prints the line",
     }

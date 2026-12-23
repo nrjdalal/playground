@@ -155,14 +155,14 @@ describe("playground send knows who reads a line (PG-4218)", () => {
     expect(readerOf("lead", { ...far, wrote: true })).toEqual(other)
   })
 
-  test("where Ops' drain runs, a checker with no row queues as unknown while any row names another machine, else is refused", () => {
+  test("where Ops' drain runs, a checker with no row queues as unknown, whether or not a row names another machine, and one whose row is of this machine is refused", () => {
     expect(readerOf("b7k2mq-reviewer", known)).toEqual(unsure)
     expect(readerOf("b7k2mq-tester", known)).toEqual(unsure)
-    const refused = { error: expect.stringContaining("no session named b7k2mq-reviewer") }
-    const alone = roster.filter((row) => !("machine" in row))
-    expect(readerOf("b7k2mq-reviewer", { ...known, roster: alone })).toEqual(refused)
+    expect(readerOf("b7k2mq-reviewer", { ...known, roster: [] })).toEqual(unsure)
     const down = [...roster, { kind: "reviewer", name: "b7k2mq-reviewer", status: "working" }]
-    expect(readerOf("b7k2mq-reviewer", { ...known, roster: down })).toEqual(refused)
+    expect(readerOf("b7k2mq-reviewer", { ...known, roster: down })).toEqual({
+      error: expect.stringContaining("no session named b7k2mq-reviewer"),
+    })
   })
 
   test("where no drain has run, a name in the registry queues while its alerts-wait is live, else is refused", () => {
@@ -260,13 +260,8 @@ describe("the playground send command on each machine (PG-4218)", () => {
     expect(main.queued()).toEqual(["far-worker"])
   }, 15_000)
 
-  test("where Ops' drain runs, a first message to a checker on the second machine queues, and a reply to a name that wrote from there", async () => {
-    const main = machine(
-      "main-to-checker",
-      true,
-      [{ kind: "worker", machine: "me@192.0.2.2", name: "far-worker", status: "working" }],
-      ["lead"],
-    )
+  test("where Ops' drain runs, a lead's first message to a checker with no row here queues though no row names a machine, and so does a reply to a name that wrote from there", async () => {
+    const main = machine("main-to-checker", true, [], ["lead"])
     const first = await main.send("b7k2mq-reviewer")
     expect(first.code).toBe(0)
     expect(first.out).toContain("this machine does not know where it runs")
