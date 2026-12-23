@@ -481,6 +481,21 @@ describe("playground model use (PG-2543)", () => {
     }
   })
 
+  test("PG-3784 the kept model's own entry with an odd port never reaches a shell, though its container runs or crashed", async () => {
+    const container = "local-vllm-k-model"
+    for (const crashed of [new Map<string, number>(), new Map([[container, 1]])]) {
+      const data = scratch()
+      const odd = { ...kServer, port: "8000;true" } as unknown as typeof kServer
+      await writeMachineState(data, PEER.name, {
+        refused: { at: "2026-11-17T05:55:00.000Z", line: "k-model did not answer" },
+        servers: { "k-model": odd },
+      })
+      const { calls, deps } = stub(box({ containers: new Set([container]), crashed }), data)
+      await keepUp(deps)
+      expect(calls.some((argv) => argv.at(-1)!.includes("8000;true"))).toBe(false)
+    }
+  })
+
   test("a swap already running holds every other start, and a hold a killed run left behind is lifted", async () => {
     const data = scratch()
     await writeMachineState(data, PEER.name, {
@@ -654,6 +669,22 @@ describe("playground model use (PG-2543)", () => {
       at: "2026-11-17T12:00:00.000Z",
       line: refused,
     })
+  })
+
+  test("PG-3784 a start whose load ran out of time is said again 6 hours later while the model still does not answer", async () => {
+    const data = scratch()
+    const peer = box({ health: ["000"] })
+    const { advance, deps } = stub(peer, data)
+    const refused =
+      "k-model did not answer /health on spark-test in 15 minutes; it is left running as local-vllm-k-model"
+    expect(await keepUp(deps)).toBe(refused)
+    advance(5 * 60_000)
+    expect(await keepUp(deps)).toBeNull()
+    advance(6 * 3_600_000)
+    expect(await keepUp(deps)).toBe(refused)
+    peer.health = ["200"]
+    expect(await keepUp(deps)).toBeNull()
+    expect((await machineState(data, PEER.name)).refused).toBeUndefined()
   })
 
   test("an entry the keep beat skips is no model asked for: the kept model starts, and ops hears of the entry once in 6 hours", async () => {

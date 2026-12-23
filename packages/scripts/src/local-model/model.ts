@@ -276,7 +276,8 @@ export async function useModel(name: string, deps: ModelDeps): Promise<Result> {
   if (
     mine &&
     inspected.code === 0 &&
-    (runs(inspected.out, now()) || (await run(commands.health(mine.port))).out.trim() === "200")
+    (runs(inspected.out, now()) ||
+      (sendable(mine) && (await run(commands.health(mine.port))).out.trim() === "200"))
   )
     return { code: 0, line: `${name} already serves on ${machine} at 127.0.0.1:${mine.port}` }
   if (mine) {
@@ -596,13 +597,24 @@ export async function keepUp(deps: ModelDeps): Promise<string | null> {
   if (config.keep && !(keptRow && byHand(keptRow)) && (keptRow || !asked)) {
     const kept = await useModel(config.keep, deps)
     const { refused, ...after } = await machineState(data, machine)
-    if (kept.code === 0) {
+    const row = after.servers?.[config.keep]
+    // a load that ran out of time leaves its container running, so a refusal stands until /health answers
+    const stands =
+      refused &&
+      row &&
+      sendable(row) &&
+      kept.code === 0 &&
+      !kept.started &&
+      (await run(commands.health(row.port))).out.trim() !== "200"
+        ? refused.line
+        : null
+    if (kept.code === 0 && !stands) {
       if (kept.started) lines.push(kept.line)
       if (refused) await writeMachineState(data, machine, after)
     } else {
-      const told = tell(refused, kept.line)
+      const told = tell(refused, stands ?? kept.line)
       if (told !== refused) {
-        lines.push(kept.line)
+        lines.push(told.line)
         await writeMachineState(data, machine, { ...after, refused: told })
       }
     }

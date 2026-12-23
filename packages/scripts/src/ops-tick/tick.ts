@@ -1052,7 +1052,7 @@ export const shipDue = async (ctx: Context, lockRoot = lockRootOf()) => {
   if (JSON.stringify(mark) !== before) await writeAtomic(path, JSON.stringify(mark))
 }
 
-// The local models' keep beat (playground model use): each machine whose localModels.hereModel or localModels.peerModel is set gets that model back once another sits idle, or once it is down, and ops hears when this machine's own server is down, kept or not; loaded only here, since it reads the settings package.
+// The local models' keep beat (playground model use): each machine whose localModels.hereModel or localModels.peerModel is set gets that model back once another sits idle, or once it is down, each start setting its container to come back after a reboot, and ops hears when this machine's own server is down, kept or not; loaded only here, since it reads the settings package.
 const modelKeep = async (ctx: Context) => {
   const { keepBeat } = await import("../local-model/live")
   for await (const line of keepBeat(dirname(ctx.ops))) await ctx.send("ops", line)
