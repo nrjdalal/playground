@@ -138,7 +138,9 @@ const stub = (box: Box, data: string, overrides: Partial<ModelDeps> = {}) => {
           ))
       ) {
         steps.push(`health ${found[1]}`)
-        return { code: 0, out: next(box.health, "200") }
+        const status = next(box.health, "200")
+        // curl exits 7 when nothing listens on the port
+        return { code: status === "000" ? 7 : 0, out: status }
       }
       throw new Error(`unexpected command: ${command}`)
     },
@@ -847,6 +849,99 @@ describe("playground model record, a server started by hand", () => {
       `k-model on ${PEER.name} is a container playground model use started`,
     )
     expect(await modelServers(data, PEER.name)).toEqual({ "k-model": kServer })
+  })
+
+  test("model use of a recorded server that is up says so, changes no row and starts nothing", async () => {
+    const data = scratch()
+    await recordServer("k-model", 8001, 2, { ...at, data })
+    const before = await modelServers(data, PEER.name)
+    const run = stub(box(), data)
+    expect(await useModel("k-model", run.deps)).toEqual({
+      code: 0,
+      line: `k-model already serves on ${PEER.name} at 127.0.0.1:8001`,
+    })
+    expect(run.steps).toEqual(["health 8001"])
+    expect(await modelServers(data, PEER.name)).toEqual(before)
+  })
+
+  test("model use of a recorded server that is up needs no serve.sh and no sizing figures", async () => {
+    const data = scratch()
+    await recordServer("qwen36", 8001, 2, { ...at, data })
+    const run = stub(box({ serves: {} }), data)
+    expect(await useModel("qwen36", run.deps)).toEqual({
+      code: 0,
+      line: `qwen36 already serves on ${PEER.name} at 127.0.0.1:8001`,
+    })
+    expect(run.steps).toEqual(["health 8001"])
+  })
+
+  test("model use of a recorded server that is down starts it and keeps one row", async () => {
+    const data = scratch()
+    await recordServer("k-model", 8001, 2, { ...at, data })
+    const run = stub(box({ health: ["000", "200"] }), data)
+    expect((await useModel("k-model", run.deps)).started).toBe(true)
+    const servers = await modelServers(data, PEER.name)
+    expect(Object.keys(servers)).toEqual(["k-model"])
+    expect(servers["k-model"]?.container).toBe("local-vllm-k-model")
+  })
+
+  test("model use of a recorded server that is down leaves its row when the start is refused for memory", async () => {
+    const data = scratch()
+    await recordServer("k-model", 8001, 2, { ...at, data })
+    const before = await modelServers(data, PEER.name)
+    const run = stub(box({ health: ["000"], memory: [20] }), data)
+    const result = await useModel("k-model", run.deps)
+    expect(result.line).toContain("so nothing started")
+    expect(await modelServers(data, PEER.name)).toEqual(before)
+  })
+
+  test("model use of a recorded server that is down leaves its row when the start script fails", async () => {
+    const data = scratch()
+    await recordServer("k-model", 8001, 2, { ...at, data })
+    const before = await modelServers(data, PEER.name)
+    const run = stub(box({ health: ["000"] }), data)
+    const { run: answer } = run.deps
+    run.deps.run = async (argv, timeoutMs) =>
+      argv.at(-1)!.startsWith("CONTAINER=") ? { code: 1, out: "boom" } : answer(argv, timeoutMs)
+    const result = await useModel("k-model", run.deps)
+    expect(result.line).toContain("serve.sh failed")
+    expect(await modelServers(data, PEER.name)).toEqual(before)
+  })
+
+  test("model use of a recorded server that is down leaves its row when the swap is refused", async () => {
+    const data = scratch()
+    await recordServer("k-model", 8001, 2, { ...at, data })
+    const before = (await modelServers(data, PEER.name))["k-model"]
+    await writeMachineState(data, PEER.name, {
+      servers: {
+        "k-model": before!,
+        "m-model": { ...kServer, container: "local-vllm-m-model", port: 8000 },
+      },
+    })
+    const run = stub(
+      box({
+        busy: { 8000: [1] },
+        containers: new Set(["local-vllm-m-model"]),
+        health: ["000"],
+        memory: [20],
+      }),
+      data,
+    )
+    const result = await useModel("k-model", run.deps)
+    expect(result.line).toContain("so it keeps serving")
+    expect((await modelServers(data, PEER.name))["k-model"]).toEqual(before)
+  })
+
+  test("model use of a recorded server that answers without being healthy refuses and changes nothing", async () => {
+    const data = scratch()
+    await recordServer("k-model", 8001, 2, { ...at, data })
+    const before = await modelServers(data, PEER.name)
+    const run = stub(box({ health: ["503"] }), data)
+    const result = await useModel("k-model", run.deps)
+    expect(result.code).toBe(1)
+    expect(result.line).toContain("127.0.0.1:8001 did not answer /health with 200")
+    expect(run.steps.some((step) => step.startsWith("serve "))).toBe(false)
+    expect(await modelServers(data, PEER.name)).toEqual(before)
   })
 
   test("the keep beat leaves a recorded server alone when it is the kept model's name", async () => {
