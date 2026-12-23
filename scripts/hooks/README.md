@@ -1263,6 +1263,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   a meminfo read that exits non-zero or holds no `MemTotal` and `MemAvailable` in kB, any other answer from Docker and no answer in 8s across both reads (inside the guards hook's 13 s deadline, so its own reason comes first), since a wrong guess costs the dashboard's database.
   It reads the runner host as `ci.sh` does: `RUNNER_HOST`, else the data folder's `ops/runner-host/ip`, holding an IPv4 address.
   With a host set, its reason names the box route, `bash ~/.playground/ops/runner-host/ci.sh web HEAD` from a commit ([scripts/ops/README.md](../ops/README.md)), and the api image, which still builds on the Mac.
+  While an exclusive `cpu` lease holds the box, that route exits 255 with nothing built and names the machine, the holder and the end time: run it again once the lease ends.
   With none set, `ci.sh` exits 255 with no box to reach, so the reason says the live dashboard's Postgres stays up and names the routes that exist: set one up (a peer machine of your own user, by [scripts/ops/README.md](../ops/README.md#runner-host)'s runner-host section, then write its address to that ip file), or build the web image on a machine with no live dashboard running, and the api image.
   It fails closed only on a call that reads as a docker build, and its tests are in `bun run test:file tests/scripts/hooks`.
 
