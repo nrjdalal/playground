@@ -2072,6 +2072,7 @@ const withMedia = (words: string | null = "merge the fix tonight") => {
       calls.download++
       return new TextEncoder().encode("made-up bytes")
     },
+    limitMs: 10_000,
     transcribe: async (path) => {
       calls.transcribe.push(path)
       return words ?? undefined
@@ -2133,15 +2134,43 @@ describe("photos and voice notes", () => {
     expect(h.relayed[0]).toMatch(/holds a voice note, not transcribed, kept at \S+\.ogg\n/)
   })
 
-  test("a download that fails is logged, and the dispatcher hears the kind alone", async () => {
+  test.each([
+    ["an image", "imageMessage", "image/jpeg"],
+    ["a voice note", "audioMessage", "audio/ogg; codecs=opus"],
+    ["a video", "videoMessage", "video/mp4"],
+    ["a document", "documentMessage", "application/pdf"],
+  ])(
+    "%s whose download fails is logged, and the dispatcher hears once that it was not saved, by its kind alone",
+    async (kind, key, mimetype) => {
+      const h = withMedia()
+      h.media.download = async () => {
+        throw new Error("media gone")
+      }
+      const part = { caption: "made-up words", fileName: "made-up-name.pdf", mimetype }
+      h.fake.upsert([{ ...h.fake.message(jid(OWNER), ""), message: { [key]: part } }])
+      await h.settle()
+      expect(h.relayed).toHaveLength(1)
+      expect(h.relayed[0]).toContain(
+        `holds ${kind}, which ops-wa could not save: ask the owner to send it again.\n`,
+      )
+      expect(h.relayed[0]).not.toContain("made-up")
+      expect(h.relayed[0]).not.toContain("media gone")
+      expect(h.calls.transcribe).toEqual([])
+      expect(h.logs.some((l) => l.includes("not kept: media gone"))).toBe(true)
+    },
+  )
+
+  test("a download that never ends is told as not saved, and the next message still reaches the dispatcher", async () => {
     const h = withMedia()
-    h.media.download = async () => {
-      throw new Error("media gone")
-    }
-    h.fake.upsert([photo(h, "x")])
+    h.media.download = () => new Promise(() => {})
+    h.media.limitMs = 20
+    h.fake.upsert([photo(h)])
+    h.fake.upsert([h.fake.message(jid(OWNER), "made-up next words")])
     await h.settle()
-    expect(h.relayed[0]).toContain("holds an image, which ops-wa does not read yet")
-    expect(h.logs.some((l) => l.includes("not kept: media gone"))).toBe(true)
+    expect(h.relayed).toHaveLength(2)
+    expect(h.relayed[0]).toContain("holds an image, which ops-wa could not save")
+    expect(h.relayed[1]).toContain("made-up next words")
+    expect(h.logs.some((l) => l.includes("not kept: took over 0.02 s"))).toBe(true)
   })
 
   test("a stranger's photo is dropped and never downloaded", async () => {

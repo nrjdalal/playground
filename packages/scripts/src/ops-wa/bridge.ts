@@ -51,7 +51,7 @@ import {
   reacted,
 } from "./escalate"
 import { HOUR, OWNER_WINDOW_MS, ownFolder, readOwn, SEND, typingMs, writeOwn } from "./habits"
-import { keep } from "./media"
+import { keep, within } from "./media"
 import {
   type Content,
   type Extra,
@@ -199,6 +199,8 @@ export type Media = {
   // <data>/wa/media
   dir: string
   download: (m: Incoming) => Promise<Uint8Array>
+  // the longest a download may take before its file is told as not saved
+  limitMs: number
   // a voice note's words, or undefined when it cannot be read on this Mac
   transcribe: (path: string) => Promise<string | undefined>
 }
@@ -623,7 +625,7 @@ async function fromAlert(io: Io & Mode, alert: string, m: Incoming) {
   if (!said?.about) await seen(io, m, "alert", at)
 }
 
-// A photo, voice note, video or document kept in the media folder, and what the dispatcher hears of it: the path, a caption, a document's name, and a voice note's or video's words through the same transcriber, or that it was not transcribed; undefined for any other kind, or when it could not be kept.
+// A photo, voice note, video or document kept in the media folder, and what the dispatcher hears of it: the path, a caption, a document's name, and a voice note's or video's words through the same transcriber, or that it was not transcribed; one that could not be downloaded or kept is named by its kind alone, never its words; undefined for any other kind.
 async function saved(io: Io & Mode, m: Incoming, message: Record<string, unknown>, at: number) {
   const key = [
     "imageMessage",
@@ -645,12 +647,12 @@ async function saved(io: Io & Mode, m: Incoming, message: Record<string, unknown
       io.media.dir,
       at,
       part.mimetype,
-      await io.media.download(m),
+      await within(io.media.limitMs, io.media.download(m)),
       str(part.fileName),
     )
   } catch (error) {
     io.log(`ops-wa: ${MEDIA[key]} was not kept: ${(error as Error).message}`)
-    return undefined
+    return `holds ${MEDIA[key]}, which ops-wa could not save: ask the owner to send it again.`
   }
   const caption = str(part.caption) ? `, with the words: ${part.caption}` : ""
   const answers = answering(quoteOf(part as Part))
