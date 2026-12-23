@@ -676,7 +676,7 @@ describe("playground model use (PG-2543)", () => {
     const peer = box({ health: ["000"] })
     const { advance, deps } = stub(peer, data)
     const refused =
-      "k-model did not answer /health on spark-test in 15 minutes; it is left running as local-vllm-k-model"
+      "k-model does not answer /health on spark-test; it is left running as local-vllm-k-model"
     expect(await keepUp(deps)).toBe(refused)
     advance(5 * 60_000)
     expect(await keepUp(deps)).toBeNull()
@@ -685,6 +685,45 @@ describe("playground model use (PG-2543)", () => {
     peer.health = ["200"]
     expect(await keepUp(deps)).toBeNull()
     expect((await machineState(data, PEER.name)).refused).toBeUndefined()
+  })
+
+  test("PG-3784 a peer that answers ssh again with its model silent is named for the model, not for ssh", async () => {
+    const data = scratch()
+    const { advance, deps } = stub(box({ health: ["000"] }), data)
+    const answers = deps.run
+    const silent =
+      "k-model does not answer /health on spark-test; it is left running as local-vllm-k-model"
+    expect(await keepUp(deps)).toBe(silent)
+    advance(5 * 60_000)
+    deps.run = async () => ({ code: 255, out: "No route to host" })
+    expect(await keepUp(deps)).toBe(
+      "spark-test did not answer over ssh (No route to host), so nothing changed",
+    )
+    deps.run = answers
+    advance(5 * 60_000)
+    expect(await keepUp(deps)).toBe(silent)
+    advance(5 * 60_000)
+    expect(await keepUp(deps)).toBeNull()
+    advance(6 * 3_600_000)
+    expect(await keepUp(deps)).toBe(silent)
+  })
+
+  test("PG-3784 a kept model started by hand after a refusal is not named as silent while it loads", async () => {
+    const data = scratch()
+    const container = "local-vllm-k-model"
+    const refused = { at: "2026-11-17T05:55:00.000Z", line: "no room for k-model" }
+    await writeMachineState(data, PEER.name, {
+      refused,
+      servers: { "k-model": { ...kServer, startedAt: "2026-11-17T05:58:00.000Z" } },
+    })
+    const peer = box({ containers: new Set([container]), health: ["000"] })
+    const { advance, deps } = stub(peer, data)
+    expect(await keepUp(deps)).toBeNull()
+    expect((await machineState(data, PEER.name)).refused).toEqual(refused)
+    advance(13 * 60_000)
+    expect(await keepUp(deps)).toBe(
+      "k-model does not answer /health on spark-test; it is left running as local-vllm-k-model",
+    )
   })
 
   test("an entry the keep beat skips is no model asked for: the kept model starts, and ops hears of the entry once in 6 hours", async () => {

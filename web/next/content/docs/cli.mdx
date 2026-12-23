@@ -190,7 +190,7 @@ It refuses with the memory reading when not even one session fits, stops a serve
 It sets each container it starts to come back after a reboot (`docker update --restart unless-stopped`); if that fails, the start's line says so and the server keeps running.
 Each server it starts is kept in `<data>/models/state.json`, under `machines.<machine>.servers.<model>`: its container, port, share, most sessions and start time.
 The ops-tick beat `model-keep` keeps each machine's kept model up: it starts it when it is down, and brings it back once another model there sits idle `localModels.idleMinutes`.
-When a start is refused it tells Ops why, and says it again every 6 hours while the reason stays the same.
+When a start is refused it tells Ops why, and says it again every 6 hours while the line stays the same.
 It also reads `/health` on this machine's own server, with or without a kept model, while Docker holds a container named `local-vllm` or `local-vllm-<name>`.
 After 2 beats in a row with no answer it tells Ops, with the container's state, again every 6 hours while the server stays down, and once when it answers.
 A beat during a swap, or in a start's first 15 minutes, does not count.

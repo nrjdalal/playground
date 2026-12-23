@@ -199,6 +199,14 @@ const runs = (out: string, now: Date) => {
   return up === "true" && (restarts === "0" || now.getTime() - Date.parse(startedAt) >= LOAD_MS)
 }
 
+// Pure: whether a server's start is recent enough that it may still be loading.
+const isLoading = (server: ModelServer, now: Date) =>
+  now.getTime() - Date.parse(server.startedAt) < LOAD_MS
+
+// Pure: the line for a model whose container runs with no 200 from /health, the same from a start and from a later beat, so ops hears it again only when it is due.
+const silentLine = (name: string, machine: string, container: string) =>
+  `${name} does not answer /health on ${machine}; it is left running as ${container}`
+
 const lastLine = (out: string) => out.trim().split("\n").at(-1)?.slice(0, 300) || "no output"
 
 // Starts name's server on deps.machine, beside what runs there when the reading fits both and in place of it otherwise, or refuses saying why and what is left running; a swap's hold is lifted on every path.
@@ -388,9 +396,7 @@ export async function useModel(name: string, deps: ModelDeps): Promise<Result> {
           started: true,
         }
       if (now().getTime() >= loadBy)
-        return refuse(
-          `${name} did not answer /health on ${machine} in ${LOAD_MS / 60_000} minutes; it is left running as ${container}${policy}`,
-        )
+        return refuse(`${silentLine(name, machine, container)}${policy}`)
       await sleep(POLL_MS)
     }
   } finally {
@@ -512,9 +518,7 @@ export async function watchServer(deps: ModelDeps): Promise<string | null> {
     if (down) await writeMachineState(data, machine, rest)
     return up && down?.toldAt ? `the local model on ${machine} answers again at ${url}` : null
   }
-  const loading = Object.values(rest.servers ?? {}).some(
-    (server) => now().getTime() - Date.parse(server.startedAt) < LOAD_MS,
-  )
+  const loading = Object.values(rest.servers ?? {}).some((server) => isLoading(server, now()))
   if (loading || liveHold(rest, deps)) return null
   const misses = (down?.misses ?? 0) + 1
   const due = misses > 1 && again(down?.toldAt, now())
@@ -598,21 +602,24 @@ export async function keepUp(deps: ModelDeps): Promise<string | null> {
     const kept = await useModel(config.keep, deps)
     const { refused, ...after } = await machineState(data, machine)
     const row = after.servers?.[config.keep]
-    // a load that ran out of time leaves its container running, so a refusal stands until /health answers
-    const stands =
+    // after a refusal, a container that runs counts as serving only once /health answers
+    const silent =
       refused &&
       row &&
       sendable(row) &&
       kept.code === 0 &&
       !kept.started &&
       (await run(commands.health(row.port))).out.trim() !== "200"
-        ? refused.line
+        ? row
         : null
-    if (kept.code === 0 && !stands) {
+    if (kept.code === 0 && !silent) {
       if (kept.started) lines.push(kept.line)
       if (refused) await writeMachineState(data, machine, after)
-    } else {
-      const told = tell(refused, stands ?? kept.line)
+    } else if (!silent || !isLoading(silent, now())) {
+      const told = tell(
+        refused,
+        silent ? silentLine(config.keep, machine, silent.container) : kept.line,
+      )
       if (told !== refused) {
         lines.push(told.line)
         await writeMachineState(data, machine, { ...after, refused: told })
