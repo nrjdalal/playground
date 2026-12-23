@@ -1151,6 +1151,8 @@ const PARALLEL_CUTS =
   /^(?:-[aCdLnN]$|-[nNL]\d+$|-[0mX]$|--(?:arg-file|colsep|delimiter|max-args|null)(?:=|$))/
 // a placeholder of parallel's own beside {}: {1}, {.}, {/.}, {#} or a perl one
 const PLACEHOLDER = /\{(?:=.*?=|[-+\d./#%]+)\}/g
+// each character parallel puts a backslash before in an input
+const QUOTED_BY_PARALLEL = /[^\w./:=@%+,~-]/g
 // Each line parallel hands a shell: the words of its call joined by a blank, with an input typed after ::: in place of {} (or -I's own mark), or at the end with no mark; an input the hook cannot read is one unread part, and so is any other placeholder. Undefined when an option it does not know may change where the call starts or which mark it holds. Each is built when it is read, so many inputs of a long call never sit in memory at once.
 function parallelLines(name: string, args: Word[]): (() => string)[] | undefined {
   let at = 0
@@ -1181,7 +1183,7 @@ function parallelLines(name: string, args: Word[]): (() => string)[] | undefined
   // sem reads no input of its own
   const adds = !call.includes(mark) && (colons !== -1 || name !== "sem")
   return inputs.map(({ value }) => () => {
-    const input = value.replace(/[^\w./:=@%+,~-]/g, (c) => (c === UNKNOWN ? c : "\\" + c))
+    const input = value.replace(QUOTED_BY_PARALLEL, (c) => (c === UNKNOWN ? c : "\\" + c))
     const line = call.startsWith(mark) ? value + call.slice(mark.length) : call
     return (
       line.replaceAll(mark, () => input).replace(PLACEHOLDER, UNKNOWN) + (adds ? " " + input : "")

@@ -11908,6 +11908,7 @@ var PARALLEL_FLAGS = /^(?:-j\d+%?|-[krtuv]|--(?:bar|bg|dry-run|eta|fg|gnu|group|
 var PARALLEL_TAKES = /^(?:-j|--(?:delay|halt|id|jobs|joblog|retries|timeout))$/;
 var PARALLEL_CUTS = /^(?:-[aCdLnN]$|-[nNL]\d+$|-[0mX]$|--(?:arg-file|colsep|delimiter|max-args|null)(?:=|$))/;
 var PLACEHOLDER = /\{(?:=.*?=|[-+\d./#%]+)\}/g;
+var QUOTED_BY_PARALLEL = /[^\w./:=@%+,~-]/g;
 function parallelLines(name, args) {
   let at = 0;
   let cuts = false;
@@ -11938,7 +11939,7 @@ function parallelLines(name, args) {
   const inputs = !cuts && listed.length > 0 && listed.every(read) ? listed : [UNREAD];
   const adds = !call.includes(mark) && (colons !== -1 || name !== "sem");
   return inputs.map(({ value }) => () => {
-    const input = value.replace(/[^\w./:=@%+,~-]/g, (c) => c === UNKNOWN ? c : "\\" + c);
+    const input = value.replace(QUOTED_BY_PARALLEL, (c) => c === UNKNOWN ? c : "\\" + c);
     const line = call.startsWith(mark) ? value + call.slice(mark.length) : call;
     return line.replaceAll(mark, () => input).replace(PLACEHOLDER, UNKNOWN) + (adds ? " " + input : "");
   });
