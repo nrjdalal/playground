@@ -30,9 +30,6 @@ export const tokenizerOf = (plan: SpeedPlan, home: string) =>
     ? `${home}/hub/models--${plan.repo.replace("/", "--")}/snapshots/${plan.revision}`
     : plan.repo
 
-// The part of llama-benchy's fallback line (corpus.py, _get_tokenizer) that names no model; it exits 0 after it, so only the output tells.
-export const FELL_BACK = "Falling back to 'gpt2' tokenizer"
-
 // Pure: the result file of cell (c, n)'s repeat r, attempt tries.
 export const cellAFile = (c: number, r: number, tries: number) => `A-c${c}-r${r}-t${tries}.json`
 
@@ -110,6 +107,9 @@ export const cellAArgv = (
   "--result-filename",
   cellAFile(c, r, tries),
 ]
+
+// The part of llama-benchy's fallback line (corpus.py, _get_tokenizer) that names no model; it exits 0 after it, so only the output tells.
+export const FELL_BACK = "Falling back to 'gpt2' tokenizer"
 
 // Pure: the argv of one cell B call: llama-benchy at every depth, one run, cold or on the cached context, its book served on loopback.
 export const cellBArgv = (
