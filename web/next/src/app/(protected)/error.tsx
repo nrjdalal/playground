@@ -1,7 +1,7 @@
 "use client"
 
-import { RouteError } from "@/components/common/route-error"
+import { RouteError, type RouteErrorProps } from "@/components/common/route-error"
 
-export default function Error(props: { error: Error & { digest?: string }; reset: () => void }) {
+export default function Error(props: RouteErrorProps) {
   return <RouteError {...props} className="flex-1" />
 }

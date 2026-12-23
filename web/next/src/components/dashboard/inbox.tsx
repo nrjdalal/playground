@@ -81,7 +81,7 @@ import {
   RiZzzLine,
   type RemixiconComponentType,
 } from "@remixicon/react"
-import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { useQueryClient } from "@tanstack/react-query"
 import { cn } from "cn"
 import {
   type ComponentProps,
@@ -97,9 +97,11 @@ import {
 } from "react"
 import { flushSync } from "react-dom"
 
+import { AcceptChange } from "@/components/dashboard/accept-change"
 import { COMPOSER_ID } from "@/components/dashboard/composer"
 import { countLabel } from "@/components/dashboard/count-badge"
 import { useDashboard } from "@/components/dashboard/dashboard"
+import { LastReadLine } from "@/components/dashboard/last-read-line"
 import { PreviewPane } from "@/components/dashboard/preview-pane"
 import { ReadOnlyLine } from "@/components/dashboard/read-only-line"
 import { Attachments } from "@/components/dashboard/viewer/thumbnails"
@@ -151,10 +153,11 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/ui/toast"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { useOwnerZone } from "@/hooks/use-owner-zone"
 import { useYardWrites } from "@/hooks/use-yard-writes"
+import { approveOff, CHANGE_QUERY_KEY, useAcceptChanges } from "@/lib/accept-change"
 import { ACCOUNTS_QUERY_KEY } from "@/lib/accounts"
 import { agentLabel, roleLabel } from "@/lib/agent-label"
-import { apiClient, unwrap } from "@/lib/api/client"
 import { EMPTY_PICKS, readPicks, savePicks } from "@/lib/ask-picks"
 import { HOLDS_RELOAD } from "@/lib/build-reload"
 import { copyToClipboard } from "@/lib/clipboard"
@@ -497,6 +500,7 @@ const DRAFT_TONE =
 export function AskChoices({
   busy,
   choices,
+  off = null,
   paused,
   pick,
   setPick,
@@ -504,6 +508,8 @@ export function AskChoices({
 }: {
   busy: boolean
   choices: Choices
+  // why no go row can be picked now, while its card cannot show what it approves
+  off?: string | null
   paused: boolean
   pick: number | null
   setPick: (pick: number) => void
@@ -519,19 +525,22 @@ export function AskChoices({
         // a yes or no reads Approve or Deny over its own label; a lettered row reads its letter and label over its description
         const word = yesNo ? (row.go ? "Approve" : "Deny") : `${row.letter}. ${row.label}`
         const said = yesNo && row.label !== word ? [row.label, row.description] : [row.description]
+        const held = row.go ? off : null
         return (
-          <Hint key={row.index} content={paused ? PAUSED_WHY : undefined}>
+          <Hint key={row.index} content={paused ? PAUSED_WHY : held}>
             <QuestionnaireChoice
+              aria-disabled={held !== null || undefined}
               checked={ticks ? ticks.includes(row.index) : pick === row.index}
               // a yes or no's keys 1 and 2 still pick a side, with no number badge drawn
               className={cn(
                 "text-xs",
                 yesNo && "[&_[data-slot=questionnaire-choice-shortcut]]:hidden!",
                 SIDE_TONES[row.go ? "approve" : "deny"],
+                held !== null && "opacity-50",
               )}
               value={`${row.letter}: ${row.label}`}
               onChange={() => {
-                if (!busy) setPick(row.index)
+                if (!busy && held === null) setPick(row.index)
               }}
             >
               <span className="font-medium">{word}</span>
@@ -717,6 +726,7 @@ function RevealField({ id }: { id: string }) {
 // Exactly what Approve does, the card's description: our own words around the session's, a Slack message's plain text that hides nothing and an ask's rendered as its chat would show them.
 function Preview({ item }: { item: Extract<InboxItem, { kind: "decision" }> }) {
   const preview = item.preview
+  const changes = useAcceptChanges(item)
   switch (preview.type) {
     case "ask":
       // an ask with options or questions says what each one does in its choices, so its text stands alone above them
@@ -829,12 +839,13 @@ function Preview({ item }: { item: Extract<InboxItem, { kind: "decision" }> }) {
               On Approve, the dashboard accepts these proposals in order, and stops at the first
               that fails:
             </p>
-            <ol className="list-decimal pl-5">
+            <ol className="list-decimal space-y-3 pl-5">
               {[preview, ...preview.more].map((proposal, at) => (
-                <li key={at}>
+                <li key={at} className="space-y-1.5">
                   the proposed {proposal.kind} <code className="font-mono">{proposal.key}</code> in{" "}
                   {proposal.scope}, as it reads at{" "}
                   <code className="font-mono">{proposal.rev.slice(0, 7)}</code>
+                  <AcceptChange read={changes[at]} />
                 </li>
               ))}
             </ol>
@@ -848,6 +859,7 @@ function Preview({ item }: { item: Extract<InboxItem, { kind: "decision" }> }) {
             <code className="font-mono">{preview.key}</code> in {preview.scope}, as it reads at{" "}
             <code className="font-mono">{preview.rev.slice(0, 7)}</code>.
           </p>
+          <AcceptChange read={changes[0]} />
           <p className="break-words whitespace-pre-wrap">Why: {preview.why}</p>
         </>
       )
@@ -1078,15 +1090,6 @@ function Reopen({ open, setOpen }: { open: boolean; setOpen: (open: boolean) => 
 }
 
 // Later (put an ask away until a time, and it asks again then, which is not a schedule), an icon beside Reply: the fixed times, each with its day and time, or Pick a time, whose row the card draws as its own footer line, since this right group never wraps; the item leaves the list and the count until then.
-// The owner's zone, the clock.ownerZone setting, which Schedule's fixed times read in.
-const readOwnerZone = async (): Promise<string> => {
-  const { data, error } = await unwrap(
-    apiClient.v1.settings[":key"].$get({ param: { key: "clock.ownerZone" }, query: {} }),
-  )
-  if (error) throw new Error(error.message)
-  return String(data.value)
-}
-
 function Schedule({
   busy,
   held,
@@ -1100,13 +1103,7 @@ function Schedule({
   onSchedule: (at: string) => void
   setPicking: (picking: boolean) => void
 }) {
-  const { data, isError } = useQuery({
-    queryKey: ["setting", "clock.ownerZone"],
-    queryFn: readOwnerZone,
-    retry: false,
-  })
-  // a refused read (no extensions login yet, as on a fixture stack) reads in UTC, the setting's default
-  const zone = isError ? "UTC" : data
+  const zone = useOwnerZone()
   return (
     <DropdownMenu>
       <Hint content={held ?? "Later: put it away until a time, then it asks again"}>
@@ -1297,6 +1294,9 @@ export function InboxCard({
       // an own card's Approve writes usage.accounts, so Settings > Accounts reads its switch again
       if (item.kind === "decision" && item.preview.type === "own")
         await queryClient.invalidateQueries({ queryKey: ACCOUNTS_QUERY_KEY })
+      // an accept refused because its proposal moved on reads its change again, so the card says why
+      if (item.kind === "decision" && item.preview.type === "accept")
+        await queryClient.invalidateQueries({ queryKey: CHANGE_QUERY_KEY })
       // a guard card's Approve may turn a job on or off, so Settings > Jobs reads its switches again
       if (item.kind === "decision" && item.preview.type === "guard")
         await queryClient.invalidateQueries({ queryKey: JOBS_QUERY_KEY })
@@ -1374,6 +1374,7 @@ export function InboxCard({
   const quiet = (outcome !== null && !failed) || (item.kind === "update" && item.readAt !== null)
   // the comment rides an answer as its note where the card still takes one, a secret's Submit aside, so its value travels alone
   const noted = outcome === null && item.kind !== "update" && !secretAsk
+  const changes = useAcceptChanges(item)
   // an answer takes his comment as its note, and a multi-question ask's comment on each question with it, so the boxes empty once it is in; Archive and Move back, and any verb on a card that takes no answer, carry none, so his words stay
   const onAnswer: Answer = async (action, text, option, options) => {
     const carries = noted && action !== "archive" && action !== "unarchive"
@@ -1386,6 +1387,9 @@ export function InboxCard({
         option,
         options,
         carries ? questionComments(comments) : undefined,
+        action === "approve" && changes.length > 0
+          ? changes.map((read) => read.data?.base ?? "")
+          : undefined,
       ),
     )
     if (sent && carries) {
@@ -1428,14 +1432,17 @@ export function InboxCard({
       item.title
     )
 
+  // why Approve is off, while an accept card cannot show its change; an Approve picked before then counts as no pick
+  const off = approveOff(changes)
   // choices is the single ask's rows computed above, null for a multi-question ask; its footer sits in the form beside its Send while it is open, and every other card's answers from outside it
-  const picked = pick === null ? null : (choices?.rows[pick] ?? null)
+  const chosen = pick === null ? null : (choices?.rows[pick] ?? null)
+  const picked = off !== null && chosen?.go ? null : chosen
   // what a multiSelect ask's Send sends: every ticked option, or None of these alone
   const ticked = ticking ? ticksAnswer(choices.rows, ticks) : null
   // every question of a multi-question ask answered, so its Submit may send them all at once
   const allPicked = multi && picks.every((p) => p !== null)
   // whether Send has an answer to send (every question picked, a tick answer, or a single pick), why not while it has none, and whether it sends a deny; a multi-question ask's Send stays on, since the Questionnaire's submit steps to its first question unanswered
-  const ready = multi ? allPicked : ticking ? ticked !== null : pick !== null
+  const ready = multi ? allPicked : ticking ? ticked !== null : picked !== null
   const sendOff = ready || multi ? null : sendWhy(picked)
   const sendsDeny = ticking ? ticked?.action === "deny" : !multi && picked !== null && !picked.go
   const footerInForm = (choices !== null || multi) && outcome === null && !folded
@@ -1465,8 +1472,9 @@ export function InboxCard({
     <AskChoices
       busy={busy}
       choices={choices}
+      off={off}
       paused={paused}
-      pick={pick}
+      pick={picked === null ? null : pick}
       setPick={ticking ? (row) => setTicks((now) => tickRow(choices.rows, now, row)) : setPick}
       ticks={ticking ? ticks : undefined}
     />
@@ -2639,7 +2647,7 @@ function InboxLoading() {
 // Playground's Inbox: tabs for the list, In progress and Planned, and More for Later, Archive, Done and Preview; the list's cards keep their places while he looks, what arrived since waiting behind a pill until he takes it.
 export function Inbox({ viewing }: { viewing: boolean }) {
   const { allowed } = useDashboard()
-  const { data, error, isPending } = useInbox(allowed)
+  const { data, error } = useInbox(allowed)
   const queryClient = useQueryClient()
   const now = useNow()
   const writes = useYardWrites()
@@ -2747,8 +2755,9 @@ export function Inbox({ viewing }: { viewing: boolean }) {
     return true
   })
   const reply = useTypedReply()
-  if (isPending) return <InboxLoading />
-  if (error) return <p className="text-destructive text-sm">{error.message}</p>
+  // a failed read keeps the list and its cards on the page, so the error stands alone only while no read has landed
+  if (!data)
+    return error ? <p className="text-destructive text-sm">{error.message}</p> : <InboxLoading />
   const summary = inboxSummary(shown)
   // what Mark all as read marks: every unread update, ask and draft on screen, each staying in the list as it is until done
   const toRead = unreadIds(rows)
@@ -2841,6 +2850,12 @@ export function Inbox({ viewing }: { viewing: boolean }) {
             tab={tab}
           />
           {bulkError && <p className="text-destructive pt-4 text-xs">{bulkError}</p>}
+          {/* no height of its own, its line in the pt-8 each panel keeps above its cards, so none moves as it comes and goes; Preview shows no list */}
+          <div role="status" className="relative h-0">
+            {error && tab !== "preview" && (
+              <LastReadLine className="absolute inset-x-0 top-2 truncate" />
+            )}
+          </div>
           {/* every panel stays mounted while another shows, so a card keeps what it holds: a draft typed, a picked option, a half-set Later, a reopened card */}
           <TabsContent value="inbox" keepMounted className={SHELF_PANEL}>
             <span className="sr-only">{summary ?? "All caught up"}</span>

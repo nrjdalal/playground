@@ -178,6 +178,8 @@ export type LightFacts = {
   parked?: string | null
   // its own pull request (a worker's), never a reviewer's or tester's
   pr?: Pull | null
+  // the roster has its final report in (done) and it has no pull request
+  reported?: boolean
   // the roster has it parked while its session is gone
   rosterParked?: boolean
   // set while the account's usage limit alone holds it, with when it resets
@@ -185,7 +187,7 @@ export type LightFacts = {
   waits?: Wait[]
 }
 
-// Pure: an agent's one state, the most urgent that applies: Stuck (Paused · usage limit when the account's usage limit alone holds it, since it waits on the reset rather than a person), Merged, Down (Ended when closed on purpose, Parked when the roster has it parked), Failing, No progress, Fixing (at work on a pull request whose CI fails or whose review is below 5/5), Working, Conflicts (idle on an open pull request that conflicts with its base, which GitHub runs no CI on, so it never waits on its checks), Waiting (idle with something it waits on still open), Waiting on approvals (one still needed, or two and more), Ready (the merge train read every pr:merge gate passing at the head, `Pull.gates`), Gated (a gate holds it there), Parked (Ops holds it, which pr:merge's held gate reads too), Idle (State unknown for a session whose state no record tells, a Codex one). A reviewer or tester idle after its verdict at the head is done.
+// Pure: an agent's one state, the most urgent that applies: Stuck (Paused · usage limit when the account's usage limit alone holds it, since it waits on the reset rather than a person), Merged, Down (Ended when closed on purpose, Parked when the roster has it parked), Failing, No progress, Fixing (at work on a pull request whose CI fails or whose review is below 5/5), Working, Conflicts (idle on an open pull request that conflicts with its base, which GitHub runs no CI on, so it never waits on its checks), Waiting (idle with something it waits on still open), Waiting on approvals (one still needed, or two and more), Ready (the merge train read every pr:merge gate passing at the head, `Pull.gates`), Gated (a gate holds it there), Parked (Ops holds it, which pr:merge's held gate reads too), Idle (State unknown for a session whose state no record tells, a Codex one). A reviewer or tester idle after its verdict at the head is done, and an idle session with no pull request whose final report is in is Ready.
 export function lightOf(facts: LightFacts): ShownState {
   const { light, pr = null } = facts
   if (light === "needs-you") return facts.usageLimit ? "usage-limit" : "stuck"
@@ -203,6 +205,7 @@ export function lightOf(facts: LightFacts): ShownState {
   if (pr?.state === "open" && pr.conflicts) return "conflicts"
   if (facts.waits?.length) return "waiting"
   if (facts.checked) return "done"
+  if (facts.reported) return "ready"
   if (pr?.state === "open") {
     if (pr.approvals > 0) return pr.approvals === 1 ? "approval" : "approvals"
     if (!facts.parked && pr.gates) return pr.gates.length === 0 ? "ready" : "gated"

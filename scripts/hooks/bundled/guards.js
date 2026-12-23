@@ -11157,7 +11157,6 @@ var GUARD_HOOKS = [
   "no-headed-browser",
   "no-headless-login",
   "no-hidden-program",
-  "no-keepalive-watcher",
   "no-kill-by-name",
   "no-linear-ticket",
   "no-live-sign-in",
@@ -11193,6 +11192,7 @@ var GUARD_WORDS = [
 
 // packages/settings/src/items.ts
 var ATTACHMENT_LIMIT = 50 * 1024 * 1024;
+var UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 // packages/settings/src/jobs.ts
 var jobSchema = strictObject({
@@ -11214,7 +11214,8 @@ var jobSchema = strictObject({
     strictObject({ always: literal(true) }),
     strictObject({ every: number2().int().positive() })
   ]),
-  stop: string2().min(1).optional()
+  stop: string2().min(1).optional(),
+  tick: string2().min(1).optional()
 });
 var fromStored = (row) => {
   if (!row || typeof row !== "object" || Array.isArray(row))
@@ -11242,6 +11243,13 @@ var launchd = (name, job) => ({
   program: ["{bun}", "--no-env-file", `{checkout}/packages/scripts/src/${name}/cli.ts`],
   ...job
 });
+var tick2 = (name, beat, job) => ({
+  callsModel: false,
+  enabled: false,
+  heartbeat: name,
+  tick: beat,
+  ...job
+});
 var bunJob = (name, root = "{checkout}") => `{bun} --no-env-file ${root}/packages/scripts/src/${name}/cli.ts`;
 var JOBS = {
   "ops-changelog": terminal("ops-changelog", bunJob("ops-changelog", "{dashboard}"), {
@@ -11264,7 +11272,7 @@ var JOBS = {
     description: "Syncs each extension with its private repository, pushed only after a clean secrets scan, then on each peer: within 5 minutes of a change, and at 02:30.",
     schedule: { every: 300 }
   }),
-  "ops-flow": launchd("ops-flow", {
+  "ops-flow": tick2("ops-flow", "flow", {
     description: "Tells the leads when a session holds a run slot over 15 minutes, or a model slot over 120.",
     schedule: { every: 60 }
   }),
@@ -11326,7 +11334,7 @@ var JOBS = {
   }),
   "ops-tunnel": terminal("ops-tunnel", `${bunJob("ops-tunnel")} --data {data}`, {
     config: { host: "", port: 1355 },
-    description: "Holds an ssh tunnel from this Mac's loopback to the Dashboard on the machine config.host names, and posts its link to the Inbox.",
+    description: `Holds an ssh tunnel from this ${process.platform === "darwin" ? "Mac" : "computer"}'s loopback to the Dashboard on the machine config.host names, and posts its link to the Inbox.`,
     schedule: { always: true }
   }),
   "ops-unstick": terminal("ops-unstick", "python3 -I {checkout}/scripts/ops/unstick/run.py", {
@@ -11449,10 +11457,13 @@ var GLM_MODEL = "glm";
 var LOCAL_MODEL = "local";
 var readPin = (text) => {
   const words = text.trim().split(/\s+/);
-  const port = words.length === 3 && words[1] === "local" && /^\d+$/.test(words[2]) ? Number(words.pop()) : undefined;
-  const [harnessId, backend] = words.length === 1 ? ["claude-code", words[0]] : words;
-  if (words.length > 2)
-    return null;
+  const [harnessId, backend, last] = words.length === 1 ? ["claude-code", words[0]] : words;
+  let port;
+  if (last !== undefined) {
+    if (words.length > 3 || backend !== "local" || !/^\d+$/.test(last))
+      return null;
+    port = Number(last);
+  }
   const harness = HARNESSES.find((h) => h.id === harnessId);
   const found = harness?.backends.find((b) => b === backend);
   return harness && found ? { backend: found, harness: harness.id, ...port !== undefined && { port } } : null;
@@ -11597,6 +11608,14 @@ var localModelSettings = defineSettings({
     default: "",
     description: "The model the peer keeps up, such as M for the Dashboard's chat; empty, the default, keeps none. Another model loads there on request, and this one comes back after localModels.idleMinutes.",
     schema: union([literal(""), folder2])
+  }
+});
+// packages/settings/src/machine.ts
+var machineSettings = defineSettings({
+  "machine.role": {
+    default: {},
+    description: "Each machine's role by its short hostname (hostname -s): peer for one that works for the main machine, where playground doctor reads the tools and jobs it has no use for as not needed; one not named here is factory.",
+    schema: record2(string2().regex(/^[A-Za-z0-9][A-Za-z0-9-]*$/, "a machine's short hostname"), _enum(["factory", "peer"]))
   }
 });
 // packages/settings/src/owner.ts
@@ -15107,7 +15126,7 @@ var policy2 = (repos) => ({
   hosts: false,
   place: "an extension repository",
   what: "a write to an extension repository",
-  why: `The sync renders each extension repository's main into every session's store. A session commits in its clone on a branch other than the default, as a git commit call of its own, pushes that branch by its remote and refspec (git push origin HEAD:<branch>), opens a pull request, and lands it with bun run ext:merge <owner>/<repo> <n> at the review's 5/5. For anything else: ${OWNER_ROUTE}`
+  why: `The sync renders each extension repository's main into every session's store. A session commits in its clone on a branch other than the default, as a git commit call of its own, pushes that branch by its remote and refspec (git push origin HEAD:<branch>), opens a pull request, and lands it with bun run ext:merge <owner>/<repo> <n> at the review's 5/5, with the owner's yes on a change the owner alone accepts. For anything else: ${OWNER_ROUTE}`
 });
 async function check7(raw, environment = process.env, budget = 8000) {
   const data = dataDir(environment);
@@ -15897,7 +15916,7 @@ var HOOK_ROUTE = "a hook learns a remover's target only when it runs, so no read
 var UNREAD_PATH = "at a path the hook cannot read, so it may be a hook file";
 var UNREAD_PATH_ROUTE = "a hook file may not hold such text. Write the file's path literally, so the hook can see whether it is a hook file.";
 var UNREAD_WORD = "with a word that is missing or that it cannot read";
-var UNREAD_WORD_ROUTE = `write every word of the call literally, a file's path included, with no variable and no substitution, so the hook can read it. A call that then changes what a guard reads stays refused, since ${ROUTE2}`;
+var UNREAD_WORD_ROUTE = `write every word of the call literally, a file's path included, with no variable and no substitution, so the hook can read it, and run each call on its own, outside GNU parallel and xargs, which can add words to it. A call that then changes what a guard reads stays refused, since ${ROUTE2}`;
 var LINE_TEXT = "which the hook reads as the hook's own text";
 var LINE_ROUTE = "a line that writes a hook file has every text on it read as the hook's, since text can reach a hook by many paths. Run the hook's write as a call of its own, apart from the command that holds that text.";
 var ROUTES = [
@@ -16057,6 +16076,7 @@ var EXT_WRITES = new Set([
   "unlink"
 ]);
 var EXT_DRY = new Set(["add", "import", "init"]);
+var PARALLEL = new Set(["env_parallel", "parallel", "sem"]);
 var IDENTITY = ["CLAUDE_CODE_SESSION_ID", "CLAUDE_CONFIG_DIR", "PLAYGROUND_ROLE"];
 var SCORE_AS_OTHER = `playground ext score on a line that clears or sets ${IDENTITY.join(", ")}, which reads as another author than the calling session`;
 var AWKS = new Set(["awk", "gawk", "mawk", "nawk"]);
@@ -16300,6 +16320,8 @@ import { basename as basename6, dirname as dirname6, isAbsolute as isAbsolute6, 
 
 // packages/scripts/src/local-model/state.ts
 var PORTS = [8000, 8001];
+var TUNNEL_OFFSET = 1e4;
+var TUNNEL_PORTS = PORTS.map((port) => port + TUNNEL_OFFSET);
 
 // scripts/hooks/no-headless-login.ts
 import { basename as basename5, join as join15 } from "path";
@@ -16477,7 +16499,7 @@ async function onGlm(raw, environment = process.env) {
   if (/(?:^|\/\/|\.)api\.z\.ai(?:[:/]|$)/.test(base))
     return true;
   const local = /^https?:\/\/(?:127\.0\.0\.1|localhost):(\d+)(?:\/|$)/.exec(base)?.[1];
-  if (local && [...PORTS, ...PORTS.map((port) => port + 1e4)].includes(Number(local)))
+  if (local && [...PORTS, ...TUNNEL_PORTS].includes(Number(local)))
     return true;
   const id = sessionOf(raw);
   if (typeof id !== "string")
@@ -18053,198 +18075,6 @@ async function check13(raw, environment = process.env) {
   }
 }
 
-// scripts/hooks/no-keepalive-watcher.ts
-var DETACHERS = new Set(["crontab", "screen", "systemd-run", "tmux", "watch"]);
-var WRAPPERS2 = new Set(["nohup", "setsid"]);
-var CRON_TIME = /^\s*(?:@\w+|(?:\S+\s+){5})/;
-var DEPTH = 4;
-var REASON = `no-keepalive-watcher hook refuses to launch a reachability watcher (playground alerts-wait) as a persistent process: a for, while or until loop, a background &, nohup or setsid, or a crontab, screen, systemd-run, tmux or watch detach makes the watcher never exit, so the harness never wakes the session and the owner's message waits instead of reaching you. It is a one-shot: it blocks until the next line addressed to its name, prints it and exits, and the harness wakes the session on exit. Run it plain, or let the harness run it in the background, and start a fresh one each time it fires. A loop that reads a line and then breaks is refused too: to skip lines that match a pattern, run playground alerts-wait <name> --quiet <pattern> instead of a loop.`;
-var base = (word) => word.slice(word.lastIndexOf("/") + 1);
-var direct = (name, args) => base(name) === "playground" && args[0]?.value === "alerts-wait" || args.some((a, k) => /(?:^|\/)playground\/cli\.ts$/.test(a.value) && args[k + 1]?.value === "alerts-wait");
-var ended = (text) => text.replace(/(&&|\|\||\|&?)[ \t]*\n/g, "$1 ").replace(/(?<![&|<>\\])&[ \t]*(?=\n|$|\)|['"])/g, "& :");
-var word0 = (c) => c?.words[0]?.value ?? "";
-var OPENERS2 = new Set(["{", "if", "case", "for", "select", "until", "while"]);
-var CLOSERS2 = new Set(["}", "fi", "esac", "done"]);
-function marks(all) {
-  const out = new Set;
-  const holds = (i) => {
-    let k = i;
-    while (k > 0 && all[k - 1].scope > all[i].scope)
-      k--;
-    return k;
-  };
-  for (const [i, c] of all.entries()) {
-    if (c.repeated) {
-      out.add(c);
-      if (!["done", "for", "select"].includes(word0(c)))
-        for (const n of all.slice(holds(i), i))
-          out.add(n);
-    }
-    if (c.follows !== "&")
-      continue;
-    let k = holds(i) - 1;
-    if (k < 0 || all[k].scope !== c.scope)
-      continue;
-    const end = k;
-    for (let depth = 0;; ) {
-      const w = all[k].words.map((x) => x.quoted ? "" : x.value);
-      if (CLOSERS2.has(w[0] ?? ""))
-        depth++;
-      const lead = ["then", "do", "else"].includes(w[0] ?? "") ? w[1] : w[0];
-      if (OPENERS2.has(lead ?? ""))
-        depth--;
-      const from = holds(k);
-      if (depth <= 0 && !CONTINUES.has(all[k].follows)) {
-        k = from;
-        break;
-      }
-      if (from === 0 || all[from - 1].scope !== c.scope) {
-        k = from;
-        break;
-      }
-      k = from - 1;
-    }
-    for (const n of all.slice(k, end + 1))
-      out.add(n);
-  }
-  return out;
-}
-async function walk2(command, environment, cwd, marked = new Set) {
-  const env = {
-    cwd,
-    files: new Map,
-    known: knownVariables(command, environment, cwd),
-    process: environment,
-    vars: new Map,
-    visitShells: true
-  };
-  const seen = [];
-  const lexed = lex(ended(command), env.known);
-  for (const c of marks(lexed.commands))
-    marked.add(c);
-  await run2(lexed, env, async (cmd, parsed) => {
-    seen.push({ cmd, parsed });
-    return;
-  });
-  return seen;
-}
-async function runsWatcher({ cmd, parsed }, environment, depth, fed = []) {
-  if (direct(parsed.name, parsed.args))
-    return true;
-  if (depth >= DEPTH)
-    return false;
-  const { args, name } = parsed;
-  const texts = [];
-  if (SHELLS.has(base(name))) {
-    const flag = args.findIndex((a) => /^-[a-z]*c[a-z]*$/.test(a.value));
-    if (flag !== -1 && args[flag + 1])
-      texts.push(args[flag + 1].value);
-  }
-  if (DETACHERS.has(base(name))) {
-    if (args.some((a, k) => direct(a.value, args.slice(k + 1))))
-      return true;
-    texts.push(args.map((a) => a.value).join(" "), ...args.map((a) => a.value));
-    if (cmd.stdin)
-      texts.push(...cmd.stdin.words.slice(1).map((w) => w.value.replace(CRON_TIME, "")));
-    if (cmd.stdin)
-      for (const f of fed)
-        texts.push(...f.cmd.words.slice(1).map((w) => w.value.replace(CRON_TIME, "")));
-  }
-  for (const text of texts)
-    for (const inner of await walk2(text, environment))
-      if (await runsWatcher(inner, environment, depth + 1))
-        return true;
-  return false;
-}
-var CONTINUES = new Set([undefined, "&&", "||", "|", "|&"]);
-function persistent(seen, k, piped, marked) {
-  const { cmd, parsed } = seen[k];
-  if (marked.has(cmd) || cmd.bareOf && marked.has(cmd.bareOf) || cmd.repeated || DETACHERS.has(base(parsed.name)))
-    return true;
-  const program = cmd.words.findIndex((w) => w === parsed.first);
-  if (cmd.words.slice(0, Math.max(program, 0)).some((w) => WRAPPERS2.has(base(w.value))))
-    return true;
-  if (cmd.detached === true && !cmd.stdin && !piped.has(cmd))
-    return true;
-  for (let end = k;end < seen.length - 1; end++) {
-    if (end > k && !CONTINUES.has(seen[end].cmd.follows))
-      return false;
-    if (seen[end + 1].cmd.follows === "&" && seen[end + 1].cmd.scope <= cmd.scope)
-      return true;
-  }
-  return false;
-}
-var group = (seen, k) => {
-  const at = seen[k].cmd.scope;
-  const inner = [];
-  for (let i = k - 1;i >= 0 && seen[i].cmd.scope > at; i--)
-    inner.push(seen[i]);
-  if (inner.length)
-    return inner;
-  const same = [];
-  for (let i = k - 1;i >= 0 && seen[i].cmd.scope === at; i--) {
-    same.push(seen[i]);
-    if (seen[i].cmd.words[0]?.value === "{")
-      return same;
-  }
-  return [];
-};
-async function scripts(text, environment, cwd) {
-  const known = knownVariables(text, environment, cwd);
-  const env = { cwd, files: new Map, known, process: environment, vars: new Map };
-  const out = [];
-  for (const cmd of lex(text, known).commands) {
-    const { args, name } = parse(cmd);
-    if (name === "eval")
-      out.push(args.map((a) => a.value).join(" "));
-    if (!SHELLS.has(base(name)))
-      continue;
-    const flag = args.findIndex((a) => /^-[a-z]*c[a-z]*$/.test(a.value));
-    if (flag !== -1)
-      out.push(args[flag + 1]?.value ?? "");
-    else
-      for (const t of await scriptStdin(cmd, env))
-        out.push(t.value);
-  }
-  return out.filter((t) => t.includes("alerts-wait"));
-}
-async function refused2(text, environment, cwd, depth = 0) {
-  const marked = new Set;
-  const seen = await walk2(text, environment, cwd, marked);
-  const piped = new Set(seen.flatMap(({ cmd }) => cmd.stdin ? [cmd.stdin] : []));
-  for (const [k, s] of seen.entries())
-    if (persistent(seen, k, piped, marked) && await runsWatcher(s, environment, 0, group(seen, k)))
-      return true;
-  if (depth < DEPTH) {
-    for (const script of await scripts(text, environment, cwd))
-      if (await refused2(script, environment, cwd, depth + 1))
-        return true;
-  }
-  return false;
-}
-async function check14(raw, environment = process.env) {
-  let command;
-  let cwd;
-  try {
-    const payload = JSON.parse(raw);
-    if (payload.tool_name !== "Bash" || typeof payload.tool_input?.command !== "string")
-      return;
-    command = payload.tool_input.command;
-    cwd = typeof payload.cwd === "string" ? payload.cwd : undefined;
-  } catch {
-    return "no-keepalive-watcher hook cannot read this call's hook input, so it refuses it rather than let a looped or detached playground alerts-wait through; run the call again, and tell your lead if the refusal repeats.";
-  }
-  if (!command.includes("alerts-wait"))
-    return;
-  try {
-    if (await refused2(command, environment, cwd))
-      return REASON;
-  } catch (error) {
-    return `no-keepalive-watcher hook could not read this call (${error}), which names playground alerts-wait, so it refuses it. Split it into plain commands and run them again.`;
-  }
-}
-if (false) {}
-
 // scripts/hooks/no-kill-by-name.ts
 import { basename as basename7 } from "path";
 var BY_NAME = new Set(["killall", "pkill"]);
@@ -18412,7 +18242,7 @@ async function inspect9(raw, readProcs) {
   };
   return run2(lexed, { ...fresh(), visitShells: true }, visit);
 }
-async function check15(raw, readProcs = readTable) {
+async function check14(raw, readProcs = readTable) {
   try {
     return await inspect9(raw, readProcs);
   } catch {
@@ -18660,7 +18490,7 @@ function candidate3(command) {
 function createCall(subject) {
   return CREATE.test(subject) || /save_issue|create_?issue|issues?_?create/i.test(subject);
 }
-async function check16(raw, environment = process.env, now = new Date) {
+async function check15(raw, environment = process.env, now = new Date) {
   const role = await sessionRole(environment, sessionOf(raw));
   if (!role)
     return;
@@ -18763,7 +18593,7 @@ async function liveOf(environment) {
   return { hosts, ports };
 }
 var names3 = (text, host) => new RegExp(`(?<![\\w.-])${host.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`).test(text);
-async function check17(raw, environment = process.env) {
+async function check16(raw, environment = process.env) {
   try {
     const { tool_input: toolInput, tool_name: tool } = JSON.parse(raw);
     if (tool !== "Bash" || typeof toolInput?.command !== "string")
@@ -19208,7 +19038,7 @@ async function inspect11(raw, environment) {
   const env = fresh();
   return run2(lex(command, env.known), env, visitWith((what, _cmd, e) => dashboardRuns(what, e.process, many)));
 }
-async function check18(raw, environment = process.env) {
+async function check17(raw, environment = process.env) {
   try {
     return await inspect11(raw, environment);
   } catch (error) {
@@ -19344,7 +19174,7 @@ async function inspect12(raw) {
   };
   return run2(lex(command, env.known), env, visit4);
 }
-async function check19(raw) {
+async function check18(raw) {
   try {
     return await inspect12(raw);
   } catch {
@@ -19815,7 +19645,7 @@ var SWITCHES2 = ["LEFTHOOK", "LEFTHOOK_BIN", "LEFTHOOK_CONFIG", "LEFTHOOK_EXCLUD
 var HOOKED = new Set(["commit", "merge", "pull", "push"]);
 var WITHOUT = "Run the same git call without the variable, so git runs its hooks.";
 var MODE = "a mode that exports every variable the line sets";
-var without = (skip) => skip === MODE ? "Run the same git call without the variable, and without turning that mode on, so git runs its hooks." : WITHOUT;
+var without = (skip) => skip === MODE ? "Run the same git call without the variable, and without turning that mode on, so git runs its hooks. If the call sets no such mode, write the path or the branch out in place of the variable. To write text that quotes these words, use the Write or Edit tool." : WITHOUT;
 var PLAIN3 = "it is not a plain git commit, and the hook reads the branch and origin before the line runs, so anything else on it could move either first; run it as a plain git commit";
 var plainGit = (words) => {
   if (words[0]?.value !== "git")
@@ -19858,7 +19688,7 @@ var TAKES3 = {
   pull: new Set(["--cleanup", "--file", "--strategy", "--strategy-option", "--upload-pack"])
 };
 var COMMIT_SHORT = new Set(["C", "F", "c", "m", "t"]);
-function walk3(sub, args) {
+function walk2(sub, args) {
   let off;
   let unread;
   const commit = sub === "commit";
@@ -20036,7 +19866,7 @@ async function readGit(args, env, depth, ctx, { cluster = true, skip }) {
   const switched = `no-ours-merge hook refuses git ${sub.value} with ${skip} in its environment, which can skip its hooks. ${without(skip)}`;
   if (!VERIFIED.has(sub.value))
     return skip && HOOKED.has(sub.value) ? switched : undefined;
-  const { off, unread } = walk3(sub.value, rest);
+  const { off, unread } = walk2(sub.value, rest);
   if (unread)
     return `no-ours-merge hook refuses git ${sub.value} with a brace list it cannot expand (${visible(unread.source ?? unread.value)}), which may spell --no-verify${SUBS.has(sub.value) ? " or ours" : ""}: write the words out. ${SUBS.has(sub.value) ? `${INSTEAD3} ` : ""}${AGAIN}`;
   if (off && sub.value === "commit" && depth === 0) {
@@ -20214,7 +20044,7 @@ async function inspect13(raw, environment, now, read, budget) {
     return verdict;
   return `no-ours-merge hook refuses this call: the line sets ${seen.named} and names a git commit, merge, pull or push it may run with that variable in its environment through a command it cannot read. ${without(seen.named)}`;
 }
-async function check20(raw, environment = process.env, now = new Date, read = liveDecision(environment), budget = BUDGET_MS) {
+async function check19(raw, environment = process.env, now = new Date, read = liveDecision(environment), budget = BUDGET_MS) {
   try {
     return await inspect13(raw, environment, now, read, budget);
   } catch (error) {
@@ -20622,7 +20452,7 @@ async function readMode(sessionId, lookup) {
       return REASONS.foreign;
   }
 }
-async function check21(raw, environment = process.env, lookup = live2(environment)) {
+async function check20(raw, environment = process.env, lookup = live2(environment)) {
   let input;
   try {
     input = JSON.parse(raw);
@@ -20913,7 +20743,7 @@ async function inspect15(raw) {
   };
   return run2(lex(command, env.known), env, visit5);
 }
-async function check22(raw) {
+async function check21(raw) {
   try {
     return await inspect15(raw);
   } catch {
@@ -21070,7 +20900,7 @@ var shipWrite = (raw) => {
     return false;
   }
 };
-async function check23(raw, environment = process.env, checkout) {
+async function check22(raw, environment = process.env, checkout) {
   const loaded = await guardList("no-public-leak", "no-public-leak", isPublicList, EMPTY_LIST, environment);
   if (loaded.refusal)
     return refusedList(raw, `${loaded.refusal} The list is a JSON object with an array of strings under each of ${LIST_KEYS.join(", ")}.`);
@@ -21084,8 +20914,9 @@ if (false) {}
 // scripts/hooks/no-raw-delete.ts
 import { realpathSync as realpathSync6 } from "fs";
 import { basename as basename11, dirname as dirname10, join as join23, resolve as resolve11, sep as sep4 } from "path";
-var INSTEAD4 = "Move it to the 7-day trash with playground rm <path> (a worktree: playground rm --worktree <path>), which takes up to 5,000 files or 2 GB; leave a bigger tree or a scratch folder in place for your lead's cleanup, and let bun install rebuild a node_modules in place. A plain rm of a file inside your own worktree or scratchpad, with no -r, still runs.";
-var OWN_PAD = "It sits in your own scratchpad folder, where playground rm <path> moves it whole to the 7-day trash up to 2 GB, with no file limit and its node_modules not counted: run it yourself, since your lead cannot move a live session's scratchpad. A plain rm of a file inside your own worktree or scratchpad, with no -r, still runs.";
+var INSTEAD4 = "Move it to the 7-day trash with playground rm <path> (a worktree: playground rm --worktree <path>), which takes up to 5,000 files or 2 GB; leave a bigger tree or a scratch folder in place for your lead's cleanup, and let bun install rebuild a node_modules in place. A plain rm of a file inside your own worktree or Claude Code's session scratchpad under /tmp/claude-<uid>/, with no -r, still runs.";
+var UNREAD2 = `${INSTEAD4} If the call deletes nothing, write the program's path out in place of the variable; for playground rm, put the path in double quotes.`;
+var OWN_PAD = "It sits in your own scratchpad folder, where playground rm <path> moves it whole to the 7-day trash up to 2 GB, with no file limit and its node_modules not counted: run it yourself, since your lead cannot move a live session's scratchpad. A plain rm of a file inside your own worktree or Claude Code's session scratchpad under /tmp/claude-<uid>/, with no -r, still runs.";
 var WORKTREE = "Remove a worktree with playground rm --worktree <path>, which moves it to the 7-day trash once no live session holds it (a clean worktree, detached at a commit canary already has, counts as held by none), it holds no uncommitted change and its work has landed on canary or on a branch origin still holds.";
 var refuse14 = (what, why = "a recursive delete is final, and one aimed wrong takes a whole tree", instead = INSTEAD4) => `no-raw-delete hook refuses ${what}: ${why}. ${instead}`;
 var shown3 = (word) => word.variable ? `$${word.variable}` : visible(word.value);
@@ -21109,6 +20940,7 @@ var DATA = new Set([
 ]);
 var isData = (name) => DATA.has(name) || /^python[\d.]*$/.test(name);
 var scriptStaysText = (cmd, args, browserOnly) => browserOnly.has(cmd) && browserEval(args);
+var EVAL_REASON = "the eval's inline script runs as JavaScript and deletes nothing; run it as agent-browser eval --stdin < <file>";
 var BROWSER_FLAGS = new Set(["--ignore-https-errors", "--json"]);
 var BROWSER_VALUES = new Set(["--args", "--session"]);
 var BROWSER_SELECTORS = new Set(["click", "dblclick", "fill", "focus", "hover", "scrollintoview"]);
@@ -21235,7 +21067,7 @@ function judgeRm(args, xargs, env, roots, { nested }) {
       return refuse14(`a recursive rm (${a.value})`, undefined, !nested && inPad(args, env, roots) ? OWN_PAD : INSTEAD4);
     const spread = marked(a.value) && (!nested || !a.quoted);
     if (spread || options && spellsRecursive(a.value) || option && hidden(a))
-      return refuse14(`an rm with a word the hook cannot read (${shown3(a)})`, "it may be -r or any path");
+      return refuse14(`an rm with a word the hook cannot read (${shown3(a)})`, "it may be -r or any path", UNREAD2);
     if (!option)
       targets.push(a);
   }
@@ -21246,7 +21078,7 @@ function judgeRm(args, xargs, env, roots, { nested }) {
     return !path || !inside(path, roots);
   });
   if (outside)
-    return refuse14(`an rm of ${visible(outside.value)}`, "it is outside your own worktree and scratchpad, where a plain rm runs");
+    return refuse14(`an rm of ${visible(outside.value)}`, "it is outside your own worktree and Claude Code's session scratchpad under /tmp/claude-<uid>/, where a plain rm runs; a file in the data folder's scratchpad/<name>/ goes to the trash with playground rm <path>");
 }
 function judgeGit3(args) {
   const { rest, sub } = gitCommand(args);
@@ -21303,7 +21135,7 @@ async function inspect16(raw, environment) {
       for (const [k, a] of args.entries()) {
         if (hidden(a)) {
           if (!isData(name) && args.slice(k).some((w) => spellsRecursive(w.value)))
-            return refuse14(`a program the hook cannot read (${shown3(a)}) given -r`, "it may be rm");
+            return refuse14(`a program the hook cannot read (${shown3(a)}) given -r`, "it may be rm", UNREAD2);
           continue;
         }
         const named = unversioned(program(a.value));
@@ -21321,7 +21153,7 @@ async function inspect16(raw, environment) {
         continue;
       const found = await line(text, at);
       if (found)
-        return found;
+        return name === "agent-browser" && args.some((w) => w.value === "eval") ? found.replace("it may be rm", () => EVAL_REASON).replace(UNREAD2, () => INSTEAD4) : found;
     }
   };
   const visit = visitAs(OWN);
@@ -21333,7 +21165,7 @@ async function inspect16(raw, environment) {
     const end = args.findIndex((a) => !a.value.startsWith("-") && !hidden(a));
     const lead = end < 0 ? args : args.slice(0, end);
     if (first && hidden(first) && (spellsRecursive(first.value) || args.some((a) => spellsRecursive(a.value)) || lead.some((a) => hidden(a) && !a.quoted)))
-      return refuse14(`a program the hook cannot read (${shown3(first)}) given -r`, "it may be rm");
+      return refuse14(`a program the hook cannot read (${shown3(first)}) given -r`, "it may be rm", UNREAD2);
     const slot = slotWords(parsed);
     if (slot)
       return examine({ ...cmd, words: slot }, at, visitAs(reach), false);
@@ -21409,7 +21241,7 @@ function commandOf2(raw) {
     return;
   }
 }
-async function check24(raw, environment = process.env) {
+async function check23(raw, environment = process.env) {
   try {
     return await withDeadline(1e4, async () => inspect16(raw, environment));
   } catch (error) {
@@ -21698,7 +21530,7 @@ async function inspect17(raw, environment) {
   };
   return run2(lex(command, env.known), env, visit6, true);
 }
-async function check25(raw, environment = process.env) {
+async function check24(raw, environment = process.env) {
   try {
     return await inspect17(raw, environment);
   } catch (error) {
@@ -22088,7 +21920,7 @@ function chain(name, args, shell) {
     args = rest.slice(at + 1);
   }
 }
-async function check26(raw, environment = process.env) {
+async function check25(raw, environment = process.env) {
   const {
     cwd,
     tool_input: toolInput,
@@ -22176,6 +22008,56 @@ var GUARDED2 = [
     refuse: (what, fix = "") => `no-roster-write hook refuses ${what}: the unused-space approvals log changes only through playground rm --approve, run by the Ops lead or a dispatcher, so each line names who approved it and nightly-clean removes only what they approved.${fix} Approve with playground rm --approve <id> <path> [--peer <machine>] [--keep], and read it with cat, jq or grep.`
   }
 ];
+var ROSTER_READS = new Set(["--help", "holders", "who"]);
+var STDERR_KEPT = " roster.ts reports a refused write on stderr with exit 2, so keep stderr: drop the redirect that discards it, or send it to a file you read; only the reads who, holders and --help may discard it.";
+var discardsStderr = (redirects) => {
+  let out = false;
+  let err = false;
+  for (const { fd, op, target } of redirects) {
+    const to = target?.value;
+    const write = op === ">" || op === ">>" || op === ">|";
+    if (op === ">&" && (fd === "" || fd === "1") && to === "/dev/null")
+      out = err = true;
+    else if (write && to === "/dev/null") {
+      if (fd === "2")
+        err = true;
+      else if (fd === "&")
+        out = err = true;
+      else if (fd === "" || fd === "1")
+        out = true;
+    } else if (fd === "2" && op === ">&")
+      err = to === "-" ? true : to === "1" ? out : err;
+    else if (fd === "2" && write)
+      err = false;
+  }
+  return err;
+};
+var ROSTER_SCRIPT = /(?:^|\/)roster\.ts["']?$/;
+var INTERPRETERS3 = new Set(["bun", "node", "tsx"]);
+var OPTION_VALUES = new Set(["--cwd", "--filter", "-F", "--config", "-c"]);
+var INLINE = new Set(["-e", "-p", "--eval", "--print"]);
+var rosterRun = (cmd, parsed, at) => {
+  const slot = slotWords(parsed);
+  if (slot?.length)
+    return rosterRun(cmd, parse({ ...cmd, words: slot }), at);
+  const { args, name } = parsed;
+  const none = { ...args[0] ?? {}, value: "" };
+  if (ROSTER_SCRIPT.test(name))
+    return args[0] ?? none;
+  if (!INTERPRETERS3.has(program(name)))
+    return;
+  for (let k = 0;k < args.length; k++) {
+    const a = args[k];
+    if (INLINE.has(a.value))
+      return;
+    if (OPTION_VALUES.has(a.value))
+      k++;
+    else if (a.value.startsWith("-") || a.value === "run")
+      continue;
+    else
+      return ROSTER_SCRIPT.test(a.source ?? a.raw ?? a.value) || ROSTER_SCRIPT.test(sharpened(a, at).value) ? args[k + 1] ?? none : undefined;
+  }
+};
 var escape3 = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 var READERS4 = new Set([
   "[",
@@ -22632,6 +22514,9 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
     for (const r of cmd.redirects)
       if (r.target && r.op.includes(">") && writes(sharpened(r.target, at), at, true))
         return refuse(`a redirect onto ${shown4(r.target)}`, fix);
+    const subcommand = rosterRun(cmd, parsed, at);
+    if (base === "roster.json" && subcommand && !ROSTER_READS.has(subcommand.value) && discardsStderr(cmd.redirects))
+      return refuse("a roster.ts call that discards its stderr", STDERR_KEPT);
     if (!program(name))
       return;
     const tool = toolOf(name);
@@ -22744,7 +22629,7 @@ async function inspect18(raw, environment) {
     }
   }
 }
-async function check27(raw, environment = process.env) {
+async function check26(raw, environment = process.env) {
   try {
     return await eachInput(raw, "no-roster-write", (one) => inspect18(one, environment));
   } catch {
@@ -22918,7 +22803,7 @@ async function inspect19(raw, environment) {
       return refuse16(`a Glob of ${pattern}, which reaches whatsapp/ in the data folder`);
   }
 }
-async function check28(raw, environment = process.env) {
+async function check27(raw, environment = process.env) {
   try {
     return await eachInput(raw, "no-raw-wa", (one) => inspect19(one, environment));
   } catch {
@@ -23009,6 +22894,7 @@ var API_URL = /api\.github\.com\/repos\/([^/\s]+)\/([^/\s]+)\/([^\s?#]+)/i;
 var COMMENT_PATH = /(?:^|\/)(?:comments|replies|reviews)(?:\/|$)/;
 var COMMENT_MUTATION = /\b(?:addComment|addPullRequestReview(?:Comment|Thread|ThreadReply)?|submitPullRequestReview|updateIssueComment|updatePullRequestReview(?:Comment)?)\b/;
 var MCP_COMMENT = /^mcp__.+__(?:add_comment_to_pending_review|add_issue_comment|add_reply_to_pull_request_comment|pull_request_review_write|update_issue_comment)$/;
+var MCP_PR_BODY = /^mcp__.+__(?:create|update)_pull_request$/;
 var READS4 = ["DELETE", "GET", "HEAD"];
 var BODY_KEY = /body/i;
 var GH3 = /\bgh\b|github/i;
@@ -23247,11 +23133,12 @@ async function judge9(what, target, bodies, env, fix = READABLE2) {
   }
 }
 var ORDER = "Start the body with `## TL;DR`, move every measurement, table and before/after under `## Evidence`, then run the command again.";
+var unordered = (what, target, detail, fix) => `no-release-comment hook refused ${what} on ${target.label}: ${detail}. On a guarded owner's repos a pull request body opens with \`## TL;DR\` and keeps the pr skill's template order, with every measurement under \`## Evidence\`, whatever a brief says. ${fix}`;
 async function order(what, target, bodies, env) {
   if (!target.guarded)
     return;
   const texts = (await Promise.all(bodies.map((b) => resolveText(b, env)))).filter((t) => t.unknown || t.value.trim());
-  const why = (detail, fix) => `no-release-comment hook refused ${what} on ${target.label}: ${detail}. On a guarded owner's repos a pull request body opens with \`## TL;DR\` and keeps the pr skill's template order, with every measurement under \`## Evidence\`, whatever a brief says. ${fix}`;
+  const why = (detail, fix) => unordered(what, target, detail, fix);
   const hidden = texts.find((t) => t.unknown);
   if (hidden) {
     return why(`the hook cannot read its body before the command runs (it comes from ${hidden.unknown})`, READABLE2);
@@ -23272,6 +23159,8 @@ function mcp4(tool, input) {
     return;
   if (typeof body !== "string")
     return refuse17(what, target, "its body is not text the hook can read", REWORD);
+  if (MCP_PR_BODY.test(tool))
+    return body.trim() && !tldrFirst(body) ? unordered(what, target, "its body does not open with `## TL;DR`", ORDER) : undefined;
   if (WORD2.test(body))
     return refuse17(what, target, 'its text contains "release"', REWORD);
 }
@@ -23280,7 +23169,7 @@ function candidate7(command) {
   const bare = command.replace(/[\\'"]/g, "");
   return command.includes("$'") || GH3.test(bare) && MAYBE_COMMENT.test(bare);
 }
-async function check29(raw, environment = process.env, lists = join25(coreDir(), "lists")) {
+async function check28(raw, environment = process.env, lists = join25(coreDir(), "lists")) {
   const owners = await guardList("no-release-comment", "release-owners", isStrings, [], environment, join25(lists, "release-owners.json"));
   if (owners.refusal)
     return commentCall(subjectOf3(raw)) ? owners.refusal : undefined;
@@ -23333,7 +23222,7 @@ async function inspect20(raw, environment) {
     };
     return run2(lexed, env, comment);
   }
-  if (typeof tool === "string" && MCP_COMMENT.test(tool))
+  if (typeof tool === "string" && (MCP_COMMENT.test(tool) || MCP_PR_BODY.test(tool)))
     return mcp4(tool, input);
 }
 if (false) {}
@@ -23394,7 +23283,7 @@ async function inspect21(raw, environment) {
   if (readAfter || loops && slept && read)
     return refuse18("a sleep-then-status poll");
 }
-async function check30(raw, environment = process.env) {
+async function check29(raw, environment = process.env) {
   try {
     return await inspect21(raw, environment);
   } catch {
@@ -23773,7 +23662,7 @@ function inspect22(raw, environment, main) {
   line = lexed.commands;
   return run2(lexed, env, visit);
 }
-async function check31(raw, environment = process.env, main = mainCheckout2(resolve16(__CHECKOUT + "/scripts/hooks", "..", ".."))) {
+async function check30(raw, environment = process.env, main = mainCheckout2(resolve16(__CHECKOUT + "/scripts/hooks", "..", ".."))) {
   try {
     return await inspect22(raw, environment, main);
   } catch {
@@ -23781,6 +23670,43 @@ async function check31(raw, environment = process.env, main = mainCheckout2(reso
   }
 }
 if (false) {}
+
+// scripts/hooks/zsh-ref-hint.ts
+var TRAP = /\$[A-Za-z_]\w*:[Ffgw]*[APQacehlqrstu]/;
+var OTHER_SHELL = /(?:^|[\s;&|(/])(?:ba|da|k|s)?sh\s/;
+var PARTS = /'[^']*'|\\[\s\S]|"(?:\\[\s\S]|[^"\\])*"/g;
+var read = (source) => source.replace(PARTS, (part) => part[0] === '"' ? part.replace(/\\[\s\S]/g, " ") : " ");
+var HINT = "zsh-ref-hint: this git call holds a ref of the form `$NAME:path`. zsh reads some letters after `$NAME:` as a modifier, such as t, r, e and s, inside double quotes too, so git can get a ref other than the one written. The form zsh leaves alone is `${NAME}:path`.";
+var visit7 = async (_cmd, { args, name }) => {
+  if (name !== "git")
+    return;
+  const { rest } = gitCommand(args);
+  const end = rest.findIndex((word) => word.value === "--");
+  const refs = end === -1 ? rest : rest.slice(0, end);
+  return refs.some(({ source }) => source && TRAP.test(read(source))) ? HINT : undefined;
+};
+async function hint(raw, environment = process.env) {
+  try {
+    const { cwd, tool_input, tool_name, turn_id } = JSON.parse(raw);
+    const command = tool_input?.command;
+    if (tool_name !== "Bash" || turn_id !== undefined || typeof command !== "string")
+      return;
+    if (!TRAP.test(command) || OTHER_SHELL.test(command))
+      return;
+    if (program(environment.SHELL ?? "zsh") !== "zsh" || !await fromFactory(raw, environment))
+      return;
+    const known = knownVariables(command, environment, cwd);
+    const env = { cwd, files: new Map, known, process: environment, vars: new Map };
+    return await Promise.race([
+      run2(lex(command, known), env, visit7),
+      Bun.sleep(1000).then(() => {
+        return;
+      })
+    ]);
+  } catch {
+    return;
+  }
+}
 
 // scripts/hooks/guards.ts
 var GUARDS = [
@@ -23797,33 +23723,32 @@ var GUARDS = [
   { factory: false, name: "no-headed-browser", run: (raw, env) => check12(raw, env) },
   { factory: false, name: "no-headless-login", run: (raw, env) => check10(raw, env) },
   { factory: true, name: "no-hidden-program", run: (raw, env) => check13(raw, env) },
-  { factory: true, name: "no-keepalive-watcher", run: (raw, env) => check14(raw, env) },
-  { factory: true, name: "no-kill-by-name", run: (raw) => check15(raw) },
-  { factory: false, name: "no-linear-ticket", run: (raw, env) => check16(raw, env) },
-  { factory: true, name: "no-live-sign-in", run: (raw, env) => check17(raw, env) },
-  { factory: true, name: "no-mac-web-build", run: (raw, env) => check18(raw, env) },
+  { factory: true, name: "no-kill-by-name", run: (raw) => check14(raw) },
+  { factory: false, name: "no-linear-ticket", run: (raw, env) => check15(raw, env) },
+  { factory: true, name: "no-live-sign-in", run: (raw, env) => check16(raw, env) },
+  { factory: true, name: "no-mac-web-build", run: (raw, env) => check17(raw, env) },
   { factory: true, name: "no-main-checkout", run: (raw, env) => check8(raw, env) },
-  { factory: false, name: "no-off-palette-label", run: (raw) => check19(raw) },
-  { factory: true, name: "no-ours-merge", run: (raw, env) => check20(raw, env) },
-  { factory: false, name: "no-outside-pr-code", run: (raw, env) => check21(raw, env) },
+  { factory: false, name: "no-off-palette-label", run: (raw) => check18(raw) },
+  { factory: true, name: "no-ours-merge", run: (raw, env) => check19(raw, env) },
+  { factory: false, name: "no-outside-pr-code", run: (raw, env) => check20(raw, env) },
   { factory: true, name: "no-playground-leak", run: (raw, env) => check6(raw, env) },
   { factory: true, name: "no-prepare-write", run: (raw, env) => check4(raw, env) },
-  { factory: true, name: "no-prompt-stop", run: (raw) => check22(raw) },
+  { factory: true, name: "no-prompt-stop", run: (raw) => check21(raw) },
   { factory: true, name: "no-protected-push", run: (raw, env) => check5(raw, env) },
-  { factory: true, name: "no-public-leak", run: (raw, env) => check23(raw, env) },
-  { factory: false, name: "no-raw-delete", run: (raw, env) => check24(raw, env) },
-  { factory: true, name: "no-raw-spawn", run: (raw, env) => check25(raw, env) },
-  { factory: true, name: "no-raw-vercel", run: (raw, env) => check26(raw, env) },
-  { factory: true, name: "no-raw-wa", run: (raw, env) => check28(raw, env) },
-  { factory: false, name: "no-release-comment", run: (raw, env) => check29(raw, env) },
-  { factory: true, name: "no-roster-write", run: (raw, env) => check27(raw, env) },
-  { factory: true, name: "no-sleep-poll", run: (raw, env) => check30(raw, env) },
+  { factory: true, name: "no-public-leak", run: (raw, env) => check22(raw, env) },
+  { factory: false, name: "no-raw-delete", run: (raw, env) => check23(raw, env) },
+  { factory: true, name: "no-raw-spawn", run: (raw, env) => check24(raw, env) },
+  { factory: true, name: "no-raw-vercel", run: (raw, env) => check25(raw, env) },
+  { factory: true, name: "no-raw-wa", run: (raw, env) => check27(raw, env) },
+  { factory: false, name: "no-release-comment", run: (raw, env) => check28(raw, env) },
+  { factory: true, name: "no-roster-write", run: (raw, env) => check26(raw, env) },
+  { factory: true, name: "no-sleep-poll", run: (raw, env) => check29(raw, env) },
   { factory: true, name: "no-stash", run: (raw, env) => check3(raw, env) },
-  { factory: true, name: "no-unslotted-run", run: (raw, env) => check31(raw, env) }
+  { factory: true, name: "no-unslotted-run", run: (raw, env) => check30(raw, env) }
 ];
 var threw = (name, error) => `guards hook: ${name} threw (${error instanceof Error ? error.message : String(error)}), so the call is refused until it runs; report it to your lead.`;
 var late = (names) => `guards hook: ${names.join(", ")} did not answer by its deadline, about ${DEADLINE / 1000} s, inside the runner's 15 s timeout, so the call is refused; split it into smaller calls, or report it to your lead.`;
-async function check32(raw, environment = process.env, guards = GUARDS, wait = DEADLINE) {
+async function check31(raw, environment = process.env, guards = GUARDS, wait = DEADLINE) {
   let factory;
   const verdicts = [];
   const answered = new Set;
@@ -23850,9 +23775,13 @@ async function check32(raw, environment = process.env, guards = GUARDS, wait = D
 }
 async function hook(guards = GUARDS, deadline = DEADLINE) {
   const raw = await input("guards", "guard", deadline);
-  const reason = await check32(raw, process.env, guards, deadline - performance.now());
-  if (!reason)
+  const reason = await check31(raw, process.env, guards, deadline - performance.now());
+  if (!reason) {
+    const additionalContext = await hint(raw);
+    if (additionalContext)
+      console.log(JSON.stringify({ hookSpecificOutput: { additionalContext, hookEventName: "PreToolUse" } }));
     return 0;
+  }
   console.error(reason);
   return 2;
 }
@@ -23860,6 +23789,6 @@ if (import.meta.main)
   process.exit(await hook());
 export {
   GUARDS,
-  check32 as check,
+  check31 as check,
   hook
 };

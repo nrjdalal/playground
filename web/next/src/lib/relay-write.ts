@@ -26,10 +26,12 @@ export function signedFetch({
   return (async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(input, init)
     if (READS.has(request.method)) return send(request)
-    if (request.method !== "POST") return refuse("Send it on the Mac")
+    if (request.method !== "POST") return refuse("Send it on your computer")
     const key = await signer()
     if (!key)
-      return refuse("Pair this browser with your Mac in Settings, under Remote, to send from Yard")
+      return refuse(
+        "Pair this browser with your computer in Settings, under Remote, to send from Yard",
+      )
     const url = new URL(request.url)
     const below = url.pathname.startsWith(`${prefix}/`)
       ? url.pathname.slice(prefix.length)

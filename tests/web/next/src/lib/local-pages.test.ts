@@ -2,7 +2,11 @@ import { describe, expect, test } from "bun:test"
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { dirname, join, relative, resolve } from "node:path"
 
-import { hostedPagesOnly, localPagesOnly } from "../../../../../web/next/src/lib/local-pages"
+import {
+  activeAccountOnly,
+  hostedPagesOnly,
+  localPagesOnly,
+} from "../../../../../web/next/src/lib/local-pages"
 
 const layout = "web/next/src/app/(protected)/layout.tsx"
 const SRC = resolve("web/next/src")
@@ -93,6 +97,35 @@ describe("the dashboard's local pages on the hosted build", () => {
   test("the hosted build draws the dashboard only while the Mac holds the relay", async () => {
     const source = await Bun.file(layout).text()
     expect(source).toContain("return config.hosted ? <RelayGate>{shell}</RelayGate> : shell")
+  })
+})
+
+describe("signed-in routes and pages follow the account's state", () => {
+  test("a page answers an account that is not active with the app's 404, whatever its rung", () => {
+    for (const role of ["owner", "admin", "member", "user", null]) {
+      expect(notFoundOf(() => activeAccountOnly({ banned: true, role }))).toStartWith(
+        "NEXT_HTTP_ERROR_FALLBACK;404",
+      )
+      expect(notFoundOf(() => activeAccountOnly({ banned: false, role }))).toBeNull()
+    }
+  })
+
+  test("the layout asks right after it has a session, before it draws or restores anything", async () => {
+    const source = await Bun.file(layout).text()
+    expect(source).toContain(
+      `if (!session?.user) return <FirstRun gate="normal" />\n  activeAccountOnly(session.user)\n`,
+    )
+  })
+
+  test("every Log out loads the home page fresh", () => {
+    const places = filesUnder(SRC).filter((file) =>
+      readFileSync(file, "utf8").includes("authClient.signOut()"),
+    )
+    expect(places.length).toBeGreaterThan(0)
+    for (const file of places)
+      expect(readFileSync(file, "utf8")).toMatch(
+        /authClient\.signOut\(\)\s+window\.location\.assign\("\/"\)/,
+      )
   })
 })
 
