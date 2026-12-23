@@ -301,7 +301,7 @@ A wait on an owner step starts with two checks: the step's card is open in the I
 When either check fails, report it to your lead at once, since a dead waiter, one whose condition can never come true, waits for good: one sat about 3 hours on a file only a job that was off could write.
 Wait on CI with `playground ci-wait <pr>` as a background task (`--repo <owner/name>` for a PR on another repo, such as a ZeroStarter PR, since it reads this repo by default), which polls the PR's head over REST every 5 minutes (the **github** rule's cap) until each check the base branch's required status checks rule names,
 or with no such rule each check pr:merge needs whose workflow the repo has, exists there and has concluded, then exits 0 when all passed and 1 when any failed,
-waiting afresh on a head that moves, since a hand-written loop once read a check GitHub had not yet created as done.
+waiting too while a check's workflow run that started last is still going, and afresh on a head that moves, since a hand-written loop once read a check GitHub had not yet created as done.
 A repo with no `auto-test` workflow waits on `Audit, Lint, and Build` alone, and one with neither exits 1.
 A workflow counts only while its state is `active` and its file is on the PR's base branch, so a disabled one, or one only another branch ran, is skipped too, unless its check already has a run at the head; a read of the list or the base that fails skips nothing, and ci-wait waits on, naming the read.
 It exits 1 at once on a PR that conflicts with its base, naming the merge it needs, since GitHub starts no CI run on one and a reopen starts none either; merge the base into the branch and push.

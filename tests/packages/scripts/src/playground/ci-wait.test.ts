@@ -29,8 +29,8 @@ const runs = (sha: string, ...checks: [string, string, string | null, number][])
   body: checks.map(([name, status, conclusion, id]) => ({ conclusion, id, name, status })),
   path: `repos/${REPO}/commits/${sha}/check-runs?per_page=100`,
 })
-const workflows = (sha: string, ...list: [string, string, number][]): Reply => ({
-  body: list.map(([name, status, id]) => ({ id, name, status })),
+const workflows = (sha: string, ...list: [string, string, number, string?][]): Reply => ({
+  body: list.map(([name, status, id, started]) => ({ id, name, started, status })),
   path: `repos/${REPO}/actions/runs?head_sha=${sha}&per_page=100`,
 })
 // the repo's workflows, read once at the first missing check, a page per list, each page holding the total GitHub counts; a name alone is an active workflow whose file is <name>.yml
@@ -67,7 +67,9 @@ const limited = (path: string, reset: number): Reply => ({
 const fakeGh = (replies: Reply[]) => {
   const left = [...replies]
   return (args: string[]) => {
-    if (args[2] === RULES && left[0]?.path !== RULES)
+    // an unlisted read of the rules or of the head's workflow runs answers empty
+    const unlisted = args[2] === RULES || args[2]!.includes("/actions/runs?")
+    if (unlisted && left[0]?.path !== args[2])
       return { code: 0, stderr: "", stdout: "HTTP/2.0 200 OK\n\n[]" }
     const next = left.shift()
     if (!next) throw new Error(`no reply left for ${args.join(" ")}`)
@@ -456,6 +458,49 @@ describe("playground ci-wait (PG-2113)", () => {
       runs(A, [BUILD, "completed", "failure", 3]),
     ])
     expect(code).toBe(1)
+    expect(sleeps).toEqual([POLL_SECONDS])
+  })
+
+  // PG-4480: after a close and a reopen the old run's checks stand at the head until the new run creates its own
+  test.each([
+    ["red", "failure", "success", 0],
+    ["green", "success", "failure", 1],
+  ])(
+    "an old %s check is not the answer while a newer run of its workflow is going",
+    async (_, old, later, exit) => {
+      const { code, lines, sleeps } = await wait([
+        pr(A),
+        runs(A, [BUILD, "completed", old, 3], ["test", "completed", "success", 4]),
+        workflows(A, ["auto-check-build", "completed", 10], ["auto-check-build", "queued", 20]),
+        pr(A),
+        runs(
+          A,
+          [BUILD, "completed", old, 3],
+          ["test", "completed", "success", 4],
+          [BUILD, "completed", later, 9],
+        ),
+        workflows(A, ["auto-check-build", "completed", 10], ["auto-check-build", "completed", 20]),
+      ])
+      expect(code).toBe(exit)
+      expect(sleeps).toEqual([POLL_SECONDS])
+      expect(lines).toContain(`${later} ${BUILD}`)
+      expect(lines).not.toContain(`${old} ${BUILD}`)
+    },
+  )
+
+  test("a rerun of an older run counts as the newest, by its start time", async () => {
+    const { code, sleeps } = await wait([
+      pr(A),
+      runs(A, [BUILD, "completed", "failure", 3], ["test", "completed", "success", 4]),
+      workflows(
+        A,
+        ["auto-check-build", "in_progress", 10, "2026-11-14T07:50:00Z"],
+        ["auto-check-build", "completed", 20, "2026-11-14T07:00:00Z"],
+      ),
+      pr(A),
+      runs(A, [BUILD, "completed", "success", 9], ["test", "completed", "success", 4]),
+    ])
+    expect(code).toBe(0)
     expect(sleeps).toEqual([POLL_SECONDS])
   })
 
