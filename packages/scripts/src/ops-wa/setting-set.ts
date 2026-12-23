@@ -14,7 +14,7 @@ import {
   shownValue,
 } from "@packages/settings"
 
-import { valueOf } from "../playground/store"
+import { valueOf } from "../playground/value"
 import { keptMessage, wordHashes, wordKey } from "./alert-set"
 import { readOwn, writeOwn } from "./habits"
 import type { ownerSteps } from "./owner-run"

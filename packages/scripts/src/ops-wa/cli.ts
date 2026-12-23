@@ -40,6 +40,7 @@ import { life, type LinkSock, pairingCard, unguarded } from "./life"
 import { mediaDir, modelPath, stdoutRun, transcriber, within } from "./media"
 import { outboxDir } from "./outbound"
 import { ownerSteps } from "./owner-run"
+import { readPhoto } from "./photo"
 import { seedAlert } from "./seed"
 import { socketPath, serve } from "./server"
 import { applyOwnerSetting, ownerResets, ownerSettings } from "./setting-set"
@@ -202,6 +203,7 @@ const main = async () => {
     log: (line: string) => console.log(line),
     now: Date.now,
     owner,
+    photo: readPhoto,
     // the quiet window, read afresh for each send, so the owner's change reaches a running ops-wa
     quiet: async () => {
       const read = await readPolicy(data)
