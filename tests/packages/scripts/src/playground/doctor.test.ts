@@ -30,13 +30,14 @@ import {
   notNeeded,
   proxyCheck,
   registryJobsText,
+  TICK_JOBS,
   toolChecks,
   tunnelChecks,
   versionCheck,
 } from "../../../../../packages/scripts/src/playground/doctor"
 import { writeRoot } from "../../../../../packages/settings/src/folder"
 // registers the jobs.<name> settings policyJson resolves, as the store's writer has them
-import "../../../../../packages/settings/src/jobs"
+import { JOBS } from "../../../../../packages/settings/src/jobs"
 import { extensionsDir } from "../../../../../packages/settings/src/rendered"
 import { policyJson } from "../../../../../packages/settings/src/settings-folder"
 
@@ -334,6 +335,19 @@ describe("the jobs check on a machine with a store", () => {
     expect(jobChecks(registryJobsText("{}"), () => true)).toEqual([
       { detail: "every ops job is off", name: "jobs", status: "ok" },
     ])
+  })
+
+  test("a job ops-tick runs is checked for no label, though a stored row from before the fold still holds one", () => {
+    const stored = JSON.stringify({
+      values: { "jobs.opsFlow": { enabled: true, launchd: "com.playground.ops-flow" } },
+    })
+    expect(jobChecks(registryJobsText(stored), () => false, "darwin")).toEqual([
+      { detail: "every ops job is off", name: "jobs", status: "ok" },
+    ])
+    const ticks = Object.entries(JOBS)
+      .filter(([, job]) => job.tick)
+      .map(([name]) => name)
+    expect(TICK_JOBS).toEqual(ticks)
   })
 
   test("a launchd job its row turns on by enabled alone reads its label from the registry (PG-1196)", () => {
