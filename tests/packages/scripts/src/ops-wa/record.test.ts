@@ -30,7 +30,7 @@ const START = Date.parse("2026-11-18T03:00:00Z")
 const TEXT_SECRET = "a made-up sentence the log must never hold"
 type Mode = "works" | "throws" | "hangs" | "slow"
 
-// A sender and a bridge over a fake socket in a scratch folder, whose chat record writer is the test's: it keeps each line, throws, hangs or finishes late, as the mode says.
+// A sender and a bridge over a fake socket in a scratch folder, whose chat record writer is the test's: it keeps each line, throws, hangs or, when slow, finishes once release is called, as the mode says.
 const harness = async (mode: Mode = "works") => {
   const data = mkdtempSync(join(tmpdir(), "ops-wa-rec-"))
   dirs.push(data)
@@ -44,18 +44,13 @@ const harness = async (mode: Mode = "works") => {
   const logs: string[] = []
   const calls = { chat: 0 }
   const relayed: string[] = []
+  const late = Promise.withResolvers<void>()
   const chat = (line: ChatLine): Promise<void> => {
     calls.chat++
     if (mode === "throws")
       throw Object.assign(new Error(`could not write ${TEXT_SECRET}`), { code: "EIO" })
     if (mode === "hangs") return new Promise(() => {})
-    if (mode === "slow")
-      return new Promise((resolve) =>
-        setTimeout(() => {
-          lines.push(line)
-          resolve()
-        }, 30),
-      )
+    if (mode === "slow") return late.promise.then(() => void lines.push(line))
     lines.push(line)
     return Promise.resolve()
   }
@@ -88,6 +83,7 @@ const harness = async (mode: Mode = "works") => {
     lines,
     logs,
     relayed,
+    release: late.resolve,
     send,
     settle: watched.idle,
     data,
@@ -259,8 +255,12 @@ describe("what the owner sends is recorded after the owner gate", () => {
     const data = mkdtempSync(join(tmpdir(), "ops-wa-rec-"))
     dirs.push(data)
     const dir = join(data, "whatsapp")
-    const h = await harness()
-    const chat = (line: ChatLine) => writeChat(dir, line)
+    const writes: Promise<void>[] = []
+    const chat = (line: ChatLine) => {
+      const write = writeChat(dir, line)
+      writes.push(write)
+      return write
+    }
     const fake = fakeSocket()
     const watched = bridge({
       alert: async () => ALERT,
@@ -285,10 +285,10 @@ describe("what the owner sends is recorded after the owner gate", () => {
     fake.upsert([m])
     fake.upsert([m])
     await watched.idle()
-    await Bun.sleep(50)
+    await Promise.all(writes)
     const written = readFileSync(join(dir, "chat.jsonl"), "utf8").split("\n").filter(Boolean)
     expect(written).toHaveLength(1)
-    expect(h.lines).toEqual([])
+    expect(writes).toHaveLength(2)
   })
 
   test("the owner's receipts on what ops-wa sent are lines, and one on the alert number's message is none", async () => {
@@ -325,13 +325,11 @@ describe("a failed, hung or slow write never touches a message", () => {
 
   test("a write that hangs delays no send and no receive", async () => {
     const h = await harness("hangs")
-    const started = Date.now()
     expect(await h.send("hello", "reply", undefined, {})).toBe("sent")
     h.fake.upsert([
       { key: { fromMe: false, id: "in1", remoteJid: jid(OWNER) }, message: { conversation: "hi" } },
     ])
     await h.settle()
-    expect(Date.now() - started).toBeLessThan(1000)
     expect(h.fake.sent).toHaveLength(1)
     expect(h.calls.chat).toBe(2)
   })
@@ -359,7 +357,8 @@ describe("a failed, hung or slow write never touches a message", () => {
     const h = await harness("slow")
     await h.send("hello", "reply", undefined, {})
     expect(h.lines).toEqual([])
-    await Bun.sleep(80)
+    h.release()
+    await Bun.sleep(0)
     expect(h.lines).toHaveLength(1)
   })
 

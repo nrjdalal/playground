@@ -36,6 +36,7 @@ import {
   POLL_MAX,
   termsOf,
 } from "../../../../../packages/scripts/src/ops-wa/cards"
+import { writeChat } from "../../../../../packages/scripts/src/ops-wa/chat"
 import { keepPending, pendingOf } from "../../../../../packages/scripts/src/ops-wa/escalate"
 import { SEND, typingMs } from "../../../../../packages/scripts/src/ops-wa/habits"
 import { seedAlert } from "../../../../../packages/scripts/src/ops-wa/seed"
@@ -1370,7 +1371,12 @@ describe("a multiSelect ask on WhatsApp (PG-3177)", () => {
   test("a vote on the card's poll is one line of the chat record, with the rows it picks", async () => {
     const h = await withCards([ticks()])
     await vote(h, ["1. nudge Ana", "3. nudge Cy"])
-    await Bun.sleep(50)
+    // the record writes in order, so once this line is in, each one before it is too
+    await writeChat(
+      h.dir,
+      { at: new Date(START).toISOString(), from: "owner", id: "end", kind: "text", text: "end" },
+      START,
+    )
     const lines = readFileSync(join(h.dir, "chat.jsonl"), "utf8")
       .split("\n")
       .filter(Boolean)
@@ -2926,7 +2932,12 @@ describe("a message the owner sends while ops-wa is not connected (#4293)", () =
     await append(waited)
     await append(waited)
     await append({ ...waited, key: { ...waited.key, id: "late2", remoteJid: jid(ALERT) } })
-    await Bun.sleep(50)
+    // the record writes in order, so once this line is in, each one before it is too
+    await writeChat(
+      h.dir,
+      { at: new Date(START).toISOString(), from: "owner", id: "end", kind: "text", text: "end" },
+      START,
+    )
     const lines = readFileSync(join(h.dir, "chat.jsonl"), "utf8")
       .split("\n")
       .filter(Boolean)
