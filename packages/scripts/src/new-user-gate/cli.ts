@@ -1086,6 +1086,11 @@ const main = async (args: string[]) => {
     console.error(`gate: ${refusal}`)
     return 2
   }
+  // the box's stand-ins are checked through zsh (strayStandIns), so a machine without it stops before any wait, with no verdict
+  if (!Bun.which("zsh")) {
+    console.error("gate: needs zsh, which is not installed here; run it on a machine that has it")
+    return 2
+  }
   // a tag reads from origin, since a checkout can hold a stale local tag of the same name
   const tagged = run(["git", "ls-remote", "origin", `refs/tags/${sha}`, `refs/tags/${sha}^{}`], {
     cwd: REPO,
