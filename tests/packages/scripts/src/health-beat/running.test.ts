@@ -481,7 +481,7 @@ describe("fetchHealth", () => {
   test("no answer names the error", async () => {
     const gone = serve("")
     const url = `${gone.url}api/health`
-    gone.stop(true)
+    await gone.stop(true)
     const got = await fetchHealth(url)
     expect("reason" in got && got.reason.startsWith("/api/health did not answer: ")).toBe(true)
   })
