@@ -75,11 +75,11 @@ export type EndDeps = {
   unsaved: (target: Target) => Promise<string | null>
 }
 
-// The flag that ends a session, or null: checker-nothing ends a reviewer alone, which its worker resumes under the same name on its next push (rounds).
+// The flag that ends a session, or null: a checker checker-nothing ends is resumed by its worker under the same name on the next push (rounds).
 export function endsOn(row: Row): string | null {
   for (const why of row.why) {
     if (/^(?:checker-pr-done|checker-worker-gone|worker-prs-done)\b/.test(why)) return why
-    if (why.startsWith("checker-nothing") && row.kind === "reviewer") return why
+    if (why.startsWith("checker-nothing")) return why
   }
   return null
 }

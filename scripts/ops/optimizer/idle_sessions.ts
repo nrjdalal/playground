@@ -66,7 +66,7 @@ export type PrState = {
   ref?: string
   state: string
   updatedAt?: string
-  verdicts: { at: string; gate: GateName }[]
+  verdicts: { at: string; gate: GateName; pass?: boolean }[]
 }
 
 export type Row = {
@@ -336,11 +336,12 @@ export async function collect(input: CollectInput): Promise<Row[]> {
         decides.length > 0 &&
         decides.every((i) => {
           const s = states[i]
-          return (
-            !!s &&
-            (s.state !== "open" ||
-              s.verdicts.some((v) => v.gate === GATE_OF[kind] && s.head.startsWith(v.at)))
+          if (!s || s.state !== "open") return !!s
+          const last = s.verdicts.findLast(
+            (v) => v.gate === GATE_OF[kind] && s.head.startsWith(v.at),
           )
+          // a tester's FAIL keeps it for its lead's word, so a PASS alone ends it
+          return kind === "tester" ? last?.pass === true : !!last
         })
       )
         why.push("checker-nothing (head scored)")
@@ -515,7 +516,8 @@ export async function prStateLive(
     const trusted = comments?.length ? logins(m[1]!) : []
     for (const c of comments ?? [])
       if (trustedAuthor(trusted, c.user?.login))
-        for (const v of verdictsOf(c.body ?? "")) verdicts.push({ at: v.at, gate: v.gate })
+        for (const v of verdictsOf(c.body ?? ""))
+          verdicts.push({ at: v.at, gate: v.gate, pass: "pass" in v ? v.pass : undefined })
   }
   return remember({
     at: now,

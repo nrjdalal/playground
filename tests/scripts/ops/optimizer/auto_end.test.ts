@@ -220,7 +220,7 @@ describe("sweep: ops-tick ends what the detector flags", () => {
     expect(handed).toEqual([undefined])
   })
 
-  test("a reviewer idle 30+ minutes on a scored head ends with its resume named and its worktrees left for that resume; a tester does not", async () => {
+  test("a reviewer idle 30+ minutes on a scored head ends with its resume named and its worktrees left for that resume; a tester with no PASS does not", async () => {
     const scored: PrState = {
       head: "abc1234567",
       state: "open",
@@ -308,7 +308,7 @@ describe("sweep: ops-tick ends what the detector flags", () => {
       const passed: PrState = {
         ...scored,
         updatedAt: new Date(NOW * 1000).toISOString(),
-        verdicts: [{ at: "abc1234", gate: "tester" }],
+        verdicts: [{ at: "abc1234", gate: "tester", pass: true }],
       }
       expect(
         await ended({
