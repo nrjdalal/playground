@@ -51,7 +51,7 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { useHighlightedCode } from "@/hooks/use-highlighted-code"
-import { mentionHrefs, remarkMentions } from "@/lib/agent-label"
+import { remarkMentions } from "@/lib/agent-label"
 import { config } from "@/lib/config"
 import { remarkLineBreaks, viewWorker } from "@/lib/dashboard"
 import {
@@ -487,21 +487,15 @@ export function TranscriptMarkdown({
         : {},
     [card, children, idOf],
   )
-  const views = useMemo(
-    () => (mentions ? mentionHrefs(children, mentions) : {}),
-    [children, mentions],
-  )
   const plugins = useMemo(
     () => [
       ...REMARK_PLUGINS,
-      ...(Object.keys(views).length
-        ? [[remarkMentions, { hrefs: views }] satisfies [unknown, unknown]]
-        : []),
+      ...(mentions ? [[remarkMentions, { hrefs: mentions }] satisfies [unknown, unknown]] : []),
       ...(Object.keys(hrefs).length
         ? [[remarkInboxRefs, { hrefs }] satisfies [unknown, unknown]]
         : []),
     ],
-    [views, hrefs],
+    [mentions, hrefs],
   )
   const links = useMemo(() => {
     if (!card) return null

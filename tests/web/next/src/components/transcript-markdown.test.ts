@@ -176,6 +176,34 @@ describe("links", () => {
       expect(now).not.toContain("worker=s-old")
     })
 
+    test("a mention links however the markdown writes it, in emphasis, escaped or as an entity", () => {
+      const sessions = sessionsOf(
+        [
+          { name: "ops", sessionId: "s-1" },
+          { name: "a_b", sessionId: "s-2" },
+        ] as unknown as Parameters<typeof sessionsOf>[0],
+        null,
+      )
+      for (const [text, view] of [
+        ["ask @Ops now", "worker=s-1"],
+        ["_@ops_-owned", "worker=s-1"],
+        ["__@ops__-led", "worker=s-1"],
+        ["ask &#64;ops now", "worker=s-1"],
+        ["ask @a\\_b now", "worker=s-2"],
+      ] as const)
+        expect(
+          anchors(
+            renderToStaticMarkup(
+              createElement(
+                SessionsContext,
+                { value: sessions },
+                createElement(TranscriptMarkdown, {}, text),
+              ),
+            ),
+          ).join(""),
+        ).toContain(view)
+    })
+
     test("a mention that names no live agent stays words with no anchor", () => {
       const html = inDashboard("ask @nobody-here to look")
       expect(anchors(html)).toEqual([])

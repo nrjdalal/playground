@@ -195,29 +195,15 @@ export const withoutSenderName = (text: string, sender: string): string => {
 }
 
 // An @Name in a session's words, written as its label or its raw name in any case; its trailing hyphen is not part of it.
-const NAMED = /@([A-Za-z0-9][\w-]*[A-Za-z0-9]|[A-Za-z0-9])/g
-const MENTION = new RegExp(`(^|[^\\w@])${NAMED.source}`, "g")
+const MENTION = /(^|[^\w@])@([A-Za-z0-9][\w-]*[A-Za-z0-9]|[A-Za-z0-9])/g
 
-// Pure: the view each @Name in a session's markdown opens, as href gives it, keyed by the name as written, whatever stands before the @, since an underscore there may be emphasis; a name href gives none for is left out.
-export function mentionHrefs(
-  markdown: string,
-  href: (mention: string) => string | null,
-): Record<string, string> {
-  const hrefs: Record<string, string> = {}
-  for (const [, mention = ""] of markdown.matchAll(NAMED)) {
-    const url = href(mention)
-    if (url) hrefs[mention] = url
-  }
-  return hrefs
-}
-
-// A remark step that turns each @Name a session wrote into a link to that agent's view, as the sender label links, given as [remarkMentions, { hrefs }] since Streamdown keys its parser by a step's name and options: a name hrefs (mentionHrefs) does not hold stays as written, and so do code and the text of a link.
-export function remarkMentions({ hrefs }: { hrefs: Record<string, string> }) {
+// A remark step that turns each @Name a session wrote into a link to that agent's view, as the sender label links, given as [remarkMentions, { hrefs }] since Streamdown keys its parser by a step's name and options: hrefs holds each live agent's view by its name in lower case, a name it does not hold stays as written, and so do code and the text of a link.
+export function remarkMentions({ hrefs }: { hrefs: Readonly<Record<string, string>> }) {
   return (tree: MdNode) =>
     linkMatches(tree, MENTION, (match) => {
-      const name = match[2] ?? ""
+      const name = (match[2] ?? "").toLowerCase()
       const url = Object.hasOwn(hrefs, name) && hrefs[name]
-      return url ? { at: match.index + (match[1] ?? "").length, text: `@${name}`, url } : null
+      return url ? { at: match.index + (match[1] ?? "").length, text: `@${match[2]}`, url } : null
     })
 }
 

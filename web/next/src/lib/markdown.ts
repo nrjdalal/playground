@@ -127,17 +127,18 @@ export function codeLinkParts(
     .sort((a, b) => a.index - b.index)
   const parts: CodePart[] = []
   let last = 0
-  for (const [i, { own }] of (anchors.length ? anchors : [{ own: new Map() }]).entries()) {
-    const end = anchors[i + 1]?.index ?? line.length
-    const links = new Map([...flat, ...own])
+  // the next anchor that starts a part: one inside a text that linked starts none
+  const after = (i: number) => anchors.findIndex(({ index }, j) => j > i && index >= last)
+  for (let i = 0; i !== -1; i = after(i)) {
+    const links = new Map([...flat, ...(anchors[i]?.own ?? [])])
     const words = [...links.keys()].sort((a, b) => b.length - a.length).map(escaped)
     const word = new RegExp(
       `(?<![\\w#])(?:${[...words, "#i(\\d{1,9})"].join("|")})(?!\\w)|\u2B1B\uFE0F?`,
       "g",
     )
-    word.lastIndex = Math.max(last, i ? anchors[i]!.index : 0)
+    word.lastIndex = i ? anchors[i]!.index : 0
     for (const match of line.matchAll(word)) {
-      if (match.index >= end) break
+      if (match.index >= (anchors[after(i)]?.index ?? line.length)) break
       const text = match[0]
       const href = links.get(text)
       if (match.index > last) parts.push(line.slice(last, match.index))

@@ -312,6 +312,30 @@ describe("codeLinkParts", () => {
     ])
   })
 
+  test("an anchor inside a row's own linked title starts no part, so that row's links run on past it", () => {
+    const page = (row: string) => `https://example.com/${row}`
+    const scoped = new Map([
+      ["#101", new Map([["\u{1F7E8}", page("101")]])],
+      [
+        "#102",
+        new Map([
+          ["revert #101", page("revert")],
+          ["\u{1F7E8}", page("102")],
+        ]),
+      ],
+    ])
+    expect(codeLinkParts("#102 revert #101 \u{1F7E8} | #101 \u{1F7E8}", new Map(), scoped)).toEqual(
+      [
+        "#102 ",
+        { href: page("revert"), text: "revert #101" },
+        " ",
+        { href: page("102"), text: "\u{1F7E8}" },
+        " | #101 ",
+        { href: page("101"), text: "\u{1F7E8}" },
+      ],
+    )
+  })
+
   test("a text that belongs to one anchor stays plain in the other's part, a card-wide link and an Inbox ref link in both", () => {
     const scoped = new Map([
       ["#101", new Map([["fix the export", "https://example.com/101"]])],
