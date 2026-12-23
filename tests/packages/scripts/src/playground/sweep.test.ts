@@ -17,7 +17,7 @@ import {
   LIFT_GAP,
   LIFT_HOLD,
   LOAD_CAP,
-  readHold,
+  readHolds,
   readOpenPrs,
   runSweep,
   SWITCH_HOURS,
@@ -294,9 +294,9 @@ describe("playground sweep", () => {
     // a hold reader that answers from a table and records each hold it was asked for
     const holds = (states: Record<string, "closed" | "open" | null>) => {
       const asked: string[] = []
-      const read = async (hold: string) => {
-        asked.push(hold)
-        return states[hold] ?? null
+      const read = async (wanted: string[]) => {
+        asked.push(...wanted)
+        return Object.fromEntries(wanted.map((hold) => [hold, states[hold] ?? null]))
       }
       return { asked, read }
     }
@@ -358,27 +358,37 @@ describe("playground sweep", () => {
       expect(reader.asked).toEqual([])
     })
 
-    // a parked row's bare #<n> hold is the factory's whatever repo the row's PR is in
-    test("whose bare hold is on a row whose PR is in another repo, is still read in the factory's", async () => {
-      const dir = folder([
-        parked({
-          eta: "2026-10-23T13:00:00Z",
-          hold: "#12",
-          pr: "https://github.com/acme-labs/acme-app/pull/9",
-        }),
-      ])
-      const reader = holds({ "#12": "open" })
+    // a bare #<n> hold is read in the repo the row works in, else the factory's (#3352)
+    test.each([
+      ["pr", { pr: "https://github.com/acme-labs/acme-app/pull/9" }],
+      ["repo", { repo: "acme-labs/acme-app" }],
+    ])("whose bare hold is on a row whose %s names another repo is read there", async (_, row) => {
+      const dir = folder([parked({ eta: "2026-10-23T13:00:00Z", hold: "#12", ...row })])
+      const reader = holds({ "acme-labs/acme-app#12": "open" })
       expect(await runSweep("builder", dir, NOW, 4, reader.read)).toEqual(["quiet"])
-      expect(reader.asked).toEqual(["#12"])
+      expect(reader.asked).toEqual(["acme-labs/acme-app#12"])
+    })
+
+    test("whose Inbox hold is on a row with another repo's PR is asked for as written", async () => {
+      const pr = "https://github.com/acme-labs/acme-app/pull/9"
+      const dir = folder([parked({ eta: "2026-10-23T13:00:00Z", hold: "#i5", pr })])
+      const reader = holds({ "#i5": "open" })
+      expect(await runSweep("builder", dir, NOW, 4, reader.read)).toEqual(["quiet"])
+      expect(reader.asked).toEqual(["#i5"])
     })
 
     // a hold on another repo's issue or PR names its repo, so a number closed here does not close it (#3406)
     test("whose hold names another repo is read in that repo, open there prints no line", async () => {
       const dir = folder([parked({ eta: "2026-10-23T13:00:00Z", hold: "acme-labs/acme-app#12" })])
       const asked: string[] = []
-      const read = async (hold: string) => {
-        asked.push(hold)
-        return hold.startsWith("acme-labs/acme-app#") ? "open" : "closed"
+      const read = async (wanted: string[]) => {
+        asked.push(...wanted)
+        return Object.fromEntries(
+          wanted.map((hold) => [
+            hold,
+            hold.startsWith("acme-labs/acme-app#") ? ("open" as const) : ("closed" as const),
+          ]),
+        )
       }
       expect(await runSweep("builder", dir, NOW, 4, read)).toEqual(["quiet"])
       expect(asked).toEqual(["acme-labs/acme-app#12"])
@@ -514,15 +524,15 @@ describe("a gh that cannot read", () => {
     ])
     const asked: string[] = []
     let opened = 0
-    const hold = async (held: string) => (
-      asked.push(held),
+    const hold = async (wanted: string[]) => (
+      asked.push(...wanted),
       { unreachable: "gh hangs: keyring locked" }
     )
     const open = async () => (opened++, null)
     expect(await runSweep("builder", dir, NOW, 4, hold, open)).toEqual([
       "gh unreachable: gh hangs: keyring locked",
     ])
-    expect(asked).toEqual(["#12"])
+    expect(asked).toEqual(["#12", "#13"])
     expect(opened).toBe(0)
   })
 
@@ -549,7 +559,7 @@ describe("a gh that cannot read", () => {
     process.env.PATH = `${bin}:${process.env.PATH}`
     process.env.PLAYGROUND_DATA_DIR = dir
     try {
-      expect(await readHold(dir, "acme/archive")("#12")).toEqual({
+      expect(await readHolds(dir, "acme/archive")(["#12"])).toEqual({
         unreachable: "gh token invalid",
       })
       expect(await readOpenPrs("acme/archive")()).toEqual({ unreachable: "gh token invalid" })
@@ -562,23 +572,35 @@ describe("a gh that cannot read", () => {
   })
 })
 
-// a hold on another repo's issue or PR is read in the repo it names, a bare #<n> in the factory's (#3302, #3406)
-describe("readHold reads each hold in the repo it belongs to", () => {
-  test("a named hold reads the repo it names, a bare one the factory's", async () => {
+// one GraphQL query for each repo, a bare #<n> in the factory's (#3302, #3406, #3352)
+describe("readHolds reads each repo's holds in one call", () => {
+  test("two repos take two calls, and a number that is nothing reads null", async () => {
     const dir = folder()
     const bin = mkdtempSync(join(root, "bin-"))
     const calls = join(bin, "calls")
-    writeFileSync(join(bin, "gh"), `#!/bin/sh\necho "$@" >> "${calls}"\necho open\n`)
+    // gh exits 1 on a number that is no issue or PR, its data still on stdout
+    writeFileSync(
+      join(bin, "gh"),
+      `#!/bin/sh
+echo "$@" >> "${calls}"
+case "$*" in
+*acme-app*) echo '{"data":{"repository":{"h0":{"pull":"MERGED"}}}}' ;;
+*) echo '{"data":{"repository":{"h0":{"state":"OPEN"},"h1":{"state":"CLOSED"},"h2":null}}}'; exit 1 ;;
+esac
+`,
+    )
     chmodSync(join(bin, "gh"), 0o755)
     const saved = { data: process.env.PLAYGROUND_DATA_DIR, path: process.env.PATH }
     process.env.PATH = `${bin}:${process.env.PATH}`
     process.env.PLAYGROUND_DATA_DIR = dir
     try {
-      expect(await readHold(dir, "acme/archive")("acme-labs/acme-app#12")).toBe("open")
-      expect(await readHold(dir, "acme/archive")("#12")).toBe("open")
+      expect(
+        await readHolds(dir, "acme/archive")(["#12", "acme-labs/acme-app#12", "#13", "#14"]),
+      ).toEqual({ "#12": "open", "#13": "closed", "#14": null, "acme-labs/acme-app#12": "closed" })
       const logged = readFileSync(calls, "utf8").trim().split("\n")
-      expect(logged[0]).toBe("api repos/acme-labs/acme-app/issues/12 --jq .state")
-      expect(logged[1]).toBe("api repos/acme/archive/issues/12 --jq .state")
+      expect(logged).toHaveLength(2)
+      expect(logged[0]).toContain('owner: "acme", name: "archive"')
+      expect(logged[1]).toContain('owner: "acme-labs", name: "acme-app"')
     } finally {
       process.env.PATH = saved.path
       if (saved.data === undefined) delete process.env.PLAYGROUND_DATA_DIR
