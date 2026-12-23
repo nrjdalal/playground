@@ -109,6 +109,8 @@ Sessions run in bypass-permissions mode, yet some commands still prompt (`rm`, a
    and on 16 Nov a worktree's pre-commit build ran its old `node_modules` (a Next.js under an advisory canary had already moved past) until the install.
    A lead's instruction or a reviewer's brief leaves any raise of a ratchet, or bend of a check whose own rule says it never rises, to that rule's owner, asked on the PR or directly, before the code relies on it, and lists one as agreed only with the owner's words quoted (23 Oct: a raise a brief listed as agreed reached 5/5, and the code owner blocked it).
    A worker started `--in` another repository takes that folder's MCP tools, so its brief names the capability it needs (search Slack, read Datadog logs) and has the worker find the tool with its own `ToolSearch` (21 Oct: a brief named a Slack tool by the factory's own server, and the worker found it under its folder's server).
+   Playground's shared list of MCP servers is `~/.mcp.json`, for every Claude account.
+   A brief whose output goes through a tool (an MCP tool, a page or doc editor) names that tool, and the session's first step finds it with `ToolSearch` and reports to its lead at once when it is missing, before any other work.
    A worker briefs its checker by filling a template: it copies `~/.playground/handoffs/new-reviewer.md`, or `new-tester.md` for a Playground PR, to a file in its own scratchpad, `~/.playground/scratchpad/<session name>/`,
    since the linked template is the main checkout's file and `playground rm` refuses a file at the data folder's top, fills each slot and passes that file to spawn.sh as `<brief>` by its absolute path (`~/.playground/scratchpad/<session name>/<file>`), since a relative one reads from the main checkout,
    and its end moves that folder to the trash (End, below).
@@ -146,6 +148,8 @@ A reviewer's round sorts its findings into blocking, should-fix and nits; the wo
   A test red beside the others and green alone gets one issue in place of a second rerun, as code-review-loop's step 2 gives a `BATCH-RED`, opened by you when you see it first, else linked to your reviewer's; on a work-org PR, you send it to your lead, who sends it up the chain (**tickets**), and the lone run's output is that run's own console output.
   On a branch whose diff touches a hook bundle's input, make that merge from a clean tree with `bun run hooks:merge-canary` (`packages/scripts/src/hooks-merge-canary.ts`), then check `git status` is clean before you ask for the round, since a plain merge can join a bundle by text into a broken build.
   The script takes canary's side of each conflicted bundle in `scripts/hooks/bundled/` and rebuilds the bundles in a commit of their own (`scripts/hooks/README.md` holds it whole).
+  When `bun.lock` is the only conflict, take canary's lock (`git checkout origin/canary -- bun.lock`), run `bun install` through run-slot to make it again, stage it (`git add bun.lock`), and commit the merge.
+  Then check that `git diff <tree> HEAD -- . ':!bun.lock'` prints nothing, `<tree>` the first line of `git merge-tree --write-tree origin/canary <the head before the merge>`, and read `git diff origin/canary HEAD -- bun.lock`: it holds all that this branch's own `package.json` changes ask for and nothing else, and name that check in the next round's message.
 - Before each push, commit your edits and run `bun packages/scripts/src/touched-green.ts <your name>` in your worktree: it runs the whole list `extensions/core/skills/code-review-loop/scripts/state.ts touched-tests <worktree> origin/canary HEAD` prints, through run-slot, as the reviewer does, since it holds the tests that scan the repo,
   and for a docs-only head (Markdown and `.mdx` alone) only the tests on it that can read a doc, `readsDocs` in `packages/scripts/src/touched-green.ts`,
   which code-review-loop's **The touched tests** names in its fourth rule, beside the PR's own test files.
@@ -176,9 +180,11 @@ Build an extension item's test tree as copies from the rendered `~/.playground/o
 
 A handoff, for a respawn, a parked chore or a priority close, counts as written only once `TZ=UTC ls -l <path>` prints its file, and the report that names it quotes that line.
 A handoff names the session's open items, each PR with its head, its next step and its own transcript path, which `ls ~/.claude/projects/*/<id>.jsonl` prints, `<id>` the session id in `~/.playground/resume/<name>.sh`, so whoever picks the work up can read there a detail the handoff dropped.
+Before a handoff or a park, put each branch with commits no remote holds into a git bundle beside the handoff, one for each clone (`git -C <clone> bundle create <handoff path>.<clone folder's name>.bundle <branch> --not --remotes`, with a number after it where two folders share a name, naming every such branch of that clone), check each with `git -C <clone> bundle verify <bundle path>`,
+and name in the handoff each bundle path and each branch with its head.
 A frozen copy of a transcript, taken so a reader sees it as it stood, goes under the data folder's `scratch/<worker>/`, the folder of the session that takes it, and that same session removes it with `playground rm <path>`.
 A hook can refuse the write and leave nothing on disk, so a session whose write a hook refused answers the hook and retries the same write before it reports.
-Done when `TZ=UTC ls -l <path>` prints the file, `ls` prints the transcript path it names, and the report quotes the `ls -l` line.
+Done when `TZ=UTC ls -l <path>` prints the file, `ls` prints the transcript path it names, the report quotes the `ls -l` line, and each clone with unpushed commits has a bundle of its own in the handoff, and `git -C <clone> bundle verify <bundle path>` passes for each bundle, or the handoff says no branch holds unpushed commits.
 
 ## Rename
 
