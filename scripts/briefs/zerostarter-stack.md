@@ -18,9 +18,9 @@ Reference for a tester driving a ZeroStarter PR: how its stack starts on 127.0.0
 ## Check
 
 - Run `bun <main checkout>/packages/scripts/src/loopback-check.ts --state-dir <state-dir>` before every drive and after every restart, adding `--pid <n>` for an app started outside portless; on Linux it also reads `ss -ltnp` for every one of the stack's pids, and refuses, naming `ss`, when `ss` is missing and `lsof` printed nothing for one.
-- Sign the agent in by a form that POSTs to `<api>/api/agents/sign-in-as` from a page on the stack's web origin, then `wait --url "**/dashboard"`: the route answers with a 302, so a page `fetch()` does not sign in.
 - It prints the state folder it read and each listener of the stack's own processes, and signals none of them.
 - Exit 0: drive. Exit 1: stop the drive, and restart the named app on 127.0.0.1 until the check passes. Exit 2: the stack is not up.
+- Sign the agent in from a page on the stack's web origin: submit a form that POSTs to `<api>/api/agents/sign-in-as`, then `wait --url "**/dashboard"`, on a dev stack and a production build alike (a production stack on plain `http://localhost:<port>` needs no portless). A cross-origin `fetch()` POST fails on the route's 302, and a proxy on another port is no trusted origin.
 
 ## Stop
 
