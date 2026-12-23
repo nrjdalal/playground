@@ -597,7 +597,7 @@ describe("browserCheck", () => {
   const home = join(scratch, "browser-home")
   const chrome = linuxChromium(home)
   const config = agentBrowserConfig(home)
-  const why = `agent-browser 0.43.0 on Chrome for Testing 159.0.8154.112, from ${config}`
+  const why = `agent-browser 0.45.1 on Chrome for Testing 159.0.8154.112, from ${config}`
   const installFor = (h: string) =>
     `mkdir -p ${chromeDir(h)} && curl -fsSL https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/linux-arm64/chrome-linux-arm64.zip -o ${chromeDir(h)}/chrome.zip, then unzip -qo ${chromeDir(h)}/chrome.zip -d ${chromeDir(h)}`
   const installChromium = installFor(home)
@@ -608,7 +608,7 @@ describe("browserCheck", () => {
     const empty = join(scratch, "empty-home")
     const its = agentBrowserConfig(empty)
     expect(browserCheck(empty, () => false, runs)).toEqual({
-      detail: `fix: bun add -g agent-browser@0.43.0, then ${installFor(empty)}, then write ${its} as {"executablePath": "${linuxChromium(empty)}", "args": "--no-sandbox"} (agent-browser 0.43.0 on Chrome for Testing 159.0.8154.112, from ${its})`,
+      detail: `fix: bun add -g agent-browser@0.45.1, then ${installFor(empty)}, then write ${its} as {"executablePath": "${linuxChromium(empty)}", "args": "--no-sandbox"} (agent-browser 0.45.1 on Chrome for Testing 159.0.8154.112, from ${its})`,
       name: "test browser",
       status: "MISSING",
     })
