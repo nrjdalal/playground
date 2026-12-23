@@ -45,6 +45,17 @@ test("the sandbox reaches no WhatsApp client, no linked device's keys and no liv
   expect(files).toContain("packages/scripts/src/ops-wa/bridge.ts")
 })
 
+test("the sandbox loads on a machine with no git, as the API's Docker image has none", () => {
+  const home = mkdtempSync(join(tmpdir(), "ops-wa-sim-home-"))
+  dirs.push(home)
+  const sim = join(ROOT, "packages/scripts/src/ops-wa/sim.ts")
+  const { exitCode, stderr } = Bun.spawnSync(
+    [process.execPath, "--no-env-file", "-e", `await import(${JSON.stringify(sim)})`],
+    { env: { HOME: home, PATH: home }, stderr: "pipe" },
+  )
+  expect({ exitCode, stderr: stderr.toString() }).toEqual({ exitCode: 0, stderr: "" })
+})
+
 describe("a fresh deck", () => {
   test("holds one card of each shape, each decision pinned, and the live status names the card that stays in the Inbox", async () => {
     const { polls, sim, text } = await open()
