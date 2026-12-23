@@ -93,7 +93,7 @@ If an update stops partway, after your checkout has moved (a crash, a closed ter
 
 ## Stop herdr: `playground herdr stop`
 
-`playground herdr stop` stops every herdr server Playground started, each through its own socket in `~/.playground/herdr`, and no other herdr on your Mac. Every session running in them ends with it. It prints `ops-herdr: stopped <server>` for each one, or that none was running. The next `playground`, or **Start** in the Dashboard, starts them again; when the ops-herdr background job is turned on, it does so within a minute.
+`playground herdr stop` stops every herdr server Playground started, each through its own socket in `~/.playground/herdr`, and no other herdr on your machine. Every session running in them ends with it. It prints `ops-herdr: stopped <server>` for each one, or that none was running. The next `playground`, or **Start** in the Dashboard, starts them again; when the ops-herdr background job is turned on, it does so within a minute.
 
 ## Put herdr back: `playground herdr pin`
 
@@ -260,7 +260,7 @@ A remote-tracking ref is only the remote's last fetch, so every path that asks w
 Here a branch counts only when its live sha is HEAD or has HEAD as an ancestor.
 The run then prints `<path>'s commits are all on <remote>/<branch>, which the remote still holds, so no work is lost`, and a branch the remote has deleted or moved since, a remote that cannot be read, or a commit past the pushed branch keeps the refusal.
 Another repo's worktree for which `gh` answers that its branch has no pull request, and whose only unlanded work is commits, takes no `--discard`: `archiveUnlanded` (`packages/safe-delete/src/index.ts`) first archives the commits no remote holds now, as `unpushed` reads them (above), by `git format-patch`, into the data folder's `scratchpad/archive/<repo>/<worktree>-<HEAD sha7>/`, reading a folder already there as it is, and lets the move go only when the archive holds a patch for each of those commits, by each patch's `From` line; a patch for another commit, left by an earlier run before a remote took that commit, does not count against it.
-A read `gh` cannot make, two pull requests answering, or one that is not the worktree's own keeps the refusal as it reads for any worktree, and a failed write, a short archive or a merge commit, which `git format-patch` skips, keeps it too, naming why; so does a remote `unpushed` cannot read, which leaves no tip to archive past, so the run writes no patch and names that remote (`its remote origin could not be read, so its work stays until it answers`), while `--discard` still takes the tree through its one bundle; the main checkout's worktrees never take this route, and the archive stays in the data folder on this Mac, where `git am` replays it.
+A read `gh` cannot make, two pull requests answering, or one that is not the worktree's own keeps the refusal as it reads for any worktree, and a failed write, a short archive or a merge commit, which `git format-patch` skips, keeps it too, naming why; so does a remote `unpushed` cannot read, which leaves no tip to archive past, so the run writes no patch and names that remote (`its remote origin could not be read, so its work stays until it answers`), while `--discard` still takes the tree through its one bundle; the main checkout's worktrees never take this route, and the archive stays in the data folder on this machine, where `git am` replays it.
 `--discard` lets the uncommitted changes and the unlanded work go, and both refusals name it; it never passes a holder, a clone, a link or a process.
 `--discard` asks no decision, of a session or a terminal alike: right before the move it writes the commits no remote holds now, as `unpushed` reads them (above), into a git bundle beside the move in the trash, `<worktree>.bundle` with `<worktree>.shas` (each sha and ref) in the move's `<UTC-ts>-<session>` folder, and a bundle it cannot write keeps the worktree.
 The bundle is never pushed, since the repo is public and unpushed work has been through none of the leak checks; the move line names it with `git -C <repo> fetch <bundle> HEAD`, which brings those commits back, and the trash purge takes it with its folder.
@@ -331,17 +331,17 @@ On Linux, which has no Keychain, each item is a file only you can read under `se
 
 ## Yard: `playground yard`
 
-`playground yard` reaches Yard, the hosted Playground's channels and DMs, from this Mac, with the address in `YARD_API_URL` and its approve pages at `YARD_WEB_URL`, read from your environment or the live dashboard checkout's `.env`.
+`playground yard` reaches Yard, the hosted Playground's channels and DMs, from this machine, with the address in `YARD_API_URL` and its approve pages at `YARD_WEB_URL`, read from your environment or the live dashboard checkout's `.env`.
 `playground yard login` asks for a Yard token (`yard_...`), with no echo, checks it with Yard and keeps it in the Keychain under `playground-yard`, where the local Dashboard reads it too; `playground yard logout` removes it.
-Make the token on Yard's Account page with its Relay switch on (`yard_relay_...`) to post from this Mac and let you read this Dashboard on Yard; with the switch off, the token only reads.
+Make the token on Yard's Account page with its Relay switch on (`yard_relay_...`) to post from this machine and let you read this Dashboard on Yard; with the switch off, the token only reads.
 Once a day the Dashboard swaps that token for a fresh one of the same kind by itself, so you never make a new one: the old one stops working at the swap, and the Account page keeps the same token name.
 `playground yard channels` lists your channels and DMs with their unread and mention counts.
 `playground yard read <channel>` prints a channel's last 50 messages, oldest first, by `#name`, a DM's `@login` or an id, and leaves your unread counts as they are.
-`playground yard post <channel> <text> [--kind <kind>]` posts as this Mac; a post Yard holds for your approval prints its approve page, and its card reaches your [Inbox](/docs/inbox) within a minute.
+`playground yard post <channel> <text> [--kind <kind>]` posts as this machine; a post Yard holds for your approval prints its approve page, and its card reaches your [Inbox](/docs/inbox) within a minute.
 `playground yard bot add <name>` makes a bot on Yard, `<name>[bot]`, with its own DM with you and its own token, which goes straight into the Keychain item `playground-yard-bot-<name>` and never shows; it prints the item's name and the DM's id, and a reveal card in your [Inbox](/docs/inbox) copies the token for you to paste into the bot.
 The bot's token reads and posts only in that DM; hand the bot [Connect a bot](/docs/yard-bot), which says how.
-`playground yard bot add <name> --log` also lets the bot read your dispatcher's log through this Mac once you turn on the switch beside it on Yard's Account page, with every secret hidden first and each read noted in its DM; that switch, from your signed-in browser alone, turns it off or on again.
-`playground yard bot revoke <name>` revokes it, stops this Mac answering its reads of the log and deletes its Keychain item; Revoke beside it on Yard's Account page revokes it on Yard alone, so run the command after it to delete the item and take the bot off this Mac's list of log readers too.
+`playground yard bot add <name> --log` also lets the bot read your dispatcher's log through this machine once you turn on the switch beside it on Yard's Account page, with every secret hidden first and each read noted in its DM; that switch, from your signed-in browser alone, turns it off or on again.
+`playground yard bot revoke <name>` revokes it, stops this machine answering its reads of the log and deletes its Keychain item; Revoke beside it on Yard's Account page revokes it on Yard alone, so run the command after it to delete the item and take the bot off this machine's list of log readers too.
 
 ## Skill sets: `playground orgs`
 
