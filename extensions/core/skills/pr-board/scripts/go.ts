@@ -28,12 +28,12 @@ if (import.meta.main) {
     process.exit(1)
   }
   const bad = notGreenIn(await Bun.stdin.text())
-  const drafted = !draftClear(flags.includes("--draft"), flags.includes("--manual"))
-  const clear = mergeClear(merge, bad) && !drafted
+  const heldDraft = !draftClear(flags.includes("--draft"), flags.includes("--manual"))
+  const clear = mergeClear(merge, bad) && !heldDraft
   console.log(
     clear
       ? `clear: ${merge}`
-      : `blocked: ${merge}${bad.length ? `, not green: ${bad.join(", ")}` : ""}${drafted ? ", a draft outside prBoard.manual" : ""}`,
+      : `blocked: ${merge}${bad.length ? `, not green: ${bad.join(", ")}` : ""}${heldDraft ? ", a draft outside prBoard.manual" : ""}`,
   )
   process.exit(clear ? 0 : 1)
 }
