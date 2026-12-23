@@ -97,6 +97,8 @@ const randomSuffix = (): string => {
 export const isNamedContainer = (base: string, container: string): boolean =>
   container.startsWith(`${base}-`) && /^[0-9a-zA-Z]{4}$/.test(container.slice(base.length + 1))
 
+const COMPUTER = process.platform === "darwin" ? "Mac" : "computer"
+
 // Pure: the checkout's own database a move that did not finish left behind, stopped under its name or moved aside as <name>-old, which a move asked with none running must bring back rather than start an empty one beside.
 export const leftoverOf = (base: string, listed: { name: string; state: string }[]) =>
   listed.find((c) => c.state !== "running" && isNamedContainer(base, c.name))?.name ??
@@ -107,7 +109,7 @@ export const leftoverHeld = (leftover: string): string => {
   const back = leftover.endsWith("-old")
     ? `docker rename ${leftover} ${leftover.slice(0, -4)} && docker start ${leftover.slice(0, -4)}`
     : `docker start ${leftover}`
-  return `${leftover} holds this checkout's database but is not running, so setup starts no empty one beside it: bring it back with: ${back}, then click Move the database onto this Mac alone again`
+  return `${leftover} holds this checkout's database but is not running, so setup starts no empty one beside it: bring it back with: ${back}, then click Move the database onto this ${COMPUTER} alone again`
 }
 
 // Pure: the host port `docker port <name>` prints as `5432/tcp -> 127.0.0.1:<port>`, or null when it prints none.
@@ -219,7 +221,7 @@ export async function startLocal({
   }
   // the click that answers the guard's exposed refusal moves the reused container onto 127.0.0.1 alone, on the same port and with its data
   if (move && running) {
-    onStep("Moving Postgres onto this Mac alone")
+    onStep(`Moving Postgres onto this ${COMPUTER} alone`)
     for (const line of await moveTo(container, port, docker, wait)) onStep(line)
   }
   const url = urlFor(port, password)
@@ -242,7 +244,7 @@ export async function startLocal({
   if (!ready) {
     throw new SetupError(`Postgres in ${container} did not start in ${READY_TRIES} seconds`)
   }
-  onStep("Checking the database is on this Mac")
+  onStep(`Checking the database is on this ${COMPUTER}`)
   await prove(url)
   onStep("Creating the tables")
   await migrateTo(url)

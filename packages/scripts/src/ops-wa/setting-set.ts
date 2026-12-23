@@ -225,7 +225,7 @@ const stillWaits = (open: Kept) =>
 const refuseChannelKey = (name: string) => {
   if (CHANNEL_KEYS.has(name))
     throw new Error(
-      `${name} names the WhatsApp that proves the owner, so set ${name} on this Mac by the Inbox card or your own terminal`,
+      `${name} names the WhatsApp that proves the owner, so set ${name} on this ${process.platform === "darwin" ? "Mac" : "computer"} by the Inbox card or your own terminal`,
     )
 }
 

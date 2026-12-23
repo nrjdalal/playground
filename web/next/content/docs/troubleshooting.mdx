@@ -16,7 +16,7 @@ After each fix, run `playground` again: it starts what is down.
 ## Docker is not running
 
 The Dashboard keeps its data in a Postgres container on your machine, so it starts only while Docker (or OrbStack) runs.
-On a first run, **Start a local container** on the Database row of **Let's check this Mac** makes that container, listening on 127.0.0.1 alone with a random password ([Install](/docs/install#the-dashboards-database)).
+On a first run, **Start a local container** on the Database row of **Let's check this Mac** (**Let's check this computer** on Linux) makes that container, listening on 127.0.0.1 alone with a random password ([Install](/docs/install#the-dashboards-database)).
 
 - **Docker is not running** on the Database row: start Docker or OrbStack, then click **Start a local container** again.
 - **`<.env path>` already names a database (POSTGRES_URL)** on the Database row: `.env` already holds a database address, which setup never overwrites.
@@ -24,14 +24,14 @@ On a first run, **Start a local container** on the Database row of **Let's check
 - **`docker run <container> failed`** on the Database row: Docker could not start the container, and the row shows what it printed.
   Fix what it names, then click **Start a local container** again.
 - **`<container> publishes port <port> beyond loopback`**: the database was made before it listened on 127.0.0.1 alone, so other devices on your network can reach it, and the Dashboard refuses to write to it.
-  On the Database row, click **Move the database onto this Mac alone**; otherwise `playground update` moves it as the Dashboard rolls.
+  On the Database row, click **Move the database onto this Mac alone** (**this computer** on Linux); otherwise `playground update` moves it as the Dashboard rolls.
   Before it moves, it saves a backup of the database in the data folder (`~/.playground`, or the one `PLAYGROUND_DATA_DIR` names) as `pg_dump_<UTC time>.dump`, readable by you alone.
   It then restores that backup into a temporary container to check that it works, and removes that container.
   When the backup or the check fails, or the disk has too little room for the check, nothing moves, the database keeps running, and the move names why.
   The move keeps its data and leaves the old container stopped as `<container>-old`; once the Dashboard shows your sessions, remove that one with `docker rm -v <container>-old`.
   A failed move starts the old container again as it was and names why.
 - **`<container>` holds this checkout's database but is not running** on the Database row: a move that did not finish left the database stopped, or set aside as `<container>-old`, so setup starts no empty database in its place.
-  Run the line the row names, `docker start <container>`, or `docker rename <container>-old <container> && docker start <container>`, then click **Move the database onto this Mac alone** again, which moves it with its data.
+  Run the line the row names, `docker start <container>`, or `docker rename <container>-old <container> && docker start <container>`, then click **Move the database onto this Mac alone** (**this computer** on Linux) again, which moves it with its data.
 - **Postgres in `<container>` did not start in 30 seconds** on the Database row: the container started, but its database did not answer.
   Click **Start a local container** again, which reuses that container; if it fails again, remove it with `docker rm -f -v <container>`, which deletes its data.
 - **`docker ps failed`** or **`docker inspect failed`**: Docker is not answering.
@@ -76,7 +76,7 @@ On Linux, portless's proxy serves the Dashboard under its own certificate, `ca.p
 - **`Port <number> is already in use`** in the log: another program holds the port every local Playground address goes through.
   Run `lsof -ti tcp:<number>`, with the number from that line, to see which process holds it.
   If it is an older Playground proxy, stop it with `bunx portless proxy stop -p <number>`, the same number; that stops every Playground stack on this machine until it starts again.
-- **`portless's proxy is not running on port 443, which needs your Mac's password, so it runs on 1355`** when you run `bun run dev`: this machine has no Playground proxy on 443 yet, so the Dashboard's address carries `:1355` for now.
+- **`portless's proxy is not running on port 443, which needs your Mac's password, so it runs on 1355`** (your computer's password on Linux) when you run `bun run dev`: this machine has no Playground proxy on 443 yet, so the Dashboard's address carries `:1355` for now.
   In Settings' **Things to fix**, **Set up the web address** sets it up on 443 and asks for your machine's password in its own window; the Dashboard keeps running on 1355 and moves to 443 the next time it starts.
   When the line goes on to say your browser warns that the certificate is not trusted, the 1355 address uses a certificate your machine does not trust yet: accept the warning once on the Dashboard's address and once on its API's (`api.` in front), then click **Set up the web address**; the next start on 443 shows no warning.
 - **`portless's proxy is not running, and starting it on port 443 needs sudo`** when you run `bun run dev`: the proxy would not start on 1355 either, and the line ends with portless's reason.
