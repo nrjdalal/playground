@@ -51,6 +51,8 @@ type Box = {
   memory: number[]
   // a port's whole /metrics pages, read before busy when set
   pages?: Record<number, string[]>
+  // what docker update answers when it fails
+  restartFails?: string
   serves: Record<string, string>
 }
 
@@ -118,6 +120,12 @@ const stub = (box: Box, data: string, overrides: Partial<ModelDeps> = {}) => {
         return box.containers.delete(found[1]!)
           ? { code: 0, out: `${found[1]}\n` }
           : { code: 1, out: "Error: No such container" }
+      }
+      if ((found = /^docker update --restart unless-stopped (\S+)$/.exec(command))) {
+        steps.push(`restart ${found[1]}`)
+        return box.restartFails
+          ? { code: 1, out: `${box.restartFails}\n` }
+          : { code: 0, out: `${found[1]}\n` }
       }
       if (command === "cat /proc/meminfo") {
         steps.push("memory")
@@ -224,6 +232,7 @@ describe("playground model use (PG-2543)", () => {
       "memory",
       "serve m-model as local-vllm-m-model on 8000 at 0.75 for 13",
       "inspect local-vllm-m-model",
+      "restart local-vllm-m-model",
       "memory",
       "health 8000",
       "memory",
@@ -257,6 +266,7 @@ describe("playground model use (PG-2543)", () => {
       "memory",
       "serve k-model as local-vllm-k-model on 8000 at 0.7 for 70",
       "inspect local-vllm-k-model",
+      "restart local-vllm-k-model",
       "memory",
       "health 8000",
     ])
@@ -286,6 +296,7 @@ describe("playground model use (PG-2543)", () => {
       "memory",
       "serve m-model as local-vllm-m-model on 8001 at 0.7 for 8",
       "inspect local-vllm-m-model",
+      "restart local-vllm-m-model",
       "memory",
       "health 8001",
     ])
@@ -377,6 +388,7 @@ describe("playground model use (PG-2543)", () => {
       "memory",
       "serve m-model as local-vllm-m-model on 8000 at 0.75 for 13",
       "inspect local-vllm-m-model",
+      "restart local-vllm-m-model",
       "memory",
       "stop local-vllm-m-model",
     ])
@@ -505,27 +517,63 @@ describe("playground model use (PG-2543)", () => {
     expect((await useModel("k-model", failing.deps)).code).toBe(0)
   })
 
-  test("the keep beat starts the kept model when nothing serves, and says a repeated refusal once", async () => {
+  test.each([
+    ["here", HERE],
+    ["on the peer", PEER],
+  ])("PG-3784 a start %s sets its container to come back after a reboot", async (_, machine) => {
+    const { calls, deps } = stub(box(), scratch(), { machine })
+    expect((await useModel("k-model", deps)).code).toBe(0)
+    expect(calls).toContainEqual(
+      commandArgv(machine, deps.key, "docker update --restart unless-stopped local-vllm-k-model"),
+    )
+  })
+
+  test("PG-3784 a restart policy that does not take is named in the start's line, and the server keeps running", async () => {
     const data = scratch()
-    const { deps } = stub(box({ memory: [10] }), data, { machine: HERE })
+    const { deps, steps } = stub(box({ restartFails: "Restart policy cannot be updated" }), data)
+    const started = await useModel("k-model", deps)
+    expect(started).toMatchObject({ code: 0, started: true })
+    expect(started.line).toEndWith(
+      "; docker update --restart unless-stopped local-vllm-k-model failed, so a reboot leaves it down: Restart policy cannot be updated",
+    )
+    expect(steps).not.toContain("stop local-vllm-k-model")
+    expect(Object.keys(await modelServers(data, PEER.name))).toEqual(["k-model"])
+  })
+
+  test("the keep beat starts the kept model when nothing serves, and says a repeated refusal again only 6 hours after it was last sent (PG-3784)", async () => {
+    const data = scratch()
+    const { advance, deps } = stub(box({ memory: [10] }), data, { machine: HERE })
     const refused =
       "spark-here has 10 GiB free; above its 19.5 GiB reserve that leaves 0 GiB, a share of 0, which holds no 65536-token session of k-model, so nothing started"
     expect(await keepUp(deps)).toBe(refused)
+    advance(5 * 60_000)
     expect(await keepUp(deps)).toBeNull()
-    expect((await machineState(data, HERE.name)).refused).toBe(refused)
+    advance(6 * 3_600_000 - 5 * 60_000 - 1)
+    expect(await keepUp(deps)).toBeNull()
+    advance(1)
+    expect(await keepUp(deps)).toBe(refused)
+    advance(5 * 60_000)
+    expect(await keepUp(deps)).toBeNull()
+    expect((await machineState(data, HERE.name)).refused).toEqual({
+      at: "2026-11-17T12:00:00.000Z",
+      line: refused,
+    })
   })
 
-  test("an entry the keep beat skips is no model asked for: the kept model starts, and ops hears of the entry once", async () => {
+  test("an entry the keep beat skips is no model asked for: the kept model starts, and ops hears of the entry once in 6 hours", async () => {
     const data = scratch()
     const odd = { ...kServer, container: "local-vllm-m-model", port: "8000;true" }
     await writeMachineState(data, PEER.name, {
       servers: { "m-model": odd as unknown as typeof kServer },
     })
-    const { calls, deps, steps } = stub(box(), data)
+    const { advance, calls, deps, steps } = stub(box(), data)
     const skipped = `the state file's entry for m-model on spark-test (container local-vllm-m-model, port 8000;true) is not one playground model use starts, so the keep beat skips it: fix or remove it in ${statePath(data)}`
     const first = await keepUp(deps)
     expect(first).toStartWith(`${skipped}; `)
     expect(steps).toContain("serve k-model as local-vllm-k-model on 8000 at 0.7 for 70")
+    expect(await keepUp(deps)).toBeNull()
+    advance(6 * 3_600_000)
+    expect(await keepUp(deps)).toBe(skipped)
     expect(await keepUp(deps)).toBeNull()
     expect(calls.some((argv) => argv.at(-1)!.includes("8000;true"))).toBe(false)
     // once the entry is fixed and broken again, ops hears of it again
@@ -582,6 +630,7 @@ describe("playground model use (PG-2543)", () => {
       "memory",
       "serve k-model as local-vllm-k-model on 8000 at 0.33 for 14",
       "inspect local-vllm-k-model",
+      "restart local-vllm-k-model",
       "memory",
       "health 8000",
     ])

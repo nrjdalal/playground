@@ -649,7 +649,7 @@ describe("restore resumes the herdr sessions its resume files list", () => {
     ["a name", ["worker-a"]],
     ["--harness", ["--harness", "codex"]],
     ["--priority", ["--priority"]],
-    ["--server (#3904)", ["--server", "18001"]],
+    ["--server (#3894)", ["--server", "18001"]],
   ])("it takes no other words: %s", async (_, words) => {
     const r = await spawn(["restore", ...words], [], {})
     expect(r.code).toBe(2)
@@ -889,7 +889,7 @@ describe("close ends a herdr session by closing the pane it opened (#994)", () =
     ["a size", ["close", "worker-x", "--size", "small"]],
     ["--harness", ["close", "worker-x", "--harness", "codex"]],
     ["--priority", ["close", "worker-x", "--priority"]],
-    ["--server (#3904)", ["close", "worker-x", "--server", "18001"]],
+    ["--server (#3894)", ["close", "worker-x", "--server", "18001"]],
   ])("it takes a session's name and its session id alone, so %s is usage", async (_, args) => {
     const r = await spawn(args, [], {}, undefined, undefined, opened())
     expect(r.code).toBe(2)

@@ -1104,7 +1104,7 @@ describe("a stuck or quiet session (PG-2184)", () => {
   })
 })
 
-// #3904: a session on the peer's model through the tunnel reads busy on its own port's /metrics, never this machine's
+// #3894: a session on the peer's model through the tunnel reads busy on its own port's /metrics, never this machine's
 describe("localBusyOn", () => {
   const BUSY = "vllm:num_requests_running 1\n"
   const asked = (busyAt: string | undefined) => {

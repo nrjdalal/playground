@@ -1,9 +1,13 @@
-import { afterEach, describe, expect, spyOn, test } from "bun:test"
+import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from "bun:test"
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { peerEnvPath, readModelMetrics } from "../../../../../packages/scripts/src/local-model/live"
+import {
+  keepBeat,
+  peerEnvPath,
+  readModelMetrics,
+} from "../../../../../packages/scripts/src/local-model/live"
 import { statePath, thisMachine } from "../../../../../packages/scripts/src/local-model/state"
 
 describe("the .env that names the peers (PG-2543)", () => {
@@ -61,5 +65,124 @@ describe("this machine's /metrics, read with no url", () => {
     } finally {
       fetched.mockRestore()
     }
+  })
+})
+
+// docker and curl are stubs on the PATH, so no row reaches a real container or server; hereModel is unset, as on a machine whose engine was started by hand
+describe("PG-3784 the keep beat reports this machine's engine when it is down", () => {
+  const kept = process.env.PATH
+  const start = Date.parse("2026-11-23T02:15:00.000Z")
+  let bin = ""
+  let data = ""
+  beforeEach(() => {
+    bin = mkdtempSync(join(tmpdir(), "keep-beat-bin-"))
+    data = mkdtempSync(join(tmpdir(), "keep-beat-"))
+    process.env.PATH = `${bin}:${kept}`
+  })
+  afterEach(() => {
+    process.env.PATH = kept
+    setSystemTime()
+  })
+
+  const stub = (name: string, body: string) =>
+    writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 })
+  const machine = (containers: string[], health: string) => {
+    stub(
+      "docker",
+      `case "$1" in
+ps) printf '%s\\n' ${containers.join(" ")} ;;
+inspect) shift 3; for each; do echo "/$each exited with code 255"; done ;;
+*) exit 9 ;;
+esac`,
+    )
+    stub("curl", `echo "$*" >> ${bin}/asked; printf ${health}`)
+  }
+  const beat = (minutes: number) => {
+    setSystemTime(new Date(start + minutes * 60_000))
+    return Array.fromAsync(keepBeat(data))
+  }
+  const down = (container: string, port = 8000) =>
+    `the local model on ${thisMachine()} does not answer at http://127.0.0.1:${port}: ${container} exited with code 255`
+  const back = `the local model on ${thisMachine()} answers again at http://127.0.0.1:8000`
+
+  test.each(["local-vllm", "local-vllm-k-model"])(
+    "%s: one line on the second beat, again 6 hours after it, and one when it is back",
+    async (container) => {
+      machine(["trial-vllm", container], "000")
+      expect(await beat(0)).toEqual([])
+      expect(await beat(5)).toEqual([down(container)])
+      expect(await beat(10)).toEqual([])
+      expect(await beat(364)).toEqual([])
+      expect(await beat(365)).toEqual([down(container)])
+      machine([container], "200")
+      expect(await beat(370)).toEqual([back])
+      expect(await beat(375)).toEqual([])
+      machine([container], "000")
+      expect(await beat(380)).toEqual([])
+      expect(await beat(385)).toEqual([down(container)])
+    },
+  )
+
+  test("one missed beat says nothing, then or once it answers", async () => {
+    machine(["local-vllm"], "000")
+    expect(await beat(0)).toEqual([])
+    machine(["local-vllm"], "200")
+    expect(await beat(5)).toEqual([])
+    machine(["local-vllm"], "000")
+    expect(await beat(10)).toEqual([])
+  })
+
+  test("a machine with no such container stays quiet and is asked nothing", async () => {
+    machine(["trial-vllm", "my-local-vllm"], "000")
+    for (const minutes of [0, 5, 10]) expect(await beat(minutes)).toEqual([])
+    expect(await Bun.file(join(bin, "asked")).exists()).toBe(false)
+    expect(await Bun.file(statePath(data)).exists()).toBe(false)
+  })
+
+  test("a down engine whose container is then removed goes quiet, with no line that it is back", async () => {
+    machine(["local-vllm"], "000")
+    await beat(0)
+    expect(await beat(5)).toEqual([down("local-vllm")])
+    machine([], "000")
+    expect(await beat(10)).toEqual([])
+    expect(await beat(365)).toEqual([])
+  })
+
+  test("the address is the one this machine's state names, and a server still loading is not down", async () => {
+    mkdirSync(join(data, "models"))
+    const server = {
+      busyAt: "",
+      container: "",
+      maxSessions: 6,
+      port: 8001,
+      share: 0,
+      startedAt: new Date(start).toISOString(),
+    }
+    writeFileSync(
+      statePath(data),
+      JSON.stringify({ machines: { [thisMachine()]: { servers: { k: server } } } }),
+    )
+    machine(["local-vllm"], "000")
+    for (const minutes of [0, 5, 10, 15]) expect(await beat(minutes)).toEqual([])
+    expect(await beat(20)).toEqual([down("local-vllm", 8001)])
+  })
+
+  test("a line is out before the peer's part fails", async () => {
+    mkdirSync(join(data, "extensions"))
+    writeFileSync(
+      join(data, "extensions", "policy.json"),
+      JSON.stringify({
+        values: { "localModels.machine": "no-such-peer", "localModels.peerModel": "m" },
+      }),
+    )
+    machine(["local-vllm"], "000")
+    const lines: string[] = []
+    const run = async (minutes: number) => {
+      setSystemTime(new Date(start + minutes * 60_000))
+      for await (const line of keepBeat(data)) lines.push(line)
+    }
+    await expect(run(0)).rejects.toThrow()
+    await expect(run(5)).rejects.toThrow()
+    expect(lines).toEqual([down("local-vllm")])
   })
 })

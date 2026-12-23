@@ -300,11 +300,13 @@ describe("a session's account, for the capped account line and the dialog's room
     for (const [name, pin] of [
       ["here", "claude-code local"],
       ["tunnel", "claude-code local 18001"],
+      ["odd", "claude-code local port"],
       ["on-glm", "claude-code glm"],
     ])
       write(join(config, "playground", "backends", name!), `${pin}\n`)
     expect(await call(config, "is_local", "here")).toBe(true)
     expect(await call(config, "is_local", "tunnel")).toBe(true)
+    expect(await call(config, "is_local", "odd")).toBe(false)
     expect(await call(config, "is_local", "on-glm")).toBe(false)
     expect(await call(config, "is_local", "unpinned")).toBe(false)
   })

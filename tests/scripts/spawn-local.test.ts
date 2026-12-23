@@ -596,6 +596,30 @@ describe("--server picks the local model a local session runs on", () => {
     expect(pinOf(r, "t4n7vx-worker")).toBe(`claude-code local ${TUNNEL}\n`)
   })
 
+  test.each([
+    [
+      "a pin whose port is no number (#3938)",
+      "claude-code local port",
+      [],
+      "the backend pin for t4n7vx-worker reads claude-code local port, whose port is no number",
+    ],
+    [
+      "--server beside a standing pin (#3938)",
+      `claude-code local ${TUNNEL}`,
+      ["--server", String(PORTS[0] + 10000)],
+      "the pin decides how t4n7vx-worker runs; --backend, --harness or --server would change it mid-life",
+    ],
+  ])("a resume refuses %s, and the pin stays", async (_, backend, words, why) => {
+    const r = await local(["resume", "t4n7vx-worker", root, ID, ...words], {}, modelState(), {
+      backend,
+      name: "t4n7vx-worker",
+    })
+    expect(r.code).toBe(1)
+    expect(r.err).toContain(why)
+    expect(placing(r)).toEqual([])
+    expect(pinOf(r, "t4n7vx-worker")).toBe(`${backend}\n`)
+  })
+
   test("a tunnel whose server is down is refused before herdr runs, naming its address", async () => {
     const r = await local([...start, "--server", String(TUNNEL)], { FAKE_LOCAL_DOWN: "1" })
     expect(r.code).toBe(1)
@@ -613,14 +637,14 @@ describe("--server picks the local model a local session runs on", () => {
     expect(placing(r)).toEqual([])
   })
 
-  test("a port written with a leading zero is usage, so no pin can hide from its port's count (#3904)", async () => {
+  test("a port written with a leading zero is usage, so no pin can hide from its port's count (#3894)", async () => {
     const r = await local([...start, "--server", `0${TUNNEL}`])
     expect(r.code).toBe(2)
     expect(r.err).toContain("--server takes a port, once")
     expect(r.curl).toBeUndefined()
   })
 
-  test("--server 8000 is this machine's own model, pinned as a start with no --server is (#3904)", async () => {
+  test("--server 8000 is this machine's own model, pinned as a start with no --server is (#3894)", async () => {
     const r = await local([...start, "--server", "8000"])
     expect(r.code, r.err).toBe(0)
     expect(r.curl).toEqual([`-sS --max-time 5 ${at(8000)}/v1/models`])
