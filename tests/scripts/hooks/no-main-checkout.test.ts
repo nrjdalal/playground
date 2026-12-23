@@ -1331,7 +1331,7 @@ describe("a bun x turbo run names a worktree by --cwd while the shell sits in th
     expect(reason).toContain("no-main-checkout hook refuses")
     expect(reason).toContain("/.claude/worktrees/a first")
     expect(reason).toContain("without its --cwd")
-    expect(reason).toContain("bunx --cwd <worktree> turbo run <task>")
+    expect(reason).toContain("run-slot.sh <your name> -- bunx --cwd <worktree> turbo run <task>")
   })
 
   test.each([

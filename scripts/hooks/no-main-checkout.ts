@@ -144,7 +144,7 @@ const ANYWHERE_FIX =
 
 // The fix for a bun x, bunx or npx call whose --cwd folders are all outside the main checkout and only the shell's own folder is in it: bun x is judged there too, so the call runs from the folder it names.
 const cdFix = (dirs: string[]) =>
-  `the shell's own folder is the main checkout, and bun x is judged there as well as in the folder you named. Run it from that folder instead: cd ${dirs.join(" or ")} first, then run the same command there without its --cwd (the env flags are for the main checkout's own build, not for this one). A turbo run also passes from here as a whole line of its own, in plain words with no quote, its worktree by its absolute path with no link: bunx --cwd <worktree> turbo run <task> --filter=<package>`
+  `the shell's own folder is the main checkout, and bun x is judged there as well as in the folder you named. Run it from that folder instead: cd ${dirs.join(" or ")} first, then run the same command there without its --cwd (the env flags are for the main checkout's own build, not for this one). A turbo run also passes from here as a whole line of its own, in plain words with no quote, its worktree by its absolute path with no link: ~/.playground/ops/run-slot.sh <your name> -- bunx --cwd <worktree> turbo run <task> --filter=<package>`
 
 // The one line judged in the folder its --cwd names and not in the shell's own too, read whole and in plain words, since a quote, a path or a word beside the call can each hide a way back to the shell's folder: turbo's tasks and package filters, with an optional run-slot start
 const RUNNER_LINE =
