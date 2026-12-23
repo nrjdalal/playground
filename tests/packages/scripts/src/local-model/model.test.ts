@@ -885,6 +885,29 @@ describe("playground model record, a server started by hand", () => {
     expect(servers["k-model"]?.container).toBe("local-vllm-k-model")
   })
 
+  test("model use of a recorded server that is down leaves its row when the start is refused for memory", async () => {
+    const data = scratch()
+    await recordServer("k-model", 8001, 2, { ...at, data })
+    const before = await modelServers(data, PEER.name)
+    const run = stub(box({ health: ["000"], memory: [20] }), data)
+    const result = await useModel("k-model", run.deps)
+    expect(result.line).toContain("so nothing started")
+    expect(await modelServers(data, PEER.name)).toEqual(before)
+  })
+
+  test("model use of a recorded server that is down leaves its row when the start script fails", async () => {
+    const data = scratch()
+    await recordServer("k-model", 8001, 2, { ...at, data })
+    const before = await modelServers(data, PEER.name)
+    const run = stub(box({ health: ["000"] }), data)
+    const { run: answer } = run.deps
+    run.deps.run = async (argv, timeoutMs) =>
+      argv.at(-1)!.startsWith("CONTAINER=") ? { code: 1, out: "boom" } : answer(argv, timeoutMs)
+    const result = await useModel("k-model", run.deps)
+    expect(result.line).toContain("serve.sh failed")
+    expect(await modelServers(data, PEER.name)).toEqual(before)
+  })
+
   test("model use of a recorded server that answers without being healthy refuses and changes nothing", async () => {
     const data = scratch()
     await recordServer("k-model", 8001, 2, { ...at, data })
