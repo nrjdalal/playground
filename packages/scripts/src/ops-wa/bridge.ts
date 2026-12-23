@@ -777,7 +777,9 @@ async function answerVersion(
 ): Promise<{ shown?: string; why?: string }> {
   const cards = await readOwn<Cards>(cardsFile(io.dir), {})
   const went = cards.sent?.[ref]
-  const early = !!went && typed <= went.at
+  // a quote of the newest copy names it, whatever the two clocks say
+  const onNewest = !!quoted && (quoted === went?.text || quoted === went?.poll?.id)
+  const early = !!went && !onNewest && typed <= went.at
   if (went?.past && (early || (quoted && went.past.includes(quoted)))) return { why: CARD_CHANGED }
   const shown = early ? undefined : went?.shown
   const why = await inbox

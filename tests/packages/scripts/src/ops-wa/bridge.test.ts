@@ -1848,6 +1848,24 @@ describe("an answer names the version of the card that went (#4280)", () => {
     expect(h.answers).toHaveLength(1)
   })
 
+  test("a yes that quotes the newest copy answers it, whatever its time reads", async () => {
+    const h = await withCards([card(12)])
+    edit(h.open[0]!, "Merge tomorrow?")
+    await say(h, "1 #i12")
+    await h.pass()
+    const newest = `m${h.fake.sent.indexOf(h.polls().at(-1)!) + 1}`
+    h.fake.upsert([
+      {
+        ...h.fake.message(jid(OWNER), ""),
+        message: { extendedTextMessage: { contextInfo: { stanzaId: newest }, text: "yes" } },
+        messageTimestamp: undefined,
+      },
+    ])
+    await h.settle()
+    expect(h.answers).toEqual([{ answer: { action: "approve" }, id: "id-12" }])
+    expect(h.versions.at(-1)).toBe(shownWords(h.open[0]!))
+  })
+
   test("a number typed before the first copy went names no version", async () => {
     const h = await withCards([])
     const early = h.fake.message(jid(OWNER), "1 #i12")

@@ -3,6 +3,7 @@
 A card can change after its copy went to the owner's WhatsApp.
 The Inbox's own Approve carries the version on the screen, so it never lands on changed words.
 A WhatsApp answer carried none ([ADR 0024](0024-the-owners-whatsapp-answers-an-inbox-card.md)), so it landed on words the owner had not read, and the merge gate then refused every yes to a card edited since its post, a good one included.
+By [ADR 0015](0015-versions-the-old-one-stays-the-latest-is-used.md) this ADR stands beside 0024 and leaves it as written; every line of 0024 still holds but "ops-wa sends each card once", since a card that changed goes once more after an answer to its older copy.
 
 ## Decision
 
