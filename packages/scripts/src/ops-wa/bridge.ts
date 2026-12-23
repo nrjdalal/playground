@@ -14,6 +14,9 @@ import {
   type Card,
   cardOf,
   goesOut,
+  lgtmLine,
+  lgtmOf,
+  lgtmRow,
   NO_ID,
   noneAlone,
   noRow,
@@ -461,6 +464,7 @@ async function inbound(io: Io & Mode, m: Incoming, me?: Sock["user"], late = fal
   const toCard = !!reply && (bare(reply) ? await rowsWait(io, io.inbox!) : true)
   // a bare number goes to a card waiting on its rows first and a reaction leaves it waiting too; any other owner message, a vote, photo, voice note or delete included, settles it
   const asked = reaction ? (reaction.text ?? "") : undefined
+  const typed = m.messageTimestamp ? sent : undefined
   if (
     !late &&
     !(toCard && bare(reply!)) &&
@@ -468,12 +472,18 @@ async function inbound(io: Io & Mode, m: Incoming, me?: Sock["user"], late = fal
     (await io.confirm(text ?? "", asked, {
       quoted: quoted ?? undefined,
       since: before ?? 0,
-      typed: m.messageTimestamp ? sent : undefined,
+      typed,
     }))
   )
     return
   if (message.pollUpdateMessage && !late) return io.inbox && vote(io, io.inbox, m, me)
   if (toCard) return answerCard(io, io.inbox!, reply!)
+  // a forwarded line may be another person's words, so it approves nothing
+  const forwarded = (
+    (message.extendedTextMessage as Part)?.contextInfo as { isForwarded?: boolean } | undefined
+  )?.isForwarded
+  const pr = !late && !forwarded && io.inbox && text ? lgtmOf(text) : undefined
+  if (pr !== undefined && (await approvePr(io, io.inbox!, pr, typed))) return
   // a line about another message names only that one's id, the one wa react --id takes
   const when = `${new Date(late ? sent : at).toISOString()}${idOf(said?.about ? undefined : m.key.id)}`
   const phrase =
@@ -739,6 +749,21 @@ async function answerCard(io: Io & Mode, inbox: Inbox, reply: Reply) {
   const why = await inbox.answer(card.id, answer).catch((error: Error) => error.message)
   const label = at.map((i) => card.rows[i]!.label).join(" · ")
   return say(why === undefined ? answered(reply.ref, label) : notAnswered(reply.ref, why))
+}
+
+// The owner's typed `<number> lgtm`: it approves the one preview card with a row for that pull request alone, through the Inbox's own answer, and one line back names it; false when no card or more than one could be meant, or when the line was typed before the card was posted (a line with no time counts as one), so the words go to the dispatcher.
+async function approvePr(io: Io & Mode, inbox: Inbox, n: number, typed = 0): Promise<boolean> {
+  const hit = lgtmRow(await inbox.open().catch(() => []), n)
+  if (!hit || !(typed > Date.parse(hit.card.createdAt ?? ""))) return false
+  const { card, repo, row, rows } = hit
+  const why = await inbox
+    .answer(card.id, answerOf(rows, row))
+    .catch((error: Error) => error.message)
+  const terms = await inbox.terms().catch(() => undefined)
+  await io
+    .reply(why === undefined ? lgtmLine(card, repo, n, terms) : notAnswered(card.ref, why))
+    .catch((error: Error) => io.log(`ops-wa: an lgtm's line: ${error.message}`))
+  return true
 }
 
 // The owner's reply to a draft's message: "send" posts it as written and other words post in its place, through the Inbox's own Send, whose checks run as they do there; one line back says what happened. A draft no longer open, or one with files, posts nothing from here.

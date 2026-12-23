@@ -15,7 +15,7 @@ dispatcher running it and an `until`), the per-session limit alerts wait and tha
 A compacting pane is alerted to its manager when it has held the "Compacting conversation…"
 screen past 10 minutes, or at first sight when the stop already sits above the line (a ⎿ notice line reading "Prompt is too long" or an invalid_request API error), naming the session and how long it has compacted; only then is it listed in state.json as a block. For a session the local model does not serve the 10-minute line is wall-clock; a healthy local compaction can run past it (48m on 2026-11-19), so for the local model the 10-minute line reads the spinner's ↓ count unchanged for those 10 minutes, and a count that moves raises nothing. Each re-alerts every REALERT; nothing is pressed in the pane.
 A stall alarm tells the builder (it was dispatcher) when the
-merge queue holds open PRs that are neither drafts nor held (held-prs.json, as pr:merge reads it) and no session has taken a turn in 10 minutes. state.json in its state folder (ops/unstick) lists what is blocked now. No model call; one instance (flock).
+merge queue holds open PRs that are neither drafts nor held (by this machine's held-prs.json alone) and no session has taken a turn in 10 minutes. state.json in its state folder (ops/unstick) lists what is blocked now. No model call; one instance (flock).
 `--once` runs one pass in the foreground and prints it.
 """
 import calendar, datetime, fcntl, glob, json, os, re, shutil, subprocess, sys, time
@@ -471,8 +471,20 @@ HEAVY = re.compile(r"(NODE_ENV=test bun test|(^|/)bun test tests|bun run test(:s
 HEAVY_PROGRAM = re.compile(r"^(\S*/)?(bun|node|turbo|tsc|next)(\s|$)")
 # run-slot.sh as ps shows it, run by a shell or by its own shebang
 RUN_SLOT = re.compile(r"^((\S*/)?(ba|z)?sh\s+)?(\S*/)?run-slot\.sh(\s|$)")
-# precommit:light runs outside the slots by rule (scripts/ops/README.md) and its checks (trace-count's test, which takes the commit slot through run-slot, and env-keys' one-package build, which takes it when turbo has work for it) take seconds, so nothing under it is a job or counts toward the cap
+# precommit:light runs outside the slots by rule (scripts/ops/README.md) and its checks (trace-count's test, and env-keys' one-package build, which takes the commit slot when turbo has work for it) take seconds, so nothing under it is a job or counts toward the cap
 PRECOMMIT_LIGHT = re.compile(r"^(\S*/)?bun\s+(\S*/)?packages/scripts/src/precommit-light\.ts(\s|$)")
+
+# a commit's test steps that take no slot, the runs LIGHT in packages/scripts/src/commit-slot.ts names, which its test holds this to: each is no job only as commit-slot.ts's own child, its whole command matched, so one more file or another script above it still alerts
+LIGHT_STEPS = (
+    "bun run test:file tests/AGENTS.test.ts",
+    "bun run test:file tests/cmux.test.ts tests/shell-read-redirect.test.ts",
+    "bun run test:file tests/no-raw-delete.test.ts",
+    "bun run test:file tests/packages/scripts/src/trace-count/count.test.ts",
+    "bun run test:file tests/packages/scripts/src/verify/dashboard-map.test.ts",
+    "bun run test:file tests/packages/scripts/src/workflow-runners.test.ts",
+    "bun run test:file tests/web/next/src/native-title.test.ts",
+)
+LIGHT_STEP = re.compile(r"^(\S*/)?bun --no-env-file packages/scripts/src/commit-slot\.ts (" + "|".join(map(re.escape, LIGHT_STEPS)) + r")\s*$")
 
 
 ORGS = None
@@ -538,7 +550,7 @@ def heavy_jobs(rows=None):
         # one job per tree: skip a heavy process whose ancestor is itself a heavy process already counted
         if any(a in cmds and HEAVY.search(cmds[a]) for a in chain):
             continue
-        if any(PRECOMMIT_LIGHT.match(cmds.get(a, "")) for a in chain):
+        if LIGHT_STEP.match(cmd) or any(PRECOMMIT_LIGHT.match(cmds.get(a, "")) for a in chain):
             continue
         cwd = subprocess.run(["lsof", "-a", "-p", pid, "-d", "cwd", "-Fn"], capture_output=True, text=True, timeout=10).stdout
         # a self-hosted runner's CI job runs the workflow's own steps, so it takes no run slot; it still counts toward the cap
