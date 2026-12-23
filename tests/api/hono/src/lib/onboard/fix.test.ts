@@ -234,6 +234,17 @@ describe("each fix runs its fixed argv", () => {
     expect(trust.reason).not.toContain("portless trust")
   })
 
+  test("off macOS the trust step calls the computer a computer, in its note and its failure", async () => {
+    const m = machine("linux")
+    m.stub("node", "exit 1")
+    const app = setup(m.fixes)
+    expect((await begin(app, `${FIX}/trust`)).status).toBe(202)
+    const trust = await settled(app, `${FIX}/trust`)
+    expect(trust.lines).toContain("Your computer may ask for your password in its own window")
+    expect(trust.reason).toContain("Your computer did not trust the certificate.")
+    expect(trust.reason).not.toContain("Mac")
+  })
+
   // #810: the proxy fix runs portless's service install as root through macOS's own administrator dialog, its line built from the fixed argv and this user's own ids alone
   test("proxy runs this checkout's portless service install as root through the administrator dialog, with nothing from the request", async () => {
     const m = machine()

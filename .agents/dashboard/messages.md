@@ -189,7 +189,7 @@
   a double tick (`RiCheckDoubleLine`) once the transcript holds it, and a red mark when it failed, as the owner asked (one icon at a time, and no read state),
   its words (`statusLine`, as `Sent, waiting for <session>`, `Queued`, `Delivered` with the time it arrived, or `Failed: <reason>`) its Tooltip and its screen-reader text.
   A reload keeps only unsent records, so a message of theirs the transcript holds with no record left reads delivered at its transcript time (`deliveredAt` in `outbox.ts`).
-  On the hosted build in a browser that keeps no paired key, the outbox fails each message it holds at once, a reloaded tab's included, with "Read-only on Yard: send from your Mac" as its reason, and never sends or retries one; its failure offers Discard alone (`readOnly` on `DashboardChats`, stack.md's relay rule).
+  On the hosted build in a browser that keeps no paired key, the outbox fails each message it holds at once, a reloaded tab's included, with "Read-only on Yard: send from your computer" as its reason, and never sends or retries one; its failure offers Discard alone (`readOnly` on `DashboardChats`, stack.md's relay rule).
   `setReadOnly` sets it once `useYardWrites` has read the key, before a reloaded tab's messages go again.
   The state's one action (`pendingAction` in `outbox.ts`: Unsend while it waits here, none while Claude Code holds it, Dismiss once typed into an idle session; the undo marker's own Unsend, Dismiss Undo and Undo) sits in one fixed-width slot just before Copy (`ActionSlot`, `w-6`, which `StatusFooter` places with Copy and the mark after it), so the slot,
   Copy and the mark end at the same x in every state;
