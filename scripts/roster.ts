@@ -735,8 +735,19 @@ async function main(argv: string[]): Promise<void> {
           `roster.ts: ${name} holds a pr, so a new task goes through roster.ts assign ${name} <title> <task>, which clears pr, branch, repo and lastReport`,
           1,
         )
+      const branchBefore = entry.branch
       apply(entry, pairs, factoryRepo)
       begun(entry, pairs, false)
+      // A pr of another branch reads as the finished item, so a new branch beside one says so
+      if (
+        entry.pr &&
+        entry.branch &&
+        entry.branch !== branchBefore &&
+        !pairs.some(([k]) => k === "pr")
+      )
+        console.error(
+          `roster.ts: ${name} still holds pr ${entry.pr}; add pr= to drop it if ${entry.branch} is not that PR's branch`,
+        )
       // a prs+= of the same PR later in the call puts it back on purpose, so only what the call left removed is read back
       withdrawn = withdrawn.filter(
         (pr) => entry.pr !== pr && !((entry.prs as string[] | undefined) ?? []).includes(pr),
