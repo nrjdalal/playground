@@ -271,6 +271,14 @@ describe("a Bash call's direct write to an agent-facing doc waits for writing-fo
       "a download python saves",
       `python3 -c 'import urllib.request; urllib.request.urlretrieve("https://example.com/x", "AGENTS.md")'`,
     ],
+    [
+      "a program deno starts",
+      `deno eval 'new Deno.Command("sed", { args: ["-i", "s/a/b/", "AGENTS.md"] }).outputSync()'`,
+    ],
+    [
+      "a program an older deno starts",
+      `deno eval 'await Deno.run({ cmd: ["tee", "AGENTS.md"] }).status()'`,
+    ],
     ["a file deno creates", `deno eval 'Deno.createSync("AGENTS.md")'`],
     ["ruby's copy", `ruby -e 'FileUtils.cp("/tmp/x", "AGENTS.md")'`],
     ["ruby's move", `ruby -e 'FileUtils.mv("/tmp/x", "AGENTS.md")'`],
