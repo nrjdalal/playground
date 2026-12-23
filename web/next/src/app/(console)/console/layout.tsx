@@ -1,12 +1,14 @@
 import { consoleRole, reachesConsole } from "@packages/auth/access"
 import type { Metadata } from "next"
 
+import { ApiRetry } from "@/components/common/api-retry"
 import { ConsoleRoleProvider } from "@/components/console/role"
 import { ConsoleHeader, ConsoleNav } from "@/components/console/sidebar"
 import { SidebarShell } from "@/components/shell/sidebar-shell"
 import { SidebarUserMenu } from "@/components/shell/sidebar-user-menu"
 import { SidebarMenu } from "@/components/ui/sidebar"
 import { assertConsoleAccess } from "@/lib/auth/console"
+import { sessionOrUnavailable, UNAVAILABLE } from "@/lib/auth/session"
 import { resolveDocsNav } from "@/lib/docs"
 import { readHealth } from "@/lib/health"
 import { thisMachine } from "@/lib/machine"
@@ -21,7 +23,8 @@ export const metadata: Metadata = {
 
 export default async function Layout({ children }: { children: React.ReactNode }) {
   // Single server-side gate for the entire /console area (every nested route).
-  const session = await assertConsoleAccess()
+  const session = await sessionOrUnavailable(assertConsoleAccess)
+  if (!session || session === UNAVAILABLE) return <ApiRetry />
   const machine = thisMachine(await readHealth())
 
   return (
