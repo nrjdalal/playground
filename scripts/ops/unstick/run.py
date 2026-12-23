@@ -1135,7 +1135,7 @@ def readings():
 
 
 def capped_alert(names, limited=None):
-    """One line per capped account a named live session runs on, to the builder and ops once a reset, naming every session on the account
+    """One line per capped account a named live session runs on, to the builder and ops once a reset (a refusal under 100 does not use up the full week's line), naming every session on the account
     and the account with the most room, since the owner's rule is to use a week to 100%, not to shut anything down: ops-session-resume's account
     move moves them (playbook's LIFECYCLE.md). limited holds the accounts the usage limit holds live; its key is the reset to the hour,
     which falls on the hour, since usage.json's resets_at wobbles by a second (1793026800 and 1793026799 sent the line twice), or the ISO
@@ -1166,10 +1166,12 @@ def capped_alert(names, limited=None):
         # limited holds a session limit's refusal too, so a week under 100 names neither a week nor its reset
         held = f"{acct}'s week is at {pct:.0f}% (resets {when})" if pct >= 100 else f"{acct}: a session hit a usage limit"
         line = f"CAP 100%: {held}; on it: {', '.join(sorted(by_acct[acct]))}. {move}; {'ops-session-resume moves them to the account with room on its own' if target else 'each waits for its reset'}."
-        if sent.get(acct) != key:
+        # a refusal under 100 is marked apart, so the week reaching 100 still sends its line, and a later refusal sends none
+        mark = key if pct >= 100 else f"{key} refused"
+        if sent.get(acct) not in ((key,) if pct >= 100 else (key, mark)):
             for to in ("builder", "ops"):
                 notify(line, to=to)
-            sent[acct] = key
+            sent[acct] = mark
             with open(CAPPED_SENT + ".tmp", "w") as f:
                 json.dump({"at": now(), "keys": sent}, f)
             os.replace(CAPPED_SENT + ".tmp", CAPPED_SENT)
