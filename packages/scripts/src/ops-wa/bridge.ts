@@ -502,6 +502,7 @@ async function inbound(io: Io & Mode, m: Incoming, me?: Sock["user"], late = fal
   const toCard = !!reply && (bare(reply) ? await rowsWait(io, io.inbox!) : true)
   // a bare number goes to a card waiting on its rows first and a reaction leaves it waiting too; any other owner message, a vote, photo, voice note or delete included, settles it
   const asked = reaction ? (reaction.text ?? "") : undefined
+  const typed = m.messageTimestamp ? sent : undefined
   if (
     !late &&
     !(toCard && bare(reply!)) &&
@@ -509,7 +510,7 @@ async function inbound(io: Io & Mode, m: Incoming, me?: Sock["user"], late = fal
     (await io.confirm(text ?? "", asked, {
       quoted: quoted ?? undefined,
       since: before ?? 0,
-      typed: m.messageTimestamp ? sent : undefined,
+      typed,
     }))
   )
     return
@@ -520,8 +521,7 @@ async function inbound(io: Io & Mode, m: Incoming, me?: Sock["user"], late = fal
     (message.extendedTextMessage as Part)?.contextInfo as { isForwarded?: boolean } | undefined
   )?.isForwarded
   const pr = !late && !forwarded && io.inbox && text ? lgtmOf(text) : undefined
-  if (pr !== undefined && (await approvePr(io, io.inbox!, pr, m.messageTimestamp ? sent : 0)))
-    return
+  if (pr !== undefined && (await approvePr(io, io.inbox!, pr, typed))) return
   // a line about another message names only that one's id, the one wa react --id takes
   const when = `${new Date(late ? sent : at).toISOString()}${idOf(said?.about ? undefined : m.key.id)}`
   const phrase =
@@ -779,8 +779,8 @@ async function answerCard(io: Io & Mode, inbox: Inbox, reply: Reply) {
   return say(why === undefined ? answered(reply.ref, label) : notAnswered(reply.ref, why))
 }
 
-// The owner's typed `<number> lgtm`: it approves the one preview card with a row for that pull request alone, through the Inbox's own answer, and one line back names it; false when no card or more than one could be meant, or when the line was typed before the card was posted (typed is 0 for one with no time), so the words go to the dispatcher.
-async function approvePr(io: Io & Mode, inbox: Inbox, n: number, typed: number): Promise<boolean> {
+// The owner's typed `<number> lgtm`: it approves the one preview card with a row for that pull request alone, through the Inbox's own answer, and one line back names it; false when no card or more than one could be meant, or when the line was typed before the card was posted (a line with no time counts as one), so the words go to the dispatcher.
+async function approvePr(io: Io & Mode, inbox: Inbox, n: number, typed = 0): Promise<boolean> {
   const hit = lgtmRow(await inbox.open().catch(() => []), n)
   if (!hit || !(typed > Date.parse(hit.card.createdAt ?? ""))) return false
   const { card, repo, row, rows } = hit
