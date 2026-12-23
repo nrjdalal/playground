@@ -1,28 +1,41 @@
-import { RiCheckboxBlankCircleLine, RiCheckboxCircleFill } from "@remixicon/react"
+"use client"
 
+import { RiCheckboxBlankCircleLine, RiCheckboxCircleFill } from "@remixicon/react"
+import { useState } from "react"
+
+import { Button } from "@/components/ui/button"
 import type { PollOption } from "@/lib/whatsapp-chat"
 
-// A poll as your phone draws it: its question, how many you may pick, and each option with its votes and a bar, yours filled.
+// A poll as your phone draws it: its question, how many you may pick, and each option with its votes and a bar, yours filled. With onVote, which the sandbox alone gives, an option is a button: a pick of one votes at once, and picks of several go together with Vote.
 export function Poll({
   name,
+  onVote,
   options,
   selectableCount,
 }: {
   name: string
+  onVote?: (values: string[]) => void
   options: PollOption[]
   selectableCount: 0 | 1
 }) {
+  const several = selectableCount === 0
+  const [ticks, setTicks] = useState<string[]>([])
   const most = Math.max(1, ...options.map((option) => option.votes))
+  const pick = (value: string) => {
+    if (!several) return onVote?.([value])
+    setTicks(ticks.includes(value) ? ticks.filter((tick) => tick !== value) : [...ticks, value])
+  }
   return (
     <span className="flex min-w-56 flex-col gap-1.5">
       <span className="font-medium">{name}</span>
       <span className="text-muted-foreground text-xs">
-        {selectableCount === 1 ? "Select one" : "Select one or more"}
+        {several ? "Select one or more" : "Select one"}
       </span>
       {options.map((option) => {
-        const Mark = option.mine ? RiCheckboxCircleFill : RiCheckboxBlankCircleLine
-        return (
-          <span key={option.value} className="flex flex-col gap-1">
+        const on = option.mine || ticks.includes(option.value)
+        const Mark = on ? RiCheckboxCircleFill : RiCheckboxBlankCircleLine
+        const row = (
+          <>
             <span className="flex items-center gap-2">
               <Mark
                 aria-label={option.mine ? "your pick" : undefined}
@@ -37,9 +50,37 @@ export function Poll({
                 style={{ width: `${(option.votes / most) * 100}%` }}
               />
             </span>
+          </>
+        )
+        return onVote ? (
+          <button
+            key={option.value}
+            type="button"
+            aria-pressed={on}
+            className="flex flex-col gap-1 text-left"
+            onClick={() => pick(option.value)}
+          >
+            {row}
+          </button>
+        ) : (
+          <span key={option.value} className="flex flex-col gap-1">
+            {row}
           </span>
         )
       })}
+      {onVote && several ? (
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={ticks.length === 0}
+          onClick={() => {
+            onVote(ticks)
+            setTicks([])
+          }}
+        >
+          Vote
+        </Button>
+      ) : null}
     </span>
   )
 }
