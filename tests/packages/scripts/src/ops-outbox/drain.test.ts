@@ -14,6 +14,7 @@ import { dirname, join, relative } from "node:path"
 
 import { drain, localNames, pending } from "../../../../../packages/scripts/src/ops-outbox/drain"
 import { alertsWait } from "../../../../../packages/scripts/src/playground/alerts-wait"
+import { waitStarted } from "../playground/wait-started"
 
 const dirs: string[] = []
 afterAll(() => {
@@ -389,7 +390,7 @@ describe("a line reaches its session once, by its watch or else by the relay (PG
     mkdirSync(join(dir, "alerts-wait", "builder"), { recursive: true })
     await drain(dir)
     const waiting = alertsWait("builder", dir, 5, BEGAN)
-    await Bun.sleep(30)
+    await waitStarted(dir, "builder")
     appendFileSync(join(dir, Q), to("builder", "one"))
     expect(await waiting.catch(() => "died")).toBe("died")
     expect(await texts(dir)).toEqual(["[ops-dashboard] one"])

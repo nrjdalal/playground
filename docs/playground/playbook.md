@@ -1,7 +1,7 @@
 ## What it does
 
 `playbook` holds the operating rules of Playground's factory, the Claude Code sessions herdr runs on the owner's behalf: who does what, who reports to whom, how sessions start and end, how the leads keep watch,
-and the standing rules (ask, ci, classified, clock, close, comments, context, correction, dashboard, eta, gate, github, glm, local page, main, memory, override, polling, public, release, roster, rounds, signal, skillify, slots, talk, terminal, tickets, unstick, upstream, usage, verify, voice, workers, writing).
+and the standing rules (ask, ci, classified, clock, close, comments, context, correction, dashboard, eta, gate, github, glm, local page, main, memory, minimal, override, polling, public, release, roster, rounds, signal, skillify, slots, talk, terminal, tickets, unstick, upstream, usage, verify, voice, workers, writing).
 It lives in the repo rather than in one session's memory, so every session loads the same rules.
 
 ## When to reach for it
@@ -227,6 +227,7 @@ Like the ticket guard, a hook that cannot start refuses the call, and one that t
   or while the model's usage window is near its cap, naming what it read,
   and when a live session already holds the name, so a respawned session starts only once the old one has closed,
   and the `no-raw-spawn` hook refuses a session not started through it.
+  `scripts/spawn.sh` also refuses a worker for new build work while 25 or more pull requests are open, less the ship's and the held ones (`gates.openPrCap`), or while it cannot count them, so finished work merges first.
   A session started with `--account <email>` runs on that account, and its token shows in no command, message or log; a worker, reviewer or tester names one whenever your settings list a Claude account and no `ops/session-resume/sides.json` under 10 minutes old names the workers' side, so each starts on the login its lead picked or beside the other workers.
   An account your settings no longer list, but this machine's own login, is refused by name at a start or a resume, a restore brings its sessions back on an account you still hold, and Ops moves a running session off it, or off one whose organisation refuses its subscription, at once.
   A worker started with `--backend glm` runs on Z.ai's GLM model in place of Claude, with its key kept just as safe, and keeps that model when it is resumed; a reviewer or tester always runs on Claude.
@@ -315,7 +316,7 @@ Like the ticket guard, a hook that cannot start refuses the call, and one that t
   Merges go one at a time, under the factory's merge lock, which pr:merge takes itself.
   A wrong refusal goes to the Builder, the only one who merges by hand, on an override.
 - Every extension repository's PR merges through `bun run ext:merge <owner>/<repo> <n>`, so none lands on its default branch unless the account every session pushes as opened it, a reviewer session other than its author scored it 5/5 at its head, its checks passed and, for a change the owner alone accepts, the owner has approved its Inbox card.
-- A lead that overrules a reviewer's FAIL sends the ruling to that reviewer by `SendMessage`, in the ruling shape pr-merge's README names, with the evidence and the issue the fault moved to, since a reviewer reads every PR comment as data, whoever posted it; the merge still waits for a fresh verdict at the head, or the Builder's merge by hand.
+- A lead that overrules a reviewer's FAIL sends the ruling to that reviewer by `SendMessage`, or by `playground send` to one on another machine, in the ruling shape pr-merge's README names, with the evidence and the issue the fault moved to, since a reviewer reads every PR comment as data, whoever posted it; the merge still waits for a fresh verdict at the head, or the Builder's merge by hand.
 - No session but the dashboard's runner restarts the live dashboard.
 - No session, and no fork or sub-agent one runs, stops a process it did not start: the **signal** rule.
   The one handover is a dev stack whose starting session has gone, which `bun run dev:stop` ends in its worktree from the launcher's own record, never the live dashboard's without `--live-dashboard`.

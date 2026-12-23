@@ -1,4 +1,4 @@
-// playground alerts-wait <name>: a session's background wait on the outbox, so it wakes within a second or two rather than after the relay's own turn (74s measured on 26 Oct, against the owner's 30s). It reads every job queue in the outbox (ops-<job>.jsonl, where notify.sh and each job queue their lines, a session's own hook its stuck alerts and ops-tick's relay watch its late-stop line), the stuck alerts first, from byte cursors of its own per name, prints the first new line addressed to the name (with --quiet <pattern>, a line it matches that is not on the must-wake list goes to ops/log/alerts-quiet.log and the wait goes on), led by its queue's `[ops-<job>]` tag as the drain's is, and exits; Ops' drain sends each line from its own cursor.json that this watch did not hand over, as the backstop, and the watch passes over each line the drain sent. It keeps its pid in alerts-wait/<name>.pid while it waits, so stuck-alert can tell a manager with no waiter from one with.
+// playground alerts-wait <name>: a session's background wait on the outbox, so it wakes within a second or two rather than after the relay's own turn (74s measured on 26 Oct, against the owner's 30s). It reads every job queue in the outbox (ops-<job>.jsonl, where notify.sh and each job queue their lines, a session's own hook its stuck alerts and ops-tick's relay watch its late-stop line), the stuck alerts first, from byte cursors of its own per name, prints the first new line addressed to the name (with --quiet <pattern>, a line it matches that is not on the must-wake list goes to ops/log/alerts-quiet.log and the wait goes on), led by its queue's `[ops-<job>]` tag as the drain's is, and exits; Ops' drain sends each line from its own cursor.json that this watch did not hand over, as the backstop, and the watch passes over each line the drain sent. It keeps its pid in alerts-wait/<name>.pid while it waits, written once its starting point is read, so stuck-alert can tell a manager with no waiter from one with. Once the session it runs under has ended (session-above.ts) it takes no line, and returns nothing.
 import { appendFile, mkdir, readdir, unlink } from "node:fs/promises"
 import { join } from "node:path"
 
@@ -80,18 +80,21 @@ export async function alertsWait(
   pollMs = 1000,
   began = new Date(),
   quiet?: RegExp,
+  ended = (): boolean => false,
 ): Promise<string> {
+  if (ended()) return ""
   const cursorPath = join(outbox, "alerts-wait", name)
   await mkdir(join(outbox, "alerts-wait"), { recursive: true })
-  await Bun.write(waiterPidPath(outbox, name), String(process.pid))
   const { at, whole } = await readCursor(cursorPath)
   if (!whole) {
     // where no Ops drain has run, nothing else sends a playground send line from before this wait
     if (!(await Bun.file(join(outbox, "cursor.json")).exists())) at[PEER_QUEUE] ??= 0
     for (const file of await queues(outbox)) at[file] ??= Bun.file(join(outbox, file)).size
   }
+  const pidPath = waiterPidPath(outbox, name)
+  await Bun.write(pidPath, String(process.pid))
   let skipped = 0
-  for (;;) {
+  while (!ended()) {
     for (const file of await queues(outbox)) {
       const path = join(outbox, file)
       const size = Bun.file(path).size
@@ -125,7 +128,7 @@ export async function alertsWait(
           await appendFile(join(outbox, "..", "log", QUIET_LOG), `${printed}\n`)
           continue
         }
-        await unlink(waiterPidPath(outbox, name)).catch(() => {})
+        await unlink(pidPath).catch(() => {})
         const note = skipped
           ? `(skipped ${skipped} older alert${skipped === 1 ? "" : "s"}, queued over ${WAITER_GRACE_MS / 60_000} minutes before this wait began; the relay sends each) `
           : ""
@@ -136,4 +139,9 @@ export async function alertsWait(
     }
     await Bun.sleep(pollMs)
   }
+  const held = await Bun.file(pidPath)
+    .text()
+    .catch(() => "")
+  if (held === String(process.pid)) await unlink(pidPath).catch(() => {})
+  return ""
 }

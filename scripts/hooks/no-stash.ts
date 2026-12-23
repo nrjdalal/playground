@@ -30,7 +30,7 @@ const refuse = (what: string, why: string) => `no-stash hook refuses ${what}: ${
 
 const UNREAD = refuse(
   "a command built from a value it cannot read, in a call that names git stash",
-  "it may be a stash by position. Write the program and its words out in the call, or write the script to a file and run it",
+  "it may be a stash by position. One of these: write the program and its words out in the call; use Edit or Write for a file of your own; run the script as a call of its own; or report the refusal to your lead",
 )
 
 // agent-browser's close and its aliases; with --all it closes every session's browser, not only this session's.

@@ -2,8 +2,8 @@ import { createHash } from "node:crypto"
 
 import { PROGRESS_LANGUAGE, progressItems } from "@packages/config/inbox"
 
-// Pure: the fingerprint of a card's title and preview, its files by their ids, that the owner's Approve keeps as answer.words, so a gate that reads the yes (packages/scripts/src/pr-merge/inbox-card.ts) sees any later edit. Keys are sorted, since jsonb keeps no order; the owner's own Plan mark is left out.
-export const approvedWords = ({ preview, title }: { preview: object; title: string }): string => {
+// Keys are sorted, since jsonb keeps no order; the owner's own Plan mark is left out.
+const fingerprint = ({ preview, title }: { preview: object; title: string }): string => {
   const { planned: _, ...shown } = preview as { planned?: boolean }
   const text = JSON.stringify({ preview: shown, title }, (_key, value) =>
     value && typeof value === "object" && !Array.isArray(value)
@@ -12,6 +12,17 @@ export const approvedWords = ({ preview, title }: { preview: object; title: stri
   )
   return createHash("sha256").update(text).digest("hex")
 }
+
+// Pure: the fingerprint of a card's title and preview that the owner's Approve keeps as answer.words, so a gate that reads the yes (packages/scripts/src/pr-merge/inbox-card.ts) sees any later edit. Each file counts by its bytes' hash, since an edit copies it in again under a new id.
+export const approvedWords = ({ preview, title }: { preview: object; title: string }): string => {
+  const { attachments } = preview as { attachments?: { id: string; sha256?: string }[] }
+  const files = attachments?.map(({ id, ...file }) => (file.sha256 ? file : { ...file, id }))
+  return fingerprint({ preview: { ...preview, ...(files && { attachments: files }) }, title })
+}
+
+// Pure: whether the card still reads as the owner approved it; the second form is a yes kept when files counted by their ids.
+export const stillApproved = (card: { preview: object; title: string }, words: string): boolean =>
+  words === approvedWords(card) || words === fingerprint(card)
 
 // Pure: a card's text without the rows of each progress block, the fences kept, so a block added or taken out still shows; a block with a line that is no progress row stays whole, and so does every block of a text whose longer or tilde fences could hold one as plain code.
 const withoutProgress = (text: string): string => {
@@ -36,18 +47,13 @@ const withoutProgress = (text: string): string => {
   return [...kept, ...rows].join("\n")
 }
 
-// Pure: the version of a card WhatsApp showed: approvedWords but for its progress rows, which the poster moves while the card waits, and with each file by its bytes' hash, since an edit copies it in again under a new id. ops-wa keeps it for each card it sends, and each answer names it.
+// Pure: the version of a card WhatsApp showed: approvedWords but for its progress rows, which the poster moves while the card waits. ops-wa keeps it for each card it sends, and each answer names it.
 export const shownWords = ({ preview, title }: { preview: object; title: string }): string => {
-  const { attachments, text } = preview as {
-    attachments?: { id: string; sha256?: string }[]
-    text?: string
-  }
-  const shown = {
-    ...preview,
-    attachments: attachments?.map(({ id, ...file }) => (file.sha256 ? file : { ...file, id })),
-    text: text && withoutProgress(text),
-  }
-  return approvedWords({ preview: shown, title })
+  const { text } = preview as { text?: string }
+  return approvedWords({
+    preview: { ...preview, text: text && withoutProgress(text) },
+    title,
+  })
 }
 
 // Why an answer that names an older version records nothing, the words ops-wa knows it by.
