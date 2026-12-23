@@ -175,10 +175,10 @@ Build an extension item's test tree as copies from the rendered `~/.playground/o
 
 A handoff, for a respawn, a parked chore or a priority close, counts as written only once `TZ=UTC ls -l <path>` prints its file, and the report that names it quotes that line.
 A handoff names the session's open items, each PR with its head, its next step and its own transcript path, which `ls ~/.claude/projects/*/<id>.jsonl` prints, `<id>` the session id in `~/.playground/resume/<name>.sh`, so whoever picks the work up can read there a detail the handoff dropped.
-Before a handoff or a park, put each branch with commits no remote holds into a git bundle beside the handoff (`git -C <clone> bundle create <handoff path>.bundle <branch> --not --remotes`, naming every such branch), check it with `git bundle verify <path>`, and name in the handoff the bundle's path and each branch with its head.
+Before a handoff or a park, put each branch with commits no remote holds into a git bundle beside the handoff (`git -C <clone> bundle create <handoff path>.bundle <branch> --not --remotes`, naming every such branch), check it with `git -C <clone> bundle verify <path>`, and name in the handoff the bundle's path and each branch with its head.
 A frozen copy of a transcript, taken so a reader sees it as it stood, goes under the data folder's `scratch/<worker>/`, the folder of the session that takes it, and that same session removes it with `playground rm <path>`.
 A hook can refuse the write and leave nothing on disk, so a session whose write a hook refused answers the hook and retries the same write before it reports.
-Done when `TZ=UTC ls -l <path>` prints the file, `ls` prints the transcript path it names, the report quotes the `ls -l` line, and `git bundle verify <path>` passes, or the handoff says no branch holds unpushed commits.
+Done when `TZ=UTC ls -l <path>` prints the file, `ls` prints the transcript path it names, the report quotes the `ls -l` line, and `git -C <clone> bundle verify <path>` passes, or the handoff says no branch holds unpushed commits.
 
 ## Rename
 
