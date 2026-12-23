@@ -110,7 +110,7 @@ The reviewer leaves every other check on the head, `GitGuardian` on `factory.rep
 - A dependency-bump PR whose advisory is answered as exactly pinned is scored only after the audit skill's rung 2 read of each parent's newest in-range version, since a parent's range often already carries the fix.
 - A stacked child is scored on its own lines, read from its parent's branch, and a child that fails playbook's stack test is a blocking finding.
 - The touched tests run in one form, `bun --cwd=<clone> run test:file <files>` through run-slot with no `NODE_ENV`, which reads the same on the runner box as on the Mac.
-  `test:file` builds every shared package whose `dist` is missing, beside the unbuilt packages the files import, before it runs, so a fresh clone runs it directly.
+  `test:file` builds every shared package whose `dist` is missing or older than its `src`, beside the unbuilt packages the files import, before it runs, so a fresh clone runs it directly.
   It also runs each listed `tests/**/test_*.py` through the same `uv run` step `bun run test:skills` uses, after bun's pass, and stops naming any path it can't run.
   A file red in that run, a by-hand local merge's included, runs again alone once: red there, it is scored, and green there, it is a `BATCH-RED`, with its one issue and no second rerun.
 - When the touched tests are the whole suite (a change to the root `package.json` or `bun.lock`, or a PR that touches no test in a repo that has tests, so a merge check never reads clean on zero tests), `state.ts merge` and the reviewer's run by hand go in chunks of 200 files a call, since one call misses the sandbox's deadline, and CI does not stand in for that run;
