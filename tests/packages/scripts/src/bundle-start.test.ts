@@ -27,8 +27,20 @@ describe("bundleStarts", () => {
     expect(await bundleStarts(dir)).toBeNull()
     const { cwd, env } = JSON.parse(readFileSync(seen, "utf8"))
     expect(cwd.endsWith("/api/hono")).toBe(true)
+    expect(Object.keys(env).sort()).toEqual([
+      "BETTER_AUTH_SECRET",
+      "HOME",
+      "HONO_APP_URL",
+      "HONO_HOSTNAME",
+      "HONO_PORT",
+      "HONO_TRUSTED_ORIGINS",
+      "NODE_ENV",
+      "PATH",
+      "POSTGRES_URL",
+      "TMPDIR",
+    ])
     expect(env.HOME).not.toBe(process.env.HOME)
-    expect(env.PLAYGROUND_DATA_DIR).toBeUndefined()
+    expect(env.TMPDIR).not.toBe(process.env.TMPDIR)
     expect(env.POSTGRES_URL).toBe("postgres://none:none@127.0.0.1:1/none")
   })
 
@@ -38,13 +50,12 @@ describe("bundleStarts", () => {
   })
 
   test("fails a bundle that never answers, and stops it", async () => {
-    const pidFile = join(root, "pid")
+    const urlFile = join(root, "url")
     const dir = bundle(
       "silent",
-      `await Bun.write(${JSON.stringify(pidFile)}, String(process.pid))\nsetInterval(() => {}, 1000)`,
+      `await Bun.write(${JSON.stringify(urlFile)}, process.env.HONO_APP_URL)\nBun.serve({ hostname: process.env.HONO_HOSTNAME, port: process.env.HONO_PORT, fetch: () => new Response("no", { status: 503 }) })`,
     )
     expect(await bundleStarts(dir, 2000)).toStartWith("no answer from /api/health in 2000 ms")
-    const pid = Number(readFileSync(pidFile, "utf8"))
-    expect(() => process.kill(pid, 0)).toThrow()
+    await expect(fetch(readFileSync(urlFile, "utf8"))).rejects.toThrow()
   })
 })

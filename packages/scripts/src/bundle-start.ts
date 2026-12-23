@@ -1,5 +1,5 @@
 // Starts the API's built bundle as its Docker image does, bundle/ alone and no git: build @api/hono, then `bun packages/scripts/src/bundle-start.ts`.
-import { closeSync, cpSync, mkdirSync, openSync, readFileSync, symlinkSync } from "node:fs"
+import { closeSync, cpSync, mkdirSync, openSync, symlinkSync } from "node:fs"
 import { join } from "node:path"
 
 import { makeScratch, removeScratch } from "@packages/safe-delete"
@@ -8,7 +8,7 @@ const ROOT = join(import.meta.dir, "../../..")
 
 // Made-up values the API needs to start; port 1 answers nothing, so no database is reached
 const MADE_UP = {
-  BETTER_AUTH_SECRET: "made-up-secret-for-a-start-check-only-000",
+  BETTER_AUTH_SECRET: crypto.randomUUID(),
   NODE_ENV: "production",
   POSTGRES_URL: "postgres://none:none@127.0.0.1:1/none",
 }
@@ -20,8 +20,8 @@ const freePort = (): number => {
   return port
 }
 
-const tail = (log: string): string =>
-  readFileSync(log, "utf8")
+const tail = async (log: string): Promise<string> =>
+  (await Bun.file(log).text())
     .split("\n")
     .slice(-40)
     .map((line) => line.slice(0, 300))
@@ -53,6 +53,7 @@ export async function bundleStarts(bundle: string, limitMs = 30_000): Promise<st
         HONO_PORT: String(port),
         HONO_TRUSTED_ORIGINS: url,
         PATH: bin,
+        TMPDIR: dir,
       },
       stderr: out,
       stdout: out,
@@ -61,7 +62,7 @@ export async function bundleStarts(bundle: string, limitMs = 30_000): Promise<st
       const deadline = Date.now() + limitMs
       while (Date.now() < deadline) {
         if (server.exitCode !== null || server.signalCode !== null)
-          return `the bundle exited ${server.exitCode ?? server.signalCode}\n${tail(log)}`
+          return `the bundle exited ${server.exitCode ?? server.signalCode}\n${await tail(log)}`
         const signal = AbortSignal.timeout(Math.max(1, deadline - Date.now()))
         const answered = await fetch(`${url}/api/health`, { signal }).then(
           (response) => response.ok,
@@ -70,7 +71,7 @@ export async function bundleStarts(bundle: string, limitMs = 30_000): Promise<st
         if (answered) return null
         await Bun.sleep(100)
       }
-      return `no answer from /api/health in ${limitMs} ms\n${tail(log)}`
+      return `no answer from /api/health in ${limitMs} ms\n${await tail(log)}`
     } finally {
       server.kill("SIGKILL")
       await server.exited

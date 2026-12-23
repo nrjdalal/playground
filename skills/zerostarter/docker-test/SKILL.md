@@ -58,8 +58,6 @@ docker compose down
 
 The api runner ships only `bundle/`, so the bundle must resolve every import with no `node_modules`. When one is missing, Bun's runtime auto-install fetches it from npm, so a container that "works" online may be downloading packages at cold start or on a later request. The image runs `bun --no-install`, which turns that off: a missing import fails at once instead. Two probes prove both halves, offline:
 
-A start with no `git` and no checkout needs no Docker: CI's `Start the API bundle` step, run locally as `bun packages/scripts/src/bundle-start.ts` after `bunx turbo run build --filter=@api/hono`, fails when the built bundle exits or gives no `/api/health` answer.
-
 ```bash
 sed 's/ #.*//' .env > .env.docker
 docker run -d --name t-offline --network=none --env-file .env.docker <image>
@@ -72,6 +70,8 @@ docker rm -fv t-offline
 ```
 
 Health alone proves nothing about sign-in: the telemetry import fires on the first Better Auth call, not at boot. Before `--no-install`, this container fetched `@opentelemetry/api` (some 640 files) on that call whenever it had a network, and stalled on it when it did not. Run the same `docker diff` on the online container after a sign-in; entries under `.bun/install/cache` mean a runtime install got past the flag (history: `--external hono` in the bundle build fetched hono from npm at cold start).
+
+A start with no `git` and no checkout needs no Docker: CI's `Start the API bundle` step, run locally as `bun packages/scripts/src/bundle-start.ts` after `bunx turbo run build --filter=@api/hono`, fails when the built bundle exits or gives no `/api/health` answer.
 
 ## Single-libc check (web image, catches silent re-bloat)
 
