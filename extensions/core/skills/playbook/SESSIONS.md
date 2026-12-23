@@ -53,9 +53,10 @@ Sessions run in bypass-permissions mode, yet some commands still prompt (`rm`, a
    A worker's brief has it read `~/.playground/handoffs/new-worker.md`'s Standing lines, which hold a worker's standing rules, so the brief adds only its item's own steps and rules.
    A premise in a brief or a plan about how a tool behaves (the folder a script starts a session in, what a flag or a hook does) cites the file:line it was read at plus the line quoted, such as `scripts/spawn.sh:13`, "its own workspace, this checkout or --in's folder", so a reader can grep for the quote once the file moves, or else its file:line at a named sha,
    and the lead's plan review sends back a premise with neither, since a folded change once rested on an unread premise about where `spawn.sh resume` runs and cost a round.
-   A worker's brief says that any change under `web/next/`, a docs `.mdx` included, gets its tester's drive, posted as a `## TesterBot · PASS at <sha7>` comment.
+   A worker's brief says that any change under `web/next/`, a docs `.mdx` included, gets its tester's drive, posted as a `## TesterBot · PASS at <sha7>` comment, and that a visible one also gets the owner's card, by `.agents/shipping.md`.
    A guard's plan and its brief (a hook or a gate that refuses calls) each name its threat model as a closed list of literal forms (for a path guard: an Edit or Write tool call on the path, and a shell write, copy, move or delete that names the path literally),
    say plainly that a same-user session can still get past the guard by a form outside that list, and hold a Done when that names only forms from that list.
+   The PR body states that list on a line that opens `Closed list:` (or `Allow list:`) in class words, each private form left out, and its sweep count as `N forms swept`, since the review script `state.ts pr` reads both and files a missing one as a blocking finding at round 1.
    The lead keeps each private form that list cites in a mode-600 file of its own folder, copied there before the checker holding it ends ([LIFECYCLE.md](LIFECYCLE.md)'s auto-end line).
    A guard that reads a program started by a wrapper (`xargs`, `env`, `nice`, `timeout` and the like) names in its plan every wrapper option that changes what runs or what it runs with,
    such as xargs' `-I`, `-J` and `--replace`, whose replace string can stand for the program's own word, and `--process-slot-var`, which sets a variable such as `PATH` in the program's environment, since one PR's round 1 found two such bypasses its new reader had opened.
@@ -158,6 +159,7 @@ A reviewer's round sorts its findings into blocking, should-fix and nits; the wo
 Done when every finding of the round is fixed in the push, kept in the sort comment with its PR, or dropped there with its reason.
 
 An extension repository's PR merges through `bun run ext:merge <owner>/<repo> <n>`, its worker committing on a branch other than `main` in its clone, as a `git commit` call of its own, then pushing that branch by remote and refspec (`git push origin HEAD:<branch>`) and its reviewer spawned for the PR's URL; done when the PR reads merged.
+When its `owner` gate reads ✗, the line it prints gives the card for the dispatcher to post and the line for the PR's body; a new head needs a new yes.
 
 An extension item's revision goes up with `playground ext put`, and its reviewer scores it with `playground ext score`.
 A lead's hold on a put goes to the worker that put it, since a message cannot stop a score its reviewer already has in flight, and a reviewer in read mode rejects nothing: the worker rejects each proposed revision itself (`playground ext reject <scope> <kind> <key> <sha> --reason "<why>"`) and tells its reviewer, whose brief stops its next score.

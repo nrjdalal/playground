@@ -546,8 +546,11 @@ describe("the checks gate holds a PR that changes a check judging it for its 5/5
   })
 
   test.each([
+    "api/hono/src/lib/dashboard/approved-words.ts",
     "packages/config/src/verdicts.ts",
+    "packages/scripts/src/ext-merge/owner.ts",
     "packages/scripts/src/new-user-gate/paths.ts",
+    "packages/settings/src/guard-keys.ts",
     ".github/actions/install-zsh/action.yml",
     "tests/scripts/hooks/fixtures/refused-forms.ts",
     "tests/scripts/hooks/refused-forms/harness.ts",

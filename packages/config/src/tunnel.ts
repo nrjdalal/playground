@@ -6,3 +6,16 @@ export const tunnelOrigin = (
   host: string | undefined,
   port: number | string | undefined,
 ): string | undefined => (host ? `http://${host}:${Number(port || TUNNEL_PORTS.web)}` : undefined)
+
+// Pure: whether a request names the tunnel: its Host, or a host a proxy forwarded it for, is the tunnel's name or its API's (portless's `api` label).
+export const namesTunnel = (
+  tunnel: string | undefined,
+  ...hosts: (string | null | undefined)[]
+): boolean =>
+  Boolean(tunnel) &&
+  hosts
+    .flatMap((value) => (value ?? "").split(","))
+    .some((value) => {
+      const host = value.trim().toLowerCase().replace(/:\d+$/, "").replace(/\.$/, "")
+      return host === tunnel || host === `api.${tunnel}` || host.replace(".api.", ".") === tunnel
+    })

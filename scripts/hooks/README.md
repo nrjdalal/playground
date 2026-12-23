@@ -490,7 +490,8 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   A destination written without `refs/heads/` that is already a tag on GitHub updates that tag on a force-push, and a bare name whose tag an earlier command in the same call makes (`git tag x && git push origin x`) pushes that tag, since it reads the tags before the call runs; both are outside its reach and never reach the default.
   A remote given by its URL takes `main` and `master` alone as its default, which the sync's `main` is.
   `gh issue develop` and the head `gh pr create` pushes pass too, since the sync reads only `main`.
-  `bun run ext:merge <owner>/<repo> <n>` (`packages/scripts/src/ext-merge/`, `--help` lists its gates) is the one route from such a branch to the default: it squash-merges the PR at its head once the signed-in account opened it, a reviewer session other than its author has scored it 5/5 there and its checks have passed, and its command names neither git, gh nor curl, so the hook lets it run.
+  `bun run ext:merge <owner>/<repo> <n>` (`packages/scripts/src/ext-merge/`, `--help` lists its gates) is the one route from such a branch to the default: it squash-merges the PR at its head once the signed-in account opened it, a reviewer session other than its author has scored it 5/5 there, its checks have passed and, for a change the owner alone accepts, the owner has approved its Inbox card,
+  and its command names neither git, gh nor curl, so the hook lets it run.
   Issue and pull request conversation passes: `gh issue` and `gh label`, `gh pr create`, `comment`, `edit`, `review`, `close` and `reopen`, `gh api` on `issues`, `labels` and `pulls` but a pull request's `merge` or `update-branch`, and the matching MCP tools.
   A commit is refused only in a clone of one of them, and every call passes on a machine with no extensions root.
   There a commit passes on a branch the push rule lets through, since it changes only the clone: HEAD, read before the call runs, is a named branch other than `main`, `master` and every remote's default (`branchHead`).
@@ -760,7 +761,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   So do an `always` schedule, and a login, `settings.json` or `policy.json` that does not read.
   A line holding more than the call (an assignment, `export`, `env`, wrapper, group, substitution or second command) tunes nothing, since `PLAYGROUND_LOGIN` or the data folder set there would move the write to another scope than the one the hook reads.
   A command, verb, kind or key word it cannot read, or any such word among the words of `ext put` or `settings set` or `reset`, counts as the write.
-  `ext put` of a doc, a rule or any other reviewed kind, every read, `ext score` and `reject`, a score of 5 included, which accepts the proposal itself (`judgeItem` in `packages/settings/src/items.ts`) with no `accept` card after it, but for a script, or a rule or a skill that names a guard hook, a setting a guard reads or who may read a log (`ownerAccepts` there),
+  `ext put` of a doc, a rule or any other reviewed kind, every read, `ext score` and `reject`, a score of 5 included, which accepts the proposal itself (`judgeItem` in `packages/settings/src/items.ts`) with no `accept` card after it, but for a script, a skill whose own code changes, or a rule or a skill that names a guard hook, a setting a guard reads or who may read a log (`ownerAccepts` there),
   which waits for the owner's accept, `settings set` of any other key, `settings import-jobs --dry-run` and writes elsewhere in the data folder (handoffs, the roster) run.
   Its refusal names three routes.
   A guard's setting changes through `playground settings set` or `reset <key> --propose`, which any session runs, since ops-wa asks the owner and writes on their yes.
@@ -1738,6 +1739,13 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   A `run_in_background` call runs, since it takes a turn only when it exits.
   It saves usage and guards nothing, so it reads the plain call alone and fails open on one it cannot read.
   Its tests are `bun run test:file tests/scripts/hooks/no-sleep-poll.test.ts`.
+
+## no-snapshot-cron
+
+- A session loads its skills from one snapshot, `<data>/orgs/<set>/<16 hex>/`, which never changes, so a job that outlives the turn runs a skill's scripts through `$(playground ext which <skill>)`, the folder that follows each ship.
+  `scripts/hooks/no-snapshot-cron.ts` refuses, for every session, a `CronCreate` or `ScheduleWakeup` (the two calls a `/loop` makes) whose `prompt` names a snapshot path, and its reason gives that path rewritten as `$(playground ext which <skill>)/<rest>`.
+  Arriving: the script lands first, and its registration in both settings files and its bundle follow in the next ship, by [Registered in both settings files](#registered-in-both-settings-files).
+  Its tests are `bun run test:file tests/scripts/hooks/no-snapshot-cron.test.ts`.
 
 ## no-stash
 
