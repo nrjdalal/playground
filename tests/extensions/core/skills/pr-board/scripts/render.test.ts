@@ -441,6 +441,7 @@ test("a card names a row by its whole number on the factory repo, or by its repo
   const states = (text: string) =>
     [3, 39, 5].map((n) => rowLine(asked([ask({ preview: { text } })]), n).slice(0, 2))
   expect(states("#39")).toEqual(["🟢", "🔔", "🟢"])
+  expect(states("_waits on #39_")).toEqual(["🟢", "🔔", "🟢"])
   expect(states("#3952 #i3 other/lib#3")).toEqual(["🟢", "🟠", "🟢"])
   expect(states("#5")).toEqual(["🟢", "🟠", "🟢"])
   expect(states("outside/lib#5")).toEqual(["🟢", "🟠", "🔔"])
@@ -454,7 +455,6 @@ test("a number that labels a link or colours something names a PR only through t
     [3, 39, 5].map((n) => rowLine(asked([ask({ preview })]), n).slice(0, 2))
   const other = "https://github.com/other/lib/pull/3"
   expect(states({ text: `[#3](${other}) and #39a0ff` })).toEqual(["🟢", "🟠", "🟢"])
-  expect(states({ links: { "#3": other }, text: "#3 ready" })).toEqual(["🟢", "🟠", "🟢"])
   expect(states({ text: "[#5](https://github.com/outside/lib/issues/5)" })).toEqual([
     "🟢",
     "🟠",

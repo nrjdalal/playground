@@ -165,19 +165,11 @@ const strings = (value: unknown): string[] =>
       ? Object.values(value).flatMap(strings)
       : []
 
-// A card's words as a reader follows them: a GitHub link stands as its address alone, in markdown or in preview.links, so the #n that labels it names no other PR.
-const wordsOf = (card: Ask): string => {
-  const { links } = (card.preview ?? {}) as { links?: Record<string, unknown> }
-  const linked = Object.entries(links ?? {}).flatMap(([word, url]) =>
-    /^#\d+$/.test(word) && typeof url === "string" ? [word] : [],
-  )
-  return linked
-    .reduce(
-      (text, word) => text.replace(new RegExp(`${word}(?!\\w)`, "g"), ""),
-      [card.title, ...strings(card.preview)].join("\n"),
-    )
+// A card's words as a reader follows them: a markdown GitHub link stands as its address alone, so the #n that labels it names no other PR.
+const wordsOf = (card: Ask): string =>
+  [card.title, ...strings(card.preview)]
+    .join("\n")
     .replace(/\[[^\]]*\]\((https:\/\/github\.com\/[^)\s]*)\)/g, "$1")
-}
 
 // The open decision or draft that names the PR, one still in the list before one put away, which waits on the owner until answered: by its link, as owner/name#n, or by #n alone on the factory's repo or in a card that names the row's repo.
 const cardOf = (r: Row, cards: Ask[], factory: string): number | undefined => {
@@ -187,9 +179,9 @@ const cardOf = (r: Row, cards: Ask[], factory: string): number | undefined => {
     if (card.kind === "update" || (card.answer && "at" in card.answer)) return false
     const text = wordsOf(card)
     return (
-      names(text, `github\\.com/${repo}/pull/${r.n}(?!\\w)`) ||
-      names(text, `(?<![\\w./-])${repo}#${r.n}(?!\\w)`) ||
-      (names(text, `(?<![\\w&/#])#${r.n}(?!\\w)`) &&
+      names(text, `github\\.com/${repo}/pull/${r.n}(?![\\da-z])`) ||
+      names(text, `(?<![\\w./-])${repo}#${r.n}(?![\\da-z])`) ||
+      (names(text, `(?<![\\w&/#])#${r.n}(?![\\da-z])`) &&
         (r.repo === factory || names(text, `(?<![\\w./-])${repo}(?![\\w/-])`)))
     )
   })
