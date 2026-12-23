@@ -15877,7 +15877,7 @@ if (false) {}
 
 // scripts/hooks/no-extensions-write.ts
 var WHY_ROOT = "every guard reads its list and policy.json from there, so a session's write would change what a guard allows.";
-var ROUTE2 = `${WHY_ROOT} A guard's setting changes through playground settings set or reset <key> --propose, where ops-wa asks the owner on WhatsApp and writes on their yes. A key ops-wa refuses to propose, a masked one included, goes to the owner as an Inbox guard decision (playground ask new), whose Approve sets or resets it. A guard's list changes only by the owner typing the playground command as a ! command in the dispatcher's terminal window, which runs without hooks: tell your lead, and the dispatcher hands the owner the command. A session writes nothing there by hand.`;
+var ROUTE2 = `${WHY_ROOT} A guard's setting changes through playground settings set or reset <key> --propose, where ops-wa asks the owner on WhatsApp and writes on their yes. A key ops-wa refuses to propose, a masked one included, goes to the owner as an Inbox guard decision (playground ask new), whose Approve sets or resets it. A guard's list changes only by the owner typing the playground command as a ! command in the dispatcher's terminal window, which runs without hooks: tell your lead, and the dispatcher hands the owner the command. A session writes nothing there by hand. When what it names is text of your own script and no file, make the edit with Edit or Write, one real path in each call.`;
 var OWNER_RUNS = new Set(["init", "sync"]);
 var OWNER_RUN = "a step ops-wa runs once the owner says yes";
 var OWNER_RUN_ROUTE = `${WHY_ROOT} Ask for it with playground owner-run ext-init or ext-sync, and --on <peer> for another machine: ops-wa asks the owner on WhatsApp, runs it on their yes and tells them the result. A session runs neither itself and hands the owner no command to type.`;
@@ -19916,28 +19916,45 @@ var optionName = (word) => word.toLowerCase().replace(/[_-]/g, "");
 var turnsOn = (name, inverted) => optionName(name) === (inverted ? "noallexport" : "allexport");
 var holdsName = (word) => /(?<![\w./]|[\w./]-)allexport(?![\w./-])/i.test(word);
 var attached = (word) => !/^[\w-]+$/.test(word) && holdsName(word);
+var keyTurnsOn = (name, value) => value !== "off" && turnsOn(name, false) || value !== "on" && turnsOn(name, true);
+var clusterTurnsOn = (word, next = "") => {
+  const [, sign, rest] = /^([-+])[A-Za-z0-9]*?o(.*)$/.exec(word) ?? [];
+  const names = /^.[A-Za-z0-9]*o$/.test(word) ? [rest, next] : [rest];
+  return !!sign && names.some((name) => turnsOn(name, sign === "+") || attached(name));
+};
 var namesMode = (bare) => {
-  let verb;
-  let sign;
-  for (const word of bare.match(/[^\s;&|()]+|[;&|()]/g) ?? []) {
-    if (/^[;&|()]$/.test(word))
-      verb = sign = undefined;
-    else if (sign) {
-      if (turnsOn(word, sign === "+") || attached(word))
-        return true;
-      sign = undefined;
-    } else if (verb) {
-      if (turnsOn(word, verb === "unsetopt") || attached(word))
-        return true;
-    } else if (word === "setopt" || word === "unsetopt")
-      verb = word;
-    else if (/^[-+][A-Za-z]*o$/.test(word))
-      sign = word[0];
-    else if (word.startsWith("--") && turnsOn(word.slice(2), false))
+  let verbs = [];
+  let spared = false;
+  let off = -1;
+  let list = false;
+  const words = bare.match(/[^\s;&|()]+|[;&|()]/g) ?? [];
+  for (const [k, word] of words.entries()) {
+    if (/^[;&|]$/.test(word))
+      list = false;
+    const keys = word.matchAll(/([\w-]+)\]\+?:{0,2}=(\w*)/g);
+    if ([...keys].some(([, key, value]) => keyTurnsOn(key, value)))
       return true;
+    if (list && keyTurnsOn(word, words[k + 1]))
+      return true;
+    if (/^options\+?=$/.test(word) || word === "options" && words[k - 1] === "-A")
+      list = true;
+    if (verbs.some((verb) => turnsOn(word, verb === "unsetopt") || attached(word)))
+      return true;
+    if (/^[;&|()]$/.test(word)) {
+      verbs = [];
+      spared = false;
+    } else if (word === "setopt" || word === "unsetopt") {
+      verbs.push(word);
+      spared ||= k !== off;
+    } else if (word.startsWith("--") && turnsOn(word.slice(2), false))
+      return true;
+    else if (clusterTurnsOn(word, words[k + 1]))
+      return true;
+    else if (k !== off && /^[-+][A-Za-z]*o$/.test(word))
+      off = k + 1;
     else if (/^SHELLOPTS=/i.test(word) && word.slice(10).split(/[:,]/).some((name) => turnsOn(name, false)))
       return true;
-    else if (holdsName(word))
+    else if (!spared && k !== off && holdsName(word))
       return true;
   }
   return false;
@@ -22792,7 +22809,6 @@ var API_URL = /api\.github\.com\/repos\/([^/\s]+)\/([^/\s]+)\/([^\s?#]+)/i;
 var COMMENT_PATH = /(?:^|\/)(?:comments|replies|reviews)(?:\/|$)/;
 var COMMENT_MUTATION = /\b(?:addComment|addPullRequestReview(?:Comment|Thread|ThreadReply)?|submitPullRequestReview|updateIssueComment|updatePullRequestReview(?:Comment)?)\b/;
 var MCP_COMMENT = /^mcp__.+__(?:add_comment_to_pending_review|add_issue_comment|add_reply_to_pull_request_comment|pull_request_review_write|update_issue_comment)$/;
-var MCP_PR_BODY = /^mcp__.+__(?:create|update)_pull_request$/;
 var READS4 = ["DELETE", "GET", "HEAD"];
 var BODY_KEY = /body/i;
 var GH3 = /\bgh\b|github/i;
@@ -23031,12 +23047,11 @@ async function judge9(what, target, bodies, env, fix = READABLE2) {
   }
 }
 var ORDER = "Start the body with `## TL;DR`, move every measurement, table and before/after under `## Evidence`, then run the command again.";
-var unordered = (what, target, detail, fix) => `no-release-comment hook refused ${what} on ${target.label}: ${detail}. On a guarded owner's repos a pull request body opens with \`## TL;DR\` and keeps the pr skill's template order, with every measurement under \`## Evidence\`, whatever a brief says. ${fix}`;
 async function order(what, target, bodies, env) {
   if (!target.guarded)
     return;
   const texts = (await Promise.all(bodies.map((b) => resolveText(b, env)))).filter((t) => t.unknown || t.value.trim());
-  const why = (detail, fix) => unordered(what, target, detail, fix);
+  const why = (detail, fix) => `no-release-comment hook refused ${what} on ${target.label}: ${detail}. On a guarded owner's repos a pull request body opens with \`## TL;DR\` and keeps the pr skill's template order, with every measurement under \`## Evidence\`, whatever a brief says. ${fix}`;
   const hidden = texts.find((t) => t.unknown);
   if (hidden) {
     return why(`the hook cannot read its body before the command runs (it comes from ${hidden.unknown})`, READABLE2);
@@ -23057,8 +23072,6 @@ function mcp4(tool, input) {
     return;
   if (typeof body !== "string")
     return refuse17(what, target, "its body is not text the hook can read", REWORD);
-  if (MCP_PR_BODY.test(tool))
-    return body.trim() && !tldrFirst(body) ? unordered(what, target, "its body does not open with `## TL;DR`", ORDER) : undefined;
   if (WORD2.test(body))
     return refuse17(what, target, 'its text contains "release"', REWORD);
 }
@@ -23120,7 +23133,7 @@ async function inspect20(raw, environment) {
     };
     return run2(lexed, env, comment);
   }
-  if (typeof tool === "string" && (MCP_COMMENT.test(tool) || MCP_PR_BODY.test(tool)))
+  if (typeof tool === "string" && MCP_COMMENT.test(tool))
     return mcp4(tool, input);
 }
 if (false) {}

@@ -262,7 +262,7 @@ The launch starts with a no-op label naming both, such as `: effort low, thinkin
 and runs `--model local --effort <effort>` with `--settings ~/.playground/factory-settings-local-120k.json`, GLM's file with the telemetry off, in a 120k window.
 `CLAUDE_CODE_MAX_CONTEXT_TOKENS` declares the server's own window, since Claude Code assumes 1M for a model name it does not know and so never compacted before the server refused: the `local` card's `max_model_len` from that GET, less 8192 for the reply, which shares the window; a card with no number above 16384 takes 120000.
 The 120k compact window is capped at the declared one, so a session on a smaller server compacts inside it.
-A start records `claude-code local`, or `claude-code local <port>` on a tunnel port, which a resume runs on, on the same port.
+A start records `claude-code local`, or `claude-code local <port>` on a tunnel port, which a resume runs on, on the same port unless a `model` lease holds the peer (above).
 A `--backend local` session always starts and resumes at `--effort high`, so its thinking stays uncapped, per the model rule (`scripts/briefs/brief-rush.md`), and a resume passes `--effort high` explicitly rather than the effort its record carries.
 
 ## --runtime herdr and restore
