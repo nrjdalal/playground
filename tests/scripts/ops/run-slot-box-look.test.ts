@@ -8,6 +8,7 @@ import {
   readFileSync,
   renameSync,
   statSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs"
@@ -27,7 +28,13 @@ describe("a waiting run looks at the runner host again", () => {
     rc = 0,
     places: string | null = "0.50 20 3 4",
     env: Record<string, string> = {},
-    opt: { cmd?: string[]; firstRc?: number; hard?: boolean; ops?: (ops: string) => void } = {},
+    opt: {
+      cmd?: string[]
+      during?: string
+      firstRc?: number
+      hard?: boolean
+      ops?: (ops: string) => void
+    } = {},
   ) => {
     const m = machine({ cores: 4, idle: 30, load1: 4 })
     if (opt.hard)
@@ -42,7 +49,7 @@ describe("a waiting run looks at the runner host again", () => {
     if (places !== null) writeFileSync(join(host, "places"), `${places}\n`)
     writeFileSync(
       join(host, "ci.sh"),
-      `#!/bin/bash\ncase "$1" in\n  load) echo "30.00 20"; exit 0 ;;\n  places) echo places >> ${join(host, "looks")}; cat ${join(host, "places")} 2> /dev/null || exit 255; exit 0 ;;\nesac\necho "$*" >> ${join(host, "calls")}\n${opt.firstRc === undefined ? "" : `[ "$(wc -l < ${join(host, "calls")})" -eq 1 ] && exit ${opt.firstRc}\n`}exit ${rc}\n`,
+      `#!/bin/bash\ncase "$1" in\n  load) echo "30.00 20"; exit 0 ;;\n  places) echo places >> ${join(host, "looks")}; ${opt.during ?? ""} cat ${join(host, "places")} 2> /dev/null || exit 255; exit 0 ;;\nesac\necho "$*" >> ${join(host, "calls")}\n${opt.firstRc === undefined ? "" : `[ "$(wc -l < ${join(host, "calls")})" -eq 1 ] && exit ${opt.firstRc}\n`}exit ${rc}\n`,
     )
     chmodSync(join(host, "ci.sh"), 0o755)
     writeFileSync(
@@ -339,6 +346,40 @@ describe("a waiting run looks at the runner host again", () => {
     renameSync(`${copy}.new`, copy)
     expect(await w.until(() => marks(w).some((name) => name !== old))).toBe(true)
     expect(marks(w)).toHaveLength(1)
+    await stop(run.p)
+  })
+
+  test("a lock a live looker holds stays, however old it is", async () => {
+    // the first read ages the lock past a minute and stays open while a reviewer's run, which stands ahead, tries to look
+    const age = 'touch -h -t 202001010000 "$(dirname "$0")/look.lock"; sleep 8;'
+    const w = world(0, "30.00 20 0 4", {}, { during: age })
+    const worker = w.start("a1-worker")
+    expect(await w.until(() => w.looks() === 1)).toBe(true)
+    const reviewer = w.start("b1-reviewer")
+    expect(await w.until(() => marks(w).length === 2)).toBe(true)
+    await Bun.sleep(4_000)
+    expect(w.looks()).toBe(1)
+    await stop(worker.p)
+    await stop(reviewer.p)
+  })
+
+  test("a lock whose looker has ended is cleared and the queue looks", async () => {
+    const w = world(0, "30.00 20 0 4")
+    const gone = Bun.spawn(["true"])
+    await gone.exited
+    symlinkSync(String(gone.pid), join(w.host, "look.lock"))
+    const run = w.start("worker-a")
+    expect(await w.until(() => w.looks() >= 1)).toBe(true)
+    await stop(run.p)
+  })
+
+  test("the gap after a look counts from the read's end, not its start", async () => {
+    const w = world(0, "30.00 20 0 4", {}, { during: "sleep 8;" })
+    const started = Math.floor(Date.now() / 1000)
+    const run = w.start("worker-a")
+    expect(await w.until(() => existsSync(join(w.host, "look")))).toBe(true)
+    const [at] = readFileSync(join(w.host, "look"), "utf8").split(" ")
+    expect(Number(at) - started).toBeGreaterThanOrEqual(8)
     await stop(run.p)
   })
 })

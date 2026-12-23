@@ -2476,10 +2476,10 @@ queue_peer() {
     [ -e "$BOXABLE/$t" ] && { first=$t; break; }
   done
   [ "$first" = "${TICKET##*/}" ] || return 1
-  # one waiter looks at a time, and a lock a killed looker left is cleared past 60 s
-  mkdir "$OPS/runner-host/look.lock" 2>/dev/null || { [ -n "$(find "$OPS/runner-host/look.lock" -maxdepth 0 -mmin +1 2>/dev/null)" ] && rmdir "$OPS/runner-host/look.lock" 2>/dev/null; return 1; }
+  # one waiter looks at a time: the lock is a link naming its holder, cleared only once that process has ended, however long its read takes
+  ln -s "$$" "$OPS/runner-host/look.lock" 2>/dev/null || { t=$(readlink "$OPS/runner-host/look.lock") && ! alive "$t" && rm -f "$OPS/runner-host/look.lock"; return 1; }
   # a look that landed between the read above and the lock stands for this one
-  look_over || { rmdir "$OPS/runner-host/look.lock" 2>/dev/null; return 1; }
+  look_over || { rm -f "$OPS/runner-host/look.lock"; return 1; }
   verdict=no
   if ! box_reserved; then
     there=$(bash "$OPS/runner-host/ci.sh" places 2>/dev/null)
@@ -2491,8 +2491,10 @@ queue_peer() {
       awk -v b="$b" -v c="$c" -v h="$h" -v n="$n" -v f="$f" -v l="$BOX_FLOOR" -v m="$m" 'BEGIN { exit !(f >= 1 && (m != "" ? h / n >= l && b / c + m <= h / n : b / c <= h / n || b / c < l)) }' && verdict=yes
     fi
   fi
+  # the gap counts from the read's end, so a read slower than the gap after a yes sends no second run at once
+  clock
   echo "$NOW $verdict" > "$stamp.$$" 2>/dev/null && mv -f "$stamp.$$" "$stamp" 2>/dev/null
-  rmdir "$OPS/runner-host/look.lock" 2>/dev/null
+  rm -f "$OPS/runner-host/look.lock"
   [ "$verdict" = yes ] && rlog peer "queue host=${RUNNER_HOST:-$(cat "$OPS/runner-host/ip" 2> /dev/null)} $BOX_WHY"
   [ "$verdict" = yes ]
 }
@@ -3348,6 +3350,7 @@ while :; do
       if [ -n "$OUTSIDE" ]; then echo "$$" > "$SLOT.outside"; else rm -f "$SLOT.outside"; fi
       echo "$WHO $$ $(date -u +%FT%TZ) $UNITS $SIZE${FILES:+ $FILES}" > "$SLOT.holder"
       [ -n "$TICKET" ] && rm -f "$TICKET" && TICKET=""
+      [ -n "$QBOXNAME" ] && rm -f "$BOXABLE/$QBOXNAME"
       break 2
     fi
     reclaim "$OPS/$s"
