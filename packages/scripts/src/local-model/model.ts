@@ -167,9 +167,8 @@ const commands = {
     `docker ps -a --filter name=${container} --format '{{.Names}}'`,
   health: (port: number) =>
     `curl -s --max-time 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:${port}/health`,
-  // true while the start's own run lasts: Docker reads a container it brings back after a crash as running too, and counts that restart, where one a reboot brings back counts none
   inspect: (container: string) =>
-    `docker inspect --format '{{and .State.Running (eq .RestartCount 0)}}' ${container}`,
+    `docker inspect --format '{{.State.Running}} {{.RestartCount}} {{.State.StartedAt}}' ${container}`,
   memory: "cat /proc/meminfo",
   metrics: (port: number) => `curl -sf --max-time 5 http://127.0.0.1:${port}/metrics`,
   restart: (container: string) => `docker update --restart unless-stopped ${container}`,
@@ -190,6 +189,12 @@ const liveHold = (state: MachineState, { config, now }: Pick<ModelDeps, "config"
     (config.drainMinutes * 60_000 + FREE_WAIT_MS + LOAD_MS) * 2
     ? state.hold
     : null
+
+// Pure: whether commands.inspect's answer shows a container that runs and is not in a crash loop. Docker brings one back after each crash, reads it as running and counts that restart, where one a reboot brings back counts none; so a restarted one counts once its current run has outlasted a load.
+const runs = (out: string, now: Date) => {
+  const [up, restarts, startedAt = ""] = out.trim().split(" ")
+  return up === "true" && (restarts === "0" || now.getTime() - Date.parse(startedAt) >= LOAD_MS)
+}
 
 const lastLine = (out: string) => out.trim().split("\n").at(-1)?.slice(0, 300) || "no output"
 
@@ -255,8 +260,7 @@ export async function useModel(name: string, deps: ModelDeps): Promise<Result> {
   if (
     mine &&
     inspected.code === 0 &&
-    (inspected.out.trim() === "true" ||
-      (await run(commands.health(mine.port))).out.trim() === "200")
+    (runs(inspected.out, now()) || (await run(commands.health(mine.port))).out.trim() === "200")
   )
     return { code: 0, line: `${name} already serves on ${machine} at 127.0.0.1:${mine.port}` }
   if (mine) {
@@ -294,10 +298,7 @@ export async function useModel(name: string, deps: ModelDeps): Promise<Result> {
             const busy = busyOf((await run(commands.metrics(server.port))).out)
             // a /metrics that does not read is waited on while the container runs, since it can be a server too busy to answer
             if (busy === 0) break
-            if (
-              busy === null &&
-              (await run(commands.inspect(server.container))).out.trim() !== "true"
-            )
+            if (busy === null && !runs((await run(commands.inspect(server.container))).out, now()))
               break
             const doing =
               busy === null
@@ -544,7 +545,7 @@ export async function keepUp(deps: ModelDeps): Promise<string | null> {
     // a /metrics that does not read is no idle time while the container runs, as a swap's drain reads it, since it can be a server too busy to answer
     if (
       busy ||
-      (busy === null && (await run(commands.inspect(server.container))).out.trim() === "true")
+      (busy === null && runs((await run(commands.inspect(server.container))).out, now()))
     ) {
       servers[model] = { ...read, busyAt: now().toISOString() }
       continue
