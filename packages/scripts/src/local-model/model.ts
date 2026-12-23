@@ -258,7 +258,9 @@ export async function useModel(name: string, deps: ModelDeps): Promise<Result> {
   if (mine) {
     // started by this command and since stopped: its name is freed before the new start
     if (!(await stopOwn(container))) return unstopped(container)
-    await save({ ...state, servers: without(name) })
+    // a recorded row is dropped in memory alone, so a start that is refused or fails leaves it on disk
+    if (byHand(mine)) state = { ...state, servers: without(name) }
+    else await save({ ...state, servers: without(name) })
   }
   const readMemory = async () => memOf((await run(commands.memory)).out)
   const unread = () => refuse(`/proc/meminfo on ${machine} did not read, so nothing started`)
@@ -369,8 +371,15 @@ export async function useModel(name: string, deps: ModelDeps): Promise<Result> {
   } finally {
     // lifts only the hold this call set, so another run's stands
     const { hold, ...rest } = await machineState(data, machine)
-    if (held && hold?.for === held.for && hold.since === held.since)
-      await writeMachineState(data, machine, rest)
+    const ours = held && hold?.for === held.for && hold.since === held.since
+    // a save on the way may have written the state without the recorded row
+    const lost = mine && byHand(mine) && !rest.servers?.[name]
+    if (ours || lost)
+      await writeMachineState(data, machine, {
+        ...rest,
+        ...(!ours && hold ? { hold } : {}),
+        ...(lost ? { servers: { ...rest.servers, [name]: mine } } : {}),
+      })
   }
 }
 
