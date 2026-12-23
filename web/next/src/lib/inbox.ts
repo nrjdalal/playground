@@ -30,7 +30,7 @@ export async function fetchInbox() {
   return data
 }
 
-// seen is the updatedAt the card showed, so the API refuses an answer to words edited since.
+// seen is the updatedAt the card showed, so the API refuses an answer to words edited since, and drawn the base of each change an accept card showed.
 export async function answerItem(
   { id, updatedAt }: Pick<InboxItem, "id" | "updatedAt">,
   action: InboxAction,
@@ -39,10 +39,11 @@ export async function answerItem(
   option?: number,
   options?: number[],
   comments?: Record<string, string>,
+  drawn?: string[],
 ) {
   const { data, error } = await unwrap(
     apiClient.v1.inbox[":id"].answer.$post({
-      json: { action, comments, note, option, options, seen: updatedAt, text },
+      json: { action, comments, drawn, note, option, options, seen: updatedAt, text },
       param: { id },
     }),
   )

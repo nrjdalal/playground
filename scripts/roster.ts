@@ -370,6 +370,31 @@ function apply(entry: Agent, pairs: [string, string][], factoryRepo: string): vo
   }
 }
 
+// A worker's eta moves its queued PR's etaMerge in the same call, since the Pull requests tab reads that one.
+async function moveQueueEta(entry: Agent, pairs: [string, string][]): Promise<void> {
+  const eta = pairs.findLast(([k]) => k === "eta")?.[1]
+  // a checker's pr is its worker's
+  const pr = typeof entry.pr === "string" && !isChecker(entry) ? entry.pr : ""
+  if (!eta || !pr) return
+  let file = "merge-queue.json"
+  try {
+    const { queuePath } = await import("../packages/scripts/src/pr-merge/merge")
+    file = queuePath()
+    if (!(await Bun.file(file).exists())) return
+    const data = (await Bun.file(file).json()) as { queue?: { etaMerge?: string; pr?: unknown }[] }
+    // the queue holds the factory repo's numbers alone
+    const own = `https://github.com/${await factoryRepoOf()}/pull/`
+    const queued = data.queue?.find((e) => `${own}${Number(e.pr)}` === pr)
+    if (!queued) return
+    queued.etaMerge = eta
+    await writeAtomic(file, `${JSON.stringify(data, null, 2)}\n`)
+  } catch (error) {
+    console.error(
+      `roster.ts: ${file}: ${(error as Error).message.split("\n")[0]}; set its etaMerge by hand`,
+    )
+  }
+}
+
 // A session name is spawn.sh's word shape, lowercase words joined by hyphens: a shell loop once passed a whole sentence as a name and roster.ts made three agents of it.
 function checkName(cmd: string, name: string): void {
   if (/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name)) return
@@ -716,6 +741,7 @@ async function main(argv: string[]): Promise<void> {
     const roster = await load()
     // The PRs a prs-= withdrew, read back after the write to confirm the clear persisted.
     let withdrawn: string[] = []
+    let timed: [Agent, [string, string][]] | undefined
     // A bare PR number links into factory.repo, read only when one is given.
     const factoryRepo = rest.some((word) => /^(?:pr|prs[+-]?)=(?:.*,)?#?[1-9]\d*(?:,|$)/.test(word))
       ? await factoryRepoOf().catch((error: Error) => {
@@ -737,6 +763,7 @@ async function main(argv: string[]): Promise<void> {
         )
       const branchBefore = entry.branch
       apply(entry, pairs, factoryRepo)
+      timed = [entry, pairs]
       begun(entry, pairs, false)
       // A pr of another branch reads as the finished item, so a new branch beside one says so
       if (
@@ -763,6 +790,7 @@ async function main(argv: string[]): Promise<void> {
       entry.lastReport = text
       entry.lastReportAt = now()
       apply(entry, pairs, factoryRepo)
+      timed = [entry, pairs]
       begun(entry, pairs, true)
       parkHold(entry, pairs, false)
     } else if (cmd === "assign") {
@@ -836,6 +864,8 @@ async function main(argv: string[]): Promise<void> {
     roster.updatedAt = now()
     await keepVersions(path)
     await writeAtomic(path, JSON.stringify(roster, null, 2))
+    // after the roster's own write, so a refused call moves neither
+    if (timed) await moveQueueEta(...timed)
     // A prs-= cleared pr and prs in memory, so the row read back must show the clear; a still-present PR means the write-back left the row holding what the call just removed.
     await clearedOnRead(cmd, name, withdrawn)
   } finally {
