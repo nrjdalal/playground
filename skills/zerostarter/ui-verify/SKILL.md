@@ -125,8 +125,6 @@ Read the posted comment back with `gh api repos/<repo>/issues/comments/<id> --jq
 
 In the `pr` skill's Before | After table, each shot is its own pair: one page or state per row, large enough to read. One big image of several pages goes in only when the point is how they look side by side: as a row after the single ones, never in their place, its label saying why.
 
-In the `pr` skill's Before | After table, each shot is its own pair: one page or state per row, large enough to read. One big image of several pages goes in only when the point is how they look side by side: as a row after the single ones, never in their place, its label saying why.
-
 To view an image on a private repo's PR, send gh's token to `github.com/user-attachments` alone: it answers with a redirect to a signed URL, which you fetch with no token (`printf 'Authorization: token %s\n' "$(gh auth token)" | curl -sS -o /dev/null -w '%{redirect_url}' -H @- <attachment URL>` prints it, keeping the token out of curl's argv, then `curl -sS -o <file> '<that URL>'`).
 
 On a Playground PR whose diff holds a visible file (the `preview` gate in `packages/scripts/src/pr-merge/README.md`), the shots include each changed surface before and after at laptop width (1280) and phone width (414), in light and in dark, from a fixture stack, since the owner's card shows them.
