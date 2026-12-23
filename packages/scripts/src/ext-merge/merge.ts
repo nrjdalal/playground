@@ -1,9 +1,20 @@
 import { dataDir } from "@packages/env/data-dir"
-import { readReviewers } from "@packages/settings"
+import { readReviewers, readSessionNames } from "@packages/settings"
 
-import { type Check, type Gate } from "../pr-merge/gates"
-import { commentsOf, gh, runGh, runGhMain, squashAt, type Run } from "../pr-merge/merge"
+import { BASE, type Check, type Gate } from "../pr-merge/gates"
+import { runPlayground } from "../pr-merge/inbox-card"
+import {
+  commentsOf,
+  gateCodeOf,
+  gh,
+  runGh,
+  runGhMain,
+  runGit,
+  squashAt,
+  type Run,
+} from "../pr-merge/merge"
 import { gatesOf, reviewersOf, type Agent, type ExtFacts } from "./gates"
+import { ownerOf } from "./owner"
 
 export type Outcome =
   | { gates: Gate[]; kind: "explained" | "refused" }
@@ -25,7 +36,15 @@ async function workflowsAt(run: Run, repo: string, ref: string): Promise<number>
   )
 }
 
-// Everything the gates read about one PR, from gh, the guarded repositories and the roster.
+// Each gate code file of this checkout that differs from canary's tip, fetched first.
+async function codeOf(git: Run): Promise<string[]> {
+  const fetched = await git(["fetch", "--quiet", "origin", BASE])
+  if (fetched.code !== 0)
+    throw new Error(`git fetch origin ${BASE} exited ${fetched.code}: ${fetched.stderr.trim()}`)
+  return gateCodeOf(git, "FETCH_HEAD")
+}
+
+// Everything the gates read about one PR, from gh, the guarded repositories, the roster, the Inbox and this checkout's git, which a test hands in or leaves out.
 export async function factsOf(
   run: Run,
   repo: string,
@@ -33,6 +52,7 @@ export async function factsOf(
   repos: Set<string>,
   agents: Agent[],
   main: Run,
+  { ask, git }: { ask: Run; git?: Run },
 ): Promise<ExtFacts> {
   const view = JSON.parse(
     await gh(run, [
@@ -42,11 +62,12 @@ export async function factsOf(
       "-R",
       repo,
       "--json",
-      "author,baseRefName,headRefOid,isCrossRepository,isDraft,mergeable,state,statusCheckRollup,url",
+      "author,baseRefName,body,headRefOid,isCrossRepository,isDraft,mergeable,state,statusCheckRollup,url",
     ]),
   ) as {
     author: { login: string } | null
     baseRefName: string
+    body: string
     headRefOid: string
     isCrossRepository: boolean
     isDraft: boolean
@@ -60,9 +81,14 @@ export async function factsOf(
     gh(main, ["api", "user", "--jq", ".login"]),
     commentsOf(run, repo, n),
   ])
-  const [atHead, onDefault] = await Promise.all([
+  const [atHead, onDefault, owner, gateCode] = await Promise.all([
     workflowsAt(run, repo, view.headRefOid),
     workflowsAt(run, repo, defaultBranch),
+    ownerOf(
+      { base: view.baseRefName, body: view.body, head: view.headRefOid, repo },
+      { ask, dispatcher: readSessionNames(dataDir(process.env)).names.dispatcher, run },
+    ),
+    git && codeOf(git),
   ])
   return {
     author: view.author?.login ?? "",
@@ -72,10 +98,13 @@ export async function factsOf(
     crossRepo: view.isCrossRepository,
     defaultBranch,
     draft: view.isDraft,
+    gateCode,
     guarded: repos.has(repo.toLowerCase()),
     head: view.headRefOid,
     logins: readReviewers(dataDir(process.env), repo),
     mergeable: view.mergeable,
+    n,
+    owner,
     repo,
     reviewers: reviewersOf(agents, view.url),
     state: view.state,
@@ -90,13 +119,23 @@ export async function extMerge(
   n: number,
   {
     agents,
+    ask = runPlayground,
     explain = false,
     repos,
     run = runGh,
+    git = run === runGh ? runGit : undefined,
     main = run === runGh ? runGhMain : run,
-  }: { agents: Agent[]; explain?: boolean; main?: Run; repos: Set<string>; run?: Run },
+  }: {
+    agents: Agent[]
+    ask?: Run
+    explain?: boolean
+    git?: Run
+    main?: Run
+    repos: Set<string>
+    run?: Run
+  },
 ): Promise<Outcome> {
-  const facts = await factsOf(run, repo, n, repos, agents, main)
+  const facts = await factsOf(run, repo, n, repos, agents, main, { ask, git })
   const gates = gatesOf(facts)
   if (explain) return { gates, kind: "explained" }
   if (gates.some((gate) => !gate.ok)) return { gates, kind: "refused" }
