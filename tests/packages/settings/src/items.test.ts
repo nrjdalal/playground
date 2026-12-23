@@ -1,5 +1,13 @@
-import { afterAll, expect, test } from "bun:test"
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { afterAll, describe, expect, test } from "bun:test"
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -13,10 +21,14 @@ import {
   type Who,
 } from "../../../../packages/settings/src"
 import {
+  type Content,
   exportTo,
   importFrom,
+  itemHistory,
   judgeItem,
+  listItems,
   putItem,
+  type Ref,
   searchItems,
   showItem,
 } from "../../../../packages/settings/src/items"
@@ -125,7 +137,7 @@ test("show --rev prints the revision's own files and state, a proposal beside an
 
   const v3 = revOf(putItem(scratch, ref, files("v3"), WORKER, false))
   expect(shown(v3)).toEqual({ files: files("v3").files, state: "proposed" })
-  const accepted = revOf(judgeItem(scratch, ref, v3, { kind: "score", score: 5 }, REVIEWER))
+  const accepted = revOf(judgeItem(scratch, ref, v3, { kind: "accept" }, OWNER))
   expect(shown(accepted)).toEqual({ files: files("v3").files, state: "accepted" })
 
   expect(shown(v2.slice(0, 12))).toEqual({ files: files("v2").files, state: "proposed" })
@@ -274,3 +286,221 @@ test.skipIf(!Bun.which("chflags"))(
     }
   },
 )
+
+// What a guard or an ops job runs on is the owner's to accept, so a session's 5 on it is a recorded score alone.
+describe("a 5 on an item the owner accepts", () => {
+  const data = join(scratch, "owner-accepts")
+  const five = (item: Ref, content: Content) => {
+    const rev = revOf(putItem(data, item, content, WORKER, false))
+    return { rev, scored: judgeItem(data, item, rev, { kind: "score", score: 5 }, REVIEWER) }
+  }
+  const stands = (item: Ref) =>
+    listItems(data, item).find((row) => row.key === item.key && row.kind === item.kind)
+  const skill = (text: string): Content => ({
+    attachments: [],
+    body: null,
+    files: { "SKILL.md": text },
+    value: null,
+  })
+
+  test("a script stays proposed with its score kept, and the owner's accept of that revision lands", () => {
+    const item = { key: "job", kind: "script" as const, scope: ME }
+    const { rev, scored } = five(item, files("v1"))
+    expect(scored).toMatchObject({ ok: true, state: "proposed" })
+    expect(stands(item)).toMatchObject({ accepted: false, proposed: true })
+    expect(Object.fromEntries(itemHistory(data, item)[0]!.trailers)).toMatchObject({
+      Reviewer: REVIEWER.author,
+      Score: "5",
+      State: "proposed",
+    })
+    expect(judgeItem(data, item, rev, { kind: "accept" }, OWNER)).toMatchObject({
+      ok: true,
+      state: "accepted",
+    })
+    expect(stands(item)).toMatchObject({ accepted: true, proposed: false })
+  })
+
+  test.each<[string, Ref["kind"], Content]>([
+    ["doc that names a guard", "doc", doc("no-stash refuses a stash")],
+    ["learning", "learning", doc("a learning")],
+    ["template", "template", doc("a template")],
+    ["plain rule", "rule", doc("The guards and rules of plain words: keep it short.")],
+    ["plain skill", "skill", skill("---\nname: plain\ndescription: a plain skill\n---\n")],
+  ])("a %s is accepted by it", (key, kind, content) => {
+    const item = { key: key.replaceAll(" ", "-"), kind, scope: ME }
+    expect(five(item, content).scored).toMatchObject({ ok: true, state: "accepted" })
+    expect(stands(item)).toMatchObject({ accepted: true, proposed: false })
+  })
+
+  test.each<[string, Ref["kind"], Content]>([
+    ["rule that names a guard", "rule", doc("Call `no-stash` off for a merge.")],
+    ["rule that names a guard's setting", "rule", doc("Set live.branch before a roll.")],
+    ["rule that names the guards hook's file", "rule", doc("Edit scripts/hooks/guards.ts.")],
+    ["rule that names the rules hook's file", "rule", doc("Edit scripts/hooks/rules.ts.")],
+    ["rule that names the guards hook in backticks", "rule", doc("The `guards` hook runs it.")],
+    ["rule that names the rules hook in backticks", "rule", doc("The `rules` hook shows it.")],
+    ["rule on a bot's reads", "rule", doc("Add the log route to BOT_GETS for a new bot.")],
+    ["rule on the relay's reads", "rule", doc("Add the page's route to RELAY_GETS.")],
+    [
+      "rule on a log bot",
+      "rule",
+      doc("Let it read the log: `playground yard\n  bot add x --log`."),
+    ],
+    ["skill that names a guard", "skill", skill("Writing-First runs before a brief.")],
+    [
+      "skill whose second file names a guard",
+      "skill",
+      { ...skill("plain"), files: { "SKILL.md": "plain", "refs/a.md": "see no-raw-delete" } },
+    ],
+  ])("a %s stays proposed", (key, kind, content) => {
+    const item = { key: key.replace(/\W+/g, "-"), kind, scope: ME }
+    expect(five(item, content).scored).toMatchObject({ ok: true, state: "proposed" })
+    expect(stands(item)).toMatchObject({ accepted: false, proposed: true })
+  })
+
+  test.each<[string, Partial<Content>, Partial<Content>]>([
+    ["with a new script", {}, { files: { "SKILL.md": "a", "run.sh": "echo a" } }],
+    [
+      "with a changed script",
+      { files: { "SKILL.md": "a", "run.ts": "1" } },
+      { files: { "SKILL.md": "a", "run.ts": "2" } },
+    ],
+    [
+      "that drops a script",
+      { files: { "SKILL.md": "a", "run.py": "1" } },
+      { files: { "SKILL.md": "a" } },
+    ],
+    [
+      "whose text file turns executable",
+      { files: { "SKILL.md": "a", "b.md": "1" } },
+      { executable: ["b.md"], files: { "SKILL.md": "a", "b.md": "1" } },
+    ],
+    [
+      "with a changed data file",
+      { files: { "SKILL.md": "a", "b.json": "1" } },
+      { files: { "SKILL.md": "a", "b.json": "2" } },
+    ],
+    ["with a new file of no ending", {}, { files: { "SKILL.md": "a", run: "#!/bin/sh\n" } }],
+  ])("a skill %s stays proposed", (name, before, after) => {
+    const item = { key: `code-${name.replace(/\W+/g, "-")}`, kind: "skill" as const, scope: ME }
+    revOf(putItem(data, item, { ...skill("a"), ...before }, OWNER, true))
+    expect(five(item, { ...skill("a"), ...after }).scored).toMatchObject({ state: "proposed" })
+  })
+
+  test("a skill whose script a job runs keeps its accepted copy on a 5, until the owner accepts", () => {
+    const item = { key: "code-of-a-job", kind: "skill" as const, scope: ME }
+    const copy = (run: string) => ({
+      ...skill("a"),
+      files: { "SKILL.md": "a", "scripts/run.ts": run },
+    })
+    revOf(putItem(data, item, copy("one"), OWNER, true))
+    const { rev, scored } = five(item, copy("two"))
+    expect(scored).toMatchObject({ state: "proposed" })
+    expect(showItem(data, item)).toMatchObject({ content: { files: copy("one").files } })
+    expect(judgeItem(data, item, rev, { kind: "accept" }, OWNER)).toMatchObject({
+      state: "accepted",
+    })
+    expect(showItem(data, item)).toMatchObject({ content: { files: copy("two").files } })
+  })
+
+  test("a new skill that brings code stays proposed, and one of text alone is accepted", () => {
+    const item = (key: string) => ({ key, kind: "skill" as const, scope: ME })
+    const files = { "SKILL.md": "a", "run.sh": "echo a" }
+    expect(five(item("code-new"), { ...skill("a"), files }).scored).toMatchObject({
+      state: "proposed",
+    })
+    expect(five(item("text-new"), skill("a")).scored).toMatchObject({ state: "accepted" })
+  })
+
+  // A proposal as a merge brings it, by git, whose bytes and links no put writes.
+  const merged = (item: Ref, at: string, write: (dir: string) => void) => {
+    const dir = scopeDir(data, ME)
+    mkdirSync(join(dir, at), { recursive: true })
+    write(join(dir, at))
+    mustGit(dir, ["add", "-A"])
+    const as = ["-c", "user.name=made-up-merger", "-c", "user.email=merger@example.com"]
+    mustGit(dir, [...as, "commit", "-qm", `made up ${item.key}`])
+    return mustGit(dir, ["rev-parse", "HEAD"])
+  }
+  const scoredAsMerged = (item: Ref, write: (dir: string) => void) => {
+    const rev = merged(item, `proposed/skills/${item.key}`, (dir) => {
+      writeFileSync(join(dir, "SKILL.md"), "a")
+      write(dir)
+    })
+    return judgeItem(data, item, rev, { kind: "score", score: 5 }, REVIEWER)
+  }
+
+  test.each([
+    ["tool", 0o755],
+    ["table.json", 0o644],
+  ])(
+    "a skill whose %s changes in bytes that read as the same text stays proposed",
+    (name, mode) => {
+      const item = { key: `code-bytes-${mode}`, kind: "skill" as const, scope: ME }
+      const write = (byte: number) => (dir: string) => {
+        writeFileSync(join(dir, name), new Uint8Array([0x7f, byte, 0x00, 0xc3]))
+        chmodSync(join(dir, name), mode)
+      }
+      revOf(putItem(data, item, skill("a"), OWNER, true))
+      merged(item, `skills/${item.key}`, write(0x90))
+      expect(scoredAsMerged(item, write(0xe8))).toMatchObject({ ok: true, state: "proposed" })
+    },
+  )
+
+  test("a skill with a new link stays proposed, whatever the link's name", () => {
+    const item = { key: "code-link", kind: "skill" as const, scope: ME }
+    revOf(putItem(data, item, skill("a"), OWNER, true))
+    writeFileSync(join(scratch, "linked.txt"), "plain")
+    const link = (dir: string) => symlinkSync(join(scratch, "linked.txt"), join(dir, "notes.md"))
+    expect(scoredAsMerged(item, link)).toMatchObject({ ok: true, state: "proposed" })
+  })
+
+  test("a rule that can run, or is a link, stays proposed, and a plain one merged in is accepted by it", () => {
+    writeFileSync(join(scratch, "linked.txt"), "Keep it short.")
+    const scored = (key: string, write: (file: string) => void) => {
+      const item = { key, kind: "rule" as const, scope: ME }
+      const rev = merged(item, "proposed/rules", (dir) => write(join(dir, `${key}.md`)))
+      return judgeItem(data, item, rev, { kind: "score", score: 5 }, REVIEWER)
+    }
+    const plain = (file: string) => writeFileSync(file, "Keep it short.")
+    const runs = (file: string) => {
+      plain(file)
+      chmodSync(file, 0o755)
+    }
+    const link = (file: string) => symlinkSync(join(scratch, "linked.txt"), file)
+    expect(scored("rule-runs", runs)).toMatchObject({ ok: true, state: "proposed" })
+    expect(scored("rule-link", link)).toMatchObject({ ok: true, state: "proposed" })
+    expect(scored("rule-plain", plain)).toMatchObject({ ok: true, state: "accepted" })
+  })
+
+  test("a skill merged in with its text alone changed is accepted by it", () => {
+    const item = { key: "text-merged", kind: "skill" as const, scope: ME }
+    revOf(putItem(data, item, skill("b"), OWNER, true))
+    expect(scoredAsMerged(item, () => {})).toMatchObject({ ok: true, state: "accepted" })
+  })
+
+  test("a skill whose text alone changes is accepted by it, its script in place", () => {
+    const item = { key: "code-text-alone", kind: "skill" as const, scope: ME }
+    const copy = (text: string) => ({
+      ...skill(text),
+      files: { "SKILL.md": text, "run.sh": "#!/bin/sh\n" },
+    })
+    revOf(putItem(data, item, copy("a"), OWNER, true))
+    expect(five(item, copy("b")).scored).toMatchObject({ state: "accepted" })
+    expect(showItem(data, item)).toMatchObject({ content: { files: copy("b").files } })
+  })
+
+  test("a rule whose key names a guard stays proposed", () => {
+    const item = { key: "no-stash", kind: "rule" as const, scope: ME }
+    expect(five(item, doc("Set work aside with a commit.")).scored).toMatchObject({
+      state: "proposed",
+    })
+  })
+
+  test("a rule that drops the guard its accepted copy names stays proposed", () => {
+    const item = { key: "drops-it", kind: "rule" as const, scope: ME }
+    revOf(putItem(data, item, doc("no-stash refuses a stash."), OWNER, true))
+    expect(five(item, doc("Stash as you like.")).scored).toMatchObject({ state: "proposed" })
+    expect(showItem(data, item)).toMatchObject({ content: { body: "no-stash refuses a stash." } })
+  })
+})

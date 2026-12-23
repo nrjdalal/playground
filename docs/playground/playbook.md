@@ -108,7 +108,8 @@ A branch whose issue is open and that is no copy stays.
 Any other unmerged branch's head is tagged `archive/<branch>` on origin before any delete, so the tag holds it and `git branch <name> archive/<branch>` brings the branch back; one whose tag cannot be made, or whose origin head is not the local head the tag would hold, stays, named in the log.
 A branch never pushed stays too, with a local `archive/<branch>` tag alone, since a push would publish commits no one has reviewed, and is named once, the night that tag is made or re-pointed to the branch's head.
 A re-point that would drop an old head, one no ancestor of the new head, first keeps it at a tag of its own, `archive/<branch>-<old7>` (its first 7 characters), so `git branch <name> archive/<branch>-<old7>` brings it back; when that tag cannot be made, the old tag stays as it is and the log names why.
-Last, it lists each machine's unused space with its size, and removes only what Ops or a dispatcher approves on that night's list: model weights no model folder in `~/models` names, Docker images no container uses by any of their tags and unused for 7 days, model-test worktrees in `~/models/kit/runs/` a day after their row ended, and ship rehearsal folders in a scratchpad.
+Last, it lists each machine's unused space with its size, and removes only what Ops or a dispatcher approves on that night's list: model weights no model folder in `~/models` names, Docker images no container uses by any of their tags and unused for 7 days, model-test worktrees in `~/models/kit/runs/` a day after their row ended, ship rehearsal folders in a scratchpad,
+and skill snapshots in `orgs/` that no running session and no marketplace entry has loaded, 7 days after they were written.
 It reads each other machine `PLAYGROUND_PEERS` names in the Dashboard's `.env` the same way, over one fixed ssh that only reads.
 An item under 100 MB joins one small leftovers total, and an item the machine record holds is marked recorded.
 A model stored as shards, the files in one folder that share a stem and end `-NNNNN-of-NNNNN.gguf` or `.safetensors`, is one item at its shards' total, and its Remove checks every shard before it deletes any.
@@ -244,7 +245,7 @@ Like the ticket guard, a hook that cannot start refuses the call, and one that t
   `--remote-control` warns on a start that runs on a token (an `--account` one, or one on a machine with no claude.ai sign-in), since Remote Control forms no link there.
   A worker can start on another machine too (`--ssh <user@host> --key <file>` on its start), through that machine's own spawn.sh, so its gate, run-slot and herdr hold it there; its roster row here names the machine, and `spawn.sh read` and `close` of its name reach it over ssh.
   An exclusive `cpu:<machine>` lease on that machine in the lease table refuses either start, naming its holder, until and machine (PG-4075).
-  Once it is closed, `playground rm --worktree <path> --peer <machine>` removes its worktree there, held against this machine's roster and the peer's own.
+  Once it is closed, `playground rm --worktree <path> --peer <machine>` removes its worktree there, held against this machine's roster and the peer's own, and `playground rm <path> --peer <machine>` its scratch folders, each only while a row says its session has ended.
   A probe or worker on another machine reports with `playground send <name> <text>`, which the ops-peer-relay job carries across, and waits for answers with `playground alerts-wait <its name>`, since SendMessage reaches the sessions of its own machine alone.
   Before its pane opens, a probe or a `--sandbox` start checks that its machine can run Claude Code's sandbox (on Linux `bwrap`, `socat`, and the AppArmor profile Ubuntu 24.04 needs for `bwrap`), and a probe on another machine also that Claude Code finished its first run there, and stops naming what is missing, installing nothing.
   After a herdr server restarts, the factory's or the probes', its ops job runs `spawn.sh restore` for it, which brings back every herdr session that ran on that server and whose roster row is not done, ended, parked or paused (that row read again once its resume finds the session gone, so a session you closed stays down), one that never got its first message included,
@@ -273,8 +274,8 @@ Like the ticket guard, a hook that cannot start refuses the call, and one that t
   The inbox gate, a hook on Playground and the leads, refuses to end a turn whose last reply asks him to decide (any question mark outside code, quotes and lines to other agents, rhetorical ones and headings included, or words such as "say yes", "your call" or "should I") until that reply names an item open in his Inbox, so the session names the one already open on the same thing,
   or else posts it there and says so, where a lead sends it to the dispatcher, who posts it; a pointer he is free to skip ("if you want to look") is no ask.
   It refuses a request for his own action the same way, such as "you need to", "please", "when you can" or "the owner, plug in the Mac", so a step only he can take goes to his Inbox too.
-  Steps he comes back to (3 or more numbered lines, or a table) go in one Inbox card whose progress is edited in place, since chat scrolls; the gate holds the dispatcher alone to it, since a lead's steps or table in its own pane are its report up the chain, which the dispatcher folds into the owner's one card.
-  Progress on tracked work, where each numbered line or table row names an issue or PR, stays in chat.
+  Steps he still has to do (a step opening on a verb, or an open box, among 3 or more numbered lines or in a table) go in one Inbox card whose progress is edited in place, since chat scrolls; the gate holds the dispatcher alone to it, since a lead's steps in its own pane are its report up the chain, which the dispatcher folds into the owner's one card.
+  A list or table that answers him or reports finished work stays in chat, and so does progress on tracked work, where each numbered line or table row names an issue or PR.
   A question quoted from someone else, or put to another agent, passes.
   Anything promised to him for later, and any later outcome of something he asked, reaches him as an Inbox update; chat answers only what he is asking now.
 - Every Slack link in the Inbox opens in Slack's app: `playground ask` refuses an archives-style link, and an org extension's link script rewrites one from the org's workspace (another workspace's is named on stderr, left as it is).
@@ -301,11 +302,11 @@ Like the ticket guard, a hook that cannot start refuses the call, and one that t
 - No guarded org's ticket, PR, commit, branch, comment or Slack message names Playground, a lead, a factory session or the live dashboard.
 - Every Playground PR merges through `bun run pr:merge <n>`, or through merge-on-ready (`bun run pr:train ready`, only where `jobs.opsMergeTrain` is on, off by default), so none lands unless the repo's owner opened it (an outside author's only on the Builder's word, with `--outside-author <login>`), nor while Ops' held list names it,
   nor while a merge of `canary` inside it dropped lines `canary` added (the `keeps canary` gate in [pr-merge's README](../../packages/scripts/src/pr-merge/README.md); a factory hook also refuses `-s ours` and `-X ours`),
-  nor without a 5/5 and GitHub's `Audit, Lint, and Build` and `test` and every other check green at its head, and, on `factory.repo`, a `GitGuardian` check among them, nor, for a `web/next/` diff, without its tester's PASS there, nor, for an installer or first-run diff, without the new-user gate's PASS there (`**ci**`).
+  nor without a 5/5 and GitHub's `Audit, Lint, and Build` and `test` and every other check green at its head, and, on `factory.repo`, a `GitGuardian` check among them, nor, for a `web/next/` diff, without its tester's PASS there, nor, for a visible one, without the owner's yes on its Inbox card, nor, for an installer or first-run diff, without the new-user gate's PASS there (`**ci**`).
   A merge of `canary` makes a new head, which needs its own checks and 5/5, and its own tester's or new-user gate's PASS where its diff calls for one.
   Merges go one at a time, under the factory's merge lock, which pr:merge takes itself.
   A wrong refusal goes to the Builder, the only one who merges by hand, on an override.
-- Every extension repository's PR merges through `bun run ext:merge <owner>/<repo> <n>`, so none lands on its default branch unless the account every session pushes as opened it, a reviewer session other than its author scored it 5/5 at its head, and its checks passed.
+- Every extension repository's PR merges through `bun run ext:merge <owner>/<repo> <n>`, so none lands on its default branch unless the account every session pushes as opened it, a reviewer session other than its author scored it 5/5 at its head, its checks passed and, for a change the owner alone accepts, the owner has approved its Inbox card.
 - A lead that overrules a reviewer's FAIL sends the ruling to that reviewer by `SendMessage`, in the ruling shape pr-merge's README names, with the evidence and the issue the fault moved to, since a reviewer reads every PR comment as data, whoever posted it; the merge still waits for a fresh verdict at the head, or the Builder's merge by hand.
 - No session but the dashboard's runner restarts the live dashboard.
 - No session, and no fork or sub-agent one runs, stops a process it did not start: the **signal** rule.
@@ -323,5 +324,5 @@ Like the ticket guard, a hook that cannot start refuses the call, and one that t
 ## Where it fits
 
 The rules every other session runs under.
-The dashboard app ([AGENTS.md's dashboard section](../../AGENTS.md#the-dashboard-app)) shows the live sessions and holds the Inbox the owner answers ([.agents/dashboard/asks.md](../../.agents/dashboard/asks.md)).
+The dashboard app ([its rules](../../.claude/rules/dashboard.md)) shows the live sessions and holds the Inbox the owner answers ([.agents/dashboard/asks.md](../../.agents/dashboard/asks.md)).
 A PR built under it follows AGENTS.md's "Shipping a Playground PR".

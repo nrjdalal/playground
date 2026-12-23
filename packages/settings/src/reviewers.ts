@@ -53,7 +53,18 @@ export const ownLogin = (): string => {
 }
 
 // The repo's reviewer logins from a data folder's settings, none when they cannot be read.
-export const readReviewers = (data: string, repo: string): string[] => {
+export const readReviewers = (data: string, repo: string, me = ownLogin): string[] => {
   const read = readPolicyOrDefaults(data)
-  return read.refusal === undefined ? reviewersFor(read.settings, repo, ownLogin) : []
+  return read.refusal === undefined ? reviewersFor(read.settings, repo, me) : []
 }
+
+// The logins a verdict reader outside pr:merge trusts on any repo: its owner, the gh account, which posts the verdicts on another owner's repo, and the repo's reviewer logins.
+export const verdictLogins = (data: string, repo: string, me = ownLogin): string[] => [
+  repo.split("/")[0]!,
+  me(),
+  ...readReviewers(data, repo, me),
+]
+
+// Pure: whether a comment's verdict header counts: its author is one of the trusted logins, in any case; a deleted account's comment names no author, so it never counts.
+export const trustedAuthor = (trusted: string[], author: string | null | undefined): boolean =>
+  Boolean(author) && trusted.some((login) => login.toLowerCase() === author!.toLowerCase())

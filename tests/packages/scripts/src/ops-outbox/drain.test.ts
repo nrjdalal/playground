@@ -13,6 +13,7 @@ import { tmpdir } from "node:os"
 import { dirname, join, relative } from "node:path"
 
 import { drain, localNames, pending } from "../../../../../packages/scripts/src/ops-outbox/drain"
+import { alertsWait } from "../../../../../packages/scripts/src/playground/alerts-wait"
 
 const dirs: string[] = []
 afterAll(() => {
@@ -310,5 +311,147 @@ describe("pending", () => {
     )
     expect(await pending(dir, "2026-10-19T05:00:00.000Z")).toEqual([Q])
     expect(existsSync(join(dir, "cursor.json"))).toBe(false)
+  })
+})
+
+describe("a line reaches its session once, by its watch or else by the relay (PG-3801)", () => {
+  const Q = "ops-dashboard.jsonl"
+  const BEGAN = new Date("2026-12-22T12:01:00Z")
+  const at = "2026-12-22T12:00:00Z"
+  const to = (who: string, text: string, when = at) =>
+    `${JSON.stringify({ at: when, job: "dashboard", text, to: who })}\n`
+  const within = (wait: Promise<string>) =>
+    Promise.race([wait, Bun.sleep(300).then(() => "still waiting")])
+  const texts = async (dir: string) => (await drain(dir, new Set(["builder"]))).map((r) => r.text)
+
+  const started = () => {
+    const dir = scratch()
+    writeFileSync(join(dir, Q), to("other", "a long old line", "2026-12-20T00:00:00Z"))
+    mkdirSync(join(dir, "alerts-wait"), { recursive: true })
+    writeFileSync(join(dir, "alerts-wait", "builder"), "{}")
+    return { dir, queue: (more: string[]) => appendFileSync(join(dir, Q), more.join("")) }
+  }
+
+  test("a line the watch handed over is not returned by the next drain, and the cursor still moves past it", async () => {
+    const { dir, queue } = started()
+    await drain(dir)
+    queue([to("builder", "one")])
+    expect(await pending(dir)).toEqual([Q])
+    expect(await within(alertsWait("builder", dir, 5, BEGAN))).toBe(`[ops-dashboard] ${at} one`)
+    expect(await pending(dir)).toEqual([])
+    const before = JSON.parse(readFileSync(join(dir, "cursor.json"), "utf8"))[Q]
+    expect(await texts(dir)).toEqual([])
+    expect(JSON.parse(readFileSync(join(dir, "cursor.json"), "utf8"))[Q]).toBeGreaterThan(before)
+    expect(await texts(dir)).toEqual([])
+  })
+
+  test("a line queued while no watch runs is returned", async () => {
+    const { dir, queue } = started()
+    await drain(dir)
+    queue([to("builder", "one")])
+    expect(await texts(dir)).toEqual(["[ops-dashboard] one"])
+  })
+
+  test("a line whose watch died before it handed the line over is returned", async () => {
+    const { dir, queue } = started()
+    await drain(dir)
+    mkdirSync(join(dir, "alerts-wait"), { recursive: true })
+    writeFileSync(join(dir, "alerts-wait", "builder.pid"), "2147483646")
+    queue([to("builder", "one")])
+    expect(await pending(dir)).toEqual([Q])
+    expect(await texts(dir)).toEqual(["[ops-dashboard] one"])
+  })
+
+  test("a line whose watch died before its cursor was written is returned", async () => {
+    const dir = scratch()
+    writeFileSync(join(dir, Q), "")
+    mkdirSync(join(dir, "alerts-wait", "builder"), { recursive: true })
+    await drain(dir)
+    const waiting = alertsWait("builder", dir, 5, BEGAN)
+    await Bun.sleep(30)
+    appendFileSync(join(dir, Q), to("builder", "one"))
+    expect(await waiting.catch(() => "died")).toBe("died")
+    expect(await texts(dir)).toEqual(["[ops-dashboard] one"])
+  })
+
+  test("a line the watch skipped as too old is returned, though its cursor passed it, and the line it handed is not", async () => {
+    const { dir, queue } = started()
+    await drain(dir)
+    queue([to("builder", "stale", "2026-12-01T00:00:00Z"), to("builder", "fresh")])
+    expect(await within(alertsWait("builder", dir, 5, BEGAN))).toContain("fresh")
+    expect(await texts(dir)).toEqual(["[ops-dashboard] stale"])
+  })
+
+  test("a line the relay returned first is not printed by a watch that runs after it", async () => {
+    const { dir, queue } = started()
+    await drain(dir)
+    queue([to("builder", "one")])
+    expect(await texts(dir)).toEqual(["[ops-dashboard] one"])
+    const waiting = alertsWait("builder", dir, 5, BEGAN)
+    expect(await within(waiting)).toBe("still waiting")
+    queue([to("builder", "two")])
+    expect(await within(waiting)).toBe(`[ops-dashboard] ${at} two`)
+  })
+
+  test("a line the relay sent stays passed over once a later drain has sent another", async () => {
+    const { dir, queue } = started()
+    await drain(dir)
+    const now = new Date()
+    queue([to("builder", "one", now.toISOString())])
+    expect(await texts(dir)).toEqual(["[ops-dashboard] one"])
+    queue([to("x-worker", "two", now.toISOString())])
+    expect(await texts(dir)).toEqual(["[ops-dashboard] two"])
+    expect(await within(alertsWait("builder", dir, 5, now))).toBe("still waiting")
+  })
+
+  test("five lines queued at once, the watch and the drain taking turns: each arrives once, none is lost", async () => {
+    const { dir, queue } = started()
+    await drain(dir)
+    queue(["a", "b", "c", "d", "e"].map((t) => to("builder", t)))
+    const got: string[] = []
+    got.push(await within(alertsWait("builder", dir, 5, BEGAN)))
+    got.push(await within(alertsWait("builder", dir, 5, BEGAN)))
+    got.push(...(await texts(dir)))
+    expect(await within(alertsWait("builder", dir, 5, BEGAN))).toBe("still waiting")
+    expect(await texts(dir)).toEqual([])
+    expect(got.map((g) => g.slice(-1)).sort()).toEqual(["a", "b", "c", "d", "e"])
+  })
+
+  test("a line to a session with no watch is returned as today, and an ops-peer line follows its own rule", async () => {
+    const { dir, queue } = started()
+    await drain(dir)
+    queue([to("x-worker", "worker line")])
+    appendFileSync(join(dir, "ops-peer.jsonl"), to("builder", "on this machine"))
+    appendFileSync(join(dir, "ops-peer.jsonl"), to("far", "on the other machine"))
+    expect(await texts(dir)).toEqual(["[ops-dashboard] worker line", "[ops-peer] on this machine"])
+  })
+
+  test("a record that is missing, cut off or not JSON loses no line", async () => {
+    for (const bad of ["{", "not json", "[]", '{"ops-dashboard.jsonl":"x"}']) {
+      const { dir, queue } = started()
+      await drain(dir)
+      mkdirSync(join(dir, "alerts-wait"), { recursive: true })
+      writeFileSync(join(dir, "alerts-wait", "builder.handed"), bad)
+      queue([to("builder", "one")])
+      expect(await texts(dir)).toEqual(["[ops-dashboard] one"])
+    }
+    const { dir, queue } = started()
+    await drain(dir)
+    writeFileSync(join(dir, "relayed.json"), "{")
+    queue([to("builder", "one")])
+    expect(await within(alertsWait("builder", dir, 5, BEGAN))).toBe(`[ops-dashboard] ${at} one`)
+  })
+
+  test("a queue cut shorter than the record's offsets hides no new line", async () => {
+    const { dir } = started()
+    await drain(dir)
+    writeFileSync(join(dir, Q), to("builder", "one"))
+    const end = statSync(join(dir, Q)).size
+    mkdirSync(join(dir, "alerts-wait"), { recursive: true })
+    writeFileSync(
+      join(dir, "alerts-wait", "builder.handed"),
+      JSON.stringify({ [Q]: [`${end}:2026-01-01T00:00:00Z`, `${end + 500}:${at}`] }),
+    )
+    expect(await texts(dir)).toEqual(["[ops-dashboard] one"])
   })
 })

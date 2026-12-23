@@ -101,7 +101,7 @@ async function vendored(repo: string, name: string): Promise<boolean> {
   return source !== undefined && !source.startsWith("https://")
 }
 
-// Whether the path is an agent-facing doc of the factory's, by its place in the checkout (symlinks resolved, so .agents/skills arrives as skills/zerostarter): skills and an extension's skills and rules (but vendored ZeroStarter skills and core's upstream skills, which only vendor:upstream writes), the dashboard rules, the guides directly in .agents, the agent guide, the scripts and hooks READMEs and the docs pages; or a handoff.
+// Whether the path is an agent-facing doc of the factory's, by its place in the checkout (symlinks resolved, so .agents/skills arrives as skills/zerostarter): skills and an extension's skills and rules (but vendored ZeroStarter skills and core's upstream skills, which only vendor:upstream writes), the dashboard rules, Claude Code's path-scoped rules, the guides directly in .agents, the agent guide, the scripts and hooks READMEs and the docs pages; or a handoff.
 async function scoped(path: string, env: Environment): Promise<boolean> {
   const handoffs = real(join(dataDirOf(env), "handoffs"))
   if (inside(path, handoffs)) return true
@@ -116,6 +116,7 @@ async function scoped(path: string, env: Environment): Promise<boolean> {
     rel.startsWith("skills/") ||
     /^extensions\/[^/]+\/(skills|rules)\//.test(rel) ||
     rel.startsWith(".agents/dashboard/") ||
+    rel.startsWith(".claude/rules/") ||
     rel.startsWith("docs/") ||
     /^\.agents\/[^/]+\.md$/.test(rel) ||
     ["AGENTS.md", "CLAUDE.md", "scripts/README.md", "scripts/hooks/README.md"].includes(rel)

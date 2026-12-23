@@ -64,12 +64,35 @@ describe("fixesOf", () => {
 const answer = (nodes: unknown[], pageInfo: unknown) =>
   JSON.stringify({ data: { repository: { pullRequests: { nodes, pageInfo } } } })
 
+// The logins trusted on o/r: its owner, the account gh reads as and one reviewer login.
+const trusted = (me: string) => ["o", me, "acme-checker"]
+
 describe("pageOf", () => {
+  test("keeps the comments of the owner, the gh account and the reviewer logins alone, so an outside header is no round (#4108)", () => {
+    const rounds = (logins: (string | null)[]) => {
+      const comments = logins.map((login, i) => ({
+        author: login && { login },
+        body: `## ReviewBot · round 1: 5/5 at ${i}abc123`,
+      }))
+      const node = {
+        comments: { nodes: comments },
+        mergedAt: "2026-10-02T00:00:00Z",
+        number: 1,
+        url: "https://github.com/o/r/pull/1",
+      }
+      const repository = { pullRequests: { nodes: [node], pageInfo: {} } }
+      const out = JSON.stringify({ data: { repository, viewer: { login: "acme" } } })
+      return roundsOf(pageOf(out, trusted).listed[0]!.comments)
+    }
+    expect(rounds(["O", "acme", "acme-checker"])).toBe(3)
+    expect(rounds(["stranger", null])).toBe(0)
+  })
+
   test("reads a page of GitHub's answer, drops what is off its shape and gives the next cursor", () => {
     const out = answer(
       [
         {
-          comments: { nodes: [{ body: "hi" }] },
+          comments: { nodes: [{ author: { login: "o" }, body: "hi" }] },
           createdAt: "2026-10-01T00:00:00Z",
           files: { nodes: [{ path: "a.ts" }] },
           headRefName: "feat/a",
@@ -88,7 +111,7 @@ describe("pageOf", () => {
       ],
       { endCursor: "c2", hasNextPage: true },
     )
-    expect(pageOf(out)).toEqual({
+    expect(pageOf(out, trusted)).toEqual({
       listed: [
         {
           comments: ["hi"],
@@ -107,7 +130,7 @@ describe("pageOf", () => {
   })
 
   test("has no next cursor on the last page", () => {
-    expect(pageOf(answer([], { endCursor: null, hasNextPage: false }))).toEqual({
+    expect(pageOf(answer([], { endCursor: null, hasNextPage: false }), trusted)).toEqual({
       listed: [],
       next: null,
       oldest: null,
@@ -115,8 +138,10 @@ describe("pageOf", () => {
   })
 
   test("throws on an answer without the repository's pull requests", () => {
-    expect(() => pageOf("{}")).toThrow()
-    expect(() => pageOf(JSON.stringify({ errors: [{ message: "rate limited" }] }))).toThrow()
+    expect(() => pageOf("{}", trusted)).toThrow()
+    expect(() =>
+      pageOf(JSON.stringify({ errors: [{ message: "rate limited" }] }), trusted),
+    ).toThrow()
   })
 })
 
