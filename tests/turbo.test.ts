@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { dirname, extname, join, relative } from "node:path"
+import { dirname, join, relative } from "node:path"
 
 const ROOT = join(import.meta.dir, "..")
 const SCRIPTS = join(ROOT, "packages/scripts/src")
@@ -112,20 +112,28 @@ const outside = async () => {
   return [...found].sort()
 }
 
-// Every file outside api/hono that the API's bundle reaches from its entries, by imports that are not types alone; the other workspace packages are left to turbo, which hashes their own builds
-const bundled = async () => {
+// Every file outside api/hono that the API's sources matching the glob import, types included, since a build writes them into its declarations; the other workspace packages are left to turbo, which hashes their own builds
+const importedByApi = async (glob: string) => {
   const seen = new Set<string>()
   const walk = async (file: string) => {
     if (seen.has(file)) return
     seen.add(file)
     if (!/\.tsx?$/.test(file)) return
-    const scanner = new Bun.Transpiler({ loader: extname(file).slice(1) as "ts" | "tsx" })
-    for (const { path } of scanner.scanImports(await Bun.file(file).text()))
-      if (/^(\.|@\/|@packages\/scripts\/)/.test(path))
-        await walk(Bun.resolveSync(path, dirname(file)))
+    for (const [, spec] of (await Bun.file(file).text()).matchAll(
+      /(?:from|import)[\s(]+["']((?:\.|@\/|@packages\/scripts\/)[^"']+)["']/g,
+    )) {
+      let target: string
+      try {
+        target = Bun.resolveSync(spec!, dirname(file))
+      } catch {
+        // the API reference's code samples import a path of the web's
+        continue
+      }
+      await walk(target)
+    }
   }
-  const entries = join(ROOT, "api/hono/src")
-  for await (const file of new Bun.Glob("*.ts").scan(entries)) await walk(join(entries, file))
+  const src = join(ROOT, "api/hono/src")
+  for await (const file of new Bun.Glob(glob).scan(src)) await walk(join(src, file))
   return [...seen]
     .map((file) => relative(ROOT, file))
     .filter((file) => !file.startsWith("api/hono/"))
@@ -230,19 +238,23 @@ describe("turbo.json", () => {
       )
   }, 60_000)
 
-  // @packages/scripts#build hashes the generators alone, so without these inputs an edit to a script the API bundles replays the old bundle from the cache
-  test.each(["build", "build:vercel"])(
-    "@api/hono#%s hashes each file outside the API that its bundle reaches, and no other",
-    async (name) => {
-      const held = await bundled()
-      expect(held).toContain("packages/scripts/src/ops-wa/chat.ts")
+  // @packages/scripts#build hashes the generators alone, so without these inputs an edit to a script the API imports replays an old bundle or an old green type check from the cache; a build starts from the bundle's entries, the type check from every file
+  test.each([
+    ["build", "*.ts"],
+    ["build:vercel", "*.ts"],
+    ["check-types", "**/*.{ts,tsx}"],
+  ])(
+    "@api/hono#%s hashes each file outside the API that its sources import, and no other",
+    async (name, glob) => {
+      const imported = await importedByApi(glob)
+      expect(imported).toContain("packages/scripts/src/ops-wa/chat.ts")
       const task = dryRun("@api/hono").find((each) => each.taskId === `@api/hono#${name}`)
       const hashed = Object.keys(task?.inputs ?? {})
         .map((path) => relative(ROOT, join(ROOT, "api/hono", path)))
-        .filter((path) => !path.startsWith("api/hono/"))
+        .filter((path) => !path.startsWith("api/hono/") && path !== "package.json")
       expect({
-        missing: held.filter((file) => !hashed.includes(file)).sort(),
-        unneeded: hashed.filter((file) => !held.includes(file)).sort(),
+        missing: imported.filter((file) => !hashed.includes(file)).sort(),
+        unneeded: hashed.filter((file) => !imported.includes(file)).sort(),
       }).toEqual({ missing: [], unneeded: [] })
     },
     60_000,
