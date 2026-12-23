@@ -93,7 +93,7 @@ If an update stops partway, after your checkout has moved (a crash, a closed ter
 
 ## Stop herdr: `playground herdr stop`
 
-`playground herdr stop` stops every herdr server Playground started, each through its own socket in `~/.playground/herdr`, and no other herdr on your Mac. Every session running in them ends with it. It prints `ops-herdr: stopped <server>` for each one, or that none was running. The next `playground`, or **Start** in the Dashboard, starts them again; when the ops-herdr background job is turned on, it does so within a minute.
+`playground herdr stop` stops every herdr server Playground started, each through its own socket in `~/.playground/herdr`, and no other herdr on your machine. Every session running in them ends with it. It prints `ops-herdr: stopped <server>` for each one, or that none was running. The next `playground`, or **Start** in the Dashboard, starts them again; when the ops-herdr background job is turned on, it does so within a minute.
 
 ## Put herdr back: `playground herdr pin`
 
@@ -110,6 +110,17 @@ If an update stops partway, after your checkout has moved (a crash, a closed ter
 ## Remove: `playground uninstall`
 
 `playground uninstall` stops and removes each background job that runs from your checkout or the data folder (on Linux, each systemd user unit it disables), stops the Dashboard, removes the home skill set (`ws-home@ws`) and its `ws` marketplace from Claude Code when it lists them, and removes every link into your checkout: the skills, the command and the links in the data folder. It keeps the data folder (`~/.playground`) and the Dashboard's database, and says so. When the Dashboard does not stop, it says so with the reason, removes the rest, and exits with an error. `playground uninstall --purge` also removes the database and moves the data folder aside to `~/.playground-purged-<UTC time>`, which it prints, after you type `purge` to confirm; any other answer removes nothing. Delete that folder yourself once you no longer need it. The checkout itself stays: delete its folder yourself when you no longer want it.
+
+## Edit the plan: `playground plan`
+
+These four commands edit the plan of what each lane builds next, `bundles/plan.json` in the data folder:
+
+- `playground plan add <lane> <id> --title <title> --outcome <line> [--rank <n>]` adds an item at the end of a lane, or at place `--rank`. `--outcome` is the plain-words line the owner reads.
+- `playground plan move <id> <lane>` moves an item to the end of that lane.
+- `playground plan claim <id> <session>` marks an item in flight under that session, from now.
+- `playground plan done <id>` marks an item done, from now, and takes it out of the in-flight list.
+
+Each takes a lock, keeps the file before it as `plan.json.bak`, and keeps every field it does not know. It writes nothing, and says why, when the lane or id is unknown, when the Dashboard could not read the item, or when the file changed while it ran.
 
 ## Add a session: `playground add`
 
@@ -157,6 +168,7 @@ It refuses a path that is not a linked worktree on a branch portless prefixes, a
 `playground alerts-wait <name>` waits until the next line in the outbox addressed to `<name>`, prints it, and exits: a stuck session's alert or the relay watch's late-stop line first, else any job's line, such as a firefighting heads-up to the Builder.
 Each name keeps its own place in each queue, so a printed line is not printed again, and a line addressed to another session waits for that session.
 A manager keeps it running as a background task and starts it again after each line, so it hears in a second or two rather than waiting for the relay.
+`--quiet <pattern>` writes each matching line to `ops/log/alerts-quiet.log` in the data folder and waits on; a line on the code's must-wake list (the owner's words, a due or late ship, a stuck or failed session, a memory-brake hold, a peer or relay down) always prints, and a pattern that matches one is refused, naming the line.
 A session on another machine keeps one running too, for the lines `playground send` brings it, which print led by `[ops-peer]` and the sender's name.
 
 ## Message a session on another machine: `playground send`
@@ -167,7 +179,7 @@ The text goes on one line, and a line over 16 KB is refused: send the path of a 
 
 ## Start a local model: `playground model use`
 
-`playground model use <name> [--machine <name>]` starts the vLLM server in `~/models/<name>/` on one machine: the one `--machine` names, else the one whose `localModels.hereModel` (this machine) or `localModels.peerModel` (the peer) names that model, else the peer.
+`playground model use <name> [--machine <name>]` starts the vLLM server in `~/models/<name>/` on one machine: the one `--machine` names, else the one whose `localModels.hereModel` (this machine) or `localModels.peerModel` (the peer) names that model, else this machine for a name recorded here (by `model record`, or by a start here), else the peer.
 It sizes the server from that machine's free memory as it starts: the share is what is free above the machine's reserve (`localModels.hereReserveGiB` here; on the peer the 15 GiB floor plus `localModels.boxLanes` runs of `localModels.boxRunGiB`), capped at the model's working share in `localModels.models`, and `--max-num-seqs` is the KV cache that share leaves at 64k tokens a session.
 It hands `serve.sh` the size as `CONTAINER`, `PORT`, `GPU_MEMORY_UTILIZATION` and `MAX_NUM_SEQS`, and refuses a `serve.sh` that does not take all four from its environment.
 When the reading holds a session of the new model beside what runs, it starts beside it, under its own container (`local-vllm-<name>`) on the next port, 8000 then 8001.
@@ -185,6 +197,8 @@ The peer's servers reach this machine through the [`ops-model-tunnel` job](/docs
 `spawn.sh --backend local` then takes its port, and the local gate takes `<n>` as the most sessions it serves at once.
 The row's container is left blank, so the keep beat and a swap never stop that server.
 The port is 8000 or 8001, and the command refuses a port that another model's row holds.
+`playground model use <name>` on a recorded name goes to this machine unless `--machine` names another or `localModels.peerModel` names that model, and asks that port's `/health` first: a 200 says it already serves, a refused connection starts the model under the command, replacing the row, and anything else changes nothing.
+A model that a swap or the idle stop stopped is no longer remembered here, so name it in `localModels.hereModel` or pass `--machine`.
 
 To copy a model's folder to the other machine, use `rsync -a --copy-unsafe-links` (or `-L`), since a Hugging Face repo's files are links into its shared `hf/hub/blobs/` folder, which a plain `rsync -a` copies as links that point nowhere.
 Then check the copy: `find <dir> -xtype l` prints nothing once every link resolves.
@@ -210,7 +224,7 @@ It refuses, before moving anything:
 
 - HOME, any folder that holds it, and `~/.config`, `~/.ssh`, `~/.gnupg`, `~/.claude`, `~/Library`, `~/Music` and `~/.playground` with everything in them but the caller's own `scratch/<name>/` and `scratchpad/<name>/` there, checked after symlinks resolve, the caller's own loose regular file directly in `scratch/` named `<name>-*` or `<name>.*` while `scratch/` is a real folder reached through no symlink (a symlink, a folder or a longer name such as `<name>x.txt` stays refused), the caller's own settings files, each a regular file named as safe-delete's `SESSION_SETTINGS` lists spawn.sh's per-session builds (`factory-settings-400k-memory-<name>.json` and the closed sandbox's `factory-settings-sandbox-closed-400k-<name>.json`, under any backend, `manager-` or sandbox tag and window), a regular file directly in the caller's own memory folder, the one a memory settings file names when it is `memory/<kind>/` for the dispatcher or a lead, or `memory/worker-b/` for a worker, but `MEMORY.md`, an ended session's whole `scratchpad/<folder>/` or `scratch/<folder>/`: a real folder, not a symlink, that no live roster row names as itself or as `<folder>-<role>` (refused while the roster cannot be read), which `--restore` puts back, a retired data folder whole: a real folder directly in the data folder that safe-delete's `RETIRED` list names with the PR that retired it (`ci`, the runner host's old run folder), and, for the Ops lead's session alone, a one-off's real folder directly in `ops/` that safe-delete's `OPS_FOLDERS` list names (`searxng`), under both caps below.
 - The main checkout and everything in it but the worktrees under `.claude/worktrees/`, for every session, Ops included; Ops clears an untracked stray there with `--stray` (below).
-- A path over 5,000 files or 2 GB (an ended session's whole `scratchpad/<folder>/` or `scratch/<folder>/`, a retired data folder, a folder inside the caller's own `scratchpad/<name>/` and the caller's own temp folder `/tmp/playground-<name>.*` skip the file count and keep the 2 GB cap), and a fourth delete within a minute from one session; these and a protected path are also sent to the dispatcher, a session at the per-minute limit once for each burst, however many deletes it then tries.
+- A path over 5,000 files or 2 GB that no approved `--card` (below) names (an ended session's whole `scratchpad/<folder>/` or `scratch/<folder>/`, a retired data folder, a folder inside the caller's own `scratchpad/<name>/` and the caller's own temp folder `/tmp/playground-<name>.*` skip the file count and keep the 2 GB cap), and a fourth delete within a minute from one session; these and a protected path are also sent to the dispatcher, a session at the per-minute limit once for each burst, however many deletes it then tries.
   The per-minute refusal comes after every other check and says how many seconds until the next delete may go.
   `--wait`, on a path or a `--worktree` on this machine, sleeps through that refusal alone and prints each wait: the limit stays, every check runs again after the sleep, any other refusal still refuses at once, and it gives up once its waits would pass 5 minutes. One waiting delete of a session goes at a time, so two never both take one free slot.
   A session's own `scratch/<name>/`, `scratchpad/<name>/` or temp folder over that size is a plain refusal, with no alert: the folder stays in place whole, never split, for the nightly clean (`scratch/`) or its lead's cleanup (`scratchpad/`), and its end's line to the lead names it.
@@ -224,6 +238,7 @@ The ops runner's render takes `jobs`: the plist of a job `jobs.json` no longer h
 It also takes `jobs-installed`: the plist of a launchd job turned off, out of `~/Library/LaunchAgents`, one `com.playground.*.plist` file of at most 64 KB, so no other app's agent can move.
 On Linux it takes `jobs-units` in its place: the systemd user unit of a job turned off, out of `~/.config/systemd/user`, one `com.playground.*.service` file of at most 64 KB, so no other user unit can move.
 `playground page --remove` and `--replace` take `page`: a kept page's HTML, caption or PDF, out of `previews`, one plain `.html`, `.txt` or `.pdf` file of at most 20 MiB, so `pages.jsonl` and every image stay; each move names only the one file of a page `pages.jsonl` lists, and the trash records the calling session.
+The nightly clean takes `wa-media`: a photo, voice note, video or document WhatsApp brought you over 7 days ago, out of `wa/media`, one plain file of at most 2 GB under a name the WhatsApp job writes, so a link, a folder and any other file stay.
 An invitee rehearsal's scratch folder, about 140,000 entries, never reaches the trash: `bun run ship:rehearsal new` makes it and `bun run ship:rehearsal clear <dir>` removes it whole, only a folder holding safe-delete's marker, directly in the caller's temp folder and named `ops-r` (`removeScratch`), and the nightly clean removes such a folder left over a day (`removeStale`).
 The nightly clean takes quarantine's `gone` option, which `playground rm` never takes: an entry directly in the data folder's `scratch/`, a real file or folder whose session it has found gone, moves whole, past the 5,000-file count and the 2 GB cap, which still guard every other path, and `--restore` puts it back there.
 
@@ -258,7 +273,7 @@ A remote-tracking ref is only the remote's last fetch, so every path that asks w
 Here a branch counts only when its live sha is HEAD or has HEAD as an ancestor.
 The run then prints `<path>'s commits are all on <remote>/<branch>, which the remote still holds, so no work is lost`, and a branch the remote has deleted or moved since, a remote that cannot be read, or a commit past the pushed branch keeps the refusal.
 Another repo's worktree for which `gh` answers that its branch has no pull request, and whose only unlanded work is commits, takes no `--discard`: `archiveUnlanded` (`packages/safe-delete/src/index.ts`) first archives the commits no remote holds now, as `unpushed` reads them (above), by `git format-patch`, into the data folder's `scratchpad/archive/<repo>/<worktree>-<HEAD sha7>/`, reading a folder already there as it is, and lets the move go only when the archive holds a patch for each of those commits, by each patch's `From` line; a patch for another commit, left by an earlier run before a remote took that commit, does not count against it.
-A read `gh` cannot make, two pull requests answering, or one that is not the worktree's own keeps the refusal as it reads for any worktree, and a failed write, a short archive or a merge commit, which `git format-patch` skips, keeps it too, naming why; so does a remote `unpushed` cannot read, which leaves no tip to archive past, so the run writes no patch and names that remote (`its remote origin could not be read, so its work stays until it answers`), while `--discard` still takes the tree through its one bundle; the main checkout's worktrees never take this route, and the archive stays in the data folder on this Mac, where `git am` replays it.
+A read `gh` cannot make, two pull requests answering, or one that is not the worktree's own keeps the refusal as it reads for any worktree, and a failed write, a short archive or a merge commit, which `git format-patch` skips, keeps it too, naming why; so does a remote `unpushed` cannot read, which leaves no tip to archive past, so the run writes no patch and names that remote (`its remote origin could not be read, so its work stays until it answers`), while `--discard` still takes the tree through its one bundle; the main checkout's worktrees never take this route, and the archive stays in the data folder on this machine, where `git am` replays it.
 `--discard` lets the uncommitted changes and the unlanded work go, and both refusals name it; it never passes a holder, a clone, a link or a process.
 `--discard` asks no decision, of a session or a terminal alike: right before the move it writes the commits no remote holds now, as `unpushed` reads them (above), into a git bundle beside the move in the trash, `<worktree>.bundle` with `<worktree>.shas` (each sha and ref) in the move's `<UTC-ts>-<session>` folder, and a bundle it cannot write keeps the worktree.
 The bundle is never pushed, since the repo is public and unpushed work has been through none of the leak checks; the move line names it with `git -C <repo> fetch <bundle> HEAD`, which brings those commits back, and the trash purge takes it with its folder.
@@ -272,7 +287,13 @@ It first writes the worktree's work, `git diff HEAD` with its untracked files, t
 
 The nightly clean sends its unused-space list to Ops as one outbox line, never to your Inbox, and the factory approves it: `playground rm --approve <id> <path> [--peer <machine>] [--keep]`, from the Ops lead or a dispatcher alone, records one approval of an item on that list, a Remove or with `--keep` a Keep, as a line naming who approved it at the list's size, and the next nightly clean carries it out.
 `playground rm <path> --card <id>` removes a path so approved: only one that list's approved Remove names on this machine, at the size the list showed, and only while the list is the one the nightly clean saved and the approval came after its write, written as one absolute path with no `..` and reached through no symlink.
-Model weights, a `.gguf` or `.safetensors` file under `~/models/` or a recorded folder, an unfinished download's `.incomplete` file at any depth in one's `.cache/huggingface/download/`, or a repo folder directly in `~/models/hf/hub/`, are deleted outright, since they download again and can outgrow the trash's disk, with a line in the trash's `deleted.jsonl`; anything else moves to the trash whole, past the file and size caps, a `rehearse<N>` folder in a session's scratchpad included, and `--restore` puts it back.
+It also carries out your own yes: when `<id>` is a `delete` decision you approved in the Inbox, unedited since, a path its `what` names whole goes, unless it was made after your yes.
+It goes to the trash whole at any size, model weights included, and the command prints the `--restore` line that brings it back.
+A path in the trash frees no disk space until the trash lets it go, after 7 days or sooner while the disk has under 50 GB free.
+For a path on a peer the `what` says `<machine>:<path>` and the command adds `--peer <machine>`: only model weights go there, deleted outright, so the card must say `cannot be undone`, and the command says it again before it acts.
+There it also refuses the path when any file in it changed after your yes, a new file or one rewritten in place; on this machine it checks only when the path itself was made, since `--restore` brings everything back.
+Either approval also moves an ended session's `scratch/<name>/` or `scratchpad/<name>/` folder past the 2 GB cap, while a live session's folder and every other protected path stay.
+On a Remove from the nightly clean's list, model weights, a `.gguf` or `.safetensors` file under `~/models/` or a recorded folder, an unfinished download's `.incomplete` file at any depth in one's `.cache/huggingface/download/`, or a repo folder directly in `~/models/hf/hub/`, are deleted outright, since they download again and can outgrow the trash's disk, with a line in the trash's `deleted.jsonl`; anything else moves to the trash whole, past the file and size caps, a `rehearse<N>` folder in a session's scratchpad included, and `--restore` puts it back.
 When the machine record holds that exact path, its entry is dropped.
 
 `playground rm --stray <path> [--reason "<why>"]` is Ops' one way to clear a stray in the main checkout, such as a folder a session made there by mistake. It takes one absolute path per call, and only from the Ops lead (the roster's `ops` seat); every other session is refused. It refuses a symlink or a path reached through one, a path outside the main checkout, the checkout itself, its `.git`, `.claude/worktrees/`, a path that holds a file git tracks, and a path git ignores or that holds an ignored file, so `.env` and `node_modules` stay. Anything else goes through the same checks, caps and trash as a plain `playground rm`, and `--restore <id>` puts it back where it was, again from the Ops lead alone, since it writes into the main checkout.
@@ -284,10 +305,10 @@ Ops empties the trash every hour: each delete over 7 days old goes, and the olde
 Each machine keeps a record of every path the factory put on it: `machine-record.json` in your data folder, one entry a path with why it is there and how to undo it.
 `playground record add <path> --kind <kind> --why "<why>" --undo "<undo>"` adds one, and a path the record holds already changes nothing; `playground record drop <path>` takes one off.
 An Inbox root step that ran, `link-skills.sh`'s links, and the run folder and Postgres image the runner box's heavy runs use add their own paths, so you add by hand only what you made by hand.
-A path the OS made, a snapd unit under `~/.config` for example, is not the factory's: `playground record known <path> --why "<who made it>"` keeps it with its reason, so the check skips it, and a path under it still counts.
+A path the OS made, a snapd unit under `~/.config` for example, is not the factory's: `playground record known <path> --why "<who made it>"` keeps it with its reason, so the check skips it, and a path under it still counts, but the entries of a known `.wants` folder are covered by it.
 `playground record seed` fills the record once on a machine from your data folder's `bundles/footprint.md` and that machine's undo note, `bundles/<machine>-undo.md`, and keeps what the watched places hold then as its baseline, so the first check names only what came after.
 `playground record check` compares the record with the watched places: the home folder's top level, `~/.bun/bin`, `~/.cache`, `~/.config`, systemd user units, `~/.local/bin`, Docker's images and containers, and the root steps' folders.
-It prints one line a finding: `misplaced` for a new path outside the folders `paths.factoryHomes` names, `unrecorded` for one inside them (Finder's `.DS_Store` and Claude Code's leftover `.claude.json.tmp.<pid>.<hex>` aside), `gone` for a recorded path that is not there, and `unreadable` for a place or path it cannot read.
+It prints one line a finding: `misplaced` for a new path outside the folders `paths.factoryHomes` names, `unrecorded` for one inside them (Finder's `.DS_Store` and Claude Code's leftover `.claude.json.tmp.<pid>.<hex>`, agent-desktop's `.agent-desktop`, zsh's `.zcompdump*` and the links in `~/.config/systemd/user`'s `.wants` folders that resolve into `/etc` or `/usr` aside), `gone` for a recorded path that is not there, and `unreadable` for a place or path it cannot read.
 Ops runs it every night at 3:45 on this machine and on each machine `PLAYGROUND_PEERS` names, and sends each finding to Ops.
 
 ## Read the rules: `playground rules`
@@ -329,17 +350,17 @@ On Linux, which has no Keychain, each item is a file only you can read under `se
 
 ## Yard: `playground yard`
 
-`playground yard` reaches Yard, the hosted Playground's channels and DMs, from this Mac, with the address in `YARD_API_URL` and its approve pages at `YARD_WEB_URL`, read from your environment or the live dashboard checkout's `.env`.
-`playground yard login` asks for a Yard token (`yard_...`), with no echo, checks it with Yard and keeps it in the Keychain under `playground-yard`, where the local Dashboard reads it too; `playground yard logout` removes it.
-Make the token on Yard's Account page with its Relay switch on (`yard_relay_...`) to post from this Mac and let you read this Dashboard on Yard; with the switch off, the token only reads.
+`playground yard` reaches Yard, the hosted Playground's channels and DMs, from this machine, with the address in `YARD_API_URL` and its approve pages at `YARD_WEB_URL`, read from your environment or the live dashboard checkout's `.env`.
+`playground yard login` asks for a Yard token (`yard_...`), with no echo, checks it with Yard and keeps it in this computer's secret store (the Keychain on a Mac, on Linux a file only you can read) under `playground-yard`, where the local Dashboard reads it too; `playground yard logout` removes it.
+Make the token on Yard's Account page with its Relay switch on (`yard_relay_...`) to post from this machine and let you read this Dashboard on Yard; with the switch off, the token only reads.
 Once a day the Dashboard swaps that token for a fresh one of the same kind by itself, so you never make a new one: the old one stops working at the swap, and the Account page keeps the same token name.
 `playground yard channels` lists your channels and DMs with their unread and mention counts.
 `playground yard read <channel>` prints a channel's last 50 messages, oldest first, by `#name`, a DM's `@login` or an id, and leaves your unread counts as they are.
-`playground yard post <channel> <text> [--kind <kind>]` posts as this Mac; a post Yard holds for your approval prints its approve page, and its card reaches your [Inbox](/docs/inbox) within a minute.
-`playground yard bot add <name>` makes a bot on Yard, `<name>[bot]`, with its own DM with you and its own token, which goes straight into the Keychain item `playground-yard-bot-<name>` and never shows; it prints the item's name and the DM's id, and a reveal card in your [Inbox](/docs/inbox) copies the token for you to paste into the bot.
+`playground yard post <channel> <text> [--kind <kind>]` posts as this machine; a post Yard holds for your approval prints its approve page, and its card reaches your [Inbox](/docs/inbox) within a minute.
+`playground yard bot add <name>` makes a bot on Yard, `<name>[bot]`, with its own DM with you and its own token, which goes straight into the secret store item `playground-yard-bot-<name>` and never shows; it prints the item's name and the DM's id, and a reveal card in your [Inbox](/docs/inbox) copies the token for you to paste into the bot.
 The bot's token reads and posts only in that DM; hand the bot [Connect a bot](/docs/yard-bot), which says how.
-`playground yard bot add <name> --log` also lets the bot read your dispatcher's log through this Mac once you turn on the switch beside it on Yard's Account page, with every secret hidden first and each read noted in its DM; that switch, from your signed-in browser alone, turns it off or on again.
-`playground yard bot revoke <name>` revokes it, stops this Mac answering its reads of the log and deletes its Keychain item; Revoke beside it on Yard's Account page revokes it on Yard alone, so run the command after it to delete the item and take the bot off this Mac's list of log readers too.
+`playground yard bot add <name> --log` also lets the bot read your dispatcher's log through this machine once you turn on the switch beside it on Yard's Account page, with every secret hidden first and each read noted in its DM; that switch, from your signed-in browser alone, turns it off or on again.
+`playground yard bot revoke <name>` revokes it, stops this machine answering its reads of the log and deletes its secret store item; Revoke beside it on Yard's Account page revokes it on Yard alone, so run the command after it to delete the item and take the bot off this machine's list of log readers too.
 
 ## Skill sets: `playground orgs`
 
@@ -358,7 +379,7 @@ Each runs the package script of the same name in the Dashboard's checkout, the o
 - `playground changelog` adds rows to the Changelog from GitHub's merges and versions, or a line by hand.
 - `playground dm send <file>` posts the reply in the file, named by its absolute path, to your own Slack DM in Slack mode, framed, and records each post so the DM watch tells it from your messages.
 - `playground dm upload <item id>` shares a Slack send's files into its channel and thread, a draft's words as their message, read from the answered Inbox item that id names; the Inbox runs it on Send or Approve.
-  Both run the bundled Slack extension's scripts, which read the Slack token from the Keychain; with that extension off in Settings, either one says `Slack is not set up here` and runs nothing, and so does `dm send` with no DM set up (`slack.dmChannel` and `slack.dmOwner`); `dm send` points you to the Inbox too.
+  Both run the bundled Slack extension's scripts, which read the Slack token from the secret store; with that extension off in Settings, either one says `Slack is not set up here` and runs nothing, and so does `dm send` with no DM set up (`slack.dmChannel` and `slack.dmOwner`); `dm send` points you to the Inbox too.
 - `playground ingest` reads every Claude Code and Codex session Playground has run (every one on this machine with `PLAYGROUND_ALL_SESSIONS=true`) into the Dashboard's database; `--follow` keeps reading, and `status` says how far it is.
 - `playground queues` prints the merge queue and the work queue.
 - `playground thread` opens, routes, renames and lists the Inbox's threads.

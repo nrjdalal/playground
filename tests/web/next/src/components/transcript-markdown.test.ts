@@ -874,6 +874,17 @@ describe("links in a card's code block", () => {
     expect(ts).not.toContain("<a ")
   })
 
+  test("a card wraps a long diff line with every word whole, where a drawing's line stays unwrapped", () => {
+    const long = `Run packages/scripts/src/new-user-gate/cli.ts, ${"then read its verdict ".repeat(6)}first.`
+    const [diff = "", drawing = ""] = blocks(
+      card(`\`\`\`diff\n+ ${long}\n\`\`\`\n\n\`\`\`\n${long}\n\`\`\``),
+    )
+    expect(diff).toMatch(/<pre[^>]*data-wrap="true"/)
+    expect(diff).toContain("data-wrap:wrap-anywhere")
+    expect(diff.replace(/<[^>]+>/g, "").trim()).toBe(long)
+    expect(drawing).not.toMatch(/<pre[^>]*data-wrap=/)
+  })
+
   test("a linked word keeps the text's colour with a faint underline at rest, solid on hover, its line's text and width as written (PG-3924)", () => {
     const [drawing = ""] = blocks(card(TEXT))
     const classes = [...drawing.matchAll(/<a class="([^"]*)"/g)].map((match) => match[1])

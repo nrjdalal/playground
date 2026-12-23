@@ -30,13 +30,14 @@ Each line of the table fits in 72 columns, an emoji counted as two, so the table
 Right under the table, a second code block lists the tasks in the data folder's `pr-board/tasks.txt`, one `what | % | note | eta | state` row per line.
 Each row shows what, progress, ETA in your zone, state and note, the active ones first, held to 72 columns by cutting the note.
 With no file or no rows there is no block.
-The notes keep to one line each: what is ready on your word, the merge order's PRs first in that order, the roster's ETA for each live PR not yet ready, the last ship, today's merges as links, and the legend.
+The notes keep to one line each: what is ready on your word, the merge order's PRs first in that order, the roster's ETA for each live PR not yet ready, the last ship of a repo you have not hidden, today's merges as links, and the legend.
 
 ## The fresh head check
 
 Before a merge on your word, the session reads the PR fresh rather than from the board: its head, draft state, merge state, checks, unresolved threads and the review and tester lines at that head.
 It writes them as one line of literal values, and merges only at that head, so a push after your yes never lands unseen.
-A CodeRabbit review still pending, which is optional, does not stop it, and any other check that is not green does.
+A CodeRabbit review still pending, which is optional, does not stop it, and any other check that is not green does, but for a manual draft's second read, where the labeler may still be pending too.
+A draft passes it only where the repo or the PR is in your manual list, the same rule the board uses for its green mark, and then it is marked ready after your word and read once more before it merges.
 
 ## It's working if
 

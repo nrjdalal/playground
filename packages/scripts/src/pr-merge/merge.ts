@@ -14,7 +14,7 @@ import {
 } from "@packages/settings"
 
 import { endMergedLive } from "../../../../scripts/ops/optimizer/auto_end"
-import { ghSkipped } from "../gh-read"
+import { GH_LONG_MS, ghSkipped, ghStopped } from "../gh-read"
 import { sendAs } from "../ops-job/job"
 import { factoryRepoOf } from "../playground/setting"
 import { bareTokens, ownerAsk, templatePlaceholders } from "./body"
@@ -37,6 +37,7 @@ import { runPlayground } from "./inbox-card"
 import { lostLines } from "./lost"
 import { previewOf } from "./preview"
 import { reviewedOf } from "./reviewed"
+import { allButHold, sharedHold } from "./shared-hold"
 import {
   markShipNowSeen,
   notShipper,
@@ -54,16 +55,30 @@ export type RunResult = { code: number; stderr: string; stdout: string }
 // Runs gh with these arguments; a test hands in a stub, as the Usage app's prs.ts does.
 export type Run = (args: string[]) => Promise<RunResult>
 
-// gh, skipped while the gh-auth beat's fresh result reads failed (ghSkipped), so the train never floods a broken gh.
-const ghIn = async (args: string[], env: NodeJS.ProcessEnv) => {
+// gh, skipped while the gh-auth beat's fresh result reads failed (ghSkipped), so the train never floods a broken gh, and stopped at timeoutMs, as ghCall is; a squash stopped there may have landed, so squashAt reads the PR after every try; it waits for the end of gh's output, so a child of gh that kept that output open would hold it past the limit.
+export const ghIn = async (
+  args: string[],
+  env: NodeJS.ProcessEnv,
+  timeoutMs = GH_LONG_MS,
+): Promise<RunResult> => {
   const skipped = ghSkipped()
   if (skipped) return { code: 1, stderr: skipped, stdout: "" }
-  const proc = Bun.spawn(["gh", ...args], { env, stderr: "pipe", stdin: "ignore", stdout: "pipe" })
+  const start = performance.now()
+  const proc = Bun.spawn(["gh", ...args], {
+    env,
+    stderr: "pipe",
+    stdin: "ignore",
+    stdout: "pipe",
+    timeout: timeoutMs,
+  })
   const [stdout, stderr, code] = await Promise.all([
     new Response(proc.stdout).text(),
     new Response(proc.stderr).text(),
     proc.exited,
   ])
+  // Bun's async spawn has no exitedDueToTimeout, so a kill signal once the time is up reads as one
+  if (proc.signalCode && performance.now() - start >= timeoutMs)
+    return { code: 1, stderr: `gh unreachable: ${ghStopped(timeoutMs)}`, stdout: "" }
   return { code, stderr, stdout }
 }
 
@@ -321,17 +336,21 @@ async function filesOf(
   return { added, files, removed, renamed }
 }
 
-// Why the PR is held: its own line or the `"*"` line in held-prs.json, else a ship marker standing on GitHub, which holds every merge on every install; the freeze sets it on factory.repo alone, so another repo reads none, and a factory.repo that does not read reads it anyway.
+// Why the PR is held: its own line or the `"*"` line in held-prs.json, else its shared hold, the hold on every PR but the named ones or a ship marker standing on GitHub, which hold on every install; all three stand on factory.repo alone, so another repo reads none, and a factory.repo that does not read reads them anyway. The file reads first, with and without a line marked shared, which counts no more once its hold on GitHub is gone: that mark is written after the hold, so one set between the two reads still holds.
 const holdOf = async (run: Run, repo: string, n: number): Promise<string | null> => {
   const now = Date.now()
   const factory = await factoryRepoOf().catch(() => null)
-  const [local, marker] = await Promise.all([
+  const [local, unshared] = await Promise.all([
     readHeld(heldPath(), repo, n, now),
-    factory === null || repo.toLowerCase() === factory.toLowerCase()
-      ? shipHold(run, repo, now)
-      : null,
+    readHeld(heldPath(), repo, n, now, true),
   ])
-  return local ?? marker
+  if (factory !== null && repo.toLowerCase() !== factory.toLowerCase()) return local
+  const [shared, allBut, marker] = await Promise.all([
+    sharedHold(run, repo, n),
+    allButHold(run, repo, n, now),
+    shipHold(run, repo, now),
+  ])
+  return (shared === null ? unshared : local) ?? shared ?? allBut ?? marker
 }
 
 // Everything the gates read about one PR, from gh: its state, head and base, the files its diff touches, every comment with its author, how far canary is ahead of its head, the state of each PR its body says it is stacked on, and its merge with canary now.
@@ -743,16 +762,17 @@ export async function markReady(run: Run, name: string, n: number): Promise<stri
   return result.code === 0 ? null : `gh pr ready exited ${result.code}: ${result.stderr.trim()}`
 }
 
-// Squash-merges the PR at exactly this head, tries once more on a GitHub 5xx after checking the first try did not merge it, and returns the merge SHA once the PR reads MERGED; its body is the PR's less every Co-authored-by line, which GitHub's own squash body copies from the commits.
+// Squash-merges the PR at exactly this head, tries once more on a GitHub 5xx after checking the first try did not merge it, and returns the merge SHA once the PR reads MERGED; its subject is the PR's title and number, since GitHub names a one-commit PR's squash by that commit's subject, and its body is the PR's less every Co-authored-by line, which GitHub's own squash body copies from the commits.
 export async function squashAt(
   run: Run,
   name: string,
   n: number,
   head: string,
 ): Promise<{ sha: string } | { reason: string }> {
-  const body = (
-    await gh(run, ["pr", "view", String(n), "-R", name, "--json", "body", "--jq", ".body"])
-  )
+  const pr = JSON.parse(
+    await gh(run, ["pr", "view", String(n), "-R", name, "--json", "body,title"]),
+  ) as { body: string; title: string }
+  const body = pr.body
     .split("\n")
     .filter((line) => !/^co-authored-by:/i.test(line))
     .join("\n")
@@ -763,6 +783,8 @@ export async function squashAt(
     "-R",
     name,
     "--squash",
+    "--subject",
+    `${pr.title} (#${n})`,
     "--body",
     body,
     "--match-head-commit",
