@@ -145,7 +145,7 @@ describe("the aside window on every dashboard page", () => {
   })
 })
 
-// a reviewer: Update now sends from the sidebar, so on a phone the Chat tab must come forward to show it
+// a send from outside the chat, such as the Preview pane's hand-back, must bring a phone's Chat tab forward
 describe("a message sent from outside the chat", () => {
   test("brings the phone's Chat tab forward once it joins the outbox", async () => {
     expect(await source("components/dashboard/dashboard-aside.tsx")).toContain(

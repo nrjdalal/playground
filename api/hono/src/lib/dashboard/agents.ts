@@ -80,6 +80,8 @@ export type Agent = {
   // The ticket its branch names (branchTicketOf): PG-<n> from this stack's own PG-<n>-<slug> in either case, a Linear ID from another repository's branch; null otherwise.
   branchTicket: string | null
   eta: string | null
+  // Where the factory repo's issues open, which a row builds its PG-<n> ticket link on; null with no repository named.
+  issuesUrl: string | null
   // What it is: the roster's kind, else what its name gives; null for a session outside the factory.
   kind: RosterKind | null
   lastActivityAt: string | null
@@ -92,8 +94,6 @@ export type Agent = {
   report: Report | null
   // The roster's role, else the live session's; other for one outside the factory's names.
   role: RosterRole | "other"
-  // Where the factory repo's issues open, which a row builds its PG-<n> ticket link on; null with no repository named.
-  issuesUrl: string | null
   // A runner's cadence as the roster gives it: `always`, or a 5-field cron; null when it has none.
   schedule: string | null
   sessionId: string | null
@@ -942,7 +942,6 @@ const NO_SESSIONS: Live = { surfaces: new Map(), transcripts: new Map(), workers
 
 const FIXTURE_ROSTER = "<fixture>/playground/roster.json"
 
-// One board: the roster and the live sessions, each agent with its transcript's facts, its branch and its pull request. A git or GitHub read that fails leaves that agent without a branch or a pull request rather than failing the board, the GitHub failure named on that agent (`pullProblem`).
 // The repository factory.repo names, whose issues a PG ticket is; empty while unset, when the checkout's origin stands.
 const factoryRepo = (): string => {
   const policy = readPolicyOrDefaults(dataDir())
@@ -952,6 +951,7 @@ const factoryRepo = (): string => {
   )
 }
 
+// One board: the roster and the live sessions, each agent with its transcript's facts, its branch and its pull request. A git or GitHub read that fails leaves that agent without a branch or a pull request rather than failing the board, the GitHub failure named on that agent (`pullProblem`).
 export async function agentsBoard(
   live: () => Promise<Live> = async () => dashboardHub.snapshot ?? listLive(),
   { readPull = pullFor }: { readPull?: (lookup: string) => Promise<Pull | null> } = {},

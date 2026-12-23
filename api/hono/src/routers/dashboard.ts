@@ -1185,6 +1185,12 @@ const dashboardRoutes = new Hono<{ Variables: Session }>()
         },
         ...authErrorResponses,
         ...forbiddenErrorResponses,
+        ...notFoundErrorResponses,
+        409: errorResponse(
+          "CONFLICT",
+          "The build is current, or the delivery was refused, its reason in `delivery`",
+        ),
+        502: errorResponse("SESSIONS_FAILED", "herdr could not deliver the message"),
       },
     }),
     updateNowLimiter,

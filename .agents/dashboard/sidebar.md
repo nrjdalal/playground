@@ -109,7 +109,7 @@
   from the same report's `update` (`.agents/dashboard/dashboard.md`), the square's accessible name saying how many changes, the newest with how long ago,
   and how to take them (`updateHover` and `updateHint` in `web/next/src/lib/system.ts`): `git pull, then restart`, `restart to pick it up` once the checkout's HEAD has moved since the build started and holds all of the upstream, and on the live dashboard's branch, which its runner rolls, that the next roll takes it or Update now asks for it at once.
   The menu then shows Update now first, after Auto-hide tab bar on a wide screen: your own click posts `POST /api/v1/update-now`, with no words of the browser's, and `sendUpdateNow` (`api/hono/src/lib/dashboard/update-now.ts`) types one message through `deliver()` into the single live Ops session, found by its kind, or into the dispatcher when none or more than one is live.
-  A toast says where it went, and on Ops the page opens its view, else `/dashboard`; the hover names the same session beforehand.
+  A toast says where it went, and on Ops the page opens its view, else `/dashboard`; the hover guesses it beforehand from the live sessions' names, so the toast is what says where it went.
   The message (`updateNowText`) reads `ops, update the dashboard now: 3 new changes on canary, newest "<title>"` on the live dashboard, which Ops rolls at once, and elsewhere `ops, update available: 3 new changes on canary, newest "<title>". to update: git pull, then restart.`.
   It never updates by itself.
   With no update the dot is gone and the menu starts at Settings.
@@ -191,6 +191,7 @@
   a manager reads its role word alone, by its kind, else its `<id>-<kind>` name or today's (`roleLabel`): Builder, Ops, Planner, Optimizer or any other manager kind's word (Assistant), an orchestrator's with its id (Orchestrator C8m3nr), since several run at once, with no roster title after it; and a session with no kind keeps its ticket, pull request and title (`ABC-1234#97 Dashboard home`).
   A worker the roster has moved to another item drops the branch it left once that branch's pull request is merged (`movedOn`), an open one staying.
   A `PG-<n>` ticket on a wide screen has a link beside the row's own, never inside it (`TicketLink`), shown on hover or focus, opening, in a new tab, the issue of the ticket the row shows on the repository `factory.repo` names, else the checkout's origin (`ticketHref`); the row's logo gives way to it.
+  A checker's row under its worker has none, since its worker's row carries it.
   Another tracker's id stays text, since no setting holds its URL.
   The title gives way first, and the label only once the title has gone, so a narrow rail cuts it rather than running past the row.
   A worker's pull request colouring its number by the theme's tokens (`prTone` and `PR_TONES` in `web/next/src/lib/status-icons.ts`): red (`text-destructive`) while CI fails, orange (`text-caution`) in review, a draft a review has scored included, gray (`text-inactive`) for a draft not reviewed yet or a closed one,
