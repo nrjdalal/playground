@@ -2689,6 +2689,15 @@ describe("a card's chevron and drag handle in its band (PG-2737)", () => {
     }
   })
 
+  test("the pin stays enabled while its write runs, so a keyboard pin keeps the focus, and Unpin's hint is true above placed cards (PG-4226)", () => {
+    const source = readFileSync(join(web, "src/components/dashboard/inbox.tsx"), "utf8")
+    const pin = source.slice(source.indexOf("pin={"), source.indexOf("fresh={fresh}"))
+    expect(pin).toContain("aria-disabled={busy || undefined}")
+    expect(pin).not.toContain("disabled={pending}")
+    expect(pin).toContain("above any you placed in your own order")
+    expect(pin).not.toContain("back to its place")
+  })
+
   test("a card that just moved keeps its pin focusable, dimmed, as its handle does", () => {
     const pin = (html: string) => named(html, `Pin #i${decision.ref}`).split(">")[0]!
     expect(pin(render(true))).toContain('aria-disabled="true"')

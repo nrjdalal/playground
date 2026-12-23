@@ -320,7 +320,9 @@ export async function runMoves(
         )
         continue
       }
-      out.push(`moved ${move.name} to ${move.to}`)
+      // spawn.sh's line for a session whose record named a model models.claude no longer lists, so it came back on another
+      const fell = resumed.out.split("\n").find((l) => l.includes("models.claude no longer lists"))
+      out.push(`moved ${move.name} to ${move.to}${fell ? `; ${fell}` : ""}`)
       // the resume's --priority marks its row, which the sessions gate leaves out of its count, so a row the mark was not on before the move has it cleared
       if (deps.marked?.(move.name)) continue
       const roster = join(deps.repo, "scripts", "roster.ts")
@@ -349,6 +351,35 @@ export function movesToTell(
     if (key) keys.push(key)
     if (!key || !told.has(key)) tell.push(line)
   }
+  return { keys, tell }
+}
+
+// Pure: the waits a pass tells Ops, by their place in the list, once a hold. One hold is one account held for one cause (a limit, or an account gone or refused) until its reset passes; a later reset is a new hold. One that names no reset, as a limit screen's, ends once no pass has read it for MOVE_MIN_MS, and a reset read after it is the same hold's. The keys, `<account> wait <cause> <reset|seen> <when it ends>`, are every hold still standing, so a pass that plans no wait for one keeps it told.
+export function waitsToTell(
+  waits: { account: string; cause?: "gone" | "refused"; until: string | null }[],
+  told: Set<string>,
+  now: Date,
+): { keys: string[]; tell: number[] } {
+  const holds = new Map<string, { end: number; reset: boolean }>()
+  for (const key of told) {
+    const [account, step, cause, kind, ends] = key.split(" ")
+    const end = Date.parse(ends ?? "")
+    if (step === "wait" && end > now.getTime())
+      holds.set(`${account} wait ${cause}`, { end, reset: kind === "reset" })
+  }
+  const tell: number[] = []
+  for (const [i, wait] of waits.entries()) {
+    const id = `${wait.account} wait ${wait.cause ?? "limit"}`
+    const prior = holds.get(id)
+    const reset = wait.until === null ? undefined : Date.parse(wait.until)
+    const later = prior?.reset && reset !== undefined && reset > prior.end
+    if (!prior || later) tell.push(i)
+    if (prior?.reset && !later) continue
+    holds.set(id, { end: reset ?? now.getTime() + MOVE_MIN_MS, reset: reset !== undefined })
+  }
+  const keys = [...holds].map(
+    ([id, { end, reset }]) => `${id} ${reset ? "reset" : "seen"} ${new Date(end).toISOString()}`,
+  )
   return { keys, tell }
 }
 
@@ -710,7 +741,8 @@ export async function moveCycle(options: {
   }
   // a card a move ran past is closed, so it no longer waits on the owner; a settle that fails is told to Ops, since the card then still reads open
   for (const move of due.moves) {
-    if (!lines.includes(`moved ${move.name} to ${move.to}`)) continue
+    const done = `moved ${move.name} to ${move.to}`
+    if (!lines.some((l) => l === done || l.startsWith(`${done}; `))) continue
     const id = asked[askKey(move)]!.id
     const settled = await askCli(
       "settle",
@@ -749,11 +781,13 @@ export async function moveCycle(options: {
     keep.add(key)
     if (!told.has(key)) await queue(managerOf(agents, "ops"), line)
   }
-  for (const [i, wait] of plan.waits.entries()) {
-    const key = `${wait.account} wait ${wait.until}`
-    keep.add(key)
-    if (!told.has(key)) await queue(managerOf(agents, "ops"), waits[i]!)
-  }
+  const held = waitsToTell(
+    plan.waits.map((w) => ({ account: w.account, cause: cause(w.account), until: w.until })),
+    told,
+    now,
+  )
+  for (const key of held.keys) keep.add(key)
+  for (const i of held.tell) await queue(managerOf(agents, "ops"), waits[i]!)
   for (const [i, ask] of plan.asks.entries()) {
     const key = askKey(ask)
     keep.add(key)

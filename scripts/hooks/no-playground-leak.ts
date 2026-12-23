@@ -6,9 +6,10 @@ import { basename, join } from "node:path"
 
 import { dataDir, dataDirOf } from "../../packages/env/src/data-dir"
 import {
-  heldBy,
   liveDefault,
   pushRemote,
+  readHeld,
+  UNREAD_READ,
   withLiveBudget,
 } from "../../packages/safe-delete/src/live-refs"
 import { guardedOrgs } from "../../packages/settings/src/ext"
@@ -773,21 +774,24 @@ function unplaced(what: string, source: (Repo | undefined)[], env: Env): string 
   )
 }
 
-// What `gh pr create` publishes beyond its flags: with no --head, the branch it opens from and the commits it may push, those its branch's push remote holds no live branch of (heldBy) (with --head it opens from that branch, already pushed, and pushes nothing; gh keeps the last --head, and only a non-empty literal counts, so one empty, only whitespace, unreadable, or holding $, a backtick, a glob character or a quote reads as none), and with --fill the messages it reads.
+// What `gh pr create` publishes beyond its flags: with no --head, the branch it opens from and the commits it may push, those its branch's push remote holds no live branch of (readHeld) (with --head it opens from that branch, already pushed, and pushes nothing; gh keeps the last --head, and only a non-empty literal counts, so one empty, only whitespace, unreadable, or holding $, a backtick, a glob character or a quote reads as none), and with --fill the messages it reads.
 function prCreate(rest: Word[], flags: Flag[], env: Env): Placed[] {
   const values = rest.map((w) => w.value)
   const texts: Placed[] = []
   const head = flags.findLast((f) => f.name === "-H" || f.name === "--head")?.value
-  if (!head || unreadable(head) || !head.value.trim() || /[$`*?[\]'"]/.test(head.value))
+  if (!head || unreadable(head) || !head.value.trim() || /[$`*?[\]'"]/.test(head.value)) {
+    const read = env.cwd ? readHeld(env.cwd, pushRemote(env.cwd)) : undefined
     texts.push(
       ...commitTexts(
         env.cwd,
-        ["HEAD", "--not", ...(env.cwd ? heldBy(env.cwd, pushRemote(env.cwd)) : [])],
+        ["HEAD", "--not", ...(read?.held ?? [])],
         "the commits it may push",
         ", which it may push",
+        read?.unread,
       ),
       withPlace(branch(env.cwd), "the branch it opens from"),
     )
+  }
   if (values.some((v) => v === "-f" || v.startsWith("--fill"))) {
     const at = values.findIndex((v) => /^(?:-B|--base)(?:=|$)/.test(v))
     const base =
@@ -1103,7 +1107,13 @@ function clearedPost(
 const COMMIT_FIX =
   "Reword that commit's message (git commit --amend for the newest one), then run it again."
 // The message of each commit a git log range reads, one text per commit named by its short sha, or the one unknown when the read fails; a piece that opens with no sha is a message's own 0x1e and its text, kept on the commit before it.
-function commitTexts(dir: string | undefined, range: string[], what: string, after = ""): Placed[] {
+function commitTexts(
+  dir: string | undefined,
+  range: string[],
+  what: string,
+  after = "",
+  unread = false,
+): Placed[] {
   const log = gitText(dir, ["log", "--format=%h%x00%B%x1e", "-n", "500", ...range], what)
   if (log.unknown) return [log]
   const texts: Placed[] = []
@@ -1112,7 +1122,15 @@ function commitTexts(dir: string | undefined, range: string[], what: string, aft
     const last = texts.at(-1)
     if (sha) {
       const name = `the message of commit ${sha[1]}${after}`
-      texts.push(withPlace({ value: entry.slice(sha[0].length) }, name, COMMIT_FIX))
+      texts.push(
+        withPlace(
+          { value: entry.slice(sha[0].length) },
+          name,
+          unread
+            ? `${UNREAD_READ} Run the same push again first, and only if it is refused again: ${lower(COMMIT_FIX)}`
+            : COMMIT_FIX,
+        ),
+      )
     } else if (last) last.value += `\x1e${entry}`
     else texts.push({ value: entry })
   }
@@ -1451,7 +1469,7 @@ export function remoteDefault(dir: string, remote: string): string | undefined {
   return remoteHead ? remoteHead.toLowerCase() : name
 }
 
-// git push publishes the names of the refs it pushes and the messages of every commit the remote it pushes to (the one it names, else git's push remote) holds no live branch of (heldBy), each one when that remote cannot be read.
+// git push publishes the names of the refs it pushes and the messages of every commit the remote it pushes to (the one it names, else git's push remote) holds no live branch of (readHeld), each one when that remote cannot be read.
 async function push(
   rest: Word[],
   env: Env,
@@ -1541,12 +1559,14 @@ async function push(
     sources.push("HEAD")
   }
   if (sources.length > 0) {
-    const held = env.cwd && pushTo ? heldBy(env.cwd, pushTo) : []
+    const read = env.cwd && pushTo ? readHeld(env.cwd, pushTo) : undefined
     texts.push(
       ...commitTexts(
         env.cwd,
-        [...sources, "--not", ...held],
+        [...sources, "--not", ...(read?.held ?? [])],
         "the messages of the commits it pushes",
+        "",
+        read?.unread,
       ),
     )
   }

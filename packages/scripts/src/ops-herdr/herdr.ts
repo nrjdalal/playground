@@ -391,7 +391,7 @@ export const restoreEnv = (
   PLAYGROUND_HERDR_SESSION: session,
 })
 
-// spawn.sh restore prints one line a resume record (restored, skipped, waiting or not restored, each but restored with its reason), so a restore reads as counts: what came back, what ran already, what the roster keeps down, what else it passed over, what each gate or focus holds (a later cycle restores those) and what failed; null when no line names a session.
+// spawn.sh restore prints one line a resume record (restored, skipped, waiting or not restored, each but restored with its reason, and a restored one with the model it moved to when models.claude no longer lists its own), so a restore reads as counts: what came back, what ran already, what the roster keeps down, what else it passed over, what each gate or focus holds (a later cycle restores those) and what failed; null when no line names a session.
 export function restoreSummary(output: string): string | null {
   const lines = output.split("\n").filter(Boolean)
   const count = (pattern: RegExp) => lines.filter((line) => pattern.test(line)).length

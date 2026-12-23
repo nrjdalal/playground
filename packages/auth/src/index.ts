@@ -1,3 +1,4 @@
+import { namesTunnel, tunnelOrigin } from "@packages/config/tunnel"
 import {
   account,
   db,
@@ -11,7 +12,7 @@ import {
   verification,
 } from "@packages/db"
 import { env } from "@packages/env/auth"
-import { betterAuth, type GenericEndpointContext } from "better-auth"
+import { betterAuth, type BetterAuthOptions, type GenericEndpointContext } from "better-auth"
 import { drizzleAdapter } from "better-auth/adapters/drizzle"
 import { oneTimeToken } from "better-auth/plugins"
 import { sql } from "drizzle-orm"
@@ -90,7 +91,7 @@ export const stampLogin = async (
       .where(sql`lower(${user.login}) = ${data.login.toLowerCase()}`)
 }
 
-export const auth = betterAuth({
+const options = {
   baseURL: webOrigin ?? env.HONO_APP_URL,
   trustedOrigins: env.HONO_TRUSTED_ORIGINS,
   database: drizzleAdapter(db, {
@@ -144,6 +145,49 @@ export const auth = betterAuth({
         }
       : {}),
   },
-})
+} satisfies BetterAuthOptions
+
+const ownAuth = betterAuth(options)
+
+// The ssh tunnel's origin is plain http, where Safari drops a Secure cookie, and Better Auth settles its cookies' names and flags once, from baseURL. So the tunnel takes an auth of its own, alike but for its cookie: no Secure flag, a name of its own, sent to the tunnel's name alone. With no tunnel set there is none, and that cookie means nothing.
+const tunnel = tunnelOrigin(env.PLAYGROUND_TUNNEL_HOST, env.PLAYGROUND_TUNNEL_WEB_PORT)
+const tunnelAuth =
+  tunnel &&
+  betterAuth<typeof options>({
+    ...options,
+    advanced: {
+      cookiePrefix: "tunnel",
+      crossSubDomainCookies: { domain: env.PLAYGROUND_TUNNEL_HOST!, enabled: true },
+    },
+    baseURL: tunnel,
+  })
+
+// The auth whose cookie a sign-in from this Origin sets.
+export const authFor = (origin: string | undefined) =>
+  tunnelAuth && origin === tunnel ? tunnelAuth : ownAuth
+
+// A request on the tunnel's address reads the tunnel's cookie alone, whatever other one the browser sends: by its Origin, or, where it names none, by its Host or the one the web forwarded it for. Any other request is read by the cookie it carries.
+const authOf = (init?: ConstructorParameters<typeof Headers>[0]) => {
+  const headers = new Headers(init)
+  return tunnelAuth &&
+    (headers.get("origin") === tunnel ||
+      namesTunnel(
+        env.PLAYGROUND_TUNNEL_HOST,
+        headers.get("host"),
+        headers.get("x-forwarded-host"),
+      ) ||
+      /(^|;\s*)tunnel\.session_token=/.test(headers.get("cookie") ?? ""))
+    ? tunnelAuth
+    : ownAuth
+}
+
+const getSession = (input: Parameters<typeof ownAuth.api.getSession>[0]) =>
+  authOf(input?.headers).api.getSession(input)
+
+export const auth: typeof ownAuth = {
+  ...ownAuth,
+  api: { ...ownAuth.api, getSession: getSession as typeof ownAuth.api.getSession },
+  handler: (request: Request) => authOf(request.headers).handler(request),
+}
 
 export type Session = typeof auth.$Infer.Session

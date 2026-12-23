@@ -1,9 +1,18 @@
-// playground alerts-wait <name>: a session's background wait on the outbox, so it wakes within a second or two rather than after the relay's own turn (74s measured on 26 Oct, against the owner's 30s). It reads every job queue in the outbox (ops-<job>.jsonl, where notify.sh and each job queue their lines, a session's own hook its stuck alerts and ops-tick's relay watch its late-stop line), the stuck alerts first, from byte cursors of its own per name, prints the first new line addressed to the name, led by its queue's `[ops-<job>]` tag as the drain's is, and exits; Ops' drain still sends every line from its own cursor.json, as the backstop. It keeps its pid in alerts-wait/<name>.pid while it waits, so stuck-alert can tell a manager with no waiter from one with.
+// playground alerts-wait <name>: a session's background wait on the outbox, so it wakes within a second or two rather than after the relay's own turn (74s measured on 26 Oct, against the owner's 30s). It reads every job queue in the outbox (ops-<job>.jsonl, where notify.sh and each job queue their lines, a session's own hook its stuck alerts and ops-tick's relay watch its late-stop line), the stuck alerts first, from byte cursors of its own per name, prints the first new line addressed to the name, led by its queue's `[ops-<job>]` tag as the drain's is, and exits; Ops' drain sends each line from its own cursor.json that this watch did not hand over, as the backstop, and the watch passes over each line the drain sent. It keeps its pid in alerts-wait/<name>.pid while it waits, so stuck-alert can tell a manager with no waiter from one with.
 import { mkdir, readdir, unlink } from "node:fs/promises"
 import { join } from "node:path"
 
-import { said, tagged } from "../ops-outbox/drain"
+import {
+  handedPath,
+  lineKey,
+  type LineKeys,
+  readKeys,
+  relayedPath,
+  said,
+  tagged,
+} from "../ops-outbox/drain"
 import { ALERT_JOB, WAITER_GRACE_MS, waiterPidPath } from "../stuck-alert"
+import { writeAtomic } from "../write-atomic"
 
 const ALERTS = `ops-${ALERT_JOB}.jsonl`
 
@@ -35,6 +44,27 @@ const readCursor = async (
   )
     return { at: parsed as Record<string, number>, whole: true }
   return { at: {}, whole: false }
+}
+
+// The line is recorded in alerts-wait/<name>.handed, after the cursor, so a watch that dies before it records leaves the line to the relay, which leaves it out once recorded; entries the relay's cursor has passed are dropped, since the relay no longer reads them.
+async function recordHanded(
+  outbox: string,
+  name: string,
+  file: string,
+  key: string,
+): Promise<void> {
+  const kept = await readKeys(handedPath(outbox, name))
+  const passed = (
+    await Bun.file(join(outbox, "cursor.json"))
+      .json()
+      .catch(() => ({}))
+  )[file]
+  const next: LineKeys = {}
+  for (const [f, keys] of Object.entries({ ...kept, [file]: [...(kept[file] ?? []), key] })) {
+    const live = keys.filter((k) => k === key || f !== file || !(Number.parseInt(k) <= passed))
+    if (live.length > 0) next[f] = live
+  }
+  await writeAtomic(handedPath(outbox, name), JSON.stringify(next))
 }
 
 // An alert queued WAITER_GRACE_MS before the wait began is past answering, since a prompt times out in 120s: a waiter started after days down skips its backlog rather than replaying it one run at a time (62 alerts on 7 Nov). A line ops-peer-relay copied in counts from its relayedAt, its arrival here, so one sent while the link was down still prints once it arrives.
@@ -71,15 +101,18 @@ export async function alertsWait(
           continue
         }
         if (entry.to !== name) continue
+        const relayed = await readKeys(relayedPath(outbox))
+        if (relayed[file]?.includes(lineKey(offset, entry.at ?? ""))) continue
         if (began.getTime() - Date.parse(entry.relayedAt ?? entry.at ?? "") > WAITER_GRACE_MS) {
           skipped++
           continue
         }
         at[file] = offset
         await Bun.write(cursorPath, JSON.stringify(at))
+        await recordHanded(outbox, name, file, lineKey(offset, entry.at ?? ""))
         await unlink(waiterPidPath(outbox, name)).catch(() => {})
         const note = skipped
-          ? `(skipped ${skipped} older alert${skipped === 1 ? "" : "s"}, queued over ${WAITER_GRACE_MS / 60_000} minutes before this wait began; the relay sent each) `
+          ? `(skipped ${skipped} older alert${skipped === 1 ? "" : "s"}, queued over ${WAITER_GRACE_MS / 60_000} minutes before this wait began; the relay sends each) `
           : ""
         return tagged(file, `${note}${entry.at ?? ""} ${said(entry)}`)
       }
