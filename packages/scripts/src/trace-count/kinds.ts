@@ -22,8 +22,6 @@ export const reposOf = (settings: Settings, checkout?: string): Repos => {
       : [originRepo(checkout)].filter(Boolean),
   }
 }
-// The repositories with neither key set, as a machine with no store reads them.
-export const UNSET_REPOS: Repos = reposOf({ schemaVersion: 1, values: {} })
 
 export type PublicList = {
   companies: string[]

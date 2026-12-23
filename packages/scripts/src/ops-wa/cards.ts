@@ -9,7 +9,7 @@ import { roleOfName } from "@packages/config/kinds"
 import { hideSecrets } from "@packages/settings"
 
 import { shownWords } from "../../../../api/hono/src/lib/dashboard/approved-words"
-import { mergedBy } from "../pr-merge/preview"
+import { mergedBy } from "../pr-merge/merged-by"
 import { type Kind, type PublicList, patterns, type Repos } from "../trace-count/kinds"
 
 // An open Inbox item as `ask open --json` prints it, the fields a card on WhatsApp reads.

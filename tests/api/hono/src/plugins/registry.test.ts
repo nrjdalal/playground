@@ -73,9 +73,9 @@ describe("the plugin registry", () => {
     expect(faults).toEqual([])
   })
 
-  // Core reaches an app's lib only through the two files that mount or serve the apps: the roster's ticket pattern once reached it from lib/dashboard, where the plugin test above could not see it.
-  test("core imports no app's lib but through the apps router and the entry", async () => {
-    const APP_BOUNDARY = new Set(["local.ts", "routers/apps.ts"])
+  // Core reaches an app's lib only through the files that mount or serve the apps: the roster's ticket pattern once reached it from lib/dashboard, where the plugin test above could not see it.
+  test("core imports no app's lib but through the routers that serve the apps and the entry", async () => {
+    const APP_BOUNDARY = new Set(["local.ts", "routers/apps.ts", "routers/whatsapp-sandbox.ts"])
     const faults: string[] = []
     for await (const path of new Glob("**/*.{ts,tsx}").scan(SRC)) {
       const file = relative(SRC, join(SRC, path))
