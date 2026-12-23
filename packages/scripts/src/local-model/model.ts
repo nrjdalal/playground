@@ -1,10 +1,12 @@
 import { parseMetrics, speedOf } from "./speed"
 import {
+  herePort,
   type MachineState,
   type ModelServer,
   PORTS,
   machineState,
   statePath,
+  type Told,
   writeMachineState,
 } from "./state"
 
@@ -77,6 +79,8 @@ const POLL_MS = 5_000
 const FREE_WAIT_MS = 2 * 60_000
 // how long a started server has to answer /health
 const LOAD_MS = 15 * 60_000
+// how long the keep beat keeps a line it already sent quiet
+const AGAIN_MS = 6 * 60 * 60_000
 const KIB_PER_GIB = 1024 * 1024
 
 // Pure: the argv that runs one fixed command on machine: on the peer ssh, the key alone, no prompt, a 10 s connect, -F none keeping the user's own ssh config out of it; here sh.
@@ -158,16 +162,22 @@ const byHand = (server: { container: unknown; port: unknown }) =>
 
 // The fixed commands, each built from names MODEL_NAME passed, a port from PORTS and numbers.
 const commands = {
+  // every container whose name holds this one, a stopped one's included
+  containers: (container: string) =>
+    `docker ps -a --filter name=${container} --format '{{.Names}}'`,
   health: (port: number) =>
     `curl -s --max-time 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:${port}/health`,
   inspect: (container: string) => `docker inspect --format '{{.State.Running}}' ${container}`,
   memory: "cat /proc/meminfo",
   metrics: (port: number) => `curl -sf --max-time 5 http://127.0.0.1:${port}/metrics`,
+  restart: (container: string) => `docker update --restart unless-stopped ${container}`,
   serve: (name: string, container: string, port: number, size: Sizing) =>
     `CONTAINER=${container} PORT=${port} GPU_MEMORY_UTILIZATION=${size.share} MAX_NUM_SEQS=${size.maxSessions} ~/models/${name}/serve.sh`,
   // whether the serve.sh is there, then which of SERVE_ENV it takes from its environment, as ${NAME:-default}
   serves: (name: string) =>
     `test -f ~/models/${name}/serve.sh && echo found && grep -o -E '[$][{](${SERVE_ENV.join("|")}):-' ~/models/${name}/serve.sh`,
+  states: (containers: string[]) =>
+    `docker inspect --format '{{.Name}} {{.State.Status}}{{if not .State.Running}} with code {{.State.ExitCode}}{{end}}' ${containers.join(" ")}`,
   stop: (container: string) => `docker rm -fv ${container}`,
 }
 
@@ -330,6 +340,11 @@ export async function useModel(name: string, deps: ModelDeps): Promise<Result> {
     }
     await save({ ...state, servers: { ...servers(), [name]: server } })
     await recordPaths(deps, container, at)
+    const restart = await run(commands.restart(container))
+    const policy =
+      restart.code === 0
+        ? ""
+        : `; ${commands.restart(container)} failed, so a reboot leaves it down: ${lastLine(restart.out)}`
     const loadBy = now().getTime() + LOAD_MS
     for (;;) {
       const reading = await readMemory()
@@ -343,12 +358,12 @@ export async function useModel(name: string, deps: ModelDeps): Promise<Result> {
       if ((await run(commands.health(port))).out.trim() === "200")
         return {
           code: 0,
-          line: `${name} serves on ${machine} at 127.0.0.1:${port}, share ${size.share}, up to ${size.maxSessions} sessions${beside && others.length ? `, beside ${others.map(([model]) => model).join(" and ")}` : ""}${reading ? `, with ${gib(reading.available)} free` : ""}`,
+          line: `${name} serves on ${machine} at 127.0.0.1:${port}, share ${size.share}, up to ${size.maxSessions} sessions${beside && others.length ? `, beside ${others.map(([model]) => model).join(" and ")}` : ""}${reading ? `, with ${gib(reading.available)} free` : ""}${policy}`,
           started: true,
         }
       if (now().getTime() >= loadBy)
         return refuse(
-          `${name} did not answer /health on ${machine} in ${LOAD_MS / 60_000} minutes; it is left running as ${container}`,
+          `${name} did not answer /health on ${machine} in ${LOAD_MS / 60_000} minutes; it is left running as ${container}${policy}`,
         )
       await sleep(POLL_MS)
     }
@@ -444,7 +459,46 @@ const recordPaths = async (
     )
 }
 
-// The keep beat, once per machine: each server's /metrics snapshot and speed are kept for the local gate; a recorded row is read and never stopped, asked for or started again, even when it bears the kept model's name; a server other than the kept model's with no request for idleMinutes is stopped by its own name, a busy read, or a silent one while its container runs, stamping busyAt, then the kept model is started when it is not serving and no other model asked for is left there; an entry no start would give is skipped, never asked for, and named to ops once. Null when it did nothing new, else the one line for ops; a refusal or skip the last beat already said stays quiet. With a swap's hold set it does nothing.
+// Pure: whether a line ops was last told at that time is due again; one never told is.
+const again = (at: string | undefined, now: Date) =>
+  !at || now.getTime() - Date.parse(at) >= AGAIN_MS
+
+// The keep beat's watch on this machine's own server, whether or not a kept model is set, while docker holds a container for it, the hand-started one or one playground model use started: after 2 beats in a row with no 200 from /health, one line for ops with each container's state, again AGAIN_MS later while it stays down, and one once it answers. Null when there is nothing to say; a beat during a swap or a load counts as no miss.
+export async function watchServer(deps: ModelDeps): Promise<string | null> {
+  const { config, data, now } = deps
+  const machine = deps.machine.name
+  const run = (command: string) => deps.run(commandArgv(deps.machine, deps.key, command))
+  const containers = (await run(commands.containers(config.container))).out
+    .split("\n")
+    .filter(
+      (name) =>
+        MODEL_NAME.test(name) &&
+        (name === config.container || name.startsWith(`${config.container}-`)),
+    )
+  const port = herePort((await machineState(data, machine)).servers ?? {})
+  const url = `http://127.0.0.1:${port}`
+  const up = containers.length > 0 && (await run(commands.health(port))).out.trim() === "200"
+  const { down, ...rest } = await machineState(data, machine)
+  if (up || !containers.length) {
+    if (down) await writeMachineState(data, machine, rest)
+    return up && down?.toldAt ? `the local model on ${machine} answers again at ${url}` : null
+  }
+  const loading = Object.values(rest.servers ?? {}).some(
+    (server) => now().getTime() - Date.parse(server.startedAt) < LOAD_MS,
+  )
+  if (loading || liveHold(rest, deps)) return null
+  const misses = (down?.misses ?? 0) + 1
+  const due = misses > 1 && again(down?.toldAt, now())
+  await writeMachineState(data, machine, {
+    ...rest,
+    down: { ...down, misses, ...(due && { toldAt: now().toISOString() }) },
+  })
+  if (!due) return null
+  const states = (await run(commands.states(containers))).out.trim().replace(/^\//gm, "")
+  return `the local model on ${machine} does not answer at ${url}: ${states.split("\n").join(", ")}`
+}
+
+// The keep beat, once per machine: each server's /metrics snapshot and speed are kept for the local gate; a recorded row is read and never stopped, asked for or started again, even when it bears the kept model's name; a server other than the kept model's with no request for idleMinutes is stopped by its own name, a busy read, or a silent one while its container runs, stamping busyAt, then the kept model is started when it is not serving and no other model asked for is left there; an entry no start would give is skipped, never asked for, and named to ops. Null when it did nothing new, else the one line for ops; a refusal or skip already sent goes again AGAIN_MS after it last went, a changed one at once. With a swap's hold set it does nothing.
 export async function keepUp(deps: ModelDeps): Promise<string | null> {
   const { config, data, now } = deps
   const machine = deps.machine.name
@@ -453,12 +507,17 @@ export async function keepUp(deps: ModelDeps): Promise<string | null> {
   const run = (command: string) => deps.run(commandArgv(deps.machine, deps.key, command))
   const servers = { ...state.servers }
   const stopped: string[] = []
-  // an entry whose name or port no start gives is never sent to a shell nor counted as asked for; ops hears of each once
-  const skipped: Record<string, string> = {}
+  // what ops was told while the same line is not due again, else this line, told now
+  const tell = (told: Told | undefined, line: string): Told =>
+    told?.line === line && !again(told.at, now()) ? told : { at: now().toISOString(), line }
+  // an entry whose name or port no start gives is never sent to a shell nor counted as asked for
+  const skipped: Record<string, Told> = {}
   for (const [model, server] of Object.entries(servers))
     if (!sendable(server) && !byHand(server))
-      skipped[model] =
-        `the state file's entry for ${model} on ${machine} (container ${server.container}, port ${server.port}) is not one playground model use starts, so the keep beat skips it: fix or remove it in ${statePath(data)}`
+      skipped[model] = tell(
+        state.skipped?.[model],
+        `the state file's entry for ${model} on ${machine} (container ${server.container}, port ${server.port}) is not one playground model use starts, so the keep beat skips it: fix or remove it in ${statePath(data)}`,
+      )
   for (const [model, server] of Object.entries(servers)) {
     if (skipped[model]) continue
     const text = (await run(commands.metrics(server.port))).out
@@ -485,7 +544,7 @@ export async function keepUp(deps: ModelDeps): Promise<string | null> {
     delete servers[model]
     stopped.push(model)
   }
-  const { skipped: told, ...rest } = state
+  const { skipped: before, ...rest } = state
   await writeMachineState(data, machine, {
     ...rest,
     servers,
@@ -493,8 +552,8 @@ export async function keepUp(deps: ModelDeps): Promise<string | null> {
   })
   const lines = [
     ...Object.entries(skipped)
-      .filter(([model, line]) => told?.[model] !== line)
-      .map(([, line]) => line),
+      .filter(([model, told]) => told !== before?.[model])
+      .map(([, told]) => told.line),
     ...(stopped.length
       ? [
           `${stopped.join(" and ")} sat idle ${config.idleMinutes} minutes on ${machine}, so playground model use stopped ${stopped.length > 1 ? "them" : "it"}`,
@@ -512,9 +571,12 @@ export async function keepUp(deps: ModelDeps): Promise<string | null> {
     if (kept.code === 0) {
       if (kept.started) lines.push(kept.line)
       if (refused) await writeMachineState(data, machine, after)
-    } else if (kept.line !== refused) {
-      lines.push(kept.line)
-      await writeMachineState(data, machine, { ...after, refused: kept.line })
+    } else {
+      const told = tell(refused, kept.line)
+      if (told !== refused) {
+        lines.push(kept.line)
+        await writeMachineState(data, machine, { ...after, refused: told })
+      }
     }
   }
   return lines.length ? lines.join("; ") : null

@@ -1,4 +1,13 @@
-import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from "bun:test"
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  type Mock,
+  setSystemTime,
+  spyOn,
+  test,
+} from "bun:test"
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -9,6 +18,7 @@ import {
   readModelMetrics,
 } from "../../../../../packages/scripts/src/local-model/live"
 import { statePath, thisMachine } from "../../../../../packages/scripts/src/local-model/state"
+import * as job from "../../../../../packages/scripts/src/ops-job/job"
 
 describe("the .env that names the peers (PG-2543)", () => {
   test("is the Dashboard's checkout's, where PLAYGROUND_PEERS lives, though the running checkout has none", () => {
@@ -68,34 +78,40 @@ describe("this machine's /metrics, read with no url", () => {
   })
 })
 
-// docker and curl are stubs on the PATH, so no row reaches a real container or server; hereModel is unset, as on a machine whose engine was started by hand
+// the beat's commands are answered by a stub, so no row reaches a real container or server; hereModel is unset, as on a machine whose engine was started by hand
 describe("PG-3784 the keep beat reports this machine's engine when it is down", () => {
-  const kept = process.env.PATH
   const start = Date.parse("2026-11-23T02:15:00.000Z")
-  let bin = ""
+  let asked: string[] = []
+  let box = { containers: [] as string[], health: "" }
   let data = ""
+  let ran: Mock<typeof job.run>
   beforeEach(() => {
-    bin = mkdtempSync(join(tmpdir(), "keep-beat-bin-"))
+    asked = []
     data = mkdtempSync(join(tmpdir(), "keep-beat-"))
-    process.env.PATH = `${bin}:${kept}`
+    ran = spyOn(job, "run").mockImplementation(async (argv) => {
+      const command = argv.at(-1)!
+      asked.push(command)
+      if (command.startsWith("docker ps -a --filter name=local-vllm "))
+        return { code: 0, out: `${box.containers.join("\n")}\n` }
+      if (command.startsWith("docker inspect "))
+        return {
+          code: 0,
+          out: box.containers
+            .filter((each) => command.split(" ").includes(each))
+            .map((each) => `/${each} exited with code 255\n`)
+            .join(""),
+        }
+      if (command.endsWith("/health")) return { code: 0, out: box.health }
+      throw new Error(`unexpected command: ${command}`)
+    })
   })
   afterEach(() => {
-    process.env.PATH = kept
+    ran.mockRestore()
     setSystemTime()
   })
 
-  const stub = (name: string, body: string) =>
-    writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 })
   const machine = (containers: string[], health: string) => {
-    stub(
-      "docker",
-      `case "$1" in
-ps) printf '%s\\n' ${containers.join(" ")} ;;
-inspect) shift 3; for each; do echo "/$each exited with code 255"; done ;;
-*) exit 9 ;;
-esac`,
-    )
-    stub("curl", `echo "$*" >> ${bin}/asked; printf ${health}`)
+    box = { containers, health }
   }
   const beat = (minutes: number) => {
     setSystemTime(new Date(start + minutes * 60_000))
@@ -135,7 +151,7 @@ esac`,
   test("a machine with no such container stays quiet and is asked nothing", async () => {
     machine(["trial-vllm", "my-local-vllm"], "000")
     for (const minutes of [0, 5, 10]) expect(await beat(minutes)).toEqual([])
-    expect(await Bun.file(join(bin, "asked")).exists()).toBe(false)
+    expect(asked.some((command) => command.endsWith("/health"))).toBe(false)
     expect(await Bun.file(statePath(data)).exists()).toBe(false)
   })
 

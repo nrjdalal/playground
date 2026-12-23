@@ -1094,7 +1094,7 @@ def is_local(name):
     try:
         with open(os.path.join(LW, "backends", name)) as f:
             words = f.read().split()
-        return words[:2] == ["claude-code", "local"] and len(words) <= 3
+        return re.fullmatch(r"claude-code local( [0-9]+)?", " ".join(words)) is not None
     except OSError:
         return False
 

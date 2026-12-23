@@ -540,11 +540,10 @@ describe("playground model use (PG-2543)", () => {
     expect(Object.keys(await modelServers(data, PEER.name))).toEqual(["k-model"])
   })
 
-  test("the keep beat starts the kept model when nothing serves, and says a repeated refusal again only 6 hours after it was last sent (PG-3784)", async () => {
+  test("the keep beat asks for the kept model when nothing serves, and says a repeated refusal again only 6 hours after it was last sent (PG-3784)", async () => {
     const data = scratch()
-    const { advance, deps } = stub(box({ memory: [10] }), data, { machine: HERE })
-    const refused =
-      "spark-here has 10 GiB free; above its 19.5 GiB reserve that leaves 0 GiB, a share of 0, which holds no 65536-token session of k-model, so nothing started"
+    const { advance, deps } = stub(box({ serves: {} }), data, { machine: HERE })
+    const refused = "spark-here has no ~/models/k-model/serve.sh, so nothing changed"
     expect(await keepUp(deps)).toBe(refused)
     advance(5 * 60_000)
     expect(await keepUp(deps)).toBeNull()
