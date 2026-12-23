@@ -79,7 +79,7 @@ export function Phone({
       </MessageScrollerProvider>
       <div
         data-bar="footer"
-        className="bg-card text-muted-foreground framed:px-4 framed:pb-4 border-t px-3 py-2 text-xs"
+        className="bg-card text-muted-foreground framed:px-4 framed:pb-4 sticky bottom-0 border-t px-3 py-2 text-xs"
       >
         {footer}
       </div>

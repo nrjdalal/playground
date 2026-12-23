@@ -24,7 +24,7 @@ export function PhoneFrame({ children }: { children: ReactNode }) {
             data-part="island"
             className="bg-card framed:flex hidden h-7 shrink-0 items-end justify-center"
           >
-            <span className="bg-foreground dark:bg-background h-4.5 w-20 rounded-full" />
+            <span className="bg-foreground dark:bg-background h-5 w-20 rounded-full" />
           </span>
           {children}
         </div>
