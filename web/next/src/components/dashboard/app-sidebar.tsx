@@ -1135,10 +1135,11 @@ function SessionRowView({
   )
 }
 
-// An ops job keeps its own four lights, drawn from the one map: the blue spinner while it runs, the waiting mark while it has nothing to read yet, the red error while it fails, the red power mark once it is down.
+// An ops job keeps its own four lights, drawn from the one map: the blue spinner while it runs, the waiting mark while it has nothing to read yet or restarts, the red error while it fails, the red power mark once it is down.
 const OPS_STATE = {
   down: "down",
   failing: "failing",
+  restarting: "waiting",
   running: "working",
   waiting: "waiting",
 } as const

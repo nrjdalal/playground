@@ -616,6 +616,47 @@ describe("usage rows", () => {
       patch(r)
     })
 
+  test("a row's colour is its forecast at reset, not the share already used", () => {
+    // half the week gone, so each share forecasts twice itself; the last row is an hour into its week
+    const report = calm((r) => {
+      r.accounts = [
+        at("green@example.com", 45, 3.5),
+        at("amber@example.com", 47, 3.5),
+        at("red@example.com", 55, 3.5),
+        at("early@example.com", 5, 7 - 1 / 24),
+      ]
+    })
+    expect(
+      Object.fromEntries(usageRows("week", report, NOW).map((r) => [r.name, r.level])),
+    ).toEqual({ amber: "amber", early: "green", green: "green", red: "red" })
+    // the same share to a plan that ends in a day, not to the reset
+    const ending = calm((r) => {
+      r.accounts = [at("red@example.com", 55, 3.5)]
+      r.usage!.rotation = {
+        pool: [
+          {
+            account: "red@example.com",
+            ending: true,
+            endsAt: new Date(NOW + DAY).toISOString(),
+            renewsOn: null,
+          },
+        ],
+      }
+    })
+    expect(usageRows("week", ending, NOW)[0]!.level).toBe("green")
+    // the 5-hour window resets in 2 hours, so 3 of its 5 are gone
+    const five = calm((r) => {
+      r.accounts = [
+        at("green@example.com", 0, 3, 50),
+        at("amber@example.com", 0, 3, 57),
+        at("red@example.com", 0, 3, 65),
+      ]
+    })
+    expect(
+      Object.fromEntries(usageRows("fiveHour", five, NOW).map((r) => [r.name, r.level])),
+    ).toEqual({ amber: "amber", green: "green", red: "red" })
+  })
+
   test("a row an account, soonest week reset first, named by its address's local part, the current one marked", () => {
     const rows = usageRows("week", tonight(), NOW)
     expect(rows.map((r) => r.name)).toEqual(["pride", "merritt", "nd", "two", "lw"])

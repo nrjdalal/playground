@@ -267,6 +267,7 @@ Each picked job is stopped by its heartbeat's pid, only while that pid's command
 One `up.py --restarted <names>` pass then starts the stopped herdr jobs again: once any running pass ends, it removes their starts from `up-state.json`, since `up.py` skips a job it started within its grace; launchd, or on Linux systemd, starts its own.
 It first renders `jobs.json` from the settings with the new code, as `up.py` does, so a job whose default the move turned on reads as on; when it stopped no herdr job, a plain `up.py` pass starts each herdr job that is on and whose heartbeat pid runs nowhere.
 A paused job stays down, ops-herdr is left running for Ops, and ops-dashboard rolls onto new code itself (`dashboard/supervisor.sh`'s reload).
+As it stops a job it writes the pid and time to `<job>.stopped` beside the heartbeat, so the Dashboard reads the job Restarting, not Down, until the new process beats.
 
 A job that runs an extension's code restarts by itself when an accepted revision of that code lands, by ext-sync's pull or by an accept on this machine, whether it runs in place under `extensions/<scope>/` or from an org's script folder copied to `ops/<key>/`.
 ext-sync installs each org's script folders under `ops/` after its pull (`installOrgScripts` in `packages/scripts/src/playground/jobs.ts`, the step `up.py`'s render runs), so a pulled change reaches the copy and its `.revision` with no `up.py` pass; a pull that adds a new org job still waits for the next `up.py` pass to render it into `jobs.json`.

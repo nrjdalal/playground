@@ -266,6 +266,12 @@ describe("lightOf", () => {
     expect(checkedOf(agent({ name: "tester-greed", pr: pull({ tester: "fail" }) }))).toBe(false)
     expect(checkedOf(agent({ pr: pull({ score: "5/5" }) }))).toBe(false)
   })
+
+  test("a session with no pull request whose report is in is Ready, until it takes new work", () => {
+    expect(light({ reported: true })).toBe("ready")
+    expect(light({ reported: true, light: "working" })).toBe("working")
+    expect(light({ reported: true, waits: ["job"] })).toBe("waiting")
+  })
 })
 
 describe("stateWords", () => {

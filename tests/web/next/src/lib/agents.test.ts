@@ -247,6 +247,18 @@ const pull = (fields: Partial<Pull> = {}): Pull => ({
 })
 
 describe("statusOf", () => {
+  test("a row the roster reads done is Ready only with no pull request", () => {
+    const text = (fields: Partial<Agent>) =>
+      statusOf(agent("worker-a", { state: "idle", status: "done", ...fields }), NOW).text
+    expect(text({ pr: null })).toBe("Ready")
+    expect(text({ pr: null, status: "working" })).toBe("Idle")
+    // a pull request GitHub could not read is still one
+    expect(text({ pr: null, pullProblem: { reason: "GitHub did not answer", setup: false } })).toBe(
+      "Idle",
+    )
+    expect(statusOf(agent("worker-a", { pr: null, state: "idle" }), NOW).text).toBe("Idle")
+  })
+
   const phrase = (fields: Partial<Agent>) => statusOf(agent("worker-a", fields), NOW)
 
   test("a worker whose pull request merged reads Merged, even once its session has closed", () => {
