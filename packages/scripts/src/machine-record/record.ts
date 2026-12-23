@@ -233,14 +233,14 @@ const isFolder = async (path: string): Promise<boolean> =>
   (await lstat(path).catch(() => null))?.isDirectory() === true
 
 // Whether a systemd or user folder holds nothing but user and .wants folders, which add no entry of their own, since each .wants entry is judged apart.
-async function bare(path: string): Promise<boolean> {
-  const name = basename(path)
-  if ((name !== "systemd" && name !== "user") || !(await isFolder(path))) return false
+async function bare(path: string, systemd: string): Promise<boolean> {
+  const user = join(systemd, "user")
+  if ((path !== systemd && path !== user) || !(await isFolder(path))) return false
   const entries = await listed(path)
   if (entries === "unreadable") return false
   for (const entry of entries) {
-    const wants = name === "user" && basename(entry).endsWith(".wants")
-    if (!(wants ? await isFolder(entry) : await bare(entry))) return false
+    const wants = path === user && basename(entry).endsWith(".wants")
+    if (!(wants ? await isFolder(entry) : await bare(entry, systemd))) return false
   }
   return true
 }
@@ -257,7 +257,7 @@ async function seenOf(path: string, home: string, roots: string[]): Promise<stri
     for (const entry of entries) if (!(await osLink(entry, roots))) kept.push(entry)
     return kept
   }
-  return (await bare(path)) ? [] : [path]
+  return (await bare(path, systemd)) ? [] : [path]
 }
 
 // What the watched places hold now, each root-only place the user cannot read (known, with its reason), and each place the check should read but cannot.

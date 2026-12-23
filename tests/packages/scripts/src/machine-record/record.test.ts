@@ -192,6 +192,14 @@ describe("the daily check (PG-2538)", () => {
       expect(await check(data, os())).toContain(`misplaced: ${wants()}`)
     })
 
+    test("a user folder below systemd/user is no systemd folder", async () => {
+      await seed(data, [], os())
+      const deep = join(home, ".config", "systemd", "user", "user", "x.wants")
+      mkdirSync(deep, { recursive: true })
+      writeFileSync(join(deep, "mine.service"), "")
+      expect(await check(data, os())).toContain(`misplaced: ${join(home, ".config", "systemd")}`)
+    })
+
     test("a dangling link raises one finding", async () => {
       await seeded()
       link(join(etc, "gone.service"), "gone.service")
