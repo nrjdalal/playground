@@ -5,6 +5,7 @@ import { PROGRESS_LANGUAGE, progressItems, ticksAnswer } from "@packages/config/
 import { UI_LANGUAGE, uiSpec } from "@packages/config/ui-spec"
 import { DEFAULT_POLICY, secretIn, shownValue } from "@packages/settings"
 
+import { CARD_CHANGED } from "../../../../api/hono/src/lib/dashboard/approved-words"
 import { handOn, type Stuck } from "../ops-job/hand-on"
 import { forwardLine } from "../stuck-alert"
 import { keepMessage } from "./alert-set"
@@ -22,6 +23,7 @@ import {
   noRow,
   notAnswered,
   notSent,
+  olderCopy,
   oneRow,
   pollOf,
   type Reply,
@@ -211,7 +213,7 @@ export type Inbox = {
   answer: (
     id: string,
     answer:
-      | { action: "approve" | "deny"; option?: number; options?: number[] }
+      | { action: "approve" | "deny"; option?: number; options?: number[]; shown?: string }
       | { action: "send"; seen?: string; text?: string },
   ) => Promise<string | undefined>
   open: () => Promise<Card[]>
@@ -454,36 +456,33 @@ async function inbound(io: Io & Mode, m: Incoming, me?: Sock["user"], late = fal
   const yesTo =
     quoted && text && io.inbox
       ? Object.entries((await readOwn<Cards>(cardsFile(io.dir), {})).sent ?? {}).find(
-          ([, card]) => card.text === quoted || card.poll?.id === quoted,
+          ([, card]) =>
+            card.text === quoted || card.poll?.id === quoted || card.past?.includes(quoted),
         )
       : undefined
   const yesRow = yesTo ? yesNoOf(text!, yesTo[1].rows) : undefined
+  const from: Typed = { quoted: quoted ?? undefined, typed: m.messageTimestamp ? sent : undefined }
   if (yesRow !== undefined)
-    return answerCard(io, io.inbox!, { number: yesRow + 1, ref: Number(yesTo![0]) })
+    return answerCard(io, io.inbox!, { number: yesRow + 1, ref: Number(yesTo![0]) }, from)
   const reply = !late && io.inbox && text ? replyOf(text) : null
   const toCard = !!reply && (bare(reply) ? await rowsWait(io, io.inbox!) : true)
   // a bare number goes to a card waiting on its rows first and a reaction leaves it waiting too; any other owner message, a vote, photo, voice note or delete included, settles it
   const asked = reaction ? (reaction.text ?? "") : undefined
-  const typed = m.messageTimestamp ? sent : undefined
   if (
     !late &&
     !(toCard && bare(reply!)) &&
     io.confirm &&
-    (await io.confirm(text ?? "", asked, {
-      quoted: quoted ?? undefined,
-      since: before ?? 0,
-      typed,
-    }))
+    (await io.confirm(text ?? "", asked, { ...from, since: before ?? 0 }))
   )
     return
   if (message.pollUpdateMessage && !late) return io.inbox && vote(io, io.inbox, m, me)
-  if (toCard) return answerCard(io, io.inbox!, reply!)
+  if (toCard) return answerCard(io, io.inbox!, reply!, from)
   // a forwarded line may be another person's words, so it approves nothing
   const forwarded = (
     (message.extendedTextMessage as Part)?.contextInfo as { isForwarded?: boolean } | undefined
   )?.isForwarded
   const pr = !late && !forwarded && io.inbox && text ? lgtmOf(text) : undefined
-  if (pr !== undefined && (await approvePr(io, io.inbox!, pr, typed))) return
+  if (pr !== undefined && (await approvePr(io, io.inbox!, pr, from))) return
   // a line about another message names only that one's id, the one wa react --id takes
   const when = `${new Date(late ? sent : at).toISOString()}${idOf(said?.about ? undefined : m.key.id)}`
   const phrase =
@@ -693,9 +692,10 @@ async function vote(io: Io & Mode, inbox: Inbox, m: Incoming, me?: Sock["user"])
     vote?: Vote | null
   }
   const sent = (await readOwn<Cards>(cardsFile(io.dir), {})).sent ?? {}
-  const hit = Object.entries(sent).find(
-    ([, card]) => card.poll && card.poll.id === update.pollCreationMessageKey?.id,
-  )
+  const id = update.pollCreationMessageKey?.id
+  const older = id ? Object.keys(sent).find((ref) => sent[ref]!.past?.includes(id)) : undefined
+  if (older) return cardLine(io, olderCopy(Number(older)))
+  const hit = Object.entries(sent).find(([, card]) => card.poll && card.poll.id === id)
   if (!hit || !update.vote || !io.votes) return
   const [ref, card] = hit
   const ids = (...jids: (string | null | undefined)[]) => [
@@ -731,10 +731,41 @@ async function vote(io: Io & Mode, inbox: Inbox, m: Incoming, me?: Sock["user"])
   return answerCard(io, inbox, { number: picked[0]! + 1, ref: Number(ref) })
 }
 
+// The one line a reply to a card gets back.
+const cardLine = (io: Io & Mode, line: string) =>
+  io.reply(line).catch((error: Error) => io.log(`ops-wa: a card reply's line: ${error.message}`))
+
+// Where an answer came from: the message it quotes and when the owner typed it, none for one with no time, which counts as before any card; a vote is on its own copy's poll, so it is of that copy whenever it came.
+type Typed = { quoted?: string; typed?: number }
+const VOTED: Typed = { typed: Infinity }
+
+// Records an answer on the version of the card that went out, or why not; a card changed since then takes none, and its newest text goes out at the next pass. Words that quote an older copy, or typed before the newest one went, answer the older one; typed before the first went, they name no version.
+async function answerVersion(
+  io: Io & Mode,
+  inbox: Inbox,
+  { id, ref }: { id: string; ref: number },
+  answer: { action: "approve" | "deny"; option?: number; options?: number[] },
+  { quoted, typed = 0 }: Typed,
+): Promise<{ shown?: string; why?: string }> {
+  const cards = await readOwn<Cards>(cardsFile(io.dir), {})
+  const went = cards.sent?.[ref]
+  // a quote of the newest copy names it, whatever the two clocks say
+  const onNewest = !!quoted && (quoted === went?.text || quoted === went?.poll?.id)
+  const early = !!went && !onNewest && typed <= went.at
+  if (went?.past && (early || (quoted && went.past.includes(quoted)))) return { why: CARD_CHANGED }
+  const shown = early ? undefined : went?.shown
+  const why = await inbox
+    .answer(id, { ...answer, ...(shown !== undefined && { shown }) })
+    .catch((error: Error) => error.message)
+  if (why !== CARD_CHANGED) return { shown, why }
+  went!.stale = true
+  await writeOwn(cardsFile(io.dir), cards)
+  return { shown, why }
+}
+
 // An owner's reply naming a card: it answers the card only when the card went out here and the number is one of its rows, else one line back says why it answers nothing.
-async function answerCard(io: Io & Mode, inbox: Inbox, reply: Reply) {
-  const say = (line: string) =>
-    io.reply(line).catch((error: Error) => io.log(`ops-wa: a card reply's line: ${error.message}`))
+async function answerCard(io: Io & Mode, inbox: Inbox, reply: Reply, from: Typed = VOTED) {
+  const say = (line: string) => cardLine(io, line)
   if (reply.ref === undefined) return say(NO_ID)
   const card = (await readOwn<Cards>(cardsFile(io.dir), {})).sent?.[reply.ref]
   if (!card) return say(notSent(reply.ref))
@@ -746,23 +777,27 @@ async function answerCard(io: Io & Mode, inbox: Inbox, reply: Reply) {
   if (at.some((i) => i < 0 || i >= card.rows.length)) return say(noRow(reply.ref, card.rows.length))
   const answer = card.ticking ? ticksAnswer(card.rows, at) : answerOf(card.rows, at[0]!)
   if (!answer) return say(noneAlone(reply.ref, card.rows.find((row) => !row.go)!.label))
-  const why = await inbox.answer(card.id, answer).catch((error: Error) => error.message)
+  const { why } = await answerVersion(io, inbox, { id: card.id, ref: reply.ref }, answer, from)
+  if (why === CARD_CHANGED) return say(olderCopy(reply.ref))
   const label = at.map((i) => card.rows[i]!.label).join(" · ")
   return say(why === undefined ? answered(reply.ref, label) : notAnswered(reply.ref, why))
 }
 
 // The owner's typed `<number> lgtm`: it approves the one preview card with a row for that pull request alone, through the Inbox's own answer, and one line back names it; false when no card or more than one could be meant, or when the line was typed before the card was posted (a line with no time counts as one), so the words go to the dispatcher.
-async function approvePr(io: Io & Mode, inbox: Inbox, n: number, typed = 0): Promise<boolean> {
+async function approvePr(io: Io & Mode, inbox: Inbox, n: number, from: Typed): Promise<boolean> {
   const hit = lgtmRow(await inbox.open().catch(() => []), n)
-  if (!hit || !(typed > Date.parse(hit.card.createdAt ?? ""))) return false
+  if (!hit || !((from.typed ?? 0) > Date.parse(hit.card.createdAt ?? ""))) return false
   const { card, repo, row, rows } = hit
-  const why = await inbox
-    .answer(card.id, answerOf(rows, row))
-    .catch((error: Error) => error.message)
+  const { shown, why } = await answerVersion(io, inbox, card, answerOf(rows, row), from)
   const terms = await inbox.terms().catch(() => undefined)
-  await io
-    .reply(why === undefined ? lgtmLine(card, repo, n, terms) : notAnswered(card.ref, why))
-    .catch((error: Error) => io.log(`ops-wa: an lgtm's line: ${error.message}`))
+  await cardLine(
+    io,
+    why === CARD_CHANGED
+      ? olderCopy(card.ref)
+      : why === undefined
+        ? lgtmLine(card, repo, n, { shown, terms })
+        : notAnswered(card.ref, why),
+  )
   return true
 }
 
@@ -820,7 +855,7 @@ async function drafts(io: Io & Mode, open: Card[], send: NonNullable<Mode["draft
   }
 }
 
-// The cards step of a pass: each open card on the allowlist goes out once, a settled one gets its ✅, and the rest stand as the live status's waiting line, by their titles.
+// The cards step of a pass: each open card on the allowlist goes out once, and once more when an answer finds it changed, a settled one gets its ✅, and the rest stand as the live status's waiting line, by their titles.
 async function cards(io: Io & Mode, inbox: Inbox) {
   const now = io.now()
   const state = await readOwn<Cards>(cardsFile(io.dir), {})
@@ -837,9 +872,16 @@ async function cards(io: Io & Mode, inbox: Inbox) {
       delete card.ticked
       if (open.some((c) => c.id === card.id && c.status === "open"))
         await answerCard(io, inbox, { numbers, ref: Number(ref) })
+      // the pass writes its own copy of the file last, so a mark the answer just made joins it
+      if ((await readOwn<Cards>(cardsFile(io.dir), {})).sent?.[ref]?.stale) card.stale = true
     }
-    // the one place a settle shows, by any route: an answer on WhatsApp or in the Inbox, a settle, an ack or a resolve each takes the card off the open list or out of open
-    if (io.pin) pins = await unpinSettled(io, pins, open)
+    // the one place a settle shows, by any route: an answer on WhatsApp or in the Inbox, a settle, an ack or a resolve each takes the card off the open list or out of open; a stale copy's pin comes off too, since its newest one takes the pin
+    if (io.pin)
+      pins = await unpinSettled(
+        io,
+        pins,
+        open.filter((c) => !sent[c.ref]?.stale),
+      )
     // a settled card's own text gets a ✅ once, and no line of text says so
     if (io.mark)
       for (const card of Object.values(sent)) {
@@ -860,8 +902,10 @@ async function cards(io: Io & Mode, inbox: Inbox) {
       if (card.kind === "draft" && io.draft) continue
       if (!terms || !goesOut(card, terms)) {
         if (waits(card, now)) kept.push(card)
-      } else if (!sent[card.ref]) {
-        const { poll, replies, rows, text, ticking } = cardOf(card, terms)
+      } else if (!sent[card.ref] || sent[card.ref]!.stale) {
+        const { poll, replies, rows, shown, text, ticking } = cardOf(card, terms)
+        const older = sent[card.ref]
+        const past = [older?.past, older?.text, older?.poll?.id].flat().flatMap((id) => id ?? [])
         // a bridge that sends no poll sends the card's reply lines in its text
         const body = poll && !io.poll ? `${text}\n${replies}` : text
         let textId: string | undefined
@@ -875,7 +919,9 @@ async function cards(io: Io & Mode, inbox: Inbox) {
         sent[card.ref] = {
           at: io.now(),
           id: card.id,
+          ...(past.length > 0 && { past }),
           rows,
+          shown,
           ...(textId && { text: textId }),
           ...(ticking && { ticking }),
         }
