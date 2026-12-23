@@ -97,6 +97,7 @@ import {
   threadMessages,
 } from "@/lib/dashboard/threads"
 import { AGENT_ID_PATTERN, readTail, subagentPath } from "@/lib/dashboard/transcript"
+import { sendUpdateNow } from "@/lib/dashboard/update-now"
 import { startVibe, stopVibe, VibeError } from "@/lib/dashboard/vibe"
 import {
   assistantSeat,
@@ -180,6 +181,12 @@ const vibeSchema = z.object({ path: z.string().min(1).max(4096) })
 export const managersOrderLimiter = createRateLimiter({
   getUserId: (c) => c.get("session")?.userId,
   limit: 30,
+  windowMs: 60_000,
+})
+
+export const updateNowLimiter = createRateLimiter({
+  getUserId: (c) => c.get("session")?.userId,
+  limit: 6,
   windowMs: 60_000,
 })
 
@@ -1148,6 +1155,47 @@ const dashboardRoutes = new Hono<{ Variables: Session }>()
       )
       if (restarted.status === "refused") throw new ApiError(502, "ERROR", restarted.detail)
       return c.json({ data: { account: account ?? null, restarted: true as const } })
+    },
+  )
+  .post(
+    "/update-now",
+    describeRoute({
+      tags: ["Dashboard"],
+      description:
+        "The owner's Update now click: the server writes one message naming the update and types it, as a message is typed, into the single live Ops session, else into the dispatcher. It takes no body, so no other words can reach Ops. Returns where it went (`to`, `name`, `sessionId`); 409 while the build is current, and a refused delivery names its reason in `delivery`, as the message route's does.",
+      responses: {
+        200: {
+          description: "Sent",
+          content: {
+            "application/json": {
+              schema: resolver(
+                z.object({
+                  data: z.object({
+                    at: z.string(),
+                    name: z.string(),
+                    sessionId: z.string(),
+                    to: z.enum(["dispatcher", "ops"]),
+                  }),
+                }),
+              ),
+            },
+          },
+        },
+        ...authErrorResponses,
+        ...forbiddenErrorResponses,
+        ...notFoundErrorResponses,
+        409: errorResponse(
+          "CONFLICT",
+          "The build is current, or the delivery was refused, its reason in `delivery`",
+        ),
+        502: errorResponse("SESSIONS_FAILED", "herdr could not deliver the message"),
+      },
+    }),
+    updateNowLimiter,
+    refuseAgentOffFixture,
+    async (c) => {
+      const user = c.get("user")
+      return c.json({ data: await sendUpdateNow({ email: user.email, id: user.id }) })
     },
   )
   .post(

@@ -464,6 +464,7 @@ const agentOfWorker = (worker: Worker): Agent => ({
   branch: null,
   branchTicket: null,
   eta: worker.eta,
+  issuesUrl: null,
   kind: null,
   lastActivityAt: worker.lastActiveAt,
   name: worker.name,
@@ -539,6 +540,12 @@ export const rowText = (
     prWords: lines.tone ? PR_TONES[lines.tone].words : null,
     second: [model, lines.state, lines.when, lines.detail].filter(Boolean).join(" · "),
   }
+}
+
+// Pure: the issue a row's PG-<n> ticket opens; null for another tracker's id, which no setting holds a URL for.
+export const ticketHref = (ticket: string | null, issuesUrl: string | null): string | null => {
+  const n = /^PG-(\d+)$/i.exec(ticket ?? "")?.[1]
+  return n && issuesUrl ? `${issuesUrl}${n}` : null
 }
 
 // Pure: the ticket a row with no kind leads with: the roster's (the ticket the agent works on), else the one its branch names (the API's branchTicket: pg-<n>-sort is PG-<n>).

@@ -31,6 +31,7 @@ import {
   RiChatThreadLine,
   RiCpuFill,
   RiCpuLine,
+  RiExternalLinkLine,
   RiGithubFill,
   RiHardDrive3Fill,
   RiHardDrive3Line,
@@ -112,7 +113,7 @@ import {
 } from "@/components/ui/sidebar"
 import { toast } from "@/components/ui/toast"
 import { YardGroup } from "@/components/yard/yard-groups"
-import { agentLabel, chatLabel, kindWord, labelOf } from "@/lib/agent-label"
+import { agentLabel, kindWord, labelOf } from "@/lib/agent-label"
 import {
   checksOpen,
   doingOf,
@@ -126,11 +127,12 @@ import {
   rowText,
   runnerNote,
   statusParts,
+  ticketHref,
 } from "@/lib/agents"
+import { apiClient, unwrap } from "@/lib/api/client"
 import { config } from "@/lib/config"
 import {
   checkerOf,
-  dispatcherOf,
   dispatchersOf,
   GROUP_OF,
   heldCount,
@@ -143,6 +145,7 @@ import {
   nestCheckers,
   nestState,
   type Nested,
+  opsOf,
   otherRows,
   sessionGroups,
   sinName,
@@ -196,7 +199,6 @@ import {
   systemHealth,
   systemReadings,
   updateHover,
-  updateMessage,
   useSystem,
   zaiReadings,
   type Health,
@@ -581,28 +583,36 @@ export function DashboardStats() {
   return <SystemIcons icons={icons} onNavigate={close} />
 }
 
-// The user menu card's update, while the build is behind the branch its checkout follows (main or canary): its hover says how far, the newest change and how to take it (updateHover), and Update now sends that as one message to the dispatcher's chat through the outbox (updateMessage), the owner's own click, one send a click, then opens the chat; with no dispatcher live it sends nothing and opens the chat's empty state. It never updates by itself. Below the owner rung, or with no update, null.
+// The user menu card's update, while the build is behind the branch its checkout follows (main or canary): its hover says how far, the newest change and how to take it (updateHover), and Update now is the owner's own click, posted with no words of the browser's: the server writes them and types them into the single live Ops session, else the dispatcher, and a toast says which. It never updates by itself. Below the owner rung, or with no update, null.
 export function useDashboardUpdate(): MenuUpdate | null {
-  const { allowed, dispatcher, outbox, workers } = useDashboard()
+  const { allowed, dispatchers, workers } = useDashboard()
   const { data } = useSystem(allowed)
   const now = useNow()
   const router = useRouter()
   const close = useCloseSheet()
   const hover = updateHover(data?.update, new Date(now))
-  const message = updateMessage(data?.update, new Date(now))
-  if (!allowed || !hover || !message || config.hosted) return null
-  const live = dispatcherOf(workers, dispatcher)
-  const to = live?.name ?? null
-  const label = live ? chatLabel(live, dispatcher) : dispatcherLabel(null, true)
-  const chat = to
-    ? `Update now sends this to ${label} in your chat`
-    : `Update now opens your chat with ${label}, which is not running`
+  if (!allowed || !hover || config.hosted) return null
+  const primary = agentLabel(dispatchers?.[0] ?? "dispatcher")
+  const to = opsOf(workers) ? "Ops" : `${primary}, since no single Ops session is live`
   return {
-    hover: `${hover}\n${chat}`,
-    onUpdate: () => {
-      if (to) outbox.send(to, { attachments: [], text: message })
+    hover: `${hover}\nUpdate now sends this to ${to}`,
+    onUpdate: async () => {
       close()
-      router.push("/dashboard")
+      const { data: sent, error } = await unwrap(apiClient.v1["update-now"].$post())
+      if (error) {
+        toast.add({ title: error.message, type: "error" })
+        return
+      }
+      // a route with a limiter and no validator reaches the client untyped
+      const { name, sessionId, to } = sent as Record<"name" | "sessionId" | "to", string>
+      const ops = to === "ops"
+      toast.add({
+        title: ops
+          ? "Update now sent to Ops"
+          : `Update now sent to ${agentLabel(name)}, since no single Ops session is live`,
+        type: "success",
+      })
+      router.push(ops ? `/dashboard?worker=${encodeURIComponent(sessionId)}` : "/dashboard")
     },
   }
 }
@@ -834,12 +844,17 @@ export const PLUS_SHOWN =
 const PLUS_EFFORT_HIDDEN =
   "max-md:invisible md:[@media(hover:hover)]:group-has-[[data-sidebar=menu-action]:hover]/menu-item:invisible md:group-has-[:focus-visible]/menu-item:invisible group-data-[open]/menu-item:invisible group-has-data-[popup-open]/menu-item:invisible"
 
+// The logo gives way to the ticket link, which sits over its place, by the rules that show the link.
+const LOGO_HIDDEN =
+  "md:group-hover/menu-item:invisible md:group-has-[:focus-visible]/menu-item:invisible md:group-data-[open]/menu-item:invisible"
+
 const MODEL_ICON = "text-muted-foreground flex shrink-0 group-data-[collapsible=icon]:hidden"
 
 // A row's right end, ZeroSDK's: its provider's logo (its model's initials in a chip for a maker with none, nothing with no model), naming its model on hover (a local model with its level, levelName), then its effort's level, naming itself, which a local model's row with no effort set draws as a plain circle (rowEffort, LOCAL_EFFORT_ICON); with toggles, a row that opens, the effort gives way to the toggle (EFFORT_HIDDEN), and with no effort its place stays on every row, so the logos line up.
 function ModelIcons({
   effort,
   effortHidden = EFFORT_HIDDEN,
+  linked = false,
   localModel,
   localModels,
   model,
@@ -847,6 +862,7 @@ function ModelIcons({
 }: {
   effort: string | null
   effortHidden?: string
+  linked?: boolean
   localModel?: string
   localModels?: { id: string }[]
   model: string | null
@@ -862,7 +878,7 @@ function ModelIcons({
       {model && !Logo && <span className="size-4 shrink-0 group-data-[collapsible=icon]:hidden" />}
       {model && Logo && (
         <Hint content={levelName({ effort, localModel, model })}>
-          <span className={MODEL_ICON}>
+          <span className={cn(MODEL_ICON, linked && LOGO_HIDDEN)}>
             <Logo aria-hidden className="size-4" />
           </span>
         </Hint>
@@ -978,6 +994,7 @@ function SessionRowView({
   const membersShown = open || members.some((m) => m.worker.sessionId === selectedId)
   const checking = checksOpen(members.map(lightOf))
   const lines = rowLines(worker, agent, now, checking, waitsOn, light, label)
+  const issue = ticketHref(lines.ticket, agent?.issuesUrl ?? null)
   const { first, prClass, prWords, second } = rowText(lines)
   // an AI runner's row says what it last did on a second, muted line, so its work shows without opening it
   const note =
@@ -1081,6 +1098,7 @@ function SessionRowView({
       <ModelIcons
         effort={worker.effort}
         effortHidden={action ? PLUS_EFFORT_HIDDEN : undefined}
+        linked={Boolean(issue)}
         localModel={worker.localModel}
         localModels={worker.localModels}
         model={worker.model}
@@ -1108,6 +1126,7 @@ function SessionRowView({
         row
       )}
       {action}
+      {issue && lines.ticket && <TicketLink href={issue} ticket={lines.ticket} />}
       {expandable && (
         <Chevron label={`${open ? "Hide" : "Show"} ${what}`} onClick={onToggle} open={open} />
       )}
@@ -1991,6 +2010,19 @@ function SessionsGroup({
       </MovableGroupLabel>
       <SidebarMenu {...menu}>{open ? children : kept}</SidebarMenu>
     </SidebarGroup>
+  )
+}
+
+// A row's ticket as a link to its issue in a new tab, beside the row's own link and never inside it, shown on a wide screen over the logo's place while the pointer is on the row or a key has focus in it, and left out on a phone, which has no hover.
+function TicketLink({ href, ticket }: { href: string; ticket: string }) {
+  return (
+    <SidebarMenuAction
+      aria-label={`Open ${ticket} in a new tab`}
+      className={cn("right-7 max-md:hidden", TOGGLE_SHOWN)}
+      render={<a href={href} rel="noopener noreferrer" target="_blank" />}
+    >
+      <RiExternalLinkLine />
+    </SidebarMenuAction>
   )
 }
 

@@ -6,7 +6,7 @@ import { dirname, join } from "node:path"
 import { getSessionNames, managerOf, type RosterKind } from "@packages/config/kinds"
 import { atHead, verdictsOf } from "@packages/config/verdicts"
 import { ghSkipped } from "@packages/scripts/gh-read"
-import { readReviewers } from "@packages/settings"
+import { factorySettings, readPolicyOrDefaults, readReviewers } from "@packages/settings"
 
 import { readFixtureMachine, readsLive } from "@/lib/dashboard/fixture"
 import { gatesAt, readGates } from "@/lib/dashboard/gates"
@@ -80,6 +80,8 @@ export type Agent = {
   // The ticket its branch names (branchTicketOf): PG-<n> from this stack's own PG-<n>-<slug> in either case, a Linear ID from another repository's branch; null otherwise.
   branchTicket: string | null
   eta: string | null
+  // Where the factory repo's issues open, which a row builds its PG-<n> ticket link on; null with no repository named.
+  issuesUrl: string | null
   // What it is: the roster's kind, else what its name gives; null for a session outside the factory.
   kind: RosterKind | null
   lastActivityAt: string | null
@@ -98,7 +100,7 @@ export type Agent = {
   state: AgentState
   status: string | null
   task: string | null
-  // The Linear ticket the roster puts it on (ABC-123), which its sidebar row shows before its title.
+  // The ticket the roster puts it on (ABC-123), which its sidebar row shows before its title.
   ticket: string | null
   title: string | null
   // For a reviewer or tester, the full name of the worker whose pull request it checks, which its row nests under.
@@ -846,6 +848,43 @@ export function branchTicketOf(
   return linear ? `${linear[1]!.toUpperCase()}-${linear[2]}` : null
 }
 
+// Pure: the item the roster says the agent is on: its ticket, else the PG-<n> its title opens with.
+export const rosterItemOf = (roster: RosterAgent | null): string | null =>
+  roster?.ticket ?? /^(PG-\d+)\b/i.exec(roster?.title ?? "")?.[1]?.toUpperCase() ?? null
+
+// Two URLs name one pull request whatever their case or trailing slash.
+const samePull = (a: string, b: string | undefined): boolean =>
+  a.replace(/\/$/, "").toLowerCase() === b?.replace(/\/$/, "").toLowerCase()
+
+// Pure: a worker on its next item leaves the branch whose pull request is merged, when the roster names other work: another item than the branch's, or another pr or branch. The row then takes the roster's branch and pr, its lookup still to read. An open pull request stays, since the branch is then live work.
+export function movedOn(
+  roster: RosterAgent | null,
+  work: Work,
+  pull: Pull | null,
+  ownRepo: string,
+): { pull: Pull | null; work: Work } {
+  if (pull?.state !== "merged") return { pull, work }
+  const item = rosterItemOf(roster)
+  const onBranch = branchTicketOf(work.branch, work.repo, ownRepo)
+  const pr =
+    roster?.pr && roster.pr !== work.lookup && !samePull(roster.pr, pull.url) ? roster.pr : null
+  const branch =
+    roster?.branch && !DEFAULT_BRANCHES.has(roster.branch) && roster.branch !== work.branch
+      ? roster.branch
+      : null
+  const otherItem = Boolean(item && onBranch && item.toUpperCase() !== onBranch)
+  if (!otherItem && !pr && (roster?.pr || !branch)) return { pull, work }
+  const repo = roster?.repo ?? work.repo
+  return {
+    pull: null,
+    work: { branch, lookup: pr ?? (branch && repo ? `${repo}#${branch}` : null), repo },
+  }
+}
+
+// Pure: where the stack's own issues open, for a row's PG-<n> ticket; null with no repository named.
+export const issuesUrlOf = (repo: string): string | null =>
+  repo ? `https://github.com/${repo}/issues/` : null
+
 // Pure: one agent as the page shows it, at the moment now.
 export function agentOf(
   { live, roster }: Match,
@@ -856,6 +895,7 @@ export function agentOf(
   parked: string | null = null,
   pullProblem: PullProblem | null = null,
   ownRepo = "",
+  issuesRepo = ownRepo,
 ): Agent {
   const reportedAt = roster?.lastReportAt ?? null
   const rosterReport = roster?.lastReport
@@ -869,6 +909,7 @@ export function agentOf(
     branch: work.branch,
     branchTicket: branchTicketOf(work.branch, work.repo, ownRepo),
     eta: roster?.eta ?? null,
+    issuesUrl: issuesUrlOf(issuesRepo),
     kind: kindOf(roster?.name ?? live?.name ?? "", roster ?? undefined),
     lastActivityAt: facts?.lastActivityAt ?? live?.updatedAt ?? null,
     name: roster?.name ?? live?.name ?? "",
@@ -883,7 +924,7 @@ export function agentOf(
     state: live?.light ?? "down",
     status: roster?.status ?? null,
     task: roster?.task ?? live?.task ?? null,
-    ticket: roster?.ticket ?? null,
+    ticket: rosterItemOf(roster),
     title: roster?.title ?? null,
     worker: roster?.worker ?? null,
     workspace: roster?.workspace ?? live?.workspace?.ref ?? null,
@@ -914,6 +955,15 @@ export function queued(roster: Roster | null, owner: string): string[] {
 const NO_SESSIONS: Live = { surfaces: new Map(), transcripts: new Map(), workers: [] }
 
 const FIXTURE_ROSTER = "<fixture>/playground/roster.json"
+
+// The repository factory.repo names, whose issues a PG ticket is; empty while unset, when the checkout's origin stands.
+const factoryRepo = (): string => {
+  const policy = readPolicyOrDefaults(dataDir())
+  return factorySettings.get(
+    policy.refusal === undefined ? policy.settings : { schemaVersion: 1, values: {} },
+    "factory.repo",
+  )
+}
 
 // One board: the roster and the live sessions, each agent with its transcript's facts, its branch and its pull request. A git or GitHub read that fails leaves that agent without a branch or a pull request rather than failing the board, the GitHub failure named on that agent (`pullProblem`).
 export async function agentsBoard(
@@ -947,6 +997,7 @@ export async function agentsBoard(
   const perCwd = new Map<string, number>()
   for (const w of sessions.workers) perCwd.set(w.cwd, (perCwd.get(w.cwd) ?? 0) + 1)
   const ownRepo = queueRepo()
+  const issuesRepo = factoryRepo() || ownRepo
   const agents = await Promise.all(
     matchAgents(roster?.agents ?? [], sessions.workers).map(async (match) => {
       const cwd = match.live?.cwd ?? ""
@@ -959,25 +1010,30 @@ export async function agentsBoard(
       ])
       const work = workOf(match.roster, git, (perCwd.get(cwd) ?? 0) > 1)
       let pullProblem: PullProblem | null = null
-      const pull = work.lookup
-        ? await readPull(work.lookup).catch((err: unknown) => {
-            pullProblem = {
-              reason: err instanceof Error ? err.message : "GitHub could not be read",
-              setup: isRecord(err) && err.setup === true,
-            }
-            return null
-          })
-        : null
-      const pr = pull && { ...pull, gates: gatesAt(gates, pull) }
+      const read = async (lookup: string | null) =>
+        lookup
+          ? readPull(lookup).catch((err: unknown) => {
+              pullProblem = {
+                reason: err instanceof Error ? err.message : "GitHub could not be read",
+                setup: isRecord(err) && err.setup === true,
+              }
+              return null
+            })
+          : null
+      const left = await read(work.lookup)
+      const now = movedOn(match.roster, work, left, ownRepo)
+      if (now.work !== work) now.pull = await read(now.work.lookup)
+      const pr = now.pull && { ...now.pull, gates: gatesAt(gates, now.pull) }
       return agentOf(
         match,
         facts,
-        work,
+        now.work,
         pr,
         new Date(),
         heldReason(held, pr?.url ?? null),
         pullProblem,
         ownRepo,
+        issuesRepo,
       )
     }),
   )
