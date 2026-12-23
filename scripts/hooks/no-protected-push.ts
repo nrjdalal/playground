@@ -1003,7 +1003,7 @@ async function judgeApi(
   }
 }
 
-// A curl write to the contents or git-data API of any repository but the factory's, its method curl's own (-X, else an upload's PUT, -I's HEAD, or POST for data -G does not turn into a query), its URL on GitHub's API read past any userinfo and a trailing dot, its path as gh api's endpoint is; a path on that API built at run time (or a run-time part right after the host, read as the path), or holding a glob curl expands, may route to any of those, a dot segment included, so it is refused on every repository, and a contents or git-data write under repositories/<id>/ is refused by its id
+// A curl write to the contents or git-data API of any repository but the factory's, its method curl's own (-X, else an upload's PUT, -I's HEAD, or POST for data -G does not turn into a query), its URL on GitHub's API read past any userinfo, a trailing dot and a port with no digits, a glob right after the host included, its path as gh api's endpoint is; a path on that API built at run time (or a run-time part right after the host, read as the path), or holding a glob curl expands, may route to any of those, a dot segment included, so it is refused on every repository, and a contents or git-data write under repositories/<id>/ is refused by its id
 function judgeCurl(args: Word[], factory: string): string | undefined {
   if (!factory) return
   const { flags, positionals } = parseFlags(args, CURL_TAKES)
