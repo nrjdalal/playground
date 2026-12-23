@@ -157,6 +157,7 @@ It refuses a path that is not a linked worktree on a branch portless prefixes, a
 `playground alerts-wait <name>` waits until the next line in the outbox addressed to `<name>`, prints it, and exits: a stuck session's alert or the relay watch's late-stop line first, else any job's line, such as a firefighting heads-up to the Builder.
 Each name keeps its own place in each queue, so a printed line is not printed again, and a line addressed to another session waits for that session.
 A manager keeps it running as a background task and starts it again after each line, so it hears in a second or two rather than waiting for the relay.
+`--quiet <pattern>` writes each matching line to `ops/log/alerts-quiet.log` in the data folder and waits on; a line on the code's must-wake list (the owner's words, a due or late ship, a stuck or failed session, a memory-brake hold, a peer or relay down) always prints, and a pattern that matches one is refused, naming the line.
 A session on another machine keeps one running too, for the lines `playground send` brings it, which print led by `[ops-peer]` and the sender's name.
 
 ## Message a session on another machine: `playground send`
@@ -224,6 +225,7 @@ The ops runner's render takes `jobs`: the plist of a job `jobs.json` no longer h
 It also takes `jobs-installed`: the plist of a launchd job turned off, out of `~/Library/LaunchAgents`, one `com.playground.*.plist` file of at most 64 KB, so no other app's agent can move.
 On Linux it takes `jobs-units` in its place: the systemd user unit of a job turned off, out of `~/.config/systemd/user`, one `com.playground.*.service` file of at most 64 KB, so no other user unit can move.
 `playground page --remove` and `--replace` take `page`: a kept page's HTML, caption or PDF, out of `previews`, one plain `.html`, `.txt` or `.pdf` file of at most 20 MiB, so `pages.jsonl` and every image stay; each move names only the one file of a page `pages.jsonl` lists, and the trash records the calling session.
+The nightly clean takes `wa-media`: a photo, voice note, video or document WhatsApp brought you over 7 days ago, out of `wa/media`, one plain file of at most 2 GB under a name the WhatsApp job writes, so a link, a folder and any other file stay.
 An invitee rehearsal's scratch folder, about 140,000 entries, never reaches the trash: `bun run ship:rehearsal new` makes it and `bun run ship:rehearsal clear <dir>` removes it whole, only a folder holding safe-delete's marker, directly in the caller's temp folder and named `ops-r` (`removeScratch`), and the nightly clean removes such a folder left over a day (`removeStale`).
 The nightly clean takes quarantine's `gone` option, which `playground rm` never takes: an entry directly in the data folder's `scratch/`, a real file or folder whose session it has found gone, moves whole, past the 5,000-file count and the 2 GB cap, which still guard every other path, and `--restore` puts it back there.
 
@@ -284,10 +286,10 @@ Ops empties the trash every hour: each delete over 7 days old goes, and the olde
 Each machine keeps a record of every path the factory put on it: `machine-record.json` in your data folder, one entry a path with why it is there and how to undo it.
 `playground record add <path> --kind <kind> --why "<why>" --undo "<undo>"` adds one, and a path the record holds already changes nothing; `playground record drop <path>` takes one off.
 An Inbox root step that ran, `link-skills.sh`'s links, and the run folder and Postgres image the runner box's heavy runs use add their own paths, so you add by hand only what you made by hand.
-A path the OS made, a snapd unit under `~/.config` for example, is not the factory's: `playground record known <path> --why "<who made it>"` keeps it with its reason, so the check skips it, and a path under it still counts.
+A path the OS made, a snapd unit under `~/.config` for example, is not the factory's: `playground record known <path> --why "<who made it>"` keeps it with its reason, so the check skips it, and a path under it still counts, but the entries of a known `.wants` folder are covered by it.
 `playground record seed` fills the record once on a machine from your data folder's `bundles/footprint.md` and that machine's undo note, `bundles/<machine>-undo.md`, and keeps what the watched places hold then as its baseline, so the first check names only what came after.
 `playground record check` compares the record with the watched places: the home folder's top level, `~/.bun/bin`, `~/.cache`, `~/.config`, systemd user units, `~/.local/bin`, Docker's images and containers, and the root steps' folders.
-It prints one line a finding: `misplaced` for a new path outside the folders `paths.factoryHomes` names, `unrecorded` for one inside them (Finder's `.DS_Store` and Claude Code's leftover `.claude.json.tmp.<pid>.<hex>` aside), `gone` for a recorded path that is not there, and `unreadable` for a place or path it cannot read.
+It prints one line a finding: `misplaced` for a new path outside the folders `paths.factoryHomes` names, `unrecorded` for one inside them (Finder's `.DS_Store` and Claude Code's leftover `.claude.json.tmp.<pid>.<hex>`, agent-desktop's `.agent-desktop`, zsh's `.zcompdump*` and the links in `~/.config/systemd/user`'s `.wants` folders that resolve into `/etc` or `/usr` aside), `gone` for a recorded path that is not there, and `unreadable` for a place or path it cannot read.
 Ops runs it every night at 3:45 on this machine and on each machine `PLAYGROUND_PEERS` names, and sends each finding to Ops.
 
 ## Read the rules: `playground rules`

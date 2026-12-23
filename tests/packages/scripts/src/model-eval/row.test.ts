@@ -55,7 +55,8 @@ describe("serverDrift", () => {
 describe("engineOf", () => {
   test("the model's repo follows the serve subcommand, and its revision, template and draft read through the mounts", async () => {
     const files: Record<string, string> = {
-      "/host/hf/hub/models--made-up--model-1/refs/main": "0123456789abcdef0123\n",
+      "/host/hf/hub/models--made-up--model-1/refs/main":
+        "0123456789abcdef0123456789abcdef01234567\n",
       "/host/model/template.jinja": "{{ messages }}",
     }
     const engine = await engineOf(
@@ -79,18 +80,25 @@ describe("engineOf", () => {
       hfHome: "/host/hf",
       imageDigest: "vllm/vllm-openai@sha256:abc",
       repo: "made-up/model-1",
-      revision: "0123456789abcdef0123",
+      revision: "0123456789abcdef0123456789abcdef01234567",
     })
     expect(engine.chatTemplate).toStartWith("sha256:")
   })
 
   test("a container started with --revision records the revision the server runs, not refs/main", async () => {
     const files: Record<string, string> = {
-      "/host/hf/hub/models--org--m/refs/main": "aaaa\n",
+      "/host/hf/hub/models--org--m/refs/main": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
     }
     const engine = await engineOf(
       {
-        Args: ["serve", "org/m", "--revision", "bbbb", "--port", "8000"],
+        Args: [
+          "serve",
+          "org/m",
+          "--revision",
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "--port",
+          "8000",
+        ],
         Config: { Env: ["HF_HOME=/models/hf"], Image: "vllm/vllm-openai:v0.35.0" },
         Image: "sha256:img",
         Mounts: [{ Destination: "/models/hf", Source: "/host/hf" }],
@@ -100,12 +108,12 @@ describe("engineOf", () => {
       "0.35.0",
       async (path) => files[path] ?? null,
     )
-    expect(engine.revision).toBe("bbbb")
+    expect(engine.revision).toBe("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
   })
 
   test("a container with no --revision still records refs/main", async () => {
     const files: Record<string, string> = {
-      "/host/hf/hub/models--org--m/refs/main": "aaaa\n",
+      "/host/hf/hub/models--org--m/refs/main": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
     }
     const engine = await engineOf(
       {
@@ -119,6 +127,48 @@ describe("engineOf", () => {
       "0.35.0",
       async (path) => files[path] ?? null,
     )
-    expect(engine.revision).toBe("aaaa")
+    expect(engine.revision).toBe("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+  })
+
+  const inspectOf = (args: string[]) => ({
+    Args: args,
+    Config: { Env: ["HF_HOME=/models/hf"], Image: "vllm/vllm-openai:v0.35.0" },
+    Image: "sha256:img",
+    Mounts: [{ Destination: "/models/hf", Source: "/host/hf" }],
+    Name: "/local-vllm",
+  })
+
+  test("a branch name started with --revision is read through the cache's refs/<name>", async () => {
+    const files: Record<string, string> = {
+      "/host/hf/hub/models--org--m/refs/main": `${"a".repeat(40)}\n`,
+      "/host/hf/hub/models--org--m/refs/dev": `${"c".repeat(40)}\n`,
+    }
+    const engine = await engineOf(
+      inspectOf(["serve", "org/m", "--revision", "dev"]),
+      [],
+      "0.35.0",
+      async (path) => files[path] ?? null,
+    )
+    expect(engine.revision).toBe("c".repeat(40))
+  })
+
+  test("a branch name with no ref in the cache records unknown, never the name", async () => {
+    const engine = await engineOf(
+      inspectOf(["serve", "org/m", "--revision", "main"]),
+      [],
+      "0.35.0",
+      async () => null,
+    )
+    expect(engine.revision).toBe("unknown")
+  })
+
+  test("a ref that holds no commit sha records unknown", async () => {
+    const engine = await engineOf(
+      inspectOf(["serve", "org/m", "--revision", "dev"]),
+      [],
+      "0.35.0",
+      async () => "not-a-sha\n",
+    )
+    expect(engine.revision).toBe("unknown")
   })
 })

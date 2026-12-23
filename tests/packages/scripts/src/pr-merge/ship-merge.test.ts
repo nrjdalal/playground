@@ -348,6 +348,8 @@ const stub = (
       )
     if (joined.includes("releases/latest")) return ok("v0.0.83\n")
     if (joined.includes("/actions/variables/SHIP_MARKER")) return marker
+    if (joined.includes("/actions/variables/HOLD_PR_"))
+      return { code: 1, stderr: "gh: Not Found (HTTP 404)", stdout: "" }
     if (joined.startsWith("pr merge")) return ok("")
     if (joined.includes("mergeCommit")) return ok("c400e3cb57db6a8addfabacaea06c703ae1fa964\n")
     return { code: 1, stderr: `unexpected gh ${joined}`, stdout: "" }
