@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test"
 
+import { BUNDLED_EXTENSIONS } from "../../../../../packages/settings/src/ext"
 import {
+  BUNDLED_WORDS,
   countsLine,
   type ExtensionRow,
   linkWords,
@@ -21,6 +23,16 @@ const ROWS = ["taylor", "acme", "teammate-tests", "core"].map(row)
 test("a card's counts read every kind, none included, one in the singular", () => {
   expect(countsLine({ list: 4, rule: 1, skill: 2 })).toBe("2 skills · 1 rule · 4 lists")
   expect(countsLine({})).toBe("0 skills · 0 rules · 0 lists")
+})
+
+test("each bundled extension has its card's words, which name Playground", () => {
+  expect(Object.keys(BUNDLED_WORDS).toSorted()).toEqual([...BUNDLED_EXTENSIONS].toSorted())
+  expect(BUNDLED_WORDS.slack.description).toBe(
+    "Your Slack DM with Playground: sessions post replies there and read yours back.",
+  )
+  expect(BUNDLED_WORDS.whatsapp.description).toBe(
+    "WhatsApp mode: text Playground from your phone and get its replies there.",
+  )
 })
 
 test("a * link reads everywhere", () => {

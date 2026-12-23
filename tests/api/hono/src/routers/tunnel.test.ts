@@ -38,7 +38,7 @@ const peer = {
   requestIP: () => ({ address: "127.0.0.1", family: "IPv4", port: 50000 }),
 }
 
-const world = (enabled = true) => {
+const world = (enabled = true, openMs = 0) => {
   const opened: [string, string | null][] = []
   const signedIn: string[] = []
   const app = tunnelRoutes({
@@ -46,6 +46,7 @@ const world = (enabled = true) => {
     enabled: () => enabled,
     open: async (url, target) => {
       opened.push([url, target])
+      await Bun.sleep(openMs)
       return 0
     },
     owners: async () => ["owner-1"],
@@ -89,6 +90,22 @@ describe("POST /send-link", () => {
       expect((await post(app, "/send-link", origin)).status).toBe(403)
     expect(opened).toEqual([])
   })
+
+  // Bun ends an idle request 4 s into a 1 s limit
+  test("waits for an opener that takes longer than the server lets a request idle", async () => {
+    const { app } = world(true, 5_000)
+    const server = Bun.serve({ fetch: app.fetch, hostname: "127.0.0.1", idleTimeout: 1, port: 0 })
+    try {
+      const res = await fetch(`http://127.0.0.1:${server.port}/send-link`, {
+        headers: { origin: LOCAL },
+        method: "POST",
+      })
+      expect(res.status).toBe(200)
+      expect(await res.json()).toEqual({ data: { opened: true } })
+    } finally {
+      await server.stop(true)
+    }
+  }, 15_000)
 
   test("is not there with no tunnel set", async () => {
     const { app, opened } = world(false)

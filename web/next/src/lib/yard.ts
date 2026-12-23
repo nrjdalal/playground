@@ -1,4 +1,4 @@
-import { type ConsoleRole, roleAtLeast } from "@packages/auth/access"
+import { reachesConsole, roleAtLeast } from "@packages/auth/access"
 import { approvePath, type Channel, type Message } from "@packages/message"
 import type { QueryClient } from "@tanstack/react-query"
 
@@ -77,10 +77,11 @@ export const yardBadge = (channel: Pick<YardChannel, "mentions" | "unread">) =>
 export const canPost = (channel: Pick<YardChannel, "postRule">, role: string | null | undefined) =>
   channel.postRule === "members" || roleAtLeast(role, "owner")
 
-// Where a visit to the hosted app lands: signed out, the home's Sign in with GitHub; signed in below the member rung, the invite page; a member, the app.
+// Where a visit to the hosted app lands: signed out, the home's Sign in with GitHub; signed in below the member rung or not active, the invite page; a member, the app.
 export type YardGate = "app" | "invite" | "sign-in"
-export const yardGate = (user: { role?: string | null } | null | undefined): YardGate =>
-  !user ? "sign-in" : roleAtLeast(user.role, "member" satisfies ConsoleRole) ? "app" : "invite"
+export const yardGate = (
+  user: { banned?: boolean | null; role?: string | null } | null | undefined,
+): YardGate => (!user ? "sign-in" : reachesConsole(user, "member") ? "app" : "invite")
 
 // The invite requests that wait on the owner, each opened on its own page.
 export const inviteRequests = <T extends { status: string }>(invites: T[]) =>

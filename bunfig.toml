@@ -1,2 +1,6 @@
+[install]
+minimumReleaseAge = 86400
+minimumReleaseAgeExcludes = ["@types/bun", "bun-types"]
+
 [test]
 preload = ["./tests/require-sandbox.ts"]

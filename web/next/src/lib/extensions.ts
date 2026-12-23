@@ -16,13 +16,13 @@ export const EXTENSIONS_QUERY_KEY = ["extensions"] as const
 export const BUNDLED_QUERY_KEY = ["extensions", "bundled"] as const
 
 // What each bundled extension's card says, by its name under extensions/.
-export const BUNDLED_WORDS: Record<string, { description: string; title: string }> = {
+export const BUNDLED_WORDS: Record<BundledRow["name"], { description: string; title: string }> = {
   slack: {
-    description: "Your Slack DM with the factory: sessions post replies there and read yours back.",
+    description: "Your Slack DM with Playground: sessions post replies there and read yours back.",
     title: "Slack",
   },
   whatsapp: {
-    description: "WhatsApp mode: text the factory from your phone and get its replies there.",
+    description: "WhatsApp mode: text Playground from your phone and get its replies there.",
     title: "WhatsApp",
   },
 }
