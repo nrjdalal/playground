@@ -14,8 +14,8 @@ import {
   lowerGlob,
   marked,
   outputOf,
-  places,
   parse,
+  places,
   program,
   READ,
   run,
@@ -54,7 +54,7 @@ const GUARDED: Guarded[] = [
   },
 ]
 
-// The roster.ts subcommands that only read, whose refusal nobody needs to see (`who` and `holders`), and the usage it prints for no subcommand or --help
+// The roster.ts calls that only read, the ones that may discard stderr: `who`, `holders` and the usage --help prints; a bare call is refused
 const ROSTER_READS = new Set(["--help", "holders", "who"])
 const STDERR_KEPT =
   " roster.ts reports a refused write on stderr with exit 2, so keep stderr: drop the redirect that discards it, or send it to a file you read; only the reads who, holders and --help may discard it."
@@ -77,7 +77,7 @@ const discardsStderr = (redirects: { fd: string; op: string; target?: Word }[]):
   return err
 }
 
-// The subcommand word of a call that runs roster.ts, read through the wrappers parse() steps over: the script itself, or the first operand bun, node or tsx runs (after its own options, `run` and the value of --cwd, --filter or -c); an operand held in a variable counts, since it may name the script
+// The subcommand word of a call that runs roster.ts, read through the wrappers parse() steps over: the script itself, or the first operand bun, node or tsx runs (after its own options, `run` and the value of --cwd, --filter or -c); an operand held in a variable counts when its text ends in roster.ts, or when the call set it to a path sharpened() reads whole that does
 const ROSTER_SCRIPT = /(?:^|\/)roster\.ts["']?$/
 const INTERPRETERS = new Set(["bun", "node", "tsx"])
 const OPTION_VALUES = new Set(["--cwd", "--filter", "-F", "--config", "-c"])
