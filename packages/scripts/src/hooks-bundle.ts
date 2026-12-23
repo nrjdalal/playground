@@ -272,6 +272,16 @@ export const MERGING =
 export const merging = (root: string): boolean =>
   Bun.spawnSync(["git", "-C", root, "rev-parse", "-q", "--verify", "MERGE_HEAD"]).exitCode === 0
 
+// Stops the run when its Bun is not the one the manifest pins: the bundler's text moves with Bun's version, so that build says nothing about the bundles. A manifest that pins none passes.
+const stopOnWrongBun = (manifest = "{}") => {
+  const pinned = /^bun@([^+]+)/.exec(JSON.parse(manifest).packageManager ?? "")?.[1]
+  if (!pinned || pinned === Bun.version) return
+  console.error(
+    `hooks-bundle: this is Bun ${Bun.version} (${process.execPath}), and package.json pins ${pinned}, so its build cannot judge or write ${BUNDLED}; leave the bundles as they are and run this again with Bun ${pinned} first on your PATH`,
+  )
+  process.exit(1)
+}
+
 if (import.meta.main) {
   if (process.argv.includes("--check")) {
     const at = process.argv.indexOf("--merged")
@@ -282,6 +292,7 @@ if (import.meta.main) {
     }
     const { note, tree } = checkedTree(ROOT, ref)
     if (note) console.error(note)
+    stopOnWrongBun(tree?.text("package.json"))
     const drift = tree ? await stale(ROOT, tree) : []
     if (drift.length) {
       console.error(
@@ -295,6 +306,8 @@ if (import.meta.main) {
     console.error(MERGING)
     process.exit(1)
   } else {
+    const manifest = Bun.file(join(ROOT, "package.json"))
+    stopOnWrongBun((await manifest.exists()) ? await manifest.text() : undefined)
     const fresh = await bundle(ROOT)
     for (const [name, text] of fresh) await Bun.write(join(ROOT, BUNDLED, name), text)
     // A bundle no build writes, a removed guard's, goes too, since --check names it stale: one .js file at a time, directly in the folder, and nothing else.
