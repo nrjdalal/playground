@@ -5,7 +5,7 @@ import { trustedAuthor } from "@packages/settings"
 
 import { newUserFiles } from "../new-user-gate/paths"
 import { bodyRefusal } from "./body"
-import type { Lost } from "./lost"
+import type { Lost, Reverted } from "./lost"
 import { type Preview, previewGate } from "./preview"
 import { type Reviewed, reviewedRefusal } from "./reviewed"
 
@@ -66,6 +66,7 @@ export type PrFacts = {
   labels?: string[]
   // The lines canary added that a merge of canary into the PR dropped from git's own merge and the squash still lacks, or why they could not be read (lostLines).
   lost: Lost
+  reverted: Reverted[] | string
   // The PR's number.
   n: number
   owner: string
@@ -236,14 +237,25 @@ function upToDate(facts: PrFacts): Gate {
       }
 }
 
-// Pure: the gate that refuses a squash deleting lines canary added that a merge of canary into the PR dropped from git's own merge, as a merge with -s ours does while canary still reads as merged in.
-export function keepsCanary(lost: Lost): Gate {
+// Pure: the gate that refuses a squash taking canary's work back: lines a merge of canary into the PR dropped from git's own merge, as a merge with -s ours does, or a file written back to an older form.
+export function keepsCanary(lost: Lost, reverted: Reverted[] | string): Gate {
   const name = "keeps canary"
   if (typeof lost === "string")
     return { detail: `could not read what the squash deletes: ${lost}`, name, ok: false }
+  if (lost.length === 0 && typeof reverted === "string")
+    return { detail: `could not read what the squash reverts: ${reverted}`, name, ok: false }
+  if (lost.length === 0 && typeof reverted !== "string" && reverted.length > 0) {
+    const files = new Set(reverted.map((r) => r.path)).size
+    const where = reverted.map((r) => `${r.path} (undoes ${r.commit.slice(0, 7)})`).join(", ")
+    return {
+      detail: `the squash writes back ${files} file${files === 1 ? "" : "s"} as ${BASE} had ${files === 1 ? "it" : "them"} before a commit ${BASE} holds, as an old tree committed on a newer ${BASE} does: ${where}. Take a pinned sha (git rev-parse origin/${BASE}), then git checkout <that sha> -- <path> for each file, or rebase your own change onto that sha, and commit. A revert you mean passes with git revert's own line in a commit message: ${[...new Set(reverted.map((r) => `This reverts commit ${r.commit}.`))].join(" ")}`,
+      name,
+      ok: false,
+    }
+  }
   if (lost.length === 0)
     return {
-      detail: `no merge of ${BASE} into the PR dropped a line git's own merge keeps`,
+      detail: `no merge of ${BASE} into the PR dropped a line git's own merge keeps, and no file is written back to an older form`,
       name,
       ok: true,
     }
@@ -489,7 +501,7 @@ export function gatesOf(facts: PrFacts, { gitGuardian, outsideAuthor }: GateOpti
     gates.push(codeGate(facts.gateCode, { n: facts.n, trainRuns: facts.trainRuns ?? false }))
   const parent = parentGate(facts)
   if (parent) gates.push(parent)
-  gates.push(upToDate(facts), keepsCanary(facts.lost))
+  gates.push(upToDate(facts), keepsCanary(facts.lost, facts.reverted))
   gates.push(ciGate(facts.checks, { gitGuardian, required: REQUIRED_CHECKS }))
   if (facts.body !== undefined) {
     const why = bodyRefusal(facts.body, facts.files, {
