@@ -501,7 +501,7 @@ const alertsWaitFor = async ([name, ...flags]: string[]): Promise<number> => {
 
 // playground send: one line for a session on the other machine, queued in the outbox's ops-peer.jsonl for ops-peer-relay to copy there (send.ts).
 const sendTo = async ([to, ...words]: string[]): Promise<number> => {
-  const { peerLine, sendPeer } = await import("./send")
+  const { peerLine, readerOf, sendPeer } = await import("./send")
   const { sessionName } = await import("../trash")
   const line = peerLine(to!, words.join(" "), await sessionName(), new Date(), crypto.randomUUID())
   if ("error" in line) {
@@ -509,28 +509,26 @@ const sendTo = async ([to, ...words]: string[]): Promise<number> => {
     return 2
   }
   const { localNames } = await import("../ops-outbox/drain")
-  const { whereIs } = await import("./send")
+  const { waiterLive } = await import("../stuck-alert")
+  const outbox = join(dataDir(), "ops", "outbox")
   const roster = (await Bun.file(join(dataDir(), "roster.json"))
     .json()
     .catch(() => ({}))) as { agents?: unknown }
   const rows = (
     Array.isArray(roster.agents) ? roster.agents : Object.values(roster.agents ?? {})
-  ) as {
-    machine?: string
-    name?: string
-    status?: string
-  }[]
-  const where = whereIs(line.to, await localNames(), rows)
-  if ("error" in where) {
-    console.error(`playground: ${where.error}; SendMessage reaches a session of this machine`)
+  ) as { kind?: string; machine?: string; name?: string; status?: string }[]
+  const read = readerOf(line.to, {
+    drains: await Bun.file(join(outbox, "cursor.json")).exists(),
+    here: await localNames(),
+    roster: rows,
+    waits: await waiterLive(outbox, line.to),
+  })
+  if ("error" in read) {
+    console.error(`playground: ${read.error}; SendMessage reaches a session of this machine`)
     return 2
   }
-  await sendPeer(join(dataDir(), "ops", "outbox"), line)
-  console.log(
-    where.at === "here"
-      ? `queued ${line.id} for ${line.to}: Ops' sweep sends it to this machine's session`
-      : `queued ${line.id} for ${line.to}: its alerts-wait on ${where.machine} prints it`,
-  )
+  await sendPeer(outbox, line)
+  console.log(`queued ${line.id} for ${line.to}: ${read.reader}`)
   return 0
 }
 

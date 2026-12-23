@@ -7,7 +7,7 @@ export const PEER_QUEUE = "ops-peer.jsonl"
 // A line past this size is refused by send and passed over by the relay, so one line never holds up a pipe or the job.
 export const MAX_LINE_BYTES = 16 * 1024
 
-// A peer line as send writes it; a copy the relay makes also carries relayedAt, its arrival, which alerts-wait's backlog skip reads in place of at.
+// A peer line as send writes it; a copy the relay makes also carries relayedAt, its arrival, by which the relay never sends it back.
 export type PeerLine = {
   at: string
   from: string
@@ -47,18 +47,29 @@ export async function sendPeer(outbox: string, line: PeerLine): Promise<void> {
   await appendFile(join(outbox, PEER_QUEUE), `${JSON.stringify(line)}\n`)
 }
 
-type Row = { machine?: string; name?: string; status?: string }
+type Row = { kind?: string; machine?: string; name?: string; status?: string }
 
-// Pure: where a name's session is, from this machine's registry names and the roster's rows: here, on the machine a live row names, or why neither (no session of that name, or its row reads ended).
-export const whereIs = (
+// Pure: who reads a line for a name, or why nobody would. here: this machine's registry names. drains: Ops' drain has run here (its cursor.json exists), so this machine's registry and roster know every name; one with no drain, a peer or a new machine, queues a name it does not know. waits: that name's alerts-wait is live here. An --ssh probe's row names no machine, so a live probe the registry lacks is on the other one.
+export const readerOf = (
   to: string,
-  here: Set<string>,
-  roster: Row[],
-): { at: "here" } | { at: "peer"; machine: string } | { error: string } => {
-  if (here.has(to)) return { at: "here" }
+  {
+    drains,
+    here,
+    roster,
+    waits,
+  }: { drains: boolean; here: Set<string>; roster: Row[]; waits: boolean },
+): { reader: string } | { error: string } => {
+  if (here.has(to)) {
+    if (drains) return { reader: "Ops' sweep sends it to this machine's session" }
+    if (waits) return { reader: "its alerts-wait on this machine prints it" }
+    return {
+      error: `${to} runs on this machine with no alerts-wait, and no Ops sweep sends it here`,
+    }
+  }
   const row = roster.find((r) => r.name === to)
   if (row?.status === "ended") return { error: `${to} has ended (its roster row reads ended)` }
-  if (row?.machine) return { at: "peer", machine: row.machine }
+  if (row?.machine || row?.kind === "probe" || !drains)
+    return { reader: `its alerts-wait on ${row?.machine ?? "the other machine"} prints it` }
   return {
     error: `no session named ${to} is in this machine's registry or on a peer in the roster, so nothing would read the line`,
   }

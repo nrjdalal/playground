@@ -124,7 +124,7 @@ playground model record <name> --port <port> --max-sessions <n>
 playground model use <name> [--machine <name>]
                       start the local model server in ~/models/<name>/ on the machine named, else on the machine whose localModels.hereModel or localModels.peerModel names it (the peer when neither does): its memory share and its sessions sized from that machine's free memory above its reserve, beside a running model when both fit, else in its place once that model's requests drain; it stops only a container it started, and refuses saying why, with the memory reading, when not even one session fits
 playground send <name> <text>
-                      message a session on the other machine, which SendMessage does not reach: queue one line, {at, from, id, text, to}, in the outbox's ops-peer.jsonl, which the ops-peer-relay job copies to the other machine, where that session's alerts-wait prints it; from is your session's name, and a line over 16 KB is refused`
+                      message a session on the other machine, which SendMessage does not reach: queue one line, {at, from, id, text, to}, in the outbox's ops-peer.jsonl, which the ops-peer-relay job copies to the other machine, where that session's alerts-wait prints it; from is your session's name, and a line over 16 KB, or to a name nothing would read it for, is refused`
 
 // The package scripts playground runs as its own verbs.
 export const VERBS = ["ask", "changelog", "dm", "ingest", "queues", "thread", "wa"]

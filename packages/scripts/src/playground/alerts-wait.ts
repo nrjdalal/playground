@@ -100,7 +100,7 @@ export async function alertsWait(
       let offset = from
       for (const line of whole.split("\n").slice(0, -1)) {
         offset += Buffer.byteLength(line) + 1
-        let entry: { at?: string; from?: string; relayedAt?: string; text?: string; to?: string }
+        let entry: { at?: string; from?: string; text?: string; to?: string }
         try {
           entry = JSON.parse(line)
         } catch {
@@ -109,10 +109,7 @@ export async function alertsWait(
         if (entry.to !== name) continue
         const relayed = await readKeys(relayedPath(outbox))
         if (relayed[file]?.includes(lineKey(offset, entry.at ?? ""))) continue
-        if (
-          file !== PEER_QUEUE &&
-          began.getTime() - Date.parse(entry.relayedAt ?? entry.at ?? "") > WAITER_GRACE_MS
-        ) {
+        if (file !== PEER_QUEUE && began.getTime() - Date.parse(entry.at ?? "") > WAITER_GRACE_MS) {
           skipped++
           continue
         }

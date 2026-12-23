@@ -1,5 +1,13 @@
 import { afterAll, describe, expect, test } from "bun:test"
-import { appendFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -9,9 +17,11 @@ import {
   MAX_LINE_BYTES,
   PEER_QUEUE,
   peerLine,
-  whereIs,
+  readerOf,
   sendPeer,
 } from "../../../../../packages/scripts/src/playground/send"
+import { waiterPidPath } from "../../../../../packages/scripts/src/stuck-alert"
+import { scratchEnv } from "../../../../scratch-env"
 
 const dir = mkdtempSync(join(tmpdir(), "send-"))
 afterAll(() => rmSync(dir, { force: true, recursive: true }))
@@ -95,23 +105,143 @@ describe("alerts-wait reads a peer line (PG-2444)", () => {
   })
 })
 
-describe("playground send knows where a name is (PG-4218)", () => {
+describe("playground send knows who reads a line (PG-4218)", () => {
   const roster = [
-    { machine: "me@10.0.0.2", name: "far-worker", status: "working" },
-    { name: "gone-worker", status: "ended", machine: "me@10.0.0.2" },
+    { machine: "me@192.0.2.2", name: "far-worker", status: "working" },
+    { machine: "me@192.0.2.2", name: "gone-worker", status: "ended" },
+    { kind: "probe", name: "ssh-probe", status: "working" },
+    { kind: "worker", name: "down-worker", status: "working" },
   ]
-  test("a name in this machine's registry is here", () => {
-    expect(whereIs("x-reviewer", new Set(["x-reviewer"]), roster)).toEqual({ at: "here" })
-  })
-  test("a live roster row with a machine is on that peer", () => {
-    expect(whereIs("far-worker", new Set(), roster)).toEqual({ at: "peer", machine: "me@10.0.0.2" })
-  })
-  test("a name in no registry here and on no live peer row is refused, naming why", () => {
-    expect(whereIs("nobody-worker", new Set(), roster)).toEqual({
-      error: expect.stringContaining("no session named nobody-worker"),
-    })
-    expect(whereIs("gone-worker", new Set(), roster)).toEqual({
-      error: expect.stringContaining("ended"),
+  const known = { drains: true, here: new Set(["x-reviewer"]), roster, waits: false }
+  const far = { ...known, drains: false }
+  const other = { reader: "its alerts-wait on the other machine prints it" }
+
+  test("where Ops' drain runs, its sweep sends to a name in the registry", () => {
+    expect(readerOf("x-reviewer", known)).toEqual({
+      reader: "Ops' sweep sends it to this machine's session",
     })
   })
+
+  test("where Ops' drain runs, a live row with a machine and a live probe with none are on the other machine", () => {
+    expect(readerOf("far-worker", known)).toEqual({
+      reader: "its alerts-wait on me@192.0.2.2 prints it",
+    })
+    expect(readerOf("ssh-probe", known)).toEqual(other)
+  })
+
+  test.each([
+    ["nobody-worker", "no session named nobody-worker"],
+    ["down-worker", "no session named down-worker"],
+    ["gone-worker", "ended"],
+  ])("where Ops' drain runs, %s is refused, naming why", (name, why) => {
+    expect(readerOf(name, known)).toEqual({ error: expect.stringContaining(why) })
+  })
+
+  test("where no drain has run, a peer or a new machine, an unknown name queues and one that ended is refused", () => {
+    expect(readerOf("lead", far)).toEqual(other)
+    expect(readerOf("gone-worker", far)).toEqual({ error: expect.stringContaining("ended") })
+  })
+
+  test("where no drain has run, a name in the registry queues while its alerts-wait is live, else is refused", () => {
+    expect(readerOf("x-reviewer", { ...far, waits: true })).toEqual({
+      reader: "its alerts-wait on this machine prints it",
+    })
+    expect(readerOf("x-reviewer", far)).toEqual({
+      error: expect.stringContaining("with no alerts-wait"),
+    })
+  })
+})
+
+describe("the playground send command on each machine (PG-4218)", () => {
+  const cli = join(import.meta.dir, "../../../../../packages/scripts/src/playground/cli.ts")
+  const machine = (name: string, drains: boolean, agents: object[], sessions: string[]) => {
+    const home = join(dir, name)
+    const outbox = join(home, "data", "ops", "outbox")
+    mkdirSync(outbox, { recursive: true })
+    mkdirSync(join(home, ".claude", "sessions"), { recursive: true })
+    if (drains) writeFileSync(join(outbox, "cursor.json"), "{}")
+    writeFileSync(join(home, "data", "roster.json"), JSON.stringify({ agents }))
+    for (const [i, session] of sessions.entries())
+      writeFileSync(
+        join(home, ".claude", "sessions", `${i}.json`),
+        JSON.stringify({ name: session, sessionId: `s${i}` }),
+      )
+    const queue = join(outbox, PEER_QUEUE)
+    return {
+      outbox,
+      queued: () =>
+        existsSync(queue)
+          ? readFileSync(queue, "utf8")
+              .trim()
+              .split("\n")
+              .map((l) => JSON.parse(l).to)
+          : [],
+      send: async (to: string) => {
+        const child = Bun.spawn([process.execPath, "--no-env-file", cli, "send", to, "hi"], {
+          env: scratchEnv(home, { PLAYGROUND_DATA_DIR: join(home, "data") }),
+          stderr: "pipe",
+          stdout: "pipe",
+        })
+        const [code, err, out] = await Promise.all([
+          child.exited,
+          new Response(child.stderr).text(),
+          new Response(child.stdout).text(),
+        ])
+        return { code, err, out }
+      },
+    }
+  }
+
+  test("a worker on the second machine reports to its lead, which nothing there names, and the line queues", async () => {
+    const far = machine(
+      "far",
+      false,
+      [{ kind: "worker", name: "far-worker", reportsTo: "lead", status: "working" }],
+      ["far-worker"],
+    )
+    const { code, err, out } = await far.send("lead")
+    expect(err).toBe("")
+    expect(code).toBe(0)
+    expect(out).toMatch(/^queued \S+ for lead: its alerts-wait on the other machine prints it/)
+    expect(far.queued()).toEqual(["lead"])
+  }, 15_000)
+
+  test("on the second machine, a session of its own is refused with no alerts-wait and queues with a live one", async () => {
+    const far = machine("far-own", false, [], ["far-worker"])
+    const refused = await far.send("far-worker")
+    expect(refused.code).toBe(2)
+    expect(refused.err).toContain("SendMessage reaches a session of this machine")
+    expect(far.queued()).toEqual([])
+    mkdirSync(join(far.outbox, "alerts-wait"))
+    writeFileSync(waiterPidPath(far.outbox, "far-worker"), String(process.pid))
+    const { code, out } = await far.send("far-worker")
+    expect(code).toBe(0)
+    expect(out).toContain("its alerts-wait on this machine prints it")
+    expect(far.queued()).toEqual(["far-worker"])
+  }, 15_000)
+
+  test("where Ops' drain runs, a send to a live worker on the second machine queues, naming that machine", async () => {
+    const main = machine(
+      "main-to-far",
+      true,
+      [{ kind: "worker", machine: "me@192.0.2.2", name: "far-worker", status: "working" }],
+      ["lead"],
+    )
+    const { code, out } = await main.send("far-worker")
+    expect(code).toBe(0)
+    expect(out).toContain("its alerts-wait on me@192.0.2.2 prints it")
+    expect(main.queued()).toEqual(["far-worker"])
+  }, 15_000)
+
+  test("where Ops' drain runs, a name nothing knows exits 2 and queues nothing, and a session of the registry queues", async () => {
+    const main = machine("main", true, [], ["x-reviewer"])
+    const refused = await main.send("nobody-worker")
+    expect(refused.code).toBe(2)
+    expect(refused.err).toContain("no session named nobody-worker")
+    expect(main.queued()).toEqual([])
+    const { code, out } = await main.send("x-reviewer")
+    expect(code).toBe(0)
+    expect(out).toContain("Ops' sweep sends it")
+    expect(main.queued()).toEqual(["x-reviewer"])
+  }, 15_000)
 })
