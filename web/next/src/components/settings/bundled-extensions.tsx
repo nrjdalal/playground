@@ -58,7 +58,7 @@ export function BundledExtensions() {
               variant="outline"
               className="items-start"
             >
-              <ItemContent className="min-w-0 gap-1 text-xs">
+              <ItemContent className="min-w-0 text-xs group-data-[size=xs]/item:gap-1">
                 <ItemTitle className="text-xs">{words?.title ?? row.name}</ItemTitle>
                 {words && (
                   <ItemDescription className="text-xs">{words.description}</ItemDescription>

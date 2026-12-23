@@ -96,7 +96,7 @@ function WhatsappForm({
                     {entry.label}
                   </FieldLabel>
                   <Input
-                    className="text-xs md:text-xs"
+                    className="md:text-xs"
                     id={id}
                     name={id}
                     autoComplete="off"

@@ -92,7 +92,7 @@ function JobList({ jobs, scope }: { jobs: JobRow[]; scope: string }) {
             variant="outline"
             className="items-start"
           >
-            <ItemContent className="min-w-0 gap-1 text-xs">
+            <ItemContent className="min-w-0 text-xs group-data-[size=xs]/item:gap-1">
               <ItemTitle className="font-mono text-xs">{job.name}</ItemTitle>
               <ItemDescription className="text-xs">{job.description}</ItemDescription>
               <p className="text-muted-foreground text-2xs">

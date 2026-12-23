@@ -320,7 +320,7 @@ function ExtensionBody({
 }) {
   const now = useNow()
   return (
-    <ItemContent className="min-w-0 gap-1 py-1 text-xs">
+    <ItemContent className="min-w-0 py-1 text-xs group-data-[size=xs]/item:gap-1">
       <div className="flex items-baseline justify-between gap-2">
         <span className="truncate font-medium">
           <span className="text-muted-foreground mr-2 tabular-nums">{place}</span>

@@ -174,7 +174,7 @@ function PrivacyField({
         {label}
       </FieldLabel>
       <Input
-        className="text-xs md:text-xs"
+        className="md:text-xs"
         id={field.name}
         name={field.name}
         autoComplete="off"
