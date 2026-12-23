@@ -616,6 +616,26 @@ test("on Linux a launchd job turned on is written as a user unit and enabled onc
   expect(changes()).toHaveLength(1)
 })
 
+test("on Linux a tick job's old unit is disabled, trashed and stopped, while the job is on or off", async () => {
+  for (const enabled of [true, false]) {
+    const { changes, data, render, units } = await unitRun(
+      `unit-tick-${enabled}`,
+      { "jobs.opsFlow": { ...JOBS["ops-flow"]!, enabled } },
+      { active: ["com.playground.ops-flow.service"] },
+    )
+    const flowUnit = join(units, "com.playground.ops-flow.service")
+    writeFileSync(flowUnit, "installed")
+    expect(await render()).toMatchObject({ code: 0, err: "" })
+    expect(changes()).toEqual([
+      ["disable", "com.playground.ops-flow.service"],
+      ["daemon-reload"],
+      ["stop", "com.playground.ops-flow.service"],
+    ])
+    expect(existsSync(flowUnit)).toBe(false)
+    expect(readdirSync(join(data, "trash"))).toHaveLength(1)
+  }
+})
+
 test("on Linux a launchd job turned off is disabled, its unit moved to the trash and systemd reloaded, then stopped, and another unit left alone", async () => {
   const { changes, data, render, units } = await unitRun(
     "unit-off",

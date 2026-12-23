@@ -301,6 +301,9 @@ export const jobChecks = (
   )
 }
 
+// The jobs ops-tick runs as beats, which a stored row may still give a launchd label from before the fold; doctor imports no package before bun install, so a test holds this list to the registry's tick jobs.
+export const TICK_JOBS = ["ops-flow"]
+
 // Pure: the job registry's values in the store's policy.json as jobs.json's shape, so jobChecks reads them: a job no value turns on is off, as a fresh install has every job.
 export const registryJobsText = (policyText: string): string => {
   let values: Record<string, unknown> = {}
@@ -311,10 +314,11 @@ export const registryJobsText = (policyText: string): string => {
     .filter(([key]) => key.startsWith("jobs."))
     .map(([key, value]) => {
       const job = (value ?? {}) as { enabled?: unknown; launchd?: unknown }
+      const name = key.slice("jobs.".length).replace(/[A-Z0-9]/g, (c) => `-${c.toLowerCase()}`)
       return {
         disabled: job.enabled !== true,
-        launchd: job.launchd,
-        name: key.slice("jobs.".length).replace(/[A-Z0-9]/g, (c) => `-${c.toLowerCase()}`),
+        launchd: TICK_JOBS.includes(name) ? undefined : job.launchd,
+        name,
       }
     })
   return JSON.stringify({ jobs })
