@@ -284,7 +284,7 @@ Like the ticket guard, a hook that cannot start refuses the call, and one that t
 - An ask leads with a picture of the point (a diff or an ASCII flow; before and after pictures once the Inbox takes them) and a one-sentence note ([plain-words](./plain-words.md)), then short bullets, then what Approve does.
   `playground ask example` prints a template for each, and `playground ask new` posts a wall of prose, an unlinked PR, ticket or commit, or a too-wide code line with a hint on how to shape it.
 - Each decision is one Inbox item, with its sub-choices inside it, and a changed plan closes its old item before the new one goes up.
-- Every session compacts itself in one 400k window, GLM's included (a local session in a 120k one, inside its model's context), which spawn.sh sets on every start and resume (Inbox #i706), with a summary shaped by AGENTS.md's Compact Instructions.
+- Every session compacts itself, by default in one 400k window, GLM's included (a local session in a 120k one, inside its model's context), which spawn.sh sets on every start and resume (Inbox #i706) unless a worker's, a reviewer's or a tester's names its own with `--autocompact`, with a summary shaped by AGENTS.md's Compact Instructions.
   It keeps its surface and name; after a compaction it gets the glance lines from a hook, loads the factory skill again, and rereads its roster entry, its open Inbox items, its PRs and the register of settled decisions before it acts.
   A session spawn.sh did not start, the owner's own in a Playground checkout included, compacts at the settings files' 400k.
 - Each PR has one reviewer session across all its rounds, and from round 2 it reads only what changed since its last score, plus the findings still open.
