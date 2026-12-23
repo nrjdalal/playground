@@ -376,9 +376,10 @@ async function moveQueueEta(entry: Agent, pairs: [string, string][]): Promise<vo
   // a checker's pr is its worker's
   const pr = typeof entry.pr === "string" && !isChecker(entry) ? entry.pr : ""
   if (!eta || !pr) return
-  const { queuePath } = await import("../packages/scripts/src/pr-merge/merge")
-  const file = queuePath()
+  let file = "merge-queue.json"
   try {
+    const { queuePath } = await import("../packages/scripts/src/pr-merge/merge")
+    file = queuePath()
     if (!(await Bun.file(file).exists())) return
     const data = (await Bun.file(file).json()) as { queue?: { etaMerge?: string; pr?: unknown }[] }
     // the queue holds the factory repo's numbers alone
@@ -740,6 +741,7 @@ async function main(argv: string[]): Promise<void> {
     const roster = await load()
     // The PRs a prs-= withdrew, read back after the write to confirm the clear persisted.
     let withdrawn: string[] = []
+    let timed: [Agent, [string, string][]] | undefined
     // A bare PR number links into factory.repo, read only when one is given.
     const factoryRepo = rest.some((word) => /^(?:pr|prs[+-]?)=(?:.*,)?#?[1-9]\d*(?:,|$)/.test(word))
       ? await factoryRepoOf().catch((error: Error) => {
@@ -760,7 +762,7 @@ async function main(argv: string[]): Promise<void> {
           1,
         )
       apply(entry, pairs, factoryRepo)
-      await moveQueueEta(entry, pairs)
+      timed = [entry, pairs]
       begun(entry, pairs, false)
       // a prs+= of the same PR later in the call puts it back on purpose, so only what the call left removed is read back
       withdrawn = withdrawn.filter(
@@ -777,7 +779,7 @@ async function main(argv: string[]): Promise<void> {
       entry.lastReport = text
       entry.lastReportAt = now()
       apply(entry, pairs, factoryRepo)
-      await moveQueueEta(entry, pairs)
+      timed = [entry, pairs]
       begun(entry, pairs, true)
       parkHold(entry, pairs, false)
     } else if (cmd === "assign") {
@@ -851,6 +853,8 @@ async function main(argv: string[]): Promise<void> {
     roster.updatedAt = now()
     await keepVersions(path)
     await writeAtomic(path, JSON.stringify(roster, null, 2))
+    // after the roster's own write, so a refused call moves neither
+    if (timed) await moveQueueEta(...timed)
     // A prs-= cleared pr and prs in memory, so the row read back must show the clear; a still-present PR means the write-back left the row holding what the call just removed.
     await clearedOnRead(cmd, name, withdrawn)
   } finally {

@@ -2307,6 +2307,12 @@ describe("an eta write moves its PR's merge-queue entry", () => {
     }
   })
 
+  test("a call the roster refuses moves neither", async () => {
+    const r = await moved(row(), queue, (at) => ["set", "worker-greed", `eta=${at}`, "hold=#5"])
+    expect(r.code).toBe(2)
+    expect(r.queue).toBe(queue)
+  })
+
   test("a queue file that does not read still writes the roster and names the file", async () => {
     const r = await moved(row(), "not valid json", set("worker-greed"))
     expect(r.code).toBe(0)

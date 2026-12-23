@@ -252,6 +252,10 @@ describe("statusOf", () => {
       statusOf(agent("worker-a", { state: "idle", status: "done", ...fields }), NOW).text
     expect(text({ pr: null })).toBe("Ready")
     expect(text({ pr: null, status: "working" })).toBe("Idle")
+    // a pull request GitHub could not read is still one
+    expect(text({ pr: null, pullProblem: { reason: "GitHub did not answer", setup: false } })).toBe(
+      "Idle",
+    )
     expect(statusOf(agent("worker-a", { pr: null, state: "idle" }), NOW).text).toBe("Idle")
   })
 

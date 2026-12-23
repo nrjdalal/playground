@@ -629,6 +629,21 @@ describe("usage rows", () => {
     expect(
       Object.fromEntries(usageRows("week", report, NOW).map((r) => [r.name, r.level])),
     ).toEqual({ amber: "amber", early: "green", green: "green", red: "red" })
+    // the same share to a plan that ends in a day, not to the reset
+    const ending = calm((r) => {
+      r.accounts = [at("red@example.com", 55, 3.5)]
+      r.usage!.rotation = {
+        pool: [
+          {
+            account: "red@example.com",
+            ending: true,
+            endsAt: new Date(NOW + DAY).toISOString(),
+            renewsOn: null,
+          },
+        ],
+      }
+    })
+    expect(usageRows("week", ending, NOW)[0]!.level).toBe("green")
     // the 5-hour window resets in 2 hours, so 3 of its 5 are gone
     const five = calm((r) => {
       r.accounts = [
