@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { configDirOf, dataDirOf } from "@packages/env/data-dir"
 
 import { ghSkipped } from "../gh-read"
+import { logSpent, tally } from "../gh-spend"
 import { mainCheckout } from "../main-checkout"
 import { herdrDir, serverEnv } from "../ops-herdr/herdr"
 import { herdrPath } from "../ops-herdr/pin"
@@ -16,6 +17,7 @@ const data = dataDirOf(process.env)
 const ops = join(data, "ops")
 loadSessionNames()
 const main = mainCheckout()
+const points = tally()
 
 // stdout and stderr apart, in the folder and env given; one past its time is killed by its own handle and reads timedOut, one that cannot start reads as exit 127, and gh is skipped while ghSkipped names why, so a broken gh is never flooded.
 const run: Run = async (argv, { cwd, env, timeoutMs = 120_000 } = {}) => {
@@ -35,6 +37,7 @@ const run: Run = async (argv, { cwd, env, timeoutMs = 120_000 } = {}) => {
       new Response(proc.stdout).text(),
       new Response(proc.stderr).text(),
     ])
+    if (argv[0] === "gh") points.add(argv.slice(1), out)
     // Bun's own timeout stop reads as a SIGTERM kill (exited 143, exitCode null, signalCode "SIGTERM"), told from an earlier SIGTERM by the elapsed time
     const code = await proc.exited
     return {
@@ -92,6 +95,7 @@ const sweep = async () => {
   const swept = await pass(ctx, active, known).finally(() => {
     sweeping = false
   })
+  logSpent("ops-sweep", points.take())
   active = swept.active
   lastResult = swept.result
   await pulse(lastResult)

@@ -380,3 +380,36 @@ describe("a signal to a pid you hold, and a read, pass", () => {
     expect(await check(raw)).toBeUndefined()
   })
 })
+
+describe("a call whose reader throws", () => {
+  // the shared reader throws past 256 scripts, each eval one more
+  const UNREAD = `${"eval ".repeat(300)}ls`
+
+  test.each([
+    `pkill -f node; ${UNREAD}`,
+    `p"k"ill node; ${UNREAD}`,
+    `${UNREAD}; killall node`,
+    `${UNREAD}; bunx fkill node`,
+    `kill $(pgrep -f watch); ${UNREAD}`,
+    `pidof node | xargs kill; ${UNREAD}`,
+    `lsof -t -i :3000 | xargs kill; ${UNREAD}`,
+    `kill $(fuser 3000/tcp); ${UNREAD}`,
+    `${UNREAD}\npkill node`,
+  ])("is refused when its text reads as a kill by name: %#", async (command) => {
+    const reason = await bash(command)
+    expect(reason).toContain("no-kill-by-name hook could not read this call (RangeError")
+    expect(reason).toContain("Split it into plain commands")
+  })
+
+  test.each([UNREAD, `kill 1234; ${UNREAD}`, `pgrep -f watch; ${UNREAD}`, `echo skill; ${UNREAD}`])(
+    "runs when its text names no kill by name: %#",
+    async (command) => {
+      expect(await bash(command)).toBeUndefined()
+    },
+  )
+
+  test("so does input that is no JSON", async () => {
+    expect(await check("{not json: pkill node")).toContain("could not read this call")
+    expect(await check("{not json: echo hi")).toBeUndefined()
+  })
+})
