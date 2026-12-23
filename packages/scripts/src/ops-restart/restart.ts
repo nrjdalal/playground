@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs"
+import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join, relative } from "node:path"
 
@@ -106,6 +106,13 @@ const beatPid = (ops: string, job: Job) => {
   }
 }
 
+// the Dashboard reads a marked job Restarting until its new process beats; no .json, which would read as a heartbeat
+const markStop = (ops: string, job: Job, pid: number) =>
+  writeFileSync(
+    join(ops, `${job.heartbeat}.stopped`),
+    JSON.stringify({ at: new Date().toISOString(), pid }),
+  )
+
 const holds = async (run: Run, pid: number, file: string) =>
   (await run(["ps", "-o", "command=", "-p", String(pid)])).out.includes(file)
 
@@ -166,10 +173,13 @@ export const restart = async (opts: {
       lines.push(
         `${job.name}: source changed, but no running copy of ${file} holds its heartbeat's pid; left alone`,
       )
-    else if (await stop(run, pid, file, sleep)) {
-      stopped.push(job)
-      lines.push(`${job.name}: source changed, stopped pid ${pid}`)
-    } else lines.push(`${job.name}: source changed, but pid ${pid} still runs after 60s`)
+    else {
+      markStop(ops, job, pid)
+      if (await stop(run, pid, file, sleep)) {
+        stopped.push(job)
+        lines.push(`${job.name}: source changed, stopped pid ${pid}`)
+      } else lines.push(`${job.name}: source changed, but pid ${pid} still runs after 60s`)
+    }
   }
   const ours = stopped.filter((job) => !job.launchd)
   if (!ours.length) {
