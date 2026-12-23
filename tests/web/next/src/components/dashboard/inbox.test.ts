@@ -662,7 +662,7 @@ describe("a card's verbs", () => {
       source.indexOf('buttons.includes("later")'),
     )
     // a card's own Done tells its update's poster; the Done shelf's bulk below types nothing
-    expect(done).toContain("void settle(() => dismissItems([item.id], true))")
+    expect(done).toContain("void send(() => dismissItems([item.id], true))")
     expect(source).toContain('() => void onAnswer("archive"),')
     expect(source).toContain('() => void onAnswer("dismiss"),')
     expect(source).toContain(': onAnswer("unarchive"))')
@@ -1296,9 +1296,9 @@ describe("the Inbox as tabs: Inbox, In progress and Planned, then More for Later
     const html = opened(planned, "planned")
     expect(named(html, "Plan")).toBe("")
     expect(named(html, "Move back")).not.toBe("")
-    expect(source).toContain("() => void settle(() => planItem(item.id, true)),")
+    expect(source).toContain("() => void send(() => planItem(item.id, true)),")
     expect(source).toMatch(
-      /void \(shelf === "planned"\s+\? settle\(\(\) => planItem\(item\.id, false\)\)\s+: onAnswer\("unarchive"\)\)/,
+      /void \(shelf === "planned"\s+\? send\(\(\) => planItem\(item\.id, false\)\)\s+: onAnswer\("unarchive"\)\)/,
     )
   })
 
@@ -2150,11 +2150,20 @@ describe("the Inbox when a read fails", () => {
       expect(render(false, decision, false, { defaultOpen: true }, client)).not.toContain(IN)
     })
 
-    test("is marked by an answer and by a secret's Submit, each once it is sent", async () => {
+    test("is marked by every write that moves the card, as soon as the API takes it", async () => {
       const source = await Bun.file(join(web, "src/components/dashboard/inbox.tsx")).text()
-      for (const handler of ["const onProvide = async", "const onAnswer: Answer = async"]) {
-        const body = source.slice(source.indexOf(handler)).split("\n  }\n")[0]
-        expect(body).toMatch(/const sent = await settle\([\s\S]*if \(sent\) land\(\)/)
+      const send = source.slice(source.indexOf("const send = async")).split("\n  }\n")[0]
+      expect(send).toMatch(/await write\(\)\s+land\(\)[\s\S]*if \(sent\) land\(\)/)
+      for (const write of [
+        "answerItem",
+        "dismissItems",
+        "planItem",
+        "provideSecret",
+        "replyItem",
+        "scheduleItem",
+      ]) {
+        expect(source).toMatch(new RegExp(`\\bsend\\(\\(\\) =>\\s+${write}\\(`))
+        expect(source).not.toMatch(new RegExp(`settle\\(\\(\\) =>\\s+${write}\\(`))
       }
     })
   })

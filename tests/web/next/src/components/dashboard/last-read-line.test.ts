@@ -1,12 +1,18 @@
 import { afterEach, describe, expect, mock, spyOn, test } from "bun:test"
 import { join } from "node:path"
 
+import { AllowlistDataTable } from "../../../../../../web/next/src/app/(console)/console/(access)/allowlist/components/data-table"
+import { UsersDataTable } from "../../../../../../web/next/src/app/(console)/console/(access)/users/components/data-table"
+import { ActivityDataTable } from "../../../../../../web/next/src/app/(console)/console/activity/components/data-table"
+import { WaitlistDataTable } from "../../../../../../web/next/src/app/(console)/console/waitlist/components/data-table"
 import { PlanView } from "../../../../../../web/next/src/app/(protected)/dashboard/apps/plan/components/plan-view"
 import { PreviewsView } from "../../../../../../web/next/src/app/(protected)/dashboard/apps/previews/components/previews-view"
 import { UsageView } from "../../../../../../web/next/src/app/(protected)/dashboard/apps/usage/components/usage-view"
 import { Sandbox } from "../../../../../../web/next/src/app/(protected)/dashboard/apps/whatsapp/components/sandbox"
 import { WhatsappView } from "../../../../../../web/next/src/app/(protected)/dashboard/apps/whatsapp/components/whatsapp-view"
+import { SessionsDataTable } from "../../../../../../web/next/src/app/(protected)/dashboard/sessions/components/data-table"
 import { DashboardContext } from "../../../../../../web/next/src/components/dashboard/dashboard"
+import { HEADER_GAP } from "../../../../../../web/next/src/components/dashboard/last-read-line"
 import { Pages } from "../../../../../../web/next/src/components/dashboard/pages"
 import { PullRequests } from "../../../../../../web/next/src/components/dashboard/pull-requests"
 import { ThreadView } from "../../../../../../web/next/src/components/dashboard/thread-view"
@@ -14,15 +20,25 @@ import { SubagentSteps } from "../../../../../../web/next/src/components/dashboa
 import { SessionView } from "../../../../../../web/next/src/components/sessions/session-view"
 import { Accounts } from "../../../../../../web/next/src/components/settings/accounts"
 import { Extensions } from "../../../../../../web/next/src/components/settings/extensions"
+import { Harness } from "../../../../../../web/next/src/components/settings/harness"
 import { Jobs } from "../../../../../../web/next/src/components/settings/jobs"
+import { MacChecks } from "../../../../../../web/next/src/components/settings/mac-checks"
 import { Privacy } from "../../../../../../web/next/src/components/settings/privacy"
 import { Remote } from "../../../../../../web/next/src/components/settings/remote"
 import { Templates } from "../../../../../../web/next/src/components/settings/templates"
-import { WhatsappNumbers } from "../../../../../../web/next/src/components/settings/whatsapp-numbers"
+import { Account } from "../../../../../../web/next/src/components/yard/account"
+import { Approve } from "../../../../../../web/next/src/components/yard/approve"
+import { ChannelView } from "../../../../../../web/next/src/components/yard/channel-view"
+import { InviteRequest } from "../../../../../../web/next/src/components/yard/invite-request"
 import { ACCOUNTS_QUERY_KEY } from "../../../../../../web/next/src/lib/accounts"
 import { AGENTS_QUERY_KEY } from "../../../../../../web/next/src/lib/agents"
-import { EXTENSIONS_QUERY_KEY } from "../../../../../../web/next/src/lib/extensions"
+import {
+  BUNDLED_QUERY_KEY,
+  EXTENSIONS_QUERY_KEY,
+} from "../../../../../../web/next/src/lib/extensions"
+import { ALPHA_QUERY_KEY, HARNESSES_QUERY_KEY } from "../../../../../../web/next/src/lib/harness"
 import { JOBS_QUERY_KEY } from "../../../../../../web/next/src/lib/jobs"
+import { LIVE_CHECKS_QUERY_KEY } from "../../../../../../web/next/src/lib/onboard"
 import { PLAN_QUERY_KEY } from "../../../../../../web/next/src/lib/plan"
 import { PREVIEWS_QUERY_KEY } from "../../../../../../web/next/src/lib/previews"
 import { PRIVACY_KEYS, privacyQueryKey } from "../../../../../../web/next/src/lib/privacy"
@@ -34,6 +50,13 @@ import { USAGE_QUERY_KEY } from "../../../../../../web/next/src/lib/usage"
 import { WHATSAPP_KEYS, whatsappQueryKey } from "../../../../../../web/next/src/lib/whatsapp"
 import { WHATSAPP_QUERY_KEY } from "../../../../../../web/next/src/lib/whatsapp-chat"
 import { SANDBOX_QUERY_KEY } from "../../../../../../web/next/src/lib/whatsapp-sandbox"
+import { messagesKey, YARD_KEY } from "../../../../../../web/next/src/lib/yard"
+import {
+  BOTS_KEY,
+  CHANNELS_KEY,
+  INVITES_KEY,
+  TOKENS_KEY,
+} from "../../../../../../web/next/src/lib/yard-api"
 import { ChangelogView } from "../../../../../../web/next/src/plugins/changelog/view"
 
 const web = join(import.meta.dir, "../../../../../../web/next")
@@ -85,7 +108,110 @@ const session = {
 const report = { earlier: [], problems: [], report: null, stale: false }
 const plan = { order: null, plan: null, problems: ["the plan's one odd line"], stale: false }
 
+const alpha: [Key, unknown] = [ALPHA_QUERY_KEY, "claude-code"]
+const harnesses: [Key, unknown] = [
+  HARNESSES_QUERY_KEY,
+  [{ checks: [], id: "claude-code", label: "Claude Code", ready: true, refusal: null }],
+]
+const switched: [Key, unknown] = [
+  ["dispatcher", "switch"],
+  { ask: null, harness: null, reason: null, state: "idle", step: null, to: null },
+]
+
+const extensions: [Key, unknown] = [EXTENSIONS_QUERY_KEY, []]
+const bundled: [Key, unknown] = [BUNDLED_QUERY_KEY, { bundled: [{ name: "whatsapp", on: false }] }]
+const numbers: [Key, unknown][] = [
+  [whatsappQueryKey(WHATSAPP_KEYS.device), "0001"],
+  [ACCOUNTS_QUERY_KEY, login],
+  [whatsappQueryKey(WHATSAPP_KEYS.owner), "0002"],
+]
+
+const channels: [Key, unknown] = [
+  CHANNELS_KEY,
+  [
+    {
+      id: "c1",
+      joined: true,
+      kind: "channel",
+      mentions: 0,
+      name: "made-up",
+      topic: null,
+      unread: 0,
+    },
+  ],
+]
+const message = {
+  at: "2026-10-06T12:00:00.000Z",
+  channel: "c1",
+  from: { device: "web", login: "made-up-me" },
+  id: "m1",
+  kind: "text",
+  links: [],
+  status: "sent",
+  text: "one odd message",
+}
+const messages: [Key, unknown] = [messagesKey("c1"), [message]]
+const channel = { props: { id: "c1", role: "owner", shell: "yard" }, view: ChannelView }
+const request = {
+  createdAt: "2026-10-06T12:00:00.000Z",
+  expiresAt: null,
+  forLogin: "one-odd-login",
+  id: "i1",
+  requestedBy: null,
+  status: "requested",
+}
+
+// a table's rows draw in a browser alone, so its count stands for them
+const table = (name: string, key: string, sort: string, view: unknown): Page => ({
+  holds: "0 of 7",
+  name,
+  reads: [
+    [
+      [key, "", [{ desc: true, id: sort }], {}],
+      { pageParams: [1], pages: [{ hasNextPage: false, page: 1, rows: [], total: 7 }] },
+    ],
+  ],
+  view,
+})
+
 const PAGES: Page[] = [
+  table("the console's Activity", "console-activity", "createdAt", ActivityDataTable),
+  table("the console's Allowlist", "console-allowlist", "createdAt", AllowlistDataTable),
+  table("the console's Users", "console-users", "lastActive", UsersDataTable),
+  table("the console's Waitlist", "console-waitlist", "createdAt", WaitlistDataTable),
+  table("the Sessions table", "sessions", "lastActive", SessionsDataTable),
+  { ...channel, holds: "one odd message", name: "a Yard channel", reads: [channels, messages] },
+  {
+    ...channel,
+    holds: "one odd message",
+    name: "a Yard channel's messages",
+    reads: [messages, channels],
+  },
+  {
+    holds: "one odd message",
+    name: "Yard > Approve a message",
+    props: { id: "m1" },
+    reads: [[[...YARD_KEY, "message", "m1"], message]],
+    view: Approve,
+  },
+  {
+    holds: "one-odd-login",
+    name: "Yard > Approve an invite request",
+    props: { id: "i1", role: "owner" },
+    reads: [[[...INVITES_KEY, "i1"], request]],
+    view: InviteRequest,
+  },
+  {
+    holds: "No tokens yet.",
+    name: "Yard > Account",
+    props: { role: "owner" },
+    reads: [
+      [TOKENS_KEY, []],
+      [BOTS_KEY, []],
+      [INVITES_KEY, [request]],
+    ],
+    view: Account,
+  },
   {
     holds: "work",
     name: "Settings > Accounts",
@@ -105,8 +231,38 @@ const PAGES: Page[] = [
   {
     holds: "First wins when two have the same skill.",
     name: "Settings > Extensions",
-    reads: [[EXTENSIONS_QUERY_KEY, []]],
+    reads: [extensions, bundled, ...numbers],
     view: Extensions,
+  },
+  {
+    holds: "Bundled with Playground",
+    name: "Settings > Extensions, the bundled ones",
+    reads: [bundled, extensions, ...numbers],
+    view: Extensions,
+  },
+  {
+    holds: "Saved as 0001.",
+    name: "Settings > Extensions, the WhatsApp numbers",
+    reads: [...numbers, bundled, extensions],
+    view: Extensions,
+  },
+  {
+    holds: "Claude Code",
+    name: "Settings > Harness, the cards",
+    reads: [harnesses, alpha, switched],
+    view: Harness,
+  },
+  {
+    holds: "Claude Code",
+    name: "Settings > Harness, Alpha's pick",
+    reads: [alpha, harnesses, switched],
+    view: Harness,
+  },
+  {
+    holds: "Claude Code",
+    name: "Settings > Harness, a switch",
+    reads: [switched, alpha, harnesses],
+    view: Harness,
   },
   {
     holds: "A switch saves whether the job runs",
@@ -397,19 +553,33 @@ describe("a page whose read fails", () => {
     expect(draw(page, "never")).toContain(REFUSED)
   })
 
-  test("the WhatsApp numbers form stays, so what is typed in it stays", () => {
-    const form = {
-      holds: "",
-      reads: [
-        [whatsappQueryKey(WHATSAPP_KEYS.device), ""],
-        [ACCOUNTS_QUERY_KEY, login],
-        [whatsappQueryKey(WHATSAPP_KEYS.owner), ""],
-      ] as [Key, unknown][],
-      view: WhatsappNumbers,
+  test("Plan > Report keeps its lanes under the line when the agents' read fails", () => {
+    const page = PAGES.find((page) => page.name === "Plan > Report")!
+    const agents: [Key, unknown] = [AGENTS_QUERY_KEY, { agents: [] }]
+    const html = draw({ ...page, reads: [agents, ...page.reads] }, "failed")
+    expect(html.split(NOTE)).toHaveLength(2)
+    expect(html).toContain(page.holds)
+  })
+
+  test("Settings > this computer's checks keep what they list under the line, and stay out with none read", () => {
+    const check = { fix: null, name: "made-up", need: null, status: "MISSING" }
+    const page = {
+      holds: "1 thing to fix",
+      reads: [[LIVE_CHECKS_QUERY_KEY, { checks: [check] }]] as [Key, unknown][],
+      view: MacChecks,
     }
-    expect(draw(form, "good")).toContain("Your number")
-    expect(draw(form, "failed")).toBe(draw(form, "good"))
-    expect(draw(form, "never")).toBe("")
+    expect(draw(page, "good")).not.toContain(NOTE)
+    expect(draw(page, "failed")).toContain(page.holds)
+    expect(draw(page, "failed").split(NOTE)).toHaveLength(2)
+    expect(draw(page, "never")).toBe("")
+  })
+
+  test("a session's log says so in the gap over its row, so the line is whole on a phone and the switch beside the title stays put", () => {
+    const log = PAGES.find((page) => page.name === "a session's log")!
+    const [over, row] = draw(log, "failed").split('id="log-heading"')
+    expect(over).toContain(NOTE)
+    expect(over!.slice(over!.lastIndexOf("<p"))).toContain(HEADER_GAP)
+    expect(row).not.toContain(NOTE)
   })
 
   test("a session's Load older that fails keeps the log and says older lines did not load, not that the log is old", () => {
