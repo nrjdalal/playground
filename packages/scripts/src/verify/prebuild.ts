@@ -360,7 +360,7 @@ export const inCommitHook = (root: string, env: Record<string, string | undefine
   }
 }
 
-// The name the build asks its slot under: inside a commit's hook in a worktree under `.claude/worktrees/` (inCommitHook), `commit-<worktree>`, which run-slot gives `run-slot-commit` under RUN_SLOT_COMMIT_STEP=1 as it does commit-slot.ts' steps, for a commit hook's step that reaches prebuild outside commit-slot.ts (PG-3235: lefthook's `bun run test:file` steps did until PG-3433 put them under it); else the session running the build, its name in Claude Code's registry (`session`), so a dev stack's build in a fresh clone takes its session's class, priority window and focus (PG-3398); else the session run-slot records as the worktree's owner (`run-slot.owner/<worktree>`, written by each named run from it), where run-slot knows no `prebuild-<worktree>`; else `prebuild-<worktree>`.
+// The name the build asks its slot under: inside a commit's hook in a worktree under `.claude/worktrees/` (inCommitHook), `commit-<worktree>`, which run-slot gives `run-slot-commit` under RUN_SLOT_COMMIT_STEP=1 as it does commit-slot.ts' steps, for a commit hook's step that reaches prebuild outside the slot, as each test step commit-slot.ts's LIGHT names does (PG-3235); else the session running the build, its name in Claude Code's registry (`session`), so a dev stack's build in a fresh clone takes its session's class, priority window and focus (PG-3398); else the session run-slot records as the worktree's owner (`run-slot.owner/<worktree>`, written by each named run from it), where run-slot knows no `prebuild-<worktree>`; else `prebuild-<worktree>`.
 export const slotWho = (
   root: string,
   ops: string,
