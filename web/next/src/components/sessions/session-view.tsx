@@ -308,7 +308,11 @@ function Log({ label, session }: { label: string; session: SessionDetail }) {
     [log.data],
   )
   return (
-    <section aria-labelledby="log-heading" className="flex min-w-0 flex-col gap-3">
+    <section
+      aria-busy={log.isPending || undefined}
+      aria-labelledby="log-heading"
+      className="flex min-w-0 flex-col gap-3"
+    >
       <div className="flex items-center justify-between gap-4">
         <h2 id="log-heading" className="text-sm font-medium">
           Log
@@ -359,9 +363,14 @@ function Log({ label, session }: { label: string; session: SessionDetail }) {
   )
 }
 
-function Session({ id }: { id: string }) {
+export function Session({ id }: { id: string }) {
   const session = useQuery({ queryFn: () => fetchSession(id), queryKey: ["session", id] })
-  if (session.isPending) return <Spinner />
+  if (session.isPending)
+    return (
+      <div aria-busy="true">
+        <Spinner />
+      </div>
+    )
   if (session.isError) {
     return (
       <>

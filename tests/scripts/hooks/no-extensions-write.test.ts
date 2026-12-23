@@ -1720,6 +1720,35 @@ describe("a quoted argument is read as a command line only where a program runs 
     expect(reason).not.toContain("report it to your lead as a false positive")
   })
 
+  // a script's own text misread as a path or a command: until the reader takes it as text, its refusal names the way on
+  test.each([
+    [
+      "a sed script that reads a second file in",
+      "sed -i '/^- \\*\\*Before:\\*\\*/r /abs/scratch/ev.txt' /abs/scratch/body.md",
+    ],
+    [
+      "two sed scripts, one that reads a second file in",
+      "sed -i -e '/^- \\*\\*Before:\\*\\*/r /abs/scratch/ev.txt' -e '/^- \\*\\*Before:\\*\\*/d' /abs/scratch/body.md",
+    ],
+    [
+      "an arrow before a pattern in a string bun -e writes",
+      `bun -e 'await Bun.write("src/a.ts", "const f = (w) => /^[1-9]\\\\d*$/.test(w)")'`,
+    ],
+    [
+      "an arrow before a pattern in backticks bun -e writes",
+      "bun -e 'await Bun.write(\"src/a.ts\", `const f = (w) => /^[1-9]\\\\d*$/.test(w)`)'",
+    ],
+    [
+      "a playground call with a variable, in text bun -e writes",
+      "bun -e 'await Bun.write(\"src/a.md\", `x\nplayground ext put $S doc a /tmp/a.md\n`)'",
+    ],
+  ])("a refusal of %s names Edit and Write", async (_, command) => {
+    for (const platform of ["darwin", "linux"] as const)
+      expect(await as(platform, () => bash(command, WORK))).toContain(
+        "When what it names is text of your own script and no file, make the edit with Edit or Write, one real path in each call.",
+      )
+  })
+
   test("a refusal names a program it cannot read as such", async () => {
     expect(await at("git -c alias.x='!$1 ~' x rm", homedir())).toContain(
       "refuses a program it cannot read on",
@@ -4604,6 +4633,17 @@ describe("an unread path is named as one", () => {
     expect(await bash(command, WORK)).toContain(route)
   })
 
+  test.each([
+    ["an option the hook does not know", "parallel --nice 5 playground ext search ::: a b"],
+    ["its own variable set", "PARALLEL=-k parallel playground ext search ::: a b"],
+    ["xargs", "ls | xargs playground ext"],
+  ])("a literal call under parallel or xargs is told to run on its own: %s", async (_, command) => {
+    expect(await bash(command, WORK)).toContain(
+      "run each call on its own, outside GNU parallel and xargs",
+    )
+    expect(await bash("playground ext search a; playground ext search b", WORK)).toBeUndefined()
+  })
+
   test("a script written to a held path ahead of a URL glob runs", async () => {
     const command = `S=/tmp/s; cat > "$S/a.js" <<'EOF'\nconsole.log(document.title)\nEOF\nagent-browser network route '**/api/v1/*' --abort`
     expect(await bash(command, WORK)).toBeUndefined()
@@ -4613,5 +4653,79 @@ describe("an unread path is named as one", () => {
     const reason = await bash("echo 'rm x' > .git/hooks/pre-commit", WORK)
     expect(reason).toContain("Write the hook as text the hook can read")
     expect(reason).not.toContain("Write the file's path literally")
+  })
+})
+
+// #4209: a playground call is judged with the words an alias or GNU parallel adds to it; refused-forms/4209.ts holds the refused forms
+describe("a harmless call through an alias or parallel runs", () => {
+  test.each([
+    ["an alias of a plain program", "alias ll='ls -l'; ll /usr/share"],
+    ["an alias of its own name", "alias ls='ls -l'; ls /usr/share"],
+    ["an alias of the CLI given a reading verb", "alias p=playground; p roster"],
+    ["an alias's name as another program's argument", "alias p=playground; echo p ext add acme"],
+    ["an alias of a chain", "alias t='cd /usr/share && ls'; t -l"],
+    ["a listing of the aliases", "alias"],
+    ["parallel running a plain program", "ls /usr/share | parallel echo {}"],
+    [
+      "parallel running the CLI's reading verb",
+      "ls /usr/share | parallel playground ext search {}",
+    ],
+    ["parallel given its words after :::", "parallel -j 4 bun test {} ::: a b"],
+    [
+      "parallel running the CLI's reading verb on words after :::",
+      "parallel -j 4 -k playground tasks {} ::: show list",
+    ],
+    ["parallel searching files for the CLI's name", "parallel grep -l playground {} ::: a.md b.md"],
+    ["parallel searching piped files for the CLI's name", "ls | parallel rg playground {}"],
+    [
+      "parallel testing the CLI's own file",
+      "parallel -j 4 bun test {} ::: packages/scripts/src/playground/cli.ts",
+    ],
+    [
+      "parallel reading a folder named as the CLI",
+      "parallel --tag git -C {} status ::: playground zerostarter",
+    ],
+    ["parallel given the CLI's name as an input", "parallel brew info ::: playground"],
+    [
+      "parallel given a mark of its own for a reader",
+      "parallel -I % grep -l playground % ::: a.md",
+    ],
+    [
+      "parallel running a quoted build in each folder",
+      "parallel 'cd {} && bun run build' ::: web/next api/hono",
+    ],
+    ["parallel removing a file off the folder", "parallel rm {} ::: /tmp/a"],
+    [
+      "parallel running a quoted search into a pipe",
+      "parallel 'playground ext search {} | head -3' ::: a b",
+    ],
+    [
+      "parallel testing the CLI's own file, two inputs a call",
+      "parallel -N2 bun test ::: packages/scripts/src/playground/cli.ts b",
+    ],
+    ["sem, which reads no input, running the CLI's uninstall summary", "sem playground uninstall"],
+    ["an alias of a subshell of two commands", "alias t='(cd /usr/share; ls)'; t"],
+    ["an alias holding a substitution of two commands", "alias t='echo $(cd /usr/share; ls)'; t"],
+    ["a -g alias of a pipe into a reader", "alias -g H='| head -3'; playground roster H"],
+    [
+      "an alias's name in quotes, which the shell reads as typed",
+      "alias p=playground; 'p' ext add acme /tmp/a",
+    ],
+    [
+      "parallel reading a folder named as the CLI, after --",
+      "parallel -- git -C {} status ::: playground",
+    ],
+    ["an alias set twice, given a reading verb", "alias p=ls; alias p=playground; p roster"],
+    ["an alias text ending in an operator", "alias t='true;'; t playground roster"],
+    [
+      "parallel fetching a folder named as the CLI, its jobs set by -P",
+      "parallel -P 4 git -C {} fetch ::: playground zerostarter",
+    ],
+    [
+      "parallel testing the CLI's own file, its jobs set by --max-procs",
+      "parallel --max-procs 4 bun test ::: packages/scripts/src/playground/cli.ts b",
+    ],
+  ])("%s", async (_, command) => {
+    expect(await bash(command, WORK)).toBeUndefined()
   })
 })

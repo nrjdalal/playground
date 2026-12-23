@@ -1,9 +1,8 @@
 import { describe, expect, test } from "bun:test"
 
-import type { ModelServer } from "../../../../../packages/scripts/src/local-model/state"
+import { herePort, type ModelServer } from "../../../../../packages/scripts/src/local-model/state"
 import {
   gateOf,
-  herePort,
   LOCAL_SESSION_CAP,
   SPEED_FRESH_MINUTES,
 } from "../../../../../packages/scripts/src/spawn/local-cap"

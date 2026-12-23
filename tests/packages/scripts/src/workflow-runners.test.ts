@@ -10,6 +10,45 @@ const DIR = join(import.meta.dir, "../../../../.github/workflows")
 const workflow = (runsOn: string, extra = "", on = "push") =>
   `on: ${on}\njobs:\n  build:\n    runs-on: ${runsOn}\n${extra}    steps:\n      - run: echo hi\n`
 
+// GitHub's list of the events that start a workflow (docs.github.com, events that trigger workflows, read 22 Dec): those refused, and those accepted.
+const OPEN = [
+  "branch_protection_rule",
+  "check_run",
+  "check_suite",
+  "create",
+  "delete",
+  "deployment",
+  "deployment_status",
+  "discussion",
+  "discussion_comment",
+  "fork",
+  "gollum",
+  "image_version",
+  "issue_comment",
+  "issues",
+  "label",
+  "milestone",
+  "page_build",
+  "public",
+  "pull_request_review",
+  "pull_request_review_comment",
+  "pull_request_target",
+  "registry_package",
+  "release",
+  "repository_dispatch",
+  "status",
+  "watch",
+  "workflow_run",
+]
+const ACCEPTED = [
+  "merge_group",
+  "pull_request",
+  "push",
+  "schedule",
+  "workflow_call",
+  "workflow_dispatch",
+]
+
 const rules = (text: string) => runnerProblems("x.yml", text).map((p) => p.match(/rule (\d)/)![1])
 
 describe("runnerProblems", () => {
@@ -59,19 +98,56 @@ describe("runnerProblems", () => {
     expect(rules(calls(uses))).toContain("1")
   })
 
-  // the called file passes alone, so the trigger that gives it secrets is refused in the caller
-  test.each(["pull_request_target", "[workflow_run]", "[push, workflow_run]"])(
-    "a %s workflow that calls a workflow file fails rule 5",
-    (on) => {
-      const callee = `on: workflow_call\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v5\n        with:\n          ref: \${{ github.event.pull_request.head.sha }}\n`
-      expect(runnerProblems("callee.yml", callee)).toEqual([])
+  const checkout = (ref: string, on = "push") =>
+    `on: ${on}\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v5\n        with:\n          ref: ${ref}\n`
+  const HEAD = "${{ github.event.pull_request.head.sha }}"
+
+  describe.each([
+    ...OPEN,
+    "[workflow_run]",
+    "[push, issues]",
+    "{ issues: { types: [opened] } }",
+    "an_event_added_later",
+    "Push",
+  ])("a workflow on %s fails rule 5", (on) => {
+    test("when its own steps check out the pull request's head", () => {
+      expect(rules(checkout(HEAD, on))).toEqual(["5"])
+    })
+
+    test("when it calls a workflow file, which passes alone", () => {
+      expect(runnerProblems("callee.yml", checkout(HEAD, "workflow_call"))).toEqual([])
       const caller = `${calls("./.github/workflows/callee.yml", on)}    secrets: inherit\n`
       expect(rules(caller)).toEqual(["5"])
-    },
-  )
+    })
+  })
 
-  test.each(["push", "pull_request", "workflow_dispatch"])("a %s workflow may call one", (on) => {
+  // the event of a comment holds no pull_request.head, so a workflow on it writes the ref another way
+  test.each([
+    [
+      "a pull request's ref",
+      checkout("refs/pull/${{ github.event.issue.number }}/merge", "issue_comment"),
+    ],
+    [
+      "the merge commit",
+      checkout("${{ github.event.pull_request.merge_commit_sha }}", "pull_request_target"),
+    ],
+    [
+      "a run step's own fetch",
+      workflow("ubuntu-latest", "", "issue_comment").replace("echo hi", "gh pr checkout 1"),
+    ],
+  ])("a refused trigger fails rule 5 with %s", (_case, text) => {
+    expect(rules(text)).toEqual(["5"])
+  })
+
+  test("the refusal names the trigger and the list's file, where a new one is added", () => {
+    expect(runnerProblems("x.yml", workflow("ubuntu-latest", "", "[push, watch]"))).toEqual([
+      "x.yml: rule 5, watch is not in TRIGGERS, packages/scripts/src/workflow-runners.ts",
+    ])
+  })
+
+  test.each(ACCEPTED)("a %s workflow may call a file and check out a head", (on) => {
     expect(runnerProblems("x.yml", calls("./.github/workflows/callee.yml", on))).toEqual([])
+    expect(runnerProblems("x.yml", checkout(HEAD, on))).toEqual([])
   })
 
   test("a job that names a runner beside the workflow it calls is still held to a hosted one", () => {
@@ -84,14 +160,12 @@ describe("runnerProblems", () => {
     expect(rules(workflow("{ labels: [ubuntu-latest] }"))).toEqual(["4"])
   })
 
-  test("pull_request_target or workflow_run checking out the PR's head fails rule 5", () => {
-    const checkout =
-      "    steps:\n      - uses: actions/checkout@v5\n        with:\n          ref: ${{ github.event.pull_request.head.sha }}\n"
-    const text = (on: string) =>
-      `on: ${on}\njobs:\n  build:\n    runs-on: ubuntu-latest\n${checkout}`
-    expect(rules(text("pull_request_target"))).toEqual(["5"])
-    expect(rules(text("[workflow_run]"))).toEqual(["5"])
-    expect(runnerProblems("x.yml", text("pull_request"))).toEqual([])
+  test.each([
+    ["no on:", workflow("ubuntu-latest").replace("on: push\n", "")],
+    ["an empty on:", workflow("ubuntu-latest", "", "")],
+    ["two documents", `${workflow("self-hosted")}---\n${workflow("self-hosted")}`],
+  ])("a file with %s fails rule 5, since no trigger can be read in it", (_case, text) => {
+    expect(rules(text)).toEqual(["5"])
   })
 
   test("a file that does not parse is a problem, so the guard fails closed", () => {

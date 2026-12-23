@@ -21,12 +21,14 @@ import {
   GH_TIMEOUT_MS,
   KEYRING_LOCKED,
 } from "../../../../../packages/scripts/src/gh-read"
+import { cycle as flowCycle, readProcs } from "../../../../../packages/scripts/src/ops-flow/flow"
 import {
   autoEnd,
   BEATS,
   type Context,
   cronMatches,
   cycle,
+  flowBeat,
   GH_OFFLINE,
   ghAuth,
   leadOf,
@@ -204,6 +206,110 @@ describe("roll gate", () => {
     await beat("roll-gate").run(ctx)
     expect(await Bun.file(join(ops, "dashboard", "roll-now")).exists()).toBe(false)
     expect(sent).toEqual([])
+  })
+})
+
+// A run-slot holder over 15 minutes alerts both leads from ops-tick's own flow beat, while jobs.opsFlow is on.
+describe("flow beat", () => {
+  const holder = (ops: string, since: string) => {
+    mkdirSync(join(ops, "run-slot"), { recursive: true })
+    writeFileSync(join(ops, "run-slot.holder"), `tester-deft-heron ${process.pid} ${since}\n`)
+  }
+  const outbox = (ops: string): string[] =>
+    existsSync(join(ops, "outbox", "ops-flow.jsonl"))
+      ? readFileSync(join(ops, "outbox", "ops-flow.jsonl"), "utf8")
+          .split("\n")
+          .filter(Boolean)
+      : []
+  const on = (ops: string) => storeWith(join(ops, ".."), {}, { "jobs.opsFlow": { enabled: true } })
+
+  test("it reads the process table asynchronously, and lists this process", async () => {
+    const procs = readProcs()
+    expect(procs).toBeInstanceOf(Promise)
+    expect((await procs).some((proc) => proc.pid === process.pid)).toBe(true)
+  })
+
+  test("is a beat of ops-tick, every minute", () => {
+    const flow = BEATS.find((b) => b.name === "flow")!
+    expect(flow.cron).toBe("* * * * *")
+  })
+
+  test("raises nothing while jobs.opsFlow is off, which a fresh store reads as", async () => {
+    const ops = scratch()
+    holder(ops, new Date(at(13, 0).getTime() - 20 * 60_000).toISOString())
+    await flowBeat(fake(ops, at(13, 0)).ctx)
+    expect(outbox(ops)).toEqual([])
+  })
+
+  test("alerts both leads once for a hold over 15 minutes while it is on, in the outbox file the old job wrote", async () => {
+    const ops = scratch()
+    on(ops)
+    holder(ops, new Date(at(13, 0).getTime() - 20 * 60_000).toISOString())
+    await flowBeat(fake(ops, at(13, 0)).ctx)
+    expect(outbox(ops)).toHaveLength(2)
+    await flowBeat(fake(ops, at(13, 1)).ctx)
+    expect(outbox(ops)).toHaveLength(2)
+    const log = readFileSync(join(ops, "flow", "launchd.log"), "utf8")
+      .trim()
+      .split("\n")
+    expect(log).toEqual([`${at(13, 0).toISOString()} ok, 2 queued`])
+  })
+
+  test("a process table that cannot be read still writes the heartbeat, failing with the reason, and logs it", async () => {
+    const ops = scratch()
+    on(ops)
+    const path = process.env.PATH
+    process.env.PATH = join(ops, "no-bin")
+    try {
+      await expect(flowBeat(fake(ops, at(13, 0)).ctx)).rejects.toThrow(/^ops-flow: /)
+    } finally {
+      process.env.PATH = path
+    }
+    const beat = JSON.parse(readFileSync(join(ops, "ops-flow.json"), "utf8"))
+    expect(beat.lastResult).not.toBe("ok")
+    expect(readFileSync(join(ops, "flow", "launchd.log"), "utf8")).toContain(beat.lastResult)
+  })
+
+  test("writes ops/ops-flow.json each run it is on, the heartbeat the board and the health beat read, and none while it is off", async () => {
+    const ops = scratch()
+    await flowBeat(fake(ops, at(13, 0)).ctx)
+    expect(existsSync(join(ops, "ops-flow.json"))).toBe(false)
+    on(ops)
+    await flowBeat(fake(ops, at(13, 1)).ctx)
+    const beat = JSON.parse(readFileSync(join(ops, "ops-flow.json"), "utf8"))
+    expect(beat).toMatchObject({
+      cycleSeconds: 60,
+      job: "ops-flow",
+      lastResult: "ok",
+      pid: process.pid,
+    })
+    expect(beat.lastBeatAt).toBe(at(13, 1).toISOString())
+  })
+
+  test("the old job and the beat never both alert one hold: they share flow/state.json", async () => {
+    const ops = scratch()
+    on(ops)
+    holder(ops, new Date(at(13, 0).getTime() - 20 * 60_000).toISOString())
+    const procs = [{ command: "bun run test", pid: process.pid }]
+    const whoOf = async (kind: string) => kind
+    await flowCycle({ data: join(ops, ".."), now: at(13, 0), procs, whoOf })
+    await flowBeat(fake(ops, at(13, 0)).ctx)
+    expect(outbox(ops)).toHaveLength(2)
+  })
+
+  test("the runner: a beat that never ends holds no other beat", async () => {
+    const ops = scratch()
+    const hung = new Promise<void>(() => {})
+    const quick: string[] = []
+    const beats = [
+      { cron: "* * * * *", name: "flow", run: () => hung, to: "x" },
+      { cron: "* * * * *", name: "quick", run: async () => void quick.push("done"), to: "x" },
+    ]
+    const state = runner({ log: () => {} })
+    const running = cycle(fake(ops, at(13, 0)).ctx, state, beats)
+    await running[1]
+    expect(quick).toEqual(["done"])
+    expect(state.running.has("flow")).toBe(true)
   })
 })
 

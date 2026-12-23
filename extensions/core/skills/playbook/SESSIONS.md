@@ -34,6 +34,7 @@ Sessions run in bypass-permissions mode, yet some commands still prompt (`rm`, a
    and before you act on a refusal: it holds the capacity gate, the launch line with its model and effort, the resume, `--account`, `--backend glm`, `--backend local`, `--runtime herdr` with `spawn.sh restore`, `--check`, `--sandbox`, and the role and settings every launch carries.
    Before a building worker's start, its lead makes its worktree, `<main checkout>/.claude/worktrees/<branch>` on a new branch from `origin/canary`, gives it an `.env` by the `dev` skill's Start, a no-stack chore's included, and starts the worker with `--in` that worktree.
    A worker's brief carries one `Class:` line, `opus`, `sonnet`, `haiku` or `local`, picked by brief-rush's model rule (`scripts/briefs/brief-rush.md`); spawn.sh sets the model and effort from it and refuses a brief without one.
+   A session that tests a model takes it at its start, by `--model`, never by `/model`, which writes the user's settings file and so changes the default of every later session on the machine.
    spawn.sh refuses a building worker whose folder is the main checkout, or any folder under its `.claude/worktrees/` with no `.env`, another repo's clone included, and its refusal prints the commands that make both;
    a worker on another repo's clone starts `--in` a Playground worktree beside the clone ([SPAWN.md](SPAWN.md#modes)), and a worker that only reads starts with `--reads-only` wherever it is.
    Done when the worktree is on its branch and holds an `.env`.
@@ -51,6 +52,7 @@ Sessions run in bypass-permissions mode, yet some commands still prompt (`rm`, a
    apart from the one at a worker's end (LIFECYCLE.md), which prompts once, the **signal** rule, a literal absolute path for `gh --body-file`, since `no-playground-leak` and `no-release-comment` each refuse a path built from a shell variable (`brief-rush.md` holds the three-call body edit), a scratch script written through the Write tool and run as `bun <path>` (new-worker.md says why),
    that a worker starts its fixture stack outside run-slot, only while it takes shots, since a command that never exits would hold a slot until it is stopped (**slots**), that a multi-stack ask (a bisect, an A/B) builds one stack at a time, and the **writing** rule: load writing-for-agents with the Skill tool before writing any agent-facing doc, a handoff included.
    A worker's brief has it read `~/.playground/handoffs/new-worker.md`'s Standing lines, which hold a worker's standing rules, so the brief adds only its item's own steps and rules.
+   When a session reports a guard's refusal, tell every worker on the same task before anyone runs the same thing again, and tell the dispatcher at once when the guard is not one of ours.
    A premise in a brief or a plan about how a tool behaves (the folder a script starts a session in, what a flag or a hook does) cites the file:line it was read at plus the line quoted, such as `scripts/spawn.sh:13`, "its own workspace, this checkout or --in's folder", so a reader can grep for the quote once the file moves, or else its file:line at a named sha,
    and the lead's plan review sends back a premise with neither, since a folded change once rested on an unread premise about where `spawn.sh resume` runs and cost a round.
    A worker's brief says that any change under `web/next/`, a docs `.mdx` included, gets its tester's drive, posted as a `## TesterBot · PASS at <sha7>` comment, and that a visible one also gets the owner's card, by `.agents/shipping.md`.
@@ -62,7 +64,10 @@ Sessions run in bypass-permissions mode, yet some commands still prompt (`rm`, a
    such as xargs' `-I`, `-J` and `--replace`, whose replace string can stand for the program's own word, and `--process-slot-var`, which sets a variable such as `PATH` in the program's environment, since one PR's round 1 found two such bypasses its new reader had opened.
    A guard's brief tells its worker that it, and every harness it starts, tests each form only as data, through the hook's own `check()` or test entry point, and runs no recursive-delete form at all, since a form can name a path outside HOME, so pointing HOME at a scratch folder contains nothing.
    A guard's false positive that has a working form takes the docs path first: name the working form once, in the skill that hits it.
+   A working form is one the refusal's own message names.
+   A refused command moved into a file, another tool or another session is the same command, unless that message names the move.
    A loosening goes ahead only when no working form exists or the refusal recurs.
+   Before you build a loosening, replay a rough version of it over the real calls (`bun run hooks:differential replay`, on a scratch branch that is never merged) and put the count of newly allowed calls in the plan and the brief; when the count is 0 and a working form exists, fix only the refusal's message or the skill line.
    A loosening's plan and brief name the one class of forms it lets run, and every other form keeps canary's verdict, as the refused-forms harness (`tests/scripts/hooks/refused-forms/`) checks row by row.
    By round 3 on that guard, or at its reviewer's ask for a scope ruling, the lead narrows the PR to that list or moves the protection to a layer that parses no shell, since a guard asked to stop every form never closes: on 1 Nov one ran 16 rounds over 299 minutes, each finding one more shell form, then shipped refusing read-only awk.
    Every new guard or gate states its shape in its plan before round 1: an allow list or a list of refused forms, that it fails closed, and which roles pass (for a command one role alone runs, an allow list of its subcommands checked against the launching process's role, as `launchAbove` in `packages/scripts/src/ship/yard.ts` reads it);
@@ -278,9 +283,13 @@ It reads its stuck alerts first (ops-stuck-alert.jsonl, where a session's own ho
 
 ```bash
 playground alerts-wait <your name>
+playground alerts-wait <your name> --quiet '<pattern>'
 ```
 
 Its line leads with its queue's `[ops-<job>]` tag, as the relay's copy does.
+A manager that wants fewer wake-ups adds `--quiet <pattern>` and writes no loop of its own: a matching line goes to the batch log in the data folder and the wait goes on,
+and a line the code's must-wake list names (a message or an Inbox answer from the owner, a due or late ship, a stuck or failed session, a memory brake held past its limit, a peer, job or runner down, a failed user timer, an unreadable heartbeat, timer list or roster) always returns,
+since `--quiet` refuses a pattern that matches one.
 Run it with Bash `run_in_background`; when it exits it has printed one line: start it again at once, then act on the line, a stuck session's alert, a job's line such as a heads-up, or a late sweep's, whose line Ops answers by running its sweep or resuming the relay, and the dispatcher by resolving the stop, posting to the owner's Inbox only if it cannot.
 A waiter started after time down skips the alerts queued over 5 minutes before it began and names how many, since the relay sends each, a line copied from the other machine counted from its `relayedAt`, its arrival, so one sent while the link was down still prints;
 while none runs, each alert also goes to Ops to send on, which is fast only while Ops' own waiter runs, so each line to Ops names Ops' restart while it does not.
@@ -322,9 +331,11 @@ Done when the session's state record reads `working` with `at` after the resume,
 A worker on another machine ends by its lead's `spawn.sh close <name>` here once it reports its merge ([SPAWN.md](SPAWN.md#a-worker-on-a-peer)).
 A finished worker, reviewer or tester ends automatically (`scripts/ops/optimizer/auto_end.ts`), so a lead ends one by hand only on a `Not ended` line, and reassigns or ends a worker on a `Kept` line:
 
-- `pr:merge` and the train's land end the merged PR's sessions by their roster `pr`, right after the merge; a worker `assign` gave a next task holds no `pr` of it, a checker whose worker's row names another PR is left to the sweep, which ends it once its own PRs are all merged or closed, and a session with another of its PRs open, its roster `prs` list's among them, stays, as the sweep holds it.
+- `pr:merge` and the train's land end the merged PR's sessions by their roster `pr`, right after the merge; a worker `assign` gave a next task holds no `pr` of it, a worker whose row's `branch` is another, existing branch with no merged PR stays,
+  a checker whose worker's row names another PR is left to the sweep, which ends it once its own PRs are all merged or closed, and a session with another of its PRs open, its roster `prs` list's among them, stays, as the sweep holds it.
 - ops-tick's auto-end beat, every 5 minutes, ends a checker whose own PRs are all merged or closed, whatever its worker holds, or whose worker is gone with no live worker serving one of its open PRs (the rule in full: `scripts/ops/README.md`'s `optimizer/` entry),
-  a worker whose PRs are all merged or closed and whose PR that closed last merged, an issue's URL among them never counting, while one whose last closed unmerged is kept as `worker-pr-closed` and its lead asked to reassign or end it,
+  a worker whose PRs are all merged or closed and whose PR that closed last merged, an issue's URL among them never counting, unless its row's `branch` is another, existing branch with no merged PR,
+  while one whose last closed unmerged is kept as `worker-pr-closed` and its lead asked to reassign or end it,
   as is one whose last merged while the data folder's `ops/capacity.jsonl` holds a worker start spawn.sh refused in the last 15 minutes, for 30 minutes after that merge at most, so the next lane finds it live,
   and a reviewer idle 30+ minutes whose every head carries its verdict.
   A session's PRs are its roster `pr` and `prs` list, its open branch PRs, its worker's, and every PR its own or its worker's transcript links, so one still open keeps it; a checker's merged-or-closed end reads its own alone, never its worker's.

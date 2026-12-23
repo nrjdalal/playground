@@ -1,4 +1,4 @@
-import { lstat, readdir } from "node:fs/promises"
+import { lstat, readdir, realpath } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
 
 import {
@@ -47,6 +47,7 @@ export type Run = (argv: string[]) => Promise<{ code: number; out: string }>
 export type Places = {
   home: string
   homes: string[]
+  osRoots?: string[]
   rootOnly?: string[]
   run: Run
   system?: string[]
@@ -63,6 +64,9 @@ export const ROOT_FOLDERS: string[] = [
     ...Object.values(ROOT_STEPS).flatMap((step) => step.adds.map((path) => dirname(path))),
   ]),
 ].sort()
+
+// The folders a systemd .wants link may resolve into for the OS to have made it, as Ubuntu's snap presets link into /etc/xdg/systemd/user.
+export const OS_ROOTS: string[] = ["/etc", "/usr"]
 
 // The watched folders root-only by design: polkit's rules folder is root:polkitd 0750, where the install leaves every other root-step folder 0755, so only these read as known when the user cannot list them.
 export const ROOT_ONLY: string[] = [dirname(PEER_RULE)]
@@ -214,6 +218,48 @@ const dockerItems = async (run: Run): Promise<string[] | null> => {
 
 export const DOCKER_UNREAD = "docker images and containers"
 
+const inside = (path: string, home: string) => path === home || path.startsWith(`${home}/`)
+
+// Whether the OS made a link in a .wants folder: it resolves into an OS root; a dangling link or one elsewhere is not.
+const osLink = async (path: string, roots: string[]): Promise<boolean> =>
+  (await lstat(path).catch(() => null))?.isSymbolicLink() === true &&
+  (await realpath(path).then(
+    (real) => roots.some((root) => inside(real, root)),
+    () => false,
+  ))
+
+// Whether a path is a folder itself, not a file or a link to one.
+const isFolder = async (path: string): Promise<boolean> =>
+  (await lstat(path).catch(() => null))?.isDirectory() === true
+
+// Whether a systemd or user folder holds nothing but user and .wants folders, which add no entry of their own, since each .wants entry is judged apart.
+async function bare(path: string, systemd: string): Promise<boolean> {
+  const user = join(systemd, "user")
+  if ((path !== systemd && path !== user) || !(await isFolder(path))) return false
+  const entries = await listed(path)
+  if (entries === "unreadable") return false
+  for (const entry of entries) {
+    const wants = path === user && basename(entry).endsWith(".wants")
+    if (!(wants ? await isFolder(entry) : await bare(entry, systemd))) return false
+  }
+  return true
+}
+
+// The paths one listed entry adds to what the check sees: under ~/.config/systemd none for a folder that holds only .wants folders, and for a .wants folder in user the entries that are not an OS link; the entry itself otherwise.
+async function seenOf(path: string, home: string, roots: string[]): Promise<string[]> {
+  const systemd = join(home, ".config", "systemd")
+  if (!inside(path, systemd)) return [path]
+  const wants = dirname(path) === join(systemd, "user") && basename(path).endsWith(".wants")
+  if (wants && (await isFolder(path))) {
+    const entries = await listed(path)
+    if (entries === "unreadable") return [path]
+    const kept: string[] = []
+    for (const entry of entries) if (!(await osLink(entry, roots))) kept.push(entry)
+    return kept
+  }
+  return (await bare(path, systemd)) ? [] : [path]
+}
+
 // What the watched places hold now, each root-only place the user cannot read (known, with its reason), and each place the check should read but cannot.
 export async function snapshot(
   places: Places,
@@ -222,12 +268,15 @@ export async function snapshot(
   const known: string[] = []
   const unreadable: string[] = []
   const rootOnly = new Set(places.rootOnly ?? ROOT_ONLY)
+  const roots = await Promise.all(
+    (places.osRoots ?? OS_ROOTS).map((root) => realpath(root).catch(() => root)),
+  )
   for (const folder of watchedFolders(places.home, places.system)) {
     const entries = await listed(folder)
     if (entries === "unreadable") {
       if (rootOnly.has(folder)) known.push(folder)
       else unreadable.push(folder)
-    } else seen.push(...entries)
+    } else for (const entry of entries) seen.push(...(await seenOf(entry, places.home, roots)))
   }
   const docker = await dockerItems(places.run)
   if (docker === null) unreadable.push(DOCKER_UNREAD)
@@ -235,26 +284,100 @@ export async function snapshot(
   return { seen: [...new Set(seen)].sort(), known: known.sort(), unreadable }
 }
 
-const inside = (path: string, home: string) => path === home || path.startsWith(`${home}/`)
-
 // Why a known root-only place is not listed: the check runs as the user and no root helper exists on this machine to read it, so its listing is skipped, not a loss.
 const ROOT_ONLY_REASON = "no root helper on this machine, so its listing is skipped"
 
-// Pure: one line per finding: a new path no entry holds, misplaced outside the factory's homes and unrecorded inside them (a docker item has no place, so it is unrecorded); a recorded path that is gone; each root-only place the user cannot read, named as known with its reason, and a recorded path in one, which is then not named again; and each place or path the check should read but cannot, which is neither gone nor new, so it is named every run and never hides a loss.
+// The commands that only read a path, so none of them explains a loss.
+const READERS = new Set([
+  "cat",
+  "diff",
+  "file",
+  "grep",
+  "head",
+  "less",
+  "ls",
+  "readlink",
+  "realpath",
+  "sha256sum",
+  "stat",
+  "tail",
+  "test",
+])
+
+// A command that ran, as sudo and pkexec log it; one they refused opens with why, so it matches neither.
+const RAN = [
+  ["pkexec", /^\S+: Executing command .*?\[COMMAND=(.*)\]$/],
+  ["sudo", /^\S+ : (?:[A-Z]+=[^;]* ; )+COMMAND=(.*)$/],
+] as const
+
+type RootCommand = { at: string; command: string }
+
+// Pure: the pkexec and sudo commands in journalctl's JSON lines, oldest first, each on one line with its time.
+const rootCommands = (journal: string): RootCommand[] =>
+  journal.split("\n").flatMap((line) => {
+    try {
+      const { MESSAGE, __REALTIME_TIMESTAMP } = JSON.parse(line)
+      // journalctl writes a message that is not text as bytes, and one too long as null
+      if (typeof MESSAGE !== "string") return []
+      const at = new Date(Number(__REALTIME_TIMESTAMP) / 1000).toISOString()
+      const said = MESSAGE.replace(/\s+/g, " ").trim()
+      return RAN.flatMap(([by, shape]) => {
+        const command = shape.exec(said)?.[1]
+        if (!command || READERS.has(basename(command.split(" ")[0]!))) return []
+        return [{ at: at.replace(/\.\d+Z$/, "Z"), command: `${by} ${command}` }]
+      })
+    } catch {
+      return []
+    }
+  })
+
+// For each gone path outside home, the last root command since it was recorded that names it, from this machine's journal; none on a machine with no journalctl, or one the user may not read.
+async function rootMoves(gone: Entry[], { home, run }: Places): Promise<Map<string, RootCommand>> {
+  const entries = gone.filter(({ path }) => path.startsWith("/") && !inside(path, home))
+  if (!entries.length) return new Map()
+  const since = Math.min(...entries.map(({ added }) => Math.floor(Date.parse(added) / 1000)))
+  const { out } = await run([
+    "journalctl",
+    "--no-pager",
+    "--output=json",
+    "--output-fields=MESSAGE",
+    `--since=@${since}`,
+    "SYSLOG_IDENTIFIER=pkexec",
+    "SYSLOG_IDENTIFIER=sudo",
+  ]).catch(() => ({ out: "" }))
+  const commands = rootCommands(out)
+  return new Map(
+    entries.flatMap(({ added, path }) => {
+      const last = commands.findLast(
+        ({ at, command }) =>
+          Date.parse(at) >= Date.parse(added) &&
+          command.split(/[\s"'`=;,()<>|&]+/).some((word) => plain(word) === path),
+      )
+      return last ? [[path, last] as const] : []
+    }),
+  )
+}
+
+// Pure: one line per finding: a new path no entry holds, misplaced outside the factory's homes and unrecorded inside them (a docker item has no place, so it is unrecorded); a recorded path that is gone, with the root command that last named it (rootMoves) when there is one; each root-only place the user cannot read, named as known with its reason, and a recorded path in one, which is then not named again; and each place or path the check should read but cannot, which is neither gone nor new, so it is named every run and never hides a loss.
 export function findings(
   record: MachineRecord,
   now: { seen: string[]; known: string[]; unreadable: string[] },
   stat: Map<string, "gone" | "here" | "unreadable">,
   homes: string[],
+  moves: Map<string, RootCommand> = new Map(),
 ): string[] {
   const held = new Set(record.entries.map((entry) => entry.path))
   const before = new Set(record.baseline)
   const knownPaths = new Set(record.known.map((known) => known.path))
   const lines: string[] = []
+  const named = (path: string) => held.has(path) || before.has(path) || knownPaths.has(path)
   for (const path of now.seen) {
-    if (held.has(path) || before.has(path) || knownPaths.has(path)) continue
+    // a .wants folder the record names already covers its entries
+    if (named(path) || (dirname(path).endsWith(".wants") && named(dirname(path)))) continue
     // Finder writes .DS_Store in any folder it opens, so it is never the factory's
     if (basename(path) === ".DS_Store") continue
+    // agent-desktop keeps its state in .agent-desktop and zsh rewrites its completion cache under a new suffix, so neither is the factory's
+    if (/^\.(agent-desktop$|zcompdump)/.test(basename(path))) continue
     // Claude Code writes its config through a temp file it renames over it, so one a stopped write left behind is never the factory's
     if (/^\.claude\.json\.tmp\.\d+\.[0-9a-f]+$/.test(basename(path))) continue
     const placed = path.startsWith("/") && !homes.some((home) => inside(path, home))
@@ -262,7 +385,11 @@ export function findings(
   }
   for (const entry of record.entries) {
     const state = stat.get(entry.path)
-    if (state === "gone") lines.push(`gone: ${entry.path}`)
+    const move = moves.get(entry.path)
+    if (state === "gone")
+      lines.push(
+        `gone: ${entry.path}${move ? `, last named by ${move.command} at ${move.at}` : ""}`,
+      )
   }
   for (const path of now.known) lines.push(`root-only: ${path}, ${ROOT_ONLY_REASON}`)
   const unread = [
@@ -303,7 +430,9 @@ export async function check(data: string, places: Places): Promise<string[]> {
   const record = await readRecord(data)
   const now = await snapshot(places)
   const known = now.known.filter((folder) => record.entries.some((e) => dirname(e.path) === folder))
-  return findings(record, { ...now, known }, await states(record, now), places.homes)
+  const stat = await states(record, now)
+  const gone = record.entries.filter(({ path }) => stat.get(path) === "gone")
+  return findings(record, { ...now, known }, stat, places.homes, await rootMoves(gone, places))
 }
 
 // The peer install's staging folder in the ssh user's home (api/hono/src/lib/system/peer-root.ts's PEER_STAGE), as a ~/ path the peer's own add reads under its home.

@@ -8,6 +8,8 @@ import {
 import { roleOfName } from "@packages/config/kinds"
 import { hideSecrets } from "@packages/settings"
 
+import { shownWords } from "../../../../api/hono/src/lib/dashboard/approved-words"
+import { mergedBy } from "../pr-merge/preview"
 import { type Kind, type PublicList, patterns, type Repos } from "../trace-count/kinds"
 
 // An open Inbox item as `ask open --json` prints it, the fields a card on WhatsApp reads.
@@ -19,6 +21,8 @@ export type Card = {
     dismissedAt?: string
     snoozedUntil?: string
   } | null
+  // when it was posted, which updatedAt equals until its poster changes it
+  createdAt?: string
   from: string
   id: string
   kind: "decision" | "draft" | "update"
@@ -49,9 +53,15 @@ export type Sent = {
   id: string
   // set once the settled card's text has its ✅
   marked?: true
+  // the message ids of its older copies, text and poll, so an answer to one says that a newer copy went
+  past?: string[]
   // the card's poll, when one went: its message id and its secret in base64, so the owner's vote reads back as a row
   poll?: { id: string; secret: string }
   rows: { go: boolean; label: string }[]
+  // the version that went (shownWords), which each answer names; none on a card sent before ops-wa kept it
+  shown?: string
+  // set once an answer found the card changed, so the next pass sends its newest text once
+  stale?: true
   // a multiSelect poll's newest vote, by its rows and when it came, which answers the card once no newer vote comes for VOTE_SETTLE_MS
   ticked?: { at: number; rows: number[] }
   // its text's message id, which the ✅ goes on once it settles
@@ -166,6 +176,7 @@ export function cardOf(
   poll: ReturnType<typeof pollOf>
   replies: string
   rows: Sent["rows"]
+  shown: string
   text: string
   ticking?: true
 } {
@@ -195,6 +206,7 @@ export function cardOf(
     poll,
     replies: said(answers.join("\n")),
     rows,
+    shown: shownWords(card),
     text: said(lines.filter(Boolean).join("\n")),
   }
 }
@@ -247,6 +259,54 @@ export const yesNoOf = (text: string, rows: Sent["rows"]): number | undefined =>
   return rows.findIndex((row) => row.go === (word === "yes"))
 }
 
+// Pure: the pull request a typed `<number> lgtm` names, the line's only words; undefined for any other words.
+export const lgtmOf = (text: string): number | undefined => {
+  const number = /^#?([1-9]\d{0,8})\s+lgtm[.!]?$/i.exec(text.trim())?.[1]
+  return number ? Number(number) : undefined
+}
+
+// Pure: the row a typed lgtm approves: the one for that pull request alone, on the one open preview card that names its number, a card whose every go row reads `Merge #<n> as shown` (pr-merge's README, The preview card). Another card with the number, on any repo, makes it a guess, so it gives none, as a card from another session than the dispatcher or outside the factory's scope does.
+export function lgtmRow(
+  open: Card[],
+  n: number,
+): { card: Card; repo: string; row: number; rows: Sent["rows"] } | undefined {
+  const named = open.flatMap((card) => {
+    if (card.kind !== "decision") return []
+    const rows = choicesOf(card.preview as ChoicePreview)?.rows ?? []
+    const merges = rows.filter((row) => row.go).map((row) => mergedBy(row.label.trim()))
+    if (merges.length === 0 || merges.some((numbers) => numbers.length === 0)) return []
+    const links = (card.preview.text ?? "").matchAll(
+      /https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/gi,
+    )
+    const repos = new Set(
+      [...links].filter((link) => Number(link[2]) === n).map((link) => link[1]!.toLowerCase()),
+    )
+    if (repos.size === 0 && !merges.some((numbers) => numbers.includes(n))) return []
+    const alone = merges.flatMap((numbers, i) =>
+      numbers.length === 1 && numbers[0] === n ? [i] : [],
+    )
+    return [{ alone, card, repos: [...repos], rows }]
+  })
+  const [hit] = named
+  if (!hit || named.length > 1 || hit.repos.length !== 1 || hit.alone.length !== 1) return undefined
+  const { card, rows } = hit
+  if (roleOfName(card.from) !== "dispatcher" || !factoryAsk(card)) return undefined
+  return { card, repo: hit.repos[0]!, row: hit.alone[0]!, rows }
+}
+
+// Pure: the line a typed lgtm gets back, naming what it approved, the repo redacted; a yes that names no version (a card ops-wa never sent) on a card changed since its post says that it does not count for the merge.
+export const lgtmLine = (
+  card: Card,
+  repo: string,
+  n: number,
+  { shown, terms }: { shown: string | undefined; terms: Terms | undefined },
+): string => {
+  const pr = terms ? redact(`${repo}#${n}`, terms) : `#${n}`
+  return shown !== undefined || card.updatedAt === card.createdAt
+    ? `approved ${pr} on ${tag(card.ref)}.`
+    : `your yes to ${pr} is recorded on ${tag(card.ref)}, but that card changed after it was posted, so the merge does not count it: the card must be posted again.`
+}
+
 // The lines a reply gets back when it answers nothing, and when it answers.
 export const NO_ID =
   "that reply names no card, so it answers nothing: reply with the number and the card's id, as 1 #i12."
@@ -257,6 +317,8 @@ export const noRow = (ref: number, rows: number) =>
     ? `${tag(ref)} asks nothing, so this answers nothing.`
     : `${tag(ref)} has no choice like that, so this answers nothing: reply with 1 to ${rows} and its id.`
 export const answered = (ref: number, label: string) => `answered ${tag(ref)}: ${label}.`
+export const olderCopy = (ref: number) =>
+  `${tag(ref)} changed after this copy went out, so this answers nothing: while it still waits, answer its newest one, here or in the Inbox.`
 export const oneRow = (ref: number) =>
   `${tag(ref)} takes one choice, so this answers nothing: reply with one number and its id.`
 export const noneAlone = (ref: number, label: string) =>
