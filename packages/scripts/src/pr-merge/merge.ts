@@ -410,7 +410,7 @@ export async function factsOf(
   const { canary, conflicts, mergeTree } = await mergeOf(git, n, view.headRefOid, view.headRefName)
   const gateCode = await gateCodeOf(git, canary)
   const lost = await lostLines(git, `origin/${BASE}`, view.headRefOid, mergeTree)
-  const reverted = await revertedFiles(git, `origin/${BASE}`, view.headRefOid, mergeTree)
+  const reverted = await revertedFiles(git, `origin/${BASE}`, view.headRefOid)
   const template = await git(["show", `${view.headRefOid}:${PR_TEMPLATE}`])
   const placeholders = template.code === 0 ? templatePlaceholders(template.stdout) : []
   if (placeholders.length === 0)

@@ -33,7 +33,7 @@ export async function prePushRefusal(git: Run, stdin: string): Promise<string | 
       merges.code !== 0 || !merges.stdout.trim()
         ? []
         : await lostLines(git, canary, local, merged.tree)
-    const gate = keepsCanary(lost, await revertedFiles(git, canary, local, merged.tree))
+    const gate = keepsCanary(lost, await revertedFiles(git, canary, local))
     if (!gate.ok) return gate.detail
   }
   return null

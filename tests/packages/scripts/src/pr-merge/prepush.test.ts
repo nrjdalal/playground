@@ -20,7 +20,7 @@ afterAll(() => {
   for (const repo of repos) rmSync(repo, { force: true, recursive: true })
 })
 
-// A scratch clone: origin/canary adds a line to a.ts after the PR branched, and the PR merges it in; each git call the hook makes is recorded.
+// A scratch clone: origin/canary adds a line to a.ts after the PR branched, and the PR merges it in.
 function world() {
   const repo = mkdtempSync(join(tmpdir(), "prepush-"))
   repos.push(repo)
@@ -29,9 +29,7 @@ function world() {
     if (proc.exitCode !== 0) throw new Error(proc.stderr.toString())
     return proc.stdout.toString().trim()
   }
-  const calls: string[][] = []
   const run: Run = async (args) => {
-    calls.push(args)
     const proc = Bun.spawnSync(["git", "-C", repo, ...args], { env })
     return {
       code: proc.exitCode ?? 1,
@@ -57,7 +55,7 @@ function world() {
   git("update-ref", "refs/remotes/origin/canary", "canary")
   git("checkout", "--quiet", "pr")
   const stdin = (local: string, remote = ZERO) => `refs/heads/pr ${local} refs/heads/pr ${remote}\n`
-  return { calls, commit, git, run, stdin, write }
+  return { commit, git, run, stdin, write }
 }
 
 describe("prePushRefusal", () => {
@@ -138,6 +136,69 @@ describe("prePushRefusal", () => {
     const refusal = await prePushRefusal(w.run, w.stdin(head))
     expect(refusal).toContain(`new.ts (undoes ${second.slice(0, 7)})`)
     expect(refusal).not.toContain("a.ts (undoes")
+  })
+
+  // canary changes a.ts again after the commit the old tree lacks
+  const changedTwice = () => {
+    const w = world()
+    const first = w.git("rev-parse", "origin/canary")
+    w.git("checkout", "--quiet", "canary")
+    w.write("a.ts", "export const a = 1\nexport const b = 2\nexport const canaryAdded = 4\n")
+    const second = w.commit("canary: change it again")
+    w.git("update-ref", "refs/remotes/origin/canary", "canary")
+    w.git("checkout", "--quiet", "pr")
+    return { first, second, w }
+  }
+
+  test("a revert line for the oldest of two commits on a file does not cover the newer", async () => {
+    const { first, second, w } = changedTwice()
+    w.git("reset", "--quiet", "--soft", second)
+    const head = w.commit(`pr: squashed\n\nThis reverts commit ${first}.`)
+    const refusal = await prePushRefusal(w.run, w.stdin(head))
+    expect(refusal).toContain(`a.ts (undoes ${second.slice(0, 7)})`)
+    expect(refusal).not.toContain(`undoes ${first.slice(0, 7)}`)
+  })
+
+  test("a stale squash is still refused once canary changes the file elsewhere", async () => {
+    const w = world()
+    const lines = (top: string, bottom: string) =>
+      [
+        top,
+        ...Array.from({ length: 12 }, (_, n) => `export const line${n} = ${n}`),
+        bottom,
+        "",
+      ].join("\n")
+    const save = (top: string, bottom: string) => {
+      w.write("big.ts", lines(top, bottom))
+      return w.commit("canary: big.ts")
+    }
+    w.git("checkout", "--quiet", "canary")
+    save("// top", "// bottom")
+    w.git("checkout", "--quiet", "-b", "old")
+    w.git("checkout", "--quiet", "canary")
+    const first = save("// top, changed", "// bottom")
+    save("// top, changed", "// bottom, changed")
+    w.git("update-ref", "refs/remotes/origin/canary", "canary")
+    w.git("checkout", "--quiet", "old")
+    w.write("pr.ts", "export const pr = true\n")
+    w.commit("pr: its own file")
+    const head = squashOn(w, first)
+    expect(await prePushRefusal(w.run, w.stdin(head))).toContain(
+      `big.ts (undoes ${first.slice(0, 7)})`,
+    )
+  })
+
+  test("a move of a file a canary commit added passes", async () => {
+    const w = world()
+    w.git("checkout", "--quiet", "canary")
+    w.write("new.ts", "export const added = true\n")
+    w.commit("canary: a new file")
+    w.git("update-ref", "refs/remotes/origin/canary", "canary")
+    w.git("checkout", "--quiet", "pr")
+    w.git("merge", "--quiet", "--no-edit", "origin/canary")
+    w.git("mv", "new.ts", "moved.ts")
+    const head = w.commit("pr: move it")
+    expect(await prePushRefusal(w.run, w.stdin(head))).toBeNull()
   })
 
   test("a revert that names its commit in git revert's own line passes", async () => {

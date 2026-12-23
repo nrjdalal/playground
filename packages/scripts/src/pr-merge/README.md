@@ -64,10 +64,10 @@ Every verdict is read from the comments of the account that owns the PR's repo, 
 suite.sh's `audit` fails only on an advisory the head adds over its merge base with `canary`.
 It also refuses a head holding a merge of `canary` that dropped a line its `canary` side added, in a file git merges without a conflict, which git's own merge of its two parents (`git merge-tree --write-tree`) keeps, `canary` still holds and the squash onto `canary` lacks (`keeps canary`, `lost.ts`), naming each file and merge:
 a merge with `-s ours` leaves exactly that while `canary` reads as merged in.
-It refuses a squash that writes a file back to the form `canary` held before one of its last 50 commits, or deletes a file one of them added (`revertedFiles`, `lost.ts`), naming each file and commit: an old tree committed on a newer `canary` leaves that with no merge to read.
-Take each file from a pinned sha (`git rev-parse origin/canary`), or rebase your own change onto it.
+It refuses a PR whose own change (merge base to head) writes a file back to the form `canary` held before one of the last 50 commits, or deletes a file one of them added without keeping it at another path (`revertedFiles`, `lost.ts`), naming each file and commit: an old tree committed on a newer `canary` leaves that with no merge to read.
+To clear it, take each file from a pinned sha (`git rev-parse origin/canary`), or rebase your own change onto it.
 A revert you mean passes with git revert's own line, `This reverts commit <sha>.`, in a commit message of the range.
-A file the squash writes back only in part, with an edit of its own in it, passes, and so does a squash onto an older `canary`, whose lines git's squash keeps.
+A file written back only in part, with an edit of its own in it, passes, and so does a squash onto an older `canary`, whose lines git's squash keeps.
 A read it cannot finish refuses too.
 lefthook's pre-push script `keeps-canary` (`.lefthook/pre-push/keeps-canary.sh`, which runs `prepush.ts`) runs the same checks before the push lands, a review round sooner: it reads the squash onto `origin/canary` as fetched with `revertedFiles`, and with `lostLines` when the range holds a merge, and refuses in this gate's words, from local git alone, while a head that conflicts with `canary` passes it, since this gate names the conflict.
 A blank line, a move (its text added elsewhere in the merge's diff) and a rewrite (a line its hunk adds is 80% alike) pass.
