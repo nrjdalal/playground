@@ -60,6 +60,68 @@ describe("homeOf while a restore runs", () => {
   })
 })
 
+describe("the home on the tunnel's address", () => {
+  const at = { boardRead: true, checksFailed: false, far: true, live: "Live" } as const
+
+  test("says the dispatcher is not running with no check read, after the board, the feed and a restore", () => {
+    expect(homeOf({ ...at, view: "frame" })).toBe("far")
+    expect(homeOf({ ...at, boardRead: false, view: "frame" })).toBe("frame")
+    expect(homeOf({ ...at, live: "Reconnecting", view: "frame" })).toBe("reconnecting")
+    expect(homeOf({ ...at, restoring: true, view: "frame" })).toBe("restoring")
+  })
+
+  test("says where to start it, naming no kind of machine", () => {
+    expect(noChat("Live", "Boss", false, true)).toEqual({
+      title: "Boss is not running",
+      why: "Start it on the Dashboard's own machine. Boss's chat opens here once it is running.",
+    })
+  })
+
+  // A static render runs no request and knows no address, so the wiring is read from the source
+  const web = join(import.meta.dir, "../../../../../../web/next/src/components")
+  const read = (file: string) => Bun.file(join(web, file)).text()
+
+  test("the page is told of the address and draws its words there", async () => {
+    const view = await read("dashboard/dashboard-view.tsx")
+    expect(view).toMatch(/homeOf\(\{[^}]*\bfar: config\.tunnel,/)
+    expect(view).toMatch(/noChat\([^)]*, config\.tunnel\)/)
+    expect(view).toMatch(
+      /home === "far"[^?]*\? \(\s*<NoChat title=\{empty\.title\} why=\{empty\.why\} \/>/,
+    )
+  })
+
+  test("no page asks for the checks there, nor Settings for the harness cards, which the API refuses", async () => {
+    const files = [...new Bun.Glob("**/*.tsx").scanSync(web)].toSorted()
+    const sources = await Promise.all(files.map(read))
+    const readers = files.flatMap((file, i) =>
+      file !== "first-run/checks.tsx" && /\bread(?:Live)?Checks\b/.test(sources[i]!)
+        ? [
+            {
+              asks: sources[i]!.match(/enabled: ([^,]*),\s+query(?:Fn: read|Key: LIVE)/)?.[1],
+              file,
+            },
+          ]
+        : [],
+    )
+    expect(readers).toEqual([
+      { asks: "allowed && !selected && !config.tunnel", file: "dashboard/dashboard-view.tsx" },
+      {
+        asks: "!config.tunnel && signedIn === false && refused !== LINK_ONLY",
+        file: "first-run/first-run.tsx",
+      },
+      { asks: "!config.tunnel", file: "settings/mac-checks.tsx" },
+      { asks: "!config.tunnel", file: "settings/templates.tsx" },
+    ])
+    expect(await read("settings/harness.tsx")).toMatch(
+      /enabled: !config\.tunnel,\s+queryFn: readHarnesses,/,
+    )
+  })
+
+  test("a link to Settings' Templates lands without the checks, which never settle there", async () => {
+    expect(await read("settings/templates.tsx")).toContain("(config.tunnel || !checks.isPending)")
+  })
+})
+
 describe("noChat", () => {
   test("while a restore runs it says the factory is coming back, never that the dispatcher is not running", () => {
     const copy = noChat("Live", "Boss", true)

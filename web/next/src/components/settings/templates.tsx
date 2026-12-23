@@ -39,6 +39,7 @@ import {
 } from "@/components/ui/select"
 import { toast } from "@/components/ui/toast"
 import { ACCOUNTS_QUERY_KEY, readAccounts } from "@/lib/accounts"
+import { config } from "@/lib/config"
 import { LIVE_CHECKS_QUERY_KEY } from "@/lib/onboard"
 import { EFFORT_LABELS, MODEL_LABELS } from "@/lib/session-setting"
 import {
@@ -100,10 +101,14 @@ export function Templates() {
   if (pending) shown.current = pending
   const section = React.useRef<HTMLElement>(null)
   const landed = React.useRef(false)
-  const checks = useQuery({ queryKey: LIVE_CHECKS_QUERY_KEY, queryFn: readLiveChecks })
-  const settled = !setting.isPending && !accounts.isPending && !checks.isPending
+  const checks = useQuery({
+    enabled: !config.tunnel,
+    queryKey: LIVE_CHECKS_QUERY_KEY,
+    queryFn: readLiveChecks,
+  })
+  const settled = !setting.isPending && !accounts.isPending && (config.tunnel || !checks.isPending)
 
-  // This Mac's checks and Accounts above draw from the same reads, so once all three settle the section stays where the scroll puts it.
+  // This Mac's checks and Accounts above draw from the same reads, so once all three settle the section stays where the scroll puts it; the tunnel's address reads no checks.
   React.useEffect(() => {
     if (!settled || landed.current) return
     landed.current = true

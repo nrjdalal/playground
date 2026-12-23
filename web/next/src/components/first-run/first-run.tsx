@@ -16,6 +16,17 @@ const GATE_POLL_MS = 2_000
 const NOT_KEPT =
   "You were signed in, but this browser did not keep the session. Allow cookies for this address, then try again."
 
+const FINISH_THERE =
+  "Finish the setup on the computer that runs Playground, with the tunnel off. Then turn the tunnel on and open this page again."
+
+// Pure: a refused sign-in in the pane's words: a link alone, else on the tunnel's address (far) where to finish first run, which the API's 403 says is not done, else the refusal's own.
+export const refusedAs = (body: unknown, status: number, far: boolean): string =>
+  linkOnly(body) ? LINK_ONLY : far && status === 403 ? FINISH_THERE : refusalOf(body, status)
+
+// Pure: which refusal shows in place of the checks: every one on the tunnel's address (far), where the API refuses the checks too, else no answer or a link alone.
+export const saysInstead = (refusal: string, far: boolean): string | undefined =>
+  far || refusal === NO_API || refusal === LINK_ONLY ? refusal : undefined
+
 // POST sign-in or finish: either sets the owner's session cookie, then the page loads again as the dashboard; else LINK_ONLY or the refusal's words.
 const signIn = async (route: "finish" | "sign-in"): Promise<string | undefined> => {
   const response = await fetch(`${ONBOARD_URL}/${route}`, {
@@ -25,7 +36,7 @@ const signIn = async (route: "finish" | "sign-in"): Promise<string | undefined> 
   if (!response) return NO_API
   if (!response.ok) {
     const body = await response.json().catch(() => null)
-    return linkOnly(body) ? LINK_ONLY : refusalOf(body, response.status)
+    return refusedAs(body, response.status, config.tunnel)
   }
   markTried(sessionStorage, Date.now())
   window.location.reload()
@@ -41,7 +52,7 @@ export function FirstRun({ gate }: { gate: "normal" | "setup" }) {
   const [finishing, setFinishing] = useState(false)
   const tried = useRef(false)
   const checks = useQuery({
-    enabled: signedIn === false && refused !== LINK_ONLY,
+    enabled: !config.tunnel && signedIn === false && refused !== LINK_ONLY,
     queryFn: readChecks,
     queryKey: ONBOARD_QUERY_KEY,
     retry: false,
@@ -61,7 +72,9 @@ export function FirstRun({ gate }: { gate: "normal" | "setup" }) {
   }, [up.data])
 
   useEffect(() => {
-    if (gate === "setup" || tried.current) return
+    // set once mounted, since the server's page does not know the address
+    if (gate === "setup") return setRefused(config.tunnel ? FINISH_THERE : undefined)
+    if (tried.current) return
     tried.current = true
     void (async () => {
       if (triedJustNow(sessionStorage, Date.now())) {
@@ -69,8 +82,9 @@ export function FirstRun({ gate }: { gate: "normal" | "setup" }) {
         return setSignedIn(false)
       }
       const refusal = await signIn("sign-in")
-      if (refusal === NO_API || refusal === LINK_ONLY) setRefused(refusal)
-      if (refusal) setSignedIn(false)
+      if (!refusal) return
+      setRefused(saysInstead(refusal, config.tunnel))
+      setSignedIn(false)
     })()
   }, [gate])
 
