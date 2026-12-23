@@ -1,5 +1,5 @@
 // The session a command runs under, so a background wait ends with the session that started it: a session runs its background task in a shell of its own, which can outlive it, so the command's own parent does not tell.
-import { ticksOf } from "../../../../api/hono/src/lib/sessions/proc-start"
+import { TICKS, ticksOf } from "../../../../api/hono/src/lib/sessions/proc-start"
 import { PS_ROWS, reapersOf, type Row, rowsOf } from "../orphan-reapers"
 import { alive } from "./probe"
 
@@ -34,7 +34,7 @@ const real = {
   start: startOf,
 }
 
-// Reads the session above this process once, and returns the check a wait makes each turn: whether it has ended, its pid gone or passed to a process with another start, or this process handed to a new parent.
+// Reads the session above this process once, and returns the check a wait makes each turn: whether it has ended, its pid gone or passed to a process with another start, or this process handed to a new parent; a start in the other form, as when one read of /proc fails and ps answers, counts as not read.
 export const sessionEnded = (io = real): (() => boolean) => {
   const parent = process.ppid
   const session = sessionAbove(io.rows(), process.pid, parent)
@@ -43,6 +43,6 @@ export const sessionEnded = (io = real): (() => boolean) => {
   return () => {
     if (process.ppid !== parent || !io.alive(session)) return true
     const start = began && io.start(session)
-    return start !== "" && start !== began
+    return start !== "" && TICKS.test(start) === TICKS.test(began) && start !== began
   }
 }

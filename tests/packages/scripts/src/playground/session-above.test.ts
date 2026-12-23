@@ -100,6 +100,17 @@ describe("whether that session has ended (PG-4194)", () => {
     expect(unread()).toBe(false)
   })
 
+  test("no when one read gives the other form, as where /proc fails once and ps answers", () => {
+    let start = "10"
+    const ended = sessionEnded(io({ start: () => start }))
+    start = "Mon Nov 16 07:02:17 2026"
+    expect(ended()).toBe(false)
+    start = "10"
+    expect(ended()).toBe(false)
+    start = "11"
+    expect(ended()).toBe(true)
+  })
+
   test("yes from the start for a wait already orphaned", () => {
     const rows = () => [{ command: "sh -c x", pid: process.ppid, ppid: 1 }]
     expect(sessionEnded(io({ rows }))()).toBe(true)

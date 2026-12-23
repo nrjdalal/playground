@@ -510,7 +510,7 @@ const alertsWaitFor = async ([name, ...flags]: string[]): Promise<number> => {
   const outbox = join(dataDir(), "ops", "outbox")
   const line = await alertsWait(name!, outbox, 1000, new Date(), quiet, sessionEnded())
   if (!line) {
-    console.error("playground: alerts-wait stops, since the session that started it has ended")
+    console.error("playground: alerts-wait stops, since no live session runs above it")
     return 3
   }
   console.log(line)

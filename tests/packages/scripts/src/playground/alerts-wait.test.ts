@@ -271,6 +271,7 @@ describe("playground alerts-wait (PG-2184)", () => {
     await Bun.write(join(drained, "cursor.json"), "{}")
     await Bun.write(join(drained, "ops-peer.jsonl"), sent("Ops sends it", "2026-10-26T05:00:00Z"))
     const waiting = alertsWait("w-worker", drained, 5, BEGAN)
+    await waitStarted(drained, "w-worker")
     expect(await within(waiting)).toBe("still waiting")
     appendFileSync(join(drained, "ops-peer.jsonl"), sent("new", "2026-10-26T05:41:00Z"))
     expect(await within(waiting)).toBe("[ops-peer] 2026-10-26T05:41:00Z lead: new")
