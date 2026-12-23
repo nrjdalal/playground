@@ -146,7 +146,7 @@ Ops ships 3 PRs to main at 10:00 pm UTC.
 > I need your yes before 10:00 pm UTC.
 ````
 
-Options: `Ship canary to main at 10:00 pm UTC`; Deny: `Hold the ship until tomorrow`.
+Options: `Ship canary to main at 10:00 pm UTC (Recommended)`; Deny: `Hold the ship until tomorrow`.
 
 ## Keep the skills learning
 
