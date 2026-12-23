@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 
+import { shownWords } from "../../../../../api/hono/src/lib/dashboard/approved-words"
 import {
   answerOf,
   type Card,
@@ -54,6 +55,7 @@ describe("which cards go to WhatsApp", () => {
 
   // door 2: an allowlist, so every other kind stays in the Inbox whatever its words
   test.each([
+    ["an accept decision", { preview: { scope: "factory", type: "accept", why: "scored 5" } }],
     ["a delete decision", { preview: { type: "delete", what: "/tmp/x", why: "old" } }],
     ["a secret ask", { preview: { key: "FAKE_KEY", type: "secret" } }],
     ["a reveal card", { preview: { type: "reveal", why: "to read it" } }],
@@ -197,14 +199,15 @@ describe("a card as WhatsApp shows it", () => {
   })
 
   test("an update asks nothing and has no rows", () => {
-    const card = cardOf(
-      ask({ kind: "update", title: "#1828 merged" }, { text: "CI is green", type: undefined }),
-      TERMS,
+    const update = ask(
+      { kind: "update", title: "#1828 merged" },
+      { text: "CI is green", type: undefined },
     )
-    expect(card).toEqual({
+    expect(cardOf(update, TERMS)).toEqual({
       poll: undefined,
       replies: "#i12 is an update: it asks nothing.",
       rows: [],
+      shown: shownWords(update),
       text: "#1828 merged\nCI is green\n#i12 is an update: it asks nothing.",
     })
   })

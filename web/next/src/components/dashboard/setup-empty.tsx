@@ -21,7 +21,7 @@ export function SetupEmpty({
           </EmptyMedia>
         )}
         <EmptyTitle>{setup.title}</EmptyTitle>
-        <EmptyDescription>{setup.description}</EmptyDescription>
+        <EmptyDescription className="text-xs">{setup.description}</EmptyDescription>
       </EmptyHeader>
     </Empty>
   )

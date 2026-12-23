@@ -22,7 +22,7 @@ import { sessionOrUnavailable, UNAVAILABLE } from "@/lib/auth/session"
 import { config } from "@/lib/config"
 import { gateOf, readSetup } from "@/lib/first-run"
 import { dispatcherSlotsOf, readHealth } from "@/lib/health"
-import { localPagesOnly } from "@/lib/local-pages"
+import { activeAccountOnly, localPagesOnly } from "@/lib/local-pages"
 import { thisMachine } from "@/lib/machine"
 import { tabTitle, testDataBadge, vibeBadge } from "@/lib/test-data"
 
@@ -59,6 +59,7 @@ export default async function Layout({ children }: { children: React.ReactNode }
 
   if (session === UNAVAILABLE) return <ApiRetry />
   if (!session?.user) return <FirstRun gate="normal" />
+  activeAccountOnly(session.user)
 
   if (!session.session.activeOrganizationId) {
     const cookieStore = await cookies()

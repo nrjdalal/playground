@@ -97,6 +97,7 @@ import {
   threadMessages,
 } from "@/lib/dashboard/threads"
 import { AGENT_ID_PATTERN, readTail, subagentPath } from "@/lib/dashboard/transcript"
+import { sendUpdateNow } from "@/lib/dashboard/update-now"
 import { startVibe, stopVibe, VibeError } from "@/lib/dashboard/vibe"
 import {
   assistantSeat,
@@ -129,6 +130,7 @@ import {
   guardWrites,
   requireConsoleRole,
   requireTrustedOrigin,
+  watchConsoleRole,
 } from "@/middlewares"
 import { refuseAgentOffFixture } from "@/middlewares/agent"
 
@@ -180,6 +182,12 @@ const vibeSchema = z.object({ path: z.string().min(1).max(4096) })
 export const managersOrderLimiter = createRateLimiter({
   getUserId: (c) => c.get("session")?.userId,
   limit: 30,
+  windowMs: 60_000,
+})
+
+export const updateNowLimiter = createRateLimiter({
+  getUserId: (c) => c.get("session")?.userId,
+  limit: 6,
   windowMs: 60_000,
 })
 
@@ -576,7 +584,7 @@ const dashboardRoutes = new Hono<{ Variables: Session }>()
     describeRoute({
       tags: ["Dashboard"],
       description:
-        "The ops jobs that run as scripts with no Claude session, A to Z: one for each `ops/ops-*.json` heartbeat in the data folder and each job `ops/jobs.json` lists, with or without the `ops-` prefix (`report.json`, `alerts.log` and any other file no row names are not jobs, nor is a job `RETIRED` names, whose files outlive it), so a new job shows with no code change: what each does (core's line for a registry job, else its own `jobs.json` description, else the generic `NO_DESCRIPTION` line), its status (`running`; `waiting` with the reason after `waiting: ` in its last result, when it has nothing to read yet; `failing` with its last result; `down` when its file is malformed, its loop has exited, its process is gone or it has not beaten for three cycles, with the reason), its last beat, and `paused`: true for a job `ops/jobs.json` marks disabled, which the sidebar leaves out and the System page lists as Paused. A job jobs.json expects to run with no heartbeat file is `down`. Beside those, `callsModel` and `model`, the marks jobs.json gives each job: the sidebar shows a model label, or AI, on a job marked callsModel. Read-only.",
+        "The ops jobs that run as scripts with no Claude session, A to Z: one for each `ops/ops-*.json` heartbeat in the data folder and each job `ops/jobs.json` lists, with or without the `ops-` prefix (`report.json`, `alerts.log` and any other file no row names are not jobs, nor is a job `RETIRED` names, whose files outlive it), so a new job shows with no code change: what each does (core's line for a registry job, else its own `jobs.json` description, else the generic `NO_DESCRIPTION` line), its status (`running`; `restarting` for up to 2 minutes while a job `ops-restart` stopped has not beaten again; `waiting` with the reason after `waiting: ` in its last result, when it has nothing to read yet; `failing` with its last result; `down` when its file is malformed, its loop has exited, its process is gone or it has not beaten for three cycles, with the reason), its last beat, and `paused`: true for a job `ops/jobs.json` marks disabled, which the sidebar leaves out and the System page lists as Paused. A job jobs.json expects to run with no heartbeat file is `down`. Beside those, `callsModel` and `model`, the marks jobs.json gives each job: the sidebar shows a model label, or AI, on a job marked callsModel. Read-only.",
       responses: { 200: { description: "OK" }, ...authErrorResponses },
     }),
     async (c) => c.json({ data: await readOps() }),
@@ -1151,6 +1159,47 @@ const dashboardRoutes = new Hono<{ Variables: Session }>()
     },
   )
   .post(
+    "/update-now",
+    describeRoute({
+      tags: ["Dashboard"],
+      description:
+        "The owner's Update now click: the server writes one message naming the update and types it, as a message is typed, into the single live Ops session, else into the dispatcher. It takes no body, so no other words can reach Ops. Returns where it went (`to`, `name`, `sessionId`); 409 while the build is current, and a refused delivery names its reason in `delivery`, as the message route's does.",
+      responses: {
+        200: {
+          description: "Sent",
+          content: {
+            "application/json": {
+              schema: resolver(
+                z.object({
+                  data: z.object({
+                    at: z.string(),
+                    name: z.string(),
+                    sessionId: z.string(),
+                    to: z.enum(["dispatcher", "ops"]),
+                  }),
+                }),
+              ),
+            },
+          },
+        },
+        ...authErrorResponses,
+        ...forbiddenErrorResponses,
+        ...notFoundErrorResponses,
+        409: errorResponse(
+          "CONFLICT",
+          "The build is current, or the delivery was refused, its reason in `delivery`",
+        ),
+        502: errorResponse("SESSIONS_FAILED", "herdr could not deliver the message"),
+      },
+    }),
+    updateNowLimiter,
+    refuseAgentOffFixture,
+    async (c) => {
+      const user = c.get("user")
+      return c.json({ data: await sendUpdateNow({ email: user.email, id: user.id }) })
+    },
+  )
+  .post(
     "/managers/order",
     describeRoute({
       tags: ["Dashboard"],
@@ -1331,13 +1380,16 @@ const dashboardRoutes = new Hono<{ Variables: Session }>()
         "Live frames over a WebSocket: { type: workers } whenever a session changes, { type: entries } as transcripts grow, { type: error } when the sessions cannot be read, and { type: activity } for the one chat the client has open, once it sends { type: watch, sessionId } (null to stop): the session's spinner line as verb, elapsed, tokens and thought, read at most once a second while it works, and null when it stops",
       responses: { 101: { description: "Switching Protocols" }, ...authErrorResponses },
     }),
-    upgradeWebSocket(() => {
+    upgradeWebSocket((c) => {
+      const headers = new Headers(c.req.raw.headers)
+      let unwatchRole: (() => void) | null = null
       let unsubscribe: (() => void) | null = null
       // The one chat this socket has open, whose activity it is sent: a new watch replaces it, and the same one again is ignored.
       let unwatch: (() => void) | null = null
       let watching: string | null = null
       return {
         onOpen(_event, ws) {
+          unwatchRole = watchConsoleRole(headers, "owner", () => ws.close())
           unsubscribe = dashboardHub.subscribe((frame) => ws.send(JSON.stringify(frame)))
         },
         onMessage(event, ws) {
@@ -1350,6 +1402,8 @@ const dashboardRoutes = new Hono<{ Variables: Session }>()
             : null
         },
         onClose() {
+          unwatchRole?.()
+          unwatchRole = null
           unwatch?.()
           unwatch = null
           watching = null

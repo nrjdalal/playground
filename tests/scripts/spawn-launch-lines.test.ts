@@ -4,6 +4,7 @@ import { dirname, join } from "node:path"
 
 import { HARNESSES, pinText } from "../../packages/settings/src/harnesses"
 import { OLD } from "../session-names"
+import { procDir } from "./fixtures/proc"
 import { launchOf, lw, root, scratch, spawn, typed, type Spawned } from "./spawn-fake"
 
 // Every case starts spawn.sh once, so its limit is the sum of what one start may take: spawn.sh's own timeouts, 120 s on herdr's screen, 13 s on vm_stat and 10 s on top, and 20 s for the rest, 19.9 s being one whole start on the loaded runner box.
@@ -100,6 +101,35 @@ describe("spawn.sh's launch lines stay byte for byte the same", () => {
     expect(r.err).toBe("")
     expect(r.code).toBe(0)
     expect(launch(r, c.name)).toBe(EXPECTED[label]!)
+  })
+})
+
+// #3778: the PR footer's poll runs gh auth token, which on a Linux machine with no desktop meets a locked keyring that keeps the file handles of each failed prompt.
+describe("a start turns Claude Code's PR footer off on Linux alone", () => {
+  // cut holds half an emoji, as a cut text leaves one in the config
+  const CLAUDE_JSON = JSON.stringify({
+    cut: "\ud83d",
+    numStartups: 3,
+    oauthAccount: { emailAddress: "quilla@example.org" },
+  })
+  const started = async (env: Record<string, string>) => {
+    const r = await spawn(["worker", "worker-brave-otter", "b.md"], [], { CLAUDE_JSON, ...env })
+    expect(r.code, r.err).toBe(0)
+    return JSON.parse(readFileSync(join(r.home, ".claude.json"), "utf8"))
+  }
+
+  test("on Linux the key reads false and every other key is as it was", async () => {
+    const { prStatusFooterEnabled, projects, ...rest } = await started({
+      FAKE_LINUX: "1",
+      PLAYGROUND_PROC: procDir({ cores: 20, free: 50, load1: 1.25, load5: 2.5 }),
+    })
+    expect(prStatusFooterEnabled).toBe(false)
+    expect(projects).toBeDefined()
+    expect(rest).toEqual(JSON.parse(CLAUDE_JSON))
+  })
+
+  test("on macOS the file is left alone", async () => {
+    expect(await started({ FAKE_MAC: "1" })).not.toHaveProperty("prStatusFooterEnabled")
   })
 })
 

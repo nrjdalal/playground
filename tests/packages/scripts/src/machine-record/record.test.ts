@@ -265,6 +265,94 @@ describe("the daily check (PG-2538)", () => {
     expect(await check(data, places())).toEqual([`gone: ${made}`])
   })
 
+  describe("a gone root path names the root command that moved it (PG-4080)", () => {
+    const AT = "2026-11-17T09:04:32Z"
+    const said = (MESSAGE: unknown, at = AT) =>
+      JSON.stringify({ MESSAGE, __REALTIME_TIMESTAMP: String(Date.parse(at) * 1000) })
+    const pkexec = (command: string, at?: string) =>
+      said(
+        `me: Executing command [USER=root] [TTY=unknown] [CWD=/home/me] [COMMAND=${command}]`,
+        at,
+      )
+    const sudo = (command: string, at?: string) =>
+      said(`      me : TTY=pts/1 ; PWD=/home/me ; USER=root ; COMMAND=${command}`, at)
+    const policy = () => join(root, "etc", "policy.json")
+    // the check's lines for one recorded path that is gone, over a stub journal, null for a machine with none
+    const gone = async (journal: string[] | null, path = policy()) => {
+      await seed(data, [], places())
+      await addEntries(data, [entry(path, { kind: "file" })])
+      const asked: string[][] = []
+      const lines = await check(
+        data,
+        places({
+          run: async (argv) => {
+            if (argv[0] !== "journalctl") return { code: 127, out: "" }
+            asked.push(argv)
+            if (!journal) throw new Error("no journalctl here")
+            return { code: 0, out: journal.join("\n") }
+          },
+        }),
+      )
+      return { asked, lines }
+    }
+
+    test("by pkexec or by sudo, with its time", async () => {
+      const command = `/usr/bin/mv ${policy()} /var/backups/`
+      const { asked, lines } = await gone([pkexec(command)])
+      expect(lines).toEqual([`gone: ${policy()}, last named by pkexec ${command} at ${AT}`])
+      expect(asked).toEqual([
+        [
+          "journalctl",
+          "--no-pager",
+          "--output=json",
+          "--output-fields=MESSAGE",
+          `--since=@${NOW.getTime() / 1000}`,
+          "SYSLOG_IDENTIFIER=pkexec",
+          "SYSLOG_IDENTIFIER=sudo",
+        ],
+      ])
+      expect((await gone([sudo(command)])).lines).toEqual([
+        `gone: ${policy()}, last named by sudo ${command} at ${AT}`,
+      ])
+    })
+
+    test("the last one, a later read of the path aside, and a shell's text on one line", async () => {
+      const { lines } = await gone([
+        sudo(`/usr/bin/install new ${policy()}`, "2026-11-17T07:00:00Z"),
+        pkexec(`/bin/sh -c 'cd /\nmv "${policy()}" /tmp'`),
+        sudo(`/usr/bin/ls -l ${policy()}`, "2026-11-17T10:00:00Z"),
+      ])
+      expect(lines).toEqual([
+        `gone: ${policy()}, last named by pkexec /bin/sh -c 'cd / mv "${policy()}" /tmp' at ${AT}`,
+      ])
+    })
+
+    test("with no command that ran since and names it, the line stays as it is", async () => {
+      const move = `/usr/bin/mv ${policy()} /tmp`
+      const { lines } = await gone([
+        sudo(`/usr/bin/mv ${policy()}.bak ${policy()}/child /x${policy()} /tmp`),
+        sudo(move, "2026-11-17T05:00:00Z"),
+        said(`me : a password is required ; PWD=/home/me ; USER=root ; COMMAND=${move}`),
+        said(
+          `me: Error executing command as another user: Not authorized [USER=root] [COMMAND=${move}]`,
+        ),
+        said([109, 118]),
+        said(null),
+        "not json",
+        "",
+      ])
+      expect(lines).toEqual([`gone: ${policy()}`])
+      expect((await gone(null)).lines).toEqual([`gone: ${policy()}`])
+    })
+
+    test("a gone path under home reads no journal", async () => {
+      const mine = join(home, ".cache", "mine")
+      const { asked, lines } = await gone([], mine)
+      expect(lines).toEqual([`gone: ${mine}`])
+      expect(asked).toEqual([])
+    })
+  })
+
   test("a place the check should read but cannot reads unreadable once a run, never gone or new, and a recorded path in it too", async () => {
     const shut = join(home, ".config", "systemd", "user")
     const inside = join(shut, "x.service")

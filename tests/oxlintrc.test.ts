@@ -9,10 +9,12 @@ const lint = async (code: string) => {
   const file = join(mkdtempSync(join(tmpdir(), "oxlintrc-")), "probe.ts")
   await Bun.write(file, code)
   const run = Bun.spawnSync([
-    join(REPO, "node_modules/.bin/oxlint"),
+    "bun",
+    "lint",
+    "--no-script",
     "-c",
     join(REPO, ".oxlintrc.jsonc"),
-    // one output layout everywhere, since oxlint picks its own layout under an agent session
+    // one output layout everywhere, since bun lint picks its own layout under an agent session
     "-f",
     "unix",
     file,

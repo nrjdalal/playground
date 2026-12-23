@@ -908,6 +908,7 @@ describe("SessionRow's dropdown and group", () => {
     branch: null,
     branchTicket: null,
     eta: null,
+    issuesUrl: null,
     kind: null,
     lastActivityAt: null,
     name: "worker-greed",

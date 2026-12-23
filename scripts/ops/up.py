@@ -440,6 +440,9 @@ def up(quiet):
                 os.kill(holder, 15)
                 log(f"{job['name']} is paused; stopped its loop, pid {holder}")
             continue
+        # a job ops-tick runs as one of its beats has no process of its own: ops-tick's launchd job keeps the beat alive, and the beat writes this job's heartbeat
+        if job.get("tick"):
+            continue
         start_at = starts.get(job["name"]) or 0
         # a job started this recently is left alone, but its grace ends when it recorded a later start or the machine booted after it, so a dead job restarts on the first pass after a reboot. A herdr start whose holder is gone is dead, so it gets NO_HOLDER_GRACE, not GRACE; GRACE 0, the tests' switch, turns both off.
         grace = 0 if not GRACE else (NO_HOLDER_GRACE if is_herdr(job) and not holder else GRACE)

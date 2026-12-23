@@ -22,6 +22,9 @@ import {
 } from "../../../../../../api/hono/src/lib/dashboard/inbox"
 import { targetWords } from "../../../../../../packages/config/src/delete-targets"
 import { ASK_CODE_COLUMNS } from "../../../../../../packages/config/src/inbox"
+import { ownerGate } from "../../../../../../packages/scripts/src/ext-merge/owner"
+import { mergedBy } from "../../../../../../packages/scripts/src/pr-merge/preview"
+import { WAIVER_LABEL } from "../../../../../../packages/scripts/src/pr-merge/ship-lines"
 
 const PROSE =
   "The export job ends at a hundred rows because the limit is fixed in the query, and the fix reads the real row count instead; it has run on dev since the twenty-fourth with no errors, and a single commit reverts it if anything goes wrong once it reaches staging or main, so I would like to port it to both today."
@@ -53,7 +56,7 @@ describe("shapeHints", () => {
     expect(
       shapeHints({
         ...ask(short),
-        preview: { options: [{ label: "Port it" }], text: short, type: "ask" },
+        preview: { options: [{ label: "Port it (Recommended)" }], text: short, type: "ask" },
       }),
     ).toEqual([])
     expect(shapeHints(ask(short))).toEqual([])
@@ -62,12 +65,55 @@ describe("shapeHints", () => {
       shapeHints({
         ...ask(short),
         preview: {
-          questions: [{ options: [{ label: "A" }, { label: "B" }], question: "Which?" }],
+          questions: [
+            { options: [{ label: "A" }, { label: "B" }], question: "Which?", recommended: 0 },
+          ],
           text: short,
           type: "ask",
         },
       }),
     ).toEqual([])
+  })
+
+  test("hints at options that name no recommended pick, and stays quiet once one does", () => {
+    const short = "Port the export fix to staging and main."
+    const asked = (extra: object) =>
+      shapeHints({ ...ask(short), preview: { text: short, type: "ask", ...extra } })
+    const rows = (...labels: string[]) => labels.map((label) => ({ label }))
+    const hint = [{ kind: "unrecommended" as const }]
+    expect(asked({ options: rows("Port it", "Hold it") })).toEqual(hint)
+    expect(asked({ options: rows("Port it (Recommended)", "Hold it") })).toEqual([])
+    expect(asked({ deny: "Hold it (Recommended)", options: rows("Port it") })).toEqual([])
+    // an owner's-act card's labels report what the owner did, so none is a pick
+    expect(asked({ options: rows("I turned it off", "I left it on") })).toEqual([])
+    // a row a gate reads word for word takes no mark, each label read from its gate
+    for (const [label, prs] of [
+      ["Merge #12 as shown", [12]],
+      ["Merge #12, #13 as shown", [12, 13]],
+    ] as const) {
+      expect(mergedBy(label)).toEqual([...prs])
+      expect(asked({ options: rows(label) })).toEqual([])
+    }
+    const owner = ownerGate({
+      head: "a".repeat(40),
+      n: 7,
+      owner: {
+        body: "",
+        changes: [{ after: null, before: null, path: "scripts/run.sh" }],
+        dispatcher: "dispatcher",
+      },
+      repo: "acme/app-extensions",
+    })
+    const extRow = /approve row reads "([^"]+)"/.exec(owner.detail)![1]!
+    expect(asked({ options: rows(extRow) })).toEqual([])
+    expect(asked({ options: rows(WAIVER_LABEL, "Hold the ship") })).toEqual([])
+    const question = (recommended?: number) => ({
+      options: rows("A", "B"),
+      question: "Which?",
+      recommended,
+    })
+    expect(asked({ questions: [question(0), question()] })).toEqual(hint)
+    expect(asked({ questions: [question(0), question(1)] })).toEqual([])
   })
 
   test("stays quiet on short prose and on every kind but an ask", () => {
@@ -154,7 +200,9 @@ describe("shapeHints: unlinked refs (#1020)", () => {
     })
     expect(unlinked("Landed at d05240d6.")).toEqual({ kind: "unlinked", refs: ["d05240d6"] })
     expect(
-      shapeHints(ask("Port it.\n\n- See #1000.", { options: [{ label: "Port it" }] })),
+      shapeHints(
+        ask("Port it.\n\n- See #1000.", { options: [{ label: "Port it (Recommended)" }] }),
+      ),
     ).toEqual([{ kind: "unlinked", refs: ["#1000"] }])
   })
 

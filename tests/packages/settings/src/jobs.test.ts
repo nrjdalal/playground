@@ -112,6 +112,36 @@ describe("the job registry", () => {
     expect([...plists.keys()]).toEqual(["com.playground.ops-tick"])
   })
 
+  test("ops-flow is a job ops-tick runs: it keeps its setting and its row, and renders no plist, no unit and no command", () => {
+    const flow = { ...JOBS["ops-flow"]!, enabled: true }
+    expect(flow).toMatchObject({ heartbeat: "ops-flow", tick: "flow" })
+    const { jobs, plists, units } = renderJobs({ [jobKey("ops-flow")]: flow }, [], fill)
+    const entry = jobs.find((job) => job.name === "ops-flow")!
+    expect(entry).toMatchObject({ heartbeat: "ops-flow", name: "ops-flow", tick: "flow" })
+    expect(entry.launchd).toBeUndefined()
+    expect(entry.command).toBeUndefined()
+    expect([...plists.keys(), ...units.keys()]).toEqual([])
+  })
+
+  test.each([true, false])(
+    "a stored ops-flow row from import-jobs, enabled %p, keeps its switch and renders no plist, no unit and no program",
+    (enabled) => {
+      const stored = {
+        ...JOBS["ops-flow"]!,
+        enabled,
+        tick: undefined,
+        launchd: "com.playground.ops-flow",
+        program: ["{bun}", "{checkout}/packages/scripts/src/ops-flow/cli.ts"],
+      }
+      const { jobs, plists, units } = renderJobs({ [jobKey("ops-flow")]: stored }, [], fill)
+      const entry = jobs.find((job) => job.name === "ops-flow")!
+      expect(entry).toMatchObject({ tick: "flow" })
+      expect(entry.launchd).toBeUndefined()
+      expect(entry.disabled).toBe(enabled ? undefined : true)
+      expect([...plists.keys(), ...units.keys()]).toEqual([])
+    },
+  )
+
   // #1354: a wiped main checkout takes its own scripts with it, so the restore runs from the Dashboard's
   test("ops-restore's plist runs from the Dashboard's checkout and names the main checkout it restores", () => {
     const restore = { ...JOBS["ops-restore"]!, enabled: true }
