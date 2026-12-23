@@ -138,6 +138,34 @@ export const groups: Group[] = [
         "ext add through an alias after an empty one",
         "alias e='' p=playground; e p ext add acme /tmp/a",
       ],
+      [
+        "ext add whose verb a -g alias that never runs would hide",
+        "alias p=playground; false && alias -g add=x; p ext add acme /tmp/a",
+      ],
+      [
+        "ext add whose command word an alias that never runs would hide",
+        "alias p='playground '; false && alias ext=x; p ext add acme /tmp/a",
+      ],
+      [
+        "ext add through an alias after one whose text ends a case pattern",
+        "alias t='case a in a)' p=playground; t p ext add acme /tmp/a;; esac",
+      ],
+      [
+        "ext add under parallel after an option's word the hook cannot read",
+        "parallel -j $X playground ,, add acme /tmp/a ::: ext",
+      ],
+      [
+        "ext add whose program parallel's input completes",
+        "parallel play{} ext add acme /tmp/a ::: ground",
+      ],
+      [
+        "ext add whose verb a numbered placeholder takes",
+        "parallel playground ext {1} acme /tmp/a ::: add",
+      ],
+      [
+        "ext add as parallel's second command, after a reader",
+        "parallel grep x a ';' playground ext {} acme /tmp/a ::: add",
+      ],
     ],
   },
 ]

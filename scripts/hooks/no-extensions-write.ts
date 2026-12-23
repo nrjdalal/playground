@@ -1143,20 +1143,50 @@ function cliCalls(parsed: Parsed, env: Env): Word[][] {
 // GNU parallel by each name it installs under
 const PARALLEL = new Set(["env_parallel", "parallel", "sem"])
 const UNREAD: Word = { quoted: false, value: UNKNOWN }
-// The words of a call parallel runs: those up to its input (:::), then one the hook cannot read for that input's; a word of any but plain characters is unread too, since parallel puts its input in place of a brace and a shell reads its words again, and every word is once an option but -j or -k ahead of the call, or the PARALLEL variable, may name another placeholder
-function parallelWords(args: Word[], words: Word[], preset: boolean): Word[] {
+// parallel's options that change no word of the calls it runs: those that stand alone, and those that take the next word
+const PARALLEL_FLAGS =
+  /^(?:-j\d+%?|-k|-[nN]1|--(?:bar|bg|dry-run|eta|fg|keep-order|line-buffer|progress|tag|wait)|--(?:delay|halt|id|jobs|joblog|retries|timeout)=.*)$/
+const PARALLEL_TAKES = /^(?:-j|--(?:delay|halt|id|jobs|joblog|retries|timeout))$/
+// Each call parallel runs, one for each input typed after :::, put in place of {} (or -I's own mark), or at the end with no mark; an input typed no such way is one word the hook cannot read. A shell reads the call's own words again, so each is split at its blanks, and one of any but plain characters is unread. Undefined when another option may change which words those are.
+function parallelCalls(name: string, args: Word[], env: Env): Word[][] | undefined {
   let at = 0
+  let mark = "{}"
   for (; args[at] && (marked(args[at].value) || args[at].value.startsWith("-")); at++) {
-    if (/^(?:-j|--jobs)$/.test(args[at].value)) at++
-    else if (!/^(?:-j\d+%?|--jobs=[\w%]+|-k|--keep-order)$/.test(args[at].value)) preset = true
+    const { value } = args[at]
+    const takes = value === "-I" || PARALLEL_TAKES.test(value)
+    if (value.startsWith("-I")) mark = value.slice(2) || (args[at + 1]?.value ?? "")
+    else if (!takes && value !== "--" && !PARALLEL_FLAGS.test(value)) return
+    if (takes) at++
+    // an option's word the hook cannot read may split into more of them
+    if (marked(value) || marked(args[at]?.value ?? "")) return
   }
-  if (preset) return [UNREAD]
-  const input = words.findIndex((word) => /^:{3,4}\+?$/.test(word.value))
-  const typed = input === -1 ? words : words.slice(0, input)
-  return [
-    ...typed.map((word) => (/^[\w./:=@%+,-]+$/.test(word.value) ? word : { ...word, ...UNREAD })),
-    UNREAD,
-  ]
+  if (!mark) return
+  const words = args.slice(at)
+  const colons = words.findIndex((word) => /^:{3,4}\+?$/.test(word.value))
+  const typed = (colons === -1 ? words : words.slice(0, colons)).flatMap((word) =>
+    word.value.split(/\s+/).map((value) => (value === word.value ? word : { ...word, value })),
+  )
+  if (typed.length === 0) return []
+  const holds = (word: Word) => word.value.includes(mark)
+  const plain = (word: Word) => /^[\w./:=@%+,~-]*$/.test(word.value.replaceAll(mark, ""))
+  const listed = words[colons]?.value === ":::" ? words.slice(colons + 1) : []
+  const read = (word: Word) => literal(word) && !/^:{3,4}\+?$|\{/.test(word.value)
+  const inputs = listed.length > 0 && listed.every(read) ? listed : [UNREAD]
+  // a reader alone runs none of its words, and a printer's may feed a shell
+  const own = typed.map((word) => (holds(word) ? UNREAD : word))
+  const reader = parse({ redirects: [], scope: 0, words: own })
+  if (typed.every(plain) && !PRINTERS.has(reader.name) && reads(reader, env)) return []
+  // sem reads no input of its own
+  const adds = !typed.some(holds) && (colons !== -1 || name !== "sem")
+  return inputs.map((input) => [
+    ...typed.flatMap((word, k): Word[] => {
+      if (!plain(word) || (holds(word) && marked(input.value))) return [{ ...word, ...UNREAD }]
+      if (!holds(word)) return [word]
+      const value = word.value.replaceAll(mark, () => input.value)
+      return (k === 0 ? value.split(/\s+/) : [value]).map((v) => ({ quoted: false, value: v }))
+    }),
+    ...(adds ? [input] : []),
+  ])
 }
 
 // What an alias gives its name: its text, and whether the shell puts it in place of a word anywhere on a line (zsh's -g) rather than of a command's first word alone
@@ -1172,8 +1202,8 @@ function aliasesOf(args: Word[]): [string, Alias][] {
   })
 }
 // A text after which the shell starts a new command: one that ends in an operator, a brace or a word that opens one
-const STARTS = /[;&|({\n]\s*$|(?:^|\s)(?:!|do|elif|else|if|then|time|until|while)\s*$/
-// Each way a command reads with an alias among its words put in place of its name as the shell puts it, one for each text the line gives that name, with the names put in: its first word's, any -g one's, and the word's after one whose text is empty, ends in a blank or starts a new command
+const STARTS = /[;&|(){\n]\s*$|(?:^|\s)(?:!|do|elif|else|if|then|time|until|while)\s*$/
+// Each way a command reads with an alias among its words put in place of its name as the shell puts it, one for each text the line gives that name, with the names put in: its first word's, any -g one's, and the word's after one whose text is empty, ends in a blank or starts a new command; each name is read as typed too, since the alias may never be set, and a text that seems to start a command as going on too, since its last word may be an argument
 function unaliased(words: Word[], aliases: Map<string, Alias[]>) {
   const start = (): Command => ({ redirects: [], scope: 0, words: [] })
   let ways = [{ commands: [start()], open: true, used: [] as string[] }]
@@ -1188,16 +1218,18 @@ function unaliased(words: Word[], aliases: Map<string, Alias[]>) {
       const texts = (word.quoted ? [] : (aliases.get(word.value) ?? [])).filter(
         (alias) => way.open || alias.anywhere,
       )
-      if (texts.length === 0) return [{ ...way, commands: joined([word]), open: false }]
-      return texts.map(({ text }) => {
-        const [head, ...rest] = lex(text).commands
-        const starts = STARTS.test(text)
-        return {
-          commands: [...joined(head?.words ?? []), ...rest, ...(starts ? [start()] : [])],
-          open: starts || /\s$/.test(text) || (text === "" && way.open),
-          used: [...way.used, word.value],
-        }
-      })
+      const typed = { ...way, commands: joined([word]), open: false }
+      return [typed].concat(
+        texts.flatMap(({ text }) => {
+          const [head, ...rest] = lex(text).commands
+          const commands = [...joined(head?.words ?? []), ...rest]
+          const used = [...way.used, word.value]
+          const on = { commands, open: /\s$/.test(text) || (text === "" && way.open), used }
+          return STARTS.test(text)
+            ? [on, { commands: [...commands, start()], open: true, used }]
+            : [on]
+        }),
+      )
     })
   return ways
     .filter(({ used }) => used.length > 0)
@@ -3456,14 +3488,21 @@ async function inspect(
       ...(argWord ? [argWord] : []),
     ]
     const calls = reader ? [] : cliCalls(parsed, env)
+    // the words of each call parallel runs, all unread when its PARALLEL variable or an option may change them
+    const viaParallel = () => {
+      if (reader || !PARALLEL.has(program(name))) return []
+      const set = parsed.local.has("PARALLEL") || env.vars.has("PARALLEL")
+      const started = set ? undefined : parallelCalls(program(name), args, env)
+      return started
+        ? started.flatMap((words) => cliCalls(parse({ redirects: [], scope: 0, words }), env))
+        : calls.map(() => [UNREAD])
+    }
     const write =
-      calls
-        .map((words) =>
-          PARALLEL.has(program(name))
-            ? parallelWords(args, words, parsed.local.has("PARALLEL") || env.vars.has("PARALLEL"))
-            : words,
-        )
-        .map((words) => cliWrite(xargs?.replace ? words : [...words, ...stdinWords], tuning))
+      [
+        ...calls.map((words) => (xargs?.replace ? words : [...words, ...stdinWords])),
+        ...viaParallel(),
+      ]
+        .map((words) => cliWrite(words, tuning))
         .find(Boolean) ??
       (calls.some((words) => scoreAsOther(words, cmd, parsed, env)) ? SCORE_AS_OTHER : undefined)
     if (write) return refuse(write)

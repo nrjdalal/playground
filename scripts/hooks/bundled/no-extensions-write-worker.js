@@ -11882,22 +11882,51 @@ function cliCalls(parsed, env) {
 }
 var PARALLEL = new Set(["env_parallel", "parallel", "sem"]);
 var UNREAD = { quoted: false, value: UNKNOWN };
-function parallelWords(args, words, preset) {
+var PARALLEL_FLAGS = /^(?:-j\d+%?|-k|-[nN]1|--(?:bar|bg|dry-run|eta|fg|keep-order|line-buffer|progress|tag|wait)|--(?:delay|halt|id|jobs|joblog|retries|timeout)=.*)$/;
+var PARALLEL_TAKES = /^(?:-j|--(?:delay|halt|id|jobs|joblog|retries|timeout))$/;
+function parallelCalls(name, args, env) {
   let at = 0;
+  let mark = "{}";
   for (;args[at] && (marked(args[at].value) || args[at].value.startsWith("-")); at++) {
-    if (/^(?:-j|--jobs)$/.test(args[at].value))
+    const { value } = args[at];
+    const takes = value === "-I" || PARALLEL_TAKES.test(value);
+    if (value.startsWith("-I"))
+      mark = value.slice(2) || (args[at + 1]?.value ?? "");
+    else if (!takes && value !== "--" && !PARALLEL_FLAGS.test(value))
+      return;
+    if (takes)
       at++;
-    else if (!/^(?:-j\d+%?|--jobs=[\w%]+|-k|--keep-order)$/.test(args[at].value))
-      preset = true;
+    if (marked(value) || marked(args[at]?.value ?? ""))
+      return;
   }
-  if (preset)
-    return [UNREAD];
-  const input = words.findIndex((word) => /^:{3,4}\+?$/.test(word.value));
-  const typed = input === -1 ? words : words.slice(0, input);
-  return [
-    ...typed.map((word) => /^[\w./:=@%+,-]+$/.test(word.value) ? word : { ...word, ...UNREAD }),
-    UNREAD
-  ];
+  if (!mark)
+    return;
+  const words = args.slice(at);
+  const colons = words.findIndex((word) => /^:{3,4}\+?$/.test(word.value));
+  const typed = (colons === -1 ? words : words.slice(0, colons)).flatMap((word) => word.value.split(/\s+/).map((value) => value === word.value ? word : { ...word, value }));
+  if (typed.length === 0)
+    return [];
+  const holds = (word) => word.value.includes(mark);
+  const plain = (word) => /^[\w./:=@%+,~-]*$/.test(word.value.replaceAll(mark, ""));
+  const listed = words[colons]?.value === ":::" ? words.slice(colons + 1) : [];
+  const read = (word) => literal2(word) && !/^:{3,4}\+?$|\{/.test(word.value);
+  const inputs = listed.length > 0 && listed.every(read) ? listed : [UNREAD];
+  const own = typed.map((word) => holds(word) ? UNREAD : word);
+  const reader = parse3({ redirects: [], scope: 0, words: own });
+  if (typed.every(plain) && !PRINTERS.has(reader.name) && reads(reader, env))
+    return [];
+  const adds = !typed.some(holds) && (colons !== -1 || name !== "sem");
+  return inputs.map((input) => [
+    ...typed.flatMap((word, k) => {
+      if (!plain(word) || holds(word) && marked(input.value))
+        return [{ ...word, ...UNREAD }];
+      if (!holds(word))
+        return [word];
+      const value = word.value.replaceAll(mark, () => input.value);
+      return (k === 0 ? value.split(/\s+/) : [value]).map((v) => ({ quoted: false, value: v }));
+    }),
+    ...adds ? [input] : []
+  ]);
 }
 function aliasesOf(args) {
   const anywhere = args.some((word) => /^[-+][a-zA-Z]*g/.test(word.value));
@@ -11906,7 +11935,7 @@ function aliasesOf(args) {
     return eq > 0 && !/^[-+]/.test(value) ? [[value.slice(0, eq), { anywhere, text: value.slice(eq + 1) }]] : [];
   });
 }
-var STARTS = /[;&|({\n]\s*$|(?:^|\s)(?:!|do|elif|else|if|then|time|until|while)\s*$/;
+var STARTS = /[;&|(){\n]\s*$|(?:^|\s)(?:!|do|elif|else|if|then|time|until|while)\s*$/;
 function unaliased(words, aliases) {
   const start = () => ({ redirects: [], scope: 0, words: [] });
   let ways = [{ commands: [start()], open: true, used: [] }];
@@ -11919,17 +11948,14 @@ function unaliased(words, aliases) {
         { ...last, words: [...last.words, ...added] }
       ];
       const texts = (word.quoted ? [] : aliases.get(word.value) ?? []).filter((alias) => way.open || alias.anywhere);
-      if (texts.length === 0)
-        return [{ ...way, commands: joined([word]), open: false }];
-      return texts.map(({ text }) => {
+      const typed = { ...way, commands: joined([word]), open: false };
+      return [typed].concat(texts.flatMap(({ text }) => {
         const [head, ...rest] = lex(text).commands;
-        const starts = STARTS.test(text);
-        return {
-          commands: [...joined(head?.words ?? []), ...rest, ...starts ? [start()] : []],
-          open: starts || /\s$/.test(text) || text === "" && way.open,
-          used: [...way.used, word.value]
-        };
-      });
+        const commands = [...joined(head?.words ?? []), ...rest];
+        const used = [...way.used, word.value];
+        const on = { commands, open: /\s$/.test(text) || text === "" && way.open, used };
+        return STARTS.test(text) ? [on, { commands: [...commands, start()], open: true, used }] : [on];
+      }));
     });
   return ways.filter(({ used }) => used.length > 0).map((way) => ({ ...way, commands: way.commands.filter((c) => c.words.length > 0) }));
 }
@@ -13647,7 +13673,17 @@ async function inspect(raw, environment, rootNames, unknown = false) {
       ...argWord ? [argWord] : []
     ];
     const calls = reader ? [] : cliCalls(parsed, env);
-    const write = calls.map((words) => PARALLEL.has(program(name)) ? parallelWords(args, words, parsed.local.has("PARALLEL") || env.vars.has("PARALLEL")) : words).map((words) => cliWrite(xargs?.replace ? words : [...words, ...stdinWords], tuning)).find(Boolean) ?? (calls.some((words) => scoreAsOther(words, cmd, parsed, env)) ? SCORE_AS_OTHER : undefined);
+    const viaParallel = () => {
+      if (reader || !PARALLEL.has(program(name)))
+        return [];
+      const set = parsed.local.has("PARALLEL") || env.vars.has("PARALLEL");
+      const started = set ? undefined : parallelCalls(program(name), args, env);
+      return started ? started.flatMap((words) => cliCalls(parse3({ redirects: [], scope: 0, words }), env)) : calls.map(() => [UNREAD]);
+    };
+    const write = [
+      ...calls.map((words) => xargs?.replace ? words : [...words, ...stdinWords]),
+      ...viaParallel()
+    ].map((words) => cliWrite(words, tuning)).find(Boolean) ?? (calls.some((words) => scoreAsOther(words, cmd, parsed, env)) ? SCORE_AS_OTHER : undefined);
     if (write)
       return refuse(write);
     if (name === "alias")

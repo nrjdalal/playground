@@ -4635,6 +4635,21 @@ describe("a harmless call through an alias or parallel runs", () => {
       "parallel running the CLI's reading verb on words after :::",
       "parallel -j 4 -k playground tasks {} ::: show list",
     ],
+    ["parallel searching files for the CLI's name", "parallel grep -l playground {} ::: a.md b.md"],
+    ["parallel searching piped files for the CLI's name", "ls | parallel rg playground {}"],
+    [
+      "parallel testing the CLI's own file",
+      "parallel -j 4 bun test {} ::: packages/scripts/src/playground/cli.ts",
+    ],
+    [
+      "parallel reading a folder named as the CLI",
+      "parallel --tag git -C {} status ::: playground zerostarter",
+    ],
+    ["parallel given the CLI's name as an input", "parallel brew info ::: playground"],
+    [
+      "parallel given a mark of its own for a reader",
+      "parallel -I % grep -l playground % ::: a.md",
+    ],
     ["an alias set twice, given a reading verb", "alias p=ls; alias p=playground; p roster"],
     ["an alias text ending in an operator", "alias t='true;'; t playground roster"],
     ["uninstall with no option", "playground uninstall"],
