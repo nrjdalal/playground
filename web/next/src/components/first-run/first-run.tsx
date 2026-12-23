@@ -16,6 +16,13 @@ const GATE_POLL_MS = 2_000
 const NOT_KEPT =
   "You were signed in, but this browser did not keep the session. Allow cookies for this address, then try again."
 
+const FINISH_THERE =
+  "Finish setting up on the Dashboard's own machine, with no tunnel set. Then set the tunnel and open this page again."
+
+// Pure: what the pane says in place of the checks: no answer or a link alone to a sign-in, else on the tunnel's address (far), where the API refuses the checks and every step of first run, where to finish it.
+export const saysInstead = (refusal: string | undefined, far: boolean): string | undefined =>
+  refusal === NO_API || refusal === LINK_ONLY ? refusal : far ? FINISH_THERE : undefined
+
 // POST sign-in or finish: either sets the owner's session cookie, then the page loads again as the dashboard; else LINK_ONLY or the refusal's words.
 const signIn = async (route: "finish" | "sign-in"): Promise<string | undefined> => {
   const response = await fetch(`${ONBOARD_URL}/${route}`, {
@@ -41,7 +48,7 @@ export function FirstRun({ gate }: { gate: "normal" | "setup" }) {
   const [finishing, setFinishing] = useState(false)
   const tried = useRef(false)
   const checks = useQuery({
-    enabled: signedIn === false && refused !== LINK_ONLY,
+    enabled: !config.tunnel && signedIn === false && refused !== LINK_ONLY,
     queryFn: readChecks,
     queryKey: ONBOARD_QUERY_KEY,
     retry: false,
@@ -61,7 +68,9 @@ export function FirstRun({ gate }: { gate: "normal" | "setup" }) {
   }, [up.data])
 
   useEffect(() => {
-    if (gate === "setup" || tried.current) return
+    // set once mounted, since the server's page does not know the address
+    if (gate === "setup") return setRefused(saysInstead(undefined, config.tunnel))
+    if (tried.current) return
     tried.current = true
     void (async () => {
       if (triedJustNow(sessionStorage, Date.now())) {
@@ -69,8 +78,9 @@ export function FirstRun({ gate }: { gate: "normal" | "setup" }) {
         return setSignedIn(false)
       }
       const refusal = await signIn("sign-in")
-      if (refusal === NO_API || refusal === LINK_ONLY) setRefused(refusal)
-      if (refusal) setSignedIn(false)
+      if (!refusal) return
+      setRefused(saysInstead(refusal, config.tunnel))
+      setSignedIn(false)
     })()
   }, [gate])
 

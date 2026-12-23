@@ -77,28 +77,48 @@ describe("the home on the tunnel's address", () => {
     })
   })
 
-  // First run asks for them only until the API answers its sign-in with a link alone, as it does while a tunnel is set
-  test("no page asks for the checks there, nor Settings for the harnesses, which the API refuses", async () => {
-    const src = join(import.meta.dir, "../../../../../../web/next/src")
-    const files = [...new Bun.Glob("**/*.tsx").scanSync(src)].toSorted()
-    const sources = await Promise.all(files.map((file) => Bun.file(join(src, file)).text()))
-    const reads = files.flatMap((file, i) =>
-      [...sources[i]!.matchAll(/useQuery\(\{[^}]*queryFn: read(?:Live)?Checks\b[^}]*\}\)/g)].map(
-        ([read]) => ({
-          file,
-          off: read.match(/enabled:.*(!config\.tunnel|refused !== LINK_ONLY)/)?.[1],
-        }),
-      ),
+  // A static render runs no request and knows no address, so the wiring is read from the source
+  const web = join(import.meta.dir, "../../../../../../web/next/src/components")
+  const read = (file: string) => Bun.file(join(web, file)).text()
+
+  test("the page is told of the address and draws its words there", async () => {
+    const view = await read("dashboard/dashboard-view.tsx")
+    expect(view).toMatch(/homeOf\(\{[^}]*\bfar: config\.tunnel,/)
+    expect(view).toMatch(/noChat\([^)]*, config\.tunnel\)/)
+    expect(view).toMatch(
+      /home === "far"[^?]*\? \(\s*<NoChat title=\{empty\.title\} why=\{empty\.why\} \/>/,
     )
-    expect(reads).toEqual([
-      { file: "components/dashboard/dashboard-view.tsx", off: "!config.tunnel" },
-      { file: "components/first-run/first-run.tsx", off: "refused !== LINK_ONLY" },
-      { file: "components/settings/mac-checks.tsx", off: "!config.tunnel" },
-      { file: "components/settings/templates.tsx", off: "!config.tunnel" },
+  })
+
+  test("no page asks for the checks there, nor Settings for the harness cards, which the API refuses", async () => {
+    const files = [...new Bun.Glob("**/*.tsx").scanSync(web)].toSorted()
+    const sources = await Promise.all(files.map(read))
+    const readers = files.flatMap((file, i) =>
+      file !== "first-run/checks.tsx" && /\bread(?:Live)?Checks\b/.test(sources[i]!)
+        ? [
+            {
+              asks: sources[i]!.match(/enabled: ([^,]*),\s+query(?:Fn: read|Key: LIVE)/)?.[1],
+              file,
+            },
+          ]
+        : [],
+    )
+    expect(readers).toEqual([
+      { asks: "allowed && !selected && !config.tunnel", file: "dashboard/dashboard-view.tsx" },
+      {
+        asks: "!config.tunnel && signedIn === false && refused !== LINK_ONLY",
+        file: "first-run/first-run.tsx",
+      },
+      { asks: "!config.tunnel", file: "settings/mac-checks.tsx" },
+      { asks: "!config.tunnel", file: "settings/templates.tsx" },
     ])
-    expect(sources[files.indexOf("components/settings/harness.tsx")]).toMatch(
+    expect(await read("settings/harness.tsx")).toMatch(
       /enabled: !config\.tunnel,\s+queryFn: readHarnesses,/,
     )
+  })
+
+  test("a link to Settings' Templates lands without the checks, which never settle there", async () => {
+    expect(await read("settings/templates.tsx")).toContain("(config.tunnel || !checks.isPending)")
   })
 })
 
