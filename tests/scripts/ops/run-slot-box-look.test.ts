@@ -196,7 +196,7 @@ describe("a waiting run looks at the runner host again", () => {
   })
 
   test("check-types:tests keeps its floor and margin while it waits", async () => {
-    const w = world(0, "19.00 20 0 4", {}, { cmd: ["bun", "run", "check-types:tests"] })
+    const w = world(0, "19.00 20 3 4", {}, { cmd: ["bun", "run", "check-types:tests"] })
     const run = w.start("worker-a")
     await w.until(() => w.looks() >= 2 || w.calls() !== "")
     expect(w.calls()).toBe("")
