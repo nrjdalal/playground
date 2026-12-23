@@ -144,11 +144,11 @@ export function SystemHome({ storedRows: stored = null }: { storedRows?: number 
               {rosterLine.title}. {rosterLine.description}
             </p>
           )}
-          {/* both draw from the agents' read, and Needs you from the Inbox's too, so each stays out while its read holds nothing; the count stays up while a failed read runs again, as error does not */}
+          {/* both draw from the agents' read, so they stay out while it holds nothing */}
           {(data || !error) && (
             <>
               <NextUp backlog={roster?.backlog ?? []} />
-              {(inbox.data || !inbox.errorUpdateCount) && <NeedsYou agents={agents ?? []} />}
+              <NeedsYou agents={agents ?? []} />
             </>
           )}
           <SystemPanel />

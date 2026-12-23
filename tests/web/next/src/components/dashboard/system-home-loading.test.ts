@@ -212,15 +212,17 @@ describe("Next up and Needs you, which draw from the agents' read", () => {
     expect(html).not.toContain("the API is away")
   })
 
-  test("Needs you stays out while the Inbox's read has failed with nothing held, and Next up stays", () => {
+  test.each([
+    ["has failed", { error, errorUpdateCount: 1, status: "error" as const }],
+    ["runs again after a failed one", { errorUpdateCount: 1, fetchStatus: "fetching" as const }],
+  ])("Needs you says that the Inbox could not be read while its first read %s", (_, state) => {
     const client = makeQueryClient()
-    client
-      .getQueryCache()
-      .build(client, { queryKey: INBOX_QUERY_KEY })
-      .setState({ error, errorUpdateCount: 1, status: "error" })
+    client.getQueryCache().build(client, { queryKey: INBOX_QUERY_KEY }).setState(state)
     const html = page({ data: read }, client)
     expect(html).toContain("Fix: the export")
-    expect(html).not.toContain("Needs you")
+    expect(html).toContain("Needs you")
+    expect(html).toContain("The Inbox could not be read.")
+    expect(html).not.toContain("Nothing waits on you")
   })
 
   test("hold their space, hidden, while the first read is out", () => {

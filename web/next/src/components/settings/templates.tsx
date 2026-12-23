@@ -42,6 +42,7 @@ import { toast } from "@/components/ui/toast"
 import { ACCOUNTS_QUERY_KEY, readAccounts } from "@/lib/accounts"
 import { config } from "@/lib/config"
 import { LIVE_CHECKS_QUERY_KEY } from "@/lib/onboard"
+import { failedOf } from "@/lib/query"
 import { EFFORT_LABELS, MODEL_LABELS } from "@/lib/session-setting"
 import {
   kindWord,
@@ -176,6 +177,7 @@ export function Templates() {
       ].sort((a, b) => a.template.label.localeCompare(b.template.label))
     : []
   const writable = Boolean(scope && setting.data)
+  const { error, stale } = failedOf([setting, accounts])
   const confirm = shown.current
   return (
     <section
@@ -184,7 +186,7 @@ export function Templates() {
       aria-labelledby="settings-templates"
       className="relative flex scroll-mt-4 flex-col gap-2"
     >
-      {setting.isRefetchError && <LastReadLine className={HEADER_GAP} />}
+      {stale && <LastReadLine className={HEADER_GAP} />}
       <div className="flex items-center justify-between gap-2">
         <h2 id="settings-templates" className="text-muted-foreground text-sm font-medium">
           Templates
@@ -193,15 +195,15 @@ export function Templates() {
           Add template
         </Button>
       </div>
-      {setting.isPending ? (
-        <div aria-busy="true" className="h-14" />
-      ) : setting.isLoadingError ? (
+      {error ? (
         <Empty>
           <EmptyHeader>
             <EmptyTitle>Templates could not be read</EmptyTitle>
-            <EmptyDescription>{setting.error.message}</EmptyDescription>
+            <EmptyDescription>{error.message}</EmptyDescription>
           </EmptyHeader>
         </Empty>
+      ) : setting.isPending ? (
+        <div aria-busy="true" className="h-14" />
       ) : entries.length ? (
         <ItemGroup className="gap-2">
           {entries.map(({ state, template }) => (

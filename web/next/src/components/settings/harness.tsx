@@ -61,8 +61,12 @@ export function Harness() {
 
   const cards = harnesses.data
   const current = alpha.data
-  const { error, stale } = failedOf([harnesses, alpha, status])
+  const reads = [harnesses, alpha, status]
+  const { error, stale } = failedOf(reads)
   const picked = pick ?? current
+  // out until its first reads land, as on the server, so the tunnel's page hydrates alike; a failed one holds its place as it runs again
+  if (config.tunnel || ((!cards || !picked) && !reads.some((read) => read.errorUpdateCount)))
+    return null
   const label = cards?.find((card) => card.id === picked)?.label ?? picked
   const failure =
     begin.error?.message ?? (status.data?.state === "failed" ? status.data.reason : null)

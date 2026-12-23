@@ -9,7 +9,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { config } from "@/lib/config"
 import { LIVE_CHECKS_QUERY_KEY, fixTitle, toFix } from "@/lib/onboard"
 
-// Settings > what first run left: each check still missing on this Mac, or optional with a fix the app runs, read live whatever the done mark says, with the fix the app runs for it and Re-check. Shown only while it lists one, so a Mac with nothing to fix shows nothing here, nor does the tunnel's address, where the API refuses the checks.
+// Settings > what first run left: each check still missing on this Mac, or optional with a fix the app runs, read live whatever the done mark says, with the fix the app runs for it and Re-check. Shown only while it lists one, so a Mac with nothing to fix or a failed first read shows nothing here, nor does the tunnel's address, where the API refuses the checks.
 export function MacChecks() {
   const { data, isFetching, isRefetchError, refetch } = useQuery({
     enabled: !config.tunnel,

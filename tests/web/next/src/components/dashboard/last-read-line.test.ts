@@ -32,6 +32,7 @@ import { ChannelView } from "../../../../../../web/next/src/components/yard/chan
 import { InviteRequest } from "../../../../../../web/next/src/components/yard/invite-request"
 import { ACCOUNTS_QUERY_KEY } from "../../../../../../web/next/src/lib/accounts"
 import { AGENTS_QUERY_KEY } from "../../../../../../web/next/src/lib/agents"
+import { config } from "../../../../../../web/next/src/lib/config"
 import {
   BUNDLED_QUERY_KEY,
   EXTENSIONS_QUERY_KEY,
@@ -202,6 +203,13 @@ const PAGES: Page[] = [
     view: InviteRequest,
   },
   {
+    holds: "No invite request has this link.",
+    name: "Yard > Approve an invite request that is gone",
+    props: { id: "i1", role: "owner" },
+    reads: [[[...INVITES_KEY, "i1"], null]],
+    view: InviteRequest,
+  },
+  {
     holds: "No tokens yet.",
     name: "Yard > Account",
     props: { role: "owner" },
@@ -308,6 +316,7 @@ const PAGES: Page[] = [
           ],
         },
       ],
+      [ACCOUNTS_QUERY_KEY, login],
     ],
     view: Templates,
   },
@@ -448,6 +457,7 @@ const clientOf = (
         dataUpdatedAt: Date.now(),
         error: fails ? new Error(REFUSED) : null,
         status: fails ? "error" : "success",
+        errorUpdateCount: fails ? 1 : 0,
         ...(i === 0 ? state : {}),
       })
   }
@@ -572,6 +582,19 @@ describe("a page whose read fails", () => {
     expect(draw(page, "failed")).toContain(page.holds)
     expect(draw(page, "failed").split(NOTE)).toHaveLength(2)
     expect(draw(page, "never")).toBe("")
+  })
+
+  test("Settings > Harness shows nothing on the tunnel's address, whichever of its reads failed, nor before they land", () => {
+    const harness = PAGES.filter((page) => page.name.startsWith("Settings > Harness"))
+    const tunnel = config as { tunnel: boolean }
+    expect(draw({ ...harness[0]!, reads: [] }, "good")).toBe("")
+    tunnel.tunnel = true
+    try {
+      for (const page of harness)
+        for (const first of ["failed", "good", "never"] as const) expect(draw(page, first)).toBe("")
+    } finally {
+      tunnel.tunnel = false
+    }
   })
 
   test("a session's log says so in the gap over its row, so the line is whole on a phone and the switch beside the title stays put", () => {

@@ -17,6 +17,7 @@ export function InviteRequest({ id, role }: { id: string; role: string | null | 
   const {
     data: invite,
     error,
+    isLoadingError,
     isPending,
     isRefetchError,
   } = useQuery({
@@ -46,7 +47,7 @@ export function InviteRequest({ id, role }: { id: string; role: string | null | 
         {isRefetchError && <LastReadLine className={HEADER_GAP} />}
         <RequestState
           decide={decide}
-          error={error}
+          error={isLoadingError ? error : null}
           isPending={isPending}
           owner={owner}
           shown={shown}
