@@ -14,6 +14,7 @@ import { dispatcherOf, managerOf } from "@packages/config/kinds"
 import { cloneOf } from "@packages/config/org"
 import { dataDir } from "@packages/env/data-dir"
 import {
+  bareWorktree,
   type Clone,
   deleteWeights,
   isAgentBrowser,
@@ -49,9 +50,13 @@ import {
 import { sessionName } from "../trash"
 import { liveBranch } from "./probe"
 import { removeSet, shardSet } from "./shards"
+import { takeLock } from "./spawn"
+
+// The most playground rm --wait waits in all, for the lock and the cap together.
+export const WAIT_MAX_MS = 5 * 60_000
 
 export const RM_USAGE =
-  'usage: playground rm <path> [--card <id>] [--peer <machine>] [--reason "<why>"] | --approve <id> <path> [--peer <machine>] [--keep] | --worktree <path> [--peer <machine>] [--discard] [--pr <url>] [--reason "<why>"] | --stray <path> [--reason "<why>"] | --list | --restore <id>'
+  'usage: playground rm <path> [[--card <id>] [--peer <machine>] | --wait] [--reason "<why>"] | --approve <id> <path> [--peer <machine>] [--keep] | --worktree <path> [--peer <machine> | --wait] [--discard] [--pr <url>] [--reason "<why>"] | --stray <path> [--reason "<why>"] | --list | --restore <id>'
 
 export type RmArgs =
   | { approve: string; keep: boolean; path: string; peer?: string }
@@ -65,10 +70,11 @@ export type RmArgs =
       pr?: string
       reason: string
       stray?: true
+      wait?: true
       worktree: boolean
     }
 
-// playground rm's words: one path with an optional --card and --peer, --worktree's with an optional --peer, --discard and --pr, or --stray's, each with an optional --reason; --approve's list id and path with an optional --peer and --keep; --list or --restore <id> alone.
+// playground rm's words: one path with an optional --card and --peer, --worktree's with an optional --peer, --discard and --pr, or --stray's, each with an optional --reason; an optional --wait on a path or a worktree that takes no --card or --peer; --approve's list id and path with an optional --peer and --keep; --list or --restore <id> alone.
 export const rmArgs = (words: string[]): RmArgs | { error: string } => {
   if (words[0] === "--approve") {
     const [, approve, path, ...rest] = words
@@ -110,6 +116,7 @@ export const rmArgs = (words: string[]): RmArgs | { error: string } => {
   let pr: string | undefined
   let card: string | undefined
   let peer: string | undefined
+  let wait = false
   for (let i = 0; i < words.length; i++) {
     const word = words[i]!
     if (word === "--reason" && words[i + 1] !== undefined) {
@@ -120,6 +127,7 @@ export const rmArgs = (words: string[]): RmArgs | { error: string } => {
     else if (word === "--peer" && words[i + 1] !== undefined && peer === undefined)
       peer = words[++i]!
     else if (word === "--discard" && !discard) discard = true
+    else if (word === "--wait" && !wait) wait = true
     else if (word === "--pr" && words[i + 1] !== undefined && pr === undefined) pr = words[++i]!
     else if (word === "--worktree" && words[i + 1] !== undefined && path === undefined) {
       worktree = true
@@ -131,6 +139,7 @@ export const rmArgs = (words: string[]): RmArgs | { error: string } => {
     (discard && !worktree) ||
     (pr !== undefined && !worktree) ||
     (card !== undefined && worktree) ||
+    (wait && (card !== undefined || peer !== undefined)) ||
     (peer !== undefined && card !== undefined && reasonGiven)
     ? { error: RM_USAGE }
     : {
@@ -140,6 +149,7 @@ export const rmArgs = (words: string[]): RmArgs | { error: string } => {
         ...(peer === undefined ? {} : { peer }),
         ...(pr === undefined ? {} : { pr }),
         reason,
+        ...(wait ? { wait } : {}),
         worktree,
       }
 }
@@ -173,6 +183,8 @@ export type RmDeps = {
   // The head of the PR at url once it reads MERGED, from gh in the worktree, else null.
   mergedHead: (path: string, url: string) => string | null
   notify: (text: string) => void
+  // The clock the per-minute cap and --wait read, this machine's when absent.
+  now?: () => Date
   // The one ssh to a peer: one command it runs on the named peer, or why the peer cannot be reached.
   peer?: (
     machine: string,
@@ -187,6 +199,8 @@ export type RmDeps = {
   // The roster the hold check reads, <data>/roster.json unless a peer's far end was sent the roster's machine's own.
   roster?: string
   session: () => Promise<string>
+  // What --wait sleeps with, Bun.sleep when absent.
+  sleep?: (ms: number) => Promise<void>
 }
 
 // lsof -F's names for each pid: its "p<pid>" line, then each "n<name>" line under it.
@@ -556,7 +570,8 @@ export async function runRm(words: string[], deps: RmDeps): Promise<number> {
     console.log(`Removed the replay worktree ${args.path}; its work is kept in ${done.diff}`)
     return 0
   }
-  const moved = await removePath(args, await deps.session(), deps, (line) =>
+  const move = args.wait ? removeWaiting : removePath
+  const moved = await move(args, await deps.session(), deps, (line) =>
     console.log(`playground: ${line}`),
   )
   if (!moved.ok) {
@@ -903,19 +918,58 @@ async function removeStray(
   return 0
 }
 
-// One move into the trash charged to session, the name whose per-minute cap it spends: playground rm's with the session's own name, and auto-end's with the ended session's, so the holder checks, the cap and the move live here alone; a protected or tripwire refusal goes to the dispatcher.
-export async function removePath(
-  args: { discard: boolean; path: string; pr?: string; reason: string; worktree: boolean },
+// playground rm --wait: removePath again and again, each try the whole removal with its every check, until it moves the path or refuses it for anything but the per-minute cap, whose wait it says and sleeps; one waiting call of the session's tries at a time, under a lock held for the try alone, so of two that wake at one free slot the second counts the first's move; past WAIT_MAX_MS it refuses as a call without --wait does.
+async function removeWaiting(
+  args: Parameters<typeof removePath>[0],
   session: string,
   deps: RmDeps,
   note: (line: string) => void,
-): Promise<{ line: string; ok: boolean; protected?: true }> {
+): ReturnType<typeof removePath> {
+  const now = () => (deps.now?.() ?? new Date()).getTime()
+  const sleep = deps.sleep ?? Bun.sleep
+  const until = now() + WAIT_MAX_MS
+  for (;;) {
+    const lock = takeLock(join(deps.data, "trash"), `.wait-${session}.lock`)
+    if ("held" in lock) {
+      if (now() >= until)
+        return { line: `another playground rm --wait of ${session} is still running`, ok: false }
+      await sleep(250)
+      continue
+    }
+    let moved: Awaited<ReturnType<typeof removePath>>
+    try {
+      moved = await removePath(args, session, deps, note)
+    } finally {
+      lock.release()
+    }
+    if (moved.waitMs === undefined || now() + moved.waitMs > until) return moved
+    note(`waiting ${Math.ceil(moved.waitMs / 1000)} s for the per-minute cap`)
+    await sleep(moved.waitMs)
+  }
+}
+
+// One move into the trash charged to session, the name whose per-minute cap it spends: playground rm's with the session's own name, and auto-end's with the ended session's, so the holder checks, the cap and the move live here alone; a protected or tripwire refusal goes to the dispatcher.
+export async function removePath(
+  args: {
+    discard: boolean
+    path: string
+    pr?: string
+    reason: string
+    wait?: true
+    worktree: boolean
+  },
+  session: string,
+  deps: RmDeps,
+  note: (line: string) => void,
+): Promise<{ line: string; ok: boolean; protected?: true; waitMs?: number }> {
   const roots: Roots = { home: deps.home, main: deps.main, trash: join(deps.data, "trash") }
   const roster = deps.roster ?? join(deps.data, "roster.json")
-  const git = args.worktree ? worktreeGit(args.path) : undefined
+  // git and gh asked in a bare folder answer for the main checkout around it, so neither is asked there
+  const read = args.worktree && !bareWorktree(args.path, deps.main)
+  const git = read ? worktreeGit(args.path) : undefined
   const repo = args.worktree ? worktreeRepo(args.path, roots) : null
   // a MERGED or CLOSED PR frees its worktree from a roster row naming its branch; an unreadable one keeps the row's hold; on gh's clean answer of no PR alone, another repo's worktree may go once archiveUnlanded, with every remote read, archives its commits no remote holds
-  const own = args.worktree ? await deps.prState(args.path, args.pr) : undefined
+  const own = read ? await deps.prState(args.path, args.pr) : undefined
   if (isUnreachable(own))
     return {
       line: `gh unreachable: can't check the branch's PR; retry once gh answers (${own.unreachable})`,
@@ -939,6 +993,7 @@ export async function removePath(
       ended: { live: STATUSES.live, roster },
       reason: args.reason,
       session,
+      ...(args.wait ? { waits: true as const } : {}),
       worktree: args.worktree
         ? {
             ...(own === "none" ? { archive: join(deps.data, "scratchpad", "archive") } : {}),
@@ -960,9 +1015,12 @@ export async function removePath(
         : undefined,
     },
     roots,
+    deps.now && { now: deps.now() },
   )
   if ("refused" in done) {
-    if (done.kind === "refused") return { line: done.refused, ok: false }
+    const { waitMs } = done
+    if (done.kind === "refused")
+      return { line: done.refused, ok: false, ...(waitMs === undefined ? {} : { waitMs }) }
     deps.notify(`${session}: ${done.refused}`)
     return { line: done.refused, ok: false, protected: true }
   }
