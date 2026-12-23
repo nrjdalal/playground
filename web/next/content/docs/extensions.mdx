@@ -19,6 +19,8 @@ playground settings get <key> [--org <org>]                 # its value, as an o
 playground settings why <key>                               # every change to it, with its reason
 playground settings set <key> <value> --reason "<why>" [--scope <scope>]
 playground settings reset <key> --reason "<why>" [--scope <scope>]
+playground settings set <key> <value> --propose             # a session asks you on WhatsApp to set a key a guard reads: see Ops jobs
+playground settings reset <key> --propose                   # the same, for a reset
 playground settings import-jobs <jobs.json> [--launch-agents <dir>] [--scope <scope>] [--dry-run]   # once, at the switch: see Ops jobs
 ```
 
