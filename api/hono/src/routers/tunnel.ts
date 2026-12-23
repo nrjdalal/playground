@@ -7,6 +7,7 @@ import { describeRoute } from "hono-openapi"
 import { rateLimiter } from "hono-rate-limiter"
 
 import { ApiError, errorHandler, forbiddenErrorResponses, jsonError } from "@/lib/error"
+import { keepOpen } from "@/lib/keep-open"
 import { org } from "@/lib/org"
 import { dataDir } from "@/lib/sessions/paths"
 import { signInAs } from "@/lib/sign-in"
@@ -49,6 +50,8 @@ export const tunnelRoutes = (deps: TunnelDeps) =>
       }),
       async (c) => {
         theOwner(await deps.owners())
+        // the opener, or ssh to the far machine, can take 20 s
+        keepOpen(c)
         // guardWrites has judged the Origin trusted, so it is one of this dashboard's own web origins
         const origin = c.req.header("origin")!
         const { host, target: far, web } = org.tunnel
