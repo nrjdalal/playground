@@ -4,7 +4,7 @@ import { homedir, loadavg } from "node:os"
 import { join } from "node:path"
 
 import { getSessionNames, type NamedKind, setSessionNames } from "@packages/config/kinds"
-import { configDirOf, dataDir } from "@packages/env/data-dir"
+import { configDirOf, dataDir, herdrDir } from "@packages/env/data-dir"
 import { modelSettings, readPolicyOrDefaults, readSessionNames } from "@packages/settings"
 
 import { livePair } from "../../../../api/hono/src/lib/dev/live-dashboard"
@@ -53,7 +53,7 @@ import {
   supervisorRunning,
   upHolds,
 } from "./probe"
-import { dispatcherOptions, runSpawn, startDispatcher } from "./spawn"
+import { dispatcherOptions, restoreOwes, runSpawn, startDispatcher } from "./spawn"
 import { runStore, terminalIo } from "./store"
 import { startJobs } from "./terminal"
 import { askPurge, uninstall } from "./uninstall"
@@ -81,7 +81,7 @@ const nameOf = (kind: ManagerVerb) => (kind === "optimizer" ? kind : getSessionN
 const sendBrief: Send = async (to, text) =>
   (await import("../ops-job/job")).sendAs("brief")(to, text)
 
-// playground dispatcher, planner, builder, ops or optimizer, and the bare start's dispatcher step: 0 started, 3 already running, 1 refused with spawn.sh's reason.
+// playground dispatcher, planner, builder, ops or optimizer, and the bare start's dispatcher step: 0 started, 3 already running or its restore bringing it back, 1 refused with spawn.sh's reason.
 const manager = async (
   kind: ManagerVerb,
   options: { brief?: string; harness?: "codex" } = {},
@@ -90,6 +90,7 @@ const manager = async (
   const result = await startDispatcher({
     ...options,
     data: HOME_DATA,
+    herdr: herdrDir(process.env),
     live: liveSessions((live) => live === name).map((d) => d.name),
     name,
     send: sendBrief,
@@ -162,8 +163,11 @@ const MANAGERS: ManagerVerb[] = ["builder", "dispatcher", "ops", "optimizer", "p
 const managerAlone = async (kind: ManagerVerb, words: string[]): Promise<number> => {
   const options = kind === "dispatcher" ? dispatcherOptions(words) : {}
   if (typeof options === "string") return fail(options, 2)
-  const unready = await setUp()
-  if (unready === null) return (await manager(kind, options)).code
+  // A restore under way holds the lock ops-herdr's start takes, so the setup would fail on it: a session it owes is answered first, and again once the setup fails, as its restore may begin in between.
+  const owed = () =>
+    restoreOwes({ ...options, data: HOME_DATA, herdr: herdrDir(process.env), name: nameOf(kind) })
+  const unready = owed() ? null : await setUp()
+  if (unready === null || owed()) return (await manager(kind, options)).code
   console.error(`playground: ${unready}`)
   return 1
 }
@@ -247,7 +251,8 @@ const dashboard = async (): Promise<number> => {
     } else if (step === "dispatcher") {
       console.log(`Starting ${getSessionNames().names.dispatcher}…`)
       const started = await manager("dispatcher")
-      if (started.code !== 0) failed.push(`The dispatcher didn't start: ${started.message}`)
+      // 3 starts nothing: a session holds the name, or the restore is bringing it back
+      if (started.code === 1) failed.push(`The dispatcher didn't start: ${started.message}`)
     } else if (step === "wait") {
       const started = Date.now()
       const state = { shownAt: started, startedAt: started }

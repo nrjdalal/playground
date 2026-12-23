@@ -2809,15 +2809,31 @@ for r in rows[titles[-1] + 1:]:
         print(row.group(1))
 '
 }
-# The row the MCP picker's pointer marks, the last row after its title that leads with ❯.
-mcp_focused() {
+# The row a prompt's pointer marks, the last row that leads with ❯, after the last row $1 matches when given one.
+focused_row() {
   hr pane read "$PANE" --source recent-unwrapped --lines 80 | python3 -I -c '
 import re, sys
 rows = sys.stdin.read().splitlines()
-titles = [i for i, r in enumerate(rows) if re.search(r"New MCP server found in this project|[0-9]+ new MCP servers found", r)]
-focused = [r for r in rows[titles[-1] + 1:] if r.lstrip().startswith("❯")] if titles else []
+if sys.argv[1]:
+    titles = [i for i, r in enumerate(rows) if re.search(sys.argv[1], r)]
+    rows = rows[titles[-1] + 1:] if titles else []
+focused = [r for r in rows if r.lstrip().startswith("❯")]
 print(focused[-1].lstrip()[1:].strip() if focused else "")
-'
+' "${1:-}"
+}
+# The trust prompt's first warning that is the owner's to weigh, printed, else nothing: each one Claude Code 2.1.353 gives of a command the folder's config runs, and any this list does not know, so a new version's wording never gets a yes.
+# The ones passed run nothing, but for the servers of .mcp.json files, passed when ~/.mcp.json alone defines them. A narrow pane wraps a warning, so the rows are read as one line.
+trust_warns() {
+  local servers=
+  mcp_factory_only 0 </dev/null >/dev/null && servers="|Sessions started here launch, without asking, "
+  hr pane read "$PANE" --source recent-unwrapped --lines 80 | python3 -I -c '
+import re, sys
+opens = r"This folder |Sessions started here |Couldn.t check "
+passed = r"This folder (changes where automatic memory is written|adds .* to the workspace|pre-approves |is part of the repository at )|Sessions started here can read, edit, and execute files" + sys.argv[1]
+for warning in re.findall(rf"(?:{opens}).*?(?={opens}|❯|No, exit|Yes, I trust|$)", " ".join(sys.stdin.read().split())):
+    if not re.match(passed, warning):
+        print(warning.strip())
+        break' "$servers"
 }
 # Why the picker is the owner's, printed, unless the names on stdin are $1 servers, each one of the factory's own MCP file, ~/.mcp.json, the only servers spawn.sh enables in the owner's name.
 # Claude Code merges the .mcp.json of $CWD and of each folder above it but /, the nearest taking a name over, so another on that walk that defines a server leaves the picker to the owner; a plugin's server reads "<name> (from plugin <plugin>)", which no key matches.
@@ -2859,7 +2875,20 @@ herdr_answer() {
     elif [[ $want == "$TRUST_RE|"* ]] && grep -q "$TRUST_RE" <<<"$line"; then
       trusted_root "$CWD" ||
         { echo "spawn.sh: $NAME waits at Claude's folder trust prompt for $CWD, outside $(code_root) and each org's folder, so it is the owner's to answer" >&2; return 1; }
-      hr pane send-keys "$PANE" down >/dev/null && hr pane send-keys "$PANE" enter >/dev/null || return 1
+      # Claude Code drops keys in a prompt's first 250 ms and marks "No, exit" at the start, so it waits first, sends a dropped down once more, and sends Enter only to the yes.
+      sleep 0.5
+      why=$(trust_warns) || return 1
+      [ -z "$why" ] ||
+        { echo "spawn.sh: $NAME waits at Claude's folder trust prompt for $CWD, which warns \"$why\", so it is the owner's to answer" >&2; return 1; }
+      for k in 1 2; do
+        hr pane send-keys "$PANE" down >/dev/null || return 1
+        sleep 0.5
+        focused=$(focused_row)
+        [[ $focused == *"No, exit"* ]] || break
+      done
+      [[ $focused == *"$TRUST_RE"* ]] ||
+        { echo "spawn.sh: $NAME waits at Claude's folder trust prompt for $CWD with \"${focused:-no row}\" marked where \"$TRUST_RE\" was wanted; close it and start it again" >&2; return 1; }
+      hr pane send-keys "$PANE" enter >/dev/null || return 1
       want="$MCP_RE|$READY_RE"
     elif [[ $want != "$READY_RE" ]] && grep -qE "$MCP_RE" <<<"$line"; then
       trusted_root "$CWD" ||
@@ -2887,7 +2916,7 @@ herdr_answer() {
         target="Use this MCP server"
       fi
       sleep 0.2
-      focused=$(mcp_focused)
+      focused=$(focused_row "$MCP_RE")
       [ "$focused" = "$target" ] ||
         { echo "spawn.sh: $NAME waits at Claude's MCP server picker for $CWD with \"${focused:-no row}\" marked where \"$target\" was wanted, so it is the owner's to answer" >&2; return 1; }
       hr pane send-keys "$PANE" enter >/dev/null || return 1
