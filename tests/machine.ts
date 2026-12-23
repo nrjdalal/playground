@@ -1,4 +1,9 @@
-import { test } from "bun:test"
+import { expect, test } from "bun:test"
+import { mkdtempSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
+import { reposOf } from "../packages/scripts/src/trace-count/kinds"
 
 // Why zsh is missing from the PATH a row's child gets (this process's unless the row names its own, since Bun finds a child's program on the PATH its own env holds), or undefined: the runner host has none, while GitHub CI's Suite shards install it.
 export const zshMissing = (PATH?: string) =>
@@ -29,4 +34,18 @@ export const originCheckout = (dir: string, repo: string): string => {
   Bun.spawnSync(["git", "init", "-q", dir])
   Bun.spawnSync(["git", "-C", dir, "remote", "add", "origin", `https://github.com/${repo}.git`])
   return dir
+}
+
+const STUB_REPO = "example-owner/example-repo"
+
+// A stub origin list, the same on every machine, so a row names a made-up repo, not the running checkout's, which a clone with no origin lacks; the row it adds pins that.
+export const stubRepos = () => {
+  const repos = reposOf(
+    { schemaVersion: 1, values: {} },
+    originCheckout(mkdtempSync(join(tmpdir(), "pg-2616-origin")), STUB_REPO),
+  )
+  test("the repo list its origin rows read names the stub repo, so a clone with no origin still checks them", () => {
+    expect(repos.public).toEqual([STUB_REPO])
+  })
+  return repos
 }

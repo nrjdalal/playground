@@ -10,7 +10,7 @@ Every gh call either makes goes through `runGh` in `merge.ts`, which skips gh an
 Every gate judges the PR's head as GitHub names it (`headRefOid`), which pr:merge and the train's forecast fetch from its pull ref, `refs/pull/<n>/head`, else, while GitHub has not made that ref yet, from its branch (`headRefName`), refusing a branch whose tip is another commit (`fetchHead` in `merge.ts`).
 
 A draft left green reaches `canary` too: when the owner's draft passes every gate but ready, pr:merge marks it ready (`gh pr ready`) just before its squash, merge-on-ready takes it, `--explain` names it, and an outside author's draft is never touched (`marksReady` in `gates.ts`).
-pr:merge refuses a PR the repo's owner did not open unless `--outside-author <login>` names its author (an outside PR's code runs here, so it merges only on a lead's go, after its read-only review), refuses a PR `~/.playground/ops/report/held-prs.json` lists at the gates or just before the merge call, naming its reason, or whose shared hold stands on GitHub (Holds and rulings; `PLAYGROUND_HELD_PRS` moves the file, as the tests do; a `"<owner>/<name>#*"` line holds every PR on that repo, and a `"*"` line until it lapses (Holds and rulings), or a file that does not read, holds every PR), and refuses unless:
+pr:merge refuses a PR the repo's owner did not open unless `--outside-author <login>` names its author (an outside PR's code runs here, so it merges only on a lead's go, after its read-only review), refuses a PR `~/.playground/ops/report/held-prs.json` lists at the gates or just before the merge call, naming its reason, or whose shared hold stands on GitHub, or that a hold on every PR but the named ones leaves out (Holds and rulings; `PLAYGROUND_HELD_PRS` moves the file, as the tests do; a `"<owner>/<name>#*"` line holds every PR on that repo, and a `"*"` line until it lapses (Holds and rulings), or a file that does not read, holds every PR), and refuses unless:
 
 - `code`: the checkout pr:merge runs from holds `origin/canary`'s gate code, since a hand merge runs its own checkout's gates while the train runs from a worktree reset to `origin/canary` (a hand merge from a checkout behind `canary` once skipped a tester gate the train held its PR on).
   After the fetch, `git diff --name-only <canary> -- <GATE_CODE>` against the working tree, uncommitted edits included, must name no file under `packages/scripts/src/pr-merge/` or `packages/scripts/src/ext-merge/`, no `api/hono/src/lib/dashboard/approved-words.ts`, no `packages/config/src/verdicts.ts`, no `packages/scripts/src/new-user-gate/paths.ts`, no `packages/settings/src/guard-keys.ts` and no `packages/settings/src/reviewers.ts` (`gateCodeOf()` in `merge.ts`, `GATE_CODE` in `gates.ts`); else it refuses, naming each file, and `--explain` shows the same ✗.
@@ -83,6 +83,7 @@ The dispatcher posts the card, one for a PR or one for a batch: the PR's worker 
 
 A PR passes when the owner approved a row that names its number, and the text holds its link beside the sha its body's line names.
 A yes given on WhatsApp lands on the card as the same pick (`via: "whatsapp"`, ADR 0024), and counts only on a card unchanged since its post, since WhatsApp does not say which version it showed.
+The owner's typed `<number> lgtm` there is that pick too, on the one open preview card with a row for that number alone.
 The gate refuses:
 
 - a card that is open, denied, dismissed or closed by a session's `settle`;
@@ -100,7 +101,7 @@ So a merge of `canary` or a test fix needs no second yes, while a changed visibl
 
 Ops holds a PR the moment a lead sends `hold <owner>/<name>#<n>: <reason>`, with `bun run pr:hold <n> "<reason>"`, and lifts it on the lead's word, with `bun run pr:hold <n> --lift`.
 Both take several numbers at once, work through all of them, name each one GitHub refused, and then exit 1; a bare `<n>` is a PR of `factory.repo`, and `<owner>/<name>#<n>` one of any other repo.
-A hold lives in two places:
+A PR's own hold lives in two places:
 
 - **On GitHub, for a PR of `factory.repo` alone:** the repository variable `HOLD_PR_<n>`, whose value is the time it was set (`shared-hold.ts`).
   Every machine reads it, so a hold set on one stops the merge on all, and one lift, from any machine, lifts it on all.
@@ -109,12 +110,20 @@ A hold lives in two places:
   A hold on another repo's PR is this line alone, so it counts on this machine and nothing about it reaches GitHub.
 
 pr:merge and merge-on-ready refuse a held PR, naming the reason, or on a machine that has none the time and the variable.
-Each reads both places at the gates and again inside the merge lock, after the types gate and just before the merge call, so a hold set while the type check runs still stops the merge.
+Each reads both places, and the hold on every PR but the named ones (below), at the gates and again inside the merge lock, after the types gate and just before the merge call, so a hold set while the type check runs still stops the merge.
 Only GitHub's 404 for that one variable means no shared hold: any other failed read holds the PR, naming why, and a line that `shared` holds word for word stops counting on that 404 alone.
 After a lift from another machine the line stays in the setting machine's file, where the Dashboard and the unstick job still read it as held until `--lift` runs there too, and names its old reason if the PR is held anew elsewhere.
 A line written by hand holds on its own machine until it is removed there; `pr:hold <n> "<reason>"` shares it, keeping its reason.
 A PR held already keeps its first hold and reason, and the command ends with the lift for the PRs it newly held, so lifting a batch leaves a PR that was held before it.
-A hold never lapses.
+A PR's own hold never lapses.
+When only some PRs may merge, `bun run pr:hold --all-but <n> [<n> ...]` holds every other PR of `factory.repo` on every machine.
+It lasts 4 hours, or `--hours <h>`, and `bun run pr:hold --all-but --lift` ends it sooner.
+Its record is the repository variable `HOLD_ALL_BUT`: the end time and the numbers let through.
+It and a single PR's hold lift apart, so a named PR still waits on its own hold.
+A new record replaces a standing one.
+Only GitHub's 404 means no record.
+A failed read, or a value that does not read, holds every PR, the named ones too.
+The Dashboard and the unstick job read `held-prs.json` alone, so neither shows this hold.
 One `"<owner>/<name>#*": "<reason>"` line holds every PR on that repo, such as one whose PRs merge only by hand on the owner's word, and never lapses.
 A key's repo matches in any case, as GitHub takes either, so `--repo Acme/Starter` still meets an `acme/starter#*` line.
 One `"*": "<reason>"` line holds every PR at once, as a ship's merge hold does, while a PR's own line keeps its own reason.
@@ -160,7 +169,7 @@ With `REDIS_URL` set, the lock's holder is also a Redis key with a time to live 
 a merge that cannot reach Redis keeps to the folder alone and so is refused by any holder.
 A lock taken before the machine's last boot, which a power cut can leave, is let go into `merge-locks/<pr>-<epoch ms>-boot` by ops-tick's boot check, and that check takes the lock as `boot-check` while it repairs the gate's worktree ([scripts/README.md](../../../../scripts/README.md#after-a-power-cut)).
 `bun run lock take|renew|free` gives a shell script the same Redis lock (exit 3: no Redis, keep the script's own lock file).
-It squash-merges with `--match-head-commit <head>` and `--body` set to the PR body less every line opening `Co-authored-by:`, in any case, since AGENTS.md's Commits rule keeps that trailer out of `canary` and GitHub's own squash body copies it from the PR's commits, tries once more on a GitHub 5xx, checks the PR reads `MERGED`, prints the merge SHA and, after letting the lock go, leaves its merge comment.
+It squash-merges with `--match-head-commit <head>`, `--subject` set to the PR's title and number, `<title> (#<n>)`, since GitHub names a one-commit PR's squash by that commit's subject, and `--body` set to the PR body less every line opening `Co-authored-by:`, in any case, since AGENTS.md's Commits rule keeps that trailer out of `canary` and GitHub's own squash body copies it from the PR's commits, tries once more on a GitHub 5xx, checks the PR reads `MERGED`, prints the merge SHA and, after letting the lock go, leaves its merge comment.
 Then it ends the PR's worker, reviewer and tester (`scripts/ops/optimizer/auto_end.ts`, the factory's SESSIONS.md End) and cleans each worktree an ended one used, each line to its lead; a failure there is printed and never undoes the merge.
 A PR labelled `ship-now` (the factory's **release** rule) whose title opens `fix(`, or whose Links holds a line opening `Owner ask:` with an Inbox `#i` id, a `PG-<n>` issue or the owner's quoted words (`ownerAsk` in `body.ts`), also queues Ops one line through `scripts/ops/notify.sh` as `ops-ship`, the line `shipNowLine` builds, which reaches Ops tagged `[ops-ship]`, and records its number in the data folder's `ops/report/ship-now-seen.json`; a labelled PR with neither queues none and prints the rule's line instead.
 On an install `factory.shipper` does not name, a labelled PR queues nothing and prints that the shipping install ships it, naming that install (`shipsElsewhere`): the shipping install's ops-sweep reads, in one GraphQL query a pass, the PRs merged into `canary` since `main`'s tip that carry `ship-now` (`packages/scripts/src/ops-sweep/ship-now.ts`), whichever install merged them, queues `shipNowLine`'s line as `ops-ship` for each one the seen file lacks, and adds it there, so no line goes twice; a pass that cannot read GitHub queues none, logs why in its `sweep.log` and raises `ship-now-unreadable`.

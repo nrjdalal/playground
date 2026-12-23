@@ -3,6 +3,8 @@
 import { orgOf } from "@packages/config/org"
 import { parse } from "dotenv"
 
+import { writeAtomic } from "../write-atomic"
+
 // One ssh call to its end within its timeout, its stdout and stderr together as its output.
 export type PeerRun = (argv: string[], timeoutMs: number) => Promise<{ code: number; out: string }>
 
@@ -150,13 +152,59 @@ const syncPeer = async (
   return `at ${sha.slice(0, 7)}`
 }
 
-// Every peer the .env at envPath names, all at once, each clone at `clone` (cloneOf), one line each in their order; it never throws, so the update's own result stands.
+// Each peer's last sync, as ops/peer-sync.json keeps it: its line less the peer's name, the sha of each ship in a row it was left behind on, and whether Ops was told; the health beat reads it.
+type PeerEntry = { alerted?: true; line: string; missed: string[] }
+export type PeerRecord = Record<string, PeerEntry>
+// Where the record goes, and the one line to Ops once a peer has stayed behind past one ship.
+type Keep = { file: string; send: (text: string) => Promise<unknown> }
+
+// Pure: a peer's entry after a sync to sha: a move clears it, a peer already at sha stays as it was; any other line adds sha to its missed ships, once, so the same ship's update run again is no second ship.
+const nextEntry = (prev: PeerEntry | undefined, line: string, sha: string): PeerEntry => {
+  if (line.startsWith("at ")) return { line, missed: [] }
+  if (prev?.line === `at ${sha.slice(0, 7)}`) return prev
+  const old = Array.isArray(prev?.missed) ? prev.missed : []
+  const missed = old.includes(sha) ? old : [...old, sha]
+  return { ...(prev?.alerted ? { alerted: true as const } : {}), line, missed }
+}
+
+// Writes each peer's entry, a record that does not parse starting over, and tells Ops once for each peer that has missed 2 ships or more; a send that fails is logged and tried again at the next update.
+const keepRecord = async (
+  keep: Keep,
+  sha: string,
+  lines: { line: string; name: string }[],
+  log: (line: string) => void,
+) => {
+  const read: unknown = await Bun.file(keep.file)
+    .json()
+    .catch(() => null)
+  const prev = (read !== null && typeof read === "object" ? read : {}) as PeerRecord
+  const next: PeerRecord = {}
+  for (const { line, name } of lines) {
+    const entry = nextEntry(prev[name], line, sha)
+    if (entry.missed.length >= 2 && !entry.alerted)
+      try {
+        await keep.send(
+          `peer ${name}'s Playground clone has stayed behind main for ${entry.missed.length} ships (main is at ${sha.slice(0, 7)}): ${line}`,
+        )
+        entry.alerted = true
+      } catch (error) {
+        log(`peer sync: the alert to Ops did not send: ${(error as Error).message}`)
+      }
+    next[name] = entry
+  }
+  await writeAtomic(keep.file, `${JSON.stringify(next, null, 2)}\n`)
+}
+
+// Every peer the .env at envPath names, all at once, each clone at `clone` (cloneOf), one line each in their order, then each peer's entry in keep's record, which a .env with no peer left empties; it never throws, so the update's own result stands.
 export const syncPeers = async (
   envPath: string,
   sha: string,
   clone: string | null,
-  run: PeerRun = spawnPeerRun,
-  log: (line: string) => void = console.log,
+  {
+    keep,
+    log = console.log,
+    run = spawnPeerRun,
+  }: { keep?: Keep; log?: (line: string) => void; run?: PeerRun } = {},
 ): Promise<void> => {
   const file = Bun.file(envPath)
   let cluster
@@ -168,7 +216,13 @@ export const syncPeers = async (
     )
     return
   }
-  if (!cluster.peers.length) return
+  if (!cluster.peers.length) {
+    if (keep && (await Bun.file(keep.file).exists()))
+      await keepRecord(keep, sha, [], log).catch((error: Error) =>
+        log(`peer sync: the record did not write: ${error.message}`),
+      )
+    return
+  }
   if (!SHA.test(sha)) {
     log(`peer sync: ${sha} is not a commit sha, so no peer moved`)
     return
@@ -187,4 +241,11 @@ export const syncPeers = async (
     ),
   )
   cluster.peers.forEach(({ name }, i) => log(`peer ${name}: ${lines[i]}`))
+  if (keep)
+    await keepRecord(
+      keep,
+      sha,
+      cluster.peers.map(({ name }, i) => ({ line: lines[i]!, name })),
+      log,
+    ).catch((error: Error) => log(`peer sync: the record did not write: ${error.message}`))
 }
