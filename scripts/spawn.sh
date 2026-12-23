@@ -1075,7 +1075,7 @@ try:
         if own_pick and login_ended and not on_seat:
             seat_name, seat_seen, seat_detail, on_seat = seat_start(own_pick, f"its Claude Code login has ended (loginEnded: {login_ended})")
             logins = [(own_pick, seat_name, None, seat_seen, seat_detail)]
-        logins = [(email, name, acct, seen, detail or (f"it is parked until {parked[email.lower()]} (usage.accounts parkedUntil)" if email.lower() in parked else None)) for email, name, acct, seen, detail in logins]
+        logins = [(email, name, acct, seen, f"it is parked until {parked[email.lower()]} (usage.accounts parkedUntil)" if email.lower() in parked else detail) for email, name, acct, seen, detail in logins]
         # --account naming the own login: that login alone, judged as a bare start judges it, refused on its reading's failure and never split
         if own_pick:
             logins = logins[:1]

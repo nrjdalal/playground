@@ -230,7 +230,7 @@ https://github.com/user-attachments/assets/after-video-id
 - Attach each file with `gh pr comment --attach`, and copy its `https://github.com/user-attachments/assets/...` URL from that comment's body into the cell.
 - Check each pair by measuring its two boxes in a browser on the PR page, their tops and heights equal, rather than by reading the HTML.
 - A PR whose only evidence is its CI run leaves the table out.
-- Plan the Before | After table to 24 rows at most, `gh pr comment --attach` taking at most 50 files, so a table with two videos holds 24 rows at most.
+- Plan the Before | After table to 24 rows at most, a ceiling and no goal: show the pages that changed, and cover those that did not in one line of text. Its files go up in comments of about 8 each.
 - Stage the images and videos in `/tmp/<name>` before you attach them, since no-playground-leak refuses a comment whose attach paths sit under `~/.playground`.
 
 Screenshots are S-tier - when the environment is set up for it and the change is visual.

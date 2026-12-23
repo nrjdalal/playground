@@ -130,6 +130,7 @@ import {
   guardWrites,
   requireConsoleRole,
   requireTrustedOrigin,
+  watchConsoleRole,
 } from "@/middlewares"
 import { refuseAgentOffFixture } from "@/middlewares/agent"
 
@@ -1379,13 +1380,16 @@ const dashboardRoutes = new Hono<{ Variables: Session }>()
         "Live frames over a WebSocket: { type: workers } whenever a session changes, { type: entries } as transcripts grow, { type: error } when the sessions cannot be read, and { type: activity } for the one chat the client has open, once it sends { type: watch, sessionId } (null to stop): the session's spinner line as verb, elapsed, tokens and thought, read at most once a second while it works, and null when it stops",
       responses: { 101: { description: "Switching Protocols" }, ...authErrorResponses },
     }),
-    upgradeWebSocket(() => {
+    upgradeWebSocket((c) => {
+      const headers = new Headers(c.req.raw.headers)
+      let unwatchRole: (() => void) | null = null
       let unsubscribe: (() => void) | null = null
       // The one chat this socket has open, whose activity it is sent: a new watch replaces it, and the same one again is ignored.
       let unwatch: (() => void) | null = null
       let watching: string | null = null
       return {
         onOpen(_event, ws) {
+          unwatchRole = watchConsoleRole(headers, "owner", () => ws.close())
           unsubscribe = dashboardHub.subscribe((frame) => ws.send(JSON.stringify(frame)))
         },
         onMessage(event, ws) {
@@ -1398,6 +1402,8 @@ const dashboardRoutes = new Hono<{ Variables: Session }>()
             : null
         },
         onClose() {
+          unwatchRole?.()
+          unwatchRole = null
           unwatch?.()
           unwatch = null
           watching = null

@@ -6534,7 +6534,7 @@ var JOBS = {
   }),
   "ops-tunnel": terminal("ops-tunnel", `${bunJob("ops-tunnel")} --data {data}`, {
     config: { host: "", port: 1355 },
-    description: "Holds an ssh tunnel from this Mac's loopback to the Dashboard on the machine config.host names, and posts its link to the Inbox.",
+    description: `Holds an ssh tunnel from this ${process.platform === "darwin" ? "Mac" : "computer"}'s loopback to the Dashboard on the machine config.host names, and posts its link to the Inbox.`,
     schedule: { always: true }
   }),
   "ops-unstick": terminal("ops-unstick", "python3 -I {checkout}/scripts/ops/unstick/run.py", {
@@ -6848,7 +6848,7 @@ var prBoardSettings = defineSettings({
   },
   "prBoard.later": {
     default: [],
-    description: "PRs the board marks \uD83D\uDCA4 later, as owner/name#number, out of the ready line and the ETA lines.",
+    description: "PRs the board lists under later with \uD83D\uDCA4, as owner/name#number, out of the ready line and the ETA lines.",
     schema: array(pr)
   },
   "prBoard.manual": {
@@ -6858,7 +6858,7 @@ var prBoardSettings = defineSettings({
   },
   "prBoard.never": {
     default: [],
-    description: "PRs the board marks \uD83D\uDEAB do not merge, as owner/name#number, out of the ready line and the ETA lines.",
+    description: "PRs the board lists under do not merge with \uD83D\uDEAB, as owner/name#number, out of the ready line and the ETA lines.",
     schema: array(pr)
   },
   "prBoard.order": {

@@ -72,7 +72,7 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
   It is refused where GLM is (a reviewer or tester, an org's checkout, a brief naming a `glm-refused-sources` word), for a manager (the second dispatcher included) or a researcher, and beside `--account`, `--model` or `--ssh`; it is refused too when a GET of `/v1/models` on that port, 5 s at most, lists no `local`.
   With no `--server` it runs on this machine's own server, on the port this machine's `models/state.json` names (`herePort`, `packages/scripts/src/local-model/state.ts`): 8001 when the state names a server there alone, else 8000; the GET and the launch take that port.
   `playground model record <name> --port <port> --max-sessions <n>` writes that row for a server started by hand, its container left blank so the keep beat and a swap never stop it.
-  `--server <port>` runs it on the peer's model through `ops-model-tunnel`'s loopback port, 18000 or 18001 (`TUNNEL_PORTS`, `packages/scripts/src/spawn/local-cap.ts`), refusing any other port and `--server` without `--backend local`; the GET and the launch then take that port.
+  `--server <port>` runs it on the peer's model through `ops-model-tunnel`'s loopback port, 18000 or 18001 (`TUNNEL_PORTS`, `packages/scripts/src/local-model/state.ts`), refusing any other port and `--server` without `--backend local`; the GET and the launch then take that port.
   While an eval night's or a started `model-eval serve`'s exclusive `model:<peer>:<port>` lease in the data folder's `ops/leases.json` holds the peer's model, a start on a tunnel port falls back to this machine's own model with one stderr line naming the holder and its `until`,
   and a resume falls back the same way while keeping its pin for after the night (`packages/scripts/src/leases/cli.ts`), and a tunnel session holds a shared lease on that server until `spawn.sh close`;
   a past `until` or a lease of this machine changes nothing, and a table that does not read warns once and counts as no lease.
@@ -264,7 +264,8 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
 
 ## An MCP server's token
 
-- A stdio MCP server whose token sat in `~/.mcp.json`'s `env` starts through `packages/scripts/src/mcp-keychain/cli.ts` instead: its entry's command is `bun` and its args `--no-env-file <checkout>/packages/scripts/src/mcp-keychain/cli.ts <service> <account> <ENV_NAME> -- <the server's command...>`, with no `env`, so the file holds no secret.
+- `~/.mcp.json` is Playground's shared list of MCP servers, for every Claude account.
+  A stdio MCP server whose token sat in its `env` starts through `packages/scripts/src/mcp-keychain/cli.ts` instead: its entry's command is `bun` and its args `--no-env-file <checkout>/packages/scripts/src/mcp-keychain/cli.ts <service> <account> <ENV_NAME> -- <the server's command...>`, with no `env`, so the file holds no secret.
 - The launcher reads the item with `security find-generic-password -s <service> -a <account> -w`, starts the server with the token under `<ENV_NAME>` in its env alone, its stdio passed through for the MCP pipe, and exits with the server's code; a missing or empty item exits 1 naming the service and account, with no server started.
   The item is the service `playground-mcp` under the server's own name as its account, saved by the one writer, `storeItem` in `packages/settings/src/keychain.ts`.
 - Claude Code starts a local MCP server outside its sandbox, so a `--sandbox` session's server reads the Keychain its shell cannot.

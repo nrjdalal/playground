@@ -494,7 +494,6 @@
     "tests/packages/scripts/src/playground/uninstall.test.ts": 28,
     "tests/scripts/hooks/no-ours-merge.test.ts": 28,
     "tests/web/next/src/plugins/changelog/unread.test.ts": 28,
-    "tests/api/hono/src/lib/dashboard/idle-compact.test.ts": 27,
     "tests/scripts/hooks/no-outside-pr-code.test.ts": 27,
     "tests/cmux.test.ts": 26,
     "tests/packages/scripts/src/linear-read/cli.test.ts": 26,

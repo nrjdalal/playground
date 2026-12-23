@@ -10,9 +10,9 @@ import {
 
 describe("the hosted dashboard's offline line", () => {
   test("names since when the Mac is offline, and says it plainly when the hub never saw it go", () => {
-    expect(offlineLine("2026-11-05T01:05:00.000Z")).toStartWith("Your Mac is offline since ")
+    expect(offlineLine("2026-11-05T01:05:00.000Z")).toStartWith("Your computer is offline since ")
     expect(offlineLine("2026-11-05T01:05:00.000Z")).toContain("2026")
-    expect(offlineLine(null)).toBe("Your Mac is offline")
+    expect(offlineLine(null)).toBe("Your computer is offline")
   })
 })
 
@@ -36,7 +36,7 @@ describe("the hosted dashboard's offline gate", () => {
   const ONLINE = { online: true, since: null }
   const OFFLINE = { online: false, since: null }
 
-  // one offline answer from an instance still connecting to Redis put the whole page on "Your Mac is offline"
+  // one offline answer from an instance still connecting to Redis put the whole page on "Your computer is offline"
   test("an offline answer or a failed read is read once more before it counts", async () => {
     const answers = [OFFLINE, ONLINE]
     let reads = 0
@@ -58,12 +58,12 @@ describe("the hosted dashboard's offline gate", () => {
   test("an offline answer read before the tab came back shows nothing until a fresh read lands", () => {
     expect(gateView({ data: OFFLINE, error: null, readAt: 100, visibleAt: 200 })).toBe("wait")
     expect(gateView({ data: OFFLINE, error: null, readAt: 300, visibleAt: 200 })).toEqual({
-      line: "Your Mac is offline",
+      line: "Your computer is offline",
     })
     expect(gateView({ data: ONLINE, error: null, readAt: 100, visibleAt: 200 })).toBe("dashboard")
     expect(gateView({ data: undefined, error: null, readAt: 0, visibleAt: 0 })).toBe("wait")
     expect(gateView({ data: undefined, error: new Error("x"), readAt: 5, visibleAt: 0 })).toEqual({
-      line: "Your Mac cannot be reached",
+      line: "Your computer cannot be reached",
     })
   })
 
