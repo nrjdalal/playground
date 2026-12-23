@@ -19,9 +19,13 @@ const NOT_KEPT =
 const FINISH_THERE =
   "Finish the setup on the computer that runs Playground, with the tunnel off. Then turn the tunnel on and open this page again."
 
-// Pure: what the pane says in place of the checks: no answer or a link alone to a sign-in, else on the tunnel's address (far), where the API refuses the checks and every step of first run, where to finish it.
-export const saysInstead = (refusal: string | undefined, far: boolean): string | undefined =>
-  refusal === NO_API || refusal === LINK_ONLY ? refusal : far ? FINISH_THERE : undefined
+// Pure: a refused sign-in in the pane's words: a link alone, else on the tunnel's address (far) where to finish first run, which the API's 403 says is not done, else the refusal's own.
+export const refusedAs = (body: unknown, status: number, far: boolean): string =>
+  linkOnly(body) ? LINK_ONLY : far && status === 403 ? FINISH_THERE : refusalOf(body, status)
+
+// Pure: which refusal shows in place of the checks: every one on the tunnel's address (far), where the API refuses the checks too, else no answer or a link alone.
+export const saysInstead = (refusal: string, far: boolean): string | undefined =>
+  far || refusal === NO_API || refusal === LINK_ONLY ? refusal : undefined
 
 // POST sign-in or finish: either sets the owner's session cookie, then the page loads again as the dashboard; else LINK_ONLY or the refusal's words.
 const signIn = async (route: "finish" | "sign-in"): Promise<string | undefined> => {
@@ -32,7 +36,7 @@ const signIn = async (route: "finish" | "sign-in"): Promise<string | undefined> 
   if (!response) return NO_API
   if (!response.ok) {
     const body = await response.json().catch(() => null)
-    return linkOnly(body) ? LINK_ONLY : refusalOf(body, response.status)
+    return refusedAs(body, response.status, config.tunnel)
   }
   markTried(sessionStorage, Date.now())
   window.location.reload()
@@ -69,7 +73,7 @@ export function FirstRun({ gate }: { gate: "normal" | "setup" }) {
 
   useEffect(() => {
     // set once mounted, since the server's page does not know the address
-    if (gate === "setup") return setRefused(saysInstead(undefined, config.tunnel))
+    if (gate === "setup") return setRefused(config.tunnel ? FINISH_THERE : undefined)
     if (tried.current) return
     tried.current = true
     void (async () => {
