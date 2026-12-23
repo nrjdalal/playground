@@ -58,6 +58,8 @@ docker compose down
 
 The api runner ships only `bundle/`, so the bundle must resolve every import with no `node_modules`. When one is missing, Bun's runtime auto-install fetches it from npm, so a container that "works" online may be downloading packages at cold start or on a later request. The image runs `bun --no-install`, which turns that off: a missing import fails at once instead. Two probes prove both halves, offline:
 
+A start with no `git` and no checkout needs no Docker: CI's `Start the API bundle` step, run locally as `bun packages/scripts/src/bundle-start.ts` after `bunx turbo run build --filter=@api/hono`, fails when the built bundle exits or gives no `/api/health` answer.
+
 ```bash
 sed 's/ #.*//' .env > .env.docker
 docker run -d --name t-offline --network=none --env-file .env.docker <image>
