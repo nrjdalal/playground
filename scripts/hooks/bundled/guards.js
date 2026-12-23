@@ -11192,6 +11192,7 @@ var GUARD_WORDS = [
 
 // packages/settings/src/items.ts
 var ATTACHMENT_LIMIT = 50 * 1024 * 1024;
+var UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 // packages/settings/src/jobs.ts
 var jobSchema = strictObject({
@@ -11213,7 +11214,8 @@ var jobSchema = strictObject({
     strictObject({ always: literal(true) }),
     strictObject({ every: number2().int().positive() })
   ]),
-  stop: string2().min(1).optional()
+  stop: string2().min(1).optional(),
+  tick: string2().min(1).optional()
 });
 var fromStored = (row) => {
   if (!row || typeof row !== "object" || Array.isArray(row))
@@ -11241,6 +11243,13 @@ var launchd = (name, job) => ({
   program: ["{bun}", "--no-env-file", `{checkout}/packages/scripts/src/${name}/cli.ts`],
   ...job
 });
+var tick2 = (name, beat, job) => ({
+  callsModel: false,
+  enabled: false,
+  heartbeat: name,
+  tick: beat,
+  ...job
+});
 var bunJob = (name, root = "{checkout}") => `{bun} --no-env-file ${root}/packages/scripts/src/${name}/cli.ts`;
 var JOBS = {
   "ops-changelog": terminal("ops-changelog", bunJob("ops-changelog", "{dashboard}"), {
@@ -11263,7 +11272,7 @@ var JOBS = {
     description: "Syncs each extension with its private repository, pushed only after a clean secrets scan, then on each peer: within 5 minutes of a change, and at 02:30.",
     schedule: { every: 300 }
   }),
-  "ops-flow": launchd("ops-flow", {
+  "ops-flow": tick2("ops-flow", "flow", {
     description: "Tells the leads when a session holds a run slot over 15 minutes, or a model slot over 120.",
     schedule: { every: 60 }
   }),
@@ -11596,6 +11605,14 @@ var localModelSettings = defineSettings({
     default: "",
     description: "The model the peer keeps up, such as M for the Dashboard's chat; empty, the default, keeps none. Another model loads there on request, and this one comes back after localModels.idleMinutes.",
     schema: union([literal(""), folder2])
+  }
+});
+// packages/settings/src/machine.ts
+var machineSettings = defineSettings({
+  "machine.role": {
+    default: {},
+    description: "Each machine's role by its short hostname (hostname -s): peer for one that works for the main machine, where playground doctor reads the tools and jobs it has no use for as not needed; one not named here is factory.",
+    schema: record2(string2().regex(/^[A-Za-z0-9][A-Za-z0-9-]*$/, "a machine's short hostname"), _enum(["factory", "peer"]))
   }
 });
 // packages/settings/src/owner.ts
@@ -15106,7 +15123,7 @@ var policy2 = (repos) => ({
   hosts: false,
   place: "an extension repository",
   what: "a write to an extension repository",
-  why: `The sync renders each extension repository's main into every session's store. A session commits in its clone on a branch other than the default, as a git commit call of its own, pushes that branch by its remote and refspec (git push origin HEAD:<branch>), opens a pull request, and lands it with bun run ext:merge <owner>/<repo> <n> at the review's 5/5. For anything else: ${OWNER_ROUTE}`
+  why: `The sync renders each extension repository's main into every session's store. A session commits in its clone on a branch other than the default, as a git commit call of its own, pushes that branch by its remote and refspec (git push origin HEAD:<branch>), opens a pull request, and lands it with bun run ext:merge <owner>/<repo> <n> at the review's 5/5, with the owner's yes on a change the owner alone accepts. For anything else: ${OWNER_ROUTE}`
 });
 async function check7(raw, environment = process.env, budget = 8000) {
   const data = dataDir(environment);
@@ -15896,7 +15913,7 @@ var HOOK_ROUTE = "a hook learns a remover's target only when it runs, so no read
 var UNREAD_PATH = "at a path the hook cannot read, so it may be a hook file";
 var UNREAD_PATH_ROUTE = "a hook file may not hold such text. Write the file's path literally, so the hook can see whether it is a hook file.";
 var UNREAD_WORD = "with a word that is missing or that it cannot read";
-var UNREAD_WORD_ROUTE = `write every word of the call literally, a file's path included, with no variable and no substitution, so the hook can read it. A call that then changes what a guard reads stays refused, since ${ROUTE2}`;
+var UNREAD_WORD_ROUTE = `write every word of the call literally, a file's path included, with no variable and no substitution, so the hook can read it, and run each call on its own, outside GNU parallel and xargs, which can add words to it. A call that then changes what a guard reads stays refused, since ${ROUTE2}`;
 var LINE_TEXT = "which the hook reads as the hook's own text";
 var LINE_ROUTE = "a line that writes a hook file has every text on it read as the hook's, since text can reach a hook by many paths. Run the hook's write as a call of its own, apart from the command that holds that text.";
 var ROUTES = [
@@ -16056,6 +16073,7 @@ var EXT_WRITES = new Set([
   "unlink"
 ]);
 var EXT_DRY = new Set(["add", "import", "init"]);
+var PARALLEL = new Set(["env_parallel", "parallel", "sem"]);
 var IDENTITY = ["CLAUDE_CODE_SESSION_ID", "CLAUDE_CONFIG_DIR", "PLAYGROUND_ROLE"];
 var SCORE_AS_OTHER = `playground ext score on a line that clears or sets ${IDENTITY.join(", ")}, which reads as another author than the calling session`;
 var AWKS = new Set(["awk", "gawk", "mawk", "nawk"]);
@@ -22815,6 +22833,7 @@ var API_URL = /api\.github\.com\/repos\/([^/\s]+)\/([^/\s]+)\/([^\s?#]+)/i;
 var COMMENT_PATH = /(?:^|\/)(?:comments|replies|reviews)(?:\/|$)/;
 var COMMENT_MUTATION = /\b(?:addComment|addPullRequestReview(?:Comment|Thread|ThreadReply)?|submitPullRequestReview|updateIssueComment|updatePullRequestReview(?:Comment)?)\b/;
 var MCP_COMMENT = /^mcp__.+__(?:add_comment_to_pending_review|add_issue_comment|add_reply_to_pull_request_comment|pull_request_review_write|update_issue_comment)$/;
+var MCP_PR_BODY = /^mcp__.+__(?:create|update)_pull_request$/;
 var READS4 = ["DELETE", "GET", "HEAD"];
 var BODY_KEY = /body/i;
 var GH3 = /\bgh\b|github/i;
@@ -23053,11 +23072,12 @@ async function judge9(what, target, bodies, env, fix = READABLE2) {
   }
 }
 var ORDER = "Start the body with `## TL;DR`, move every measurement, table and before/after under `## Evidence`, then run the command again.";
+var unordered = (what, target, detail, fix) => `no-release-comment hook refused ${what} on ${target.label}: ${detail}. On a guarded owner's repos a pull request body opens with \`## TL;DR\` and keeps the pr skill's template order, with every measurement under \`## Evidence\`, whatever a brief says. ${fix}`;
 async function order(what, target, bodies, env) {
   if (!target.guarded)
     return;
   const texts = (await Promise.all(bodies.map((b) => resolveText(b, env)))).filter((t) => t.unknown || t.value.trim());
-  const why = (detail, fix) => `no-release-comment hook refused ${what} on ${target.label}: ${detail}. On a guarded owner's repos a pull request body opens with \`## TL;DR\` and keeps the pr skill's template order, with every measurement under \`## Evidence\`, whatever a brief says. ${fix}`;
+  const why = (detail, fix) => unordered(what, target, detail, fix);
   const hidden = texts.find((t) => t.unknown);
   if (hidden) {
     return why(`the hook cannot read its body before the command runs (it comes from ${hidden.unknown})`, READABLE2);
@@ -23078,6 +23098,8 @@ function mcp4(tool, input) {
     return;
   if (typeof body !== "string")
     return refuse17(what, target, "its body is not text the hook can read", REWORD);
+  if (MCP_PR_BODY.test(tool))
+    return body.trim() && !tldrFirst(body) ? unordered(what, target, "its body does not open with `## TL;DR`", ORDER) : undefined;
   if (WORD2.test(body))
     return refuse17(what, target, 'its text contains "release"', REWORD);
 }
@@ -23139,7 +23161,7 @@ async function inspect20(raw, environment) {
     };
     return run2(lexed, env, comment);
   }
-  if (typeof tool === "string" && MCP_COMMENT.test(tool))
+  if (typeof tool === "string" && (MCP_COMMENT.test(tool) || MCP_PR_BODY.test(tool)))
     return mcp4(tool, input);
 }
 if (false) {}

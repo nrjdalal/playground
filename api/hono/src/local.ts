@@ -280,6 +280,7 @@ export type {
   InboxKind,
   InboxList,
   InboxPreview,
+  InboxProposal,
   InboxUpdate,
 } from "@/lib/dashboard/inbox"
 export type { OpsRow, OpsStatus } from "@/lib/dashboard/ops"

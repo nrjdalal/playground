@@ -6392,6 +6392,7 @@ var GUARD_WORDS = [
 
 // packages/settings/src/items.ts
 var ATTACHMENT_LIMIT = 50 * 1024 * 1024;
+var UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 // packages/settings/src/jobs.ts
 var jobSchema = strictObject({
@@ -6413,7 +6414,8 @@ var jobSchema = strictObject({
     strictObject({ always: literal(true) }),
     strictObject({ every: number2().int().positive() })
   ]),
-  stop: string2().min(1).optional()
+  stop: string2().min(1).optional(),
+  tick: string2().min(1).optional()
 });
 var fromStored = (row) => {
   if (!row || typeof row !== "object" || Array.isArray(row))
@@ -6441,6 +6443,13 @@ var launchd = (name, job) => ({
   program: ["{bun}", "--no-env-file", `{checkout}/packages/scripts/src/${name}/cli.ts`],
   ...job
 });
+var tick = (name, beat, job) => ({
+  callsModel: false,
+  enabled: false,
+  heartbeat: name,
+  tick: beat,
+  ...job
+});
 var bunJob = (name, root = "{checkout}") => `{bun} --no-env-file ${root}/packages/scripts/src/${name}/cli.ts`;
 var JOBS = {
   "ops-changelog": terminal("ops-changelog", bunJob("ops-changelog", "{dashboard}"), {
@@ -6463,7 +6472,7 @@ var JOBS = {
     description: "Syncs each extension with its private repository, pushed only after a clean secrets scan, then on each peer: within 5 minutes of a change, and at 02:30.",
     schedule: { every: 300 }
   }),
-  "ops-flow": launchd("ops-flow", {
+  "ops-flow": tick("ops-flow", "flow", {
     description: "Tells the leads when a session holds a run slot over 15 minutes, or a model slot over 120.",
     schedule: { every: 60 }
   }),
@@ -6786,6 +6795,14 @@ var localModelSettings = defineSettings({
     default: "",
     description: "The model the peer keeps up, such as M for the Dashboard's chat; empty, the default, keeps none. Another model loads there on request, and this one comes back after localModels.idleMinutes.",
     schema: union([literal(""), folder])
+  }
+});
+// packages/settings/src/machine.ts
+var machineSettings = defineSettings({
+  "machine.role": {
+    default: {},
+    description: "Each machine's role by its short hostname (hostname -s): peer for one that works for the main machine, where playground doctor reads the tools and jobs it has no use for as not needed; one not named here is factory.",
+    schema: record(string2().regex(/^[A-Za-z0-9][A-Za-z0-9-]*$/, "a machine's short hostname"), _enum(["factory", "peer"]))
   }
 });
 // packages/settings/src/owner.ts
@@ -7426,7 +7443,7 @@ function pastDeadline() {
     throw new RangeError("past the hook's time");
 }
 var steps = 0;
-function tick() {
+function tick2() {
   if (++steps % 1024 === 0)
     pastDeadline();
 }
@@ -8327,7 +8344,7 @@ var UV_TAKES = new Set([
 ]);
 function decode2(raw, ansi = false) {
   return raw.replace(/\\(?:x([\da-fA-F]{1,2})|u([\da-fA-F]{1,4})|U([\da-fA-F]{1,8})|0?([0-7]{1,3})|([\s\S]))/g, (whole, hex, u4, u8, octal, other) => {
-    tick();
+    tick2();
     const point = hex || u4 || u8 ? Number.parseInt(hex ?? u4 ?? u8 ?? "", 16) : Number.parseInt(octal ?? "", 8);
     if (!Number.isNaN(point))
       return point <= 1114111 ? String.fromCodePoint(point) : whole;
@@ -8551,7 +8568,7 @@ function walk(lx, scope, nested, inherit) {
     }
   };
   while (lx.i < src.length) {
-    tick();
+    tick2();
     const c = src[lx.i];
     const redirect = REDIRECT.exec(src.slice(lx.i, lx.i + 8));
     if (c === " " || c === "\t")
@@ -8647,7 +8664,7 @@ function heredocs(lx, pending, nested) {
   for (const doc of pending.splice(0)) {
     const lines = [];
     while (lx.i < lx.src.length) {
-      tick();
+      tick2();
       const start = lx.i;
       const newline = lx.src.indexOf(`
 `, start);
@@ -8673,7 +8690,7 @@ function heredocs(lx, pending, nested) {
 function textCommands(lx, text) {
   const sub = { ...lx, i: 0, src: text };
   while (sub.i < text.length) {
-    tick();
+    tick2();
     const c = text[sub.i];
     if (c === "\\")
       sub.i += 2;
@@ -8771,7 +8788,7 @@ function word(lx, opening = false) {
   const out = { quoted: false, value: "" };
   let bare = "";
   while (lx.i < src.length && (!BREAK.has(src[lx.i]) || src[lx.i] === "(" && (lx.i > start || opening) && src[lx.i + 1] !== ")")) {
-    tick();
+    tick2();
     const c = src[lx.i];
     const next = src[lx.i + 1] ?? "";
     if (c === "(" && /^(?:[A-Za-z_]\w*(?:\[[^\]]*\])?|\[[^\]]*\])\+?==$/.test(src.slice(start, lx.i))) {
@@ -8875,7 +8892,7 @@ function ansi(lx) {
   return { value: decode2(raw, true) };
 }
 function dollar(lx, plain = false) {
-  tick();
+  tick2();
   const { src } = lx;
   const readText = plain ? textCommands : inner;
   const next = src[lx.i + 1] ?? "";
@@ -8923,7 +8940,7 @@ function dollar(lx, plain = false) {
 function inner(lx, src) {
   const sub = { ...lx, i: 0, src };
   while (sub.i < src.length) {
-    tick();
+    tick2();
     const from = sub.i;
     if ((src[sub.i] === "<" || src[sub.i] === ">" || src[sub.i] === "=") && src[sub.i + 1] === "(")
       procSub(sub);
@@ -8936,7 +8953,7 @@ function inner(lx, src) {
 function balanced(src, from, open, close, plain = false, doubles = false) {
   let depth = 0;
   for (let i = from;i < src.length; i++) {
-    tick();
+    tick2();
     const c = src[i];
     if (c === "\\")
       i++;
@@ -9116,7 +9133,7 @@ function unwrap(state, inside, budget) {
   const take = () => rest.pop();
   const also = [];
   const fork = (wrapper, drop) => {
-    tick();
+    tick2();
     if (budget.left-- <= 0) {
       budget.capped = true;
       return;
@@ -9333,7 +9350,7 @@ function viaRunner(parsed, state, budget) {
   }
   if (!key)
     return;
-  tick();
+  tick2();
   if (budget.left-- <= 0) {
     budget.capped = true;
     return;
@@ -9860,7 +9877,7 @@ function loopClose(commands, k) {
 var subshell = (env) => ({ ...env, vars: new Map(env.vars) });
 var PLAIN_PREFIXES = new Set(["HOME", "PLAYGROUND_REPO"]);
 async function examine(cmd, env, visit, builtins) {
-  tick();
+  tick2();
   orElse(cmd, env);
   unchain(cmd, env);
   if (cmd.opaque) {
@@ -10351,7 +10368,7 @@ function places(env, fallback) {
   const out = [];
   const seen = new Set;
   for (const cwd of folders) {
-    tick();
+    tick2();
     if (seen.has(cwd))
       continue;
     seen.add(cwd);
@@ -10362,7 +10379,7 @@ function places(env, fallback) {
 function ancestors(path) {
   const out = [];
   for (let dir = dirname(path);; dir = dirname(dir)) {
-    tick();
+    tick2();
     out.push(dir);
     if (dir === dirname(dir))
       return out;
@@ -10408,7 +10425,7 @@ function cdTargets(name, cmd, parsed, env, from) {
     if (env.cwdUnread && pathOf(word, { ...env, cwd: undefined }) === undefined)
       unread = true;
     for (const base of from.length > 0 ? from : [undefined]) {
-      tick();
+      tick2();
       const path = pathOf(word, { ...env, cwd: base });
       if (path === undefined) {
         unread = true;
@@ -10737,7 +10754,7 @@ async function existing(path, env) {
   return env.files.get(path) ?? await readFile(path) ?? { value: "" };
 }
 async function outputOf(cmd, env) {
-  tick();
+  tick2();
   const { args, name, xargs } = parse3(cmd);
   if (xargs)
     return unknown2(`the output of ${name || "echo"} under xargs`);
@@ -10754,7 +10771,7 @@ async function outputOf(cmd, env) {
     const parts = [];
     let size = 0;
     for (const [k, s] of sources.entries()) {
-      tick();
+      tick2();
       const part = s.value !== "-" ? await readPath(s, env) : k === first ? await stdinOf(cmd, env) : { value: "" };
       size += part.value.length;
       if (size > MAX_BYTES)
@@ -10791,7 +10808,7 @@ function printf([format = "", ...args]) {
   let out = "";
   let k = 0;
   for (;; ) {
-    tick();
+    tick2();
     const before = k;
     out += pattern.replace(conversion, (_, kind) => {
       if (!kind)
@@ -10804,7 +10821,7 @@ function printf([format = "", ...args]) {
   }
 }
 async function stdinOf(cmd, env) {
-  tick();
+  tick2();
   const input = cmd.redirects.findLast((r) => !r.bodyFed && ownFeed(r));
   if (!input)
     return held2(cmd.stdin ? await outputOf(cmd.stdin, env) : unknown2("stdin the hook cannot see"));
@@ -10812,7 +10829,7 @@ async function stdinOf(cmd, env) {
 }
 async function scriptStdin(cmd, env) {
   const own = await stdinOf(cmd, env);
-  tick();
+  tick2();
   const fed = held2(await stdinText(cmd, env));
   return fed.value === own.value && fed.unknown === own.unknown ? [own] : [own, fed];
 }
@@ -10870,7 +10887,7 @@ async function resolveText(text, env) {
   const pieces = text.value.split(READ);
   let value = pieces[0];
   for (const [k, path] of text.reads.entries()) {
-    tick();
+    tick2();
     const file = await readPath(path, env);
     if (file.unknown)
       return file;

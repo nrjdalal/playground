@@ -1,9 +1,7 @@
 import { isDeepStrictEqual } from "node:util"
 
-import { canRun, GUARD_SETTING_KEYS, namesGuard } from "../../../settings/src/guard-keys"
-// for its side effect: each job's old names, which resolveKey then reads
-import "../../../settings/src/jobs"
-import { resolveKey } from "../../../settings/src/settings"
+import { canRun, namesGuard } from "../../../settings/src/guard-keys"
+import { guardedSetting } from "../../../settings/src/jobs"
 import type { Gate } from "../pr-merge/gates"
 import { cardRefusals, INBOX_ID, readItem, type InboxItem } from "../pr-merge/inbox-card"
 import { gh, type Run } from "../pr-merge/merge"
@@ -46,18 +44,12 @@ const valuesOf = (text: string | undefined): Record<string, unknown> | undefined
   }
 }
 
-// Pure: whether a key is one a guard or a job reads, by its current or an old name.
-const guarded = (key: string): boolean => {
-  const name = resolveKey(key) ?? key
-  return name.startsWith("jobs.") || (GUARD_SETTING_KEYS as readonly string[]).includes(name)
-}
-
 // Pure: whether settings.json adds, drops or changes such a key; a text that is no JSON object counts as changed.
 const settingsWait = (before: string | undefined, after: string | undefined): boolean => {
   const [was, is] = [valuesOf(before), valuesOf(after)]
   if (!was || !is) return true
   return [...new Set([...Object.keys(was), ...Object.keys(is)])].some(
-    (key) => guarded(key) && !isDeepStrictEqual(was[key], is[key]),
+    (key) => guardedSetting(key) && !isDeepStrictEqual(was[key], is[key]),
   )
 }
 
@@ -66,7 +58,7 @@ const waits = ({ after, before, path, skill = "" }: Change): boolean => {
   const at = folded(path)
   if (isProposed(path)) return false
   if (/^(?:\.github|lists|scripts)\//.test(at)) return true
-  // each name in its stricter form: in a skill only a plain text's own ending passes, elsewhere only a code ending asks
+  // each name in its stricter form: in a skill only a plain text's or an image's own ending passes, elsewhere only a code ending asks
   const inSkill = at.startsWith("skills/")
   if ([before, after].some((end) => end && canRun(inSkill ? path : at, end, inSkill))) return true
   if (at === "settings.json") return settingsWait(before?.text, after?.text)
