@@ -8983,8 +8983,8 @@ var FAMILIES2 = {
 var FAMILY2 = /^(bun|deno|node|nodejs|perl|python|ruby)[\d.]*$/;
 var PATHLIKE = /[^\s'"`()[\]{},;:=<>|&$*?!]+/g;
 var fileWords = (words) => words.filter((w) => w.includes("/") || w.endsWith(".md"));
-var STARTS = /\b(?:eval|exec\w*|popen|spawn\w*|system)\s*\(|\bsubprocess\b|\$`|\$\{[^}]*`/i;
-var CHANGES = /appendFile|\bch(?:mod|own)|copy|\bcp|\bdelete\b|inplace|link|mkdir|\bmove|O_(?:APPEND|CREAT|RDWR|TRUNC|WRONLY)|\bos\.replace|\bremove\b|rename|\.replace\s*\([^,()]*\)|\brm|\btouch\b|trunc|utime|(?<!std(?:err|out)\.)write|\bopen(?:Sync)?\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\)){0,300}?["'](?:[wax][bt+]*|r[bt]*\+[bt]*)["']/i;
+var STARTS = /\b(?:eval|exec\w*|fork|popen|spawn\w*|system)\s*\(|subprocess|\$`|\$\{[^}]*`/i;
+var CHANGES = /appendFile|\bch(?:mod|own)|copy|\bcp|\.create(?:Sync)?\s*\(|\bdelete\b|inplace|link|mkdir|\bmove|O_(?:APPEND|CREAT|RDWR|TRUNC|WRONLY)|\bos\.replace|\bremove\b|rename|\.replace\s*\([^,()]*\)|\brm|\btouch\b|trunc|urlretrieve|utime|(?<!std(?:err|out)\.)write|\bopen(?:Sync)?\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\)){0,300}?["'](?:[wax][bt+]*|r[bt]*\+[bt]*)["']/i;
 var STRINGS = {
   js: /(?<=(?:^|[(,=:[!&|?{};])\s*)\/(?![*/])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n[])+\/|(["'])((?:\\[\s\S]|(?!\1)[^\\\n])*)\1|(`)((?:\\[\s\S]|[^\\`])*)`/g,
   python: /("""|''')([\s\S]*?)\1|(["'])((?:\\[\s\S]|(?!\3)[^\\\n])*)\3/g
@@ -9002,15 +9002,18 @@ function onlyRead(before, after) {
     return true;
   return (call === "open" ? OPEN_READS : FILE_READS).test(rest);
 }
+var useOf = (text, language) => !(language in STRINGS) || STARTS.test(text) ? "any" : CHANGES.test(text) ? "changes" : "reads";
 function codeWords(text, language) {
-  const strings = STRINGS[language];
-  if (!strings || STARTS.test(text))
+  const use = useOf(text, language);
+  if (use === "any")
     return fileWords(text.match(PATHLIKE) ?? []);
-  if (!CHANGES.test(text))
+  if (use === "reads")
     return [];
-  return [...text.matchAll(strings)].flatMap((m) => {
+  return [...text.matchAll(STRINGS[language])].flatMap((m) => {
     const body = (m[2] ?? m[4] ?? "").trim();
-    const words = /\s/.test(body) ? [] : fileWords(body.match(PATHLIKE) ?? []);
+    const parts = body.split(/\s+/);
+    const sentence = parts.length > 1 && fileWords(parts).length < parts.length;
+    const words = sentence ? [] : fileWords(body.match(PATHLIKE) ?? []);
     if (words.length === 0)
       return [];
     const end = m.index + m[0].length;
@@ -9078,7 +9081,7 @@ async function inlineTargets(name, args, cmd, here) {
   }
   const language = /^(?:bun|deno|node)/.test(base) ? "js" : base;
   const operands = fileWords(args.slice(k).map((a) => a.value));
-  const reads = language in STRINGS && code.every((text) => !STARTS.test(text) && !CHANGES.test(text));
+  const reads = code.every((text) => useOf(text, language) === "reads");
   return [...code.flatMap((text) => codeWords(text, language)), ...reads ? [] : operands];
 }
 var COPY_VALUES = new Set(["-g", "-m", "-o", "-S"]);

@@ -247,6 +247,31 @@ describe("a Bash call's direct write to an agent-facing doc waits for writing-fo
       `python3 -c 'import subprocess; subprocess.run(["sed", "-i", "s/a/b/", "AGENTS.md"])'`,
     ],
     ["a shell line python starts", `python3 -c 'import os; os.system("sed -i s/a/b/ AGENTS.md")'`],
+    ["an open to append that writes nothing", `python3 -c 'open("AGENTS.md", "a").close()'`],
+    ["an open by its flags", `python3 -c 'import os; os.open("AGENTS.md", os.O_CREAT)'`],
+    [
+      "a list of docs in one string",
+      `python3 - <<'PY'\nfor p in "AGENTS.md scripts/README.md".split(): open(p, "w").write("x")\nPY`,
+    ],
+    [
+      "a list of docs in triple quotes",
+      `python3 - <<'PY'\nfor p in """\nAGENTS.md\nscripts/README.md\n""".split(): open(p, "w").write("x")\nPY`,
+    ],
+    [
+      "a list of docs a bun script splits",
+      `bun -e 'for (const p of "AGENTS.md scripts/README.md".split(" ")) await Bun.write(p, "x")'`,
+    ],
+    ["a doc whose path holds a blank", `python3 -c 'open("docs/my notes.md", "w").write("x")'`],
+    [
+      "a program python starts with asyncio",
+      `python3 -c 'import asyncio; asyncio.run(asyncio.create_subprocess_exec("sed", "-i", "s/a/b/", "AGENTS.md"))'`,
+    ],
+    ["a script node forks", `node -e 'require("child_process").fork("/tmp/x.js", ["AGENTS.md"])'`],
+    [
+      "a download python saves",
+      `python3 -c 'import urllib.request; urllib.request.urlretrieve("https://example.com/x", "AGENTS.md")'`,
+    ],
+    ["a file deno creates", `deno eval 'Deno.createSync("AGENTS.md")'`],
     ["ruby's copy", `ruby -e 'FileUtils.cp("/tmp/x", "AGENTS.md")'`],
     ["ruby's move", `ruby -e 'FileUtils.mv("/tmp/x", "AGENTS.md")'`],
     ["perl's rename", `perl -e 'rename "/tmp/x", "AGENTS.md"'`],

@@ -242,11 +242,11 @@ const FAMILY = /^(bun|deno|node|nodejs|perl|python|ruby)[\d.]*$/
 const PATHLIKE = /[^\s'"`()[\]{},;:=<>|&$*?!]+/g
 const fileWords = (words: string[]) => words.filter((w) => w.includes("/") || w.endsWith(".md"))
 // a program that starts another, evaluates text or nests template strings: any string of it may hold a command line
-const STARTS = /\b(?:eval|exec\w*|popen|spawn\w*|system)\s*\(|\bsubprocess\b|\$`|\$\{[^}]*`/i
+const STARTS = /\b(?:eval|exec\w*|fork|popen|spawn\w*|system)\s*\(|subprocess|\$`|\$\{[^}]*`/i
 // a call that changes a file by its name, or an open with a mode or a flag that does; read widely, but not a write to stdout or stderr
 const CHANGES =
-  /appendFile|\bch(?:mod|own)|copy|\bcp|\bdelete\b|inplace|link|mkdir|\bmove|O_(?:APPEND|CREAT|RDWR|TRUNC|WRONLY)|\bos\.replace|\bremove\b|rename|\.replace\s*\([^,()]*\)|\brm|\btouch\b|trunc|utime|(?<!std(?:err|out)\.)write|\bopen(?:Sync)?\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\)){0,300}?["'](?:[wax][bt+]*|r[bt]*\+[bt]*)["']/i
-// a language's strings, in the order its reader meets them; JavaScript's regular expressions too, whose quotes open none
+  /appendFile|\bch(?:mod|own)|copy|\bcp|\.create(?:Sync)?\s*\(|\bdelete\b|inplace|link|mkdir|\bmove|O_(?:APPEND|CREAT|RDWR|TRUNC|WRONLY)|\bos\.replace|\bremove\b|rename|\.replace\s*\([^,()]*\)|\brm|\btouch\b|trunc|urlretrieve|utime|(?<!std(?:err|out)\.)write|\bopen(?:Sync)?\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\)){0,300}?["'](?:[wax][bt+]*|r[bt]*\+[bt]*)["']/i
+// a language's strings; JavaScript's regular expressions too, so that a quote inside one opens no string
 const STRINGS: Record<string, RegExp> = {
   js: /(?<=(?:^|[(,=:[!&|?{};])\s*)\/(?![*/])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n[])+\/|(["'])((?:\\[\s\S]|(?!\1)[^\\\n])*)\1|(`)((?:\\[\s\S]|[^\\`])*)`/g,
   python: /("""|''')([\s\S]*?)\1|(["'])((?:\\[\s\S]|(?!\3)[^\\\n])*)\3/g,
@@ -265,14 +265,20 @@ function onlyRead(before: string, after: string): boolean {
   if (call.startsWith("read")) return true
   return (call === "open" ? OPEN_READS : FILE_READS).test(rest)
 }
-// The path-like words an inline program may write to: every one it holds, as a language with no STRINGS or a program that starts another keeps; else, for one that changes a file, those of each string with no blank in it, since one with a blank is a sentence, but a string a call only reads
+// What an inline program may do to a file it names: anything, when it starts another program or its language has no STRINGS; else change it, or only read it
+const useOf = (text: string, language: string): "any" | "changes" | "reads" =>
+  !(language in STRINGS) || STARTS.test(text) ? "any" : CHANGES.test(text) ? "changes" : "reads"
+// The path-like words an inline program may write to: every one it holds, for one that may do anything; none, for one that only reads; else those of each string that is no sentence and that no read call names
 function codeWords(text: string, language: string): string[] {
-  const strings = STRINGS[language]
-  if (!strings || STARTS.test(text)) return fileWords(text.match(PATHLIKE) ?? [])
-  if (!CHANGES.test(text)) return []
-  return [...text.matchAll(strings)].flatMap((m) => {
+  const use = useOf(text, language)
+  if (use === "any") return fileWords(text.match(PATHLIKE) ?? [])
+  if (use === "reads") return []
+  return [...text.matchAll(STRINGS[language]!)].flatMap((m) => {
     const body = (m[2] ?? m[4] ?? "").trim()
-    const words = /\s/.test(body) ? [] : fileWords(body.match(PATHLIKE) ?? [])
+    const parts = body.split(/\s+/)
+    // a list of paths, or one path with a blank in it, is no sentence
+    const sentence = parts.length > 1 && fileWords(parts).length < parts.length
+    const words = sentence ? [] : fileWords(body.match(PATHLIKE) ?? [])
     if (words.length === 0) return []
     const end = m.index + m[0].length
     return onlyRead(text.slice(Math.max(0, m.index - 200), m.index), text.slice(end, end + 200))
@@ -340,8 +346,7 @@ async function inlineTargets(
   const language = /^(?:bun|deno|node)/.test(base) ? "js" : base
   const operands = fileWords(args.slice(k).map((a) => a.value))
   // a program that changes no file only reads the ones it is handed
-  const reads =
-    language in STRINGS && code.every((text) => !STARTS.test(text) && !CHANGES.test(text))
+  const reads = code.every((text) => useOf(text, language) === "reads")
   return [...code.flatMap((text) => codeWords(text, language)), ...(reads ? [] : operands)]
 }
 
