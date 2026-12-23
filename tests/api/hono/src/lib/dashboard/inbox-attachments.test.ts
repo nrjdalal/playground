@@ -12,6 +12,7 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { shownWords } from "../../../../../../api/hono/src/lib/dashboard/approved-words"
 import { MAX_ATTACHMENT_BYTES } from "../../../../../../api/hono/src/lib/dashboard/attachments"
 import {
   inboxInputSchema,
@@ -56,10 +57,32 @@ describe("bun run ask keeps an ask's pictures (#2282)", () => {
         kind: "image",
         label: "before",
         name: "watching-light-before.png",
+        sha256: new Bun.CryptoHasher("sha256").update(PNG).digest("hex"),
       },
     ])
     expect(JSON.stringify(attachments)).not.toContain(source)
     expect(inboxInputSchema.safeParse((kept as { input: unknown }).input).success).toBe(true)
+  })
+
+  // #4280: an edit copies every file in again, so an answer from WhatsApp must not read that as a new version
+  test("the same bytes copied in again keep the card's version, and new bytes under the same name change it", async () => {
+    const version = async (bytes: Uint8Array) => {
+      const { kept } = await keep([{ src: file("shot.png", bytes) }])
+      return shownWords((kept as { input: { preview: object; title: string } }).input)
+    }
+    const first = await version(PNG)
+    expect(await version(PNG)).toBe(first)
+    expect(await version(Uint8Array.from([...PNG, 1]))).not.toBe(first)
+  })
+
+  test("a file kept before its bytes were hashed counts by its id", () => {
+    const version = (n: number) =>
+      shownWords({
+        preview: { attachments: [{ id: `${n}.png`, kind: "image", name: "a.png" }] },
+        title: "A mock",
+      })
+    expect(version(1)).toBe(version(1))
+    expect(version(1)).not.toBe(version(2))
   })
 
   test("a diff or a patch is kept as code with no kind named, so the viewer draws it as a patch", async () => {
