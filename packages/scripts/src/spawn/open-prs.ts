@@ -19,8 +19,8 @@ const takenOver = (takes: string, repo: string): number | null => {
   return slug?.toLowerCase() === repo ? Number(number) : null
 }
 
-// Whether a list holds pull request n, or is a full page, which may leave it out.
-const mayHold = (pulls: Pull[], n: number): boolean =>
+// Whether pull request n is on a list, or may be, since a full page can leave it out.
+const mayList = (pulls: Pull[], n: number): boolean =>
   pulls.length >= PAGE || pulls.some(({ number }) => number === n)
 
 export const cachePath = (data: string): string => join(data, "ops", "open-prs.json")
@@ -38,7 +38,7 @@ export const refusalOf = (
   ).length
   if (count < cap) return null
   const taken = takenOver(takes, repo)
-  if (taken !== null && mayHold(pulls, taken)) return null
+  if (taken !== null && mayList(pulls, taken)) return null
   return `${full ? "at least " : ""}${count} open pull requests, the cap is ${cap}. Merge or close some first.`
 }
 
@@ -58,7 +58,7 @@ export const listed = async (
     Array.isArray(kept.pulls) &&
     age >= 0 &&
     age < FRESH_MS &&
-    (taken === null || mayHold(kept.pulls, taken))
+    (taken === null || mayList(kept.pulls, taken))
   )
     return kept
   const { code, stderr, stdout } = ghCall([
