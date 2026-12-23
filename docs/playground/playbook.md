@@ -155,7 +155,7 @@ No factory session blocks on him: one that posted a decision carries on or ends 
 ## Focus
 
 For a focused stretch, such as a timed test, a demo or an hour of deep work, `playground focus on --session <name> --reason "<why>"` gives one session the Mac for up to 180 minutes.
-While it stands, every merge waits, every other session's heavy run waits in the queue, and no new session starts, while the factory's own upkeep and that session's own reviewer and tester keep running.
+While it stands, every merge waits, every other session's heavy run waits in the queue, and no new session starts but that session itself, its reviewer and its tester, while the factory's own upkeep and those checkers' runs go on.
 For an urgent ticket, `run-slot.sh preempt` also stops the runs other sessions already hold, and each says to run it again once focus ends.
 A priority start (spawn.sh's `--priority`) passes the gates `SPAWN.md` names for it while a priority file that passes it stands, its roster row marked so it counts against no later start.
 It passes focus too on any of them: `priority.json`, an org's own `priority-<name>.json`, a session's own window for the start of the session it names, whoever runs it, or a job's own `priority-start.json`.
