@@ -34,7 +34,7 @@ import {
 } from "./gates"
 import { heldPath, readHeld } from "./held"
 import { runPlayground } from "./inbox-card"
-import { lostLines } from "./lost"
+import { lostLines, revertedFiles } from "./lost"
 import { previewOf } from "./preview"
 import { reviewedOf } from "./reviewed"
 import { sharedHold } from "./shared-hold"
@@ -406,6 +406,7 @@ export async function factsOf(
   const { canary, conflicts, mergeTree } = await mergeOf(git, n, view.headRefOid, view.headRefName)
   const gateCode = await gateCodeOf(git, canary)
   const lost = await lostLines(git, `origin/${BASE}`, view.headRefOid, mergeTree)
+  const reverted = await revertedFiles(git, `origin/${BASE}`, view.headRefOid, mergeTree)
   const template = await git(["show", `${view.headRefOid}:${PR_TEMPLATE}`])
   const placeholders = template.code === 0 ? templatePlaceholders(template.stdout) : []
   if (placeholders.length === 0)
@@ -434,6 +435,7 @@ export async function factsOf(
     held,
     labels: (view.labels ?? []).map((label) => label.name),
     lost,
+    reverted,
     mergeTree,
     n,
     owner,

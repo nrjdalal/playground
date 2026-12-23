@@ -185,3 +185,55 @@ export async function lostLines(
   }
   return lost
 }
+
+// A file the squash writes back as canary had it before one of its commits, with that commit.
+export type Reverted = { commit: string; path: string }
+
+// How far back a tree can be stale and still be caught.
+const REVERT_DEPTH = "50"
+const RAW_OPTIONS = ["--no-abbrev", "--no-renames", "--raw"]
+
+// One git --raw line: the path's blob before and after.
+const RAW = /^:\d+ \d+ ([0-9a-f]+) ([0-9a-f]+) \w+\t(.+)$/
+
+// The files the squash sets to a blob they held before a recent canary commit, or deletes though one added them, as an old tree committed on a newer canary does; a commit the range reverts by git revert's own line is meant.
+export async function revertedFiles(
+  git: Run,
+  canary: string,
+  head: string,
+  squash: string | null,
+): Promise<Reverted[] | string> {
+  if (!squash) return []
+  const diff = await git(["diff", ...RAW_OPTIONS, canary, squash])
+  if (diff.code !== 0) return `git diff ${canary} exited ${diff.code}`
+  const changes = diff.stdout.split("\n").flatMap((line) => {
+    const [, old, now, path] = RAW.exec(line) ?? []
+    return old !== now ? [{ now, path }] : []
+  })
+  if (changes.length === 0) return []
+  const log = await git([
+    "log",
+    "--first-parent",
+    "--format=%H",
+    "-n",
+    REVERT_DEPTH,
+    ...RAW_OPTIONS,
+    canary,
+  ])
+  if (log.code !== 0) return `git log ${canary} exited ${log.code}`
+  const before = new Map<string, string>()
+  let commit = ""
+  for (const line of log.stdout.split("\n")) {
+    const [, old, , path] = RAW.exec(line) ?? []
+    if (path && !before.has(`${old} ${path}`)) before.set(`${old} ${path}`, commit)
+    else if (/^[0-9a-f]{40}/.test(line)) commit = line
+  }
+  const found = changes.flatMap(({ now, path }) => {
+    const undone = before.get(`${now} ${path}`)
+    return undone ? [{ commit: undone, path }] : []
+  })
+  if (found.length === 0) return []
+  const messages = await git(["log", "--format=%B", `${canary}..${head}`])
+  if (messages.code !== 0) return `git log ${canary}..${head.slice(0, 7)} exited ${messages.code}`
+  return found.filter((r) => !messages.stdout.includes(`This reverts commit ${r.commit}`))
+}

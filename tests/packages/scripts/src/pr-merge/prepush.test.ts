@@ -81,22 +81,83 @@ describe("prePushRefusal", () => {
     expect(await prePushRefusal(w.run, w.stdin(merge))).toBeNull()
   })
 
-  test("a push with no canary merge in its range reads nothing past the range", async () => {
+  // The branch's tree was made on the old canary; `parent` is the commit its squash lands on.
+  const squashOn = (w: ReturnType<typeof world>, parent: string) => {
+    w.git("reset", "--quiet", "--soft", parent)
+    return w.commit("pr: squashed")
+  }
+
+  test("a squash of an old tree onto a newer canary is refused, naming the file and the commit it undoes", async () => {
     const w = world()
-    const head = w.git("rev-parse", "HEAD")
-    expect(await prePushRefusal(w.run, w.stdin(head))).toBeNull()
-    expect(w.calls.map((args) => args[0])).toEqual(["rev-parse", "rev-list"])
+    const added = w.git("rev-parse", "origin/canary")
+    const head = squashOn(w, added)
+    const refusal = await prePushRefusal(w.run, w.stdin(head))
+    expect(refusal).toContain(`a.ts (undoes ${added.slice(0, 7)})`)
+    expect(refusal).toContain("pinned sha")
   })
 
-  test("a merge the remote already holds is not read again", async () => {
+  test("the same branch rebased onto canary passes", async () => {
+    const w = world()
+    w.git("rebase", "--quiet", "origin/canary")
+    expect(await prePushRefusal(w.run, w.stdin(w.git("rev-parse", "HEAD")))).toBeNull()
+  })
+
+  test("a squash onto an older canary passes, since git's squash keeps canary's lines", async () => {
+    const w = world()
+    const head = squashOn(w, w.git("rev-parse", "origin/canary~1"))
+    expect(await prePushRefusal(w.run, w.stdin(head))).toBeNull()
+  })
+
+  test("a squash deleting a file a canary commit added is refused", async () => {
+    const w = world()
+    w.git("checkout", "--quiet", "canary")
+    w.write("new.ts", "export const added = true\n")
+    const added = w.commit("canary: a new file")
+    w.git("update-ref", "refs/remotes/origin/canary", "canary")
+    w.git("checkout", "--quiet", "pr")
+    w.git("merge", "--quiet", "--no-edit", "origin/canary")
+    w.git("rm", "--quiet", "new.ts")
+    const head = w.commit("pr: drop it")
+    expect(await prePushRefusal(w.run, w.stdin(head))).toContain(
+      `new.ts (undoes ${added.slice(0, 7)})`,
+    )
+  })
+
+  test("a revert line naming one commit does not cover the file another commit added", async () => {
+    const w = world()
+    const added = w.git("rev-parse", "origin/canary")
+    w.git("checkout", "--quiet", "canary")
+    w.write("new.ts", "export const added = true\n")
+    const second = w.commit("canary: a new file")
+    w.git("update-ref", "refs/remotes/origin/canary", "canary")
+    w.git("checkout", "--quiet", "pr")
+    w.git("merge", "--quiet", "--no-edit", "origin/canary")
+    w.git("revert", "--no-edit", added)
+    w.git("rm", "--quiet", "new.ts")
+    const head = w.commit("pr: drop it too")
+    const refusal = await prePushRefusal(w.run, w.stdin(head))
+    expect(refusal).toContain(`new.ts (undoes ${second.slice(0, 7)})`)
+    expect(refusal).not.toContain("a.ts (undoes")
+  })
+
+  test("a revert that names its commit in git revert's own line passes", async () => {
+    const w = world()
+    const added = w.git("rev-parse", "origin/canary")
+    w.git("merge", "--quiet", "--no-edit", "origin/canary")
+    w.git("revert", "--no-edit", added)
+    expect(await prePushRefusal(w.run, w.stdin(w.git("rev-parse", "HEAD")))).toBeNull()
+  })
+
+  test("a merge the remote already holds is not read again, and the file it wrote back is still refused", async () => {
     const w = world()
     w.git("merge", "--quiet", "--no-commit", "origin/canary")
     w.write("a.ts", "export const a = 1\nexport const b = 2\n")
     const merge = w.commit("Merge canary, dropping its line")
     w.write("pr.ts", "export const pr = 2\n")
     const after = w.commit("pr: a commit after the merge")
-    expect(await prePushRefusal(w.run, w.stdin(after, merge))).toBeNull()
-    expect(w.calls.some((args) => args[0] === "merge-tree")).toBe(false)
+    const refusal = await prePushRefusal(w.run, w.stdin(after, merge))
+    expect(refusal).toContain("a.ts (undoes ")
+    expect(refusal).not.toContain("dropped in")
   })
 
   test("a head that conflicts with canary passes, since the merge gate reports the conflict", async () => {
