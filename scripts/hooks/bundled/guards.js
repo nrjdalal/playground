@@ -4584,7 +4584,7 @@ async function judged(name, { archive, excludes, list, unlike }, env, written) {
   if (listed.includes("slow"))
     return `no-env-dump hook refuses this extraction by ${name}: its archive took over ${LIST_MS / 1000} s to list, so it may hold login state or a token. Decompress it with a call of its own (gunzip, unxz or zstd -d), then extract the .tar it leaves by its literal path, which lists fast.`;
   if (listed.every((entries) => entries === undefined))
-    return `no-env-dump hook refuses an extraction by ${name} of an archive it cannot list, since it may hold login state or a token: save the archive with a call of its own, then extract it by its literal path.`;
+    return `no-env-dump hook refuses an extraction by ${name} of an archive it cannot list, since it may hold login state or a token: save the archive with a call of its own, then extract it by its literal path, naming only members it holds and writing a long option's value with = (--owner=me).`;
   const zip = name === "unzip";
   const entries = listed.flatMap((found) => found ?? []);
   const patterns = PRIVATE.flatMap((kind) => entries.flatMap((entry) => {

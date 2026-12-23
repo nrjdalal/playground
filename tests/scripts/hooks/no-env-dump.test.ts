@@ -250,6 +250,16 @@ describe("an archive that holds a private path", () => {
     expect(await at(command)).toContain("cannot list")
   })
 
+  test("a saved archive's member or option it cannot list by has its way out in the reason", async () => {
+    for (const [command, instead] of [
+      ["tar -xzf plain.tgz missing.txt", "tar -xzf plain.tgz"],
+      ["tar -xzf plain.tgz --owner me", "tar -xzf plain.tgz --owner=me"],
+    ]) {
+      expect(await at(command)).toContain("naming only members it holds")
+      expect(await at(instead)).toBeUndefined()
+    }
+  })
+
   // each call beside the one its reason asks for, which runs
   test.each([
     ["unzip -W plain.zip", "unzip plain.zip"],
