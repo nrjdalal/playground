@@ -588,6 +588,18 @@ describe("every route that sets a pull request's body keeps the ## TL;DR check",
       `curl -X POST https://api.github.com/repos/qmarsh/demo/pulls -d '{"title":"t","body":"${TLDR}"}'`,
     ],
     [
+      "a variable repository on a good body that holds the word",
+      "R=demo; gh api -X PATCH repos/qmarsh/$R/pulls/12 -F body=@tldr.md",
+    ],
+    [
+      "a variable owner and repository on a good body that holds the word",
+      "O=qmarsh; R=demo; gh api -X PATCH repos/$O/$R/pulls/12 -F body=@tldr.md",
+    ],
+    [
+      "a GraphQL comment whose text names a pull request mutation",
+      `gh api graphql -f query='mutation { addComment(input: {subjectId: "X", body: "see updatePullRequest"}) { clientMutationId } }'`,
+    ],
+    [
       "a variable pull number with no body",
       "N=12; gh api -X PATCH repos/qmarsh/demo/pulls/$N -f state=closed",
     ],

@@ -146,7 +146,9 @@ async function prMutationBodies(
         variables.set(k, { value: typeof v === "string" ? v : JSON.stringify(v) })
     } else documents.push(text.value)
   }
-  const found = documents.filter((d) => PR_MUTATION.test(d))
+  const found = documents.filter((d) =>
+    PR_MUTATION.test(d.replace(GRAPHQL_IGNORED, (_, text?: string) => (text ? '""' : " "))),
+  )
   if (found.length === 0) return
   const bodies: Text[] = []
   const named = (name: string): Text =>
@@ -307,7 +309,7 @@ async function api(
   ]
   const what = `gh api ${path.replaceAll(UNKNOWN, "*").replaceAll(READ, "*")}`
   const target = decide(candidates)
-  const word = !sets || open ? await judge(what, target, bodies, env) : undefined
+  const word = !sets || marked(rest ?? "") ? await judge(what, target, bodies, env) : undefined
   if (word || !sets) return word
   return order(what, target, bodies, env)
 }
