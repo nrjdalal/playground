@@ -1,4 +1,4 @@
-// The lines `playground alerts-wait --quiet` can never quiet: each is built here by the function its writer calls, or names the queue its writer fills, so a reworded line moves its example with it (must-wake.test.ts holds each to its writer).
+// The lines `playground alerts-wait --quiet` can never quiet: each entry is a line built by its writer's function, a queue its writer fills, or fixed words that a test checks against the writer's own source (must-wake.test.ts).
 import { tagged } from "./ops-outbox/drain"
 import { isoSeconds } from "./playground/send"
 import { alertText } from "./stuck-alert"
@@ -83,7 +83,12 @@ export const MUST_WAKE: Entry[] = [
     id: "job down",
     test: /is down, and herdr cannot start it/,
   },
-  { example: "ops-down:ops-sweep", id: "job down (sweep)", test: /ops-down:/ },
+  { example: "ops-down:dashboard", id: "job down (sweep)", test: /ops-down:/ },
+  {
+    example: "ops-failing:ops-wa ops-stale:ops-wa",
+    id: "job stopped (sweep)",
+    test: /ops-(failing|stale):/,
+  },
   {
     example: "The Dashboard has not answered for 5 minutes",
     id: "dashboard silent",

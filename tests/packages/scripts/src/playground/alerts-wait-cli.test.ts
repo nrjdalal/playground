@@ -1,18 +1,35 @@
-import { afterAll, describe, expect, test } from "bun:test"
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { afterAll, afterEach, describe, expect, test } from "bun:test"
+import {
+  appendFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 const root = mkdtempSync(join(tmpdir(), "alerts-wait-cli-"))
 afterAll(() => rmSync(root, { force: true, recursive: true }))
+import { scratchEnv } from "../../../../scratch-env"
+
 const cli = join(import.meta.dir, "../../../../../packages/scripts/src/playground/cli.ts")
 
-const run = (data: string, ...words: string[]) =>
-  Bun.spawn([process.execPath, "--no-env-file", cli, "alerts-wait", ...words], {
-    env: { PATH: process.env.PATH, HOME: root, PLAYGROUND_DATA_DIR: data },
+const children: ReturnType<typeof Bun.spawn>[] = []
+afterEach(() => {
+  for (const child of children.splice(0)) child.kill()
+})
+
+const run = (data: string, ...words: string[]) => {
+  const child = Bun.spawn([process.execPath, "--no-env-file", cli, "alerts-wait", ...words], {
+    env: scratchEnv(root, { PLAYGROUND_DATA_DIR: data }),
     stderr: "pipe",
     stdout: "pipe",
   })
+  children.push(child)
+  return child
+}
 
 const line = (to: string, text: string) =>
   `${JSON.stringify({ at: new Date().toISOString().replace(/\.\d+Z$/, "Z"), job: "tick", text, to })}\n`
@@ -31,8 +48,9 @@ describe("the playground alerts-wait command with --quiet (PG-4173)", () => {
     const outbox = join(data, "ops", "outbox")
     mkdirSync(outbox, { recursive: true })
     appendFileSync(join(outbox, "ops-tick.jsonl"), "")
+    mkdirSync(join(outbox, "alerts-wait"), { recursive: true })
+    writeFileSync(join(outbox, "alerts-wait", "probe-ops"), "{}")
     const child = run(data, "probe-ops", "--quiet", "carried")
-    await Bun.sleep(1500)
     appendFileSync(join(outbox, "ops-tick.jsonl"), line("probe-ops", "a cleanup carried"))
     appendFileSync(
       join(outbox, "ops-tick.jsonl"),

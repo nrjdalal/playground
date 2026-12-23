@@ -186,7 +186,7 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
   With `github.reviewers` set, on a repo the gh account owns or `github.reviewerRepos` lists, a checker whose every PR is on such a repo starts with `GH_CONFIG_DIR` at the data folder's `gh-reviewer`, so it posts from that login, and the start refuses when `gh-reviewer/hosts.yml` is missing.
   A checker's roster row is written before its pane opens, every other row once its session has started, since no-outside-pr-code reads the checker's PR at its first tool call; a checker's failed write refuses its start, and any other's warns.
   On a row that reads `ended` or `done`, which still lists the PRs it last served, which auto-end and the sweep read as done, `--pr` sets the row back to starting with `prs` of those PRs alone and `pr` of the first pull request named.
-  On any other row, a parked one included, or none, `--pr` joins `prs`, as `assign` does, and a row with no `pr` takes the first pull request named; roster.ts refuses that write while the row's `worker` is unset or ended, naming `roster.ts assign <checker> <title> <task> worker=<live worker> pr=<n>`, which a lead starting a checker from its own column runs first.
+  On any other row, a parked one included, or none, `--pr` joins `prs`, as `assign` does, and a row with no `pr` takes the first pull request named; roster.ts refuses that write while the row's `worker` is unset or ended, naming `roster.ts assign <checker> <title> <task> worker=<live worker> pr=<PR url>`, which a lead starting a checker from its own column runs first.
   `spawn.sh restore` passes a checker's `--pr` itself, its row's `pr` first, then the rest of its `prs`.
   The dashboard's login-expired restart closes the pane, which ends the row, so its resume of a checker passes `--pr` with the row's `pr` first, then the rest of its `prs`, read before the close.
   `spawn.sh restore` names such a checker as not restored and runs the rest, and exits 1, so ops:herdr's beat names it with the log that holds its line; once one of those two commands runs, `spawn.sh resume` brings it back.
@@ -363,14 +363,14 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
   The `invalid reflog entry` fsck then names for a moved object counts as repaired.
   fsck names a torn object two ways, both read: a `fatal: loose object <sha> ... is corrupt` stop for one a HEAD reaches, and an `error: <sha>: object corrupt or missing` line for one only a reflog names.
 - Every other break is reported only once two fsck runs in a row, 30 seconds apart, both name it, since a tree a session is still writing can read as missing in one.
-  It gets one line to Ops' waiter queue and one Inbox alert naming the path, and the beat changes nothing there.
-- The same line and alert name each worktree the cut caught mid-commit: its branch ref is an empty file, the last line of its reflog is torn, or its index names an empty object.
+  It gets one line to Ops' waiter queue and one line to the dispatcher naming the path, with no Inbox card, and the beat changes nothing there.
+- The same lines name each worktree the cut caught mid-commit: its branch ref is an empty file, the last line of its reflog is torn, or its index names an empty object.
   They give the four hand steps too, and the beat runs none of them, since a reset is a hand's call:
   1. Move the empty ref file aside, so packed-refs supplies the branch.
   2. Copy the reflog, then drop its torn last line.
   3. Save `git status` and `git diff`, then run a mixed `git reset`.
   4. Run `git fsck`; the repair is done when it exits 0.
-- A check that a live merge's lock or a failure kept unfinished through the window gets the same line and alert once the window ends, naming why, so a dropped check is never silent.
+- A check that a live merge's lock or a failure kept unfinished through the window gets the same lines once the window ends, naming why, so a dropped check is never silent.
   The logic lives in `packages/scripts/src/ops-tick/boot-check.ts`; tests: `bun run test:file tests/packages/scripts/src/ops-tick/boot-check.test.ts`.
 
 ## bun run test:skills
