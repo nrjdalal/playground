@@ -112,7 +112,7 @@ Both run on `pull_request`, never `pull_request_target`, with a read-only token,
 `clock-ahead.yml` runs those clock-ahead jobs alone once a day on `canary`.
 `auto-review-label.yml` takes a pull request's `Review • 5/5` label off on every push, unless a verdict from the repo's owner or a collaborator already names the new head, and keeps every lower score; it runs on `pull_request` too, so a fork's pull request keeps its label, its token being read-only.
 
-Playground registers no self-hosted runner, since a fork's pull request could then run its code on that machine. `runnerProblems` (`packages/scripts/src/workflow-runners.ts`) holds every workflow to hosted images, and its test fails on a self-hosted one.
+Playground registers no self-hosted runner, since a fork's pull request could then run its code on that machine. `runnerProblems` (`packages/scripts/src/workflow-runners.ts`) holds every workflow to hosted images and accepts only the triggers it lists, none of which gives an outsider's act this repo's secrets, and its test fails on a workflow that breaks either.
 
 ## Maintaining
 

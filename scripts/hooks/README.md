@@ -329,6 +329,9 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   adds its instruction (load playbook again, then reread its roster entry, its open Inbox items, its PRs and the decisions register, `.agents/decisions.md`) to the session's context,
   since Claude Code re-attaches a skill after a compaction cut to about 5k tokens or drops it (playbook's **context** rule); the `rules` hook puts the standing rules beside it.
   A manager's (a `MANAGER_ROLES` role) also checks that its `playground alerts-wait` task still runs (`WAITER`), since a lead with none heard a stuck alert 5m50s late on 7 Nov.
+  It also names each skill that changed since the session's copies (`PLAYGROUND_SKILLS`) were written, and the folder that holds them now, since a session up for days runs scripts that old:
+  it runs `orgs.ts resolve` from the checkout the hook runs in, as a new start does, for the session's own folder, for 5 s at most, and compares the two copies' files.
+  It leaves out a skill gone from the current set and a new one the session's checkout lists itself, says nothing of skills when none changed, the set is another one or the resolver fails, and dates the copy it names as used now, so the nightly clean of unused copies keeps it.
   It says nothing to the owner's own sessions here, fails open, and its tests are in `bun run test:file tests/scripts/hooks`.
 
 ## after-resume
@@ -1572,7 +1575,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   an ended session's whole `scratchpad/<folder>/` or `scratch/<folder>/`, or a path inside one, a retired data folder whole, a real folder directly in the data folder that safe-delete's `RETIRED` list names with the PR that retired it (`ci`, the runner host's old run folder),
   and, for the Ops lead's session alone, a one-off's real folder directly in `ops/` that safe-delete's `OPS_FOLDERS` list names (`searxng`), under both caps.
   A folder counts as ended when it is a real folder no live roster row names as itself or as `<folder>-<role>`, refused while the roster cannot be read, so Ops clears a closed session's folder on a lead's word (`endedPadOf` in `packages/safe-delete/src/index.ts`).
-  Two routes take what the nightly clean's unused list finds, each in safe-delete: `playground rm <path> --card <id>`, only for a path an approved Remove on that nightly-clean list names at its size, deletes model weights outright (`deleteWeights`, logged in the trash's `deleted.jsonl`) and moves anything else to the trash whole (quarantine's `approved`),
+  Two routes go past the caps, each in safe-delete: `playground rm <path> --card <id>`, only for a path the owner's approved `delete` decision names whole or an approved Remove on that nightly-clean list names at its size, moves it to the trash whole (quarantine's `approved`), but deletes the list's model weights and a peer's outright (`deleteWeights`, logged in the trash's `deleted.jsonl`),
   and `playground rm --worktree` on a replay worktree under `~/models/kit/runs/` or a recorded folder writes its work to `<name>.diff`, then removes it through the main checkout's own forced `git worktree remove` (`removeReplay`).
   `scripts/hooks/no-raw-delete.ts`, run on Bash by [guards](#guards), acts for every session and every sub-agent, whose hook input carries its own `agent_id` beside its parent's `session_id`, and refuses with a reason that names `playground rm`:
   an `rm` or GNU rm's `grm` with `-r`, `-R` or `--recursive` (any prefix GNU rm takes, anywhere among its words), `find -delete`, `rm` under xargs, `gxargs` or `parallel`,
@@ -1854,7 +1857,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   and so does a turn a person ended with Escape,
   which fires no hook and leaves only its `[Request interrupted by user` line in the transcript after the record.
   It owns a `failed` record too: such a session gets one carry-on line on the first pass that sees it, to redo the step that failed, or to carry on with small reads when the transcript's error line is autocompact thrashing, since redoing that step fills the context again.
-  When a later pass finds the same record still standing, or a new `failed` record comes within 30 minutes of the one that got the line, its lead (by the roster's kind, `leadOf` in `packages/scripts/src/ops-tick/tick.ts`; the dispatcher's is the builder's seat) and the dispatcher get one alert naming the session, the reason and how long it has stood;
+  When a later pass finds the same record still standing, or a new `failed` record comes within 30 minutes of the one that got the line, its lead (a worker's live `reportsTo`, else by the roster's kind, `leadName` in `packages/scripts/src/ops-session-resume/resume.ts`; the dispatcher's is the builder's seat) and the dispatcher get one alert naming the session, the reason and how long it has stood;
   a newer prompt or a Stop replaces the record, so a session that took the line gets no alert, and a session that has ended gets neither.
   A turn that failed on `oauth_org_not_allowed`, the account's organisation refusing its subscription, gets no line, since the next turn is refused too: the same two get one alert on the first pass (`refusedAlert`), and a later refusal sends none until a turn ends clean or on another error.
   A session whose process started after that record, as the account move's resume leaves it, is told of only 2 minutes after the start, since its first prompt replaces the record.
