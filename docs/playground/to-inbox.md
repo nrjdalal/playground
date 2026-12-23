@@ -69,7 +69,8 @@ A whole patch can ride along as a file: a `.diff` or `.patch` attachment (`git d
 - No drawing on a card runs past 72 columns, and several items read as one compact table.
 - An item from any session reads like one from any other.
 - Every clock time on a card reads in your own time zone, the `clock.ownerZone` setting, and names it ("9:30 pm UTC").
-- A card reaches you only for what you decide, send or come back to, and its first choice is the recommended one, with a tip on why.
+- A card reaches you only for what you decide, send or come back to, and it marks the recommended choice, with a tip on why.
+- A card holds every fact the choice depends on, with what it is about, where it came from and what harm it guards against.
 - A reply in chat holds one emoji or none, its picture included.
 
 ## Where it fits
@@ -77,7 +78,8 @@ A whole patch can ride along as a file: a `.diff` or `.patch` attachment (`git d
 Every factory session uses it under [playbook](./playbook.md)'s **ask** rule, which decides when an item goes to the owner; `to-inbox` decides how it reads.
 Before it posts, `playground ask open` lists the items already open, so a session names one on the same thing rather than posting it twice.
 An update posted again with the same title edits the session's own card of that title in place, so you never see a repeated card, and one you sent to Done comes back unread with the new words.
-`playground ask new` checks the shape and prints a hint when the text runs long with no list, code block or attachment, when a line names a PR, a ticket or a commit with no link on it, or when a line in a code block other than a `diff` or `progress` one runs past the drawing width (`ASK_CODE_COLUMNS`), since a `diff` block wraps and a `progress` block draws at the card's width.
+`playground ask new` checks the shape and prints a hint when the text runs long with no list, code block or attachment, when an ask labels no options or its options name no recommended one, when a line names a PR, a ticket or a commit with no link on it,
+or when a line in a code block other than a `diff` or `progress` one runs past the drawing width (`ASK_CODE_COLUMNS`), since a `diff` block wraps and a `progress` block draws at the card's width.
 It, `edit` and `row` refuse a `progress` block whose line holds other than 4 or 5 fields (`name | percent | what's going on | ETA | state`), a percent outside 0 to 100 or a state other than `active`, `done`, `held` or `waiting`, naming the line.
 a `progress` block is the dispatcher's one in-flight card, so a second of it is refused too: `ask new` refuses another poster's card, or the dispatcher's own card a second time, a different title, naming the open one, while `edit` still carries the dispatcher's card to its end, so every job stays one card (PG-2720); a card the owner sent to Done is no longer open, so the next card posts (PG-3989).
 The daily ledger card posts beside it: a dispatcher card titled with the ledger prefix (`PLAYGROUND_LEDGER_TITLE`, default `Firefighting`), alone or followed by `: ` and a day, passes and never counts as the in-flight card.

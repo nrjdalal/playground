@@ -17,6 +17,7 @@ import {
   sessionsKey,
   statusOf,
   statusParts,
+  ticketHref,
   ticketOf,
   timeLeft,
   waitsOf,
@@ -43,6 +44,7 @@ const agent = (name: string, fields: Partial<Agent> = {}): Agent => ({
   branch: null,
   branchTicket: null,
   eta: null,
+  issuesUrl: null,
   kind: null,
   lastActivityAt: "2026-10-06T10:00:00.000Z",
   name,
@@ -247,6 +249,18 @@ const pull = (fields: Partial<Pull> = {}): Pull => ({
 })
 
 describe("statusOf", () => {
+  test("a row the roster reads done is Ready only with no pull request", () => {
+    const text = (fields: Partial<Agent>) =>
+      statusOf(agent("worker-a", { state: "idle", status: "done", ...fields }), NOW).text
+    expect(text({ pr: null })).toBe("Ready")
+    expect(text({ pr: null, status: "working" })).toBe("Idle")
+    // a pull request GitHub could not read is still one
+    expect(text({ pr: null, pullProblem: { reason: "GitHub did not answer", setup: false } })).toBe(
+      "Idle",
+    )
+    expect(statusOf(agent("worker-a", { pr: null, state: "idle" }), NOW).text).toBe("Idle")
+  })
+
   const phrase = (fields: Partial<Agent>) => statusOf(agent("worker-a", fields), NOW)
 
   test("a worker whose pull request merged reads Merged, even once its session has closed", () => {
@@ -1095,5 +1109,19 @@ describe("runnerNote", () => {
     })
     expect(runnerNote({ report: { at: null, text: "  " }, task: null }, NOW, "en")).toBeNull()
     expect(runnerNote(null, NOW, "en")).toBeNull()
+  })
+})
+
+describe("ticketHref", () => {
+  const issues = "https://github.com/acme/factory/issues/"
+  test("opens the issue of the ticket the row shows", () => {
+    expect(ticketHref("PG-12", issues)).toBe("https://github.com/acme/factory/issues/12")
+    expect(ticketHref("pg-14", issues)).toBe("https://github.com/acme/factory/issues/14")
+  })
+
+  test("is null for another tracker's id, no ticket, or no repository", () => {
+    expect(ticketHref("FIX-101", issues)).toBeNull()
+    expect(ticketHref(null, issues)).toBeNull()
+    expect(ticketHref("PG-12", null)).toBeNull()
   })
 })

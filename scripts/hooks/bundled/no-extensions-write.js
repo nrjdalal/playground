@@ -6102,6 +6102,81 @@ function refine(fn, _params = {}) {
 function superRefine(fn, params) {
   return _superRefine(fn, params);
 }
+// packages/settings/src/guard-keys.ts
+var GUARD_SETTING_KEYS = [
+  "ext.links",
+  "ext.order",
+  "ext.repos",
+  "factory.archiveRepo",
+  "factory.deployDomains",
+  "factory.publicRepo",
+  "github.pollMinutes",
+  "github.reviewerRepos",
+  "github.reviewers",
+  "glm.readOnlyLoad5",
+  "live.branch",
+  "owner.names",
+  "paths.codeRoot",
+  "sessions.aliases",
+  "sessions.names",
+  "slack.gatedSends",
+  "usage.keychainService",
+  "wa.alert",
+  "wa.alertCheck",
+  "wa.device",
+  "wa.guestPolicy",
+  "wa.owner",
+  "wa.replyPolicy",
+  "yard.logReaders"
+];
+var GUARD_HOOKS = [
+  "after-compact",
+  "after-resume",
+  "guards",
+  "no-bare-slack-link",
+  "no-chat-question",
+  "no-desktop-owner-app",
+  "no-env-dump",
+  "no-extension-repo-write",
+  "no-extensions-write",
+  "no-false-green",
+  "no-glm-heavy-path",
+  "no-headed-browser",
+  "no-headless-login",
+  "no-hidden-program",
+  "no-kill-by-name",
+  "no-linear-ticket",
+  "no-live-sign-in",
+  "no-mac-web-build",
+  "no-main-checkout",
+  "no-off-palette-label",
+  "no-ours-merge",
+  "no-outside-pr-code",
+  "no-playground-leak",
+  "no-prepare-write",
+  "no-prompt-stop",
+  "no-protected-push",
+  "no-public-leak",
+  "no-raw-delete",
+  "no-raw-spawn",
+  "no-raw-vercel",
+  "no-raw-wa",
+  "no-release-comment",
+  "no-roster-write",
+  "no-sleep-poll",
+  "no-stash",
+  "no-unslotted-run",
+  "rules",
+  "session-state",
+  "writing-first"
+];
+var READ_GRANTS = ["BOT_GETS", "RELAY_GETS", "yard bot add"];
+var GUARD_WORDS = [
+  ...GUARD_HOOKS.flatMap((name) => name.includes("-") ? [name] : [`${name}.ts`, `\`${name}\``]),
+  ...GUARD_SETTING_KEYS,
+  ...READ_GRANTS
+].map((word) => word.toLowerCase());
+
 // packages/settings/src/settings.ts
 var KINDS = ["doc", "learning", "list", "rule", "script", "skill", "template"];
 var REVIEWED_KINDS = KINDS.filter((kind) => kind !== "list");
@@ -6153,7 +6228,8 @@ var jobSchema = strictObject({
     strictObject({ always: literal(true) }),
     strictObject({ every: number2().int().positive() })
   ]),
-  stop: string2().min(1).optional()
+  stop: string2().min(1).optional(),
+  tick: string2().min(1).optional()
 });
 var fromStored = (row) => {
   if (!row || typeof row !== "object" || Array.isArray(row))
@@ -6181,6 +6257,13 @@ var launchd = (name, job) => ({
   program: ["{bun}", "--no-env-file", `{checkout}/packages/scripts/src/${name}/cli.ts`],
   ...job
 });
+var tick = (name, beat, job) => ({
+  callsModel: false,
+  enabled: false,
+  heartbeat: name,
+  tick: beat,
+  ...job
+});
 var bunJob = (name, root = "{checkout}") => `{bun} --no-env-file ${root}/packages/scripts/src/${name}/cli.ts`;
 var JOBS = {
   "ops-changelog": terminal("ops-changelog", bunJob("ops-changelog", "{dashboard}"), {
@@ -6203,7 +6286,7 @@ var JOBS = {
     description: "Syncs each extension with its private repository, pushed only after a clean secrets scan, then on each peer: within 5 minutes of a change, and at 02:30.",
     schedule: { every: 300 }
   }),
-  "ops-flow": launchd("ops-flow", {
+  "ops-flow": tick("ops-flow", "flow", {
     description: "Tells the leads when a session holds a run slot over 15 minutes, or a model slot over 120.",
     schedule: { every: 60 }
   }),
@@ -6265,7 +6348,7 @@ var JOBS = {
   }),
   "ops-tunnel": terminal("ops-tunnel", `${bunJob("ops-tunnel")} --data {data}`, {
     config: { host: "", port: 1355 },
-    description: "Holds an ssh tunnel from this Mac's loopback to the Dashboard on the machine config.host names, and posts its link to the Inbox.",
+    description: `Holds an ssh tunnel from this ${process.platform === "darwin" ? "Mac" : "computer"}'s loopback to the Dashboard on the machine config.host names, and posts its link to the Inbox.`,
     schedule: { always: true }
   }),
   "ops-unstick": terminal("ops-unstick", "python3 -I {checkout}/scripts/ops/unstick/run.py", {
@@ -6519,7 +6602,7 @@ function pastDeadline() {
     throw new RangeError("past the hook's time");
 }
 var steps = 0;
-function tick() {
+function tick2() {
   if (++steps % 1024 === 0)
     pastDeadline();
 }
@@ -7424,7 +7507,7 @@ var UV_TAKES = new Set([
 ]);
 function decode2(raw, ansi = false) {
   return raw.replace(/\\(?:x([\da-fA-F]{1,2})|u([\da-fA-F]{1,4})|U([\da-fA-F]{1,8})|0?([0-7]{1,3})|([\s\S]))/g, (whole, hex, u4, u8, octal, other) => {
-    tick();
+    tick2();
     const point = hex || u4 || u8 ? Number.parseInt(hex ?? u4 ?? u8 ?? "", 16) : Number.parseInt(octal ?? "", 8);
     if (!Number.isNaN(point))
       return point <= 1114111 ? String.fromCodePoint(point) : whole;
@@ -7648,7 +7731,7 @@ function walk(lx, scope, nested, inherit) {
     }
   };
   while (lx.i < src.length) {
-    tick();
+    tick2();
     const c = src[lx.i];
     const redirect = REDIRECT.exec(src.slice(lx.i, lx.i + 8));
     if (c === " " || c === "\t")
@@ -7744,7 +7827,7 @@ function heredocs(lx, pending, nested) {
   for (const doc of pending.splice(0)) {
     const lines = [];
     while (lx.i < lx.src.length) {
-      tick();
+      tick2();
       const start = lx.i;
       const newline = lx.src.indexOf(`
 `, start);
@@ -7770,7 +7853,7 @@ function heredocs(lx, pending, nested) {
 function textCommands(lx, text) {
   const sub = { ...lx, i: 0, src: text };
   while (sub.i < text.length) {
-    tick();
+    tick2();
     const c = text[sub.i];
     if (c === "\\")
       sub.i += 2;
@@ -7868,7 +7951,7 @@ function word(lx, opening = false) {
   const out = { quoted: false, value: "" };
   let bare = "";
   while (lx.i < src.length && (!BREAK.has(src[lx.i]) || src[lx.i] === "(" && (lx.i > start || opening) && src[lx.i + 1] !== ")")) {
-    tick();
+    tick2();
     const c = src[lx.i];
     const next = src[lx.i + 1] ?? "";
     if (c === "(" && /^(?:[A-Za-z_]\w*(?:\[[^\]]*\])?|\[[^\]]*\])\+?==$/.test(src.slice(start, lx.i))) {
@@ -7972,7 +8055,7 @@ function ansi(lx) {
   return { value: decode2(raw, true) };
 }
 function dollar(lx, plain = false) {
-  tick();
+  tick2();
   const { src } = lx;
   const readText = plain ? textCommands : inner;
   const next = src[lx.i + 1] ?? "";
@@ -8020,7 +8103,7 @@ function dollar(lx, plain = false) {
 function inner(lx, src) {
   const sub = { ...lx, i: 0, src };
   while (sub.i < src.length) {
-    tick();
+    tick2();
     const from = sub.i;
     if ((src[sub.i] === "<" || src[sub.i] === ">" || src[sub.i] === "=") && src[sub.i + 1] === "(")
       procSub(sub);
@@ -8033,7 +8116,7 @@ function inner(lx, src) {
 function balanced(src, from, open, close, plain = false, doubles = false) {
   let depth = 0;
   for (let i = from;i < src.length; i++) {
-    tick();
+    tick2();
     const c = src[i];
     if (c === "\\")
       i++;
@@ -8213,7 +8296,7 @@ function unwrap(state, inside, budget) {
   const take = () => rest.pop();
   const also = [];
   const fork = (wrapper, drop) => {
-    tick();
+    tick2();
     if (budget.left-- <= 0) {
       budget.capped = true;
       return;
@@ -8430,7 +8513,7 @@ function viaRunner(parsed, state, budget) {
   }
   if (!key)
     return;
-  tick();
+  tick2();
   if (budget.left-- <= 0) {
     budget.capped = true;
     return;
@@ -9016,7 +9099,7 @@ function loopClose(commands, k) {
 var subshell = (env) => ({ ...env, vars: new Map(env.vars) });
 var PLAIN_PREFIXES = new Set(["HOME", "PLAYGROUND_REPO"]);
 async function examine(cmd, env, visit, builtins) {
-  tick();
+  tick2();
   orElse(cmd, env);
   unchain(cmd, env);
   if (cmd.opaque) {
@@ -9507,7 +9590,7 @@ function places(env, fallback) {
   const out = [];
   const seen = new Set;
   for (const cwd of folders) {
-    tick();
+    tick2();
     if (seen.has(cwd))
       continue;
     seen.add(cwd);
@@ -9518,7 +9601,7 @@ function places(env, fallback) {
 function ancestors(path) {
   const out = [];
   for (let dir = dirname2(path);; dir = dirname2(dir)) {
-    tick();
+    tick2();
     out.push(dir);
     if (dir === dirname2(dir))
       return out;
@@ -9564,7 +9647,7 @@ function cdTargets(name, cmd, parsed, env, from) {
     if (env.cwdUnread && pathOf(word, { ...env, cwd: undefined }) === undefined)
       unread = true;
     for (const base of from.length > 0 ? from : [undefined]) {
-      tick();
+      tick2();
       const path = pathOf(word, { ...env, cwd: base });
       if (path === undefined) {
         unread = true;
@@ -9893,7 +9976,7 @@ async function existing(path, env) {
   return env.files.get(path) ?? await readFile(path) ?? { value: "" };
 }
 async function outputOf(cmd, env) {
-  tick();
+  tick2();
   const { args, name, xargs } = parse3(cmd);
   if (xargs)
     return unknown2(`the output of ${name || "echo"} under xargs`);
@@ -9910,7 +9993,7 @@ async function outputOf(cmd, env) {
     const parts = [];
     let size = 0;
     for (const [k, s] of sources.entries()) {
-      tick();
+      tick2();
       const part = s.value !== "-" ? await readPath(s, env) : k === first ? await stdinOf(cmd, env) : { value: "" };
       size += part.value.length;
       if (size > MAX_BYTES)
@@ -9947,7 +10030,7 @@ function printf([format = "", ...args]) {
   let out = "";
   let k = 0;
   for (;; ) {
-    tick();
+    tick2();
     const before = k;
     out += pattern.replace(conversion, (_, kind) => {
       if (!kind)
@@ -9960,7 +10043,7 @@ function printf([format = "", ...args]) {
   }
 }
 async function stdinOf(cmd, env) {
-  tick();
+  tick2();
   const input = cmd.redirects.findLast((r) => !r.bodyFed && ownFeed(r));
   if (!input)
     return held2(cmd.stdin ? await outputOf(cmd.stdin, env) : unknown2("stdin the hook cannot see"));
@@ -9968,7 +10051,7 @@ async function stdinOf(cmd, env) {
 }
 async function scriptStdin(cmd, env) {
   const own = await stdinOf(cmd, env);
-  tick();
+  tick2();
   const fed = held2(await stdinText(cmd, env));
   return fed.value === own.value && fed.unknown === own.unknown ? [own] : [own, fed];
 }
@@ -10026,7 +10109,7 @@ async function resolveText(text, env) {
   const pieces = text.value.split(READ);
   let value = pieces[0];
   for (const [k, path] of text.reads.entries()) {
-    tick();
+    tick2();
     const file = await readPath(path, env);
     if (file.unknown)
       return file;
@@ -11849,7 +11932,7 @@ var SWITCHES = {
   settings: ["--dry-run", "--propose"]
 };
 function isCli(word, dirs) {
-  tick();
+  tick2();
   if (marked(word.value) || word.value.startsWith("-"))
     return false;
   const paths = dirs.map((dir) => pathOf(word, { cwd: dir }));
@@ -11963,7 +12046,7 @@ function unaliased(words, aliases) {
   let ways = [{ line: "", open: true, put: false, read: [] }];
   for (const word of words)
     ways = ways.flatMap((way) => {
-      tick();
+      tick2();
       const line = way.line && way.line + " ";
       const typed = word.source ?? word.raw ?? `'${word.value.replaceAll("'", () => "'\\''")}'`;
       const texts = (word.quoted ? [] : aliases.get(word.value) ?? []).filter((alias) => way.open || alias.anywhere);
@@ -13097,7 +13180,7 @@ function shellRunnerArgs(text) {
 function runsOf(parsed, vars, whole, rootLine, plain) {
   const { args, first, local } = parsed;
   const values = [...local.values(), ...vars].flatMap((text) => {
-    tick();
+    tick2();
     return text.unknown ? [] : [text.value];
   });
   for (const word of whole ? first ? [first, ...args] : args : [])
@@ -13265,7 +13348,7 @@ async function inspect(raw, environment, rootNames, unknown = false) {
     return judged.get(key);
   };
   const judge = (word, env, remover, quotedGlob) => {
-    tick();
+    tick2();
     for (const text of texts(word)) {
       if (holds(text.value, env))
         return `${root} in its text`;
@@ -13390,7 +13473,7 @@ async function inspect(raw, environment, rootNames, unknown = false) {
     const [keys, next] = varsSince(vars, cursors.get(key));
     cursors.set(key, next);
     return keys.flatMap((k) => {
-      tick();
+      tick2();
       return vars.get(k) ?? [];
     });
   };

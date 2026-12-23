@@ -69,7 +69,7 @@ function LaneLine({ lane }: { lane: LaneNow }) {
     : `; ${next}`
   return (
     <li className="flex flex-col gap-0.5">
-      <p className="text-sm">
+      <p className="text-xs">
         <span className="font-medium">{lane.lane}</span>
         {": "}
         {lane.worker ? <AgentLink name={lane.worker} /> : "No worker"}
@@ -109,7 +109,7 @@ function Now({ now, plan }: { now: Date; plan: Plan | null }) {
 function Finding({ finding }: { finding: OpsFinding }) {
   return (
     <li className="flex flex-col gap-0.5">
-      <p className="text-sm">
+      <p className="text-xs">
         <span className="font-medium">{finding.item}</span>: {finding.state}
         {finding.since && (
           <span className="text-muted-foreground">
@@ -137,7 +137,7 @@ function Attention({ report }: { report: OpsReport }) {
   return (
     <Section id="report-attention" title="Needs attention">
       {report.findings.length === 0 ? (
-        <p className="text-sm">Nothing needs you.</p>
+        <p className="text-xs">Nothing needs you.</p>
       ) : (
         <ul className="flex flex-col gap-3">
           {report.findings.map((finding, i) => (
@@ -185,7 +185,7 @@ function Health({ now, report }: { now: Date; report: OpsReport }) {
 function Lines({ empty, lines }: { empty: string; lines: OpsLine[] }) {
   if (lines.length === 0) return <Muted>{empty}</Muted>
   return (
-    <ul className="flex flex-col gap-1 text-sm">
+    <ul className="flex flex-col gap-1 text-xs">
       {lines.map((line, i) => (
         <li key={`${line.line}-${i}`}>
           {line.url ? (
@@ -290,7 +290,7 @@ export function ReportPanel({ now }: { now: Date }) {
         <Empty>
           <EmptyHeader>
             <EmptyTitle>No report yet</EmptyTitle>
-            <EmptyDescription>
+            <EmptyDescription className="text-xs">
               The ops-report job writes it to ops/report.json in the Dashboard's data folder.
             </EmptyDescription>
           </EmptyHeader>

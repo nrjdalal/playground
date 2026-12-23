@@ -14,12 +14,14 @@ import {
   lowerGlob,
   marked,
   outputOf,
+  parse,
   places,
   program,
   READ,
   run,
   SHELLS,
   shellGlob,
+  slotWords,
   stdinOf,
   type Env,
   type Parsed,
@@ -51,6 +53,54 @@ const GUARDED: Guarded[] = [
       `no-roster-write hook refuses ${what}: the unused-space approvals log changes only through playground rm --approve, run by the Ops lead or a dispatcher, so each line names who approved it and nightly-clean removes only what they approved.${fix} Approve with playground rm --approve <id> <path> [--peer <machine>] [--keep], and read it with cat, jq or grep.`,
   },
 ]
+
+// The roster.ts calls that only read, the ones that may discard stderr: `who`, `holders` and the usage --help prints; a bare call is refused
+const ROSTER_READS = new Set(["--help", "holders", "who"])
+const STDERR_KEPT =
+  " roster.ts reports a refused write on stderr with exit 2, so keep stderr: drop the redirect that discards it, or send it to a file you read; only the reads who, holders and --help may discard it."
+
+// Whether a command's redirects, applied left to right, leave its stderr nowhere: 2> or &> to /dev/null, 2>&- , or 2>&1 after stdout went there
+const discardsStderr = (redirects: { fd: string; op: string; target?: Word }[]): boolean => {
+  let out = false
+  let err = false
+  for (const { fd, op, target } of redirects) {
+    const to = target?.value
+    const write = op === ">" || op === ">>" || op === ">|"
+    if (op === ">&" && (fd === "" || fd === "1") && to === "/dev/null") out = err = true
+    else if (write && to === "/dev/null") {
+      if (fd === "2") err = true
+      else if (fd === "&") out = err = true
+      else if (fd === "" || fd === "1") out = true
+    } else if (fd === "2" && op === ">&") err = to === "-" ? true : to === "1" ? out : err
+    else if (fd === "2" && write) err = false
+  }
+  return err
+}
+
+// The subcommand word of a call that runs roster.ts, read through the wrappers parse() steps over: the script itself, or the first operand bun, node or tsx runs (after its own options, `run` and the value of --cwd, --filter or -c); an operand held in a variable counts when its text ends in roster.ts, or when the call set it to a path sharpened() reads whole that does
+const ROSTER_SCRIPT = /(?:^|\/)roster\.ts["']?$/
+const INTERPRETERS = new Set(["bun", "node", "tsx"])
+const OPTION_VALUES = new Set(["--cwd", "--filter", "-F", "--config", "-c"])
+const INLINE = new Set(["-e", "-p", "--eval", "--print"])
+const rosterRun = (cmd: Command, parsed: Parsed, at: Env): Word | undefined => {
+  const slot = slotWords(parsed)
+  if (slot?.length) return rosterRun(cmd, parse({ ...cmd, words: slot }), at)
+  const { args, name } = parsed
+  const none = { ...(args[0] ?? {}), value: "" } as Word
+  if (ROSTER_SCRIPT.test(name)) return args[0] ?? none
+  if (!INTERPRETERS.has(program(name))) return
+  for (let k = 0; k < args.length; k++) {
+    const a = args[k]!
+    if (INLINE.has(a.value)) return
+    if (OPTION_VALUES.has(a.value)) k++
+    else if (a.value.startsWith("-") || a.value === "run") continue
+    else
+      return ROSTER_SCRIPT.test(a.source ?? a.raw ?? a.value) ||
+        ROSTER_SCRIPT.test(sharpened(a, at).value)
+        ? (args[k + 1] ?? none)
+        : undefined
+  }
+}
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 
@@ -656,6 +706,14 @@ async function judgeBash(
     for (const r of cmd.redirects)
       if (r.target && r.op.includes(">") && writes(sharpened(r.target, at), at, true))
         return refuse(`a redirect onto ${shown(r.target)}`, fix)
+    const subcommand = rosterRun(cmd, parsed, at)
+    if (
+      base === "roster.json" &&
+      subcommand &&
+      !ROSTER_READS.has(subcommand.value) &&
+      discardsStderr(cmd.redirects)
+    )
+      return refuse("a roster.ts call that discards its stderr", STDERR_KEPT)
     if (!program(name)) return
     const tool = toolOf(name)
     // a program a pipe feeds as code (`| xargs sh -c 'rm "$0"'`) runs on this one's output, read past the script's own words; unseen output counts only when xargs hands it on

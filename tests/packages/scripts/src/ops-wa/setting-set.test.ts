@@ -33,7 +33,6 @@ import {
   applyOwnerSetting,
   CONFIRM_MS,
   confirm as confirmOf,
-  guarded,
   holds,
   ownerResets,
   ownerSettings,
@@ -42,6 +41,7 @@ import {
   type SettingSetIo,
 } from "../../../../../packages/scripts/src/ops-wa/setting-set"
 import { type Io, runStore } from "../../../../../packages/scripts/src/playground/store"
+import { guardedSetting } from "../../../../../packages/settings/src/jobs"
 import { scopeDir } from "../../../../../packages/settings/src/rendered"
 import { ALERT, fakeSocket, jid, OWNER, SPARE, STRANGER } from "./fake-socket"
 
@@ -103,6 +103,8 @@ const owned = (data = join(scratch, `data-${n++}`)) => {
 // the owner's answer, typed a second after now unless the test says when
 const confirm = (io: SettingSetIo, text: string, reaction?: string, answered: Answered = {}) =>
   confirmOf(io, text, reaction, { typed: io.now() + 1000, ...answered })
+
+const COMPUTER = process.platform === "darwin" ? "Mac" : "computer"
 
 describe("the kept record", () => {
   test("keeps a hash of each word of every owner text, in an owner-only file, never the text", async () => {
@@ -184,7 +186,7 @@ describe("settings set from the owner's message", () => {
       const o = owned()
       await keepMessage(o.dir, "own1", "my number is now +15550100999", START, OWNER)
       await expect(settingSet(o.io, "own1", key, "+15550100999")).rejects.toThrow(
-        `set ${key} on this Mac`,
+        `set ${key} on this ${COMPUTER}`,
       )
       expect(stored(o.data)[key]).toBeUndefined()
       expect(o.told).toEqual([])
@@ -233,9 +235,9 @@ describe("settings set from the owner's message", () => {
   test("a guarded key asks the owner yes or no, and applies on a yes within 10 minutes", async () => {
     const o = owned()
     await keepMessage(o.dir, "own1", "reply policy: factory status only", START, OWNER)
-    expect(guarded("wa.replyPolicy")).toBe(true)
-    expect(guarded("jobs.ops-wa")).toBe(true)
-    expect(guarded("factory.repo")).toBe(false)
+    expect(guardedSetting("wa.replyPolicy")).toBe(true)
+    expect(guardedSetting("jobs.ops-wa")).toBe(true)
+    expect(guardedSetting("factory.repo")).toBe(false)
     const said = await settingSet(o.io, "own1", "wa.replyPolicy", "factory status only")
     expect(said).toContain("asked the owner on WhatsApp to confirm")
     expect(o.told).toEqual(["set wa.replyPolicy to factory status only? yes or no"])
@@ -336,7 +338,7 @@ describe("settings set --propose, a session's proposal", () => {
     async (key) => {
       const o = owned()
       await expect(settingPropose(o.io, key, "+15550100999")).rejects.toThrow(
-        `set ${key} on this Mac`,
+        `set ${key} on this ${COMPUTER}`,
       )
       expect(o.told).toEqual([])
     },
@@ -1577,8 +1579,8 @@ describe("settings reset --propose, a session's proposed reset", () => {
   })
 
   test.each([
-    ["wa.owner", "set wa.owner on this Mac"],
-    ["wa.device", "set wa.device on this Mac"],
+    ["wa.owner", `set wa.owner on this ${COMPUTER}`],
+    ["wa.device", `set wa.device on this ${COMPUTER}`],
     ["wa.alert", "wa.alert is masked"],
     ["factory.repo", "reset it with playground settings reset factory.repo --reason"],
     ["wa.replyPolicy", "has no value at your login's scope"],

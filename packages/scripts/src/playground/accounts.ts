@@ -25,6 +25,8 @@ import { need, one, parseWords, Usage } from "./store"
 export const ACCOUNTS_USAGE =
   "usage: playground accounts list | add --provider claude --email <email> [--label <label>] | add --provider glm --label <label> | remove <email|label>"
 
+const STORE = process.platform === "darwin" ? "the Keychain" : "the secret store"
+
 // The guided sign-in's steps, printed before setup-token shows its link, as the dashboard's Add shows them.
 const CLAUDE_STEPS = [
   "Add a Claude account in 3 steps:",
@@ -114,7 +116,7 @@ export async function accountsCommand(words: string[], io: AccountsIo): Promise<
       const provider = providerOf(row)
       const key = accountKey(row)
       const label = provider === "claude" && row.label ? ` (${row.label})` : ""
-      const kept = hasSecret(settings, provider, key) ? "kept" : "MISSING from the Keychain"
+      const kept = hasSecret(settings, provider, key) ? "kept" : `MISSING from ${STORE}`
       io.out(`${provider} ${key}${label}: ${kept}, ${usageOf(io.data, row, firstGlm)}`)
     }
     return 0
@@ -182,7 +184,7 @@ export async function accountsCommand(words: string[], io: AccountsIo): Promise<
     )
     const had = removeSecret(settings, provider, key)
     io.out(
-      `- ${provider} ${key}: its row removed${had ? ", and its secret from the Keychain" : "; the Keychain held no secret for it"}`,
+      `- ${provider} ${key}: its row removed${had ? `, and its secret from ${STORE}` : `; ${STORE} held no secret for it`}`,
     )
     return 0
   }

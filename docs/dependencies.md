@@ -22,6 +22,29 @@ The rule has **no opt-out**, so no pin survives an install, whatever reason is r
 
 Enforcement is only partial by design. Specs the rule cannot convert are reported and the script still exits 0, so a compound range such as `>=4.4.3 <5` survives an install with nothing but a line of `postinstall` output. Failing the install instead would block work for a range that may be perfectly deliberate, so the auto-convertible half is enforced and the rest is advisory.
 
+## A new version waits one day
+
+`bunfig.toml`'s `minimumReleaseAge` (86,400 seconds) has an install resolve only versions published at least one day ago, since a bad version is often found and pulled within hours ([Bun's docs](https://bun.com/docs/pm/cli/install#minimum-release-age)).
+A range that an older version also meets takes the older one, and a range that only a younger one meets stops the install with `blocked by minimum-release-age`.
+When several versions came out close together just before the cutoff, Bun passes over those too and looks up to 7 days further back, so it can take one older than the newest one-day-old version.
+A version already in `bun.lock` installs whatever its age, plain and with `--frozen-lockfile`.
+`@types/bun` and `bun-types` stay in `minimumReleaseAgeExcludes`, since they follow the Bun version `packageManager` pins.
+
+To let an urgent fix in before its day is up:
+
+1. Add an entry to `minimumReleaseAgeExcludes` for each package that came out with the fix, as `<package>@<version>` at an exact version, so every other version still waits.
+   That is the fix itself, each per-platform package in its `optionalDependencies`, and any dependency it needs at a version as young.
+   With a per-platform one missing, the install still exits 0 and drops that package from `bun.lock`; Bun matches no glob and ignores a range.
+2. Take the fix in by the command that fits:
+   - Its range or its override has to change: change it, then run `bun install`.
+   - Its range already meets the fix, as for most transitive packages: run `bun update <package> --recursive`, since `bun install` keeps the locked version.
+   - `bun audit fix`: it can take a young fix with no entry, exit 0 and drop the per-platform packages, which still wait, from `bun.lock` (`esbuild` 0.25.0: 25 before, 0 after, 25 with the entries in first), so step 1 comes first.
+     Its `--dry-run` marks such a fix `(newer than --minimum-release-age)`.
+3. Check that `bun.lock` holds the fix and each of its per-platform packages.
+   If one is missing, restore `package.json` and `bun.lock`, add its entry, then do step 2 again: with `bun.lock` as it is, a new entry changes nothing.
+4. Once the version is a day old, the session that added the entries takes them out in a follow-up of its own.
+   `bun.lock` keeps the version.
+
 ## Pinned actions and installers
 
 What the factory fetches from outside the lockfile runs at one known version, and `tests/github/workflows/pins.test.ts` holds each pin:
@@ -40,9 +63,9 @@ What the factory fetches from outside the lockfile runs at one known version, an
 
 ### `@pierre/diffs` (`^1.6.2`, web)
 
-- **What:** draws a `.diff` or `.patch` attachment in the Inbox's viewer as a patch view (`web/next/src/components/dashboard/viewer/patch-view.tsx`). Apache-2.0, from `pierrecomputer/pierre`.
-- **Cost:** about 101 KB gzip with its own Shiki highlighter (measured on 1.6.2 with `bun build --minify`, React external), loaded through `next/dynamic` only when a patch opens, so no other page carries it; `tests/web/next/src/components/dashboard/viewer/patch-view.test.ts` fails when any other file imports it.
-- **Watch:** a fast-moving 1.x (17 publishes in the 90 days to 2 Nov 2026) under a caret range; a minor that changes `FileDiff`'s options or `parsePatchFiles` shows in that test and in the viewer's own fallback to text, which takes any render the package throws on.
+- **What:** draws a `.diff` or `.patch` attachment in the Inbox's viewer as a patch view, and the change an accept card shows (`web/next/src/components/dashboard/viewer/patch-view.tsx`). Apache-2.0, from `pierrecomputer/pierre`.
+- **Cost:** about 101 KB gzip with its own Shiki highlighter (measured on 1.6.2 with `bun build --minify`, React external), loaded through `next/dynamic` only when a patch opens or an accept card shows, so no other page carries it; `tests/web/next/src/components/dashboard/viewer/patch-view.test.ts` fails when any other file imports it.
+- **Watch:** a fast-moving 1.x (17 publishes in the 90 days to 2 Nov 2026) under a caret range; a minor that changes `FileDiff`'s options, `parsePatchFiles` or `parseDiffFromFile` shows in that test and in the viewer's own fallback to text, which takes any render the package throws on.
 
 ### `fast-check` (`^4.10.2`, root dev)
 

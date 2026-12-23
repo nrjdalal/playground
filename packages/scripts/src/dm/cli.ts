@@ -4,7 +4,7 @@ import { dataDir } from "@packages/env/data-dir"
 import { readPolicyOrDefaults } from "@packages/settings"
 
 import { REPO } from "../ops-job/job"
-import { SLACK_NOT_SET_UP, slackScript, slackSetUp } from "../playground/installed"
+import { SLACK_NOT_SET_UP, SLACK_OFF, slackScript, slackSetUp } from "../playground/installed"
 import { orgsIo } from "../playground/orgs"
 
 // dm send <file>: the one way a session posts to the owner's DM, the dispatcher and the assistant alike; dm upload <item id>: the dashboard's share of an answered Inbox item's files, with a draft's words as their message, the place, the files and the words read from that item alone. Each runs the slack skill's own script, which reads the token from the Keychain in its own process.
@@ -31,7 +31,9 @@ if (sending && !slackSetUp(policy.settings)) {
 }
 const slack = await slackScript(orgsIo(REPO, dataDir()), sending ? "send.ts" : "upload.ts")
 if (slack.refusal !== undefined) {
-  console.error(`dm ${verb}: ${slack.refusal}`)
+  // the owner who pressed Send in the Inbox reads an upload's refusal there, so it points nowhere else
+  const refusal = uploading && slack.refusal === SLACK_NOT_SET_UP ? SLACK_OFF : slack.refusal
+  console.error(`dm ${verb}: ${refusal}`)
   process.exit(2)
 }
 const proc = Bun.spawn([process.execPath, slack.script, file as string], {

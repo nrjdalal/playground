@@ -84,6 +84,50 @@ describe("a building worker's --in worktree holds an .env", () => {
     expect(r.err).toContain("dev skill's Start")
   })
 
+  // #3743: firstEnv writes nothing in another repo's clone, so the lead made an empty .env there by hand
+  test("another repo's clone with no .env is refused, naming the Playground worktree to start in beside it", async () => {
+    const r = await spawn(
+      ["worker", "worker-x", "b.md", "--in", TREE, "--check"],
+      [],
+      {},
+      undefined,
+      undefined,
+      (home) => {
+        worktree(true)(home)
+        for (const dir of [["factory"], ["factory", ".claude", "worktrees", "wt"]])
+          Bun.spawnSync(["git", "init", "-q", join(home, "code", ...dir)])
+      },
+    )
+    expect(r.code).toBe(1)
+    expect(r.err).toContain("is a clone of another repo")
+    expect(r.err).toContain("the clone beside it")
+    expect(r.err).toContain("/code/factory/.claude/worktrees/<branch>")
+    expect(r.err).not.toContain('worktrees/wt")')
+  })
+
+  test("a real worktree of the main checkout with no .env is asked for one, never called a clone", async () => {
+    const r = await spawn(
+      ["worker", "worker-x", "b.md", "--in", TREE, "--check"],
+      [],
+      {},
+      undefined,
+      undefined,
+      (home) => {
+        const main = join(home, "code", "factory")
+        const git = (...args: string[]) =>
+          expect(Bun.spawnSync(["git", "-C", main, ...args]).exitCode).toBe(0)
+        mkdirSync(main, { recursive: true })
+        git("init", "-q")
+        const as = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+        git(...as, "commit", "-q", "--allow-empty", "-m", "start")
+        git("worktree", "add", "-q", ".claude/worktrees/wt", "-b", "wt")
+      },
+    )
+    expect(r.code).toBe(1)
+    expect(r.err).toContain("has no .env")
+    expect(r.err).not.toContain("is a clone of another repo")
+  })
+
   test("a --reads-only start in a worktree with no .env passes", async () => {
     const r = await spawn(
       ["worker", "worker-x", "b.md", "--in", TREE, "--reads-only", "--check"],

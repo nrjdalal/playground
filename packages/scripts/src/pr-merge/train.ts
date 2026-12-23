@@ -1,4 +1,4 @@
-// The merge queue's readers: the order open PRs merge in, which of them pass every pr:merge gate at their head (merge-on-ready, ready.ts, takes the first), and the forecast, which squashes each open PR onto canary and the PRs ahead of it as GitHub's squash merge will, so a conflict with a PR still in review shows before that PR lands.
+// The merge queue's readers: the order open PRs merge in, which of them pass every pr:merge gate at their head (merge-on-ready, ready.ts, takes each), and the forecast, which squashes each open PR onto canary and the PRs ahead of it as GitHub's squash merge will, so a conflict with a PR still in review shows before that PR lands.
 import { join } from "node:path"
 
 import { BASE, gatesOf, withReadyDraft, type PrFacts } from "./gates"
