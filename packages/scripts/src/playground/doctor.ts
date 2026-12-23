@@ -195,8 +195,8 @@ export const herdrCheck = (path: string, want: string, version: string, own: str
         existsSync(path) ? `${path} is not the pinned ${version}` : `${path} is missing`,
       )
 
-// The test browser on Linux arm64, where agent-browser's own install refuses: Chrome for Testing stable, fetched from Google's feed at a versioned path, named in agent-browser's own user config (`agent-browser --help`: "~/.agent-browser/config.json  User-level defaults"), which every agent-browser call reads first; `--no-sandbox` since AppArmor blocks Chromium's sandbox.
-export const AGENT_BROWSER_PIN = "0.43.0"
+// The test browser on Linux arm64: Chrome for Testing stable, fetched from Google's feed at a versioned path, named in agent-browser's own user config (`agent-browser --help`: "~/.agent-browser/config.json  User-level defaults"), which every agent-browser call reads first; `--no-sandbox` since AppArmor blocks Chromium's sandbox.
+export const AGENT_BROWSER_PIN = "0.45.1"
 export const CHROME_STABLE = "159.0.8154.112"
 export const chromeDir = (home: string): string =>
   join(home, ".cache", "chrome-for-testing", CHROME_STABLE)
@@ -206,11 +206,18 @@ export const linuxChromium = (home: string): string =>
 export const agentBrowserConfig = (home: string): string =>
   join(home, ".agent-browser", "config.json")
 
-// ok while agent-browser is on PATH, the pinned Chrome for Testing is installed and runs, and agent-browser's config launches it without the sandbox; else MISSING with each step still to do.
+// The version `agent-browser --version` prints, null when it prints none.
+export const agentBrowserVersion = (): string | null =>
+  Bun.spawnSync(["agent-browser", "--version"], { stderr: "ignore" })
+    .stdout.toString()
+    .match(/\d+\.\d+\.\d+/)?.[0] ?? null
+
+// ok while agent-browser is on PATH, the pinned Chrome for Testing is installed and runs, and agent-browser's config launches it without the sandbox; else MISSING with each step still to do. An installed version other than the pin is named beside it and reads ok still.
 export const browserCheck = (
   home: string,
   has: (cmd: string) => boolean,
   runs: (argv: string[]) => boolean,
+  version: () => string | null,
 ): Check => {
   const chrome = linuxChromium(home)
   const config = agentBrowserConfig(home)
@@ -230,12 +237,17 @@ export const browserCheck = (
       read.args.split(/[\n,]/).includes("--no-sandbox")
     ) && `write ${config} as {"executablePath": "${chrome}", "args": "--no-sandbox"}`,
   ].filter((fix): fix is string => typeof fix === "string")
+  const installed = has("agent-browser") ? version() : AGENT_BROWSER_PIN
+  const named =
+    installed === AGENT_BROWSER_PIN
+      ? installed
+      : `${installed ?? "of an unread version"} (the pin is ${AGENT_BROWSER_PIN})`
   return check(
     "test browser",
     true,
     fixes.length === 0,
     fixes.join(", then "),
-    `agent-browser ${AGENT_BROWSER_PIN} on Chrome for Testing ${CHROME_STABLE}, from ${config}`,
+    `agent-browser ${named} on Chrome for Testing ${CHROME_STABLE}, from ${config}`,
   )
 }
 
@@ -551,7 +563,7 @@ const everyCheck = async (repo: string, home: string, data: string): Promise<Che
     ? [proxyCheck(repo, await proxyDown(process.env, serviceDir(portlessDir())))]
     : []),
   ...(process.platform === "linux" && process.arch === "arm64"
-    ? [browserCheck(home, (cmd) => Bun.which(cmd) !== null, exitsZero)]
+    ? [browserCheck(home, (cmd) => Bun.which(cmd) !== null, exitsZero, agentBrowserVersion)]
     : []),
   ...(process.platform === "linux" ? await certificateOf(home, repo) : []),
   ...(process.platform === "darwin" || process.platform === "linux"

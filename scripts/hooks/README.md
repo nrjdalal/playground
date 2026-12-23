@@ -1449,6 +1449,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   For a PR whose author is not the owner, the gh account's login (`gh api user`) and its push (`gh api repos/<repo>`, `.permissions.push`) are read from GitHub, never from a kept list, and kept beside it for the poll interval below, since push can change.
   For the gh account's own PR where it has push, the PR's head is read on every call with `git ls-remote https://github.com/<repo> refs/pull/<n>/head`, git's protocol outside the API's budget, within 3 s (`HEAD_TIMEOUT_MS`); a read that fails or times out counts as outside.
   Its commits (`gh api --paginate repos/<repo>/pulls/<n>/commits`) are kept per head and read again only when the head moves, so a commit pushed to it is read at the next call; a list of 250 commits, the most GitHub lists, may be cut, so it counts as a failed read.
+  A list that does not end at the PR's head counts as a failed read too, and a commit GitHub attributes to no login is not the gh account's.
   So on another user's repo, that user's own PR, and the gh account's own PR where it has push and every commit is one GitHub attributes to it, are inside, with build and tests run as usual.
   Every other PR there is in read mode, the gh account's own PR without push included, scored from its author's verify script and that script's full output at the head.
   Each `gh api` read that fails without GitHub's 4xx answer (a network error, a 5xx) is made once more after a second, so one blip holds no session in read mode; a read that still fails counts as outside, and the failure is kept for the **github** rule's poll interval, `github.pollMinutes` (5 minutes by default), read from the policy at each kept failure,
@@ -1721,7 +1722,9 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   on `gh pr create` (and its alias `gh pr new`), `gh pr edit`, `gh pr revert`, a `gh api` or `curl` POST or PATCH of `pulls` (a variable number included) and a GraphQL pull request mutation, which names no repository, so it applies to every owner,
   from `-b`, `--body`, `-F`, `--body-file`, `--input`, `-d` or a `body` field,
   since a body keeps the pr skill's template order, every measurement under `## Evidence`, whatever a brief says; its reason names that check, it refuses a body it cannot read with the literal-path recipe above, and it leaves an empty body to the body gate.
-  The GitHub MCP's tools that create or update a pull request take the same check on their `body`, with no word check, and a call with no body passes.
+  On `gh pr create`, its alias `gh pr new` and `gh pr edit` it also refuses a body that lacks a `## TL;DR`, `## Summary`, `## Evidence`, `## Merge Danger` or `## Links` heading (`missingHeadings()` in `body.ts`), naming the ones it lacks and the pr skill; it does not read their order.
+  A release PR's body passes too: the headings `## TL;DR`, `## What ships` and `## Evidence`, in that order and no other, with no `--base` but `main`.
+  The GitHub MCP's tools that create or update a pull request take the `## TL;DR` check on their `body`, not the headings one and with no word check, and a call with no body passes.
   An edit through an issue route is not read, so a pull request body set that way skips the check: the route cannot tell an issue from a pull request before it runs.
   A path it cannot read at all keeps the word check alone, since its variable could name a comments path.
   The owners it guards are its `release-owners` list, A to Z, read as [Guard lists](#guard-lists) says; core's `release-owners.json` names none, so a fresh clone guards no owner until one is added.

@@ -14276,7 +14276,9 @@ async function judge3(what, target, texts, env, extras = []) {
   if (target.where === "unknown") {
     if (!hit)
       return;
-    return refuse5(what, target, `the hook cannot tell whether it writes to ${state().policy.place}, and its text holds ${holds}`, `Name where it goes by its literal value in a call of its own (gh -R <owner>/<repo>, the pull request number or URL, git -C /abs/checkout, the URL itself, or a REST endpoint naming the repository in place of a GraphQL node id), or ${lower(fix ?? "")} ${NOT_RUN}`);
+    const group = /^gh (pr|issue) /.exec(what)?.[1];
+    const ways = group && extras.some((t) => /^\d+$/.test(t.value)) ? `Pass its full URL (https://github.com/<owner>/<repo>/${group === "pr" ? "pull" : "issues"}/<n>) or -R <owner>/<repo>, so the hook can read which repository it is` : "Name where it goes by its literal value in a call of its own (gh -R <owner>/<repo>, the pull request number or URL, git -C /abs/checkout, the URL itself, or a REST endpoint naming the repository in place of a GraphQL node id)";
+    return refuse5(what, target, `the hook cannot tell whether it writes to ${state().policy.place}, and its text holds ${holds}`, `${ways}, or ${lower(fix ?? "")} ${NOT_RUN}`);
   }
   if (hit)
     return refuse5(what, target, `its text holds ${holds}`, fix ?? hit.fix);
@@ -20482,7 +20484,7 @@ var GITHUB_URL2 = /^(?:https:\/\/github\.com\/|git@github\.com:)[\w.-]+\/[\w.-]+
 var unread4 = (what, again = "It reads again on the first call once the github rule's poll interval (github.pollMinutes, 5 minutes by default) has passed since the failed read.") => `GitHub did not answer for ${what}, so the hook counts the PR as an outside author's until a read of it succeeds. ${again}`;
 var READ_INSTEAD = "Read the PR instead: the Read, Grep and Glob tools, gh pr diff, git diff and git show <rev> in the clone, and move a clone with no node_modules (a fresh one, never an installed one, whose git hooks would run) with git fetch and git checkout --detach. Score on the PR's own GitHub checks, and say in the verdict that its code was read, not run.";
 var REASONS = {
-  foreign: `it serves the gh account's own PR, but a commit on it is one GitHub attributes to another login, whose tests, scripts and installs would run that login's code on this machine. ${READ_INSTEAD}`,
+  foreign: `it serves the gh account's own PR, but a commit on it is one GitHub attributes to another login or to none, whose tests, scripts and installs would run that login's code on this machine. ${READ_INSTEAD}`,
   none: "its roster row names no PR, so the hook cannot rule out an outside author's code. A row written before spawn.sh required a checker's --pr <pull url> has none; its worker or lead names the PR it serves from the main checkout: bun scripts/roster.ts set <this session's name> pr=<pull url>. An extension item's reviewer has no PR and stays in read mode: read each revision with playground ext show <scope> <kind> <key> --rev <sha> piped into jq (.content.files, .content.body), and say in the verdict that the item was read, not run.",
   outside: `it serves an outside author's PR, whose tests, scripts and installs run that author's code on this machine. ${READ_INSTEAD}`
 };
@@ -20741,7 +20743,7 @@ async function readMode(sessionId, lookup) {
       return unread4(`${repo}#${number}'s head through git ls-remote`, "It reads the head again on the next call.");
     const commits = await lookup.commits(repo, number, head);
     if (!commits)
-      return unread4(`${repo}#${number}'s commits at its head, or listed 250, the most it lists`);
+      return unread4(`${repo}#${number}'s commits at its head (the read failed, the list holds 250 commits, the most GitHub lists, or it does not end at that head)`);
     const own = ({ author, committer }) => ours(author) && (ours(committer) || committer === "web-flow");
     if (!commits.every(own))
       return REASONS.foreign;
@@ -23127,6 +23129,19 @@ function headingsOf(lines) {
   const fenced = fencedLines(lines);
   return lines.map((line, i) => fenced[i] ? "" : /^##\s+(.+?)\s*$/.exec(line)?.[1]?.toLowerCase().replace(/^tldr$/, "tl;dr") ?? "");
 }
+var TEMPLATE = [
+  ["tl;dr", "TL;DR"],
+  ["summary", "Summary"],
+  ["evidence", "Evidence"],
+  ["merge danger", "Merge Danger"],
+  ["links", "Links"]
+];
+var RELEASE = "tl;dr, what ships, evidence";
+var releaseBody = (body) => headingsOf(body.split(/\r?\n/).filter((line) => line.trim())).filter(Boolean).join(", ") === RELEASE;
+function missingHeadings(body) {
+  const headings = headingsOf(body.split(/\r?\n/));
+  return TEMPLATE.flatMap(([read, name]) => headings.includes(read) ? [] : [`## ${name}`]);
+}
 var tldrFirst = (body) => headingsOf(body.split(/\r?\n/).filter((line) => line.trim()))[0] === "tl;dr";
 
 // scripts/hooks/no-release-comment.ts
@@ -23309,7 +23324,9 @@ async function gh4(args, cmd, env, local, xargs) {
     ...xargs && !xargs.replace ? [undefined] : []
   ];
   const target = decide2(named.length > 0 ? named : implicitRepos(env, local));
-  return (PR_BODIES.has(key) ? order : judge9)(`gh ${key}`, target, bodies.map((b) => viaXargs(b, xargs)), env);
+  const texts = bodies.map((b) => viaXargs(b, xargs));
+  const base = flags.findLast((f) => f.name === "-B" || f.name === "--base")?.value;
+  return PR_BODIES.has(key) ? order(`gh ${key}`, target, texts, env, base) : judge9(`gh ${key}`, target, texts, env);
 }
 function altText(value) {
   const tail = Math.max(value.value.lastIndexOf(UNKNOWN), value.value.lastIndexOf(READ)) + 1;
@@ -23428,7 +23445,7 @@ async function judge9(what, target, bodies, env, fix = READABLE2) {
 }
 var ORDER = "Start the body with `## TL;DR`, move every measurement, table and before/after under `## Evidence`, then run the command again.";
 var unordered = (what, target, detail, fix) => `no-release-comment hook refused ${what} on ${target.label}: ${detail}. On a guarded owner's repos a pull request body opens with \`## TL;DR\` and keeps the pr skill's template order, with every measurement under \`## Evidence\`, whatever a brief says. ${fix}`;
-async function order(what, target, bodies, env) {
+async function order(what, target, bodies, env, base) {
   if (!target.guarded)
     return;
   const texts = (await Promise.all(bodies.map((b) => resolveText(b, env)))).filter((t) => t.unknown || t.value.trim());
@@ -23439,6 +23456,12 @@ async function order(what, target, bodies, env) {
   }
   if (texts.some((t) => !tldrFirst(t.value)))
     return why("its body does not open with `## TL;DR`", ORDER);
+  if (!/^gh pr (create|edit|new)$/.test(what))
+    return;
+  const release = (body) => (!base || base.value === "main") && releaseBody(body);
+  const missing = texts.map((t) => release(t.value) ? [] : missingHeadings(t.value)).find((m) => m.length > 0);
+  if (missing)
+    return why(`its body lacks ${new Intl.ListFormat("en").format(missing)}`, "Write the body by the pr skill's template (load the pr skill), then run the command again.");
 }
 function mcp4(tool, input) {
   const what = tool.replace(/^mcp__/, "");

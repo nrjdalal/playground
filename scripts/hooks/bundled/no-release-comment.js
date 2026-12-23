@@ -22,6 +22,19 @@ function headingsOf(lines) {
   const fenced = fencedLines(lines);
   return lines.map((line, i) => fenced[i] ? "" : /^##\s+(.+?)\s*$/.exec(line)?.[1]?.toLowerCase().replace(/^tldr$/, "tl;dr") ?? "");
 }
+var TEMPLATE = [
+  ["tl;dr", "TL;DR"],
+  ["summary", "Summary"],
+  ["evidence", "Evidence"],
+  ["merge danger", "Merge Danger"],
+  ["links", "Links"]
+];
+var RELEASE = "tl;dr, what ships, evidence";
+var releaseBody = (body) => headingsOf(body.split(/\r?\n/).filter((line) => line.trim())).filter(Boolean).join(", ") === RELEASE;
+function missingHeadings(body) {
+  const headings = headingsOf(body.split(/\r?\n/));
+  return TEMPLATE.flatMap(([read, name]) => headings.includes(read) ? [] : [`## ${name}`]);
+}
 var tldrFirst = (body) => headingsOf(body.split(/\r?\n/).filter((line) => line.trim()))[0] === "tl;dr";
 
 // packages/settings/src/rendered.ts
@@ -4597,7 +4610,9 @@ async function gh(args, cmd, env, local, xargs) {
     ...xargs && !xargs.replace ? [undefined] : []
   ];
   const target = decide(named.length > 0 ? named : implicitRepos(env, local));
-  return (PR_BODIES.has(key) ? order : judge)(`gh ${key}`, target, bodies.map((b) => viaXargs(b, xargs)), env);
+  const texts = bodies.map((b) => viaXargs(b, xargs));
+  const base = flags.findLast((f) => f.name === "-B" || f.name === "--base")?.value;
+  return PR_BODIES.has(key) ? order(`gh ${key}`, target, texts, env, base) : judge(`gh ${key}`, target, texts, env);
 }
 function altText(value) {
   const tail = Math.max(value.value.lastIndexOf(UNKNOWN), value.value.lastIndexOf(READ)) + 1;
@@ -4716,7 +4731,7 @@ async function judge(what, target, bodies, env, fix = READABLE) {
 }
 var ORDER = "Start the body with `## TL;DR`, move every measurement, table and before/after under `## Evidence`, then run the command again.";
 var unordered = (what, target, detail, fix) => `no-release-comment hook refused ${what} on ${target.label}: ${detail}. On a guarded owner's repos a pull request body opens with \`## TL;DR\` and keeps the pr skill's template order, with every measurement under \`## Evidence\`, whatever a brief says. ${fix}`;
-async function order(what, target, bodies, env) {
+async function order(what, target, bodies, env, base) {
   if (!target.guarded)
     return;
   const texts = (await Promise.all(bodies.map((b) => resolveText(b, env)))).filter((t) => t.unknown || t.value.trim());
@@ -4727,6 +4742,12 @@ async function order(what, target, bodies, env) {
   }
   if (texts.some((t) => !tldrFirst(t.value)))
     return why("its body does not open with `## TL;DR`", ORDER);
+  if (!/^gh pr (create|edit|new)$/.test(what))
+    return;
+  const release = (body) => (!base || base.value === "main") && releaseBody(body);
+  const missing = texts.map((t) => release(t.value) ? [] : missingHeadings(t.value)).find((m) => m.length > 0);
+  if (missing)
+    return why(`its body lacks ${new Intl.ListFormat("en").format(missing)}`, "Write the body by the pr skill's template (load the pr skill), then run the command again.");
 }
 function mcp(tool, input) {
   const what = tool.replace(/^mcp__/, "");
