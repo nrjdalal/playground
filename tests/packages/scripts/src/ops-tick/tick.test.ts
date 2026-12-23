@@ -118,9 +118,9 @@ describe("up", () => {
   })
 })
 
-// the sweep's ends, each line to its lead, and a session it could not end told once until its line changes.
+// the sweep's ends, each line to its lead, and a session it could not end told twice for one reason, then once as a fault.
 describe("auto-end", () => {
-  test("runs every 5 minutes, sends each end to its lead, and a refusal once", async () => {
+  test("runs every 5 minutes, sends each end to its lead once, a refusal twice, then one fault with the count", async () => {
     const ops = scratch()
     expect(beat("auto-end").cron).toBe("*/5 * * * *")
     const refused = {
@@ -131,9 +131,19 @@ describe("auto-end", () => {
     const first = fake(ops, at(13, 5))
     await autoEnd(async () => [ended, refused])(first.ctx)
     expect(first.sent).toEqual([ended, refused])
-    const again = fake(ops, at(13, 10))
-    await autoEnd(async () => [refused])(again.ctx)
-    expect(again.sent).toEqual([])
+    const beats = []
+    for (const [minute, said] of [
+      [10, [refused]],
+      [15, []],
+      [20, [refused]],
+      [25, [refused]],
+    ] as const) {
+      const next = fake(ops, at(13, minute))
+      await autoEnd(async () => [...said])(next.ctx)
+      beats.push(next.sent)
+    }
+    const fault = { ...refused, text: `Fault, 3 tries with one reason: ${refused.text}` }
+    expect(beats).toEqual([[refused], [], [fault], []])
   })
 })
 

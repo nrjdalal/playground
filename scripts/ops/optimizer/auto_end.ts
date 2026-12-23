@@ -247,6 +247,34 @@ export async function endMerged(
   return out
 }
 
+const NOT_ENDED = /^Not ended (\S+) \(.*?\): ([\s\S]*)$/
+
+// The lines to send, given how often each session's Not ended reason has been said within a day, counted in path: the first two go as they are, the third as one fault with the count, later ones not at all; every other line passes.
+export async function faulted(said: Line[], path: string, now: number): Promise<Line[]> {
+  const kept: Record<string, { at: number; n: number }> = await Bun.file(path)
+    .json()
+    .catch(() => ({}))
+  for (const [key, { at }] of Object.entries(kept)) if (now - at >= 24 * 60 * 60) delete kept[key]
+  const out: Line[] = []
+  for (const line of said) {
+    const [, name, reason] = NOT_ENDED.exec(line.text) ?? []
+    if (!name) {
+      out.push(line)
+      continue
+    }
+    const key = `${name}: ${reason}`
+    const n = (kept[key]?.n ?? 0) + 1
+    kept[key] = { at: now, n }
+    if (n < 3) out.push(line)
+    else if (n === 3) out.push({ ...line, text: `Fault, 3 tries with one reason: ${line.text}` })
+  }
+  await mkdir(dirname(path), { recursive: true })
+  await Bun.write(path, JSON.stringify(kept))
+  return out
+}
+
+export const notEnded = (line: Line) => NOT_ENDED.test(line.text)
+
 // The wiring below is the only code that touches the machine.
 
 const REPO = join(import.meta.dir, "..", "..", "..")
@@ -304,7 +332,7 @@ async function cwdsOf(sessionId: string, projectsDir: string): Promise<string[] 
 // The managers' shared worktree under a main checkout, where spawn.sh's manager mode starts every manager, so what sits there is no single session's work (a test pins it to spawn.sh's line).
 export const LEADS_WORKTREE = ".claude/worktrees/leads"
 
-// The worktrees a session used: each linked worktree its transcript ran in, but the managers' leads worktree, for a worker each worktree on its PRs' branches, and, given the main checkout, a checker's clones of that checkout's PR n, a reviewer's review-<n> and a tester's test-<n> and test-<n>-before, which no cwd names when read from outside (the other kind's clones of PR n are cleanupLive's); null when its transcript cannot be read.
+// The worktrees a session used: each linked worktree its transcript ran in, but the managers' leads worktree and, given the main checkout, a .claude/worktrees folder a checker only ran in (neither its clone of its PR nor one it made), for a worker each worktree on its PRs' branches, and, given the main checkout, a checker's clones of that checkout's PR n, a reviewer's review-<n> and a tester's test-<n> and test-<n>-before, which no cwd names when read from outside (the other kind's clones of PR n are cleanupLive's); null when its transcript cannot be read.
 export async function worktreesOf(
   target: Target,
   projectsDir: string,
@@ -313,6 +341,14 @@ export async function worktreesOf(
   const dirs = new Set<string>()
   const cwds = target.sessionId ? await cwdsOf(target.sessionId, projectsDir) : []
   if (!cwds) return null
+  const leaves = CLONES[target.kind ?? ""]
+  const made = main && leaves && target.sessionId ? await madeBy(target.sessionId, projectsDir) : []
+  const madeReal = new Set(made.map((dir) => realpathSync(dir)))
+  // a checker whose row names no PR cannot be told its own clone, so every folder it ran in stays
+  const asked = main && leaves ? /\/([^/]+)\/pull\/(\d+)$/.exec(target.pr ?? "") : null
+  const names = asked
+    ? leaves!.flatMap((l) => [asked[2]!, `${asked[1]}-${asked[2]}`].map((n) => l.replace("<n>", n)))
+    : null
   for (const cwd of cwds) {
     const top = await git(cwd, ["rev-parse", "--show-toplevel"])
     if (!top) continue
@@ -323,7 +359,9 @@ export async function worktreesOf(
     ).split("\n")
     // The managers' leads worktree is theirs alone, so a session that ran there, a worker resumed from it included, neither waits on its files nor cleans it.
     const leads = !!commonDir && top === join(dirname(commonDir), LEADS_WORKTREE)
-    if ((!gitDir || gitDir !== commonDir) && !leads) dirs.add(top)
+    const passed = !!names && inWorktrees(top) && !names.includes(basename(top))
+    if ((!gitDir || gitDir !== commonDir) && !leads && !(passed && !madeReal.has(top)))
+      dirs.add(top)
     if (target.kind !== "worker" || !target.refs.length) continue
     const list = (await git(top, ["worktree", "list", "--porcelain"])) ?? ""
     for (const block of list.split("\n\n")) {
@@ -332,11 +370,9 @@ export async function worktreesOf(
       if (path && branch && target.refs.includes(branch)) dirs.add(path)
     }
   }
-  const leaves = CLONES[target.kind ?? ""]
   const n = main && leaves ? await ownPr(target.pr, main) : undefined
   if (main && leaves && n) for (const clone of clonesAt(leaves, n, main)) dirs.add(clone)
-  if (main && leaves && target.sessionId)
-    for (const made of await madeBy(target.sessionId, projectsDir)) dirs.add(made)
+  for (const dir of made) dirs.add(dir)
   return [...dirs]
 }
 
@@ -509,13 +545,13 @@ async function ownPr(pr: string | undefined, main: string): Promise<string | und
   return repo && pr?.startsWith(prefix) ? /^\d+$/.exec(pr.slice(prefix.length))?.[0] : undefined
 }
 
-// Why the work in a worktree the session used is not saved, or null; a Playground worktree whose PR has merged or closed holds no end, since its cleanup discards it.
+// Why the work in a worktree the session used is not saved, or null; a clean folder whose commits its own merged PR holds loses nothing, and a Playground worktree whose PR has merged or closed holds no end, since its cleanup discards it.
 export async function unsavedLive(
   target: Target,
   projectsDir: string,
-  done?: Pick<CleanupDeps, "finished" | "main">,
+  done?: Pick<CleanupDeps, "finished" | "landed" | "main">,
 ): Promise<string | null> {
-  const dirs = await worktreesOf(target, projectsDir)
+  const dirs = await worktreesOf(target, projectsDir, done?.main)
   if (!dirs) return `could not check its transcript in ${projectsDir}`
   // A failed read is no proof the work is saved, so it holds the end too.
   for (const dir of dirs) {
@@ -527,6 +563,7 @@ export async function unsavedLive(
     if (!status && ahead === null) return `could not check ${dir}`
     const unsaved = status ? "uncommitted work" : Number(ahead) > 0 ? "unpushed commits" : null
     if (!unsaved) continue
+    if (!status && (await done?.landed?.(dir))) continue
     const common = await git(dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
     const ours =
       done &&
@@ -548,6 +585,7 @@ export type CleanupDeps = {
   finished: (path: string, pr?: string) => Promise<boolean>
   git: (dir: string, args: string[]) => Promise<string | null>
   held: (path: string, pr?: string) => Promise<string | null>
+  landed?: (path: string) => Promise<boolean>
   heldBy?: (path: string) => string | null
   leftovers?: (name: string) => string[]
   live: (container: string) => boolean
@@ -701,6 +739,13 @@ export async function finishedAt(
   return !!merged && (await git(path, ["merge-base", "--is-ancestor", "HEAD", merged])) !== null
 }
 
+// Whether the PR of a folder's own branch merged with the folder's HEAD at or behind its merged head; false when GitHub cannot be read or names no PR.
+export async function landedAt(path: string, rm: Pick<RmDeps, "prState">): Promise<boolean> {
+  const own = await rm.prState(path)
+  if (!own || typeof own !== "object" || !("state" in own) || own.state !== "MERGED") return false
+  return (await git(path, ["merge-base", "--is-ancestor", "HEAD", own.head])) !== null
+}
+
 // Why the cleanup's held check keeps a worktree, with rm's roster, clone and link holders and the worktree's own PR's freed state among them: null when nothing holds it. Its process check reads none, since the stack dev:stop is about to stop, and rm's saved-work checks run after it.
 export const cleanupHeld = async (
   path: string,
@@ -784,6 +829,7 @@ export async function cleanupDeps(): Promise<CleanupDeps | null> {
     finished: (path, pr) => finishedAt(path, pr, rm),
     git,
     held: (path, pr) => cleanupHeld(path, pr, rm),
+    landed: (path) => landedAt(path, rm),
     heldBy: (path) => {
       const held =
         process.platform === "linux"
@@ -1007,6 +1053,7 @@ export async function endMergedLive(
   send: (to: string, text: string) => Promise<boolean>,
 ): Promise<void> {
   const input = await liveInput(1, Date.now() / 1000)
-  for (const line of await endMerged(url, sha, input, liveDeps(input.projectsDir ?? "")))
-    await send(line.to, line.text)
+  const said = await endMerged(url, sha, input, liveDeps(input.projectsDir ?? ""))
+  const counts = join(dataDir(), "ops", "tick", "auto-end-not-ended.json")
+  for (const line of await faulted(said, counts, input.now)) await send(line.to, line.text)
 }
