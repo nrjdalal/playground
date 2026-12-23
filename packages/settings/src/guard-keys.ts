@@ -81,6 +81,18 @@ const GUARD_WORDS = [
   ...READ_GRANTS,
 ].map((word) => word.toLowerCase())
 
+// Pure: whether a file can run: its git mode is any but a plain file's (a program's, a link's, a submodule's), it starts with #!, or its name says so, which in a skill's folder is every name but a plain text's or an image's, since a session runs what the skill names, and elsewhere a code ending.
+export const canRun = (
+  name: string,
+  { mode, text = "" }: { mode: string; text?: string },
+  inSkill: boolean,
+): boolean =>
+  mode !== "100644" ||
+  text.startsWith("#!") ||
+  (inSkill
+    ? !/\.(?:gif|jpg|md|png|svg|txt|webp)$/i.test(name)
+    : /\.(?:bash|cjs|cts|jsx?|mjs|mts|py|sh|tsx?|zsh)$/i.test(name))
+
 // Pure: whether a text names a guard, a setting one reads or a read grant, in any case and across a line break.
 export const namesGuard = (text: string): boolean => {
   const flat = text.toLowerCase().replace(/\s+/g, " ")

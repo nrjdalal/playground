@@ -8,6 +8,7 @@ import {
   isLedgerTitle,
   progressCardRefusal,
   progressRefusal,
+  progressRow,
   PROSE_LIMIT,
   shapeHints,
   uiRefusal,
@@ -352,6 +353,180 @@ describe("progressRefusal", () => {
   })
 })
 
+describe("progressRow", () => {
+  const block = (...lines: string[]) =>
+    ["```progress", ...lines, "```", "", "- 1 of 3 steps done."].join("\n")
+  const ROWS = [
+    "Mac reads    | 100 | Reads every Mac              | 9:10 pm",
+    "Yard channel | 40  | Posts land in the channel    | 1:00 am | active",
+    "Sign-in      | 0   | Waits on the channel       | 3:00 am | waiting",
+  ]
+
+  test("changes one field of one row, leaving every other line byte-identical", () => {
+    expect(progressRow(block(...ROWS), { name: "Yard channel", pct: 70 })).toEqual({
+      ok: true,
+      text: block(
+        ROWS[0]!,
+        "Yard channel | 70 | Posts land in the channel | 1:00 am | active",
+        ROWS[2]!,
+      ),
+    })
+  })
+
+  test("keeps each field a change does not name on a changed row", () => {
+    expect(
+      progressRow(block(...ROWS), {
+        eta: "4:00 am",
+        name: "Sign-in",
+        words: "Waits on the ledger",
+      }),
+    ).toEqual({
+      ok: true,
+      text: block(ROWS[0]!, ROWS[1]!, "Sign-in | 0 | Waits on the ledger | 4:00 am | waiting"),
+    })
+  })
+
+  test("adds a row last in the block, with a state only when one is named", () => {
+    const added = { eta: "2:00 am", name: "Ledger", pct: 10, words: "Writes the ledger" }
+    expect(progressRow(block(...ROWS), added)).toEqual({
+      ok: true,
+      text: block(...ROWS, "Ledger | 10 | Writes the ledger | 2:00 am"),
+    })
+    expect(progressRow(block(...ROWS), { ...added, state: "active" })).toEqual({
+      ok: true,
+      text: block(...ROWS, "Ledger | 10 | Writes the ledger | 2:00 am | active"),
+    })
+  })
+
+  test("drops one row, leaving the rest byte-identical", () => {
+    expect(progressRow(block(...ROWS), { drop: true, name: "Yard channel" })).toEqual({
+      ok: true,
+      text: block(ROWS[0]!, ROWS[2]!),
+    })
+  })
+
+  test("matches a row whose name is a markdown link by its label", () => {
+    const text = block(
+      "[ABC-12](https://example.com/i/12) | 40 | Fixing the export | 2:00 pm | active",
+      ROWS[2]!,
+    )
+    expect(progressRow(text, { name: "ABC-12", pct: 100 })).toEqual({
+      ok: true,
+      text: block(
+        "[ABC-12](https://example.com/i/12) | 100 | Fixing the export | 2:00 pm | active",
+        ROWS[2]!,
+      ),
+    })
+  })
+
+  test("matches a linked row by its whole first field or a padded name, never adding a twin", () => {
+    const link = "[ABC-12](https://example.com/i/12)"
+    const text = block(`${link} | 40 | Fixing the export | 2:00 pm | active`, ROWS[2]!)
+    for (const name of [link, " ABC-12 "])
+      expect(progressRow(text, { name, pct: 100 })).toEqual({
+        ok: true,
+        text: block(`${link} | 100 | Fixing the export | 2:00 pm | active`, ROWS[2]!),
+      })
+  })
+
+  test("reads a fence by its first word, as progressRefusal does", () => {
+    const text = ["```progress extra", ROWS[0]!, "```"].join("\n")
+    expect(progressRow(text, { name: "Mac reads", pct: 90 })).toEqual({
+      ok: true,
+      text: ["```progress extra", "Mac reads | 90 | Reads every Mac | 9:10 pm", "```"].join("\n"),
+    })
+  })
+
+  test("refuses a change on an existing row that names no field", () => {
+    expect(progressRow(block(...ROWS), { name: "Sign-in" })).toEqual({
+      ok: false,
+      refusal: expect.stringContaining("needs a field to change"),
+    })
+  })
+
+  test("edits the first progress block alone", () => {
+    const after = `${block(
+      ROWS[0]!,
+      "Yard channel | 70 | Posts land in the channel | 1:00 am | active",
+      ROWS[2]!,
+    )}\n\n${block("Ledger | 0 | Waits | 5:00 pm")}`
+    expect(
+      progressRow(`${block(...ROWS)}\n\n${block("Ledger | 0 | Waits | 5:00 pm")}`, {
+        name: "Yard channel",
+        pct: 70,
+      }),
+    ).toEqual({ ok: true, text: after })
+  })
+
+  test("refuses a card with no progress block", () => {
+    expect(progressRow("# Hi\n\n- One line.\n", { name: "Yard channel", pct: 70 })).toEqual({
+      ok: false,
+      refusal: expect.stringContaining("this card holds no progress block"),
+    })
+  })
+
+  test("refuses a block that does not read, in the words ask edit uses", () => {
+    expect(progressRow(block("B | 20 | no eta"), { name: "B", pct: 1 })).toEqual({
+      ok: false,
+      refusal: expect.stringContaining("progress block 1, line 1, holds 3 fields, not 4 or 5"),
+    })
+  })
+
+  test("refuses a name two rows share", () => {
+    const text = block(
+      "Yard channel | 40 | Posts land | 1:00 am",
+      "Yard channel | 0 | Waits | 3:00 am",
+    )
+    expect(progressRow(text, { name: "Yard channel", pct: 70 })).toEqual({
+      ok: false,
+      refusal: expect.stringContaining('two rows are named "Yard channel"'),
+    })
+  })
+
+  test("refuses a pipe or a line break in a value", () => {
+    for (const change of [
+      { name: "A|b", pct: 1 },
+      { name: "Yard channel", words: "Posts | land" },
+      { eta: "2:00\npm", name: "Yard channel" },
+    ])
+      expect(progressRow(block(...ROWS), change)).toEqual({
+        ok: false,
+        refusal: expect.stringContaining("holds a | or a line break"),
+      })
+  })
+
+  test("refuses a drop of a name no row holds", () => {
+    expect(progressRow(block(...ROWS), { drop: true, name: "Ledger" })).toEqual({
+      ok: false,
+      refusal: expect.stringContaining('no row is named "Ledger"'),
+    })
+  })
+
+  test("refuses the drop of a block's last row", () => {
+    expect(
+      progressRow(block("Yard channel | 40 | Posts land | 1:00 am"), {
+        drop: true,
+        name: "Yard channel",
+      }),
+    ).toEqual({
+      ok: false,
+      refusal: expect.stringContaining("no line left"),
+    })
+  })
+
+  test("refuses an added row that names no percent, words or ETA", () => {
+    for (const change of [
+      { name: "Ledger", words: "Writes it" },
+      { name: "Ledger", pct: 10 },
+      { eta: "2:00 am", name: "Ledger" },
+    ])
+      expect(progressRow(block(...ROWS), change)).toEqual({
+        ok: false,
+        refusal: expect.stringContaining("a new row needs a percent, what's going on and an ETA"),
+      })
+  })
+})
+
 describe("uiRefusal", () => {
   const update = (text: string) => ({ kind: "update", preview: { outcome: "merged", text } })
   const block = (...json: string[]) => ["```ui", ...json, "```", "", "- One line."].join("\n")
@@ -519,7 +694,9 @@ describe("progressCardRefusal", () => {
       title: "Job",
     })
     expect(refusal).toContain("#i5")
-    expect(refusal).toContain("add this job as a row on it with `playground ask edit #i5`")
+    expect(refusal).toContain(
+      "add this job as a row on it with `playground ask row #i5 <name> --pct N",
+    )
     expect(refusal).toContain('post under its title, "Job"')
   })
 

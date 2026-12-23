@@ -87,6 +87,7 @@ import {
   ROOT_TIMEOUT_MS,
   stepArgv,
 } from "../system/root"
+import { approvedWords } from "./approved-words"
 import { holdsProgressBlock, type InflightCard, isDispatcher, isLedgerTitle } from "./ask-shape"
 import { ID_PATTERN } from "./attachments"
 import { checkoutRoot, currentSource, type DashboardSource } from "./fixture"
@@ -942,6 +943,8 @@ export type InboxAnswer = {
   rooted?: RunResult
   set?: RunResult
   uploaded?: number
+  // a decision's Approve alone: the fingerprint of the card it was given to (approvedWords), which a later edit no longer matches; none where WhatsApp may have shown another version
+  words?: string
   // where the owner answered when not on the card: whatsapp, his reply naming the card's id there (whatsapp-answer.ts)
   via?: "whatsapp"
 }
@@ -1964,6 +1967,7 @@ export async function editItem(
   input: unknown,
   now = new Date(),
   settingsData?: string,
+  seenVersion?: number,
 ): Promise<{ item: InboxItem; ok: true; reopened?: true } | Refused> {
   const parsed = inboxInputSchema.safeParse(input)
   if (!parsed.success) {
@@ -1978,6 +1982,9 @@ export async function editItem(
   if ("ok" in data) return data
   const item = await getItem(db, key)
   if (!item) return NOT_FOUND
+  if (seenVersion !== undefined && item.version !== seenVersion) {
+    return { code: "CONFLICT", message: "This item changed while editing it; try again", ok: false }
+  }
   if (parsed.data.from !== item.from) {
     return { code: "CONFLICT", message: `This item was posted by ${item.from}`, ok: false }
   }
@@ -2263,7 +2270,17 @@ export async function answerItem(
   const answer: InboxAnswer =
     input.action === "dismiss"
       ? { ...checked.answer, at, dismissed: true, dismissedAt: at }
-      : { ...checked.answer, at, ...(via && { via }) }
+      : {
+          ...checked.answer,
+          at,
+          ...(via && { via }),
+          // WhatsApp does not say which version it showed, so its Approve keeps the words only of a card unchanged since its post
+          ...(current.kind === "decision" &&
+            checked.answer.choice === "approve" &&
+            (via !== "whatsapp" || current.updatedAt === current.createdAt) && {
+              words: approvedWords(current),
+            }),
+        }
   // an accept's, a clone's, an apps change's, a grant's, a guard setting's, an own account change's or a root step's Approve runs its step, so one with nothing to run it is refused before it is recorded
   const step =
     current.kind === "decision" && answer.choice === "approve"

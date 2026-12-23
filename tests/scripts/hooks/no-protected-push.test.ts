@@ -2110,3 +2110,39 @@ describe("every other route to an unsigned commit on another repository (PG-3958
     expect(reason).not.toContain("git-data API")
   })
 })
+
+describe("a curl write past the API host's own spelling (PG-4012)", () => {
+  test.each([
+    ["a write to a host that starts with the API's", "api.github.com.example.com"],
+    ["a write to a host whose name runs on past the API's", "api.github.comx.io"],
+    ["a write whose user part is the API's host", "api.github.com@example.com"],
+  ])("runs: %s", async (_, host) => {
+    expect(
+      await as("worker", `curl -X PUT https://${host}/repos/made-up/other/contents/x -d x`),
+    ).toBeUndefined()
+    expect(await as("worker", `curl -X PUT "https://${host}/$P" -d x`)).toBeUndefined()
+  })
+
+  test.each([
+    ["a read by id", "curl https://api.github.com/repositories/123/contents/x"],
+    [
+      "a comment by id",
+      `curl -X POST https://api.github.com/repositories/123/issues/5/comments -d '{"body":"x"}'`,
+    ],
+    [
+      "a ref deleted by id",
+      "curl -X DELETE https://api.github.com/repositories/123/git/refs/heads/x",
+    ],
+  ])("runs: %s", async (_, command) => {
+    expect(await as("worker", command)).toBeUndefined()
+  })
+
+  test("a write by id names the id as the reason", async () => {
+    const reason = await as(
+      "worker",
+      "curl -X PUT https://api.github.com/repositories/123/contents/x -d x",
+    )
+    expect(reason).toContain("names a repository by its id")
+    expect(reason).toContain("may commit to one other than the factory's")
+  })
+})
