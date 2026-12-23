@@ -3,7 +3,7 @@ import { Hono } from "hono"
 import { describeRoute, resolver } from "hono-openapi"
 import { z } from "zod"
 
-import { openPrivate, startSetup, submitCode } from "@/lib/accounts/claude-setup"
+import { endSetup, openPrivate, startSetup, submitCode } from "@/lib/accounts/claude-setup"
 import {
   authErrorResponses,
   conflictErrorResponses,
@@ -137,6 +137,17 @@ export const accountsRouter = new Hono<{ Variables: StoreVariables }>()
       const started = done(await startSetup(c.req.valid("json")))
       return c.json({ data: { browser: started.browser, id: started.id, url: started.url } })
     },
+  )
+  .delete(
+    "/claude/setup/:id",
+    describeRoute({
+      tags: ["Settings"],
+      description:
+        "End a Claude sign-in, as when its dialog closes: its browser window closes and its fresh profile is deleted; ended is false when that sign-in had ended already",
+      ...responses(validationErrorResponses),
+    }),
+    sValidator("param", setupParam, invalid),
+    (c) => c.json({ data: { ended: endSetup(c.req.valid("param").id) } }),
   )
   .post(
     "/claude/setup/:id/code",

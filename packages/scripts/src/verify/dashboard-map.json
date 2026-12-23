@@ -278,6 +278,7 @@
         "POST /api/v1/extensions/:name/sync",
         "DELETE /api/v1/extensions/:name",
         "POST /api/v1/accounts/claude/setup",
+        "DELETE /api/v1/accounts/claude/setup/:id",
         "POST /api/v1/accounts/claude/setup/:id/code",
         "POST /api/v1/accounts/claude/open-private",
         "GET /api/v1/remote",
