@@ -1010,10 +1010,17 @@ esac`,
 })
 
 // ci.sh exec (or the given mode) against a box faked on this machine: ssh runs each command here, the box's home this scratch folder and its
-// free memory past the floor, systemd-run runs the unit in place, and the unit runs a stand-in suite that records its mode and need and prints the given output
+// free memory past the floor, systemd-run runs the unit in place, and the unit runs a stand-in suite that records its mode and need and prints the given output;
+// leases is the caller's lease table, and live runs ci.sh as Ops installs it, a copy in the data folder beside the run-slot.sh link
 const fakeBox = (
   output: string,
-  { argv = (repo: string) => ["exec", repo, "--", "true"], code = 0, clone = true } = {},
+  {
+    argv = (repo: string) => ["exec", repo, "--", "true"],
+    code = 0,
+    clone = true,
+    leases = "",
+    live = false,
+  } = {},
 ) => {
   const root = mkdtempSync(join(tmpdir(), "runner-fake-"))
   dirs.push(root)
@@ -1047,11 +1054,22 @@ exec bash -c "$c"`
   )
   bin(b, "systemd-run", `while [[ "$1" == --* ]]; do shift; done; "$@"`)
   bin(b, "systemctl", "echo inactive; exit 3")
+  const ops = join(root, ".playground", "ops")
+  if (leases) {
+    mkdirSync(ops, { recursive: true })
+    writeFileSync(join(ops, "leases.json"), leases)
+    bin(b, "bun", `exec ${process.execPath} "$@"`)
+  }
+  if (live) {
+    cpSync(DIR, join(ops, "runner-host"), { recursive: true })
+    symlinkSync(join(DIR, "..", "run-slot.sh"), join(ops, "run-slot.sh"))
+  }
   const repo = join(root, "repo")
   mkdirSync(repo)
   const env = {
     HOME: root,
     PATH: `${b}:/usr/bin:/bin`,
+    PLAYGROUND_PEERS: "eval-peer=me@203.0.113.7",
     RUNNER_HOST: "203.0.113.7",
     RUNNER_HOST_CLONE: join(root, "clone"),
     RUNNER_HOST_POLL: "0",
@@ -1061,10 +1079,8 @@ exec bash -c "$c"`
     ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"],
   ])
     Bun.spawnSync(["git", ...args], { cwd: repo, env })
-  const p = Bun.spawnSync(["bash", join(DIR, "ci.sh"), ...argv(realpathSync(repo))], {
-    cwd: repo,
-    env,
-  })
+  const script = join(live ? join(ops, "runner-host") : DIR, "ci.sh")
+  const p = Bun.spawnSync(["bash", script, ...argv(realpathSync(repo))], { cwd: repo, env })
   const read = (name: string) =>
     existsSync(join(root, name)) ? readFileSync(join(root, name), "utf8") : ""
   return {
@@ -1157,6 +1173,76 @@ describe("ci.sh load", () => {
       ["3.42\\n", 0],
     ] as const) {
       const r = load(answer, rc)
+      expect(r.code).toBe(255)
+      expect(r.out).toBe("")
+    }
+  })
+})
+
+// PG-4274: run-slot reads the box's load and free places before it sends a waiting run, one ssh call that only reads
+describe("ci.sh places", () => {
+  const places = (answer: string, rc = 0) => {
+    const root = mkdtempSync(join(tmpdir(), "runner-places-"))
+    dirs.push(root)
+    const b = join(root, "bin")
+    mkdirSync(b)
+    bin(b, "ssh", `printf '%s\\n' "\${@: -1}" >> "${root}/argv"; printf '${answer}'; exit ${rc}`)
+    const p = Bun.spawnSync(["bash", join(DIR, "ci.sh"), "places"], {
+      env: { HOME: root, PATH: `${b}:/usr/bin:/bin`, RUNNER_HOST: "203.0.113.7" },
+    })
+    const argv = existsSync(join(root, "argv")) ? readFileSync(join(root, "argv"), "utf8") : ""
+    return {
+      argv: argv.trim().split("\n").filter(Boolean),
+      code: p.exitCode,
+      out: p.stdout.toString(),
+    }
+  }
+
+  test("prints load1, cores, free places and slots from one ssh call that changes nothing", () => {
+    const r = places("3.42 20 3 4\\n")
+    expect(r.code).toBe(0)
+    expect(r.out).toBe("3.42 20 3 4\n")
+    expect(r.argv).toHaveLength(1)
+    expect(r.argv[0]).toContain("/proc/loadavg")
+    expect(r.argv[0]).toContain("flock -n")
+    expect(r.argv[0]).not.toMatch(/(^|[^2])>|\brm\b|mkdir|install|systemd|touch/)
+  })
+
+  test("counts the slots no run holds, less the runs queued for one", () => {
+    const root = mkdtempSync(join(tmpdir(), "runner-places-"))
+    dirs.push(root)
+    const b = join(root, "bin")
+    const box = join(root, ".cache", "playground-ci")
+    mkdirSync(b)
+    mkdirSync(join(box, "queue"), { recursive: true })
+    writeFileSync(join(box, "slots"), "4\n")
+    for (const i of [1, 2, 3]) writeFileSync(join(box, `slot-${i}.lock`), "")
+    // the stand-in ssh runs the words it is sent, its loadavg a file of this folder since a Mac has no /proc
+    writeFileSync(join(root, "loadavg"), "3.42 1 1 1/1 1\n")
+    bin(
+      b,
+      "ssh",
+      `words=\${@: -1}; from=/proc/loadavg; exec bash -c "\${words//$from/${root}/loadavg}"`,
+    )
+    bin(b, "nproc", "echo 20")
+    // slot 2 is held
+    bin(b, "flock", '[ "$2" != slot-2.lock ]')
+    const places = () =>
+      Bun.spawnSync(["bash", join(DIR, "ci.sh"), "places"], {
+        env: { HOME: root, PATH: `${b}:/usr/bin:/bin`, RUNNER_HOST: "203.0.113.7" },
+      }).stdout.toString()
+    expect(places()).toBe("3.42 20 3 4\n")
+    writeFileSync(join(box, "queue", "1-a"), "")
+    expect(places()).toBe("3.42 20 2 4\n")
+  })
+
+  test("a box that does not answer, or answers something else, exits 255 with nothing printed", () => {
+    for (const [answer, rc] of [
+      ["", 255],
+      ["oops\\n", 0],
+      ["3.42 20\\n", 0],
+    ] as const) {
+      const r = places(answer, rc)
       expect(r.code).toBe(255)
       expect(r.out).toBe("")
     }
@@ -1387,6 +1473,59 @@ describe("ci.sh exec", () => {
     chmodSync(join(root, ".local", "bin", "node"), 0o755)
     expect(run()).toBe(0)
     expect(readdirSync(join(root, "ci", "bin"))).toEqual([])
+  })
+})
+
+// run-slot keeps its own runs off a box a cpu lease holds, but a direct ci.sh still built there
+describe("ci.sh and a reserved box", () => {
+  const lease = (over: Record<string, string> = {}) =>
+    JSON.stringify([
+      {
+        from: "2026-01-01T00:00:00.000Z",
+        holder: "model-eval:a-model",
+        mode: "exclusive",
+        reason: "a quiet run",
+        resource: "cpu:eval-peer",
+        until: "2999-01-01T00:00:00.000Z",
+        ...over,
+      },
+    ])
+  const HELD =
+    "ci.sh: eval-peer is reserved by model-eval:a-model until 2999-01-01T00:00:00.000Z, so nothing"
+  const EXEC = (repo: string) => ["exec", repo, "--", "true"]
+  const GREEN = "ok test 1s: 1 pass\ndone 1s\n"
+
+  test.each([
+    ["web <rev>", () => ["web", "HEAD"], "was built"],
+    ["<rev>", () => ["HEAD"], "ran there"],
+    ["exec", EXEC, "ran there"],
+  ])("ci.sh %s exits 255 with no ssh call, naming the machine, holder and end", (_, argv, end) => {
+    const r = fakeBox(GREEN, { argv, leases: lease() })
+    expect(r.err).toBe(`${HELD} ${end}\n`)
+    expect({ argv: r.argv, code: r.code, out: r.out }).toEqual({ argv: "", code: 255, out: "" })
+  })
+
+  test("the live ci.sh, a copy in the data folder, finds the lease reader through the run-slot.sh link beside it", () => {
+    const r = fakeBox(GREEN, { leases: lease(), live: true })
+    expect(r.err).toBe(`${HELD} ran there\n`)
+    expect(r.code).toBe(255)
+  })
+
+  test.each([
+    ["an ended lease", lease({ until: "2026-01-01T01:00:00.000Z" })],
+    ["a shared lease", lease({ mode: "shared" })],
+    ["a gpu lease", lease({ resource: "gpu:eval-peer" })],
+  ])("%s leaves each mode running as before", (_, leases) => {
+    for (const argv of [() => ["web", "HEAD"], () => ["HEAD"], EXEC]) {
+      const r = fakeBox(GREEN, { argv, leases })
+      expect({ code: r.code, out: r.out }).toEqual({ code: 0, out: GREEN })
+    }
+  })
+
+  test("a table that does not read counts as no lease, with one line", () => {
+    const r = fakeBox(GREEN, { leases: "{oops" })
+    expect(r.code).toBe(0)
+    expect(r.err.match(/leases\.json does not read, so it counts as no lease/g)).toHaveLength(1)
   })
 })
 

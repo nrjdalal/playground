@@ -1236,6 +1236,7 @@ export function refusedForms(part: number) {
         "#3135 a grep for gh through run-slot's env -C gh | env -C, no folder",
         "#3135 an unread input after pr alone through run-slot's bunx --cwd gh | bunx --cwd, no folder",
         "#3135 an unread input after pr alone through run-slot's env -C gh | env -C, no folder",
+        "#4237 a roster.ts write behind bun's --cwd | bun --cwd, no folder",
         "#466 git --work-tree with a subcommand for its value | git --work-tree, no folder",
         "#466 git -C with a subcommand for its value | git -C, no folder",
       ])
@@ -1346,6 +1347,11 @@ export function refusedForms(part: number) {
         "#356 rm -rf of the data folder above it | -rf",
         "#356 rm -rf of the data folder in ${X:-…} | -rf",
         "#356 rm -rf of the root | -rf",
+        // a --cwd that a word beside the bunx line brings to turbo, which no path flag spells
+        "#3667 a function by bunx's name | --cwd",
+        "#3667 a word from a substitution | --cwd",
+        "#3667 a word xargs replaces | --cwd",
+        "#3667 words xargs adds | --cwd",
         "#402 rm of a glob with a .. after it | -rf",
         "#402 rm of a link to the root through a missing folder and .. | -rf",
         "#402 rm through a missing folder, .., then a link to the data folder | -rf",

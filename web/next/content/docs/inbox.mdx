@@ -121,7 +121,7 @@ Full screen shows a page with Open in side panel in its bar too, to move it into
 A page runs only inside its frame: its own keys work there, the arrows included, so a slide deck moves through its slides, and a link in it opens in a new tab.
 Shown full screen, Esc still closes the view, and an arrow the page does nothing with moves on to the next file.
 A markdown file reads like a chat message, code shows highlighted, a `.diff` or `.patch` file shows as a patch view (each changed file side by side, or one column on a phone), and a PDF opens in the browser's own viewer.
-A file the dashboard no longer keeps, such as one past its week, reads Missing in its place.
+A file the dashboard no longer keeps, such as one past its week, reads Missing in its place and has no Download.
 A file that fails to arrive for any other reason, such as a server error or a lost connection, reads Did not load in its place.
 
 ## Give a secret
@@ -131,7 +131,7 @@ The card names the variable and where the value goes: a Vercel project and its e
 Paste the value into the masked box, then press **Submit** or Enter.
 
 The value goes straight to that project, once for each environment, or into the secret store, and is kept nowhere else: not in the Inbox, the chat, a log or the session.
-The card then shows only when you gave it and how each environment went, or that the Keychain saved it, green when every one took it and red when one did not.
+The card then shows only when you gave it and how each environment went, or that the secret store saved it, green when every one took it and red when one did not.
 When the value was saved but the session that asked was not told yet, the card stays green and says so in a gray line underneath, with **Retry**, which tells the session again and never saves the value a second time.
 A secret card's comment box goes through **Reply** alone, never with Submit, and Reply refuses a comment that is the same as what the field holds, so a value still in the field is never sent to a chat by mistake.
 
@@ -141,7 +141,7 @@ The card names the item in full, such as `playground-glm`, and why you need it.
 The value comes from the secret store only when you click, and is kept nowhere else: not in the Inbox, the chat, a log or the session.
 Once you answer, dismiss or archive the card, it shows nothing more.
 A comment on the card that holds the value, such as a Copy pasted into its comment box by mistake, is refused before it is sent, for a value of 8 characters or more.
-Only your own click on this Mac shows a value, so a session never reads one through the Inbox.
+Only your own click on this machine shows a value, so a session never reads one through the Inbox.
 
 ## Send a draft
 
@@ -240,7 +240,7 @@ It opens here once it is up, a minute or so; until then it reads Starting, with 
 **Stop**, in the bar while a Vibeground is open, stops it and drops its copy; the worktree stays.
 Under the bar, an open Vibeground wears a **Vibeground** badge with its branch, which its own tab wears too beside Playground and in its title.
 **Done** there asks Alpha, your chat, to have the session working in that worktree push the work to its branch's open PR, or open one into the branch it came from when none is open; it never merges.
-While your Mac is busy only one Vibeground runs at a time, and none when it is very busy.
+While your machine is busy only one Vibeground runs at a time, and none when it is very busy.
 
 ## Reply
 

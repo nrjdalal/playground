@@ -29,7 +29,7 @@ export const prBoardSettings = defineSettings({
   "prBoard.later": {
     default: [],
     description:
-      "PRs the board lists under later with 💤, as owner/name#number, out of the ready line and the ETA lines.",
+      "PRs the board marks 💤 later, as owner/name#number, out of the ready line and the ETA lines.",
     schema: z.array(pr),
   },
   "prBoard.manual": {
@@ -41,7 +41,7 @@ export const prBoardSettings = defineSettings({
   "prBoard.never": {
     default: [],
     description:
-      "PRs the board lists under do not merge with 🚫, as owner/name#number, out of the ready line and the ETA lines.",
+      "PRs the board marks 🚫 do not merge, as owner/name#number, out of the ready line and the ETA lines.",
     schema: z.array(pr),
   },
   "prBoard.order": {

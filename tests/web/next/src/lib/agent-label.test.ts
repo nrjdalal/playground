@@ -15,6 +15,7 @@ import {
   setRosterKinds,
   messageRecipient,
   remarkMentions,
+  viewsIn,
   withoutRef,
   withoutSenderName,
 } from "../../../../../web/next/src/lib/agent-label"
@@ -366,7 +367,7 @@ describe("withoutSenderName", () => {
 type Node = { children?: Node[]; type: string; url?: string; value?: string }
 
 const linkify = (tree: Node, live: Record<string, string>) => {
-  remarkMentions((name) => live[name.toLowerCase()] ?? null)()(tree)
+  remarkMentions({ hrefs: live })(tree)
   return tree
 }
 
@@ -412,6 +413,23 @@ describe("remarkMentions", () => {
       type: "paragraph",
     }
     expect(linkify({ children: [code], type: "root" }, live).children?.[0]).toEqual(code)
+  })
+
+  test("a name every object has of its own, such as constructor, stays as written", () => {
+    expect(linkify(paragraph("@constructor"), live)).toEqual(paragraph("@constructor"))
+  })
+})
+
+describe("viewsIn", () => {
+  const hrefs = { a_b: "/v/2", ops: "/v/1" }
+
+  test("changes when a session the words name moves, however they write it, and holds when another does", () => {
+    for (const words of ["ask @Ops now", "_@ops_-owned", "&#64;ops"]) {
+      expect(viewsIn(words, { ...hrefs, ops: "/v/3" })).not.toBe(viewsIn(words, hrefs))
+      expect(viewsIn(words, { a_b: "/v/2" })).not.toBe(viewsIn(words, hrefs))
+      expect(viewsIn(words, { ...hrefs, a_b: "/v/3" })).toBe(viewsIn(words, hrefs))
+    }
+    expect(viewsIn("@a\\_b", { ...hrefs, a_b: "/v/3" })).not.toBe(viewsIn("@a\\_b", hrefs))
   })
 })
 

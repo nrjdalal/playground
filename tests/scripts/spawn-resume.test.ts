@@ -20,6 +20,7 @@ import {
   herdrPin,
   launchAfterRm,
   launchOf,
+  LSTART,
   lw,
   placing,
   projectOf,
@@ -166,10 +167,13 @@ describe("a resume keeps a session out of the main checkout and out of a removed
     git("init", "-q", "-b", "main")
     git("add", ".")
     git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "x")
+    const tree = join(main, ".claude", "worktrees", "pg-9-x")
     return {
+      // the worktree itself, which EnterWorktree makes; without it the tree is a plain folder git does not list
+      enter: () => git("worktree", "add", "-q", "-b", "pg-9-x", tree),
       main,
       spawnSh: join(main, "scripts", "spawn.sh"),
-      tree: join(main, ".claude", "worktrees", "pg-9-x"),
+      tree,
     }
   }
   // The session's transcript in the project of the folder it ran in, naming that folder and its branch as Claude Code's lines do.
@@ -186,7 +190,86 @@ describe("a resume keeps a session out of the main checkout and out of a removed
       )
     }
 
-  test("a session that ran in its worktree is refused the main checkout at --check, naming that worktree", async () => {
+  test("a session whose transcript EnterWorktree moved resumes in that worktree, though its record names the main checkout (#3265)", async () => {
+    const { enter, main, spawnSh, tree } = checkout()
+    enter()
+    const r = await spawn(
+      ["resume", "worker-x", main, SESSION, "--runtime", "herdr"],
+      [],
+      NONE,
+      spawnSh,
+      claude,
+      ranIn1691(tree),
+    )
+    expect(r.err).toBe(
+      `spawn.sh: worker-x resumes in ${tree}, the worktree its transcript moved to, not in the main checkout\n`,
+    )
+    expect(r.code).toBe(0)
+    expect(launchOf(r)).toContain(`cd ${tree} || exit 1\n`)
+    expect(execLine(r, "worker-x")).toBe(`exec spawn.sh resume worker-x ${tree} ${SESSION}`)
+  })
+
+  test("a worktree its transcript moved to, on another branch than its roster row names, is still refused", async () => {
+    const { enter, main, spawnSh, tree } = checkout()
+    enter()
+    const agents = [
+      { branch: "pg-10-y", name: "worker-x", role: "worker", status: "working", task: "t" },
+    ]
+    const r = await spawn(
+      ["resume", "worker-x", main, SESSION, "--runtime", "herdr", "--check"],
+      [],
+      { ...NONE, PLAYGROUND_REPO: main, ROSTER_JSON: JSON.stringify({ agents }) },
+      spawnSh,
+      claude,
+      ranIn1691(tree),
+    )
+    expect(r.code).toBe(1)
+    expect(r.err).toContain(`${tree} is on pg-9-x, and worker-x's roster row names pg-10-y`)
+  })
+
+  const live = (name: string, pid: number, cwd: string) => ({
+    pid,
+    raw: JSON.stringify({ cwd, name, pid, procStart: LSTART, status: "idle" }),
+  })
+
+  test("a worktree its transcript moved to, where another live session runs, is refused, naming that session", async () => {
+    const { enter, main, spawnSh, tree } = checkout()
+    enter()
+    const r = await spawn(
+      ["resume", "worker-x", main, SESSION, "--runtime", "herdr"],
+      [live("worker-y", 5100, join(tree, "scripts"))],
+      NONE,
+      spawnSh,
+      claude,
+      ranIn1691(tree),
+    )
+    expect(r.code).toBe(1)
+    expect(r.err).toContain(
+      `its transcript moved to the worktree ${tree}, where worker-y runs now, so a resume there would put two sessions in one worktree`,
+    )
+    expect(placing(r)).toEqual([])
+  })
+
+  test("its own live session there, or another one elsewhere, holds up no --check", async () => {
+    const { enter, main, spawnSh, tree } = checkout()
+    enter()
+    const r = await spawn(
+      ["resume", "worker-x", main, SESSION, "--runtime", "herdr", "--check"],
+      [
+        live("worker-x", 5100, tree),
+        live("worker-y", 5200, main),
+        live("worker-z", 5300, `${tree}-2`),
+      ],
+      NONE,
+      spawnSh,
+      claude,
+      ranIn1691(tree),
+    )
+    expect(r.err).toContain(`worker-x resumes in ${tree}`)
+    expect(r.code).toBe(0)
+  })
+
+  test("a session that ran in a folder git lists as no worktree is refused the main checkout at --check, saying so", async () => {
     const { main, spawnSh, tree } = checkout()
     const r = await spawn(
       ["resume", "worker-x", main, SESSION, "--runtime", "herdr", "--check"],
@@ -198,7 +281,7 @@ describe("a resume keeps a session out of the main checkout and out of a removed
     )
     expect(r.code).toBe(1)
     expect(r.err).toContain(
-      `${main} is the main checkout, and worker-x ran in ${tree}: resume it in ${tree}`,
+      `${main} is the main checkout, and worker-x ran in ${tree}: resume it in ${tree}, which git lists as no worktree of this checkout`,
     )
   })
 
@@ -307,6 +390,25 @@ describe("a resume keeps a session out of the main checkout and out of a removed
     expect(r.code).toBe(1)
     expect(r.err).toContain(`worker-x ran in ${tree}: resume it in ${tree}`)
     expect(r.err).not.toContain(DESKTOP)
+  })
+
+  test("restore brings back a session EnterWorktree moved, from a record that names the main checkout (#3265)", async () => {
+    const { enter, main, spawnSh, tree } = checkout()
+    enter()
+    const r = await spawn(["restore"], [], NONE, spawnSh, undefined, (home) => {
+      ranIn1691(tree)(home)
+      for (const dir of ["resume", "runtimes", "backends"])
+        mkdirSync(lw(home, dir), { recursive: true })
+      writeFileSync(
+        lw(home, "resume", "worker-x.sh"),
+        `#!/bin/bash\nexec /x/scripts/spawn.sh resume worker-x ${main} ${SESSION}\n`,
+      )
+      writeFileSync(lw(home, "runtimes", "worker-x"), "herdr\n")
+      writeFileSync(lw(home, "backends", "worker-x"), "claude\n")
+    })
+    expect(r.out).toBe("restored worker-x\n")
+    expect(r.code).toBe(0)
+    expect(launchOf(r)).toContain(`cd ${tree} || exit 1\n`)
   })
 
   test("restore names a refused resume as not restored and runs the rest", async () => {
@@ -649,7 +751,7 @@ describe("restore resumes the herdr sessions its resume files list", () => {
     ["a name", ["worker-a"]],
     ["--harness", ["--harness", "codex"]],
     ["--priority", ["--priority"]],
-    ["--server (#3904)", ["--server", "18001"]],
+    ["--server (#3894)", ["--server", "18001"]],
   ])("it takes no other words: %s", async (_, words) => {
     const r = await spawn(["restore", ...words], [], {})
     expect(r.code).toBe(2)
@@ -889,7 +991,7 @@ describe("close ends a herdr session by closing the pane it opened (#994)", () =
     ["a size", ["close", "worker-x", "--size", "small"]],
     ["--harness", ["close", "worker-x", "--harness", "codex"]],
     ["--priority", ["close", "worker-x", "--priority"]],
-    ["--server (#3904)", ["close", "worker-x", "--server", "18001"]],
+    ["--server (#3894)", ["close", "worker-x", "--server", "18001"]],
   ])("it takes a session's name and its session id alone, so %s is usage", async (_, args) => {
     const r = await spawn(args, [], {}, undefined, undefined, opened())
     expect(r.code).toBe(2)

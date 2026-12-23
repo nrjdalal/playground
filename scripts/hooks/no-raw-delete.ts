@@ -40,11 +40,14 @@ import {
 } from "./shell"
 
 const INSTEAD =
-  "Move it to the 7-day trash with playground rm <path> (a worktree: playground rm --worktree <path>), which takes up to 5,000 files or 2 GB; leave a bigger tree or a scratch folder in place for your lead's cleanup, and let bun install rebuild a node_modules in place. A plain rm of a file inside your own worktree or scratchpad, with no -r, still runs."
+  "Move it to the 7-day trash with playground rm <path> (a worktree: playground rm --worktree <path>), which takes up to 5,000 files or 2 GB; leave a bigger tree or a scratch folder in place for your lead's cleanup, and let bun install rebuild a node_modules in place. A plain rm of a file inside your own worktree or Claude Code's session scratchpad under /tmp/claude-<uid>/, with no -r, still runs."
+
+// The way on for a refusal a variable's word reaches
+const UNREAD = `${INSTEAD} If the call deletes nothing, write the program's path out in place of the variable; for playground rm, put the path in double quotes.`
 
 // playground rm's whole case for a path inside the caller's own data-folder scratchpad: the byte cap alone, node_modules uncounted (safe-delete's `whole`).
 const OWN_PAD =
-  "It sits in your own scratchpad folder, where playground rm <path> moves it whole to the 7-day trash up to 2 GB, with no file limit and its node_modules not counted: run it yourself, since your lead cannot move a live session's scratchpad. A plain rm of a file inside your own worktree or scratchpad, with no -r, still runs."
+  "It sits in your own scratchpad folder, where playground rm <path> moves it whole to the 7-day trash up to 2 GB, with no file limit and its node_modules not counted: run it yourself, since your lead cannot move a live session's scratchpad. A plain rm of a file inside your own worktree or Claude Code's session scratchpad under /tmp/claude-<uid>/, with no -r, still runs."
 
 const WORKTREE =
   "Remove a worktree with playground rm --worktree <path>, which moves it to the 7-day trash once no live session holds it (a clean worktree, detached at a commit canary already has, counts as held by none), it holds no uncommitted change and its work has landed on canary or on a branch origin still holds."
@@ -81,6 +84,9 @@ const isData = (name: string) => DATA.has(name) || /^python[\d.]*$/.test(name)
 // agent-browser's eval runs its script as JavaScript in the page, so its words stay text, as one of the call's own commands on a call made of bare agent-browser commands alone, with only these of its options before eval: --session's name, --args' launch flags holding no blank, which the spaced-word rule never reads, and the flags --ignore-https-errors and --json
 const scriptStaysText = (cmd: Command, args: Word[], browserOnly: Set<Command>) =>
   browserOnly.has(cmd) && browserEval(args)
+// An agent-browser eval's inline script that reads as a program given -r runs as JavaScript and deletes nothing, and the form that runs is its --stdin
+const EVAL_REASON =
+  "the eval's inline script runs as JavaScript and deletes nothing; run it as agent-browser eval --stdin < <file>"
 const BROWSER_FLAGS = new Set(["--ignore-https-errors", "--json"])
 const BROWSER_VALUES = new Set(["--args", "--session"])
 // the commands that take a CSS selector, a quoted one holding blanks and brackets (`'[a] [b]'`) no shell command line, read by the same rule as eval's script (PG-3221)
@@ -278,6 +284,7 @@ function judgeRm(
       return refuse(
         `an rm with a word the hook cannot read (${shown(a)})`,
         "it may be -r or any path",
+        UNREAD,
       )
     if (!option) targets.push(a)
   }
@@ -289,7 +296,7 @@ function judgeRm(
   if (outside)
     return refuse(
       `an rm of ${visible(outside.value)}`,
-      "it is outside your own worktree and scratchpad, where a plain rm runs",
+      "it is outside your own worktree and Claude Code's session scratchpad under /tmp/claude-<uid>/, where a plain rm runs; a file in the data folder's scratchpad/<name>/ goes to the trash with playground rm <path>",
     )
 }
 
@@ -362,7 +369,11 @@ async function inspect(raw: string, environment: Record<string, string | undefin
           // a word it cannot read in a program's place, given -r, may be rm; a data program's words stay its own (`gh pr checks $N -R <repo>`)
           if (hidden(a)) {
             if (!isData(name) && args.slice(k).some((w) => spellsRecursive(w.value)))
-              return refuse(`a program the hook cannot read (${shown(a)}) given -r`, "it may be rm")
+              return refuse(
+                `a program the hook cannot read (${shown(a)}) given -r`,
+                "it may be rm",
+                UNREAD,
+              )
             continue
           }
           const named = unversioned(program(a.value))
@@ -384,7 +395,10 @@ async function inspect(raw: string, environment: Record<string, string | undefin
       for (const text of new Set(words.map((w) => w.replace(/^!/, "")))) {
         if (!/\s/.test(text)) continue
         const found = await line(text, at)
-        if (found) return found
+        if (found)
+          return name === "agent-browser" && args.some((w) => w.value === "eval")
+            ? found.replace("it may be rm", () => EVAL_REASON).replace(UNREAD, () => INSTEAD)
+            : found
       }
     }
   const visit = visitAs(OWN)
@@ -412,7 +426,11 @@ async function inspect(raw: string, environment: Record<string, string | undefin
         args.some((a) => spellsRecursive(a.value)) ||
         lead.some((a) => hidden(a) && !a.quoted))
     )
-      return refuse(`a program the hook cannot read (${shown(first)}) given -r`, "it may be rm")
+      return refuse(
+        `a program the hook cannot read (${shown(first)}) given -r`,
+        "it may be rm",
+        UNREAD,
+      )
     const slot = slotWords(parsed)
     if (slot) return examine({ ...cmd, words: slot }, at, visitAs(reach), false)
     if (RM.has(name)) return judgeRm(args, xargs !== undefined || reach.appends, at, roots, reach)

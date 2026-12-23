@@ -153,6 +153,70 @@ describe("links", () => {
       expect(html).toContain("to look")
     })
 
+    // Streamdown keeps a parser by its remark steps' names and options, so a step that closed over the sessions kept the first ones it saw
+    test("a mention links to the session that holds the name now, not the one that held it at an earlier render", () => {
+      const linked = (sessionId: string) =>
+        anchors(
+          renderToStaticMarkup(
+            createElement(
+              SessionsContext,
+              {
+                value: sessionsOf(
+                  [{ name: "ops", sessionId }] as unknown as Parameters<typeof sessionsOf>[0],
+                  null,
+                ),
+              },
+              createElement(TranscriptMarkdown, {}, "ask @ops now"),
+            ),
+          ),
+        ).join("")
+      expect(linked("s-old")).toContain("worker=s-old")
+      const now = linked("s-new")
+      expect(now).toContain("worker=s-new")
+      expect(now).not.toContain("worker=s-old")
+    })
+
+    test("a mention links however the markdown writes it, in emphasis, escaped or as an entity", () => {
+      const sessions = sessionsOf(
+        [
+          { name: "ops", sessionId: "s-1" },
+          { name: "a_b", sessionId: "s-2" },
+        ] as unknown as Parameters<typeof sessionsOf>[0],
+        null,
+      )
+      for (const [text, view] of [
+        ["ask @Ops now", "worker=s-1"],
+        ["_@ops_-owned", "worker=s-1"],
+        ["__@ops__-led", "worker=s-1"],
+        ["ask &#64;ops now", "worker=s-1"],
+        ["ask @a\\_b now", "worker=s-2"],
+      ] as const)
+        expect(
+          anchors(
+            renderToStaticMarkup(
+              createElement(
+                SessionsContext,
+                { value: sessions },
+                createElement(TranscriptMarkdown, {}, text),
+              ),
+            ),
+          ).join(""),
+        ).toContain(view)
+    })
+
+    // a message on screen keeps its words, so its links move with a session only through a prop Streamdown compares; the first line going red means it compares remarkPlugins itself, and places can go
+    test("Streamdown redraws unchanged words for a new linkSafety and not for new remarkPlugins, and a message gives it one by its links' places", async () => {
+      const { Streamdown } = (await import(Bun.resolveSync("streamdown", web))) as {
+        Streamdown: { compare: (before: object, after: object) => boolean }
+      }
+      const props = { children: "ask @ops", linkSafety: { enabled: false }, remarkPlugins: [] }
+      expect(Streamdown.compare(props, { ...props, remarkPlugins: [] })).toBe(true)
+      expect(Streamdown.compare(props, { ...props, linkSafety: { enabled: false } })).toBe(false)
+      const source = await Bun.file(join(web, "src/components/transcript-markdown.tsx")).text()
+      expect(source).toContain("useMemo(() => ({ ...LINK_SAFETY, places }), [places])")
+      expect(source).toContain("linkSafety={linkSafety}")
+    })
+
     test("a mention that names no live agent stays words with no anchor", () => {
       const html = inDashboard("ask @nobody-here to look")
       expect(anchors(html)).toEqual([])
@@ -808,6 +872,17 @@ describe("links in a card's code block", () => {
       `<a class="underline! decoration-muted-foreground/40 hover:decoration-current" href="${PR}"`,
     )
     expect(ts).not.toContain("<a ")
+  })
+
+  test("a card wraps a long diff line with every word whole, where a drawing's line stays unwrapped", () => {
+    const long = `Run packages/scripts/src/new-user-gate/cli.ts, ${"then read its verdict ".repeat(6)}first.`
+    const [diff = "", drawing = ""] = blocks(
+      card(`\`\`\`diff\n+ ${long}\n\`\`\`\n\n\`\`\`\n${long}\n\`\`\``),
+    )
+    expect(diff).toMatch(/<pre[^>]*data-wrap="true"/)
+    expect(diff).toContain("data-wrap:wrap-anywhere")
+    expect(diff.replace(/<[^>]+>/g, "").trim()).toBe(long)
+    expect(drawing).not.toMatch(/<pre[^>]*data-wrap=/)
   })
 
   test("a linked word keeps the text's colour with a faint underline at rest, solid on hover, its line's text and width as written (PG-3924)", () => {

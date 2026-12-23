@@ -78,7 +78,7 @@ export function InviteGate() {
         onClick={async () => {
           try {
             await authClient.signOut()
-            router.push("/")
+            window.location.assign("/")
           } catch {
             toast.add({ title: "Failed to sign out. Please try again.", type: "error" })
           }

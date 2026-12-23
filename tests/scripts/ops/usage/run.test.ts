@@ -250,6 +250,7 @@ const cycle = async (
     login: boolean
     loginExit?: number
     noSeat?: boolean
+    parked?: string[]
     probeUrl?: string
     seat?: { account?: string; age: number; via?: null }
     seen?: Record<string, object>
@@ -264,7 +265,11 @@ const cycle = async (
   const settings = {
     "models.probe": "a-made-up-model",
     "usage.accounts": [
-      ...opts.added.map((email) => ({ email, provider: "claude" })),
+      ...opts.added.map((email) => ({
+        email,
+        provider: "claude",
+        ...(opts.parked?.includes(email) && { parkedUntil: "2999-01-01T00:00:00Z" }),
+      })),
       { email: "glm-key", provider: "glm" },
     ],
     "usage.keychainService": "made-up-service",
@@ -703,6 +708,20 @@ test("a seat probe that answers nothing past FRESH_FOR puts the seat and its las
     ),
   )
   expect(probe[0].since).toBe(probe[0].line.split(" ").at(-1))
+})
+
+test("a parked seat whose probe answers nothing raises no alert and stays out of the beat's detail", async () => {
+  const { alerts, beat } = await cycle("seat-probe-parked", {
+    accounts: ["added@example.org", "spare@example.org"],
+    added: ["added@example.org", "spare@example.org"],
+    failing: "spare@example.org",
+    login: false,
+    parked: ["spare@example.org"],
+    seat: { account: "spare@example.org", age: 40 },
+  })
+  expect(beat.result).toBe("ok")
+  expect(beat.detail).not.toContain("seat 2")
+  expect(alerts.alerts.filter((a: { kind: string }) => a.kind === "usage-probe")).toEqual([])
 })
 
 test("a seat probe that has answered nothing for under FRESH_FOR raises nothing yet (#2981)", async () => {

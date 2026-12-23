@@ -222,6 +222,7 @@ https://github.com/user-attachments/assets/after-video-id
 ````
 
 - One pair per shot or flow, each under a label row that names what it shows. Each video row comes first, then its still row (one frame from each video at the same timestamp, the frame where the change shows), then the screenshot rows.
+- Each before and after shot is its own pair: one page or state per row, large enough to read. One big image of several pages goes in only when the point is how they look side by side: as a row after the single ones, never in their place, its label saying why.
 - Every Before and After cell takes `width="50%" valign="top"` and every image `width="100%"`, so the columns are equal.
 - A video cell holds its direct asset link on its own line, a blank line on each side, so GitHub draws the player in the cell itself rather than a link to the comment that holds it.
 - Capture both sides of a pair at the same viewport, scroll position and crop; when one capture cannot serve both, retake both sides.
@@ -229,7 +230,7 @@ https://github.com/user-attachments/assets/after-video-id
 - Attach each file with `gh pr comment --attach`, and copy its `https://github.com/user-attachments/assets/...` URL from that comment's body into the cell.
 - Check each pair by measuring its two boxes in a browser on the PR page, their tops and heights equal, rather than by reading the HTML.
 - A PR whose only evidence is its CI run leaves the table out.
-- Plan the Before | After table to 24 rows at most, `gh pr comment --attach` taking at most 50 files, so a table with two videos holds 24 rows at most.
+- Plan the Before | After table to 24 rows at most, a ceiling and no goal: show the pages that changed, and cover those that did not in one line of text. Its files go up in comments of about 8 each.
 - Stage the images and videos in `/tmp/<name>` before you attach them, since no-playground-leak refuses a comment whose attach paths sit under `~/.playground`.
 
 Screenshots are S-tier - when the environment is set up for it and the change is visual.

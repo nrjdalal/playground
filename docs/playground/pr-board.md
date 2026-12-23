@@ -18,7 +18,9 @@ A session loads it on its own while it keeps the board, and before any merge you
 
 Each row is one PR: its state, its number, what it does, a square for its size with its code lines, when it was last updated in your zone, and its last event, such as `review 5/5`, `tester PASS` or `pushed`.
 A stacked PR, one built on another open PR's branch, sits right under that PR, unless your merge order places it, with a tree line (`├` or `└`), a level deeper for each PR in the chain, and keeps its own state, size, time and last event.
-The states are 🟢 ready, 📝 draft, 🟠 in work, 💤 later and 🚫 do not merge.
+The states are 🟢 ready, 🔔 waits on you, 📝 draft, 🟠 in work, 💤 later and 🚫 do not merge.
+A PR that one of your open decision or draft cards names reads 🔔 in place of 🟢 or 🟠, with that card's number as its last event.
+Each repo lists its live rows first, then the later ones, then the do-not-merge ones, under one header.
 Each repo's header reads (manual), when its merges wait on your word, or (agentic), when they merge at their gates; `prBoard.manual` lists the manual repos, and single PRs, whose rows carry (manual).
 A manual PR that passes every gate reads 🟢 and joins the ready line, a draft included.
 A row is 🟢 only when GitHub reads its merge state as clean, or as unstable with CodeRabbit the only check not green, so one GitHub is still working out waits.
@@ -30,13 +32,14 @@ Each line of the table fits in 72 columns, an emoji counted as two, so the table
 Right under the table, a second code block lists the tasks in the data folder's `pr-board/tasks.txt`, one `what | % | note | eta | state` row per line.
 Each row shows what, progress, ETA in your zone, state and note, the active ones first, held to 72 columns by cutting the note.
 With no file or no rows there is no block.
-The notes keep to one line each: what is ready on your word, the merge order's PRs first in that order, the roster's ETA for each live PR not yet ready, the last ship, today's merges as links, and the legend.
+The notes keep to one line each: what is ready on your word, the merge order's PRs first in that order, the roster's ETA for each live PR not yet ready, the last ship of a repo you have not hidden, today's merges as links, and the legend.
 
 ## The fresh head check
 
 Before a merge on your word, the session reads the PR fresh rather than from the board: its head, draft state, merge state, checks, unresolved threads and the review and tester lines at that head.
 It writes them as one line of literal values, and merges only at that head, so a push after your yes never lands unseen.
-A CodeRabbit review still pending, which is optional, does not stop it, and any other check that is not green does.
+A CodeRabbit review still pending, which is optional, does not stop it, and any other check that is not green does, but for a manual draft's second read, where the labeler may still be pending too.
+A draft passes it only where the repo or the PR is in your manual list, the same rule the board uses for its green mark, and then it is marked ready after your word and read once more before it merges.
 
 ## It's working if
 

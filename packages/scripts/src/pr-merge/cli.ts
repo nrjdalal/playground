@@ -16,7 +16,9 @@ at that head and the head is up to date with canary:
                 "<owner>/<name>#*" line holds every PR on that repo, and a "*" line, until
                 it lapses (bun run ship:freeze), or a file that does not read, holds
                 every PR, as does, for a PR on factory.repo, the ship marker on GitHub
-                while it stands, or a read of it that fails for any reason but a 404
+                while it stands; bun run pr:hold holds a PR of factory.repo, or every one
+                but those it names, on every machine; a read of any of these that fails for
+                any reason but a 404 holds too
   base          it merges into canary
   code          this checkout's pr-merge code, verdicts.ts and the new-user gate's paths.ts,
                 uncommitted edits included, match origin/canary's, so a checkout behind
@@ -28,7 +30,8 @@ at that head and the head is up to date with canary:
   keeps canary  no merge of canary into the PR dropped a line canary added that git's own
                 merge keeps and the squash still lacks, in a file that merges clean (a
                 merge with -s ours drops them); blank lines, moves and rewrites pass, and
-                it names each file and merge
+                it names each file and merge; nor does the PR write a file back as canary had it before one
+                of its last 50 commits, unless a commit message reverts that commit
   ci            every GitHub check on the head finished and passed, "Audit, Lint, and
                 Build" and "test" among them; on factory.repo (the checkout's origin when unset) the head must carry a
                 GitGuardian check, since a head it never started on ran no secret scan
@@ -55,7 +58,7 @@ at that head and the head is up to date with canary:
 A gate reads only comments the repo's owner or a listed reviewer login wrote; the newest review at the head wins, so a
 lower score after a 5/5 refuses.
 
-Merge-on-ready (bun run pr:train ready) merges the first gated PR in queue order.
+Merge-on-ready (bun run pr:train ready) merges each gated PR in queue order.
 
 It merges under the factory's merge lock (~/.playground/merge.lock, or
 PLAYGROUND_MERGE_LOCK_DIR): one merge into canary at a time, every gate read inside it, and

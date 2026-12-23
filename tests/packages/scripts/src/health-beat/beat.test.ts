@@ -7,6 +7,7 @@ import {
   beatText,
   memoryPasses,
   readBeat,
+  readPeers,
   type Reading,
 } from "../../../../../packages/scripts/src/health-beat/beat"
 import { procDir } from "../../../../scripts/fixtures/proc"
@@ -26,12 +27,15 @@ const reading = (over: Partial<Reading> = {}): Reading => ({
   late: [],
   load5: 6.4,
   ok: 9,
+  peers: [],
   pressure: 1,
   running: { build: "main build, at 1a1291d", version: "v0.0.23 + 1 local commit (8b6438a)" },
   sessions: { idle: 3, working: 5 },
   zone: "UTC",
   ...over,
 })
+
+const HOST = process.platform === "darwin" ? "Mac" : "Computer"
 
 describe("memoryPasses, spawn.sh's memory gate", () => {
   test("passes at pressure 1 or 2 and refuses at 4", () => {
@@ -54,7 +58,7 @@ describe("beatText", () => {
         "*Health, 6:05 pm UTC*",
         "🏷️ Main checkout: v0.0.23 + 1 local commit (8b6438a)",
         "🏗️ Dashboard: main build, at 1a1291d",
-        "✅ Mac: load 6 on 12 cores, 41% CPU idle",
+        `✅ ${HOST}: load 6 on 12 cores, 41% CPU idle`,
         "✅ Memory: pressure 1 (normal), 64% free",
         "✅ Sessions: 5 working, 3 idle, 0 stuck",
         "✅ Ops jobs: 9 ok",
@@ -86,7 +90,7 @@ describe("beatText", () => {
         sessions: { failed: 1, stuck: 1, working: 2 },
       }),
     ).split("\n")
-    expect(lines[3]).toBe("⚠️ Mac: load 16 on 12 cores, ?% CPU idle")
+    expect(lines[3]).toBe(`⚠️ ${HOST}: load 16 on 12 cores, ?% CPU idle`)
     expect(lines[5]).toBe("⚠️ Sessions: 2 working, 0 idle, 2 stuck")
     expect(lines[6]).toBe("⚠️ Ops jobs: 9 ok, late: ops-sweep, ops-tick")
   })
@@ -189,6 +193,7 @@ describe("readBeat", () => {
       late: ["ops-tick", "ops-flow"],
       load5: 4.2,
       ok: 1,
+      peers: [],
       pressure: 1,
       running: {
         build:
@@ -237,5 +242,56 @@ describe("the idle share where top has no -l", () => {
   test("reads unknown when /proc/stat does not move between the reads", async () => {
     process.env.PLAYGROUND_PROC = procDir()
     expect(await read(async () => {})).toMatchObject({ idlePct: null })
+  })
+})
+
+describe("a peer clone left behind", () => {
+  test("beatText warns once per peer, naming the tag it has missed main since, the ships missed and peer-sync's reason", () => {
+    const text = beatText(
+      reading({
+        peers: [
+          {
+            line: "117 worktrees use the clone, left as it is",
+            name: "spark-b",
+            ships: 2,
+            since: "v0.0.24",
+          },
+        ],
+      }),
+    )
+    expect(text.split("\n").at(-1)).toBe(
+      "⚠️ Peer spark-b: behind main since v0.0.24, 2 ships missed: 117 worktrees use the clone, left as it is",
+    )
+    expect(beatText(reading())).not.toContain("Peer")
+  })
+
+  test("readPeers reads peer-sync's record, each peer that missed a ship with its first missed ship's tag, a sha it cannot tag as its 7 characters", async () => {
+    const ops = join(scratch, "peers-ops")
+    mkdirSync(ops, { recursive: true })
+    const A = "0123456789abcdef0123456789abcdef01234567"
+    const B = "fedcba9876543210fedcba9876543210fedcba98"
+    writeFileSync(
+      join(ops, "peer-sync.json"),
+      JSON.stringify({
+        "spark-a": { line: "at 0123456", missed: [] },
+        "spark-b": {
+          line: "117 worktrees use the clone, left as it is",
+          missed: [A, B],
+        },
+        "spark-c": { line: "not reached: timeout", missed: [B] },
+      }),
+    )
+    const run = async (argv: string[]) =>
+      argv.includes(A) ? { code: 0, out: "v0.0.24\n" } : { code: 128, out: "fatal: no tag\n" }
+    expect(await readPeers(ops, "/repo", run)).toEqual([
+      {
+        line: "117 worktrees use the clone, left as it is",
+        name: "spark-b",
+        ships: 2,
+        since: "v0.0.24",
+      },
+      { line: "not reached: timeout", name: "spark-c", ships: 1, since: "fedcba9" },
+    ])
+    expect(await readPeers(join(scratch, "no-ops"), "/repo", run)).toEqual([])
   })
 })

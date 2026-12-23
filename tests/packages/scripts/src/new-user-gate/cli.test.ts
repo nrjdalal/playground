@@ -1040,6 +1040,54 @@ describe("a run whose machine stays over the load line", () => {
       )
     })
 
+    test("a machine with no zsh stops at once naming it, with no slot asked and no verdict posted, and one with it goes on", () => {
+      const home = realpathSync(mkdtempSync(join(tmpdir(), "gate-zsh-")))
+      const [bin, data] = [join(home, "bin"), join(home, "data")]
+      const calls = join(home, "calls.log")
+      const program = (file: string, body: string) =>
+        writeFileSync(file, `#!/bin/sh\n${body}\n`, { mode: 0o755 })
+      mkdirSync(bin)
+      mkdirSync(join(data, "ops"), { recursive: true })
+      // git answers for a commit whose gate code is this checkout's, and sysctl for a quiet machine; sysctl, run-slot and gh write down each call
+      program(join(bin, "git"), `[ "$1" != rev-parse ] || echo ${"a".repeat(40)}`)
+      program(
+        join(bin, "sysctl"),
+        `echo load >> "${calls}"; [ "$2" = hw.ncpu ] && echo 10 || echo "{ 1.00 1.00 1.00 }"`,
+      )
+      program(join(bin, "gh"), `echo gh >> "${calls}"`)
+      program(join(data, "ops", "run-slot.sh"), `echo slot >> "${calls}"`)
+      const gateRun = () => {
+        const ran = Bun.spawnSync(
+          [
+            process.execPath,
+            join(import.meta.dir, "../../../../../packages/scripts/src/new-user-gate/cli.ts"),
+            SHA,
+            "--pr",
+            "7",
+            "--slot",
+            "ops-ship",
+          ],
+          {
+            env: scratchEnv(home, { PATH: bin, PLAYGROUND_DATA_DIR: data }),
+          },
+        )
+        return { code: ran.exitCode, err: ran.stderr.toString(), out: ran.stdout.toString() }
+      }
+      try {
+        expect(gateRun()).toEqual({
+          code: 2,
+          err: "gate: needs zsh, which is not installed here; run it on a machine that has it\n",
+          out: "",
+        })
+        expect(existsSync(calls)).toBe(false)
+        program(join(bin, "zsh"), "exit 0")
+        expect(gateRun().code).toBe(0)
+        expect(readFileSync(calls, "utf8")).toBe("load\nload\nslot\n")
+      } finally {
+        rmSync(home, { force: true, recursive: true })
+      }
+    })
+
     test("the copy a run starts through run-slot is not refused, nor is a run outside one", () => {
       const argv = slotArgv("/ops/run-slot.sh", "ops-ship", [SHA, "--slot", "ops-ship"])
       const [name, value] = argv[argv.indexOf("env") + 1]!.split("=")
@@ -1323,6 +1371,7 @@ describe("what each step reads", () => {
 
   test("the page reads Alpha and first run's checks apart", () => {
     expect(alphaReading("Let's check this Mac\nContinue")).toEqual({ alpha: false, firstRun: true })
+    expect(alphaReading("Let's check this computer\nContinue").firstRun).toBe(true)
     expect(alphaReading("Alpha\nScripts 2")).toEqual({ alpha: true, firstRun: false })
   })
 

@@ -28,6 +28,7 @@ import {
   reportArgv,
   finishedAt,
   finishedOf,
+  landedAt,
   leftoversOf,
   procHoldersOf,
   reasonOf,
@@ -219,7 +220,7 @@ describe("sweep: ops-tick ends what the detector flags", () => {
     expect(handed).toEqual([undefined])
   })
 
-  test("a reviewer idle 30+ minutes on a scored head ends with its resume named and its worktrees left for that resume; a tester does not", async () => {
+  test("a reviewer idle 10+ minutes on a scored head ends with its resume named and its worktrees left for that resume; a tester with no PASS does not", async () => {
     const scored: PrState = {
       head: "abc1234567",
       state: "open",
@@ -299,6 +300,32 @@ describe("sweep: ops-tick ends what the detector flags", () => {
         await ended({ resumable: new Set([worker]), sessions: { [reviewer]: live(reviewer) } }),
       ).toEqual([
         { text: expect.stringMatching(/^Ended k8wjf3-reviewer: checker-nothing/), to: "ops" },
+      ])
+    })
+
+    test("a tester whose worker has ended leaves the resume to the lead", async () => {
+      const tester = "k8wjf3-tester"
+      const passed: PrState = {
+        ...scored,
+        updatedAt: new Date(NOW * 1000).toISOString(),
+        verdicts: [{ at: "abc1234", gate: "tester", pass: true }],
+      }
+      expect(
+        await ended({
+          prState: async () => passed,
+          roster: {
+            [tester]: { kind: "tester", lead: "ops", name: tester, prs: [NEXT], worker },
+            [worker]: { kind: "worker", name: worker, status: "ended" },
+          },
+          sessions: { [tester]: live(tester) },
+        }),
+      ).toEqual([
+        {
+          text: expect.stringMatching(
+            /^Ended k8wjf3-tester: checker-nothing.*resume it on the next push/,
+          ),
+          to: "ops",
+        },
       ])
     })
 
@@ -803,6 +830,33 @@ describe("guards", () => {
 })
 
 describe("endMerged: right after a merge", () => {
+  // issue 4345: the merge's own end reads the row's branch as the sweep does
+  test("keeps a live worker on another, unmerged branch, and ends it once that branch is not", async () => {
+    const run = async (unmerged: boolean) => {
+      const { closed, deps } = fakes()
+      await endMerged(
+        URL,
+        "daaac8e0000",
+        input({
+          branchUnmerged: async () => unmerged,
+          roster: {
+            "yrpygg-worker": {
+              branch: "pg-2100-next",
+              kind: "worker",
+              name: "yrpygg-worker",
+              pr: URL,
+            },
+          },
+          sessions: { "yrpygg-worker": live("yrpygg-worker") },
+        }),
+        deps,
+      )
+      return closed
+    }
+    expect(await run(true)).toEqual([])
+    expect(await run(false)).toEqual(["yrpygg-worker"])
+  })
+
   test("ends the PR's worker, reviewer and tester, each row with the merged sha", async () => {
     const { closed, deps, reported } = fakes()
     const lines = await endMerged(
@@ -1079,7 +1133,7 @@ describe("unsavedLive: the worktrees a session used, read for unsaved work", () 
   // PG-1165: the post-merge cleanup discards a finished PR's worktree, so its unsaved work holds no end
   test("a Playground worktree whose PR merged or closed holds no end, while an open or unreadable one, or another repo's, still does", async () => {
     const { dir, main, projects, target } = scratch()
-    const wt = join(main, ".claude", "worktrees", "pg-1")
+    const wt = join(main, ".claude", "worktrees", "review-1")
     sh(main, "git", "worktree", "add", "-q", "-b", "PG-1-thing", wt)
     writeFileSync(join(wt, "wip.txt"), "x\n")
     writeFileSync(
@@ -1155,6 +1209,178 @@ describe("unsavedLive: the worktrees a session used, read for unsaved work", () 
     })
     expect(ended[0]!.text).toStartWith("Ended pyctkg-worker: worker-prs-done")
     expect(existsSync(join(leads, ".scratch", "card.ts"))).toBe(true)
+  })
+
+  // PG-4489: five finished reviewers stayed open over the worktree their worker started them in, whose own PR had merged at its head
+  const oldFolder = () => {
+    const made = scratch()
+    const { main, projects } = made
+    const old = join(main, ".claude", "worktrees", "pg-old")
+    sh(main, "git", "worktree", "add", "-q", "-b", "PG-2-old", old)
+    writeFileSync(join(old, "c.txt"), "c\n")
+    sh(old, "git", "add", "c.txt")
+    sh(old, "git", "commit", "-qm", "c")
+    writeFileSync(join(projects, "-scratch", "sess-1.jsonl"), `${JSON.stringify({ cwd: old })}\n`)
+    const checker: Target = { ...made.target, pr: "https://github.com/o/r/pull/7" }
+    // GitHub's answer for the folder's own branch, as rm's reader gives it
+    const reading = (own: Awaited<ReturnType<RmDeps["prState"]>>) => ({
+      finished: async () => false,
+      landed: (path: string) => landedAt(path, { prState: async () => own }),
+      main,
+    })
+    const head = Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: old }).stdout.toString().trim()
+    return { ...made, checker, head, old, reading }
+  }
+
+  test("five checkers that only ran in one old folder all end", async () => {
+    const { checker, projects, reading } = oldFolder()
+    for (const n of [1, 2, 3, 4, 5]) {
+      const name = `k${n}-reviewer`
+      const lines = await endOne({ ...checker, name }, "checker-pr-done", {
+        close: async () => ({ ok: true, out: "" }),
+        report: async () => {},
+        unsaved: (t) => unsavedLive(t, projects, reading(null)),
+      })
+      expect(lines[0]!.text).toStartWith(`Ended ${name}: checker-pr-done`)
+    }
+  })
+
+  test("a checker that only ran in a folder with uncommitted work ends, and nothing cleans, discards or moves the folder", async () => {
+    const { checker, main, old, projects, reading } = oldFolder()
+    writeFileSync(join(old, "wip.txt"), "x\n")
+    const calls: string[] = []
+    const deps = {
+      containers: async () => [],
+      git: async (dir: string) => (calls.push(`git ${dir}`), null),
+      main,
+      rm: async (path: string) => (calls.push(`rm ${path}`), { ok: true, out: "" }),
+    } as unknown as CleanupDeps
+    const lines = await endOne(checker, "checker-pr-done", {
+      cleanup: cleanupLive(projects, async () => deps),
+      close: async () => ({ ok: true, out: "" }),
+      report: async () => {},
+      unsaved: (t) => unsavedLive(t, projects, reading(null)),
+    })
+    expect(lines.map((l) => l.text)).toEqual(["Ended k3m9px-reviewer: checker-pr-done"])
+    expect(calls).toEqual([])
+    expect(await Bun.file(join(old, "wip.txt")).text()).toBe("x\n")
+  })
+
+  test("a make call that only goes on to read an old folder does not hold the checker", async () => {
+    const { checker, main, old, projects, reading } = oldFolder()
+    writeFileSync(join(old, "wip.txt"), "x\n")
+    for (const command of [
+      `git -C ${main} worktree add --detach .claude/worktrees/review-7 && ls ${old}`,
+      `git clone -q r .claude/worktrees/review-7\ngit -C ${old} status`,
+      `git clone -q r x | tail -1; git -C ${old} status`,
+      `grep -rn clone ${old}/scripts`,
+    ]) {
+      const use = { type: "tool_use", id: "1", name: "Bash", input: { command } }
+      writeFileSync(
+        join(projects, "-scratch", "sess-1.jsonl"),
+        `${JSON.stringify({ cwd: old, message: { content: [use] } })}\n`,
+      )
+      expect(await unsavedLive(checker, projects, reading(null))).toBeNull()
+    }
+  })
+
+  test("a checker is still held by uncommitted work in its own clone, one named for its PR or one it made", async () => {
+    const { checker, main, projects, reading } = oldFolder()
+    for (const name of ["review-7", "review-r-7", "made-by-it"]) {
+      const clone = join(main, ".claude", "worktrees", name)
+      sh(main, "git", "worktree", "add", "-q", "--detach", clone)
+      writeFileSync(join(clone, "wip.txt"), "x\n")
+      const call = {
+        cwd: clone,
+        message: {
+          content: [
+            {
+              type: "tool_use",
+              id: "1",
+              name: "Bash",
+              input: {
+                command: name === "made-by-it" ? `git worktree add ${clone}` : "git status",
+              },
+            },
+          ],
+        },
+      }
+      writeFileSync(join(projects, "-scratch", "sess-1.jsonl"), `${JSON.stringify(call)}\n`)
+      expect(await unsavedLive(checker, projects, reading(null))).toBe(
+        `uncommitted work in ${clone}`,
+      )
+      sh(main, "git", "worktree", "remove", "--force", clone)
+    }
+  })
+
+  // PG-4489 round 3: a clone under another name is the checker's by its make call, one through $PLAYGROUND_REPO or in a chain that failed later too
+  test("a checker is held by uncommitted work in a clone it made through $PLAYGROUND_REPO or in a chain that failed", async () => {
+    const { checker, main, projects, reading } = oldFolder()
+    const clone = join(main, ".claude", "worktrees", "base-7")
+    sh(main, "git", "worktree", "add", "-q", "--detach", clone)
+    writeFileSync(join(clone, "wip.txt"), "x\n")
+    const held = `uncommitted work in ${clone}`
+    for (const [command, failed] of [
+      ['git -C "$PLAYGROUND_REPO" worktree add --detach .claude/worktrees/base-7', false],
+      [
+        'git -C "$PLAYGROUND_REPO" worktree move .claude/worktrees/x "$PLAYGROUND_REPO/.claude/worktrees/base-7"',
+        false,
+      ],
+      [`git -C "\${PLAYGROUND_REPO:?}" worktree add .claude/worktrees/base-7`, false],
+      [`git worktree add ${clone} && bun test x`, true],
+      // round 4: AGENTS.md's own worktree command, whose path the shell reader cannot work out
+      [
+        `git fetch origin canary && git worktree add --no-track "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/.claude/worktrees/base-7" -b x origin/canary`,
+        false,
+      ],
+    ] as const) {
+      const use = { type: "tool_use", id: "1", name: "Bash", input: { command } }
+      const result = { type: "tool_result", tool_use_id: "1", is_error: failed }
+      writeFileSync(
+        join(projects, "-scratch", "sess-1.jsonl"),
+        `${JSON.stringify({ cwd: clone, message: { content: [use] } })}\n${JSON.stringify({ cwd: clone, message: { content: [result] } })}\n`,
+      )
+      expect(await unsavedLive(checker, projects, reading(null))).toBe(held)
+    }
+    // the cleanup keeps its rule: what only a failed call names is not the session's to move
+    expect(await worktreesOf(checker, projects, main)).toEqual([])
+  })
+
+  test("a worker's folder whose own PR merged at its head holds nobody, while commits past it, an open or unread PR and uncommitted work still do", async () => {
+    const { checker, head, old, projects, reading } = oldFolder()
+    const worker: Target = { ...checker, kind: "worker", name: "pyctkg-worker" }
+    const read = (own: Awaited<ReturnType<RmDeps["prState"]>>) =>
+      unsavedLive(worker, projects, reading(own))
+    const merged = { head, number: 2, state: "MERGED" as "CLOSED" | "MERGED" | "OPEN" }
+    expect(await read(merged)).toBeNull()
+    const held = `unpushed commits in ${old}`
+    expect(await read({ ...merged, state: "OPEN" })).toBe(held)
+    expect(await read({ ...merged, state: "CLOSED" })).toBe(held)
+    expect(await read(null)).toBe(held)
+    expect(await read("none")).toBe(held)
+    expect(await read({ unreachable: "gh timed out" })).toBe(held)
+    writeFileSync(join(old, "wip.txt"), "x\n")
+    expect(await read(merged)).toBe(`uncommitted work in ${old}`)
+    sh(old, "git", "add", "wip.txt")
+    sh(old, "git", "commit", "-qm", "past the merged head")
+    expect(await read(merged)).toBe(held)
+  })
+
+  // PG-4489 round 1: a checker on two PRs keeps the hold on its clone of the other one, and that clone once merged holds nobody
+  test("a checker on two PRs is held by uncommitted work in its clone of either, and not by a merged one's clean clone", async () => {
+    const { checker, main, projects, reading } = oldFolder()
+    sh(main, "git", "remote", "set-url", "origin", "https://github.com/o/r.git")
+    const first = "https://github.com/o/r/pull/7"
+    const two = { ...checker, pr: "https://github.com/o/r/pull/8", prs: [first] }
+    const clone = join(main, ".claude", "worktrees", "review-7")
+    sh(main, "git", "worktree", "add", "-q", "--detach", clone)
+    writeFileSync(join(clone, "wip.txt"), "x\n")
+    writeFileSync(join(projects, "-scratch", "sess-1.jsonl"), `${JSON.stringify({ cwd: clone })}\n`)
+    expect(await unsavedLive(two, projects, reading(null))).toBe(`uncommitted work in ${clone}`)
+    sh(clone, "git", "add", "wip.txt")
+    sh(clone, "git", "commit", "-qm", "scored")
+    const finished = async (path: string, pr?: string) => path === clone && pr === first
+    expect(await unsavedLive(two, projects, { ...reading(null), finished })).toBeNull()
   })
 
   test("auto-end's leads worktree is the folder spawn.sh's manager mode starts every manager in", async () => {

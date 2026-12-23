@@ -12,6 +12,7 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { LIGHT } from "../../../../packages/scripts/src/commit-slot"
 import { HERDR_SESSIONS } from "../../../../packages/scripts/src/ops-herdr/herdr"
 import { refusalOf } from "../../../../packages/scripts/src/playground/prompt"
 import { callKey, transcriptOf } from "../../../../packages/scripts/src/stuck-alert"
@@ -300,11 +301,13 @@ describe("a session's account, for the capped account line and the dialog's room
     for (const [name, pin] of [
       ["here", "claude-code local"],
       ["tunnel", "claude-code local 18001"],
+      ["odd", "claude-code local port"],
       ["on-glm", "claude-code glm"],
     ])
       write(join(config, "playground", "backends", name!), `${pin}\n`)
     expect(await call(config, "is_local", "here")).toBe(true)
     expect(await call(config, "is_local", "tunnel")).toBe(true)
+    expect(await call(config, "is_local", "odd")).toBe(false)
     expect(await call(config, "is_local", "on-glm")).toBe(false)
     expect(await call(config, "is_local", "unpinned")).toBe(false)
   })
@@ -325,6 +328,43 @@ describe("a session's account, for the capped account line and the dialog's room
     const { notified: sent } = await notified(config, "capped_alert", ["worker-picked"])
     expect(sent).toHaveLength(2)
     expect(sent[0][1]).toStartWith("CAP 100%: two@example.com's week is at 100%")
+  })
+
+  test("an account a live limit refusal holds, whose stored week reads under 100, names the refusal and prints no percentage", async () => {
+    const { notified: sent } = await notified(
+      machine(0, 22),
+      "capped_alert",
+      ["worker-plain"],
+      ["own@example.net"],
+    )
+    expect(sent).toHaveLength(2)
+    expect(sent[0]![1]).toStartWith(
+      "CAP 100%: own@example.net: a session hit a usage limit; on it:",
+    )
+    expect(sent[0]![1]).not.toMatch(/week|resets|at \d+%/)
+  })
+
+  test("a week that reaches 100 sends its line once after a refusal under 100 sent one for the same reset, and no refusal repeats either", async () => {
+    const config = machine(40, 22)
+    const sends = async (limited: string[] = []) =>
+      (await notified(config, "capped_alert", ["worker-plain"], limited)).notified.length
+    expect(await sends(["own@example.net"])).toBe(2)
+    expect(await sends(["own@example.net"])).toBe(0)
+    usage(config, "usage.json", "own@example.net", 100)
+    expect(await sends(["own@example.net"])).toBe(2)
+    expect(await sends()).toBe(0)
+    usage(config, "usage.json", "own@example.net", 40)
+    expect(await sends(["own@example.net"])).toBe(0)
+  })
+
+  test("an account at 100% that a refusal also holds keeps the line with its percentage", async () => {
+    const { notified: sent } = await notified(
+      machine(100, 22),
+      "capped_alert",
+      ["worker-plain"],
+      ["own@example.net"],
+    )
+    expect(sent[0]![1]).toStartWith("CAP 100%: own@example.net's week is at 100%")
   })
 
   test("counts a session with no --account on this machine's own login", async () => {
@@ -1857,6 +1897,53 @@ describe("ops-unstick's slot alerts", () => {
     expect(jobs).toEqual([{ inside: false, kind: "suite", pid: "999443", where: "pg-334-x" }])
     expect(await call(scratch(), "slot_alerts", jobs, 2, at)).toHaveLength(1)
   })
+
+  // a commit's light test step as ps shows it: lefthook (its shell gives way to a lone command), commit-slot.ts running the step bare, then its test:file, its sandbox and bun test
+  const slotStep = (
+    command: string,
+    slot = "bun --no-env-file packages/scripts/src/commit-slot.ts",
+  ) => [
+    "  999461      1 git commit -m x",
+    "  999462 999461 bun node_modules/.bin/lefthook run pre-commit",
+    `  999463 999462 ${slot} ${command}`,
+    `  999464 999463 ${command}`,
+    `  999465 999464 bun packages/scripts/src/test-sandbox.ts ${command.split(" ").slice(3).join(" ")}`,
+    `  999466 999465 bun test ${command.split(" ").slice(3).join(" ")}`,
+  ]
+
+  for (const command of LIGHT)
+    test(`a commit's ${command}, which takes no slot, is no job and raises no outside-slot`, async () => {
+      const jobs = await call(scratch(), "heavy_jobs", slotStep(command))
+      expect(jobs).toEqual([])
+      expect(await call(scratch(), "slot_alerts", jobs, 2, at)).toEqual([])
+    })
+
+  test("the light steps spared are commit-slot.ts's own", () => {
+    const list = readFileSync(RUN_PY, "utf8").split("LIGHT_STEPS = (\n")[1]!.split("\n)")[0]!
+    expect([...list.matchAll(/"([^"]+)"/g)].map((m) => m[1]!)).toEqual(LIGHT)
+  })
+
+  const light = LIGHT[0]!
+  for (const [name, rows, pid] of [
+    [
+      "a commit's test:file of another file",
+      slotStep("bun run test:file tests/x.test.ts"),
+      "999463",
+    ],
+    ["a light step with one more file", slotStep(`${light} tests/x.test.ts`), "999463"],
+    ["a commit's test:skills", slotStep("bun run test:skills"), "999463"],
+    [
+      "a light step's command under another script",
+      slotStep(light, "bun --no-env-file packages/scripts/src/other.ts"),
+      "999463",
+    ],
+    ["a light step's command run by hand", [`  999464      1 ${light}`], "999464"],
+  ] as const)
+    test(`${name}, run outside a slot, still raises outside-slot`, async () => {
+      const jobs = await call(scratch(), "heavy_jobs", rows)
+      expect(jobs).toEqual([{ inside: false, kind: "suite", pid, where: "?" }])
+      expect(await call(scratch(), "slot_alerts", jobs, 2, at)).toHaveLength(1)
+    })
 
   // precommit:light's tree as ps shows it: bun run, the script, then trace-count's test:file, its sandbox and bun test
   const precommitLight = [

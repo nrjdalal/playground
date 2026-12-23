@@ -4,6 +4,7 @@ import { join } from "node:path"
 
 import { dispatcherOf, isManagerKind, kindOf, managerOf } from "@packages/config/kinds"
 
+import STATUSES from "../../../../scripts/roster-statuses.json"
 import { ghRead, isUnreachable, type Unreachable } from "../gh-read"
 import { leadOf } from "../ops-tick/tick"
 import { writeAtomic } from "../write-atomic"
@@ -69,6 +70,8 @@ type Row = {
   lead?: unknown
   name?: unknown
   pr?: unknown
+  repo?: unknown
+  reportsTo?: unknown
   status?: unknown
   task?: unknown
   worker?: unknown
@@ -221,25 +224,44 @@ function sweep(
   }
 }
 
-// The lead a row reports to: its own lead=, else every probe's is ops' and a manager kind's its seat holder, else the dispatcher.
+// The leads a sweep serves: whoever holds the builder's and ops' seats in the roster.
+const leadsOf = (roster: unknown): string[] =>
+  (["builder", "ops"] as const).map((kind) => managerOf(listOf(roster, "agents"), kind))
+
+// The lead a row reports to: its own lead=, else a worker's live reportsTo that runs a sweep, else every probe's is ops' and a manager kind's its seat holder, else the dispatcher.
 const ownerOf = (agents: Row[], row: Row): string => {
   const name = row.name as string
   const kind = kindOf(name, row.kind) === "probe" ? "ops" : leadOf(name, row.worker, row.kind)
   if (typeof row.lead === "string") return row.lead
+  const to = row.reportsTo
+  const boss = typeof to === "string" ? agents.find((each) => each.name === to) : undefined
+  if (
+    kindOf(name, row.kind) === "worker" &&
+    STATUSES.live.includes(String(boss?.status)) &&
+    leadsOf({ agents }).includes(String(boss?.name))
+  )
+    return String(boss?.name)
   return isManagerKind(kind) ? managerOf(agents, kind) : dispatcherOf(agents, 1)
 }
 
-// A hold the sweep reads: an issue or PR (#<n> in the factory's repo, or owner/repo#<n>) or an Inbox item (#i<n>); a decision (d-<n>) never closes, so its row is caught by its ETA alone.
+// A hold the sweep reads: an issue or PR (#<n> in the row's own repo, else the factory's, or owner/repo#<n>) or an Inbox item (#i<n>); a decision (d-<n>) never closes, so its row is caught by its ETA alone.
 const HELD_ON = /^(?:#i?\d+|[\w.-]+\/[\w.-]+#\d+)$/
 
-// The hold a parked row names that the sweep reads, else null.
-const readableHold = (row: Row): string | null =>
-  row.status === "parked" &&
-  typeof row.name === "string" &&
-  typeof row.hold === "string" &&
-  HELD_ON.test(row.hold)
-    ? row.hold
-    : null
+const PR_REPO = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\//
+const REPO_NAME = /^[\w.-]+\/[\w.-]+$/
+
+// The repo a row works in, from its pr URL, else its repo key.
+const repoOf = (row: Row): string | undefined =>
+  (typeof row.pr === "string" ? PR_REPO.exec(row.pr)?.[1] : undefined) ??
+  (typeof row.repo === "string" && REPO_NAME.test(row.repo) ? row.repo : undefined)
+
+// The hold a parked row names that the sweep reads, else null; a bare #<n> names the row's own repo when it has one.
+const readableHold = (row: Row): string | null => {
+  const { hold, name, status } = row
+  if (status !== "parked" || typeof name !== "string") return null
+  if (typeof hold !== "string" || !HELD_ON.test(hold)) return null
+  return /^#\d/.test(hold) ? `${repoOf(row) ?? ""}${hold}` : hold
+}
 
 // An Inbox item as a hold: open while it waits on the owner, and an update while its poster can still edit it, unanswered or sent to Done by the owner, as stillEditable in api/hono/src/lib/dashboard/inbox.ts reads it, since an update's status stays posted whatever its answer.
 export const inboxHold = (item: {
@@ -262,41 +284,76 @@ export const inboxHold = (item: {
   return closed && !ownerDone ? "closed" : "open"
 }
 
-// Reads each hold on this machine: an issue or PR through ghRead, a bare #<n> in factory.repo and owner/repo#<n> in its own repo, unreachable when ghRead skips or stops gh, an Inbox item through bun run ask get in the Dashboard's checkout, which holds the Inbox's database; null when neither reads.
-export const readHold =
-  (repo: string, factory: string) =>
-  async (hold: string): Promise<HoldState | Unreachable> => {
-    try {
-      if (hold.startsWith("#i")) {
-        const { dashboardCheckout } = await import("./probe")
-        const checkout = dashboardCheckout(repo)
-        if (!checkout) return null
-        const run = Bun.spawnSync(["bun", "run", "--cwd", checkout, "ask", "get", hold], {
-          stderr: "ignore",
-          stdout: "pipe",
-        })
-        const out = run.stdout.toString()
-        if (run.exitCode !== 0) return null
-        return inboxHold(JSON.parse(out.slice(out.indexOf("{"))))
-      }
-      const at = hold.indexOf("#")
-      const run = ghRead([
-        "api",
-        `repos/${at > 0 ? hold.slice(0, at) : factory}/issues/${hold.slice(at + 1)}`,
-        "--jq",
-        ".state",
-      ])
-      if (isUnreachable(run)) return run
-      const state = run.out.trim()
-      return run.code === 0 && (state === "open" || state === "closed") ? state : null
-    } catch {
-      return null
-    }
+// An Inbox hold through bun run ask get in the Dashboard's checkout, which holds the Inbox's database; null when it does not read.
+const readInboxHold = async (repo: string, hold: string): Promise<HoldState> => {
+  try {
+    const { dashboardCheckout } = await import("./probe")
+    const checkout = dashboardCheckout(repo)
+    if (!checkout) return null
+    const run = Bun.spawnSync(["bun", "run", "--cwd", checkout, "ask", "get", hold], {
+      stderr: "ignore",
+      stdout: "pipe",
+    })
+    const out = run.stdout.toString()
+    if (run.exitCode !== 0) return null
+    return inboxHold(JSON.parse(out.slice(out.indexOf("{"))))
+  } catch {
+    return null
   }
+}
 
-// The leads a sweep serves: whoever holds the builder's and ops' seats in the roster.
-const leadsOf = (roster: unknown): string[] =>
-  (["builder", "ops"] as const).map((kind) => managerOf(listOf(roster, "agents"), kind))
+// The repository of a graphql answer, read from stdout whatever gh's exit, since a number that is no issue or PR exits 1 with the rest of its data.
+const repositoryOf = (
+  out: string,
+): Record<string, { pull?: string; state?: string } | null | undefined> => {
+  try {
+    return JSON.parse(out).data.repository ?? {}
+  } catch {
+    return {}
+  }
+}
+
+// What a read of holds answers: each hold's state, and why gh stopped when it did, the holds it never reached left out.
+export type HoldsRead = { states: Record<string, HoldState>; unreachable?: string }
+
+// Reads the holds on this machine: Inbox items first, one by one, then issues and PRs in one graphql query a repo, a bare #<n> in factory.repo; null for a hold that does not read.
+export const readHolds =
+  (repo: string, factory: string) =>
+  async (holds: string[]): Promise<HoldsRead> => {
+    const states: Record<string, HoldState> = {}
+    const byRepo = new Map<string, string[]>()
+    for (const hold of holds) {
+      if (hold.startsWith("#i")) {
+        states[hold] = await readInboxHold(repo, hold)
+        continue
+      }
+      const named = hold.slice(0, hold.indexOf("#")) || factory
+      if (named) byRepo.set(named, [...(byRepo.get(named) ?? []), hold])
+      else states[hold] = null
+    }
+    for (const [named, held] of byRepo) {
+      const [owner, name] = named.split("/")
+      // a PR's state is another enum than an issue's, so it takes its own alias
+      const fields = held.map(
+        (hold, i) =>
+          `h${i}: issueOrPullRequest(number: ${Number(hold.slice(hold.indexOf("#") + 1))}) { ... on Issue { state } ... on PullRequest { pull: state } }`,
+      )
+      const query = `{ repository(owner: "${owner}", name: "${name}") { ${fields.join(" ")} } }`
+      let found: ReturnType<typeof repositoryOf> = {}
+      try {
+        const run = ghRead(["api", "graphql", "-f", `query=${query}`])
+        if (isUnreachable(run)) return { states, unreachable: run.unreachable }
+        found = repositoryOf(run.out)
+      } catch {
+        // a gh that does not start reads this repo's holds as null
+      }
+      held.forEach((hold, i) => {
+        const state = found[`h${i}`]?.state ?? found[`h${i}`]?.pull
+        states[hold] = state ? (state === "OPEN" ? "open" : "closed") : null
+      })
+    }
+    return { states }
+  }
 
 // A cursor file of another shape counts as no cursor, so the sweep after it starts afresh.
 const isState = (value: unknown): SweepState | null => {
@@ -386,7 +443,7 @@ export async function runSweep(
   dir: string,
   now = new Date(),
   load5 = loadavg()[1],
-  hold: (hold: string) => Promise<HoldState | Unreachable> = async () => null,
+  readHeld: (holds: string[]) => Promise<HoldsRead> = async () => ({ states: {} }),
   open: () => Promise<OpenPrs | Unreachable | null> = async () => null,
 ): Promise<string[]> {
   const roster = readJson(join(dir, "roster.json"))
@@ -401,23 +458,20 @@ export async function runSweep(
   const cap = capOf(ops, switches)
   // only the lead's own parked rows' holds are read, and none already known closed
   const agents = listOf(roster, "agents") as Row[]
+  const wanted = new Set(
+    agents.flatMap((row) => {
+      const held = readableHold(row)
+      return held === null ||
+        ownerOf(agents, row) !== lead ||
+        prev?.holds?.includes(`closed ${row.name} ${held}`)
+        ? []
+        : [held]
+    }),
+  )
   // once one gh read is unreachable the sweep reads gh no more, its unread holds left out, so one line says why in place of a line a hold
-  const holds: Record<string, HoldState> = {}
-  let unreachable: string | undefined
-  for (const row of agents) {
-    const held = readableHold(row)
-    if (
-      unreachable ||
-      held === null ||
-      ownerOf(agents, row) !== lead ||
-      prev?.holds?.includes(`closed ${row.name} ${held}`) ||
-      held in holds
-    )
-      continue
-    const state = await hold(held)
-    if (isUnreachable(state)) unreachable = state.unreachable
-    else holds[held] = state
-  }
+  const answer: HoldsRead = wanted.size ? await readHeld([...wanted]) : { states: {} }
+  const holds = answer.states
+  let unreachable = answer.unreachable
   let openPrs: OpenPrs | null = null
   if (lead === builderLead && !unreachable) {
     const read = await open()

@@ -5,10 +5,12 @@ import { dataDir } from "@packages/env/data-dir"
 
 // gh's cap on one read, since every gh call on a locked keyring once hung until its caller's own timeout: past it, ghRead stops gh and answers as its comment says.
 export const GH_TIMEOUT_MS = 10_000
+// The cap on a gh call that takes longer than one read: a merge, a paginated or bulk read, a tarball.
+export const GH_LONG_MS = 60_000
 export const GH_HANGS = "gh hangs: keyring locked"
 export const KEYRING_LOCKED = "sign in at the desktop to unlock the keyring"
 export const ghTimedOut = (ms: number): string => `gh timed out after ${ms / 1000} s`
-// The gh-auth beat rewrites its result each minute while gh fails, so a failed one older than this means ops-tick has stopped, and reads go back to gh rather than freeze while gh may be fine: 15 minutes, since the nightly clean stalls ops-tick 5 to 10.
+// The gh-auth beat rewrites its result each minute while gh fails, so a failed one older than this means ops-tick has stopped, and reads go back to gh rather than freeze while gh may be fine.
 export const GH_STALE_MS = 15 * 60_000
 
 // The gh-auth beat's last result: when, whether gh read, why not, the Inbox alert it posted while it failed, and when it last ran gh while it failed (a beat that waits on a locked keyring writes at, not probed).
@@ -49,25 +51,45 @@ export const ghSkipped = (): string | null => {
   return down ? `gh unreachable: ${down}` : null
 }
 
-// One gh read: skipped while ghDown names a reason, else gh under GH_TIMEOUT_MS, a read past it unreachable as the timeout, or as a keyring failure only while a fresh beat names one; out is stdout alone, and env is passed so gh is found on PATH as it stands now, not as the process started.
-export const ghRead = (
+// Why a gh stopped at its cap of <ms> gave no answer: the keyring failure while a fresh beat names one, else the timeout.
+export const ghStopped = (ms: number): string => {
+  const beat = ghDown()
+  return beat && [GH_HANGS, KEYRING_LOCKED].some((words) => beat.includes(words))
+    ? beat
+    : ghTimedOut(ms)
+}
+
+export type GhCall = { code: number; stderr: string; stdout: Buffer; unreachable?: string }
+
+// One gh call for a caller that reads its stderr too, skipped and stopped as ghRead is, either one as exit 1 with "gh unreachable: <why>" on stderr.
+export const ghCall = (
   args: string[],
   { cwd, timeoutMs = GH_TIMEOUT_MS }: { cwd?: string; timeoutMs?: number } = {},
-): GhRead => {
+): GhCall => {
+  const unreachable = (why: string): GhCall => ({
+    code: 1,
+    stderr: `gh unreachable: ${why}`,
+    stdout: Buffer.alloc(0),
+    unreachable: why,
+  })
   const down = ghDown()
-  if (down) return { unreachable: down }
+  if (down) return unreachable(down)
   const run = Bun.spawnSync(["gh", ...args], {
     cwd,
     env: process.env,
-    stderr: "ignore",
+    stderr: "pipe",
     stdout: "pipe",
     timeout: timeoutMs,
   })
-  if (run.exitedDueToTimeout) {
-    const beat = ghDown()
-    if (beat && [GH_HANGS, KEYRING_LOCKED].some((words) => beat.includes(words)))
-      return { unreachable: beat }
-    return { unreachable: ghTimedOut(timeoutMs) }
-  }
-  return { code: run.exitCode ?? 1, out: run.stdout.toString() }
+  if (run.exitedDueToTimeout) return unreachable(ghStopped(timeoutMs))
+  return { code: run.exitCode ?? 1, stderr: run.stderr.toString(), stdout: run.stdout }
+}
+
+// One gh read: skipped while ghDown names a reason, else gh under GH_TIMEOUT_MS, a read past it unreachable as the timeout, or as a keyring failure only while a fresh beat names one; out is stdout alone, and env is passed so gh is found on PATH as it stands now, not as the process started.
+export const ghRead = (
+  args: string[],
+  options: { cwd?: string; timeoutMs?: number } = {},
+): GhRead => {
+  const { code, stdout, unreachable } = ghCall(args, options)
+  return unreachable === undefined ? { code, out: stdout.toString() } : { unreachable }
 }

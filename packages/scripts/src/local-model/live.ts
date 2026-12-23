@@ -1,7 +1,6 @@
 import { homedir } from "node:os"
 import { join } from "node:path"
 
-import { LOCAL_URL } from "@packages/config/console"
 import { cloneOf } from "@packages/config/org"
 import { dataDir } from "@packages/env/data-dir"
 import { localModelSettings, readPolicyOrDefaults } from "@packages/settings"
@@ -10,9 +9,17 @@ import { addEntries, peerRecordArgv } from "../machine-record/record"
 import { mainCheckout } from "../main-checkout"
 import { REPO, run } from "../ops-job/job"
 import { dashboardCheckout } from "../playground/probe"
-import { FIXED, keepUp, type Machine, type ModelDeps, recordServer, useModel } from "./model"
+import {
+  FIXED,
+  keepUp,
+  type Machine,
+  type ModelDeps,
+  recordServer,
+  useModel,
+  watchServer,
+} from "./model"
 import { peerOf } from "./peer"
-import { thisMachine } from "./state"
+import { hereUrl, modelServers, thisMachine } from "./state"
 
 // The live seams of playground model use and the keep beat: the settings, this machine and the peer from the Dashboard's .env, commands through ops-job's run, and the machine record here and on the peer.
 
@@ -106,7 +113,18 @@ const depsFor = async (
 export const MODEL_USAGE =
   "usage: playground model use <name> [--machine <name>] | record <name> --port <port> --max-sessions <n>"
 
-// playground model use <name> [--machine <name>]: the machine named, else the one that keeps that model (localModels.hereModel here), else the peer; playground model record <name> --port <port> --max-sessions <n>: a server started by hand on this machine (recordServer).
+// The machine model use goes to with no --machine: this one for the model it keeps, the peer (blank) for the one the peer keeps, else this one for a name recorded here, else the peer.
+export const machineFor = async (
+  data: string,
+  name: string,
+  { hereModel, peerModel }: { hereModel: string; peerModel: string },
+) => {
+  if (name === hereModel) return thisMachine()
+  if (name === peerModel) return ""
+  return (await modelServers(data, thisMachine()))[name] ? thisMachine() : ""
+}
+
+// playground model use <name> [--machine <name>]: the machine named, else the one machineFor picks; playground model record <name> --port <port> --max-sessions <n>: a server started by hand on this machine (recordServer).
 export const runModel = async (words: string[]): Promise<number> => {
   if (words[0] === "record") {
     const [, name, portFlag, port, sessionsFlag, sessions, ...extra] = words
@@ -132,7 +150,7 @@ export const runModel = async (words: string[]): Promise<number> => {
     console.error(MODEL_USAGE)
     return 2
   }
-  const machine = named ?? (name === settingsOf(dataDir()).hereModel ? thisMachine() : "")
+  const machine = named ?? (await machineFor(dataDir(), name, settingsOf(dataDir())))
   const deps = await depsFor(
     dataDir(),
     machine === thisMachine() ? { here: true } : { peer: machine },
@@ -147,10 +165,13 @@ export const runModel = async (words: string[]): Promise<number> => {
   return result.code
 }
 
-// The keep beat's lines for ops: each machine whose kept model is set, this one and then the peer; a peer that does not read throws, so the beat's failure says why.
-export const keepBeat = async (data: string): Promise<string[]> => {
+// The keep beat's lines for ops, each given as it is made, so a later failure loses none already marked as told: this machine's own server when it is down or back, then each machine whose kept model is set, this one and then the peer; a peer that does not read throws, so the beat's failure says why.
+export async function* keepBeat(data: string): AsyncGenerator<string> {
   const settings = settingsOf(data)
-  const lines: string[] = []
+  const here = await depsFor(data, { here: true }, () => {})
+  if ("why" in here) throw new Error(here.why)
+  const watched = await watchServer(here)
+  if (watched) yield watched
   const wheres = [
     ...(settings.hereModel ? [{ here: true as const }] : []),
     ...(settings.peerModel ? [{ peer: "" }] : []),
@@ -159,15 +180,16 @@ export const keepBeat = async (data: string): Promise<string[]> => {
     const deps = await depsFor(data, where, () => {})
     if ("why" in deps) throw new Error(deps.why)
     const line = await keepUp(deps)
-    if (line) lines.push(line)
+    if (line) yield line
   }
-  return lines
 }
 
-// The local model's current /metrics, read at LOCAL_URL, where every local session reaches it with or without a model record, so a session's stuck read can skip a session the model still serves; null when the read fails or its status is not 200.
-export const readModelMetrics = async (url = LOCAL_URL): Promise<string | null> => {
+// A local model's current /metrics, this machine's own with no url given (hereUrl), so a session's stuck read can skip a session the model still serves; null when the read fails, the state's included, or its status is not 200.
+export const readModelMetrics = async (url?: string): Promise<string | null> => {
   try {
-    const res = await fetch(`${url}/metrics`, { signal: AbortSignal.timeout(5_000) })
+    const res = await fetch(`${url ?? (await hereUrl(dataDir()))}/metrics`, {
+      signal: AbortSignal.timeout(5_000),
+    })
     return res.status === 200 ? await res.text() : null
   } catch {
     return null

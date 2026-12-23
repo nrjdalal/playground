@@ -90,7 +90,7 @@ function hub(w: World, open: number[], drafts: number[] = []) {
         open.map((n) => JSON.stringify({ author: OWNER, draft: drafts.includes(n), n })).join("\n"),
       )
     }
-    if (joined.includes("/actions/variables/SHIP_MARKER"))
+    if (joined.includes("/actions/variables/"))
       return { code: 1, stderr: "gh: Not Found (HTTP 404)", stdout: "" }
     if (joined.startsWith("pr view") && joined.includes("headRefName")) {
       const n = Number(args[2])
@@ -133,6 +133,7 @@ const factsFor =
       head,
       held: null,
       lost: [],
+      reverted: [],
       mergeTree: null,
       n,
       owner: OWNER,

@@ -4,7 +4,7 @@ import { homedir, loadavg } from "node:os"
 import { join } from "node:path"
 
 import { getSessionNames, type NamedKind, setSessionNames } from "@packages/config/kinds"
-import { configDirOf, dataDir } from "@packages/env/data-dir"
+import { configDirOf, dataDir, herdrDir } from "@packages/env/data-dir"
 import { modelSettings, readPolicyOrDefaults, readSessionNames } from "@packages/settings"
 
 import { livePair } from "../../../../api/hono/src/lib/dev/live-dashboard"
@@ -53,7 +53,7 @@ import {
   supervisorRunning,
   upHolds,
 } from "./probe"
-import { dispatcherOptions, runSpawn, startDispatcher } from "./spawn"
+import { dispatcherOptions, restoreOwes, runSpawn, startDispatcher } from "./spawn"
 import { runStore, terminalIo } from "./store"
 import { startJobs } from "./terminal"
 import { askPurge, uninstall } from "./uninstall"
@@ -81,7 +81,7 @@ const nameOf = (kind: ManagerVerb) => (kind === "optimizer" ? kind : getSessionN
 const sendBrief: Send = async (to, text) =>
   (await import("../ops-job/job")).sendAs("brief")(to, text)
 
-// playground dispatcher, planner, builder, ops or optimizer, and the bare start's dispatcher step: 0 started, 3 already running, 1 refused with spawn.sh's reason.
+// playground dispatcher, planner, builder, ops or optimizer, and the bare start's dispatcher step: 0 started, 3 already running or its restore bringing it back, 1 refused with spawn.sh's reason.
 const manager = async (
   kind: ManagerVerb,
   options: { brief?: string; harness?: "codex" } = {},
@@ -90,6 +90,7 @@ const manager = async (
   const result = await startDispatcher({
     ...options,
     data: HOME_DATA,
+    herdr: herdrDir(process.env),
     live: liveSessions((live) => live === name).map((d) => d.name),
     name,
     send: sendBrief,
@@ -162,18 +163,21 @@ const MANAGERS: ManagerVerb[] = ["builder", "dispatcher", "ops", "optimizer", "p
 const managerAlone = async (kind: ManagerVerb, words: string[]): Promise<number> => {
   const options = kind === "dispatcher" ? dispatcherOptions(words) : {}
   if (typeof options === "string") return fail(options, 2)
-  const unready = await setUp()
-  if (unready === null) return (await manager(kind, options)).code
+  // A restore under way holds the lock ops-herdr's start takes, so the setup would fail on it: a session it owes is answered first, and again once the setup fails, as its restore may begin in between.
+  const owed = () =>
+    restoreOwes({ ...options, data: HOME_DATA, herdr: herdrDir(process.env), name: nameOf(kind) })
+  const unready = owed() ? null : await setUp()
+  if (unready === null || owed()) return (await manager(kind, options)).code
   console.error(`playground: ${unready}`)
   return 1
 }
 
 // Loaded only for sweep, since sweep.ts reaches past this folder into ops-tick; its holds read through gh and the Dashboard's checkout, and the Builder's open PRs through one gh call.
 const sweep = async (lead: string): Promise<number> => {
-  const { readHold, readOpenPrs, runSweep } = await import("./sweep")
+  const { readHolds, readOpenPrs, runSweep } = await import("./sweep")
   const { factoryRepoOf } = await import("./setting")
   try {
-    // with no factory.repo to read, each issue or PR hold reads as unreadable and the open PRs as unread, rather than stopping the sweep
+    // with no factory.repo to read, each bare hold of a row with no repo of its own reads as unreadable and the open PRs as unread, rather than stopping the sweep
     const factory = await factoryRepoOf().catch(() => "")
     console.log(
       (
@@ -182,7 +186,7 @@ const sweep = async (lead: string): Promise<number> => {
           dataDir(),
           undefined,
           undefined,
-          readHold(REPO, factory),
+          readHolds(REPO, factory),
           readOpenPrs(factory),
         )
       ).join("\n"),
@@ -247,7 +251,8 @@ const dashboard = async (): Promise<number> => {
     } else if (step === "dispatcher") {
       console.log(`Starting ${getSessionNames().names.dispatcher}…`)
       const started = await manager("dispatcher")
-      if (started.code !== 0) failed.push(`The dispatcher didn't start: ${started.message}`)
+      // 3 starts nothing: a session holds the name, or the restore is bringing it back
+      if (started.code === 1) failed.push(`The dispatcher didn't start: ${started.message}`)
     } else if (step === "wait") {
       const started = Date.now()
       const state = { shownAt: started, startedAt: started }
@@ -378,6 +383,12 @@ const update = (to?: string): Promise<number> =>
         join(dashboardCheckout(REPO) ?? REPO, ".env"),
         sha,
         cloneOf(mainCheckout(REPO), homedir()),
+        {
+          keep: {
+            file: join(dataDir(), "ops", "peer-sync.json"),
+            send: async (text) => (await import("../ops-job/job")).sendAs("peer-sync")("ops", text),
+          },
+        },
       )
     },
   )
@@ -468,24 +479,65 @@ const picker = async (args: string[]): Promise<number> => {
   return code
 }
 
-// playground alerts-wait: blocks until the next outbox line for a manager, a stuck session's alert, the relay watch's late-stop line or any job's line addressed to it (alerts-wait.ts), then prints it.
-const alertsWaitFor = async (name: string): Promise<number> => {
+// playground alerts-wait <name> [--quiet <pattern>]: blocks until the next outbox line for a manager, a stuck session's alert, the relay watch's late-stop line or any job's line addressed to it (alerts-wait.ts), then prints it; a line the pattern matches goes to ops/log/alerts-quiet.log and the wait goes on, unless it is on the must-wake list, which a pattern matching one is refused for (must-wake.ts).
+const alertsWaitFor = async ([name, ...flags]: string[]): Promise<number> => {
   const { alertsWait } = await import("./alerts-wait")
-  console.log(await alertsWait(name, join(dataDir(), "ops", "outbox")))
+  const { quietRefusal } = await import("../must-wake")
+  let quiet: RegExp | undefined
+  if (flags[0] === "--quiet") {
+    try {
+      quiet = new RegExp(flags[1] ?? "")
+    } catch {
+      console.error(`playground: --quiet ${flags[1]} is not a pattern`)
+      return 2
+    }
+    if (!flags[1]) {
+      console.error("playground: --quiet takes a pattern")
+      return 2
+    }
+    const line = quietRefusal(quiet)
+    if (line) {
+      console.error(
+        `playground: --quiet ${flags[1]} would silence a line a manager must act on: ${line}`,
+      )
+      return 2
+    }
+  } else if (flags.length) {
+    console.error(`playground: alerts-wait takes only --quiet <pattern>, not ${flags.join(" ")}`)
+    return 2
+  }
+  console.log(await alertsWait(name!, join(dataDir(), "ops", "outbox"), 1000, new Date(), quiet))
   return 0
 }
 
 // playground send: one line for a session on the other machine, queued in the outbox's ops-peer.jsonl for ops-peer-relay to copy there (send.ts).
 const sendTo = async ([to, ...words]: string[]): Promise<number> => {
-  const { peerLine, sendPeer } = await import("./send")
+  const { PEER_QUEUE, peerLine, sendPeer } = await import("./send")
+  const { readerOf } = await import("./send-reader")
   const { sessionName } = await import("../trash")
   const line = peerLine(to!, words.join(" "), await sessionName(), new Date(), crypto.randomUUID())
   if ("error" in line) {
     console.error(`playground: ${line.error}`)
     return 2
   }
-  await sendPeer(join(dataDir(), "ops", "outbox"), line)
-  console.log(`queued ${line.id} for ${line.to}`)
+  const { localNames } = await import("../ops-outbox/drain")
+  const { linesFrom } = await import("../ops-peer-relay/queue")
+  const { rosterAgents, waiterLive } = await import("../stuck-alert")
+  const outbox = join(dataDir(), "ops", "outbox")
+  const { reads } = await linesFrom(join(outbox, PEER_QUEUE), 0)
+  const read = readerOf(line.to, {
+    drains: await Bun.file(join(outbox, "cursor.json")).exists(),
+    here: await localNames(),
+    roster: await rosterAgents(process.env),
+    waits: await waiterLive(outbox, line.to),
+    wrote: reads.some((read) => read.line.from === line.to && read.line.relayedAt),
+  })
+  if ("error" in read) {
+    console.error(`playground: ${read.error}; SendMessage reaches a session of this machine`)
+    return 2
+  }
+  await sendPeer(outbox, line)
+  console.log(`queued ${line.id} for ${line.to}: ${read.reader}`)
   return 0
 }
 
@@ -562,6 +614,13 @@ const migrateMachine = async (words: string[]): Promise<number> => {
   return runMigrate(words, dataDir(), join(configDirOf(), "skills"), homedir(), console.log)
 }
 
+// playground plan: the plan file's edits (plan-lanes.ts), loaded only for this command.
+const planLanes = async (words: string[]): Promise<number> => {
+  const { code, line } = (await import("./plan-lanes")).runPlan(words)
+  ;(code === 0 ? console.log : console.error)(line)
+  return code
+}
+
 const args = process.argv.slice(2)
 const [command, ...rest] = args
 // migrate is the switch that seeds the names, so it runs on whatever settings the machine holds.
@@ -599,7 +658,7 @@ const code =
                   : command === "picker"
                     ? await picker(rest)
                     : command === "alerts-wait"
-                      ? await alertsWaitFor(rest[0]!)
+                      ? await alertsWaitFor(rest)
                       : command === "send"
                         ? await sendTo(rest)
                         : command === "doctor"
@@ -671,7 +730,9 @@ const code =
                                                                 ).runModel(rest)
                                                               : command === "owner-run"
                                                                 ? await ownerRun(rest)
-                                                                : fail(
-                                                                    `no command ${command}; playground --help lists them`,
-                                                                  )
+                                                                : command === "plan"
+                                                                  ? await planLanes(rest)
+                                                                  : fail(
+                                                                      `no command ${command}; playground --help lists them`,
+                                                                    )
 process.exit(code)

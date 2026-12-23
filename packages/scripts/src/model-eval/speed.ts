@@ -1,14 +1,16 @@
 import { basename, relative } from "node:path"
 
 import { sumOf } from "../local-model/speed"
+import { COMMIT } from "./row"
 import type { RunnerConfig } from "./versions"
 
-// What one speed call needs: the endpoint, the evals folder and the paths in it, the model's repo for its tokenizer and the host's HF cache.
+// What one speed call needs: the endpoint, the evals folder and the paths in it, the model's repo and revision for its tokenizer, and the host's HF cache.
 export type SpeedPlan = {
   config: RunnerConfig
   endpoint: string
   hfHome: string
   repo: string
+  revision: string
   root: string
   runDir: string
   setDir: string
@@ -21,6 +23,12 @@ export type DepthB = { depth: number; pp: number; tg: number; ttftMs: number }
 // The folder the bench image sees the evals folder at.
 const EVALS = "/evals"
 const inImage = (plan: SpeedPlan, path: string) => `${EVALS}/${relative(plan.root, path)}`
+
+// Pure: the tokenizer a bench reads, the snapshot folder of the revision the server runs under the cache at `home`, since the repo's name alone resolves through refs/main, which another revision's server need not share; the repo's name when the revision is unknown.
+export const tokenizerOf = (plan: SpeedPlan, home: string) =>
+  COMMIT.test(plan.revision)
+    ? `${home}/hub/models--${plan.repo.replace("/", "--")}/snapshots/${plan.revision}`
+    : plan.repo
 
 // Pure: the result file of cell (c, n)'s repeat r, attempt tries.
 export const cellAFile = (c: number, r: number, tries: number) => `A-c${c}-r${r}-t${tries}.json`
@@ -66,7 +74,7 @@ export const cellAArgv = (
   "--model",
   "local",
   "--tokenizer",
-  plan.repo,
+  tokenizerOf(plan, "/models/hf"),
   "--dataset-name",
   "custom",
   "--dataset-path",
@@ -100,6 +108,9 @@ export const cellAArgv = (
   cellAFile(c, r, tries),
 ]
 
+// The part of llama-benchy's fallback line (corpus.py, _get_tokenizer) that names no model; it exits 0 after it, so only the output tells.
+export const FELL_BACK = "Falling back to 'gpt2' tokenizer"
+
 // Pure: the argv of one cell B call: llama-benchy at every depth, one run, cold or on the cached context, its book served on loopback.
 export const cellBArgv = (
   plan: SpeedPlan,
@@ -117,7 +128,7 @@ export const cellBArgv = (
     "--served-model-name",
     "local",
     "--tokenizer",
-    plan.repo,
+    tokenizerOf(plan, plan.hfHome),
     "--pp",
     String(pp),
     "--tg",

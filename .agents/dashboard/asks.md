@@ -49,6 +49,7 @@
   The Inbox tab holds the open cards, the summary of the open cards, or All caught up, in an `sr-only` span;
   the pill and Mark all as read (a single ✓ icon button, `RiCheckLine`, its Hint naming how many it reads, while anything is unread, else a muted ✓✓ named All read) sit at the row's right end while it shows, outside every tab, so pressing one never picks a tab.
   Before the first read lands, the tab row is already in its place, each count's slot empty, with the Spinner under it and no panel, so the read lands below it and moves nothing (`InboxLoading`).
+  A read that fails after a good one keeps the list and every card on the page, under one muted line that says so (`LastReadLine`), in the space each tab keeps above its cards, until the next good read; with no good read yet, the error stands alone.
   In progress holds a go its poster is carrying out, from its answer until its poster closes it or the owner presses its Done or Dismiss (`progress` in `inboxView`, the `sending` of `itemState`),
   offering no ✓ since its poster closes it;
   Planned holds what the list would show that its poster or the owner marked `planned` in its preview (`planned` in `inboxView`), out of the list and the Inbox square's count, still answerable, until it is answered, the owner's Move back clears it (`POST /api/v1/inbox/:id/plan` with `planned: false`, `planItem` in `api/hono/src/lib/dashboard/inbox.ts`), or its poster runs `ask start`;
@@ -116,6 +117,7 @@
   An ask or an update may also carry `preview.links`, a map of such words to https pages that links them in its code blocks alone, with no Links section in its text, a word in both taking the map's page.
   `bun run ask new` and `edit` refuse a map with a page that is not https or runs past 2000 characters, a key past 64 characters or more than 200 entries (`MAX_CARD_LINKS` in `api/hono/src/lib/dashboard/inbox.ts`).
   A word mapped to a map of its own, `{"#N": {"<the row's title>": "<its PR>", "🟨": "<its DiffsHub page>"}}`, is an anchor: on each line holding it whole, that map's texts, several words or an emoji alike, link to their own pages over a card-wide link, so each row of a table links its own title and emoji.
+  On a line holding two anchors or more, each one's texts link from its own place to the next anchor, and the first one's from the line's start, so two that share an emoji each keep their own page; an anchor inside a text that links, such as a row's title `revert #N`, starts no part.
   An anchor's map holds at least 1 link, its inner entries count toward the 200, and the anchor itself links only when its own map or the text links it.
   A ⬛ (U+2B1B), a poster's blank the width of an emoji that lines up an emoji column, draws invisible in the same blocks, keeping its width (`visibility: hidden`, `aria-hidden`), so no outline shows on a dark card.
   An Inbox ref (`#iN`) the Inbox holds opens that card from a card's words and its code blocks alike, showing its tab first when another tab shows, as a sidebar row's click does (`InboxRefsContext` in `web/next/src/components/transcript-markdown.tsx`, `remarkInboxRefs`); off the Inbox, in a transcript, neither links.
@@ -323,6 +325,9 @@
   `ship` (`sha`, `prs` of `{number, title, url?}`, where `bun run ask new` and `edit` fill each `url` into the factory's repo, `factory.repo` else the checkout's origin, so the card links each PR),
   `ticket` (`team`, `title`, `body`), `delete` (`what`, `why`), `schema` (`shape`), `budget` (`amount`, `why`), `clone` (`repos`, `why`, below), `grant` (`permission`, `why`, below), `guard` (`key`, `scope`, optional `value`, `why`, below), `own` (`key`, `own`, `scope`, `why`, below), `secret` (`key`, `sink`) or `reveal` (`service`, `why`); a decision with none is refused.
   A `delete`'s `what` names each target by its full path, so the owner approves the very path that goes: `bun run ask new` refuses a short name that is there (a relative or `~` path, a worktree's bare folder name), naming the full path to write, unless that full path stands beside it (`deleteRefusal` in `api/hono/src/lib/dashboard/delete-targets.ts`).
+  A target on a peer reads `<machine>:/full/path`.
+  Once the owner approves, `playground rm --card <id> <path>`, with `--peer <machine>` for a peer's, carries it out: a path the `what` names as one whole word goes to the trash at any size, while a peer's model weights are deleted outright, so that card must say `cannot be undone` or the command refuses it (`decisionBytes` in `packages/scripts/src/playground/rm.ts`),
+  and a worktree goes through `playground rm --worktree`.
   An `ask`'s `attachments`, a draft's, a `slack` decision's and a read-only update's, are up to 20 files on this Mac, each `{src, kind?, label?, group?}`: `src` an absolute path, never a URL; `kind` one of `code`, `doc`, `html`, `image` or `pdf`,
   read from the extension when left out (`KIND_OF_EXTENSION` in `api/hono/src/lib/dashboard/inbox-attachments.ts`); `label` `before` or `after`; `group` a one-line section heading.
   `bun run ask new` and `edit` fill each `{now}` in the item's text with the time they post at in the owner's zone (`clock.ownerZone`, `fillNow` in `api/hono/src/lib/dashboard/ask-clock.ts`), and refuse a `measured` or `now` time more than 2 minutes ahead of the clock (`futureNowTimes`), naming it;
@@ -337,10 +342,11 @@
   `bun run ask new` takes an update whose `from` and `title` match an update of its poster's that an edit still takes, filed under the thread its `--thread` names or under none without one (its twin, the newest such), as that edit, on the same path, so a repeat never makes a second card: it prints the twin's id and `edited #iN`, a twin on Done coming back unread as above,
   or, when the words match, writes nothing and prints `unchanged #iN` (`postOrEdit` in `api/hono/src/lib/dashboard/inbox.ts`, PG-2298); a twin the owner dismissed or its poster resolved, another poster's update, and every decision and draft post a new card,
   and Yard's cards keep `postItem`, one card a call, since two pending posts in one channel share a title, as all invite requests do (`pendingCard` and `inviteCard`, stack.md's Yard poll).
-  `bun run ask new` checks every file first, then copies each into the attachments folder (`keepAttachments`, through `storeAttachment`: bytes sniffed, 10 MB a file, a week's retention), and the item keeps `{id, kind, name, label?, group?}`.
+  `bun run ask new` checks every file first, then copies each into the attachments folder (`keepAttachments`, through `storeAttachment`: bytes sniffed, 10 MB a file, a week's retention), and the item keeps `{id, kind, name, sha256, label?, group?}`.
   It refuses, with one line naming the file, an unknown key, a relative path, a missing file, a file over the cap, and bytes that do not match the kind; it takes every kind (code, doc, html, image and pdf).
   `GET /api/v1/inbox/attachments/:id` serves a kept file behind `requireTrustedOrigin`, `requireLoopback` and the owner rung, so the web fetches it with its cookie into a blob URL (`useAttachment`), since an `<img>` sends no Origin.
   A 404 (a fixture stack's restart drops its files, or the week's sweep took one) settles as missing for the page's life, asked once and never retried, and the card shows Missing in the file's place, or a folded pair's before alone when its after is the one gone.
+  A missing file has no Download on its tile, its wide side, its lone page, its aside tab or in the viewer, whose bar keeps the room, and a pair whose after is gone saves its before alone (`useSavable` in `viewer.tsx`, which reads the cached answer and asks for nothing).
   Any other failure (another status, a lost connection) retries as every read does, then shows Did not load in the same place, or the pair's before alone when its after is the one that failed.
   With `?download` it saves the file under its item's title, the file's own name after it when the item carries several, with the stored file's extension (`attachmentDownloadName`), in `Content-Disposition`'s `filename*` (`fileNameOf` and `attachmentDisposition` in `api/hono/src/lib/download.ts`), a header CORS exposes,
   so the card's Download fetches it with the cookie and saves it under that name (`saveFrom` in `web/next/src/lib/download.ts`).
@@ -424,7 +430,7 @@
   Delivery is `pending`, then `delivered` (`via: "session"` with `to`, the session that took it), `queued` (Claude Code holds it, above) or `failed` with the adapter's code; when it fails, or to collect the answer without waiting, the poster polls `playground ask get <id> --ack` until `status` is not `open`, and `--ack` records `{at, status: "delivered", via: "cli"}` (`readAnswer`),
   the first delivery recorded standing.
   A decision's Approve keeps `answer.words`, the fingerprint of the title and preview it was given to (`approvedWords` in `api/hono/src/lib/dashboard/approved-words.ts`), so a gate reading the owner's yes sees any later `ask edit` (`cardRefusals` in `packages/scripts/src/pr-merge/inbox-card.ts`).
-  One given on WhatsApp keeps it only where the card's `updatedAt` still equals its `createdAt`, since WhatsApp does not say which version it showed.
+  One given on WhatsApp keeps it where the answer names the card's own version (`shownWords` beside it, [ADR 0052](../adr/0052-a-whatsapp-answer-names-the-version-it-read.md)), an older one recording nothing; an answer that names none keeps it only where the card's `updatedAt` still equals its `createdAt`.
   A go (Approve, Edit, Send, Draft) closes only once carried out, with where it landed, whatever its kind of link: `playground ask ack <id> --link <https url>` (the Slack message, the pull request, issue or comment,
   the Linear ticket or comment) or `--no-link "<why>"` for a go with no page (a budget, an accept, a clone, an apps change, a grant, a guard setting, an own account change, a root step) or a Draft Slack refused (`draft_already_exists`), which `ack` refuses to go without, and one way alone: `--no-link` fits a go with no link recorded, and `--link` one not closed with no link;
   a deny, a clear, a discard or a provided secret closes when read, by `get --ack` or a bare `ack`.
@@ -445,7 +451,7 @@
   once an environment in order,
   from the temp folder with its output dropped and only `HOME`, `PATH`, the proxy and CA variables and `VERCEL_*` in its environment (`spawnSink` in `api/hono/src/lib/dashboard/secret-sink.ts`, stopped after 60 seconds).
   A keychain sink instead hands the value to `keychainWriter(<item>).write` (`secret-sink.ts`): the `yard` item's goes through `keychain()` (`api/hono/src/lib/yard/keychain.ts`), which also deletes the old `playground-yard-relay` item and a swap's pending `playground-yard-pending` one after it, and any other item's to `keychainItem(<item>).write` (`api/hono/src/lib/keychain.ts`);
-  each checks it against the item's shape and writes it through `security -i` on stdin, so no argv holds it; its one result is `{environment: "Keychain", exitCode, line}`, `line` reading `saved` or the refusal's first line with the value cut out.
+  each checks it against the item's shape and writes it through `security -i` on stdin, so no argv holds it; its one result is `{environment: "Keychain", exitCode, line}` (`"Private file"` on Linux), `line` reading `saved` or the refusal's first line with the value cut out.
   Only a stack that reads the live machine runs the sink; a fixture or test stack runs nothing and records exit 0 (`runSink`, `saveToKeychain`).
   The agent sign-in's account is refused with a 403 after the owner rung (`refuseAgent` in `api/hono/src/middlewares/dashboard.ts`), since it holds the owner rung, so only the owner's own click submits a value.
   The item turns `provided`, its answer `{at, choice: "provided", results: [{environment, exitCode, line?}]}` (`exitCode` null once stopped by a signal, 127 when `vercel` could not start), and its poster gets the `submit` verb with each environment's result and the `playground ask get --ack` that closes it, which `bun run ask stale` chases until it does.
@@ -485,6 +491,13 @@
   Its `scope`, `kind` and `key` name the proposal in the store's own patterns, none able to start as a flag; its `rev` (7 to 40 hex) is the proposal's head the poster read, so a proposal written since is refused with a 409 (`acceptSchema` in `api/hono/src/lib/dashboard/inbox.ts`); `why` says why to accept it.
   A set the owner reads as one change is one card: `more` lists 1 to 20 further proposals, each with its own `scope`, `kind`, `key` and `rev` by the same rules, accepted after the first in the order written, so a proposal that needs another lands after it.
   Its card reads `On Approve, the dashboard accepts the proposed <kind> <key> in <scope>, as it reads at <rev>.` and the why, or with `more` one numbered line a proposal, in order, and an Approve of `Accept the <kind> <key> and N more`; Edit is refused, so the words approved are the words posted.
+  While it is open it shows each proposal's change whole, read from the store by `GET /api/v1/ext/items/:scope/:kind/:key/change?rev=` (`proposalChange` in `packages/settings/src/items.ts`), never from the poster's words: each file that differs from the accepted copy, a new item's in full,
+  by its name, whether it is new or goes, runs, is a link or a picture, and its lines in the viewer's patch view (`accept-change.tsx`).
+  A character that hides or reorders text shows as its code, such as `[U+202E]`.
+  Approve is off, on the card and in `answerItem` (`acceptUnread`), while any proposal on it does not read whole, and the card says why: the proposal is no longer at `rev`, its files hold a change no commit has, either copy is or holds a git repository of its own,
+  a file is neither text nor a png, jpg, gif or webp picture that cannot run, or its text passes 200,000 characters, old and new together (`CHANGE_LIMIT`).
+  Its Approve sends `drawn`, the `base` of each change the card showed (git's mode and id of the accepted copy, or `none`), and `answerItem` refuses one whose accepted copy has moved since: the card says so in one sentence and reads its change again.
+  Split a change past the limit into smaller proposals before you post its card.
   Approve is claimed in `answerItem`'s one versioned write, so a double click runs once, then runs `ext accept <scope> <kind> <key> <rev> --reason "the owner approved it in the Inbox (#iN)"` for each proposal in order through `runCli()` (`api/hono/src/lib/store/extensions.ts`):
   one fixed argv a proposal (`acceptArgs`), no shell, no `PLAYGROUND_ROLE`, against the stack's data folder, a fixture stack's own.
   A list stops at its first failed accept and leaves the rest untried (`acceptAll`).
@@ -654,6 +667,7 @@
 
   `bun run ask example code|decision|delete|questions|slack|ui` prints each worked example as an item to fill in, the asks below and the delete and slack decisions above.
   `bun run ask new` prints a hint on stderr, and posts the item all the same, when an ask's text runs past 300 characters with no list, code block or attachment, an ask labels no options,
+  an ask's options name no recommended pick (no `options` label and not `deny` ends `(Recommended)`, or a `questions` entry has no `recommended`; an owner's-act card, whose every label starts `I `, and a card a gate reads word for word, whose row reads `Merge #<n> as shown`, `Merge <owner>/<repo>#<n> as shown` or `Ship everything now, skip the new-user check this once`, have none),
   a line of an ask's or a read-only update's text outside a code block names a PR (a number after a `#` or after `PR`), a tracker ID (`ABC-123`, never a version such as `GLM-4.7`) or a commit sha with no link on that line (an Inbox ref, `#iN`, needs none),
   or a code block other than a `diff`, `progress` or `ui` one in an ask's or a read-only update's text holds a line past `ASK_CODE_COLUMNS` (`shapeHints`).
   `bun run ask new`, `ask edit` and `ask row` refuse an ask's or a read-only update's `progress` block whose line holds other than 4 or 5 fields, a percent outside 0 to 100 or a state none of the four, naming the block, the line and its words, and post nothing (`progressRefusal` in `api/hono/src/lib/dashboard/ask-shape.ts`).
@@ -678,7 +692,7 @@
   - 🎯 It touches the export alone.
   ````
 
-  Options: `Port the fix to staging, then main`; Deny: `Keep it on dev`.
+  Options: `Port the fix to staging, then main (Recommended)`; Deny: `Keep it on dev`.
 
   ````markdown
   ```
@@ -698,7 +712,7 @@
   - ⏱️ It takes about 10 minutes.
   ````
 
-  Options: `Take the request and run the dry run`; Deny: `Turn the request down`.
+  Options: `Take the request and run the dry run (Recommended)`; Deny: `Turn the request down`.
 
   The UI change's before and after pictures join the ask as `attachments` (absolute paths on this Mac, each with its `label` and `group`, which `bun run ask new` copies in), and its card shows them under this text, which opens on its note:
 
@@ -712,7 +726,7 @@
   - 🎯 It touches the Inbox card alone.
   ````
 
-  Options: `Build the row as the after picture shows`; Deny: `Keep the card as it is`.
+  Options: `Build the row as the after picture shows (Recommended)`; Deny: `Keep the card as it is`.
 
   The multi-question ask leads with its text, then asks each question in turn, one pick per question:
 
@@ -723,7 +737,7 @@
   Where should the export fix land first?
   `Staging first` (recommended), `Straight to main`.
   When should it go out?
-  `Now`, `After the next ship`.
+  `Now`, `After the next ship` (recommended).
 
 - Threads group the owner's asks: a thread is one thing they asked about, followed up until it is done, and it is theirs, not a session's ([ADR 0013](../adr/0013-threads-are-the-owners-and-live-in-the-dashboards-database.md)).
   It is one table, `thread` (`packages/db/src/schema/thread.ts`), in the dashboard's local Postgres beside the transcripts: a transcript line joins a thread through `claude_entry.thread_id` and `thread_seq`, its place there, and an Inbox item through `inbox_item.thread_id`.

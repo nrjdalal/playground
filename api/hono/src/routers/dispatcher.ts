@@ -52,7 +52,7 @@ export const dispatcherRouter = new Hono<{ Variables: Session }>()
     describeRoute({
       tags: ["Dashboard"],
       description:
-        "Start the dispatcher: runs the CLI's dispatcher step, which writes its brief when missing and starts it with spawn.sh. Refused while a session holds the dispatcher's name. A fixture stack starts nothing: it brings its made-up dispatcher back, or makes one when it has none.",
+        "Start the dispatcher: runs the CLI's dispatcher step, which writes its brief when missing and starts it with spawn.sh. Refused while a session holds the dispatcher's name, or while the restore is bringing it back. A fixture stack starts nothing: it brings its made-up dispatcher back, or makes one when it has none.",
       responses: {
         200: {
           content: {
@@ -79,6 +79,7 @@ export const dispatcherRouter = new Hono<{ Variables: Session }>()
       if (started.status === "running") {
         throw new ApiError(409, "CONFLICT", `${started.name} is already running`)
       }
+      if (started.status === "restoring") throw new ApiError(409, "CONFLICT", started.detail)
       if (started.status === "refused") throw new ApiError(502, "ERROR", started.detail)
       throw new ApiError(500, "INTERNAL_SERVER_ERROR", started.detail)
     },

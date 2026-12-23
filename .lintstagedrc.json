@@ -1,4 +1,11 @@
 {
-  "*": ["oxfmt --no-error-on-unmatched-pattern", "oxlint --no-error-on-unmatched-pattern"],
-  "package.json": ["bun packages/scripts/src/deps-manager.ts"]
+  "!(package.json)": [
+    "bun fmt --no-script --no-error-on-unmatched-pattern",
+    "bun lint --no-script --threads=4 --no-error-on-unmatched-pattern"
+  ],
+  "package.json": [
+    "bun packages/scripts/src/deps-manager.ts",
+    "bun fmt --no-script --no-error-on-unmatched-pattern",
+    "bun lint --no-script --threads=4 --no-error-on-unmatched-pattern"
+  ]
 }

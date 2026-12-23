@@ -84,6 +84,7 @@ describe("defineSettings", () => {
       "localModels.minTps",
       "localModels.models",
       "localModels.peerModel",
+      "machine.role",
       "models.checker",
       "models.claude",
       "models.default",

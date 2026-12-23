@@ -1,5 +1,5 @@
 // playground ci-wait <pr> [--repo <owner/name>]: one wait on a PR's CI for every session, so none writes its own loop, which once read a required check GitHub had not yet created as done. It waits until each of pr:merge's REQUIRED_CHECKS whose workflow the repo has (active with its file on the PR's base, or a run at the head) exists at the PR's current head and has concluded, naming each check it skips (1 when the repo has none of them), then prints each conclusion and exits 0 when all passed, 1 when any did not, 1 at once on a PR GitHub reads as conflicting with its base (it starts no pull_request run on one), and 2 on a PR or repo GitHub does not know; it reads over REST every POLL_SECONDS (the github rule), waits out a rate limit's reset, and waits afresh on a head that moves.
-import { ghSkipped } from "../gh-read"
+import { GH_LONG_MS, ghCall } from "../gh-read"
 import { PASSED, REQUIRED_CHECKS, REQUIRED_WORKFLOWS } from "../pr-merge/gates"
 
 export const POLL_SECONDS = 300
@@ -15,12 +15,10 @@ export type CiWaitDeps = {
   sleep: (seconds: number) => Promise<void>
 }
 
-// gh on this machine, skipped while ghSkipped names why, so a waiter polls a broken gh no more than the gh sign-in probe does.
+// gh on this machine, skipped while the gh sign-in probe's result names why, so a waiter polls a broken gh no more than that probe does, and stopped at the long cap, since it reads pages.
 export const machineGh: CiWaitDeps["gh"] = (args) => {
-  const skipped = ghSkipped()
-  if (skipped) return { code: 1, stderr: skipped, stdout: "" }
-  const run = Bun.spawnSync(["gh", ...args], { stderr: "pipe", stdout: "pipe" })
-  return { code: run.exitCode, stderr: run.stderr.toString(), stdout: run.stdout.toString() }
+  const { code, stderr, stdout } = ghCall(args, { timeoutMs: GH_LONG_MS })
+  return { code, stderr, stdout: stdout.toString() }
 }
 
 type Run = { conclusion: string | null; id: number; name: string; status: string }

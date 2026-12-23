@@ -2,12 +2,12 @@
 # ci.sh <rev>: runs local CI's steps for a commit or tree of the current checkout on the runner host, so the suite takes no slot on the
 # caller's machine (dispatcher, 18 Oct). It uploads suite.sh and a `git archive` of
 # <rev>'s tree, never a token or a key, starts the run in a systemd user unit of its own and reads its lines every 20s, so a dropped ssh never
-# ends the run. Prints suite.sh's lines and exits as it does (0 green, 1 a step failed), or 255 when the box cannot be reached, so the
-# caller runs the suite on its own machine through run-slot instead. The host is RUNNER_HOST, else the address in
+# ends the run. Prints suite.sh's lines and exits as it does (0 green, 1 a step failed), or 255 when the box cannot be reached or a cpu
+# lease holds it, so the caller runs the suite on its own machine through run-slot instead. The host is RUNNER_HOST, else the address in
 # the data folder's ops/runner-host/ip, reached as this user with no root, its state under its own ~/$BOX_CI_DIR. A re-run of a Linux-only
 # test (below) runs in the current checkout, so <rev> is its HEAD.
 # The other modes: ci.sh web <rev> builds the web image there, ci.sh exec <dir> -- <command...> runs one command, ci.sh load reads the box's
-# load, and ci.sh cancel <run> stops a run by the id ci.sh printed on stderr as it started (all below).
+# load, ci.sh places its load and free places, and ci.sh cancel <run> stops a run by the id ci.sh printed on stderr as it started (all below).
 set -uo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -41,9 +41,21 @@ FLOOR_KB=$((15 * 1024 * 1024))
 BOX_CI_DIR=.cache/playground-ci
 SUITE_PEAK_KB=$((4608 * 1024))
 EXEC_PEAK_KB=$((2 * 1024 * 1024))
-# reach <peak KiB>: the box's home, where its state folder sits, and whether its free memory keeps the floor past the run's peak; 255 sends the run back to the caller's machine
+# reserved: whether an exclusive cpu lease holds the box's machine, by the same read as run-slot.sh's box_reserved, printing `<machine> <until> <holder>`; a table that does not read counts as no lease. The live ci.sh is a copy in the data folder, so it finds the lease CLI through the run-slot.sh link there
+reserved() {
+  local ops=$HERE/.. cli=../../packages/scripts/src/leases/cli.ts
+  [ -e "${HOST_DIR%/*}/leases.json" ] || return 1
+  [ -f "$ops/$cli" ] || ops=$(dirname "$(readlink -f "${HOST_DIR%/*}/run-slot.sh")")
+  "$(command -v bun || echo "$HOME/.bun/bin/bun")" --no-env-file "$ops/$cli" --file "${HOST_DIR%/*}/leases.json" holds cpu "$IP" < /dev/null
+}
+# reach <peak KiB> [<what a reserved box did not do>]: nothing on a box a lease holds, read before any ssh; else the box's home, where its state folder sits, and whether its free memory keeps the floor past the run's peak; 255 sends the run back to the caller's machine
 reach() {
-  local got kb
+  local got kb held machine until holder
+  if held=$(reserved); then
+    read -r machine until holder <<< "$held"
+    echo "ci.sh: $machine is reserved by $holder until $until, so ${2:-nothing ran there}" >&2
+    exit 255
+  fi
   got=$("${SSH[@]}" 'printf "%s\n" "$HOME"; sed -n "s/^MemAvailable: *\([0-9]*\) kB$/\1/p" /proc/meminfo' < /dev/null) || exit 255
   BOXHOME=$(printf '%s\n' "$got" | sed -n 1p)
   kb=$(printf '%s\n' "$got" | sed -n 2p)
@@ -130,6 +142,14 @@ if [ "${1:-}" = load ]; then
   exit 0
 fi
 
+# ci.sh places: `<load1> <cores> <free> <slots>`, the box's load, cores, free run places (slots no run holds, less the runs queued for one) and slot count, from one ssh call that changes no file, though each free slot's lock is held for a moment, so a run on the box can miss one 5 s turn, which run-slot.sh's look at the box for a waiting run reads (PG-4274); 255 with nothing printed when the box does not answer or answers something else
+if [ "${1:-}" = places ]; then
+  got=$("${SSH[@]}" "cd ~/$BOX_CI_DIR 2> /dev/null; read -r a _ < /proc/loadavg; s=\$(cat slots 2> /dev/null); case \$s in [1-9] | [1-9][0-9]) ;; *) s=2 ;; esac; f=0; for i in \$(seq \$s); do [ -e slot-\$i.lock ] && ! flock -n slot-\$i.lock true && continue; f=\$((f + 1)); done; f=\$((f - \$(ls queue 2> /dev/null | wc -l))); [ \$f -lt 0 ] && f=0; echo \"\$a \$(nproc) \$f \$s\"" < /dev/null) || exit 255
+  [[ "$got" =~ ^[0-9]+(\.[0-9]+)?\ [0-9]+\ [0-9]+\ [0-9]+$ ]] || exit 255
+  echo "$got"
+  exit 0
+fi
+
 # ci.sh cancel <run>: stops a run of yours, by the id ci.sh printed as it started it, queued or running, and prints the unit's state after
 if [ "${1:-}" = cancel ]; then
   [ $# -eq 2 ] && [[ "$2" =~ ^[0-9a-f]{12}-[0-9a-z]{6}$ ]] || { echo "usage: ci.sh cancel <run>, the id ci.sh printed as it started" >&2; exit 2; }
@@ -146,7 +166,7 @@ if [ "${1:-}" = web ]; then
   [ $# -eq 2 ] || { echo "usage: ci.sh web <rev>" >&2; exit 2; }
   TREE=$(git rev-parse --verify --quiet "$2^{tree}") || { echo "ci.sh: $2 is not a commit or tree here" >&2; exit 2; }
   new_run "$TREE"
-  reach "$SUITE_PEAK_KB"
+  reach "$SUITE_PEAK_KB" "nothing was built"
   upload . "$TREE"
   start web "$SUITE_PEAK_KB"
   POLL=${RUNNER_HOST_POLL:-10}

@@ -158,6 +158,8 @@ function readHeld(at, remote, timeout = 5000) {
 
 // packages/scripts/src/local-model/state.ts
 var PORTS = [8000, 8001];
+var TUNNEL_OFFSET = 1e4;
+var TUNNEL_PORTS = PORTS.map((port) => port + TUNNEL_OFFSET);
 
 // node_modules/.bun/zod@4.6.7/node_modules/zod/v4/core/util.js
 function getEnumValues(entries) {
@@ -5300,10 +5302,13 @@ var HARNESSES = [
 ];
 var readPin = (text) => {
   const words = text.trim().split(/\s+/);
-  const port = words.length === 3 && words[1] === "local" && /^\d+$/.test(words[2]) ? Number(words.pop()) : undefined;
-  const [harnessId, backend] = words.length === 1 ? ["claude-code", words[0]] : words;
-  if (words.length > 2)
-    return null;
+  const [harnessId, backend, last] = words.length === 1 ? ["claude-code", words[0]] : words;
+  let port;
+  if (last !== undefined) {
+    if (words.length > 3 || backend !== "local" || !/^\d+$/.test(last))
+      return null;
+    port = Number(last);
+  }
   const harness = HARNESSES.find((h) => h.id === harnessId);
   const found = harness?.backends.find((b) => b === backend);
   return harness && found ? { backend: found, harness: harness.id, ...port !== undefined && { port } } : null;
@@ -5325,7 +5330,7 @@ var ruleSettings = defineSettings({
   },
   "context.window": {
     default: 400000,
-    description: "The context window, in tokens, every session compacts itself in.",
+    description: "The context window, in tokens, a session compacts itself in by default; a start with --autocompact gives it its own.",
     schema: number2().int().positive()
   },
   "github.pollMinutes": {
@@ -5411,6 +5416,14 @@ async function input(name, kind, deadline = DEADLINE) {
     process.exit(0);
   console.error(`${name} hook: the call's input did not arrive by its deadline, about ${deadline / 1000} s, inside the runner's 15 s timeout, so the call is refused; report it to your lead.`);
   process.exit(2);
+}
+function unreadText(raw) {
+  let text = raw;
+  try {
+    const command = JSON.parse(raw)?.tool_input?.command;
+    text = typeof command === "string" ? command : "";
+  } catch {}
+  return text.replace(/["'\\]/g, "");
 }
 
 // scripts/hooks/role.ts
@@ -9838,7 +9851,7 @@ async function onGlm(raw, environment = process.env) {
   if (/(?:^|\/\/|\.)api\.z\.ai(?:[:/]|$)/.test(base))
     return true;
   const local = /^https?:\/\/(?:127\.0\.0\.1|localhost):(\d+)(?:\/|$)/.exec(base)?.[1];
-  if (local && [...PORTS, ...PORTS.map((port) => port + 1e4)].includes(Number(local)))
+  if (local && [...PORTS, ...TUNNEL_PORTS].includes(Number(local)))
     return true;
   const id = sessionOf(raw);
   if (typeof id !== "string")
@@ -10554,13 +10567,29 @@ var EDIT_TOOLS = {
   NotebookEdit: "notebook_path",
   Write: "file_path"
 };
-function fromCheckout(file) {
+function checkoutRoot(file) {
   for (let at = dirname2(file);; at = dirname2(at)) {
     if (existsSync2(join5(at, ".git")))
-      return relative(at, file);
+      return at;
     if (dirname2(at) === at)
       return;
   }
+}
+function bundledRefusal(what, root, path) {
+  const folder = join5(root, "scripts/hooks/bundled");
+  if (!existsSync2(folder))
+    return;
+  let carriers;
+  try {
+    carriers = readdirSync2(folder).filter((name) => readFileSync4(join5(folder, name), "utf8").includes(`
+// ${path}
+`)).sort();
+  } catch {
+    return unread(what, "the hook bundles in scripts/hooks/bundled");
+  }
+  if (carriers.length === 0)
+    return;
+  return `no-glm-heavy-path hook refuses this ${what}: it touches ${path}, which ${carriers.join(", ")} carries, and this session runs on GLM, which may not commit the rebuilt bundle. Put the new code in a module no hook imports, and run bun packages/scripts/src/hooks-bundle.ts --check before the commit, or report to your lead.`;
 }
 var READ_TOOLS = { Glob: "path", Grep: "path", Read: "file_path" };
 var READS_NOTHING = new Set(["date", "echo", "printf", "pwd", "true"]);
@@ -10844,8 +10873,10 @@ var DB_CLIENTS = new Set([
   "psql",
   "redis-cli"
 ]);
+var CLIENT_NAMES = [...DB_CLIENTS, "pg_\\w+"].join("|");
+var DB_CALL = new RegExp(`\\b(?:${CLIENT_NAMES})\\b`, "i");
 var dbClient = (name) => DB_CLIENTS.has(name) || /^pg_\w+$/.test(name);
-var RUNNER_CALL = new RegExp(`\\b(?:${["bash", "bun", "bunx", "cd", "deno", "node", "npm", "npx", "pnpm", "pushd", "sh", "tsx", "yarn", "zsh", ...DB_CLIENTS, "pg_\\w+"].join("|")})\\b|/`, "i");
+var RUNNER_CALL = new RegExp(`\\b(?:${["bash", "bun", "bunx", "cd", "deno", "node", "npm", "npx", "pnpm", "pushd", "sh", "tsx", "yarn", "zsh", CLIENT_NAMES].join("|")})\\b|/`, "i");
 var pgClient = (name) => name === "pgbench" || name === "pgcli" || name === "psql" || name.startsWith("pg_");
 var mysqlClient = (name) => name === "mycli" || name === "mysql" || name === "mysqldump";
 var mongoClient = (name) => name === "mongo" || name === "mongosh";
@@ -11170,8 +11201,12 @@ async function inspect(raw, environment, load5, limit) {
   if (typeof tool === "string" && tool in EDIT_TOOLS) {
     const given = toolInput?.[EDIT_TOOLS[tool]];
     const file = typeof given !== "string" || given === "" ? undefined : isAbsolute3(given) ? given : directory && resolve3(directory, given);
-    const path = file ? fromCheckout(file) : undefined;
-    return path && heavy(path) ? refuse(`${tool} call`, [path]) : undefined;
+    const top = file && checkoutRoot(file);
+    if (!top)
+      return;
+    const path = relative(top, file);
+    const what = `${tool} call`;
+    return heavy(path) ? refuse(what, [path]) : bundledRefusal(what, top, path);
   }
   if (typeof tool === "string" && tool in READ_TOOLS) {
     const orgs = await guardedOf(environment);
@@ -11245,9 +11280,10 @@ async function check(raw, environment = process.env, load5 = currentLoad5()) {
   try {
     return await withLiveBudget(() => inspect(raw, environment, load5, limit));
   } catch (error) {
-    if (!mayRefuse(raw, load5, limit))
+    const text = unreadText(raw);
+    if (!mayRefuse(raw, load5, limit) && !mayRefuse(text, load5, limit) && !DB_CALL.test(text))
       return;
-    return `no-glm-heavy-path hook could not read this call (${error}), which reads as a git commit or push, an org tool, or an install or clone on a busy machine, from a GLM session, so it refuses it, as the glm rule (playground rules glm) asks of an org tool it cannot read. Run it as one plain command, or report to your lead.`;
+    return `no-glm-heavy-path hook could not read this call (${error}), which reads as a git commit or push, an org tool, a database client, or an install or clone on a busy machine, from a GLM session, so it refuses it, as the glm rule (playground rules glm) asks of an org tool it cannot read. Run it as one plain command, or report to your lead.`;
   }
 }
 async function refusal(raw, environment = process.env, load5 = currentLoad5()) {

@@ -127,7 +127,7 @@ test("a missing, passing or stale result leaves the read to gh", () => {
   expect(existsSync(called)).toBe(true)
 })
 
-// the nightly clean stalls ops-tick 5 to 10 minutes, so a failed result counts as down for 15 (#3777)
+// a failed result counts as down for 15 minutes (#3777)
 const agedDown = (minutes: number) => {
   const path = join(dir, "aged.json")
   const now = Date.now()
@@ -169,7 +169,8 @@ test("every recurring gh caller checks the probe's result before gh", () => {
     ["extensions/core/skills/code-review-loop/scripts/state.ts", "ghDown()", "Bun.spawnSync(args"],
     ["packages/scripts/src/ops-changelog/cli.ts", "ghDown(", "return sync(ctx)"],
     ["packages/scripts/src/ops-sweep/cli.ts", "ghSkipped()", "Bun.spawn("],
-    ["packages/scripts/src/playground/ci-wait.ts", "ghSkipped()", 'Bun.spawnSync(["gh"'],
+    ["packages/scripts/src/gh-read.ts", "const down = ghDown()", 'Bun.spawnSync(["gh"'],
+    ["packages/scripts/src/playground/ci-wait.ts", "ghCall }", "ghCall(args"],
     ["packages/scripts/src/pr-merge/merge.ts", "ghSkipped()", 'Bun.spawn(["gh"'],
     ["scripts/ops/optimizer/idle_sessions.ts", "ghDown()", 'Bun.spawn(["gh"'],
     ["scripts/ops/unstick/run.py", "gh_down()", '["gh", "pr", "list"'],

@@ -15,7 +15,7 @@ import {
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { basename, dirname, join } from "node:path"
 
 import { hasManagerRole, ROSTER_KINDS } from "../../../../packages/config/src/kinds"
 import {
@@ -664,6 +664,91 @@ describe("the tripwire", () => {
     for (const path of [pad, outside]) expect(existsSync(path)).toBe(true)
   })
 
+  test("a skill snapshot moves whole with the snapshot option and comes back; without it, or for any other path in the data folder, it is refused", () => {
+    const roots = machine()
+    const data = join(roots.home, ".playground")
+    const id = "0123456789abcdef"
+    const set = join(data, "orgs", "home")
+    const skill = file(join(set, id, "skills", "pr", "SKILL.md"))
+    const snapshot = { reason: "test", session: id, snapshot: true as const }
+    expect(quarantine(join(set, id), opts, roots, { now: NOW })).toMatchObject({
+      kind: "protected",
+    })
+    const other = join(roots.home, "other", ".playground", "orgs", "home", id)
+    file(join(other, "SKILL.md"))
+    const linked = "fedcba9876543210"
+    symlinkSync(join(set, id), join(set, linked))
+    symlinkSync(set, join(data, "orgs", "linked"))
+    symlinkSync(join(other, ".."), join(data, "orgs", "elsewhere"))
+    file(join(set, "00000000000000000", "SKILL.md"))
+    file(join(set, "0123456789ABCDEF", "SKILL.md"))
+    file(join(set, "notes", "SKILL.md"))
+    file(join(set, "aaaaaaaaaaaaaaaa"))
+    file(join(data, "orgs", ".claude-plugin", "marketplace.json"))
+    file(join(data, "orgs", id, "SKILL.md"))
+    file(join(data, "ops", "home", id, "SKILL.md"))
+    for (const path of [
+      join(set, "00000000000000000"),
+      join(set, "0123456789ABCDEF"),
+      join(set, "notes"),
+      join(set, "aaaaaaaaaaaaaaaa"),
+      join(set, linked),
+      join(data, "orgs", "linked", id),
+      join(data, "orgs", "elsewhere", id),
+      join(set, id, "skills"),
+      `${set}/${id}/..`,
+      `${set}/${id}/../../../ops`,
+      set,
+      join(data, "orgs"),
+      join(data, "orgs", ".claude-plugin"),
+      join(data, "orgs", id),
+      join(data, "ops", "home", id),
+    ])
+      expect({ got: quarantine(path, snapshot, roots, { now: NOW }), path }).toMatchObject({
+        got: { kind: "protected" },
+        path,
+      })
+    expect(existsSync(join(other, "SKILL.md"))).toBe(true)
+    const moved = quarantine(join(set, id), snapshot, roots, { now: NOW }) as Quarantined
+    expect(existsSync(join(set, id))).toBe(false)
+    expect(listTrash(roots.trash)).toMatchObject([{ id: moved.id, snapshot: true }])
+    expect(restore(moved.id, roots)).toEqual({ path: join(set, id) })
+    expect(existsSync(skill)).toBe(true)
+  })
+
+  test("a skill snapshot under a symlink in orgs/'s own place is refused, and what the link leads to stays", () => {
+    const roots = machine()
+    const id = "0123456789abcdef"
+    const outside = join(roots.home, "outside")
+    const skill = file(join(outside, "home", id, "SKILL.md"))
+    symlinkSync(outside, join(roots.home, ".playground", "orgs"))
+    const path = join(roots.home, ".playground", "orgs", "home", id)
+    expect(
+      quarantine(path, { reason: "test", session: id, snapshot: true }, roots, { now: NOW }),
+    ).toMatchObject({ kind: "protected" })
+    expect(existsSync(skill)).toBe(true)
+  })
+
+  test("a skill snapshot does not come back through a symlink in its set's place", () => {
+    const roots = machine()
+    const set = join(roots.home, ".playground", "orgs", "home")
+    const id = "0123456789abcdef"
+    file(join(set, id, "SKILL.md"))
+    const moved = quarantine(
+      join(set, id),
+      { reason: "test", session: id, snapshot: true },
+      roots,
+      {
+        now: NOW,
+      },
+    ) as Quarantined
+    rmSync(set, { recursive: true })
+    mkdirSync(join(roots.home, "outside"))
+    symlinkSync(join(roots.home, "outside"), set)
+    expect(restore(moved.id, roots)).toHaveProperty("refused")
+    expect(readdirSync(join(roots.home, "outside"))).toEqual([])
+  })
+
   test("refuses a path of more than 2 GB", () => {
     const roots = machine()
     const path = file(join(roots.home, "huge.bin"), "")
@@ -971,15 +1056,19 @@ describe.each(Object.entries(CARVE_OUTS))("the %s carve-out", (name, carve) => {
   test("lets its own entry through and refuses its parent, a sibling and an entry over its cap", () => {
     const roots = machine()
     const folder = join(roots.home, carve.home ? "" : ".playground", carve.folder)
-    // a named carve-out's own entry is the file its pattern takes: a Playground plist or unit, or a kept page
+    // a named carve-out's own entry is the file its pattern takes: a Playground plist or unit, a kept page or a WhatsApp file
     const named = (stem: string) =>
-      [`com.playground.${stem}.plist`, `com.playground.${stem}.service`, `${stem}.html`].find((n) =>
-        carve.name!.test(n),
-      )!
+      [
+        `com.playground.${stem}.plist`,
+        `com.playground.${stem}.service`,
+        `${stem}.html`,
+        `2026-11-11T19-00-00-000Z-0a1b2c3d.${stem}`,
+      ].find((n) => carve.name!.test(n))!
     const own = file(join(folder, carve.name ? named("own") : "own"))
     const sibling = file(join(folder, "..", "sibling-of-carve-out", "own"))
     const over = join(folder, carve.name ? named("over") : "over")
-    if (carve.name) file(over, "x".repeat(carve.bytes + 1))
+    // sparse, since a carve-out's cap can be 2 GB
+    if (carve.name) truncateSync(file(over), carve.bytes + 1)
     else file(join(over, "big"), "x".repeat(Math.min(carve.bytes + 1, 4096)))
     if (!carve.name && carve.bytes >= 4096)
       for (let i = 0; i <= carve.files; i++) file(join(over, `f${i}`))
@@ -1004,9 +1093,12 @@ describe.each(Object.entries(CARVE_OUTS))("the %s carve-out", (name, carve) => {
       const folder = join(roots.home, carve.home ? "" : ".playground", carve.folder)
       const into = join(roots.home, target)
       const entry = carve.name
-        ? [`com.playground.x.plist`, `com.playground.x.service`, `notes.html`].find((n) =>
-            carve.name!.test(n),
-          )!
+        ? [
+            `com.playground.x.plist`,
+            `com.playground.x.service`,
+            `notes.html`,
+            `2026-11-11T19-00-00-000Z-0a1b2c3d.ogg`,
+          ].find((n) => carve.name!.test(n))!
         : "notes"
       const kept = file(join(into, entry), "secret")
       mkdirSync(dirname(folder), { recursive: true })
@@ -2442,6 +2534,29 @@ test("the page carve-out moves only a plain HTML, caption or PDF directly in pre
   expect(readFileSync(html, "utf8")).toBe("page")
   expect(readFileSync(caption, "utf8")).toBe("caption")
   expect(readFileSync(pdf, "utf8")).toBe("pdf")
+})
+
+test("the wa-media carve-out moves only a file ops-wa named, directly in wa/media, and restore puts it back", () => {
+  const roots = machine()
+  const media = join(roots.home, ".playground", "wa", "media")
+  const named = { ...opts, carveOut: "wa-media" }
+  const note = file(join(media, "2026-11-11T19-00-00-000Z-0a1b2c3d.ogg"), "note")
+  const wav = file(join(media, "2026-11-11T19-00-00-000Z-0a1b2c3d.ogg.wav"), "wav")
+  const other = file(join(media, "plan.pdf"), "pdf")
+  const outbox = file(join(media, "..", "outbox", "2026-11-11T19-00-00-000Z-0a1b2c3d.pdf"))
+  const deeper = file(join(media, "sub", "2026-11-11T19-00-00-000Z-0a1b2c3d.pdf"))
+  const link = join(media, "2026-11-11T19-00-00-000Z-0a1b2c3e.pdf")
+  symlinkSync(other, link)
+  for (const path of [note, wav])
+    expect(quarantine(path, opts, roots, { now: NOW })).toMatchObject({ kind: "protected" })
+  for (const path of [other, outbox, deeper, link, join(media, "sub")])
+    expect(quarantine(path, named, roots, { now: NOW })).toMatchObject({ kind: "protected" })
+  for (const path of [note, wav])
+    expect(quarantine(path, named, roots, { now: NOW })).toMatchObject({ files: 1 })
+  expect(readdirSync(media).sort()).toEqual([basename(link), "plan.pdf", "sub"])
+  for (const entry of listTrash(roots.trash))
+    expect(restore(entry.id, roots)).toEqual({ path: entry.path })
+  expect(readFileSync(note, "utf8")).toBe("note")
 })
 
 // #2191: playground page --remove asks how many moves a session has left before it moves a page's first file, so the per-minute cap never stops a page partway.

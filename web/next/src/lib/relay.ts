@@ -10,17 +10,17 @@ export const RELAY_STATUS_MS = 15_000
 
 // Pure: the one line the hosted dashboard shows while the Mac is offline.
 export const offlineLine = (since: string | null): string =>
-  since ? `Your Mac is offline since ${fullTime(since)}` : "Your Mac is offline"
+  since ? `Your computer is offline since ${fullTime(since)}` : "Your computer is offline"
 
 // Pure: where the dashboard's reads go: on the hosted build through the relay to the owner's Mac, at the relay's prefix plus their own path; the API's own routes, the session read among them, stay on base.
 export const relayedBase = (base: string, hosted: boolean): string =>
   hosted ? `${base}${RELAY_PREFIX}` : base
 
 // The one line the hosted dashboard shows where a composer or a write button would be, and the reason on a message it drops, in a browser that keeps no paired key.
-export const READ_ONLY_LINE = "Read-only on Yard: send from your Mac"
+export const READ_ONLY_LINE = "Read-only on Yard: send from your computer"
 
 // What a paired hosted page shows on an Inbox card or a session's prompt whose answer the relay does not carry, in the Mac's own words for its refusal.
-export const ON_THE_MAC_LINE = "Answer it on the Mac"
+export const ON_THE_MAC_LINE = "Answer it on your computer"
 
 export type YardWrites = { answers: (card: AnswerCard) => boolean; send: boolean }
 
@@ -69,7 +69,7 @@ export function gateView({
 }): GateView {
   if (data?.online) return "dashboard"
   if ((!data && !error) || readAt < visibleAt) return "wait"
-  return { line: data ? offlineLine(data.since) : "Your Mac cannot be reached" }
+  return { line: data ? offlineLine(data.since) : "Your computer cannot be reached" }
 }
 
 type VisibleDocument = Pick<

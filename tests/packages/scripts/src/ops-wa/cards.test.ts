@@ -1,8 +1,6 @@
 import { describe, expect, test } from "bun:test"
-import { mkdtempSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
 
+import { shownWords } from "../../../../../api/hono/src/lib/dashboard/approved-words"
 import {
   answerOf,
   type Card,
@@ -20,8 +18,7 @@ import {
   yesNoOf,
   waits,
 } from "../../../../../packages/scripts/src/ops-wa/cards"
-import { reposOf } from "../../../../../packages/scripts/src/trace-count/kinds"
-import { originCheckout } from "../../../../machine"
+import { stubRepos } from "../../../../machine"
 
 // A made-up list for no-public-leak: none of its words is a real person, handle, company, channel or ticket key.
 const LIST = {
@@ -31,11 +28,7 @@ const LIST = {
   names: ["Quillon Barr"],
   slackIds: ["C0FAKE0001"],
 }
-// A stub origin list, the same on every machine, so the terms row names a made-up repo, not the running checkout's, which a clone with none lacks.
-const REPOS = reposOf(
-  { schemaVersion: 1, values: {} },
-  originCheckout(mkdtempSync(join(tmpdir(), "pg-2616-origin")), "example-owner/example-repo"),
-)
+const REPOS = stubRepos()
 
 const TERMS = termsOf(LIST, REPOS)
 
@@ -62,6 +55,7 @@ describe("which cards go to WhatsApp", () => {
 
   // door 2: an allowlist, so every other kind stays in the Inbox whatever its words
   test.each([
+    ["an accept decision", { preview: { scope: "factory", type: "accept", why: "scored 5" } }],
     ["a delete decision", { preview: { type: "delete", what: "/tmp/x", why: "old" } }],
     ["a secret ask", { preview: { key: "FAKE_KEY", type: "secret" } }],
     ["a reveal card", { preview: { type: "reveal", why: "to read it" } }],
@@ -205,14 +199,15 @@ describe("a card as WhatsApp shows it", () => {
   })
 
   test("an update asks nothing and has no rows", () => {
-    const card = cardOf(
-      ask({ kind: "update", title: "#1828 merged" }, { text: "CI is green", type: undefined }),
-      TERMS,
+    const update = ask(
+      { kind: "update", title: "#1828 merged" },
+      { text: "CI is green", type: undefined },
     )
-    expect(card).toEqual({
+    expect(cardOf(update, TERMS)).toEqual({
       poll: undefined,
       replies: "#i12 is an update: it asks nothing.",
       rows: [],
+      shown: shownWords(update),
       text: "#1828 merged\nCI is green\n#i12 is an update: it asks nothing.",
     })
   })
@@ -248,37 +243,46 @@ describe("a card as WhatsApp shows it", () => {
     expect(pollOf(3, "x", [row("same"), row("same")])!.values).toEqual(["1. same", "2. same"])
   })
 
-  test("the waiting part names each kept card by its title alone, in the owner's casing, with no emoji (PG-3888)", () => {
-    const titled = (...titles: string[]) => titles.map((title) => ({ title }))
+  test("the waiting part names each kept card by its #iN and its title, in the owner's casing, with no emoji (PG-3888)", () => {
+    const titled = (...titles: string[]) => titles.map((title, i) => ({ ref: 12 + i, title }))
     expect(waitingLine(titled("Add the second number", "Merge #12?"), TERMS)).toBe(
-      "2 in the Inbox: add the second number, merge #12?",
+      "2 in the Inbox: #i12 add the second number, #i13 merge #12?",
     )
     expect(waitingLine([], TERMS)).toBe("")
   })
 
   test("past 5 cards it names 5, then counts the rest", () => {
-    const seven = Array.from({ length: 7 }, (_, i) => ({ title: `Card ${i + 1}` }))
+    const seven = Array.from({ length: 7 }, (_, i) => ({ ref: 20 + i, title: `Card ${i + 1}` }))
     expect(waitingLine(seven, TERMS)).toBe(
-      "7 in the Inbox: card 1, card 2, card 3, card 4, card 5, +2",
+      "7 in the Inbox: #i20 card 1, #i21 card 2, #i22 card 3, #i23 card 4, #i24 card 5, +2",
     )
   })
 
-  test("a title's token or hide term reads [hidden], and a title holding a kept-back term shows only in the count", () => {
+  test("a title's token or hide term reads [hidden], and a title holding a kept-back term shows only in the count, with no #iN", () => {
     const line = waitingLine(
       [
-        { title: `Rotate ghp_${"a".repeat(36)}` },
-        { title: "Ask Quillon Barr" },
-        { title: "Acmeworks renewal" },
+        { ref: 30, title: `Rotate ghp_${"a".repeat(36)}` },
+        { ref: 31, title: "Ask Quillon Barr" },
+        { ref: 32, title: "Acmeworks renewal" },
       ],
       TERMS,
     )
-    expect(line).toBe("3 in the Inbox: rotate [hidden], ask [hidden], +1")
+    expect(line).toBe("3 in the Inbox: #i30 rotate [hidden], #i31 ask [hidden], +1")
     expect(line).not.toContain("Acmeworks")
-    expect(waitingLine([{ title: "Acmeworks renewal" }], TERMS)).toBe("1 in the Inbox")
+    expect(line).not.toContain("#i32")
+    expect(waitingLine([{ ref: 32, title: "Acmeworks renewal" }], TERMS)).toBe("1 in the Inbox")
   })
 
   test("while the terms cannot be read, the count alone goes", () => {
-    expect(waitingLine([{ title: "a" }, { title: "b" }], undefined)).toBe("2 in the Inbox")
+    expect(
+      waitingLine(
+        [
+          { ref: 1, title: "a" },
+          { ref: 2, title: "b" },
+        ],
+        undefined,
+      ),
+    ).toBe("2 in the Inbox")
   })
 })
 
@@ -374,10 +378,6 @@ describe("reading a reply", () => {
     expect(answerOf(letters, 1)).toEqual({ action: "approve", option: 1 })
     expect(answerOf(letters, 2)).toEqual({ action: "deny" })
   })
-})
-
-test("the repo list its origin rows read names the stub repo, so a clone with no origin still checks them", () => {
-  expect(REPOS.public).toEqual(["example-owner/example-repo"])
 })
 
 describe("a multiSelect ask on WhatsApp (PG-3177)", () => {

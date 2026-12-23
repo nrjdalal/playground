@@ -39,8 +39,10 @@ describe("the hosted dashboard writes only what a paired key signs", () => {
 
   // a browser can keep a key the Mac never approved or has revoked, so its reopened page must say why its first write went nowhere
   test("a key the Mac has not paired fails its first write in the Mac's own words, in the message's bubble and on the card", async () => {
-    const refusal = "This browser's key is not paired with this Mac"
-    expect(await Bun.file("api/hono/src/lib/relay/mac.ts").text()).toContain(`refuse("${refusal}")`)
+    const refusal = `This browser's key is not paired with this ${process.platform === "darwin" ? "Mac" : "computer"}`
+    expect(await Bun.file("api/hono/src/lib/relay/mac.ts").text()).toContain(
+      "refuse(`This browser's key is not paired with this ${COMPUTER}`)",
+    )
     const message = { attempts: 0, code: null, id: "m1", unreached: 0 }
     expect(onRefusal(message, { code: "FORBIDDEN", message: refusal }, "Alpha", 0)).toEqual({
       code: "FORBIDDEN",
@@ -62,7 +64,7 @@ describe("the hosted dashboard writes only what a paired key signs", () => {
       "{!config.hosted && (\n                    <>\n                      <input {...attachments.pickerProps} />",
     )
     expect(source).toContain("{!config.hosted && <SettingPicker label={label} worker={worker} />}")
-    expect(READ_ONLY_LINE).toBe("Read-only on Yard: send from your Mac")
+    expect(READ_ONLY_LINE).toBe("Read-only on Yard: send from your computer")
   })
 
   test("the outbox sends only once the page has read that this browser keeps a paired key", async () => {
@@ -81,7 +83,7 @@ describe("the hosted dashboard writes only what a paired key signs", () => {
     )
     expect(source).toContain("!folded && answers && (noted || !config.hosted) ? (")
     expect(source).toMatch(
-      /answerItem\(\s+item,\s+action,\s+text,\s+note\.trim\(\) \|\| undefined,\s+option,\s+options,\s+carries \? questionComments\(comments\) : undefined,\s+\)/,
+      /answerItem\(\s+item,\s+action,\s+text,\s+note\.trim\(\) \|\| undefined,\s+option,\s+options,\s+carries \? questionComments\(comments\) : undefined,\s+action === "approve" && changes\.length > 0\s+\? changes\.map\(\(read\) => read\.data\?\.base \?\? ""\)\s+: undefined,\s+\)/,
     )
   })
 
@@ -104,7 +106,7 @@ describe("the hosted dashboard writes only what a paired key signs", () => {
   test("every other write button on the dashboard stands down on the hosted build", async () => {
     const writes: [string, string][] = [
       ["app-sidebar.tsx", "i === 0 && !muted && !config.hosted ? ("],
-      ["app-sidebar.tsx", "!message || config.hosted) return null"],
+      ["app-sidebar.tsx", "!hover || config.hosted) return null"],
       ["app-sidebar.tsx", "menu={\n          !config.hosted && (\n            <ContextMenuItem"],
       ["app-sidebar.tsx", ") : muted || config.hosted ? ("],
       ["app-sidebar.tsx", "{!config.hosted && (\n                <DropdownMenu>"],
