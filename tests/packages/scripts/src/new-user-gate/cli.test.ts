@@ -39,13 +39,16 @@ import {
   hostPorts,
   hostTools,
   INSTALL_LIMIT_S,
+  firstUsage,
   followsReading,
+  gated,
   installReading,
   installSpawn,
   installEnv,
   judgeStep,
   leftForYou,
   LOAD_EXIT,
+  LOCK_EXIT,
   makeBox,
   overLine,
   ownDatabaseVerdict,
@@ -58,9 +61,12 @@ import {
   roomReadings,
   scriptsGroup,
   scriptsReading,
+  slotArgv,
+  slotRefusal,
   seedArgv,
   shotAfter,
   spawnOrFault,
+  startCopy,
   startJob,
   STEP_COUNT,
   type Step,
@@ -846,7 +852,7 @@ describe("a run whose machine stays over the load line", () => {
     expect(said.at(-1)).toBe(`New-user gate at ${SHA}: INCONCLUSIVE`)
     expect(posted).toHaveLength(1)
     expect(posted[0]).toMatch(
-      /^## NewUserGate · INCONCLUSIVE at a11fb88 · load 99\.00 is still over the refuse line 12\.5 after 0s, so no box ran; run it again once the load falls$/,
+      /^## NewUserGate · INCONCLUSIVE at a11fb88 · load 99\.00 is still over the refuse line 12\.5, so no box ran; run it again once the load falls$/,
     )
     expect(verdictOf(posted[0]!)).toMatchObject({ gate: "new-user", pass: false })
   })
@@ -941,6 +947,131 @@ describe("a run whose machine stays over the load line", () => {
     const passed: Step[] = [{ detail: "", name: "step", ok: true }]
     expect(boxExit(passed, false)).toBe(0)
     expect(boxExit(passed, true)).toBe(1)
+  })
+
+  // A gate held its run slot through a 600s wait and then made no box (#4264).
+  describe("the run slot", () => {
+    // taken is whether another gate run holds the lock at each ask for it from inside a slot
+    const gate = async (held: boolean, queued: boolean, load: () => number, taken = [false]) => {
+      const did: string[] = []
+      const said = await ended(
+        async () => null,
+        () =>
+          gated({
+            box: async () => {
+              did.push(`box, ${held ? "in a slot" : "in no slot"}`)
+              return 0
+            },
+            held,
+            lock: (body, inSlot) => {
+              did.push(inSlot ? "lock asked once" : "lock waited for")
+              return inSlot && taken[0] ? Promise.resolve(LOCK_EXIT) : body()
+            },
+            post: (line) => void did.push(line),
+            queue: queued
+              ? async () => {
+                  did.push("queue")
+                  return taken.shift() ? LOCK_EXIT : 0
+                }
+              : null,
+            read: () => {
+              did.push(`load read, ${held ? "in a slot" : "in no slot"}`)
+              return { cores: 10, load: load() }
+            },
+            sha: SHA,
+            waitMs: 5_000,
+          }),
+      )
+      return { code: said.code, did }
+    }
+
+    test("a run waits for another gate's lock and for the load with no slot held, and takes its slot after both", async () => {
+      const left = [99, 99, 0]
+      const { code, did } = await gate(false, true, () => left.shift() ?? 0)
+      expect(did).toEqual(["lock waited for", ...Array(3).fill("load read, in no slot"), "queue"])
+      expect(code).toBe(0)
+    })
+
+    test("a run another gate beat to the lock leaves its slot, and waits for that lock outside again", async () => {
+      const { code, did } = await gate(false, true, () => 0, [true, false])
+      const round = ["lock waited for", "load read, in no slot", "queue"]
+      expect(did).toEqual([...round, ...round])
+      expect(code).toBe(0)
+      expect(await gate(true, false, () => 0, [true])).toEqual({
+        code: LOCK_EXIT,
+        did: ["lock asked once"],
+      })
+    })
+
+    test("the copy a run starts in a slot reads the load once, whichever way it goes on", async () => {
+      expect(await gate(true, false, () => 10)).toEqual({
+        code: 0,
+        did: ["lock asked once", "load read, in a slot", "box, in a slot"],
+      })
+      const { code, did } = await gate(true, false, () => 99)
+      expect(did.slice(0, 2)).toEqual(["lock asked once", "load read, in a slot"])
+      expect(did).toHaveLength(3)
+      expect(did[2]).toContain("INCONCLUSIVE at a11fb88 · load 99.00 is still over the refuse line")
+      expect(code).toBe(LOAD_EXIT)
+    })
+
+    test("a load that never falls ends the run with exit 3 before it asks for a slot", async () => {
+      const { code, did } = await gate(false, true, () => 99)
+      expect(code).toBe(LOAD_EXIT)
+      expect(did).not.toContain("queue")
+      expect(did.at(-1)).toContain("## NewUserGate · INCONCLUSIVE at a11fb88")
+    }, 15_000)
+
+    const HELD = { RUN_SLOT_HELD: "/ops/run-slot-1 4242" }
+
+    // A session that read an old brief starts the gate inside run-slot, so the refusal gives the command that waits outside one.
+    test("a run started inside run-slot is refused before it reads the load, naming the command to run", () => {
+      const cli = join(import.meta.dir, "../../../../../packages/scripts/src/new-user-gate/cli.ts")
+      const started = Bun.spawnSync(["bun", cli, SHA, "--pr", "7"], {
+        env: { ...process.env, ...HELD },
+      })
+      expect(started.exitCode).toBe(2)
+      expect(started.stdout.toString()).toBe("")
+      expect(started.stderr.toString()).toBe(
+        `gate: a run started inside run-slot is refused, since its waits would hold that slot; run \`bun run gate:new-user ${SHA} --pr 7 --slot <your name>\` outside run-slot, which takes a slot once its waits end\n`,
+      )
+      expect(slotRefusal(HELD, [SHA, "--slot", "ops-ship"])).toContain(
+        `\`bun run gate:new-user ${SHA} --slot ops-ship\``,
+      )
+    })
+
+    test("the copy a run starts through run-slot is not refused, nor is a run outside one", () => {
+      const argv = slotArgv("/ops/run-slot.sh", "ops-ship", [SHA, "--slot", "ops-ship"])
+      const [name, value] = argv[argv.indexOf("env") + 1]!.split("=")
+      expect(slotRefusal({ ...HELD, [name!]: value }, [SHA])).toBeNull()
+      expect(slotRefusal({}, [SHA])).toBeNull()
+    })
+
+    test("a copy that ends leaves its run's own stop as it was, and one that cannot start is a fault", async () => {
+      const faults: string[] = []
+      const stops = () => ["SIGINT", "SIGTERM"].map((signal) => process.listenerCount(signal))
+      const before = stops()
+      const copy = startCopy(["sh", "-c", `exit ${LOCK_EXIT}`], (why) => void faults.push(why))
+      expect(stops()).toEqual(before.map((n) => n + 1))
+      expect(await copy).toBe(LOCK_EXIT)
+      expect(stops()).toEqual(before)
+      expect(faults).toEqual([])
+      expect(await startCopy(["/no/run-slot.sh"], (why) => void faults.push(why))).toBe(1)
+      expect(faults[0]).toStartWith("gate environment fault: could not start /no/run-slot.sh in ")
+      expect(stops()).toEqual(before)
+    })
+
+    test("run-slot starts the same run again, under the name --slot gave and without it", () => {
+      const argv = slotArgv("/ops/run-slot.sh", "ops-ship", [
+        SHA,
+        "--slot",
+        "ops-ship",
+        "--pr",
+        "7",
+      ])
+      expect(argv.slice(0, 3)).toEqual(["/ops/run-slot.sh", "ops-ship", "--"])
+      expect(argv.slice(-4)).toEqual(["gate:new-user", SHA, "--pr", "7"])
+    })
   })
 
   test("a load that does not read stops the run, since it is never 0", async () => {
@@ -1210,6 +1341,24 @@ describe("what each step reads", () => {
     })
   })
 
+  test("no usage reading from the install's own job stops step 5 before it acts, so it reads FAIL at any load", async () => {
+    let acted = false
+    const steps: Step[] = []
+    const proof: Proof<string | null> = {
+      act: () => {
+        acted = true
+      },
+      after: () => null,
+      before: () => firstUsage(null),
+      change: () => null,
+    }
+    const busy = () => "load 99.00 is over the refuse line 12.5"
+    await judgeStep(steps, "Usage shows", proof, { busy, log: "/no/capacity.jsonl", since: "" })
+    expect(acted).toBe(false)
+    expect(report(steps)).toStartWith("FAIL 1. Usage shows: no usage reading")
+    expect(firstUsage("week 90% left")).toBe("week 90% left")
+  })
+
   test("the supervisor's log gives the last head main moved to, and any roll on canary", () => {
     const log = "armed at a1a1a1a\nmain moved: a1a1a1a -> b2b2b2b\nmain moved: b2b2b2b -> c3c3c3c\n"
     expect(followsReading(log, "main")).toEqual({
@@ -1268,7 +1417,7 @@ describe("the actions steps 5 to 7 take in the box", () => {
   // up.py keeps a start made up to 10s before its call, so an ask inside that time can start nothing
   test.each([
     ["9s ago waits until it is over 10s old", 9, 1_500, 10_000],
-    ["20s ago is asked for at once", 20, 0, 1_500],
+    ["20s ago is asked for at once", 20, 0, 10_000],
   ])("a job whose last start was %s", async (_, ago, least, most) => {
     const scripts = join(home, "playground", ".claude", "worktrees", "desk", "scripts", "ops")
     mkdirSync(scripts, { recursive: true })
@@ -1350,7 +1499,7 @@ describe("the box's own docker, in the gate", () => {
     const said = gateDrift(1, sha)!
     expect(said).toContain("differs from 647bbfe's")
     expect(said).toContain("git worktree add --detach <dir> 647bbfe")
-    expect(said).toContain("bun run --cwd <dir> gate:new-user 647bbfe")
+    expect(said).toContain("bun run --cwd <dir> gate:new-user 647bbfe --slot <your name>")
   })
 
   test("a --keep run's end stops the box's proxy and containers, keeps its files and frees the gate lock, so the next gate takes it with no wait (#3612)", async () => {

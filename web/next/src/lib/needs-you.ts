@@ -15,6 +15,8 @@ export type NeedsYouOption = {
   description: string | null
   id: string
   label: string
+  // What the choice would look like, as text its session wrote.
+  preview?: string
   recommended: boolean
 }
 
@@ -81,6 +83,15 @@ export type NeedsYouGiven = { choices: string[]; text: string }
 // A question is answered by a choice or by words, a note alone included.
 export const isAnswered = (given: NeedsYouGiven | undefined): boolean =>
   given !== undefined && (given.choices.length > 0 || given.text.trim() !== "")
+
+// Pure: the choice whose preview a question shows: the one last focused or picked (looked, its id), else the first that has one; null when none has.
+export function previewed(
+  options: NeedsYouOption[],
+  looked: string | undefined,
+): NeedsYouOption | null {
+  const first = options.find((option) => option.preview)
+  return first ? (options.find((option) => option.id === looked) ?? first) : null
+}
 
 // Where Next, Submit and their keys take a card from the question at index: on to the next question once this one is answered, and Submit from the last once every one is; null while something is missing. The card decides this itself, since Questionnaire's own checks count only its own controls and would refuse a note given alone.
 export function nextStep(given: NeedsYouGiven[], index: number): "next" | "submit" | null {
@@ -184,7 +195,10 @@ export function feedItemNeed(worker: Worker, item: FeedItem, approvals = false):
         header: question.header,
         id: `q${i}`,
         multiSelect: question.multiSelect,
-        options: question.options.map((o) => choice(o.label, o.description)),
+        options: question.options.map((o) => ({
+          ...choice(o.label, o.description),
+          ...(o.preview && { preview: o.preview }),
+        })),
         prompt: question.prompt,
         textInstead: true,
         textLabel: question.options.length ? "Or answer in your own words" : null,
