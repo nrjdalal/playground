@@ -38,7 +38,7 @@ It does the same when those files leave a key the apps' schemas require unset or
 `bun run test` builds `packages/*` first, because a test reaches a shared package through its `exports`, and an entry with no `bun` condition points at `dist` alone, so on a fresh checkout an unbuilt package resolves to nothing.
 It builds them under `NODE_ENV=production SKIP_ENV_VALIDATION=true`, as `prebuildTests` does, since `@packages/auth`'s build validates the env, which a worktree with no `.env` leaves empty.
 Only the shared packages (`@packages/*` and `@api/hono`) are built, never the web: a test imports the web's code by source path and never through a `dist`.
-`bun run test:file <paths>` builds every shared package whose `dist` is missing (`@packages/*` and `@api/hono`, turbo's cache keeping the rest cheap),
+`bun run test:file <paths>` builds every shared package whose `dist` is missing, or older than a file under its `src` or under that of a built package it depends on, while no stack runs in this worktree, as a clone kept across a reviewer's rounds has after a push or canary moves a package (`@packages/*` and `@api/hono`, turbo's cache keeping the rest cheap),
 beside the packages its files import whose `dist` is missing, is older than a file under its package's `src` while no stack runs in this worktree, or lacks a name they import, those reached through relative, `@/` and absolute imports into this checkout included,
 and writes the data table's metrics when missing (`prebuildTests` in `packages/scripts/src/verify/prebuild.ts`, under `NODE_ENV=production SKIP_ENV_VALIDATION=true`), so a fresh clone runs it directly.
 So a scratch test outside the checkout that imports its modules by absolute path builds what they import, while an absolute import into another clone stays unread.
@@ -212,6 +212,7 @@ The install runs on this host's OS, since `installEnv` sets no `INSTALL_OS` and 
 The box's PATH (`boxPath`) carries this host's uv, linked alone into the box's `tools` folder, so install.sh's uv step downloads nothing on Linux, as `/opt/homebrew/bin` gives it on a Mac; a `curl` stand-in logs each URL to calls.log, so a download shows there.
 The box is `makeBox`'s scratch folder `/tmp/pg-gate-<sha7>-<random>`, made in another parent folder with `--box <parent dir>`.
 Before the install it checks that the box's zsh, plain and login, finds every stand-in in the box's stubs folder, and stops with exit 2 naming each one it finds elsewhere, so no job the box starts reaches a real binary.
+A machine with no zsh on its `PATH` stops the gate with exit 2 naming zsh, before any wait or run slot and with no verdict posted.
 Its claude runs a scripted session (`claude.ts`) for each launch spawn.sh makes: the dispatcher hands the typed task to the builder, the builder to a worker, and the worker runs `gh pr create`, calling no model.
 The ops-usage job reads made-up usage windows from the box (`PLAYGROUND_USAGE_API`), so Usage shows a reading on a made-up login, once the installed sha's `scripts/ops/usage/run.py` reads that variable.
 That login sits where the box's `security` reads it (`plantLogin` in `cli.ts`): the stand-in's Keychain file on a Mac, and on Linux Claude's `~/.claude/.credentials.json`, since install links Playground's own `security` (`packages/scripts/src/security/cli.ts`) first on PATH there.

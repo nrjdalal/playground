@@ -67,6 +67,8 @@ export const ROOT_READS: Record<string, string> = {
     "pinned: no-protected-push's factoryRepo reads its checkout's origin when factory.repo is unset, and canary's tree takes the head main checkout's origin",
   "packages/settings/src/rendered.ts":
     "its own tree: coreDir() is extensions/core, whose lists ship with each version",
+  "scripts/hooks/after-compact.ts":
+    "unreached: it runs its own checkout's resolver only where PLAYGROUND_SKILLS and CLAUDE_PROJECT_DIR are set, and envOf gives a call neither",
   "scripts/hooks/hooks-off.ts":
     "unreached: it lists worktrees from its own folder only for a hooks-off commit whose origin and branch today's hooks-off file names, and no form the differential passes is one",
   "scripts/hooks/no-chat-question.ts":

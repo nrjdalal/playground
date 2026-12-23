@@ -31,6 +31,7 @@ import {
   type Run,
   type RunResult,
 } from "../../../../../packages/scripts/src/pr-merge/merge"
+import { mergeReady } from "../../../../../packages/scripts/src/pr-merge/ready"
 import {
   readShipNowSeen,
   shipNowSeenPath,
@@ -152,6 +153,7 @@ function stub({
   comments = PASSING,
   files = ["AGENTS.md", "packages/scripts/src/ship/cli.ts"],
   labels = [] as string[],
+  hold = NO_MARKER,
   marker = NO_MARKER,
   merges = [ok("")],
   parents = {},
@@ -169,6 +171,7 @@ function stub({
   ready?: RunResult
   files?: string[]
   labels?: string[]
+  hold?: RunResult
   marker?: RunResult
   merges?: RunResult[]
   parents?: Record<number, RunResult>
@@ -203,13 +206,16 @@ function stub({
       )
     }
     if (joined.includes("/actions/variables/SHIP_MARKER")) return marker
+    if (joined.includes("/actions/variables/HOLD_PR_112 ")) return hold
+    if (joined.includes("/actions/variables/HOLD_PR_")) return NO_MARKER
     if (joined.includes("/files")) return ok(files.map((file) => `${file}\n`).join(""))
     if (joined.includes("/comments")) return ok(comments)
     if (joined.includes("/compare/") && joined.includes("...canary")) return ok(aheadBy)
     if (joined.startsWith("api graphql")) return ok(reviewedAnswer(threads))
     if (joined.startsWith("pr comment")) return ok("")
     if (joined.startsWith("pr ready")) return ready
-    if (joined.startsWith("pr view") && joined.includes("--json body")) return ok(body)
+    if (joined.startsWith("pr view") && joined.includes("--json body,title"))
+      return ok(JSON.stringify({ body, title }))
     if (joined.startsWith("pr merge")) return merges[merge++] ?? ok("")
     if (joined.startsWith("pr view") && joined.includes("mergeCommit")) {
       const state = stateAfter[Math.min(view++, stateAfter.length - 1)] ?? "OPEN"
@@ -358,6 +364,8 @@ describe("prMerge", () => {
         "-R",
         REPO,
         "--squash",
+        "--subject",
+        "feat(PG-112): x (#112)",
         "--body",
         "Closes #112",
         "--match-head-commit",
@@ -366,6 +374,16 @@ describe("prMerge", () => {
     ])
     expect(calls.find((args) => args.join(" ").includes("/compare/"))?.[1]).toBe(
       `repos/${REPO}/compare/${HEAD}...canary`,
+    )
+  })
+
+  // GitHub names a one-commit PR's squash by that commit's subject, so canary's log lost the title the PR was reviewed under (#3150).
+  test("squashes under the PR's own title, whatever its commit is called", async () => {
+    const { calls, run } = stub({ title: "fix(PG-112): the title the reviewer read" })
+    expect(await prMerge(112, { repo: REPO }, run, local())).toMatchObject({ kind: "merged" })
+    const squash = merges(calls)[0] ?? []
+    expect(squash[squash.indexOf("--subject") + 1]).toBe(
+      "fix(PG-112): the title the reviewer read (#112)",
     )
   })
 
@@ -495,6 +513,103 @@ describe("prMerge", () => {
     expect(await prMerge(112, { repo: REPO }, lapsed.run, local())).toMatchObject({
       kind: "merged",
     })
+  })
+
+  const heldGate = (outcome: Awaited<ReturnType<typeof prMerge>>) =>
+    outcome.gates.find((gate) => gate.name === "held")
+  const SINCE = "2026-11-23T12:00:00.000Z"
+
+  // a hold lived in one machine's held-prs.json, so pr:merge on a second machine merged what the first one held (#4314)
+  test("a PR held on another machine refuses here with no local file, by its hold on GitHub", async () => {
+    rmSync(HELD, { force: true })
+    const { calls, run } = stub({ hold: ok(`${SINCE}\n`) })
+    const outcome = await prMerge(112, { repo: REPO }, run, local())
+    expect(outcome.kind).toBe("refused")
+    expect(outcome.gates.filter((gate) => !gate.ok).map((gate) => gate.name)).toEqual(["held"])
+    expect(heldGate(outcome)?.detail).toContain(`held on every machine since ${SINCE}`)
+    expect(merges(calls)).toEqual([])
+  })
+
+  test("merge-on-ready passes over a PR held on another machine, and takes it once the hold is lifted", async () => {
+    const queue = join(scratch, "hold-queue.json")
+    writeFileSync(queue, JSON.stringify({ queue: [{ pr: 112 }] }))
+    const taken = async (hold?: RunResult) => {
+      const { run } = stub({ hold })
+      const asked: number[] = []
+      await mergeReady(
+        { repo: REPO },
+        (args) =>
+          args[1] === "list"
+            ? Promise.resolve(ok(JSON.stringify({ author: "acme", draft: false, n: 112 })))
+            : run(args),
+        {
+          ...local(),
+          merge: async (n) => {
+            asked.push(n)
+            return { gates: [], kind: "merged", sha: "abc1234def" }
+          },
+          queue,
+        },
+      )
+      return asked
+    }
+    expect(await taken(ok(`${SINCE}\n`))).toEqual([])
+    expect(await taken()).toEqual([112])
+  })
+
+  test("a shared hold set during the type check refuses at the re-read and never calls gh pr merge", async () => {
+    const { calls, run } = stub()
+    let reads = 0
+    const outcome = await prMerge(
+      112,
+      { repo: REPO },
+      (args) =>
+        args.join(" ").includes("/HOLD_PR_112 ") && ++reads > 1
+          ? Promise.resolve(ok(`${SINCE}\n`))
+          : run(args),
+      local(),
+    )
+    expect(outcome.kind).toBe("refused")
+    expect(heldGate(outcome)?.detail).toStartWith("read again before the merge: held on every")
+    expect(merges(calls)).toEqual([])
+  })
+
+  test("a shared hold's read that fails for any reason but a 404 holds the merge, naming why, and so does a value that is no time", async () => {
+    for (const [stderr, code, stdout] of [
+      ["gh: You must have repository read permissions (HTTP 403)", 1, ""],
+      ["gh: Server Error (HTTP 502)", 1, ""],
+      ["gh timed out after 10 s", 1, ""],
+      ["", 0, "\n"],
+    ] as const) {
+      const { calls, run } = stub({ hold: { code, stderr, stdout } })
+      const outcome = await prMerge(112, { repo: REPO }, run, local())
+      expect(heldGate(outcome)).toMatchObject({
+        detail: expect.stringContaining(stderr || "held on every machine since no time"),
+        ok: false,
+      })
+      expect(merges(calls)).toEqual([])
+    }
+  })
+
+  test("a line marked shared merges once GitHub says its hold is gone, and holds on any other answer; a line written by hand, over an old mark too, holds through a 404", async () => {
+    const key = `${REPO}#112`
+    const file = (shared: object) =>
+      writeFileSync(HELD, JSON.stringify({ held: { [key]: "waits for a yes" }, ...shared }))
+    try {
+      const shared = { shared: { "ACME/factory#112": "waits for a yes" } }
+      file(shared)
+      expect((await prMerge(112, { repo: REPO }, stub().run, local())).kind).toBe("merged")
+      const hold = { code: 1, stderr: "gh: Server Error (HTTP 502)", stdout: "" }
+      const failing = await prMerge(112, { repo: REPO }, stub({ hold }).run, local())
+      expect(heldGate(failing)).toMatchObject({ detail: "waits for a yes", ok: false })
+      for (const mark of [{}, { shared: { [key]: "an older hold" } }]) {
+        file(mark)
+        const byHand = await prMerge(112, { repo: REPO }, stub().run, local())
+        expect(heldGate(byHand)).toMatchObject({ detail: "waits for a yes", ok: false })
+      }
+    } finally {
+      rmSync(HELD, { force: true })
+    }
   })
 
   test("a PR on a repo other than factory.repo reads no ship marker, which the freeze sets on the factory's repository alone", async () => {
