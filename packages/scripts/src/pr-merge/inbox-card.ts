@@ -1,4 +1,4 @@
-// The owner's yes as a gate reads it: the dispatcher's Inbox decision a PR body names, approved on one row, for ship:merge's waiver (ship-merge.ts) and pr:merge's preview gate (preview.ts).
+// The owner's yes as a gate reads it: an approved Inbox decision, the dispatcher's on one row for ship:merge's waiver (ship-merge.ts) and pr:merge's preview gate (preview.ts), or a typed card of any session's, a delete, for playground rm --card (rm.ts).
 
 import { rowOfAnswer } from "@packages/config/inbox"
 
@@ -8,6 +8,7 @@ import type { Run } from "./merge"
 // An Inbox item as playground ask get prints it: the fields a gate reads.
 export type InboxItem = {
   answer?: {
+    at?: string
     choice?: string
     option?: number
     options?: number[]
@@ -24,6 +25,8 @@ export type InboxItem = {
     questions?: unknown[]
     text?: string
     type?: string
+    what?: string
+    why?: string
   }
   status?: string
   title?: string
@@ -32,31 +35,29 @@ export type InboxItem = {
 // An Inbox id as playground ask get takes it, a uuid or #iN, so a body's line passes no flag to it.
 export const INBOX_ID = /^(#i\d+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/
 
-// Pure: why a card does not give the owner's yes to one row: the dispatcher's decision, the owner's Approve (only the owner's own answer sets approved, .agents/dashboard/asks.md), unchanged since, on the row takes accepts. unnamed: what the card's words leave out, already in at's words; use: what the caller takes it for; unproven: takes a yes with no answer.words too, from a Dashboard older than that key, which cannot show whether the card changed since, but never one given on WhatsApp.
+// Pure: why a card does not give the owner's yes to one row: the dispatcher's decision, the owner's Approve (only the owner's own answer sets approved, .agents/dashboard/asks.md), unchanged since, on the row takes accepts, or on a card whose own type is typed, which has no rows and may come from any session (no dispatcher). unnamed: what the card's words leave out, already in at's words; use: what the caller takes it for; unproven: takes a yes with no answer.words too, from a Dashboard older than that key, which cannot show whether the card changed since, but never one given on WhatsApp.
 export function cardRefusals(
   at: string,
   item: InboxItem | string | null,
   {
-    dispatcher,
-    row,
-    takes,
     unnamed,
     unproven = false,
     use,
+    ...yes
   }: {
-    dispatcher: string
-    row: string
-    takes: (label: string) => boolean
     unnamed: (item: InboxItem) => string[]
     unproven?: boolean
     use: string
-  },
+  } & ({ dispatcher: string; row: string; takes: (label: string) => boolean } | { typed: string }),
 ): string[] {
   if (item === null || typeof item === "string")
     return [`${at} did not read (${item ?? "not read"})`]
   const refusals: string[] = []
   if (item.kind !== "decision") refusals.push(`${at} is a ${item.kind}, not a decision`)
-  if (item.from !== dispatcher) refusals.push(`${at} is from ${item.from}, not ${dispatcher}`)
+  if ("dispatcher" in yes && item.from !== yes.dispatcher)
+    refusals.push(`${at} is from ${item.from}, not ${yes.dispatcher}`)
+  if ("typed" in yes && item.preview?.type !== yes.typed)
+    refusals.push(`${at} is no ${yes.typed} decision`)
   if (item.status !== "approved")
     refusals.push(`${at} reads ${item.status}, not approved by the owner`)
   refusals.push(...unnamed(item))
@@ -81,12 +82,13 @@ export function cardRefusals(
   else if (choice !== "approve")
     refusals.push(`${at} was approved by ${choice}, whose own words name no row`)
   // The row the owner's Approve picked, read as the Inbox reads it; a decision whose rows its poster did not write names no row.
+  else if ("typed" in yes) return refusals
   else if (type !== "ask" || !(options || approve))
-    refusals.push(`${at} has no "${row}" row: its poster wrote none`)
+    refusals.push(`${at} has no "${yes.row}" row: its poster wrote none`)
   else {
     const label = rowOfAnswer({ approve, options, type }, { choice, option })?.label ?? ""
-    if (!takes(label.trim()))
-      refusals.push(`${at} approved option ${option ?? 0} "${label}", not "${row}"`)
+    if (!yes.takes(label.trim()))
+      refusals.push(`${at} approved option ${option ?? 0} "${label}", not "${yes.row}"`)
   }
   return refusals
 }

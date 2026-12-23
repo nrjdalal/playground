@@ -15,7 +15,7 @@ dispatcher running it and an `until`), the per-session limit alerts wait and tha
 A compacting pane is alerted to its manager when it has held the "Compacting conversation…"
 screen past 10 minutes, or at first sight when the stop already sits above the line (a ⎿ notice line reading "Prompt is too long" or an invalid_request API error), naming the session and how long it has compacted; only then is it listed in state.json as a block. For a session the local model does not serve the 10-minute line is wall-clock; a healthy local compaction can run past it (48m on 2026-11-19), so for the local model the 10-minute line reads the spinner's ↓ count unchanged for those 10 minutes, and a count that moves raises nothing. Each re-alerts every REALERT; nothing is pressed in the pane.
 A stall alarm tells the builder (it was dispatcher) when the
-merge queue holds open PRs that are neither drafts nor held (held-prs.json, as pr:merge reads it) and no session has taken a turn in 10 minutes. state.json in its state folder (ops/unstick) lists what is blocked now. No model call; one instance (flock).
+merge queue holds open PRs that are neither drafts nor held (by this machine's held-prs.json alone) and no session has taken a turn in 10 minutes. state.json in its state folder (ops/unstick) lists what is blocked now. No model call; one instance (flock).
 `--once` runs one pass in the foreground and prints it.
 """
 import calendar, datetime, fcntl, glob, json, os, re, shutil, subprocess, sys, time
@@ -1163,7 +1163,9 @@ def capped_alert(names, limited=None):
         when = time.strftime("%a %d %b %H:%MZ", time.gmtime(reset)) if timed else "unknown"
         target = most_room(acct)
         move = f"Most room: {target[0]} (week {target[1]:g}%)" if target else "No account in usage.json's accounts has room"
-        line = f"CAP 100%: {acct}'s week is at {pct:.0f}% (resets {when}); on it: {', '.join(sorted(by_acct[acct]))}. {move}; {'ops-session-resume moves them to the account with room on its own' if target else 'each waits for its reset'}."
+        # limited holds a session limit's refusal too, so a week under 100 names neither a week nor its reset
+        held = f"{acct}'s week is at {pct:.0f}% (resets {when})" if pct >= 100 else f"{acct}: a session hit a usage limit"
+        line = f"CAP 100%: {held}; on it: {', '.join(sorted(by_acct[acct]))}. {move}; {'ops-session-resume moves them to the account with room on its own' if target else 'each waits for its reset'}."
         if sent.get(acct) != key:
             for to in ("builder", "ops"):
                 notify(line, to=to)

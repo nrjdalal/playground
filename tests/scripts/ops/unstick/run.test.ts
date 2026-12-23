@@ -328,6 +328,30 @@ describe("a session's account, for the capped account line and the dialog's room
     expect(sent[0][1]).toStartWith("CAP 100%: two@example.com's week is at 100%")
   })
 
+  test("an account a live limit refusal holds, whose stored week reads under 100, names the refusal and prints no percentage", async () => {
+    const { notified: sent } = await notified(
+      machine(0, 22),
+      "capped_alert",
+      ["worker-plain"],
+      ["own@example.net"],
+    )
+    expect(sent).toHaveLength(2)
+    expect(sent[0]![1]).toStartWith(
+      "CAP 100%: own@example.net: a session hit a usage limit; on it:",
+    )
+    expect(sent[0]![1]).not.toMatch(/week|resets|at \d+%/)
+  })
+
+  test("an account at 100% that a refusal also holds keeps the line with its percentage", async () => {
+    const { notified: sent } = await notified(
+      machine(100, 22),
+      "capped_alert",
+      ["worker-plain"],
+      ["own@example.net"],
+    )
+    expect(sent[0]![1]).toStartWith("CAP 100%: own@example.net's week is at 100%")
+  })
+
   test("counts a session with no --account on this machine's own login", async () => {
     const { notified: sent } = await notified(machine(100, 22), "capped_alert", ["worker-plain"])
     expect(sent).toHaveLength(2)
