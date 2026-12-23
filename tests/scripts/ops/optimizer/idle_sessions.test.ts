@@ -653,7 +653,14 @@ describe("collect: live sessions with nothing to do", () => {
         },
         workerPrs: async (w) => (w === "m5pp68-worker" ? [mine, others] : []),
       }),
-    ).then((rows) => rows.filter((r) => r.name === name).flatMap((r) => r.why))
+    ).then((rows) =>
+      rows
+        .filter((r) => r.name === name)
+        .flatMap((r) => {
+          expect(r.prs).toEqual([mine])
+          return r.why
+        }),
+    )
   }
   const open = (gate?: "review" | "tester"): PrState => ({
     head: "abc1234567890",

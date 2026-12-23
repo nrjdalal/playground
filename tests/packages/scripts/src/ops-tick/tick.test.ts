@@ -144,6 +144,11 @@ describe("auto-end", () => {
     }
     const fault = { ...refused, text: `Fault, 3 tries with one reason: ${refused.text}` }
     expect(beats).toEqual([[refused], [], [fault], []])
+    const resumed = { text: "Ended q6dmtb-worker: worker-prs-done (merged)", to: "builder" }
+    await autoEnd(async () => [resumed])(fake(ops, at(13, 30)).ctx)
+    const held = fake(ops, at(13, 35))
+    await autoEnd(async () => [refused])(held.ctx)
+    expect(held.sent).toEqual([refused])
   })
 })
 

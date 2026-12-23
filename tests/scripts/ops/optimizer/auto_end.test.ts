@@ -220,7 +220,7 @@ describe("sweep: ops-tick ends what the detector flags", () => {
     expect(handed).toEqual([undefined])
   })
 
-  test("a reviewer idle 30+ minutes on a scored head ends with its resume named and its worktrees left for that resume; a tester with no PASS does not", async () => {
+  test("a reviewer idle 10+ minutes on a scored head ends with its resume named and its worktrees left for that resume; a tester with no PASS does not", async () => {
     const scored: PrState = {
       head: "abc1234567",
       state: "open",
@@ -1295,7 +1295,7 @@ describe("unsavedLive: the worktrees a session used, read for unsaved work", () 
     }
   })
 
-  test("a worker's folder whose own PR merged at or past its head holds nobody, while commits past it, an open or unread PR and uncommitted work still do", async () => {
+  test("a worker's folder whose own PR merged at its head holds nobody, while commits past it, an open or unread PR and uncommitted work still do", async () => {
     const { checker, head, old, projects, reading } = oldFolder()
     const worker: Target = { ...checker, kind: "worker", name: "pyctkg-worker" }
     const read = (own: Awaited<ReturnType<RmDeps["prState"]>>) =>
@@ -1313,6 +1313,23 @@ describe("unsavedLive: the worktrees a session used, read for unsaved work", () 
     sh(old, "git", "add", "wip.txt")
     sh(old, "git", "commit", "-qm", "past the merged head")
     expect(await read(merged)).toBe(held)
+  })
+
+  // PG-4489 round 1: a checker on two PRs keeps the hold on its clone of the other one, and that clone once merged holds nobody
+  test("a checker on two PRs is held by uncommitted work in its clone of either, and not by a merged one's clean clone", async () => {
+    const { checker, main, projects, reading } = oldFolder()
+    sh(main, "git", "remote", "set-url", "origin", "https://github.com/o/r.git")
+    const first = "https://github.com/o/r/pull/7"
+    const two = { ...checker, pr: "https://github.com/o/r/pull/8", prs: [first] }
+    const clone = join(main, ".claude", "worktrees", "review-7")
+    sh(main, "git", "worktree", "add", "-q", "--detach", clone)
+    writeFileSync(join(clone, "wip.txt"), "x\n")
+    writeFileSync(join(projects, "-scratch", "sess-1.jsonl"), `${JSON.stringify({ cwd: clone })}\n`)
+    expect(await unsavedLive(two, projects, reading(null))).toBe(`uncommitted work in ${clone}`)
+    sh(clone, "git", "add", "wip.txt")
+    sh(clone, "git", "commit", "-qm", "scored")
+    const finished = async (path: string, pr?: string) => path === clone && pr === first
+    expect(await unsavedLive(two, projects, { ...reading(null), finished })).toBeNull()
   })
 
   test("auto-end's leads worktree is the folder spawn.sh's manager mode starts every manager in", async () => {

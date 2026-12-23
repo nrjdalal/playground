@@ -35,7 +35,7 @@ export const USAGE = `Usage:
   roster.ts who dispatcher [1|2]                    (prints the dispatcher in slot 1, Alpha, by default, or 2, Bravo; writes nothing)
   roster.ts who assistant                           (prints the live session the roster gives the assistant kind, else exits 1; writes nothing)
   roster.ts holders <pr>                            (prints each live row naming the PR in pr or prs, else exits 1, and exits 2 on a roster that does not read; writes nothing; a URL names one repo's PR, a bare number or #<n> that PR number on every repo)
-A checker's prs list holds every PR it serves, so auto-end keeps it while one is open: prs=<pr>,<pr> sets it, prs+=<pr> adds one, prs-=<pr> removes one, and a prs-= of the row's own pr clears pr too, so holders stops naming it and an assign has nothing to re-add; a PR not yet opened goes in as its issue's URL, and an extension item as <scope>/<kind>/<key>, which assign's item= sets as the row's item and adds to prs (pr= adds it to prs alone); a checker whose row holds a pr or item takes worker= and pr= (or item=) together on assign, pr= naming an open pull request, and a checker whose worker is unset or ended takes a new PR only through that assign with a live worker=.
+A checker's prs list holds every PR it serves, so auto-end keeps it while one is open and unscored: prs=<pr>,<pr> sets it, prs+=<pr> adds one, prs-=<pr> removes one, and a prs-= of the row's own pr clears pr too, so holders stops naming it and an assign has nothing to re-add; a PR not yet opened goes in as its issue's URL, and an extension item as <scope>/<kind>/<key>, which assign's item= sets as the row's item and adds to prs (pr= adds it to prs alone); a checker whose row holds a pr or item takes worker= and pr= (or item=) together on assign, pr= naming an open pull request, and a checker whose worker is unset or ended takes a new PR only through that assign with a live worker=.
 Times always come from the UTC clock; titles are capped at 40 chars.`
 
 type Agent = Record<string, unknown> & { name: string }
@@ -800,7 +800,7 @@ async function main(argv: string[]): Promise<void> {
       checkPairs(cmd, name!, pairs)
       const entry = agent(roster, name!, pairs, task)
       checkRetask(roster, entry, pairs, factoryRepo, true)
-      // A checker keeps every PR it served in its prs list, and its next PR joins it, so auto-end keeps the checker while any is open.
+      // A checker keeps every PR it served in its prs list, and its next PR joins it, so auto-end keeps the checker while any is open and unscored.
       const checker = isChecker(entry)
       const served =
         checker && entry.pr && !pairs.some(([k]) => PRS_KEYS.has(k)) ? [entry.pr as string] : []
