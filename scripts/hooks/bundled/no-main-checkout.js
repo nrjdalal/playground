@@ -9177,7 +9177,13 @@ var INSTEAD = `the main checkout is what every installed skill follows, so it st
 var refuse = (what, fix = INSTEAD) => `no-main-checkout hook refuses ${what}: ${fix}`;
 var UNKNOWN_FIX = "the hook cannot tell which folder it runs in, since a cd before it may not run, may run many times, or names a path it cannot read, so it reads every folder the shell may be in. Name the folder instead: git -C <your worktree>, bun --cwd <your worktree>, or cd by a literal path.";
 var ANYWHERE_FIX = "the line names more folders than the hook carries, so it cannot rule out the main checkout. Name the folder on the command instead: git -C <your worktree>, bun --cwd <your worktree>, or run it as a line of its own after a cd to a literal path.";
-var cdFix = (dirs) => `the shell's own folder is the main checkout, and bun x is judged there as well as in the folder you named. Run it from that folder instead: cd ${dirs.join(" or ")} first, then run the same command there without its --cwd (the env flags are for the main checkout's own build, not for this one).`;
+var cdFix = (dirs) => `the shell's own folder is the main checkout, and bun x is judged there as well as in the folder you named. Run it from that folder instead: cd ${dirs.join(" or ")} first, then run the same command there without its --cwd (the env flags are for the main checkout's own build, not for this one). A turbo run also passes from here as a whole line of its own, in plain words with no quote, its worktree by its absolute path with no link: ~/.playground/ops/run-slot.sh <your name> -- bunx --cwd <worktree> turbo run <task> --filter=<package>`;
+var RUNNER_LINE = /^(?![^]*\.\.)\s*(?:~\/\.playground\/ops\/run-slot\.sh \w[\w.-]* -- )?(?:bunx --cwd[ =](\/[\w./-]+)|bun --cwd[ =](\/[\w./-]+) x) turbo run(?: \w[\w:-]*)+(?: --filter=@?[\w-]+(?:\/[\w-]+)?)*\s*$/;
+function namesWorktree(command, checkout) {
+  const [, x, bun] = RUNNER_LINE.exec(command) ?? [];
+  const folder = x ?? bun;
+  return !!folder && resolved(folder) === folder && real(mainCheckout(folder)) === checkout;
+}
 var fixFor2 = (sure, own = INSTEAD) => sure ? own : UNKNOWN_FIX;
 var BUN_SCRIPTS = new Set(["build", "check-types", "test", "test:file"]);
 var RUNNERS2 = new Set(["npx"]);
@@ -9479,11 +9485,11 @@ var ranIn = (dir, also) => [
   ...also ?? []
 ];
 var unreadFolder = (also) => also?.includes(undefined) ?? false;
-function runs(name, args, local, env) {
+function runs(name, args, local, env, alone = false) {
   if (args[1] === UNREAD_CWD)
     return { also: [undefined], cwd: undefined, what: `${name} past the readings the hook makes` };
   if (name === "bunx")
-    return runs("bun", [X, ...args], local, env);
+    return runs("bun", [X, ...args], local, env, alone);
   const turbo = turboWords(name, args, env);
   if (turbo && packagesBuild(turbo)) {
     if (validationOff(local, env))
@@ -9523,9 +9529,10 @@ function runs(name, args, local, env) {
   const tool = [toolName(target), ...packaged].find((t) => TOOLS.has(t));
   if (tool) {
     const dir = words[0] === "x" ? env.cwd : cwd;
+    const also = runnerFolders(name, args, env, args.slice(at + 1));
     return {
-      also: runnerFolders(name, args, env, args.slice(at + 1)),
-      cwd: cwdFlag(args.slice(at + 1), { ...env, cwd: dir }),
+      also,
+      cwd: also && alone ? also[0] : cwdFlag(args.slice(at + 1), { ...env, cwd: dir }),
       what: `bun ${words.join(" ")}`
     };
   }
@@ -9714,6 +9721,7 @@ async function inspect(raw, environment, main) {
   }
   const known = knownVariables(command, environment, directory);
   const lexed = lex(command, known);
+  const alone = namesWorktree(command, checkout);
   const fed = codeFed(lexed.commands);
   const browserOnly = new Set(lexed.commands.every((c) => c.words[0]?.source === "agent-browser") ? lexed.commands : []);
   const visit = async (cmd, parsed, env) => {
@@ -9735,7 +9743,7 @@ async function inspect(raw, environment, main) {
     const { args, local, name } = parsed;
     if (env.cwdAnywhere) {
       const blind = { ...env, cwd: undefined };
-      const ran = runnerReadings(name, args).map((reading) => runs(name, reading, local, blind)).find((ran) => ran && ranIn(ran.cwd, ran.also).some((dir) => dir === undefined || inMain(dir)));
+      const ran = runnerReadings(name, args).map((reading) => runs(name, reading, local, blind, alone)).find((ran) => ran && ranIn(ran.cwd, ran.also).some((dir) => dir === undefined || inMain(dir)));
       if (ran)
         return refuse(ran.what, ANYWHERE_FIX);
       const blindWrite = writeTargets(cmd, name, args).find((t) => {
@@ -9761,7 +9769,7 @@ async function inspect(raw, environment, main) {
       const script = await fedScript(cmd, here, sure, inMain, visit);
       if (script)
         return script;
-      const ran = runnerReadings(name, args).map((reading) => runs(name, reading, local, here)).find((ran) => ran && (ranIn(ran.cwd, ran.also).some((dir) => inMain(dir)) || unreadFolder(ran.also)));
+      const ran = runnerReadings(name, args).map((reading) => runs(name, reading, local, here, alone)).find((ran) => ran && (ranIn(ran.cwd, ran.also).some((dir) => inMain(dir)) || unreadFolder(ran.also)));
       if (ran) {
         const named = (ran.also ?? []).filter((d) => d !== undefined);
         const cdOnly = STARTED_RUNNERS.has(name) && inMain(ran.cwd) && named.length > 0 && !unreadFolder(ran.also) && !named.some(inMain);
