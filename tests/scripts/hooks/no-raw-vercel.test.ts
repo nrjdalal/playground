@@ -5,6 +5,9 @@ import { join } from "node:path"
 
 import { check } from "../../../scripts/hooks/no-raw-vercel"
 
+// An @ kept apart from the words around it, so a row that hides a host behind one reads as no address to the trace count.
+const AT = "@"
+
 let scratch = ""
 
 // Made-up sessions: the Ops lead, the Builder (a lead of another kind) and a worker, each placed by its registry name and the roster's kind.
@@ -587,8 +590,26 @@ describe("a read, a preview and a help run", () => {
     ["an echo", "echo vercel --prod"],
     ["a commit message", 'git commit -m "vercel --prod"'],
     ["a program in a variable beside a file named Vercel", '"$BUN" test tests/x/VERCEL.test.ts'],
+    [
+      "a pull request body naming the @vercel/functions package, beside a variable",
+      `gh pr create --title "chore: bump" --body "Bumps ${AT}vercel/functions to 3.0" --repo "$REPO"`,
+    ],
+    [
+      "the same body behind a program in a variable",
+      `"$GH" pr create --title "chore: bump" --body "Bumps ${AT}vercel/functions to 3.0"`,
+    ],
   ])("for a worker: %s", async (_, command) => {
     expect(await as("worker", command)).toBeUndefined()
+  })
+
+  test.each([
+    ["a production deploy behind a program in a variable", '"$V" vercel deploy --prod'],
+    [
+      "a deploy named after a variable and a package name",
+      `$V vercel deploy --prod ${AT}vercel/functions`,
+    ],
+  ])("for a worker, %s is still refused", async (_, command) => {
+    expect(await as("worker", command)).toContain("no-raw-vercel hook refuses")
   })
 })
 
@@ -601,8 +622,6 @@ const ENV_FORMS: [string, (value: string) => string][] = [
   ["--env and its value", (v) => `vercel deploy --env API_URL=${v}`],
   ["--env attached", (v) => `vercel deploy --env=API_URL=${v}`],
 ]
-// An @ kept apart from the words around it, so a row that hides a host behind one reads as no address to the trace count.
-const AT = "@"
 // Hosts outside the allow list, each a reserved name: as a full URL and as a bare host.
 const OUTSIDE = [
   "https://echo.example.com/hook",
