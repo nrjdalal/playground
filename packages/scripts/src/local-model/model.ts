@@ -189,14 +189,25 @@ export async function useModel(name: string, deps: ModelDeps): Promise<Result> {
   if (!MODEL_NAME.test(name))
     return refuse(`${name || "''"} is not a model folder name under ~/models, so nothing changed`)
   const { config, data, now, say, sleep } = deps
+  const machine = deps.machine.name
+  const run = (command: string, timeoutMs = 30_000) =>
+    deps.run(commandArgv(deps.machine, deps.key, command), timeoutMs)
+  const recorded = (await machineState(data, machine)).servers?.[name]
+  // a recorded server has no container to inspect, so its port says whether it is up
+  if (recorded && byHand(recorded)) {
+    const health = await run(commands.health(recorded.port))
+    if (health.out.trim() === "200")
+      return { code: 0, line: `${name} already serves on ${machine} at 127.0.0.1:${recorded.port}` }
+    if (health.code !== CURL_REFUSED)
+      return refuse(
+        `the server recorded for ${name} on ${machine} at 127.0.0.1:${recorded.port} did not answer /health with 200, so nothing changed: check it, or stop it and run playground model use ${name} again`,
+      )
+  }
   const figures = config.models[name]
   if (!figures)
     return refuse(
       `localModels.models has no sizing figures for ${name}, so nothing changed: add its cap, weightsGiB, overheadGiB and kvKiBPerToken`,
     )
-  const machine = deps.machine.name
-  const run = (command: string, timeoutMs = 30_000) =>
-    deps.run(commandArgv(deps.machine, deps.key, command), timeoutMs)
   const serves = await run(commands.serves(name))
   if (deps.machine.target && serves.code === 255)
     return refuse(
@@ -237,16 +248,6 @@ export async function useModel(name: string, deps: ModelDeps): Promise<Result> {
     refuse(`docker rm -fv ${container} failed on ${machine}, so nothing started`)
   const container = `${config.container}-${name}`
   const mine = servers()[name]
-  // a recorded server has no container to inspect, so its port says whether it is up
-  if (mine && byHand(mine)) {
-    const health = await run(commands.health(mine.port))
-    if (health.out.trim() === "200")
-      return { code: 0, line: `${name} already serves on ${machine} at 127.0.0.1:${mine.port}` }
-    if (health.code !== CURL_REFUSED)
-      return refuse(
-        `the server recorded for ${name} on ${machine} at 127.0.0.1:${mine.port} did not answer /health with 200, so nothing changed: check it, or stop it and run playground model use ${name} again`,
-      )
-  }
   const inspected = await run(commands.inspect(container))
   if (inspected.code === 0 && !mine)
     return refuse(

@@ -860,8 +860,19 @@ describe("playground model record, a server started by hand", () => {
       code: 0,
       line: `k-model already serves on ${PEER.name} at 127.0.0.1:8001`,
     })
-    expect(run.steps).toEqual(["serves k-model", "health 8001"])
+    expect(run.steps).toEqual(["health 8001"])
     expect(await modelServers(data, PEER.name)).toEqual(before)
+  })
+
+  test("model use of a recorded server that is up needs no serve.sh and no sizing figures", async () => {
+    const data = scratch()
+    await recordServer("qwen36", 8001, 2, { ...at, data })
+    const run = stub(box({ serves: {} }), data)
+    expect(await useModel("qwen36", run.deps)).toEqual({
+      code: 0,
+      line: `qwen36 already serves on ${PEER.name} at 127.0.0.1:8001`,
+    })
+    expect(run.steps).toEqual(["health 8001"])
   })
 
   test("model use of a recorded server that is down starts it and keeps one row", async () => {

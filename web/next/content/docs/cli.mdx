@@ -167,7 +167,7 @@ The text goes on one line, and a line over 16 KB is refused: send the path of a 
 
 ## Start a local model: `playground model use`
 
-`playground model use <name> [--machine <name>]` starts the vLLM server in `~/models/<name>/` on one machine: the one `--machine` names, else the one whose `localModels.hereModel` (this machine) or `localModels.peerModel` (the peer) names that model, else the peer.
+`playground model use <name> [--machine <name>]` starts the vLLM server in `~/models/<name>/` on one machine: the one `--machine` names, else this machine for a name recorded here or the one whose `localModels.hereModel` (this machine) or `localModels.peerModel` (the peer) names that model, else the peer.
 It sizes the server from that machine's free memory as it starts: the share is what is free above the machine's reserve (`localModels.hereReserveGiB` here; on the peer the 15 GiB floor plus `localModels.boxLanes` runs of `localModels.boxRunGiB`), capped at the model's working share in `localModels.models`, and `--max-num-seqs` is the KV cache that share leaves at 64k tokens a session.
 It hands `serve.sh` the size as `CONTAINER`, `PORT`, `GPU_MEMORY_UTILIZATION` and `MAX_NUM_SEQS`, and refuses a `serve.sh` that does not take all four from its environment.
 When the reading holds a session of the new model beside what runs, it starts beside it, under its own container (`local-vllm-<name>`) on the next port, 8000 then 8001.
@@ -184,8 +184,8 @@ The peer's servers reach this machine through the [`ops-model-tunnel` job](/docs
 `playground model record <name> --port <port> --max-sessions <n>` records a server started by hand on this machine, in this machine's own `<data>/models/state.json`.
 `spawn.sh --backend local` then takes its port, and the local gate takes `<n>` as the most sessions it serves at once.
 The row's container is left blank, so the keep beat and a swap never stop that server.
-`playground model use <name>` on a recorded name asks that port's `/health`: a 200 says it already serves, a refused connection starts the model under the command, replacing the row, and any other answer changes nothing.
 The port is 8000 or 8001, and the command refuses a port that another model's row holds.
+`playground model use <name>` on a recorded name goes to this machine unless `--machine` names another, and asks that port's `/health` first: a 200 says it already serves, a refused connection starts the model under the command, replacing the row, and anything else changes nothing.
 
 To copy a model's folder to the other machine, use `rsync -a --copy-unsafe-links` (or `-L`), since a Hugging Face repo's files are links into its shared `hf/hub/blobs/` folder, which a plain `rsync -a` copies as links that point nowhere.
 Then check the copy: `find <dir> -xtype l` prints nothing once every link resolves.
