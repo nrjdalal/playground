@@ -10387,7 +10387,7 @@ async function folder3(path) {
   return isFolder(path) ? path : undefined;
 }
 var landsHeld = (word, cmd, env) => {
-  const held = env.hold?.(word, cmd, env);
+  const held = env.holdsFiles ? undefined : env.hold?.(word, cmd, env);
   return held && isAbsolute2(held.value) && !held.glob && !/[:\s]/.test(held.value) ? held : undefined;
 };
 function cdTargets(name, cmd, parsed, env, from) {
@@ -10403,7 +10403,7 @@ function cdTargets(name, cmd, parsed, env, from) {
   const physical = physicalCd(parsed.args);
   let unread = dirs.length > 1;
   for (const typed of dirs.length > 1 ? dirs : [dir]) {
-    const word = env.hold?.(typed, cmd, env) ?? typed;
+    const word = (env.holdsFiles ? undefined : env.hold?.(typed, cmd, env)) ?? typed;
     if (word !== typed && !landsHeld(typed, cmd, env))
       unread = true;
     if (env.cwdUnread && pathOf(word, { ...env, cwd: undefined }) === undefined)
@@ -11735,6 +11735,10 @@ var TIED = new Set([
   "psvar",
   "watch"
 ]);
+function holdable(key, named, counts) {
+  return counts.get(key) === 1 && named.plain.has(key) && !SHELL_SETS.has(key) && !SHELL_SETS_PREFIX.test(key) && !TIED.has(key);
+}
+var NONE2 = { has: () => false };
 var NUMERIC = new Set(["float", "integer"]);
 var TYPESETS = new Set(["declare", "export", "local", "readonly", "typeset"]);
 var TESTS = new Set(["[", "[[", "test"]);
@@ -11811,6 +11815,106 @@ function setterCounts(named, commands, parses) {
   }
   return counts;
 }
+var CHECKED = /^\[ -n "\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})" \]$/;
+var checkedKey = (cmd, next) => {
+  if (next?.follows !== "||" || next.detached || !/^exit \d+$/.test(written(next)))
+    return;
+  const key = CHECKED.exec(written(cmd));
+  return key?.[1] ?? key?.[2];
+};
+var EXPORTS_READ = /^export ([A-Za-z_]\w*)="?\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})"?$/;
+var written = (cmd) => cmd.words.map((w) => w.source ?? "").join(" ");
+function steadyNames(named, commands, past = false) {
+  const parses = commands.map((cmd) => parse3(cmd));
+  const counts = setterCounts(named, commands, parses);
+  if (!counts)
+    return () => NONE2;
+  const set = new Map;
+  const pasts = new Map;
+  const checks = new Map;
+  let moves = false;
+  const exports = new Map;
+  const where = new Map;
+  const open = [];
+  const loops = new Map;
+  let chain = 0;
+  let depth = 0;
+  for (const [at, cmd] of commands.entries()) {
+    if (cmd.follows !== "&&")
+      chain++;
+    where.set(cmd, { at, chain });
+    const top = depth === 0 && cmd.scope === 0;
+    for (let k = 0;k < cmd.words.length; k++) {
+      const { quoted, value } = cmd.words[k];
+      if (quoted)
+        break;
+      if (value === "function")
+        k++;
+      else if (OPENS2.has(value))
+        depth++;
+      else if (CLOSES2.has(value))
+        depth--;
+      else if (!LEADS.has(value))
+        break;
+    }
+    if (depth < 0)
+      return () => NONE2;
+    while (open.length > 0 && depth < open.at(-1).depth)
+      open.pop();
+    if (open.length > 0)
+      loops.set(cmd, new Map(open.map((o) => [o.key, o.values])));
+    const head = forList(cmd, named);
+    if (head)
+      open.push({ depth, ...head });
+    const always = !cmd.follows || cmd.follows === ";" || cmd.follows === "&";
+    const moved = moves && cmd.follows === "&&";
+    const isMove = top && !cmd.detached && ["cd", "pushd"].includes(parses[at].name);
+    moves = (always || moved) && (isMove || moved && parses[at].name === "");
+    if (!top || cmd.detached || !always && cmd.follows !== "&&")
+      continue;
+    const key = checkedKey(cmd, commands[at + 1]);
+    if (key !== undefined && set.has(key))
+      checks.set(key, at + 1);
+    const [, given, plain, braced] = always && EXPORTS_READ.exec(written(cmd)) || [];
+    if (given && (checks.get(plain ?? braced) ?? at) < at && holdable(given, named, named.counts))
+      checks.set(given, at);
+    if (bareExport(parses[at])) {
+      for (const w of parses[at].args) {
+        const key = w.value.slice(0, w.value.indexOf("="));
+        if (holdable(key, named, counts))
+          exports.set(key, always ? { at } : { at, chain });
+      }
+      continue;
+    }
+    const [first] = cmd.words;
+    if (!first || !ASSIGN.test(first.value) || parses[at].name !== "")
+      continue;
+    if (/^[A-Za-z_]\w*\+?=\(/.test(first.value))
+      continue;
+    for (const key of parses[at].local.keys())
+      if (holdable(key, named, counts))
+        set.set(key, always ? { at } : { at, chain });
+    const literal = first.source?.slice(first.source.indexOf("=") + 1) ?? "";
+    if (past && moved && cmd.words.length === 1 && LITERAL.test(literal) && /^["']?\//.test(literal)) {
+      for (const key of parses[at].local.keys())
+        if (holdable(key, named, counts))
+          pasts.set(key, at);
+    }
+  }
+  return (cmd) => {
+    const here = where.get(cmd);
+    if (!here)
+      return NONE2;
+    const before = (from) => !!from && from.at < here.at && (from.chain === undefined || from.chain === here.chain);
+    return {
+      checked: (key) => (checks.get(key) ?? here.at) < here.at,
+      exported: (key) => before(exports.get(key)),
+      has: (key) => before(set.get(key)),
+      loop: (key) => loops.get(cmd)?.get(key),
+      past: (key) => (pasts.get(key) ?? here.at) < here.at
+    };
+  };
+}
 function startingVariables(command, environment, known) {
   const commands = lex(command, known).commands;
   const counts = setterCounts(namings2(command), commands, commands.map((cmd) => parse3(cmd)));
@@ -11828,7 +11932,49 @@ function startingVariables(command, environment, known) {
   }
   return starting;
 }
+var LITERAL = /^(?:[\w./:@%+,-]|'[^'\s]*'|"[^"$`\\\s]*")+$/;
 var bareExport = ({ args, name }) => name === "export" && args.length > 0 && args.every((w) => !w.quoted && ASSIGN.test(w.value) && PLAIN_NAME.test(w.value.slice(0, w.value.indexOf("="))));
+function forList(cmd, named) {
+  const at = cmd.words.findIndex((w) => w.quoted || !(LEADS.has(w.value) || w.value === "{"));
+  if (at === -1 || cmd.words[at].quoted || cmd.words[at].value !== "for")
+    return;
+  const [key, word, ...values] = cmd.words.slice(at + 1);
+  if (!key || key.quoted || !PLAIN_NAME.test(key.value) || named.counts.get(key.value) !== 1)
+    return;
+  if (!word || word.quoted || word.value !== "in" || values.length === 0)
+    return;
+  if (values.some((w) => marked(w.value) || /[*?[\]{}]/.test(w.value)))
+    return;
+  return { key: key.value, values: values.map((w) => w.value) };
+}
+function holdSteady(command, commands) {
+  const steadyAt = steadyNames(namings2(command), commands);
+  return (word, cmd, env) => heldWord(word, env, steadyAt(cmd));
+}
+function heldWord(word, env, steady) {
+  return word.raw && marked(word.value) ? relexed(word.raw, heldVars(env, steady, word.raw)) : undefined;
+}
+function relexed(raw, known) {
+  const words = lex(raw, known).commands.at(-1)?.words ?? [];
+  return words.length === 1 && !marked(words[0].value) ? words[0] : undefined;
+}
+function heldVars(env, steady, raw) {
+  const alone = raw?.match(/^"\$\{?([A-Za-z_]\w*)\}?"$/)?.[1];
+  const known = { ...env.known };
+  for (const [key, text] of env.vars) {
+    const held = steady.has(key) || key === alone && !!steady.past?.(key) && env.process[key] === undefined;
+    if (key === "TMPDIR" || !held)
+      continue;
+    if (!text.unknown && !marked(text.value))
+      known[key] = tildeHome(text.value, "quoted" in text && text.quoted === true);
+    else if ("raw" in text && typeof text.raw === "string") {
+      const again = relexed(text.raw, known)?.value;
+      if (again?.startsWith(`${key}=`))
+        known[key] = tildeHome(again.slice(key.length + 1));
+    }
+  }
+  return known;
+}
 
 // scripts/hooks/no-playground-leak.ts
 var withPlace = (text, name, fix) => ({
@@ -12239,7 +12385,7 @@ async function gh(args, cmd, env, local, xargs) {
     } else if (found.texts.includes(name))
       texts.push(withPlace(value, place));
     else if (found.files.includes(name)) {
-      const file = value.value === "-" && !value.unknown ? await stdinOf(cmd, env) : await readPath(value, env);
+      const file = value.value === "-" && !value.unknown ? await stdinOf(cmd, env) : await heldPath(value, cmd, env);
       texts.push(withPlace(file, place));
     } else if (name === "-R" || name === "--repo")
       repos.push(value);
@@ -12335,6 +12481,7 @@ function prCreate(rest, flags, env) {
   }
   return texts;
 }
+var heldPath = (word, cmd, env) => readPath(env.hold?.(word, cmd, env) ?? word, env);
 var branch = (dir) => gitText(dir, ["branch", "--show-current"], "the current branch");
 var TEXT_FIELD = /body|branch|comment|description|head|message|name|notes|query|ref|subject|text|title/i;
 async function api2(args, cmd, env, local, xargs) {
@@ -12716,7 +12863,7 @@ async function git(args, cmd, env, local = new Map, depth = 0) {
     if (name === "-m" || name === "--message")
       texts.push(value);
     else if (name === "-F" || name === "--file") {
-      texts.push(value.value === "-" && !value.unknown ? await stdinOf(cmd, here) : await readPath(value, here));
+      texts.push(value.value === "-" && !value.unknown ? await stdinOf(cmd, here) : await heldPath(value, cmd, here));
     } else if (["-C", "-c", "--reedit-message", "--reuse-message"].includes(name)) {
       texts.push(value.unknown || value.reads?.length ? unknown2("the message of a commit the hook cannot name") : gitText(dir, ["log", "-1", "--format=%B", value.value], `the message of ${value.value}`));
     } else
@@ -13079,7 +13226,10 @@ async function inspect(raw, environment) {
       process: environment,
       vars: new Map
     };
-    return run2(lex(command, env.known), env, leak);
+    const lexed = lex(command, env.known);
+    env.hold = holdSteady(command, lexed.commands);
+    env.holdsFiles = true;
+    return run2(lexed, env, leak);
   }
   if (typeof tool === "string")
     return mcp(tool, input);

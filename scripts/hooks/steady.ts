@@ -658,6 +658,12 @@ export function heldReadings(word: Word, env: Env, steady: Steady): Word[] | und
 }
 const LOOP_READINGS = 64
 
+// `Env.hold` over a line's commands, which reads a word through a variable the line sets to a literal
+export function holdSteady(command: string, commands: Command[]): NonNullable<Env["hold"]> {
+  const steadyAt = steadyNames(namings(command), commands)
+  return (word, cmd, env) => heldWord(word, env, steadyAt(cmd))
+}
+
 // A word with a value the lexer could not read, lexed again with the steady variables the call has set by now; undefined when it holds none, or still holds one the hook cannot read
 export function heldWord(word: Word, env: Env, steady: Steady): Word | undefined {
   return word.raw && marked(word.value)

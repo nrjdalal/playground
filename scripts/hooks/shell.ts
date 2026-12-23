@@ -112,6 +112,8 @@ export type Env = {
   files: Map<string, Text>
   // Set by a hook that holds the line's steady variables (`steady.ts`): a cd's folder word with those it reads put in, else undefined, so a cd through one is read by the folder it names, and one through a literal absolute path (`landsHeld`) is read as a cd to that path
   hold?: (word: Word, cmd: Command, env: Env) => Word | undefined
+  // Set beside `hold` by a hook that reads files through it alone, so a cd through a variable stays unread
+  holdsFiles?: boolean
   known: Record<string, string>
   // How many times the whole line names each name, a whole array run as a program word aside (`namings`), so `arrayRun` reads an array only where its one assignment names it
   namings?: Map<string, number>
@@ -3962,7 +3964,7 @@ type Move = { back?: boolean; paths: string[]; unread: boolean }
 
 // The folder word a steady variable holds as a literal absolute path with no glob, colon or blank (`W=/abs; cd "$W"`), which a cd or env -C lands in as if typed; undefined for any other value, a relative one included, which stays unread, and so for one holding a colon or a blank, which sh_word_split splits into zsh's two-operand cd
 const landsHeld = (word: Word, cmd: Command, env: Env): Word | undefined => {
-  const held = env.hold?.(word, cmd, env)
+  const held = env.holdsFiles ? undefined : env.hold?.(word, cmd, env)
   return held && isAbsolute(held.value) && !held.glob && !/[:\s]/.test(held.value)
     ? held
     : undefined
@@ -3983,7 +3985,7 @@ function cdTargets(name: string, cmd: Command, parsed: Parsed, env: Env, from: s
   let unread = dirs.length > 1
   for (const typed of dirs.length > 1 ? dirs : [dir]) {
     // a steady variable's value is read in, so its target, and whether it climbs, is the folder it names; the unread reading the cd had stays beside it, so it is never read looser than before, unless that value is a literal absolute path
-    const word = env.hold?.(typed, cmd, env) ?? typed
+    const word = (env.holdsFiles ? undefined : env.hold?.(typed, cmd, env)) ?? typed
     if (word !== typed && !landsHeld(typed, cmd, env)) unread = true
     // a relative target after a cd the reader cannot read lands under that folder, so it stays unread
     if (env.cwdUnread && pathOf(word, { ...env, cwd: undefined }) === undefined) unread = true

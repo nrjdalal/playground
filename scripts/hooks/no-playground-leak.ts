@@ -59,7 +59,7 @@ import {
   type Word,
   type Xargs,
 } from "./shell"
-import { startingVariables } from "./steady"
+import { holdSteady, startingVariables } from "./steady"
 
 type Environment = Record<string, string | undefined>
 // Where a write lands: on a surface the guard guards, off it, or somewhere the hook cannot tell; `byText` marks one only the network or the run could place (a GraphQL node id, a URL the run computes), which anyWrite judges by its text alone.
@@ -658,7 +658,9 @@ async function gh(
     } else if (found.texts.includes(name)) texts.push(withPlace(value, place))
     else if (found.files.includes(name)) {
       const file =
-        value.value === "-" && !value.unknown ? await stdinOf(cmd, env) : await readPath(value, env)
+        value.value === "-" && !value.unknown
+          ? await stdinOf(cmd, env)
+          : await heldPath(value, cmd, env)
       texts.push(withPlace(file, place))
     } else if (name === "-R" || name === "--repo") repos.push(value)
   }
@@ -809,6 +811,10 @@ function prCreate(rest: Word[], flags: Flag[], env: Env): Placed[] {
   }
   return texts
 }
+
+// A file a flag names, read through a variable the line sets to a literal
+const heldPath = (word: Word, cmd: Command, env: Env) =>
+  readPath(env.hold?.(word, cmd, env) ?? word, env)
 
 const branch = (dir: string | undefined): Text =>
   gitText(dir, ["branch", "--show-current"], "the current branch")
@@ -1277,7 +1283,7 @@ async function git(
       texts.push(
         value.value === "-" && !value.unknown
           ? await stdinOf(cmd, here)
-          : await readPath(value, here),
+          : await heldPath(value, cmd, here),
       )
     } else if (["-C", "-c", "--reedit-message", "--reuse-message"].includes(name)) {
       texts.push(
@@ -1865,7 +1871,10 @@ async function inspect(raw: string, environment: Environment): Promise<string | 
       process: environment,
       vars: new Map(),
     }
-    return run(lex(command, env.known), env, leak)
+    const lexed = lex(command, env.known)
+    env.hold = holdSteady(command, lexed.commands)
+    env.holdsFiles = true
+    return run(lexed, env, leak)
   }
   if (typeof tool === "string") return mcp(tool, input)
 }

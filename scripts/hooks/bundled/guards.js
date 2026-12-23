@@ -3407,7 +3407,7 @@ async function folder(path) {
   return isFolder(path) ? path : undefined;
 }
 var landsHeld = (word, cmd, env) => {
-  const held = env.hold?.(word, cmd, env);
+  const held = env.holdsFiles ? undefined : env.hold?.(word, cmd, env);
   return held && isAbsolute2(held.value) && !held.glob && !/[:\s]/.test(held.value) ? held : undefined;
 };
 function cdTargets(name, cmd, parsed, env, from) {
@@ -3423,7 +3423,7 @@ function cdTargets(name, cmd, parsed, env, from) {
   const physical = physicalCd(parsed.args);
   let unread = dirs.length > 1;
   for (const typed of dirs.length > 1 ? dirs : [dir]) {
-    const word = env.hold?.(typed, cmd, env) ?? typed;
+    const word = (env.holdsFiles ? undefined : env.hold?.(typed, cmd, env)) ?? typed;
     if (word !== typed && !landsHeld(typed, cmd, env))
       unread = true;
     if (env.cwdUnread && pathOf(word, { ...env, cwd: undefined }) === undefined)
@@ -13657,6 +13657,10 @@ function heldReadings(word, env, steady) {
   return words.every(Boolean) ? words : undefined;
 }
 var LOOP_READINGS = 64;
+function holdSteady(command, commands) {
+  const steadyAt = steadyNames(namings2(command), commands);
+  return (word, cmd, env) => heldWord(word, env, steadyAt(cmd));
+}
 function heldWord(word, env, steady) {
   return word.raw && marked(word.value) ? relexed(word.raw, heldVars(env, steady, word.raw)) : undefined;
 }
@@ -14143,7 +14147,7 @@ async function gh(args, cmd, env, local, xargs) {
     } else if (found.texts.includes(name))
       texts.push(withPlace(value, place));
     else if (found.files.includes(name)) {
-      const file = value.value === "-" && !value.unknown ? await stdinOf(cmd, env) : await readPath(value, env);
+      const file = value.value === "-" && !value.unknown ? await stdinOf(cmd, env) : await heldPath(value, cmd, env);
       texts.push(withPlace(file, place));
     } else if (name === "-R" || name === "--repo")
       repos.push(value);
@@ -14239,6 +14243,7 @@ function prCreate2(rest, flags, env) {
   }
   return texts;
 }
+var heldPath = (word, cmd, env) => readPath(env.hold?.(word, cmd, env) ?? word, env);
 var branch = (dir) => gitText(dir, ["branch", "--show-current"], "the current branch");
 var TEXT_FIELD = /body|branch|comment|description|head|message|name|notes|query|ref|subject|text|title/i;
 async function api2(args, cmd, env, local, xargs) {
@@ -14620,7 +14625,7 @@ async function git2(args, cmd, env, local = new Map, depth = 0) {
     if (name === "-m" || name === "--message")
       texts.push(value);
     else if (name === "-F" || name === "--file") {
-      texts.push(value.value === "-" && !value.unknown ? await stdinOf(cmd, here) : await readPath(value, here));
+      texts.push(value.value === "-" && !value.unknown ? await stdinOf(cmd, here) : await heldPath(value, cmd, here));
     } else if (["-C", "-c", "--reedit-message", "--reuse-message"].includes(name)) {
       texts.push(value.unknown || value.reads?.length ? unknown("the message of a commit the hook cannot name") : gitText(dir, ["log", "-1", "--format=%B", value.value], `the message of ${value.value}`));
     } else
@@ -15029,7 +15034,10 @@ async function inspect4(raw, environment) {
       process: environment,
       vars: new Map
     };
-    return run2(lex(command, env.known), env, leak);
+    const lexed = lex(command, env.known);
+    env.hold = holdSteady(command, lexed.commands);
+    env.holdsFiles = true;
+    return run2(lexed, env, leak);
   }
   if (typeof tool === "string")
     return mcp(tool, input);
@@ -23129,11 +23137,10 @@ async function inspect20(raw, environment) {
     const directory = typeof cwd === "string" ? cwd : undefined;
     const known = knownVariables(command, environment, directory);
     const lexed = lex(command, known);
-    const steadyAt = steadyNames(namings2(command), lexed.commands);
     const env = {
       cwd: directory,
       files: new Map,
-      hold: (word, cmd, here) => heldWord(word, here, steadyAt(cmd)),
+      hold: holdSteady(command, lexed.commands),
       known,
       process: environment,
       vars: new Map

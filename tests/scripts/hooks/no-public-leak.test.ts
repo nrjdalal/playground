@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 import { mkdir, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 
 import { reposOf } from "../../../packages/scripts/src/trace-count/kinds"
 import { currentDir } from "../../../packages/settings/src/rendered"
@@ -252,6 +252,39 @@ describe("a write to the public repository holding private text is refused", () 
 })
 
 // Checkouts of the public repository with nothing pushed: `mailed`, whose newest commit's message holds a made-up address, and `clean`, whose messages hold none; gh pr create reads the commits it may push before a push the same call runs first.
+describe("a body file whose path a variable on the line holds is read as that path (#3831)", () => {
+  const body = async (name: string, text: string) => {
+    const file = join(scratch, name)
+    await Bun.write(file, text)
+    return file
+  }
+  const forms = [
+    ["the whole path", (f: string) => `B=${f}; gh pr comment 1 ${R} --body-file "$B"`],
+    ["its folder", (f: string) => `D=${scratch}; gh pr comment 1 ${R} -F "$D/${basename(f)}"`],
+  ] as const
+  test.each(forms)("%s, a clean text runs", async (_, command) => {
+    expect(await run(bash(command(await body("held-clean.md", "fine"))))).toBeUndefined()
+  })
+  test.each(forms)("%s, a listed term is refused by name", async (_, command) => {
+    const reason = await run(bash(command(await body("held-term.md", "for Vantorix"))))
+    expect(reason).toContain("its text holds")
+  })
+  test.each([
+    ["a term written through it", (f: string) => `B=${f}; echo "for Vantorix" > "$B"`],
+    ["a program's output written through it", (f: string) => `B=${f}; git log -1 > "$B"`],
+    ["a term appended through it", (f: string) => `B=${f}; echo "for Vantorix" >> "$B"`],
+    ["a term teed into it", (f: string) => `B=${f}; echo "for Vantorix" | tee "$B"`],
+  ])("%s earlier on the line refuses", async (_, write) => {
+    const file = await body("held-written.md", "fine")
+    const command = `${write(file)}; gh pr comment 1 ${R} -F "$B"`
+    expect(await run(bash(command))).toContain("no-public-leak hook refused")
+  })
+  test("a variable the line does not set to a literal still refuses", async () => {
+    const reason = await run(bash(`B=$(pwd)/held-clean.md; gh pr comment 1 ${R} -F "$B"`))
+    expect(reason).toContain("cannot read its text")
+  })
+})
+
 describe("a refusal names the text that held the term", () => {
   const dirs = { clean: "", mailed: "", separated: "" }
   let sha = ""
