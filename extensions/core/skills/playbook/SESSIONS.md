@@ -34,6 +34,7 @@ Sessions run in bypass-permissions mode, yet some commands still prompt (`rm`, a
    and before you act on a refusal: it holds the capacity gate, the launch line with its model and effort, the resume, `--account`, `--backend glm`, `--backend local`, `--runtime herdr` with `spawn.sh restore`, `--check`, `--sandbox`, and the role and settings every launch carries.
    Before a building worker's start, its lead makes its worktree, `<main checkout>/.claude/worktrees/<branch>` on a new branch from `origin/canary`, gives it an `.env` by the `dev` skill's Start, a no-stack chore's included, and starts the worker with `--in` that worktree.
    A worker's brief carries one `Class:` line, `opus`, `sonnet`, `haiku` or `local`, picked by brief-rush's model rule (`scripts/briefs/brief-rush.md`); spawn.sh sets the model and effort from it and refuses a brief without one.
+   A session that tests a model takes it at its start, by `--model`, never by `/model`, which writes the user's settings file and so changes the default of every later session on the machine.
    spawn.sh refuses a building worker whose folder is the main checkout, or any folder under its `.claude/worktrees/` with no `.env`, another repo's clone included, and its refusal prints the commands that make both;
    a worker on another repo's clone starts `--in` a Playground worktree beside the clone ([SPAWN.md](SPAWN.md#modes)), and a worker that only reads starts with `--reads-only` wherever it is.
    Done when the worktree is on its branch and holds an `.env`.
@@ -51,6 +52,7 @@ Sessions run in bypass-permissions mode, yet some commands still prompt (`rm`, a
    apart from the one at a worker's end (LIFECYCLE.md), which prompts once, the **signal** rule, a literal absolute path for `gh --body-file`, since `no-playground-leak` and `no-release-comment` each refuse a path built from a shell variable (`brief-rush.md` holds the three-call body edit), a scratch script written through the Write tool and run as `bun <path>` (new-worker.md says why),
    that a worker starts its fixture stack outside run-slot, only while it takes shots, since a command that never exits would hold a slot until it is stopped (**slots**), that a multi-stack ask (a bisect, an A/B) builds one stack at a time, and the **writing** rule: load writing-for-agents with the Skill tool before writing any agent-facing doc, a handoff included.
    A worker's brief has it read `~/.playground/handoffs/new-worker.md`'s Standing lines, which hold a worker's standing rules, so the brief adds only its item's own steps and rules.
+   When a session reports a guard's refusal, tell every worker on the same task before anyone runs the same thing again, and tell the dispatcher at once when the guard is not one of ours.
    A premise in a brief or a plan about how a tool behaves (the folder a script starts a session in, what a flag or a hook does) cites the file:line it was read at plus the line quoted, such as `scripts/spawn.sh:13`, "its own workspace, this checkout or --in's folder", so a reader can grep for the quote once the file moves, or else its file:line at a named sha,
    and the lead's plan review sends back a premise with neither, since a folded change once rested on an unread premise about where `spawn.sh resume` runs and cost a round.
    A worker's brief says that any change under `web/next/`, a docs `.mdx` included, gets its tester's drive, posted as a `## TesterBot · PASS at <sha7>` comment, and that a visible one also gets the owner's card, by `.agents/shipping.md`.
@@ -62,7 +64,10 @@ Sessions run in bypass-permissions mode, yet some commands still prompt (`rm`, a
    such as xargs' `-I`, `-J` and `--replace`, whose replace string can stand for the program's own word, and `--process-slot-var`, which sets a variable such as `PATH` in the program's environment, since one PR's round 1 found two such bypasses its new reader had opened.
    A guard's brief tells its worker that it, and every harness it starts, tests each form only as data, through the hook's own `check()` or test entry point, and runs no recursive-delete form at all, since a form can name a path outside HOME, so pointing HOME at a scratch folder contains nothing.
    A guard's false positive that has a working form takes the docs path first: name the working form once, in the skill that hits it.
+   A working form is one the refusal's own message names.
+   A refused command moved into a file, another tool or another session is the same command, unless that message names the move.
    A loosening goes ahead only when no working form exists or the refusal recurs.
+   Before you build a loosening, replay a rough version of it over the real calls (`bun run hooks:differential replay`, on a scratch branch that is never merged) and put the count of newly allowed calls in the plan and the brief; when the count is 0 and a working form exists, fix only the refusal's message or the skill line.
    A loosening's plan and brief name the one class of forms it lets run, and every other form keeps canary's verdict, as the refused-forms harness (`tests/scripts/hooks/refused-forms/`) checks row by row.
    By round 3 on that guard, or at its reviewer's ask for a scope ruling, the lead narrows the PR to that list or moves the protection to a layer that parses no shell, since a guard asked to stop every form never closes: on 1 Nov one ran 16 rounds over 299 minutes, each finding one more shell form, then shipped refusing read-only awk.
    Every new guard or gate states its shape in its plan before round 1: an allow list or a list of refused forms, that it fails closed, and which roles pass (for a command one role alone runs, an allow list of its subcommands checked against the launching process's role, as `launchAbove` in `packages/scripts/src/ship/yard.ts` reads it);
@@ -104,6 +109,8 @@ Sessions run in bypass-permissions mode, yet some commands still prompt (`rm`, a
    and on 16 Nov a worktree's pre-commit build ran its old `node_modules` (a Next.js under an advisory canary had already moved past) until the install.
    A lead's instruction or a reviewer's brief leaves any raise of a ratchet, or bend of a check whose own rule says it never rises, to that rule's owner, asked on the PR or directly, before the code relies on it, and lists one as agreed only with the owner's words quoted (23 Oct: a raise a brief listed as agreed reached 5/5, and the code owner blocked it).
    A worker started `--in` another repository takes that folder's MCP tools, so its brief names the capability it needs (search Slack, read Datadog logs) and has the worker find the tool with its own `ToolSearch` (21 Oct: a brief named a Slack tool by the factory's own server, and the worker found it under its folder's server).
+   Playground's shared list of MCP servers is `~/.mcp.json`, for every Claude account.
+   A brief whose output goes through a tool (an MCP tool, a page or doc editor) names that tool, and the session's first step finds it with `ToolSearch` and reports to its lead at once when it is missing, before any other work.
    A worker briefs its checker by filling a template: it copies `~/.playground/handoffs/new-reviewer.md`, or `new-tester.md` for a Playground PR, to a file in its own scratchpad, `~/.playground/scratchpad/<session name>/`,
    since the linked template is the main checkout's file and `playground rm` refuses a file at the data folder's top, fills each slot and passes that file to spawn.sh as `<brief>` by its absolute path (`~/.playground/scratchpad/<session name>/<file>`), since a relative one reads from the main checkout,
    and its end moves that folder to the trash (End, below).
@@ -137,10 +144,13 @@ A reviewer's round sorts its findings into blocking, should-fix and nits; the wo
 
 - A fix push carries only blocking and should-fix items, plus a merge of `canary` (below), and a body-only fix is a `gh pr edit` with no push, so a push always moves the head for a reason the reviewer named.
   Answer a round you push nothing for, a body-only fix included, with one `SendMessage` asking your reviewer for a score at the same head, since its waiter wakes on a push or a close alone.
+  Resume first a reviewer auto-end has closed (End, below).
 - A fix push merges `canary` into the branch, and the touched tests (code-review-loop's **The touched tests**) run green on that merge before you ask for the next round, since every round opens with code-review-loop's merge check (its step 2), and a conflict or a test red only on the merge ends that round as one blocking finding with no full read.
   A test red beside the others and green alone gets one issue in place of a second rerun, as code-review-loop's step 2 gives a `BATCH-RED`, opened by you when you see it first, else linked to your reviewer's; on a work-org PR, you send it to your lead, who sends it up the chain (**tickets**), and the lone run's output is that run's own console output.
   On a branch whose diff touches a hook bundle's input, make that merge from a clean tree with `bun run hooks:merge-canary` (`packages/scripts/src/hooks-merge-canary.ts`), then check `git status` is clean before you ask for the round, since a plain merge can join a bundle by text into a broken build.
   The script takes canary's side of each conflicted bundle in `scripts/hooks/bundled/` and rebuilds the bundles in a commit of their own (`scripts/hooks/README.md` holds it whole).
+  When `bun.lock` is the only conflict, take canary's lock (`git checkout origin/canary -- bun.lock`), run `bun install` through run-slot to make it again, stage it (`git add bun.lock`), and commit the merge.
+  Then check that `git diff <tree> HEAD -- . ':!bun.lock'` prints nothing, `<tree>` the first line of `git merge-tree --write-tree origin/canary <the head before the merge>`, and read `git diff origin/canary HEAD -- bun.lock`: it holds all that this branch's own `package.json` changes ask for and nothing else, and name that check in the next round's message.
 - Before each push, commit your edits and run `bun packages/scripts/src/touched-green.ts <your name>` in your worktree: it runs the whole list `extensions/core/skills/code-review-loop/scripts/state.ts touched-tests <worktree> origin/canary HEAD` prints, through run-slot, as the reviewer does, since it holds the tests that scan the repo,
   and for a docs-only head (Markdown and `.mdx` alone) only the tests on it that can read a doc, `readsDocs` in `packages/scripts/src/touched-green.ts`,
   which code-review-loop's **The touched tests** names in its fourth rule, beside the PR's own test files.
@@ -171,9 +181,11 @@ Build an extension item's test tree as copies from the rendered `~/.playground/o
 
 A handoff, for a respawn, a parked chore or a priority close, counts as written only once `TZ=UTC ls -l <path>` prints its file, and the report that names it quotes that line.
 A handoff names the session's open items, each PR with its head, its next step and its own transcript path, which `ls ~/.claude/projects/*/<id>.jsonl` prints, `<id>` the session id in `~/.playground/resume/<name>.sh`, so whoever picks the work up can read there a detail the handoff dropped.
+Before a handoff or a park, put each branch with commits no remote holds into a git bundle beside the handoff, one for each clone (`git -C <clone> bundle create <handoff path>.<clone folder's name>.bundle <branch> --not --remotes`, with a number after it where two folders share a name, naming every such branch of that clone), check each with `git -C <clone> bundle verify <bundle path>`,
+and name in the handoff each bundle path and each branch with its head.
 A frozen copy of a transcript, taken so a reader sees it as it stood, goes under the data folder's `scratch/<worker>/`, the folder of the session that takes it, and that same session removes it with `playground rm <path>`.
 A hook can refuse the write and leave nothing on disk, so a session whose write a hook refused answers the hook and retries the same write before it reports.
-Done when `TZ=UTC ls -l <path>` prints the file, `ls` prints the transcript path it names, and the report quotes the `ls -l` line.
+Done when `TZ=UTC ls -l <path>` prints the file, `ls` prints the transcript path it names, the report quotes the `ls -l` line, and each clone with unpushed commits has a bundle of its own in the handoff, and `git -C <clone> bundle verify <bundle path>` passes for each bundle, or the handoff says no branch holds unpushed commits.
 
 ## Rename
 
@@ -214,6 +226,8 @@ Done when the send, or its one re-send, returns success.
 A session on the other machine, a probe or worker started over `spawn.sh --ssh`, takes `playground send <name> <text>` both ways: it queues `{at, from, id, text, to}` in the outbox's `ops-peer.jsonl`, which Ops' ops-peer-relay job copies to the other machine ([LIFECYCLE.md](LIFECYCLE.md#starts-and-ends)).
 The session it names reads it through its own `playground alerts-wait <its name>` ([Keep the sweep running](#keep-the-sweep-running)) as `[ops-peer] <at> <from>: <text>`, so each side keeps its waiter running while the other lives.
 On the machine the job runs on, Ops' drain also sends an `ops-peer` line to a session in that machine's registry, the backstop for one with no waiter, and leaves every other one in its file.
+The send names what will read the line, and refuses with its reason (exit 2) a name nothing would read it for: one that ended, one it does not know, or a session of a machine with no Ops drain and no waiter of its own, which `SendMessage` reaches.
+Two names it does not know queue instead, and it says that it does not know where they run: a reviewer or tester with no roster row here, since a worker on the other machine starts its own checkers there, and any name where Ops' drain has never run, the other machine or a new one.
 Done when the send prints `queued <id> for <name>`.
 
 ## A headless run
@@ -270,7 +284,8 @@ A lead keeps two cron jobs in its own session:
 
 Done when `CronList` shows both.
 A lead's new session creates both again.
-Ops, when it slows or pauses its own sweep on purpose, a usage squeeze or maintenance, writes `~/.playground/ops/sweep-hold-until` one future ISO 8601 time with its zone, so ops-tick's relay watch stays quiet until it passes (it lapses on its own, and a missing, empty, past or unreadable time leaves the watch on; [LIFECYCLE.md](LIFECYCLE.md#starts-and-ends), the relay watch).
+Ops, when it slows or pauses its own sweep on purpose, a usage squeeze, maintenance or a ruling, writes `~/.playground/ops/sweep-hold-until` one future ISO 8601 time with its zone, so ops-tick's relay watch and Ops' stale-sweep line stay quiet until it passes,
+and the Builder does the same in `~/.playground/ops/sweep-hold-until-builder` for its own stale-sweep line alone (each lapses on its own, and a missing, empty, past or unreadable time, or one more than 6 hours ahead, leaves its watch on; [LIFECYCLE.md](LIFECYCLE.md#starts-and-ends), the relay watch).
 
 Every manager (the dispatcher, the Planner, each lead and the Optimizer) also keeps one background task waiting on the outbox for lines addressed to it, so a stuck session reaches it in seconds rather than after the relay's turn (**unstick**), and a late sweep reaches Ops, then the dispatcher, the same way.
 It reads its stuck alerts first (ops-stuck-alert.jsonl, where a session's own hook queues them and ops-tick's relay watch its late-stop line), then every other job's line, such as a firefighting heads-up to the Builder:
@@ -281,10 +296,11 @@ playground alerts-wait <your name> --quiet '<pattern>'
 ```
 
 Its line leads with its queue's `[ops-<job>]` tag, as the relay's copy does.
-A manager that wants fewer wake-ups adds `--quiet <pattern>` and writes no loop of its own: a matching line goes to the batch log in the data folder and the wait goes on, and a line the code's must-wake list names (a message or an Inbox answer from the owner, a due or late ship, a stuck or failed session, a memory brake held past its limit, a peer or job down) always returns,
+A manager that wants fewer wake-ups adds `--quiet <pattern>` and writes no loop of its own: a matching line goes to the batch log in the data folder and the wait goes on,
+and a line the code's must-wake list names (a message or an Inbox answer from the owner, a due or late ship, a stuck or failed session, a memory brake held past its limit, a peer, job or runner down, a failed user timer, an unreadable heartbeat, timer list or roster) always returns,
 since `--quiet` refuses a pattern that matches one.
 Run it with Bash `run_in_background`; when it exits it has printed one line: start it again at once, then act on the line, a stuck session's alert, a job's line such as a heads-up, or a late sweep's, whose line Ops answers by running its sweep or resuming the relay, and the dispatcher by resolving the stop, posting to the owner's Inbox only if it cannot.
-A waiter started after time down skips the alerts queued over 5 minutes before it began and names how many, since the relay sends each, a line copied from the other machine counted from its `relayedAt`, its arrival, so one sent while the link was down still prints;
+A waiter started after time down skips the alerts queued over 5 minutes before it began and names how many, since the relay sends each, while a `playground send` line prints at any age, oldest first, since no relay sends it on the second machine;
 while none runs, each alert also goes to Ops to send on, which is fast only while Ops' own waiter runs, so each line to Ops names Ops' restart while it does not.
 A worker a probe on its own machine reports to keeps no waiter, and its probe's alert comes by the relay alone; a probe on the other machine reports by `playground send`, so its spawner keeps a waiter while it lives ([Message a session](#message-a-session)).
 Each waiter keeps its own cursor (`alerts-wait/<name>` in the outbox), so a printed line is not printed again and a line addressed to another session waits for that session's waiter; Ops' `cursor.json` stays the drain's.
@@ -325,21 +341,22 @@ A worker on another machine ends by its lead's `spawn.sh close <name>` here once
 A finished worker, reviewer or tester ends automatically (`scripts/ops/optimizer/auto_end.ts`), so a lead ends one by hand only on a `Not ended` line, and reassigns or ends a worker on a `Kept` line:
 
 - `pr:merge` and the train's land end the merged PR's sessions by their roster `pr`, right after the merge; a worker `assign` gave a next task holds no `pr` of it, a worker whose row's `branch` is another, existing branch with no merged PR stays,
-  a checker whose worker's row names another PR is left to the sweep, which ends it once its own PRs are all merged or closed, and a session with another of its PRs open, its roster `prs` list's among them, stays, as the sweep holds it.
+  a checker whose worker's row names another PR is left to the sweep, which ends it once its own PRs are all merged or closed, and a session with another of its PRs open, its roster `prs` list's among them, stays here, and the sweep judges it.
 - ops-tick's auto-end beat, every 5 minutes, ends a checker whose own PRs are all merged or closed, whatever its worker holds, or whose worker is gone with no live worker serving one of its open PRs (the rule in full: `scripts/ops/README.md`'s `optimizer/` entry),
   a worker whose PRs are all merged or closed and whose PR that closed last merged, an issue's URL among them never counting, unless its row's `branch` is another, existing branch with no merged PR,
   while one whose last closed unmerged is kept as `worker-pr-closed` and its lead asked to reassign or end it,
   as is one whose last merged while the data folder's `ops/capacity.jsonl` holds a worker start spawn.sh refused in the last 15 minutes, for 30 minutes after that merge at most, so the next lane finds it live,
-  and a reviewer idle 30+ minutes whose every head carries its verdict.
-  A session's PRs are its roster `pr` and `prs` list, its open branch PRs, its worker's, and every PR its own or its worker's transcript links, so one still open keeps it; a checker's merged-or-closed end reads its own alone, never its worker's.
+  and a reviewer or tester not busy for 10+ minutes whose verdict stands at the head of each of its own open PRs.
+  A session's PRs are its roster `pr` and `prs` list, its open branch PRs, its worker's, and every PR its own or its worker's transcript links, so one still open keeps it; both of a checker's ends, merged-or-closed and verdict at the head, read its own alone, never its worker's.
 - On both paths a worker whose status reads `shell` (a background task of its chore still running, such as a tidy after its merge) stays until that task ends, while a checker in `shell` ends by the rules above.
 - Each end runs `spawn.sh close <name>`, then `roster.ts report <name> "ended automatically: <why>" endReason=<the check that ended it> status=ended`, the merged sha in the why (`endReason=merged` at a merge), so `spawn.sh resume` brings the session back only with `--force`,
-  and sends its lead one line: its roster `lead`, else its worker's; an idle reviewer's goes to its worker alone while that worker is live, since the worker resumes it.
-- Then it cleans each worktree the session used, one at a time (`cleanWorktree`), and the lead's line names what went and what stayed, with why; a reviewer ended idle keeps its worktrees for its resume.
-  The worktrees a session used are each linked worktree its transcript ran in, for a worker each worktree on its PRs' branches, and, for a checker whose roster `pr` is the main checkout's own PR n, each of its clones in `.claude/worktrees/` that exists: a reviewer's `review-<n>`, a tester's `test-<n>` and `test-<n>-before` (`worktreesOf` in `scripts/ops/optimizer/auto_end.ts`).
+  and sends its lead one line: its roster `lead`, else its worker's; an idle checker's goes to its worker alone while that worker is live, since the worker resumes it.
+- Then it cleans each worktree the session used, one at a time (`cleanWorktree`), and the lead's line names what went and what stayed, with why; a checker ended idle keeps its worktrees for its resume.
+  The worktrees a session used are each linked worktree its transcript ran in (for a checker, a `.claude/worktrees` folder counts only as its clone of one of its PRs or one it made), for a worker each worktree on its PRs' branches, and, for a checker, its clones in `.claude/worktrees/` that exist of each PR n of the main checkout's own repo in its roster `pr` or `prs`:
+  a reviewer's `review-<n>`, a tester's `test-<n>` and `test-<n>-before` (`worktreesOf` in `scripts/ops/optimizer/auto_end.ts`).
   A checker's clones are also each folder its own transcript's `git clone`, `git worktree add` or `git worktree move` made, and that still exists, directly in a `.claude/worktrees` folder, whatever its name or its PR's repo: a linked worktree in any checkout's such folder, and a plain clone in `<main>/.claude/worktrees` alone; a folder it only entered or read is none of them (`madeBy`).
   The managers' `.claude/worktrees/leads`, where spawn.sh starts every manager, is the managers' alone (`LEADS_WORKTREE`): a worker resumed from it ends on its PRs' state, its own PR worktrees are still cleaned, and the managers' files there stay.
-  A checker's end then takes the other kind's clones of its PR n too, the ones an earlier end kept while this checker held them, once no other live reviewer or tester row in the roster names that PR as its `pr`, or, until that PR reads merged or closed, in its `prs` (a roster it cannot read keeps them), each through the same `cleanWorktree` checks (`cleanupLive`).
+  A checker's end then takes the other kind's clones of its roster `pr` too, the ones an earlier end kept while this checker held them, once no other live reviewer or tester row in the roster names that PR as its `pr`, or, until that PR reads merged or closed, in its `prs` (a roster it cannot read keeps them), each through the same `cleanWorktree` checks (`cleanupLive`).
   Each clone's PR is read through that clone's own HEAD (`finishedAt`), so one clone's reading never holds or frees another.
   A clone is taken by its PR's number or by the command that made it, since a checker that reads it from outside it, as code-review-loop has a reviewer do, leaves no transcript `cwd` naming it, and a transcript that cannot be read cleans nothing, the clones included.
   A Playground worktree in `.claude/worktrees/` with uncommitted work, unpushed commits or work on neither canary nor a branch origin holds stays until `playground rm` confirms its PR has merged or closed (its own PR, by its branch or its exact head), or, for a checker's clone of that PR (`review-<n>`, `test-<n>`, `test-<n>-before`), its HEAD sits at or behind its own PR's merged head,
@@ -375,8 +392,9 @@ A finished worker, reviewer or tester ends automatically (`scripts/ops/optimizer
   A `scratch/` folder or loose `<id>-*` file, or a `scratchpad/` folder, left once its session is gone, with no live session, no roster row naming it that has not ended and no ended row naming it closed under 7 days ago, the nightly clean moves to the trash whole, past the 5,000-file tripwire ([LIFECYCLE.md](LIFECYCLE.md)).
 - Guards: only a worker, reviewer or tester, not busy for 10+ minutes (a reviewer or tester whose PRs are all merged or closed once it reads `idle`), with no uncommitted or unpushed work in a worktree it used (the main checkout, where every session starts, is not one, nor a Playground worktree whose PR `playground rm` confirms merged or closed, nor a checker's clone of a PR (`review-<n>`,
   `test-<n>`, `test-<n>-before`) whose HEAD sits at or behind its own PR's merged head,
-  which the cleanup discards); otherwise its lead gets a `Not ended` line saying why, and the session waits.
-- A reviewer ended idle is resumed by its worker on the next push, under the same name (**rounds**): `"${PLAYGROUND_REPO:?}/scripts/spawn.sh" resume <name> <dir> <session id> --force --pr <its PR's URL> --account <its account>`, or its extension item as `<scope>/<kind>/<key>` (the `--pr` rule is [SPAWN.md](SPAWN.md#modes)'s).
+  which the cleanup discards, nor a clean folder whose commits its own merged PR holds); otherwise its lead gets a `Not ended` line saying why, and the session waits.
+  The same reason goes out twice, then once as a fault with the count.
+- A checker ended idle (a tester on its PASS alone) is resumed by its worker, or its lead when that worker has ended, on the next push, under the same name (**rounds**): `"${PLAYGROUND_REPO:?}/scripts/spawn.sh" resume <name> <dir> <session id> --force --pr <its PR's URL> --account <its account>`, or its extension item as `<scope>/<kind>/<key>` (the `--pr` rule is [SPAWN.md](SPAWN.md#modes)'s).
   Its `Ended` line gives the whole command: its folder and session id are the ones its resume record's exec line names, kept as placeholders beside a note naming the missing record when there is none.
   Its `--account` names the account its resume record (`~/.playground/resume/<name>.sh`) held before the close, its `# account:` line, else its exec line's `--account`, and the line leaves it out when the record names none, so the resume stays on the reviewer's own seat.
 

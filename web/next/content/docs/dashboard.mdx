@@ -20,11 +20,11 @@ The Assistant has a chat and a box of its own too, opened from its **Assistant**
 Each dispatcher's chat and its box are named by its label, such as Message Alpha; the model its newest reply ran shows in its sidebar row's tooltip.
 A menu directly left of the box's send button, such as **Opus · High**, shows the model and effort the dispatcher's newest reply ran with, and a pick types `/model` or `/effort` into it for you; the row shows the new one from its next reply.
 A model pick answers Claude Code's switch confirm for you when it shows one, and reads done once the session's status line names the new model; otherwise its message says what the session shows.
-On a first run the chat starts with **Let's check this Mac**, each check marked there or missing with the button that fixes it, then **Continue**, which makes you this machine's owner ([Where to start](/docs#where-to-start)).
+On a first run the chat starts with **Let's check this Mac** (**Let's check this computer** on Linux), each check marked there or missing with the button that fixes it, then **Continue**, which makes you this machine's owner ([Where to start](/docs#where-to-start)).
 With a tunnel to another machine set (`PLAYGROUND_TUNNEL_HOST`), a signed-out browser shows **Send me a sign-in link** instead, which opens a one-time link in that machine's default browser.
 [Use the Dashboard from another machine](/docs/remote) has the steps.
 Finish the first run before you set the tunnel: while it is set and no owner exists yet, the first run's buttons and **Continue** answer that you finish it with no tunnel set.
-Once every check has passed, it shows one line, **This Mac has everything Playground needs**, over the steps left, each ticked once done: GitHub, Settings (**Set up settings**), Harness, a Claude account (**Add a Claude account**, for Claude Code alone) and **Start** with the dispatcher's name.
+Once every check has passed, it shows one line, **This Mac has everything Playground needs** (**This computer** on Linux), over the steps left, each ticked once done: GitHub, Settings (**Set up settings**), Harness, a Claude account (**Add a Claude account**, for Claude Code alone) and **Start** with the dispatcher's name.
 Harness shows a card each for Claude Code and Codex ([Pick what Alpha runs on](/docs/install#pick-what-alpha-runs-on)).
 While a restore brings your sessions back after a restart, it says **The factory is coming back** in their place, with no **Start**, until the dispatcher is back.
 If the restore cannot bring the dispatcher back, **Start** shows again, even while other sessions still wait.
@@ -165,8 +165,9 @@ This browser keeps the order for your account across reloads, and a new group jo
 - **Other**: test sessions and sessions outside these groups, shown only while one is live, collapsed until you click its label.
 
 Before the model's logo at the end of the Claude dispatcher's row, the week and the 5-hour window of your Claude usage each show as an icon and a number, in the system icons' green, orange and red.
+Its hover draws a bar for each account: orange when the account will end over 90% used at this rate, and red when it will run out first.
 An account with no 5-hour window shows `none` for it, and is left out of the combined 5-hour figure.
-That usage is the first Claude account you added in [Settings](/docs/settings) that gives a reading, read with the token the Keychain keeps for it; with none added, it is the account Claude Code itself is signed in with.
+That usage is the first Claude account you added in [Settings](/docs/settings) that gives a reading, read with the token this computer's secret store (the Keychain on a Mac, on Linux a file only you can read) keeps for it; with none added, it is the account Claude Code itself is signed in with.
 With a GLM key added in [Settings](/docs/settings), its week and 5-hour window show the same way on the GLM dispatcher's row, or, while none runs on GLM, on the second dispatcher's row, led by the Z.ai mark, each hover naming GLM.
 When a usage window stops being reported, or GLM's have not been read for 10 minutes, its last reading stays, gray and dimmed, its hover saying it is stale, when it reset and when it was last seen.
 Each live usage reading's hover, and the System page's usage line, say how long ago it was read (`read 2 min. ago`).
@@ -177,8 +178,9 @@ AI Runners, Subagents and Other list the most urgent state first, then go by tic
 What each row shows, and what its icon means, is on [Agents](/docs/agents).
 
 Scripts lists the background jobs.
-A script's row shows its plain name over its status (Running, Waiting, Failing or Down), when it runs and the model it calls when it calls one, such as `Script · Running · every 5 min`.
+A script's row shows its plain name over its status (Running, Waiting, Restarting, Failing or Down), when it runs and the model it calls when it calls one, such as `Script · Running · every 5 min`.
 A script that is Failing or Down shows in red, even while the group is collapsed.
+Restarting means an update just stopped the script to start it on newer code, and it reads Down if it is not back in 2 minutes.
 A Waiting script has nothing to read yet, such as Claude usage readings before you add a Claude account, and reads muted.
 Hover it for its job id, what it does, the reason and its last beat.
 What an extension's own job does comes from the description in that job's settings, and a job with no description there reads "No description in this job's settings".
@@ -234,15 +236,16 @@ Click the volume button to mute, or hover it a moment to drag the volume up or d
 
 Signed in to the hosted Yard as its owner, you land on `/dashboard` there, this machine's own Dashboard read from anywhere, the same pages with the same data.
 A Yard channel or DM opens there beside your sessions, as it does on this machine, and its unread counts update live; Yard's own pages keep a Dashboard item in their footer menu to come back.
-This machine dials out to Yard, so nothing here listens beyond this machine: it holds the connection while its Dashboard reads your own machine, `YARD_API_URL` is set and `playground yard login` has put a token made with its Relay switch on in the Keychain ([the playground command](/docs/cli#yard-playground-yard)); a token made with the switch off only reads, and holds no connection.
+This machine dials out to Yard, so nothing here listens beyond this machine:
+it holds the connection while its Dashboard reads your own machine, `YARD_API_URL` is set and `playground yard login` has put a token made with its Relay switch on in this computer's secret store ([the playground command](/docs/cli#yard-playground-yard)); a token made with the switch off only reads, and holds no connection.
 Yard keeps nothing this machine sends, and only the owner reaches the page; anyone else gets the 404.
 The board refreshes every 5 seconds there, and the Inbox's Preview tab shows no preview.
 From a browser you paired under Settings' [Remote](/docs/settings#remote), you can send a message, its words alone, and answer an Inbox card, with its comment, Later and Done: each one is signed in that browser, and this machine runs it only once the signature checks out.
-A card this machine carries out itself (an extension accept, an extensions clone, an apps change, a permission grant, a guard setting, an own account change, a root step), a delete and a secret say "Answer it on the Mac", and this machine refuses their answer, Later and Done from Yard, and a message that names one (`re #iN`).
+A card this machine carries out itself (an extension accept, an extensions clone, an apps change, a permission grant, a guard setting, an own account change, a root step), a delete and a secret say "Answer it on your computer", and this machine refuses their answer, Later and Done from Yard, and a message that names one (`re #iN`).
 Reply, the read ticks, Retry, the shelf buttons, files and the mode and model menus wait for the machine too.
 A browser you have not paired, or whose pairing you revoked, says so on its first send.
-Until you pair one, the page changes nothing: "Read-only on Yard: send from your Mac" stands in the message box's place, at the top of the Inbox and on Settings, which keeps only Remote there, and a message the page still held is dropped with that reason, never sent.
-While this machine sleeps or is offline, the page says "Your Mac is offline since" and the time, with an Open Yard link to Yard's own pages, whose channels you can still read.
+Until you pair one, the page changes nothing: "Read-only on Yard: send from your computer" stands in the message box's place, at the top of the Inbox and on Settings, which keeps only Remote there, and a message the page still held is dropped with that reason, never sent.
+While this machine sleeps or is offline, the page says "Your computer is offline since" and the time, with an Open Yard link to Yard's own pages, whose channels you can still read.
 When you come back to the tab, it checks again at once, and it says the machine is offline only once a second check agrees.
 After a drop, or a try Yard leaves unanswered for 30 seconds, this machine connects again on its own, and the API's log says each connect and each drop in a `[relay]` line.
 

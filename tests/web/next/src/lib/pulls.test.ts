@@ -37,6 +37,7 @@ const agent = (name: string, pr: Pull | null, fields: Partial<Agent> = {}): Agen
   branch: null,
   branchTicket: null,
   eta: null,
+  issuesUrl: null,
   kind: null,
   lastActivityAt: null,
   name,

@@ -41,6 +41,10 @@ export type YardIo = {
 const USAGE =
   "usage: playground yard login | logout | channels | read <channel> | post <channel> <text> [--kind <kind>] | bot add <name> [--log] | bot revoke <name>"
 
+const COMPUTER = process.platform === "darwin" ? "Mac" : "computer"
+const ITEM = process.platform === "darwin" ? "the Keychain item" : "the private file"
+const KEPT = process.platform === "darwin" ? "the Keychain" : "a file only you can read"
+
 // A channel by its id, its name with or without #, or a DM by @login.
 const find = (channels: Channel[], name: string): Channel | undefined =>
   channels.find((c) => c.id === name) ??
@@ -64,19 +68,19 @@ export async function runYard(words: string[], io: YardIo): Promise<number> {
   try {
     if (verb === "logout") {
       await io.keychain.remove()
-      io.out("Signed out of Yard on this Mac")
+      io.out(`Signed out of Yard on this ${COMPUTER}`)
       return 0
     }
     if (verb === "login") {
       const token = (await io.readSecret("Paste a Yard token (yard_...): ")).trim()
       const me = await io.client(api, token).me()
       await io.keychain.write(token)
-      io.out(`Signed in to Yard as @${me.login}; the token is in the Keychain`)
+      io.out(`Signed in to Yard as @${me.login}; the token is in ${KEPT}`)
       return 0
     }
     const token = await io.keychain.read()
     if (!token) {
-      io.err("No Yard token on this Mac: run playground yard login")
+      io.err(`No Yard token on this ${COMPUTER}: run playground yard login`)
       return 1
     }
     const client = io.client(api, token)
@@ -162,12 +166,10 @@ async function bot(words: string[], client: YardClient, io: YardIo): Promise<num
       await client.revokeBot(name!).catch(() => {})
       throw error
     }
-    io.out(
-      `Made @${bot.login}, its DM ${bot.dm}; its token is in the Keychain item ${botService(name!)}`,
-    )
+    io.out(`Made @${bot.login}, its DM ${bot.dm}; its token is in ${ITEM} ${botService(name!)}`)
     if (log)
       io.out(
-        `@${bot.login} reads the dispatcher's log through this Mac, every secret hidden, once the owner turns its log switch on in Yard's Account page`,
+        `@${bot.login} reads the dispatcher's log through this ${COMPUTER}, every secret hidden, once the owner turns its log switch on in Yard's Account page`,
       )
     io.out(
       `Next: a reveal card for ${botService(name!)}, so the owner copies the token into the bot`,
@@ -182,7 +184,7 @@ async function bot(words: string[], client: YardClient, io: YardIo): Promise<num
   }
   await io.logReaders.remove(botLogin(name!))
   await item.remove()
-  io.out(`Revoked the bot ${name} on Yard and deleted the Keychain item ${botService(name!)}`)
+  io.out(`Revoked the bot ${name} on Yard and deleted ${ITEM} ${botService(name!)}`)
   return 0
 }
 

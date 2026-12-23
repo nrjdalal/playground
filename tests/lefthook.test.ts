@@ -972,15 +972,15 @@ test("the pre-commit's lint-staged runs with --no-stash", async () => {
   )
 })
 
-// lefthook on this repo's own lint-staged step (bunx swapped for this checkout's binary, the formatter this checkout's oxfmt), in a scratch repo holding one stash entry of its own: the commit's run leaves the stash list as it was, stages the formatted line and keeps a partially staged file's unstaged line
+// lefthook on this repo's own lint-staged step (bunx swapped for this checkout's binary, the formatter bun fmt alone), in a scratch repo holding one stash entry of its own: the commit's run leaves the stash list as it was, stages the formatted line and keeps a partially staged file's unstaged line
 test("a commit through the pre-commit's lint-staged leaves the stash list as it was and keeps unstaged lines", async () => {
   const config = Bun.YAML.parse(await Bun.file(join(ROOT, "lefthook.yml")).text()) as {
     "pre-commit": { commands: Record<string, Record<string, unknown>>; piped?: boolean }
   }
   const lint = config["pre-commit"].commands["lint-staged"]!
   const linter = String(lint.run).replace(
-    "bunx lint-staged",
-    join(ROOT, "node_modules/.bin/lint-staged"),
+    "bunx --bun lint-staged",
+    `bun ${join(ROOT, "node_modules/.bin/lint-staged")}`,
   )
   expect(linter).not.toBe(String(lint.run))
   const dir = mkdtempSync(join(tmpdir(), "lefthook-no-stash-"))
@@ -1002,7 +1002,7 @@ test("a commit through the pre-commit's lint-staged leaves the stash list as it 
       expect(run(argv)).toMatchObject({ code: 0 })
     await Bun.write(
       join(dir, ".lintstagedrc.json"),
-      JSON.stringify({ "*.ts": [join(ROOT, "node_modules/.bin/oxfmt")] }),
+      JSON.stringify({ "*.ts": ["bun fmt --no-script"] }),
     )
     await Bun.write(
       join(dir, "lefthook.yml"),
@@ -1082,7 +1082,10 @@ test("a committed package.json holds what deps-manager wrote, formatted", async 
           commands: {
             "lint-staged": {
               ...lint,
-              run: String(lint.run).replace("bunx lint-staged", join(bin, "lint-staged")),
+              run: String(lint.run).replace(
+                "bunx --bun lint-staged",
+                `bun ${join(bin, "lint-staged")}`,
+              ),
             },
           },
           piped: config["pre-commit"].piped,
@@ -1106,11 +1109,10 @@ test("a committed package.json holds what deps-manager wrote, formatted", async 
     expect(run(["git", "commit", "-qm", "root"])).toMatchObject({ code: 0 })
     const committed = run(["git", "show", "HEAD:package.json"]).out
     expect(JSON.parse(committed).catalog).toEqual({ left: "^1.0.0", right: "^2.0.0" })
-    const formatted = Bun.spawnSync([join(bin, "oxfmt"), "--stdin-filepath", "package.json"], {
-      cwd: dir,
-      env,
-      stdin: Buffer.from(committed),
-    })
+    const formatted = Bun.spawnSync(
+      ["bun", "fmt", "--no-script", "--stdin-filepath", "package.json"],
+      { cwd: dir, env, stdin: Buffer.from(committed) },
+    )
     expect(committed).toBe(formatted.stdout.toString())
     expect(run(["git", "show", "--name-only", "--format=", "HEAD"]).out.trim().split("\n")).toEqual(
       ["package.json", "packages/a/package.json"],

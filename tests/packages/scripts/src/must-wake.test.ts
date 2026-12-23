@@ -70,6 +70,20 @@ describe("the must-wake list (PG-4173)", () => {
     expect(quietRefusal(/started again/)).toBeUndefined()
   })
 
+  test("a job that herdr cannot start, a dead loop's live pid, a down runner, a failed timer or an unreadable beat, timer list or roster is refused to quiet", () => {
+    for (const pattern of [
+      /in herdr/,
+      /still alive/,
+      /down:[a-z0-9-]+-runner/,
+      /beat-unreadable/,
+      /timer unit/,
+      /timers-unreadable/,
+      /roster-unreadable/,
+    ])
+      expect(quietRefusal(pattern)).toBeDefined()
+    expect(quietRefusal(/started ops-\w+ in herdr/)).toBeUndefined()
+  })
+
   test("each writer builds its line from the list's function, or still holds the words the list matches", async () => {
     const tick = await source("packages/scripts/src/ops-tick/tick.ts")
     for (const call of ["dueLine(open.number", "lateLine(open.number", "relayDownLine("])
@@ -83,7 +97,20 @@ describe("the must-wake list (PG-4173)", () => {
     expect(await source("scripts/ops/unstick/run.py")).toContain("is still idle after")
     expect(await source("scripts/ops/up.py")).toContain("has been unhealthy")
     expect(await source("scripts/ops/up.py")).toContain("is down, and herdr cannot start it")
+    expect(await source("scripts/ops/up.py")).toContain("could not start {job['name']} in herdr")
+    expect(await source("scripts/ops/up.py")).toContain(
+      "is still alive; not starting a second copy",
+    )
+    expect(await source("packages/scripts/src/ops-sweep/sweep.ts")).toContain("`down:${name}`")
+    expect(await source("packages/scripts/src/ops-sweep/sweep.ts")).toContain(
+      "ops-beat-unreadable:",
+    )
     expect(await source("packages/scripts/src/ops-sweep/sweep.ts")).toContain("ops-down:")
+    expect(await source("packages/scripts/src/ops-sweep/sweep.ts")).toContain("timers-unreadable (")
+    expect(await source("packages/scripts/src/ops-sweep/sweep.ts")).toContain("roster-unreadable:")
+    expect(await source("packages/scripts/src/ops-sweep/sweep.ts")).toContain(
+      "User timer unit ${unit.Id} failed",
+    )
     expect(await source("packages/scripts/src/ops-sweep/sweep.ts")).toContain("ops-stale:")
     expect(await source("packages/scripts/src/ops-sweep/sweep.ts")).toContain("ops-failing:")
     expect(await source("packages/scripts/src/ops-tick/dashboard-watch.ts")).toContain(

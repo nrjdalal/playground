@@ -41,6 +41,7 @@ const facts = (patch: Partial<PrFacts> = {}): PrFacts => ({
   head: HEAD,
   held: null,
   lost: [],
+  reverted: [],
   mergeTree: TREE,
   n: 7,
   owner: "acme",
@@ -119,6 +120,16 @@ describe("gatesOf", () => {
     )
     expect(gate?.detail).toContain("a.ts (dropped in 6f3db1e), new.ts (dropped in 1bd0508)")
     expect(gate?.detail).toContain("git merge origin/canary")
+  })
+
+  test("a file written back to an older form refuses, naming it and the revert line, and so does an unreadable read", () => {
+    const commit = "a".repeat(40)
+    const reverted = [{ commit, path: "a.ts" }]
+    expect(failing({ reverted })).toEqual(["keeps canary"])
+    const gate = gatesOf(facts({ reverted })).find((g) => g.name === "keeps canary")
+    expect(gate?.detail).toContain("a.ts (undoes aaaaaaa)")
+    expect(gate?.detail).toContain(`This reverts commit ${commit}.`)
+    expect(failing({ reverted: "git log exited 128" })).toEqual(["keeps canary"])
   })
 
   test("a squash whose lost lines all sit in scripts/hooks/bundled names bundles rebuilt inside the merge, and the redo (#673)", () => {

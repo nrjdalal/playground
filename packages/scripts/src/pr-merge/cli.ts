@@ -1,7 +1,8 @@
 import { parseArgs } from "node:util"
 
+import { logSpent } from "../gh-spend"
 import { type Gate } from "./gates"
-import { holderText, prMerge } from "./merge"
+import { ghPoints, holderText, prMerge } from "./merge"
 
 const USAGE = `Usage: bun run pr:merge <n> [options]
 
@@ -30,7 +31,8 @@ at that head and the head is up to date with canary:
   keeps canary  no merge of canary into the PR dropped a line canary added that git's own
                 merge keeps and the squash still lacks, in a file that merges clean (a
                 merge with -s ours drops them); blank lines, moves and rewrites pass, and
-                it names each file and merge
+                it names each file and merge; nor does the PR write a file back as canary had it before one
+                of its last 50 commits, unless a commit message reverts that commit
   ci            every GitHub check on the head finished and passed, "Audit, Lint, and
                 Build" and "test" among them; on factory.repo (the checkout's origin when unset) the head must carry a
                 GitGuardian check, since a head it never started on ran no secret scan
@@ -57,7 +59,7 @@ at that head and the head is up to date with canary:
 A gate reads only comments the repo's owner or a listed reviewer login wrote; the newest review at the head wins, so a
 lower score after a 5/5 refuses.
 
-Merge-on-ready (bun run pr:train ready) merges the first gated PR in queue order.
+Merge-on-ready (bun run pr:train ready) merges each gated PR in queue order.
 
 It merges under the factory's merge lock (~/.playground/merge.lock, or
 PLAYGROUND_MERGE_LOCK_DIR): one merge into canary at a time, every gate read inside it, and
@@ -96,6 +98,8 @@ if (values.help || positionals.length !== 1 || !Number.isInteger(n) || n <= 0) {
   console.log(USAGE)
   process.exit(values.help ? 0 : 1)
 }
+
+process.on("exit", () => logSpent("pr:merge", ghPoints.take()))
 
 const print = (gates: Gate[]) => {
   for (const gate of gates) console.log(`${gate.ok ? "✓" : "✗"} ${gate.name}  ${gate.detail}`)

@@ -30,10 +30,18 @@ import { machineRoots } from "../trash"
 import { writeAtomic } from "../write-atomic"
 import { CWDS, cwdsOf, endOrphans, orphansOf, procsOf, PS } from "./orphans"
 import type { Context } from "./tick"
-import { aged, linesOf, livePlaces, type Machine, unusedEverywhere } from "./unused"
+import {
+  aged,
+  linesOf,
+  livePlaces,
+  type Machine,
+  SNAPSHOT_UNUSED_DAYS,
+  unusedEverywhere,
+  unusedSnapshots,
+} from "./unused"
 import { APPROVALS, approvalsOf, cardNight, type CardState, type Kept } from "./unused-card"
 
-// ops-tick's nightly-clean beat: what no merge's cleanup reaches, in order: stale worktrees (trashed, each restorable), the orphans of factory scripts whose worktree is gone and of test runs whose sandbox is gone (ended by their own pid, orphans.ts), every other repo's stale worktrees (git worktree remove, its branch kept, a tree with no PR once its commits no remote holds are archived), the scratch and scratchpad folders and loose scratch files of sessions that are gone or closed over 7 days ago (trashed, each restorable), the files ops-wa kept over 7 days ago (trashed, each restorable), branches (each not useful kept in a git bundle in the trash first, each other unmerged head archived as a tag first), worktree containers and Docker's dangling images and build cache, the turbo cache over 2 days old, each invitee rehearsal's marked folder over a day old (ship:rehearsal's backstop for a rehearsal that died before its clear), then each machine's unused space, listed (unused.ts) and removed only as an approval from Ops or a dispatcher on that night's list names it, the list sent to ops as one outbox line and never to the owner's Inbox (unused-card.ts); then one log line with the free disk before and after and each machine's unused total, which the System page also shows, and one outbox line to ops naming each keep first, then each removal and each machine's unused items. The list is its one decision: each container or volume no rule removes is kept and named as kept.
+// ops-tick's nightly-clean beat: what no merge's cleanup reaches, in order: stale worktrees (trashed, each restorable), the orphans of factory scripts whose worktree is gone and of test runs whose sandbox is gone (ended by their own pid, orphans.ts), every other repo's stale worktrees (git worktree remove, its branch kept, a tree with no PR once its commits no remote holds are archived), the scratch and scratchpad folders and loose scratch files of sessions that are gone or closed over 7 days ago (trashed, each restorable), skill snapshots nothing loaded for 7 days (trashed, each restorable), the files ops-wa kept over 7 days ago (trashed, each restorable), branches (each not useful kept in a git bundle in the trash first, each other unmerged head archived as a tag first), worktree containers and Docker's dangling images and build cache, the turbo cache over 2 days old, each invitee rehearsal's marked folder over a day old (ship:rehearsal's backstop for a rehearsal that died before its clear), then each machine's unused space, listed (unused.ts) and removed only as an approval from Ops or a dispatcher on that night's list names it, the list sent to ops as one outbox line and never to the owner's Inbox (unused-card.ts); then one log line with the free disk before and after and each machine's unused total, which the System page also shows, and one outbox line to ops naming each keep first, then each removal and each machine's unused items. The list is its one decision: each container or volume no rule removes is kept and named as kept.
 
 const GB = 1024 ** 3
 // How long an ended row keeps its scratch/ and scratchpad/ folders after its newest closes/<name> record, whatever its endReason, since a resume can bring it back.
@@ -386,7 +394,7 @@ export function tempFolders(tmp = "/tmp"): string[] {
     .filter((dir) => lstatSync(dir, { throwIfNoEntry: false })?.uid === uid)
 }
 
-// rm quarantines at most 3 paths a session per minute; the beat paces every move its worktree step makes under that cap, cleanWorktree's own included, waiting before a 4th inside the minute so rm's tripwire stays quiet, retries a refused move once the minute is out, and names what a bound on the total wait leaves for the next run. Other beats run beside this one (tick.ts starts each due beat on its own), so the wait holds up nothing.
+// rm quarantines at most 3 paths a session per minute; the beat paces its worktree step's moves and its approved removes under that cap, cleanWorktree's own included, waiting before a 4th inside the minute so rm's tripwire stays quiet, retries a refused move once the minute is out, and names what a bound on each step's wait leaves for the next run. Other beats run beside this one (tick.ts starts each due beat on its own), so the wait holds up nothing.
 const RM_CAP = /refused a \d+th removal: .* moved \d+ paths in the last minute/
 const CAP_WAIT_MS = 60_000
 const CAP_WAIT_BOUND_MS = 600_000
@@ -480,43 +488,44 @@ export const nightlyClean =
     const names = [...new Set([...locals, ...remote].map((r) => r.name))]
     const issues = [...new Set(locals.flatMap((r) => issueOf(r) ?? []))]
     const prs = await deps.prs(ctx, names, numbers, ctx.repo, issues)
+    // One pace for every step whose moves reach rm, its cap counting them all.
+    let waited = 0
+    const moves: number[] = []
+    // The pace goes before every call that can reach rm, cleanWorktree's own move included, so a 4th move inside the minute never lands and rm's tripwire pages no one, under the same bound as the retry; false past the bound, where the item is named for the next run and rm is not called.
+    const paced = async (): Promise<boolean> => {
+      const recent = moves.filter((at) => deps.now() - at < CAP_WAIT_MS)
+      if (recent.length < 3) return true
+      if (waited + CAP_WAIT_MS > CAP_WAIT_BOUND_MS) return false
+      const pause = CAP_WAIT_MS - (deps.now() - recent[0]!)
+      if (pause > 0) {
+        await deps.sleep(pause)
+        waited += pause
+      }
+      return true
+    }
+    // One rm move, retried past rm's cap within the wait bound, each move that lands counted for the pace.
+    const capMove = async (move: () => Promise<{ code: number; out: string }>) => {
+      let moved = await move()
+      if (moved.code === 0) moves.push(deps.now())
+      let capped = moved.code !== 0 && RM_CAP.test(moved.out)
+      while (capped && waited + CAP_WAIT_MS <= CAP_WAIT_BOUND_MS) {
+        await deps.sleep(CAP_WAIT_MS)
+        waited += CAP_WAIT_MS
+        moved = await move()
+        if (moved.code === 0) moves.push(deps.now())
+        capped = moved.code !== 0 && RM_CAP.test(moved.out)
+      }
+      return { capped, moved }
+    }
     await step("worktrees", async () => {
       if (!cleanup) return "no main checkout found, none read"
       if (!prs) return "GitHub unreadable, none read"
       const out: string[] = []
-      let waited = 0
-      const moves: number[] = []
       const left = (path: string) => {
         out.push(
           `left ${path} for the next run: rm's cap held past the ${CAP_WAIT_BOUND_MS / 60_000}-minute wait`,
         )
         kept.push(`worktree ${path} left for the next run: rm's cap held past the wait bound`)
-      }
-      // The pace goes before every call that can reach rm, cleanWorktree's own move included, so a 4th move inside the minute never lands and rm's tripwire pages no one, under the same bound as the retry; false past the bound, where the worktree is named for the next run and rm is not called.
-      const paced = async (): Promise<boolean> => {
-        const recent = moves.filter((at) => deps.now() - at < CAP_WAIT_MS)
-        if (recent.length < 3) return true
-        if (waited + CAP_WAIT_MS > CAP_WAIT_BOUND_MS) return false
-        const pause = CAP_WAIT_MS - (deps.now() - recent[0]!)
-        if (pause > 0) {
-          await deps.sleep(pause)
-          waited += pause
-        }
-        return true
-      }
-      // One rm trash move, retried past rm's cap within the wait bound, each move that lands counted for the pace.
-      const capMove = async (path: string, discard: boolean) => {
-        let moved = await trashWorktree(ctx, path, discard)
-        if (moved.code === 0) moves.push(deps.now())
-        let capped = moved.code !== 0 && RM_CAP.test(moved.out)
-        while (capped && waited + CAP_WAIT_MS <= CAP_WAIT_BOUND_MS) {
-          await deps.sleep(CAP_WAIT_MS)
-          waited += CAP_WAIT_MS
-          moved = await trashWorktree(ctx, path, discard)
-          if (moved.code === 0) moves.push(deps.now())
-          capped = moved.code !== 0 && RM_CAP.test(moved.out)
-        }
-        return { capped, moved }
       }
       for (const w of staleWorktrees(worktrees, prs)) {
         if (!(await paced())) {
@@ -531,7 +540,7 @@ export const nightlyClean =
         if (line.startsWith("removed ")) moves.push(deps.now())
         if (!discardable(line)) continue
         // The owner's standing approval: trashed with no decision, the 7-day trash holds it and playground rm --restore brings it back. The pace above this loop covers the rm this iteration reaches: no move lands between the two calls, since a removed line is not discardable, so one paced verdict per iteration is the whole contract.
-        const { capped, moved } = await capMove(w.path, true)
+        const { capped, moved } = await capMove(() => trashWorktree(ctx, w.path, true))
         const id = trashIdOf(moved.out)
         if (moved.code === 0 && id) {
           out.push(`trashed ${w.path} as ${id}, restorable with playground rm --restore ${id}`)
@@ -609,7 +618,7 @@ export const nightlyClean =
           left(path)
           continue
         }
-        const { capped, moved } = await capMove(path, false)
+        const { capped, moved } = await capMove(() => trashWorktree(ctx, path, false))
         const id = trashIdOf(moved.out)
         if (moved.code === 0 && id) {
           out.push(`trashed ${path} as ${id}, restorable with playground rm --restore ${id}`)
@@ -803,6 +812,48 @@ export const nightlyClean =
       return read
         ? `trashed ${gone}, kept ${recent} closed under 7 days ago`
         : "none: the data folder holds no folder of theirs"
+    })
+    // Each of this machine's skill snapshots unusedSnapshots names goes to the trash whole through quarantine's snapshot option, so playground rm --restore brings it back: oldest first, each move paced under rm's cap by movesLeft, and what the wait bound leaves stays for the next run. Each wait reads the snapshots again, since a session can start on one meanwhile. Ops reads one count, not a name each.
+    await step("snapshots", async () => {
+      const unread = "ps or the marketplace unreadable"
+      const session = "nightly-clean"
+      const roots = deps.trashRoots()
+      const refusedAt = new Set<string>()
+      const read = async () =>
+        (await unusedSnapshots({ data, now: ctx.now.getTime(), run: ctx.run }))?.filter(
+          (path) => !refusedAt.has(path),
+        )
+      let left = await read()
+      if (!left) return `${unread}, none removed`
+      let gone = 0
+      let waited = 0
+      while (left?.length) {
+        if (!movesLeft(roots.trash, session, new Date(deps.now()))) {
+          if (waited + CAP_WAIT_MS > CAP_WAIT_BOUND_MS) break
+          await deps.sleep(CAP_WAIT_MS)
+          waited += CAP_WAIT_MS
+          left = await read()
+          continue
+        }
+        const path = left.shift()!
+        const moved = quarantine(
+          path,
+          {
+            reason: `nightly-clean: a skill snapshot nothing loaded for ${SNAPSHOT_UNUSED_DAYS} days`,
+            session,
+            snapshot: true,
+          },
+          roots,
+          { now: new Date(deps.now()) },
+        )
+        if ("refused" in moved) {
+          refusedAt.add(path)
+          kept.push(`snapshot ${path} kept: ${moved.refused}`)
+        } else gone++
+      }
+      if (gone)
+        removed.push(`${gone} skill snapshots in ${join(data, "orgs")} (playground rm --list)`)
+      return `trashed ${gone}, ${left ? `${left.length} left for the next run` : `the rest kept: ${unread}`}`
     })
     // Each plain file ops-wa kept over 7 days ago goes to the trash through safe-delete's wa-media carve-out, which takes only the names ops-wa writes; a link and a folder stay unread, and each other old file stays, named. safe-delete takes 3 moves a minute, so the step waits a minute for room, 10 minutes in all, and leaves the rest for the next night.
     await step("WhatsApp files", async () => {
@@ -1052,6 +1103,8 @@ export const nightlyClean =
     let sent = state.sent
     let keptItems = state.kept ?? {}
     await step("unused", async () => {
+      // an approved item gets no later run, its approval naming this list, so the worktree step's waits never count against it
+      waited = 0
       const judged = aged(await deps.unused(ctx), imagesSeen, ctx.now.getTime())
       imagesSeen = judged.seen
       const found = judged.found.map((m) => linesOf(m, homedir()))
@@ -1089,13 +1142,9 @@ export const nightlyClean =
           out: (path) => tags.has(`v0.0.${/rehearse(\d+)$/.exec(path)?.[1]}`),
           remove: async (item, id) => {
             if (item.kind === "image") return ctx.run(["docker", "image", "rm", item.id ?? ""])
-            let done = await rmCard(item.path, id)
-            // one wait out rm's per-minute cap, which the worktree step may have spent
-            if (done.code !== 0 && RM_CAP.test(done.out)) {
-              await deps.sleep(CAP_WAIT_MS)
-              done = await rmCard(item.path, id)
-            }
-            return done
+            if (!(await paced()))
+              return { code: 1, out: "rm's cap held past the wait bound; a later list asks again" }
+            return (await capMove(() => rmCard(item.path, id))).moved
           },
         },
       )

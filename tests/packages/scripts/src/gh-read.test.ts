@@ -127,7 +127,7 @@ test("a missing, passing or stale result leaves the read to gh", () => {
   expect(existsSync(called)).toBe(true)
 })
 
-// the nightly clean stalls ops-tick 5 to 10 minutes, so a failed result counts as down for 15 (#3777)
+// a failed result counts as down for 15 minutes (#3777)
 const agedDown = (minutes: number) => {
   const path = join(dir, "aged.json")
   const now = Date.now()

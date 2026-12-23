@@ -9,6 +9,11 @@ export const localPagesOnly = (
   if (hosted && !(user && reachesConsole(user, "owner"))) notFound()
 }
 
+// A signed-in page opens for an active account alone, so any other visit answers the app's 404.
+export const activeAccountOnly = (user: { banned?: boolean | null; role?: string | null }) => {
+  if (!reachesConsole(user, "user")) notFound()
+}
+
 // Its mirror: Yard's own pages under /yard exist on the hosted build alone, so a local stack answers each with the app's 404.
 export const hostedPagesOnly = (hosted: boolean) => {
   if (!hosted) notFound()

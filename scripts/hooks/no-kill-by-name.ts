@@ -2,7 +2,7 @@
 
 import { basename } from "node:path"
 
-import { input } from "./input"
+import { input, unreadText } from "./input"
 import { fromFactory } from "./role"
 import {
   argFile,
@@ -275,15 +275,21 @@ async function inspect(raw: string, readProcs: () => Table) {
   return run(lexed, { ...fresh(), visitShells: true }, visit)
 }
 
-// Fails open: a call the hook cannot read runs, so a parser bug never blocks a Bash command.
+// Whether a call the reader could not read names a kill by name, or a kill beside a search for its pid.
+const readsAsKill = (text: string) =>
+  /(?:fkill|killall|pkill)\b/.test(text) ||
+  (/\bkill\b/.test(text) && /\b(?:fuser|lsof|pgrep|pidof)\b/.test(text))
+
+// Fails closed only on a call that reads as a kill by name: an error on any other call lets it run, so a parser bug never blocks every Bash command.
 export async function check(
   raw: string,
   readProcs: () => Table = readTable,
 ): Promise<string | undefined> {
   try {
     return await inspect(raw, readProcs)
-  } catch {
-    return undefined
+  } catch (error) {
+    if (!readsAsKill(unreadText(raw))) return
+    return `no-kill-by-name hook could not read this call (${error}), which reads as a kill by name, so it refuses it. Split it into plain commands and run them again.`
   }
 }
 

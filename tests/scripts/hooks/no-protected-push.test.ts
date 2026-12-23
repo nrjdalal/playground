@@ -2146,3 +2146,32 @@ describe("a curl write past the API host's own spelling (PG-4012)", () => {
     expect(reason).toContain("may commit to one other than the factory's")
   })
 })
+
+describe("a curl write whose API host is spelled longer (PG-4363)", () => {
+  test.each([
+    ["a brace right after the host", '"https://api.github.com{/repos/made-up/other/contents/x}"'],
+    ["a range right after the host", '"https://api.github.com[/-/]repos/made-up/other/contents/x"'],
+    ["an empty port", "https://api.github.com:/repos/made-up/other/contents/x"],
+  ])("refused: %s", async (_, url) => {
+    const reason = await as("worker", `curl -X PUT ${url} -d x`)
+    expect(reason).toContain("no-protected-push hook refuses this curl")
+  })
+
+  test.each([
+    ["a read with a brace after the host", 'curl "https://api.github.com{/repos/made-up/other}"'],
+    [
+      "a write with globbing off, whose host curl takes as written",
+      'curl -g -X PUT "https://api.github.com{/repos/made-up/other/contents/x}" -d x',
+    ],
+    [
+      "a comment at an empty port",
+      `curl -X POST https://api.github.com:/repos/made-up/other/issues/5/comments -d '{"body":"x"}'`,
+    ],
+    [
+      "a write to the factory's own contents at an empty port",
+      "curl -X PUT https://api.github.com:/repos/made-up/app/contents/x -d x",
+    ],
+  ])("runs: %s", async (_, command) => {
+    expect(await as("worker", command)).toBeUndefined()
+  })
+})

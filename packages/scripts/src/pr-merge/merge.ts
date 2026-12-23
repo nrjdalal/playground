@@ -15,6 +15,7 @@ import {
 
 import { endMergedLive } from "../../../../scripts/ops/optimizer/auto_end"
 import { GH_LONG_MS, ghSkipped, ghStopped } from "../gh-read"
+import { tally } from "../gh-spend"
 import { sendAs } from "../ops-job/job"
 import { factoryRepoOf } from "../playground/setting"
 import { bareTokens, ownerAsk, templatePlaceholders } from "./body"
@@ -34,7 +35,7 @@ import {
 } from "./gates"
 import { heldPath, readHeld } from "./held"
 import { runPlayground } from "./inbox-card"
-import { lostLines } from "./lost"
+import { lostLines, revertedFiles } from "./lost"
 import { previewOf } from "./preview"
 import { reviewedOf } from "./reviewed"
 import { allButHold, sharedHold } from "./shared-hold"
@@ -54,6 +55,9 @@ export type RunResult = { code: number; stderr: string; stdout: string }
 
 // Runs gh with these arguments; a test hands in a stub, as the Usage app's prs.ts does.
 export type Run = (args: string[]) => Promise<RunResult>
+
+// The points this process's gh calls spent, which the command logs as it exits.
+export const ghPoints = tally()
 
 // gh, skipped while the gh-auth beat's fresh result reads failed (ghSkipped), so the train never floods a broken gh, and stopped at timeoutMs, as ghCall is; a squash stopped there may have landed, so squashAt reads the PR after every try; it waits for the end of gh's output, so a child of gh that kept that output open would hold it past the limit.
 export const ghIn = async (
@@ -76,6 +80,7 @@ export const ghIn = async (
     new Response(proc.stderr).text(),
     proc.exited,
   ])
+  ghPoints.add(args, stdout)
   // Bun's async spawn has no exitedDueToTimeout, so a kill signal once the time is up reads as one
   if (proc.signalCode && performance.now() - start >= timeoutMs)
     return { code: 1, stderr: `gh unreachable: ${ghStopped(timeoutMs)}`, stdout: "" }
@@ -220,6 +225,10 @@ export async function gateCodeOf(git: Run, canary: string): Promise<string[]> {
   return diff.stdout.split("\n").filter(Boolean)
 }
 
+// Whether a no-ready file pauses the merge train's job, which run.py reads before a pass and ready.ts before each merge after a pass's first.
+export const trainPaused = (data = dataDir()): boolean =>
+  existsSync(join(data, "ops", "merge-train", "no-ready"))
+
 // Whether merge-on-ready lands PRs on this machine: the merge train's job enabled in the data folder's store (jobs.opsMergeTrain, off by default) and no no-ready file pausing it (scripts/ops/merge-train/run.py); a store it cannot read reads false, so the code gate names the way on that always works
 export function mergeOnReadyRuns(
   environment: Record<string, string | undefined> = process.env,
@@ -230,7 +239,7 @@ export function mergeOnReadyRuns(
   const job = settingValue(read.settings, "jobs.opsMergeTrain")?.value as
     | { enabled?: unknown }
     | undefined
-  return job?.enabled === true && !existsSync(join(data, "ops", "merge-train", "no-ready"))
+  return job?.enabled === true && !trainPaused(data)
 }
 
 // The gate's own folders, whose code, docs and tests name sample tokens (SUITE_LINE), so the grep leaves them out and a sample stays unfound.
@@ -410,6 +419,7 @@ export async function factsOf(
   const { canary, conflicts, mergeTree } = await mergeOf(git, n, view.headRefOid, view.headRefName)
   const gateCode = await gateCodeOf(git, canary)
   const lost = await lostLines(git, `origin/${BASE}`, view.headRefOid, mergeTree)
+  const reverted = await revertedFiles(git, `origin/${BASE}`, view.headRefOid)
   const template = await git(["show", `${view.headRefOid}:${PR_TEMPLATE}`])
   const placeholders = template.code === 0 ? templatePlaceholders(template.stdout) : []
   if (placeholders.length === 0)
@@ -438,6 +448,7 @@ export async function factsOf(
     held,
     labels: (view.labels ?? []).map((label) => label.name),
     lost,
+    reverted,
     mergeTree,
     n,
     owner,

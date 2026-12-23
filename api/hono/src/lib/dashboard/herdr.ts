@@ -1,5 +1,5 @@
 import "@packages/env/aliases"
-import { readdirSync, readFileSync, statSync } from "node:fs"
+import { readdirSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 
@@ -26,6 +26,7 @@ import {
   readsLive,
 } from "@/lib/dashboard/fixture"
 import type { Registry } from "@/lib/dashboard/peers"
+import { restoreBrings } from "@/lib/dashboard/restoring"
 import type { UsageLimit } from "@/lib/dashboard/unstick"
 import { ApiError } from "@/lib/error"
 import { claudeDir, dataDir, transcriptPath } from "@/lib/sessions/paths"
@@ -57,47 +58,7 @@ export const herdrServers = (
     .map((name) => ({ name, socket: join(dir, `${name}.sock`) }))
 }
 
-// A restore has 5 minutes from its owe to write its first run's lines, so a server whose start or restore never runs gives Start back; a restored dispatcher has 2 minutes for its pane to read live.
-const RESTORE_RUN_MS = 5 * 60_000
-const RESTORED_MS = 2 * 60_000
-
-const RESTORE_LINE = /^(restored|skipped|waiting|not restored) (\S+?)(?::|$)/
-
-// Pure: whether a server's owed restore can still bring the dispatcher back, from the owe's time and its newest run's lines (spawn.sh restore's, which tries the dispatcher first): before a run that names any session, for up to RESTORE_RUN_MS; while that run's line for the dispatcher reads waiting; or restored, for RESTORED_MS. A line that skipped or failed it, or none, is a restore that will not, whatever else still waits.
-export const bringsBack = ({
-  dispatcher,
-  log,
-  logAt,
-  now,
-  owedAt,
-}: {
-  dispatcher: string
-  log: string
-  logAt: number | null
-  now: number
-  owedAt: number
-}): boolean => {
-  const lines =
-    logAt === null || logAt < owedAt
-      ? []
-      : log.split("\n").flatMap((line) => {
-          const read = RESTORE_LINE.exec(line)
-          return read ? [{ kind: read[1], name: read[2] }] : []
-        })
-  if (lines.length === 0) return now - owedAt < RESTORE_RUN_MS
-  const kind = lines.find((line) => line.name === dispatcher)?.kind
-  return kind === "waiting" || (kind === "restored" && now - (logAt ?? 0) < RESTORED_MS)
-}
-
-const mtimeOf = (path: string): number | null => {
-  try {
-    return statSync(path).mtimeMs
-  } catch {
-    return null
-  }
-}
-
-// Whether a restore can still bring the dispatcher back: ops-herdr keeps <server>.restore beside a server's socket (owedFile) from the server's start until no session its restore owes waits on a gate or focus, and writes each run's lines to <server>.restore.log beside it (bringsBack reads both); a fixture stack reads its herdr.json's restoring instead.
+// Whether a restore can still bring the dispatcher back, by any server's marker and log (restoreBrings); a fixture stack reads its herdr.json's restoring instead.
 export const restoring = ({
   dispatcher,
   fixtureDir,
@@ -111,12 +72,7 @@ export const restoring = ({
 }): boolean =>
   servers.some(({ name, socket }) => {
     if (socket === FIXTURE_SOCKET) return Boolean(readFixtureHerdr(fixtureDir).restoring)
-    const owedAt = mtimeOf(join(dirname(socket), `${name}.restore`))
-    if (owedAt === null) return false
-    const path = join(dirname(socket), `${name}.restore.log`)
-    const logAt = mtimeOf(path)
-    const log = logAt === null ? "" : readFileSync(path, "utf8")
-    return bringsBack({ dispatcher, log, logAt, now, owedAt })
+    return restoreBrings({ dir: dirname(socket), now, server: name, session: dispatcher })
   })
 
 // Every other server socket in the folder, by ops-herdr's socketServers rule (a <name>.sock, never a client's <name>-client.sock nor herdr's default), so a session on a server an older Playground started under another name, factory or probes before the rename, still shows while that server runs, as the CLI's Start already counts it.
@@ -702,13 +658,13 @@ export async function readScreen(surface: string, lines: number): Promise<string
   return read.data.read.text
 }
 
-// A message into one session as one ordered submission, the text by bracketed paste and then Enter (`agent prompt`, Agent automation § Choose the control surface). herdr has no draft guard, so deliver() and compactIdle() read the input first. It sends only for deliver.ts and idle-compact.ts's `/compact` (herdr.test.ts's "who prompts").
+// A message into one session as one ordered submission, the text by bracketed paste and then Enter (`agent prompt`, Agent automation § Choose the control surface). herdr has no draft guard, so deliver() reads the input first. It sends only for deliver.ts (herdr.test.ts's "herdr's pane writes").
 export async function prompt(surface: string, text: string): Promise<void> {
   const { pane, server } = paneAt(surface)
   await request(server.socket, "agent.prompt", { target: pane, text }, 10_000)
 }
 
-// One Enter into one session, for a message prompt() pasted whose own Enter did not land. It sends only for deliver.ts, after it has read the box holding that message (herdr.test.ts's "who prompts").
+// One Enter into one session, for a message prompt() pasted whose own Enter did not land. It sends only for deliver.ts, after it has read the box holding that message (herdr.test.ts's "herdr's pane writes").
 export async function pressEnter(surface: string): Promise<void> {
   const { pane, server } = paneAt(surface)
   await request(server.socket, "pane.send_keys", { keys: ["enter"], pane_id: pane })

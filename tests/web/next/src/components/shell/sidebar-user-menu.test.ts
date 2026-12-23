@@ -1,4 +1,4 @@
-import { describe, expect, mock, test } from "bun:test"
+import { describe, expect, test } from "bun:test"
 import { join } from "node:path"
 
 import {
@@ -45,15 +45,6 @@ describe("userIdentity", () => {
   })
 })
 
-// bun keeps a module mock for every test file after this one, so the real hooks stay and only the router is replaced
-const navigation = (await import(Bun.resolveSync("next/navigation", web))) as Record<
-  string,
-  unknown
->
-mock.module(Bun.resolveSync("next/navigation", web), () => ({
-  ...navigation,
-  useRouter: () => ({ push() {} }),
-}))
 const { QueryClient, QueryClientProvider } = (await import(
   Bun.resolveSync("@tanstack/react-query", web)
 )) as {
