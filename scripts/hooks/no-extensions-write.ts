@@ -129,7 +129,7 @@ const UNREAD_PATH_ROUTE =
   "a hook file may not hold such text. Write the file's path literally, so the hook can see whether it is a hook file."
 // A playground call with a word the hook cannot read or that is missing, which asks for literal words ahead of the owner's route, since the word may name what a guard reads
 const UNREAD_WORD = "with a word that is missing or that it cannot read"
-const UNREAD_WORD_ROUTE = `write every word of the call literally, a file's path included, with no variable and no substitution, so the hook can read it. A call that then changes what a guard reads stays refused, since ${ROUTE}`
+const UNREAD_WORD_ROUTE = `write every word of the call literally, a file's path included, with no variable and no substitution, so the hook can read it, and run each call on its own, outside GNU parallel and xargs, which can add words to it. A call that then changes what a guard reads stays refused, since ${ROUTE}`
 // A hook file written on a line whose other text holds a remover or names the root (PG-2258), which names its own route
 const LINE_TEXT = "which the hook reads as the hook's own text"
 const LINE_ROUTE =
@@ -1138,6 +1138,100 @@ function cliCalls(parsed: Parsed, env: Env): Word[][] {
   }
   const unique = [...new Set(dirs)]
   return words.flatMap((word, at) => (isCli(word, unique) ? [words.slice(at + 1)] : []))
+}
+
+// GNU parallel by each name it installs under
+const PARALLEL = new Set(["env_parallel", "parallel", "sem"])
+const UNREAD: Word = { quoted: false, value: UNKNOWN }
+// parallel's options the hook knows: those that stand alone, those that take the next word, and those that only change how its input is cut into words
+const PARALLEL_FLAGS =
+  /^(?:-[jP]\d+%?|-[krtuv]|--(?:bar|bg|dry-run|eta|fg|gnu|group|keep-order|lb|line-buffer|progress|tag|ungroup|verbose|wait|will-cite)|--(?:delay|halt|id|jobs|joblog|max-procs|retries|timeout)=.*)$/
+const PARALLEL_TAKES = /^(?:-[jP]|--(?:delay|halt|id|jobs|joblog|max-procs|retries|timeout))$/
+const PARALLEL_CUTS =
+  /^(?:-[aCdLnN]$|-[nNL]\d+$|-[0mX]$|--(?:arg-file|colsep|delimiter|max-args|null)(?:=|$))/
+// the marks that open a list of parallel's inputs
+const PARALLEL_LISTS = /^:{3,4}\+?$/
+// a placeholder of parallel's own beside {}: {1}, {.}, {/.}, {#} or a perl one
+const PLACEHOLDER = /\{(?:=.*?=|[-+\d./#%]+)\}/g
+// each character parallel puts a backslash before in an input
+const QUOTED_BY_PARALLEL = /[^\w./:=@%+,~-]/g
+// Each line parallel hands a shell: the words of its call joined by a blank, with an input typed after ::: in place of {} (or -I's own mark), or at the end with no mark; an input the hook cannot read is one unread part, and so is any other placeholder. Undefined when an option it does not know may change where the call starts or which mark it holds. Each is built when it is read, so many inputs of a long call never sit in memory at once.
+function parallelLines(name: string, args: Word[]): (() => string)[] | undefined {
+  let at = 0
+  let cuts = false
+  let mark = "{}"
+  for (; args[at] && (marked(args[at].value) || args[at].value.startsWith("-")); at++) {
+    const { value } = args[at]
+    const cut = PARALLEL_CUTS.test(value)
+    const takes =
+      value === "-I" ||
+      PARALLEL_TAKES.test(value) ||
+      (cut && /^-(?:[aCdLnN]|-(?!null)[^=]+)$/.test(value))
+    if (value.startsWith("-I")) mark = value.slice(2) || (args[at + 1]?.value ?? "")
+    else if (!takes && !cut && value !== "--" && !PARALLEL_FLAGS.test(value)) return
+    cuts ||= cut
+    if (takes) at++
+    // an option's word the hook cannot read may split into more of them
+    if (marked(value) || marked(args[at]?.value ?? "")) return
+  }
+  if (!mark) return
+  const words = args.slice(at)
+  const colons = words.findIndex((word) => PARALLEL_LISTS.test(word.value))
+  const call = (colons === -1 ? words : words.slice(0, colons)).map((w) => w.value).join(" ")
+  if (!call) return []
+  const listed = words[colons]?.value === ":::" ? words.slice(colons + 1) : []
+  const read = (word: Word) =>
+    literal(word) && !PARALLEL_LISTS.test(word.value) && !/[{\n]/.test(word.value)
+  const inputs = !cuts && listed.length > 0 && listed.every(read) ? listed : [UNREAD]
+  // sem reads no input of its own
+  const adds = !call.includes(mark) && (colons !== -1 || name !== "sem")
+  return inputs.map(({ value }) => () => {
+    const input = value.replace(QUOTED_BY_PARALLEL, (c) => (c === UNKNOWN ? c : "\\" + c))
+    const line = call.startsWith(mark) ? value + call.slice(mark.length) : call
+    return (
+      line.replaceAll(mark, () => input).replace(PLACEHOLDER, UNKNOWN) + (adds ? " " + input : "")
+    )
+  })
+}
+
+// What an alias gives its name: its text, and whether the shell puts it in place of a word anywhere on a line (zsh's -g) rather than of a command's first word alone
+type Alias = { anywhere: boolean; text: string }
+// The aliases an alias command sets, each name=value word of it
+function aliasesOf(args: Word[]): [string, Alias][] {
+  const anywhere = args.some((word) => /^[-+][a-zA-Z]*g/.test(word.value))
+  return args.flatMap(({ value }): [string, Alias][] => {
+    const eq = value.indexOf("=")
+    return eq > 0 && !/^[-+]/.test(value)
+      ? [[value.slice(0, eq), { anywhere, text: value.slice(eq + 1) }]]
+      : []
+  })
+}
+// The shell's state for a line it may never run, so nothing that line writes or sets is read by the commands after it
+const aside = (env: Env): Env => ({ ...env, files: new Map(env.files), vars: new Map(env.vars) })
+// Each line a command may be once the shell puts an alias's text in place of its name, one for each text the line gives that name, with the names put in: its first word's, any -g one's, and the word's after one whose text is empty or ends in a blank; a name the put-in text leaves as a first word is put in when that line is read; each name is read as typed too, since the alias may never be set
+function unaliased(words: Word[], aliases: Map<string, Alias[]>) {
+  let ways = [{ line: "", open: true, put: false, read: [] as string[] }]
+  for (const word of words)
+    ways = ways.flatMap((way) => {
+      tick()
+      const line = way.line && way.line + " "
+      const typed = word.source ?? word.raw ?? `'${word.value.replaceAll("'", () => "'\\''")}'`
+      const texts = (word.quoted ? [] : (aliases.get(word.value) ?? [])).filter(
+        (alias) => way.open || alias.anywhere,
+      )
+      // a name read here both ways is not read again in the line it leaves
+      const read = texts.length > 0 ? [...way.read, word.value] : way.read
+      return [
+        { ...way, line: line + typed, open: false, read },
+        ...texts.map(({ text }) => ({
+          line: line + text,
+          open: /\s$/.test(text) || (text === "" && way.open),
+          put: true,
+          read,
+        })),
+      ]
+    })
+  return ways.filter((way) => way.put)
 }
 
 // The variables a score's author is read from (store.ts, terminalIo); an ext score whose line clears or sets one reads as another author.
@@ -2578,7 +2672,9 @@ function cliWrite(words: Word[], tuning: Tuning): string | undefined {
   if (command === "uninstall")
     return words.some((w) => w.value === "--purge")
       ? "playground uninstall --purge, which moves the data folder aside"
-      : undefined
+      : words.some((w) => marked(w.value))
+        ? `playground uninstall ${UNREAD_WORD}`
+        : undefined
   const switches = SWITCHES[command]
   if (!switches) return
   if (verb === undefined) return `playground ${command} ${UNREAD_WORD}`
@@ -2929,6 +3025,9 @@ async function inspect(
   let lineWritten: Word[] = []
   // whether the typed line holds one ln -s (symlinkSource), since a second writes through the first one's link, and every other command writes nothing through it (linkSafe)
   let lineLinks = false
+  // each text the line has given each alias by the command the walk is at, since a later one may never run, and the names put in on the way to that command
+  const aliases = new Map<string, Alias[]>()
+  let spent = new Set<string>()
   // the inline evaluator (bun or node) whose code the walk reads from a folder in or above the root, so a likely false positive in it names the form that runs
   let nearEval: string | undefined
   // how deep the walk is in a line read out of a quoted text (runsOf), whose commands no one typed
@@ -2953,6 +3052,15 @@ async function inspect(
     !named.endsWith(" in its text") &&
     !inRoot(named) &&
     (textDepth > 0 || READERS.has(program(parse(cmd).name)) || narrow(cmd, env))
+  // what a playground call on a line parallel runs writes, and nothing else of that line; a reader is skipped, since it runs none of its words, but not a printer, whose words may feed a shell
+  const cliOnly: Visit = async (cmd, parsed, env) => {
+    const { first, name, xargs } = parsed
+    if (ownFirst(cmd, first) && !PRINTERS.has(name) && reads(parsed, env)) return
+    const write = cliCalls(parsed, env)
+      .map((words) => cliWrite(xargs ? [...words, UNREAD] : words, tuning))
+      .find(Boolean)
+    if (write) return refuse(write)
+  }
   const visit: Visit = async (cmd: Command, parsed, env) => {
     // a case pattern is matched, never run, so its words are no path and no program; a substitution in it is its own command
     if (patterns.has(cmd)) return
@@ -3387,12 +3495,40 @@ async function inspect(
       ...(argWord ? [argWord] : []),
     ]
     const calls = reader ? [] : cliCalls(parsed, env)
+    // what the calls parallel runs write, each line of them read as a shell's; with an option or a PARALLEL variable that may change them, any CLI word in them counts
+    if (!reader && PARALLEL.has(program(name))) {
+      const set = parsed.local.has("PARALLEL") || env.vars.has("PARALLEL")
+      const lines = set ? undefined : parallelLines(program(name), args)
+      const parts = lines ? [] : args.flatMap((word) => word.value.split(/[\s"'`;&|()<>]+/))
+      if (calls.length > 0 && !lines) calls.push([UNREAD])
+      if (parts.some((value) => value && isCli({ quoted: false, value }, [env.cwd])))
+        calls.push([UNREAD])
+      for (const line of lines ?? []) {
+        const verdict = await run(lex(line()), aside(env), cliOnly, true)
+        if (verdict) return verdict
+      }
+    }
     const write =
       calls
         .map((words) => cliWrite(xargs?.replace ? words : [...words, ...stdinWords], tuning))
         .find(Boolean) ??
       (calls.some((words) => scoreAsOther(words, cmd, parsed, env)) ? SCORE_AS_OTHER : undefined)
     if (write) return refuse(write)
+    // a call through an alias the line sets is judged with the alias's text and the words typed after it as one call, an alias's own name read as a word inside its text, as the shell does
+    if (name === "alias")
+      for (const [key, alias] of aliasesOf(args))
+        aliases.set(key, [...(aliases.get(key) ?? []), alias])
+    else if (first && aliases.size > 0) {
+      const outer = spent
+      const free = new Map([...aliases].filter(([key]) => !outer.has(key)))
+      for (const { line, read } of unaliased(cmd.words.slice(cmd.words.indexOf(first)), free)) {
+        spent = new Set([...outer, ...read])
+        const verdict = await run(lex(line, env.known), aside(env), visit, true).finally(
+          () => (spent = outer),
+        )
+        if (verdict) return verdict
+      }
+    }
     // a command with no program runs nothing that reads the environment, so only its own assignments count
     const vars = !reader && first ? since(varsRead, env.vars, "") : []
     // an eval's words are its script, so one the hook cannot read (`unreadWord`: any but quoted and plain characters) is refused

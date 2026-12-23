@@ -352,6 +352,50 @@ describe("the rows the app cannot fix itself", () => {
     }
   })
 
+  // #4383: a Linux user read "this Mac" on the first screen
+  test("on Linux no row's note or button calls the computer a Mac, and darwin keeps its words", async () => {
+    const root = mkdtempSync(join(tmpdir(), "portless-state-"))
+    const fallback = join(root, "fallback")
+    mkdirSync(fallback)
+    writeFileSync(join(fallback, "proxy.port"), "1355\n")
+    const said = async (platform: NodeJS.Platform) => {
+      const signedOut = machine(
+        TOOLS,
+        { ...ANSWERS, [COMMANDS.ghLogin().join(" ")]: { code: 1 } },
+        [CA],
+      )
+      const scenarios: Pick<Parameters<typeof onboardChecks>[0], "database" | "env" | "reader">[] =
+        [
+          { database: "ok" as const, reader: machine([], {}, [CA], { ports: [] }).reader },
+          {
+            database: { exposed: true, reason: "published", status: "failed" as const },
+            reader: signedOut.reader,
+          },
+          { database: { status: "failed" as const, reason: "no" }, reader: everything().reader },
+          { database: "ok" as const, reader: machine(TOOLS, ANSWERS, []).reader },
+          { database: "ok" as const, reader: machine([], {}, []).reader },
+          { database: { status: "idle" as const }, reader: everything().reader },
+          {
+            database: "ok" as const,
+            env: { HOME, PORTLESS_STATE_DIR: fallback },
+            reader: machine(TOOLS, ANSWERS, [], { ports: [1355] }).reader,
+          },
+        ]
+      const rows = await Promise.all(
+        scenarios.map((read) => onboardChecks({ ...signedUp, ...read, platform })),
+      )
+      return rows.flat().flatMap((check) => [check.note ?? "", check.action?.label ?? ""])
+    }
+    const linux = await said("linux")
+    expect(linux.filter((words) => /\bMac\b/.test(words))).toEqual([])
+    expect(linux.join(" ")).toContain("runs on port 1355 for now")
+    expect(linux.join(" ")).toContain("keeps its data in a database on this computer")
+    expect((await said("darwin")).filter((words) => /\bMac\b/.test(words)).length).toBeGreaterThan(
+      0,
+    )
+    rmSync(root, { force: true, recursive: true })
+  })
+
   test("portless is not needed on a stack started with PORTLESS=0, whatever its proxy and CA", async () => {
     const { reader } = machine(TOOLS, ANSWERS, [], { ports: [] })
     const rows = byName(
@@ -627,6 +671,7 @@ describe("firstRunChecks and the done mark", () => {
     expect(await firstRunChecks({ ...signedUp, database: "ok", mark: store, reader })).toEqual({
       checks: [],
       done: true,
+      platform: "darwin",
     })
     expect(ran).toEqual([])
     expect(mark.writes).toBe(0)

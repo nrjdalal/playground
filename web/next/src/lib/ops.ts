@@ -32,6 +32,7 @@ export const useOps = (enabled: boolean) =>
 export const OPS_LABELS: Record<OpsStatus, string> = {
   down: "Down",
   failing: "Failing",
+  restarting: "Restarting",
   running: "Running",
   waiting: "Waiting",
 }

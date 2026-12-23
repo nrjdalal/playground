@@ -83,7 +83,7 @@ export async function pairBrowser({
   const received = await send({ box: key.box.key, boxSig: key.box.sig, key: key.publicKey })
   if (received !== key.fingerprint)
     throw new Error(
-      `Your Mac received another key (${received}, not this browser's ${key.fingerprint}). Approve nothing, and pair again.`,
+      `Your computer received another key (${received}, not this browser's ${key.fingerprint}). Approve nothing, and pair again.`,
     )
   return key
 }

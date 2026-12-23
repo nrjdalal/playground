@@ -39,6 +39,7 @@ import {
   KINDS,
   orgJobKey,
   ownerSettings,
+  proposalChange,
   readPolicyOrDefaults,
   readSetting,
   resetSetting,
@@ -190,12 +191,16 @@ export const attachmentSourceSchema = z.strictObject({
   src: z.string().min(1).max(4096),
 })
 
-// What the item keeps: the copy's id in the attachments folder, its kind and the source's file name.
+// What the item keeps: the copy's id in the attachments folder, its kind, the source's file name and its bytes' hash, none on one kept before that key.
 export const attachmentSchema = z.strictObject({
   ...attachmentPlace,
   id: z.string().regex(ID_PATTERN),
   kind: z.enum(INBOX_ATTACHMENT_KINDS),
   name: oneLine(LIMITS.name),
+  sha256: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .optional(),
 })
 
 export type InboxAttachment = z.infer<typeof attachmentSchema>
@@ -323,6 +328,21 @@ export const proposalsOf = (preview: InboxAccept): InboxProposal[] => [
   { key: preview.key, kind: preview.kind, rev: preview.rev, scope: preview.scope },
   ...(preview.more ?? []),
 ]
+
+// Why Approve would accept something the card did not show, as the store at data stands: the first proposal whose change does not read whole (proposalChange), or whose accepted copy is not the one the card drew it against, each named in drawn by its base, in the words the card shows; null when every one is as drawn.
+export const acceptUnread = (
+  data: string,
+  preview: InboxAccept,
+  drawn: string[] = [],
+): string | null => {
+  for (const [at, proposal] of proposalsOf(preview).entries()) {
+    const change = proposalChange(data, proposal, proposal.rev)
+    if (!change.ok) return `Approve is off: ${change.message}`
+    if (drawn[at] !== change.base)
+      return `Not approved: the accepted copy of ${proposal.kind} ${proposal.key} has changed since this card showed it, so the card now shows the change against the new copy`
+  }
+  return null
+}
 
 // Accepts each proposal in order through `playground ext accept`, stopping at the first that fails: a list of one gives the CLI's own result, a longer one a line naming those accepted, the one that failed with its reason and those not tried.
 async function acceptAll(accept: ExtRun, preview: InboxAccept, ref: number): Promise<RunResult> {
@@ -1112,13 +1132,14 @@ const sent = (max: number) =>
 // a multi-question ask's question, numbered from 1 as its comments are keyed
 const QUESTION_KEY = /^q([1-9]\d?)$/
 
-// What the dashboard posts for an item: the action, the words that go with Edit or with a draft changed before Send or Draft, comments on a multi-question ask's questions, and seen, the updatedAt of the card he answered, so an answer never lands on words its poster edited after he read them.
+// What the dashboard posts for an item: the action, the words that go with Edit or with a draft changed before Send or Draft, comments on a multi-question ask's questions, drawn, the base of each change an accept card showed, in its proposals' order, and seen, the updatedAt of the card he answered, so an answer never lands on words its poster edited after he read them.
 export const answerInputSchema = z
   .strictObject({
     action: z.enum(ACTIONS),
     comments: z
       .record(z.string().regex(QUESTION_KEY, "Must name a question, q1 on"), sent(LIMITS.note))
       .optional(),
+    drawn: z.array(z.string().max(100)).max(21).optional(),
     note: sent(LIMITS.note).optional(),
     option: z
       .number()
@@ -1955,7 +1976,7 @@ const wordsOf = ({ preview, title }: { preview: unknown; title: string }): unkno
   JSON.parse(
     JSON.stringify({ preview, title }, (key, value) =>
       key === "attachments" && Array.isArray(value)
-        ? value.map(({ id: _, ...rest }: InboxAttachment) => rest)
+        ? value.map(({ id: _, sha256: __, ...rest }: InboxAttachment) => rest)
         : value,
     ),
   )
@@ -2206,6 +2227,7 @@ export async function answerItem(
     reveal,
     root,
     settingsData,
+    unread,
     upload,
     via,
     wait,
@@ -2221,6 +2243,7 @@ export async function answerItem(
     reveal?: KeychainRead
     root?: ArgvRun
     settingsData?: string
+    unread?: (preview: InboxAccept, drawn?: string[]) => string | null
     via?: InboxAnswer["via"]
   } & Pick<Sending, "upload" | "wait">,
 ): Promise<{ item: InboxItem; ok: true } | Refused> {
@@ -2274,10 +2297,12 @@ export async function answerItem(
           ...checked.answer,
           at,
           ...(via && { via }),
-          // WhatsApp does not say which version it showed, so its Approve keeps the words only of a card unchanged since its post
+          // a WhatsApp Approve that names no version keeps the words only of a card unchanged since its post, since it may have shown another
           ...(current.kind === "decision" &&
             checked.answer.choice === "approve" &&
-            (via !== "whatsapp" || current.updatedAt === current.createdAt) && {
+            (via !== "whatsapp" ||
+              input.seen !== undefined ||
+              current.updatedAt === current.createdAt) && {
               words: approvedWords(current),
             }),
         }
@@ -2292,6 +2317,7 @@ export async function answerItem(
           grant,
           root,
           settingsData,
+          unread: unread && ((preview) => unread(preview, input.drawn)),
         })
       : undefined
   if (step && "refusal" in step)
@@ -2443,6 +2469,7 @@ function stepOf(
     grant,
     root,
     settingsData,
+    unread,
   }: {
     accept?: ExtRun
     actor: string
@@ -2451,6 +2478,7 @@ function stepOf(
     grant?: ArgvRun
     root?: ArgvRun
     settingsData?: string
+    unread?: (preview: InboxAccept) => string | null
   },
 ):
   | {
@@ -2461,7 +2489,9 @@ function stepOf(
   | { refusal: string }
   | undefined {
   if (preview.type === "accept") {
-    if (!accept) return { refusal: "This dashboard cannot run an accept" }
+    if (!accept || !unread) return { refusal: "This dashboard cannot run an accept" }
+    const why = unread(preview)
+    if (why !== null) return { refusal: why }
     return { key: "accepted", run: () => acceptAll(accept, preview, ref) }
   }
   // checked again as it runs, since the stored card or the machine may have changed since it was posted
@@ -3266,6 +3296,9 @@ export async function provideSecret(
   }
 }
 
+// What a secret's card calls the store a `keychain` sink writes to: elsewhere than macOS it is a file only the owner can read.
+const KEYCHAIN_MARK = process.platform === "darwin" ? "Keychain" : "Private file"
+
 // A keychain sink's one result: saved, or the writer's first line, which names the refusal and never the value.
 async function saveKeychain(
   item: string,
@@ -3273,13 +3306,13 @@ async function saveKeychain(
   keychain: KeychainSave | undefined,
 ): Promise<SinkResult> {
   if (!keychain)
-    return { environment: "Keychain", exitCode: 1, line: "no Keychain writer on this stack" }
+    return { environment: KEYCHAIN_MARK, exitCode: 1, line: "no Keychain writer on this stack" }
   try {
     await keychain(item, value)
-    return { environment: "Keychain", exitCode: 0, line: "saved" }
+    return { environment: KEYCHAIN_MARK, exitCode: 0, line: "saved" }
   } catch (error) {
     const line = (error instanceof Error ? error.message : "the save failed").split("\n")[0] ?? ""
-    return { environment: "Keychain", exitCode: 1, line: line.split(value).join("…") }
+    return { environment: KEYCHAIN_MARK, exitCode: 1, line: line.split(value).join("…") }
   }
 }
 
@@ -3299,7 +3332,11 @@ export async function revealSecret(
   }
   const value = await read(item.preview.service)
   if (value === null) {
-    return { code: "NOT_FOUND", message: "That Keychain item holds no value", ok: false }
+    return {
+      code: "NOT_FOUND",
+      message: `That ${process.platform === "darwin" ? "Keychain item" : "private file"} holds no value`,
+      ok: false,
+    }
   }
   return { ok: true, value }
 }

@@ -22,12 +22,12 @@ export const readPin = (
   text: string,
 ): { backend: Backend; harness: HarnessId; port?: number } | null => {
   const words = text.trim().split(/\s+/)
-  const port =
-    words.length === 3 && words[1] === "local" && /^\d+$/.test(words[2]!)
-      ? Number(words.pop())
-      : undefined
-  const [harnessId, backend] = words.length === 1 ? ["claude-code", words[0]] : words
-  if (words.length > 2) return null
+  const [harnessId, backend, last] = words.length === 1 ? ["claude-code", words[0]] : words
+  let port: number | undefined
+  if (last !== undefined) {
+    if (words.length > 3 || backend !== "local" || !/^\d+$/.test(last)) return null
+    port = Number(last)
+  }
   const harness = HARNESSES.find((h) => h.id === harnessId)
   const found = harness?.backends.find((b) => b === backend)
   return harness && found

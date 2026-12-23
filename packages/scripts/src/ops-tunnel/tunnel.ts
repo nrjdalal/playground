@@ -53,6 +53,8 @@ export const webHostOf = (branch: string): string => {
   return `${prefix ? `${prefix}.` : ""}playground.localhost`
 }
 
+const COMPUTER = process.platform === "darwin" ? "Mac" : "computer"
+
 // Pure: the Dashboard's link through the tunnel, the far machine's own portless origin.
 export const linkOf = (port: number, webHost: string): string =>
   `https://${webHost}:${port}/dashboard`
@@ -65,13 +67,13 @@ export const whyOf = (stderr: string, { host, key, port }: Tunnel, code: number)
   if (said(/Permission denied/))
     return `${host} refused the key ${key}: its public key is not in that machine's authorized_keys`
   if (said(/Host key verification failed|REMOTE HOST IDENTIFICATION HAS CHANGED/))
-    return `host key unknown or changed for ${host}: this Mac's known_hosts must hold that machine's key`
+    return `host key unknown or changed for ${host}: this ${COMPUTER}'s known_hosts must hold that machine's key`
   if (said(/Could not resolve hostname/)) return `${host} does not resolve to an address`
   if (said(/Connection refused/)) return `nothing answers ssh on ${host}`
   if (said(/timed out|No route to host|Network is unreachable|Host is down/))
     return `${host} is not reachable on the network`
   if (said(/Address already in use|cannot listen to port|forwarding failed/))
-    return `port ${port} on this Mac is taken by another program`
+    return `port ${port} on this ${COMPUTER} is taken by another program`
   const last = stderr.trim().split("\n").at(-1)?.trim()
   return last ? `ssh said: ${last}` : `ssh ended with code ${code}`
 }
@@ -154,7 +156,7 @@ export const servedWhy = async (
   ])
   return verify.exitCode === 0
     ? null
-    : `this Mac does not trust the certificate the Dashboard on ${host} serves yet: its portless CA is not trusted here`
+    : `this ${COMPUTER} does not trust the certificate the Dashboard on ${host} serves yet: its portless CA is not trusted here`
 }
 
 // Pure: the far Dashboard's API host as portless names it beside the web host, `dashboard.api.playground.localhost` for `dashboard.playground.localhost`.
@@ -282,7 +284,7 @@ export const keep = async ({
     }
     // a port that answers before ssh starts is another program's, whose answer would read as the tunnel's
     if (await listens(tunnel.port)) {
-      await say(`down: port ${tunnel.port} on this Mac is taken by another program`)
+      await say(`down: port ${tunnel.port} on this ${COMPUTER} is taken by another program`)
       await wait(next, signal)
       next = Math.min(next * 2, maxWaitMs)
       continue
