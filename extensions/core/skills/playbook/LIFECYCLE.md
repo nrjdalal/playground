@@ -156,7 +156,8 @@ Sessions that work together share a workspace as full-height columns ([SPAWN.md]
   the machine record's check (3:45 am machine time, `packages/scripts/src/ops-tick/machine-record.ts`: `playground record check` here and on each peer `PLAYGROUND_PEERS` names in the live Dashboard checkout's `.env` (ops-tick's own main checkout keeps none), reached by one ssh, one line to ops a finding:
   misplaced, unrecorded, gone, root-only, or unreadable, as GLOSSARY.md's **Machine record** says;
   Ops runs `playground record seed` once on each machine first, and a path the OS made, a snapd unit under `~/.config` for example, goes through `playground record known <path> --why "<who made it>"` so the check skips it),
-  the model watch (once a day, on the first 5-minute beat after 03:30 UTC, `packages/scripts/src/ops-tick/model-watch.ts`: one Inbox update, "New local models that fit", edited in place, when a watched lab's new chat model fits one Spark or both or a Spark recipe moved, [scripts/ops/README.md](../../../../scripts/ops/README.md#the-model-watch)),
+  the model watch (once a day, on the first 5-minute beat after 03:30 UTC, `packages/scripts/src/ops-tick/model-watch.ts`: one Inbox update, "New local models that fit", edited in place, when a watched lab's new chat model fits one Spark or both or a Spark recipe moved,
+  and one line to the dispatcher for a newer Claude model on Anthropic's models page, [scripts/ops/README.md](../../../../scripts/ops/README.md#the-model-watch)),
   the idle compact (every 5 minutes, the idle-compact bin from the Dashboard's checkout: `/compact` into each worker or runner idle 50 to 58 minutes at 200k+ tokens with nothing waiting and an empty input box, never a dispatcher or a lead, a trial under ADR 0020, one line a session to `ops/log/idle-compact.log`),
   the nightly clean (3:00 am machine time, `packages/scripts/src/ops-tick/nightly-clean.ts`: each worktree in `.claude/worktrees` whose PR merged or closed, a detached clone's read from its `review-<n>`, `test-<n>` or `test-<n>-before` folder name,
   through the merge-time cleanup's `cleanWorktree` ([SESSIONS.md](SESSIONS.md#end)), which keeps one a symlink outside it points into, and one whose merge or close `playground rm` cannot confirm trashed as well,
@@ -238,7 +239,8 @@ Sessions that work together share a workspace as full-height columns ([SPAWN.md]
   It stays quiet while gh keeps failing, and the pass after it tells Ops and resolves the alert.
   While the locked keyring was its last result and no desktop session is up, it starts no gh, since each gh start leaks fds in the keyring daemon until gh hangs: it rewrites the result each minute, so the reads below keep skipping, and probes again once a desktop session is up, on the first beat after a boot or wake, or 6 hours after its last probe.
   While that result reads failed and is under 15 minutes old, every gh read that repeats skips gh and reads `gh unreachable`, so none floods a broken gh; 15 minutes outlasts the nightly clean's 5 to 10 minute stall of ops-tick.
-  Those reads are `ghRead` and `ghSkipped` in `packages/scripts/src/gh-read.ts` (`playground sweep`, `playground rm`, `playground ci-wait`, the train's `runGh`, ops-sweep, auto-end and the Dashboard's PR reads), `ghDown` in code-review-loop's `state.ts`, ops-tick's `shipDue` and `clockAheadRed`, ops-changelog's sync, and `gh_down` in `scripts/ops/beat.py` (ops-merge-train and ops-unstick).
+  Those reads are `ghRead`, `ghCall` and `ghSkipped` in `packages/scripts/src/gh-read.ts` (`playground sweep`, `playground rm`, `playground ci-wait`, `ship:title`, `ship:yard`, the train's `runGh`, ops-sweep, auto-end and the Dashboard's PR reads),
+  `ghDown` in code-review-loop's `state.ts`, ops-tick's `shipDue` and `clockAheadRed`, ops-changelog's sync, and `gh_down` in `scripts/ops/beat.py` (ops-merge-train and ops-unstick).
   ops-changelog and ops-unstick log one line per outage.
   The relay, runner-plain-relay, sends every line `outbox/relay.py` prints to its `to` whole, since relay.py applies quiet mode before it prints, and acts on none of them; only the drops the relay's brief names hold a line back.
   ops-flow is `bun run ops:flow` in a checkout of `canary`, disabled in `jobs.json` by default until its registry setting `jobs.opsFlow` turns it on: while on, every 60 seconds it reads the process table and each run-slot `.holder`,
@@ -356,6 +358,7 @@ After a restart, a PR body is pulled back with `gh pr view <n> --json body -q .b
 Every start and every end, with its reason, lands in the roster the moment it happens (**roster**).
 
 A session takes its skills from the copy written when it started (`~/.playground/orgs/<set>/<hash>/`), so after any `playground update` that prints `skills changed`, a ship or the user menu's Update now alike, the session that ran it sends each lead the folders that line names in the main checkout, and a live session reads each changed skill's files there (**release**).
+After a compaction, the `after-compact` hook names each skill that changed since the session's copy was written and the folder that holds it now: the session reads it there before its next use, and runs its scripts from there, until a resume loads them all.
 
 ## Updating Claude Code
 

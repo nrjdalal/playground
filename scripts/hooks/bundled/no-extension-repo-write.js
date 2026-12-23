@@ -10584,6 +10584,7 @@ var modelSettings = defineSettings({
       "claude-opus-5-5",
       "claude-fable-5-2",
       "claude-fable-5-1",
+      "claude-sonnet-5-6",
       "claude-sonnet-5-5",
       "claude-haiku-5-5"
     ],
@@ -10744,7 +10745,7 @@ var prBoardSettings = defineSettings({
   },
   "prBoard.later": {
     default: [],
-    description: "PRs the board marks \uD83D\uDCA4 later, as owner/name#number, out of the ready line and the ETA lines.",
+    description: "PRs the board lists under later with \uD83D\uDCA4, as owner/name#number, out of the ready line and the ETA lines.",
     schema: array(pr)
   },
   "prBoard.manual": {
@@ -10754,7 +10755,7 @@ var prBoardSettings = defineSettings({
   },
   "prBoard.never": {
     default: [],
-    description: "PRs the board marks \uD83D\uDEAB do not merge, as owner/name#number, out of the ready line and the ETA lines.",
+    description: "PRs the board lists under do not merge with \uD83D\uDEAB, as owner/name#number, out of the ready line and the ETA lines.",
     schema: array(pr)
   },
   "prBoard.order": {
@@ -10797,7 +10798,7 @@ var ruleSettings = defineSettings({
   },
   "context.window": {
     default: 400000,
-    description: "The context window, in tokens, every session compacts itself in.",
+    description: "The context window, in tokens, a session compacts itself in by default; a start with --autocompact gives it its own.",
     schema: number2().int().positive()
   },
   "github.pollMinutes": {

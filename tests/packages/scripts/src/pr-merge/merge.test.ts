@@ -16,6 +16,7 @@ import type { LockStore } from "../../../../../packages/redis/src/index"
 import { checkChangesOf, codeGate } from "../../../../../packages/scripts/src/pr-merge/gates"
 import { FREEZE_LAPSE_MS } from "../../../../../packages/scripts/src/pr-merge/held"
 import {
+  factsOf,
   gateCodeOf,
   gateOptions,
   isServerError,
@@ -37,6 +38,7 @@ import {
   shipNowSeenPath,
   thisMachine,
 } from "../../../../../packages/scripts/src/pr-merge/ship-marker"
+import { gatedOf } from "../../../../../packages/scripts/src/pr-merge/train"
 import "./scratch-config"
 import { withGhDown } from "../../../../gh-down"
 import { storeWith } from "../../../../scripts/hooks/render-set"
@@ -153,6 +155,7 @@ function stub({
   comments = PASSING,
   files = ["AGENTS.md", "packages/scripts/src/ship/cli.ts"],
   labels = [] as string[],
+  allBut = NO_MARKER,
   hold = NO_MARKER,
   marker = NO_MARKER,
   merges = [ok("")],
@@ -171,6 +174,7 @@ function stub({
   ready?: RunResult
   files?: string[]
   labels?: string[]
+  allBut?: RunResult
   hold?: RunResult
   marker?: RunResult
   merges?: RunResult[]
@@ -206,6 +210,7 @@ function stub({
       )
     }
     if (joined.includes("/actions/variables/SHIP_MARKER")) return marker
+    if (joined.includes("/actions/variables/HOLD_ALL_BUT ")) return allBut
     if (joined.includes("/actions/variables/HOLD_PR_112 ")) return hold
     if (joined.includes("/actions/variables/HOLD_PR_")) return NO_MARKER
     if (joined.includes("/files")) return ok(files.map((file) => `${file}\n`).join(""))
@@ -214,7 +219,8 @@ function stub({
     if (joined.startsWith("api graphql")) return ok(reviewedAnswer(threads))
     if (joined.startsWith("pr comment")) return ok("")
     if (joined.startsWith("pr ready")) return ready
-    if (joined.startsWith("pr view") && joined.includes("--json body")) return ok(body)
+    if (joined.startsWith("pr view") && joined.includes("--json body,title"))
+      return ok(JSON.stringify({ body, title }))
     if (joined.startsWith("pr merge")) return merges[merge++] ?? ok("")
     if (joined.startsWith("pr view") && joined.includes("mergeCommit")) {
       const state = stateAfter[Math.min(view++, stateAfter.length - 1)] ?? "OPEN"
@@ -363,6 +369,8 @@ describe("prMerge", () => {
         "-R",
         REPO,
         "--squash",
+        "--subject",
+        "feat(PG-112): x (#112)",
         "--body",
         "Closes #112",
         "--match-head-commit",
@@ -371,6 +379,16 @@ describe("prMerge", () => {
     ])
     expect(calls.find((args) => args.join(" ").includes("/compare/"))?.[1]).toBe(
       `repos/${REPO}/compare/${HEAD}...canary`,
+    )
+  })
+
+  // GitHub names a one-commit PR's squash by that commit's subject, so canary's log lost the title the PR was reviewed under (#3150).
+  test("squashes under the PR's own title, whatever its commit is called", async () => {
+    const { calls, run } = stub({ title: "fix(PG-112): the title the reviewer read" })
+    expect(await prMerge(112, { repo: REPO }, run, local())).toMatchObject({ kind: "merged" })
+    const squash = merges(calls)[0] ?? []
+    expect(squash[squash.indexOf("--subject") + 1]).toBe(
+      "fix(PG-112): the title the reviewer read (#112)",
     )
   })
 
@@ -596,6 +614,37 @@ describe("prMerge", () => {
       }
     } finally {
       rmSync(HELD, { force: true })
+    }
+  })
+
+  test("a hold on every PR but the named ones refuses another, and lets a named one merge", async () => {
+    const until = new Date(Date.now() + 60_000).toISOString()
+    const { calls, run } = stub({ allBut: ok(`${until} 111\n`) })
+    const outcome = await prMerge(112, { repo: REPO }, run, local())
+    expect(heldGate(outcome)).toMatchObject({ detail: expect.stringContaining(until), ok: false })
+    expect(merges(calls)).toEqual([])
+    const named = stub({ allBut: ok(`${until} 112\n`) })
+    expect((await prMerge(112, { repo: REPO }, named.run, local())).kind).toBe("merged")
+  })
+
+  test("merge-on-ready reads the same hold: it takes a named PR and holds another", async () => {
+    const until = new Date(Date.now() + 60_000).toISOString()
+    for (const [named, taken] of [
+      [112, [112]],
+      [111, []],
+    ] as const) {
+      const { run } = stub({ allBut: ok(`${until} ${named}\n`) })
+      const listed: Run = async (args) =>
+        args.join(" ").startsWith("pr list")
+          ? ok(JSON.stringify({ author: REPO.split("/")[0], draft: false, n: 112 }))
+          : run(args)
+      const { order } = await gatedOf(
+        listed,
+        REPO,
+        (gh, repo, n) => factsOf(gh, repo, n, local().git),
+        join(HELD, "..", "no-queue.json"),
+      )
+      expect(order.map(({ n }) => n)).toEqual([...taken])
     }
   })
 

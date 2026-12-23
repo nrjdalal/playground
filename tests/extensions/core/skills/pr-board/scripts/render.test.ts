@@ -5,7 +5,10 @@ import {
   type Row,
   rowOf,
 } from "../../../../../../extensions/core/skills/pr-board/scripts/fetch"
-import { mergeClear } from "../../../../../../extensions/core/skills/pr-board/scripts/go"
+import {
+  draftClear,
+  mergeClear,
+} from "../../../../../../extensions/core/skills/pr-board/scripts/go"
 import {
   type Ask,
   asksOf,
@@ -146,6 +149,19 @@ test("a PR not updated in the last 7 days is left out of a listed repo, open, la
     ].map((m) => m[1]),
   ).toEqual(["1", "3", "5"])
   expect(card.text).not.toMatch(/pull\/[246]\)/)
+})
+
+test("PG-4284 the board and the go check agree on a draft: ready only where prBoard.manual holds it", () => {
+  for (const manual of [[], ["acme/app"]]) {
+    const config = { ...CONFIG, manual, repos: ["acme/app"] }
+    const card = build(
+      { merged: [], rows: [row({ draft: true, n: 9 })], ships: [] },
+      config,
+      {},
+      NOW,
+    )
+    expect(card.text.includes("Ready on your word")).toBe(draftClear(true, manual.length > 0))
+  }
 })
 
 test("PG-4091 a row is 🟢 exactly when the go check's rule clears it", () => {
