@@ -10,7 +10,7 @@ import {
   rowOfAnswer,
   ticksOf,
 } from "@packages/config/inbox"
-import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query"
+import { type QueryClient, skipToken, useQuery, useQueryClient } from "@tanstack/react-query"
 
 import { agentLabel } from "@/lib/agent-label"
 import { apiClient, readError, unwrap } from "@/lib/api/client"
@@ -207,21 +207,27 @@ export function useInbox(
   return useQuery({ enabled, ...inboxPolling({ background, poll }) })
 }
 
-// Whether the API took an answer to the item while the list's own read fails, and the mark that says so. It holds for the item as it was answered: the next good read brings it changed, so its card stops saying it and moves.
-export function useLanded({ id, updatedAt }: Pick<InboxItem, "id" | "updatedAt">) {
+const LANDED_KEY = ["inbox-landed"] as const
+
+// Whether the API took an answer to the item while the list's own read fails, and the mark that says so, which the list's next good read clears (inboxPolling), since a Reply leaves the item as it was.
+export function useLanded({ id }: Pick<InboxItem, "id">) {
   const client = useQueryClient()
-  const queryKey = ["inbox-landed", id]
-  const { data } = useQuery<string>({ queryFn: skipToken, queryKey })
+  const queryKey = [...LANDED_KEY, id]
+  const { data: isIn = false } = useQuery<boolean>({ queryFn: skipToken, queryKey })
   const land = () => {
     if (client.getQueryState(INBOX_QUERY_KEY)?.status === "error")
-      client.setQueryData(queryKey, updatedAt)
+      client.setQueryData(queryKey, true)
   }
-  return { isIn: data === updatedAt, land }
+  return { isIn, land }
 }
 
 // The inbox read's polling: every INBOX_REFRESH_MS when poll, and in a hidden tab too when background, which the tab's dot needs and a plain interval skips.
 export const inboxPolling = ({ background, poll }: { background: boolean; poll: boolean }) => ({
-  queryFn: fetchInbox,
+  queryFn: async ({ client }: { client: QueryClient }) => {
+    const list = await fetchInbox()
+    void client.resetQueries({ queryKey: LANDED_KEY })
+    return list
+  },
   queryKey: INBOX_QUERY_KEY,
   refetchInterval: poll ? INBOX_REFRESH_MS : (false as const),
   refetchIntervalInBackground: background,

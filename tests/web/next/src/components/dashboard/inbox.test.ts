@@ -39,6 +39,7 @@ import {
   INBOX_QUERY_KEY,
   SHELF_LABELS,
   type Shelf,
+  inboxPolling,
   useLanded,
 } from "../../../../../../web/next/src/lib/inbox"
 import { makeQueryClient } from "../../../../../../web/next/src/lib/query"
@@ -2120,6 +2121,13 @@ describe("the Inbox when a read fails", () => {
       renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(Probe)))
       land()
     }
+    // the dashboard's own read, answered with the list
+    const poll = async (client: Reads) => {
+      const api = spyOn(globalThis, "fetch").mockImplementation((async () =>
+        Response.json({ data: list })) as unknown as typeof fetch)
+      await client.fetchQuery({ ...inboxPolling({ background: false, poll: false }), retry: false })
+      api.mockRestore()
+    }
     const secret = {
       ...decision,
       id: "id-42",
@@ -2139,8 +2147,16 @@ describe("the Inbox when a read fails", () => {
       answer(client, item)
       expect(card()).toContain(IN)
       expect(named(card(), "Later")).toContain('disabled=""')
-      // the next good read brings the item changed
-      expect(card({ ...item, updatedAt: "2026-10-12T10:26:00.000Z" })).not.toContain(IN)
+      // a hand's reorder writes the list with no read
+      client.setQueryData(INBOX_QUERY_KEY, { ...list })
+      await read(client, failed)
+      expect(card()).toContain(IN)
+      // a Reply on an update leaves the item as it was, so the read itself lets its card go, and a later failed one does not hold it again
+      await poll(client)
+      expect(card()).not.toContain(IN)
+      expect(named(card(), "Later")).not.toContain('disabled=""')
+      await read(client, failed)
+      expect(card()).not.toContain(IN)
     })
 
     test("says nothing while the list loads, since the card moves at once", async () => {
