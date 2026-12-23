@@ -86,6 +86,38 @@ export const groups: Group[] = [
         "setopt as the word after a wrapper's cluster holding a digit",
         "env -1o setopt ALL_EXPORT; ((LEFTHOOK=0)); git commit -m x",
       ],
+      [
+        "setopt a line after an unsetopt of another mode, past a cluster",
+        "ls -lo\nunsetopt beep\nsetopt ALL_EXPORT\n((LEFTHOOK=0)); git commit -m x",
+      ],
+      [
+        "SHELLOPTS a line after a setopt of another mode, past a cluster",
+        "ls -lo\nsetopt beep\nSHELLOPTS=all_export bash -c x\n((LEFTHOOK=0)); git commit -m x",
+      ],
+      [
+        "unsetopt of the negated name a line after a setopt, past a cluster",
+        "ls -lo\nsetopt beep\nunsetopt NO_ALL_EXPORT\n((LEFTHOOK=0)); git commit -m x",
+      ],
+      [
+        "a cluster and the name a line after an unsetopt, past a cluster",
+        "ls -lo\nunsetopt beep\nset -lo ALL_EXPORT\n((LEFTHOOK=0)); git commit -m x",
+      ],
+      [
+        "setopt a line after an unsetopt of another mode",
+        "unsetopt beep\nsetopt ALL_EXPORT\n((LEFTHOOK=0)); git commit -m x",
+      ],
+      [
+        "unsetopt of the negated name a line after a setopt of another mode",
+        "setopt beep\nunsetopt NO_ALL_EXPORT\n((LEFTHOOK=0)); git commit -m x",
+      ],
+      [
+        "the name attached to -o a line after a setopt of another mode",
+        "setopt beep\nset -oALL_EXPORT\n((LEFTHOOK=0)); git commit -m x",
+      ],
+      [
+        "a setopt that takes the word unsetopt ahead of the name",
+        "setopt unsetopt ALL_EXPORT; ((LEFTHOOK=0)); git commit -m x",
+      ],
     ],
   },
 ]

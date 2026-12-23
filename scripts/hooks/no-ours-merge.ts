@@ -543,7 +543,9 @@ const clusterTurnsOn = (word: string, next = ""): boolean => {
 }
 // Whether a word names the mode where a shell reads an option's name: after setopt or unsetopt, after a -o or +o option word or attached to its o, as a long option, in SHELLOPTS, or as a key of zsh's options parameter, by element or in its list, and any other word holding the name by itself counts too, since a setter this reading does not know may be the one; inside a branch, folder or message it is a name
 const namesMode = (bare: string): boolean => {
-  let verb: string | undefined
+  // the setters read since the last separator, each of which may take any word after it, and whether the mode's name by itself is one's to turn off
+  let verbs: string[] = []
+  let spared = false
   // the word a cluster of letters ending in o takes, where the mode's name by itself turns it off, since clusterTurnsOn has read the name that turns it on
   let off = -1
   // whether the words are zsh's options parameter's list, its keys and values in turn
@@ -555,11 +557,14 @@ const namesMode = (bare: string): boolean => {
     if ([...keys].some(([, key, value]) => keyTurnsOn(key, value))) return true
     if (list && keyTurnsOn(word, words[k + 1])) return true
     if (/^options\+?=$/.test(word) || (word === "options" && words[k - 1] === "-A")) list = true
-    if (/^[;&|()]$/.test(word)) verb = undefined
-    else if (verb) {
-      if (turnsOn(word, verb === "unsetopt") || attached(word)) return true
-    } else if (word === "setopt" || word === "unsetopt") verb = word
-    else if (word.startsWith("--") && turnsOn(word.slice(2), false)) return true
+    if (verbs.some((verb) => turnsOn(word, verb === "unsetopt") || attached(word))) return true
+    if (/^[;&|()]$/.test(word)) {
+      verbs = []
+      spared = false
+    } else if (word === "setopt" || word === "unsetopt") {
+      verbs.push(word)
+      spared ||= k !== off
+    } else if (word.startsWith("--") && turnsOn(word.slice(2), false)) return true
     else if (clusterTurnsOn(word, words[k + 1])) return true
     else if (k !== off && /^[-+][A-Za-z]*o$/.test(word)) off = k + 1
     else if (
@@ -570,7 +575,7 @@ const namesMode = (bare: string): boolean => {
         .some((name) => turnsOn(name, false))
     )
       return true
-    else if (k !== off && holdsName(word)) return true
+    else if (!spared && k !== off && holdsName(word)) return true
   }
   return false
 }

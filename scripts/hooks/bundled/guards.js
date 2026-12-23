@@ -19903,7 +19903,8 @@ var clusterTurnsOn = (word, next = "") => {
   return !!sign && names.some((name) => turnsOn(name, sign === "+") || attached(name));
 };
 var namesMode = (bare) => {
-  let verb;
+  let verbs = [];
+  let spared = false;
   let off = -1;
   let list = false;
   const words = bare.match(/[^\s;&|()]+|[;&|()]/g) ?? [];
@@ -19917,14 +19918,15 @@ var namesMode = (bare) => {
       return true;
     if (/^options\+?=$/.test(word) || word === "options" && words[k - 1] === "-A")
       list = true;
-    if (/^[;&|()]$/.test(word))
-      verb = undefined;
-    else if (verb) {
-      if (turnsOn(word, verb === "unsetopt") || attached(word))
-        return true;
-    } else if (word === "setopt" || word === "unsetopt")
-      verb = word;
-    else if (word.startsWith("--") && turnsOn(word.slice(2), false))
+    if (verbs.some((verb) => turnsOn(word, verb === "unsetopt") || attached(word)))
+      return true;
+    if (/^[;&|()]$/.test(word)) {
+      verbs = [];
+      spared = false;
+    } else if (word === "setopt" || word === "unsetopt") {
+      verbs.push(word);
+      spared ||= k !== off;
+    } else if (word.startsWith("--") && turnsOn(word.slice(2), false))
       return true;
     else if (clusterTurnsOn(word, words[k + 1]))
       return true;
@@ -19932,7 +19934,7 @@ var namesMode = (bare) => {
       off = k + 1;
     else if (/^SHELLOPTS=/i.test(word) && word.slice(10).split(/[:,]/).some((name) => turnsOn(name, false)))
       return true;
-    else if (k !== off && holdsName(word))
+    else if (!spared && k !== off && holdsName(word))
       return true;
   }
   return false;

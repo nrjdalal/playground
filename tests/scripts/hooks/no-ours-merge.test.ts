@@ -563,6 +563,18 @@ describe("the export-everything mode's word inside a name is no mode", () => {
       "setopt of a doubly negated name zsh does not take",
       "setopt nonoallexport; ((LEFTHOOK=0)); git -C /w push",
     ],
+    [
+      "setopt of another mode a line after an unsetopt",
+      "unsetopt beep\nsetopt extendedglob\n((LEFTHOOK=0)); git commit -m x",
+    ],
+    [
+      "unsetopt of the mode among others",
+      "unsetopt beep allexport\n((LEFTHOOK=0)); git commit -m x",
+    ],
+    [
+      "unsetopt of the mode after a setopt and a semicolon",
+      "setopt beep; unsetopt allexport; ((LEFTHOOK=0)); git commit -m x",
+    ],
     ["an options key set off", 'options[all_export]=off; echo "$x"; git commit -m x'],
     [
       "an options key by the negated name set on",
