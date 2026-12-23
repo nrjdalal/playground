@@ -26,13 +26,16 @@ const signIn = async (id: string, role: string) => {
 }
 
 type SetCall = { actor: string; path: "role" | "status"; ids: string[]; value: string | boolean }
+// A set's answer as one line: the status, then what each account asked for got.
 const send = async ({ actor, ids, path, value }: SetCall) => {
   const response = await fetch(`${api}/admin/users/${path}`, {
     body: JSON.stringify(path === "role" ? { ids, role: value } : { banned: value, ids }),
     headers: { "content-type": "application/json", cookie: cookies.get(actor)!, origin },
     method: "PATCH",
   })
-  return response.status
+  const body = (await response.json()) as { data?: { results: { ok: boolean; code?: string }[] } }
+  const outcomes = body.data?.results.map((result) => (result.ok ? "ok" : result.code))
+  return [response.status, outcomes?.join(",")].join(" ").trim()
 }
 
 // How many backends wait on a lock: a set is held once it is one of them, or has answered.
@@ -49,16 +52,17 @@ const waiting = async (count: number, answered: () => number) => {
 const race = async (
   lock: string,
   first: SetCall,
-  second: SetCall,
+  second?: SetCall,
   between?: () => Promise<unknown>,
 ) => {
   let answered = 0
   const start = (set: SetCall) => send(set).finally(() => answered++)
-  const sent: Promise<number>[] = []
+  const sent: Promise<string>[] = []
   await pg.begin(async (holder) => {
     await holder.unsafe(lock)
     sent.push(start(first))
     await waiting(1, () => answered)
+    if (!second) return
     await between?.()
     sent.push(start(second))
     await waiting(2, () => answered)
@@ -69,21 +73,18 @@ const race = async (
 // The first set has written its rows and waits to record them.
 const RECORD = "lock table activity in share mode"
 
-// Each case takes accounts of its own: x and y act, t, u and o are acted on, o an owner.
+// Each case takes accounts of its own: x and y act and can be targets, t, u and o are acted on, o an owner, boss an admin.
 const world = async (name: string, x = "owner") => {
-  const [a, t, u, o, y] = ["a-x", "b-t", "c-u", "d-o", "e-y"].map((id) => `${name}-${id}`) as [
-    string,
-    string,
-    string,
-    string,
-    string,
-  ]
+  const [a, t, u, o, y, boss] = ["a-x", "b-t", "c-u", "d-o", "e-y", "f-boss"].map(
+    (id) => `${name}-${id}`,
+  ) as [string, string, string, string, string, string]
   await signIn(a, x)
   await signIn(y, "owner")
+  await signIn(boss, "admin")
   await add(t, "user")
   await add(u, "user")
   await add(o, "owner")
-  return { o, t, u, x: a, y }
+  return { boss, o, t, u, x: a, y }
 }
 const role = (actor: string, ids: string[], value = "member"): SetCall => ({
   actor,
@@ -93,7 +94,7 @@ const role = (actor: string, ids: string[], value = "member"): SetCall => ({
 })
 const ban = (actor: string, ids: string[]): SetCall => ({ actor, ids, path: "status", value: true })
 
-const out: Record<string, number[]> = {}
+const out: Record<string, unknown> = {}
 
 let w = await world("roles")
 out["two role sets"] = await race(RECORD, role(w.x, [w.t]), role(w.y, [w.t, w.o]))
@@ -125,11 +126,59 @@ out["an account made an owner while a set waits"] = await race(
   () => pg`update "user" set role = 'owner' where id = ${w.u}`,
 )
 
+w = await world("guards")
+out["an admin's sets on an owner and on no account"] = [
+  await send(role(w.boss, [w.o, "nobody"])),
+  await send(ban(w.boss, [w.o, "nobody"])),
+]
+
+// A rung changes while a set waits for that row: what the set answers, leaves on its targets and records.
+const changed = async (
+  name: string,
+  path: SetCall["path"],
+  who: "actor" | "target",
+  to: string,
+) => {
+  const w = await world(name)
+  const [actor, ids] = who === "actor" ? [w.x, [w.boss, w.t]] : [w.boss, [w.t, w.u]]
+  const count = async () => (await pg`select count(*)::int as n from activity`)[0].n as number
+  const before = await count()
+  const [answer] = await race(
+    `update "user" set role = '${to}' where id = '${who === "actor" ? actor : w.t}'`,
+    path === "role" ? role(actor, ids) : ban(actor, ids),
+  )
+  const rows = await Promise.all(
+    ids.map(async (id) => {
+      const [row] = await pg`select role, banned from "user" where id = ${id}`
+      return path === "role" ? row.role : row.banned ? "banned" : "open"
+    }),
+  )
+  return { answer, recorded: (await count()) - before, rows }
+}
+for (const path of ["role", "status"] as const) {
+  out[`${path}: the actor drops to admin`] = await changed(`${path}-admin`, path, "actor", "admin")
+  out[`${path}: the actor drops to member`] = await changed(`${path}-out`, path, "actor", "member")
+  out[`${path}: a target becomes an owner`] = await changed(`${path}-up`, path, "target", "owner")
+}
+
+// Two owners act on each other with no other owner in the database.
+for (const [name, set] of [
+  ["two sole owners demoting each other", (a: string, b: string) => role(a, [b], "admin")],
+  ["two sole owners banning each other", (a: string, b: string) => ban(a, [b])],
+] as const) {
+  const w = await world(name.replaceAll(" ", "-"))
+  await pg`update "user" set role = 'user' where role = 'owner' and id not in (${w.x}, ${w.y})`
+  const answers = await race(RECORD, set(w.x, w.y), set(w.y, w.x))
+  const [{ n }] =
+    await pg`select count(*)::int as n from "user" where role = 'owner' and banned is not true`
+  out[name] = { answers, ownersWhoCanSignIn: n }
+}
+
 // Postgres flushes a backend's counts within a second.
 await Bun.sleep(1500)
 const [{ n }] =
   await pg`select deadlocks::int as n from pg_stat_database where datname = current_database()`
-out.deadlocks = [n]
+out.deadlocks = n
 
 console.log(JSON.stringify(out))
 await server.stop(true)

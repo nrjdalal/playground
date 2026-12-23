@@ -20,7 +20,7 @@ const dockerUp = (): boolean =>
 // Two set requests at once once took the same rows in opposite orders, and Postgres stopped one, which answered 500.
 describe.skipIf(!dockerUp())("two admin set requests at once", () => {
   let container = ""
-  let out: Record<string, number[]>
+  let out: Record<string, unknown>
 
   beforeAll(async () => {
     container = Bun.spawnSync([
@@ -87,7 +87,7 @@ describe.skipIf(!dockerUp())("two admin set requests at once", () => {
     const last = run.stdout.toString().trim().split("\n").at(-1) ?? ""
     if (run.exitCode !== 0 || !last.startsWith("{"))
       throw new Error(`the scenario stopped: ${run.stderr.toString()}\n${run.stdout.toString()}`)
-    out = JSON.parse(last) as Record<string, number[]>
+    out = JSON.parse(last) as typeof out
   }, 120_000)
 
   afterAll(() => {
@@ -96,19 +96,45 @@ describe.skipIf(!dockerUp())("two admin set requests at once", () => {
   })
 
   test.each([
-    "two role sets",
-    "two ban sets",
-    "a role set, then a ban set",
-    "a ban set, then a role set",
-    "an admin's set, then an owner's on that admin",
-    "two owners setting each other",
-    "two sets over several targets",
-    "an account made an owner while a set waits",
-  ])("%s both answer", (name) => {
-    expect(out[name]).toEqual([200, 200])
+    ["two role sets", "200 ok", "200 ok,ok"],
+    ["two ban sets", "200 ok", "200 ok,ok"],
+    ["a role set, then a ban set", "200 ok", "200 ok,ok"],
+    ["a ban set, then a role set", "200 ok", "200 ok,ok"],
+    ["an admin's set, then an owner's on that admin", "200 ok", "200 ok,ok,ok"],
+    ["two owners setting each other", "200 ok", "403"],
+    ["two sets over several targets", "200 ok,ok", "200 ok,ok,ok"],
+    ["an account made an owner while a set waits", "200 ok,ok", "200 ok,ok"],
+    [
+      "an admin's sets on an owner and on no account",
+      "200 FORBIDDEN,NOT_FOUND",
+      "200 FORBIDDEN,NOT_FOUND",
+    ],
+  ])("%s", (name, first, second) => {
+    expect(out[name]).toEqual([first, second])
   })
 
+  test.each([
+    ["role: the actor drops to admin", "200 FORBIDDEN,ok", ["admin", "member"], 1],
+    ["role: the actor drops to member", "403", ["admin", "user"], 0],
+    ["role: a target becomes an owner", "200 FORBIDDEN,ok", ["owner", "member"], 1],
+    ["status: the actor drops to admin", "200 FORBIDDEN,ok", ["open", "banned"], 1],
+    ["status: the actor drops to member", "403", ["open", "open"], 0],
+    ["status: a target becomes an owner", "200 FORBIDDEN,ok", ["open", "banned"], 1],
+  ] as const)(
+    "the guards weigh the locked rows, the actor's included: %s",
+    (name, answer, rows, recorded) => {
+      expect(out[name]).toEqual({ answer, recorded, rows })
+    },
+  )
+
+  test.each(["two sole owners demoting each other", "two sole owners banning each other"])(
+    "%s leaves an owner who can sign in",
+    (name) => {
+      expect(out[name]).toEqual({ answers: ["200 ok", "200 FORBIDDEN"], ownersWhoCanSignIn: 1 })
+    },
+  )
+
   test("Postgres stops no transaction for a deadlock", () => {
-    expect(out.deadlocks).toEqual([0])
+    expect(out.deadlocks).toBe(0)
   })
 })

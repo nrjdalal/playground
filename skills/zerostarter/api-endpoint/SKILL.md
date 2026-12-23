@@ -119,7 +119,7 @@ const inputSchema = batchInput({ banned: z.boolean() })   // adds a capped, non-
 Two rules the routes depend on and a reader will not guess:
 
 - **Lock in one statement, in id order.** A set over accounts takes the rows its guards count, the actor and the targets in one `select ... for update` ordered by id, before any guard reads a row, as `lockAccounts` in `api/hono/src/routers/admin.ts` does: rows locked apart, or the actor left to its activity row's key lock, deadlock two admins acting at once.
-- **Write in sorted id order**, and answer in the order asked (`answerFor`).
+- **Write in sorted id order**, so a guard's running count refuses the same account whatever order was asked, and answer in the order asked (`answerFor`).
 
 Both helpers are unit-tested from `tests/api/hono/src/lib/`. A test there can import a module that imports `zod`, but cannot import `zod` itself, so pin the parts that do not need it and leave a route's own extra fields to the route.
 

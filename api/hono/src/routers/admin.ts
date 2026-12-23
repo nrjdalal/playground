@@ -2,12 +2,14 @@ import { sValidator } from "@hono/standard-validator"
 import type { Session } from "@packages/auth"
 import type { BanRefusal, RoleChangeRefusal } from "@packages/auth/access"
 import {
+  ACCESS_ROLE,
   ALLOWLIST_KINDS,
   CONSOLE_ROLES,
   consoleRole,
   parseAllowlistRule,
   refuseBan,
   refuseRoleChange,
+  roleAtLeast,
 } from "@packages/auth/access"
 import { ACTIVITY_ACTIONS, storedAs } from "@packages/config/console"
 import {
@@ -187,10 +189,13 @@ const lockAccounts = async (tx: Transaction, actorId: string, targets: string[])
     .where(or(eq(user.role, "owner"), eq(user.id, actorId), inArray(user.id, targets)))
     .orderBy(asc(user.id))
     .for("update")
-  return {
-    byId: new Map(rows.map((row) => [row.id, row])),
-    owners: rows.filter((row) => row.role === "owner"),
+  const byId = new Map(rows.map((row) => [row.id, row]))
+  // The gate's rank rule again, on the locked row: the session was read before this set waited for it.
+  const actorRole = byId.get(actorId)?.role
+  if (!roleAtLeast(actorRole, ACCESS_ROLE)) {
+    throw new ApiError(403, "FORBIDDEN", "Console access required")
   }
+  return { actorRole, byId, owners: rows.filter((row) => row.role === "owner") }
 }
 
 const asUserResponse = (row: {
@@ -402,7 +407,7 @@ const { data, error } = await unwrap(
             continue
           }
           const refusal = refuseRoleChange({
-            actorRole: actor.role,
+            actorRole: locked.actorRole,
             isSelf: actor.id === target.id,
             nextRole,
             targetIsLastOwner: target.role === "owner" && owners <= 1,
@@ -416,7 +421,7 @@ const { data, error } = await unwrap(
             .update(user)
             // Stamped so the allowlist treats this rung as decided: without it, demoting someone a rule still matches would be undone by their next sign-in.
             .set({ role: nextRole, roleSetAt: new Date() })
-            // The locked rung is part of the qual, a compare-and-set: a write never acts on a rank the guard did not weigh, and one that finds nothing is reported as raced.
+            // The locked rung is part of the qual, a backstop: the lock holds it until this write, and a write that found nothing would be reported as raced, never applied to a rank the guard did not weigh.
             .where(
               and(
                 eq(user.id, id),
@@ -503,7 +508,7 @@ const { data, error } = await unwrap(
             continue
           }
           const refusal = refuseBan({
-            actorRole: actor.role,
+            actorRole: locked.actorRole,
             isSelf: actor.id === target.id,
             targetRole: target.role,
           })
@@ -526,7 +531,7 @@ const { data, error } = await unwrap(
             .update(user)
             // Both directions clear the expiry and the reason: the plugin auto-unbans once banExpires is in the past, so a ban that left a stale one would undo itself on the next session check.
             .set({ banExpires: null, banned, banReason: null })
-            // The locked rung is the qual, as in the role route, and a write that finds nothing is reported as raced.
+            // The locked rung is the qual, the same backstop as in the role route.
             // banned is deliberately not in the qual: in it, a repeated ban would answer CONFLICT instead of success.
             .where(
               and(
