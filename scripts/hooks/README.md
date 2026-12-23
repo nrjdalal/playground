@@ -765,8 +765,14 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   So do a reset, `import-jobs`, a `--scope`, a job another scope stores a row for or any scope stores under an old name, and a job neither `policy.json` nor the registry holds.
   So do an `always` schedule, and a login, `settings.json` or `policy.json` that does not read.
   A line holding more than the call (an assignment, `export`, `env`, wrapper, group, substitution or second command) tunes nothing, since `PLAYGROUND_LOGIN` or the data folder set there would move the write to another scope than the one the hook reads.
-  A command, verb, kind or key word it cannot read, or any such word among the words of `ext put` or `settings set` or `reset`, counts as the write.
+  A command, verb, kind or key word it cannot read, or any such word among the words of `ext put`, `settings set`, `settings reset` or `uninstall`, counts as the write.
   Its refusal asks for every word written literally: a file's path held in a shell variable is such a word, in the same call too, so write the path out (`playground ext put <scope> doc <slug> /tmp/a.md --reason "<why>"`).
+  It judges a `playground` call with the words an outer layer adds, so `alias p=playground; p roster` runs.
+  An alias the line sets by `alias <name>=<text>` is read as each text the line gives it and as typed, with the words after it (`unaliased`).
+  GNU `parallel` is read as the shell lines it runs, one for each input typed after `:::` (`parallelLines`), and only the `playground` calls on them are judged, so `parallel playground ext search ::: a b` runs.
+  Any other input counts as one word it cannot read, and so does a placeholder other than `{}`.
+  Every `playground` call counts as unread once `parallel` has its `PARALLEL` variable, or an option outside the hook's lists (`PARALLEL_FLAGS`, `PARALLEL_TAKES` and `PARALLEL_CUTS`).
+  So put many docs in bulk as one `ext put` call each, every word literal and outside `parallel` and `xargs`, as the refusal says.
   `ext put` of a doc, a rule or any other reviewed kind, every read, `ext score` and `reject`, a score of 5 included, which accepts the proposal itself (`judgeItem` in `packages/settings/src/items.ts`) with no `accept` card after it, but for a script, a skill whose own code changes, or a rule or a skill that names a guard hook, a setting a guard reads or who may read a log (`ownerAccepts` there),
   which waits for the owner's accept, `settings set` of any other key, `settings import-jobs --dry-run` and writes elsewhere in the data folder (handoffs, the roster) run.
   Its refusal names three routes.
@@ -786,8 +792,8 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   A Worker that cannot load, or that throws outside its `check()`, refuses the call, since it gives no verdict (issue 3753).
   It reads `env -C<dir>` and `env --chdir=<dir>` as the folder the command runs in, as it reads `env -C <dir>`.
   It reads a command's text, so a program whose own code writes the root (a script file run by its path, a binary), a file the same line writes that git then runs (a hook in `.git/hooks`, a filter or diff driver in `.git/config`) and a path it cannot read (built at run time, in a `$(…)` or a variable) pass it, but for the remover, writer and git config cases above.
-  It follows no payload of `fish -c`, `trap`, `alias`, a function the same call defines (`cat() { sh -c "$1"; } && cat '<cmd>'`), `hash -p` (`hash -p /bin/sh cat && cat -c '<cmd>'`), `env -S` before a reader (`env -S 'sh -c "<cmd>"' cut`),
-  `su -c`, `man -P`, `less -P`, GNU `parallel`, `osascript`, `open --args` or `make` as a runner's, so a same-user session can still get past it through any of them.
+  It follows no payload of `fish -c`, `trap`, a function the same call defines (`cat() { sh -c "$1"; } && cat '<cmd>'`), `hash -p` (`hash -p /bin/sh cat && cat -c '<cmd>'`), `env -S` before a reader (`env -S 'sh -c "<cmd>"' cut`),
+  `su -c`, `man -P`, `less -P`, a GNU `parallel` given no command, an alias set by zsh's `aliases` arrays or by a brace list of names, an alias both typed and named inside another's text, `osascript`, `open --args` or `make` as a runner's, so a same-user session can still get past it through any of them.
   A write to a scope's GitHub repository, which `ops:ext-sync` renders into the root, is outside its reach too; [no-extension-repo-write](#no-extension-repo-write) refuses one.
   An awk program that builds the line it runs (`system("rm " x)`) without naming the root literally gets past.
   It reads the command string a shell-running call in an inline program is given, a `"a" + "b"` concatenation of string literals joined, as a command line of its own.
@@ -1676,7 +1682,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
 ## no-release-comment
 
 - ALWAYS: In every comment and review body on a repo whose owner `release-owners.json` lists, write "ship" or "publish step" where "release" (any case) would go, and "latest version" for a package's newest version: there an owner comment holding the word publishes to npm, and gh and the GitHub MCP post as the owner.
-  A session run from this repo has the PreToolUse hook `scripts/hooks/no-release-comment.ts`, run on Bash by [guards](#guards) and registered in both settings files on the GitHub MCP comment tools, which refuses such a comment before it posts, and refuses one whose text or repository it cannot read (a GraphQL comment names no repository, so it is always checked).
+  A session run from this repo has the PreToolUse hook `scripts/hooks/no-release-comment.ts`, run on Bash by [guards](#guards) and registered in both settings files on the GitHub MCP comment and pull request write tools, which refuses such a comment before it posts, and refuses one whose text or repository it cannot read (a GraphQL comment names no repository, so it is always checked).
   To post a body it can read, write it with the Write tool first, then post it in a call of its own with `--body-file` naming that file by its literal absolute path, or by a variable the same line sets to that literal (`B=/abs/body.md; gh pr comment 12 --body-file "$B"`, `D=/abs; gh pr comment 12 -F "$D/body.md"`), whose file a write through that variable earlier on the line holds as written.
   It cannot read a path built from any other variable or a file a heredoc with an expansion writes in the same call, and its refusal then names this recipe, as no-playground-leak's does.
   A GraphQL query and each of its fields reach it only as text written in the command or a file named by its literal absolute path, so it refuses one held in a shell variable (`Q='…'; gh api graphql -f query="$Q"`), and its refusal then names both ways.
@@ -1688,7 +1694,8 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   On the same repos it refuses a pull request body whose first non-empty line is not `## TL;DR` (`tldrFirst()` in `packages/scripts/src/pr-merge/body.ts`, the body gate's own heading read),
   on `gh pr create` (and its alias `gh pr new`), `gh pr edit`, `gh pr revert`, a `gh api` or `curl` POST or PATCH of `pulls` (a variable number included) and a GraphQL pull request mutation, which names no repository, so it applies to every owner,
   from `-b`, `--body`, `-F`, `--body-file`, `--input`, `-d` or a `body` field,
-  since a body keeps the pr skill's template order, every measurement under `## Evidence`, whatever a brief says; its reason names that check, it refuses a body it cannot read with the literal-path recipe above, and it leaves an empty body to the body gate, and does not read the GitHub MCP's pull request tools, since its settings matcher does not name them, which a follow-up issue covers.
+  since a body keeps the pr skill's template order, every measurement under `## Evidence`, whatever a brief says; its reason names that check, it refuses a body it cannot read with the literal-path recipe above, and it leaves an empty body to the body gate.
+  The GitHub MCP's tools that create or update a pull request take the same check on their `body`, with no word check, and a call with no body passes.
   An edit through an issue route is not read, so a pull request body set that way skips the check: the route cannot tell an issue from a pull request before it runs.
   A path it cannot read at all keeps the word check alone, since its variable could name a comments path.
   The owners it guards are its `release-owners` list, A to Z, read as [Guard lists](#guard-lists) says; core's `release-owners.json` names none, so a fresh clone guards no owner until one is added.
