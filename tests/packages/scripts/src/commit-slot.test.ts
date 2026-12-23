@@ -321,7 +321,7 @@ describe("commit-slot.ts", () => {
     expect(attempt(light)).toEqual({
       asked: undefined,
       exitCode: 0,
-      out: "mark= tests/AGENTS.test.ts\n",
+      out: "mark=1 tests/AGENTS.test.ts\n",
     })
     expect(attempt(`${light} tests/lefthook.test.ts`)).toEqual({
       asked: `commit-wt-one -- ${light} tests/lefthook.test.ts\n`,
