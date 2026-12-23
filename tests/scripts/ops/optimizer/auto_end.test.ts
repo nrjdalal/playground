@@ -1310,6 +1310,11 @@ describe("unsavedLive: the worktrees a session used, read for unsaved work", () 
       ],
       [`git -C "\${PLAYGROUND_REPO:?}" worktree add .claude/worktrees/base-7`, false],
       [`git worktree add ${clone} && bun test x`, true],
+      // round 4: AGENTS.md's own worktree command, whose path the shell reader cannot work out
+      [
+        `git fetch origin canary && git worktree add --no-track "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/.claude/worktrees/base-7" -b x origin/canary`,
+        false,
+      ],
     ] as const) {
       const use = { type: "tool_use", id: "1", name: "Bash", input: { command } }
       const result = { type: "tool_result", tool_use_id: "1", is_error: failed }
