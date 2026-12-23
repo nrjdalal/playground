@@ -242,7 +242,8 @@ const FAMILY = /^(bun|deno|node|nodejs|perl|python|ruby)[\d.]*$/
 const PATHLIKE = /[^\s'"`()[\]{},;:=<>|&$*?!]+/g
 const fileWords = (words: string[]) => words.filter((w) => w.includes("/") || w.endsWith(".md"))
 // a program that starts another, evaluates text or nests template strings: any string of it may hold a command line
-const STARTS = /\b(?:eval|exec\w*|fork|popen|spawn\w*|system)\s*\(|subprocess|\$`|\$\{[^}]*`/i
+const STARTS =
+  /\b(?:eval|exec\w*|fork|popen|spawn\w*|system)\s*\(|\bDeno\.(?:Command|run)\b|subprocess|\$`|\$\{[^}]*`/i
 // a call that changes a file by its name, or an open with a mode or a flag that does; read widely, but not a write to stdout or stderr
 const CHANGES =
   /appendFile|\bch(?:mod|own)|copy|\bcp|\.create(?:Sync)?\s*\(|\bdelete\b|inplace|link|mkdir|\bmove|O_(?:APPEND|CREAT|RDWR|TRUNC|WRONLY)|\bos\.replace|\bremove\b|rename|\.replace\s*\([^,()]*\)|\brm|\btouch\b|trunc|urlretrieve|utime|(?<!std(?:err|out)\.)write|\bopen(?:Sync)?\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\)){0,300}?["'](?:[wax][bt+]*|r[bt]*\+[bt]*)["']/i

@@ -8983,7 +8983,7 @@ var FAMILIES2 = {
 var FAMILY2 = /^(bun|deno|node|nodejs|perl|python|ruby)[\d.]*$/;
 var PATHLIKE = /[^\s'"`()[\]{},;:=<>|&$*?!]+/g;
 var fileWords = (words) => words.filter((w) => w.includes("/") || w.endsWith(".md"));
-var STARTS = /\b(?:eval|exec\w*|fork|popen|spawn\w*|system)\s*\(|subprocess|\$`|\$\{[^}]*`/i;
+var STARTS = /\b(?:eval|exec\w*|fork|popen|spawn\w*|system)\s*\(|\bDeno\.(?:Command|run)\b|subprocess|\$`|\$\{[^}]*`/i;
 var CHANGES = /appendFile|\bch(?:mod|own)|copy|\bcp|\.create(?:Sync)?\s*\(|\bdelete\b|inplace|link|mkdir|\bmove|O_(?:APPEND|CREAT|RDWR|TRUNC|WRONLY)|\bos\.replace|\bremove\b|rename|\.replace\s*\([^,()]*\)|\brm|\btouch\b|trunc|urlretrieve|utime|(?<!std(?:err|out)\.)write|\bopen(?:Sync)?\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\)){0,300}?["'](?:[wax][bt+]*|r[bt]*\+[bt]*)["']/i;
 var STRINGS = {
   js: /(?<=(?:^|[(,=:[!&|?{};])\s*)\/(?![*/])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n[])+\/|(["'])((?:\\[\s\S]|(?!\1)[^\\\n])*)\1|(`)((?:\\[\s\S]|[^\\`])*)`/g,
