@@ -1188,6 +1188,7 @@ const dashboardRoutes = new Hono<{ Variables: Session }>()
       },
     }),
     updateNowLimiter,
+    refuseAgentOffFixture,
     async (c) => {
       const user = c.get("user")
       return c.json({ data: await sendUpdateNow({ email: user.email, id: user.id }) })
