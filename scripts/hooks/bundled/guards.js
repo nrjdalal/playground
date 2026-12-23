@@ -12293,10 +12293,13 @@ var GLM_MODEL = "glm";
 var LOCAL_MODEL = "local";
 var readPin = (text) => {
   const words = text.trim().split(/\s+/);
-  const port = words.length === 3 && words[1] === "local" && /^\d+$/.test(words[2]) ? Number(words.pop()) : undefined;
-  const [harnessId, backend] = words.length === 1 ? ["claude-code", words[0]] : words;
-  if (words.length > 2)
-    return null;
+  const [harnessId, backend, last] = words.length === 1 ? ["claude-code", words[0]] : words;
+  let port;
+  if (last !== undefined) {
+    if (words.length > 3 || backend !== "local" || !/^\d+$/.test(last))
+      return null;
+    port = Number(last);
+  }
   const harness = HARNESSES.find((h) => h.id === harnessId);
   const found = harness?.backends.find((b) => b === backend);
   return harness && found ? { backend: found, harness: harness.id, ...port !== undefined && { port } } : null;
@@ -16548,6 +16551,8 @@ import { basename as basename7, dirname as dirname6, isAbsolute as isAbsolute7, 
 
 // packages/scripts/src/local-model/state.ts
 var PORTS = [8000, 8001];
+var TUNNEL_OFFSET = 1e4;
+var TUNNEL_PORTS = PORTS.map((port) => port + TUNNEL_OFFSET);
 
 // scripts/hooks/no-headless-login.ts
 import { basename as basename6, join as join15 } from "path";
@@ -16725,7 +16730,7 @@ async function onGlm(raw, environment = process.env) {
   if (/(?:^|\/\/|\.)api\.z\.ai(?:[:/]|$)/.test(base))
     return true;
   const local = /^https?:\/\/(?:127\.0\.0\.1|localhost):(\d+)(?:\/|$)/.exec(base)?.[1];
-  if (local && [...PORTS, ...PORTS.map((port) => port + 1e4)].includes(Number(local)))
+  if (local && [...PORTS, ...TUNNEL_PORTS].includes(Number(local)))
     return true;
   const id = sessionOf(raw);
   if (typeof id !== "string")

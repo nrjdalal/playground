@@ -248,7 +248,7 @@ The 98% switch to GLM is retired by his decision on Inbox #i827: the account rot
 ## --backend local
 
 `--backend local` runs the session on this machine's local model (K) through Claude Code, on the loopback port its `models/state.json` names (8001 when it names a server there alone, else 8000), under GLM's limits: a lead picks it for the small, bounded build tasks **glm** makes it the default for.
-`--server <port>` runs it on the peer's model instead, through `ops-model-tunnel`'s loopback port, 18000 or 18001 (`TUNNEL_PORTS` in `packages/scripts/src/spawn/local-cap.ts`, each of `PORTS` at 10000 more); spawn.sh refuses any other port before any read, and `--server` without `--backend local`.
+`--server <port>` runs it on the peer's model instead, through `ops-model-tunnel`'s loopback port, 18000 or 18001 (`TUNNEL_PORTS` in `packages/scripts/src/local-model/state.ts`, each of `PORTS` at 10000 more); spawn.sh refuses any other port before any read, and `--server` without `--backend local`.
 While an eval night or a started `model-eval serve` holds the peer's model through an exclusive `model:<peer>:<port>` lease in the lease table (`bun run leases take`), a start on a tunnel port falls back to this machine's own model with one line naming the holder and its `until`,
 and a tunnel session holds a shared lease on that server from its start to `spawn.sh close`,
 and a resume falls back the same way while keeping its pin for after the night ([scripts/README.md](../../../../scripts/README.md#spawnsh)).

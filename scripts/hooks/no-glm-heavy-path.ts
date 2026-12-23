@@ -18,7 +18,7 @@ import {
   UNREAD_REMOTE,
   withLiveBudget,
 } from "../../packages/safe-delete/src/live-refs"
-import { PORTS } from "../../packages/scripts/src/local-model/state"
+import { PORTS, TUNNEL_PORTS } from "../../packages/scripts/src/local-model/state"
 import { guardedOrgs } from "../../packages/settings/src/ext"
 import { readPin } from "../../packages/settings/src/harnesses"
 import { readPolicy } from "../../packages/settings/src/rendered"
@@ -139,12 +139,12 @@ const ORG_CALL = /\b(?:claude|curl|dm|gh|git|https?|wget|xh)\b|linear[-:]|mcp__/
 export const heavy = (path: string): boolean =>
   OPUS_PATHS.some((p) => (p.endsWith("/") ? path.startsWith(p) : path === p))
 
-// Whether the session runs on GLM or the local model, which the glm rule fences alike: spawn.sh's GLM launch points ANTHROPIC_BASE_URL at api.z.ai and its local launch at this machine's model server on 127.0.0.1, on a PORTS port, or, with --server, at the peer's through ops-model-tunnel on a PORTS port at 10000 more, read before the pin lands, which spawn.sh writes only once herdr has the session, else the backend pin spawn.sh keeps under the session's registry name names glm or local (readPin, either shape).
+// Whether the session runs on GLM or the local model, which the glm rule fences alike: spawn.sh's GLM launch points ANTHROPIC_BASE_URL at api.z.ai and its local launch at this machine's model server on 127.0.0.1, on a PORTS port, or, with --server, at the peer's through ops-model-tunnel on a TUNNEL_PORTS port, read before the pin lands, which spawn.sh writes only once herdr has the session, else the backend pin spawn.sh keeps under the session's registry name names glm or local (readPin, either shape).
 export async function onGlm(raw: string, environment: Environment = process.env): Promise<boolean> {
   const base = environment.ANTHROPIC_BASE_URL ?? ""
   if (/(?:^|\/\/|\.)api\.z\.ai(?:[:/]|$)/.test(base)) return true
   const local = /^https?:\/\/(?:127\.0\.0\.1|localhost):(\d+)(?:\/|$)/.exec(base)?.[1]
-  if (local && [...PORTS, ...PORTS.map((port) => port + 10000)].includes(Number(local))) return true
+  if (local && [...PORTS, ...TUNNEL_PORTS].includes(Number(local))) return true
   const id = sessionOf(raw)
   if (typeof id !== "string") return false
   try {
