@@ -18,6 +18,7 @@ import {
   check,
   CONFLICT_AFTER,
   type Context,
+  failedTimers,
   forecast,
   IDLE_DB_AFTER,
   IDLE_DB_GAP,
@@ -91,6 +92,7 @@ const setup = (given: Record<string, { code?: number; out?: string }> = {}) => {
     main: "/main",
     now: () => NOW,
     ops,
+    platform: "darwin",
     repo: "/repo",
     run,
   }
@@ -991,6 +993,7 @@ describe("stalledPrs", () => {
     commitAge?: number
     createdAge?: number
     draft?: boolean
+    files?: string[]
     head?: string
     labels?: string[]
     number?: number
@@ -1025,6 +1028,7 @@ describe("stalledPrs", () => {
               ],
             },
             createdAt: minutesAgo(p.createdAge ?? p.commitAge ?? 5),
+            files: { nodes: (p.files ?? []).map((path) => ({ path })) },
             headRefOid: p.head ?? "9999999ffffffffffffffffffffffffffffff",
             isDraft: p.draft ?? false,
             labels: { nodes: (p.labels ?? []).map((name) => ({ name })) },
@@ -1326,6 +1330,64 @@ describe("stalledPrs", () => {
       "stalled-check-unreadable (exit 4: gh: HTTP 403: Forbidden)",
     ])
   })
+
+  // Each sweep reads the next answer, over one state folder, and returns the lines it queued with whom they go to
+  const sweeps = async (...answers: Pr[][]) => {
+    const { ctx } = setup()
+    let reply = ""
+    let reads = 0
+    let told: string[] = []
+    ctx.run = async (argv, options) => {
+      if (argv[0] === "gh") reads++
+      if (argv[1]?.endsWith("notify.sh")) told.push(`${options?.env?.NOTIFY_TO}: ${argv[3]}`)
+      return { code: 0, err: "", out: argv[0] === "gh" ? reply : "" }
+    }
+    const out: string[][] = []
+    for (const prs of answers) {
+      reply = answer(prs)
+      told = []
+      await stalledPrs(ctx, [])
+      out.push(told)
+    }
+    return { out, reads }
+  }
+  const pair = (a: string[], b: string[]): Pr[] => [
+    { files: a, number: 12 },
+    { files: b, number: 7 },
+  ]
+
+  test("tells the Builder once that two open PRs share a file, in one read a sweep (#3205)", async () => {
+    const both = pair(["docs/a.md", "src/x.ts"], ["src/x.ts"])
+    const { out, reads } = await sweeps(both, both)
+    expect(out).toEqual([
+      [
+        "builder: PRs #7 and #12 both edit src/x.ts: merge one first or fold them into one lane (DISPATCH.md).",
+      ],
+      [],
+    ])
+    expect(reads).toBe(2)
+  })
+
+  test("tells a pair again for a new shared file alone", async () => {
+    const one = pair(["src/x.ts", "src/y.ts"], ["src/x.ts"])
+    const two = pair(["src/x.ts", "src/y.ts"], ["src/x.ts", "src/y.ts"])
+    const { out } = await sweeps(one, two, one, two)
+    expect(out.map((lines) => lines.length)).toEqual([1, 1, 0, 0])
+    expect(out[1]![0]).toContain("both edit src/x.ts, src/y.ts:")
+  })
+
+  test("sends nothing for a pair that shares only tests and generated files", async () => {
+    const files = ["bun.lock", "counts.json", "scripts/hooks/bundled/a.js", "tests/a.test.ts"]
+    expect((await sweeps(pair(files, files))).out).toEqual([[]])
+  })
+
+  test("leaves another repo's PR out of the pairs", async () => {
+    const { out } = await sweeps([
+      { files: ["src/x.ts"], number: 7 },
+      { files: ["src/x.ts"], number: 12, repo: "other/app" },
+    ])
+    expect(out).toEqual([[]])
+  })
 })
 
 describe("prlessBranches", () => {
@@ -1515,6 +1577,94 @@ describe("prlessBranches", () => {
     expect(await prlessBranches(ctx, agents)).toEqual([
       "branch-check-unreadable (exit 2: gh: Bad credentials)",
     ])
+  })
+})
+
+describe("failedTimers (#3809)", () => {
+  const DAY = 86_400_000
+  type Unit = { at?: string; result?: string; service: string; status?: number }
+  const timers = (platform: NodeJS.Platform = "linux") => {
+    const { ctx, ops } = setup()
+    ctx.platform = platform
+    let now = NOW
+    ctx.now = () => now
+    let units: Unit[] = []
+    let calls: string[] = []
+    let told: string[] = []
+    ctx.run = async (argv, options) => {
+      const line = argv.join(" ")
+      if (argv[1]?.endsWith("notify.sh")) told.push(`${options?.env?.NOTIFY_TO}: ${argv[3]}`)
+      else calls.push(line)
+      let out = ""
+      if (line.includes("systemctl --user list-timers"))
+        out = JSON.stringify(
+          units.map((u) => ({ activates: u.service, unit: u.service.replace("service", "timer") })),
+        )
+      if (line.includes("systemctl --user show"))
+        out = units
+          .filter((u) => argv.includes(u.service))
+          .map(
+            (u) =>
+              `Result=${u.result ?? "success"}\nExecMainStatus=${u.status ?? 0}\nId=${u.service}\nExecMainExitTimestamp=${u.at ?? ""}\n`,
+          )
+          .join("\n")
+      return { code: 0, err: "", out }
+    }
+    const sweep = async (at: number, next: Unit[]) => {
+      now = at
+      units = next
+      told = []
+      calls = []
+      const found = await failedTimers(ctx)
+      return { calls, found, told }
+    }
+    return { ctx, ops, sweep }
+  }
+  const failed: Unit = {
+    at: "Tue 2026-10-20 11:50:00 UTC",
+    result: "exit-code",
+    service: "nightly.service",
+    status: 3,
+  }
+  const line =
+    "dispatcher: User timer unit nightly.service failed: result exit-code, exit status 3, at Tue 2026-10-20 11:50:00 UTC."
+
+  test("tells the dispatcher a failed run once, and a failure the next day again", async () => {
+    const { sweep } = timers()
+    expect((await sweep(NOW, [failed])).told).toEqual([line])
+    expect((await sweep(NOW + 300_000, [failed])).told).toEqual([])
+    expect((await sweep(NOW + 600_000, [{ service: "nightly.service" }])).told).toEqual([])
+    expect((await sweep(NOW + 900_000, [failed])).told).toEqual([])
+    expect((await sweep(NOW + DAY, [failed])).told).toEqual([line])
+  })
+
+  test("says nothing of a unit that succeeds", async () => {
+    const { sweep } = timers()
+    expect(await sweep(NOW, [{ service: "nightly.service" }])).toMatchObject({
+      found: [],
+      told: [],
+    })
+  })
+
+  test("leaves a unit jobs.json holds to the heartbeat check", async () => {
+    const { ops, sweep } = timers()
+    write(join(ops, "jobs.json"), { jobs: [{ launchd: "com.playground.ops-x", name: "ops-x" }] })
+    const held = { ...failed, service: "com.playground.ops-x.service" }
+    expect((await sweep(NOW, [held, failed])).told).toEqual([line])
+  })
+
+  test("calls nothing off Linux", async () => {
+    const { sweep } = timers("darwin")
+    expect(await sweep(NOW, [failed])).toEqual({ calls: [], found: [], told: [] })
+  })
+
+  test.each([
+    ["Failed to connect to bus: No medium found", []],
+    ["Access denied", ["timers-unreadable (exit 1: Access denied)"]],
+  ])("reads a failed list saying %s as %j", async (err, found) => {
+    const { ctx } = timers()
+    ctx.run = async () => ({ code: 1, err, out: "" })
+    expect(await failedTimers(ctx)).toEqual(found)
   })
 })
 
