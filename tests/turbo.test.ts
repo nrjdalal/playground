@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { dirname, join, relative } from "node:path"
+import { dirname, extname, join, relative } from "node:path"
 
 const ROOT = join(import.meta.dir, "..")
 const SCRIPTS = join(ROOT, "packages/scripts/src")
@@ -65,7 +65,16 @@ const dryRun = (filter = "@web/next") => {
   const cached = dry.get(filter)
   if (cached) return cached
   const run = Bun.spawnSync(
-    ["bunx", "turbo", "run", "check-types", "build", `--filter=${filter}`, "--dry=json"],
+    [
+      "bunx",
+      "turbo",
+      "run",
+      "check-types",
+      "build",
+      "build:vercel",
+      `--filter=${filter}`,
+      "--dry=json",
+    ],
     { cwd: ROOT, env: { ...process.env, TURBO_TELEMETRY_DISABLED: "1" } },
   )
   expect(run.exitCode).toBe(0)
@@ -101,6 +110,25 @@ const outside = async () => {
   for await (const file of new Bun.Glob("**/*.{ts,tsx}").scan(SCRIPTS))
     await walk(`packages/scripts/src/${file}`)
   return [...found].sort()
+}
+
+// Every file outside api/hono that the API's bundle reaches from its entries, by imports that are not types alone; the other workspace packages are left to turbo, which hashes their own builds
+const bundled = async () => {
+  const seen = new Set<string>()
+  const walk = async (file: string) => {
+    if (seen.has(file)) return
+    seen.add(file)
+    if (!/\.tsx?$/.test(file)) return
+    const scanner = new Bun.Transpiler({ loader: extname(file).slice(1) as "ts" | "tsx" })
+    for (const { path } of scanner.scanImports(await Bun.file(file).text()))
+      if (/^(\.|@\/|@packages\/scripts\/)/.test(path))
+        await walk(Bun.resolveSync(path, dirname(file)))
+  }
+  const entries = join(ROOT, "api/hono/src")
+  for await (const file of new Bun.Glob("*.ts").scan(entries)) await walk(join(entries, file))
+  return [...seen]
+    .map((file) => relative(ROOT, file))
+    .filter((file) => !file.startsWith("api/hono/"))
 }
 
 describe("turbo.json", () => {
@@ -201,6 +229,24 @@ describe("turbo.json", () => {
         "@packages/scripts#build",
       )
   }, 60_000)
+
+  // @packages/scripts#build hashes the generators alone, so without these inputs an edit to a script the API bundles replays the old bundle from the cache
+  test.each(["build", "build:vercel"])(
+    "@api/hono#%s hashes each file outside the API that its bundle reaches, and no other",
+    async (name) => {
+      const held = await bundled()
+      expect(held).toContain("packages/scripts/src/ops-wa/chat.ts")
+      const task = dryRun("@api/hono").find((each) => each.taskId === `@api/hono#${name}`)
+      const hashed = Object.keys(task?.inputs ?? {})
+        .map((path) => relative(ROOT, join(ROOT, "api/hono", path)))
+        .filter((path) => !path.startsWith("api/hono/"))
+      expect({
+        missing: held.filter((file) => !hashed.includes(file)).sort(),
+        unneeded: hashed.filter((file) => !held.includes(file)).sort(),
+      }).toEqual({ missing: [], unneeded: [] })
+    },
+    60_000,
+  )
 
   // turbo.json's comment on @packages/scripts#check-types says why these inputs are listed by name
   test("@packages/scripts#check-types hashes every file outside the package that its sources import", async () => {
