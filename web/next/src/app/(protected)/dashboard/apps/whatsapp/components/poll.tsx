@@ -19,11 +19,13 @@ export function Poll({
   selectableCount: 0 | 1
 }) {
   const several = selectableCount === 0
-  const [ticks, setTicks] = useState<string[]>([])
+  // null until the first press after a vote, so a new vote starts from the picks already sent
+  const [ticks, setTicks] = useState<string[] | null>(null)
+  const picked = ticks ?? options.filter((option) => option.mine).map((option) => option.value)
   const most = Math.max(1, ...options.map((option) => option.votes))
   const pick = (value: string) => {
     if (!several) return onVote?.([value])
-    setTicks(ticks.includes(value) ? ticks.filter((tick) => tick !== value) : [...ticks, value])
+    setTicks(picked.includes(value) ? picked.filter((tick) => tick !== value) : [...picked, value])
   }
   return (
     <span className="flex min-w-56 flex-col gap-1.5">
@@ -32,13 +34,13 @@ export function Poll({
         {several ? "Select one or more" : "Select one"}
       </span>
       {options.map((option) => {
-        const on = option.mine || ticks.includes(option.value)
+        const on = picked.includes(option.value)
         const Mark = on ? RiCheckboxCircleFill : RiCheckboxBlankCircleLine
         const row = (
           <>
             <span className="flex items-center gap-2">
               <Mark
-                aria-label={option.mine ? "your pick" : undefined}
+                aria-label={option.mine && on ? "your pick" : undefined}
                 className="size-4 shrink-0"
               />
               <span className="flex-1">{option.value}</span>
@@ -72,10 +74,10 @@ export function Poll({
         <Button
           variant="outline"
           size="sm"
-          disabled={ticks.length === 0}
+          disabled={!ticks?.length}
           onClick={() => {
-            onVote(ticks)
-            setTicks([])
+            onVote(picked)
+            setTicks(null)
           }}
         >
           Vote

@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { getSessionNames, setSessionNames } from "../../../../../packages/config/src/kinds"
 import type { ChatLine } from "../../../../../packages/scripts/src/ops-wa/chat"
 import { type Act, openSim } from "../../../../../packages/scripts/src/ops-wa/sim"
 import { importGraph, ROOT } from "../../../../api/hono/src/import-graph"
@@ -75,6 +76,21 @@ describe("a fresh deck", () => {
     await sim.close()
   })
 
+  test("holds its three polls on a machine that gave its managers other names", async () => {
+    const saved = getSessionNames()
+    setSessionNames({
+      aliases: {},
+      names: { builder: "bob", dispatcher: "ann", ops: "cat", planner: "dan" },
+    })
+    try {
+      const { polls, sim } = await open()
+      expect(polls).toHaveLength(3)
+      await sim.close()
+    } finally {
+      setSessionNames(saved)
+    }
+  })
+
   test("is the same each time, and its times never run ahead of the clock", async () => {
     const [one, two] = [await open(), await open()]
     expect(two.sim.lines.map(({ id, kind }) => [id, kind])).toEqual(
@@ -124,10 +140,12 @@ describe("what the owner does", () => {
 
   test("a typed lgtm approves nothing: every card stays open", async () => {
     const { act, polls, sim } = await open()
-    expect(texts(await act({ kind: "reply", text: "lgtm" }))).toEqual(["lgtm"])
-    expect(
-      texts(await act({ kind: "vote", of: polls[0]!.id, values: ["1. yes, turn it on"] })),
-    ).toEqual(["answered #i1: yes, turn it on."])
+    for (const text of ["lgtm", "1 lgtm"])
+      expect(texts(await act({ kind: "reply", text }))).toEqual([text])
+    for (const { id, values } of polls)
+      expect(texts(await act({ kind: "vote", of: id, values: [values[0]!] }))).toEqual([
+        expect.stringMatching(/^answered #i\d: /),
+      ])
     await sim.close()
   })
 

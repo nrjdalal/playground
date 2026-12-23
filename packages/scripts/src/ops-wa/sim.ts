@@ -20,7 +20,8 @@ const HEAD_START_MS = 15 * 60_000
 
 const card = (ref: number, kind: Card["kind"], title: string, preview: Card["preview"]): Card => ({
   answer: null,
-  from: "builder",
+  // a name that places by its own suffix, since a machine can give its managers other names
+  from: "k3m9px-worker",
   id: `sim-card-${ref}`,
   kind,
   preview,
