@@ -1269,16 +1269,20 @@ export const importsStem = (text: string, file: string, stems: Set<string>): boo
     return stems.has(path) || (TS.test(path) && stems.has(stemOf(path)))
   })
 
-// A test that starts a process and writes this file's path, its extension included: whole, as a string or the end of one, or from its package's folder, as a whole string (join(API, "src/x.ts"))
+// A test that starts a process and writes this file's path, its extension included: whole, as a string or the end of one, or from its package's folder, as a whole string (join(API, "src/x.ts")); strings side by side also read as one path, as a join in parts writes it (join(root, "scripts", "x.ts"))
+const BESIDE = /["'`]\s*,\s*["'`]/g
 const SPAWNS = /\bspawn(?:Sync)?\b|(?<!\.)\bexec(?:File)?(?:Sync)?\(|\$`/
 export const spawnsPath = (text: string, path: string): boolean => {
   const escaped = (name: string) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
   const whole = new RegExp(`["'\`/]${escaped(path)}["'\`\\s]`)
   const inPackage = new RegExp(`["'\`]${escaped(path.replace(PACKAGE, ""))}["'\`]`)
-  return SPAWNS.test(text) && (whole.test(text) || inPackage.test(text))
+  return (
+    SPAWNS.test(text) &&
+    [text, text.replace(BESIDE, "/")].some((t) => whole.test(t) || inPackage.test(t))
+  )
 }
 
-// The tests that spawn a .ts file importing a changed one, whose own text names no changed path; one level up alone, since a walk to the top reaches nearly every entry file through one shared helper
+// The tests that spawn a .ts file importing a changed one, one level up alone, since a walk to the top reaches nearly every entry file through one shared helper
 const spawnsImporter = (
   clone: string,
   head: string,
@@ -1305,8 +1309,8 @@ const spawnsImporter = (
   const entries = Object.entries(readBlobs(clone, head, near))
     .filter(([f, text]) => importsStem(text, f, stems))
     .map(([f]) => f)
-  const written = entries.map((e) => e.replace(PACKAGE, ""))
-  const naming = [...grep(clone, head, root, "-F", written)].filter((t) => tests.has(t))
+  const names = entries.map((e) => basename(e))
+  const naming = [...grep(clone, head, root, "-F", names)].filter((t) => tests.has(t))
   return Object.entries(readBlobs(clone, head, naming))
     .filter(([, text]) => entries.some((e) => spawnsPath(text, e)))
     .map(([t]) => t)
