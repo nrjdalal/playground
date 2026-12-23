@@ -141,7 +141,46 @@ const recordOf = (
   }
 }
 
-// playground dispatcher: starts the first dispatcher through spawn.sh's manager mode, its brief copied from the template when missing (playground update then keeps an unedited copy on the template and an edited one as it is, brief-refresh.ts), or the handoff --brief names, on the harness --harness names and the --account its resume record gives, else, when spawn.sh refuses that account, the login a bare start takes, then sends it the template's diff an update held for it; 3 while a session holds its name or its server's restore is bringing it back (a --brief start aside, which follows Switch's own close), 1 with spawn.sh's refusal.
+// Why spawn.sh would not start name on account, its own words, null when it would: a --check start that refuses naming the account, or that goes past the usage gate on it, as the first dispatcher's does, whose real start would then run on a spent or parked login. Any other refusal is the start's own to give.
+const accountHeld = async (
+  spawn: string,
+  argv: string[],
+  name: string,
+  account: string,
+): Promise<string | null> => {
+  const child = Bun.spawn(["bash", spawn, ...argv, "--account", account, "--check"], {
+    stderr: "pipe",
+    stdout: "pipe",
+  })
+  const said = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ])
+  const heads = [
+    `spawn.sh refuses ${name}: `,
+    "spawn.sh: the first dispatcher starts past the usage gate, which would hold another start: ",
+  ]
+  for (const line of `${said[0]}\n${said[1]}`.split("\n")) {
+    const head = heads.find((h) => line.startsWith(h))
+    if (head && line.toLowerCase().includes(account.toLowerCase())) return line.slice(head.length)
+  }
+  return null
+}
+
+// Whether a start of name would open a second session beside the one its server's restore still owes, by its resume record: a start with a handoff is Switch's own, which follows its close.
+export const restoreOwes = (o: {
+  brief?: string
+  data: string
+  herdr?: string
+  name: string
+}): boolean => {
+  const record = recordOf(o.data, o.name)
+  const dir = o.herdr ?? join(o.data, "herdr")
+  return !!record && !o.brief && restoreBrings({ dir, server: record.server, session: o.name })
+}
+
+// playground dispatcher: starts the first dispatcher through spawn.sh's manager mode, its brief copied from the template when missing (playground update then keeps an unedited copy on the template and an edited one as it is, brief-refresh.ts), or the handoff --brief names, on the harness --harness names and the --account its resume record gives, else, when that account cannot start one (accountHeld), the login a bare start takes, then sends it the template's diff an update held for it; 3 while a session holds its name or its server's restore is bringing it back (a --brief start aside, which follows Switch's own close), 1 with spawn.sh's refusal.
 export const startDispatcher = async (o: {
   brief?: string
   data: string
@@ -155,26 +194,25 @@ export const startDispatcher = async (o: {
   template: string
 }): Promise<{ code: 0 | 1 | 3; message: string }> => {
   if (o.live.includes(o.name)) return { code: 3, message: `${o.name} is already running` }
-  const record = recordOf(o.data, o.name)
-  const herdr = o.herdr ?? join(o.data, "herdr")
-  if (record && !o.brief && restoreBrings({ dir: herdr, server: record.server, session: o.name }))
-    return { code: 3, message: bringingBack(o.name) }
+  if (restoreOwes(o)) return { code: 3, message: bringingBack(o.name) }
   const brief = o.brief ?? `brief-${o.name}.md`
   mkdirSync(o.data, { recursive: true })
   if (!o.brief && !existsSync(join(o.data, brief))) copyFileSync(o.template, join(o.data, brief))
   const harness = o.harness ? ["--harness", o.harness] : []
   const argv = ["manager", o.name, brief, ...harness]
-  const account = o.harness ? undefined : record?.given
-  let result = await runSpawn(o.spawn, account ? [...argv, "--account", account] : argv, o.data)
-  let started = `Started ${o.name}`
-  const refusal = `spawn.sh refuses ${o.name}: `
-  if (account && result.message.startsWith(refusal)) {
-    const why = result.message.slice(refusal.length)
-    result = await runSpawn(o.spawn, argv, o.data)
-    const on = recordOf(o.data, o.name)?.ranOn ?? "this machine's own login"
-    started += ` on ${on}, since ${account}, its record's account, was refused: ${why}`
-  }
+  const account = o.harness ? undefined : recordOf(o.data, o.name)?.given
+  const held = account ? await accountHeld(o.spawn, argv, o.name, account) : null
+  const result = await runSpawn(
+    o.spawn,
+    account && held === null ? [...argv, "--account", account] : argv,
+    o.data,
+  )
   if (result.code !== 0) return { code: 1, message: result.message }
+  let started = `Started ${o.name}`
+  if (held !== null) {
+    const on = recordOf(o.data, o.name)?.ranOn ?? "this machine's own login"
+    started += ` on ${on}, since ${account}, its record's account, cannot start it: ${held}`
+  }
   // a send that fails leaves the diff held for the next start, never failing this one
   if (o.send) await tellPending(o.data, o.name, o.send).catch(() => false)
   return { code: 0, message: started }

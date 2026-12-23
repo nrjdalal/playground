@@ -53,7 +53,7 @@ import {
   supervisorRunning,
   upHolds,
 } from "./probe"
-import { dispatcherOptions, runSpawn, startDispatcher } from "./spawn"
+import { dispatcherOptions, restoreOwes, runSpawn, startDispatcher } from "./spawn"
 import { runStore, terminalIo } from "./store"
 import { startJobs } from "./terminal"
 import { askPurge, uninstall } from "./uninstall"
@@ -81,7 +81,7 @@ const nameOf = (kind: ManagerVerb) => (kind === "optimizer" ? kind : getSessionN
 const sendBrief: Send = async (to, text) =>
   (await import("../ops-job/job")).sendAs("brief")(to, text)
 
-// playground dispatcher, planner, builder, ops or optimizer, and the bare start's dispatcher step: 0 started, 3 already running, 1 refused with spawn.sh's reason.
+// playground dispatcher, planner, builder, ops or optimizer, and the bare start's dispatcher step: 0 started, 3 already running or its restore bringing it back, 1 refused with spawn.sh's reason.
 const manager = async (
   kind: ManagerVerb,
   options: { brief?: string; harness?: "codex" } = {},
@@ -163,8 +163,11 @@ const MANAGERS: ManagerVerb[] = ["builder", "dispatcher", "ops", "optimizer", "p
 const managerAlone = async (kind: ManagerVerb, words: string[]): Promise<number> => {
   const options = kind === "dispatcher" ? dispatcherOptions(words) : {}
   if (typeof options === "string") return fail(options, 2)
-  const unready = await setUp()
-  if (unready === null) return (await manager(kind, options)).code
+  // A restore under way holds the lock ops-herdr's start takes, so the setup would fail on it: a session it owes is answered first, and again once the setup fails, as its restore may begin in between.
+  const owed = () =>
+    restoreOwes({ ...options, data: HOME_DATA, herdr: herdrDir(process.env), name: nameOf(kind) })
+  const unready = owed() ? null : await setUp()
+  if (unready === null || owed()) return (await manager(kind, options)).code
   console.error(`playground: ${unready}`)
   return 1
 }

@@ -316,41 +316,55 @@ describe("startDispatcher", () => {
     expect(readFileSync(join(home, "argv"), "utf8")).not.toContain("--account")
   })
 
+  const SPENT = "--account acme@example.net: its week reads 100%"
   test.each([
-    ["the login the pick took", "# account: beta@example.net\n", "beta@example.net"],
-    ["this machine's own login", "", "this machine's own login"],
+    [
+      "refuses",
+      `echo "spawn.sh refuses dispatcher: ${SPENT}" >&2; exit 1`,
+      "# account: beta@example.net\n",
+      "beta@example.net",
+    ],
+    [
+      "passes the first dispatcher on",
+      `echo "spawn.sh: the first dispatcher starts past the usage gate, which would hold another start: ${SPENT}"; exit 0`,
+      "",
+      "this machine's own login",
+    ],
   ])(
-    "an account spawn.sh refuses is tried once, then the start takes a bare start's login, naming %s and why (#3266)",
-    async (_, line, on) => {
+    "an account the check %s is never started on: the start takes a bare start's login, naming it and why (#3266)",
+    async (_, check, line, on) => {
       const { data, home, template } = setup()
       record(data, GIVEN)
       const spawn = fake(
         home,
         `echo "$@" >> "${home}/argv"
-case "$*" in *--account*) echo "spawn.sh refuses dispatcher: --account acme@example.net: its week reads 100%" >&2; exit 1 ;; esac
+case "$*" in *--check) ${check} ;; esac
 printf '%s' "${line}${EXEC}" > "${data}/resume/dispatcher.sh"`,
       )
       expect(
         await startDispatcher({ data, live: [], name: "dispatcher", spawn, template }),
       ).toEqual({
         code: 0,
-        message: `Started dispatcher on ${on}, since acme@example.net, its record's account, was refused: --account acme@example.net: its week reads 100%`,
+        message: `Started dispatcher on ${on}, since acme@example.net, its record's account, cannot start it: ${SPENT}`,
       })
       expect(readFileSync(join(home, "argv"), "utf8")).toBe(
-        "manager dispatcher brief-dispatcher.md --account acme@example.net\nmanager dispatcher brief-dispatcher.md\n",
+        "manager dispatcher brief-dispatcher.md --account acme@example.net --check\nmanager dispatcher brief-dispatcher.md\n",
       )
     },
   )
 
-  test("a failure that is no refusal is not tried again (#3266)", async () => {
+  test("a refusal that names no account keeps the record's one, and is the start's own answer (#3266)", async () => {
     const { data, home, template } = setup()
     record(data, GIVEN)
-    const spawn = fake(home, `echo "$@" >> "${home}/argv"; echo "herdr went away" >&2; exit 1`)
+    const refusal = "spawn.sh refuses dispatcher: the load gate holds it: load5 is 15"
+    const spawn = fake(home, `echo "$@" >> "${home}/argv"; echo "${refusal}" >&2; exit 1`)
     expect(await startDispatcher({ data, live: [], name: "dispatcher", spawn, template })).toEqual({
       code: 1,
-      message: "herdr went away",
+      message: refusal,
     })
-    expect(readFileSync(join(home, "argv"), "utf8").trim().split("\n")).toHaveLength(1)
+    expect(readFileSync(join(home, "argv"), "utf8").trim().split("\n").at(-1)).toBe(
+      "manager dispatcher brief-dispatcher.md --account acme@example.net",
+    )
   })
 
   test("exits 3 and runs nothing while its server's restore still owes it, by its record's server (#3266)", async () => {

@@ -243,6 +243,7 @@ describe("bare dispatcher", () => {
       const run = async (opts: {
         binary: boolean
         env?: Record<string, string>
+        files?: Record<string, string>
         linkSkills?: string
         linked?: boolean
         opsHerdr: string
@@ -280,6 +281,7 @@ describe("bare dispatcher", () => {
             ),
             "scripts/link-skills.sh": `echo link-skills >> ${log}\n${opts.linkSkills ?? ""}\n`,
             "scripts/spawn.sh": `echo "spawn.sh $*" >> ${log}\n`,
+            ...opts.files,
           },
           opts.words ?? ["dispatcher"],
           opts.env,
@@ -340,6 +342,33 @@ describe("bare dispatcher", () => {
         expect(ran).toEqual(["ops-herdr start"])
         expect(err.trim().split("\n").at(-1)).toBe(`playground: ${reason}`)
         expect(code).toBe(1)
+      }, 30_000)
+
+      // A second restore meets the first one's lock, so ops-herdr's start fails while the restore that owes the dispatcher runs
+      const RECORD = {
+        "../.playground/resume/dispatcher.sh": "exec spawn.sh resume dispatcher /x 0a1b\n",
+      }
+      const LOCKED = `console.log("restore: a restore is already running (pid 4242), so this one stops; nothing is wrong")\nprocess.exit(1)`
+      test("while the restore owes the dispatcher it exits 3 saying so, before ops-herdr's start meets the restore's lock (#3266)", async () => {
+        const { code, err, ran } = await run({
+          binary: true,
+          files: { ...RECORD, "../.playground/herdr/playground.restore": "x\n" },
+          opsHerdr: LOCKED,
+        })
+        expect(err).toBe("playground: the restore is bringing dispatcher back\n")
+        expect(ran).toEqual([])
+        expect(code).toBe(3)
+      }, 30_000)
+
+      test("a restore that begins as ops-herdr's start runs is answered the same (#3266)", async () => {
+        const { code, err, ran } = await run({
+          binary: true,
+          files: RECORD,
+          opsHerdr: `const at = process.env.HOME + "/.playground/herdr/playground.restore"\nawait Bun.write(at, "x\\n")\n${LOCKED}`,
+        })
+        expect(err).toBe("playground: the restore is bringing dispatcher back\n")
+        expect(ran).toEqual(["ops-herdr start"])
+        expect(code).toBe(3)
       }, 30_000)
 
       test("with no pinned binary it installs one first, and a download that fails says so and runs neither", async () => {

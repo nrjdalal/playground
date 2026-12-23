@@ -32,7 +32,7 @@ On a fresh install, the first `playground` first cuts the Dashboard's own checko
 `playground dispatcher` starts the dispatcher, the session you talk with, in a herdr workspace of its own, on Claude Code. `--harness codex` starts it on Codex instead (spawn.sh's `--harness`, which the Dashboard's **Start** passes from the `harness.alpha` setting), and `--brief <file>` starts it from that file in the data folder, the handoff Settings' **Switch Alpha** asks for; it takes nothing else.
 It sets up first what the installer and `playground` would have, so the Dashboard's **Start** works on a fresh install: when a file the installer links into `~/.playground` is missing (the factory settings every session starts with among them) it runs the installer's linking step, `scripts/link-skills.sh`; when the pinned herdr is missing it installs it as `playground herdr pin` does; then it starts each herdr server that is down as `playground` does. When a step fails, it exits 1 with that step's reason and starts nothing.
 Without `--brief`, its brief is `brief-<dispatcher>.md` in the data folder, copied from `scripts/briefs/dispatcher.md` when it is missing. While you leave the copy as it is, `playground update` keeps it the same as the template. Once you edit it, your edits stay, and the dispatcher gets the template's changes as a diff instead.
-When the dispatcher's last start named a Claude account, this start takes that account. When the account cannot start one, for example because its week is spent, the start picks a login as a first start does, and its last line names that login and why.
+When the dispatcher's last start named a Claude account, this start takes that account. When the account cannot start one, for example because its week is spent or it is parked, the start picks a login as a first start does, and its last line names that login and why.
 It exits 0 once the dispatcher starts, 3 when it starts nothing because a session already holds the dispatcher's name or a restore after a restart is bringing the dispatcher back, and 1 with spawn.sh's reason when a gate refuses the start, or herdr's when herdr cannot come up.
 
 ## Start a manager: `playground planner`, `playground builder`, `playground ops`, `playground optimizer`
@@ -40,7 +40,8 @@ It exits 0 once the dispatcher starts, 3 when it starts nothing because a sessio
 Each starts that manager as `playground dispatcher` starts the dispatcher, in a herdr workspace of its own, its brief copied from `scripts/briefs/<manager>.md` and kept up to date the same way.
 The dispatcher runs the Planner, the Builder and Ops the first time it routes work to each, so no manager sits idle on your usage.
 It runs the Optimizer at its own start: the Optimizer runs a retro after each ship to `main` and once a day, on the timed beats the factory sends it.
-It exits 0 once the manager starts, 3 when it already runs (it starts nothing), and 1 with spawn.sh's reason when a gate refuses the start.
+It starts on the Claude account its last start named, as the dispatcher does.
+It exits 0 once the manager starts, 3 when it starts nothing because the manager already runs or a restore after a restart is bringing it back, and 1 with spawn.sh's reason when a gate refuses the start.
 
 ## View your sessions: `playground view`
 

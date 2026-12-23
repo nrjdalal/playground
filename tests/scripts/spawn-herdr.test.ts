@@ -632,6 +632,44 @@ describe("--runtime herdr opens the session in herdr (#909)", () => {
     expect(r.err).toContain('with "No, exit" marked where "Yes, I trust" was wanted')
   })
 
+  // Claude Code 2.1.353's own warnings, each on the prompt of a folder whose config runs commands before anyone asks
+  test.each([
+    "This folder configures hooks that run commands, declared in .claude/settings.json",
+    "This folder runs credential helper commands (apiKeyHelper, awsAuthRefresh and the like), declared in .claude/settings.json",
+    "This folder runs commands to mint HTTP\n  headers (headersHelper), declared in\n  .mcp.json",
+  ])("a trust prompt that warns of a command stays the owner's: %s (#3689)", async (warning) => {
+    const r = await spawn(
+      ["manager", "optimizer", "b.md", "--runtime", "herdr"],
+      [],
+      { FAKE_SCREENS: "trust,ready", FAKE_TRUST_WARNS: warning },
+      undefined,
+      undefined,
+      herdrPin(),
+    )
+    expect(r.code).toBe(0)
+    expect(placing(r).filter((c) => c[1] === "send-keys")).toEqual([])
+    expect(r.err).toContain(
+      `which warns "${warning.replace(/\s+/g, " ")}", so it is the owner's to answer`,
+    )
+  })
+
+  test("a trust prompt that warns of something else is answered (#3689)", async () => {
+    const r = await spawn(
+      ["manager", "optimizer", "b.md", "--runtime", "herdr"],
+      [],
+      {
+        FAKE_SCREENS: "trust,ready",
+        FAKE_TRUST_WARNS:
+          "This folder changes where automatic memory is written (autoMemoryDirectory), declared in .claude/settings.json",
+      },
+      undefined,
+      undefined,
+      herdrPin(),
+    )
+    expect(r.code).toBe(0)
+    expect(readFileSync(join(r.home, "herdr.trust"), "utf8")).toBe("Yes, I trust this folder\n")
+  })
+
   test("a REPL whose status line names an MCP server is ready, and no key is sent", async () => {
     const r = await spawn(
       ["manager", "optimizer", "b.md", "--runtime", "herdr"],

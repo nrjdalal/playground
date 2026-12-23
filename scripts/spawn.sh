@@ -2763,6 +2763,13 @@ focused = [r for r in rows if r.lstrip().startswith("❯")]
 print(focused[-1].lstrip()[1:].strip() if focused else "")
 ' "${1:-}"
 }
+# The trust prompt's own warning that the folder's config runs commands, printed, else nothing: "This folder configures hooks that run commands", "runs credential helper commands" or "runs commands to mint HTTP headers", each "declared in" a file (Claude Code 2.1.353). A narrow pane wraps it, so its rows are read as one line.
+trust_warns() {
+  hr pane read "$PANE" --source recent-unwrapped --lines 80 | python3 -I -c '
+import re, sys
+found = re.search(r"This folder (?:\S+ ){1,5}commands\b.*?, declared in \S+", " ".join(sys.stdin.read().split()))
+print(found[0] if found else "")'
+}
 # Why the picker is the owner's, printed, unless the names on stdin are $1 servers, each one of the factory's own MCP file, ~/.mcp.json, the only servers spawn.sh enables in the owner's name.
 # Claude Code merges the .mcp.json of $CWD and of each folder above it but /, the nearest taking a name over, so another on that walk that defines a server leaves the picker to the owner; a plugin's server reads "<name> (from plugin <plugin>)", which no key matches.
 mcp_factory_only() {
@@ -2805,6 +2812,9 @@ herdr_answer() {
         { echo "spawn.sh: $NAME waits at Claude's folder trust prompt for $CWD, outside $(code_root) and each org's folder, so it is the owner's to answer" >&2; return 1; }
       # Claude Code drops keys in a prompt's first 250 ms and marks "No, exit" at the start, so it waits first, sends a dropped down once more, and sends Enter only to the yes.
       sleep 0.5
+      why=$(trust_warns)
+      [ -z "$why" ] ||
+        { echo "spawn.sh: $NAME waits at Claude's folder trust prompt for $CWD, which warns \"$why\", so it is the owner's to answer" >&2; return 1; }
       for k in 1 2; do
         hr pane send-keys "$PANE" down >/dev/null || return 1
         sleep 0.5

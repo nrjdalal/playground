@@ -622,6 +622,7 @@ case "$1 \${2:-}" in
     case "$(screen_now)" in
       trust*)
         marked=$(trust_row)
+        [ -z "$FAKE_TRUST_WARNS" ] || printf '%s\\n' "$FAKE_TRUST_WARNS"
         for row in "No, exit" "Yes, I trust this folder"; do
           [ "$row" = "$marked" ] && p="❯" || p=" "
           printf '%s %s\\n' "$p" "$row"
