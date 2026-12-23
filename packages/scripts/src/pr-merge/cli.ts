@@ -30,7 +30,8 @@ at that head and the head is up to date with canary:
   keeps canary  no merge of canary into the PR dropped a line canary added that git's own
                 merge keeps and the squash still lacks, in a file that merges clean (a
                 merge with -s ours drops them); blank lines, moves and rewrites pass, and
-                it names each file and merge
+                it names each file and merge; nor does the PR write a file back as canary had it before one
+                of its last 50 commits, unless a commit message reverts that commit
   ci            every GitHub check on the head finished and passed, "Audit, Lint, and
                 Build" and "test" among them; on factory.repo (the checkout's origin when unset) the head must carry a
                 GitGuardian check, since a head it never started on ran no secret scan

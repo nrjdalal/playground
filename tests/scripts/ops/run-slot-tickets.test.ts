@@ -51,6 +51,11 @@ describe("a ticket's units come from the run, not its session's size", () => {
     expect(await ahead(["bunx", "tsc", "--noEmit", "-p", "api/hono"])).toBe(true)
   })
 
+  test("a big session's bare bun check goes ahead, and a bun check inside an sh -c keeps its size", async () => {
+    expect(await ahead(["bun", "check"])).toBe(true)
+    expect(await ahead(["sh", "-c", 'bun run build; bun check; touch "$0"'])).toBe(false)
+  })
+
   test("but an sh -c that builds and then runs tsc keeps the session's size", async () => {
     expect(
       await ahead([

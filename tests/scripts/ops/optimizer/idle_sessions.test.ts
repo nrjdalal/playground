@@ -600,7 +600,7 @@ describe("collect: live sessions with nothing to do", () => {
     expect(whys(rows)).toEqual([["checker-pr-done (closed)"]])
   })
 
-  test("checker-nothing: the head scored lists at 30+ quiet minutes, not at 15", async () => {
+  test("checker-nothing: the head scored lists at 10+ quiet minutes, not at 9", async () => {
     const base = {
       prState: async (): Promise<PrState> => ({
         head: "abc1234567890",
@@ -623,13 +623,86 @@ describe("collect: live sessions with nothing to do", () => {
           "reviewer-held-gate": entry({
             name: "reviewer-held-gate",
             sessionId: "sess-h",
-            statusUpdatedAt: (NOW - 15 * 60) * 1000,
+            statusUpdatedAt: (NOW - 9 * 60) * 1000,
           }),
           "worker-held-gate": entry({ name: "worker-held-gate" }),
         },
       }),
     )
     expect(fresh).toEqual([])
+  })
+
+  // PG-4489: a reviewer stayed open 129 minutes because its worker had other open PRs
+  const checking = (name: string, own: PrState, over: Partial<RegistryEntry> = {}) => {
+    const mine = "https://github.com/o/r/pull/1"
+    const others = "https://github.com/o/r/pull/2"
+    const kind = name.split("-")[1]!
+    return collect(
+      deps({
+        prState: async (url) =>
+          url === mine ? own : { head: "bbb2222999", state: "open", verdicts: [] },
+        roster: { [name]: { name, kind, prs: [mine], worker: "m5pp68-worker" } },
+        sessions: {
+          [name]: entry({
+            name,
+            sessionId: "sess-c",
+            statusUpdatedAt: (NOW - 10 * 60) * 1000,
+            ...over,
+          }),
+          "m5pp68-worker": entry({ name: "m5pp68-worker" }),
+        },
+        workerPrs: async (w) => (w === "m5pp68-worker" ? [mine, others] : []),
+      }),
+    ).then((rows) =>
+      rows
+        .filter((r) => r.name === name)
+        .flatMap((r) => {
+          expect(r.prs).toEqual([mine])
+          return r.why
+        }),
+    )
+  }
+  const open = (gate?: "review" | "tester"): PrState => ({
+    head: "abc1234567890",
+    state: "open",
+    verdicts: gate ? [{ at: "abc1234", gate, pass: gate === "tester" || undefined }] : [],
+  })
+
+  test("a checker's own scored head ends it whatever its worker's other PRs hold, a reviewer and a tester alike", async () => {
+    expect(await checking("k1-reviewer", open("review"))).toEqual(["checker-nothing (head scored)"])
+    expect(await checking("k1-tester", open("tester"))).toEqual(["checker-nothing (head scored)"])
+    // a waiting command left in the background is no work
+    expect(await checking("k1-reviewer", open("review"), { status: "shell" })).toEqual([
+      "checker-nothing (head scored)",
+    ])
+  })
+
+  test("a tester whose PASS is on an older head than the PR's newest stays", async () => {
+    const pushed = { ...open("tester"), head: "ccc3333999" }
+    expect(await checking("k1-tester", pushed)).toEqual([])
+  })
+
+  test("a tester's FAIL at the head keeps it, and a later PASS there ends it", async () => {
+    const fail = { at: "abc1234", gate: "tester" as const, pass: false }
+    const failed = { ...open(), verdicts: [fail] }
+    expect(await checking("k1-tester", failed)).toEqual([])
+    const passed = { ...open(), verdicts: [fail, { ...fail, pass: true }] }
+    expect(await checking("k1-tester", passed)).toEqual(["checker-nothing (head scored)"])
+    const after = { ...open(), verdicts: [{ ...fail, pass: true }, fail] }
+    expect(await checking("k1-tester", after)).toEqual([])
+  })
+
+  test("a checker in the middle of a round stays", async () => {
+    expect(await checking("k1-reviewer", open("review"), { status: "busy" })).toEqual([])
+    expect(await checking("k1-tester", open("tester"), { status: "busy" })).toEqual([])
+  })
+
+  test("a checker with a head it has not scored stays", async () => {
+    expect(await checking("k1-reviewer", open())).toEqual([])
+    expect(await checking("k1-reviewer", open("tester"))).toEqual([])
+    expect(await checking("k1-tester", open("review"))).toEqual([])
+    const moved = { ...open("review"), head: "ccc3333999" }
+    expect(await checking("k1-reviewer", moved)).toEqual([])
   })
 
   test("two PRs, one scored and one unscored, keep the checker off the list (Merritt's case)", async () => {
