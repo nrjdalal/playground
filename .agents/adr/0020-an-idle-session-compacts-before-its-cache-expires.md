@@ -1,5 +1,7 @@
 # An idle session compacts before its cache expires
 
+Replaced by [ADR 0052](0052-the-idle-compact-trial-ends.md): the trial missed its bar.
+
 A factory session's prompt cache lasts an hour after its last request. When a session of 200k tokens or more sits idle past that hour, its next turn writes its whole history to the cache again at 1.25 times the input price, where a compaction while the cache is still warm costs one cached read and a short summary. Claude Code's own idle compaction asks only when the session comes back, after the cache has gone. A `/compact` typed into a session reads as the owner's words, so it went against the rule that the dashboard sends a session anything only on the owner's own click; the owner approved this one send on 7 Nov through the Inbox.
 
 ## Decision
