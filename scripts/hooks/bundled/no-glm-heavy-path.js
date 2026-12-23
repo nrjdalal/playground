@@ -5413,11 +5413,12 @@ async function input(name, kind, deadline = DEADLINE) {
   process.exit(2);
 }
 function unreadText(raw) {
-  let command;
+  let text = raw;
   try {
-    command = JSON.parse(raw)?.tool_input?.command;
+    const command = JSON.parse(raw)?.tool_input?.command;
+    text = typeof command === "string" ? command : "";
   } catch {}
-  return (typeof command === "string" ? command : raw).replace(/["'\\]/g, "");
+  return text.replace(/["'\\]/g, "");
 }
 
 // scripts/hooks/role.ts
@@ -11268,13 +11269,14 @@ async function inspect(raw, environment, load5, limit) {
     throw error;
   }
 }
-var mayRefuse = (text, load5, limit) => GIT_CALL.test(text) || ORG_CALL.test(text) || DB_CALL.test(text) || load5 > limit && BUSY_RUN.test(text);
+var mayRefuse = (text, load5, limit) => GIT_CALL.test(text) || ORG_CALL.test(text) || load5 > limit && BUSY_RUN.test(text);
 async function check(raw, environment = process.env, load5 = currentLoad5()) {
   const limit = await loadLimit(environment);
   try {
     return await withLiveBudget(() => inspect(raw, environment, load5, limit));
   } catch (error) {
-    if (![raw, unreadText(raw)].some((text) => mayRefuse(text, load5, limit)))
+    const text = unreadText(raw);
+    if (!mayRefuse(raw, load5, limit) && !mayRefuse(text, load5, limit) && !DB_CALL.test(text))
       return;
     return `no-glm-heavy-path hook could not read this call (${error}), which reads as a git commit or push, an org tool, a database client, or an install or clone on a busy machine, from a GLM session, so it refuses it, as the glm rule (playground rules glm) asks of an org tool it cannot read. Run it as one plain command, or report to your lead.`;
   }

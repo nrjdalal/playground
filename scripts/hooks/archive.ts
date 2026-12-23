@@ -1,21 +1,58 @@
 // The archive rule of no-env-dump: an unzip or a tar -x that would extract a private path (login state, a token) is refused, its archive listed first by the program itself with the call's own members and excludes, so what the call leaves out is read as that program reads it.
 
-import { parseFlags, pathOf, places, unreadable, type Visit, type Word } from "./shell"
+import { basename, isAbsolute } from "node:path"
 
-// What a private path is, and the patterns that leave it out.
-const PRIVATE: { name: RegExp; tar: string; zip: string[] }[] = [
-  { name: /credential/, tar: "*credential*", zip: ["*credential*"] },
-  { name: /(?:^|\/)\.env/, tar: ".env*", zip: [".env*", "*/.env*"] },
-  { name: /token/, tar: "*token*", zip: ["*token*"] },
-  { name: /(?:^|\/)wa-/, tar: "wa-*", zip: ["wa-*", "*/wa-*"] },
-  { name: /(?:^|\/)whatsapp\//, tar: "whatsapp", zip: ["whatsapp/*", "*/whatsapp/*"] },
+import {
+  type Env,
+  examine,
+  parseFlags,
+  pathOf,
+  places,
+  slotWords,
+  unknown,
+  unreadable,
+  type Visit,
+  type Word,
+} from "./shell"
+
+// What a private path is, in any case, and the patterns that leave out the word as the archive spells it
+type Kind = { name: RegExp; tar: (word: string) => string; zip: (word: string) => string[] }
+const anywhere = { tar: (w: string) => `*${w}*`, zip: (w: string) => [`*${w}*`] }
+const leading = { tar: (w: string) => `${w}*`, zip: (w: string) => [`${w}*`, `*/${w}*`] }
+const PRIVATE: Kind[] = [
+  { name: /credential/i, ...anywhere },
+  { name: /(?<=^|\/)\.env/i, ...leading },
+  { name: /token/i, ...anywhere },
+  { name: /(?<=^|\/)wa-/i, ...leading },
+  { name: /(?<=^|\/)whatsapp(?=\/)/i, tar: (w) => w, zip: (w) => [`${w}/*`, `*/${w}/*`] },
 ]
 // A source file, which its name's words make no secret, the template .env.example and the one migration of this repo a word of the list names; a wa-* name stays private whatever it ends in
 const SOURCE =
-  /\.(?:[cm]?[jt]s|[jt]sx|map|md)$|(?:^|\/)\.env\.example$|(?:^|\/)packages\/db\/drizzle\/0010_claude_entry_token_index\.sql$/
-// A folder's own entry holds nothing, so its files are judged alone
-const isPrivate = (name: string, kind: (typeof PRIVATE)[number]) =>
-  !name.endsWith("/") && kind.name.test(name) && (kind.tar === "wa-*" || !SOURCE.test(name))
+  /\.(?:[cm]?[jt]s|[jt]sx|map|md)$|(?:^|\/)\.env\.example$|(?:^|\/)packages\/db\/drizzle\/0010_claude_entry_token_index\.sql$/i
+// The word that makes a name private by one kind; a folder's own entry holds nothing, so its files are judged alone
+function privateWord(name: string, kind: Kind): string | undefined {
+  const word = kind.name.exec(name)?.[0]
+  if (!word || name.endsWith("/")) return
+  return word.toLowerCase() === "wa-" || !SOURCE.test(name) ? word : undefined
+}
+
+// The text of a call the reader threw on, when it may extract: unzip, or tar with a later word that may hold an x among its letters
+export const READS_AS_EXTRACTION = /\bunzip\b|\b(?:bsd)?tar\b[^;|&]*\s-{0,2}(?:\w*x|get\b)/
+// find's actions that run the words after them as a command, up to a ; or +
+const FIND_RUNS = new Set(["-exec", "-execdir", "-ok", "-okdir"])
+// The programs that only read a file they name; any other one named beside the archive before it may have written it
+const READERS = new Set([
+  "[",
+  "du",
+  "echo",
+  "file",
+  "ls",
+  "sha256sum",
+  "stat",
+  "test",
+  "unzip",
+  "wc",
+])
 
 // Inside the hook's 13 s deadline
 const LIST_MS = 8000
@@ -43,7 +80,7 @@ const literal = (word: Word) => !word.glob && !unreadable(word)
 // The members a call names, none (the whole archive) when one of them is not read whole
 const chosen = (members: Word[]) => (members.every(literal) ? members.map((w) => w.value) : [])
 
-// An unzip's archive and listing: options, the archive, members, then -x with excludes and -d with a folder in any order. Undefined when it extracts nothing: -l, -p, -t, -v or -Z before the archive, or no archive at all.
+// An unzip's archive and listing: options, the archive, members, then -x with excludes and -d with a folder, which ends the excludes. Undefined when it extracts nothing: -l, -p, -t, -v or -Z before the archive.
 function unzipped(args: Word[]): Extraction | undefined {
   let k = 0
   let anyCase = false
@@ -55,14 +92,15 @@ function unzipped(args: Word[]): Extraction | undefined {
     if (takes && !value) k++
   }
   const archive = args[k]
-  if (!archive) return
   const members: Word[] = []
   const excludes: Word[] = []
   let into = members
   for (k++; k < args.length; k++) {
     if (args[k].value === "-x") into = excludes
-    else if (args[k].value === "-d") k++
-    else if (!args[k].value.startsWith("-d")) into.push(args[k])
+    else if (args[k].value.startsWith("-d")) {
+      if (args[k].value === "-d") k++
+      into = members
+    } else into.push(args[k])
   }
   const kept = excludes.filter(literal).map((w) => w.value)
   return {
@@ -104,8 +142,8 @@ function untarred(name: string, args: Word[]): Extraction | undefined {
   }
 }
 
-// The names a listing prints, or undefined when the program cannot list the archive in time. The program gets a bare environment, since tar and unzip read options from it.
-async function names(command: string[]): Promise<string | undefined> {
+// The names a listing prints, "slow" when the archive takes longer than the time it has, or undefined when the program cannot list it. The program gets a bare environment, since tar and unzip read options from it.
+async function names(command: string[]): Promise<string[] | "slow" | undefined> {
   try {
     const proc = Bun.spawn(command, {
       env: { LC_ALL: "C", PATH: process.env.PATH },
@@ -114,36 +152,75 @@ async function names(command: string[]): Promise<string | undefined> {
       timeout: LIST_MS,
     })
     const [listed, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited])
+    if (proc.signalCode) return "slow"
     // unzip exits 1 on a warning, and 11 when no member matches
-    return code === 0 || (command[0] === "unzip" && (code === 1 || code === 11))
-      ? listed
-      : undefined
+    const read = code === 0 || (command[0] === "unzip" && (code === 1 || code === 11))
+    return read ? listed.split("\n") : undefined
   } catch {
     return undefined
   }
 }
 
-export const extraction: Visit = async (cmd, { args: typed, name, xargs }, env) => {
-  const zip = name === "unzip"
-  if (!zip && name !== "bsdtar" && name !== "tar") return
-  // a variable the line sets once reads as its value
-  const args = typed.map((w) => (unreadable(w) ? (env.hold?.(w, cmd, env) ?? w) : w))
-  const call = zip ? unzipped(args) : untarred(name, args)
-  if (!call && !(zip && xargs && args.length === 0)) return
-  const { archive, list } = call ?? {}
-  const paths = places(env).map((at) => archive && literal(archive) && pathOf(archive, at))
-  const listed = await Promise.all(
-    paths.map((path) => (path && list ? names(list(path)) : undefined)),
-  )
-  if (listed.every((text) => text === undefined))
+// The verdict on one extraction, its archive listed in every folder the shell may be in; `written` holds each word of a command before it that may name a file it wrote, whose listing now is not what the call extracts.
+async function judged(
+  name: string,
+  { archive, list }: Extraction,
+  env: Env,
+  written: string[],
+): Promise<string | undefined> {
+  const known =
+    archive &&
+    literal(archive) &&
+    !written.some((word) => word.endsWith(basename(archive.value))) &&
+    (isAbsolute(archive.value) || !(env.cwdUnread || env.cwdAnywhere))
+  const paths = known ? places(env).map((at) => pathOf(archive, at)) : []
+  const listed = await Promise.all(paths.map((path) => (path ? names(list(path)) : undefined)))
+  if (listed.includes("slow"))
+    return `no-env-dump hook refuses this extraction by ${name}: its archive took over ${LIST_MS / 1000} s to list, so it may hold login state or a token. Decompress it with a call of its own (gunzip, unxz or zstd -d), then extract the .tar it leaves by its literal path, which lists fast.`
+  if (listed.every((entries) => entries === undefined))
     return `no-env-dump hook refuses an extraction by ${name} of an archive it cannot list, since it may hold login state or a token: save the archive with a call of its own, then extract it by its literal path.`
-  const found = PRIVATE.filter((kind) =>
-    listed.some((text) => text?.split("\n").some((n) => isPrivate(n, kind))),
+  const zip = name === "unzip"
+  const entries = listed.flatMap((found) => found ?? [])
+  const patterns = PRIVATE.flatMap((kind) =>
+    entries.flatMap((entry) => {
+      const word = privateWord(entry, kind)
+      if (!word) return []
+      return zip ? kind.zip(word).map((p) => `'${p}'`) : [`--exclude='${kind.tar(word)}'`]
+    }),
   )
-  if (found.length === 0) return
-  const quoted = (patterns: string[]) => patterns.map((p) => `'${p}'`).join(" ")
-  const excludes = zip
-    ? `-x ${quoted(found.flatMap((kind) => kind.zip))}`
-    : found.map((kind) => `--exclude='${kind.tar}'`).join(" ")
+  if (patterns.length === 0) return
+  const excludes = `${zip ? "-x " : ""}${[...new Set(patterns)].join(" ")}`
   return `no-env-dump hook refuses this extraction by ${name}: the archive holds a private path (login state or a token). Extract only the members you need, or add ${excludes}.`
+}
+
+// One call's visit, run-slot's and find's own commands followed.
+export function extractions(): Visit {
+  const written: string[] = []
+  const visit: Visit = async (cmd, parsed, env) => {
+    const { name, xargs } = parsed
+    const inner = (words: Word[]) => examine({ ...cmd, words }, env, visit, false)
+    const slot = slotWords(parsed)
+    if (slot?.length) return inner(slot)
+    if (name === "find")
+      for (const [k, word] of parsed.args.entries()) {
+        if (!FIND_RUNS.has(word.value)) continue
+        const words = parsed.args.slice(k + 1)
+        const end = words.findIndex((w) => w.value === ";" || w.value === "+")
+        const verdict = await inner(end === -1 ? words : words.slice(0, end))
+        if (verdict) return verdict
+      }
+    // a variable the line sets once reads as its value, and xargs adds words the hook cannot read
+    const args = parsed.args.map((w) => (unreadable(w) ? (env.hold?.(w, cmd, env) ?? w) : w))
+    if (xargs) args.push({ quoted: true, ...unknown("xargs' input") })
+    const tar = name === "bsdtar" || name === "tar"
+    const call = name === "unzip" ? unzipped(args) : tar ? untarred(name, args) : undefined
+    if (call && (call.archive || tar)) {
+      const verdict = await judged(name, call, env, written)
+      if (verdict) return verdict
+    }
+    const reads = READERS.has(name) || (tar && /^-?[tx]/.test(args[0]?.value ?? ""))
+    for (const word of [...(reads ? [] : args), ...cmd.redirects.map((r) => r.target)])
+      if (word) written.push(word.value)
+  }
+  return visit
 }

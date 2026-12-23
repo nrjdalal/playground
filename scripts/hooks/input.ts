@@ -23,12 +23,13 @@ export async function input(name: string, kind: Kind, deadline = DEADLINE): Prom
   process.exit(2)
 }
 
-// The text a guard judges once its reader has thrown: the Bash command an input names, else the input as it came, its quotes and backslashes gone, since the shell reads p"k"ill as pkill.
+// The text a guard judges once its reader has thrown: the Bash command an input names, none when it names no command, or the input as it came when it is no JSON, quotes and backslashes gone, since the shell reads p"k"ill as pkill.
 export function unreadText(raw: string): string {
-  let command: unknown
+  let text = raw
   try {
-    command = (JSON.parse(raw) as { tool_input?: { command?: unknown } } | null)?.tool_input
+    const command = (JSON.parse(raw) as { tool_input?: { command?: unknown } } | null)?.tool_input
       ?.command
+    text = typeof command === "string" ? command : ""
   } catch {}
-  return (typeof command === "string" ? command : raw).replace(/["'\\]/g, "")
+  return text.replace(/["'\\]/g, "")
 }

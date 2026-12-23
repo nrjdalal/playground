@@ -459,7 +459,7 @@ describe("browserCheck", () => {
   const config = agentBrowserConfig(home)
   const why = `agent-browser 0.43.0 on Chrome for Testing 159.0.8154.112, from ${config}`
   const installFor = (h: string) =>
-    `mkdir -p ${chromeDir(h)} && curl -fsSL https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/linux-arm64/chrome-linux-arm64.zip -o ${chromeDir(h)}/chrome.zip && unzip -qo ${chromeDir(h)}/chrome.zip -d ${chromeDir(h)}`
+    `mkdir -p ${chromeDir(h)} && curl -fsSL https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/linux-arm64/chrome-linux-arm64.zip -o ${chromeDir(h)}/chrome.zip, then unzip -qo ${chromeDir(h)}/chrome.zip -d ${chromeDir(h)}`
   const installChromium = installFor(home)
   const writeConfig = `write ${config} as {"executablePath": "${chrome}", "args": "--no-sandbox"}`
   const runs = (argv: string[]) => Bun.spawnSync(argv, { stdout: "ignore" }).exitCode === 0

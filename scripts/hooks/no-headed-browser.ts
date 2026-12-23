@@ -1,8 +1,9 @@
+// PreToolUse hook for every session run from this repo, through guards.ts: refuses an agent-browser call that opens a headed window (--headed, AGENT_BROWSER_HEADED set, or an extension with no headless launch arg), a playwright call with --headed, or one whose words it cannot read, as scripts/hooks/README.md's section states.
 import { isAbsolute } from "node:path"
 
-// PreToolUse hook for every session run from this repo, through guards.ts: refuses an agent-browser call that opens a headed window (--headed, AGENT_BROWSER_HEADED set, or an extension with no headless launch arg), a playwright call with --headed, or one whose words it cannot read, as scripts/hooks/README.md's section states.
 import { input } from "./input"
 import {
+  ASSIGN,
   type Command,
   type Env,
   examine,
@@ -48,6 +49,7 @@ const flagValues = (values: string[], flag: string): string[] =>
 // The one URL a word reads whole from a file by `$(cat <absolute path>)`, so a URL known only at run time can open; undefined when the file holds anything more
 async function urlFromFile(word: Word, env: Env): Promise<Word | undefined> {
   const [path] = word.reads ?? []
+  if (!/^"?\$\(cat [^\s|&;<>()]+\)"?$/.test(word.source ?? "")) return
   if (!path || unreadable(path) || !isAbsolute(path.value)) return
   const { unknown, value } = await resolveText(word, env)
   return !unknown && /^https?:\/\/\S+\n*$/.test(value) ? { quoted: true, value } : undefined
@@ -123,6 +125,22 @@ export async function check(
     const steadyAt = steadyNames(namings(command), lexed.commands)
     // the line's command each inner command run-slot or find runs came from, whose steady variables it reads
     const outer = new WeakMap<Command, Command>()
+    // whether a word follows open with nothing before it on the line that may write a file: a literal assignment or cat alone, no redirect, and no PATH set, which picks the cat that runs
+    const opens = (cmd: Command, before: Word | undefined) => {
+      const place = lexed.commands.indexOf(outer.get(cmd) ?? cmd)
+      const upTo = lexed.commands.slice(0, place + 1)
+      const pathSet = upTo.some((c) => c.words.some((w) => /^PATH\+?=/.test(w.value)))
+      const quiet = upTo.slice(0, -1).every((c) => {
+        const ran = c.words.find((w) => !ASSIGN.test(w.value))
+        return (
+          (!ran || program(ran.value) === "cat") &&
+          c.redirects.length === 0 &&
+          !c.words.some(unreadable)
+        )
+      })
+      const alone = cmd.words.filter((w) => /`|[$<>]\(/.test(w.source ?? w.value)).length === 1
+      return before?.value === "open" && place >= 0 && !cmd.repeated && !pathSet && alone && quiet
+    }
     const visit: Visit = async (cmd, parsed, at) => {
       const { args, first, local, name, unread: hidden, xargs } = parsed
       // each command run-slot or find runs, with the assignments and wrappers before the program, which it inherits
@@ -151,8 +169,14 @@ export async function check(
       if (xargs !== undefined) return unread("the words xargs appends")
       const steady = steadyAt(outer.get(cmd) ?? cmd)
       const words = await Promise.all(
-        args.map(async (w) =>
-          unreadable(w) ? (heldWord(w, at, steady) ?? (await urlFromFile(w, at)) ?? w) : w,
+        args.map(async (w, k) =>
+          unreadable(w)
+            ? (heldWord(w, at, steady) ??
+              (browser === "agent-browser" && opens(cmd, args[k - 1])
+                ? await urlFromFile(w, at)
+                : undefined) ??
+              w)
+            : w,
         ),
       )
       return judge(browser, words, (key) => {

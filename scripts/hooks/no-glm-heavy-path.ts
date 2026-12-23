@@ -1847,12 +1847,9 @@ async function inspect(
   }
 }
 
-// Whether a call may be one the hook refuses: a git commit or push, an org tool, a database client, or on a busy machine an install or clone.
+// Whether a call may be one the hook refuses: a git commit or push, an org tool, or on a busy machine an install or clone.
 const mayRefuse = (text: string, load5: number, limit: number) =>
-  GIT_CALL.test(text) ||
-  ORG_CALL.test(text) ||
-  DB_CALL.test(text) ||
-  (load5 > limit && BUSY_RUN.test(text))
+  GIT_CALL.test(text) || ORG_CALL.test(text) || (load5 > limit && BUSY_RUN.test(text))
 
 // Fails closed only on a call that reads as one it refuses: an error on any other call lets it run, so a parser bug never freezes a GLM worker.
 export async function check(
@@ -1864,7 +1861,10 @@ export async function check(
   try {
     return await withLiveBudget(() => inspect(raw, environment, load5, limit))
   } catch (error) {
-    if (![raw, unreadText(raw)].some((text) => mayRefuse(text, load5, limit))) return
+    const text = unreadText(raw)
+    // a database client is read in the command alone, since a folder or a description may name one
+    if (!mayRefuse(raw, load5, limit) && !mayRefuse(text, load5, limit) && !DB_CALL.test(text))
+      return
     return `no-glm-heavy-path hook could not read this call (${error}), which reads as a git commit or push, an org tool, a database client, or an install or clone on a busy machine, from a GLM session, so it refuses it, as the glm rule (playground rules glm) asks of an org tool it cannot read. Run it as one plain command, or report to your lead.`
   }
 }

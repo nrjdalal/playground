@@ -143,11 +143,12 @@ async function input(name, kind, deadline = DEADLINE) {
   process.exit(2);
 }
 function unreadText(raw) {
-  let command;
+  let text = raw;
   try {
-    command = JSON.parse(raw)?.tool_input?.command;
+    const command = JSON.parse(raw)?.tool_input?.command;
+    text = typeof command === "string" ? command : "";
   } catch {}
-  return (typeof command === "string" ? command : raw).replace(/["'\\]/g, "");
+  return text.replace(/["'\\]/g, "");
 }
 
 // scripts/hooks/no-desktop-owner-app.ts
@@ -4438,15 +4439,37 @@ async function check(raw, environment = process.env) {
 if (false) {}
 
 // scripts/hooks/archive.ts
+import { basename as basename2, isAbsolute as isAbsolute3 } from "path";
+var anywhere = { tar: (w) => `*${w}*`, zip: (w) => [`*${w}*`] };
+var leading = { tar: (w) => `${w}*`, zip: (w) => [`${w}*`, `*/${w}*`] };
 var PRIVATE = [
-  { name: /credential/, tar: "*credential*", zip: ["*credential*"] },
-  { name: /(?:^|\/)\.env/, tar: ".env*", zip: [".env*", "*/.env*"] },
-  { name: /token/, tar: "*token*", zip: ["*token*"] },
-  { name: /(?:^|\/)wa-/, tar: "wa-*", zip: ["wa-*", "*/wa-*"] },
-  { name: /(?:^|\/)whatsapp\//, tar: "whatsapp", zip: ["whatsapp/*", "*/whatsapp/*"] }
+  { name: /credential/i, ...anywhere },
+  { name: /(?<=^|\/)\.env/i, ...leading },
+  { name: /token/i, ...anywhere },
+  { name: /(?<=^|\/)wa-/i, ...leading },
+  { name: /(?<=^|\/)whatsapp(?=\/)/i, tar: (w) => w, zip: (w) => [`${w}/*`, `*/${w}/*`] }
 ];
-var SOURCE = /\.(?:[cm]?[jt]s|[jt]sx|map|md)$|(?:^|\/)\.env\.example$|(?:^|\/)packages\/db\/drizzle\/0010_claude_entry_token_index\.sql$/;
-var isPrivate = (name, kind) => !name.endsWith("/") && kind.name.test(name) && (kind.tar === "wa-*" || !SOURCE.test(name));
+var SOURCE = /\.(?:[cm]?[jt]s|[jt]sx|map|md)$|(?:^|\/)\.env\.example$|(?:^|\/)packages\/db\/drizzle\/0010_claude_entry_token_index\.sql$/i;
+function privateWord(name, kind) {
+  const word = kind.name.exec(name)?.[0];
+  if (!word || name.endsWith("/"))
+    return;
+  return word.toLowerCase() === "wa-" || !SOURCE.test(name) ? word : undefined;
+}
+var READS_AS_EXTRACTION = /\bunzip\b|\b(?:bsd)?tar\b[^;|&]*\s-{0,2}(?:\w*x|get\b)/;
+var FIND_RUNS = new Set(["-exec", "-execdir", "-ok", "-okdir"]);
+var READERS = new Set([
+  "[",
+  "du",
+  "echo",
+  "file",
+  "ls",
+  "sha256sum",
+  "stat",
+  "test",
+  "unzip",
+  "wc"
+]);
 var LIST_MS = 8000;
 var TAR_LETTERS = "bCfFgHIKLNTVX";
 var TAR_TAKES = new Set([
@@ -4476,17 +4499,17 @@ function unzipped(args) {
       k++;
   }
   const archive = args[k];
-  if (!archive)
-    return;
   const members = [];
   const excludes = [];
   let into = members;
   for (k++;k < args.length; k++) {
     if (args[k].value === "-x")
       into = excludes;
-    else if (args[k].value === "-d")
-      k++;
-    else if (!args[k].value.startsWith("-d"))
+    else if (args[k].value.startsWith("-d")) {
+      if (args[k].value === "-d")
+        k++;
+      into = members;
+    } else
       into.push(args[k]);
   }
   const kept = excludes.filter(literal).map((w) => w.value);
@@ -4533,32 +4556,71 @@ async function names(command) {
       timeout: LIST_MS
     });
     const [listed, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
-    return code === 0 || command[0] === "unzip" && (code === 1 || code === 11) ? listed : undefined;
+    if (proc.signalCode)
+      return "slow";
+    const read = code === 0 || command[0] === "unzip" && (code === 1 || code === 11);
+    return read ? listed.split(`
+`) : undefined;
   } catch {
     return;
   }
 }
-var extraction = async (cmd, { args: typed, name, xargs }, env) => {
-  const zip = name === "unzip";
-  if (!zip && name !== "bsdtar" && name !== "tar")
-    return;
-  const args = typed.map((w) => unreadable(w) ? env.hold?.(w, cmd, env) ?? w : w);
-  const call = zip ? unzipped(args) : untarred(name, args);
-  if (!call && !(zip && xargs && args.length === 0))
-    return;
-  const { archive, list } = call ?? {};
-  const paths = places(env).map((at) => archive && literal(archive) && pathOf(archive, at));
-  const listed = await Promise.all(paths.map((path) => path && list ? names(list(path)) : undefined));
-  if (listed.every((text) => text === undefined))
+async function judged(name, { archive, list }, env, written) {
+  const known = archive && literal(archive) && !written.some((word) => word.endsWith(basename2(archive.value))) && (isAbsolute3(archive.value) || !(env.cwdUnread || env.cwdAnywhere));
+  const paths = known ? places(env).map((at) => pathOf(archive, at)) : [];
+  const listed = await Promise.all(paths.map((path) => path ? names(list(path)) : undefined));
+  if (listed.includes("slow"))
+    return `no-env-dump hook refuses this extraction by ${name}: its archive took over ${LIST_MS / 1000} s to list, so it may hold login state or a token. Decompress it with a call of its own (gunzip, unxz or zstd -d), then extract the .tar it leaves by its literal path, which lists fast.`;
+  if (listed.every((entries) => entries === undefined))
     return `no-env-dump hook refuses an extraction by ${name} of an archive it cannot list, since it may hold login state or a token: save the archive with a call of its own, then extract it by its literal path.`;
-  const found = PRIVATE.filter((kind) => listed.some((text) => text?.split(`
-`).some((n) => isPrivate(n, kind))));
-  if (found.length === 0)
+  const zip = name === "unzip";
+  const entries = listed.flatMap((found) => found ?? []);
+  const patterns = PRIVATE.flatMap((kind) => entries.flatMap((entry) => {
+    const word = privateWord(entry, kind);
+    if (!word)
+      return [];
+    return zip ? kind.zip(word).map((p) => `'${p}'`) : [`--exclude='${kind.tar(word)}'`];
+  }));
+  if (patterns.length === 0)
     return;
-  const quoted = (patterns) => patterns.map((p) => `'${p}'`).join(" ");
-  const excludes = zip ? `-x ${quoted(found.flatMap((kind) => kind.zip))}` : found.map((kind) => `--exclude='${kind.tar}'`).join(" ");
+  const excludes = `${zip ? "-x " : ""}${[...new Set(patterns)].join(" ")}`;
   return `no-env-dump hook refuses this extraction by ${name}: the archive holds a private path (login state or a token). Extract only the members you need, or add ${excludes}.`;
-};
+}
+function extractions() {
+  const written = [];
+  const visit = async (cmd, parsed, env) => {
+    const { name, xargs } = parsed;
+    const inner = (words) => examine({ ...cmd, words }, env, visit, false);
+    const slot = slotWords(parsed);
+    if (slot?.length)
+      return inner(slot);
+    if (name === "find")
+      for (const [k, word] of parsed.args.entries()) {
+        if (!FIND_RUNS.has(word.value))
+          continue;
+        const words = parsed.args.slice(k + 1);
+        const end = words.findIndex((w) => w.value === ";" || w.value === "+");
+        const verdict = await inner(end === -1 ? words : words.slice(0, end));
+        if (verdict)
+          return verdict;
+      }
+    const args = parsed.args.map((w) => unreadable(w) ? env.hold?.(w, cmd, env) ?? w : w);
+    if (xargs)
+      args.push({ quoted: true, ...unknown("xargs' input") });
+    const tar = name === "bsdtar" || name === "tar";
+    const call = name === "unzip" ? unzipped(args) : tar ? untarred(name, args) : undefined;
+    if (call && (call.archive || tar)) {
+      const verdict = await judged(name, call, env, written);
+      if (verdict)
+        return verdict;
+    }
+    const reads = READERS.has(name) || tar && /^-?[tx]/.test(args[0]?.value ?? "");
+    for (const word of [...reads ? [] : args, ...cmd.redirects.map((r) => r.target)])
+      if (word)
+        written.push(word.value);
+  };
+  return visit;
+}
 
 // scripts/hooks/role.ts
 import { readFileSync as readFileSync3 } from "fs";
@@ -5386,33 +5448,35 @@ async function inspect(raw) {
     return;
   const { command } = toolInput;
   const bare = command.replace(/["'\\]/g, "");
-  if (/\b(?:bsdtar|tar|unzip)\b/.test(bare)) {
-    const known = knownVariables(command, process.env, cwd);
-    const lexed = lex(command, known);
-    const steadyAt = steadyNames(namings2(command), lexed.commands);
-    const env = {
-      cwd,
-      cwdSure: cwd,
-      files: new Map,
-      hold: (word, cmd, here) => heldWord(word, here, steadyAt(cmd)),
-      known,
-      process: process.env,
-      vars: new Map
-    };
-    const reason = await run2(lexed, env, extraction);
+  if (/\b(?:declare|env|export|printenv|set|typeset)\b/.test(bare)) {
+    const env = { files: new Map, known: {}, process: {}, vars: new Map };
+    const reason = await run2(lex(command), env, visit, true);
     if (reason)
       return reason;
   }
-  if (!/\b(?:declare|env|export|printenv|set|typeset)\b/.test(bare))
+  if (!/\b(?:bsdtar|tar|unzip)\b/.test(bare))
     return;
-  const env = { files: new Map, known: {}, process: {}, vars: new Map };
-  return run2(lex(command), env, visit, true);
+  const known = knownVariables(command, process.env, cwd);
+  const lexed = lex(command, known);
+  const steadyAt = steadyNames(namings2(command), lexed.commands);
+  const env = {
+    cwd,
+    cwdSure: cwd,
+    files: new Map,
+    hold: (word, cmd, here) => heldWord(word, here, steadyAt(cmd)),
+    known,
+    process: process.env,
+    vars: new Map
+  };
+  return run2(lexed, env, extractions());
 }
 async function check2(raw) {
   try {
     return await inspect(raw);
-  } catch {
-    return;
+  } catch (error) {
+    if (!READS_AS_EXTRACTION.test(unreadText(raw)))
+      return;
+    return `no-env-dump hook could not read this call (${error}), which reads as an extraction by unzip or tar, so it refuses it. Split it into plain commands and run them again.`;
   }
 }
 if (false) {}
@@ -5438,7 +5502,7 @@ import {
   utimesSync,
   writeFileSync
 } from "fs";
-import { basename as basename2, dirname as dirname3, join as join7, relative } from "path";
+import { basename as basename3, dirname as dirname3, join as join7, relative } from "path";
 
 // packages/safe-delete/src/index.ts
 var LIMITS = { bytes: 2 * 1024 ** 3, files: 5000, perMinute: 3 };
@@ -5525,7 +5589,7 @@ function remotes(cwd) {
 // scripts/hooks/no-playground-leak.ts
 import { AsyncLocalStorage as AsyncLocalStorage3 } from "async_hooks";
 import { existsSync as existsSync5, readdirSync as readdirSync3, readFileSync as readFileSync5, statSync as statSync3 } from "fs";
-import { basename as basename3, join as join11 } from "path";
+import { basename as basename4, join as join11 } from "path";
 
 // node_modules/.bun/zod@4.6.7/node_modules/zod/v4/core/util.js
 function getEnumValues(entries) {
@@ -13679,7 +13743,7 @@ var GH_VIEW = {
   operands: true,
   values: ["--jq", "--json", "-q", "-R", "--repo"]
 };
-var READERS = {
+var READERS2 = {
   cat: { flags: ["-n"], operands: true },
   cd: { operands: true },
   echo: { flags: ["-n"], operands: true },
@@ -13821,7 +13885,7 @@ function readsWords(words) {
     const shape = shapeOf(GH, `${args[0]} ${args[1]}`);
     return shape !== undefined && fits(args.slice(2), shape);
   }
-  const shape = shapeOf(READERS, name);
+  const shape = shapeOf(READERS2, name);
   return shape !== undefined && fits(args, shape);
 }
 function readOnly(raw) {
@@ -14356,7 +14420,7 @@ function created(key, rest, env, xargs) {
   }
   const source = flag("-s", "--source")?.value;
   const path = source && read(source) !== undefined ? pathOf(source, env) : undefined;
-  return destination(what, "*", path && basename3(path));
+  return destination(what, "*", path && basename4(path));
 }
 function repoWrite(key, rest, repos, env, local, xargs, takes) {
   const { flags, positionals } = parseFlags(rest, new Set([...takes, "-R", "--repo"]));
@@ -15281,10 +15345,10 @@ async function check7(raw, environment = process.env, budget = 8000) {
 if (false) {}
 
 // scripts/hooks/no-extensions-write.ts
-import { dirname as dirname5, isAbsolute as isAbsolute5, join as join14, resolve as resolve7, sep as sep2 } from "path";
+import { dirname as dirname5, isAbsolute as isAbsolute6, join as join14, resolve as resolve7, sep as sep2 } from "path";
 
 // scripts/hooks/codex.ts
-import { isAbsolute as isAbsolute3, resolve as resolve5 } from "path";
+import { isAbsolute as isAbsolute4, resolve as resolve5 } from "path";
 var HEADERS2 = ["*** Add File: ", "*** Delete File: ", "*** Update File: ", "*** Move to: "];
 var SHELL_PATCH = /(?:^|[\n;&|(`]|\$\()\s*(?:[A-Za-z_]\w*=\S*\s+)*(?:\S*\/)?(?:apply_patch|applypatch)(?=$|[\s;&|)<>'"`])/;
 var patchPaths = (text) => text.split(`
@@ -15297,7 +15361,7 @@ var writeOf2 = (input, path, patch) => {
   const cwd = typeof input.cwd === "string" ? input.cwd : "/";
   return JSON.stringify({
     ...input,
-    tool_input: { content: patch, file_path: isAbsolute3(path) ? path : resolve5(cwd, path) },
+    tool_input: { content: patch, file_path: isAbsolute4(path) ? path : resolve5(cwd, path) },
     tool_name: "Write"
   });
 };
@@ -15334,7 +15398,7 @@ async function eachInput(raw, guard, judge) {
 
 // scripts/hooks/no-main-checkout.ts
 import { existsSync as existsSync7, readdirSync as readdirSync4, readFileSync as readFileSync6, realpathSync as realpathSync3 } from "fs";
-import { basename as basename4, dirname as dirname4, isAbsolute as isAbsolute4, join as join13, normalize, resolve as resolve6, sep } from "path";
+import { basename as basename5, dirname as dirname4, isAbsolute as isAbsolute5, join as join13, normalize, resolve as resolve6, sep } from "path";
 function mainCheckout2(dir) {
   try {
     const gitdir = /^gitdir: (.+)$/m.exec(readFileSync6(join13(dir, ".git"), "utf8"))?.[1];
@@ -15373,7 +15437,7 @@ function inWorktree(path, worktrees) {
 }
 function real(path) {
   const found = resolved(path);
-  if (found !== undefined || !isAbsolute4(path))
+  if (found !== undefined || !isAbsolute5(path))
     return found ?? nearest(path);
   const parts = normalize(path).split(sep).filter(Boolean);
   let low = 0;
@@ -15402,7 +15466,7 @@ function nearest(path) {
       return join13(found, ...rest.reverse());
     if (dir === dirname4(dir))
       return path;
-    rest.push(basename4(dir));
+    rest.push(basename5(dir));
   }
 }
 var FILE_TOOLS2 = {
@@ -16060,7 +16124,7 @@ var ROUTES = [
 var refuse7 = (what) => `no-extensions-write hook refuses ${what}: ${ROUTES.find(([ending]) => what.endsWith(ending))?.[1] ?? ROUTE2}`;
 var TOO_LONG = "a command too long or nested too deep to read inside the hook's time: split it into shorter calls";
 var NO_WORKER = "no-extensions-write hook refuses this call: its check's Worker did not start or failed, so the hook has no verdict for it. Rebuild the bundles (bun run hooks:bundle) or tell your lead.";
-var READERS2 = new Set([
+var READERS3 = new Set([
   "[",
   "cat",
   "cmp",
@@ -16078,7 +16142,7 @@ var READERS2 = new Set([
   "test",
   "wc"
 ]);
-var PIPE_READERS = new Set([...READERS2, "cut", "tr"]);
+var PIPE_READERS = new Set([...READERS3, "cut", "tr"]);
 var GIT_READS = new Set([
   "blame",
   "cat-file",
@@ -16445,13 +16509,13 @@ import {
   statSync as statSync5
 } from "fs";
 import { loadavg } from "os";
-import { basename as basename6, dirname as dirname6, isAbsolute as isAbsolute6, join as join16, relative as relative2, resolve as resolve8 } from "path";
+import { basename as basename7, dirname as dirname6, isAbsolute as isAbsolute7, join as join16, relative as relative2, resolve as resolve8 } from "path";
 
 // packages/scripts/src/local-model/state.ts
 var PORTS = [8000, 8001];
 
 // scripts/hooks/no-headless-login.ts
-import { basename as basename5, join as join15 } from "path";
+import { basename as basename6, join as join15 } from "path";
 var TOKEN = "CLAUDE_CODE_OAUTH_TOKEN";
 var ROLE = "PLAYGROUND_ROLE";
 var KEYCHAIN_SERVICE = "playground-claude-oauth";
@@ -16529,7 +16593,7 @@ async function check10(raw, environment = process.env, platform = process.platfo
     const visit = async (cmd, parsed, shell) => {
       if (parsed.name !== "claude" || !headless(parsed))
         return;
-      const ownLogin = platform === "linux" && steadyAt(cmd) !== NONE && !cmd.words.some((w) => SWITCHES.has(basename5(w.value))) && ![...named.counts.keys()].some((key) => PICKS_LOGIN.test(key)) && await onStoredLogin(id, environment);
+      const ownLogin = platform === "linux" && steadyAt(cmd) !== NONE && !cmd.words.some((w) => SWITCHES.has(basename6(w.value))) && ![...named.counts.keys()].some((key) => PICKS_LOGIN.test(key)) && await onStoredLogin(id, environment);
       if (!ownLogin && !setsToken(cmd, parsed, shell, steadyAt))
         missing.push(TOKEN);
       if (!environment[ROLE] && !sets(ROLE, parsed, shell))
@@ -17140,7 +17204,7 @@ var realOf2 = (path, depth = 0) => {
     return realOf2(resolve8(dirname6(path), readlinkSync(path)), depth + 1);
   } catch {}
   const parent = dirname6(path);
-  return parent === path ? path : join16(realOf2(parent, depth + 1), basename6(path));
+  return parent === path ? path : join16(realOf2(parent, depth + 1), basename7(path));
 };
 function checkoutOf(path, orgs, roots) {
   if (!path)
@@ -17323,7 +17387,7 @@ var isFolder2 = (path) => {
   }
 };
 function globRoot(pattern, base) {
-  const full = isAbsolute6(pattern) ? pattern : base && join16(base, pattern);
+  const full = isAbsolute7(pattern) ? pattern : base && join16(base, pattern);
   if (!full)
     return;
   const segments = full.split("/");
@@ -17508,7 +17572,7 @@ function globRegex(segment) {
 function globbed(value, cwd, deep = []) {
   const out = [];
   for (const pattern of braces(value)) {
-    const root = isAbsolute6(pattern) ? "/" : cwd;
+    const root = isAbsolute7(pattern) ? "/" : cwd;
     if (!root)
       continue;
     let candidates = [root];
@@ -17560,7 +17624,7 @@ function pureFilled(raw, cwd) {
       const path = word.replace(/^["']|["']$/g, "");
       if (!QUIET_PATH.test(path))
         return m;
-      return program === "dirname" ? dirname6(path) : basename6(path);
+      return program === "dirname" ? dirname6(path) : basename7(path);
     });
     if (out === before)
       break;
@@ -17975,7 +18039,7 @@ async function inspect7(raw, environment, load5, limit) {
   const directory = typeof cwd === "string" ? cwd : undefined;
   if (typeof tool === "string" && tool in EDIT_TOOLS) {
     const given = toolInput?.[EDIT_TOOLS[tool]];
-    const file = typeof given !== "string" || given === "" ? undefined : isAbsolute6(given) ? given : directory && resolve8(directory, given);
+    const file = typeof given !== "string" || given === "" ? undefined : isAbsolute7(given) ? given : directory && resolve8(directory, given);
     const top = file && checkoutRoot(file);
     if (!top)
       return;
@@ -17988,7 +18052,7 @@ async function inspect7(raw, environment, load5, limit) {
     if (!Array.isArray(orgs))
       return;
     const given = toolInput?.[READ_TOOLS[tool]];
-    const path = typeof given !== "string" || given === "" ? directory : given.startsWith("~/") && environment.HOME ? join16(environment.HOME, given.slice(2)) : isAbsolute6(given) ? given : directory && resolve8(directory, given);
+    const path = typeof given !== "string" || given === "" ? directory : given.startsWith("~/") && environment.HOME ? join16(environment.HOME, given.slice(2)) : isAbsolute7(given) ? given : directory && resolve8(directory, given);
     if (orgs.length === 0)
       return;
     const roots = new Map;
@@ -18049,13 +18113,14 @@ async function inspect7(raw, environment, load5, limit) {
     throw error;
   }
 }
-var mayRefuse = (text, load5, limit) => GIT_CALL.test(text) || ORG_CALL.test(text) || DB_CALL.test(text) || load5 > limit && BUSY_RUN.test(text);
+var mayRefuse = (text, load5, limit) => GIT_CALL.test(text) || ORG_CALL.test(text) || load5 > limit && BUSY_RUN.test(text);
 async function check11(raw, environment = process.env, load5 = currentLoad5()) {
   const limit = await loadLimit(environment);
   try {
     return await withLiveBudget(() => inspect7(raw, environment, load5, limit));
   } catch (error) {
-    if (![raw, unreadText(raw)].some((text) => mayRefuse(text, load5, limit)))
+    const text = unreadText(raw);
+    if (!mayRefuse(raw, load5, limit) && !mayRefuse(text, load5, limit) && !DB_CALL.test(text))
       return;
     return `no-glm-heavy-path hook could not read this call (${error}), which reads as a git commit or push, an org tool, a database client, or an install or clone on a busy machine, from a GLM session, so it refuses it, as the glm rule (playground rules glm) asks of an org tool it cannot read. Run it as one plain command, or report to your lead.`;
   }
@@ -18066,19 +18131,21 @@ async function refusal(raw, environment = process.env, load5 = currentLoad5()) {
 if (false) {}
 
 // scripts/hooks/no-headed-browser.ts
-import { isAbsolute as isAbsolute7 } from "path";
+import { isAbsolute as isAbsolute8 } from "path";
 var GUARD3 = "no-headed-browser";
 var TOOLS2 = /^(agent-browser|playwright)(?:@.*)?$/;
 var MENTION2 = /agent-browser|playwright/i;
 var OFF = new Set(["", "0", "false"]);
 var HEADLESS = new Set(["--headless", "--headless=new"]);
-var FIND_RUNS = new Set(["-exec", "-execdir", "-ok", "-okdir"]);
+var FIND_RUNS2 = new Set(["-exec", "-execdir", "-ok", "-okdir"]);
 var refused = (form, tool = "agent-browser") => `${GUARD3} hook refused this ${tool} call: it opens a headed browser window (${form}), and every browser test runs headless (ui-verify skill). A headed window opens only on the owner's yes: tell your lead, who asks the owner with an Inbox decision (playground ask new); on that yes the owner runs the command with the ! prefix in the dispatcher's terminal, where it runs outside the hooks. To test, run it headless: drop --headed, leave AGENT_BROWSER_HEADED unset, and give an --extension session --args "--headless=new".`;
 var unread3 = (what) => `${GUARD3} hook refused this browser call: it cannot read ${what} before the command runs, so it cannot tell whether the call opens a headed window. Write each agent-browser or playwright word, and each AGENT_BROWSER_ variable it sets, literally.`;
 var flagValues = (values, flag) => values.flatMap((v, k) => v === flag && values[k + 1] !== undefined ? [values[k + 1]] : v.startsWith(`${flag}=`) ? [v.slice(flag.length + 1)] : []);
 async function urlFromFile(word, env) {
   const [path] = word.reads ?? [];
-  if (!path || unreadable(path) || !isAbsolute7(path.value))
+  if (!/^"?\$\(cat [^\s|&;<>()]+\)"?$/.test(word.source ?? ""))
+    return;
+  if (!path || unreadable(path) || !isAbsolute8(path.value))
     return;
   const { unknown, value } = await resolveText(word, env);
   return !unknown && /^https?:\/\/\S+\n*$/.test(value) ? { quoted: true, value } : undefined;
@@ -18141,6 +18208,17 @@ async function check12(raw, environment = process.env) {
     const lexed = lex(command, env.known);
     const steadyAt = steadyNames(namings2(command), lexed.commands);
     const outer = new WeakMap;
+    const opens = (cmd, before) => {
+      const place = lexed.commands.indexOf(outer.get(cmd) ?? cmd);
+      const upTo = lexed.commands.slice(0, place + 1);
+      const pathSet = upTo.some((c) => c.words.some((w) => /^PATH\+?=/.test(w.value)));
+      const quiet = upTo.slice(0, -1).every((c) => {
+        const ran = c.words.find((w) => !ASSIGN.test(w.value));
+        return (!ran || program(ran.value) === "cat") && c.redirects.length === 0 && !c.words.some(unreadable);
+      });
+      const alone = cmd.words.filter((w) => /`|[$<>]\(/.test(w.source ?? w.value)).length === 1;
+      return before?.value === "open" && place >= 0 && !cmd.repeated && !pathSet && alone && quiet;
+    };
     const visit = async (cmd, parsed, at) => {
       const { args, first, local, name, unread: hidden, xargs } = parsed;
       const before = first ? cmd.words.slice(0, Math.max(cmd.words.indexOf(first), 0)) : [];
@@ -18154,7 +18232,7 @@ async function check12(raw, environment = process.env) {
         return inner(slotted);
       if (program(name) === "find")
         for (const [k, a] of args.entries()) {
-          if (!FIND_RUNS.has(a.value))
+          if (!FIND_RUNS2.has(a.value))
             continue;
           const rest = args.slice(k + 1);
           const end = rest.findIndex((w) => w.value === ";" || w.value === "+");
@@ -18170,7 +18248,7 @@ async function check12(raw, environment = process.env) {
       if (xargs !== undefined)
         return unread3("the words xargs appends");
       const steady = steadyAt(outer.get(cmd) ?? cmd);
-      const words = await Promise.all(args.map(async (w) => unreadable(w) ? heldWord(w, at, steady) ?? await urlFromFile(w, at) ?? w : w));
+      const words = await Promise.all(args.map(async (w, k) => unreadable(w) ? heldWord(w, at, steady) ?? (browser === "agent-browser" && opens(cmd, args[k - 1]) ? await urlFromFile(w, at) : undefined) ?? w : w));
       return judge5(browser, words, (key) => {
         const set = local.get(key) ?? at.vars.get(key);
         if (set)
@@ -18233,7 +18311,7 @@ async function check13(raw, environment = process.env) {
 }
 
 // scripts/hooks/no-kill-by-name.ts
-import { basename as basename7 } from "path";
+import { basename as basename8 } from "path";
 var BY_NAME = new Set(["killall", "pkill"]);
 var KILLS = ["fuser", "kill", "killall", "pkill"];
 var SEARCHES = new Set(["fuser", "lsof", "pgrep", "pidof", "ps"]);
@@ -18305,7 +18383,7 @@ var parents = (pid, procs) => {
   return chain;
 };
 var ownGroup = (pgid, { procs, self }) => {
-  const claude = parents(self, procs).find((pid) => basename7(procs.get(pid).comm) === "claude");
+  const claude = parents(self, procs).find((pid) => basename8(procs.get(pid).comm) === "claude");
   if (!claude || procs.get(pgid)?.pgid !== pgid)
     return false;
   return parents(pgid, procs).slice(1).includes(claude);
@@ -18413,7 +18491,7 @@ if (false) {}
 
 // scripts/hooks/no-linear-ticket.ts
 import { realpath } from "fs/promises";
-import { basename as basename8, dirname as dirname7, isAbsolute as isAbsolute8, join as join17, resolve as resolve9, sep as sep3 } from "path";
+import { basename as basename9, dirname as dirname7, isAbsolute as isAbsolute9, join as join17, resolve as resolve9, sep as sep3 } from "path";
 var CREATE = /\bissue(?:batch)?create\b/i;
 var LINEAR = /linear\.app/i;
 var GITHUB = /^https?:\/\/(?:[\w-]+\.)*github\.com(?:[/:?#]|$)/i;
@@ -18458,7 +18536,7 @@ async function inApprovals(path, environment) {
   const dir = approvalsDir(environment);
   const dirs = [dir, await real2(dir)];
   const target = resolve9(path);
-  const targets = [target, join17(await real2(dirname7(target)), basename8(target))];
+  const targets = [target, join17(await real2(dirname7(target)), basename9(target))];
   return targets.some((t) => dirs.some((d) => within(t, d)));
 }
 function refuseApprovals(what, environment) {
@@ -18640,7 +18718,7 @@ async function readApproval(path) {
 async function fileTool(tool, path, cwd, environment) {
   if (isDispatcher(environment) || typeof path !== "string" || path === "")
     return;
-  const absolute = isAbsolute8(path) ? path : resolve9(typeof cwd === "string" ? cwd : "/", path);
+  const absolute = isAbsolute9(path) ? path : resolve9(typeof cwd === "string" ? cwd : "/", path);
   if (await inApprovals(absolute, environment))
     return refuseApprovals(tool, environment);
 }
@@ -18713,7 +18791,7 @@ import { join as join19 } from "path";
 // api/hono/src/lib/dev/proxy.ts
 import { existsSync as existsSync9, mkdirSync as mkdirSync3, readFileSync as readFileSync8, rmSync as rmSync2, writeFileSync as writeFileSync2 } from "fs";
 import { homedir as homedir4 } from "os";
-import { basename as basename9, dirname as dirname8, join as join18 } from "path";
+import { basename as basename10, dirname as dirname8, join as join18 } from "path";
 var serving = (dir) => {
   try {
     const pid = Number(readFileSync8(join18(dir, "proxy.pid"), "utf8").trim());
@@ -20052,7 +20130,7 @@ var verified = (args) => {
   const sub = gitCommand(args).sub?.value ?? "";
   return VERIFIED.has(sub) || sub === "config";
 };
-var judged = (args) => {
+var judged2 = (args) => {
   const sub = gitCommand(args).sub?.value;
   return sub !== undefined && (HOOKED.has(sub) || sub === "config" || marked(sub));
 };
@@ -20083,7 +20161,7 @@ var visitor2 = (depth, base) => async (cmd, { args: typed, first, local, name },
     return judgeGit2(args, env, depth, ctx, { git: false, skip });
   if (PRINTERS.has(name))
     return;
-  const nested = args.findIndex((a, j) => program(a.value) === "git" && (judged(args.slice(j + 1)) || aliasDefined(args.slice(j + 1), false)));
+  const nested = args.findIndex((a, j) => program(a.value) === "git" && (judged2(args.slice(j + 1)) || aliasDefined(args.slice(j + 1), false)));
   const own = switchIn(local) ?? switchIn(env.vars) ?? unread(base.seen.unread);
   if (nested === -1)
     return own && HOOKED_LINE.test(BARE4(base.line)) ? `no-ours-merge hook refuses ${visible(name)} with ${own} in its environment on a line that runs a git commit, merge, pull or push, which it may run with its hooks skipped. ${WITHOUT}` : undefined;
@@ -20223,7 +20301,7 @@ if (false) {}
 
 // scripts/hooks/no-outside-pr-code.ts
 import { existsSync as existsSync10, lstatSync as lstatSync2, mkdirSync as mkdirSync4, readFileSync as readFileSync9, realpathSync as realpathSync5 } from "fs";
-import { basename as basename10, dirname as dirname9, isAbsolute as isAbsolute9, join as join22, resolve as resolve10 } from "path";
+import { basename as basename11, dirname as dirname9, isAbsolute as isAbsolute10, join as join22, resolve as resolve10 } from "path";
 var CHECKERS = new Set(["reviewer", "tester"]);
 var TOOLS3 = new Set(["Bash", "Monitor"]);
 var FILE_TOOLS4 = new Map([
@@ -20360,7 +20438,7 @@ function real3(path) {
 }
 function bareAt(folder, lookup) {
   for (let at = folder;; at = dirname9(at)) {
-    if (basename10(at) === ".git" || lookup.holds(at, ".git"))
+    if (basename11(at) === ".git" || lookup.holds(at, ".git"))
       return false;
     if (lookup.holds(at, "HEAD") && lookup.holds(at, "objects") && lookup.holds(at, "refs"))
       return true;
@@ -20403,7 +20481,7 @@ function gitAllows(words, folder, lookup, environment) {
     return false;
   const dashC = words[1] === "-C";
   const [sub, ...all] = words.slice(dashC ? 3 : 1);
-  const written = dashC && folder ? isAbsolute9(words[2]) ? words[2] : `${folder}/${words[2]}` : folder;
+  const written = dashC && folder ? isAbsolute10(words[2]) ? words[2] : `${folder}/${words[2]}` : folder;
   const at = written === undefined ? undefined : real3(written);
   if (at === undefined || bareAt(at, lookup) || all.some((w) => gitRuns(w, sub)))
     return false;
@@ -20634,7 +20712,7 @@ async function check20(raw, environment = process.env, lookup = live2(environmen
   const why = await readMode(sessionId, lookup);
   if (!why)
     return;
-  const directory = typeof cwd === "string" && isAbsolute9(cwd) ? cwd : undefined;
+  const directory = typeof cwd === "string" && isAbsolute10(cwd) ? cwd : undefined;
   if (key !== undefined || patch) {
     const named = patch ? typeof command === "string" ? patchPaths(command) : [] : [toolInput?.[key]];
     let git = named.length === 0;
@@ -20642,7 +20720,7 @@ async function check20(raw, environment = process.env, lookup = live2(environmen
       git ||= named.some((path) => {
         if (typeof path !== "string")
           return true;
-        const at = isAbsolute9(path) ? path : patch && directory ? resolve10(directory, path) : undefined;
+        const at = isAbsolute10(path) ? path : patch && directory ? resolve10(directory, path) : undefined;
         return gitFolder(at === undefined ? undefined : placed(at), lookup);
       });
     } catch {
@@ -20716,8 +20794,8 @@ var runnerOf = (line) => {
   const [interpreter, ...rest] = line.slice(2).trim().split(/\s+/);
   if (!interpreter)
     return;
-  if (basename10(interpreter) !== "env")
-    return basename10(interpreter);
+  if (basename11(interpreter) !== "env")
+    return basename11(interpreter);
   for (let i = 0;i < rest.length; i++) {
     const word = rest[i];
     if (ENV_VALUED.has(word))
@@ -20727,11 +20805,11 @@ var runnerOf = (line) => {
     else if (/^(?:--(?:chdir|unset)=|-[CPu].)/.test(word) || word === "--ignore-environment")
       continue;
     else if (word.startsWith("-S"))
-      return /[$\\]/.test(word) ? "" : basename10(word.slice(2));
+      return /[$\\]/.test(word) ? "" : basename11(word.slice(2));
     else if (word.startsWith("-"))
       return "";
     else if (!word.includes("="))
-      return /[$\\]/.test(word) ? "" : basename10(word);
+      return /[$\\]/.test(word) ? "" : basename11(word);
   }
   return "";
 };
@@ -21073,7 +21151,7 @@ if (false) {}
 
 // scripts/hooks/no-raw-delete.ts
 import { realpathSync as realpathSync6 } from "fs";
-import { basename as basename11, dirname as dirname10, join as join23, resolve as resolve11, sep as sep4 } from "path";
+import { basename as basename12, dirname as dirname10, join as join23, resolve as resolve11, sep as sep4 } from "path";
 var INSTEAD4 = "Move it to the 7-day trash with playground rm <path> (a worktree: playground rm --worktree <path>), which takes up to 5,000 files or 2 GB; leave a bigger tree or a scratch folder in place for your lead's cleanup, and let bun install rebuild a node_modules in place. A plain rm of a file inside your own worktree or scratchpad, with no -r, still runs.";
 var OWN_PAD = "It sits in your own scratchpad folder, where playground rm <path> moves it whole to the 7-day trash up to 2 GB, with no file limit and its node_modules not counted: run it yourself, since your lead cannot move a live session's scratchpad. A plain rm of a file inside your own worktree or scratchpad, with no -r, still runs.";
 var WORKTREE = "Remove a worktree with playground rm --worktree <path>, which moves it to the 7-day trash once no live session holds it (a clean worktree, detached at a commit canary already has, counts as held by none), it holds no uncommitted change and its work has landed on canary or on a branch origin still holds.";
@@ -21155,7 +21233,7 @@ function packageOf(name, args) {
     return words[0];
   return words[0] && subs.includes(words[0].value) ? words[1] : undefined;
 }
-var READERS3 = new Set([...PRINTERS, "egrep", "fgrep", "grep", "rg"]);
+var READERS4 = new Set([...PRINTERS, "egrep", "fgrep", "grep", "rg"]);
 var APPENDS = new Set(["gxargs", "parallel"]);
 var RUNS2 = {
   fd: new Set(["--exec", "--exec-batch", "-X", "-x"]),
@@ -21174,7 +21252,7 @@ function real4(path) {
     return realpathSync6(path);
   } catch {
     const parent = dirname10(path);
-    return parent === path ? path : resolve11(real4(parent), basename11(path));
+    return parent === path ? path : resolve11(real4(parent), basename12(path));
   }
 }
 async function rootsOf(cwd, session, command, environment) {
@@ -21289,7 +21367,7 @@ async function inspect16(raw, environment) {
       }
     }
     const pkg = packageOf(name, args);
-    if (!READERS3.has(name) && !JUDGED.has(name))
+    if (!READERS4.has(name) && !JUDGED.has(name))
       for (const [k, a] of args.entries()) {
         if (hidden(a)) {
           if (!isData(name) && args.slice(k).some((w) => spellsRecursive(w.value)))
@@ -21701,7 +21779,7 @@ async function check24(raw, environment = process.env) {
 if (false) {}
 
 // scripts/hooks/no-raw-vercel.ts
-import { basename as basename12, isAbsolute as isAbsolute10, resolve as resolve13 } from "path";
+import { basename as basename13, isAbsolute as isAbsolute11, resolve as resolve13 } from "path";
 var NAMES2 = ["vc", "vercel"];
 var words = (text) => new Set(text.split(" "));
 var GLOBAL = {
@@ -21994,8 +22072,8 @@ function yardStep(name, args, shell) {
   const file = words[0] === "run" ? words[1] : words[0];
   if (file === undefined)
     return false;
-  const path = isAbsolute10(file) ? file : chained ? resolve13(chained, file) : undefined;
-  const step = file === "ship:yard" || (path ? STEP_FILE.test(path) : basename12(file) === "yard.ts");
+  const path = isAbsolute11(file) ? file : chained ? resolve13(chained, file) : undefined;
+  const step = file === "ship:yard" || (path ? STEP_FILE.test(path) : basename13(file) === "yard.ts");
   const end = args.findIndex((a, k) => k > at && a.value === "--");
   return step && !args.slice(at + 1, end === -1 ? undefined : end).some((a) => STEP_HELP.has(a.value));
 }
@@ -22153,7 +22231,7 @@ import { resolve as resolve15 } from "path";
 // scripts/hooks/no-roster-write.ts
 import { realpathSync as realpathSync7 } from "fs";
 import { homedir as homedir5 } from "os";
-import { basename as basename13, dirname as dirname11, posix as posix2, resolve as resolve14 } from "path";
+import { basename as basename14, dirname as dirname11, posix as posix2, resolve as resolve14 } from "path";
 var GUARDED2 = [
   {
     file: "roster.json",
@@ -22167,7 +22245,7 @@ var GUARDED2 = [
   }
 ];
 var escape3 = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-var READERS4 = new Set([
+var READERS5 = new Set([
   "[",
   "basename",
   "bat",
@@ -22283,7 +22361,7 @@ var namesRoster = (text, targets, file) => {
   return targets.some((t) => new RegExp(`${escape3(t)}(?![\\w.-])`).test(plain)) || new RegExp(`(?:\\.playground|playground_data_dir\\}?)\\/+${escape3(file).replaceAll("/", "\\/+")}(?![\\w.-])`).test(plain);
 };
 var plainOf = (text) => text.replace(/["'\\]/g, "").toLowerCase().replace(/(?<![\w.-])(?:\.\/)+/g, "");
-var namesBare = (text, file) => new RegExp(`(?<![\\w.-]\\/)(?<![\\w.-])${escape3(basename13(file))}(?![\\w.-])`).test(plainOf(text));
+var namesBare = (text, file) => new RegExp(`(?<![\\w.-]\\/)(?<![\\w.-])${escape3(basename14(file))}(?![\\w.-])`).test(plainOf(text));
 var namesApart = (text, targets, file) => {
   const plain = plainOf(text);
   const parts = file.split("/");
@@ -22386,7 +22464,7 @@ var FIND_FILES = new Set(["-fls", "-fprint", "-fprint0", "-fprintf"]);
 var FIND_OR = new Set(["!", ",", "-not", "-o", "-or"]);
 var ITEMS = 100;
 var FIND_FLAGS = /^-(?:[EHLPXdsx]+|O\d*|D\S+)$/;
-var KNOWN = new Set([...FINDS, ...PLACERS, ...READERS4, ...SEDS3, ...WRITERS2]);
+var KNOWN = new Set([...FINDS, ...PLACERS, ...READERS5, ...SEDS3, ...WRITERS2]);
 var shown4 = (word) => word.source ?? visible(word.value);
 var inPlace2 = (args) => args.some((a) => /^-[A-Za-z]*i|^--in-place/.test(a.value));
 var sortOutputs = (args) => args.flatMap((a, i) => {
@@ -22408,7 +22486,7 @@ var destinationOf = (tool, args) => {
   return args.filter((a) => !a.value.startsWith("-")).at(-1);
 };
 async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
-  const base = basename13(file);
+  const base = basename14(file);
   const targets = targetsOf(environment, file);
   const named = namesRoster(command, targets, file);
   const env = {
@@ -22590,7 +22668,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
       w,
       ...w.value.split(/\s+/).filter(Boolean).map((value) => ({ glob: /[*?[]/.test(value), quoted: false, value }))
     ];
-    return namesRoster(w.value, targets, file) || /^~[^/]/.test(w.value) && basename13(w.value) === base || marked(w.value) && builtToward(w, at) || reads.some((r) => holdsWord(r, at) || writes(r, at) || r.value.includes("/") && ownFolder({ ...r, glob: false, value: dirname11(r.value) }, at) || !!pathsOf(r, at)?.some(({ path }) => targets.some((t) => t.startsWith(resolve14(path).toLowerCase()))));
+    return namesRoster(w.value, targets, file) || /^~[^/]/.test(w.value) && basename14(w.value) === base || marked(w.value) && builtToward(w, at) || reads.some((r) => holdsWord(r, at) || writes(r, at) || r.value.includes("/") && ownFolder({ ...r, glob: false, value: dirname11(r.value) }, at) || !!pathsOf(r, at)?.some(({ path }) => targets.some((t) => t.startsWith(resolve14(path).toLowerCase()))));
   };
   const mayWrite = async ({ scripts, words }, at) => {
     if (scripts.some((s) => /\$\{?[~=^+#]*~/.test(s)) && words.some((w) => w.value.includes("(")))
@@ -22600,7 +22678,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
       return true;
     let found = false;
     const note = async (_, p) => {
-      if (!READERS4.has(toolOf(p.name)))
+      if (!READERS5.has(toolOf(p.name)))
         found = true;
       return;
     };
@@ -22681,7 +22759,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
         return refuse(`${tool} onto ${shown4(dest)}`, fix);
       const into = dest ? pathsOf(dest, at) ?? [] : [];
       const sources = args.filter((a) => a !== dest && !a.value.startsWith("-"));
-      if (sources.some((s) => basename13(s.value).toLowerCase() === base) && into.some(({ path }) => isRoster(resolve14(path, base), targets)))
+      if (sources.some((s) => basename14(s.value).toLowerCase() === base) && into.some(({ path }) => isRoster(resolve14(path, base), targets)))
         return refuse(`${tool} of a ${base} into ${dest && shown4(dest)}`);
       if (COPIERS2.has(tool))
         return;
@@ -22698,7 +22776,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
         if (writes(out, at, true))
           return refuse(`sort -o onto ${shown4(out)}`, fix);
     }
-    if (READERS4.has(tool))
+    if (READERS5.has(tool))
       return;
     const writer = WRITERS2.has(tool) || SEDS3.has(tool);
     const flag = RECURSIVE.get(tool);
@@ -23514,7 +23592,7 @@ ${problems.join(`
 `)}
 Fix the message by the gh-commit skill's Commit step, then commit again.`;
 }
-var anywhere = (what, command) => `no-unslotted-run hook refuses ${what} on a line that names more folders than the hook carries, since it cannot rule out a worktree: every heavy run goes through run-slot (playbook's **slots**). Run it as ~/.playground/ops/run-slot.sh <your name> -- ${command}, or as a line of its own after a cd to a literal path.`;
+var anywhere2 = (what, command) => `no-unslotted-run hook refuses ${what} on a line that names more folders than the hook carries, since it cannot rule out a worktree: every heavy run goes through run-slot (playbook's **slots**). Run it as ~/.playground/ops/run-slot.sh <your name> -- ${command}, or as a line of its own after a cd to a literal path.`;
 var BUN_SCRIPTS2 = new Set(["build", "check-types", "test"]);
 var RUNNERS9 = new Set(["bunx", "npx"]);
 var TEST_TAKES = new Set([
@@ -23737,7 +23815,7 @@ function inspect22(raw, environment, main) {
       if (found?.anywhere && line !== undefined)
         return refuseDocker(found.what, "", line, found.fix);
       if (found && line !== undefined)
-        return anywhere(found.what, line);
+        return anywhere2(found.what, line);
     }
     for (const here of places(env)) {
       const found = runnerReadings(name, args).map((reading) => heavy2(name, reading, here)).find((found) => found && (found.anywhere || unreadFolder(found.also) || ranIn(found.dir, found.also).some(inWorktree)));

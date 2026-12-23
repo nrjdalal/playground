@@ -220,7 +220,7 @@ export const browserCheck = (
   const fixes = [
     !has("agent-browser") && `bun add -g agent-browser@${AGENT_BROWSER_PIN}`,
     !(existsSync(chrome) && runs([chrome, "--version"])) &&
-      `mkdir -p ${chromeDir(home)} && curl -fsSL ${chromeZip} -o ${chromeDir(home)}/chrome.zip && unzip -qo ${chromeDir(home)}/chrome.zip -d ${chromeDir(home)}`,
+      `mkdir -p ${chromeDir(home)} && curl -fsSL ${chromeZip} -o ${chromeDir(home)}/chrome.zip, then unzip -qo ${chromeDir(home)}/chrome.zip -d ${chromeDir(home)}`,
     !(
       read.executablePath === chrome &&
       typeof read.args === "string" &&

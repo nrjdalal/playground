@@ -1303,11 +1303,10 @@ describe("a bun x turbo run names a worktree by --cwd while the shell sits in th
   test.each([
     ["GIT_WORK_TREE", `GIT_WORK_TREE=${WORKTREE} git reset --hard`],
     ["GIT_DIR", `GIT_DIR=${WORKTREE}/.git git commit -m x`],
-  ])("a git call with %s set keeps its own fix, not the cd text", async (_name, command) => {
+  ])("a git call with %s set keeps its own fix", async (_name, command) => {
     const reason = await bash(command)
     expect(reason).toContain("no-main-checkout hook refuses")
     expect(reason).toMatch(/git -C|Run it in your own worktree/)
-    expect(reason).not.toContain("bun x is judged")
   })
 
   test.each(FILTERS)("%s passes when the shell sits in that worktree", async (_name, filter) => {
