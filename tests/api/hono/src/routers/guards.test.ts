@@ -1,10 +1,12 @@
-import { describe, expect, test } from "bun:test"
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test"
 import { join } from "node:path"
 
 // The routers' auth refuses Better Auth's default secret under NODE_ENV=production, which CI's build step sets; any secret serves requests that carry no session. Set before the routers load.
 process.env.BETTER_AUTH_SECRET ||= "guards-test-secret-not-for-use-anywhere"
+const { authMiddleware } = await import("../../../../../api/hono/src/middlewares/auth")
 const { guardWrites, requireTrustedOrigin } =
   await import("../../../../../api/hono/src/middlewares/dashboard")
+const { auth } = await import("../../../../../packages/auth/dist/index.mjs")
 const { env } = await import("../../../../../packages/env/dist/api-hono.mjs")
 const { markRelayed } = await import("../../../../../api/hono/src/lib/relay/relayed")
 const { Hono } = await import("../../../../../api/hono/node_modules/hono")
@@ -234,5 +236,74 @@ describe("a relayed write passes the guards by the in-process mark alone", () =>
     for await (const file of new Bun.Glob("**/*.ts").scan({ cwd: API }))
       if ((await Bun.file(join(API, file)).text()).includes("markRelayed(")) callers.push(file)
     expect(callers.toSorted()).toEqual(["lib/relay/mac.ts"])
+  })
+})
+
+// The routes with no console gate, each with what stands in its place; a new one joins by its reason.
+const UNGATED: Record<string, string> = {
+  "agents.ts": "signs a local agent in, on a flag that is off by default",
+  "auth.ts": "Better Auth's own routes, which are the sign-in",
+  "onboard.ts": "the first run, before an owner exists, on local stacks alone",
+  "tunnel.ts": "the one-time sign-in link, which only the machine that asked opens",
+  "waitlist.ts": "the public waitlist, which reads no session",
+  "yard.ts GET /socket": "a one-time token's session, read with its rung as the socket opens",
+}
+const GATES = ["Console access required", "This account is not active", "Yard is invite-only"]
+
+// A caller every session read signs in and no rung passes, so a route answers with its gate's own refusal or has no gate. Each read is a new user, so no limit is met.
+const ungated = async ({ file, router }: Pick<Found, "file" | "router">) => {
+  const routes = new Map(
+    router.routes.filter((r) => r.method !== "ALL").map((r) => [`${r.method} ${r.path}`, r]),
+  )
+  const missing: string[] = []
+  for (const [label, route] of routes) {
+    if (UNGATED[file] || UNGATED[`${file} ${label}`]) continue
+    const answer = await send(router, route, trusted(), peer("127.0.0.1"))
+    const said = await answer.text()
+    if (answer.status !== 403 || !GATES.some((gate) => said.includes(gate)))
+      missing.push(`${file} ${label}: ${answer.status}`)
+  }
+  return missing
+}
+
+describe("every mounted router names its gate", () => {
+  let signedIn: { mockRestore: () => void }
+  beforeAll(() => {
+    signedIn = spyOn(auth.api, "getSession").mockImplementation((async ({
+      returnHeaders,
+    }: {
+      returnHeaders?: boolean
+    }) => {
+      const id = crypto.randomUUID()
+      const read = {
+        session: { id, userId: id },
+        user: { banned: true, id, login: "di", role: "owner" },
+      }
+      return returnHeaders ? { headers: new Headers(), response: read } : read
+    }) as never)
+  })
+  afterAll(() => signedIn.mockRestore())
+
+  test("the walk holds every router local.ts and hosted.ts mount", async () => {
+    const names = found.map((f) => f.name)
+    for (const app of ["local.ts", "hosted.ts"]) {
+      const source = await Bun.file(join(ROUTERS, "..", app)).text()
+      const mounts = [...source.matchAll(/\.route\(\s*"[^"]+"\s*,\s*(\w+)/g)].map(
+        ([, name]) => name,
+      )
+      expect(mounts.length).toBe(source.split(".route(").length - 1)
+      expect(names).toEqual(expect.arrayContaining(mounts))
+    }
+  })
+
+  test.each(found.map((f) => [`${f.file} ${f.name}`, f] as const))("%s", async (_, router) => {
+    expect(await ungated(router)).toEqual([])
+  })
+
+  test("a router that signs its caller in and asks nothing more is named", async () => {
+    const planted = new Hono().use("/*", authMiddleware).get("/planted", (c) => c.text("ran"))
+    expect(await ungated({ file: "planted.ts", router: planted as unknown as Router })).toEqual([
+      "planted.ts GET /planted: 200",
+    ])
   })
 })

@@ -1,7 +1,13 @@
-import { afterEach, describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, spyOn, test } from "bun:test"
+import { join } from "node:path"
 
 import { config } from "../../../../../web/next/src/lib/config"
-import { channelsEvery, holdsForYard, yardApi } from "../../../../../web/next/src/lib/yard-api"
+import {
+  channelsEvery,
+  holdsForYard,
+  useYardSocket,
+  yardApi,
+} from "../../../../../web/next/src/lib/yard-api"
 
 const real = globalThis.fetch
 afterEach(() => {
@@ -96,5 +102,73 @@ describe("the live socket", () => {
       new URL("../../../../../web/next/src/lib/yard-api.ts", import.meta.url),
     ).text()
     expect(source).toContain('frame.type === "message" && frame.message && !frame.message.parent')
+  })
+})
+
+// The hook run through React's own dispatcher, with each socket it opens and each wait it sets held here.
+const react = (await import(
+  Bun.resolveSync("react", join(import.meta.dir, "../../../../../web/next"))
+)) as Record<string, { H: unknown }>
+const internals = react.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE!
+
+type FakeSocket = { onclose: (event: { code: number }) => void; onopen: () => void }
+
+// The waits before each new try, when every socket opens and then closes with a code.
+const waitsAfter = async (codes: number[]) => {
+  const sockets: FakeSocket[] = []
+  const waits: number[] = []
+  let retry = () => {}
+  let stop = () => {}
+  const Real = globalThis.WebSocket
+  globalThis.WebSocket = class {
+    constructor() {
+      sockets.push(this as unknown as FakeSocket)
+    }
+    close() {}
+  } as never
+  globalThis.fetch = (async () => Response.json({ token: "t" })) as never
+  const timer = spyOn(globalThis, "setTimeout").mockImplementation(((
+    run: () => void,
+    ms: number,
+  ) => {
+    retry = run
+    waits.push(ms)
+    return 0
+  }) as never)
+  const before = internals.H
+  internals.H = {
+    useContext: () => ({ invalidateQueries: async () => {} }),
+    useEffect: (run: () => () => void) => {
+      stop = run()
+    },
+  }
+  try {
+    useYardSocket()
+    internals.H = before
+    for (const code of codes) {
+      while (sockets.length === 0) await new Promise((done) => setImmediate(done))
+      const socket = sockets.shift()!
+      socket.onopen()
+      socket.onclose({ code })
+      retry()
+    }
+  } finally {
+    internals.H = before
+    stop()
+    timer.mockRestore()
+    globalThis.WebSocket = Real
+  }
+  return waits
+}
+
+describe("the live socket's next try", () => {
+  test.each([4401, 4403])("waits longer after each %i, to a minute", async (code) => {
+    expect(await waitsAfter(Array.from({ length: 7 }, () => code))).toEqual([
+      2_000, 4_000, 8_000, 16_000, 32_000, 60_000, 60_000,
+    ])
+  })
+
+  test("comes 2s after a connection drops, each time", async () => {
+    expect(await waitsAfter([1006, 1005, 1006])).toEqual([2_000, 2_000, 2_000])
   })
 })

@@ -31,6 +31,7 @@ import { hub } from "@/lib/relay/hub"
 import { BOT_GETS } from "@/lib/relay/protocol"
 import { upgradeWebSocket } from "@/lib/server"
 import { type YardVariables, yardCaller } from "@/lib/yard/caller"
+import { followSession } from "@/lib/yard/session"
 import { join, publish } from "@/lib/yard/socket"
 import * as store from "@/lib/yard/store"
 import { relayRouter } from "@/routers/relay"
@@ -632,10 +633,11 @@ export const yardRouter = new Hono<{ Variables: YardVariables }>()
       if (!token) throw new ApiError(401, "UNAUTHORIZED", "Unauthorized")
       // The plugin's verify answers the session it consumed the token for; its declared type is a bare Response.
       const signed = (await auth.api.verifyOneTimeToken({ body: { token } }).catch(() => null)) as {
+        session: { id: string }
         user?: { banned?: boolean | null; id: string; login?: string | null; role?: string | null }
       } | null
       const user = signed?.user
-      if (!user?.login || !reachesConsole(user, "member"))
+      if (!signed || !user?.login || !reachesConsole(user, "member"))
         throw new ApiError(401, "UNAUTHORIZED", "Unauthorized")
       c.set("caller", {
         device: WEB_DEVICE,
@@ -644,16 +646,23 @@ export const yardRouter = new Hono<{ Variables: YardVariables }>()
         owner: reachesConsole(user, "owner"),
         via: "web",
       })
+      c.set("sessionId", signed.session.id)
       return next()
     },
     upgradeWebSocket((c) => {
       const id = c.get("caller").id
-      // join's own close, kept from onOpen, since onClose's context is a new object
+      const sessionId = c.get("sessionId")
+      // join's own close and followSession's, kept from onOpen, since onClose's context is a new object
       let leave = () => {}
+      let unfollow = () => {}
       return {
-        onClose: () => leave(),
+        onClose: () => {
+          leave()
+          unfollow()
+        },
         onOpen: (_, socket) => {
           leave = join(id, socket)
+          unfollow = followSession(sessionId, () => socket.close())
         },
       }
     }),

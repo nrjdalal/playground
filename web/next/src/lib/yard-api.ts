@@ -182,6 +182,7 @@ export function useYardSocket() {
         if (!response.ok) return again()
         const { token } = (await response.json()) as { token: string }
         if (stopped) return
+        const failed = tries
         socket = new WebSocket(socketUrl(env, token))
         socket.onopen = () => {
           tries = 0
@@ -199,7 +200,11 @@ export function useYardSocket() {
           }
           void client.invalidateQueries({ queryKey: CHANNELS_KEY })
         }
-        socket.onclose = again
+        socket.onclose = ({ code }) => {
+          // a socket the API refuses opens before it closes, so its open is no success
+          if (code === 4401 || code === 4403) tries = failed
+          again()
+        }
       } catch {
         again()
       }

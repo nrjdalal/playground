@@ -8,7 +8,8 @@ import { ApiError } from "@/lib/error"
 import { type Caller, tokenOwner } from "@/lib/yard/store"
 import { requireTrustedOrigin } from "@/middlewares/dashboard"
 
-export type YardVariables = { caller: Caller }
+// sessionId is set on the socket's route alone.
+export type YardVariables = { caller: Caller; sessionId?: string }
 
 type Signed = { banned?: boolean | null; id: string; login?: string | null; role?: string | null }
 
