@@ -26,8 +26,10 @@ import {
 
 import {
   sweep as autoEndSweep,
+  faulted,
   type Line,
   liveDeps,
+  notEnded,
 } from "../../../../scripts/ops/optimizer/auto_end"
 import { liveInput } from "../../../../scripts/ops/optimizer/idle_sessions"
 import STATUSES from "../../../../scripts/roster-statuses.json"
@@ -80,7 +82,14 @@ export type Context = {
   send: Send
 }
 
-export type Beat = { cron: string; name: string; run: (ctx: Context) => Promise<void>; to: string }
+export type Beat = {
+  // run as cli.ts --once in a process of its own, for a beat whose synchronous reads would stop every other beat
+  child?: true
+  cron: string
+  name: string
+  run: (ctx: Context) => Promise<void>
+  to: string
+}
 
 const fieldOf = (field: string, min: number, max: number): Set<number> | null => {
   const values = new Set<number>()
@@ -738,7 +747,7 @@ const liveEnds = async (now: Date): Promise<Line[]> => {
   return autoEndSweep(input, liveDeps(input.projectsDir ?? ""))
 }
 
-// Ends each worker, reviewer and tester whose work is done (auto_end.ts), one line for each to its lead, or to an idle reviewer's live worker; a session it could not end is told once until its line changes.
+// Ends each worker, reviewer and tester whose work is done (auto_end.ts), one line for each to its lead, or to an idle checker's live worker, told once until it changes; a session it could not end is told twice for one reason, then once as a fault.
 export const autoEnd =
   (ends: (now: Date) => Promise<Line[]> = liveEnds) =>
   async (ctx: Context) => {
@@ -751,9 +760,14 @@ export const autoEnd =
       ),
     )
     const said = await ends(ctx.now)
-    for (const line of said) if (!told.has(line.text)) await ctx.send(line.to, line.text)
+    const counts = join(ctx.ops, "tick", "auto-end-not-ended.json")
+    for (const line of await faulted(said, counts, ctx.now.getTime() / 1000))
+      if (!told.has(line.text)) await ctx.send(line.to, line.text)
     await mkdir(join(ctx.ops, "tick"), { recursive: true })
-    await Bun.write(toldPath, said.map((line) => `${line.text}\n`).join(""))
+    await Bun.write(
+      toldPath,
+      said.flatMap((line) => (notEnded(line) ? [] : [`${line.text}\n`])).join(""),
+    )
   }
 
 // One GLM credits line in ops/log/glm-credits.log: ops-zai-usage's file while its beat is ok within 15 minutes, else the endpoint read once.
@@ -1477,6 +1491,7 @@ export const BEATS: Beat[] = [
   { cron: "7 */2 * * *", name: "optimizer-tick", run: words("optimizer tick"), to: "optimizer" },
   { cron: "13 21 * * *", name: "optimizer-daily", run: words("optimizer daily"), to: "optimizer" },
   {
+    child: true,
     cron: "0 3 * * *",
     name: "nightly-clean",
     run: nightlyClean(),
@@ -1588,6 +1603,9 @@ const missedOf = (b: Beat, state: Runner, now: Date): Date | null => {
 }
 
 export type Unsent = { text: string; to: string }
+// The line --once --relay prints a child's lines on, for the job to send
+export const CHILD_LINES = "ops-tick: lines "
+type ChildLine = Unsent & { again?: boolean }
 
 // The beat's context with a send that never throws: a failed send is named in failed and reads false, so the beat goes on and nothing it marks as told is lost, and is kept in unsent for the beat's next run unless the beat finds it again itself (again), so a line whose words change each run goes out once, as it reads then; each line is tried once a run, so a line still failing stays one copy in unsent.
 export const guard = (ctx: Context, failed: string[], unsent: Unsent[] = []): Context => {
@@ -1630,7 +1648,50 @@ const beatHold = (b: Beat, ctx: Context, state: Runner, minute: string): boolean
   return true
 }
 
-// Starts every beat due this minute, and each daily beat whose minute passed unseen (missedOf), each on its own so a slow one holds no other; a beat whose hold-until file stands is skipped this minute, not put off; a beat that throws or fails a send is kept by name until it next runs clean.
+const CHILD_MS = 6 * 3_600_000
+
+// A child beat's run: cli.ts --once --relay in its own process, its lines sent here as any beat's, past the seat check and kept when a send fails.
+const runChild = async (name: string, ctx: Context) => {
+  const ran = await ctx.run(
+    [process.execPath, join(import.meta.dir, "cli.ts"), "--once", name, "--relay"],
+    CHILD_MS,
+  )
+  const said = ran.out.split("\n")
+  const lines = said.find((l) => l.startsWith(CHILD_LINES))
+  if (lines)
+    for (const line of JSON.parse(lines.slice(CHILD_LINES.length)) as ChildLine[])
+      await ctx.send(line.to, line.text, line.again)
+  if (ran.code === 0) return
+  const why = said.findLast((l) => l.startsWith(`ops-tick: ${name} `))
+  throw new Error(
+    why?.slice(`ops-tick: ${name} `.length) ??
+      `the child exited ${ran.code} with no reason, as one stopped at its ${CHILD_MS / 3_600_000} hour limit does`,
+  )
+}
+
+// One beat run by hand, or for the job that started it (relay), which sends the lines this prints instead: the lines to print and the exit code, a throw named as any failure is.
+export const once = async (b: Beat, ctx: Context, relay = false) => {
+  const failed: string[] = []
+  const lines: ChildLine[] = []
+  const send: Context["send"] = async (to, text, again) => {
+    lines.push({ again, text, to })
+    return true
+  }
+  try {
+    await b.run(guard(relay ? { ...ctx, send } : ctx, failed))
+  } catch (err) {
+    failed.push(err instanceof Error ? err.message : String(err))
+  }
+  return {
+    code: failed.length ? 1 : 0,
+    said: [
+      ...(lines.length ? [`${CHILD_LINES}${JSON.stringify(lines)}`] : []),
+      `ops-tick: ${b.name} ${failed.length ? failed.join("; ").replace(/\s+/g, " ") : "ran"}`,
+    ],
+  }
+}
+
+// Starts every beat due this minute, and each daily beat whose minute passed unseen (missedOf), each on its own so a slow one holds no other, a child beat in a process of its own so its synchronous reads hold none either; a beat whose hold-until file stands is skipped this minute, not put off; a beat that throws or fails a send is kept by name until it next runs clean.
 export function cycle(ctx: Context, state: Runner, beats: Beat[] = BEATS): Promise<void>[] {
   const minute = minuteOf(ctx.now)
   let keeps = false
@@ -1668,7 +1729,7 @@ export function cycle(ctx: Context, state: Runner, beats: Beat[] = BEATS): Promi
     const guarded = guard(seated(ctx), failed, unsent)
     try {
       for (const line of state.unsent.get(b.name) ?? []) await guarded.send(line.to, line.text)
-      await b.run(guarded)
+      await (b.child ? runChild(b.name, guarded) : b.run(guarded))
       if (failed.length) state.failures.set(b.name, failed.join("; "))
       else state.failures.delete(b.name)
     } catch (err) {
