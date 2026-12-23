@@ -35,8 +35,9 @@ When the 24 hours would end inside quiet hours, the line goes in the last minute
 ## What you can send
 
 A photo, voice note, video or document you send is kept on this Mac in `<data>/wa/media/`, mode 600, and its path goes to the dispatcher with its caption, a document's name, or a voice note's or video's words; it stays out of the attachments folder.
+One that ops-wa cannot download within 5 minutes, or cannot keep, reaches the dispatcher as not saved, by its kind alone, so it can ask you to send it again.
 A sticker reaches the dispatcher by its kind; a location, a contact and a quoted reply as text, the reply with the words it quotes; an edit, a delete and your reaction on a reply as such, naming the message, and a delete or a reaction asks no reply.
-Voice notes and videos are read as text on this machine by whisper.cpp: `brew install whisper-cpp ffmpeg` (on Linux, build [whisper.cpp](https://github.com/ggml-org/whisper.cpp) and install your distro's `ffmpeg`), then put a ggml model at `<data>/wa/whisper-model.bin` (`playground doctor` lists `whisper-cli` as optional).
+Voice notes and videos are read as text on this machine by whisper.cpp: `brew install whisper-cpp ffmpeg` (on Linux, build [whisper.cpp](https://github.com/ggml-org/whisper.cpp) and install your distro's `ffmpeg`), then put a ggml model at `<data>/wa/whisper-model.bin` (`playground doctor` lists `whisper-cli` as optional); whisper.cpp finds each note's language itself, which takes a multilingual model, one with no `.en` in its name.
 Without them a voice note or video reaches the dispatcher as not transcribed, with its path.
 A message you send while ops-wa restarts or has lost its connection reaches the dispatcher once ops-wa is back, marked late with the time you sent it; it answers no question, card or draft, so answer again when one still waits.
 

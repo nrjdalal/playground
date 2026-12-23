@@ -623,7 +623,7 @@ async function fromAlert(io: Io & Mode, alert: string, m: Incoming) {
   if (!said?.about) await seen(io, m, "alert", at)
 }
 
-// A photo, voice note, video or document kept in the media folder, and what the dispatcher hears of it: the path, a caption, a document's name, and a voice note's or video's words through the same transcriber, or that it was not transcribed; undefined for any other kind, or when it could not be kept.
+// A photo, voice note, video or document kept in the media folder, and what the dispatcher hears of it: the path, a caption, a document's name, and a voice note's or video's words through the same transcriber, or that it was not transcribed; one that could not be downloaded or kept is named by its kind alone, never its words; undefined for any other kind.
 async function saved(io: Io & Mode, m: Incoming, message: Record<string, unknown>, at: number) {
   const key = [
     "imageMessage",
@@ -650,7 +650,7 @@ async function saved(io: Io & Mode, m: Incoming, message: Record<string, unknown
     )
   } catch (error) {
     io.log(`ops-wa: ${MEDIA[key]} was not kept: ${(error as Error).message}`)
-    return undefined
+    return `holds ${MEDIA[key]}, which ops-wa could not save: ask the owner to send it again.`
   }
   const caption = str(part.caption) ? `, with the words: ${part.caption}` : ""
   const answers = answering(quoteOf(part as Part))
