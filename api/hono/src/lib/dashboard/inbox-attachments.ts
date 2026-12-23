@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { realpath, stat } from "node:fs/promises"
 import { basename, extname, isAbsolute, sep } from "node:path"
 
@@ -122,6 +123,7 @@ export async function keepAttachments(
       kind,
       ...(source.label && { label: source.label }),
       name,
+      sha256: createHash("sha256").update(bytes).digest("hex"),
     })
   }
   return { input: { ...(input as object), preview: { ...preview, attachments } }, ok: true }

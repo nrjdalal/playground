@@ -11,8 +11,8 @@ or PLAYGROUND_MERGE_QUEUE).
   forecast     merge each open PR, gated or not, drafts too, in merge-queue order onto canary
                and each PR ahead of it, and print each predicted conflict with its files and
                the PR it comes from; writes nothing
-  ready        merge-on-ready: the first PR, in queue order, whose every pr:merge gate passes
-               at its head merges at once through pr:merge. One merge a call
+  ready        merge-on-ready: each PR, in queue order, whose every pr:merge gate passes at its
+               head merges at once through pr:merge, until the list or the call's time budget ends
 
 Options
   --json          print the result as JSON

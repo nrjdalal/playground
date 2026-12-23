@@ -150,6 +150,13 @@ describe("the dashboard routes", () => {
     expect((await post(path, { origin: trusted() }, body, from("127.0.0.1"))).status).toBe(401)
   })
 
+  test("Update now is a write: it needs the dashboard's origin, a loopback connection and a session, in that order", async () => {
+    const path = "/update-now"
+    expect((await post(path, {}, {}, from("127.0.0.1"))).status).toBe(403)
+    expect((await post(path, { origin: trusted() }, {}, from("192.168.1.20"))).status).toBe(403)
+    expect((await post(path, { origin: trusted() }, {}, from("127.0.0.1"))).status).toBe(401)
+  })
+
   test("a write from the dashboard's origin over loopback still needs a session", async () => {
     const body = { text: "hi", to: "dispatcher" }
     for (const address of ["127.0.0.1", "::1"]) {
@@ -365,10 +372,12 @@ describe("sendMessage", () => {
       sendMessage({ text: "hi", to }, actor, send, undefined, undefined, undefined, undefined, seat)
     expect(await message("errands")).toEqual({ at: "2026-11-03T21:00:00.000Z", sessionId: "s-a" })
     expect(sent).toEqual([expect.objectContaining({ actor, text: "hi", to: "errands" })])
-    expect(await message("builder").catch((error: unknown) => error)).toMatchObject({
-      code: "FORBIDDEN",
-      status: 403,
-    })
+    for (const to of ["builder", "ops"]) {
+      expect(await message(to).catch((error: unknown) => error)).toMatchObject({
+        code: "FORBIDDEN",
+        status: 403,
+      })
+    }
     const none = await sendMessage(
       { text: "hi", to: "errands" },
       actor,
@@ -1386,7 +1395,14 @@ describe("the paste report route (PG-1015)", () => {
   })
 })
 
-describe("a composer message refuses the agent sign-in off a fixture stack", () => {
+describe("a send into a session refuses the agent sign-in off a fixture stack", () => {
+  test("POST /update-now, which types into a session too, carries refuseAgentOffFixture", () => {
+    const handlers = dashboardRouter.routes
+      .filter((r) => r.method === "POST" && r.path === "/update-now")
+      .map((r) => r.handler)
+    expect(handlers).toContain(refuseAgentOffFixture)
+  })
+
   test("POST /messages carries refuseAgentOffFixture", () => {
     const handlers = dashboardRouter.routes
       .filter((r) => r.method === "POST" && r.path === "/messages")

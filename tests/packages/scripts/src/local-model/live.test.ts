@@ -3,8 +3,18 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { peerEnvPath, readModelMetrics } from "../../../../../packages/scripts/src/local-model/live"
-import { statePath, thisMachine } from "../../../../../packages/scripts/src/local-model/state"
+import {
+  machineFor,
+  peerEnvPath,
+  readModelMetrics,
+} from "../../../../../packages/scripts/src/local-model/live"
+import { recordServer } from "../../../../../packages/scripts/src/local-model/model"
+import {
+  modelServers,
+  statePath,
+  thisMachine,
+  writeMachineState,
+} from "../../../../../packages/scripts/src/local-model/state"
 
 describe("the .env that names the peers (PG-2543)", () => {
   test("is the Dashboard's checkout's, where PLAYGROUND_PEERS lives, though the running checkout has none", () => {
@@ -21,6 +31,28 @@ describe("the .env that names the peers (PG-2543)", () => {
         throw new Error("policy.json does not parse")
       }),
     ).toBe(join(main, ".env"))
+  })
+})
+
+describe("the machine model use goes to with no --machine (PG-4297)", () => {
+  const keeps = (hereModel = "", peerModel = "") => ({ hereModel, peerModel })
+  test("a name kept or recorded here is this machine's, and the peer keeps its own", async () => {
+    const data = mkdtempSync(join(tmpdir(), "local-model-live-"))
+    await recordServer("qwen36", 8001, 2, { data, machine: thisMachine(), now: () => new Date() })
+    expect(await machineFor(data, "qwen36", keeps())).toBe(thisMachine())
+    expect(await machineFor(data, "qwen36", keeps("", "qwen36"))).toBe("")
+    expect(await machineFor(data, "k-model", keeps("k-model"))).toBe(thisMachine())
+    expect(await machineFor(data, "k-model", keeps())).toBe("")
+    // a restart that worked fills the recorded row's container in, and the name stays this machine's
+    const row = (await modelServers(data, thisMachine())).qwen36!
+    await writeMachineState(data, thisMachine(), {
+      servers: { qwen36: { ...row, container: "local-vllm-qwen36" } },
+    })
+    expect(await machineFor(data, "qwen36", keeps())).toBe(thisMachine())
+    expect(await machineFor(data, "qwen36", keeps("qwen36", "qwen36"))).toBe(thisMachine())
+    // a swap or the idle stop drops the row with the container, and the name is the peer's again
+    await writeMachineState(data, thisMachine(), { servers: {} })
+    expect(await machineFor(data, "qwen36", keeps())).toBe("")
   })
 })
 
