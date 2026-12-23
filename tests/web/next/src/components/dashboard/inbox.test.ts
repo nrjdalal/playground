@@ -881,6 +881,11 @@ describe("a picked time never opens a row nothing closes", () => {
     expect(picker).toContain("Cancel")
   })
 
+  test("Schedule reads the owner's zone through useOwnerZone, with no query of the Inbox's own", () => {
+    expect(schedule).toContain("const zone = useOwnerZone()")
+    expect(source).not.toContain('clock.ownerZone"')
+  })
+
   test("Schedule takes the picking state through setPicking alone, and renders the menu directly", () => {
     expect(schedule).toContain("setPicking: (picking: boolean) => void")
     expect(schedule).not.toContain("<>")
@@ -2025,6 +2030,63 @@ describe("the Inbox before its first read lands", () => {
     expect(html.indexOf('data-slot="spinner"')).toBeGreaterThan(html.indexOf('role="tablist"'))
     expect(html).not.toContain('data-slot="tabs-content"')
     expect(html).not.toContain("absolute inset-0")
+  })
+})
+
+// A failed read drew its error in place of the list, so each card came back new, with no word of why its answer was refused.
+describe("the Inbox when a read fails", () => {
+  type Reads = Client & {
+    fetchQuery: (options: unknown) => Promise<unknown>
+    getQueryState: (key: unknown) => { data: unknown; error: Error | null }
+  }
+  const NOTE = "Could not refresh. This is the last list that loaded."
+  const read = (client: Reads, queryFn: () => Promise<unknown>) =>
+    client.fetchQuery({ queryFn, queryKey: INBOX_QUERY_KEY, retry: false }).catch(() => undefined)
+  const list = { archived: [], items: [decision], quiet: [], snoozed: [] }
+  const good = async () => list
+  const failed = async () => {
+    throw new Error("the API is away")
+  }
+  const page = (client: Reads) =>
+    renderToStaticMarkup(
+      createElement(
+        QueryClientProvider,
+        { client },
+        createElement(
+          DashboardContext,
+          { value: { allowed: true, workers: [] } as unknown as DashboardContext },
+          createElement(Inbox, { viewing: true }),
+        ),
+      ),
+    )
+
+  test("after a good one, every card stays where it was under one note, which goes at the next good read", async () => {
+    const client = new QueryClient() as Reads
+    await read(client, good)
+    const before = page(client)
+    expect(before).toContain(decision.title)
+    expect(before).not.toContain(NOTE)
+    await read(client, failed)
+    expect(client.getQueryState(INBOX_QUERY_KEY).error?.message).toBe("the API is away")
+    const during = page(client)
+    expect(during.split(NOTE)).toHaveLength(2)
+    expect(during).not.toContain("the API is away")
+    // the same markup, the note aside; that a card keeps what it holds shows in a browser alone, since a new card can draw the same
+    expect(during.replace(new RegExp(`<p[^>]*>${NOTE}</p>`), "")).toBe(before)
+    await read(client, good)
+    expect(page(client)).toBe(before)
+  })
+
+  test("with no good one yet, shows the error alone", async () => {
+    // a page that mounts on a failed read reads again at once and shows its first load, so this one holds that read back
+    const client = new (QueryClient as unknown as new (options: object) => Reads)({
+      defaultOptions: { queries: { retryOnMount: false } },
+    })
+    await read(client, failed)
+    const html = page(client)
+    expect(html).toContain("the API is away")
+    expect(html).not.toContain(NOTE)
+    expect(html).not.toContain('role="tablist"')
   })
 })
 

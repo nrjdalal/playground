@@ -17,7 +17,7 @@ describe("a backend pin", () => {
   })
 
   test("#3894 reads a local pin that names its port, spawn.sh's --server, as Claude Code on local on that port", () => {
-    expect(readPin("claude-code local 18001\n") as unknown).toEqual({
+    expect(readPin("claude-code local 18001\n")).toEqual({
       backend: "local",
       harness: "claude-code",
       port: 18001,

@@ -3,8 +3,8 @@ import { Hono } from "hono"
 import { describeRoute, resolver } from "hono-openapi"
 import { z } from "zod"
 
-import { authErrorResponses } from "@/lib/error"
-import { authMiddleware } from "@/middlewares"
+import { authErrorResponses, forbiddenErrorResponses } from "@/lib/error"
+import { authMiddleware, requireConsoleRole } from "@/middlewares"
 import { adminRouter } from "@/routers/admin"
 
 const sessionSchema = z.object({
@@ -58,8 +58,10 @@ const { data, error } = await unwrap(apiClient.v1.session.$get())`,
           },
         },
         ...authErrorResponses,
+        ...forbiddenErrorResponses,
       },
     }),
+    requireConsoleRole("user"),
     (c) => {
       // Named field by field rather than handed the session straight out: that object also carries the active organization, the active team and impersonatedBy, none of which this route documents, and its own key order is the row's rather than the one declared above.
       const session = c.get("session")
@@ -102,8 +104,10 @@ const { data, error } = await unwrap(apiClient.v1.user.$get())`,
           },
         },
         ...authErrorResponses,
+        ...forbiddenErrorResponses,
       },
     }),
+    requireConsoleRole("user"),
     (c) => {
       // Same reason as the session above: the object carries the console's own columns, which this route does not document.
       const user = c.get("user")

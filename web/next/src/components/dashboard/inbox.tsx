@@ -81,7 +81,7 @@ import {
   RiZzzLine,
   type RemixiconComponentType,
 } from "@remixicon/react"
-import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { useQueryClient } from "@tanstack/react-query"
 import { cn } from "cn"
 import {
   type ComponentProps,
@@ -101,6 +101,7 @@ import { AcceptChange } from "@/components/dashboard/accept-change"
 import { COMPOSER_ID } from "@/components/dashboard/composer"
 import { countLabel } from "@/components/dashboard/count-badge"
 import { useDashboard } from "@/components/dashboard/dashboard"
+import { LastReadLine } from "@/components/dashboard/last-read-line"
 import { PreviewPane } from "@/components/dashboard/preview-pane"
 import { ReadOnlyLine } from "@/components/dashboard/read-only-line"
 import { Attachments } from "@/components/dashboard/viewer/thumbnails"
@@ -152,11 +153,11 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/ui/toast"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { useOwnerZone } from "@/hooks/use-owner-zone"
 import { useYardWrites } from "@/hooks/use-yard-writes"
 import { approveOff, CHANGE_QUERY_KEY, useAcceptChanges } from "@/lib/accept-change"
 import { ACCOUNTS_QUERY_KEY } from "@/lib/accounts"
 import { agentLabel, roleLabel } from "@/lib/agent-label"
-import { apiClient, unwrap } from "@/lib/api/client"
 import { EMPTY_PICKS, readPicks, savePicks } from "@/lib/ask-picks"
 import { HOLDS_RELOAD } from "@/lib/build-reload"
 import { copyToClipboard } from "@/lib/clipboard"
@@ -1089,15 +1090,6 @@ function Reopen({ open, setOpen }: { open: boolean; setOpen: (open: boolean) => 
 }
 
 // Later (put an ask away until a time, and it asks again then, which is not a schedule), an icon beside Reply: the fixed times, each with its day and time, or Pick a time, whose row the card draws as its own footer line, since this right group never wraps; the item leaves the list and the count until then.
-// The owner's zone, the clock.ownerZone setting, which Schedule's fixed times read in.
-const readOwnerZone = async (): Promise<string> => {
-  const { data, error } = await unwrap(
-    apiClient.v1.settings[":key"].$get({ param: { key: "clock.ownerZone" }, query: {} }),
-  )
-  if (error) throw new Error(error.message)
-  return String(data.value)
-}
-
 function Schedule({
   busy,
   held,
@@ -1111,13 +1103,7 @@ function Schedule({
   onSchedule: (at: string) => void
   setPicking: (picking: boolean) => void
 }) {
-  const { data, isError } = useQuery({
-    queryKey: ["setting", "clock.ownerZone"],
-    queryFn: readOwnerZone,
-    retry: false,
-  })
-  // a refused read (no extensions login yet, as on a fixture stack) reads in UTC, the setting's default
-  const zone = isError ? "UTC" : data
+  const zone = useOwnerZone()
   return (
     <DropdownMenu>
       <Hint content={held ?? "Later: put it away until a time, then it asks again"}>
@@ -2661,7 +2647,7 @@ function InboxLoading() {
 // Playground's Inbox: tabs for the list, In progress and Planned, and More for Later, Archive, Done and Preview; the list's cards keep their places while he looks, what arrived since waiting behind a pill until he takes it.
 export function Inbox({ viewing }: { viewing: boolean }) {
   const { allowed } = useDashboard()
-  const { data, error, isPending } = useInbox(allowed)
+  const { data, error } = useInbox(allowed)
   const queryClient = useQueryClient()
   const now = useNow()
   const writes = useYardWrites()
@@ -2769,8 +2755,9 @@ export function Inbox({ viewing }: { viewing: boolean }) {
     return true
   })
   const reply = useTypedReply()
-  if (isPending) return <InboxLoading />
-  if (error) return <p className="text-destructive text-sm">{error.message}</p>
+  // a failed read keeps the list and its cards on the page, so the error stands alone only while no read has landed
+  if (!data)
+    return error ? <p className="text-destructive text-sm">{error.message}</p> : <InboxLoading />
   const summary = inboxSummary(shown)
   // what Mark all as read marks: every unread update, ask and draft on screen, each staying in the list as it is until done
   const toRead = unreadIds(rows)
@@ -2863,6 +2850,12 @@ export function Inbox({ viewing }: { viewing: boolean }) {
             tab={tab}
           />
           {bulkError && <p className="text-destructive pt-4 text-xs">{bulkError}</p>}
+          {/* no height of its own, its line in the pt-8 each panel keeps above its cards, so none moves as it comes and goes; Preview shows no list */}
+          <div role="status" className="relative h-0">
+            {error && tab !== "preview" && (
+              <LastReadLine className="absolute inset-x-0 top-2 truncate" />
+            )}
+          </div>
           {/* every panel stays mounted while another shows, so a card keeps what it holds: a draft typed, a picked option, a half-set Later, a reopened card */}
           <TabsContent value="inbox" keepMounted className={SHELF_PANEL}>
             <span className="sr-only">{summary ?? "All caught up"}</span>

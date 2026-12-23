@@ -20,7 +20,7 @@ const post = async (link: string, host: string): Promise<string | null> => {
     preview: {
       link,
       outcome: "finding",
-      text: `This Mac reaches the Dashboard on ${host} through the tunnel job. Click the link above the title to open it; it opens while the job runs.`,
+      text: `This ${process.platform === "darwin" ? "Mac" : "computer"} reaches the Dashboard on ${host} through the tunnel job. Click the link above the title to open it; it opens while the job runs.`,
     },
     title: `Open the Dashboard on ${host}`,
   }
