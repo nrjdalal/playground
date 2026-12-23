@@ -33,7 +33,7 @@ try {
     authPackage,
   )
   generated = await capture(
-    ["bunx", "oxfmt", "--stdin-filepath", target],
+    ["bun", "fmt", "--no-script", "--stdin-filepath", target],
     authPackage,
     await Bun.file(scratch).text(),
   )

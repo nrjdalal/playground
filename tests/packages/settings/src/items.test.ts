@@ -685,6 +685,23 @@ describe("what an accept changes, read for its card", () => {
     commit("take the entry out")
   })
 
+  test("a git entry in either copy refuses the whole change, whatever its target", () => {
+    const why = "skill card-target holds a git repository, whose files a card cannot show"
+    const first = imported("card-target", { "SKILL.md": "a" })
+    const proposed = inFolder("proposed/skills/card-target/.git")
+    symlinkSync("no-such-target", proposed)
+    expect(change(first.item, first.rev)).toBe(why)
+    rmSync(proposed)
+    expect(change(first.item, first.rev)).toMatchObject([{ name: "SKILL.md" }])
+    judgeItem(scratch, first.item, first.rev, { kind: "accept" }, OWNER)
+    const second = imported("card-target", { "SKILL.md": "b" })
+    const accepted = inFolder("skills/card-target/.git")
+    symlinkSync("no-such-target", accepted)
+    expect(change(second.item, second.rev)).toBe(why)
+    rmSync(accepted)
+    expect(change(second.item, second.rev)).toMatchObject([{ name: "SKILL.md" }])
+  })
+
   test("its base names the accepted copy it was read against, and moves with that copy alone", () => {
     const item = { key: "card-base", kind: "doc" as const, scope: ME }
     const base = (rev: string) => {

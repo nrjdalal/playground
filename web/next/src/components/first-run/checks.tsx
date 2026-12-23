@@ -186,20 +186,20 @@ export function ChecksCard({
   recheck: () => void
   signedIn: boolean
 }) {
-  if (read.done && !footer) return <CheckedLine />
+  if (read.done && !footer) return <CheckedLine computer={read.computer} />
   return (
     <Card className="w-full max-w-2xl text-left">
       <CardHeader>
         <CardTitle>
-          <h2>Let&apos;s check this Mac</h2>
+          <h2>Let&apos;s check this {read.computer}</h2>
         </CardTitle>
         <CardDescription>
-          {`${site.name} needs these on this Mac. Each one missing that ${site.name} can set up has a button that does it for you.`}
+          {`${site.name} needs these on this ${read.computer}. Each one missing that ${site.name} can set up has a button that does it for you.`}
         </CardDescription>
       </CardHeader>
       <CardContent aria-live="polite" className="grid gap-4">
         {read.done ? (
-          <CheckedLine />
+          <CheckedLine computer={read.computer} />
         ) : (
           <ul aria-label="Checks" className="grid gap-3">
             {read.checks.map((check) => (
@@ -222,13 +222,13 @@ export function ChecksCard({
 }
 
 // The checks once the done mark is written: one ✓ line.
-export function CheckedLine() {
+export function CheckedLine({ computer }: { computer: ChecksRead["computer"] }) {
   return (
     <p className="text-muted-foreground flex w-full max-w-2xl gap-3 text-left text-sm">
       <span aria-hidden="true" className="w-4 font-mono">
         ✓
       </span>
-      This Mac has everything {site.name} needs.
+      This {computer} has everything {site.name} needs.
     </p>
   )
 }

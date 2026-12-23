@@ -266,7 +266,7 @@ describe("playground accounts", () => {
 
   test("remove takes an email or a label, and drops the row and its Keychain item", async () => {
     expect((await run(["remove", "spare"])).out).toBe(
-      "- glm spare: its row removed, and its secret from the Keychain",
+      `- glm spare: its row removed, and its secret from ${process.platform === "darwin" ? "the Keychain" : "the secret store"}`,
     )
     expect((await run(["remove", "nobody"])).code).toBe(1)
     expect((await run(["remove", "one@example.test"])).code).toBe(0)

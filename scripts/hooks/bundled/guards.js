@@ -11334,7 +11334,7 @@ var JOBS = {
   }),
   "ops-tunnel": terminal("ops-tunnel", `${bunJob("ops-tunnel")} --data {data}`, {
     config: { host: "", port: 1355 },
-    description: "Holds an ssh tunnel from this Mac's loopback to the Dashboard on the machine config.host names, and posts its link to the Inbox.",
+    description: `Holds an ssh tunnel from this ${process.platform === "darwin" ? "Mac" : "computer"}'s loopback to the Dashboard on the machine config.host names, and posts its link to the Inbox.`,
     schedule: { always: true }
   }),
   "ops-unstick": terminal("ops-unstick", "python3 -I {checkout}/scripts/ops/unstick/run.py", {
@@ -11457,10 +11457,13 @@ var GLM_MODEL = "glm";
 var LOCAL_MODEL = "local";
 var readPin = (text) => {
   const words = text.trim().split(/\s+/);
-  const port = words.length === 3 && words[1] === "local" && /^\d+$/.test(words[2]) ? Number(words.pop()) : undefined;
-  const [harnessId, backend] = words.length === 1 ? ["claude-code", words[0]] : words;
-  if (words.length > 2)
-    return null;
+  const [harnessId, backend, last] = words.length === 1 ? ["claude-code", words[0]] : words;
+  let port;
+  if (last !== undefined) {
+    if (words.length > 3 || backend !== "local" || !/^\d+$/.test(last))
+      return null;
+    port = Number(last);
+  }
   const harness = HARNESSES.find((h) => h.id === harnessId);
   const found = harness?.backends.find((b) => b === backend);
   return harness && found ? { backend: found, harness: harness.id, ...port !== undefined && { port } } : null;
@@ -16317,6 +16320,8 @@ import { basename as basename6, dirname as dirname6, isAbsolute as isAbsolute6, 
 
 // packages/scripts/src/local-model/state.ts
 var PORTS = [8000, 8001];
+var TUNNEL_OFFSET = 1e4;
+var TUNNEL_PORTS = PORTS.map((port) => port + TUNNEL_OFFSET);
 
 // scripts/hooks/no-headless-login.ts
 import { basename as basename5, join as join15 } from "path";
@@ -16494,7 +16499,7 @@ async function onGlm(raw, environment = process.env) {
   if (/(?:^|\/\/|\.)api\.z\.ai(?:[:/]|$)/.test(base))
     return true;
   const local = /^https?:\/\/(?:127\.0\.0\.1|localhost):(\d+)(?:\/|$)/.exec(base)?.[1];
-  if (local && [...PORTS, ...PORTS.map((port) => port + 1e4)].includes(Number(local)))
+  if (local && [...PORTS, ...TUNNEL_PORTS].includes(Number(local)))
     return true;
   const id = sessionOf(raw);
   if (typeof id !== "string")
@@ -19640,7 +19645,7 @@ var SWITCHES2 = ["LEFTHOOK", "LEFTHOOK_BIN", "LEFTHOOK_CONFIG", "LEFTHOOK_EXCLUD
 var HOOKED = new Set(["commit", "merge", "pull", "push"]);
 var WITHOUT = "Run the same git call without the variable, so git runs its hooks.";
 var MODE = "a mode that exports every variable the line sets";
-var without = (skip) => skip === MODE ? "Run the same git call without the variable, and without turning that mode on, so git runs its hooks." : WITHOUT;
+var without = (skip) => skip === MODE ? "Run the same git call without the variable, and without turning that mode on, so git runs its hooks. If the call sets no such mode, write the path or the branch out in place of the variable. To write text that quotes these words, use the Write or Edit tool." : WITHOUT;
 var PLAIN3 = "it is not a plain git commit, and the hook reads the branch and origin before the line runs, so anything else on it could move either first; run it as a plain git commit";
 var plainGit = (words) => {
   if (words[0]?.value !== "git")
@@ -20909,8 +20914,9 @@ if (false) {}
 // scripts/hooks/no-raw-delete.ts
 import { realpathSync as realpathSync6 } from "fs";
 import { basename as basename11, dirname as dirname10, join as join23, resolve as resolve11, sep as sep4 } from "path";
-var INSTEAD4 = "Move it to the 7-day trash with playground rm <path> (a worktree: playground rm --worktree <path>), which takes up to 5,000 files or 2 GB; leave a bigger tree or a scratch folder in place for your lead's cleanup, and let bun install rebuild a node_modules in place. A plain rm of a file inside your own worktree or scratchpad, with no -r, still runs.";
-var OWN_PAD = "It sits in your own scratchpad folder, where playground rm <path> moves it whole to the 7-day trash up to 2 GB, with no file limit and its node_modules not counted: run it yourself, since your lead cannot move a live session's scratchpad. A plain rm of a file inside your own worktree or scratchpad, with no -r, still runs.";
+var INSTEAD4 = "Move it to the 7-day trash with playground rm <path> (a worktree: playground rm --worktree <path>), which takes up to 5,000 files or 2 GB; leave a bigger tree or a scratch folder in place for your lead's cleanup, and let bun install rebuild a node_modules in place. A plain rm of a file inside your own worktree or Claude Code's session scratchpad under /tmp/claude-<uid>/, with no -r, still runs.";
+var UNREAD2 = `${INSTEAD4} If the call deletes nothing, write the program's path out in place of the variable; for playground rm, put the path in double quotes.`;
+var OWN_PAD = "It sits in your own scratchpad folder, where playground rm <path> moves it whole to the 7-day trash up to 2 GB, with no file limit and its node_modules not counted: run it yourself, since your lead cannot move a live session's scratchpad. A plain rm of a file inside your own worktree or Claude Code's session scratchpad under /tmp/claude-<uid>/, with no -r, still runs.";
 var WORKTREE = "Remove a worktree with playground rm --worktree <path>, which moves it to the 7-day trash once no live session holds it (a clean worktree, detached at a commit canary already has, counts as held by none), it holds no uncommitted change and its work has landed on canary or on a branch origin still holds.";
 var refuse14 = (what, why = "a recursive delete is final, and one aimed wrong takes a whole tree", instead = INSTEAD4) => `no-raw-delete hook refuses ${what}: ${why}. ${instead}`;
 var shown3 = (word) => word.variable ? `$${word.variable}` : visible(word.value);
@@ -20934,6 +20940,7 @@ var DATA = new Set([
 ]);
 var isData = (name) => DATA.has(name) || /^python[\d.]*$/.test(name);
 var scriptStaysText = (cmd, args, browserOnly) => browserOnly.has(cmd) && browserEval(args);
+var EVAL_REASON = "the eval's inline script runs as JavaScript and deletes nothing; run it as agent-browser eval --stdin < <file>";
 var BROWSER_FLAGS = new Set(["--ignore-https-errors", "--json"]);
 var BROWSER_VALUES = new Set(["--args", "--session"]);
 var BROWSER_SELECTORS = new Set(["click", "dblclick", "fill", "focus", "hover", "scrollintoview"]);
@@ -21060,7 +21067,7 @@ function judgeRm(args, xargs, env, roots, { nested }) {
       return refuse14(`a recursive rm (${a.value})`, undefined, !nested && inPad(args, env, roots) ? OWN_PAD : INSTEAD4);
     const spread = marked(a.value) && (!nested || !a.quoted);
     if (spread || options && spellsRecursive(a.value) || option && hidden(a))
-      return refuse14(`an rm with a word the hook cannot read (${shown3(a)})`, "it may be -r or any path");
+      return refuse14(`an rm with a word the hook cannot read (${shown3(a)})`, "it may be -r or any path", UNREAD2);
     if (!option)
       targets.push(a);
   }
@@ -21071,7 +21078,7 @@ function judgeRm(args, xargs, env, roots, { nested }) {
     return !path || !inside(path, roots);
   });
   if (outside)
-    return refuse14(`an rm of ${visible(outside.value)}`, "it is outside your own worktree and scratchpad, where a plain rm runs");
+    return refuse14(`an rm of ${visible(outside.value)}`, "it is outside your own worktree and Claude Code's session scratchpad under /tmp/claude-<uid>/, where a plain rm runs; a file in the data folder's scratchpad/<name>/ goes to the trash with playground rm <path>");
 }
 function judgeGit3(args) {
   const { rest, sub } = gitCommand(args);
@@ -21128,7 +21135,7 @@ async function inspect16(raw, environment) {
       for (const [k, a] of args.entries()) {
         if (hidden(a)) {
           if (!isData(name) && args.slice(k).some((w) => spellsRecursive(w.value)))
-            return refuse14(`a program the hook cannot read (${shown3(a)}) given -r`, "it may be rm");
+            return refuse14(`a program the hook cannot read (${shown3(a)}) given -r`, "it may be rm", UNREAD2);
           continue;
         }
         const named = unversioned(program(a.value));
@@ -21146,7 +21153,7 @@ async function inspect16(raw, environment) {
         continue;
       const found = await line(text, at);
       if (found)
-        return found;
+        return name === "agent-browser" && args.some((w) => w.value === "eval") ? found.replace("it may be rm", () => EVAL_REASON).replace(UNREAD2, () => INSTEAD4) : found;
     }
   };
   const visit = visitAs(OWN);
@@ -21158,7 +21165,7 @@ async function inspect16(raw, environment) {
     const end = args.findIndex((a) => !a.value.startsWith("-") && !hidden(a));
     const lead = end < 0 ? args : args.slice(0, end);
     if (first && hidden(first) && (spellsRecursive(first.value) || args.some((a) => spellsRecursive(a.value)) || lead.some((a) => hidden(a) && !a.quoted)))
-      return refuse14(`a program the hook cannot read (${shown3(first)}) given -r`, "it may be rm");
+      return refuse14(`a program the hook cannot read (${shown3(first)}) given -r`, "it may be rm", UNREAD2);
     const slot = slotWords(parsed);
     if (slot)
       return examine({ ...cmd, words: slot }, at, visitAs(reach), false);
@@ -22001,6 +22008,56 @@ var GUARDED2 = [
     refuse: (what, fix = "") => `no-roster-write hook refuses ${what}: the unused-space approvals log changes only through playground rm --approve, run by the Ops lead or a dispatcher, so each line names who approved it and nightly-clean removes only what they approved.${fix} Approve with playground rm --approve <id> <path> [--peer <machine>] [--keep], and read it with cat, jq or grep.`
   }
 ];
+var ROSTER_READS = new Set(["--help", "holders", "who"]);
+var STDERR_KEPT = " roster.ts reports a refused write on stderr with exit 2, so keep stderr: drop the redirect that discards it, or send it to a file you read; only the reads who, holders and --help may discard it.";
+var discardsStderr = (redirects) => {
+  let out = false;
+  let err = false;
+  for (const { fd, op, target } of redirects) {
+    const to = target?.value;
+    const write = op === ">" || op === ">>" || op === ">|";
+    if (op === ">&" && (fd === "" || fd === "1") && to === "/dev/null")
+      out = err = true;
+    else if (write && to === "/dev/null") {
+      if (fd === "2")
+        err = true;
+      else if (fd === "&")
+        out = err = true;
+      else if (fd === "" || fd === "1")
+        out = true;
+    } else if (fd === "2" && op === ">&")
+      err = to === "-" ? true : to === "1" ? out : err;
+    else if (fd === "2" && write)
+      err = false;
+  }
+  return err;
+};
+var ROSTER_SCRIPT = /(?:^|\/)roster\.ts["']?$/;
+var INTERPRETERS3 = new Set(["bun", "node", "tsx"]);
+var OPTION_VALUES = new Set(["--cwd", "--filter", "-F", "--config", "-c"]);
+var INLINE = new Set(["-e", "-p", "--eval", "--print"]);
+var rosterRun = (cmd, parsed, at) => {
+  const slot = slotWords(parsed);
+  if (slot?.length)
+    return rosterRun(cmd, parse({ ...cmd, words: slot }), at);
+  const { args, name } = parsed;
+  const none = { ...args[0] ?? {}, value: "" };
+  if (ROSTER_SCRIPT.test(name))
+    return args[0] ?? none;
+  if (!INTERPRETERS3.has(program(name)))
+    return;
+  for (let k = 0;k < args.length; k++) {
+    const a = args[k];
+    if (INLINE.has(a.value))
+      return;
+    if (OPTION_VALUES.has(a.value))
+      k++;
+    else if (a.value.startsWith("-") || a.value === "run")
+      continue;
+    else
+      return ROSTER_SCRIPT.test(a.source ?? a.raw ?? a.value) || ROSTER_SCRIPT.test(sharpened(a, at).value) ? args[k + 1] ?? none : undefined;
+  }
+};
 var escape3 = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 var READERS4 = new Set([
   "[",
@@ -22457,6 +22514,9 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
     for (const r of cmd.redirects)
       if (r.target && r.op.includes(">") && writes(sharpened(r.target, at), at, true))
         return refuse(`a redirect onto ${shown4(r.target)}`, fix);
+    const subcommand = rosterRun(cmd, parsed, at);
+    if (base === "roster.json" && subcommand && !ROSTER_READS.has(subcommand.value) && discardsStderr(cmd.redirects))
+      return refuse("a roster.ts call that discards its stderr", STDERR_KEPT);
     if (!program(name))
       return;
     const tool = toolOf(name);
