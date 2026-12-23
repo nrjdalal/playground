@@ -111,7 +111,7 @@ const behind = async (identity: string[] = []) => {
     if (value) extGit(clone, ["config", key!, value])
   const other = join(scratch, `other-${n}`)
   Bun.spawnSync(["git", "clone", "-q", bares[`${ME}/playground-acme`]!, other])
-  Bun.write(join(other, "docs/other.md"), "from the other machine\n")
+  await Bun.write(join(other, "docs/other.md"), "from the other machine\n")
   for (const args of [
     ["add", "-A"],
     ["-c", "user.name=x", "-c", "user.email=x@example.test", "commit", "-qm", "other"],
