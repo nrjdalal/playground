@@ -73,7 +73,7 @@ describe("alerts-wait reads a peer line (PG-2444)", () => {
     expect(await waiting).toBe("[ops-peer] 2026-11-16T20:00:00Z probe-a: PR #1 merged")
   })
 
-  test("a line sent during a 10-minute drop prints once, after the drop, its at the sender's, by its relayedAt", async () => {
+  test("a line sent during a 10-minute drop prints once, oldest first, at any age, its at the sender's (PG-4218)", async () => {
     const outbox = join(dir, "drop")
     const file = join(outbox, PEER_QUEUE)
     await Bun.write(join(outbox, "alerts-wait", "probe-b"), JSON.stringify({ [PEER_QUEUE]: 0 }))
@@ -84,7 +84,10 @@ describe("alerts-wait reads a peer line (PG-2444)", () => {
     )
     const began = new Date("2026-11-16T20:00:05Z")
     expect(await alertsWait("probe-b", outbox, 5, began)).toBe(
-      "[ops-peer] (skipped 1 older alert, queued over 5 minutes before this wait began; the relay sends each) 2026-11-16T19:50:00Z probe-a: sent in the drop",
+      "[ops-peer] 2026-11-16T19:40:00Z probe-a: too old",
+    )
+    expect(await alertsWait("probe-b", outbox, 5, began)).toBe(
+      "[ops-peer] 2026-11-16T19:50:00Z probe-a: sent in the drop",
     )
     const next = alertsWait("probe-b", outbox, 5, began)
     appendFileSync(file, peer("after", "2026-11-16T20:00:06Z"))

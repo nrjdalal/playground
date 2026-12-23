@@ -193,4 +193,24 @@ describe("playground alerts-wait (PG-2184)", () => {
     const { drain } = await import("../../../../../packages/scripts/src/ops-outbox/drain")
     expect((await drain(outbox, new Set())).map((q) => q.text)).toEqual([])
   })
+
+  test("a playground send line 20 minutes older than the wait prints, oldest first, while a stuck alert of that age is skipped", async () => {
+    const outbox = join(dir, "send-old")
+    await Bun.write(join(outbox, "alerts-wait", "w-worker"), "{}")
+    const old = (n: number) =>
+      new Date(BEGAN.getTime() - n * 60_000).toISOString().replace(/\.\d+Z$/, "Z")
+    await Bun.write(
+      join(outbox, "ops-peer.jsonl"),
+      `${JSON.stringify({ at: old(30), from: "lead", id: "1", relayedAt: old(25), text: "first task", to: "w-worker" })}\n` +
+        `${JSON.stringify({ at: old(22), from: "lead", id: "2", relayedAt: old(20), text: "second task", to: "w-worker" })}\n`,
+    )
+    await Bun.write(
+      join(outbox, "ops-stuck-alert.jsonl"),
+      `${JSON.stringify({ at: old(20), job: "stuck-alert", text: "x is stuck", to: "w-worker" })}\n`,
+    )
+    const first = await alertsWait("w-worker", outbox, 5, BEGAN)
+    expect(first).toContain("lead: first task")
+    expect(first).toContain("skipped 1 older alert")
+    expect(await alertsWait("w-worker", outbox, 5, BEGAN)).toContain("lead: second task")
+  })
 })

@@ -14,6 +14,7 @@ import {
 } from "../ops-outbox/drain"
 import { ALERT_JOB, WAITER_GRACE_MS, waiterPidPath } from "../stuck-alert"
 import { writeAtomic } from "../write-atomic"
+import { PEER_QUEUE } from "./send"
 
 const ALERTS = `ops-${ALERT_JOB}.jsonl`
 
@@ -71,7 +72,7 @@ async function recordHanded(
   await writeAtomic(handedPath(outbox, name), JSON.stringify(next))
 }
 
-// An alert queued WAITER_GRACE_MS before the wait began is past answering, since a prompt times out in 120s: a waiter started after days down skips its backlog rather than replaying it one run at a time (62 alerts on 7 Nov). A line ops-peer-relay copied in counts from its relayedAt, its arrival here, so one sent while the link was down still prints once it arrives.
+// An alert queued WAITER_GRACE_MS before the wait began is past answering, since a prompt times out in 120s: a waiter started after days down skips its backlog rather than replaying it one run at a time (62 alerts on 7 Nov). A `playground send` line (ops-peer.jsonl) never goes stale, so it prints at any age, oldest first, since no relay sends it on the second machine.
 
 export async function alertsWait(
   name: string,
@@ -108,7 +109,10 @@ export async function alertsWait(
         if (entry.to !== name) continue
         const relayed = await readKeys(relayedPath(outbox))
         if (relayed[file]?.includes(lineKey(offset, entry.at ?? ""))) continue
-        if (began.getTime() - Date.parse(entry.relayedAt ?? entry.at ?? "") > WAITER_GRACE_MS) {
+        if (
+          file !== PEER_QUEUE &&
+          began.getTime() - Date.parse(entry.relayedAt ?? entry.at ?? "") > WAITER_GRACE_MS
+        ) {
           skipped++
           continue
         }
