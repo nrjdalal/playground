@@ -5,13 +5,71 @@
   // Each checkout caches inside itself, so a worktree never shares the main checkout's .turbo/cache, which every installed skill follows and must stay clean; the pre-commit hook points TURBO_CACHE_DIR at one folder outside every checkout instead
   "cacheDir": ".turbo/cache",
   "tasks": {
+    // the API bundles these @packages/scripts files from source, and @packages/scripts#build hashes its generators alone, so without them here an edit to one replays the old bundle from the cache; its type check reads the same files, so its two builds and its type check list them, and tests/turbo.test.ts keeps the three lists whole
+    "@api/hono#build": {
+      "dependsOn": ["^build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/scripts/src/gh-read.ts",
+        "$TURBO_ROOT$/packages/scripts/src/local-model/model.ts",
+        "$TURBO_ROOT$/packages/scripts/src/local-model/speed.ts",
+        "$TURBO_ROOT$/packages/scripts/src/local-model/state.ts",
+        "$TURBO_ROOT$/packages/scripts/src/machine-record/record.ts",
+        "$TURBO_ROOT$/packages/scripts/src/ops-machine/readings.ts",
+        "$TURBO_ROOT$/packages/scripts/src/ops-wa/chat.ts",
+        "$TURBO_ROOT$/packages/scripts/src/ops-wa/folders.ts",
+        "$TURBO_ROOT$/packages/scripts/src/ops-wa/habits.ts",
+        "$TURBO_ROOT$/packages/scripts/src/ops-wa/seed.ts",
+        "$TURBO_ROOT$/packages/scripts/src/orphan-reapers.ts",
+        "$TURBO_ROOT$/packages/scripts/src/write-atomic.ts"
+      ],
+      "outputs": ["bundle/**", "dist/**"]
+    },
+    "@api/hono#build:vercel": {
+      "dependsOn": ["^build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/scripts/src/gh-read.ts",
+        "$TURBO_ROOT$/packages/scripts/src/local-model/model.ts",
+        "$TURBO_ROOT$/packages/scripts/src/local-model/speed.ts",
+        "$TURBO_ROOT$/packages/scripts/src/local-model/state.ts",
+        "$TURBO_ROOT$/packages/scripts/src/machine-record/record.ts",
+        "$TURBO_ROOT$/packages/scripts/src/ops-machine/readings.ts",
+        "$TURBO_ROOT$/packages/scripts/src/ops-wa/chat.ts",
+        "$TURBO_ROOT$/packages/scripts/src/ops-wa/folders.ts",
+        "$TURBO_ROOT$/packages/scripts/src/ops-wa/habits.ts",
+        "$TURBO_ROOT$/packages/scripts/src/ops-wa/seed.ts",
+        "$TURBO_ROOT$/packages/scripts/src/orphan-reapers.ts",
+        "$TURBO_ROOT$/packages/scripts/src/write-atomic.ts"
+      ],
+      "outputs": ["dist/**", "vercel-bundle/**"]
+    },
+    "@api/hono#check-types": {
+      "dependsOn": ["^build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/package.json",
+        "$TURBO_ROOT$/packages/scripts/src/gh-read.ts",
+        "$TURBO_ROOT$/packages/scripts/src/local-model/model.ts",
+        "$TURBO_ROOT$/packages/scripts/src/local-model/speed.ts",
+        "$TURBO_ROOT$/packages/scripts/src/local-model/state.ts",
+        "$TURBO_ROOT$/packages/scripts/src/machine-record/record.ts",
+        "$TURBO_ROOT$/packages/scripts/src/ops-machine/readings.ts",
+        "$TURBO_ROOT$/packages/scripts/src/ops-wa/chat.ts",
+        "$TURBO_ROOT$/packages/scripts/src/ops-wa/folders.ts",
+        "$TURBO_ROOT$/packages/scripts/src/ops-wa/habits.ts",
+        "$TURBO_ROOT$/packages/scripts/src/ops-wa/seed.ts",
+        "$TURBO_ROOT$/packages/scripts/src/orphan-reapers.ts",
+        "$TURBO_ROOT$/packages/scripts/src/write-atomic.ts"
+      ]
+    },
     // the root version is baked into this build (BUILD_VERSION), so a version-only commit must miss its cache; the apps rebuild behind it through their dependency hashes
     "@packages/env#build": {
       "dependsOn": ["^build"],
       "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/package.json"],
       "outputs": ["dist/**"]
     },
-    // @packages/scripts has no build script, but its build task's hash reaches every workspace that depends on it (web and auth run its generators in their builds) through ^build; hashing only the generators keeps a stale build from a generator edit out of the cache, while an edit to any other script (pr-merge, hooks, ops jobs) leaves every build's cache whole (tests/turbo.test.ts keeps this list whole)
+    // @packages/scripts has no build script, but its build task's hash reaches every workspace that depends on it (web and auth run its generators in their builds) through ^build; hashing only the generators keeps a stale build from a generator edit out of the cache, while an edit to a script no build runs or bundles (pr-merge, hooks) leaves every build's cache whole (tests/turbo.test.ts keeps this list whole)
     "@packages/scripts#build": {
       "dependsOn": ["^build"],
       "inputs": [
@@ -33,6 +91,7 @@
         "$TURBO_ROOT$/api/hono/src/lib/dashboard/ask-clock.ts",
         "$TURBO_ROOT$/api/hono/src/lib/dashboard/delete-targets.ts",
         "$TURBO_ROOT$/api/hono/src/lib/dashboard/fixture.ts",
+        "$TURBO_ROOT$/api/hono/src/lib/dashboard/restoring.ts",
         "$TURBO_ROOT$/api/hono/src/lib/dev/ca-trust.ts",
         "$TURBO_ROOT$/api/hono/src/lib/dev/first-env.ts",
         "$TURBO_ROOT$/api/hono/src/lib/dev/live-dashboard.ts",

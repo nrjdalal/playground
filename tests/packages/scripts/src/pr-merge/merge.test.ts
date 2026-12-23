@@ -250,6 +250,38 @@ describe("prMerge", () => {
     expect(merges(calls)).toEqual([])
   })
 
+  test("the facts of a head that writes back an older form of canary refuse its keeps canary gate", async () => {
+    const checkout = mkdtempSync(join(scratch, "stale-"))
+    const work = async (...args: string[]) => {
+      const author = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+      const { code, stderr, stdout } = await runGit(["-C", checkout, ...author, ...args])
+      if (code !== 0) throw new Error(stderr)
+      return stdout.trim()
+    }
+    const save = async (text: string) => {
+      writeFileSync(join(checkout, "a.ts"), text)
+      await work("add", "-A")
+      await work("commit", "-q", "--no-verify", "-m", "x")
+      return work("rev-parse", "HEAD")
+    }
+    await work("init", "-q", "-b", "canary")
+    await save("old\n")
+    const tip = await save("new\n")
+    const stale = await save("old\n")
+    const real = local()
+    const git: Run = (args) => {
+      const reads =
+        args[0] === "log" ||
+        (args[0] === "diff" && args.includes("--raw")) ||
+        (args[0] === "merge-base" && args.length === 3)
+      if (!reads) return real.git(args)
+      const at = args.map((arg) => arg.replace(HEAD, stale).replace("origin/canary", tip))
+      return runGit(["-C", checkout, ...at])
+    }
+    const facts = await factsOf(stub({}).run, REPO, 112, git)
+    expect(facts.reverted).toEqual([{ commit: tip, path: "a.ts" }])
+  })
+
   // a visible web change once merged with nobody asked (PG-3949); the card is read through playground ask, never a PR comment
   test("a visible web change merges only once the Inbox card its body names is approved", async () => {
     const id = "5f0c2a7e-3b1d-4c8e-9a6f-2d4b8e1c7a90"
@@ -283,7 +315,9 @@ describe("prMerge", () => {
     const real = local()
     // the reads sameAt makes run on the scratch repo, whose shot stands in for the head
     const git: Run = (args) => {
-      const at = args.map((arg) => (arg === HEAD ? shot : arg === CANARY ? base : arg))
+      const at = args.map((arg) =>
+        arg === HEAD ? shot : [CANARY, "origin/canary"].includes(arg) ? base : arg,
+      )
       return ["cat-file", "merge-base"].includes(args[0] ?? "") || args.includes("--binary")
         ? runGit(["-C", checkout, ...at])
         : real.git(args)

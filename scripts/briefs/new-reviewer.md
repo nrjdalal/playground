@@ -37,5 +37,5 @@ An extension item's hold, from your worker or its lead, stops your next `playgro
 ## Steps
 
 1. Load the playbook skill with the Skill tool, then code-review-loop. Done when both are in your context.
-2. Review the PR round by round as code-review-loop says, every step and its Done when. Done when code-review-loop's waiter ends with `CLOSED` and your clone is still in place for your lead's or Ops' cleanup, which removes worktrees one at a time by literal path.
+2. Review the PR round by round as code-review-loop says, every step and its Done when. Done when code-review-loop's waiter ends with `CLOSED`, or auto-end closes you on a scored head; your clone stays in place for your lead's or Ops' cleanup, which removes worktrees one at a time by literal path.
 3. Tell the session you report to by SendMessage that you are done, with your clone's path, so the cleanup finds the clone; your end moves your `~/.playground/scratch/<your name>/` and `scratchpad/<your name>/` to the trash with it (playbook's SESSIONS.md, End). Done when the send succeeds and names that path.

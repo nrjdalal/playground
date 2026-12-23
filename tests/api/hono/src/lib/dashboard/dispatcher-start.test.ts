@@ -52,6 +52,15 @@ describe("startDispatcher on a stack reading its own machine", () => {
     expect((await live(cli({ code: 2 }).run)).status).toBe("failed")
   })
 
+  test("reads exit 3 while the restore brings it back as restoring, with the CLI's own words (#3266)", async () => {
+    const stderr = "playground: the restore is bringing dispatcher back\n"
+    expect(await live(cli({ code: 3, stderr }).run)).toEqual({
+      detail: "the restore is bringing dispatcher back",
+      name: "dispatcher",
+      status: "restoring",
+    })
+  })
+
   test("Claude Code, harness.alpha's default, starts exactly as today: no --harness on the argv", async () => {
     const { calls, run } = cli({ code: 0 })
     const answer = await startDispatcher({

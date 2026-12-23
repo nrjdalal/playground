@@ -170,7 +170,7 @@ if (!dry) {
     // process.env too, so this launcher's own route and alias writes reach the 1355 proxy's folder
     env.PORTLESS_STATE_DIR = process.env.PORTLESS_STATE_DIR = state
     console.error(
-      `dev: portless's proxy is not running on port ${down}, which needs your Mac's password, so it runs on ${FALLBACK_PORT}, which needs none; Settings' Things to fix sets up the web address on ${down}${shared ? "" : `, and until then your browser warns that the certificate on ${FALLBACK_PORT} is not trusted, once on the web's address and once on the API's`}`,
+      `dev: portless's proxy is not running on port ${down}, which needs your ${process.platform === "darwin" ? "Mac" : "computer"}'s password, so it runs on ${FALLBACK_PORT}, which needs none; Settings' Things to fix sets up the web address on ${down}${shared ? "" : `, and until then your browser warns that the certificate on ${FALLBACK_PORT} is not trusted, once on the web's address and once on the API's`}`,
     )
   }
   console.error(`dev: database ${checked.proof}`)

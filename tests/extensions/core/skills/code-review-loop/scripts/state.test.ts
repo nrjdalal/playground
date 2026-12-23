@@ -1553,6 +1553,118 @@ test("10 touched-tests: a test that walks imports with Bun's Transpiler is liste
   expect(listed).toContain("tests/packages/scripts/src/ops-outbox/drain.test.ts")
 })
 
+// the playground command's shape: a test spawns cli.ts by a joined path, and cli.ts imports probe.ts (#3032)
+const SPAWNED = {
+  "src/app/cli.ts": 'import { probe } from "./probe"\n',
+  "src/app/deep.ts": "x\n",
+  "src/app/probe.ts": 'import { deep } from "./deep"\n',
+  "src/other/lone.ts": "x\n",
+  "src/top.ts": 'const { probe } = await import("./app/probe.ts")\n',
+  "tests/src/app/cli.test.ts":
+    'const CLI = join(import.meta.dir, "../../../src/app/cli.ts")\nBun.spawnSync([CLI])\n',
+  "tests/src/reads.test.ts": 'readFileSync("src/app/cli.ts")\n',
+  "tests/src/says.test.ts": '// see src/app/cli.ts here\nBun.spawnSync(["true"])\n',
+  "tests/src/top.spawn.test.ts": 'execFileSync("bun", [`${ROOT}/src/top.ts`])\n',
+}
+
+const listedFor = (path: string): string[] => {
+  const repo = scratch()
+  scratchRepo(repo, SPAWNED)
+  writeFiles(repo, { [path]: "y\n" })
+  git(repo, "commit", "-qam", "change")
+  const { code, listed, stderr } = touched(repo)
+  expect(code, stderr).toBe(0)
+  return listed
+}
+
+test("10w touched-tests: a test that spawns a file by its path is listed for a change to a file that one imports (#3032)", () => {
+  expect(listedFor("src/app/probe.ts")).toEqual([
+    "tests/src/app/cli.test.ts",
+    "tests/src/top.spawn.test.ts",
+  ])
+})
+
+test("10x touched-tests: a change no spawned file imports itself lists no more tests than before (#3032)", () => {
+  expect(listedFor("src/other/lone.ts")).toEqual([])
+  expect(listedFor("src/app/deep.ts")).toEqual([])
+})
+
+test("10y touched-tests: this repo's cli.test.ts is listed for a change to probe.ts, which cli.ts imports (#3032)", () => {
+  const read = (path: string) => readFileSync(join(ROOT, path), "utf8")
+  const cli = "packages/scripts/src/playground/cli.ts"
+  const probe = "packages/scripts/src/playground/probe.ts"
+  const spawning = "tests/packages/scripts/src/playground/cli.test.ts"
+  const repo = scratch()
+  scratchRepo(repo, { [cli]: read(cli), [probe]: read(probe), [spawning]: read(spawning) })
+  writeFiles(repo, { [probe]: "y\n" })
+  git(repo, "commit", "-qam", "change probe")
+  expect(touched(repo).listed).toEqual([spawning])
+})
+
+test("10z touched-tests: an entry's @/ import counts as its relative one does, a path from the package's folder names the entry, and a regex's exec starts nothing (#3032)", () => {
+  const repo = scratch()
+  scratchRepo(repo, {
+    "api/one/src/bin/run.ts": 'import { load } from "@/lib/fixture"\n',
+    "api/one/src/lib/fixture.ts": "x\n",
+    "tests/api/one/joined.test.ts": 'Bun.spawn([join(API, "src/bin/run.ts")])\n',
+    "tests/api/one/whole.test.ts": 'Bun.spawn(["bun", join(ROOT, "api/one/src/bin/run.ts")])\n',
+    "tests/other.test.ts": 'Bun.spawn(["bun", "web/two/src/bin/run.ts"])\n',
+    "tests/regex.test.ts": '/x/.exec("api/one/src/bin/run.ts")\n',
+    "web/two/src/bin/run.ts": 'import { load } from "@/lib/fixture"\n',
+  })
+  writeFiles(repo, { "api/one/src/lib/fixture.ts": "y\n" })
+  git(repo, "commit", "-qam", "change the fixture")
+  expect(touched(repo).listed).toEqual([
+    "tests/api/one/joined.test.ts",
+    "tests/api/one/whole.test.ts",
+  ])
+})
+
+test("10zb touched-tests: a path joined in parts names the entry, whole or from its package's folder, and parts of another path do not (#3032)", () => {
+  const repo = scratch()
+  scratchRepo(repo, {
+    "api/one/src/bin/run.ts": 'import { steady } from "../steady"\n',
+    "api/one/src/steady.ts": "x\n",
+    "tests/lines.test.ts":
+      'const RUN = join(\n  root,\n  "api",\n  "one",\n  "src",\n  "bin",\n  "run.ts",\n)\nBun.spawn(["bun", RUN])\n',
+    "tests/other.test.ts": 'Bun.spawn(["bun", join(root, "api", "two", "src", "bin", "run.ts")])\n',
+    "tests/package.test.ts": 'Bun.spawn(["bun", join(API, "src", "bin", "run.ts")])\n',
+    "tests/reads.test.ts": 'readFileSync(join(root, "api", "one", "src", "bin", "run.ts"))\n',
+    "tests/up.test.ts": 'Bun.spawn([join(import.meta.dir, "..", "api/one", "src/bin/run.ts")])\n',
+  })
+  writeFiles(repo, { "api/one/src/steady.ts": "y\n" })
+  git(repo, "commit", "-qam", "change the import")
+  expect(touched(repo).listed).toEqual([
+    "tests/lines.test.ts",
+    "tests/package.test.ts",
+    "tests/up.test.ts",
+  ])
+})
+
+test("10zc touched-tests: a test that starts a program by a path joined in parts is listed for a change to the program itself (#3032)", () => {
+  const repo = scratch()
+  scratchRepo(repo, {
+    "scripts/roster.ts": "x\n",
+    "tests/hook.test.ts": 'Bun.spawn(["bun", join(ROOT, "scripts", "roster.ts")])\n',
+    "tests/reads.test.ts": 'readFileSync(join(ROOT, "scripts", "roster.ts"))\n',
+  })
+  writeFiles(repo, { "scripts/roster.ts": "y\n" })
+  git(repo, "commit", "-qam", "change the program")
+  expect(touched(repo).listed).toEqual(["tests/hook.test.ts"])
+})
+
+test("10za touched-tests: an entry that imports a folder counts as importing its index file (#3032)", () => {
+  const repo = scratch()
+  scratchRepo(repo, {
+    "packages/set/src/index.ts": "x\n",
+    "scripts/send.ts": 'import { set } from "../packages/set/src"\n',
+    "tests/send.test.ts": 'Bun.spawn(["bun", "scripts/send.ts"])\n',
+  })
+  writeFiles(repo, { "packages/set/src/index.ts": "y\n" })
+  git(repo, "commit", "-qam", "change the index")
+  expect(touched(repo).listed).toEqual(["tests/send.test.ts"])
+})
+
 test("10k a renamed file's old path still selects the test importing it", () => {
   const repo = scratch()
   scratchRepo(repo, {
@@ -3245,7 +3357,7 @@ test("io.run skips gh while the gh sign-in probe's fresh result reads failed, an
   expect(state.GH_STALE_SECONDS * 1000).toBe(GH_STALE_MS)
 })
 
-// the nightly clean stalls ops-tick 5 to 10 minutes, so a failed result counts as down for 15 (#3777)
+// a failed result counts as down for 15 minutes (#3777)
 const agedDown = (minutes: number) => {
   const data = mkdtempSync(join(tmpdir(), "state-gh-stale-"))
   dirs.push(data)
