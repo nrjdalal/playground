@@ -135,17 +135,24 @@ function FixButton({
 // One check as a row: its mark, its name and what it found; while it is not ok, its plain words and what it is for, and the fix the app runs for it, if any.
 export function CheckRow({
   check,
+  className,
   onSettled,
   signedIn,
 }: {
   check: Check
+  className?: string
   onSettled: () => void
   signedIn: boolean
 }) {
   const action = runnable(check)
   const need = needOf(check)
   return (
-    <li className="grid grid-cols-[1rem_6rem_1fr] items-baseline gap-x-2 gap-y-1 text-sm sm:grid-cols-[1rem_6rem_1fr_auto]">
+    <li
+      className={cn(
+        "grid grid-cols-[1rem_6rem_1fr] items-baseline gap-x-2 gap-y-1 text-sm sm:grid-cols-[1rem_6rem_1fr_auto]",
+        className,
+      )}
+    >
       <span
         aria-hidden="true"
         className={cn(check.status === "MISSING" ? "text-destructive" : "text-muted-foreground")}
@@ -179,20 +186,20 @@ export function ChecksCard({
   recheck: () => void
   signedIn: boolean
 }) {
-  if (read.done && !footer) return <CheckedLine />
+  if (read.done && !footer) return <CheckedLine computer={read.computer} />
   return (
     <Card className="w-full max-w-2xl text-left">
       <CardHeader>
         <CardTitle>
-          <h2>Let&apos;s check this Mac</h2>
+          <h2>Let&apos;s check this {read.computer}</h2>
         </CardTitle>
         <CardDescription>
-          {`${site.name} needs these on this Mac. Each one missing that ${site.name} can set up has a button that does it for you.`}
+          {`${site.name} needs these on this ${read.computer}. Each one missing that ${site.name} can set up has a button that does it for you.`}
         </CardDescription>
       </CardHeader>
       <CardContent aria-live="polite" className="grid gap-4">
         {read.done ? (
-          <CheckedLine />
+          <CheckedLine computer={read.computer} />
         ) : (
           <ul aria-label="Checks" className="grid gap-3">
             {read.checks.map((check) => (
@@ -215,13 +222,13 @@ export function ChecksCard({
 }
 
 // The checks once the done mark is written: one ✓ line.
-export function CheckedLine() {
+export function CheckedLine({ computer }: { computer: ChecksRead["computer"] }) {
   return (
     <p className="text-muted-foreground flex w-full max-w-2xl gap-3 text-left text-sm">
       <span aria-hidden="true" className="w-4 font-mono">
         ✓
       </span>
-      This Mac has everything {site.name} needs.
+      This {computer} has everything {site.name} needs.
     </p>
   )
 }

@@ -15,7 +15,7 @@ export type LocalYardDeps = {
 
 // Off and signed out both answer 404, so the local sidebar hides its Yard groups and asks nothing again.
 const OFF = "Yard is not set up on this Playground: set YARD_API_URL"
-const SIGNED_OUT = "Yard has no token on this Mac: sign in with playground yard login"
+const SIGNED_OUT = `Yard has no token on this ${process.platform === "darwin" ? "Mac" : "computer"}: sign in with playground yard login`
 
 // The Yard refusals the local API passes on as its own, so the composer says what Yard said; any other is a 502.
 const PASSED: Partial<Record<number, ErrorCode>> = {

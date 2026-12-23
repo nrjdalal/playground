@@ -57,6 +57,7 @@ import {
   slackPlace,
   voiceRefusal,
   zodMessage,
+  type InboxAccept,
 } from "../../../../../../api/hono/src/lib/dashboard/inbox"
 import { uploadSpec } from "../../../../../../api/hono/src/lib/dashboard/slack-upload"
 import { KEYCHAIN_ITEM_NAMES } from "../../../../../../api/hono/src/lib/keychain-items"
@@ -88,8 +89,10 @@ import type { Io } from "../../../../../../packages/scripts/src/playground/store
 import { writeFiles } from "../../../../../../packages/settings/src/folder"
 import { GUARD_SETTING_KEYS } from "../../../../../../packages/settings/src/guard-keys"
 import {
+  CHANGE_LIMIT,
   importLists,
   judgeItem,
+  proposalChange,
   putItem,
   showItem,
 } from "../../../../../../packages/settings/src/items"
@@ -140,6 +143,8 @@ const OPTIONS = [
   { label: "Hotfix main" },
   { label: "Wait for the next ship" },
 ]
+
+const KEYCHAIN_MARK = process.platform === "darwin" ? "Keychain" : "Private file"
 
 describe("what bun run ask takes", () => {
   test("an ask or an update may carry a links map for its code blocks' words: https pages, keys of at most 64 characters, at most 200 entries", () => {
@@ -1591,6 +1596,9 @@ const GRANT = {
   type: "grant",
   why: "The release check takes a screenshot of the simulator",
 }
+
+// a made-up proposal is in no store, so its card reads it whole
+const readsWhole = () => null
 
 describe("an accept decision (PG-658)", () => {
   test("names a scope, kind, key and rev the store takes, none of which can start as a flag", () => {
@@ -4306,7 +4314,7 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
         db,
         posted.id,
         { action: "approve", seen: posted.updatedAt },
-        { accept, actor },
+        { accept, actor, unread: readsWhole },
       )
       expect(ran.ok && ran.item.answer).toMatchObject({ accepted: { exitCode: 0 } })
       const archived = await store.answerItem(db, posted.id, { action: "archive" }, { actor })
@@ -6244,10 +6252,10 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
       )
       expect(provided.ok && provided.item.answer).toMatchObject({
         choice: "provided",
-        results: [{ environment: "Keychain", exitCode: 0, line: "saved" }],
+        results: [{ environment: KEYCHAIN_MARK, exitCode: 0, line: "saved" }],
       })
       expect(payloadOf(sent[0]?.text ?? "")?.results).toEqual([
-        { environment: "Keychain", exitCode: 0, line: "saved" },
+        { environment: KEYCHAIN_MARK, exitCode: 0, line: "saved" },
       ])
       for (const kept of [
         JSON.stringify(provided),
@@ -6292,7 +6300,7 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
       })
       const saved = provided.ok ? provided.item.answer : null
       expect(saved).toMatchObject({
-        results: [{ environment: "Keychain", exitCode: 0, line: "saved" }],
+        results: [{ environment: KEYCHAIN_MARK, exitCode: 0, line: "saved" }],
       })
       const sent: Delivery[] = []
       const retried = await store.retryDelivery(db, posted.id, {
@@ -6306,7 +6314,7 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
       expect(sink.calls).toHaveLength(0)
       expect(sent).toHaveLength(1)
       expect(payloadOf(sent[0]?.text ?? "")).toMatchObject({
-        results: [{ environment: "Keychain", exitCode: 0, line: "saved" }],
+        results: [{ environment: KEYCHAIN_MARK, exitCode: 0, line: "saved" }],
         verb: "submit",
       })
       expect(sent[0]?.text).not.toContain(VALUE)
@@ -6332,7 +6340,11 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
       )
       expect(refused.ok && refused.item.answer).toMatchObject({
         results: [
-          { environment: "Keychain", exitCode: 1, line: "the Keychain refused it: no item for …" },
+          {
+            environment: KEYCHAIN_MARK,
+            exitCode: 1,
+            line: "the Keychain refused it: no item for …",
+          },
         ],
       })
       expect(JSON.stringify(refused)).not.toContain(VALUE)
@@ -6571,7 +6583,7 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
       const posted = await post(decision(REVEAL))
       expect(await store.revealSecret(db, posted.id, async () => null)).toEqual({
         code: "NOT_FOUND",
-        message: "That Keychain item holds no value",
+        message: `That ${process.platform === "darwin" ? "Keychain item" : "private file"} holds no value`,
         ok: false,
       })
     })
@@ -6625,6 +6637,7 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
         { action: "approve", seen: posted.updatedAt },
         {
           accept: run.accept,
+          unread: readsWhole,
           actor,
           deliver: async (delivery) => {
             sent.push(delivery)
@@ -6675,6 +6688,7 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
         { action: "approve" },
         {
           accept: run.accept,
+          unread: readsWhole,
           actor,
           deliver: async (delivery) => {
             sent.push(delivery)
@@ -6709,7 +6723,7 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
         db,
         posted.id,
         { action: "approve", seen: posted.updatedAt },
-        { accept, actor },
+        { accept, actor, unread: readsWhole },
       )
       expect(calls).toEqual(["skill end-of-day", "doc handover", "rule quiet-hours"])
       expect(answered.ok && answered.item.answer).toMatchObject({
@@ -6720,7 +6734,12 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
       })
       const all = await post(decision({ ...ACCEPT, more: [MORE_B] }))
       const ok = async (args: string[]) => ({ code: 0, err: "", out: `rev ${args[4]} is accepted` })
-      const done = await store.answerItem(db, all.id, { action: "approve" }, { accept: ok, actor })
+      const done = await store.answerItem(
+        db,
+        all.id,
+        { action: "approve" },
+        { accept: ok, actor, unread: readsWhole },
+      )
       expect(done.ok && done.item.answer).toMatchObject({
         accepted: { exitCode: 0, line: "accepted skill end-of-day in acme, doc handover in acme" },
       })
@@ -6734,7 +6753,12 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
       )
       for (const action of ["deny", "archive", "dismiss"] as const) {
         const posted = await post(decision({ ...ACCEPT, more: [MORE_B, MORE_C] }))
-        const answered = await store.answerItem(db, posted.id, { action }, { accept, actor })
+        const answered = await store.answerItem(
+          db,
+          posted.id,
+          { action },
+          { accept, actor, unread: readsWhole },
+        )
         expect(answered.ok, action).toBe(true)
       }
       expect(calls).toEqual([])
@@ -6777,8 +6801,11 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
             ? { code: 0, err: "", out: judged.state }
             : { code: 1, err: judged.message, out: "" }
         }
-        const deps = { accept, actor }
-        const answered = await store.answerItem(db, posted.id, { action: "approve" }, deps)
+        const unread = (preview: InboxAccept, drawn?: string[]) =>
+          store.acceptUnread(data, preview, drawn)
+        const deps = { accept, actor, unread }
+        const approve = { action: "approve" as const, drawn: ["none"] }
+        const answered = await store.answerItem(db, posted.id, approve, deps)
         expect(answered.ok && answered.item.answer).toMatchObject({ accepted: { exitCode: 0 } })
         expect(showItem(data, item)).toMatchObject({ content: { files }, state: "accepted" })
       } finally {
@@ -6866,7 +6893,7 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
           db,
           posted.id,
           { action: "approve" },
-          { accept, actor },
+          { accept, actor, unread: readsWhole },
         )
         expect(tried).toEqual(["relay-a", "relay-b"])
         expect(answered.ok && answered.item.answer).toMatchObject({
@@ -6884,6 +6911,89 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
       }
     })
 
+    test("Approve is refused, with nothing run and the card left open, when any proposal on it cannot be shown whole", async () => {
+      const data = mkdtempSync(join(tmpdir(), "inbox-accept-unread-"))
+      try {
+        const scope = "made-up-me"
+        const owner = { actor: "cli", author: "owner", inboxRef: null, reason: "seeded" }
+        setSetting(data, { key: "clock.ownerZone", scope, value: "Europe/Lisbon" }, owner)
+        const propose = (key: string, body: string) => {
+          const ref = { key, kind: "doc" as const, scope }
+          const content = { attachments: [], body, files: null, value: null }
+          const put = putItem(data, ref, content, { ...owner, author: "made-up-worker" }, false)
+          if (!put.ok) throw new Error(put.message)
+          return { ...ref, rev: put.rev }
+        }
+        const run = runner()
+        const deps = {
+          accept: run.accept,
+          actor,
+          unread: (preview: InboxAccept, drawn?: string[]) =>
+            store.acceptUnread(data, preview, drawn),
+        }
+        const approve = { action: "approve" as const, drawn: ["none", "none"] }
+        const first = propose("first", "one")
+        const moved = propose("moved", "one")
+        const long = propose("long", "a".repeat(CHANGE_LIMIT + 1))
+        const newer = propose("moved", "two")
+        const card = (more: object[]) =>
+          post(decision({ ...first, more, type: "accept", why: "made up" }))
+        for (const [proposal, why] of [
+          [
+            moved,
+            `the proposal of doc moved changed after this card was posted: it is at ${newer.rev.slice(0, 7)}, not ${moved.rev.slice(0, 7)}`,
+          ],
+          [
+            long,
+            `the change to doc long is too large to show: ${CHANGE_LIMIT + 1} characters, over the limit of ${CHANGE_LIMIT}`,
+          ],
+        ] as const) {
+          const posted = await card([proposal])
+          expect(await store.answerItem(db, posted.id, approve, deps)).toMatchObject({
+            code: "VALIDATION_ERROR",
+            message: `Approve is off: ${why}`,
+            ok: false,
+          })
+          expect((await store.getItem(db, posted.id))?.status).toBe("open")
+          expect(run.calls).toHaveLength(0)
+          expect(await store.answerItem(db, posted.id, { action: "deny" }, deps)).toMatchObject({
+            ok: true,
+          })
+        }
+        const whole = await card([newer])
+        expect(
+          await store.answerItem(
+            db,
+            whole.id,
+            { action: "approve" },
+            { accept: run.accept, actor },
+          ),
+        ).toMatchObject({ message: "This dashboard cannot run an accept", ok: false })
+        // the owner's own write moves the accepted copy after the card drew it as new
+        const since = { attachments: [], body: "zero", files: null, value: null }
+        const written = putItem(data, { key: "moved", kind: "doc", scope }, since, owner, true)
+        if (!written.ok) throw new Error(written.message)
+        const unseen = (key: string) =>
+          `Not approved: the accepted copy of doc ${key} has changed since this card showed it, so the card now shows the change against the new copy`
+        for (const drawn of [["none", "none"], ["none"], undefined]) {
+          const answer = { action: "approve" as const, drawn }
+          expect(await store.answerItem(db, whole.id, answer, deps)).toMatchObject({
+            message: unseen(drawn ? "moved" : "first"),
+            ok: false,
+          })
+        }
+        expect(run.calls).toHaveLength(0)
+        const read = proposalChange(data, newer, newer.rev)
+        const drawn = ["none", read.ok ? read.base : ""]
+        expect(
+          await store.answerItem(db, whole.id, { action: "approve", drawn }, deps),
+        ).toMatchObject({ ok: true })
+        expect(run.calls.map((args) => args[3])).toEqual(["first", "moved"])
+      } finally {
+        rmSync(data, { force: true, recursive: true })
+      }
+    })
+
     test("a runner that throws is recorded as a failed accept, never an approve with no result", async () => {
       const posted = await post(decision(ACCEPT))
       const accept = async () => {
@@ -6893,7 +7003,7 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
         db,
         posted.id,
         { action: "approve" },
-        { accept, actor },
+        { accept, actor, unread: readsWhole },
       )
       expect(answered.ok && answered.item.answer).toMatchObject({
         accepted: { exitCode: 1, line: "spawn ENOENT" },
@@ -6907,13 +7017,23 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
         db,
         posted.id,
         { action: "approve", seen: "2026-01-01T00:00:00.000Z" },
-        { accept: run.accept, actor },
+        { accept: run.accept, actor, unread: readsWhole },
       )
       expect(stale).toMatchObject({ code: "CONFLICT", ok: false })
       expect(run.calls).toHaveLength(0)
       const [one, two] = await Promise.all([
-        store.answerItem(db, posted.id, { action: "approve" }, { accept: run.accept, actor }),
-        store.answerItem(db, posted.id, { action: "approve" }, { accept: run.accept, actor }),
+        store.answerItem(
+          db,
+          posted.id,
+          { action: "approve" },
+          { accept: run.accept, actor, unread: readsWhole },
+        ),
+        store.answerItem(
+          db,
+          posted.id,
+          { action: "approve" },
+          { accept: run.accept, actor, unread: readsWhole },
+        ),
       ])
       expect([one.ok, two.ok].sort()).toEqual([false, true])
       expect(run.calls).toHaveLength(1)
@@ -6924,7 +7044,7 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
       const denied = await post(decision(ACCEPT))
       const cleared = await post(decision(ACCEPT))
       const edited = await post(decision(ACCEPT))
-      const deps = { accept: run.accept, actor }
+      const deps = { accept: run.accept, actor, unread: readsWhole }
       expect(await store.answerItem(db, denied.id, { action: "deny" }, deps)).toMatchObject({
         item: { status: "denied" },
         ok: true,
@@ -6953,7 +7073,12 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
       const run = runner()
       const other = await post(decision(PREVIEWS.delete))
       expect(
-        await store.answerItem(db, other.id, { action: "approve" }, { accept: run.accept, actor }),
+        await store.answerItem(
+          db,
+          other.id,
+          { action: "approve" },
+          { accept: run.accept, actor, unread: readsWhole },
+        ),
       ).toMatchObject({ ok: true })
       expect(run.calls).toHaveLength(0)
     })
@@ -6967,6 +7092,7 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
         { action: "approve" },
         {
           accept: runner().accept,
+          unread: readsWhole,
           actor,
           deliver: async (delivery) => {
             sent.push(delivery)

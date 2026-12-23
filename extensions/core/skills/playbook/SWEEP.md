@@ -13,7 +13,7 @@ the single-slot flag turning on or off or moving between held by load and lifted
 for the Builder, it reads the factory repo's open PRs in one GitHub call and prints `merge queue missing` while the owner's PRs into `canary` are open and `merge-queue.json` is not there, or `merge queue stale` when it lists a PR no longer open or leaves out an owner's open one, its parked PRs counting as listed, which the Builder fixes by step 4's queue upkeep;
 its cursor is `sweep/<your name>.json` in the data folder.
 A parked row's passed ETA reads `parked past eta` where any other row's reads `eta passed`, and its `hold` ([ROSTER.md](ROSTER.md)) prints once when it has closed (`parked on closed hold`), and once when it reads as neither open nor closed (`parked hold unreadable`).
-When gh cannot read, skipped while the gh sign-in probe reads failed or stopped past its 10 s cap, the sweep reads gh no more and prints one `gh unreachable: <reason>` line in place of each hold's and the queue check's.
+When gh cannot read, skipped while the gh sign-in probe reads failed or stopped past its 10 s cap, the sweep reads gh no more and prints one `gh unreachable: <reason>` line in place of each hold it did not read and the queue check's.
 For each `switch on:` line, Ops checks whether its reason still holds: one that does is set again with a fresh reason through `run-slot.sh set`, and any other is lifted by moving it to `<name>.lifted-<ts>` ([scripts/ops/README.md](../../../../scripts/ops/README.md#ops-switches)); `run-slot.focus` ends only with `playground focus off`, which lifts its merge hold too.
 When it prints `quiet`, the Builder's sweep ends there, and Ops' goes on to step 2 and ends after it.
 
@@ -84,6 +84,7 @@ For a round-4 line or a repeated score, the PR's lead picks one of three with th
 - park it with the workaround written down, in its body's line opening with `Parked:`.
 
 The Builder keeps `merge-queue.json` in the data folder, which every worker's merge-tree check before a review round and `pr:train` read: it writes the file on every PR open, merge and reorder, in merge order, the owner's items first, each open PR in `queue` (`pr`, its `item` and an `etaMerge` when known) or in `parked`, and a closed one taken out.
+A worker's `set eta=` moves its queued entry's `etaMerge` too, so write `etaMerge` by hand only for a PR whose worker has moved on.
 Done when a sweep after the write prints neither `merge queue missing` nor `merge queue stale`.
 
 Every clean-or-conflict call (a head that conflicts with canary, or one behind it) comes from a tool that reads git's exit code, never a tree line read by eye: `bun run pr:train forecast` for the queue, `bun run pr:merge <n> --explain` for one PR, whose first line says whether its head merges clean with canary now and as which tree,

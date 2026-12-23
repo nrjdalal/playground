@@ -30,7 +30,7 @@ Ask before changing anything. With the user's go-ahead, run `${CLAUDE_SKILL_DIR}
 
 - the GitHub login: `! gh auth login`;
 - a server that is configured but not connected: `/mcp`, then authenticate it;
-- a server that is not configured: it comes from the workspace setup that owns the shared MCP config, so name the server and ask them where it lives rather than guessing a URL.
+- a server that is not configured: `~/.mcp.json` is Playground's shared list for every Claude account, so name the server, ask the user for its URL rather than guessing one, and add it there on their yes.
 
 **Done when** the fix ran, or the user declined it.
 

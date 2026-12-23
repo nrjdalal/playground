@@ -22,7 +22,7 @@ pre-commit:
     lint-staged:
       # --no-stash: lint-staged keeps no backup in the stash list every worktree shares, so no session's pop can take it
       priority: 3
-      run: bunx lint-staged --verbose --no-stash
+      run: bunx --bun lint-staged --verbose --no-stash
       stage_fixed: true
     agents-rules:
       # the rule test pins each ALWAYS rule by its opening words; its own glob, so a Markdown-only commit still runs it; priority 5, so a broken pin stops the commit before the build; it runs through commit-slot.ts, whose LIGHT list names it, so it takes no slot
@@ -235,7 +235,7 @@ pre-push:
     "conflict-markers.sh":
       runner: bash
       use_stdin: true
-    # refuses a push whose canary merge dropped a line git merges clean, as pr:merge's keeps canary gate would a review round later
+    # refuses a push whose squash would undo canary (a merge that dropped a line, or a file written back to an older form), as pr:merge's keeps canary gate would a review round later
     "keeps-canary.sh":
       runner: bash
       use_stdin: true

@@ -1,4 +1,4 @@
-// Hook on PreToolUse (Edit, MultiEdit, Skill, Write), UserPromptSubmit and SessionStart: refuses a write to an agent-facing doc until the session has loaded writing-for-agents (playbook's **writing** rule); its check() reads a Bash call's direct write too, which the matcher reaches once it names Bash.
+// Hook on PreToolUse (Bash, Edit, MultiEdit, Skill, Write), UserPromptSubmit and SessionStart: refuses a write to an agent-facing doc, a Bash call's direct one included, until the session has loaded writing-for-agents (playbook's **writing** rule).
 import { existsSync, readdirSync, realpathSync, unlinkSync } from "node:fs"
 import { homedir } from "node:os"
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
@@ -187,7 +187,7 @@ async function refusal(
   if (!(await installed(env, cwd))) return
   const who =
     typeof input.agent_id === "string" && input.agent_id ? "this subagent" : "this session"
-  return `writing-first hook refuses this ${String(input.tool_name)} to ${target}: it is an agent-facing doc, and ${who} has not loaded ${SKILL} since its last compaction. Call the Skill tool with skill "${SKILL}", or the scoped name your skill list shows for it (such as "ws-home:${SKILL}"), follow it, then retry this write (playbook's **writing** rule).`
+  return `writing-first hook refuses this ${String(input.tool_name)} to ${target}: it is an agent-facing doc, and ${who} has not loaded ${SKILL} since its last compaction. If your tool list has no Skill tool, load it with ToolSearch \`select:Skill\` first. Call the Skill tool with skill "${SKILL}", or the scoped name your skill list shows for it (such as "ws-home:${SKILL}"), follow it, then retry this write (playbook's **writing** rule).`
 }
 
 async function judge(input: Input, env: Environment): Promise<string | undefined> {
@@ -240,6 +240,53 @@ const FAMILIES: Record<string, Family> = {
 const FAMILY = /^(bun|deno|node|nodejs|perl|python|ruby)[\d.]*$/
 // a word of code text that may name a file: one holding a slash, or a .md file's name
 const PATHLIKE = /[^\s'"`()[\]{},;:=<>|&$*?!]+/g
+const fileWords = (words: string[]) => words.filter((w) => w.includes("/") || w.endsWith(".md"))
+// a program that starts another, evaluates text or nests template strings: any string of it may hold a command line
+const STARTS =
+  /\b(?:eval|exec\w*|fork|popen|spawn\w*|system)\s*\(|\bDeno\.(?:Command|run)\b|subprocess|\$`|\$\{[^}]*`/i
+// a call that changes a file by its name, or an open with a mode or a flag that does; read widely, but not a write to stdout or stderr
+const CHANGES =
+  /appendFile|\bch(?:mod|own)|copy|\bcp|\.create(?:Sync)?\s*\(|\bdelete\b|inplace|link|mkdir|\bmove|O_(?:APPEND|CREAT|RDWR|TRUNC|WRONLY)|\bos\.replace|\bremove\b|rename|\.replace\s*\([^,()]*\)|\brm|\btouch\b|trunc|urlretrieve|utime|(?<!std(?:err|out)\.)write|\bopen(?:Sync)?\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\)){0,300}?["'](?:[wax][bt+]*|r[bt]*\+[bt]*)["']/i
+// a language's strings; JavaScript's regular expressions too, so that a quote inside one opens no string
+const STRINGS: Record<string, RegExp> = {
+  js: /(?<=(?:^|[(,=:[!&|?{};])\s*)\/(?![*/])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n[])+\/|(["'])((?:\\[\s\S]|(?!\1)[^\\\n])*)\1|(`)((?:\\[\s\S]|[^\\`])*)`/g,
+  python: /("""|''')([\s\S]*?)\1|(["'])((?:\\[\s\S]|(?!\3)[^\\\n])*)\3/g,
+}
+const READ_CALL =
+  /\b(Bun\.file|open|Path|readFile(?:Sync)?|readTextFile(?:Sync)?)\(\s*((?:[\w.]+\(\s*){0,3})[rR]?$/
+const OPEN_READS =
+  /^\s*(?:,\s*["']r[bt]?["']\s*)?(?:,\s*encoding\s*=\s*["'][\w-]+["']\s*)?\)(?!\s*\.\s*write)/
+const FILE_READS = /^\s*\)\s*\.(?:exists|json|read_\w+|size|text)\b/
+// Whether the call a string stands in only reads the file it names: an open with no writing mode, or a file's own read, through calls such as os.path.expanduser around the name
+function onlyRead(before: string, after: string): boolean {
+  const [, call, wraps] = READ_CALL.exec(before) ?? []
+  if (!call) return false
+  const depth = wraps!.split("(").length - 1
+  const rest = after.replace(new RegExp(`^(?:\\s*\\)){${depth}}`), "")
+  if (call.startsWith("read")) return true
+  return (call === "open" ? OPEN_READS : FILE_READS).test(rest)
+}
+// What an inline program may do to a file it names: anything, when it starts another program or its language has no STRINGS; else change it, or only read it
+const useOf = (text: string, language: string): "any" | "changes" | "reads" =>
+  !(language in STRINGS) || STARTS.test(text) ? "any" : CHANGES.test(text) ? "changes" : "reads"
+// The path-like words an inline program may write to: every one it holds, for one that may do anything; none, for one that only reads; else those of each string that is no sentence and that no read call names
+function codeWords(text: string, language: string): string[] {
+  const use = useOf(text, language)
+  if (use === "any") return fileWords(text.match(PATHLIKE) ?? [])
+  if (use === "reads") return []
+  return [...text.matchAll(STRINGS[language]!)].flatMap((m) => {
+    const body = (m[2] ?? m[4] ?? "").trim()
+    const parts = body.split(/\s+/)
+    // a list of paths, or one path with a blank in it, is no sentence
+    const sentence = parts.length > 1 && fileWords(parts).length < parts.length
+    const words = sentence ? [] : fileWords(body.match(PATHLIKE) ?? [])
+    if (words.length === 0) return []
+    const end = m.index + m[0].length
+    return onlyRead(text.slice(Math.max(0, m.index - 200), m.index), text.slice(end, end + 200))
+      ? []
+      : words
+  })
+}
 
 // An interpreter call's inline code (a -c or -e program, attached, in a cluster, or as --eval=), and the index of its first operand; module is set when it runs a program by name (python -m)
 function inlineCode(family: Family, args: Word[]): { code: string[]; k: number; module: boolean } {
@@ -274,7 +321,7 @@ function inlineCode(family: Family, args: Word[]): { code: string[]; k: number; 
   return { code, k, module: false }
 }
 
-// The words an inline interpreter script may write to: each path-like word of its code (an inline program, deno's eval, or a heredoc or here-string it reads as its script) and of its arguments; none for a script or module run by name, which is the repo's own or the caller's file.
+// The files an inline interpreter script may write to: its code's (an inline program, deno's eval, or a heredoc or here-string it reads as its script), and each of its arguments; none for a script or module run by name, which is the repo's own or the caller's file.
 async function inlineTargets(
   name: string,
   args: Word[],
@@ -297,11 +344,11 @@ async function inlineTargets(
     if (fed.unknown) return []
     code.push(fed.value)
   }
-  const words = [
-    ...code.flatMap((text) => text.match(PATHLIKE) ?? []),
-    ...args.slice(k).map((a) => a.value),
-  ]
-  return words.filter((w) => w.includes("/") || w.endsWith(".md"))
+  const language = /^(?:bun|deno|node)/.test(base) ? "js" : base
+  const operands = fileWords(args.slice(k).map((a) => a.value))
+  // a program that changes no file only reads the ones it is handed
+  const reads = code.every((text) => useOf(text, language) === "reads")
+  return [...code.flatMap((text) => codeWords(text, language)), ...(reads ? [] : operands)]
 }
 
 // The options of cp, mv and install whose next word is a value, not an operand (install's mode, owner, group and suffix, GNU's suffix); -t names the target folder
@@ -330,7 +377,7 @@ function copiedInto(name: string, args: Word[]): Word[] {
   ]
 }
 
-// The first agent-facing doc a Bash call writes directly, as the call names it: a redirect's, tee's, cp's, mv's, install's or an in-place sed's or perl's target, a cp's, mv's or install's file in the folder it is given, or a path an inline interpreter script names; a target the reader cannot place is passed, since the hook nudges and fails open.
+// The first agent-facing doc a Bash call writes directly, as the call names it: a redirect's, tee's, cp's, mv's, install's or an in-place sed's or perl's target, a cp's, mv's or install's file in the folder it is given, or a path an inline interpreter script writes; a target the reader cannot place is passed, since the hook nudges and fails open.
 async function bashTarget(input: Input, env: Environment): Promise<string | undefined> {
   const command = input.tool_input?.command
   if (typeof command !== "string") return

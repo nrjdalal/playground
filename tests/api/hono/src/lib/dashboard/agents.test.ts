@@ -21,8 +21,10 @@ import {
   foldTranscript,
   ghAnswer,
   ghGraphql,
+  issuesUrlOf,
   matchAgents,
   mergedOnce,
+  movedOn,
   mergedPullsPath,
   MERGED_PULLS_CAP,
   PR_TTL_MS,
@@ -32,6 +34,7 @@ import {
   readMergedPulls,
   queued as queuedFor,
   repoOf,
+  rosterItemOf,
   scanTranscript,
   scoreOf,
   workOf,
@@ -273,6 +276,42 @@ const rosterAgent = (fields: Partial<RosterAgent> = {}): RosterAgent => ({
   status: "working",
   task: "Dashboard: Agents app",
   ...fields,
+})
+
+describe("issuesUrlOf", () => {
+  test("is the issues address of the stack's own repository, or null with none named", () => {
+    expect(issuesUrlOf("acme/factory")).toBe("https://github.com/acme/factory/issues/")
+    expect(issuesUrlOf("")).toBeNull()
+  })
+})
+
+describe("movedOn", () => {
+  const work = { branch: "PG-100-first", lookup: "acme/factory#PG-100-first", repo: "acme/factory" }
+  const pull = (state: Pull["state"]) =>
+    ({ state, url: "https://github.com/acme/factory/pull/1" }) as Pull
+
+  test("a worker on its next item drops the merged pull request it left behind", () => {
+    const roster = rosterAgent({ ticket: "PG-200" })
+    expect(movedOn(roster, work, pull("merged"), "")).toEqual({
+      pull: null,
+      work: { branch: null, lookup: null, repo: "acme/factory" },
+    })
+  })
+
+  test("the item can be the one the title opens with", () => {
+    const roster = rosterAgent({ title: "PG-200 sidebar row" })
+    expect(rosterItemOf(roster)).toBe("PG-200")
+    expect(movedOn(roster, work, pull("merged"), "").pull).toBeNull()
+  })
+
+  test("an open pull request stays, and so does a first-item row", () => {
+    const next = rosterAgent({ ticket: "PG-200" })
+    const open = pull("open")
+    expect(movedOn(next, work, open, "")).toEqual({ pull: open, work })
+    const same = rosterAgent({ ticket: "PG-100" })
+    expect(movedOn(same, work, pull("merged"), "").work).toBe(work)
+    expect(movedOn(rosterAgent(), work, pull("merged"), "").work).toBe(work)
+  })
 })
 
 describe("workOf", () => {
@@ -1346,6 +1385,115 @@ describe("agentsBoard", () => {
     process.env.CLAUDE_CONFIG_DIR = home
     process.env.PLAYGROUND_DATA_DIR = join(home, "playground")
     rmSync(home2, { force: true, recursive: true })
+  })
+
+  test("a reused worker drops its merged first pull request, and keeps an open one, each linking the factory's issues", async () => {
+    const worker = (name: string, n: number) => ({
+      branch: "PG-100-first",
+      name,
+      pr: `https://github.com/o/r/pull/${n}`,
+      repo: "o/r",
+      role: "worker",
+      status: "working",
+      task: "Boards",
+      title: "PG-200 Second item",
+    })
+    const home3 = mkdtempSync(join(tmpdir(), "agents-board-reused-"))
+    process.env.CLAUDE_CONFIG_DIR = home3
+    process.env.PLAYGROUND_DATA_DIR = join(home3, "playground")
+    mkdirSync(join(home3, "playground"))
+    writeFileSync(
+      join(home3, "playground", "roster.json"),
+      JSON.stringify({
+        agents: [worker("worker-envy", 1), worker("worker-lust", 2)],
+        updatedAt: "2026-10-06T10:00:00Z",
+      }),
+    )
+    const live: Live = { surfaces: new Map(), transcripts: new Map(), workers: [] }
+    const board = await agentsBoard(async () => live, {
+      readPull: async (lookup) =>
+        ({ state: lookup.endsWith("/1") ? "merged" : "open", head: "a", gates: null }) as Pull,
+    })
+    expect(board.agents.map((a) => [a.name, a.branch, a.pr?.state ?? null, a.ticket])).toEqual([
+      ["worker-envy", null, null, "PG-200"],
+      ["worker-lust", "PG-100-first", "open", "PG-200"],
+    ])
+    expect(board.agents.every((a) => a.issuesUrl?.endsWith("/issues/"))).toBe(true)
+    process.env.CLAUDE_CONFIG_DIR = home
+    process.env.PLAYGROUND_DATA_DIR = join(home, "playground")
+    rmSync(home3, { force: true, recursive: true })
+  })
+
+  test("a live worker still in its merged first checkout takes the pull request the roster names by pr or branch", async () => {
+    const base = mkdtempSync(join(tmpdir(), "agents-board-left-"))
+    const pr = (n: number) => `https://github.com/o/r/pull/${n}`
+    const rows = {
+      "worker-envy": { pr: pr(2) },
+      "worker-greed": { branch: "PG-200-second", title: "PG-200 Second item" },
+      "worker-lust": { branch: "PG-200-second", pr: pr(2) },
+      "worker-pride": { branch: "PG-100-first", pr: pr(1) },
+    }
+    const cwds = Object.keys(rows).map((name) => {
+      const cwd = join(base, name)
+      for (const args of [
+        ["init", "-q", "-b", "PG-100-first", cwd],
+        ["-C", cwd, "remote", "add", "origin", "https://github.com/o/r.git"],
+        [
+          "-C",
+          cwd,
+          "-c",
+          "user.name=t",
+          "-c",
+          "user.email=t@t",
+          "commit",
+          "-qm",
+          "a",
+          "--allow-empty",
+        ],
+      ])
+        expect(Bun.spawnSync(["git", ...args]).exitCode).toBe(0)
+      return { cwd, name }
+    })
+    process.env.CLAUDE_CONFIG_DIR = base
+    process.env.PLAYGROUND_DATA_DIR = join(base, "playground")
+    mkdirSync(join(base, "playground"))
+    writeFileSync(
+      join(base, "playground", "roster.json"),
+      JSON.stringify({
+        agents: Object.entries(rows).map(([name, fields]) => ({
+          ...fields,
+          name,
+          role: "worker",
+          status: "working",
+          task: "Boards",
+        })),
+        updatedAt: "2026-10-06T10:00:00Z",
+      }),
+    )
+    const live: Live = {
+      surfaces: new Map(),
+      transcripts: new Map(),
+      workers: cwds.map(({ cwd, name }) => worker(name, { cwd })),
+    }
+    const merged = [pr(1), "o/r#PG-100-first"]
+    const board = await agentsBoard(async () => live, {
+      readPull: async (lookup) =>
+        ({
+          gates: null,
+          head: "a",
+          state: merged.includes(lookup) ? "merged" : "open",
+          url: merged.includes(lookup) ? pr(1) : pr(2),
+        }) as Pull,
+    })
+    expect(board.agents.map((a) => [a.name, a.branch, a.pr?.url ?? null, a.ticket])).toEqual([
+      ["worker-envy", null, pr(2), null],
+      ["worker-greed", "PG-200-second", pr(2), "PG-200"],
+      ["worker-lust", "PG-200-second", pr(2), null],
+      ["worker-pride", "PG-100-first", pr(1), null],
+    ])
+    process.env.CLAUDE_CONFIG_DIR = home
+    process.env.PLAYGROUND_DATA_DIR = join(home, "playground")
+    rmSync(base, { force: true, recursive: true })
   })
 
   test("when the sessions cannot be read, the roster still shows, every agent down, with the reason", async () => {

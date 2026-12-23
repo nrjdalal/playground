@@ -34,7 +34,7 @@ import {
 } from "./gates"
 import { heldPath, readHeld } from "./held"
 import { runPlayground } from "./inbox-card"
-import { lostLines } from "./lost"
+import { lostLines, revertedFiles } from "./lost"
 import { previewOf } from "./preview"
 import { reviewedOf } from "./reviewed"
 import { allButHold, sharedHold } from "./shared-hold"
@@ -220,6 +220,10 @@ export async function gateCodeOf(git: Run, canary: string): Promise<string[]> {
   return diff.stdout.split("\n").filter(Boolean)
 }
 
+// Whether a no-ready file pauses the merge train's job, which run.py reads before a pass and ready.ts before each merge after a pass's first.
+export const trainPaused = (data = dataDir()): boolean =>
+  existsSync(join(data, "ops", "merge-train", "no-ready"))
+
 // Whether merge-on-ready lands PRs on this machine: the merge train's job enabled in the data folder's store (jobs.opsMergeTrain, off by default) and no no-ready file pausing it (scripts/ops/merge-train/run.py); a store it cannot read reads false, so the code gate names the way on that always works
 export function mergeOnReadyRuns(
   environment: Record<string, string | undefined> = process.env,
@@ -230,7 +234,7 @@ export function mergeOnReadyRuns(
   const job = settingValue(read.settings, "jobs.opsMergeTrain")?.value as
     | { enabled?: unknown }
     | undefined
-  return job?.enabled === true && !existsSync(join(data, "ops", "merge-train", "no-ready"))
+  return job?.enabled === true && !trainPaused(data)
 }
 
 // The gate's own folders, whose code, docs and tests name sample tokens (SUITE_LINE), so the grep leaves them out and a sample stays unfound.
@@ -410,6 +414,7 @@ export async function factsOf(
   const { canary, conflicts, mergeTree } = await mergeOf(git, n, view.headRefOid, view.headRefName)
   const gateCode = await gateCodeOf(git, canary)
   const lost = await lostLines(git, `origin/${BASE}`, view.headRefOid, mergeTree)
+  const reverted = await revertedFiles(git, `origin/${BASE}`, view.headRefOid)
   const template = await git(["show", `${view.headRefOid}:${PR_TEMPLATE}`])
   const placeholders = template.code === 0 ? templatePlaceholders(template.stdout) : []
   if (placeholders.length === 0)
@@ -438,6 +443,7 @@ export async function factsOf(
     held,
     labels: (view.labels ?? []).map((label) => label.name),
     lost,
+    reverted,
     mergeTree,
     n,
     owner,

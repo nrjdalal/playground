@@ -133,6 +133,7 @@ const factsFor =
       head,
       held: null,
       lost: [],
+      reverted: [],
       mergeTree: null,
       n,
       owner: OWNER,

@@ -1,6 +1,6 @@
 # pr:merge, pr:ready and pr:train
 
-A Playground PR reaches `canary` only through `bun run pr:merge <n>`, or merge-on-ready (`bun run pr:train ready`), which runs pr:merge on the first gated PR in queue order, once it is ready at 5/5 with GitHub's checks green at its head, for a diff under `web/next/` its tester's PASS there, for a visible one the owner's yes, and for an installer or first-run diff the new-user gate's PASS there.
+A Playground PR reaches `canary` only through `bun run pr:merge <n>`, or merge-on-ready (`bun run pr:train ready`), which runs pr:merge on each gated PR in queue order, once it is ready at 5/5 with GitHub's checks green at its head, for a diff under `web/next/` its tester's PASS there, for a visible one the owner's yes, and for an installer or first-run diff the new-user gate's PASS there.
 Merge-on-ready runs only where `jobs.opsMergeTrain` is on, which is off by default, so elsewhere a PR merges by `bun run pr:merge <n>` alone.
 This file holds the gates, the merge lock and the merge queue's readers.
 Every gh call either makes goes through `runGh` in `merge.ts`, which skips gh and answers `gh unreachable: <reason>` while ops-tick's gh sign-in probe reads failed, so a broken gh is never flooded ([LIFECYCLE.md](../../../../extensions/core/skills/playbook/LIFECYCLE.md)'s ops-tick beats).
@@ -64,8 +64,12 @@ Every verdict is read from the comments of the account that owns the PR's repo, 
 suite.sh's `audit` fails only on an advisory the head adds over its merge base with `canary`.
 It also refuses a head holding a merge of `canary` that dropped a line its `canary` side added, in a file git merges without a conflict, which git's own merge of its two parents (`git merge-tree --write-tree`) keeps, `canary` still holds and the squash onto `canary` lacks (`keeps canary`, `lost.ts`), naming each file and merge:
 a merge with `-s ours` leaves exactly that while `canary` reads as merged in.
+It refuses a PR whose own change (merge base to head) writes a file back to the form `canary` held before one of the last 50 commits, or deletes a file one of them added without keeping it at another path (`revertedFiles`, `lost.ts`), naming each file and commit: an old tree committed on a newer `canary` leaves that with no merge to read.
+To clear it, take each file from a pinned sha (`git rev-parse origin/canary`), or rebase your own change onto it.
+A revert you mean passes with git revert's own line, `This reverts commit <sha>.`, in a commit message of the range.
+A file written back only in part, with an edit of its own in it, passes, and so does a squash onto an older `canary`, whose lines git's squash keeps.
 A read it cannot finish refuses too.
-lefthook's pre-push script `keeps-canary` (`.lefthook/pre-push/keeps-canary.sh`, which runs `prepush.ts`) runs the same check before the push lands, a review round sooner: on a push whose range holds a merge, it reads the squash onto `origin/canary` as fetched with `lostLines` and refuses in this gate's words, from local git alone, while a head that conflicts with `canary` passes it, since this gate names the conflict.
+lefthook's pre-push script `keeps-canary` (`.lefthook/pre-push/keeps-canary.sh`, which runs `prepush.ts`) runs the same checks before the push lands, a review round sooner: it reads the squash onto `origin/canary` as fetched with `revertedFiles`, and with `lostLines` when the range holds a merge, and refuses in this gate's words, from local git alone, while a head that conflicts with `canary` passes it, since this gate names the conflict.
 A blank line, a move (its text added elsewhere in the merge's diff) and a rewrite (a line its hunk adds is 80% alike) pass.
 A line a merge of `canary` dropped clears once the squash holds it again or `canary` drops it too, so it stays lost after a new merge of `canary` and after a restore that a later own commit replaces: redo that merge plainly and re-apply the change in a commit of the PR's own, or keep the line.
 When every lost line sits under `scripts/hooks/bundled/`, the refusal names its cause, bundles rebuilt inside the merge, and that redo: merge `canary` plainly, commit the merge with `canary`'s bundles as they are, then run `bun run hooks:bundle` and commit the rebuild on its own (`hooks:bundle` refuses to write while a merge is in progress).
@@ -188,7 +192,9 @@ A refusal `--explain` shows to be wrong goes to the Builder, who alone may merge
 ## The merge queue
 
 `bun run pr:train` (`train.ts` beside it; `--help` gives each command) reads the merge queue, `merge-queue.json` beside the merge lock (`PLAYGROUND_MERGE_QUEUE` moves it, as the tests do), which the Builder keeps by playbook's SWEEP.md (step 4): the owner's open PRs in its order, then any other by number; an outside author's PR never merges on ready.
-`ready` is merge-on-ready (`ready.ts`, which the merge-train ops job runs every cycle): the first PR, in that order, whose every gate passes at its head merges at once through pr:merge; one merge a call.
+`ready` is merge-on-ready (`ready.ts`, which the merge-train ops job runs every cycle): each PR, in that order, whose every gate passes at its head merges at once through pr:merge, which reads its gates fresh, and one refused there leaves the call to go on.
+A call ends with its list, at a PR the `code` gate refuses, since a merge of gate code leaves this checkout behind `canary`, or, once it has merged one, at the first PR after `TYPES_BUDGET_MS` is spent or an `ops/merge-train/no-ready` file pauses the train.
+`--json` lists every merge under `merges`, and the first again under `merged`, for a `run.py` older than `merges`; `run.py` logs each refusal of a pass, whose PR can have landed when pr:merge threw after its squash.
 Each call first writes every PR it read, with the gates it fails at its head, to `<data>/ops/merge-train/gates.json` (`gates-file.ts`, a temp file moved over it), which the Dashboard's Ready and Gated states read (`.agents/dashboard/dashboard.md`).
 A PR whose facts cannot be read (any read `factsOf` makes throws, such as a `gh` read on a rate limit or a failed fetch of its head) is held as `not gated: facts unreadable (<error>)` (`gatedOf` in `train.ts`), so the pass goes on to the next PR in order rather than ending.
 `pr:train ready` prints each such PR on stderr as `✗ #<n> not gated: facts unreadable (<error>)`, and exits 1 when one was unreadable and nothing merged, so the merge train's log, which keeps a failing run, keeps the error.
