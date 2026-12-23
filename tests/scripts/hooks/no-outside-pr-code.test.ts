@@ -50,6 +50,8 @@ const PRS: Record<string, { author: string; owner: string; ownerType: string }> 
   "acme-owner/widgets#510": { author: "acme-agent", owner: "acme-owner", ownerType: "User" },
   "acme-owner/widgets#511": { author: "acme-agent", owner: "acme-owner", ownerType: "User" },
   "acme-owner/widgets#512": { author: "acme-agent", owner: "acme-owner", ownerType: "User" },
+  "acme-owner/widgets#513": { author: "acme-agent", owner: "acme-owner", ownerType: "User" },
+  "acme-owner/widgets#514": { author: "acme-agent", owner: "acme-owner", ownerType: "User" },
   "other-owner/gadgets#505": { author: "acme-agent", owner: "other-owner", ownerType: "User" },
   "third-owner/kit#506": { author: "acme-agent", owner: "third-owner", ownerType: "User" },
 }
@@ -61,6 +63,8 @@ const COMMITS: Record<string, { author: string | null; committer: string | null 
   "acme-owner/widgets#508": [OWN_COMMIT, { author: "acme-agent", committer: "acme-owner" }],
   "acme-owner/widgets#510": [OWN_COMMIT, { author: "acme-agent", committer: "web-flow" }],
   "acme-owner/widgets#512": [OWN_COMMIT],
+  "acme-owner/widgets#513": [{ author: "Acme-Agent", committer: "ACME-AGENT" }],
+  "acme-owner/widgets#514": [OWN_COMMIT, { author: null, committer: "acme-agent" }],
   "other-owner/gadgets#505": [OWN_COMMIT],
   "third-owner/kit#506": [OWN_COMMIT],
 }
@@ -85,6 +89,8 @@ const SESSIONS: Record<string, string[]> = {
   "s-pusher-foreign-author": [pull("acme-owner/widgets", 507)],
   "s-pusher-foreign-committer": [pull("acme-owner/widgets", 508)],
   "s-pusher-head-unread": [pull("acme-owner/widgets", 512)],
+  "s-pusher-mixed-case": [pull("acme-owner/widgets", 513)],
+  "s-pusher-no-login": [pull("acme-owner/widgets", 514)],
   "s-pusher-web-flow": [pull("acme-owner/widgets", 510)],
   "s-unread": [pull("acme-owner/widgets", 509)],
 }
@@ -1007,6 +1013,10 @@ describe("no-outside-pr-code reads the session's PRs to choose read mode", () =>
       "a checker of the gh account's own PR whose commit GitHub's web-flow committed",
       "s-pusher-web-flow",
     ],
+    [
+      "a checker of the gh account's own PR whose commit logins differ from the account's in case",
+      "s-pusher-mixed-case",
+    ],
   ])("%s runs the PR's tests as before", async (_, session) => {
     expect(await judge(call("bun test", OUTSIDE, session))).toBeUndefined()
   })
@@ -1041,7 +1051,12 @@ describe("no-outside-pr-code reads the session's PRs to choose read mode", () =>
     [
       "the gh account's own PR holding a commit another login wrote",
       "s-pusher-foreign-author",
-      "a commit on it is one GitHub attributes to another login",
+      "a commit on it is one GitHub attributes to another login or to none",
+    ],
+    [
+      "the gh account's own PR holding a commit with no GitHub login",
+      "s-pusher-no-login",
+      "a commit on it is one GitHub attributes to another login or to none",
     ],
     [
       "the gh account's own PR holding a commit another login committed",
@@ -1051,7 +1066,7 @@ describe("no-outside-pr-code reads the session's PRs to choose read mode", () =>
     [
       "the gh account's own PR whose commits the hook cannot read",
       "s-pusher-commits-unread",
-      "GitHub did not answer for acme-owner/widgets#511's commits",
+      "GitHub did not answer for acme-owner/widgets#511's commits at its head (the read failed, the list holds 250 commits, the most GitHub lists, or it does not end at that head)",
     ],
     [
       "the gh account's own PR whose head git ls-remote cannot read",

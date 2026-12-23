@@ -80,6 +80,7 @@ describe("each server read of the session, when the API's answer is no word on i
     ["(console)/console/activity/page.tsx", "default"],
     ["(console)/console/docs/[[...slug]]/page.tsx", "default"],
     ["(console)/console/docs/layout.tsx", "default"],
+    ["(console)/console/page.tsx", "default"],
     ["(console)/console/waitlist/page.tsx", "default"],
     ["(yard)/yard/(app)/role.ts", "yardRole"],
   ])("%s throws ApiUnavailable, never Not found and never no rung", async (file, name) => {
@@ -103,6 +104,7 @@ describe("each server read of the session, when the API's answer is no word on i
       "(console)/console/docs/[[...slug]]/page.tsx",
       "(console)/console/docs/layout.tsx",
       "(console)/console/layout.tsx",
+      "(console)/console/page.tsx",
       "(console)/console/waitlist/page.tsx",
       "(protected)/layout.tsx",
       "(yard)/yard/(app)/account/page.tsx",

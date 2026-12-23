@@ -10,6 +10,9 @@ The Changelog (`api/hono/src/plugins/changelog/sources.ts`) reads a body's `Outc
 Before the review's round 1, settle in your own pass what a round should never spend its turn on (most late findings were docs, skill, body and wording ones): run doc-sync over the change, give each touched doc and skill a writing-for-agents read,
 and fill the template above; the reviewer still judges everything.
 When the diff adds a member to an enumerated kind (a status, a type, a choice, a button), grep the repo for the wording of every list that names that kind's members and update each hit: one such grep once found what six rounds had found.
+When the issue asks that no text says X any more, search the whole repo for every form of X before round 1, docs and help text included.
+Put in Evidence the search command as it was run, its count of hits left, and why each one stays.
+When X is a kind of text that no search finds, such as a story, read each named file whole, and name the files read.
 As part of that doc-sync pass, write each term as one regex over its spellings (possessive, plural, hyphenated), such as `card('s)? width`, then
 run the changed-term grep for each term whose meaning the diff changes (a behaviour, a rule, what a command does): `git grep -liE <term>` over the whole repo, code and help text too, case-blind, as case differs in a heading, a sentence and code, then fix each hit on the old meaning, since one PR took 7 rounds, one doc a round; name each kept hit, read in context, by line and reason in Evidence.
 After you merge `canary` into the branch, run that grep for what the incoming commits changed: list each term whose meaning they changed (`git log -p HEAD^1..HEAD^2` while the merge commit is `HEAD`), grep the PR's own changed docs for each,

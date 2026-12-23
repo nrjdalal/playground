@@ -271,6 +271,9 @@ describe("the slots gate admits a new worker only when run-slot has room for its
         join(checkout, "packages", "env", "src", file),
         readFileSync(join(root, "packages", "env", "src", file)),
       )
+    // the open pull requests' count runs the checkout's own helper, and an empty one caps nothing
+    mkdirSync(join(checkout, "packages", "scripts", "src", "spawn"), { recursive: true })
+    writeFileSync(join(checkout, "packages", "scripts", "src", "spawn", "open-prs.ts"), "")
     const r = await spawn(args, [], {}, join(checkout, "scripts", "spawn.sh"), undefined, standing)
     expect(r.code).not.toBe(0)
     expect(placing(r)).toEqual([])

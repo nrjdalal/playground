@@ -89,6 +89,21 @@ const banned = async (signIn: () => Promise<Response>) => {
 
 const out: Record<string, unknown> = { bound: shape.hostname }
 out.allowed = await allowed(tunnel)
+if (!process.env.PLAYGROUND_TUNNEL_HOST) {
+  const refused = [
+    await post("/api/agents/sign-in-as", {}),
+    await post("/api/agents/sign-in-as", { origin: "https://elsewhere.example" }),
+  ]
+  out.agentRefused = await Promise.all(
+    refused.map(async (r) => [
+      r.status,
+      ((await r.json()) as { error: { code: string } }).error.code,
+    ]),
+  )
+  out.agentAccounts = (
+    await sql`select count(*)::int as n from "user" where email = 'agent@local.host'`
+  )[0].n
+}
 out.agent = (await post("/api/agents/sign-in-as", { origin: local })).status
 
 if (process.env.PLAYGROUND_TUNNEL_HOST) {

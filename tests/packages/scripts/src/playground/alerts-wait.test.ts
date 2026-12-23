@@ -1,10 +1,12 @@
 import { afterAll, describe, expect, test } from "bun:test"
-import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { open } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { alertsWait, QUIET_LOG } from "../../../../../packages/scripts/src/playground/alerts-wait"
 import { waiterPidPath } from "../../../../../packages/scripts/src/stuck-alert"
+import { waitStarted } from "./wait-started"
 
 const dir = mkdtempSync(join(tmpdir(), "alerts-wait-"))
 afterAll(() => rmSync(dir, { force: true, recursive: true }))
@@ -18,7 +20,7 @@ describe("playground alerts-wait (PG-2184)", () => {
     const file = join(outbox, "ops-stuck-alert.jsonl")
     await Bun.write(file, line("builder", "old"))
     const first = alertsWait("builder", outbox, 5, BEGAN)
-    await Bun.sleep(30)
+    await waitStarted(outbox, "builder")
     appendFileSync(file, line("ops", "not yours"))
     appendFileSync(file, line("builder", "x-worker is stuck"))
     appendFileSync(file, line("builder", "y-worker is stuck"))
@@ -31,11 +33,53 @@ describe("playground alerts-wait (PG-2184)", () => {
   test("keeps its pid where stuck-alert reads it while it waits", async () => {
     const outbox = join(dir, "pid")
     const waiting = alertsWait("planner", outbox, 5, BEGAN)
-    await Bun.sleep(30)
+    await waitStarted(outbox, "planner")
     expect(await Bun.file(waiterPidPath(outbox, "planner")).text()).toBe(String(process.pid))
     await Bun.write(join(outbox, "ops-stuck-alert.jsonl"), line("planner", "p is stuck"))
     expect(await waiting).toBe("[ops-stuck-alert] 2026-10-26T05:40:00Z p is stuck")
     expect(await Bun.file(waiterPidPath(outbox, "planner")).exists()).toBe(false)
+  })
+
+  test("its pid file appears only once its starting point is read, so a line queued after it is new (PG-4402)", async () => {
+    const outbox = join(dir, "start")
+    const file = join(outbox, "ops-stuck-alert.jsonl")
+    const cursor = join(outbox, "alerts-wait", "builder")
+    await Bun.write(file, line("builder", "old"))
+    mkdirSync(join(outbox, "alerts-wait"), { recursive: true })
+    expect(Bun.spawnSync(["mkfifo", cursor]).exitCode).toBe(0)
+    const waiting = alertsWait("builder", outbox, 5, BEGAN)
+    // opens once the wait has opened the pipe to read its cursor, and holds that read until it closes
+    const held = await open(cursor, "w")
+    expect(await Bun.file(waiterPidPath(outbox, "builder")).exists()).toBe(false)
+    await held.write("not a cursor")
+    rmSync(cursor)
+    await held.close()
+    await waitStarted(outbox, "builder")
+    appendFileSync(file, line("builder", "x-worker is stuck"))
+    expect(await waiting).toBe("[ops-stuck-alert] 2026-10-26T05:40:00Z x-worker is stuck")
+  })
+
+  test("a wait whose session has ended returns nothing, takes no line and leaves another wait's pid file alone (PG-4194)", async () => {
+    const outbox = join(dir, "ended")
+    const file = join(outbox, "ops-stuck-alert.jsonl")
+    const pidFile = waiterPidPath(outbox, "builder")
+    await Bun.write(join(outbox, "alerts-wait", "builder"), "{}")
+    await Bun.write(pidFile, "1")
+    await Bun.write(file, line("builder", "x-worker is stuck"))
+    expect(await alertsWait("builder", outbox, 5, BEGAN, undefined, () => true)).toBe("")
+    expect(await Bun.file(pidFile).text()).toBe("1")
+
+    let ended = false
+    const waiting = alertsWait("ops", outbox, 5, BEGAN, undefined, () => ended)
+    await waitStarted(outbox, "ops")
+    await Bun.write(waiterPidPath(outbox, "ops"), "1")
+    ended = true
+    expect(await waiting).toBe("")
+    expect(await Bun.file(waiterPidPath(outbox, "ops")).text()).toBe("1")
+
+    expect(await alertsWait("builder", outbox, 5, BEGAN)).toBe(
+      "[ops-stuck-alert] 2026-10-26T05:40:00Z x-worker is stuck",
+    )
   })
 
   test("a waiter started after days down skips the alerts queued over 5 minutes before it began, and says how many", async () => {
@@ -66,7 +110,7 @@ describe("playground alerts-wait (PG-2184)", () => {
     const file = join(outbox, "ops-firefighting-headsup.jsonl")
     await Bun.write(file, job("firefighting-headsup", "builder", "HEADS-UP old"))
     const waiting = alertsWait("builder", outbox, 5, BEGAN)
-    await Bun.sleep(30)
+    await waitStarted(outbox, "builder")
     appendFileSync(file, job("firefighting-headsup", "builder", "HEADS-UP MADE-1 raised"))
     expect(await within(waiting)).toBe(
       "[ops-firefighting-headsup] 2026-10-26T05:40:00Z HEADS-UP MADE-1 raised",
@@ -133,7 +177,7 @@ describe("playground alerts-wait (PG-2184)", () => {
       await Bun.write(file, job("firefighting-headsup", "builder", "HEADS-UP before the wait"))
       await Bun.write(join(outbox, "alerts-wait", "builder"), bad)
       const waiting = alertsWait("builder", outbox, 5, BEGAN)
-      await Bun.sleep(30)
+      await waitStarted(outbox, "builder")
       appendFileSync(file, job("firefighting-headsup", "builder", "HEADS-UP after"))
       expect(await within(waiting)).toBe(
         "[ops-firefighting-headsup] 2026-10-26T05:40:00Z HEADS-UP after",
@@ -146,7 +190,7 @@ describe("playground alerts-wait (PG-2184)", () => {
     const file = join(outbox, "ops-dashboard.jsonl")
     await Bun.write(file, "")
     const waiting = alertsWait("dispatcher", outbox, 5, BEGAN)
-    await Bun.sleep(30)
+    await waitStarted(outbox, "dispatcher")
     appendFileSync(file, job("wa", "dispatcher", "[ops-wa] The owner's WhatsApp reads: merge now"))
     expect(await within(waiting)).toBe(
       "[ops-dashboard] 2026-10-26T05:40:00Z [ops-wa] The owner's WhatsApp reads: merge now",
@@ -156,7 +200,7 @@ describe("playground alerts-wait (PG-2184)", () => {
   test("waits for an outbox file that does not exist yet", async () => {
     const outbox = join(dir, "fresh")
     const waiting = alertsWait("ops", outbox, 5, BEGAN)
-    await Bun.sleep(30)
+    await waitStarted(outbox, "ops")
     writeFileSync(join(dir, "ignored"), "")
     await Bun.write(join(outbox, "ops-stuck-alert.jsonl"), line("ops", "z-runner is stuck"))
     expect(await waiting).toBe("[ops-stuck-alert] 2026-10-26T05:40:00Z z-runner is stuck")
@@ -168,7 +212,7 @@ describe("playground alerts-wait (PG-2184)", () => {
     await Bun.write(file, "")
     await Bun.write(join(outbox, "alerts-wait", "ops"), "{}")
     const waiting = alertsWait("ops", outbox, 5, BEGAN, /carried|due to ship/)
-    await Bun.sleep(30)
+    await waitStarted(outbox, "ops")
     appendFileSync(file, line("ops", "a cleanup carried"))
     appendFileSync(file, line("ops", "#9 is due to ship: 3 merges; ship it by the release skill"))
     expect(await waiting).toBe(
@@ -186,7 +230,7 @@ describe("playground alerts-wait (PG-2184)", () => {
     await Bun.write(join(outbox, "alerts-wait", "ops"), "{}")
     await Bun.write(join(outbox, "cursor.json"), JSON.stringify({ "ops-tick.jsonl": 0 }))
     const waiting = alertsWait("ops", outbox, 5, BEGAN, /carried/)
-    await Bun.sleep(30)
+    await waitStarted(outbox, "ops")
     appendFileSync(file, line("ops", "a cleanup carried"))
     appendFileSync(file, line("ops", "next"))
     await waiting
@@ -214,7 +258,7 @@ describe("playground alerts-wait (PG-2184)", () => {
     expect(await alertsWait("w-worker", outbox, 5, BEGAN)).toContain("lead: second task")
   })
 
-  test("a first wait prints a playground send line from before it where no drain has run, and passes over it and an old alert where one has (PG-4218)", async () => {
+  test("where no drain has run, a first wait prints a playground send line from before it and passes over an old alert; where one has, it passes over that line too (PG-4218)", async () => {
     const outbox = join(dir, "first-send")
     const sent = (text: string, at: string) =>
       `${JSON.stringify({ at, from: "lead", id: text, text, to: "w-worker" })}\n`
@@ -227,6 +271,7 @@ describe("playground alerts-wait (PG-2184)", () => {
     await Bun.write(join(drained, "cursor.json"), "{}")
     await Bun.write(join(drained, "ops-peer.jsonl"), sent("Ops sends it", "2026-10-26T05:00:00Z"))
     const waiting = alertsWait("w-worker", drained, 5, BEGAN)
+    await waitStarted(drained, "w-worker")
     expect(await within(waiting)).toBe("still waiting")
     appendFileSync(join(drained, "ops-peer.jsonl"), sent("new", "2026-10-26T05:41:00Z"))
     expect(await within(waiting)).toBe("[ops-peer] 2026-10-26T05:41:00Z lead: new")

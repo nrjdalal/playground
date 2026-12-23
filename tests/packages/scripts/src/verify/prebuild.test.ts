@@ -314,7 +314,6 @@ test("prebuild given pr-merge reads every source it reaches through a relative i
   expect(workspaceImports(await sourcesIn("pr-merge"))).toContain("@packages/config/kinds")
 })
 
-// code-review-loop's VERIFY.md has a reviewer run a scratch test from its scratchpad that imports the clone's modules by absolute path
 test("a scratch test outside the checkout reaches the packages a module it imports by absolute path imports", async () => {
   const dir = mkdtempSync(join(tmpdir(), "prebuild-scratch-"))
   try {

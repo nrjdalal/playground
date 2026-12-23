@@ -117,6 +117,12 @@ It also refuses while a live session already holds the name (below).
 A refusal names its gate and what it read: close a session that is done ([End](SESSIONS.md#end)), or wait for the reading to fall, and run it again.
 Its one bypass is the first dispatcher's (above); past the gate otherwise only the owner starts a session, from his own terminal, whose sessions load no factory hook, or a PR changes the gate.
 
+**Open pull requests**, read before gate 1: a worker for new build work is refused while 25 or more pull requests (`gates.openPrCap`) are open on `factory.repo`, leaving out the ship's and every one the held list names, so merge or close some first;
+a repair of a red `canary` starts with `--priority`, once the dispatcher has given the word for its window (`playground priority on <name> --reason "canary is red: <why>"`).
+A resume, a checker, a runner, a `--reads-only` worker, one in a guarded org's checkout and one whose roster row's `pr` is open there pass it, and any other `--priority` start skips it too, saying so.
+A count that does not read refuses the start, naming why, and an unset `factory.repo` caps nothing.
+The count is one GitHub call, kept 5 minutes in the data folder's `ops/open-prs.json` (`packages/scripts/src/spawn/open-prs.ts`) and made again for a takeover whose pull request the kept list lacks, and its refusal writes no `capacity.jsonl` row.
+
 ## Layout
 
 A session that works with others opens as a full-height column to the right of the newest one in their workspace, never wrapped into a grid (side by side gives the most room, so nothing wraps): a worker's workspace reads worker | reviewer | tester, and the managers' reads `dispatcher` | `planner` | `builder` | `ops`.
@@ -125,7 +131,7 @@ A session already running stays where it is until its next restart.
 ## Launch, model and effort
 
 spawn.sh starts each as `env PLAYGROUND_ROLE=<role> claude -n <name> --model claude-opus-5-6 --effort high --settings $HOME/.playground/factory-settings-400k.json --dangerously-skip-permissions` (a probe's file is `factory-settings-sandbox-400k.json`, a `--sandbox` start's its own `factory-settings-sandbox-closed-400k-<name>.json`, a dispatcher's or a lead's `factory-settings-manager-400k.json`):
-a worker takes its model and effort from its brief's one `Class:` line (`opus`, which is `models.default`, at high, `sonnet` or `haiku` at medium, `local` as `--backend local`, an effort after the class overriding its own), `--model`, `--effort` and `--backend` winning over it, and a worker start whose brief has no such line is refused;
+a worker takes its model and effort from its brief's one `Class:` line (`opus` (`models.default`) and `sonnet` at high, `haiku` at medium, `local` as `--backend local`, an effort after the class overriding its own), `--model`, `--effort` and `--backend` winning over it, and a worker start whose brief has no such line is refused;
 every other session starts at high effort, and another effort comes with spawn.sh's `--effort` at a start or a resume, by whoever playbook's chain names ([SKILL.md](SKILL.md#chain)) and brief-rush's model rule;
 every other session runs on `models.default` (Opus) unless it starts with `--model` naming another of `models.claude` (Fable, Sonnet or Haiku by default; spawn.sh refuses any other id but one a resume's own record names ([Resume](#resume)), `--model` beside `--backend glm` or `--backend local`, and any but `models.checker` (Opus) for a reviewer or tester, whose verdict gates a merge,
 and no backend pin records a model,
@@ -133,6 +139,7 @@ only the resume record that `restore` reads,
 so a resume by hand takes `--model` afresh and one without it runs on Opus) or with `--backend glm` or `--backend local` (below) (Opus at extra-high effort for research and everything else, never Sonnet), and every subagent a session starts runs on Sonnet unless it names a model,
 from the factory settings' `CLAUDE_CODE_SUBAGENT_MODEL=sonnet` (the owner approved #i492, 17 Oct; on GLM the alias maps to GLM), so a brief or subagent call that needs Opus names `model: opus`; a scheduled ops job that calls a model keeps its own.
 A Claude start or resume also sets `ANTHROPIC_DEFAULT_SONNET_MODEL` to the first `claude-sonnet-` id in `models.claude`, so the alias reads as that model.
+A subagent on another model than its session's does not take the session's effort, so the factory settings' `CLAUDE_CODE_SUBAGENT_EFFORT=high` sets it, for a subagent on any model; an `effort` in its definition, its call, the subagent that spawned it or the skill its turn runs wins, and forks, forked skills and teammates are outside its reach.
 A resume of a dispatcher, the Assistant or the hosted session keeps neither a model nor an effort the owner picked in its Dashboard composer ([SKILL.md](SKILL.md#chain)).
 Its first prompt names the session, its role and who it reports to, and has it load this skill and read `<brief>`, a file under `~/.playground`, which spawn.sh refuses to start without (a building Claude worker's adds that `brief-rush.md` binds it on its Claude lane, within the lanes its own header scopes, while that file exists; a `--reads-only`, GLM or local worker's leaves it out).
 spawn.sh reads `<brief>` relative to `~/.playground` (`handoffs/brief-<name>.md`), so a bare file name fails with `is not a file`.
@@ -387,6 +394,7 @@ Both take a probe's own start, `spawn.sh probe <name> <reports-to> <brief>`, any
 2. Run the start here.
    It copies the brief into the peer's data folder under the same name, then runs `<main checkout>/scripts/spawn.sh worker <name> <brief> <the same words less --ssh and --key>` there over ssh, adding `--reports-to <the session here>` when the start names none.
    The peer checks the `--in` folder, the login and every gate; a refusal stops the start with the peer's words, and this machine writes nothing.
+   The open pull requests cap reads the peer's own roster and held list, so a takeover that only this machine's roster names waits there at the cap.
    The worker runs on the peer's own stored login, which the peer's account check reads; an `--account` names a login in the peer's store, and no token crosses from this machine.
    Done when spawn.sh exits 0 and this machine's roster row reads `machine=<user@host>`.
 3. Talk to it through the outbox: its prompt names `playground send <reports-to> <text>` and a background `playground alerts-wait <name>`, since SendMessage reaches no other machine ([SESSIONS.md](SESSIONS.md#message-a-session)).

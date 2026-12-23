@@ -69,7 +69,7 @@ test("the countdown runs on the page, and asks through the router or the error p
 
 describe("RouteError", () => {
   const show = (error: Error & { digest?: string }) =>
-    renderToStaticMarkup(createElement(RouteError, { error, reset: () => {}, retry: () => {} }))
+    renderToStaticMarkup(createElement(RouteError, { error, retry: () => {} }))
 
   // A production build sends the browser an error's digest alone, never its name or message
   test("a page opened by a click with no word on the session shows the retry state, by its digest", () => {
@@ -78,6 +78,13 @@ describe("RouteError", () => {
     expect(html).toContain("Can&#x27;t reach the API")
     expect(html).toContain("Retrying in 5s")
     expect(html).not.toContain("Something went wrong")
+  })
+
+  // next's reset draws the failed result again, and its retry reads the page anew first; a static render takes no click, so the wiring is read from the source
+  test("Try again reads the page anew", async () => {
+    const source = await Bun.file(join(web, "src/components/common/route-error.tsx")).text()
+    expect(source).toMatch(/onClick=\{\(\) => retry\(\)\}>\s*<RiRefreshLine \/>\s*Try again/)
+    expect(source).not.toContain("reset")
   })
 
   test("any other error keeps its own words", () => {

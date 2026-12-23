@@ -49,7 +49,8 @@ Abridged from [its file](../../extensions/core/skills/pr/SKILL.md):
 <tickets, issues it closes, docs, related PRs; a ship-now PR not titled fix( adds a line opening Owner ask: with the owner's Inbox #i id, PG issue or quoted words>
 ```
 
-The body keeps the template's order on every repo, `## TL;DR` first and every measurement under Evidence, whatever a brief says, and on a repo whose owner `release-owners.json` lists, the `no-release-comment` hook refuses a body that opens with anything else ([scripts/hooks/README.md](../../scripts/hooks/README.md#no-release-comment)).
+The body keeps the template's order on every repo, `## TL;DR` first and every measurement under Evidence, whatever a brief says, and on a repo whose owner `release-owners.json` lists, the `no-release-comment` hook refuses a body that opens with anything else,
+and a `gh pr create` or `edit` body that lacks a template heading ([scripts/hooks/README.md](../../scripts/hooks/README.md#no-release-comment)).
 The first TL;DR bullet is load-bearing: the Changelog reads a merge's line from it, and the body gate in `bun run pr:merge` and merge-on-ready reads the body against the template it sits in.
 On any repo, Summary opens with 2 to 4 plain sentences (the problem, what the PR changes, why it works), then the picture, a diff, a tree or pseudocode, with its own one-line note when it needs one.
 On every PR with a shot or a flow, on any repo, Evidence ends with a Before | After table, after its text: an HTML table whose cells take `width="50%" valign="top"` and whose images take `width="100%"`, so each pair lines up top to top.

@@ -25,10 +25,11 @@ const run = async () => {
   let nextId = 1
   let ws: WebSocket | undefined
   try {
-    const opened = Bun.spawnSync(
-      ["agent-browser", "open", target, "--session", session, "--headless"],
-      { stderr: "pipe", stdout: "pipe", timeout: 60_000 },
-    )
+    const opened = Bun.spawnSync(["agent-browser", "open", target, "--session", session], {
+      stderr: "pipe",
+      stdout: "pipe",
+      timeout: 60_000,
+    })
     if (opened.exitCode !== 0) {
       throw new Error(
         `agent-browser could not open the page: ${(opened.stderr?.toString() || "").replace(/\s+/g, " ").trim().slice(0, 200)}`,
