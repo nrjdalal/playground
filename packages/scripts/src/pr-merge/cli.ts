@@ -1,7 +1,8 @@
 import { parseArgs } from "node:util"
 
+import { logSpent } from "../gh-spend"
 import { type Gate } from "./gates"
-import { holderText, prMerge } from "./merge"
+import { ghPoints, holderText, prMerge } from "./merge"
 
 const USAGE = `Usage: bun run pr:merge <n> [options]
 
@@ -95,6 +96,8 @@ if (values.help || positionals.length !== 1 || !Number.isInteger(n) || n <= 0) {
   console.log(USAGE)
   process.exit(values.help ? 0 : 1)
 }
+
+process.on("exit", () => logSpent("pr:merge", ghPoints.take()))
 
 const print = (gates: Gate[]) => {
   for (const gate of gates) console.log(`${gate.ok ? "✓" : "✗"} ${gate.name}  ${gate.detail}`)
