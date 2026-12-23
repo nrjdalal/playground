@@ -313,6 +313,7 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
 - Every worktree shares one `.git/hooks`, and lefthook.yml's `lefthook: bun node_modules/.bin/lefthook` makes each hook run the committing worktree's own lefthook, never the binary of whichever worktree last ran `bun install` (which goes when that worktree is removed).
   So a worktree commits, pushes or merges once it has run `bun install`; one that stops on `error: Script not found "node_modules/.bin/lefthook"` needs it.
   lefthook rewrites the shared hooks whenever the committing worktree's config differs from the last install's, so a worktree branched before this setting puts the old hook back on its next commit until it rebases onto `canary`.
+- The install's prepare step (`packages/scripts/src/lefthook-prepare.ts`) exits 1 while a saved `core.hooksPath` points git away from the shared `.git/hooks`, naming the setting and the file that holds it; an install with `--ignore-scripts` runs no prepare, so the ops tick's hooks-path read covers those.
 - turbo.json's `cacheDir` keeps each worktree's turbo cache inside that worktree (turbo would otherwise share the main checkout's `.turbo/cache`), so no build, dev stack or pre-commit hook in a worktree leaves files in the main checkout.
   The pre-commit hook sets `TURBO_CACHE_DIR` to `~/.cache/turbo/playground`, one folder outside every checkout, so worktrees share entries keyed by their inputs and the main checkout stays clean.
 
