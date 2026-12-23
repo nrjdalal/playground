@@ -4633,6 +4633,17 @@ describe("an unread path is named as one", () => {
     expect(await bash(command, WORK)).toContain(route)
   })
 
+  test.each([
+    ["an option the hook does not know", "parallel --nice 5 playground ext search ::: a b"],
+    ["its own variable set", "PARALLEL=-k parallel playground ext search ::: a b"],
+    ["xargs", "ls | xargs playground ext"],
+  ])("a literal call under parallel or xargs is told to run on its own: %s", async (_, command) => {
+    expect(await bash(command, WORK)).toContain(
+      "run each call on its own, outside GNU parallel and xargs",
+    )
+    expect(await bash("playground ext search a; playground ext search b", WORK)).toBeUndefined()
+  })
+
   test("a script written to a held path ahead of a URL glob runs", async () => {
     const command = `S=/tmp/s; cat > "$S/a.js" <<'EOF'\nconsole.log(document.title)\nEOF\nagent-browser network route '**/api/v1/*' --abort`
     expect(await bash(command, WORK)).toBeUndefined()

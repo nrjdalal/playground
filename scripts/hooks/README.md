@@ -772,7 +772,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   GNU `parallel` is read as the shell lines it runs, one for each input typed after `:::` (`parallelLines`), and only the `playground` calls on them are judged, so `parallel playground ext search ::: a b` runs.
   Any other input counts as one word it cannot read, and so does a placeholder other than `{}`.
   Every `playground` call counts as unread once `parallel` has its `PARALLEL` variable, or an option outside the hook's lists (`PARALLEL_FLAGS`, `PARALLEL_TAKES` and `PARALLEL_CUTS`).
-  So put many docs in bulk as one `ext put` call each, every word literal.
+  So put many docs in bulk as one `ext put` call each, every word literal and outside `parallel` and `xargs`, as the refusal says.
   `ext put` of a doc, a rule or any other reviewed kind, every read, `ext score` and `reject`, a score of 5 included, which accepts the proposal itself (`judgeItem` in `packages/settings/src/items.ts`) with no `accept` card after it, but for a script, a skill whose own code changes, or a rule or a skill that names a guard hook, a setting a guard reads or who may read a log (`ownerAccepts` there),
   which waits for the owner's accept, `settings set` of any other key, `settings import-jobs --dry-run` and writes elsewhere in the data folder (handoffs, the roster) run.
   Its refusal names three routes.

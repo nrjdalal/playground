@@ -129,7 +129,7 @@ const UNREAD_PATH_ROUTE =
   "a hook file may not hold such text. Write the file's path literally, so the hook can see whether it is a hook file."
 // A playground call with a word the hook cannot read or that is missing, which asks for literal words ahead of the owner's route, since the word may name what a guard reads
 const UNREAD_WORD = "with a word that is missing or that it cannot read"
-const UNREAD_WORD_ROUTE = `write every word of the call literally, a file's path included, with no variable and no substitution, so the hook can read it. A call that then changes what a guard reads stays refused, since ${ROUTE}`
+const UNREAD_WORD_ROUTE = `write every word of the call literally, a file's path included, with no variable and no substitution, so the hook can read it, and run each call on its own, outside GNU parallel and xargs, which can add words to it. A call that then changes what a guard reads stays refused, since ${ROUTE}`
 // A hook file written on a line whose other text holds a remover or names the root (PG-2258), which names its own route
 const LINE_TEXT = "which the hook reads as the hook's own text"
 const LINE_ROUTE =
