@@ -846,9 +846,10 @@ describe("one night's run against a fixture data folder", () => {
 
   // the list's moves go under rm's 3-a-minute cap, as the worktree step's do (#4151)
   test.each([
-    ["moves all 5, none refused by rm's cap", false],
-    ["moves all 5 after the worktree step used up the wait, one refused move retried", true],
-  ])("an approved list of 5 folders %s", async (_name, spent) => {
+    ["moves all 5, none refused by rm's cap", false, false],
+    ["moves all 5 after the worktree step used up the wait, one refused move retried", true, false],
+    ["still moves the rest at the next run, the clean ended in the middle of a wait", false, true],
+  ])("an approved list of 5 folders %s", async (_name, spent, ended) => {
     const items = [1, 2, 3, 4, 5].map((n) => ({
       bytes: 1024 ** 3,
       kind: "rehearsal" as const,
@@ -874,9 +875,12 @@ describe("one night's run against a fixture data folder", () => {
         )
         .join("\n"),
     )
+    const gone = new Set<string>()
     deps.unused = async () => [
       {
-        items: items.map(({ bytes, kind, path }) => ({ bytes, kind, path, recorded: true })),
+        items: items
+          .filter((i) => !gone.has(i.path))
+          .map(({ bytes, kind, path }) => ({ bytes, kind, path, recorded: true })),
         machine: "spark-9dfb",
       },
     ]
@@ -903,7 +907,18 @@ describe("one night's run against a fixture data folder", () => {
         return capped
       }
       moved.push(clock)
+      gone.add(argv[4]!)
       return { code: 0, out: "moved\n" }
+    }
+    if (ended) {
+      // a process stopped mid-wait runs nothing after it, so this wait never ends
+      const waiting = Promise.withResolvers<void>()
+      deps.sleep = () => (waiting.resolve(), new Promise<void>(() => {}))
+      void nightlyClean(deps)(ctx)
+      await waiting.promise
+      expect(moved.length).toBeLessThan(5)
+      deps.sleep = async (ms) => void (clock += ms)
+      clock += 60_000
     }
     await nightlyClean(deps)(ctx)
     expect({ moved: moved.length, refused }).toEqual({ moved: 5, refused: 0 })
