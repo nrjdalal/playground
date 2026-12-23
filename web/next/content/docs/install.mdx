@@ -17,7 +17,8 @@ To install somewhere else, set `PLAYGROUND_DIR` first: `curl -fsSL <the URL abov
 
 ## What it installs
 
-A Mac is all you need: the installer installs every tool below that is missing, in one run, each through its project's own installer.
+On a Mac, the installer installs every tool below that is missing, in one run, each through its project's own installer.
+On Linux on arm64 it installs fewer of them itself, as the Linux lines below the table say, and Linux x64 is not yet checked.
 A tool it cannot install goes on the **Left for you** list it prints at the end, with the one command that does it, and the run carries on.
 
 | Tool      | Needed for                                                           | Installed with                                                                                           |
@@ -65,7 +66,7 @@ A GitHub login (`gh auth login`) is optional for the install, and syncing your e
 5. Installs the dependencies (`bun install --frozen-lockfile`) and builds the shared packages.
 6. Runs `scripts/link-skills.sh`, which installs the home skill set and links the command.
 7. With a GitHub login, sets your settings up in your private repo, which it reuses, or makes once you answer `y` on the terminal, and clones your extensions from it; when it cannot, **Set up settings** in the app's Settings does it ([Your private repos](/docs/backup#your-private-repos)), or on a new machine an Inbox card you approve clones them ([A new machine](/docs/backup#a-new-machine)).
-8. Sets up the Dashboard's local address, `https://playground.localhost`: it says why, then `sudo` asks for your Mac's password once to install portless's proxy, a service on port 443 that starts with your Mac and adds its own certificate to your Mac's trusted list. A run that finds the proxy running asks nothing, and one that finds it stopped sets it up again. When the password is refused, or there is no terminal, it goes on the list and `playground` does not start; run the installer again to set it up.
+8. Sets up the Dashboard's local address, `https://playground.localhost`: it says why, then `sudo` asks for your Mac's password once to install portless's proxy, a service on port 443 that starts with your machine and adds its own certificate to your machine's trusted list. A run that finds the proxy running asks nothing, and one that finds it stopped sets it up again. When the password is refused, or there is no terminal, it goes on the list and `playground` does not start; run the installer again to set it up.
 9. Prints **Left for you**, or `Playground is ready.` when nothing is left.
 10. Starts `playground` once every required tool is there and the local address is set up. Its first start cuts the Dashboard's own checkout in `.claude/worktrees/desk`, installs it, starts the Dashboard and opens it, whose chat starts with **Let's check this Mac** ([Where to start](/docs#where-to-start)).
 
@@ -101,7 +102,7 @@ Every background job starts off but the Dashboard's own, the usage read and, on 
 ## The Dashboard's database
 
 On its first start the Dashboard's **Start a local container**, on the Database row of **Let's check this Mac**, makes its database: a Postgres container on Docker or OrbStack, on a random port, with user and database `postgres` and a new random password.
-It listens on 127.0.0.1 alone, so only this Mac can reach it.
+It listens on 127.0.0.1 alone, so only this machine can reach it.
 An install made before that rule has a database that listens on every interface: the Dashboard's next update moves it onto 127.0.0.1, keeping its data and saving a backup of it in the data folder first, and leaves the old container stopped as `<name>-old`, with the one command that removes it (`docker rm -v <name>-old`) in the update's log.
 
 ## Run it again
