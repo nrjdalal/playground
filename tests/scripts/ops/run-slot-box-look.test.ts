@@ -16,8 +16,12 @@ describe("a waiting run looks at the runner host again", () => {
     rc = 0,
     places: string | null = "0.50 20 3 4",
     env: Record<string, string> = {},
+    opt: { cmd?: string[]; firstRc?: number; hard?: boolean; ops?: (ops: string) => void } = {},
   ) => {
     const m = machine({ cores: 4, idle: 30, load1: 4 })
+    if (opt.hard)
+      writeFileSync(join(m.ops, "run-slot.hard-stop"), `${Math.floor(Date.now() / 1000) - 300}\n`)
+    opt.ops?.(m.ops)
     m.hold("run-slot", 2, "medium")
     const host = join(m.ops, "runner-host")
     mkdirSync(host)
@@ -27,7 +31,7 @@ describe("a waiting run looks at the runner host again", () => {
     if (places !== null) writeFileSync(join(host, "places"), `${places}\n`)
     writeFileSync(
       join(host, "ci.sh"),
-      `#!/bin/bash\ncase "$1" in\n  load) echo "30.00 20"; exit 0 ;;\n  places) echo places >> ${join(host, "looks")}; cat ${join(host, "places")} 2> /dev/null || exit 255; exit 0 ;;\nesac\necho "$*" >> ${join(host, "calls")}\nexit ${rc}\n`,
+      `#!/bin/bash\ncase "$1" in\n  load) echo "30.00 20"; exit 0 ;;\n  places) echo places >> ${join(host, "looks")}; cat ${join(host, "places")} 2> /dev/null || exit 255; exit 0 ;;\nesac\necho "$*" >> ${join(host, "calls")}\n${opt.firstRc === undefined ? "" : `[ "$(wc -l < ${join(host, "calls")})" -eq 1 ] && exit ${opt.firstRc}\n`}exit ${rc}\n`,
     )
     chmodSync(join(host, "ci.sh"), 0o755)
     writeFileSync(
@@ -37,7 +41,7 @@ describe("a waiting run looks at the runner host again", () => {
     chmodSync(join(m.bin, "bun"), 0o755)
     const read = (path: string) => (existsSync(path) ? readFileSync(path, "utf8") : "")
     const start = (who: string, extra: Record<string, string> = {}) => {
-      const p = runSlot(["bash", SCRIPT, who, "--", "bun", "test", ...FOUR], {
+      const p = runSlot(["bash", SCRIPT, who, "--", ...(opt.cmd ?? ["bun", "test", ...FOUR])], {
         cwd: m.root,
         env: m.env({
           RUN_SLOT_BOX_LOOK_AFTER: "0",
@@ -98,8 +102,16 @@ describe("a waiting run looks at the runner host again", () => {
     await stop(run.p)
   })
 
-  test("the load rule still takes it with no free place, as the start's does", async () => {
+  test("a host with no free place keeps the run, whatever its load", async () => {
     const w = world(0, "1.00 20 0 4")
+    const run = w.start("worker-a")
+    expect(await w.until(() => w.looks() >= 2)).toBe(true)
+    expect(w.calls()).toBe("")
+    await stop(run.p)
+  })
+
+  test("the load rule takes it with one free place, though the host is at BOX_FLOOR a core", async () => {
+    const w = world(0, "16.00 20 1 4")
     const run = w.start("worker-a")
     expect(await w.until(() => w.calls() !== "")).toBe(true)
     await run.p.exited
@@ -157,6 +169,78 @@ describe("a waiting run looks at the runner host again", () => {
     const w = world(0, null)
     const run = w.start("worker-a")
     expect(await w.until(() => w.looks() >= 2)).toBe(true)
+    expect(w.calls()).toBe("")
+    await stop(run.p)
+  })
+
+  test("a run the host sent back (255) does not stop the run behind it from looking", async () => {
+    const w = world(0, "0.50 20 3 4", { RUN_SLOT_BOX_LOOK_YES: "1" }, { firstRc: 255 })
+    const a = w.start("worker-a")
+    expect(await w.until(() => a.stderr().includes("could not take it"))).toBe(true)
+    const b = w.start("worker-b")
+    for (let i = 0; i < 200 && w.calls().split("\n").filter(Boolean).length < 2; i++)
+      await Bun.sleep(100)
+    expect(w.calls().split("\n").filter(Boolean)).toHaveLength(2)
+    await stop(a.p)
+    await stop(b.p)
+  })
+
+  test("with no 255 the second run follows", async () => {
+    const w = world(0, "0.50 20 3 4", { RUN_SLOT_BOX_LOOK_YES: "1" })
+    const a = w.start("worker-a")
+    expect(await w.until(() => w.calls() !== "")).toBe(true)
+    const b = w.start("worker-b")
+    expect(await w.until(() => w.calls().split("\n").filter(Boolean).length === 2)).toBe(true)
+    await a.p.exited
+    await b.p.exited
+  })
+
+  test("check-types:tests keeps its floor and margin while it waits", async () => {
+    const w = world(0, "19.00 20 0 4", {}, { cmd: ["bun", "run", "check-types:tests"] })
+    const run = w.start("worker-a")
+    await w.until(() => w.looks() >= 2 || w.calls() !== "")
+    expect(w.calls()).toBe("")
+    await stop(run.p)
+  })
+
+  test("under the hard stop a host over PEER_LOW keeps the run", async () => {
+    const w = world(0, "12.00 20 3 4", {}, { hard: true })
+    const run = w.start("worker-a")
+    expect(
+      await w.until(() => run.stderr().includes("waiting for the hard stop") || w.calls() !== ""),
+    ).toBe(true)
+    await Bun.sleep(3_000)
+    expect(w.calls()).toBe("")
+    await stop(run.p)
+  })
+
+  test("an exclusive cpu lease on the host keeps it here, with no look", async () => {
+    const hour = 3_600_000
+    const w = world(
+      0,
+      "0.50 20 3 4",
+      { PLAYGROUND_PEERS: "eval-peer=me@10.0.0.2", RUNNER_HOST: "10.0.0.2" },
+      {
+        ops: (ops) =>
+          writeFileSync(
+            join(ops, "leases.json"),
+            JSON.stringify([
+              {
+                from: new Date(Date.now() - hour).toISOString(),
+                holder: "model-eval:a-model",
+                mode: "exclusive",
+                reason: "eval night: a model",
+                resource: "cpu:eval-peer",
+                until: new Date(Date.now() + hour).toISOString(),
+              },
+            ]),
+          ),
+      },
+    )
+    const run = w.start("worker-a")
+    expect(await w.until(() => existsSync(join(w.host, "look")))).toBe(true)
+    await Bun.sleep(3_000)
+    expect(w.looks()).toBe(0)
     expect(w.calls()).toBe("")
     await stop(run.p)
   })
