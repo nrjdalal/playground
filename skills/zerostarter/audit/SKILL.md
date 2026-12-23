@@ -29,7 +29,7 @@ When asked to update all packages to their latest versions, bump every range at 
 bun update --latest --recursive
 ```
 
-`--recursive` reaches the root `catalog` and every workspace, and `--latest` ignores their ranges, so it crosses majors: read each major's release notes before you accept it. The catalog entries keep their caret ([Catalog ranges](../../../docs/dependencies.md#catalog-ranges)). It takes the newest version that is at least one day old ([A new version waits one day](../../../docs/dependencies.md#a-new-version-waits-one-day)). Done when `package.json` and `bun.lock` hold the new versions; then run steps 1 to 4, where step 2's proof gates the whole update.
+`--recursive` reaches the root `catalog` and every workspace, and `--latest` ignores their ranges, so it crosses majors: read each major's release notes before you accept it. The catalog entries keep their caret ([Catalog ranges](../../../docs/dependencies.md#catalog-ranges)). It takes a version at least one day old, and an older one still when several came out close together ([A new version waits one day](../../../docs/dependencies.md#a-new-version-waits-one-day)). Done when `package.json` and `bun.lock` hold the new versions; then run steps 1 to 4, where step 2's proof gates the whole update.
 
 ## 1. Run
 

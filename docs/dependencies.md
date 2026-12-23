@@ -24,8 +24,9 @@ Enforcement is only partial by design. Specs the rule cannot convert are reporte
 
 ## A new version waits one day
 
-`bunfig.toml`'s `minimumReleaseAge` (86,400 seconds) has an install resolve only versions published at least one day ago, since a bad version is often found and pulled within hours ([Bun's docs](https://bun.com/docs/runtime/bunfig#install-minimumreleaseage)).
+`bunfig.toml`'s `minimumReleaseAge` (86,400 seconds) has an install resolve only versions published at least one day ago, since a bad version is often found and pulled within hours ([Bun's docs](https://bun.com/docs/pm/cli/install#minimum-release-age)).
 A range that an older version also meets takes the older one, and a range that only a younger one meets stops the install with `blocked by minimum-release-age`.
+When several versions came out close together just before the cutoff, Bun passes over those too and looks up to 7 days further back, so it can take one older than the newest one-day-old version.
 A version already in `bun.lock` installs whatever its age, plain and with `--frozen-lockfile`.
 `@types/bun` and `bun-types` stay in `minimumReleaseAgeExcludes`, since they follow the Bun version `packageManager` pins.
 
