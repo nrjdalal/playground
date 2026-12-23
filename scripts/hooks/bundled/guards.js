@@ -3407,7 +3407,7 @@ async function folder(path) {
   return isFolder(path) ? path : undefined;
 }
 var landsHeld = (word, cmd, env) => {
-  const held = env.holdsFiles ? undefined : env.hold?.(word, cmd, env);
+  const held = env.hold?.(word, cmd, env);
   return held && isAbsolute2(held.value) && !held.glob && !/[:\s]/.test(held.value) ? held : undefined;
 };
 function cdTargets(name, cmd, parsed, env, from) {
@@ -3423,7 +3423,7 @@ function cdTargets(name, cmd, parsed, env, from) {
   const physical = physicalCd(parsed.args);
   let unread = dirs.length > 1;
   for (const typed of dirs.length > 1 ? dirs : [dir]) {
-    const word = (env.holdsFiles ? undefined : env.hold?.(typed, cmd, env)) ?? typed;
+    const word = env.hold?.(typed, cmd, env) ?? typed;
     if (word !== typed && !landsHeld(typed, cmd, env))
       unread = true;
     if (env.cwdUnread && pathOf(word, { ...env, cwd: undefined }) === undefined)
@@ -4770,7 +4770,7 @@ function remotes(cwd) {
 // scripts/hooks/no-playground-leak.ts
 import { AsyncLocalStorage as AsyncLocalStorage3 } from "async_hooks";
 import { existsSync as existsSync5, readdirSync as readdirSync3, readFileSync as readFileSync5, statSync as statSync3 } from "fs";
-import { basename as basename3, join as join11 } from "path";
+import { basename as basename3, isAbsolute as isAbsolute3, join as join11 } from "path";
 
 // node_modules/.bun/zod@4.6.7/node_modules/zod/v4/core/util.js
 function getEnumValues(entries) {
@@ -13657,10 +13657,6 @@ function heldReadings(word, env, steady) {
   return words.every(Boolean) ? words : undefined;
 }
 var LOOP_READINGS = 64;
-function holdSteady(command, commands) {
-  const steadyAt = steadyNames(namings2(command), commands);
-  return (word, cmd, env) => heldWord(word, env, steadyAt(cmd));
-}
 function heldWord(word, env, steady) {
   return word.raw && marked(word.value) ? relexed(word.raw, heldVars(env, steady, word.raw)) : undefined;
 }
@@ -14259,7 +14255,26 @@ function prCreate2(rest, flags, env) {
   }
   return texts;
 }
-var heldPath = (word, cmd, env) => readPath(env.hold?.(word, cmd, env) ?? word, env);
+var KEEPS_FILES = new Set([":", "cat", "cd", "echo", "printf", "true"]);
+function heldPath(word, cmd, env) {
+  const { line } = state();
+  const own = cmd.bareOf ?? cmd;
+  const at = line?.commands.indexOf(own) ?? -1;
+  const held = line && at >= 0 ? heldWord(word, env, line.steadyAt(own)) : undefined;
+  const first = own.words.find((w) => !ASSIGN.test(w.value))?.value;
+  const read = held && isAbsolute3(held.value) && (first === "gh" || first === "git") && line?.commands.slice(0, at).every((c) => keeps(c, held.value, env, line.steadyAt(c)));
+  return readPath(read ? held : word, env);
+}
+function keeps(cmd, path, env, steady) {
+  const words = cmd.words.map((w) => w.value);
+  if (cmd.cdRedefined || cmd.words.some((w) => marked(w.value) && !heldWord(w, env, steady)))
+    return false;
+  if (!words.every((w) => ASSIGN.test(w))) {
+    if (!KEEPS_FILES.has(words[0] ?? "") || words[0] === "printf" && words[1] === "-v")
+      return false;
+  }
+  return cmd.redirects.every(({ op, target }) => !op.includes(">") || !!target && (target.value === path || /^(?:\/dev\/null|\d+|-)$/.test(target.value)));
+}
 var branch = (dir) => gitText(dir, ["branch", "--show-current"], "the current branch");
 var TEXT_FIELD = /body|branch|comment|description|head|message|name|notes|query|ref|subject|text|title/i;
 async function api2(args, cmd, env, local, xargs) {
@@ -15052,8 +15067,8 @@ async function inspect4(raw, environment) {
       vars: new Map
     };
     const lexed = lex(command, env.known);
-    env.hold = holdSteady(command, lexed.commands);
-    env.holdsFiles = true;
+    const steadyAt = steadyNames(namings2(command), lexed.commands);
+    state().line = { commands: lexed.commands, steadyAt };
     return run2(lexed, env, leak);
   }
   if (typeof tool === "string")
@@ -15153,10 +15168,10 @@ async function check7(raw, environment = process.env, budget = 8000) {
 if (false) {}
 
 // scripts/hooks/no-extensions-write.ts
-import { dirname as dirname5, isAbsolute as isAbsolute5, join as join14, resolve as resolve7, sep as sep2 } from "path";
+import { dirname as dirname5, isAbsolute as isAbsolute6, join as join14, resolve as resolve7, sep as sep2 } from "path";
 
 // scripts/hooks/codex.ts
-import { isAbsolute as isAbsolute3, resolve as resolve5 } from "path";
+import { isAbsolute as isAbsolute4, resolve as resolve5 } from "path";
 var HEADERS2 = ["*** Add File: ", "*** Delete File: ", "*** Update File: ", "*** Move to: "];
 var SHELL_PATCH = /(?:^|[\n;&|(`]|\$\()\s*(?:[A-Za-z_]\w*=\S*\s+)*(?:\S*\/)?(?:apply_patch|applypatch)(?=$|[\s;&|)<>'"`])/;
 var patchPaths = (text) => text.split(`
@@ -15169,7 +15184,7 @@ var writeOf2 = (input, path, patch) => {
   const cwd = typeof input.cwd === "string" ? input.cwd : "/";
   return JSON.stringify({
     ...input,
-    tool_input: { content: patch, file_path: isAbsolute3(path) ? path : resolve5(cwd, path) },
+    tool_input: { content: patch, file_path: isAbsolute4(path) ? path : resolve5(cwd, path) },
     tool_name: "Write"
   });
 };
@@ -15206,7 +15221,7 @@ async function eachInput(raw, guard, judge) {
 
 // scripts/hooks/no-main-checkout.ts
 import { existsSync as existsSync7, readdirSync as readdirSync4, readFileSync as readFileSync6, realpathSync as realpathSync3 } from "fs";
-import { basename as basename4, dirname as dirname4, isAbsolute as isAbsolute4, join as join13, normalize, resolve as resolve6, sep } from "path";
+import { basename as basename4, dirname as dirname4, isAbsolute as isAbsolute5, join as join13, normalize, resolve as resolve6, sep } from "path";
 function mainCheckout2(dir) {
   try {
     const gitdir = /^gitdir: (.+)$/m.exec(readFileSync6(join13(dir, ".git"), "utf8"))?.[1];
@@ -15245,7 +15260,7 @@ function inWorktree(path, worktrees) {
 }
 function real(path) {
   const found = resolved(path);
-  if (found !== undefined || !isAbsolute4(path))
+  if (found !== undefined || !isAbsolute5(path))
     return found ?? nearest(path);
   const parts = normalize(path).split(sep).filter(Boolean);
   let low = 0;
@@ -16320,7 +16335,7 @@ import {
   statSync as statSync5
 } from "fs";
 import { loadavg } from "os";
-import { basename as basename6, dirname as dirname6, isAbsolute as isAbsolute6, join as join16, relative as relative2, resolve as resolve8 } from "path";
+import { basename as basename6, dirname as dirname6, isAbsolute as isAbsolute7, join as join16, relative as relative2, resolve as resolve8 } from "path";
 
 // packages/scripts/src/local-model/state.ts
 var PORTS = [8000, 8001];
@@ -17198,7 +17213,7 @@ var isFolder2 = (path) => {
   }
 };
 function globRoot(pattern, base) {
-  const full = isAbsolute6(pattern) ? pattern : base && join16(base, pattern);
+  const full = isAbsolute7(pattern) ? pattern : base && join16(base, pattern);
   if (!full)
     return;
   const segments = full.split("/");
@@ -17367,7 +17382,7 @@ function globRegex(segment) {
 function globbed(value, cwd, deep = []) {
   const out = [];
   for (const pattern of braces(value)) {
-    const root = isAbsolute6(pattern) ? "/" : cwd;
+    const root = isAbsolute7(pattern) ? "/" : cwd;
     if (!root)
       continue;
     let candidates = [root];
@@ -17832,7 +17847,7 @@ async function inspect7(raw, environment, load5, limit) {
   const directory = typeof cwd === "string" ? cwd : undefined;
   if (typeof tool === "string" && tool in EDIT_TOOLS) {
     const given = toolInput?.[EDIT_TOOLS[tool]];
-    const file = typeof given !== "string" || given === "" ? undefined : isAbsolute6(given) ? given : directory && resolve8(directory, given);
+    const file = typeof given !== "string" || given === "" ? undefined : isAbsolute7(given) ? given : directory && resolve8(directory, given);
     const path = file ? fromCheckout(file) : undefined;
     return path && heavy(path) ? refuse8(`${tool} call`, [path]) : undefined;
   }
@@ -17841,7 +17856,7 @@ async function inspect7(raw, environment, load5, limit) {
     if (!Array.isArray(orgs))
       return;
     const given = toolInput?.[READ_TOOLS[tool]];
-    const path = typeof given !== "string" || given === "" ? directory : given.startsWith("~/") && environment.HOME ? join16(environment.HOME, given.slice(2)) : isAbsolute6(given) ? given : directory && resolve8(directory, given);
+    const path = typeof given !== "string" || given === "" ? directory : given.startsWith("~/") && environment.HOME ? join16(environment.HOME, given.slice(2)) : isAbsolute7(given) ? given : directory && resolve8(directory, given);
     if (orgs.length === 0)
       return;
     const roots = new Map;
@@ -18255,7 +18270,7 @@ if (false) {}
 
 // scripts/hooks/no-linear-ticket.ts
 import { realpath } from "fs/promises";
-import { basename as basename8, dirname as dirname7, isAbsolute as isAbsolute7, join as join17, resolve as resolve9, sep as sep3 } from "path";
+import { basename as basename8, dirname as dirname7, isAbsolute as isAbsolute8, join as join17, resolve as resolve9, sep as sep3 } from "path";
 var CREATE = /\bissue(?:batch)?create\b/i;
 var LINEAR = /linear\.app/i;
 var GITHUB = /^https?:\/\/(?:[\w-]+\.)*github\.com(?:[/:?#]|$)/i;
@@ -18482,7 +18497,7 @@ async function readApproval(path) {
 async function fileTool(tool, path, cwd, environment) {
   if (isDispatcher(environment) || typeof path !== "string" || path === "")
     return;
-  const absolute = isAbsolute7(path) ? path : resolve9(typeof cwd === "string" ? cwd : "/", path);
+  const absolute = isAbsolute8(path) ? path : resolve9(typeof cwd === "string" ? cwd : "/", path);
   if (await inApprovals(absolute, environment))
     return refuseApprovals(tool, environment);
 }
@@ -20065,7 +20080,7 @@ if (false) {}
 
 // scripts/hooks/no-outside-pr-code.ts
 import { existsSync as existsSync10, lstatSync as lstatSync2, mkdirSync as mkdirSync4, readFileSync as readFileSync9, realpathSync as realpathSync5 } from "fs";
-import { basename as basename10, dirname as dirname9, isAbsolute as isAbsolute8, join as join22, resolve as resolve10 } from "path";
+import { basename as basename10, dirname as dirname9, isAbsolute as isAbsolute9, join as join22, resolve as resolve10 } from "path";
 var CHECKERS = new Set(["reviewer", "tester"]);
 var TOOLS3 = new Set(["Bash", "Monitor"]);
 var FILE_TOOLS4 = new Map([
@@ -20245,7 +20260,7 @@ function gitAllows(words, folder, lookup, environment) {
     return false;
   const dashC = words[1] === "-C";
   const [sub, ...all] = words.slice(dashC ? 3 : 1);
-  const written = dashC && folder ? isAbsolute8(words[2]) ? words[2] : `${folder}/${words[2]}` : folder;
+  const written = dashC && folder ? isAbsolute9(words[2]) ? words[2] : `${folder}/${words[2]}` : folder;
   const at = written === undefined ? undefined : real3(written);
   if (at === undefined || bareAt(at, lookup) || all.some((w) => gitRuns(w, sub)))
     return false;
@@ -20476,7 +20491,7 @@ async function check20(raw, environment = process.env, lookup = live2(environmen
   const why = await readMode(sessionId, lookup);
   if (!why)
     return;
-  const directory = typeof cwd === "string" && isAbsolute8(cwd) ? cwd : undefined;
+  const directory = typeof cwd === "string" && isAbsolute9(cwd) ? cwd : undefined;
   if (key !== undefined || patch) {
     const named = patch ? typeof command === "string" ? patchPaths(command) : [] : [toolInput?.[key]];
     let git = named.length === 0;
@@ -20484,7 +20499,7 @@ async function check20(raw, environment = process.env, lookup = live2(environmen
       git ||= named.some((path) => {
         if (typeof path !== "string")
           return true;
-        const at = isAbsolute8(path) ? path : patch && directory ? resolve10(directory, path) : undefined;
+        const at = isAbsolute9(path) ? path : patch && directory ? resolve10(directory, path) : undefined;
         return gitFolder(at === undefined ? undefined : placed(at), lookup);
       });
     } catch {
@@ -21543,7 +21558,7 @@ async function check24(raw, environment = process.env) {
 if (false) {}
 
 // scripts/hooks/no-raw-vercel.ts
-import { basename as basename12, isAbsolute as isAbsolute9, resolve as resolve13 } from "path";
+import { basename as basename12, isAbsolute as isAbsolute10, resolve as resolve13 } from "path";
 var NAMES2 = ["vc", "vercel"];
 var words = (text) => new Set(text.split(" "));
 var GLOBAL = {
@@ -21836,7 +21851,7 @@ function yardStep(name, args, shell) {
   const file = words[0] === "run" ? words[1] : words[0];
   if (file === undefined)
     return false;
-  const path = isAbsolute9(file) ? file : chained ? resolve13(chained, file) : undefined;
+  const path = isAbsolute10(file) ? file : chained ? resolve13(chained, file) : undefined;
   const step = file === "ship:yard" || (path ? STEP_FILE.test(path) : basename12(file) === "yard.ts");
   const end = args.findIndex((a, k) => k > at && a.value === "--");
   return step && !args.slice(at + 1, end === -1 ? undefined : end).some((a) => STEP_HELP.has(a.value));
@@ -23170,10 +23185,11 @@ async function inspect20(raw, environment) {
     const directory = typeof cwd === "string" ? cwd : undefined;
     const known = knownVariables(command, environment, directory);
     const lexed = lex(command, known);
+    const steadyAt = steadyNames(namings2(command), lexed.commands);
     const env = {
       cwd: directory,
       files: new Map,
-      hold: holdSteady(command, lexed.commands),
+      hold: (word, cmd, here) => heldWord(word, here, steadyAt(cmd)),
       known,
       process: environment,
       vars: new Map

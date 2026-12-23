@@ -2,7 +2,7 @@
 import "../../packages/env/src/aliases"
 import { AsyncLocalStorage } from "node:async_hooks"
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
-import { basename, join } from "node:path"
+import { basename, isAbsolute, join } from "node:path"
 
 import { dataDir, dataDirOf } from "../../packages/env/src/data-dir"
 import {
@@ -59,8 +59,9 @@ import {
   type Visit,
   type Word,
   type Xargs,
+  ASSIGN,
 } from "./shell"
-import { holdSteady, startingVariables } from "./steady"
+import { heldWord, namings, startingVariables, type Steady, steadyNames } from "./steady"
 
 type Environment = Record<string, string | undefined>
 // Where a write lands: on a surface the guard guards, off it, or somewhere the hook cannot tell; `byText` marks one only the network or the run could place (a GraphQL node id, a URL the run computes), which anyWrite judges by its text alone.
@@ -460,6 +461,8 @@ const leakPolicy = (orgs: Set<string>, term = /(?!)/): Policy => ({
 type Call = {
   changed: boolean
   cleared: Cleared
+  // the Bash call's commands as lexed, and the variables each one holds
+  line?: { commands: Command[]; steadyAt: (cmd: Command) => Steady }
   moved: boolean
   movedBefore: boolean
   policy: Policy
@@ -836,9 +839,39 @@ function prCreate(rest: Word[], flags: Flag[], env: Env): Placed[] {
   return texts
 }
 
-// A file a flag names, read through a variable the line sets to a literal
-const heldPath = (word: Word, cmd: Command, env: Env) =>
-  readPath(env.hold?.(word, cmd, env) ?? word, env)
+// The commands that change no file but one they redirect into
+const KEEPS_FILES = new Set([":", "cat", "cd", "echo", "printf", "true"])
+
+// A file a flag names, read through a variable the line sets to a literal only when no earlier command of the call can have changed that file, else as written, which refuses
+function heldPath(word: Word, cmd: Command, env: Env) {
+  const { line } = state()
+  const own = cmd.bareOf ?? cmd
+  const at = line?.commands.indexOf(own) ?? -1
+  const held = line && at >= 0 ? heldWord(word, env, line.steadyAt(own)) : undefined
+  // the post is gh or git as the first word after its assignments, so no loop's or condition's own run of it
+  const first = own.words.find((w) => !ASSIGN.test(w.value))?.value
+  const read =
+    held &&
+    isAbsolute(held.value) &&
+    (first === "gh" || first === "git") &&
+    line?.commands.slice(0, at).every((c) => keeps(c, held.value, env, line.steadyAt(c)))
+  return readPath(read ? held : word, env)
+}
+
+function keeps(cmd: Command, path: string, env: Env, steady: Steady): boolean {
+  const words = cmd.words.map((w) => w.value)
+  if (cmd.cdRedefined || cmd.words.some((w) => marked(w.value) && !heldWord(w, env, steady)))
+    return false
+  if (!words.every((w) => ASSIGN.test(w))) {
+    if (!KEEPS_FILES.has(words[0] ?? "") || (words[0] === "printf" && words[1] === "-v"))
+      return false
+  }
+  return cmd.redirects.every(
+    ({ op, target }) =>
+      !op.includes(">") ||
+      (!!target && (target.value === path || /^(?:\/dev\/null|\d+|-)$/.test(target.value))),
+  )
+}
 
 const branch = (dir: string | undefined): Text =>
   gitText(dir, ["branch", "--show-current"], "the current branch")
@@ -1897,8 +1930,8 @@ async function inspect(raw: string, environment: Environment): Promise<string | 
       vars: new Map(),
     }
     const lexed = lex(command, env.known)
-    env.hold = holdSteady(command, lexed.commands)
-    env.holdsFiles = true
+    const steadyAt = steadyNames(namings(command), lexed.commands)
+    state().line = { commands: lexed.commands, steadyAt }
     return run(lexed, env, leak)
   }
   if (typeof tool === "string") return mcp(tool, input)

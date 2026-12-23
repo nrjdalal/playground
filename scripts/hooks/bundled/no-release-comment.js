@@ -3174,7 +3174,7 @@ async function folder(path) {
   return isFolder(path) ? path : undefined;
 }
 var landsHeld = (word, cmd, env) => {
-  const held = env.holdsFiles ? undefined : env.hold?.(word, cmd, env);
+  const held = env.hold?.(word, cmd, env);
   return held && isAbsolute2(held.value) && !held.glob && !/[:\s]/.test(held.value) ? held : undefined;
 };
 function cdTargets(name, cmd, parsed, env, from) {
@@ -3190,7 +3190,7 @@ function cdTargets(name, cmd, parsed, env, from) {
   const physical = physicalCd(parsed.args);
   let unread = dirs.length > 1;
   for (const typed of dirs.length > 1 ? dirs : [dir]) {
-    const word = (env.holdsFiles ? undefined : env.hold?.(typed, cmd, env)) ?? typed;
+    const word = env.hold?.(typed, cmd, env) ?? typed;
     if (word !== typed && !landsHeld(typed, cmd, env))
       unread = true;
     if (env.cwdUnread && pathOf(word, { ...env, cwd: undefined }) === undefined)
@@ -4403,10 +4403,6 @@ function forList(cmd, named) {
     return;
   return { key: key.value, values: values.map((w) => w.value) };
 }
-function holdSteady(command, commands) {
-  const steadyAt = steadyNames(namings2(command), commands);
-  return (word, cmd, env) => heldWord(word, env, steadyAt(cmd));
-}
 function heldWord(word, env, steady) {
   return word.raw && marked(word.value) ? relexed(word.raw, heldVars(env, steady, word.raw)) : undefined;
 }
@@ -4809,10 +4805,11 @@ async function inspect(raw, environment) {
     const directory = typeof cwd === "string" ? cwd : undefined;
     const known = knownVariables(command, environment, directory);
     const lexed = lex(command, known);
+    const steadyAt = steadyNames(namings2(command), lexed.commands);
     const env = {
       cwd: directory,
       files: new Map,
-      hold: holdSteady(command, lexed.commands),
+      hold: (word, cmd, here) => heldWord(word, here, steadyAt(cmd)),
       known,
       process: environment,
       vars: new Map

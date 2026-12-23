@@ -279,6 +279,40 @@ describe("a body file whose path a variable on the line holds is read as that pa
     const command = `${write(file)}; gh pr comment 1 ${R} -F "$B"`
     expect(await run(bash(command))).toContain("no-public-leak hook refused")
   })
+  // an earlier command that may have changed the file leaves the variable unread, as before #3831
+  test.each([
+    ["a copy onto it", (f: string) => `B=${f}; cp ${scratch}/held-source.md "$B"`],
+    ["a move onto it", (f: string) => `B=${f}; mv ${scratch}/held-source.md "$B"`],
+    ["a link onto it", (f: string) => `B=${f}; ln -sf ${scratch}/held-source.md "$B"`],
+    [
+      "a copy into its folder",
+      (f: string) => `B=${f}; cp ${scratch}/other/held-written.md ${scratch}`,
+    ],
+    [
+      "a copy by a relative path",
+      (f: string) => `B=${f}; cd ${scratch} && cp held-source.md ${basename(f)}`,
+    ],
+    ["a program it does not know", (f: string) => `B=${f}; make body`],
+    ["a redirect to another name", (f: string) => `B=${f}; echo x > ${scratch}/held-link.md`],
+  ])("%s earlier on the line refuses", async (_, earlier) => {
+    const file = await body("held-written.md", "fine")
+    const reason = await run(bash(`${earlier(file)}; gh pr comment 1 ${R} -F "$B"`))
+    expect(reason).toContain("cannot read its text")
+  })
+  test.each([
+    ["a loop", (post: string) => `for i in 1 2; do ${post}; cp other.md "$B"; done`],
+    ["a while condition", (post: string) => `while ${post}; do cp other.md "$B"; done`],
+  ])("a post %s runs again refuses", async (_, around) => {
+    const file = await body("held-written.md", "fine")
+    const reason = await run(bash(`B=${file}; ${around(`gh pr comment 1 ${R} -F "$B"`)}`))
+    expect(reason).toContain("cannot read its text")
+  })
+  test("plain commands that change no file, and a redirect of known text onto it, run", async () => {
+    const file = await body("held-written.md", "fine")
+    const post = `gh pr comment 1 ${R} -F "$B"`
+    for (const earlier of ["echo posting", `cd ${scratch}`, `echo fine > ${file}`])
+      expect(await run(bash(`B=${file}; ${earlier}; ${post}`))).toBeUndefined()
+  })
   test("a variable the line does not set to a literal still refuses", async () => {
     const reason = await run(bash(`B=$(pwd)/held-clean.md; gh pr comment 1 ${R} -F "$B"`))
     expect(reason).toContain("cannot read its text")

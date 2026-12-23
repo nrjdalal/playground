@@ -8297,7 +8297,7 @@ async function folder(path) {
   return isFolder(path) ? path : undefined;
 }
 var landsHeld = (word, cmd, env) => {
-  const held = env.holdsFiles ? undefined : env.hold?.(word, cmd, env);
+  const held = env.hold?.(word, cmd, env);
   return held && isAbsolute2(held.value) && !held.glob && !/[:\s]/.test(held.value) ? held : undefined;
 };
 function cdTargets(name, cmd, parsed, env, from) {
@@ -8313,7 +8313,7 @@ function cdTargets(name, cmd, parsed, env, from) {
   const physical = physicalCd(parsed.args);
   let unread = dirs.length > 1;
   for (const typed of dirs.length > 1 ? dirs : [dir]) {
-    const word = (env.holdsFiles ? undefined : env.hold?.(typed, cmd, env)) ?? typed;
+    const word = env.hold?.(typed, cmd, env) ?? typed;
     if (word !== typed && !landsHeld(typed, cmd, env))
       unread = true;
     if (env.cwdUnread && pathOf(word, { ...env, cwd: undefined }) === undefined)

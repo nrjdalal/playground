@@ -7278,7 +7278,7 @@ async function loadList(guard, path, valid, empty, environment = process.env) {
 
 // scripts/hooks/no-playground-leak.ts
 import { AsyncLocalStorage as AsyncLocalStorage3 } from "async_hooks";
-import { basename as basename2, join as join6 } from "path";
+import { basename as basename2, isAbsolute as isAbsolute3, join as join6 } from "path";
 
 // scripts/hooks/github.ts
 function repoOf(text) {
@@ -10387,7 +10387,7 @@ async function folder3(path) {
   return isFolder(path) ? path : undefined;
 }
 var landsHeld = (word, cmd, env) => {
-  const held = env.holdsFiles ? undefined : env.hold?.(word, cmd, env);
+  const held = env.hold?.(word, cmd, env);
   return held && isAbsolute2(held.value) && !held.glob && !/[:\s]/.test(held.value) ? held : undefined;
 };
 function cdTargets(name, cmd, parsed, env, from) {
@@ -10403,7 +10403,7 @@ function cdTargets(name, cmd, parsed, env, from) {
   const physical = physicalCd(parsed.args);
   let unread = dirs.length > 1;
   for (const typed of dirs.length > 1 ? dirs : [dir]) {
-    const word = (env.holdsFiles ? undefined : env.hold?.(typed, cmd, env)) ?? typed;
+    const word = env.hold?.(typed, cmd, env) ?? typed;
     if (word !== typed && !landsHeld(typed, cmd, env))
       unread = true;
     if (env.cwdUnread && pathOf(word, { ...env, cwd: undefined }) === undefined)
@@ -11947,10 +11947,6 @@ function forList(cmd, named) {
     return;
   return { key: key.value, values: values.map((w) => w.value) };
 }
-function holdSteady(command, commands) {
-  const steadyAt = steadyNames(namings2(command), commands);
-  return (word, cmd, env) => heldWord(word, env, steadyAt(cmd));
-}
 function heldWord(word, env, steady) {
   return word.raw && marked(word.value) ? relexed(word.raw, heldVars(env, steady, word.raw)) : undefined;
 }
@@ -12497,7 +12493,26 @@ function prCreate(rest, flags, env) {
   }
   return texts;
 }
-var heldPath = (word, cmd, env) => readPath(env.hold?.(word, cmd, env) ?? word, env);
+var KEEPS_FILES = new Set([":", "cat", "cd", "echo", "printf", "true"]);
+function heldPath(word, cmd, env) {
+  const { line } = state();
+  const own = cmd.bareOf ?? cmd;
+  const at = line?.commands.indexOf(own) ?? -1;
+  const held = line && at >= 0 ? heldWord(word, env, line.steadyAt(own)) : undefined;
+  const first = own.words.find((w) => !ASSIGN.test(w.value))?.value;
+  const read = held && isAbsolute3(held.value) && (first === "gh" || first === "git") && line?.commands.slice(0, at).every((c) => keeps(c, held.value, env, line.steadyAt(c)));
+  return readPath(read ? held : word, env);
+}
+function keeps(cmd, path, env, steady) {
+  const words = cmd.words.map((w) => w.value);
+  if (cmd.cdRedefined || cmd.words.some((w) => marked(w.value) && !heldWord(w, env, steady)))
+    return false;
+  if (!words.every((w) => ASSIGN.test(w))) {
+    if (!KEEPS_FILES.has(words[0] ?? "") || words[0] === "printf" && words[1] === "-v")
+      return false;
+  }
+  return cmd.redirects.every(({ op, target }) => !op.includes(">") || !!target && (target.value === path || /^(?:\/dev\/null|\d+|-)$/.test(target.value)));
+}
 var branch = (dir) => gitText(dir, ["branch", "--show-current"], "the current branch");
 var TEXT_FIELD = /body|branch|comment|description|head|message|name|notes|query|ref|subject|text|title/i;
 async function api2(args, cmd, env, local, xargs) {
@@ -13244,8 +13259,8 @@ async function inspect(raw, environment) {
       vars: new Map
     };
     const lexed = lex(command, env.known);
-    env.hold = holdSteady(command, lexed.commands);
-    env.holdsFiles = true;
+    const steadyAt = steadyNames(namings2(command), lexed.commands);
+    state().line = { commands: lexed.commands, steadyAt };
     return run2(lexed, env, leak);
   }
   if (typeof tool === "string")
