@@ -5,7 +5,7 @@
 // Every flag needs 10+ minutes not busy, so a session finishing a step is never listed, but checker-pr-done on a checker whose status reads `idle`, which messages keep waking. ops-tick's auto-end beat ends what auto_end.ts takes of it.
 //   checker-worker-gone  a reviewer or tester whose worker has no live session and is not coming back (comingBack), with no open PR a live worker serves among its PRs
 //   checker-pr-done      a reviewer or tester whose own PRs are all merged or closed, never reading its worker's unless it has none of its own
-//   checker-nothing      a reviewer or tester not busy for 30+ minutes whose every PR head carries its verdict or is closed
+//   checker-nothing      a reviewer or tester not busy for 10+ minutes whose every own PR (its worker's too when it has none) is merged, closed or carries its verdict at the head
 //   worker-prs-done      a worker whose roster holds a pr, whose PRs are all merged or closed, and whose /pull/ PR that closed last merged, unless its row names another branch that exists with no merged PR
 //   worker-pr-closed     a worker whose /pull/ PR that closed last closed unmerged; its lead is asked to reassign or end it
 //   roster-says-<status> any session whose roster entry reads paused or ended
@@ -332,14 +332,16 @@ export async function collect(input: CollectInput): Promise<Row[]> {
           why.push("worker-prs-done (merged)")
       } else if (
         checker &&
-        quiet >= 30 &&
-        states.length > 0 &&
-        states.every(
-          (s) =>
-            s !== null &&
-            (s.state === "closed" ||
-              s.verdicts.some((v) => v.gate === GATE_OF[kind] && s.head.startsWith(v.at))),
-        )
+        quiet >= 10 &&
+        decides.length > 0 &&
+        decides.every((i) => {
+          const s = states[i]
+          return (
+            !!s &&
+            (s.state !== "open" ||
+              s.verdicts.some((v) => v.gate === GATE_OF[kind] && s.head.startsWith(v.at)))
+          )
+        })
       )
         why.push("checker-nothing (head scored)")
     }
