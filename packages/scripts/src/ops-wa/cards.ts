@@ -213,14 +213,17 @@ export function cardOf(
 
 export const WAITING_SHOWN = 5
 
-// Pure: the live status's waiting part, the cards kept in the Inbox as one line with no emoji: their count, then each card's title alone, redacted and in the owner's casing, never its text or files, at most WAITING_SHOWN, then +N for the rest and every card whose title holds a term goesOut() keeps back; while the terms cannot be read, the count alone; empty with no card kept.
-export const waitingLine = (cards: Pick<Card, "title">[], terms: Terms | undefined): string => {
+// Pure: the live status's waiting part, the cards kept in the Inbox as one line with no emoji: their count, then each card's #iN and its title alone, redacted and in the owner's casing, never its text or files, at most WAITING_SHOWN, then +N for the rest and every card whose title holds a term goesOut() keeps back; while the terms cannot be read, the count alone; empty with no card kept.
+export const waitingLine = (
+  cards: Pick<Card, "ref" | "title">[],
+  terms: Terms | undefined,
+): string => {
   if (cards.length === 0) return ""
   const shown = terms
     ? cards
         .filter((card) => !holds(card.title, terms.org))
         .slice(0, WAITING_SHOWN)
-        .map((card) => redact(ownerCase(redact(card.title, terms)), terms))
+        .map((card) => `${tag(card.ref)} ${redact(ownerCase(redact(card.title, terms)), terms)}`)
     : []
   const rest = cards.length - shown.length
   const count = `${cards.length} in the Inbox`

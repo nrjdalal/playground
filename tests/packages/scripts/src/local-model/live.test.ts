@@ -212,13 +212,14 @@ describe("PG-3784 the keep beat reports this machine's engine when it is down", 
 
   test("the address is the one this machine's state names, and a server still loading is not down", async () => {
     mkdirSync(join(data, "models"))
+    setSystemTime(new Date(start))
     const server = {
       busyAt: "",
       container: "",
       maxSessions: 6,
       port: 8001,
       share: 0,
-      startedAt: new Date(start).toISOString(),
+      startedAt: new Date().toISOString(),
     }
     writeFileSync(
       statePath(data),
