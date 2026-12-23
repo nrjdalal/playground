@@ -399,6 +399,25 @@ describe.skipIf(!dockerUp())("the bun run ask CLI", () => {
     await dismiss(id)
   })
 
+  test("ask row on a decision the owner approved is refused, and the card stays", async () => {
+    const { id, tag } = await post({
+      from: "dispatcher",
+      kind: "decision",
+      preview: {
+        text: ["```progress", "Sign-in | 40 | Waits | 9:10 pm | waiting", "```"].join("\n"),
+        type: "ask",
+      },
+      title: "PG-4497 approved row",
+    })
+    await answer(id)
+    const before = JSON.parse((await cli(["get", id])).stdout)
+    const moved = await cli(["row", tag, "Sign-in", "--pct", "80"])
+    expect(moved.code).toBe(1)
+    expect(moved.stderr).toContain(`The owner approved ${tag}`)
+    expect(JSON.parse((await cli(["get", id])).stdout)).toEqual(before)
+    await dismiss(id)
+  })
+
   test("ask row reads its name right after the id or --drop, and refuses any other order", async () => {
     const { id, tag } = await post({
       from: "dispatcher",

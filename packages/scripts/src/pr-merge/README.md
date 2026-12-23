@@ -92,7 +92,7 @@ The gate refuses:
 
 - a card that is open, denied, dismissed or closed by a session's `settle`;
 - one approved by Edit, whose words name no row, and one a session other than the dispatcher posted;
-- one that no longer matches the fingerprint its Approve kept (`answer.words`, `approvedWords` in `api/hono/src/lib/dashboard/approved-words.ts`), its title, text, rows and files alike, so leave an approved card unedited until its PRs merge;
+- one that no longer matches the fingerprint its Approve kept (`answer.words`, `approvedWords` in `api/hono/src/lib/dashboard/approved-words.ts`), its title, text, rows and files alike (files by their bytes and order), so leave an approved card unedited until its PRs merge;
 - one whose answer kept no fingerprint, given on a Dashboard older than that key, since an edit there would not show: update the Dashboard and post the card again (`ship:merge`'s waiver takes one, `unproven`, since the ship that updates the Dashboard may need it);
 - one given on WhatsApp that kept no fingerprint, since it named no version and its card was edited, planned or put off since its post, in the waiver too: post a new card and have it approved in the Inbox;
 - an Inbox that does not answer, or does not hold the card.
@@ -188,6 +188,7 @@ On every run, built or not, pr:merge and pr:train also stop on a worktree whose 
 A PR behind `canary` that merges with it clean merges on its own head's checks, 5/5 and each PASS its diff calls for once the `types` gate's check of the merged tree passes (its type check, and its bundles step for a PR touching `scripts/hooks/` or `packages/`), so several gated PRs merge back to back with no new GitHub run.
 When its head conflicts with `canary`, merge `canary` in and resolve it; the new head then needs GitHub's checks and a 5/5 of its own, and its own tester's or new-user gate's PASS where its diff calls for one.
 A refusal `--explain` shows to be wrong goes to the Builder, who alone may merge that PR by hand with `gh pr merge <n> --squash --body-file <file> --match-head-commit <head>`, `<file>` holding the body pr:merge would pass (above), the one hand merge the no-protected-push hook passes ([scripts/hooks/README.md](../../../../scripts/hooks/README.md#no-protected-push)), on an override in the factory's **override** shape, and has pr:merge fixed.
+To get GitHub to run CI on a fresh merge of a head with `canary`, close the PR, wait about a minute, and open it again, since a reopen within seconds can build the old merge; then read which merge the new run took from its log's "HEAD is now at" line.
 
 ## The merge queue
 
