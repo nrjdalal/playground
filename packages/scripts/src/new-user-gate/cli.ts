@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // The new-user gate: a fresh scratch HOME installs Playground at a given sha the way `curl | bash` does, then each step a new user meets is checked in turn, printed PASS, FAIL or INCONCLUSIVE and screenshotted; it exits 1 when any step does not pass, and 3 with no box made when this machine's load stays over the refuse line (afterRoom).
-// Usage: bun run gate:new-user <tag|sha> [--box <parent dir>] [--keep] [--pr <n>], or --clean <box> for the files a --keep run left, its processes stopped; one run holds the box port at a time (lock.ts), a second waiting for it; --pr posts the run's verdict on PR n, which pr-merge's new-user gate reads. The box (makeBox's /tmp/pg-gate-<sha7>-<random> unless --box names its folder, short since herdr's socket path must fit 104 bytes) holds the HOME, the stand-ins, a bare source repo and the screenshots.
+// Usage: bun run gate:new-user <tag|sha> [--box <parent dir>] [--keep] [--pr <n>] [--slot <name>], or --clean <box> for the files a --keep run left, its processes stopped; one run holds the box port at a time (lock.ts), a second waiting for it; --pr posts the run's verdict on PR n, which pr-merge's new-user gate reads; --slot waits for the load first and then runs the box in a run slot taken as <name> (gated). The box (makeBox's /tmp/pg-gate-<sha7>-<random> unless --box names its folder, short since herdr's socket path must fit 104 bytes) holds the HOME, the stand-ins, a bare source repo and the screenshots.
 import {
   chmodSync,
   existsSync,
@@ -65,8 +65,12 @@ const USAGE_JOB = "ops-usage"
 const USAGE_SCRIPT = "Claude usage readings"
 // The 5-hour window's used percent step 5 writes over usageReading's.
 const NEW_FIVE_HOUR = 37
-// The exit of a run the load held, apart from a failed step's or spawn's 1 and a refused run's 2 (its usage, its sha, its checkout, its stand-ins or the lock).
+// The exit of a run the load held, apart from a failed step's or spawn's 1 and a refused run's 2 (its usage, its start inside run-slot, its sha, its checkout, its stand-ins or the lock).
 export const LOAD_EXIT = 3
+// The exit of the copy in a slot that found another gate run's lock held, so the run that started it waits for that lock outside again.
+export const LOCK_EXIT = 4
+// Set by a run on the copy of itself it starts through run-slot, and by nothing else, so a run someone starts inside run-slot is told apart from it.
+const COPY_ENV = "PLAYGROUND_GATE_COPY"
 // The box's PLAYGROUND_LOAD_MULT: the gate checks what a new user meets on a quiet Mac, so spawn.sh's load gate in the box allows this many times the cores and the host's other sessions never hold a start; its memory and usage gates stay as they are.
 export const BOX_LOAD_MULT = 10
 
@@ -168,6 +172,13 @@ export const usageWords = (text: string): string | null => {
   return /^(Could not be read|No usage windows read|Not read yet|Sampling has stopped)$/.test(words)
     ? null
     : words
+}
+
+// Pure: the reading the install's own job shows before step 5 acts; none is the build's fault, so it throws here, before a stop that finds no job could read as the gate's own.
+export const firstUsage = (words: string | null): string => {
+  if (words === null)
+    throw new Error("no usage reading on the dispatcher's row from the install's own job")
+  return words
 }
 
 // Pure: the finish list's "Left for you" lines from install.sh's output, empty when it left nothing.
@@ -535,7 +546,7 @@ export const dockerRefusal = (calls: string): string | null => {
 export const gateDrift = (diffCode: number | null, sha: string): string | null =>
   diffCode === 0
     ? null
-    : `this checkout's packages/scripts/src/new-user-gate/ differs from ${sha.slice(0, 7)}'s, so its box is not the one that sha ships; run the gate from a checkout at that sha: git worktree add --detach <dir> ${sha.slice(0, 7)}, bun install there, then bun run --cwd <dir> gate:new-user ${sha.slice(0, 7)}`
+    : `this checkout's packages/scripts/src/new-user-gate/ differs from ${sha.slice(0, 7)}'s, so its box is not the one that sha ships; run the gate from a checkout at that sha: git worktree add --detach <dir> ${sha.slice(0, 7)}, bun install there, then bun run --cwd <dir> gate:new-user ${sha.slice(0, 7)} --slot <your name>`
 
 // Pure: the POSTGRES_URL a dotenv file sets, or "" when it sets none.
 export const postgresUrl = (env: string): string =>
@@ -822,16 +833,19 @@ export const waitForRoom = async (
   let { line, load: last, refuse } = loadAndLines(read)
   if (last < line) return null
   const started = Date.now()
-  console.log(
-    `gate: load ${last.toFixed(2)} is at or over the wait line ${line}; waiting up to ${waitMs / 60_000} minutes`,
-  )
-  const fell = await waitFor(() => {
-    last = loadAndLines(read).load
-    return last < line
-  }, waitMs)
+  let fell = false
+  if (waitMs > 0) {
+    console.log(
+      `gate: load ${last.toFixed(2)} is at or over the wait line ${line}; waiting up to ${waitMs / 60_000} minutes`,
+    )
+    fell = await waitFor(() => {
+      last = loadAndLines(read).load
+      return last < line
+    }, waitMs)
+  }
   const waited = `${Math.round((Date.now() - started) / 1000)}s`
   if (last > refuse)
-    return `load ${last.toFixed(2)} is still over the refuse line ${refuse} after ${waited}, so no box ran; run it again once the load falls`
+    return `load ${last.toFixed(2)} is still over the refuse line ${refuse}${waitMs > 0 ? ` after ${waited}` : ""}, so no box ran; run it again once the load falls`
   console.log(
     fell
       ? `gate: waited ${waited}; load ${last.toFixed(2)} is under the wait line ${line}`
@@ -853,6 +867,75 @@ export const afterRoom = async (
   post(verdictLine(sha, [], held))
   console.log(gateLine(sha, "INCONCLUSIVE"))
   return LOAD_EXIT
+}
+
+// A run from its waits on. With queue (--slot) it waits for another gate run's lock, lets go of it, and waits for the load, then starts a copy of itself in a slot, which takes the lock. A wait there would keep the slot from other work, so the copy (held) asks for the lock and reads the load once, and leaves when another gate beat it to the lock, for the run that started it to wait again.
+export const gated = async ({
+  box,
+  held,
+  lock,
+  post,
+  queue,
+  read,
+  sha,
+  waitMs = ROOM_WAIT_MS,
+}: {
+  box: () => Promise<number>
+  held: boolean
+  lock: (body: () => Promise<number>, inSlot: boolean) => Promise<number>
+  post: (line: string) => void
+  queue: (() => Promise<number>) | null
+  read?: () => ReturnType<typeof roomReadings>
+  sha: string
+  waitMs?: number
+}): Promise<number> => {
+  if (queue)
+    for (;;) {
+      const free = await lock(async () => 0, false)
+      if (free !== 0) return free
+      const code = await afterRoom(sha, () => waitForRoom(read, waitMs), queue, post)
+      if (code !== LOCK_EXIT) return code
+    }
+  return lock(() => afterRoom(sha, () => waitForRoom(read, held ? 0 : waitMs), box, post), held)
+}
+
+// Pure: args without --slot and its name.
+const withoutSlot = (args: string[]): string[] => {
+  const at = args.indexOf("--slot")
+  return args.filter((_, i) => at < 0 || (i !== at && i !== at + 1))
+}
+
+// Pure: the copy of this run that run-slot starts as who, marked by COPY_ENV.
+export const slotArgv = (script: string, who: string, args: string[]): string[] => {
+  const gate = ["bun", "run", "--cwd", REPO, "gate:new-user", ...withoutSlot(args)]
+  return [script, who, "--", "env", `${COPY_ENV}=1`, ...gate]
+}
+
+// Pure: why a run started inside run-slot is refused at any load, with the command to run instead; null for a run outside one and for the copy a run starts there.
+export const slotRefusal = (
+  env: Record<string, string | undefined>,
+  args: string[],
+): string | null => {
+  if (env.RUN_SLOT_HELD === undefined || env[COPY_ENV] !== undefined) return null
+  const who = args.includes("--slot") ? args[args.indexOf("--slot") + 1] : "<your name>"
+  const command = ["bun run gate:new-user", ...withoutSlot(args), "--slot", who].join(" ")
+  return `a run started inside run-slot is refused, since its waits would hold that slot; run \`${command}\` outside run-slot, which takes a slot once its waits end`
+}
+
+// Starts the copy from this checkout, since run-slot records its owner by the folder it starts in, and hands it a stop until it ends; fault takes why it could not start.
+export const startCopy = async (argv: string[], fault: (why: string) => void): Promise<number> => {
+  const started = spawnOrFault(argv[0]!, REPO, () =>
+    Bun.spawn(argv, { cwd: REPO, stdio: ["ignore", "inherit", "inherit"] }),
+  )
+  if ("fault" in started) {
+    fault(started.fault)
+    return 1
+  }
+  const stop = (signal: NodeJS.Signals) => started.child.kill(signal)
+  process.on("SIGINT", stop).on("SIGTERM", stop)
+  const code = await started.child.exited
+  process.off("SIGINT", stop).off("SIGTERM", stop)
+  return code
 }
 
 // Posts line on PR n from a file in dir, and says whether it landed.
@@ -983,15 +1066,24 @@ export const clean = (box: string, home: string, portless = PORTLESS, docker = "
 
 const main = async (args: string[]) => {
   if (args[0] === "--clean" && args[1]) {
-    clean(resolve(args[1]), join(resolve(args[1]), "h"))
-    return 0
+    const box = resolve(args[1])
+    return withGateLock(dataDir(), async () => {
+      clean(box, join(box, "h"))
+      return 0
+    })
   }
   const sha = args.find((a) => !a.startsWith("--"))
   const pr = args.includes("--pr") ? (args[args.indexOf("--pr") + 1] ?? "") : null
-  if (!sha || (pr !== null && !/^\d+$/.test(pr))) {
+  const who = args.includes("--slot") ? (args[args.indexOf("--slot") + 1] ?? "") : null
+  if (!sha || (pr !== null && !/^\d+$/.test(pr)) || (who !== null && !/^\w[\w-]*$/.test(who))) {
     console.error(
-      "usage: bun run gate:new-user <tag|sha> [--box <parent dir>] [--keep] [--pr <n>] | --clean <box>",
+      "usage: bun run gate:new-user <tag|sha> [--box <parent dir>] [--keep] [--pr <n>] [--slot <name>] | --clean <box>",
     )
+    return 2
+  }
+  const refusal = slotRefusal(process.env, args)
+  if (refusal) {
+    console.error(`gate: ${refusal}`)
     return 2
   }
   // a tag reads from origin, since a checkout can hold a stale local tag of the same name
@@ -1018,12 +1110,22 @@ const main = async (args: string[]) => {
     return 2
   }
   const parent = args.includes("--box") ? resolve(args[args.indexOf("--box") + 1]!) : "/tmp"
-  return afterRoom(
-    full,
-    waitForRoom,
-    () => runBox(full, parent, pr, args.includes("--keep")),
-    (line) => pr !== null && postVerdict(pr, line, parent),
-  )
+  const post = (line: string) => pr !== null && postVerdict(pr, line, parent)
+  const fault = (why: string) => {
+    console.error(`gate: ${why}`)
+    post(verdictLine(full, [], why))
+    console.log(gateLine(full, "FAIL"))
+  }
+  const script = join(dataDir(), "ops", "run-slot.sh")
+  return gated({
+    box: () => runBox(full, parent, pr, args.includes("--keep")),
+    held: process.env[COPY_ENV] !== undefined,
+    lock: (body, inSlot) =>
+      withGateLock(dataDir(), body, inSlot ? { busy: LOCK_EXIT, waitMs: 0 } : {}),
+    post,
+    queue: who === null ? null : () => startCopy(slotArgv(script, who, args), fault),
+    sha: full,
+  })
 }
 
 // The box's whole run at full: its install, its steps, its clean and its verdict.
@@ -1221,7 +1323,7 @@ const runBox = async (full: string, parent: string, pr: string | null, keep: boo
       },
       after: () => usageUntil((words) => usage("", words) === null),
       // the install's own job shows a reading with no help, as a new user meets it
-      before: () => usageUntil((words) => words !== null),
+      before: async () => firstUsage(await usageUntil((words) => words !== null)),
       change: usage,
     })
     // a read can land before the sidebar renders, so the last read that shows the group is the one judged
@@ -1298,4 +1400,4 @@ const runBox = async (full: string, parent: string, pr: string | null, keep: boo
   return boxExit(steps, postFailed)
 }
 
-if (import.meta.main) process.exit(await withGateLock(dataDir(), () => main(process.argv.slice(2))))
+if (import.meta.main) process.exit(await main(process.argv.slice(2)))
