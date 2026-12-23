@@ -530,7 +530,9 @@ async function inspect(raw: string, environment: Record<string, string | undefin
   const evalCall = lexed.commands.some(
     (c) => c.words[0]?.source === "agent-browser" && c.words.some((w) => w.value === "eval"),
   )
-  return evalCall ? refused?.replace("given -r: it may be rm", `given -r: ${EVAL_REASON}`) : refused
+  return evalCall
+    ? refused?.replace("given -r: it may be rm", () => `given -r: ${EVAL_REASON}`)
+    : refused
 }
 
 const bare = (command: string) => command.replace(/[\\'"]/g, "")
