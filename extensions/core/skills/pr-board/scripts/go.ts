@@ -22,6 +22,11 @@ export const notGreenIn = (tsv: string): string[] =>
 
 if (import.meta.main) {
   const [merge = "", ...flags] = process.argv.slice(2)
+  const stray = flags.find((f) => f !== "--draft" && f !== "--manual")
+  if (stray) {
+    console.log(`blocked: unknown flag ${stray}`)
+    process.exit(1)
+  }
   const bad = notGreenIn(await Bun.stdin.text())
   const drafted = !draftClear(flags.includes("--draft"), flags.includes("--manual"))
   const clear = mergeClear(merge, bad) && !drafted

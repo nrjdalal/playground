@@ -65,16 +65,23 @@ test("PG-4284 a draft passes the go check only where prBoard.manual holds it", (
 })
 
 test("PG-4284 the go.ts command line blocks a draft outside prBoard.manual and clears one inside it", async () => {
-  const run = async (...flags: string[]) => {
-    const proc = Bun.spawn(["bun", "--no-env-file", GO, "CLEAN", ...flags], {
-      stdin: new Blob([checks([done("test")])]),
+  const run = async (
+    flags: string[] = [],
+    merge = "CLEAN",
+    rows = [done("test")] as Parameters<typeof checks>[0],
+  ) => {
+    const proc = Bun.spawn(["bun", "--no-env-file", GO, merge, ...flags], {
+      stdin: new Blob([checks(rows)]),
       stdout: "pipe",
     })
     return [await proc.exited, (await new Response(proc.stdout).text()).trim()] as const
   }
   expect(await run()).toEqual([0, "clear: CLEAN"])
-  expect(await run("--draft", "--manual")).toEqual([0, "clear: CLEAN"])
-  const [code, line] = await run("--draft")
+  expect(await run(["--draft", "--manual"])).toEqual([0, "clear: CLEAN"])
+  const [code, line] = await run(["--draft"])
   expect(code).toBe(1)
   expect(line).toContain("a draft outside prBoard.manual")
+  const short = await run(["--draft", "--manual"], "UNSTABLE", [["test", "completed", "failure"]])
+  expect(short).toEqual([1, "blocked: UNSTABLE, not green: test"])
+  expect(await run(["--drafts"])).toEqual([1, "blocked: unknown flag --drafts"])
 })
