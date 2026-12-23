@@ -11903,10 +11903,24 @@ function cliCalls(parsed, env) {
   return words.flatMap((word, at) => isCli(word, unique) ? [words.slice(at + 1)] : []);
 }
 var PARALLEL = new Set(["env_parallel", "parallel", "sem"]);
-var parallelWords = (words) => [
-  ...words.map((word) => word.value.includes("{") ? { ...word, value: UNKNOWN } : word),
-  { quoted: false, value: UNKNOWN }
-];
+var UNREAD = { quoted: false, value: UNKNOWN };
+function parallelWords(args, words, preset) {
+  let at = 0;
+  for (;args[at] && (marked(args[at].value) || args[at].value.startsWith("-")); at++) {
+    if (/^(?:-j|--jobs)$/.test(args[at].value))
+      at++;
+    else if (!/^(?:-j\d+%?|--jobs=[\w%]+|-k|--keep-order)$/.test(args[at].value))
+      preset = true;
+  }
+  if (preset)
+    return [UNREAD];
+  const input = words.findIndex((word) => /^:{3,4}\+?$/.test(word.value));
+  const typed = input === -1 ? words : words.slice(0, input);
+  return [
+    ...typed.map((word) => /^[\w./:=@%+,-]+$/.test(word.value) ? word : { ...word, ...UNREAD }),
+    UNREAD
+  ];
+}
 function aliasesOf(args) {
   const anywhere = args.some((word) => /^[-+][a-zA-Z]*g/.test(word.value));
   return args.flatMap(({ value }) => {
@@ -11914,24 +11928,32 @@ function aliasesOf(args) {
     return eq > 0 && !/^[-+]/.test(value) ? [[value.slice(0, eq), { anywhere, text: value.slice(eq + 1) }]] : [];
   });
 }
+var STARTS = /[;&|({\n]\s*$|(?:^|\s)(?:!|do|elif|else|if|then|time|until|while)\s*$/;
 function unaliased(words, aliases) {
-  let commands;
-  let open = true;
-  for (const [k, word] of words.entries()) {
-    const alias = word.quoted ? undefined : aliases.get(word.value);
-    const put = alias && (open || alias.anywhere) ? lex(alias.text).commands : undefined;
-    open = !!put && /\s$/.test(alias.text);
-    if (put && put.length > 0) {
-      commands ??= [{ redirects: [], scope: 0, words: words.slice(0, k) }];
-      const last = commands.at(-1);
-      last.words = [...last.words, ...put[0].words];
-      commands.push(...put.slice(1));
-    } else if (commands) {
-      const last = commands.at(-1);
-      last.words = [...last.words, word];
-    }
-  }
-  return commands;
+  const start = () => ({ redirects: [], scope: 0, words: [] });
+  let ways = [{ commands: [start()], open: true, used: [] }];
+  for (const word of words)
+    ways = ways.flatMap((way) => {
+      tick();
+      const last = way.commands.at(-1);
+      const joined = (added) => [
+        ...way.commands.slice(0, -1),
+        { ...last, words: [...last.words, ...added] }
+      ];
+      const texts = (word.quoted ? [] : aliases.get(word.value) ?? []).filter((alias) => way.open || alias.anywhere);
+      if (texts.length === 0)
+        return [{ ...way, commands: joined([word]), open: false }];
+      return texts.map(({ text }) => {
+        const [head, ...rest] = lex(text).commands;
+        const starts = STARTS.test(text);
+        return {
+          commands: [...joined(head?.words ?? []), ...rest, ...starts ? [start()] : []],
+          open: starts || /\s$/.test(text) || text === "" && way.open,
+          used: [...way.used, word.value]
+        };
+      });
+    });
+  return ways.filter(({ used }) => used.length > 0).map((way) => ({ ...way, commands: way.commands.filter((c) => c.words.length > 0) }));
 }
 var IDENTITY = ["CLAUDE_CODE_SESSION_ID", "CLAUDE_CONFIG_DIR", "PLAYGROUND_ROLE"];
 var SETS = /^(?:CLAUDE_CODE_SESSION_ID|CLAUDE_CONFIG_DIR|PLAYGROUND_ROLE)\+?=/;
@@ -13070,7 +13092,7 @@ function cliWrite(words, tuning) {
   if (command === "migrate")
     return "playground migrate, which seeds the lists and settings";
   if (command === "uninstall")
-    return words.some((w) => w.value === "--purge") ? "playground uninstall --purge, which moves the data folder aside" : undefined;
+    return words.some((w) => w.value === "--purge") ? "playground uninstall --purge, which moves the data folder aside" : words.some((w) => marked(w.value)) ? `playground uninstall ${UNREAD_WORD}` : undefined;
   const switches = SWITCHES[command];
   if (!switches)
     return;
@@ -13331,7 +13353,8 @@ async function inspect(raw, environment, rootNames, unknown = false) {
   let lineTexts = [];
   let lineWritten = [];
   let lineLinks = false;
-  let aliases = new Map;
+  const aliases = new Map;
+  let spent = new Set;
   let nearEval;
   let textDepth = 0;
   const varsRead = new WeakMap;
@@ -13646,18 +13669,18 @@ async function inspect(raw, environment, rootNames, unknown = false) {
       ...argWord ? [argWord] : []
     ];
     const calls = reader ? [] : cliCalls(parsed, env);
-    const write = calls.map((words) => PARALLEL.has(program(name)) ? parallelWords(words) : words).map((words) => cliWrite(xargs?.replace ? words : [...words, ...stdinWords], tuning)).find(Boolean) ?? (calls.some((words) => scoreAsOther(words, cmd, parsed, env)) ? SCORE_AS_OTHER : undefined);
+    const write = calls.map((words) => PARALLEL.has(program(name)) ? parallelWords(args, words, parsed.local.has("PARALLEL") || env.vars.has("PARALLEL")) : words).map((words) => cliWrite(xargs?.replace ? words : [...words, ...stdinWords], tuning)).find(Boolean) ?? (calls.some((words) => scoreAsOther(words, cmd, parsed, env)) ? SCORE_AS_OTHER : undefined);
     if (write)
       return refuse(write);
     if (name === "alias")
       for (const [key, alias] of aliasesOf(args))
-        aliases.set(key, alias);
+        aliases.set(key, [...aliases.get(key) ?? [], alias]);
     else if (first && aliases.size > 0) {
-      const held = aliases;
-      const grown = unaliased(cmd.words.slice(cmd.words.indexOf(first)), held);
-      if (grown) {
-        aliases = new Map([...held].filter(([key]) => !cmd.words.some((w) => w.value === key)));
-        const verdict = await run({ ...lexed, commands: grown }, { ...env }, visit, true).finally(() => aliases = held);
+      const outer = spent;
+      const free = new Map([...aliases].filter(([key]) => !outer.has(key)));
+      for (const { commands, used } of unaliased(cmd.words.slice(cmd.words.indexOf(first)), free)) {
+        spent = new Set([...outer, ...used]);
+        const verdict = await run({ ...lexed, commands }, { ...env }, visit, true).finally(() => spent = outer);
         if (verdict)
           return verdict;
       }

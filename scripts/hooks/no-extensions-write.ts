@@ -1140,12 +1140,24 @@ function cliCalls(parsed: Parsed, env: Env): Word[][] {
   return words.flatMap((word, at) => (isCli(word, unique) ? [words.slice(at + 1)] : []))
 }
 
-// GNU parallel by each name it installs under, which adds words of its input to the call it runs, and may put them in place of any word holding a brace
+// GNU parallel by each name it installs under
 const PARALLEL = new Set(["env_parallel", "parallel", "sem"])
-const parallelWords = (words: Word[]): Word[] => [
-  ...words.map((word) => (word.value.includes("{") ? { ...word, value: UNKNOWN } : word)),
-  { quoted: false, value: UNKNOWN },
-]
+const UNREAD: Word = { quoted: false, value: UNKNOWN }
+// The words of a call parallel runs: those up to its input (:::), then one the hook cannot read for that input's; a word of any but plain characters is unread too, since parallel puts its input in place of a brace and a shell reads its words again, and every word is once an option but -j or -k ahead of the call, or the PARALLEL variable, may name another placeholder
+function parallelWords(args: Word[], words: Word[], preset: boolean): Word[] {
+  let at = 0
+  for (; args[at] && (marked(args[at].value) || args[at].value.startsWith("-")); at++) {
+    if (/^(?:-j|--jobs)$/.test(args[at].value)) at++
+    else if (!/^(?:-j\d+%?|--jobs=[\w%]+|-k|--keep-order)$/.test(args[at].value)) preset = true
+  }
+  if (preset) return [UNREAD]
+  const input = words.findIndex((word) => /^:{3,4}\+?$/.test(word.value))
+  const typed = input === -1 ? words : words.slice(0, input)
+  return [
+    ...typed.map((word) => (/^[\w./:=@%+,-]+$/.test(word.value) ? word : { ...word, ...UNREAD })),
+    UNREAD,
+  ]
+}
 
 // What an alias gives its name: its text, and whether the shell puts it in place of a word anywhere on a line (zsh's -g) rather than of a command's first word alone
 type Alias = { anywhere: boolean; text: string }
@@ -1159,26 +1171,37 @@ function aliasesOf(args: Word[]): [string, Alias][] {
       : []
   })
 }
-// A command's words with each alias among them in place of its name as the shell puts it: its first word's, any -g one's, and the word's after one whose text ends in a blank; undefined when it holds none
-function unaliased(words: Word[], aliases: Map<string, Alias>): Command[] | undefined {
-  let commands: Command[] | undefined
-  let open = true
-  for (const [k, word] of words.entries()) {
-    const alias = word.quoted ? undefined : aliases.get(word.value)
-    const put: Command[] | undefined =
-      alias && (open || alias.anywhere) ? lex(alias.text).commands : undefined
-    open = !!put && /\s$/.test(alias!.text)
-    if (put && put.length > 0) {
-      commands ??= [{ redirects: [], scope: 0, words: words.slice(0, k) }]
-      const last = commands.at(-1)!
-      last.words = [...last.words, ...put[0].words]
-      commands.push(...put.slice(1))
-    } else if (commands) {
-      const last = commands.at(-1)!
-      last.words = [...last.words, word]
-    }
-  }
-  return commands
+// A text after which the shell starts a new command: one that ends in an operator, a brace or a word that opens one
+const STARTS = /[;&|({\n]\s*$|(?:^|\s)(?:!|do|elif|else|if|then|time|until|while)\s*$/
+// Each way a command reads with an alias among its words put in place of its name as the shell puts it, one for each text the line gives that name, with the names put in: its first word's, any -g one's, and the word's after one whose text is empty, ends in a blank or starts a new command
+function unaliased(words: Word[], aliases: Map<string, Alias[]>) {
+  const start = (): Command => ({ redirects: [], scope: 0, words: [] })
+  let ways = [{ commands: [start()], open: true, used: [] as string[] }]
+  for (const word of words)
+    ways = ways.flatMap((way) => {
+      tick()
+      const last = way.commands.at(-1)!
+      const joined = (added: Word[]): Command[] => [
+        ...way.commands.slice(0, -1),
+        { ...last, words: [...last.words, ...added] },
+      ]
+      const texts = (word.quoted ? [] : (aliases.get(word.value) ?? [])).filter(
+        (alias) => way.open || alias.anywhere,
+      )
+      if (texts.length === 0) return [{ ...way, commands: joined([word]), open: false }]
+      return texts.map(({ text }) => {
+        const [head, ...rest] = lex(text).commands
+        const starts = STARTS.test(text)
+        return {
+          commands: [...joined(head?.words ?? []), ...rest, ...(starts ? [start()] : [])],
+          open: starts || /\s$/.test(text) || (text === "" && way.open),
+          used: [...way.used, word.value],
+        }
+      })
+    })
+  return ways
+    .filter(({ used }) => used.length > 0)
+    .map((way) => ({ ...way, commands: way.commands.filter((c) => c.words.length > 0) }))
 }
 
 // The variables a score's author is read from (store.ts, terminalIo); an ext score whose line clears or sets one reads as another author.
@@ -2619,7 +2642,9 @@ function cliWrite(words: Word[], tuning: Tuning): string | undefined {
   if (command === "uninstall")
     return words.some((w) => w.value === "--purge")
       ? "playground uninstall --purge, which moves the data folder aside"
-      : undefined
+      : words.some((w) => marked(w.value))
+        ? `playground uninstall ${UNREAD_WORD}`
+        : undefined
   const switches = SWITCHES[command]
   if (!switches) return
   if (verb === undefined) return `playground ${command} ${UNREAD_WORD}`
@@ -2970,8 +2995,9 @@ async function inspect(
   let lineWritten: Word[] = []
   // whether the typed line holds one ln -s (symlinkSource), since a second writes through the first one's link, and every other command writes nothing through it (linkSafe)
   let lineLinks = false
-  // the aliases the line has set by the command the walk is at
-  let aliases = new Map<string, Alias>()
+  // each text the line has given each alias by the command the walk is at, since a later one may never run, and the names put in on the way to that command
+  const aliases = new Map<string, Alias[]>()
+  let spent = new Set<string>()
   // the inline evaluator (bun or node) whose code the walk reads from a folder in or above the root, so a likely false positive in it names the form that runs
   let nearEval: string | undefined
   // how deep the walk is in a line read out of a quoted text (runsOf), whose commands no one typed
@@ -3432,20 +3458,26 @@ async function inspect(
     const calls = reader ? [] : cliCalls(parsed, env)
     const write =
       calls
-        .map((words) => (PARALLEL.has(program(name)) ? parallelWords(words) : words))
+        .map((words) =>
+          PARALLEL.has(program(name))
+            ? parallelWords(args, words, parsed.local.has("PARALLEL") || env.vars.has("PARALLEL"))
+            : words,
+        )
         .map((words) => cliWrite(xargs?.replace ? words : [...words, ...stdinWords], tuning))
         .find(Boolean) ??
       (calls.some((words) => scoreAsOther(words, cmd, parsed, env)) ? SCORE_AS_OTHER : undefined)
     if (write) return refuse(write)
-    // a call through an alias the line sets is judged with the alias's text and the words typed after it as one call, each alias put in once, as the shell does
-    if (name === "alias") for (const [key, alias] of aliasesOf(args)) aliases.set(key, alias)
+    // a call through an alias the line sets is judged with the alias's text and the words typed after it as one call, an alias's own name read as a word inside its text, as the shell does
+    if (name === "alias")
+      for (const [key, alias] of aliasesOf(args))
+        aliases.set(key, [...(aliases.get(key) ?? []), alias])
     else if (first && aliases.size > 0) {
-      const held = aliases
-      const grown = unaliased(cmd.words.slice(cmd.words.indexOf(first)), held)
-      if (grown) {
-        aliases = new Map([...held].filter(([key]) => !cmd.words.some((w) => w.value === key)))
-        const verdict = await run({ ...lexed, commands: grown }, { ...env }, visit, true).finally(
-          () => (aliases = held),
+      const outer = spent
+      const free = new Map([...aliases].filter(([key]) => !outer.has(key)))
+      for (const { commands, used } of unaliased(cmd.words.slice(cmd.words.indexOf(first)), free)) {
+        spent = new Set([...outer, ...used])
+        const verdict = await run({ ...lexed, commands }, { ...env }, visit, true).finally(
+          () => (spent = outer),
         )
         if (verdict) return verdict
       }

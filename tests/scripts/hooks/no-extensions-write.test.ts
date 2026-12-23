@@ -4631,6 +4631,13 @@ describe("a harmless call through an alias or parallel runs", () => {
       "ls /usr/share | parallel playground ext search {}",
     ],
     ["parallel given its words after :::", "parallel -j 4 bun test {} ::: a b"],
+    [
+      "parallel running the CLI's reading verb on words after :::",
+      "parallel -j 4 -k playground tasks {} ::: show list",
+    ],
+    ["an alias set twice, given a reading verb", "alias p=ls; alias p=playground; p roster"],
+    ["an alias text ending in an operator", "alias t='true;'; t playground roster"],
+    ["uninstall with no option", "playground uninstall"],
   ])("%s", async (_, command) => {
     expect(await bash(command, WORK)).toBeUndefined()
   })

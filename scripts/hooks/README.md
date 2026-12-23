@@ -762,9 +762,12 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   So do a reset, `import-jobs`, a `--scope`, a job another scope stores a row for or any scope stores under an old name, and a job neither `policy.json` nor the registry holds.
   So do an `always` schedule, and a login, `settings.json` or `policy.json` that does not read.
   A line holding more than the call (an assignment, `export`, `env`, wrapper, group, substitution or second command) tunes nothing, since `PLAYGROUND_LOGIN` or the data folder set there would move the write to another scope than the one the hook reads.
-  A command, verb, kind or key word it cannot read, or any such word among the words of `ext put` or `settings set` or `reset`, counts as the write.
+  A command, verb, kind or key word it cannot read, or any such word among the words of `ext put`, `settings set`, `settings reset` or `uninstall`, counts as the write.
   Its refusal asks for every word written literally: a file's path held in a shell variable is such a word, in the same call too, so write the path out (`playground ext put <scope> doc <slug> /tmp/a.md --reason "<why>"`).
-  It judges a `playground` call with the words an outer layer adds: an alias the line sets is read as its text with the words typed after it (`unaliased`), and a call GNU `parallel` runs as one ending in a word it cannot read (`parallelWords`), so `alias p=playground; p roster` runs.
+  It judges a `playground` call with the words an outer layer adds, so `alias p=playground; p roster` runs.
+  An alias the line sets by `alias <name>=<text>` is read as each text the line gives it, with the words typed after it (`unaliased`).
+  A call GNU `parallel` runs is read as its words up to the input (`:::`), then one it cannot read, a word of any but plain characters unread too, and every word once `parallel` has an option but `-j` or `-k` or its `PARALLEL` variable (`parallelWords`);
+  so put many docs in bulk as one `ext put` call each, every path literal: `parallel` around `ext put` is refused.
   `ext put` of a doc, a rule or any other reviewed kind, every read, `ext score` and `reject`, a score of 5 included, which accepts the proposal itself (`judgeItem` in `packages/settings/src/items.ts`) with no `accept` card after it, but for a script, a skill whose own code changes, or a rule or a skill that names a guard hook, a setting a guard reads or who may read a log (`ownerAccepts` there),
   which waits for the owner's accept, `settings set` of any other key, `settings import-jobs --dry-run` and writes elsewhere in the data folder (handoffs, the roster) run.
   Its refusal names three routes.
@@ -785,7 +788,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   It reads `env -C<dir>` and `env --chdir=<dir>` as the folder the command runs in, as it reads `env -C <dir>`.
   It reads a command's text, so a program whose own code writes the root (a script file run by its path, a binary), a file the same line writes that git then runs (a hook in `.git/hooks`, a filter or diff driver in `.git/config`) and a path it cannot read (built at run time, in a `$(…)` or a variable) pass it, but for the remover, writer and git config cases above.
   It follows no payload of `fish -c`, `trap`, a function the same call defines (`cat() { sh -c "$1"; } && cat '<cmd>'`), `hash -p` (`hash -p /bin/sh cat && cat -c '<cmd>'`), `env -S` before a reader (`env -S 'sh -c "<cmd>"' cut`),
-  `su -c`, `man -P`, `less -P`, a GNU `parallel` given no command, `osascript`, `open --args` or `make` as a runner's, so a same-user session can still get past it through any of them.
+  `su -c`, `man -P`, `less -P`, a GNU `parallel` given no command, an alias set by zsh's `aliases` arrays or by a brace list of names, `osascript`, `open --args` or `make` as a runner's, so a same-user session can still get past it through any of them.
   A write to a scope's GitHub repository, which `ops:ext-sync` renders into the root, is outside its reach too; [no-extension-repo-write](#no-extension-repo-write) refuses one.
   An awk program that builds the line it runs (`system("rm " x)`) without naming the root literally gets past.
   It reads the command string a shell-running call in an inline program is given, a `"a" + "b"` concatenation of string literals joined, as a command line of its own.

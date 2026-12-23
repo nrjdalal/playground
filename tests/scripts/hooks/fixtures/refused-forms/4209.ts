@@ -78,6 +78,66 @@ export const groups: Group[] = [
         "ext add under parallel by the CLI's file, its words from its input",
         "echo 'ext add a b' | parallel bun packages/scripts/src/playground/cli.ts",
       ],
+      [
+        "ext add whose verb parallel takes from its input on the line",
+        "parallel playground ext ::: add ::: acme",
+      ],
+      [
+        "ext add whose verb parallel takes from a file of words",
+        "parallel playground ext :::: /tmp/words",
+      ],
+      [
+        "ext add whose program parallel takes from its input",
+        "parallel {} ext add acme /tmp/a ::: playground",
+      ],
+      [
+        "uninstall under parallel, its option from its input",
+        "parallel playground uninstall ::: --purge",
+      ],
+      [
+        "ext add under parallel given a placeholder of its own",
+        "echo ext | parallel -I ,, playground ,, add acme /tmp/a",
+      ],
+      [
+        "ext add under parallel given a mark of its own for its input",
+        "parallel --arg-sep ,, playground ext ,, add",
+      ],
+      [
+        "ext add under parallel whose placeholder a variable sets",
+        "PARALLEL='-I ,,' parallel playground ,, add acme /tmp/a ::: ext",
+      ],
+      [
+        "ext add whose verb parallel splits out of a quoted word",
+        "parallel playground 'ext add' ::: acme",
+      ],
+      [
+        "ext add through an alias a later command that never runs sets again",
+        "alias p=playground; false && alias p=ls; p ext add acme /tmp/a",
+      ],
+      [
+        "ext add through an alias a subshell sets again",
+        "alias p=playground; (alias p=ls); p ext add acme /tmp/a",
+      ],
+      [
+        "ext add through an alias of an alias whose name is an argument too",
+        "alias a='p ext' p=playground; a add p /tmp/a",
+      ],
+      [
+        "ext add through an alias an alias's text sets",
+        "alias d='alias p=playground'; d; p ext add acme /tmp/a",
+      ],
+      [
+        "ext add through an alias after one whose text ends in an operator",
+        "alias t='true;' p=playground; t p ext add acme /tmp/a",
+      ],
+      [
+        "ext add through an alias after one whose text opens a body",
+        "alias t='if true; then' p=playground; t p ext add acme /tmp/a; fi",
+      ],
+      [
+        "ext add through an alias after an empty one",
+        "alias e='' p=playground; e p ext add acme /tmp/a",
+      ],
     ],
   },
 ]
