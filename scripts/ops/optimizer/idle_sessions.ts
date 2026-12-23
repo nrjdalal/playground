@@ -77,7 +77,7 @@ export type Row = {
   lead?: string
   name: string
   pr?: string
-  // every PR a checker's row serves
+  // a checker's roster prs list, which its end finds its clones by beside pr
   prs?: string[]
   quiet: number
   refs: string[]
@@ -356,7 +356,7 @@ export async function collect(input: CollectInput): Promise<Row[]> {
       kind,
       lead: r.lead ?? (worker ? roster[worker]?.lead : undefined),
       name,
-      // a checker's roster pr, which its cleanup finds its clones by; a worker's stays unset, so each of its worktrees is read against its own PR
+      // a checker's roster pr, which with prs finds its clones; a worker's stays unset, so each of its worktrees is read against its own PR
       pr: checker ? r.pr : undefined,
       prs: checker ? r.prs : undefined,
       quiet,

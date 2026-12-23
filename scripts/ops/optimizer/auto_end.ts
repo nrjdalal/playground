@@ -336,7 +336,7 @@ async function cwdsOf(sessionId: string, projectsDir: string): Promise<string[] 
 // The managers' shared worktree under a main checkout, where spawn.sh's manager mode starts every manager, so what sits there is no single session's work (a test pins it to spawn.sh's line).
 export const LEADS_WORKTREE = ".claude/worktrees/leads"
 
-// The worktrees a session used: each linked worktree its transcript ran in, but the managers' leads worktree and, given the main checkout, a .claude/worktrees folder a checker only ran in (neither its clone of its PR nor one it made), for a worker each worktree on its PRs' branches, and, given the main checkout, a checker's clones of that checkout's PR n, a reviewer's review-<n> and a tester's test-<n> and test-<n>-before, which no cwd names when read from outside (the other kind's clones of PR n are cleanupLive's); null when its transcript cannot be read.
+// The worktrees a session used: each linked worktree its transcript ran in, but the managers' leads worktree and, given the main checkout, a .claude/worktrees folder a checker only ran in (neither its clone of one of its PRs nor one it made), for a worker each worktree on its PRs' branches, and, given the main checkout, a checker's clones of each PR n of that checkout's in its pr or prs, a reviewer's review-<n> and a tester's test-<n> and test-<n>-before, which no cwd names when read from outside (the other kind's clones of its pr are cleanupLive's); null when its transcript cannot be read.
 export async function worktreesOf(
   target: Target,
   projectsDir: string,
