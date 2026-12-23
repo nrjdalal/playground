@@ -53,6 +53,7 @@ The steps to spawn and brief a session are in [SESSIONS.md](SESSIONS.md#spawn), 
   The Planner keeps the bundles as `plan.json`'s lanes: one worker a lane, each lane owning its files and naming its test area (`testArea`, the pages and files it touches), the lanes in parallel, each lane's items top to bottom.
   Add, move, claim and finish a lane's item with `playground plan add|move|claim|done`, which locks the file and keeps a backup; edit it by hand only for a field no command covers.
   A lane's file set, a stack's, and every overlap check between open PRs read each PR's whole list with `gh api --paginate repos/<owner>/<repo>/pulls/<n>/files --jq '.[].filename'` ([GITHUB-BULK-READS.md](GITHUB-BULK-READS.md)), since `gh pr view <n> --json files` stops at 100 with no sign it cut the list (one PR read 100 of its 143 files, measured).
+  The one exception is the pair line ops-sweep sends the Builder, which compares each PR's first 100 files.
   A shared file is a candidate conflict (one pass found 4 of 30 shared files really conflicting, measured): `bun run pr:train forecast` makes the conflict call for the merge queue ([SWEEP.md](SWEEP.md)),
   and a merge order between open PRs it does not read rests on `git merge-tree --write-tree <head a> <head b>` for each pair, run in a bare blob-less clone (`git clone --bare --filter=blob:none`) that fetches each PR's `pull/<n>/head`, its exit code read on its own, 0 clean, 1 a conflict and any other an error,
   since a pipe into `head` reports `head`'s own exit in its place.
