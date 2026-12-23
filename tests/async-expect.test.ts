@@ -73,7 +73,9 @@ test("an un-awaited .rejects or .resolves is caught, a helper's included where o
 test("every .rejects and .resolves under tests/ is awaited or returned", async () => {
   const found: string[] = []
   for await (const file of new Glob("**/*.{ts,tsx}").scan(TESTS)) {
-    found.push(...unawaited(file, await Bun.file(join(TESTS, file)).text()))
+    const source = await Bun.file(join(TESTS, file)).text()
+    // parsing costs far more than reading, so a file with neither word is never parsed
+    if (/\.(rejects|resolves)\b/.test(source)) found.push(...unawaited(file, source))
   }
   expect(found).toEqual([])
 }, 60_000)

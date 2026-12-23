@@ -34,6 +34,7 @@ import {
   waits,
   yesNoOf,
 } from "./cards"
+import { type ChatLine } from "./chat"
 import {
   DRAFT_FILES,
   draftAlready,
@@ -55,7 +56,7 @@ import {
   reacted,
 } from "./escalate"
 import { HOUR, OWNER_WINDOW_MS, ownFolder, readOwn, SEND, typingMs, writeOwn } from "./habits"
-import { keep } from "./media"
+import { keep, within } from "./media"
 import {
   type Content,
   type Extra,
@@ -68,8 +69,21 @@ import {
   readOutbound,
   readPhoto,
 } from "./outbound"
+import { incomingLines, receiptLine, recordLines, sentLines, voteLine } from "./record"
 import { alertSeedFile } from "./seed"
 import { type Answered, CONFIRM_MS, type NewMessage, openQuestion, sentFile } from "./setting-set"
+import {
+  captionOf,
+  MEDIA,
+  mediaOf,
+  MESSAGE_EDIT,
+  Part,
+  quoteOf,
+  REVOKE,
+  str,
+  textOf,
+  unwrap,
+} from "./text"
 import type { Vote, votedOptions } from "./votes"
 
 type Key = {
@@ -129,6 +143,8 @@ export const liveSock = (current: () => Sock | undefined): Sock => ({
 export type Io = {
   // the second number in E.164, wa.alert, read afresh for each send and each message, empty for none: it gets alerts and chats as a guest, and its messages are data
   alert?: () => Promise<string>
+  // writes one line of the chat record the dashboard's WhatsApp app reads, writeChat on dir unless a test hands in another; nothing waits for it
+  chat?: (line: ChatLine) => Promise<void>
   // <data>/whatsapp
   dir: string
   now: () => number
@@ -188,6 +204,8 @@ export type Media = {
   // <data>/wa/media
   dir: string
   download: (m: Incoming) => Promise<Uint8Array>
+  // the longest a download may take before its file is told as not saved
+  limitMs: number
   // a voice note's words, or undefined when it cannot be read on this Mac
   transcribe: (path: string) => Promise<string | undefined>
 }
@@ -278,59 +296,6 @@ const chatKind = (jid: string): string | undefined => {
   if (jid.endsWith("@newsletter")) return "newsletter"
 }
 
-// What the dispatcher hears of a file it does not read: its kind alone, never its content.
-const MEDIA: Record<string, string> = {
-  audioMessage: "a voice note",
-  documentMessage: "a document",
-  imageMessage: "an image",
-  pollUpdateMessage: "a poll vote",
-  ptvMessage: "a video note",
-  stickerMessage: "a sticker",
-  videoMessage: "a video",
-}
-
-const mediaOf = (message: Record<string, unknown>): string | undefined =>
-  Object.keys(message)
-    .map((k) => MEDIA[k])
-    .find(Boolean)
-
-// The wrappers WhatsApp puts around a message (a disappearing chat's, a view-once one's, a document's with a caption, an edit's), opened to the message inside, as Baileys' own normalizeMessageContent opens them.
-const WRAPS = [
-  "documentWithCaptionMessage",
-  "editedMessage",
-  "ephemeralMessage",
-  "viewOnceMessage",
-  "viewOnceMessageV2",
-  "viewOnceMessageV2Extension",
-]
-const unwrap = (message: Record<string, unknown>): Record<string, unknown> => {
-  for (const k of WRAPS) {
-    const inner = (message[k] as { message?: Record<string, unknown> | null } | undefined)?.message
-    if (inner) return unwrap(inner)
-  }
-  return message
-}
-
-const textOf = (message: Record<string, unknown>): string | undefined => {
-  if (typeof message.conversation === "string" && message.conversation) return message.conversation
-  const extended = message.extendedTextMessage as { text?: unknown } | undefined
-  if (typeof extended?.text === "string" && extended.text) return extended.text
-}
-
-type Part = Record<string, unknown> | undefined
-const str = (value: unknown) => (typeof value === "string" && value ? value : undefined)
-// a photo's, video's or document's caption, the words a file carries
-const captionOf = (message: Record<string, unknown>) =>
-  ["imageMessage", "videoMessage", "documentMessage"]
-    .map((k) => str((message[k] as Part)?.caption))
-    .find(Boolean)
-// the words of the message a part quotes, when it answers one: its text, its caption or its kind
-const quoteOf = (part: Part) => {
-  const quoted = (part?.contextInfo as { quotedMessage?: Part } | undefined)?.quotedMessage
-  if (!quoted) return undefined
-  const inner = unwrap(quoted)
-  return textOf(inner) ?? captionOf(inner) ?? mediaOf(inner)
-}
 const answering = (quote: string | undefined) =>
   quote ? `\nIt answers the message that reads: ${quote}` : ""
 // a vCard's name and numbers, as WhatsApp sends a contact
@@ -340,9 +305,6 @@ const contactOf = (part: Part) => {
   const numbers = [...vcard.matchAll(/^(?:[^.:\n]+\.)?TEL[^:]*:(.+)$/gim)].map((t) => t[1]!.trim())
   return [str(part?.displayName) ?? "no name", ...numbers].join(", ")
 }
-// WhatsApp's protocol message types for a delete and an edit
-const REVOKE = 0
-const MESSAGE_EDIT = 14
 
 // What the dispatcher hears of a message that is no file to keep, as the words after "The owner's WhatsApp at <time>": its text, with the text it quotes; a sticker by its kind; a location or a contact as text; an edit, a delete or a reaction naming the message it is about, which is never kept for wa react, and a delete or a reaction asks no reply. Undefined for a file or a kind ops-wa does not know.
 export type Said = { about?: true; notice?: true; phrase: string; quote?: string; text?: string }
@@ -431,6 +393,7 @@ async function inbound(io: Io & Mode, m: Incoming, me?: Sock["user"], late = fal
   // when he sent it, which can be well before ops-wa handles it, never after
   const sent = m.messageTimestamp ? Math.min(Number(m.messageTimestamp) * 1000, at) : at
   const owner = await readOwn<Wrote>(ownerFile(io.dir), {})
+  if (id) recordLines(io, () => incomingLines(message, id, sent))
   // the owner's reaction on a pending alert handles it, so it stays with the owner (ADR 0034); any other reaction reaches the dispatcher as such
   const reaction = message.reactionMessage as
     | { key?: { id?: string | null }; text?: string }
@@ -671,7 +634,7 @@ async function fromAlert(io: Io & Mode, alert: string, m: Incoming) {
   if (!said?.about) await seen(io, m, "alert", at)
 }
 
-// A photo, voice note, video or document kept in the media folder, and what the dispatcher hears of it: the path, a caption, a document's name, and a voice note's or video's words through the same transcriber, or that it was not transcribed; undefined for any other kind, or when it could not be kept.
+// A photo, voice note, video or document kept in the media folder, and what the dispatcher hears of it: the path, a caption, a document's name, and a voice note's or video's words through the same transcriber, or that it was not transcribed; one that could not be downloaded or kept is named by its kind alone, never its words; undefined for any other kind.
 async function saved(io: Io & Mode, m: Incoming, message: Record<string, unknown>, at: number) {
   const key = [
     "imageMessage",
@@ -693,12 +656,12 @@ async function saved(io: Io & Mode, m: Incoming, message: Record<string, unknown
       io.media.dir,
       at,
       part.mimetype,
-      await io.media.download(m),
+      await within(io.media.limitMs, io.media.download(m)),
       str(part.fileName),
     )
   } catch (error) {
     io.log(`ops-wa: ${MEDIA[key]} was not kept: ${(error as Error).message}`)
-    return undefined
+    return `holds ${MEDIA[key]}, which ops-wa could not save: ask the owner to send it again.`
   }
   const caption = str(part.caption) ? `, with the words: ${part.caption}` : ""
   const answers = answering(quoteOf(part as Part))
@@ -739,14 +702,24 @@ async function vote(io: Io & Mode, inbox: Inbox, m: Incoming, me?: Sock["user"])
   const ids = (...jids: (string | null | undefined)[]) => [
     ...new Set(jids.flatMap((jid) => (jid ? [jid.replace(/:\d+(?=@)/, "")] : []))),
   ]
+  const values = pollOf(Number(ref), "", card.rows)?.values ?? []
   const picked = io.votes(
     update.vote,
     card.poll!,
     ids(me?.id, me?.lid),
     ids(m.key.remoteJid, m.key.remoteJidAlt, jidOf(io.owner)),
-    pollOf(Number(ref), "", card.rows)?.values ?? [],
+    values,
   )
   if (picked === undefined) return io.log(`ops-wa: a vote on #i${ref}'s poll could not be read`)
+  if (m.key.id && update.pollCreationMessageKey?.id)
+    recordLines(io, () => [
+      voteLine(
+        m.key.id!,
+        update.pollCreationMessageKey!.id!,
+        picked.flatMap((i) => (values[i] === undefined ? [] : [values[i]!])),
+        io.now(),
+      ),
+    ])
   // a multiSelect poll's vote is kept as its ticks, the newest standing, and a vote taken back clears them; the card pass answers them once they settle
   if (card.ticking) {
     const cards = await readOwn<Cards>(cardsFile(io.dir), {})
@@ -1221,7 +1194,12 @@ export function bridge(io: Io & Mode) {
       })
       sock.ev.on("messages.update", (updates) => {
         const seen = updates.flatMap(receiptsOf(io.now()))
-        if (seen.length > 0) queue(() => keepReceipts(io.dir, seen))
+        if (seen.length > 0) {
+          queue(() => keepReceipts(io.dir, seen))
+          void recordReceipts(io, seen).catch((error: { code?: string }) =>
+            io.log(`ops-wa: the chat record missed a receipt (${error?.code ?? "error"})`),
+          )
+        }
         queue(() => pinSignals(io, updates.map(fromUpdate)))
       })
       sock.ev.on("call", (calls) => {
@@ -1450,6 +1428,15 @@ const receiptsOf =
     const at = update.messageTimestamp ? update.messageTimestamp * 1000 : now
     return [{ delivered: at, id: key.id, ...(status >= READ && { read: at }) }]
   }
+// the owner's receipts for the messages ops-wa sent to the owner's chat, into the chat record, never waited for
+async function recordReceipts(io: Io & Mode, seen: Receipt[]) {
+  const sent = (await readOwn<{ messages?: NewMessage[] }>(sentFile(io.dir), {})).messages ?? []
+  for (const s of seen) {
+    if (!sent.some((o) => o.id === s.id)) continue
+    const status = s.read === undefined ? "delivered" : "read"
+    recordLines(io, () => [receiptLine(s.id, status, s.read ?? s.delivered ?? io.now())])
+  }
+}
 // each receipt for a message ops-wa sent, matched by its id alone, since a chat's id can come as its LID; the first delivered and the first read time stay
 async function keepReceipts(dir: string, seen: Receipt[]) {
   const own = (await readOwn<{ messages?: Own[] }>(ownFile(dir), {})).messages ?? []
@@ -1596,6 +1583,8 @@ export function sender(
     // wa.alertDelayMinutes, read afresh for each alert
     delay?: () => Promise<number>
     device: string
+    // where a failed write to the chat record is logged, by kind and code
+    log?: (line: string) => void
     // the quiet window, read afresh for each send; a sender with none, or one that reads none, has no quiet hours
     quiet?: () => Promise<Quiet | undefined>
     sock: Sock
@@ -1612,6 +1601,7 @@ export function sender(
     jid: string,
     content: Content,
     typing = 0,
+    toOwner = jid === jidOf(io.owner),
   ) => {
     const wait = Math.max(last > 0 ? last + gapMs - io.now() : 0, typing)
     if (wait > 0) await io.sleep(wait)
@@ -1620,6 +1610,7 @@ export function sender(
     } | null
     last = io.now()
     const id = sent?.key?.id
+    if (id && toOwner) recordLines(io, () => sentLines(content, id, last))
     // a new message in the owner's chat, which a plain answer to a proposal counts (ADR 0041); an edit, a delete, a reaction and a pin add none
     if (
       id &&
@@ -2113,6 +2104,8 @@ export function sender(
       {
         react: { key, text: emoji },
       },
+      0,
+      target.who === "owner",
     )
     if (isEyes) {
       const at = io.now()

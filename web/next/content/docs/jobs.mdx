@@ -69,7 +69,11 @@ It is off by default: turn it on with the `jobs.opsMacTunnel` setting, `{"enable
 On the other machine, `curl -s 127.0.0.1:14000/api/health` answers while the tunnel is up.
 The job reads which ports the live Dashboard is on from portless's route file and starts ssh again when they move.
 After a drop it starts ssh again after a wait of 2 seconds that doubles up to 30 seconds while it keeps failing, and goes back to 2 seconds once a link has held a minute.
-When the link goes silent instead, as when the other machine sleeps, ssh takes up to 45 seconds to notice before it ends.
+When the link goes silent instead, as when the other machine sleeps, ssh takes about a minute to notice before it ends.
+The other machine's ssh server can keep the old link's two ports long after that, since by default it looks for a lost client only with TCP keepalive, which waits two hours on Linux, and each new ssh then fails with `remote forward failure`.
+Set `ClientAliveInterval 15` and `ClientAliveCountMax 3` in that machine's `sshd_config`, then reload its ssh server on Linux, so it drops a dead link and frees the ports.
+A link that was already open keeps the old settings, so if the job is on, turn it off and on again afterwards.
+After a simulated silent loss, the tunnel was back in 57 seconds with those two settings and still down at 160 seconds without them: one run each against a Linux `sshd`, with no real sleep and wake and no macOS `sshd` measured.
 It also ends ssh when the Dashboard's `.env` loses the name, and starts none until the name is set again.
 The Dashboard's Scripts list shows it as Reverse tunnel: running while its line reads `up:` with both ports open there, and failing with a `down:` line that says why otherwise.
 
@@ -87,6 +91,8 @@ After a drop it starts ssh again within 2 seconds, waiting up to a minute betwee
 The `ops-model-tunnel` job brings the peer's local model servers, which [`playground model use`](/docs/cli#start-a-local-model-playground-model-use) starts on its loopback, to this machine's loopback: one ssh connection forwards `127.0.0.1:18000` here to the peer's `127.0.0.1:8000`, and `18001` to `8001`, with nothing listening off loopback at either end.
 The peer is the one `localModels.machine` names in `PLAYGROUND_PEERS`, or the only one it names, reached with the key `PLAYGROUND_PEER_KEY` names (`~/.ssh/playground_spark` by default).
 After a drop it starts ssh again within 2 seconds, waiting up to a minute between tries while it keeps failing.
+A restart of the job onto new code leaves the ssh up, so a reply in flight is not cut: the new job takes that ssh over when its pid, start time and command still match the record the old job wrote, and ends it first when the machine, key or a forward changed.
+A job switched off, or one with no machine named, ends its ssh, and a port held by an ssh the job cannot prove its own is named in its status, with no process touched.
 
 ## Keep an idle Mac awake
 

@@ -1,8 +1,9 @@
-// preload for roster.test.ts: holds a roster.ts call at one point, so a row sets the order two calls run in; the call marks <gate>.at when it gets there and goes on once <gate>.go exists.
+// preload for roster.test.ts: holds a roster.ts call at one point, so a row sets the order two calls run in; the call marks <gate>.up as it starts and <gate>.at when it gets there, and goes on once <gate>.go exists.
 import { existsSync, writeFileSync } from "node:fs"
 
 const gate = process.env.ROSTER_GATE!
 const at = process.env.ROSTER_GATE_AT!
+writeFileSync(`${gate}.up`, "")
 let held = false
 const hold = async () => {
   if (held) return

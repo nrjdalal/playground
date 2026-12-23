@@ -38,6 +38,7 @@ import {
   POLL_MAX,
   termsOf,
 } from "../../../../../packages/scripts/src/ops-wa/cards"
+import { writeChat } from "../../../../../packages/scripts/src/ops-wa/chat"
 import { keepPending, pendingOf } from "../../../../../packages/scripts/src/ops-wa/escalate"
 import { SEND, typingMs } from "../../../../../packages/scripts/src/ops-wa/habits"
 import { seedAlert } from "../../../../../packages/scripts/src/ops-wa/seed"
@@ -1376,6 +1377,24 @@ describe("a multiSelect ask on WhatsApp (PG-3177)", () => {
     })
   })
 
+  test("a vote on the card's poll is one line of the chat record, with the rows it picks", async () => {
+    const h = await withCards([ticks()])
+    await vote(h, ["1. nudge Ana", "3. nudge Cy"])
+    // the record writes in order, so once this line is in, each one before it is too
+    await writeChat(
+      h.dir,
+      { at: new Date(START).toISOString(), from: "owner", id: "end", kind: "text", text: "end" },
+      START,
+    )
+    const lines = readFileSync(join(h.dir, "chat.jsonl"), "utf8")
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => JSON.parse(l) as { kind: string; values?: string[] })
+    expect(lines.filter((l) => l.kind === "vote")).toEqual([
+      expect.objectContaining({ values: ["1. nudge Ana", "3. nudge Cy"] }),
+    ])
+  })
+
   test("each tap's vote waits, and the newest answers the card once, after VOTE_SETTLE_MS with no newer vote", async () => {
     const h = await withCards([ticks()])
     // a poll has no Send: each tap sends the selection as it stands then
@@ -2428,6 +2447,7 @@ const withMedia = (words: string | null = "merge the fix tonight") => {
       calls.download++
       return new TextEncoder().encode("made-up bytes")
     },
+    limitMs: 10_000,
     transcribe: async (path) => {
       calls.transcribe.push(path)
       return words ?? undefined
@@ -2489,15 +2509,43 @@ describe("photos and voice notes", () => {
     expect(h.relayed[0]).toMatch(/holds a voice note, not transcribed, kept at \S+\.ogg\n/)
   })
 
-  test("a download that fails is logged, and the dispatcher hears the kind alone", async () => {
+  test.each([
+    ["an image", "imageMessage", "image/jpeg"],
+    ["a voice note", "audioMessage", "audio/ogg; codecs=opus"],
+    ["a video", "videoMessage", "video/mp4"],
+    ["a document", "documentMessage", "application/pdf"],
+  ])(
+    "%s whose download fails is logged, and the dispatcher hears once that it was not saved, by its kind alone",
+    async (kind, key, mimetype) => {
+      const h = withMedia()
+      h.media.download = async () => {
+        throw new Error("media gone")
+      }
+      const part = { caption: "made-up words", fileName: "made-up-name.pdf", mimetype }
+      h.fake.upsert([{ ...h.fake.message(jid(OWNER), ""), message: { [key]: part } }])
+      await h.settle()
+      expect(h.relayed).toHaveLength(1)
+      expect(h.relayed[0]).toContain(
+        `holds ${kind}, which ops-wa could not save: ask the owner to send it again.\n`,
+      )
+      expect(h.relayed[0]).not.toContain("made-up")
+      expect(h.relayed[0]).not.toContain("media gone")
+      expect(h.calls.transcribe).toEqual([])
+      expect(h.logs.some((l) => l.includes("not kept: media gone"))).toBe(true)
+    },
+  )
+
+  test("a download that never ends is told as not saved, and the next message still reaches the dispatcher", async () => {
     const h = withMedia()
-    h.media.download = async () => {
-      throw new Error("media gone")
-    }
-    h.fake.upsert([photo(h, "x")])
+    h.media.download = () => new Promise(() => {})
+    h.media.limitMs = 20
+    h.fake.upsert([photo(h)])
+    h.fake.upsert([h.fake.message(jid(OWNER), "made-up next words")])
     await h.settle()
-    expect(h.relayed[0]).toContain("holds an image, which ops-wa does not read yet")
-    expect(h.logs.some((l) => l.includes("not kept: media gone"))).toBe(true)
+    expect(h.relayed).toHaveLength(2)
+    expect(h.relayed[0]).toContain("holds an image, which ops-wa could not save")
+    expect(h.relayed[1]).toContain("made-up next words")
+    expect(h.logs.some((l) => l.includes("not kept: took over 0.02 s"))).toBe(true)
   })
 
   test("a stranger's photo is dropped and never downloaded", async () => {
@@ -3281,6 +3329,27 @@ describe("a message the owner sends while ops-wa is not connected (#4293)", () =
     )
     expect(lines[0]).toEndWith(REPLY)
     expect(await append(waited)).toEqual(lines)
+  })
+
+  test("it is one line of the chat record at the time it was sent, also when it comes twice, and one from the alert number is none", async () => {
+    const { append, h, sentAt, waited } = await gap(harness(undefined, undefined, ALERT))
+    await append(waited)
+    await append(waited)
+    await append({ ...waited, key: { ...waited.key, id: "late2", remoteJid: jid(ALERT) } })
+    // the record writes in order, so once this line is in, each one before it is too
+    await writeChat(
+      h.dir,
+      { at: new Date(START).toISOString(), from: "owner", id: "end", kind: "text", text: "end" },
+      START,
+    )
+    const lines = readFileSync(join(h.dir, "chat.jsonl"), "utf8")
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => JSON.parse(l) as { at: string; id: string })
+      .filter((l) => l.id.startsWith("late"))
+    expect(lines).toEqual([
+      expect.objectContaining({ at: new Date(sentAt).toISOString(), id: "late1" }),
+    ])
   })
 
   test("one handled live before, an old one, ops-wa's own, a stranger's, the alert number's and one with no time are not handed on, each leaving one log line but ops-wa's own", async () => {

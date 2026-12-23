@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { dryRun, replays, slotted } from "../../../../packages/scripts/src/commit-slot"
+import { dryRun, LIGHT, replays, slotted } from "../../../../packages/scripts/src/commit-slot"
 import { scratchEnv } from "../../../scratch-env"
 
 const SCRIPT = join(import.meta.dir, "../../../../packages/scripts/src/commit-slot.ts")
@@ -26,9 +26,10 @@ const at = (
   env: Record<string, string | undefined> = {},
   runnable = true,
   cached = () => false,
+  argv = ["bun", "run", "build"],
 ) =>
   slotted({
-    argv: ["bun", "run", "build"],
+    argv,
     cached,
     cwd,
     env,
@@ -92,6 +93,39 @@ describe("slotted", () => {
     at(WORKTREE, {}, false, ask)
     expect(asked).toBe(0)
   })
+})
+
+describe("the light steps", () => {
+  const step = (command: string) => at(WORKTREE, {}, true, () => false, command.split(" "))
+  const lane = (command: string) => [
+    RUN_SLOT,
+    "commit-pg-1314-slot-commit",
+    "--",
+    ...command.split(" "),
+  ]
+
+  test("each of the seven runs bare in a worktree", () => {
+    expect(LIGHT).toHaveLength(7)
+    for (const light of LIGHT) expect(step(light)).toEqual(light.split(" "))
+  })
+
+  for (const command of [
+    "bun run build",
+    "bunx turbo run build --filter=@packages/env --output-logs=errors-only",
+    "bun run --cwd packages/scripts check-types",
+    "bun run check-types:tests",
+    "bun run test:skills",
+    "bun run test:file",
+    "bun run test:file tests/lefthook.test.ts",
+    "bun run test:file tests/AGENTS.test.ts tests/lefthook.test.ts",
+    "bun run test:file tests/lefthook.test.ts tests/AGENTS.test.ts",
+    "bun run test:file tests/cmux.test.ts",
+    "bun run test:file tests",
+    "bun test tests/AGENTS.test.ts",
+  ])
+    test(`${command} still takes the lane`, () => {
+      expect(step(command)).toEqual(lane(command))
+    })
 })
 
 test("dryRun names the turbo dry run of each build step, the steps turbo's cache speaks for, and none for a type check", () => {
@@ -261,6 +295,39 @@ describe("commit-slot.ts", () => {
     expect(asked).toBeUndefined()
     expect(slot).toBe("commit-wt-one -- bun run check-types:tests\n")
     expect(result.exitCode).toBe(7)
+  })
+
+  // a one-second test step waited minutes behind another commit's long step
+  test("starts a light test step at once while another commit holds the lane, and one with one more file waits", () => {
+    const light = "bun run test:file tests/AGENTS.test.ts"
+    const held = join(DIR, "seen-held")
+    const attempt = (command: string) => {
+      rmSync(held, { force: true })
+      writeFileSync(
+        join(worktree, "package.json"),
+        JSON.stringify({ scripts: { "test:file": "echo mark=$RUN_SLOT_COMMIT_STEP" } }),
+      )
+      writeFileSync(join(ops, "run-slot.sh"), `#!/bin/sh\necho "$@" > '${held}'\nexit 7\n`)
+      chmodSync(join(ops, "run-slot.sh"), 0o755)
+      try {
+        const { exitCode, stdout } = run(command.split(" "))
+        const asked = existsSync(held) ? readFileSync(held, "utf8") : undefined
+        return { asked, exitCode, out: stdout.toString() }
+      } finally {
+        rmSync(join(ops, "run-slot.sh"))
+        rmSync(join(worktree, "package.json"))
+      }
+    }
+    expect(attempt(light)).toEqual({
+      asked: undefined,
+      exitCode: 0,
+      out: "mark=1 tests/AGENTS.test.ts\n",
+    })
+    expect(attempt(`${light} tests/lefthook.test.ts`)).toEqual({
+      asked: `commit-wt-one -- ${light} tests/lefthook.test.ts\n`,
+      exitCode: 7,
+      out: "",
+    })
   })
 
   test("runs the step bare with no run-slot.sh, keeping its output and exit code", () => {
