@@ -5,7 +5,7 @@ import { parseArgs } from "node:util"
 import type { Peer } from "@packages/config/org"
 import { dataDirOf } from "@packages/env/data-dir"
 
-import { thisMachine } from "../local-model/state"
+import { thisMachine, TUNNEL_OFFSET } from "../local-model/state"
 import { clusterOf, envKeysOf } from "../ops-peer-relay/relay"
 import { FILE, type Lease, list, machineOf, RESOURCE, release, standing, take } from "./table"
 
@@ -90,7 +90,7 @@ if (import.meta.main) {
     const peerName = async () => (await peersOf())?.[0]?.name ?? "peer"
     const named =
       arg === "model" && /^[1-9][0-9]*$/.test(values.tunnel ?? "")
-        ? `model:${await peerName()}:${Number(values.tunnel) - 10000}`
+        ? `model:${await peerName()}:${Number(values.tunnel) - TUNNEL_OFFSET}`
         : arg && /^(?:cpu|gpu)$/.test(arg) && values.host
           ? `${arg}:${(await peersOf())?.find((each) => each.target.split("@")[1] === values.host)?.name ?? values.host}`
           : arg

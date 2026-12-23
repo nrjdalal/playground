@@ -229,8 +229,8 @@ const ownerOf = (agents: Row[], row: Row): string => {
   return isManagerKind(kind) ? managerOf(agents, kind) : dispatcherOf(agents, 1)
 }
 
-// A hold the sweep reads: an issue or PR (#<n>) or an Inbox item (#i<n>); a decision (d-<n>) never closes, so its row is caught by its ETA alone.
-const HELD_ON = /^#i?\d+$/
+// A hold the sweep reads: an issue or PR (#<n> in the factory's repo, or owner/repo#<n>) or an Inbox item (#i<n>); a decision (d-<n>) never closes, so its row is caught by its ETA alone.
+const HELD_ON = /^(?:#i?\d+|[\w.-]+\/[\w.-]+#\d+)$/
 
 // The hold a parked row names that the sweep reads, else null.
 const readableHold = (row: Row): string | null =>
@@ -262,7 +262,7 @@ export const inboxHold = (item: {
   return closed && !ownerDone ? "closed" : "open"
 }
 
-// Reads each hold on this machine: an issue or PR through ghRead in factory.repo, unreachable when ghRead skips or stops gh, an Inbox item through bun run ask get in the Dashboard's checkout, which holds the Inbox's database; null when neither reads.
+// Reads each hold on this machine: an issue or PR through ghRead, a bare #<n> in factory.repo and owner/repo#<n> in its own repo, unreachable when ghRead skips or stops gh, an Inbox item through bun run ask get in the Dashboard's checkout, which holds the Inbox's database; null when neither reads.
 export const readHold =
   (repo: string, factory: string) =>
   async (hold: string): Promise<HoldState | Unreachable> => {
@@ -279,7 +279,13 @@ export const readHold =
         if (run.exitCode !== 0) return null
         return inboxHold(JSON.parse(out.slice(out.indexOf("{"))))
       }
-      const run = ghRead(["api", `repos/${factory}/issues/${hold.slice(1)}`, "--jq", ".state"])
+      const at = hold.indexOf("#")
+      const run = ghRead([
+        "api",
+        `repos/${at > 0 ? hold.slice(0, at) : factory}/issues/${hold.slice(at + 1)}`,
+        "--jq",
+        ".state",
+      ])
       if (isUnreachable(run)) return run
       const state = run.out.trim()
       return run.code === 0 && (state === "open" || state === "closed") ? state : null
