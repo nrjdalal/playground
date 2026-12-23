@@ -96,10 +96,11 @@ fake(
 [ "$1" = DARWIN_USER_TEMP_DIR ] && { echo ${userTemp}/; exit 0; }
 exec /usr/bin/getconf "$@"`,
 )
-// A sandboxed start reads this machine's sandbox before its pane opens: uname reads Linux under LINUX_GETCONF or FAKE_LINUX, and bwrap prints FAKE_BWRAP_SAYS on stderr and exits FAKE_BWRAP_RC (0 by default), so no case runs the machine's own sandbox.
+// A sandboxed start reads this machine's sandbox before its pane opens: uname reads Linux under LINUX_GETCONF or FAKE_LINUX and Darwin under FAKE_MAC, and bwrap prints FAKE_BWRAP_SAYS on stderr and exits FAKE_BWRAP_RC (0 by default), so no case runs the machine's own sandbox.
 fake(
   "uname",
   `[ "$1" = -s ] && [ -n "$LINUX_GETCONF$FAKE_LINUX" ] && { echo Linux; exit 0; }
+[ "$1" = -s ] && [ -n "$FAKE_MAC" ] && { echo Darwin; exit 0; }
 exec /usr/bin/uname "$@"`,
 )
 fake("bwrap", `[ -z "$FAKE_BWRAP_SAYS" ] || echo "$FAKE_BWRAP_SAYS" >&2\nexit \${FAKE_BWRAP_RC:-0}`)

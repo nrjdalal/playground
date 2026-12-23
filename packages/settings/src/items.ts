@@ -10,7 +10,7 @@ import {
   rmSync,
   statSync,
 } from "node:fs"
-import { dirname, extname, join, relative } from "node:path"
+import { basename, dirname, extname, join, relative } from "node:path"
 
 // By relative path, as settings.ts imports, since tests outside the package import this file.
 import { contentProblem } from "./content"
@@ -204,7 +204,7 @@ export const putItem = (
   return { ok: true, rev: sha, state }
 }
 
-// The files of an item's copy at at, or . for a copy that is no folder, each with its bytes and its mode as git stores them, a link as its target and never read through: a proposal a merge brought in can hold bytes that are no text, and links, which Content does not show.
+// The files of the item's copy found at a path, or . for a copy that is no folder, each with its bytes and its mode as git stores them, a link as its target and never read through: a proposal a merge brought in can hold bytes that are no text, and links, which Content does not show.
 const filesAt = (at: string): Map<string, { bytes: Buffer; mode: string }> => {
   const fileAt = (path: string) =>
     lstatSync(path).isSymbolicLink()
@@ -249,6 +249,109 @@ export const ownerAccepts = (dir: string, ref: Ref): boolean =>
         ].join("\n"),
       )))
 
+// The commit that last wrote the item's proposal in the scope's folder at dir, or null when it has none.
+const proposalHead = (dir: string, ref: Ref): string | null => {
+  const proposed = join(PROPOSED, candidates(ref.kind, ref.key)[0]!)
+  return existsSync(join(dir, proposed))
+    ? extGit(dir, ["log", "-1", "--format=%H", "--", proposed]).out
+    : null
+}
+
+// The most characters of text, old and new together, a proposal's change is shown in: past it, it is refused, never cut.
+export const CHANGE_LIMIT = 200_000
+
+// A character drawn as nothing, as a plain space or as a new line order, and the [ of such a character's code typed out, so a code always stands for the character; an emoji keeps its own style mark.
+const HIDDEN =
+  /(?<!\p{Extended_Pictographic})\uFE0F|(?!\uFE0F)[\p{Cf}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}]|(?![\t\n])\p{Cc}|(?! )\p{Zs}|[\u2800\u{1D159}]|\[(?=U\+)/gu
+
+const codeOf = (char: string): string =>
+  `[U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}]`
+
+const coded = (text: string): string => text.replace(HIDDEN, codeOf)
+
+const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
+
+// A file's text with each hidden character as its code, or null when its bytes are no text.
+const textOf = (bytes: Buffer): string | null => {
+  if (bytes.includes(0)) return null
+  try {
+    return coded(UTF8.decode(bytes))
+  } catch {
+    return null
+  }
+}
+
+// Whether a file that is no text is a picture, by its name and its first bytes, and cannot run.
+const isPicture = (name: string, file: { bytes: Buffer; mode: string }): boolean =>
+  file.mode === "100644" &&
+  /\.(?:gif|jpe?g|png|webp)$/i.test(name) &&
+  /^(?:\x89PNG\r\n|\xff\xd8\xff|GIF8[79]a|RIFF[^]{4}WEBP)/.test(
+    file.bytes.subarray(0, 12).toString("latin1"),
+  )
+
+// One copy of a file: its size, its mode as git stores it, and its text, a link's being where it points and a picture's null.
+export type ChangedCopy = { bytes: number; mode: string; text: string | null }
+export type ChangedFile = { is: ChangedCopy | null; name: string; was: ChangedCopy | null }
+
+// What accepting the proposal at rev changes, for its card: each file that differs between the accepted copy and the proposal, both whole, and base, git's mode and id of the accepted copy it was read against, or none. It reads the files judgeItem would move, and refuses what a card could not show in full: a proposal that is not rev's, files no commit holds, a git repository of its own in either copy, a file that is neither text nor a picture, and a change past CHANGE_LIMIT.
+export const proposalChange = (
+  data: string,
+  ref: Ref,
+  rev: string,
+): Outcome<{ base: string; files: ChangedFile[] }> => {
+  const dir = scopeDir(data, ref.scope)
+  const path = candidates(ref.kind, ref.key)[0]!
+  const item = `${ref.kind} ${ref.key}`
+  const refuse = (message: string, status: 404 | 409 = 409) =>
+    ({ message, ok: false, status }) as const
+  const head = proposalHead(dir, ref)
+  if (!head) return refuse(`no proposal of ${item} in ${ref.scope}`, 404)
+  if (!rev || !head.startsWith(rev))
+    return refuse(
+      `the proposal of ${item} changed after this card was posted: it is at ${head.slice(0, 7)}, not ${rev.slice(0, 7)}`,
+    )
+  // read before the files, so a write between the two leaves the older id, which the Approve then refuses
+  const base = extGit(dir, ["ls-tree", "HEAD", "--", path]).out.split("\t")[0] || "none"
+  const copies = [path, join(PROPOSED, path)]
+  // git keeps a repository inside this one as a single entry, so neither its status nor filesIn names what it holds
+  const entries = extGit(dir, ["ls-files", "-s", "--", ...copies])
+  if (
+    entries.code !== 0 ||
+    /^160000 /m.test(entries.out) ||
+    copies.some((copy) => existsSync(join(dir, copy, ".git")))
+  )
+    return refuse(`${item} holds a git repository, whose files a card cannot show`)
+  const status = extGit(dir, [
+    "status",
+    "--porcelain",
+    "--ignored",
+    "--untracked-files=all",
+    "--",
+    ...copies,
+  ])
+  if (status.code !== 0 || status.out) return refuse(`${item} holds changes no commit has`)
+  const [before, after] = [filesAt(join(dir, path)), filesAt(join(dir, PROPOSED, path))]
+  const files: ChangedFile[] = []
+  let shown = 0
+  for (const at of [...new Set([...before.keys(), ...after.keys()])].sort()) {
+    const [was, is] = [before.get(at), after.get(at)]
+    if (was && is && was.mode === is.mode && was.bytes.equals(is.bytes)) continue
+    const name = coded(at === "." ? basename(path) : at).replace(/[\t\n]/g, codeOf)
+    const shows = [was, is].map((file) =>
+      file ? { bytes: file.bytes.length, mode: file.mode, text: textOf(file.bytes) } : null,
+    )
+    if ([was, is].some((file, n) => file && shows[n]!.text === null && !isPicture(name, file)))
+      return refuse(`${name} in ${item} is neither text nor a picture`)
+    for (const copy of shows) shown += copy?.text?.length ?? 0
+    files.push({ is: shows[1]!, name, was: shows[0]! })
+  }
+  return shown > CHANGE_LIMIT
+    ? refuse(
+        `the change to ${item} is too large to show: ${shown} characters, over the limit of ${CHANGE_LIMIT}`,
+      )
+    : { base, files, ok: true }
+}
+
 export type Verdict = { kind: "accept" } | { kind: "reject" } | { kind: "score"; score: number }
 
 // A proposal judged: a score below 5 is recorded as an empty commit, as is a 5 on a proposal the owner alone accepts, any other 5 or the owner's accept moves it out of proposed/ over the accepted copy, and a reject removes it. Each refuses unless the proposal is still the revision named, so a judge never decides a proposal written after it read, and answers with that revision whole; a score is its author's, refused from the proposal's own author.
@@ -264,13 +367,13 @@ export const judgeItem = (
   const dir = scopeDir(data, ref.scope)
   const [path] = candidates(ref.kind, ref.key)
   const proposed = join(PROPOSED, path!)
-  if (!existsSync(join(dir, proposed)))
+  const head = proposalHead(dir, ref)
+  if (!head)
     return {
       message: `no proposal of ${ref.kind} ${ref.key} in ${ref.scope}`,
       ok: false,
       status: 404,
     }
-  const head = extGit(dir, ["log", "-1", "--format=%H", "--", proposed]).out
   if (!rev || !head.startsWith(rev))
     return {
       message: `the proposal is at ${head.slice(0, 12)}, not ${rev}; read it again`,

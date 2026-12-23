@@ -39,12 +39,12 @@ set -euo pipefail
 #   --harness claude-code  the default: the session runs in Claude Code.
 #     The harness and backend are recorded at the start in ~/.playground/backends/<name> (claude-code glm, claude-code local, codex openai), and carried on its resume, which also reads a pin of the backend alone: a resume takes no --backend or --harness while a pin stands, and refuses with no pin and none given, or with a pin that reads as none of those.
 #   --model <id>       with any mode but restore, close or read, anywhere among its words: the Claude model, one of models.claude (claude-opus-5-6, claude-opus-5-5, claude-fable-5-2, claude-fable-5-1, claude-sonnet-5-6, claude-sonnet-5-5 and claude-haiku-5-5 by default), else the one a worker brief's Class: line names, else models.default (claude-opus-5-6); never on GLM or the local model, which map every model themselves, and a reviewer or a tester runs on models.checker (claude-opus-5-6) alone, so restore leaves its record's --model out. A resume whose own record names a model models.claude no longer lists runs on models.default and prints one line naming both. No backend pin records it: a resume by hand takes it afresh, so one with no --model runs on models.default.
-#   --effort <level>   with any mode but restore, close or read, anywhere among its words: the session's effort, one of low, medium, high, xhigh or max, by default the one a worker brief's Class: line gives, else high; the resume record keeps one other than high, so a restore runs at the same effort, and a resume with none runs at high.
+#   --effort <level>   with any mode but restore, close or read, anywhere among its words: the session's effort, one of low, medium, high, xhigh or max, by default the one a worker brief's Class: line gives, else high; the resume record keeps one other than high, a local session's none, so a restore runs at the same effort and a local session at high, and a resume with none runs at high.
 #   --autocompact <size>  with a worker's, a reviewer's or a tester's start or resume alone, anywhere among its words, and not on a local model: Claude Code's own --autocompact, the tokens this one session's context fills to before it compacts, 100k or more (200k or 200000), in place of context.window; no record keeps it, so a restore or a resume without it runs in context.window
 #   --title "<title>"  with worker or a reviewer's or tester's column, anywhere among its words: the plain title the sidebar reads the session by, up to 40 characters; a worker needs one, and a checker with none takes "Review: " or "Test: " before its worker's roster title
 #   --pr <url>[,<url>]  with resume or a reviewer's or tester's column, anywhere among its words: the PRs the checker serves, each by its URL or its number alone, with an issue's URL beside a pull request for a PR not yet opened, or an extension item it scores as <scope>/<kind>/<key>; a reviewer's or tester's start is refused unless it names a pull request or an extension item, and its roster row records it before the pane opens; on an ended roster row it replaces the row's prs, and its pr with the first pull request named; on any other row, a parked one included, or none, it joins them and gives a row with no pr the first pull request named; on repos the gh account owns or github.reviewerRepos lists, the session posts as the reviewer login whose gh config is the data folder's gh-reviewer
 #   --reports-to <session>  with worker alone, anywhere among its words: the session it reports to, named in its first prompt in place of the manager that ran the start or the builder
-#   --in <dir>         with worker alone, anywhere among its words: the folder the worker runs in, in place of this checkout: an existing folder under the code root (paths.codeRoot) or under ~/<org> for an org ext.links guards, any other refused; a worker without --reads-only is refused in the main checkout, and in a worktree of it with no .env
+#   --in <dir>         with worker alone, anywhere among its words: the folder the worker runs in, in place of this checkout: an existing folder under the code root (paths.codeRoot) or under ~/<org> for an org ext.links guards, any other refused; a worker without --reads-only is refused in the main checkout, and in any folder under its .claude/worktrees/ with no .env, another repo's clone included, whose refusal names the Playground worktree to start in beside it
 #   --memory <dir>     with any mode but restore, close or read, anywhere among its words: the launch runs with Claude Code's auto-memory on, writing to <dir>, an absolute folder: its built settings file, one of its own (factory-settings-...-memory-<name>.json), sets autoMemoryEnabled and autoMemoryDirectory, while every other launch's file stays as it is, for the auto-memory trial; --memory off launches with memory off on the shared file, whatever arm the role or the row would take
 #   --runtime herdr    with any mode but restore, close or read, anywhere among its words: the session opens in herdr, on the playground server of ~/.playground/herdr (PLAYGROUND_HERDR_DIR and PLAYGROUND_HERDR_SESSION move it), by the binary its pin.json names alone; a column's anchor is then a herdr pane id (w1:p2, or lettered as wN:p1A), its spawner's own being $HERDR_PANE_ID. The session's name is at most 32 characters, herdr's limit for an agent's name.
 #     With no --runtime, every start and resume opens in herdr, whatever terminal its spawner runs in.
@@ -763,10 +763,10 @@ def roster_rows():
         return None
     return [a for a in agents if isinstance(a, dict) and isinstance(a.get("name"), str)] if isinstance(agents, list) else []
 
-# A resume of the session's own live row, or of one spawn.sh closed live in the last 15 minutes (JUST_CLOSED), brings back work already running.
+# A resume of the session's own live row brings back work already running.
 def resumes_live(rows):
     own = next((a for a in rows if a["name"] == session), {})
-    return mode == "resume" and (own.get("status") in LIVE or bool(just_closed))
+    return mode == "resume" and own.get("status") in LIVE
 
 try:
     cap = gates["sessionCap"]
@@ -776,10 +776,10 @@ try:
             refuse("sessions", f"it cannot read {roster_path} (does not read)")
         live = sorted(a["name"] for a in rows if a["name"] != session and a.get("status") in LIVE and a.get("priority") != "1" and not a.get("machine") and CAPPED.fullmatch(a["name"]))
         readings.update(session_cap=cap, sessions=len(live))
-        # priority work comes first, as at the load and slots gates, and a live resume (resumes_live) brings back a session the count held
+        # priority work comes first, as at the load and slots gates, and a live resume (resumes_live), or one of a row spawn.sh closed live in the last 15 minutes (JUST_CLOSED), brings back a session the count held
         if priority:
             readings["priority"] = priority
-        elif resumes_live(rows):
+        elif resumes_live(rows) or just_closed:
             readings["counted"] = True
         elif len(live) >= cap:
             refuse("sessions", f"{len(live)} live {'worker or checker' if len(live) == 1 else 'workers and checkers'} in the roster ({', '.join(live)}), and gates.sessionCap is {cap}. Wait for one to end, or close a session that is done, and run it again.")
@@ -938,6 +938,7 @@ try:
                 return False
         live = sorted(a["name"] for a in rows if a["name"] != session and a.get("status") in LIVE and pinned_local(a["name"]))
         readings.update(local_cap=cap, local_sessions=len(live))
+        # a just-closed row's lane may be another session's by now, and the server's cap is a hard limit, so its resume meets the count as a start does
         if resumes_live(rows):
             readings["counted"] = True
         elif len(live) >= cap:
@@ -1032,6 +1033,12 @@ try:
             seat_name, seat_seen, seat_detail, seated = seat_start(runs_on, f"its Claude Code login has ended (loginEnded: {login_ended})")
             logins[0] = (runs_on, seat_name, runs_on if seated else None, seat_seen, seat_detail)
         known = {login[0].lower() for login in logins}
+        # a login usage.accounts no longer lists is one the factory no longer holds, so its last reading is no candidate, while the list holds a Claude row
+        held = {row["email"].lower() for row in gates["accounts"] if isinstance(row, dict) and isinstance(row.get("email"), str) and row.get("provider") in (None, "claude")}
+        def passed_over(email):
+            return email.lower() in known or bool(held) and email.lower() not in held
+        # usage.json's own account too, while it reads another than the machine's own login, which leads the list and always counts
+        logins = logins[:1] + [login for login in logins[1:] if not held or login[0].lower() in held]
         for path in sorted(glob.glob(os.path.join(data_dir, "usage-*.json"))):
             name = os.path.basename(path)
             try:
@@ -1040,7 +1047,7 @@ try:
             except (OSError, ValueError):
                 other = None
             email = other.get("account") if isinstance(other, dict) else None
-            if not isinstance(email, str) or not email or email.lower() in known:
+            if not isinstance(email, str) or not email or passed_over(email):
                 continue
             seen, detail = judge(name, other, 60, "ops-usage writes the stored login's every 5 minutes, and the ops tick's other-logins beat (account-watch.py <email>) every other account's every 30 minutes.")
             logins.append((email, name, email, seen, detail))
@@ -1054,7 +1061,7 @@ try:
         except Exception:
             flip_seen = {}
         for email, s in sorted(flip_seen.items()) if isinstance(flip_seen, dict) else []:
-            if not isinstance(email, str) or "@" not in email or email.lower() in known or not isinstance(s, dict):
+            if not isinstance(email, str) or "@" not in email or passed_over(email) or not isinstance(s, dict):
                 continue
             rate = {"seven_day": {"used_percentage": s.get("week"), "resets_at": s.get("weekReset")}}
             if isinstance(s.get("five"), (int, float)):
@@ -1777,6 +1784,10 @@ case "$MODE" in
       make_env() { echo "bun --no-env-file -e 'require(\"$main/api/hono/src/lib/dev/first-env.ts\").firstEnv(\"$1\")'"; }
       [ "$DIR" != "$main" ] || { [ -n "$SANDBOX_ARG" ] && [ -z "$IN_DIR" ]; } ||
         refuse "$DIR is the main checkout, which every installed skill follows, so a building worker starts in a worktree of its own: git -C $main fetch origin canary && git -C $main worktree add --no-track $tree -b <branch> origin/canary, then $(make_env "$tree"), then start it with --in $tree; a worker that only reads starts with --reads-only"
+      git_of() { git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null; }
+      if [[ $DIR == "$main/.claude/worktrees/"* ]] && [ ! -e "$DIR/.env" ] && theirs=$(git_of "$DIR") && ours=$(git_of "$main") && [ "$theirs" != "$ours" ]; then
+        refuse "$DIR is a clone of another repo, and a worker on one starts in a Playground worktree of its own that holds an .env, the clone beside it (playbook's SPAWN.md): git -C $main fetch origin canary && git -C $main worktree add --no-track $tree -b <branch> origin/canary, then $(make_env "$tree"), then start it with --in $tree and name the clone in its brief"
+      fi
       [[ $DIR != "$main/.claude/worktrees/"* ]] || [ -e "$DIR/.env" ] ||
         refuse "$DIR has no .env, which pre-commit's env-keys step needs at the worker's first commit: start one by the dev skill's Start, $(make_env "$DIR"), then start it again"
     fi
@@ -2329,7 +2340,7 @@ if [ "$MODE" = resume ] && [ -f "$DATA/closes/$NAME" ] && read -r closed_at clos
     *) if [[ $closed_at =~ ^[0-9]+$ ]] && age=$(($(date -u +%s) - closed_at)) && [ "$age" -ge 0 ] && [ "$age" -le 900 ]; then JUST_CLOSED="its $closed_was row closed at $closed_iso"; fi ;;
   esac
 fi
-# While focus stands (playground focus), one session has the Mac, so a start waits for its end, but for that session's own reviewer and tester and a --priority start on a priority file that passes it (priority_file, below).
+# While focus stands (playground focus), one session has the Mac, so a start waits for its end, but for that session's own start or resume, its reviewer and tester, and a --priority start on a priority file that passes it (priority_file, below).
 if FOCUS=$(python3 -I - "$DATA/focus.json" <<'PY' 2>/dev/null
 import datetime, json, sys
 try:
@@ -2343,9 +2354,9 @@ why = " ".join(str(f.get("reason") or "").split())
 print(f"{f.get('session')} until {f['until']}" + (f', its reason "{why}"' if why else ""))
 PY
 ); then
-  # the focused session's own reviewer and tester start, the one a column reports to or a resume's roster row serves, so an urgent fix is still checked, and a --priority start goes on while a priority file passes it, a job's own start file included, since no gate but the machine's own delays a job's ticket start
-  { [ -n "$PRIORITY_FILE" ] && [ -z "$FOCUS_HOLDS" ]; } || case "$ROLE" in reviewer | tester) [ "${TO:-${serves:-}}" = "${FOCUS%% until *}" ] ;; *) false ;; esac ||
-    refuse "focus stands for $FOCUS, so no new session starts until it ends but its own reviewer and tester (playground focus off ends it)"
+  # the focused session itself starts, by its whole name, and its own reviewer and tester start, the one a column reports to or a resume's roster row serves, so an urgent fix is still checked, and a --priority start goes on while a priority file passes it, a job's own start file included, since no gate but the machine's own delays a job's ticket start
+  { [ -n "$PRIORITY_FILE" ] && [ -z "$FOCUS_HOLDS" ]; } || [ "$NAME" = "${FOCUS%% until *}" ] || case "$ROLE" in reviewer | tester) [ "${TO:-${serves:-}}" = "${FOCUS%% until *}" ] ;; *) false ;; esac ||
+    refuse "focus stands for $FOCUS, so no new session starts until it ends but that session itself, its own reviewer and its tester (playground focus off ends it)"
 fi
 # With no id, the one transcript in the folder's project folder (named from its real path) that names the session gives the id; none or several would leave Claude's resume picker finding nothing or waiting on a choice nobody makes, so both refuse; the check reads every transcript there, so the gate reads first as --check does, logging no start, and the gate proper runs after it.
 if [ -n "$NAME_PROJECT" ]; then
@@ -2455,6 +2466,7 @@ if [ "$BACKEND" = glm ]; then
   MODEL=$GLM_MODEL
 fi
 # The local model maps every model Claude Code asks for to the served name, on its loopback port and a placeholder token, the tool search deferred as on GLM.
+# One Read returns at most 8000 tokens unless it sets allow_large, 25,000 by default, since a few whole large files filled a local session's 120k window in 25 minutes and its compaction never ended; a longer file reads by range.
 # Its chat template reads no effort, so each effort sets Claude Code's thinking instead (measured on M, 17 Nov: vLLM ends thinking at the cap; off answered 10-30x sooner, and was wrong where uncapped thinking was right): low turns it off by sending thinking disabled in the request body, since Claude Code sends no thinking field at MAX_THINKING_TOKENS=0 off Anthropic's API and the server thinks without one (local-thinking-check.ts), medium caps it at 8192 tokens with adaptive thinking off, since adaptive thinking ignores MAX_THINKING_TOKENS, and high and above leave it uncapped.
 if [ "$BACKEND" = local ]; then
   case "${EFFORT:-high}" in
@@ -2462,7 +2474,7 @@ if [ "$BACKEND" = local ]; then
     medium) THINKING="thinking capped at 8192 tokens; CLAUDE_CODE_MODEL_CAPABILITIES=$LOCAL_SERVED=-adaptive_thinking MAX_THINKING_TOKENS=8192 " ;;
     *) THINKING="thinking uncapped; " ;;
   esac
-  LAUNCH=": effort ${EFFORT:-high}, ${THINKING}ANTHROPIC_BASE_URL=$LOCAL_URL ANTHROPIC_AUTH_TOKEN=local ANTHROPIC_DEFAULT_OPUS_MODEL=$LOCAL_SERVED ANTHROPIC_DEFAULT_SONNET_MODEL=$LOCAL_SERVED ANTHROPIC_DEFAULT_HAIKU_MODEL=$LOCAL_SERVED CLAUDE_CODE_MAX_CONTEXT_TOKENS=$LOCAL_CONTEXT ENABLE_TOOL_SEARCH=true $LAUNCH"
+  LAUNCH=": effort ${EFFORT:-high}, ${THINKING}ANTHROPIC_BASE_URL=$LOCAL_URL ANTHROPIC_AUTH_TOKEN=local ANTHROPIC_DEFAULT_OPUS_MODEL=$LOCAL_SERVED ANTHROPIC_DEFAULT_SONNET_MODEL=$LOCAL_SERVED ANTHROPIC_DEFAULT_HAIKU_MODEL=$LOCAL_SERVED CLAUDE_CODE_MAX_CONTEXT_TOKENS=$LOCAL_CONTEXT CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS=8000 ENABLE_TOOL_SEARCH=true $LAUNCH"
   MODEL=$LOCAL_SERVED
   # The compact window, capped at the declared one above, so a session on a smaller server compacts at its window instead.
   WINDOW=120000
@@ -2724,6 +2736,24 @@ if [ -n "$SSH_HOST" ]; then
   COPY="tar -cf - -C $(printf %q "$(dirname "$SETTINGS")") $(printf %q "$(basename "$SETTINGS")") -C $(printf %q "$(dirname "$PLUGIN")") $(printf %q "$(basename "$PLUGIN")") -C $(printf %q "$(dirname "$DATA/$BRIEF")") $(printf %q "$(basename "$BRIEF")")"
   ON_REMOTE="cd $(printf %q "$OWN") && export TMPDIR=$(printf %q "$REMOTE") PLAYGROUND_REPO=$(printf %q "$MAIN") ${SONNET:+ANTHROPIC_DEFAULT_SONNET_MODEL=$SONNET }PATH=\"\$HOME/.bun/bin:\$PATH\" && $COMMAND"
   COMMAND="$COPY | ssh $SSH_OPTS $SSH_HOST 'mkdir -m 700 $REMOTE && tar -xf - -C $REMOTE' || exit 1"$'\n'"exec ssh $SSH_OPTS -tt $SSH_HOST $(printf %q "$ON_REMOTE")"
+fi
+
+# Claude Code's PR footer polls gh auth token in every session, and on a Linux machine with no desktop each poll meets a locked login keyring, whose daemon keeps the file handles of each failed prompt until gh hangs. The key is read from Claude Code's own config alone, never a settings file, so a start here writes it there once, in one atomic move, since running sessions share the file; an --ssh start's claude reads the other machine's.
+if [ "$(uname -s)" = Linux ] && [ -z "$SSH_HOST" ] && [ "$HARNESS" != codex ]; then
+  python3 -I - "$(own_config)" <<'PY' || echo "spawn.sh: it could not turn off Claude Code's PR footer in $(own_config), so $NAME's footer polls gh auth token" >&2
+import json, os, sys
+path = os.path.realpath(sys.argv[1])
+if not os.path.exists(path):
+    sys.exit(0)
+with open(path) as f:
+    config = json.load(f)
+if config.get("prStatusFooterEnabled") is not False:
+    config["prStatusFooterEnabled"] = False
+    part = f"{path}.{os.getpid()}.tmp"
+    with os.fdopen(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, os.stat(path).st_mode & 0o777), "w") as f:
+        json.dump(config, f, indent=2)
+    os.replace(part, path)
+PY
 fi
 
 # macOS types at most MAX_CANON 1024 bytes into a pane, and a GLM worker's launch line crosses it (1,025 bytes, measured), so the tail never arrives and the pane waits at >. The same text runs from a file instead: the typed line names the file alone, and the file, read by the pane's own shell, holds the Keychain lookup, never a token. Its first line removes the file, so no past launch outlives its pane to be rerun past this script's refusals.
@@ -3083,14 +3113,15 @@ server.wait()
 sys.exit(0 if named else 1)
 PY
   fi
-  # The session's resume record, which spawn.sh restore reads after a server's restart, written once herdr runs the session. It is the one resume that brings it back, with the --account its start was given, the model it started with and an effort other than high, and never a token.
+  # The session's resume record, which spawn.sh restore reads after a server's restart, written once herdr runs the session. It is the one resume that brings it back, with the --account its start was given, the model it started with and an effort other than high (a local session's none), and never a token.
   record="exec $(printf %q "$MAIN/scripts/spawn.sh") resume $(printf '%q ' "$NAME" "$CWD" "$SID")"
   # A login the usage gate picked stays off the exec line, so a restore picks afresh, and on the account line, which ops-unstick and no-headless-login read.
   [ -n "$ACCOUNT" ] && [ -z "$PICKED" ] && record+="--account $ACCOUNT "
   [ -n "$GLM_GIVEN" ] && record+="--account $GLM_GIVEN "
   [ -n "$OWN_LOGIN" ] && record+="--account $OWN_LOGIN "
   [ -n "$CLAUDE_MODEL" ] && record+="--model $CLAUDE_MODEL "
-  [ -n "$EFFORT" ] && [ "$EFFORT" != high ] && record+="--effort $EFFORT "
+  # a local session comes back at high effort, whatever it started at
+  [ -n "$EFFORT" ] && [ "$EFFORT" != high ] && [ "$BACKEND" != local ] && record+="--effort $EFFORT "
   # A probe's own flags ride its record, so restore leaves it down and a resume refuses it rather than bringing it back on this machine.
   [ -n "$REMOTE_CONTROL" ] && record+="--remote-control $REMOTE_CONTROL "
   [ -n "$SSH_HOST" ] && record+="--ssh $SSH_HOST --key $(printf %q "$SSH_KEY") "

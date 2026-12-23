@@ -40,9 +40,9 @@ What the factory fetches from outside the lockfile runs at one known version, an
 
 ### `@pierre/diffs` (`^1.6.2`, web)
 
-- **What:** draws a `.diff` or `.patch` attachment in the Inbox's viewer as a patch view (`web/next/src/components/dashboard/viewer/patch-view.tsx`). Apache-2.0, from `pierrecomputer/pierre`.
-- **Cost:** about 101 KB gzip with its own Shiki highlighter (measured on 1.6.2 with `bun build --minify`, React external), loaded through `next/dynamic` only when a patch opens, so no other page carries it; `tests/web/next/src/components/dashboard/viewer/patch-view.test.ts` fails when any other file imports it.
-- **Watch:** a fast-moving 1.x (17 publishes in the 90 days to 2 Nov 2026) under a caret range; a minor that changes `FileDiff`'s options or `parsePatchFiles` shows in that test and in the viewer's own fallback to text, which takes any render the package throws on.
+- **What:** draws a `.diff` or `.patch` attachment in the Inbox's viewer as a patch view, and the change an accept card shows (`web/next/src/components/dashboard/viewer/patch-view.tsx`). Apache-2.0, from `pierrecomputer/pierre`.
+- **Cost:** about 101 KB gzip with its own Shiki highlighter (measured on 1.6.2 with `bun build --minify`, React external), loaded through `next/dynamic` only when a patch opens or an accept card shows, so no other page carries it; `tests/web/next/src/components/dashboard/viewer/patch-view.test.ts` fails when any other file imports it.
+- **Watch:** a fast-moving 1.x (17 publishes in the 90 days to 2 Nov 2026) under a caret range; a minor that changes `FileDiff`'s options, `parsePatchFiles` or `parseDiffFromFile` shows in that test and in the viewer's own fallback to text, which takes any render the package throws on.
 
 ### `fast-check` (`^4.10.2`, root dev)
 
