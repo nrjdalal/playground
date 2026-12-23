@@ -1145,8 +1145,8 @@ const PARALLEL = new Set(["env_parallel", "parallel", "sem"])
 const UNREAD: Word = { quoted: false, value: UNKNOWN }
 // parallel's options the hook knows: those that stand alone, those that take the next word, and those that only change how its input is cut into words
 const PARALLEL_FLAGS =
-  /^(?:-j\d+%?|-[krtuv]|--(?:bar|bg|dry-run|eta|fg|gnu|group|keep-order|lb|line-buffer|progress|tag|ungroup|verbose|wait|will-cite)|--(?:delay|halt|id|jobs|joblog|retries|timeout)=.*)$/
-const PARALLEL_TAKES = /^(?:-j|--(?:delay|halt|id|jobs|joblog|retries|timeout))$/
+  /^(?:-[jP]\d+%?|-[krtuv]|--(?:bar|bg|dry-run|eta|fg|gnu|group|keep-order|lb|line-buffer|progress|tag|ungroup|verbose|wait|will-cite)|--(?:delay|halt|id|jobs|joblog|max-procs|retries|timeout)=.*)$/
+const PARALLEL_TAKES = /^(?:-[jP]|--(?:delay|halt|id|jobs|joblog|max-procs|retries|timeout))$/
 const PARALLEL_CUTS =
   /^(?:-[aCdLnN]$|-[nNL]\d+$|-[0mX]$|--(?:arg-file|colsep|delimiter|max-args|null)(?:=|$))/
 // a placeholder of parallel's own beside {}: {1}, {.}, {/.}, {#} or a perl one
@@ -3056,7 +3056,7 @@ async function inspect(
     !named.endsWith(" in its text") &&
     !inRoot(named) &&
     (textDepth > 0 || READERS.has(program(parse(cmd).name)) || narrow(cmd, env))
-  // what a playground call on a line parallel runs writes, and nothing else of that line; a printer's words may feed a shell
+  // what a playground call on a line parallel runs writes, and nothing else of that line; a reader is skipped, since it runs none of its words, but not a printer, whose words may feed a shell
   const cliOnly: Visit = async (cmd, parsed, env) => {
     const { first, name, xargs } = parsed
     if (ownFirst(cmd, first) && !PRINTERS.has(name) && reads(parsed, env)) return

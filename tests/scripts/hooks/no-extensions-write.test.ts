@@ -4665,7 +4665,14 @@ describe("a harmless call through an alias or parallel runs", () => {
     ],
     ["an alias set twice, given a reading verb", "alias p=ls; alias p=playground; p roster"],
     ["an alias text ending in an operator", "alias t='true;'; t playground roster"],
-    ["uninstall with no option", "playground uninstall"],
+    [
+      "parallel fetching a folder named as the CLI, its jobs set by -P",
+      "parallel -P 4 git -C {} fetch ::: playground zerostarter",
+    ],
+    [
+      "parallel testing the CLI's own file, its jobs set by --max-procs",
+      "parallel --max-procs 4 bun test ::: packages/scripts/src/playground/cli.ts b",
+    ],
   ])("%s", async (_, command) => {
     expect(await bash(command, WORK)).toBeUndefined()
   })

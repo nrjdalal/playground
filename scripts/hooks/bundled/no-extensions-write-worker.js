@@ -11882,8 +11882,8 @@ function cliCalls(parsed, env) {
 }
 var PARALLEL = new Set(["env_parallel", "parallel", "sem"]);
 var UNREAD = { quoted: false, value: UNKNOWN };
-var PARALLEL_FLAGS = /^(?:-j\d+%?|-[krtuv]|--(?:bar|bg|dry-run|eta|fg|gnu|group|keep-order|lb|line-buffer|progress|tag|ungroup|verbose|wait|will-cite)|--(?:delay|halt|id|jobs|joblog|retries|timeout)=.*)$/;
-var PARALLEL_TAKES = /^(?:-j|--(?:delay|halt|id|jobs|joblog|retries|timeout))$/;
+var PARALLEL_FLAGS = /^(?:-[jP]\d+%?|-[krtuv]|--(?:bar|bg|dry-run|eta|fg|gnu|group|keep-order|lb|line-buffer|progress|tag|ungroup|verbose|wait|will-cite)|--(?:delay|halt|id|jobs|joblog|max-procs|retries|timeout)=.*)$/;
+var PARALLEL_TAKES = /^(?:-[jP]|--(?:delay|halt|id|jobs|joblog|max-procs|retries|timeout))$/;
 var PARALLEL_CUTS = /^(?:-[aCdLnN]$|-[nNL]\d+$|-[0mX]$|--(?:arg-file|colsep|delimiter|max-args|null)(?:=|$))/;
 var PLACEHOLDER = /\{(?:=.*?=|[-+\d./#%]+)\}/g;
 var QUOTED_BY_PARALLEL = /[^\w./:=@%+,~-]/g;

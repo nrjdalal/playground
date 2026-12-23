@@ -190,6 +190,19 @@ export const groups: Group[] = [
         "ext add as a quoted call's second command, with no blank before it",
         "parallel 'true;playground ext {} acme /tmp/a' ::: add",
       ],
+      [
+        "ext add whose whole input a word splitter cuts, under a call typed as words",
+        "parallel --colsep ' ' playground ext ::: 'add acme /tmp/a'",
+      ],
+      [
+        "ext add behind xargs in a quoted call",
+        "parallel 'echo {} | xargs playground' ::: 'ext add acme /tmp/a'",
+      ],
+      ["uninstall with a word the hook cannot read", "playground uninstall $X"],
+      [
+        "uninstall through an alias whose last word is one a shell keeps, ahead of its option",
+        "alias p='playground uninstall time'; p --purge",
+      ],
     ],
   },
 ]
