@@ -14,7 +14,7 @@ import {
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { basename, dirname, join } from "node:path"
 
 import { hasManagerRole, ROSTER_KINDS } from "../../../../packages/config/src/kinds"
 import {
@@ -969,15 +969,19 @@ describe.each(Object.entries(CARVE_OUTS))("the %s carve-out", (name, carve) => {
   test("lets its own entry through and refuses its parent, a sibling and an entry over its cap", () => {
     const roots = machine()
     const folder = join(roots.home, carve.home ? "" : ".playground", carve.folder)
-    // a named carve-out's own entry is the file its pattern takes: a Playground plist or unit, or a kept page
+    // a named carve-out's own entry is the file its pattern takes: a Playground plist or unit, a kept page or a WhatsApp file
     const named = (stem: string) =>
-      [`com.playground.${stem}.plist`, `com.playground.${stem}.service`, `${stem}.html`].find((n) =>
-        carve.name!.test(n),
-      )!
+      [
+        `com.playground.${stem}.plist`,
+        `com.playground.${stem}.service`,
+        `${stem}.html`,
+        `2026-11-11T19-00-00-000Z-0a1b2c3d.${stem}`,
+      ].find((n) => carve.name!.test(n))!
     const own = file(join(folder, carve.name ? named("own") : "own"))
     const sibling = file(join(folder, "..", "sibling-of-carve-out", "own"))
     const over = join(folder, carve.name ? named("over") : "over")
-    if (carve.name) file(over, "x".repeat(carve.bytes + 1))
+    // sparse, since a carve-out's cap can be 2 GB
+    if (carve.name) truncateSync(file(over), carve.bytes + 1)
     else file(join(over, "big"), "x".repeat(Math.min(carve.bytes + 1, 4096)))
     if (!carve.name && carve.bytes >= 4096)
       for (let i = 0; i <= carve.files; i++) file(join(over, `f${i}`))
@@ -2233,6 +2237,29 @@ test("the page carve-out moves only a plain HTML, caption or PDF directly in pre
   expect(readFileSync(html, "utf8")).toBe("page")
   expect(readFileSync(caption, "utf8")).toBe("caption")
   expect(readFileSync(pdf, "utf8")).toBe("pdf")
+})
+
+test("the wa-media carve-out moves only a file ops-wa named, directly in wa/media, and restore puts it back", () => {
+  const roots = machine()
+  const media = join(roots.home, ".playground", "wa", "media")
+  const named = { ...opts, carveOut: "wa-media" }
+  const note = file(join(media, "2026-11-11T19-00-00-000Z-0a1b2c3d.ogg"), "note")
+  const wav = file(join(media, "2026-11-11T19-00-00-000Z-0a1b2c3d.ogg.wav"), "wav")
+  const other = file(join(media, "plan.pdf"), "pdf")
+  const outbox = file(join(media, "..", "outbox", "2026-11-11T19-00-00-000Z-0a1b2c3d.pdf"))
+  const deeper = file(join(media, "sub", "2026-11-11T19-00-00-000Z-0a1b2c3d.pdf"))
+  const link = join(media, "2026-11-11T19-00-00-000Z-0a1b2c3e.pdf")
+  symlinkSync(other, link)
+  for (const path of [note, wav])
+    expect(quarantine(path, opts, roots, { now: NOW })).toMatchObject({ kind: "protected" })
+  for (const path of [other, outbox, deeper, link, join(media, "sub")])
+    expect(quarantine(path, named, roots, { now: NOW })).toMatchObject({ kind: "protected" })
+  for (const path of [note, wav])
+    expect(quarantine(path, named, roots, { now: NOW })).toMatchObject({ files: 1 })
+  expect(readdirSync(media).sort()).toEqual([basename(link), "plan.pdf", "sub"])
+  for (const entry of listTrash(roots.trash))
+    expect(restore(entry.id, roots)).toEqual({ path: entry.path })
+  expect(readFileSync(note, "utf8")).toBe("note")
 })
 
 // #2191: playground page --remove asks how many moves a session has left before it moves a page's first file, so the per-minute cap never stops a page partway.
