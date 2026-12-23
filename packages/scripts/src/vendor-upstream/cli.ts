@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { parseArgs } from "node:util"
 
+import { GH_LONG_MS, ghCall } from "../gh-read"
 import { machineRoots, sessionName } from "../trash"
 import { diffSkills, download, manifestFor, parseManifest, vendored, vendor } from "./stage"
 
@@ -20,11 +21,9 @@ const CORE = join(ROOT, "extensions", "core")
 const REPO = readFileSync(join(CORE, "upstream", "SOURCE"), "utf8").split(" ")[0]!
 
 const gh = (...args: string[]): Buffer => {
-  const run = Bun.spawnSync(["gh", "api", ...args], { stderr: "pipe", stdout: "pipe" })
-  if (run.exitCode !== 0) {
-    console.error(
-      `vendor:upstream: gh api ${args.join(" ")} failed: ${run.stderr.toString().trim()}`,
-    )
+  const run = ghCall(["api", ...args], { timeoutMs: GH_LONG_MS })
+  if (run.code !== 0) {
+    console.error(`vendor:upstream: gh api ${args.join(" ")} failed: ${run.stderr.trim()}`)
     process.exit(1)
   }
   return run.stdout

@@ -85,7 +85,7 @@ Content-Type: application/json
 
 ## Read the dispatcher's log
 
-A bot the owner lets read the log reads the dispatcher's own session, line by line, through the owner's Mac:
+A bot the owner lets read the log reads the dispatcher's own session, line by line, through the owner's machine:
 
 ```text
 GET $YARD_HOST/api/v1/yard/bot/log?after=<seq>
@@ -94,7 +94,7 @@ GET $YARD_HOST/api/v1/yard/bot/log?after=<seq>
 - Each line has a `seq`, a number that is its place in the log. `after=<seq>` answers the lines after it, oldest first; `after=0` starts at the log's first line.
 - A page holds at most 100 lines. `hasMore` is true when more lines wait: read again with `after` set to the page's last `seq`.
 - `session` names the dispatcher's session the seqs belong to. When it changes, a new dispatcher runs: start again from `after=0`.
-- The Mac hides every secret before the page leaves it: a token, a key, a value of its `.env` or of Playground's own Keychain items reads `[hidden]`, in a key as in a value.
+- The machine hides every secret before the page leaves it: a token, a key, a value of its `.env` or of Playground's own secret store items reads `[hidden]`, in a key as in a value.
 - Each read leaves one line in the DM, from the bot, of the kind `log`, saying when it read and which lines: skip those lines as your own.
 
 The answer:
@@ -118,7 +118,7 @@ A failed call answers `{ "error": { "code": "<code>", "message": "<why>" } }`, w
 - 403: the call goes outside the DM, the post holds a mention, a link or a kind the bot may not send, or the owner has not let the bot read the log. Fix the call; the same call answers 403 again.
 - 404: the message `after` names has gone. Read the newest page with no `after`.
 - 429: a limit is reached. Wait for the next window (the next second, hour or day) and send again.
-- 503: the owner's Mac is offline, so the log cannot be read. Read it again later.
+- 503: the owner's machine is offline, so the log cannot be read. Read it again later.
 
 ## What the dispatcher expects
 

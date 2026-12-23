@@ -75,6 +75,7 @@ A **just-closed resume** below is a resume within 15 minutes of `spawn.sh close`
    Claude's from `usage.json`: written in the last 15 minutes, its 5-hour window and its week each under 100%, the account's real limit, so a start and a resume alike spend all of it; a refusal names the window at 100% and when it resets.
    A `usage.json` never written, as on a fresh install before the ops-usage job first runs, passes every start, its pass line reading `unread (usage.json not yet written)`, while one that exists still has to read, be fresh and be under its limits.
    Each other login's `usage-<name>.json`, and each account login-flip probes by its reading in `login-flip.json`'s `seen`, takes the same checks, its reading valid for 60 minutes, a missing 5-hour window reading as no 5-hour limit, never 0%.
+   A login that `usage.accounts` no longer lists is passed over, whatever reading it left, while that list holds a Claude account; the machine's own login always counts.
    A start with no `--account` runs on the workers' side of a fresh `ops/session-resume/sides.json` while it passes, else on the first passing login in `usage.accounts`' order, else the one next in login-flip.py's account split, else the one with the lowest week, naming it, and refuses only when every login is over, naming each one's reading,
    a stale one's file and age included ([--account](#--account) holds the pick).
    A login whose `usage.accounts` row sets `parkedUntil` to a later time counts as over, `it is parked until <time> (usage.accounts parkedUntil)`, so no pick takes it, and an `--account` naming it is refused with that line, a past time read as none.
@@ -95,7 +96,7 @@ A **just-closed resume** below is a resume within 15 minutes of `spawn.sh close`
    The local model's: fewer live local sessions on its port (roster rows live, each pinned `claude-code local` on this machine's model, `claude-code local <port>` on a tunnel port's, whose cap is 2, below) than the `maxSessions` the model switch's `models/state.json` gives this machine's server on the port a local start takes, below (`packages/scripts/src/spawn/local-cap.ts`), 6 when the file,
    the machine's entry or that server is missing (K's measured limit, `LOCAL_SESSION_CAP`),
    and while that server's speed from the keep beat is under 15 minutes old: no request waiting, and where its window holds samples, `ttftMean` under `localModels.maxFirstTokenSeconds` and, beside n live local sessions (n of 1 or more), `decodeTps` times n/(n+1) at or over `localModels.minTps`;
-   a resume of a live row passes the count, as at gate 4, and a file that exists but does not read refuses.
+   a resume of a live row passes the count, as at gate 4, a just-closed resume meets it as a start does, since another session may hold its lane by now, and a file that exists but does not read refuses.
 
 An `--ssh` probe's gates 1 and 2 read its target in place of this machine, through the System view's peer read (`peerArgv` in `api/hono/src/lib/system/peer.ts`, run with its `--key` by `packages/scripts/src/spawn/peer-gate.ts`), since its claude runs there:
 the load gate takes the target's load1, load5 and cores, and counts the starts whose row's `readings.host` names the target, while a start here counts only rows with no host;
@@ -131,13 +132,14 @@ and no backend pin records a model,
 only the resume record that `restore` reads,
 so a resume by hand takes `--model` afresh and one without it runs on Opus) or with `--backend glm` or `--backend local` (below) (Opus at extra-high effort for research and everything else, never Sonnet), and every subagent a session starts runs on Sonnet unless it names a model,
 from the factory settings' `CLAUDE_CODE_SUBAGENT_MODEL=sonnet` (the owner approved #i492, 17 Oct; on GLM the alias maps to GLM), so a brief or subagent call that needs Opus names `model: opus`; a scheduled ops job that calls a model keeps its own.
+A Claude start or resume also sets `ANTHROPIC_DEFAULT_SONNET_MODEL` to the first `claude-sonnet-` id in `models.claude`, so the alias reads as that model.
 A resume of a dispatcher, the Assistant or the hosted session keeps neither a model nor an effort the owner picked in its Dashboard composer ([SKILL.md](SKILL.md#chain)).
 Its first prompt names the session, its role and who it reports to, and has it load this skill and read `<brief>`, a file under `~/.playground`, which spawn.sh refuses to start without (a building Claude worker's adds that `brief-rush.md` binds it on its Claude lane, within the lanes its own header scopes, while that file exists; a `--reads-only`, GLM or local worker's leaves it out).
 spawn.sh reads `<brief>` relative to `~/.playground` (`handoffs/brief-<name>.md`), so a bare file name fails with `is not a file`.
 The new-user gate starts a worker from its own fixture brief (`packages/scripts/src/new-user-gate/claude.ts`), so a PR that adds a refusal or a brief requirement to spawn.sh updates that brief in the same PR.
 Every start and resume makes the session's scratchpad, the data folder's `scratchpad/<name>/`, at mode 700 before the pane opens, so its first note or log lands there.
 Its skills come by `--plugin-dir` from the folder `playground orgs resolve --repo <its folder>` writes fresh from each scope's accepted copy at every start and every resume: an org's worker, in a checkout whose GitHub origin the org owns, or in a folder with no GitHub origin inside the org's own folder in the home folder (`~/<org>`), gets that org's extension's skills over core's.
-A launch exports that plugin's `skills` folder as `PLAYGROUND_SKILLS`, which [after-resume](../../../../scripts/hooks/README.md#after-resume) names to a resumed session, since its transcript still names the folder of its first start.
+A launch exports that plugin's `skills` folder as `PLAYGROUND_SKILLS`, which [after-resume](../../../../scripts/hooks/README.md#after-resume) names to a resumed session, since its transcript still names the folder of its first start, and which [after-compact](../../../../scripts/hooks/README.md#after-compact) compares with the current copy.
 
 `--harness codex` starts the first dispatcher in Codex in place of Claude Code: `spawn.sh manager <dispatcher> <brief> --harness codex`, and its resume, alone; spawn.sh refuses it for any other session and beside `--backend`, `--account`, `--model` or `--effort`, since Codex runs on the one login and the model its `CODEX_HOME` holds.
 That `CODEX_HOME` is the data folder's `codex/`, whose `config.toml` (the login kept in its `auth.json`, no update check, the session's folder trusted), `hooks.json` and `app-server-daemon/settings.json` (no self-update) spawn.sh writes at each launch, and the launch runs the `codex` on spawn.sh's `PATH` with `--dangerously-bypass-hook-trust`,
@@ -153,7 +155,7 @@ Until phase 3 of the harness layer (the `plan-harness-layer` doc) lifts it, in t
 ## Resume
 
 After a restart, `python3 scripts/ops/up.py --sessions` prints the `spawn.sh resume <name> <dir> <session-id>` line that brings each session back, with `--backend glm` for a session whose newest turn ran on GLM,
-`--model` and `--effort` as its resume record names them (a reviewer or tester its `--effort` alone, since spawn.sh runs one on its checker model; a glm or local pin the effort with no model, a codex pin neither), and, for a reviewer or tester, `--pr` with the PRs its roster row serves, its `pr` first;
+`--model` and `--effort` as its resume record names them (a reviewer or tester its `--effort` alone, since spawn.sh runs one on its checker model; a glm pin the effort with no model, a local or a codex pin neither), and, for a reviewer or tester, `--pr` with the PRs its roster row serves, its `pr` first;
 `--brief <file>`, with resume alone, makes the resumed session's first prompt tell it to read `~/.playground/<file>` and follow it, so it comes back working rather than idle.
 Without it, the first prompt has the session act on the `after-resume` hook's instruction (the **context** rule's re-arm and re-send, a killed commit's edit put back, and the skill folder this launch resolved), so a session idle at the restart still takes a turn, and names whom it reports to now, from its roster row ([scripts/README.md](../../../../scripts/README.md#spawnsh) holds the order).
 A resume leaves a finished session down: it refuses a name whose roster row reads `done`, or `ended` with an `endReason` (auto-end writes the check that ended it, [ROSTER.md](ROSTER.md)), naming the status and reason, and `--force`, anywhere among its words, brings it back on purpose, as auto-end's own resume line for a reviewer does.
@@ -169,7 +171,7 @@ After a resume, restart any dev stack you served, then re-arm your watches: run 
 Done when the restarted stack answers its `/api/health` and each watch is armed once.
 Before a close that a resume follows (an account move), wait until the session has no run-slot run in flight, since the close kills that run.
 Before an account move, its dispatcher tells every session that serves a dev stack, so what it serves does not go down unannounced.
-A just-closed resume passes the load and sessions gates and meets the usage gate as a start does (the capacity gate, above); later resumes go about 2 minutes apart, since the gate counts recent starts and refuses a burst, and a refused resume waits and runs again.
+A just-closed resume passes the load and sessions gates and meets the usage gate and the local model's count as a start does (the capacity gate, above); later resumes go about 2 minutes apart, since the gate counts recent starts and refuses a burst, and a refused resume waits and runs again.
 
 ## What it records
 
@@ -235,7 +237,7 @@ It refuses another backend, an `--account` that labels no GLM row, `usage.accoun
 The launch starts with `ANTHROPIC_BASE_URL=https://api.z.ai/api/anthropic`, `ANTHROPIC_AUTH_TOKEN="$(security find-generic-password -s <models.glmKeychainService> -a <label> -w)"` as text (an empty read stops the pane there, before claude runs, naming the save-it-again command) and every model mapped to GLM (`models.glm` with `[1m]`, `glm-5.3-flash[1m]` by default,
 which carries 3x the plan's quota of glm-5.3 and keeps the 1M window the `[1m]` gives Claude Code; the small fast one `models.glm` bare), `ENABLE_TOOL_SEARCH=true`, since on a base URL that is not Anthropic's Claude Code would load every MCP tool's schema at start, past that window, and runs `--model 'glm-5.3-flash[1m]'` with `--settings ~/.playground/factory-settings-glm-400k.json`,
 which spawn.sh rebuilds from the factory's settings on every GLM launch with the telemetry turned off (`CLAUDE_CODE_ENABLE_TELEMETRY=0`, `OTEL_METRICS_EXPORTER=none`), since the user settings may export usage to an org's usage collector, which counts Claude usage alone; that file's env outranks the user settings' env, and it holds every factory hook.
-The session compacts in the factory's one 400k window (**context**).
+The session compacts in the factory's 400k window by default (**context**); a start with `--autocompact` gives it a window of its own.
 A start records its harness and backend in `~/.playground/backends/<name>` once herdr has the session, as `claude-code glm`, `claude-code local` (with its port after it on a `--server` tunnel port), `claude-code claude` or `codex openai` (`--backend claude` names the default; `HARNESSES` in `packages/settings/src/harnesses.ts` lists each harness with its backends), and a resume runs that backend,
 reading the pin by its words whatever their spacing,
 and a pin of the backend alone too,
@@ -258,12 +260,13 @@ but this machine's port also counts the tunnel's sessions while an eval night's 
 M runs on the other machine, so no M swap holds a local start.
 The model's chat template reads no effort, so each `--effort` sets Claude Code's thinking instead: `low` turns it off (`CLAUDE_CODE_EXTRA_BODY='{"thinking":{"type":"disabled"}}'`), `medium` caps it at 8192 tokens (`MAX_THINKING_TOKENS=8192` with `CLAUDE_CODE_MODEL_CAPABILITIES=local=-adaptive_thinking`), and `high`, `xhigh` and `max` leave it uncapped.
 Off Anthropic's API Claude Code sends no `thinking` field at `MAX_THINKING_TOKENS=0` and adaptive thinking whatever the cap says, and the server thinks without a field, so low names `disabled` in the body itself; `bun packages/scripts/src/local-thinking-check.ts` prints what each level sends to a loopback stub.
-The launch starts with a no-op label naming both, such as `: effort low, thinking off;`, then those variables, then `ANTHROPIC_BASE_URL=http://127.0.0.1:8000` (the port the state names, or the `--server` port, in its place), `ANTHROPIC_AUTH_TOKEN=local` (a placeholder: no Keychain read), every model mapped to `local`, `CLAUDE_CODE_MAX_CONTEXT_TOKENS` and `ENABLE_TOOL_SEARCH=true`,
+The launch starts with a no-op label naming both, such as `: effort low, thinking off;`, then those variables, then `ANTHROPIC_BASE_URL=http://127.0.0.1:8000` (the port the state names, or the `--server` port, in its place), `ANTHROPIC_AUTH_TOKEN=local` (a placeholder: no Keychain read), every model mapped to `local`, `CLAUDE_CODE_MAX_CONTEXT_TOKENS`,
+`CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS=8000` (one Read's limit unless it sets `allow_large`, 25,000 by default, so a few whole files no longer fill the window) and `ENABLE_TOOL_SEARCH=true`,
 and runs `--model local --effort <effort>` with `--settings ~/.playground/factory-settings-local-120k.json`, GLM's file with the telemetry off, in a 120k window.
 `CLAUDE_CODE_MAX_CONTEXT_TOKENS` declares the server's own window, since Claude Code assumes 1M for a model name it does not know and so never compacted before the server refused: the `local` card's `max_model_len` from that GET, less 8192 for the reply, which shares the window; a card with no number above 16384 takes 120000.
 The 120k compact window is capped at the declared one, so a session on a smaller server compacts inside it.
-A start records `claude-code local`, or `claude-code local <port>` on a tunnel port, which a resume runs on, on the same port.
-A `--backend local` session always starts and resumes at `--effort high`, so its thinking stays uncapped, per the model rule (`scripts/briefs/brief-rush.md`), and a resume passes `--effort high` explicitly rather than the effort its record carries.
+A start records `claude-code local`, or `claude-code local <port>` on a tunnel port, which a resume runs on, on the same port unless a `model` lease holds the peer (above).
+A `--backend local` session always starts and resumes at `--effort high`, so its thinking stays uncapped, per the model rule (`scripts/briefs/brief-rush.md`), and its resume record carries no effort, so a restore or a resume without `--effort` runs it at high.
 
 ## --runtime herdr and restore
 
@@ -319,7 +322,8 @@ Every Ops sweep runs `python3 -I <main checkout>/scripts/ops/up.py --sessions`, 
 the session writes a handoff ([Write a handoff](SESSIONS.md#write-a-handoff), `~/.playground/handoffs/<name>.md`), its pane closes ([End](SESSIONS.md#end)), and a spawn under the same name ([Spawn](SESSIONS.md#spawn)) briefs the respawned session with the handoff (a worker's holds its `Class:` line), which the respawned-session row of ROSTER.md records.
 A resume's `<dir>` is a folder Claude Code already trusts (the Playground checkout or a worktree under it), never a scratchpad or /tmp path.
 In a folder it has never trusted, the session stops on the folder-trust dialog, which no session may approve, and `ListAgents` never lists it.
-A resumed session, a checker included, runs in the worktree or clone it ran in: spawn.sh resume refuses to move a session into the main checkout unless it started there, and refuses a removed folder, naming its branch and, for a the dispatcher worktree, the `git worktree add` line that brings it back.
+A resumed session, a checker included, runs in the worktree or clone it ran in: when its record names the main checkout and EnterWorktree moved its transcript to a worktree under `.claude/worktrees/` that still stands, spawn.sh resume brings it back in that worktree.
+It refuses that while another live session runs in the worktree, refuses to move any other session into the main checkout unless it started there, and refuses a removed folder, naming its branch and, for a worktree of the main checkout, the `git worktree add` line that brings it back.
 
 ## --sandbox
 

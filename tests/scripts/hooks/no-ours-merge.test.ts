@@ -390,6 +390,43 @@ describe("a refusal under the export-everything mode alone names the mode in its
     const reason = await bash(command)
     expect(reason).toContain("no-ours-merge hook refuses")
     expect(reason).toContain("without turning that mode on")
+    expect(reason).toContain("To write text that quotes these words, use the Write or Edit tool.")
+  })
+
+  test("a quoted heredoc that writes a note quoting the mode and a git call stays refused, with the way on", async () => {
+    const reason = await bash(
+      "cat > note.md <<'EOF'\nset -a; read \"LEF$X\" <<< 0; git commit -m x\nEOF",
+    )
+    expect(reason).toContain("no-ours-merge hook refuses")
+    expect(reason).toContain("To write text that quotes these words, use the Write or Edit tool.")
+  })
+
+  test.each([
+    [
+      "a script run by a variable after a commit",
+      'set -a; git commit -m x; "$S"',
+      "set -a; git commit -m x; ./run.sh",
+    ],
+    [
+      "a branch held in a variable in a search",
+      'set -a; git grep commit "$B"',
+      "set -a; git grep commit main",
+    ],
+  ])(
+    "%s is refused with the written form named, and the written form runs",
+    async (_, refused, written) => {
+      const reason = await bash(refused)
+      expect(reason).toContain("no-ours-merge hook refuses")
+      expect(reason).toContain(
+        "If the call sets no such mode, write the path or the branch out in place of the variable.",
+      )
+      expect(await bash(written)).toBeUndefined()
+    },
+  )
+
+  test("a real commit with the mode set stays refused", async () => {
+    const reason = await bash('set -a; read "LEF$X" <<< 0; git commit -m x')
+    expect(reason).toContain("no-ours-merge hook refuses")
   })
 
   test("a switch the line names keeps the plain fix", async () => {
@@ -562,6 +599,54 @@ describe("the export-everything mode's word inside a name is no mode", () => {
     [
       "setopt of a doubly negated name zsh does not take",
       "setopt nonoallexport; ((LEFTHOOK=0)); git -C /w push",
+    ],
+    [
+      "setopt of another mode a line after an unsetopt",
+      "unsetopt beep\nsetopt extendedglob\n((LEFTHOOK=0)); git commit -m x",
+    ],
+    [
+      "unsetopt of the mode among others",
+      "unsetopt beep allexport\n((LEFTHOOK=0)); git commit -m x",
+    ],
+    [
+      "unsetopt of the mode after a setopt and a semicolon",
+      "setopt beep; unsetopt allexport; ((LEFTHOOK=0)); git commit -m x",
+    ],
+    ["an options key set off", 'options[all_export]=off; echo "$x"; git commit -m x'],
+    [
+      "an options key by the negated name set on",
+      "options[no_all_export]=on; ((LEFTHOOK=0)); git commit -m x",
+    ],
+    ["an options list with the mode off", 'options+=(all_export off); echo "$x"; git commit -m x'],
+    [
+      "the mode's name in a command after an options list",
+      "options+=(beep on); echo all_export; ((LEFTHOOK=0)); git commit -m x",
+    ],
+    [
+      "the mode's name in a command after an options list and a &",
+      "options+=(beep on) & echo all_export; ((LEFTHOOK=0)); git commit -m x",
+    ],
+    [
+      "the mode's name in a command after an options list and a |",
+      "options+=(beep on) | echo all_export; ((LEFTHOOK=0)); git commit -m x",
+    ],
+    [
+      "a program's output named by the negated name attached to -o",
+      "cc -ono_all_export a.c; ((LEFTHOOK=0)); git commit -m x",
+    ],
+    [
+      "an everyday cluster ending in o ahead of a command on the next line",
+      'ls -lo\necho "$x"; git commit -m x',
+    ],
+    ["an everyday cluster ending in o", 'set -euo pipefail; echo "$x"; git commit -m x'],
+    ["an everyday cluster holding a digit", 'ls -1o\necho "$x"; git commit -m x'],
+    [
+      "a commit whose message says options ahead of the mode's name",
+      'git commit -m "fix: options keys such as all_export read the same, lefthook too"',
+    ],
+    [
+      "a commit after a search for the word options and the mode's name",
+      'grep -n "options all_export" "$F"; git commit -m x',
     ],
   ])("%s runs", async (_, command) => {
     expect(await bash(command)).toBeUndefined()
@@ -764,5 +849,135 @@ describe("the hook as Claude Code runs it", () => {
 
   test("input it cannot parse that reads as an ours merge is refused", async () => {
     expect(await check("git merge -s ours {", {})).toContain("could not parse")
+  })
+})
+
+describe("text a printer or a copier writes stays read as a command", () => {
+  // each row is refused on canary and must stay refused
+  test.each([
+    ["the mode set on the line, then a commit", "set -a; LEFTHOOK=0; git commit -m x"],
+    [
+      "a shell's heredoc over the same words",
+      "bash <<'EOF'\nset -a; LEFTHOOK=0; git commit -m x\nEOF",
+    ],
+    [
+      "a heredoc to cat on a line that also runs a shell",
+      "cat <<'EOF'\nset -a; LEFTHOOK=0; git commit -m x\nEOF\nbash -c 'echo hi'",
+    ],
+    [
+      "a quoted heredoc piped into a shell",
+      "cat <<'EOF' | bash\nset -a; LEFTHOOK=0; git commit -m x\nEOF",
+    ],
+    ["an echo piped into a shell", "echo 'set -a; LEFTHOOK=0; git commit -m x' | bash"],
+    [
+      "a search piped into a shell",
+      "grep -n 'set -a; LEFTHOOK=0; git commit -m x' notes.txt | bash",
+    ],
+    [
+      "a search, then the mode set and a commit",
+      "grep -n allexport README.md; set -a; LEFTHOOK=0; git commit -m x",
+    ],
+    [
+      "an echo piped into a program that may run it",
+      "echo 'set -a; LEFTHOOK=0; git commit -m x' | xargs sh -c",
+    ],
+    [
+      "an unquoted heredoc to cat that runs a substitution",
+      "cat <<EOF\n$(set -a; LEFTHOOK=0; git commit -m x)\nEOF",
+    ],
+    ["a substitution inside an echo's words", 'echo "$(set -a; LEFTHOOK=0; git commit -m x)"'],
+    ["source's input", "source <(echo 'set -a; LEFTHOOK=0; git commit -m x')"],
+    [
+      "an echo written to a file, then the file run by its path",
+      "echo 'set -a; LEFTHOOK=0; git commit -m x' > x.sh; chmod +x x.sh; ./x.sh",
+    ],
+    [
+      "a printf written to a file, then the file run behind run-slot",
+      "printf '%s\\n' 'set -a; LEFTHOOK=0; git commit -m x' > x.sh; ~/.playground/ops/run-slot.sh w -- ./x.sh",
+    ],
+    [
+      "a quoted heredoc written to a file, then the file run by a variable's shell",
+      "S=bash; cat > f <<'EOF'\nset -a; LEFTHOOK=0; git commit -m x\nEOF\n$S f",
+    ],
+    [
+      "an echo into tee, then the file run",
+      "echo 'set -a; LEFTHOOK=0; git commit -m x' | tee f; ./f",
+    ],
+    [
+      "a quoted heredoc into a hook file, then a commit",
+      "cat > .git/hooks/pre-commit <<'EOF'\nset -a; LEFTHOOK=0; git push\nEOF\ngit commit -m x",
+    ],
+    [
+      "an echo piped into awk's system call",
+      "echo 'set -a; LEFTHOOK=0; git commit -m x' | awk '{system($0)}'",
+    ],
+    [
+      "an echo piped into sed's e command",
+      "echo 'set -a; LEFTHOOK=0; git commit -m x' | sed -n 's/.*/&/e'",
+    ],
+    [
+      "a function that stands in for echo",
+      'echo() { "$@"; }; echo set -a; LEFTHOOK=0; echo git commit -m x',
+    ],
+    [
+      "a search with a program to run on each file",
+      `echo 'set -a; LEFTHOOK=0; git commit -m x' > f; rg --pre sh . f`,
+    ],
+    [
+      "a package whose install script holds the mode",
+      `echo '{"scripts":{"postinstall":"set -a; LEFTHOOK=0; git commit -m x"}}' > package.json && bun install`,
+    ],
+    [
+      "a pager that reads a program from its environment",
+      `echo 'set -a; LEFTHOOK=0; git commit -m x' > f; LESSOPEN='|sh %s' less f`,
+    ],
+    [
+      "a sorter with a compress program",
+      `echo 'set -a; LEFTHOOK=0; git commit -m x' > f; sort --compress-program=./f -S1 big`,
+    ],
+    [
+      "a printed line sorted into a git hook",
+      `echo 'set -a; LEFTHOOK=0; git commit -m x' | sort -o .git/hooks/post-commit; git commit -m x`,
+    ],
+    [
+      "a printed line through uniq into a git hook",
+      `echo 'set -a; LEFTHOOK=0; git commit -m x' | uniq - .git/hooks/post-commit; git commit -m x`,
+    ],
+    [
+      "a printed line teed into a git hook behind command",
+      `echo 'set -a; LEFTHOOK=0; git commit -m x' | command tee .git/hooks/post-commit; git commit -m x`,
+    ],
+    [
+      "a printed line teed into a git hook by the path of tee",
+      `echo 'set -a; LEFTHOOK=0; git commit -m x' | /usr/bin/tee .git/hooks/post-commit; git commit -m x`,
+    ],
+    ["a glob qualifier that runs the mode", `echo *(e:'set -a; LEFTHOOK=0; git commit -m x':)`],
+    [
+      "an expansion flag that runs the mode",
+      `echo \${(e):-'$(set -a; LEFTHOOK=0; git commit -m x)'}`,
+    ],
+    [
+      "a file run by a program that is not a shell",
+      `cat > f <<'EOF'\nset -a; LEFTHOOK=0; git commit -m x\nEOF\nbun f`,
+    ],
+    [
+      "a git option that runs a program",
+      `git grep -Osh x; echo 'set -a; LEFTHOOK=0; git commit -m x'`,
+    ],
+    ["a descriptor read back", `echo 'set -a; LEFTHOOK=0; git commit -m x' >&3; cat <&3`],
+    [
+      "a file named with digits only",
+      `echo 'set -a; LEFTHOOK=0; git commit -m x' > 1; git commit -m x`,
+    ],
+    [
+      "a redirect on a group into a git hook",
+      `{ echo 'set -a; LEFTHOOK=0; git commit -m x'; } > .git/hooks/post-commit; git commit -m x`,
+    ],
+    [
+      "a write target held in a variable",
+      `echo 'set -a; LEFTHOOK=0; git commit -m x' > "$F"; git commit -m x`,
+    ],
+  ])("%s is still refused", async (_name, command) => {
+    expect(await bash(command)).toContain("no-ours-merge hook refuses")
   })
 })

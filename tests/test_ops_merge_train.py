@@ -73,25 +73,32 @@ def run_sync(fake):
 
 class MergeReady(unittest.TestCase):
     def ready_with(self, answer):
-        told, sent = [], []
+        told, sent, self.logged = [], [], []
         saved = {k: ns[k] for k in ("train", "tell_owner", "tell_lead", "log")}
         ns["train"] = lambda *args, timeout=900: answer
         ns["tell_owner"] = lambda n, text: told.append((n, text))
-        ns["tell_lead"], ns["log"] = sent.append, lambda line: None
+        ns["tell_lead"], ns["log"] = sent.append, self.logged.append
         try:
             return ns["merge_ready"](), told, sent
         finally:
             ns.update(saved)
 
-    def test_a_pr_pr_train_ready_merged_is_told_to_its_owner_and_the_lead(self):
-        out = '{"merged": {"n": 7, "sha": "abcdef1234", "why": "2 checks passed"}, "refused": []}'
-        detail, told, sent = self.ready_with((0, out, ""))
-        self.assertEqual(detail, "merged #7 on ready as abcdef1")
-        self.assertEqual(told, [(7, "#7: merged on ready as abcdef1")])
-        self.assertEqual(sent, ["merged #7 abcdef1 (merge-on-ready)"])
+    def test_each_pr_pr_train_ready_merged_is_told_to_its_owner_and_the_lead(self):
+        merges = [{"n": 7, "sha": "abcdef1234", "why": "2 checks passed"}, {"n": 8, "sha": "1234567890", "why": "2 checks passed"}]
+        detail, told, sent = self.ready_with((0, json.dumps({"merged": merges[0], "merges": merges, "refused": []}), ""))
+        self.assertEqual(detail, "merged on ready: #7 abcdef1, #8 1234567")
+        self.assertEqual(told, [(7, "#7: merged on ready as abcdef1"), (8, "#8: merged on ready as 1234567")])
+        self.assertEqual(sent, ["merged #7 abcdef1, #8 1234567 (merge-on-ready)"])
+
+    def test_each_refusal_of_a_pass_reaches_the_log(self):
+        # a throw after the pass's first merge exits 0 as a refusal, which train.log once never showed
+        refused = [{"n": 8, "why": "API rate limit exceeded"}]
+        for merges in ([{"n": 7, "sha": "abcdef1234", "why": "2 checks passed"}], []):
+            self.ready_with((0, json.dumps({"merges": merges, "refused": refused}), ""))
+            self.assertIn("merge-on-ready: #8 refused: API rate limit exceeded", self.logged)
 
     def test_nothing_merged_or_a_failed_run_merges_nothing(self):
-        self.assertEqual(self.ready_with((0, '{"refused": []}', ""))[0], None)
+        self.assertEqual(self.ready_with((0, '{"merges": [], "refused": []}', ""))[0], None)
         self.assertEqual(self.ready_with((1, "", "boom"))[0], None)
 
 

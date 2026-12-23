@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test"
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 
 import {
   iconModels,
@@ -7,6 +10,7 @@ import {
   withLocalModel,
 } from "../../../../../../api/hono/src/lib/dashboard/local-model"
 import { makersOf } from "../../../../../../api/hono/src/lib/dashboard/model-icons"
+import { statePath, thisMachine } from "../../../../../../packages/scripts/src/local-model/state"
 
 // vLLM's answer for the one model it serves as local, its root the repo the weights came from (the shape measured on this machine's server, 2026-11-17).
 const VLLM = {
@@ -70,6 +74,30 @@ describe("localModel", () => {
       throw new DOMException("timed out", "TimeoutError")
     }) as unknown as typeof fetch
     expect(await localModel(down, true, at + 61_000)).toBeNull()
+  })
+
+  test("a live stack asks the port this machine's state names", async () => {
+    const kept = process.env.PLAYGROUND_DATA_DIR
+    const data = mkdtempSync(join(tmpdir(), "local-model-"))
+    mkdirSync(join(data, "models"))
+    writeFileSync(
+      statePath(data),
+      JSON.stringify({ machines: { [thisMachine()]: { servers: { k: { port: 8001 } } } } }),
+    )
+    const asked: string[] = []
+    const answering = (async (input: RequestInfo | URL) => {
+      asked.push(String(input))
+      return Response.json(VLLM)
+    }) as unknown as typeof fetch
+    process.env.PLAYGROUND_DATA_DIR = data
+    try {
+      // an hour past the reads above, so no kept answer stands
+      expect(await localModel(answering, true, 1_003_600_000)).toBe("RedHatAI/Qwen4-35B-A3B-NVFP4")
+      expect(asked).toEqual(["http://127.0.0.1:8001/v1/models"])
+    } finally {
+      if (kept === undefined) delete process.env.PLAYGROUND_DATA_DIR
+      else process.env.PLAYGROUND_DATA_DIR = kept
+    }
   })
 })
 
