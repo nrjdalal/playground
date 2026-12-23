@@ -184,6 +184,7 @@ The peer's servers reach this machine through the [`ops-model-tunnel` job](/docs
 `playground model record <name> --port <port> --max-sessions <n>` records a server started by hand on this machine, in this machine's own `<data>/models/state.json`.
 `spawn.sh --backend local` then takes its port, and the local gate takes `<n>` as the most sessions it serves at once.
 The row's container is left blank, so the keep beat and a swap never stop that server.
+`playground model use <name>` on a recorded name asks that port's `/health`: a 200 says it already serves, a refused connection starts the model under the command, replacing the row, and any other answer changes nothing.
 The port is 8000 or 8001, and the command refuses a port that another model's row holds.
 
 To copy a model's folder to the other machine, use `rsync -a --copy-unsafe-links` (or `-L`), since a Hugging Face repo's files are links into its shared `hf/hub/blobs/` folder, which a plain `rsync -a` copies as links that point nowhere.

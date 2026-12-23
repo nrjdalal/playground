@@ -156,6 +156,9 @@ const sendable = (server: { container: unknown; port: unknown }) =>
 const byHand = (server: { container: unknown; port: unknown }) =>
   server.container === "" && PORTS.some((port) => port === server.port)
 
+// curl's exit when nothing listens on the port
+const CURL_REFUSED = 7
+
 // The fixed commands, each built from names MODEL_NAME passed, a port from PORTS and numbers.
 const commands = {
   health: (port: number) =>
@@ -234,6 +237,16 @@ export async function useModel(name: string, deps: ModelDeps): Promise<Result> {
     refuse(`docker rm -fv ${container} failed on ${machine}, so nothing started`)
   const container = `${config.container}-${name}`
   const mine = servers()[name]
+  // a recorded server has no container to inspect, so its port says whether it is up
+  if (mine && byHand(mine)) {
+    const health = await run(commands.health(mine.port))
+    if (health.out.trim() === "200")
+      return { code: 0, line: `${name} already serves on ${machine} at 127.0.0.1:${mine.port}` }
+    if (health.code !== CURL_REFUSED)
+      return refuse(
+        `the server recorded for ${name} on ${machine} at 127.0.0.1:${mine.port} did not answer /health with 200, so nothing changed: check it, or stop it and run playground model use ${name} again`,
+      )
+  }
   const inspected = await run(commands.inspect(container))
   if (inspected.code === 0 && !mine)
     return refuse(

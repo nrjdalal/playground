@@ -860,7 +860,7 @@ describe("playground model record, a server started by hand", () => {
       code: 0,
       line: `k-model already serves on ${PEER.name} at 127.0.0.1:8001`,
     })
-    expect(run.steps).toEqual(["serves k-model", "inspect local-vllm-k-model", "health 8001"])
+    expect(run.steps).toEqual(["serves k-model", "health 8001"])
     expect(await modelServers(data, PEER.name)).toEqual(before)
   })
 
