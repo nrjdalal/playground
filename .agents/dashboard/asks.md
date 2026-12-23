@@ -657,7 +657,7 @@
 
   `bun run ask example code|decision|delete|questions|slack|ui` prints each worked example as an item to fill in, the asks below and the delete and slack decisions above.
   `bun run ask new` prints a hint on stderr, and posts the item all the same, when an ask's text runs past 300 characters with no list, code block or attachment, an ask labels no options,
-  an ask's options name no recommended pick (no `options` label and not `deny` ends `(Recommended)`, or a `questions` entry has no `recommended`; an owner's-act card, whose every label starts `I `, and a preview card, whose rows read `Merge #<n> as shown`, have none),
+  an ask's options name no recommended pick (no `options` label and not `deny` ends `(Recommended)`, or a `questions` entry has no `recommended`; an owner's-act card, whose every label starts `I `, and a card a gate reads word for word, whose row reads `Merge #<n> as shown`, `Merge <owner>/<repo>#<n> as shown` or `Ship everything now, skip the new-user check this once`, have none),
   a line of an ask's or a read-only update's text outside a code block names a PR (a number after a `#` or after `PR`), a tracker ID (`ABC-123`, never a version such as `GLM-4.7`) or a commit sha with no link on that line (an Inbox ref, `#iN`, needs none),
   or a code block other than a `diff`, `progress` or `ui` one in an ask's or a read-only update's text holds a line past `ASK_CODE_COLUMNS` (`shapeHints`).
   `bun run ask new`, `ask edit` and `ask row` refuse an ask's or a read-only update's `progress` block whose line holds other than 4 or 5 fields, a percent outside 0 to 100 or a state none of the four, naming the block, the line and its words, and post nothing (`progressRefusal` in `api/hono/src/lib/dashboard/ask-shape.ts`).

@@ -83,8 +83,11 @@ describe("shapeHints", () => {
     expect(asked({ deny: "Hold it (Recommended)", options: rows("Port it") })).toEqual([])
     // an owner's-act card's labels report what the owner did, so none is a pick
     expect(asked({ options: rows("I turned it off", "I left it on") })).toEqual([])
-    // a preview card's rows are the words pr:merge reads, so they take no mark
+    // a row a gate reads word for word takes no mark: a preview card, an extension merge and the ship waiver
     expect(asked({ options: rows("Merge #12, #13 as shown", "Merge #13 as shown") })).toEqual([])
+    expect(asked({ options: rows("Merge acme/app-extensions#7 as shown") })).toEqual([])
+    const waiver = "Ship everything now, skip the new-user check this once"
+    expect(asked({ options: rows(waiver, "Hold the ship") })).toEqual([])
     const question = (recommended?: number) => ({
       options: rows("A", "B"),
       question: "Which?",

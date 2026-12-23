@@ -71,16 +71,21 @@ const unlinkedRefs = (text: string): string[] => {
   return [...refs]
 }
 
-// pr:merge matches a preview card's row word for word (packages/scripts/src/pr-merge/preview.ts)
-const PREVIEW_ROW = /^Merge #\d+(?:, #\d+)* as shown$/
+// the rows a gate matches word for word: a preview card's and an extension merge's (preview.ts, ext-merge/owner.ts), and the ship waiver's (ship-lines.ts)
+const GATE_ROW =
+  /^(?:Merge (?:[\w.-]+\/[\w.-]+)?#\d+(?:, #\d+)* as shown|Ship everything now, skip the new-user check this once)$/
 
-// Pure: whether an ask offers options and names no pick among them; an owner's-act card, whose every label starts "I ", and a preview card have none to name.
+// Pure: whether an ask offers options and names no pick among them; an owner's-act card, whose every label starts "I ", and a card a gate reads have none to name.
 const lacksPick = ({ deny, options, questions }: Record<string, unknown>): boolean => {
   if (Array.isArray(questions))
     return questions.some((each) => isRecord(each) && each.recommended === undefined)
   if (!Array.isArray(options)) return false
   const labels = options.map((each) => (isRecord(each) ? String(each.label) : ""))
-  if (labels.every((label) => label.startsWith("I ") || PREVIEW_ROW.test(label))) return false
+  if (
+    labels.every((label) => label.startsWith("I ")) ||
+    labels.some((label) => GATE_ROW.test(label))
+  )
+    return false
   return ![...labels, String(deny)].some((label) => label.endsWith("(Recommended)"))
 }
 
