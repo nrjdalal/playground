@@ -1553,7 +1553,7 @@ test("10 touched-tests: a test that walks imports with Bun's Transpiler is liste
   expect(listed).toContain("tests/packages/scripts/src/ops-outbox/drain.test.ts")
 })
 
-// the playground command's shape: a test spawns cli.ts by a joined path, and cli.ts alone imports probe.ts (#3032)
+// the playground command's shape: a test spawns cli.ts by a joined path, and cli.ts imports probe.ts (#3032)
 const SPAWNED = {
   "src/app/cli.ts": 'import { probe } from "./probe"\n',
   "src/app/deep.ts": "x\n",
@@ -1591,8 +1591,7 @@ test("10x touched-tests: a change no spawned file imports itself lists no more t
 
 test("10y touched-tests: this repo's cli.test.ts is listed for a change to probe.ts, which cli.ts imports (#3032)", () => {
   const read = (path: string) => readFileSync(join(ROOT, path), "utf8")
-  // joined, so this file does not read as a test that spawns cli.ts
-  const cli = ["packages/scripts/src/playground", "cli.ts"].join("/")
+  const cli = "packages/scripts/src/playground/cli.ts"
   const probe = "packages/scripts/src/playground/probe.ts"
   const spawning = "tests/packages/scripts/src/playground/cli.test.ts"
   const repo = scratch()
@@ -1640,6 +1639,18 @@ test("10zb touched-tests: a path joined in parts names the entry, whole or from 
     "tests/package.test.ts",
     "tests/up.test.ts",
   ])
+})
+
+test("10zc touched-tests: a test that starts a program by a path joined in parts is listed for a change to the program itself (#3032)", () => {
+  const repo = scratch()
+  scratchRepo(repo, {
+    "scripts/roster.ts": "x\n",
+    "tests/hook.test.ts": 'Bun.spawn(["bun", join(ROOT, "scripts", "roster.ts")])\n',
+    "tests/reads.test.ts": 'readFileSync(join(ROOT, "scripts", "roster.ts"))\n',
+  })
+  writeFiles(repo, { "scripts/roster.ts": "y\n" })
+  git(repo, "commit", "-qam", "change the program")
+  expect(touched(repo).listed).toEqual(["tests/hook.test.ts"])
 })
 
 test("10za touched-tests: an entry that imports a folder counts as importing its index file (#3032)", () => {
