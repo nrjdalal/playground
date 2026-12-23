@@ -16,13 +16,15 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { LIGHT } from "../packages/scripts/src/commit-slot"
+
 const ROOT = join(import.meta.dir, "..")
 // run through bun, since node_modules/.bin/lefthook is an npm wrapper whose shebang wants node
 const LEFTHOOK_BIN = "node_modules/.bin/lefthook"
 const OWN_LEFTHOOK = `bun ${LEFTHOOK_BIN}`
 // what a hook prints in a worktree with no lefthook installed, as AGENTS.md quotes it
 const NO_LEFTHOOK = `error: Script not found "${LEFTHOOK_BIN}"`
-// how every pre-commit test job runs its tests: through commit-slot.ts, so a commit in a worktree runs them under the commit slot
+// how every pre-commit test job runs its tests: through commit-slot.ts, which gives the commit slot to any its LIGHT list does not name
 const SLOTTED_TEST = "bun --no-env-file packages/scripts/src/commit-slot.ts bun run test:file "
 
 // Of the hooks a checkout runs, git writes to stdin only for these. Anywhere else use_stdin reads nothing under git, but a hand-run `lefthook run <hook>` reads the caller's stdin to its end, so from an agent's shell, whose stdin never closes, it hangs.
@@ -1397,8 +1399,8 @@ test("the pre-commit build and env-keys' build go through commit-slot, which slo
   )
 })
 
-// every pre-commit test run goes through commit-slot.ts as the build does, so a commit in a worktree runs its tests under the commit slot (PG-3433: on 9 Dec the sweep flagged a suite git commit itself had started outside every slot)
-test("every pre-commit job that runs test:file runs it through commit-slot", async () => {
+// every pre-commit test run goes through commit-slot.ts as the build does, and its LIGHT list names each one, so a new or longer test step is a choice made there, never a run outside the slot by accident
+test("every pre-commit job that runs test:file runs it through commit-slot, whose LIGHT list names them all and nothing else", async () => {
   const config = Bun.YAML.parse(await Bun.file(join(ROOT, "lefthook.yml")).text()) as {
     "pre-commit": { commands: Record<string, { run: string }> }
   }
@@ -1407,20 +1409,21 @@ test("every pre-commit job that runs test:file runs it through commit-slot", asy
       .split("&&")
       .map((part) => part.trim())
       .filter((part) => part.includes("test:file"))
-      .map((part) => [name, part.startsWith(SLOTTED_TEST) ? "slotted" : part]),
+      .map((part) => ({ name, part })),
   )
-  expect(runs.map(([name]) => name)).toEqual(
-    expect.arrayContaining([
-      "agents-rules",
-      "dashboard-map",
-      "native-title",
-      "no-raw-delete",
-      "text-tests",
-      "trace-count",
-      "workflow-runners",
-    ]),
+  expect(runs.map(({ name }) => name).sort()).toEqual([
+    "agents-rules",
+    "dashboard-map",
+    "native-title",
+    "no-raw-delete",
+    "text-tests",
+    "trace-count",
+    "workflow-runners",
+  ])
+  expect(runs.filter(({ part }) => !part.startsWith(SLOTTED_TEST))).toEqual([])
+  expect(runs.map(({ part }) => part.slice(part.indexOf("bun run test:file "))).sort()).toEqual(
+    [...LIGHT].sort(),
   )
-  expect(runs.filter(([, state]) => state !== "slotted")).toEqual([])
 })
 
 // lefthook on this repo's own main-checkout step, in scratch repos under a scratch HOME: a commit in the factory's main checkout (where link-skills.sh's run-slot.sh link points) is refused whatever command made it, while one in its worktree, a plain clone of a person's own or a clone beside it goes through
