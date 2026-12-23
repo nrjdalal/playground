@@ -223,13 +223,22 @@ function sweep(
   }
 }
 
-// The lead a row reports to: its own lead=, else a worker's live reportsTo, else every probe's is ops' and a manager kind's its seat holder, else the dispatcher.
+// The leads a sweep serves: whoever holds the builder's and ops' seats in the roster.
+const leadsOf = (roster: unknown): string[] =>
+  (["builder", "ops"] as const).map((kind) => managerOf(listOf(roster, "agents"), kind))
+
+// The lead a row reports to: its own lead=, else a worker's live reportsTo that runs a sweep, else every probe's is ops' and a manager kind's its seat holder, else the dispatcher.
 const ownerOf = (agents: Row[], row: Row): string => {
   const name = row.name as string
   const kind = kindOf(name, row.kind) === "probe" ? "ops" : leadOf(name, row.worker, row.kind)
   if (typeof row.lead === "string") return row.lead
-  const boss = agents.find((each) => each.name === row.reportsTo)
-  if (kindOf(name, row.kind) === "worker" && STATUSES.live.includes(String(boss?.status)))
+  const to = row.reportsTo
+  const boss = typeof to === "string" ? agents.find((each) => each.name === to) : undefined
+  if (
+    kindOf(name, row.kind) === "worker" &&
+    STATUSES.live.includes(String(boss?.status)) &&
+    leadsOf({ agents }).includes(String(boss?.name))
+  )
     return String(boss?.name)
   return isManagerKind(kind) ? managerOf(agents, kind) : dispatcherOf(agents, 1)
 }
@@ -298,10 +307,6 @@ export const readHold =
       return null
     }
   }
-
-// The leads a sweep serves: whoever holds the builder's and ops' seats in the roster.
-const leadsOf = (roster: unknown): string[] =>
-  (["builder", "ops"] as const).map((kind) => managerOf(listOf(roster, "agents"), kind))
 
 // A cursor file of another shape counts as no cursor, so the sweep after it starts afresh.
 const isState = (value: unknown): SweepState | null => {

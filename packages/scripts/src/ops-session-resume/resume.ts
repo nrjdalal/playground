@@ -358,7 +358,8 @@ const resumable = (name: string): boolean => !["", "probe"].includes(roleOfName(
 export async function leadName(ops: string, name: string): Promise<string> {
   const agents = await rosterAgents(ops)
   const agent = agents?.find((entry) => entry?.name === name)
-  const boss = agents?.find((entry) => entry?.name === agent?.reportsTo)
+  const to = agent?.reportsTo
+  const boss = typeof to === "string" ? agents?.find((entry) => entry?.name === to) : undefined
   if (kindOf(name, agent?.kind) === "worker" && STATUSES.live.includes(String(boss?.status)))
     return String(boss?.name)
   const primary = dispatcherOf(agents, 1)

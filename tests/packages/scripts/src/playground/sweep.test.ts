@@ -92,6 +92,24 @@ describe("playground sweep", () => {
       )
   })
 
+  test("a worker whose reportsTo names the Planner, which runs no sweep, stays the builder's", async () => {
+    const eta = "2026-10-23T11:00:00Z"
+    const dir = folder([
+      { kind: "planner", name: "planner", status: "working" },
+      { eta, kind: "worker", name: "k3m9px-worker", reportsTo: "planner", status: "working" },
+    ])
+    expect(await sweep(dir)).toEqual([`eta passed: k3m9px-worker ${eta}`])
+  })
+
+  test("a worker with no reportsTo is never owned by a live row with no name", async () => {
+    const eta = "2026-10-23T11:00:00Z"
+    const dir = folder([
+      { status: "working" },
+      { eta, kind: "worker", name: "k3m9px-worker", status: "working" },
+    ])
+    expect(await sweep(dir)).toEqual([`eta passed: k3m9px-worker ${eta}`])
+  })
+
   test("a probe's passed ETA goes to the ops lead, who takes every probe as its own", async () => {
     const dir = folder([
       {

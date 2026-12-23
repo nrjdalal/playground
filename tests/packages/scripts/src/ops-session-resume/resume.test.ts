@@ -829,6 +829,11 @@ describe("the dispatcher a line goes to", () => {
     ])
     expect(await leadName(ops, "k3m9px-worker")).toBe(lead)
   })
+
+  test("a live row with no name is no one's reportsTo", async () => {
+    const ops = opsWith([{ status: "working" }, { name: "k3m9px-worker", status: "working" }])
+    expect(await leadName(ops, "k3m9px-worker")).toBe(OLD.builder)
+  })
 })
 
 // a stuck session its manager has not answered goes to OLD.dispatcher after 5 minutes, and a session working with no tool call for 15 to its manager; a session that has ended gets neither.
