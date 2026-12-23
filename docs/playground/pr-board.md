@@ -6,13 +6,14 @@ The card, the repos it puts first, the repos it leaves off, the manual, later an
 
 ## When to reach for it
 
-A session loads it on its own while it keeps the board, and before any merge you said yes to.
+ops-tick's `pr-board` beat keeps the card fresh by the skill's own two scripts, every 5 minutes while a card is set.
+A session loads the skill to make the first card, to check the board by hand, and before any merge you said yes to.
 
-| Case                                     | What the skill does                                                                                            |
-| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| A cron tick, a merge or a PR going ready | Reads every open PR again, renders the card and edits it only when the table, the tasks or the notes changed   |
-| No card set yet                          | Prints the board and edits nothing, until the keeper makes the card once and sets `prBoard.card` to its id     |
-| A merge on your word                     | Reads the PR fresh at its head, writes each fact with its value, and merges only that head, or reports why not |
+| Case                               | What the skill does                                                                                            |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| The beat's run, or a check by hand | Reads every open PR again, renders the card and edits it only when the table, the tasks or the notes changed   |
+| No card set yet                    | Prints the board and edits nothing, until the keeper makes the card once and sets `prBoard.card` to its id     |
+| A merge on your word               | Reads the PR fresh at its head, writes each fact with its value, and merges only that head, or reports why not |
 
 ## How the board reads
 

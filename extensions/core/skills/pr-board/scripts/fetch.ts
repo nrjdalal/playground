@@ -1,5 +1,6 @@
 #!/usr/bin/env -S bun --no-env-file
-import { join } from "node:path"
+import { appendFileSync, mkdirSync } from "node:fs"
+import { dirname, join } from "node:path"
 
 export type Row = {
   base: string
@@ -188,6 +189,7 @@ const setting = (key: string): any => {
 
 // The GraphQL points a run spends, summed from each page's rateLimit, which the run prints, and the gh account's own login, whose verdicts count beside the reviewer logins'.
 let spent = 0
+let rest = 0
 let me = ""
 
 const search = (q: string): Json[] =>
@@ -202,8 +204,8 @@ const search = (q: string): Json[] =>
   })
 
 // A PR with over 100 files reads its whole list through REST, as GITHUB-BULK-READS.md's step 3 says.
-const allFiles = (repo: string, n: number) =>
-  gh(
+const allFiles = (repo: string, n: number) => {
+  const rows = gh(
     "api",
     "--paginate",
     `repos/${repo}/pulls/${n}/files?per_page=100`,
@@ -212,10 +214,12 @@ const allFiles = (repo: string, n: number) =>
   )
     .split("\n")
     .filter((line) => line.includes("\t"))
-    .map((line) => {
-      const at = line.lastIndexOf("\t")
-      return { lines: Number(line.slice(at + 1)), path: line.slice(0, at) }
-    })
+  rest += Math.max(1, Math.ceil(rows.length / 100))
+  return rows.map((line) => {
+    const at = line.lastIndexOf("\t")
+    return { lines: Number(line.slice(at + 1)), path: line.slice(0, at) }
+  })
+}
 
 // The notes' facts: the configured repos' merges in the last 26 hours, which holds any zone's today, and each one's newest release with its repo.
 const notesOf = (repos: string[], now: Date): Pick<Board, "merged" | "ships"> => {
@@ -257,12 +261,22 @@ const notesOf = (repos: string[], now: Date): Pick<Board, "merged" | "ships"> =>
   }
 }
 
-export const boardPath = (): string =>
-  join(
-    process.env.PLAYGROUND_DATA_DIR || join(process.env.HOME!, ".playground"),
-    "pr-board",
-    "board.json",
-  )
+const dataPath = (...parts: string[]): string =>
+  join(process.env.PLAYGROUND_DATA_DIR || join(process.env.HOME!, ".playground"), ...parts)
+
+export const boardPath = (): string => dataPath("pr-board", "board.json")
+
+// The run's points as one line of the gh account's spend log, packages/scripts/src/gh-spend.ts's shape, copied since a skill's script imports nothing outside its folder; a log that cannot be written never fails the board.
+export const logSpent = (login: string, core: number, graphql: number) => {
+  const path = dataPath("ops", "log", "gh-spend.jsonl")
+  try {
+    mkdirSync(dirname(path), { recursive: true })
+    appendFileSync(
+      path,
+      `${JSON.stringify({ at: new Date().toISOString(), caller: "pr-board", login, core, graphql })}\n`,
+    )
+  } catch {}
+}
 
 // packages/settings/src/reviewers.ts's countsOn, copied since a skill's script imports nothing outside its folder.
 export const countsOn = (listed: string[], me: string, repo: string): boolean => {
@@ -306,4 +320,11 @@ const main = async () => {
   )
 }
 
-if (import.meta.main) await main()
+// A run that fails partway logs what it had spent too.
+if (import.meta.main)
+  try {
+    await main()
+  } finally {
+    if (spent + rest > 0)
+      logSpent(process.env.GH_TOKEN || process.env.GITHUB_TOKEN ? "env token" : me, rest, spent)
+  }
