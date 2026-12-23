@@ -165,10 +165,7 @@ const PAGES: Page[] = [
     holds: "the plan&#x27;s one odd line",
     name: "Plan",
     props: { search: "?view=plan" },
-    reads: [
-      [PLAN_QUERY_KEY, plan],
-      [REPORT_QUERY_KEY, report],
-    ],
+    reads: [[PLAN_QUERY_KEY, plan]],
     view: PlanView,
   },
   {
