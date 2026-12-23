@@ -274,6 +274,12 @@ var CARVE_OUTS = {
     files: 1,
     folder: "previews",
     name: /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}\.(?:html|pdf|txt)$/
+  },
+  "wa-media": {
+    bytes: LIMITS.bytes,
+    files: 1,
+    folder: "wa/media",
+    name: /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-[0-9a-f]{8}\.[a-z0-9]{1,8}(?:\.wav)?$/
   }
 };
 
@@ -10586,6 +10592,7 @@ var modelSettings = defineSettings({
       "claude-opus-5-5",
       "claude-fable-5-2",
       "claude-fable-5-1",
+      "claude-sonnet-5-6",
       "claude-sonnet-5-5",
       "claude-haiku-5-5"
     ],
@@ -10799,7 +10806,7 @@ var ruleSettings = defineSettings({
   },
   "context.window": {
     default: 400000,
-    description: "The context window, in tokens, every session compacts itself in.",
+    description: "The context window, in tokens, a session compacts itself in by default; a start with --autocompact gives it its own.",
     schema: number2().int().positive()
   },
   "github.pollMinutes": {

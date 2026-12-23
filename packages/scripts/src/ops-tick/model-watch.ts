@@ -2,7 +2,7 @@ import { appendFile, mkdir } from "node:fs/promises"
 import { dirname, join } from "node:path"
 
 import { managerOf } from "@packages/config/kinds"
-import { readPolicy, ruleSettings } from "@packages/settings"
+import { modelSettings, readPolicy, readPolicyOrDefaults, ruleSettings } from "@packages/settings"
 
 import { ownerTime } from "../../../../api/hono/src/lib/dashboard/ask-clock"
 import { writeAtomic } from "../write-atomic"
@@ -59,6 +59,9 @@ export const GH_SOURCES = [
   "spark-arena",
 ]
 
+// Anthropic's public models page in markdown: no key and no sign-in.
+export const MODELS_PAGE = "https://platform.claude.com/docs/en/models/overview.md"
+
 // The fit budgets in GiB: one Spark's 48 GiB share less 8 GiB for the KV cache, and the pair dedicated.
 export const ONE_SPARK_GIB = 40
 export const BOTH_SPARKS_GIB = 200
@@ -77,9 +80,20 @@ const GIB = 2 ** 30
 // One JSON read; the network's own error or a non-2xx throws.
 export type Get = (url: string) => Promise<unknown>
 
-export type Watch = { authors?: string[]; get?: Get; sources?: string[] }
+export type Watch = {
+  authors?: string[]
+  get?: Get
+  readPage?: () => Promise<string>
+  sources?: string[]
+}
 
-type Kept = { at: string; labs: string[]; seen: Record<string, string>; shown?: string[] }
+type Kept = {
+  at: string
+  labs: string[]
+  seen: Record<string, string>
+  shown?: string[]
+  told?: string[]
+}
 
 type Listed = { createdAt?: string; id: string; pipeline_tag?: string }
 
@@ -112,6 +126,64 @@ const httpGet: Get = async (url) => {
   })
   if (!res.ok) throw new Error(`${res.status} ${res.statusText}`.trim())
   return res.json()
+}
+
+const httpPage = async (): Promise<string> => {
+  const res = await fetch(MODELS_PAGE, {
+    headers: { "user-agent": "playground-model-watch" },
+    signal: AbortSignal.timeout(30_000),
+  })
+  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`.trim())
+  return res.text()
+}
+
+type Claude = { family: string; id: string; major: number; minor: number }
+
+// A Claude model id, its class then its version; a dated copy reads as the same id.
+const CLAUDE_ID = /\bclaude-(fable|haiku|opus|sonnet)-(\d{1,2})(?:-(\d{1,2}))?(?:-\d{8})?(?![\d-])/g
+
+const claudeIds = (text: string): Claude[] =>
+  [...text.matchAll(CLAUDE_ID)].map(([, family, major, minor]) => ({
+    family: family!,
+    id: `claude-${family}-${major}${minor ? `-${minor}` : ""}`,
+    major: Number(major),
+    minor: Number(minor ?? 0),
+  }))
+
+const byVersion = (a: Claude, b: Claude) => a.major - b.major || a.minor - b.minor
+
+// The page's "All models" row of a model, its last two cells the input and output price, "" when the page gives none.
+const priceOf = (page: string, { family, major, minor }: Claude): string => {
+  const name = `Claude ${family[0]!.toUpperCase()}${family.slice(1)} ${major}${minor ? `.${minor}` : ""}`
+  const row = page
+    .split("\n")
+    .find((line) => new RegExp(`^\\| \\[?${name.replace(".", "\\.")}(?![.\\d])`).test(line))
+  const [input, output] =
+    row
+      ?.split("|")
+      .slice(1, -1)
+      .slice(-2)
+      .map((c) => c.trim()) ?? []
+  return input?.startsWith("$") || input?.startsWith("From $")
+    ? `: input ${input}, output ${output}`
+    : ""
+}
+
+// Each class of models.claude whose newest id on the page is newer than the newest one there, but not yet told.
+const newerClaude = (page: string, running: string[], told: Set<string>) => {
+  const listed = claudeIds(page)
+  if (!listed.length) throw new Error("no model listed")
+  const run = running.flatMap(claudeIds)
+  return [...new Set(run.map((m) => m.family))].sort().flatMap((family) => {
+    const newest = (ids: Claude[]) =>
+      ids
+        .filter((m) => m.family === family)
+        .sort(byVersion)
+        .at(-1)
+    const ours = newest(run)!
+    const theirs = newest(listed)
+    return theirs && byVersion(theirs, ours) > 0 && !told.has(theirs.id) ? [{ ours, theirs }] : []
+  })
 }
 
 const arrayOf = <T>(value: unknown, what: string): T[] => {
@@ -304,9 +376,14 @@ const cardText = (rows: Build[], recipes: Recipe[], zone: string): string => {
   return [head, ...models, ...moved, "", ...notes].join("\n")
 }
 
-// model-watch: once a day, on the first beat after 03:30 UTC, reads each watched lab's newest models on Hugging Face and each Spark recipe source on GitHub, with no token and no model call, and posts one Inbox update, edited in place by its title, when a new model fits one Spark or both or a recipe moved. The seen file (model-watch.json in the data folder) keeps each model's first-seen time, the labs read once, the base models a card has shown and the last run; a lab's first read marks its models seen and posts nothing; a failed read skips that lab or source for the day with one line in ops/log/model-watch.log once the card is out; a failed post leaves the seen file, so the next beat tries again.
+// model-watch: once a day, on the first beat after 03:30 UTC, reads each watched lab's newest models on Hugging Face and each Spark recipe source on GitHub, with no token and no model call, and posts one Inbox update, edited in place by its title, when a new model fits one Spark or both or a recipe moved. The seen file (model-watch.json in the data folder) keeps each model's first-seen time, the labs read once, the base models a card has shown and the last run; a lab's first read marks its models seen and posts nothing; a failed read skips that lab or source for the day with one line in ops/log/model-watch.log once the card is out; it then reads Anthropic's models page and sends the dispatcher one line for each class of models.claude with a newer id there, once ever (told); a failed post leaves the seen file, so the next beat tries again.
 export const modelWatch =
-  ({ authors = HF_AUTHORS, get = httpGet, sources = GH_SOURCES }: Watch = {}) =>
+  ({
+    authors = HF_AUTHORS,
+    get = httpGet,
+    readPage = httpPage,
+    sources = GH_SOURCES,
+  }: Watch = {}) =>
   async (ctx: Context): Promise<void> => {
     const data = dirname(ctx.ops)
     const path = join(data, "model-watch.json")
@@ -372,6 +449,30 @@ export const modelWatch =
         throw new Error(`bun run ask new: ${posted.out.trim().split("\n").at(-1)}`)
       for (const row of rows) shown.add(row.base)
     }
+    const told = new Set(kept?.told)
+    try {
+      const page = await readPage()
+      // settings that do not read name no id to compare with, so the watch says nothing rather than compare with the defaults
+      const { refusal, settings } = readPolicyOrDefaults(data)
+      if (refusal !== undefined) throw new Error(refusal)
+      const running = modelSettings.get(settings!, "models.claude")
+      for (const { ours, theirs } of newerClaude(page, running, told)) {
+        const line = `model-watch: Anthropic lists ${theirs.id}, newer than the ${theirs.family} we run (${ours.id})${priceOf(page, theirs)}. No setting changed.`
+        if (await ctx.send("dispatcher", line, true)) told.add(theirs.id)
+      }
+    } catch (error) {
+      skipped.push(`Anthropic's models page: skipped today, ${(error as Error).message}`)
+    }
+    await writeAtomic(
+      path,
+      JSON.stringify({
+        at: now,
+        labs: [...labs].sort(),
+        seen,
+        shown: [...shown].sort(),
+        told: told.size ? [...told].sort() : undefined,
+      }),
+    )
     if (skipped.length) {
       await mkdir(join(ctx.ops, "log"), { recursive: true })
       await appendFile(
@@ -379,8 +480,4 @@ export const modelWatch =
         skipped.map((line) => `${now} ${line}\n`).join(""),
       )
     }
-    await writeAtomic(
-      path,
-      JSON.stringify({ at: now, labs: [...labs].sort(), seen, shown: [...shown].sort() }),
-    )
   }
