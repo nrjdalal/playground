@@ -1971,6 +1971,7 @@ export async function editItem(
   input: unknown,
   now = new Date(),
   settingsData?: string,
+  seenVersion?: number,
 ): Promise<{ item: InboxItem; ok: true; reopened?: true } | Refused> {
   const parsed = inboxInputSchema.safeParse(input)
   if (!parsed.success) {
@@ -1985,6 +1986,9 @@ export async function editItem(
   if ("ok" in data) return data
   const item = await getItem(db, key)
   if (!item) return NOT_FOUND
+  if (seenVersion !== undefined && item.version !== seenVersion) {
+    return { code: "CONFLICT", message: "This item changed while editing it; try again", ok: false }
+  }
   if (parsed.data.from !== item.from) {
     return { code: "CONFLICT", message: `This item was posted by ${item.from}`, ok: false }
   }

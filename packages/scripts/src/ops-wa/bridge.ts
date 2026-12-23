@@ -428,6 +428,7 @@ async function inbound(io: Io & Mode, m: Incoming, me?: Sock["user"], late = fal
   const message = unwrap(m.message ?? {})
   const id = m.key.id
   const at = io.now()
+  // when he sent it, which can be well before ops-wa handles it, never after
   const sent = m.messageTimestamp ? Math.min(Number(m.messageTimestamp) * 1000, at) : at
   const owner = await readOwn<Wrote>(ownerFile(io.dir), {})
   // the owner's reaction on a pending alert handles it, so it stays with the owner (ADR 0034); any other reaction reaches the dispatcher as such
@@ -464,7 +465,7 @@ async function inbound(io: Io & Mode, m: Incoming, me?: Sock["user"], late = fal
     "ownerAt",
     late ? Math.max(owner.ownerAt ?? 0, sent) : at,
     jidOf(io.owner),
-    late ? before : said?.about ? undefined : at,
+    late ? before : said?.about ? undefined : sent,
     id ? { at: sent, id } : undefined,
   )
   const kept = !!text && !!id && (await keepMessage(io.dir, id, text, late ? sent : at, io.owner))
@@ -498,8 +499,7 @@ async function inbound(io: Io & Mode, m: Incoming, me?: Sock["user"], late = fal
         )
       : undefined
   const yesRow = yesTo ? yesNoOf(text!, yesTo[1].rows) : undefined
-  const typed = m.messageTimestamp ? sent : 0
-  const from = { quoted: quoted ?? undefined, typed }
+  const from: Typed = { quoted: quoted ?? undefined, typed: m.messageTimestamp ? sent : undefined }
   if (yesRow !== undefined)
     return answerCard(io, io.inbox!, { number: yesRow + 1, ref: Number(yesTo![0]) }, from)
   const reply = !late && io.inbox && text ? replyOf(text) : null
@@ -510,7 +510,7 @@ async function inbound(io: Io & Mode, m: Incoming, me?: Sock["user"], late = fal
     !late &&
     !(toCard && bare(reply!)) &&
     io.confirm &&
-    (await io.confirm(text ?? "", asked, { quoted: quoted ?? undefined, since: before ?? 0 }))
+    (await io.confirm(text ?? "", asked, { ...from, since: before ?? 0 }))
   )
     return
   if (message.pollUpdateMessage && !late) return io.inbox && vote(io, io.inbox, m, me)
@@ -531,8 +531,8 @@ async function inbound(io: Io & Mode, m: Incoming, me?: Sock["user"], late = fal
   await io.relay("dispatcher", line)
   if (said?.notice) return
   await writeOwn(handedFile(io.dir), { ...watch, handed: [...(watch.handed ?? []), { at, line }] })
-  // a late one counts from when it was sent, so one sent before a question lets no text pass it (ADR 0050)
-  if (!said?.about) await seen(io, m, "owner", late ? sent : at)
+  // it counts from when it was sent, so one sent before a question lets no text pass it (ADR 0050)
+  if (!said?.about) await seen(io, m, "owner", sent)
 }
 
 // Whether a message that came late is one ops-wa has not handled: its id is none of the owner's last 50, and it was sent no earlier than the oldest of them (not the newest, since a live message can be handled before an earlier late one), or than the owner's last message while none is kept; with no record of the owner's messages, a new install's or a lost file's, none is.
@@ -591,7 +591,7 @@ type Wrote = {
   ownerAt?: number
   typedAt?: number
 }
-// typed: the time typedAt takes, none for a reaction, an edit or a delete, which leave it
+// typed: when he typed the message, which typedAt takes, none for a reaction, an edit or a delete, which leave it
 async function wrote(
   path: string,
   key: "alertAt" | "ownerAt",
@@ -763,8 +763,8 @@ async function vote(io: Io & Mode, inbox: Inbox, m: Incoming, me?: Sock["user"])
 const cardLine = (io: Io & Mode, line: string) =>
   io.reply(line).catch((error: Error) => io.log(`ops-wa: a card reply's line: ${error.message}`))
 
-// Where an answer came from: the message it quotes and when the owner typed it, 0 for one with no time; a vote is on its own copy's poll, so it is of that copy whenever it came.
-type Typed = { quoted?: string; typed: number }
+// Where an answer came from: the message it quotes and when the owner typed it, none for one with no time, which counts as before any card; a vote is on its own copy's poll, so it is of that copy whenever it came.
+type Typed = { quoted?: string; typed?: number }
 const VOTED: Typed = { typed: Infinity }
 
 // Records an answer on the version of the card that went out, or why not; a card changed since then takes none, and its newest text goes out at the next pass. Words that quote an older copy, or typed before the newest one went, answer the older one; typed before the first went, they name no version.
@@ -773,7 +773,7 @@ async function answerVersion(
   inbox: Inbox,
   { id, ref }: { id: string; ref: number },
   answer: { action: "approve" | "deny"; option?: number; options?: number[] },
-  { quoted, typed }: Typed,
+  { quoted, typed = 0 }: Typed,
 ): Promise<{ shown?: string; why?: string }> {
   const cards = await readOwn<Cards>(cardsFile(io.dir), {})
   const went = cards.sent?.[ref]
@@ -811,10 +811,10 @@ async function answerCard(io: Io & Mode, inbox: Inbox, reply: Reply, from: Typed
   return say(why === undefined ? answered(reply.ref, label) : notAnswered(reply.ref, why))
 }
 
-// The owner's typed `<number> lgtm`: it approves the one preview card with a row for that pull request alone, through the Inbox's own answer, and one line back names it; false when no card or more than one could be meant, or when the line was typed before the card was posted (typed is 0 for one with no time), so the words go to the dispatcher.
+// The owner's typed `<number> lgtm`: it approves the one preview card with a row for that pull request alone, through the Inbox's own answer, and one line back names it; false when no card or more than one could be meant, or when the line was typed before the card was posted (a line with no time counts as one), so the words go to the dispatcher.
 async function approvePr(io: Io & Mode, inbox: Inbox, n: number, from: Typed): Promise<boolean> {
   const hit = lgtmRow(await inbox.open().catch(() => []), n)
-  if (!hit || !(from.typed > Date.parse(hit.card.createdAt ?? ""))) return false
+  if (!hit || !((from.typed ?? 0) > Date.parse(hit.card.createdAt ?? ""))) return false
   const { card, repo, row, rows } = hit
   const { shown, why } = await answerVersion(io, inbox, card, answerOf(rows, row), from)
   const terms = await inbox.terms().catch(() => undefined)

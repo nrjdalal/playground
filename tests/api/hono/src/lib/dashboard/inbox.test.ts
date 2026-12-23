@@ -3190,6 +3190,28 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
     expect((plain.preview as { planned?: boolean }).planned).toBeUndefined()
   })
 
+  test("an edit that names the version it read is refused once the card has moved on", async () => {
+    const posted = await post(decision(PREVIEWS.ask))
+    const edit = (text: string, seen?: number) =>
+      store.editItem(
+        db,
+        posted.id,
+        { from: "ops", preview: { text, type: "ask" }, title: "Plan the port" },
+        undefined,
+        undefined,
+        seen,
+      )
+    const first = await edit("First words.", posted.version)
+    expect(first.ok).toBe(true)
+    const second = await edit("Second words.", posted.version)
+    expect(second).toMatchObject({
+      code: "CONFLICT",
+      message: "This item changed while editing it; try again",
+      ok: false,
+    })
+    expect((await store.getItem(db, posted.id))?.preview).toMatchObject({ text: "First words." })
+  })
+
   test("edit sets planned, then clears it", async () => {
     const posted = await post(decision(PREVIEWS.ask))
     const at = new Date(Date.parse(posted.updatedAt) + 60_000)

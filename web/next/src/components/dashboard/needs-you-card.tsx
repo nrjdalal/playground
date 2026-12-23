@@ -18,6 +18,12 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
+import {
+  CodeBlock,
+  CodeBlockContent,
+  CodeBlockHeader,
+  CodeBlockTitle,
+} from "@/components/ui/code-block"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Item } from "@/components/ui/item"
 import {
@@ -47,9 +53,11 @@ import {
   type NeedsYou,
   type NeedsYouGiven,
   type NeedsYouBody,
+  type NeedsYouOption,
   type NeedsYouQuestion,
   type NeedsYouResolution,
   type OnAnswer,
+  previewed,
   submitWhy,
 } from "@/lib/needs-you"
 import { ON_THE_MAC_LINE, READ_ONLY_LINE } from "@/lib/relay"
@@ -111,6 +119,28 @@ function Body({ body, label }: { body: NeedsYouBody; label: string }) {
     >
       {body.text}
     </pre>
+  )
+}
+
+// What a choice would look like, as the plain text its session wrote: unwrapped, so a drawing keeps its lines, and one height whatever it holds, so moving between choices shifts nothing. Its arrow keys scroll it rather than step the questions.
+function Preview({ option }: { option: NeedsYouOption }) {
+  return (
+    <CodeBlock size="sm">
+      <CodeBlockHeader>
+        <CodeBlockTitle>{option.label}</CodeBlockTitle>
+      </CodeBlockHeader>
+      <CodeBlockContent
+        key={option.id}
+        role="region"
+        aria-label={`Preview of ${option.label}`}
+        className="h-32 sm:h-48"
+        onKeyDown={(event) => {
+          if (event.key.startsWith("Arrow")) event.stopPropagation()
+        }}
+      >
+        {option.preview ?? <span className="text-muted-foreground font-sans">No preview</span>}
+      </CodeBlockContent>
+    </CodeBlock>
   )
 }
 
@@ -177,6 +207,8 @@ export function NeedsYouCard({
   const [failure, setFailure] = useState<{ reason: string; sent: boolean } | null>(null)
   // The question in sight, held here rather than in Questionnaire, so a read-only card can step through its questions without answering them.
   const [current, setCurrent] = useState(item.questions[0]?.id ?? "")
+  // The choice last focused or picked in each question, by their ids, whose preview shows.
+  const [looked, setLooked] = useState<Record<string, string>>({})
   const form = useForm({
     defaultValues: { given: item.questions.map((): NeedsYouGiven => ({ choices: [], text: "" })) },
     onSubmit: ({ value }) => send.mutateAsync(value.given).catch(() => undefined),
@@ -252,6 +284,8 @@ export function NeedsYouCard({
           {item.questions.map((question, q) => {
             const hintId = needsYouAnchor(`${item.id}-${question.id}-hint`)
             const textId = needsYouAnchor(`${item.id}-${question.id}-text`)
+            const shown = previewed(question.options, looked[question.id])
+            const look = (id: string) => setLooked((was) => ({ ...was, [question.id]: id }))
             return (
               <QuestionnaireItem
                 key={question.id}
@@ -281,7 +315,10 @@ export function NeedsYouCard({
                             checked={field.state.value.includes(option.label)}
                             disabled={locked}
                             className="text-xs"
+                            onFocus={() => look(option.id)}
                             onChange={(event) => {
+                              // Safari gives a clicked radio or checkbox no focus
+                              look(option.id)
                               const checked = event.target.checked
                               field.handleChange(
                                 question.multiSelect
@@ -308,6 +345,7 @@ export function NeedsYouCard({
                     )}
                   </form.Field>
                 )}
+                {shown && <Preview option={shown} />}
                 {question.allowText && (
                   <form.Field name={`given[${q}].text`}>
                     {(field) => (
