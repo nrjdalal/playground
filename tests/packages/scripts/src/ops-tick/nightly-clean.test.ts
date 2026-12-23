@@ -845,7 +845,10 @@ describe("one night's run against a fixture data folder", () => {
   })
 
   // the list's moves go under rm's 3-a-minute cap, as the worktree step's do (#4151)
-  test("an approved list of 5 folders moves all 5, none refused by rm's cap", async () => {
+  test.each([
+    ["moves all 5, none refused by rm's cap", false],
+    ["moves all 5 after the worktree step used up the wait, one refused move retried", true],
+  ])("an approved list of 5 folders %s", async (_name, spent) => {
     const items = [1, 2, 3, 4, 5].map((n) => ({
       bytes: 1024 ** 3,
       kind: "rehearsal" as const,
@@ -883,18 +886,28 @@ describe("one night's run against a fixture data folder", () => {
     deps.sleep = async (ms) => void (clock += ms)
     const moved: number[] = []
     let refused = 0
+    let others = spent ? 1 : 0
+    const capped = {
+      code: 1,
+      out: "playground: refused a 4th removal: playground rm moved 3 paths in the last minute\n",
+    }
     const run = ctx.run
     ctx.run = async (argv, timeoutMs, stdin) => {
+      // the worktree step's move, refused for as long as it waits
+      if (spent && argv.includes("--worktree")) return capped
       if (!argv.includes("--card")) return run(argv, timeoutMs, stdin)
+      // another session's moves fill the minute once, so the first is refused and goes again
+      if (others-- > 0) return capped
       if (moved.filter((at) => clock - at < 60_000).length >= 3) {
         refused++
-        return { code: 1, out: "playground: refused a 4th removal in the last minute\n" }
+        return capped
       }
       moved.push(clock)
       return { code: 0, out: "moved\n" }
     }
     await nightlyClean(deps)(ctx)
     expect({ moved: moved.length, refused }).toEqual({ moved: 5, refused: 0 })
+    if (spent) expect(clock).toBeGreaterThan(600_000)
   })
 
   test("an image of unknown age is kept off the night's lines, its first night written to the state file for the next run", async () => {

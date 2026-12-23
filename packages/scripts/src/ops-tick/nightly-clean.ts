@@ -382,7 +382,7 @@ export function tempFolders(tmp = "/tmp"): string[] {
     .filter((dir) => lstatSync(dir, { throwIfNoEntry: false })?.uid === uid)
 }
 
-// rm quarantines at most 3 paths a session per minute; the beat paces every move its worktree step makes under that cap, cleanWorktree's own included, waiting before a 4th inside the minute so rm's tripwire stays quiet, retries a refused move once the minute is out, and names what a bound on the total wait leaves for the next run. Other beats run beside this one (tick.ts starts each due beat on its own), so the wait holds up nothing.
+// rm quarantines at most 3 paths a session per minute; the beat paces its worktree step's moves and its approved removes under that cap, cleanWorktree's own included, waiting before a 4th inside the minute so rm's tripwire stays quiet, retries a refused move once the minute is out, and names what a bound on the total wait leaves for the next run. Other beats run beside this one (tick.ts starts each due beat on its own), so the wait holds up nothing.
 const RM_CAP = /refused a \d+th removal: .* moved \d+ paths in the last minute/
 const CAP_WAIT_MS = 60_000
 const CAP_WAIT_BOUND_MS = 600_000
@@ -1008,6 +1008,8 @@ export const nightlyClean =
     let sent = state.sent
     let keptItems = state.kept ?? {}
     await step("unused", async () => {
+      // an approved item gets no later run, its approval naming this list, so the worktree step's waits never count against it
+      waited = 0
       const judged = aged(await deps.unused(ctx), imagesSeen, ctx.now.getTime())
       imagesSeen = judged.seen
       const found = judged.found.map((m) => linesOf(m, homedir()))
@@ -1046,7 +1048,7 @@ export const nightlyClean =
           remove: async (item, id) => {
             if (item.kind === "image") return ctx.run(["docker", "image", "rm", item.id ?? ""])
             if (!(await paced()))
-              return { code: 1, out: "left for the next run: rm's cap held past the wait bound" }
+              return { code: 1, out: "rm's cap held past the wait bound; a later list asks again" }
             return (await capMove(() => rmCard(item.path, id))).moved
           },
         },

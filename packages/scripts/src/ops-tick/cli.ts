@@ -8,13 +8,11 @@ import {
   type Context,
   cycle,
   CYCLE_SECONDS,
-  guard,
   lastRunPath,
   nextDue,
   resultOf,
+  once,
   runner,
-  UNSENT,
-  type Unsent,
 } from "./tick"
 
 const ops = opsDir()
@@ -36,20 +34,17 @@ if (process.argv.includes("--dry")) {
   process.exit(0)
 }
 
-const once = process.argv.indexOf("--once")
-if (once !== -1) {
-  const name = process.argv[once + 1]
+const at = process.argv.indexOf("--once")
+if (at !== -1) {
+  const name = process.argv[at + 1]
   const b = BEATS.find((x) => x.name === name)
   if (!b) {
     console.error(`--once takes a beat: ${BEATS.map((x) => x.name).join(", ")}`)
     process.exit(1)
   }
-  const failed: string[] = []
-  const unsent: Unsent[] = []
-  await b.run(guard(context(new Date()), failed, unsent))
-  if (unsent.length) console.log(`${UNSENT}${JSON.stringify(unsent)}`)
-  console.log(`ops-tick: ${name} ${failed.length ? failed.join("; ") : "ran"}`)
-  process.exit(failed.length ? 1 : 0)
+  const { code, said } = await once(b, context(new Date()), process.argv.includes("--relay"))
+  for (const line of said) console.log(line)
+  process.exit(code)
 }
 
 const startedAt = new Date()

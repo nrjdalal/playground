@@ -21,13 +21,18 @@ import {
   GH_TIMEOUT_MS,
   KEYRING_LOCKED,
 } from "../../../../../packages/scripts/src/gh-read"
+import { run as realRun } from "../../../../../packages/scripts/src/ops-job/job"
 import {
   autoEnd,
+  beat as heartbeat,
+  type Beat,
   BEATS,
   type Context,
   cronMatches,
   cycle,
   GH_OFFLINE,
+  once,
+  CHILD_LINES,
   ghAuth,
   idleCompact,
   leadOf,
@@ -3429,83 +3434,86 @@ describe("gh-auth", () => {
 
 // #3787: a long clean reads folders synchronously, which in this process stops every other beat and the heartbeat
 describe("a beat that runs as a child", () => {
-  test("is started as cli.ts --once, so a tick beat starts in the same minute while it runs", async () => {
+  const clean = (run: Beat["run"] = async () => {}): Beat => ({
+    child: true,
+    cron: "0 3 * * *",
+    name: "nightly-clean",
+    run,
+    to: "ops",
+  })
+  const other: Beat = {
+    cron: "0 3 * * *",
+    name: "tick",
+    run: async (ctx) => void (await ctx.send("builder", "usage line")),
+    to: "builder",
+  }
+
+  test("a child that blocks holds up neither a tick beat nor the heartbeat", async () => {
     expect(beat("nightly-clean").child).toBe(true)
-    const ran: string[] = []
-    const { ctx, runs } = fake(scratch(), at(3, 0))
-    let done = (_: { code: number; out: string }) => {}
-    const child = new Promise<{ code: number; out: string }>((resolve) => (done = resolve))
-    const run = ctx.run
-    ctx.run = async (argv, timeoutMs, stdin) => {
-      const first = await run(argv, timeoutMs, stdin)
-      return argv.includes("--once") ? child : first
+    const dir = scratch()
+    const script = join(dir, "blocks.ts")
+    writeFileSync(script, 'Bun.sleepSync(1500)\nconsole.log("ops-tick: nightly-clean ran")\n')
+    const { ctx, sent } = fake(dir, at(3, 0))
+    const argvs: string[][] = []
+    ctx.run = (argv, timeoutMs) => {
+      argvs.push(argv.slice(1))
+      return realRun([argv[0]!, script], timeoutMs)
     }
     const state = runner()
-    const beats = [
-      {
-        child: true as const,
-        cron: "0 3 * * *",
-        name: "nightly-clean",
-        run: async () => void ran.push("clean"),
-        to: "ops",
-      },
-      { cron: "0 3 * * *", name: "tick", run: async () => void ran.push("tick"), to: "ops" },
-    ]
-    const started = cycle(ctx, state, beats)
-    await started[1]
-    expect(ran).toEqual(["tick"])
-    expect(state.running.has("nightly-clean")).toBe(true)
-    done({ code: 1, out: "ops-tick: nightly-clean send to ops failed: notify.sh exited 1\n" })
-    await started[0]
-    expect(runs.find((argv) => argv.includes("--once"))?.slice(1)).toEqual([
-      expect.stringMatching(/ops-tick\/cli\.ts$/),
-      "--once",
-      "nightly-clean",
+    const [child, tick] = cycle(ctx, state, [clean(), other])
+    let ended = false
+    void child!.then(() => (ended = true))
+    await tick
+    await heartbeat(join(dir, "beat.json"), at(3, 0), at(3, 0), resultOf(state))
+    await Bun.sleep(100)
+    expect({ ended, sent: sent.map((s) => s.text) }).toEqual({ ended: false, sent: ["usage line"] })
+    expect(existsSync(join(dir, "beat.json"))).toBe(true)
+    await child
+    expect(argvs).toEqual([
+      [expect.stringMatching(/ops-tick\/cli\.ts$/), "--once", "nightly-clean", "--relay"],
     ])
-    expect(resultOf(state)).toBe("nightly-clean: send to ops failed: notify.sh exited 1")
+    expect(resultOf(state)).toBe("ok")
   })
 
-  test("a child that ends normally leaves the result ok and sends nothing of its own", async () => {
-    const { ctx, sent } = fake(scratch(), at(3, 0))
-    const state = runner()
-    const beats = [
-      {
-        child: true as const,
-        cron: "0 3 * * *",
-        name: "nightly-clean",
-        run: async () => {},
-        to: "ops",
-      },
-    ]
-    await Promise.all(cycle(ctx, state, beats))
-    expect({ result: resultOf(state), sent }).toEqual({ result: "ok", sent: [] })
-  })
-
-  test("a line the child could not send goes again at the beat's next run", async () => {
-    const { ctx, sent } = fake(scratch(), at(3, 0))
-    const run = ctx.run
-    ctx.run = async (argv, timeoutMs, stdin) => {
-      await run(argv, timeoutMs, stdin)
-      return {
-        code: 1,
-        out: 'ops-tick: unsent [{"text":"nightly line","to":"ops"}]\nops-tick: nightly-clean send to ops failed\n',
-      }
+  test("another beat's lines and result read the same with the child beside it", async () => {
+    const with_ = async (beats: Beat[]) => {
+      const { ctx, sent } = fake(scratch(), at(3, 0))
+      const state = runner()
+      await Promise.all(cycle(ctx, state, beats))
+      return { result: resultOf(state), sent }
     }
-    const state = runner()
-    const beats = [
-      {
-        child: true as const,
-        cron: "0 3 * * *",
-        name: "nightly-clean",
-        run: async () => {},
-        to: "ops",
-      },
-    ]
-    await Promise.all(cycle(ctx, state, beats))
+    expect(await with_([clean(), other])).toEqual(await with_([other]))
+  })
+
+  test("--once --relay prints the beat's lines and its reason, a throw's too", async () => {
+    const { ctx, sent } = fake(scratch(), at(3, 0))
+    const failing = clean(async (own) => {
+      await own.send("ops", "nightly line")
+      throw new Error("ENOSPC: no space left\non device")
+    })
+    expect(await once(failing, ctx, true)).toEqual({
+      code: 1,
+      said: [
+        `${CHILD_LINES}[{"text":"nightly line","to":"ops"}]`,
+        "ops-tick: nightly-clean ENOSPC: no space left on device",
+      ],
+    })
     expect(sent).toEqual([])
+  })
+
+  test("the child's lines go out from here, one that fails again at the beat's next run", async () => {
+    const out = `${CHILD_LINES}[{"text":"nightly line","to":"ops"}]\nops-tick: nightly-clean ENOSPC\nBun v1\n`
+    const state = runner()
+    const first = fake(scratch(), at(3, 0), {}, ["nightly line"])
+    first.ctx.run = async () => ({ code: 1, out })
+    await Promise.all(cycle(first.ctx, state, [clean()]))
+    expect(resultOf(state)).toBe("nightly-clean: ENOSPC")
     const next = fake(scratch(), new Date(2026, 9, 20, 3, 0, 10))
-    next.ctx.run = ctx.run
-    await Promise.all(cycle(next.ctx, state, beats))
+    next.ctx.run = async () => ({ code: 137, out: "" })
+    await Promise.all(cycle(next.ctx, state, [clean()]))
     expect(next.sent).toEqual([{ text: "nightly line", to: "ops" }])
+    expect(resultOf(state)).toBe(
+      "nightly-clean: the child exited 137 with no reason, as one stopped at its 6 hour limit does",
+    )
   })
 })

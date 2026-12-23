@@ -1556,8 +1556,9 @@ const missedOf = (b: Beat, state: Runner, now: Date): Date | null => {
 }
 
 export type Unsent = { text: string; to: string }
-// The line --once prints its unsent lines on, for the job that started it as a child
-export const UNSENT = "ops-tick: unsent "
+// The line --once --relay prints a child's lines on, for the job to send
+export const CHILD_LINES = "ops-tick: lines "
+type ChildLine = Unsent & { again?: boolean }
 
 // The beat's context with a send that never throws: a failed send is named in failed and reads false, so the beat goes on and nothing it marks as told is lost, and is kept in unsent for the beat's next run unless the beat finds it again itself (again), so a line whose words change each run goes out once, as it reads then; each line is tried once a run, so a line still failing stays one copy in unsent.
 export const guard = (ctx: Context, failed: string[], unsent: Unsent[] = []): Context => {
@@ -1602,16 +1603,45 @@ const beatHold = (b: Beat, ctx: Context, state: Runner, minute: string): boolean
 
 const CHILD_MS = 6 * 3_600_000
 
-// A child beat's run: cli.ts --once in its own process, the lines it could not send kept here for its next run, and its last line the reason when it fails.
-const runChild = async (name: string, ctx: Context, unsent: Unsent[]) => {
+// A child beat's run: cli.ts --once --relay in its own process, its lines sent here as any beat's, past the seat check and kept when a send fails.
+const runChild = async (name: string, ctx: Context) => {
   const ran = await ctx.run(
-    [process.execPath, join(import.meta.dir, "cli.ts"), "--once", name],
+    [process.execPath, join(import.meta.dir, "cli.ts"), "--once", name, "--relay"],
     CHILD_MS,
   )
-  const said = ran.out.trim().split("\n")
-  const kept = said.find((l) => l.startsWith(UNSENT))
-  if (kept) unsent.push(...(JSON.parse(kept.slice(UNSENT.length)) as Unsent[]))
-  if (ran.code !== 0) throw new Error(said.at(-1)!.replace(`ops-tick: ${name} `, ""))
+  const said = ran.out.split("\n")
+  const lines = said.find((l) => l.startsWith(CHILD_LINES))
+  if (lines)
+    for (const line of JSON.parse(lines.slice(CHILD_LINES.length)) as ChildLine[])
+      await ctx.send(line.to, line.text, line.again)
+  if (ran.code === 0) return
+  const why = said.findLast((l) => l.startsWith(`ops-tick: ${name} `))
+  throw new Error(
+    why?.slice(`ops-tick: ${name} `.length) ??
+      `the child exited ${ran.code} with no reason, as one stopped at its ${CHILD_MS / 3_600_000} hour limit does`,
+  )
+}
+
+// One beat run by hand, or for the job that started it (relay), which sends the lines this prints instead: the lines to print and the exit code, a throw named as any failure is.
+export const once = async (b: Beat, ctx: Context, relay = false) => {
+  const failed: string[] = []
+  const lines: ChildLine[] = []
+  const send: Context["send"] = async (to, text, again) => {
+    lines.push({ again, text, to })
+    return true
+  }
+  try {
+    await b.run(guard(relay ? { ...ctx, send } : ctx, failed))
+  } catch (err) {
+    failed.push(err instanceof Error ? err.message : String(err))
+  }
+  return {
+    code: failed.length ? 1 : 0,
+    said: [
+      ...(lines.length ? [`${CHILD_LINES}${JSON.stringify(lines)}`] : []),
+      `ops-tick: ${b.name} ${failed.length ? failed.join("; ").replace(/\s+/g, " ") : "ran"}`,
+    ],
+  }
 }
 
 // Starts every beat due this minute, and each daily beat whose minute passed unseen (missedOf), each on its own so a slow one holds no other, a child beat in a process of its own so its synchronous reads hold none either; a beat whose hold-until file stands is skipped this minute, not put off; a beat that throws or fails a send is kept by name until it next runs clean.
@@ -1652,7 +1682,7 @@ export function cycle(ctx: Context, state: Runner, beats: Beat[] = BEATS): Promi
     const guarded = guard(seated(ctx), failed, unsent)
     try {
       for (const line of state.unsent.get(b.name) ?? []) await guarded.send(line.to, line.text)
-      await (b.child ? runChild(b.name, guarded, unsent) : b.run(guarded))
+      await (b.child ? runChild(b.name, guarded) : b.run(guarded))
       if (failed.length) state.failures.set(b.name, failed.join("; "))
       else state.failures.delete(b.name)
     } catch (err) {
