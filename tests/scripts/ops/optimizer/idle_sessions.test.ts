@@ -670,6 +670,11 @@ describe("collect: live sessions with nothing to do", () => {
     ])
   })
 
+  test("a tester whose PASS is on an older head than the PR's newest stays", async () => {
+    const pushed = { ...open("tester"), head: "ccc3333999" }
+    expect(await checking("k1-tester", pushed)).toEqual([])
+  })
+
   test("a tester's FAIL at the head keeps it, and a later PASS there ends it", async () => {
     const fail = { at: "abc1234", gate: "tester" as const, pass: false }
     const failed = { ...open(), verdicts: [fail] }
