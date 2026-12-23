@@ -39,8 +39,10 @@ describe("the hosted dashboard writes only what a paired key signs", () => {
 
   // a browser can keep a key the Mac never approved or has revoked, so its reopened page must say why its first write went nowhere
   test("a key the Mac has not paired fails its first write in the Mac's own words, in the message's bubble and on the card", async () => {
-    const refusal = "This browser's key is not paired with this Mac"
-    expect(await Bun.file("api/hono/src/lib/relay/mac.ts").text()).toContain(`refuse("${refusal}")`)
+    const refusal = `This browser's key is not paired with this ${process.platform === "darwin" ? "Mac" : "computer"}`
+    expect(await Bun.file("api/hono/src/lib/relay/mac.ts").text()).toContain(
+      "refuse(`This browser's key is not paired with this ${COMPUTER}`)",
+    )
     const message = { attempts: 0, code: null, id: "m1", unreached: 0 }
     expect(onRefusal(message, { code: "FORBIDDEN", message: refusal }, "Alpha", 0)).toEqual({
       code: "FORBIDDEN",

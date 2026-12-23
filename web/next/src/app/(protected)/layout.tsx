@@ -88,31 +88,28 @@ export default async function Layout({ children }: { children: React.ReactNode }
 
   const shell = (
     // The dashboard has no use for organizations, so the sidebar carries its live status and its sessions (manager, workers, runners) instead of the org switcher.
-    <DashboardProvider allowed={reachesConsole(session.user, "owner")}>
-      <TabDot />
-      <SignInKept />
-      {/* the hosted build pushes Yard's channel counts down its socket rather than polling them (channelsEvery), so the dashboard holds the socket there as Yard's own shell does */}
-      {config.hosted && <YardLive />}
-      <SidebarShell
-        badge={badge}
-        mark={<DashboardMark />}
-        opensPreview
-        stats={<DashboardStats />}
-        header={<DashboardDispatchers rows={dispatcherSlotsOf(await readHealth())} />}
-        nav={<DashboardNav account={session.user.login ?? session.user.id} />}
-        footer={<DashboardFooter />}
-      >
-        <OwnerMenuProvider canAccessConsole={reachesConsole(session.user)} machine={machine}>
-          {children}
-        </OwnerMenuProvider>
-      </SidebarShell>
-    </DashboardProvider>
-  )
-  const named = (
     <ComputerProvider value={process.platform === "darwin" ? "Mac" : "computer"}>
-      {shell}
+      <DashboardProvider allowed={reachesConsole(session.user, "owner")}>
+        <TabDot />
+        <SignInKept />
+        {/* the hosted build pushes Yard's channel counts down its socket rather than polling them (channelsEvery), so the dashboard holds the socket there as Yard's own shell does */}
+        {config.hosted && <YardLive />}
+        <SidebarShell
+          badge={badge}
+          mark={<DashboardMark />}
+          opensPreview
+          stats={<DashboardStats />}
+          header={<DashboardDispatchers rows={dispatcherSlotsOf(await readHealth())} />}
+          nav={<DashboardNav account={session.user.login ?? session.user.id} />}
+          footer={<DashboardFooter />}
+        >
+          <OwnerMenuProvider canAccessConsole={reachesConsole(session.user)} machine={machine}>
+            {children}
+          </OwnerMenuProvider>
+        </SidebarShell>
+      </DashboardProvider>
     </ComputerProvider>
   )
   // the hosted build draws the dashboard only while the owner's Mac holds the relay
-  return config.hosted ? <RelayGate>{named}</RelayGate> : named
+  return config.hosted ? <RelayGate>{shell}</RelayGate> : shell
 }
