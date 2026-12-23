@@ -75,7 +75,7 @@ The owner's reply naming a card (`1 #i12`) or vote goes to ops-wa alone, never t
 So does a `yes` or `no` quoting a card's text or poll, on a card of one go row and one no-go row; a bare `yes` still reaches you as the owner's words.
 Each open draft, whatever its scope, goes to the owner's own chat once as two messages, a one-line intro naming it, where it goes and how to reply, then its words alone as written, so one long-press copies them; the sender refuses token shapes, and it leaves the waiting line ([ADR 0039](../../../../.agents/adr/0039-an-inbox-draft-reaches-the-owners-whatsapp.md)).
 The owner's reply quoting either message, `send` or the owner's own words, goes to ops-wa alone and posts the draft through `bun run ask whatsapp`, as the Inbox's Send does; a draft with files goes from the Inbox alone, and a draft its poster changed goes again, a reply to its old words posting nothing.
-A number alone or an id alone reaches you only while no card that went out waits on its choices and no setting question of ops-wa's waits (below), so read it as the owner's answer to your own question.
+A number alone or an id alone reaches you only while no card that went out waits on its choices and no setting question of ops-wa's waits (below): read a number as the owner's answer to your own question, and an id (`#i12`) as the owner naming that card, never as a yes to it: reply with what the card asks.
 
 ## The alert number
 

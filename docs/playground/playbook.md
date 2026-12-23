@@ -96,6 +96,7 @@ Each night at 3:00 am, ops-tick's nightly clean removes what no merge's cleanup 
 It keeps a worktree that another worktree or a scratch folder still links into, and names the first three links.
 A reviewer's or tester's clone left half removed, its folder there with no `.git`, goes to the trash too, unless a live session holds it.
 A merged or closed PR's worktree goes to the trash whatever it holds, and one whose merge or close `playground rm` cannot confirm goes there too under the owner's standing approval, each move restorable with `playground rm --restore`.
+Each photo, voice note, video and document WhatsApp brought goes to the trash 7 days after it came; a link, a folder and any file under another name stay.
 It spaces its deletes under `playground rm`'s limit of 3 a minute, so none is refused, and leaves what does not fit in a 10-minute wait for the next night.
 It then ends each script the factory left running after its worktree was removed, one whose parent process is gone, by its own process id, so no one ends it by hand in Activity Monitor; each one is named in the same log and outbox line.
 The same night it sweeps every other repo the factory works in: each checkout directly in the code root, or in `~/<org>` for an org `ext.links` guards.

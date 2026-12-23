@@ -2072,6 +2072,7 @@ const withMedia = (words: string | null = "merge the fix tonight") => {
       calls.download++
       return new TextEncoder().encode("made-up bytes")
     },
+    limitMs: 10_000,
     transcribe: async (path) => {
       calls.transcribe.push(path)
       return words ?? undefined
@@ -2158,6 +2159,19 @@ describe("photos and voice notes", () => {
       expect(h.logs.some((l) => l.includes("not kept: media gone"))).toBe(true)
     },
   )
+
+  test("a download that never ends is told as not saved, and the next message still reaches the dispatcher", async () => {
+    const h = withMedia()
+    h.media.download = () => new Promise(() => {})
+    h.media.limitMs = 20
+    h.fake.upsert([photo(h)])
+    h.fake.upsert([h.fake.message(jid(OWNER), "made-up next words")])
+    await h.settle()
+    expect(h.relayed).toHaveLength(2)
+    expect(h.relayed[0]).toContain("holds an image, which ops-wa could not save")
+    expect(h.relayed[1]).toContain("made-up next words")
+    expect(h.logs.some((l) => l.includes("not kept: took over 0.02 s"))).toBe(true)
+  })
 
   test("a stranger's photo is dropped and never downloaded", async () => {
     const h = withMedia()

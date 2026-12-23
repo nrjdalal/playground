@@ -51,7 +51,7 @@ import {
   reacted,
 } from "./escalate"
 import { HOUR, OWNER_WINDOW_MS, ownFolder, readOwn, SEND, typingMs, writeOwn } from "./habits"
-import { keep } from "./media"
+import { keep, within } from "./media"
 import {
   type Content,
   type Extra,
@@ -198,6 +198,8 @@ export type Media = {
   // <data>/wa/media
   dir: string
   download: (m: Incoming) => Promise<Uint8Array>
+  // the longest a download may take before its file is told as not saved
+  limitMs: number
   // a voice note's words, or undefined when it cannot be read on this Mac
   transcribe: (path: string) => Promise<string | undefined>
 }
@@ -644,7 +646,7 @@ async function saved(io: Io & Mode, m: Incoming, message: Record<string, unknown
       io.media.dir,
       at,
       part.mimetype,
-      await io.media.download(m),
+      await within(io.media.limitMs, io.media.download(m)),
       str(part.fileName),
     )
   } catch (error) {

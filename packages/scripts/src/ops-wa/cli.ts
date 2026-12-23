@@ -37,7 +37,7 @@ import { type Card, termsOf } from "./cards"
 import { runCheck } from "./escalate"
 import { holdsAuth, keepAlive, ownFolder, releaseLock, SOCKET, takeLock, writeOwn } from "./habits"
 import { life, type LinkSock, pairingCard, unguarded } from "./life"
-import { mediaDir, modelPath, stdoutRun, transcriber, within } from "./media"
+import { mediaDir, modelPath, stdoutRun, transcriber } from "./media"
 import { outboxDir } from "./outbound"
 import { ownerSteps } from "./owner-run"
 import { readPhoto } from "./photo"
@@ -293,7 +293,8 @@ const main = async () => {
     mark: send.mark,
     media: {
       dir: mediaDir(data),
-      download: (m) => within(300_000, downloadMediaMessage(m as WAMessage, "buffer", {})),
+      download: (m) => downloadMediaMessage(m as WAMessage, "buffer", {}),
+      limitMs: 300_000,
       transcribe: transcriber(
         modelPath(data),
         (command) => Bun.which(command) !== null,
