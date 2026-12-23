@@ -92,7 +92,7 @@ The steps to spawn and brief a session are in [SESSIONS.md](SESSIONS.md#spawn), 
 - Before a lead spawns a worker, it reads the machine's room from the live dashboard: `bun run --cwd <dashboard checkout> verify system`, which finds the dashboard's stack through portless.
   Room is held in code: `scripts/spawn.sh`, the one way a session starts another ([SPAWN.md](SPAWN.md#capacity-gate)), runs a capacity gate, whose gates SPAWN.md lists,
   and refuses with the gate and its reading (the room is the cores in use, not a count of slots), and refuses a name a live session already holds; ops-tick's tick beat tells the Builder one line, at most every 30 minutes, when load5 has stayed under 8 for 10 minutes and the load gate has room, naming that room.
-  A lead starts ready lanes on that line up to the room it names, and a lane waiting on a sibling PR starts stacked on it rather than waits.
+  A lead starts ready lanes on that line up to the room it names, unless a hold is on, and a lane waiting on a sibling PR starts stacked on it rather than waits.
   Its one bypass is the first dispatcher's ([SPAWN.md](SPAWN.md#capacity-gate)); past the gate otherwise only the owner starts a session, from his own terminal, whose sessions load no factory hook, or a PR changes the gate, and a priority task takes the room its lead frees by closing its lowest-priority worker (below).
   Spawn a new session only for a chore that needs its own context; a short job (a probe-sized check, a one-off script) runs as a background task in the session that wants it.
   Within them, spawn as many as its `system` line's room allows, and at "No room" spawn none and queue the task with that line as the reason.
