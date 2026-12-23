@@ -149,7 +149,7 @@ describe("a hold on a factory.repo PR (#4314)", () => {
     const { calls, run } = github()
     const path = heldFile()
     writeFileSync(path, "{")
-    expect(hold(run, of(112), WHY, { now: NOW, path })).rejects.toThrow("does not read")
+    await expect(hold(run, of(112), WHY, { now: NOW, path })).rejects.toThrow("does not read")
     expect(readFileSync(path, "utf8")).toBe("{")
     expect(calls).toEqual([])
   })
