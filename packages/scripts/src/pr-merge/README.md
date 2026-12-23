@@ -114,7 +114,14 @@ Only GitHub's 404 for that one variable means no shared hold: any other failed r
 After a lift from another machine the line stays in the setting machine's file, where the Dashboard and the unstick job still read it as held until `--lift` runs there too, and names its old reason if the PR is held anew elsewhere.
 A line written by hand holds on its own machine until it is removed there; `pr:hold <n> "<reason>"` shares it, keeping its reason.
 A PR held already keeps its first hold and reason, and the command ends with the lift for the PRs it newly held, so lifting a batch leaves a PR that was held before it.
-A hold never lapses.
+A PR's own hold never lapses.
+When only some PRs may merge, `bun run pr:hold --all-but <n> [<n> ...]` holds every other PR of `factory.repo` on every machine.
+It lasts 4 hours, or `--hours <h>`, and `bun run pr:hold --all-but --lift` ends it sooner.
+Its record is the repository variable `HOLD_ALL_BUT`: the end time and the numbers let through.
+It and a single PR's hold lift apart, so a named PR still waits on its own hold.
+A new record replaces a standing one.
+Only GitHub's 404 means no record.
+A failed read, or a value that does not read, holds every PR, the named ones too.
 One `"<owner>/<name>#*": "<reason>"` line holds every PR on that repo, such as one whose PRs merge only by hand on the owner's word, and never lapses.
 A key's repo matches in any case, as GitHub takes either, so `--repo Acme/Starter` still meets an `acme/starter#*` line.
 One `"*": "<reason>"` line holds every PR at once, as a ship's merge hold does, while a PR's own line keeps its own reason.

@@ -6,8 +6,11 @@ import { delimiter, join } from "node:path"
 import { heldOf, readHeld } from "../../../../../packages/scripts/src/pr-merge/held"
 import type { Run, RunResult } from "../../../../../packages/scripts/src/pr-merge/merge"
 import {
+  allButHold,
   hold,
+  holdAllBut,
   lift,
+  liftAllBut,
   sharedHold,
   type Target,
   targetsOf,
@@ -45,6 +48,11 @@ const github = (refuse: (joined: string) => boolean = () => false) => {
     const name = joined.match(/variables\/(\w+)/)?.[1] ?? ""
     if (args[2] === "POST") {
       vars.set(args[5]!.replace("name=", ""), args[7]!.replace("value=", ""))
+      return ok()
+    }
+    if (args[2] === "PATCH") {
+      if (!vars.has(name)) return NONE
+      vars.set(name, args[7]!.replace("value=", ""))
       return ok()
     }
     if (args[2] === "DELETE") return vars.delete(name) ? ok() : NONE
@@ -185,6 +193,68 @@ test("targetsOf reads a bare number as factory.repo's, once each, and refuses an
     expect(targetsOf(["112", word], REPO)).toBeNull()
 })
 
+describe("a hold on every factory.repo PR but the ones named", () => {
+  const UNTIL = NOW + 4 * 60 * 60_000
+  const END = new Date(UNTIL).toISOString()
+
+  test("a PR it does not name is held, with the time it ends, and one it names is let through", async () => {
+    const { run, vars } = github()
+    expect(await holdAllBut(run, REPO, [112, 114], UNTIL)).toMatchObject({ kind: "held" })
+    expect([...vars]).toEqual([["HOLD_ALL_BUT", `${END} 112 114`]])
+    expect(await allButHold(run, REPO, 113, NOW)).toContain(END)
+    for (const n of [112, 114]) expect(await allButHold(run, REPO, n, NOW)).toBeNull()
+  })
+
+  test("it lapses at the time in the record, with no call to lift it", async () => {
+    const { run, vars } = github()
+    await holdAllBut(run, REPO, [112], UNTIL)
+    expect(await allButHold(run, REPO, 113, UNTIL - 1)).not.toBeNull()
+    expect(await allButHold(run, REPO, 113, UNTIL)).toBeNull()
+    expect(vars.has("HOLD_ALL_BUT")).toBe(true)
+  })
+
+  test("a failed read holds every PR, a named one too, and so does a value that does not parse", async () => {
+    const failing = github((joined) => joined.includes("HOLD_ALL_BUT"))
+    expect(await allButHold(failing.run, REPO, 112, NOW)).toContain("HTTP 403")
+    for (const value of ["", "112", END, `soon 112`, `${END} all`, `${END} 112,113`]) {
+      const { run, vars } = github()
+      vars.set("HOLD_ALL_BUT", value)
+      expect(await allButHold(run, REPO, 112, NOW)).toContain("does not read")
+    }
+  })
+
+  test("a new one replaces the standing one", async () => {
+    const { run, vars } = github()
+    await holdAllBut(run, REPO, [112], UNTIL)
+    expect(await holdAllBut(run, REPO, [113], UNTIL + 1)).toMatchObject({ kind: "held" })
+    expect(vars.get("HOLD_ALL_BUT")).toEndWith(" 113")
+  })
+
+  test("its lift and one PR's lift leave each other as they were", async () => {
+    const { run, vars } = github()
+    const path = heldFile()
+    await hold(run, of(113), WHY, { now: NOW, path })
+    await holdAllBut(run, REPO, [113], UNTIL)
+    const file = fileAt(path)
+    expect(await lift(run, of(113), path)).toMatchObject({ kind: "lifted" })
+    expect(vars.has("HOLD_ALL_BUT")).toBe(true)
+    await hold(run, of(113), WHY, { now: NOW, path })
+    expect(await liftAllBut(run, REPO)).toMatchObject({ kind: "lifted" })
+    expect(vars.has("HOLD_PR_113")).toBe(true)
+    expect(fileAt(path)).toEqual(file)
+    expect(await liftAllBut(run, REPO)).toMatchObject({ kind: "none" })
+  })
+
+  test("a write or a lift GitHub refuses says it failed", async () => {
+    for (const part of ["-X PATCH", "-X POST"]) {
+      const { run } = github((joined) => joined.includes(part))
+      expect(await holdAllBut(run, REPO, [112], UNTIL)).toMatchObject({ kind: "failed" })
+    }
+    const { run } = github((joined) => joined.includes("-X DELETE"))
+    expect(await liftAllBut(run, REPO)).toMatchObject({ kind: "failed" })
+  })
+})
+
 describe("bun run pr:hold", () => {
   const CLI = join(import.meta.dir, "../../../../../packages/scripts/src/pr-merge/hold-cli.ts")
   // a gh of the test's own, first on PATH, so no call reaches GitHub: it keeps each variable as a file and refuses every write of PR 113
@@ -201,6 +271,7 @@ const file = import.meta.dir + "/" + name
 if (args[2] === "POST" && name === "HOLD_PR_113") fail("gh: Forbidden (HTTP 403)")
 if (args[2] === "POST") writeFileSync(file, args[7].slice(6))
 else if (!existsSync(file)) fail("gh: Not Found (HTTP 404)")
+else if (args[2] === "PATCH") writeFileSync(file, args[7].slice(6))
 else if (args[2] === "DELETE") unlinkSync(file)
 else console.log(readFileSync(file, "utf8"))
 `,
@@ -249,6 +320,42 @@ else console.log(readFileSync(file, "utf8"))
     expect(done).toMatchObject({ code: 1, err: expect.stringContaining("failed for 113") })
     expect(existsSync(join(bin, "HOLD_PR_115"))).toBe(true)
     expect(Object.keys(fileAt(path).held)).toEqual(["acme/factory#113", "acme/factory#115"])
+  })
+
+  test("--all-but holds for 4 hours, or --hours, and --all-but --lift lifts it alone", async () => {
+    const path = heldFile()
+    const record = join(bin, "HOLD_ALL_BUT")
+    for (const [args, hours] of [
+      [[], 4],
+      [["--hours", "1.5"], 1.5],
+    ] as const) {
+      const before = Date.now()
+      expect(await cli(path, "--all-but", "112", "114", ...args)).toMatchObject({
+        code: 0,
+        err: "",
+      })
+      const [until, ...but] = readFileSync(record, "utf8").split(" ")
+      expect(but).toEqual(["112", "114"])
+      expect(Date.parse(until!)).toBeGreaterThanOrEqual(before + hours * 3_600_000)
+      expect(Date.parse(until!)).toBeLessThanOrEqual(Date.now() + hours * 3_600_000)
+    }
+    expect(await cli(path, "--all-but", "--lift")).toMatchObject({ code: 0 })
+    expect(existsSync(record)).toBe(false)
+    for (const args of [
+      ["--all-but"],
+      ["--all-but", "acme/other#9"],
+      ["--all-but", "112", "a reason"],
+      ["--all-but", "112", "--hours", "0"],
+      ["--all-but", "112", "--hours", "soon"],
+      ["--all-but", "112", "--lift"],
+      ["112", WHY, "--hours", "1"],
+    ])
+      expect(await cli(path, ...args)).toMatchObject({
+        code: 1,
+        out: expect.stringContaining("Usage: bun run pr:hold"),
+      })
+    expect(existsSync(record)).toBe(false)
+    expect(fileAt(path)).toBeUndefined()
   })
 
   test("a missing reason, a blank one or a word that is no PR prints the usage and writes nothing", async () => {
