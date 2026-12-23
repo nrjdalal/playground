@@ -9,16 +9,18 @@ import { placing, root, script, spawn } from "./spawn-fake"
 setDefaultTimeout(40_000)
 
 const lead = ["column", "lead", OLD.planner, OLD.dispatcher, "w1:p2", "handoff.md"]
-const focus = (until: Date) => (home: string) =>
-  writeFileSync(
-    join(home, ".playground", "focus.json"),
-    JSON.stringify({
-      reason: "demo",
-      session: "owner-desk",
-      since: new Date(0).toISOString(),
-      until: until.toISOString(),
-    }),
-  )
+const focus =
+  (until: Date, session = "owner-desk") =>
+  (home: string) =>
+    writeFileSync(
+      join(home, ".playground", "focus.json"),
+      JSON.stringify({
+        reason: "demo",
+        session,
+        since: new Date(0).toISOString(),
+        until: until.toISOString(),
+      }),
+    )
 
 describe("focus holds every new session", () => {
   test("on, a start is refused, naming focus's session and its end", async () => {
@@ -36,6 +38,57 @@ describe("focus holds every new session", () => {
     expect(r.code).not.toBe(0)
     expect(r.err).toContain(
       `focus stands for owner-desk until ${until.toISOString()}, its reason "demo", so no new session starts`,
+    )
+  })
+
+  // #3821: focus set on a worker before its start held that start, so a lead lifted focus, started the worker and set focus again
+  test("on, the focused session itself starts", async () => {
+    const until = new Date(Date.now() + 3_600_000)
+    const r = await spawn(
+      ["worker", "worker-brave-otter", "b.md"],
+      [],
+      {},
+      script,
+      undefined,
+      focus(until, "worker-brave-otter"),
+    )
+    expect(r.err).not.toContain("focus stands for")
+    expect(r.code).toBe(0)
+  })
+
+  test("on, the focused session itself resumes", async () => {
+    const until = new Date(Date.now() + 3_600_000)
+    const name = "worker-brave-otter"
+    const r = await spawn(
+      ["resume", name, root, "a7e37f18-1fa1-4cb2-a26e-4ff414fd4b27"],
+      [],
+      {},
+      script,
+      { name, backend: "claude" },
+      focus(until, name),
+    )
+    expect(r.err).not.toContain("focus stands for")
+    expect(r.code).toBe(0)
+  })
+
+  test.each([
+    ["another worker", "worker-calm-heron"],
+    ["a name the focused one begins with", "worker-brave"],
+    ["a name that begins with the focused one", "worker-brave-otter-2"],
+  ])("on, %s is refused, and the refusal names who starts (#3821)", async (_, name) => {
+    const until = new Date(Date.now() + 3_600_000)
+    const r = await spawn(
+      ["worker", name, "b.md"],
+      [],
+      {},
+      script,
+      undefined,
+      focus(until, "worker-brave-otter"),
+    )
+    expect(r.code).not.toBe(0)
+    expect(placing(r)).toEqual([])
+    expect(r.err).toContain(
+      "so no new session starts until it ends but that session itself, its own reviewer and its tester",
     )
   })
 
