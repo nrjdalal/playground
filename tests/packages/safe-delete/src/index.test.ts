@@ -716,6 +716,19 @@ describe("the tripwire", () => {
     expect(existsSync(skill)).toBe(true)
   })
 
+  test("a skill snapshot under a symlink in orgs/'s own place is refused, and what the link leads to stays", () => {
+    const roots = machine()
+    const id = "0123456789abcdef"
+    const outside = join(roots.home, "outside")
+    const skill = file(join(outside, "home", id, "SKILL.md"))
+    symlinkSync(outside, join(roots.home, ".playground", "orgs"))
+    const path = join(roots.home, ".playground", "orgs", "home", id)
+    expect(
+      quarantine(path, { reason: "test", session: id, snapshot: true }, roots, { now: NOW }),
+    ).toMatchObject({ kind: "protected" })
+    expect(existsSync(skill)).toBe(true)
+  })
+
   test("a skill snapshot does not come back through a symlink in its set's place", () => {
     const roots = machine()
     const set = join(roots.home, ".playground", "orgs", "home")

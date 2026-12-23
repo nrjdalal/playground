@@ -112,7 +112,7 @@ Any other unmerged branch's head is tagged `archive/<branch>` on origin before a
 A branch never pushed stays too, with a local `archive/<branch>` tag alone, since a push would publish commits no one has reviewed, and is named once, the night that tag is made or re-pointed to the branch's head.
 A re-point that would drop an old head, one no ancestor of the new head, first keeps it at a tag of its own, `archive/<branch>-<old7>` (its first 7 characters), so `git branch <name> archive/<branch>-<old7>` brings it back; when that tag cannot be made, the old tag stays as it is and the log names why.
 Last, it lists each machine's unused space with its size, and removes only what Ops or a dispatcher approves on that night's list: model weights no model folder in `~/models` names, Docker images no container uses by any of their tags and unused for 7 days, model-test worktrees in `~/models/kit/runs/` a day after their row ended, and ship rehearsal folders in a scratchpad.
-It counts another machine's skill snapshots by the rule above and removes none there.
+It counts the skill snapshots the rule above would still remove, on this machine and each other one, and removes none of them itself.
 It reads each other machine `PLAYGROUND_PEERS` names in the Dashboard's `.env` the same way, over one fixed ssh that only reads.
 An item under 100 MB joins one small leftovers total, and an item the machine record holds is marked recorded.
 A model stored as shards, the files in one folder that share a stem and end `-NNNNN-of-NNNNN.gguf` or `.safetensors`, is one item at its shards' total, and its Remove checks every shard before it deletes any.

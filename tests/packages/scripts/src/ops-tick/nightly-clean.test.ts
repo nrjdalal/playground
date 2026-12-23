@@ -8,6 +8,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   symlinkSync,
   truncateSync,
   utimesSync,
@@ -2553,6 +2554,35 @@ test("a skill snapshot a session starts on while the clean waits stays", async (
   await night.run()
   expect(old.map((path) => existsSync(path))).toEqual([true, false])
   expect(night.log()).toContain("snapshots: trashed 4, 0 left for the next run")
+})
+
+test("a marketplace that stops reading while the clean waits keeps the rest", async () => {
+  const { marketplace, night, old, snap } = snapshotNight()
+  for (let i = 0; i < 3; i++) snap(i.toString(16).padStart(16, "0"), 60)
+  const { sleep } = night.deps
+  night.deps.sleep = async (ms) => {
+    writeFileSync(marketplace, "{")
+    await sleep(ms)
+  }
+  await night.run()
+  expect(old.map((path) => existsSync(path))).toEqual([true, true])
+  expect(night.log()).toContain(
+    "snapshots: trashed 3, the rest kept: ps or the marketplace unreadable",
+  )
+})
+
+test("a skill snapshot the move refuses is tried and named once, and the others still go", async () => {
+  const { night, old, snap } = snapshotNight()
+  for (let i = 0; i < 3; i++) snap(i.toString(16).padStart(16, "0"), 60)
+  const refused = snap("ffffffffffffffff", 90)
+  const { atime, mtime } = statSync(refused)
+  writeFileSync(join(refused, "cache.bin"), "")
+  truncateSync(join(refused, "cache.bin"), 2 * 1024 ** 3 + 1)
+  utimesSync(refused, atime, mtime)
+  const line = await night.run()
+  expect(existsSync(refused)).toBe(true)
+  expect(old.map((path) => existsSync(path))).toEqual([false, false])
+  expect(line.split(`snapshot ${refused} kept: `)).toHaveLength(2)
 })
 
 test("a marketplace the night cannot read keeps every skill snapshot", async () => {
