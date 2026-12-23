@@ -22,6 +22,21 @@ The rule has **no opt-out**, so no pin survives an install, whatever reason is r
 
 Enforcement is only partial by design. Specs the rule cannot convert are reported and the script still exits 0, so a compound range such as `>=4.4.3 <5` survives an install with nothing but a line of `postinstall` output. Failing the install instead would block work for a range that may be perfectly deliberate, so the auto-convertible half is enforced and the rest is advisory.
 
+## A new version waits one day
+
+`bunfig.toml`'s `minimumReleaseAge` (86,400 seconds) has an install resolve only versions published at least one day ago, since a bad version is often found and pulled within hours ([Bun's docs](https://bun.com/docs/runtime/bunfig#install-minimumreleaseage)).
+A range that an older version also meets takes the older one, and a range that only a younger one meets stops the install with `blocked by minimum-release-age`.
+A version already in `bun.lock` installs whatever its age, plain and with `--frozen-lockfile`.
+`@types/bun` and `bun-types` stay in `minimumReleaseAgeExcludes`, since they follow the Bun version `packageManager` pins.
+
+To let an urgent fix in before its day is up:
+
+1. Add it to `minimumReleaseAgeExcludes` as `<package>@<version>`, so every other version still waits.
+   Add one entry for each per-platform package it lists in its `optionalDependencies`, at the version it names there: with one missing, the install still exits 0 and drops that package from `bun.lock`, and a glob matches none.
+2. Run `bun install`, then check that `bun.lock` holds the fix and each of its per-platform packages.
+3. Once the version is a day old, the session that added the entries takes them out in a follow-up of its own.
+   `bun.lock` keeps the version.
+
 ## Pinned actions and installers
 
 What the factory fetches from outside the lockfile runs at one known version, and `tests/github/workflows/pins.test.ts` holds each pin:

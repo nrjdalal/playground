@@ -29,7 +29,7 @@ When asked to update all packages to their latest versions, bump every range at 
 bun update --latest --recursive
 ```
 
-`--recursive` reaches the root `catalog` and every workspace, and `--latest` ignores their ranges, so it crosses majors: read each major's release notes before you accept it. The catalog entries keep their caret ([Catalog ranges](../../../docs/dependencies.md#catalog-ranges)). A version published minutes ago can fail to resolve (`No version matching`) while the registry's metadata catches up; run it again a few minutes later. Done when `package.json` and `bun.lock` hold the new versions; then run steps 1 to 4, where step 2's proof gates the whole update.
+`--recursive` reaches the root `catalog` and every workspace, and `--latest` ignores their ranges, so it crosses majors: read each major's release notes before you accept it. The catalog entries keep their caret ([Catalog ranges](../../../docs/dependencies.md#catalog-ranges)). It takes the newest version that is at least one day old ([A new version waits one day](../../../docs/dependencies.md#a-new-version-waits-one-day)). Done when `package.json` and `bun.lock` hold the new versions; then run steps 1 to 4, where step 2's proof gates the whole update.
 
 ## 1. Run
 
@@ -54,6 +54,11 @@ Fix each advisory on the highest rung that lifts the whole tree; drop a rung onl
 4. **Ignore** (only when an override would cross a breaking range under its parents): add `--ignore <GHSA id>` to the four gates that `docs/dependencies.md`'s Ignored advisories names.
 
 `bun audit fix` applies the first two rungs mechanically when a patched version exists within the ranges parents allow; `--dry-run` previews and `--latest` also crosses majors, so review what it picks before accepting. Read the advisory's affected ranges before reaching for a lower rung: the audit header lists every installed version of the package, not only the vulnerable ones. Follow with `bun dedupe` to collapse duplicate versions the tree accumulated.
+
+A fix younger than one day fails to resolve (`blocked by minimum-release-age`).
+Let it in: add `<package>@<version>` to `minimumReleaseAgeExcludes` in `bunfig.toml`, with one entry for each per-platform package it ships, then install.
+The session that added the entries takes them out in its own follow-up once the version is a day old.
+Done when `bun.lock` holds the fix and each of its per-platform packages ([why](../../../docs/dependencies.md#a-new-version-waits-one-day)).
 
 Then `bun i` and prove nothing broke. If a consumer's type vanished after a TypeScript bump, it may be a declaration error tsdown wrote as `any` (TS 7.1+), from a package that references another's types without listing it, so grep each workspace package's `dist/**/*.d.mts` for `: any` and diff it against the base branch's build before blaming the consumer. Done when `bun run check-types && bun run build` pass and `bun audit --audit-level moderate` reports no advisory but the ignored ones.
 
