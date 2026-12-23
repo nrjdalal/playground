@@ -17,6 +17,7 @@ import {
   type Browser,
   clearLeftProfiles,
   CODE_WAIT_MS,
+  endSetup,
   openPrivate,
   profileUrl,
   startSetup,
@@ -592,6 +593,9 @@ describe("the sign-in's browser window", () => {
       const next = await startSetup({ email: EMAIL }, { ...fakes, data: fresh() })
       if (!next.ok) throw new Error(next.message)
     },
+    "its dialog closes": async (id: string) => {
+      expect(endSetup(id)).toBe(true)
+    },
     "its code is taken": async (id: string, data: string) => {
       const answer = await submitCode(id, "made-up-code", who, { ...fakes, data })
       expect(answer.ok).toBe(true)
@@ -618,6 +622,28 @@ describe("the sign-in's browser window", () => {
         expect(await soon(() => !runs(first) && !runs(second))).toBe(true)
         expect(await soon(() => !existsSync(profile))).toBe(true)
       })
+
+  test("a close ends only the sign-in it names, and a second close ends nothing", async () => {
+    const first = await startSetup({ email: EMAIL }, { ...fakes, data: fresh() })
+    if (!first.ok) throw new Error(first.message)
+    const second = await startSetup({ email: EMAIL }, { ...systems.Mac, data: fresh() })
+    if (!second.ok) throw new Error(second.message)
+    expect(endSetup(first.id)).toBe(false)
+    expect(await openPrivate(second.id, systems.Mac)).toMatchObject({ ok: true })
+    expect(endSetup(second.id)).toBe(true)
+    expect(endSetup(second.id)).toBe(false)
+    expect(await openPrivate(second.id, systems.Mac)).toMatchObject({ status: 404 })
+  })
+
+  test("a close while the code is checked answers the check at once and keeps no account", async () => {
+    const data = fresh()
+    const started = await startSetup({ email: EMAIL }, { ...fakes, data })
+    if (!started.ok) throw new Error(started.message)
+    const checked = submitCode(started.id, "made-up-code", who, { ...fakes, data })
+    expect(endSetup(started.id)).toBe(true)
+    expect(await checked).toMatchObject({ ok: false })
+    expect(logged()).not.toContain(tokenFor("made-up-code"))
+  })
 
   test("a start removes the profile of a sign-in whose API and browser are both gone, and leaves every other folder", async () => {
     const tmp = join(bin, "left")
