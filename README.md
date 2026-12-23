@@ -6,11 +6,12 @@
 
 Run a team of Claude agents.
 
-Playground runs the Claude Code sessions on your Mac as a team, with a Dashboard to watch and steer it.
+Playground runs the Claude Code sessions on your computer as a team, with a Dashboard to watch and steer it.
 You talk to one session, the dispatcher. It hands each ask to the managers and workers that own it, and each worker builds in a git worktree of its own.
 The Dashboard shows what every session is doing, what waits on you, and what they made.
 
-Playground runs on your Mac only. It reads every session's transcript, so it never goes on a server.
+Playground runs on your own computer, a Mac, or Linux on arm64. It is not yet checked on Linux x64.
+It reads every session's transcript, so it never goes on a server.
 
 Built on top of [ZeroStarter](https://zerostarter.dev).
 
@@ -25,16 +26,16 @@ Built on top of [ZeroStarter](https://zerostarter.dev).
 curl -fsSL https://raw.githubusercontent.com/nrjdalal/playground/main/install.sh | bash
 ```
 
-`install.sh` installs every tool Playground needs that is missing (`bun`, `claude`, `docker`, `gh`, `git`, `node`, `python3`, `uv` and herdr, the terminal your sessions run in), signs Claude Code and GitHub in when it runs in a terminal, clones Playground into `~/playground`, builds it, links the `playground` command into `~/.bun/bin`, and starts it once every required tool is there. It prints a **Left for you** list of anything it could not do. A second run changes nothing.
+`install.sh` installs every tool Playground needs that is missing (`bun`, `claude`, `docker`, `gh`, `git`, `node`, `python3`, `uv` and herdr, the terminal your sessions run in), signs Claude Code and GitHub in when it runs in a terminal, clones Playground into `~/playground`, builds it, links the `playground` command into `~/.bun/bin`, and starts it once every required tool is there. On Linux it installs `bun`, `claude`, herdr and `uv`, and lists the rest with each one's fix. It prints a **Left for you** list of anything it could not do. A second run changes nothing.
 
-You need a Mac, a Claude account and a GitHub account.
+You need a Mac (or Linux on arm64), a Claude account and a GitHub account.
 
 ## Get started
 
 1. Install starts Playground and opens the Dashboard; the first start takes a few minutes. After that, `playground` in a new terminal starts whatever is down and opens it.
-2. On a first run, the Dashboard's chat checks this Mac: each missing thing the app can set up has a button that does it, the database's **Start a local container** among them. Once nothing is missing, click **Continue**. You are now this Mac's owner, signed in with no password, and later starts skip the checks.
+2. On a first run, the Dashboard's chat checks this machine: each missing thing the app can set up has a button that does it, the database's **Start a local container** among them. Once nothing is missing, click **Continue**. You are now this machine's owner, signed in with no password, and later starts skip the checks.
 
-   > **Warning**: the local database listens on loopback alone (127.0.0.1), with the user and database `postgres` and a random password, so only this Mac can reach it.
+   > **Warning**: the local database listens on loopback alone (127.0.0.1), with the user and database `postgres` and a random password, so only this machine can reach it.
 
 3. The same chat then lists the steps left, each ticked once done: GitHub, **Set up settings** (your settings in a private repo under your GitHub login), **Harness** (Claude Code or Codex for Alpha), a Claude account when the pick is Claude Code, and **Start Alpha**.
 
@@ -50,9 +51,9 @@ When something does not start, run `playground doctor`, or see [Troubleshooting]
 - **Threads**: keep a conversation with your dispatcher to one topic; pin, rename or archive it.
 - **Inbox**: answer the decisions and drafts your sessions post, see the pages and pictures they attach, and read their updates.
 - **Agents**: each session's light at a glance: blue while it works, orange while it waits on something, red when it needs you, green once its work has merged. Each has a view of its own, whose Pages tab holds the pages it made.
-- **Sessions**: every session this Mac has stored, with its transcript, after the session has ended too.
+- **Sessions**: every session this machine has stored, with its transcript, after the session has ended too.
 - **Changelog**: every merged change, in plain words.
-- **System**: what every agent is doing, what is queued, what needs you, and this Mac's memory, load and disk.
+- **System**: what every agent is doing, what is queued, what needs you, and this machine's memory, load and disk.
 - **The team**: managers route and plan the work, workers build it, and a reviewer scores each PR until it reaches 5/5.
 - **Skills**: every session gets Playground's skills, and an org adds its own in an extension.
 - **Settings and extensions**: your own values, rules and skills in one place, in your private repo, synced each night once you turn that job on ([Export, import and backup](web/next/content/docs/backup.mdx)).
@@ -99,7 +100,7 @@ bun install
 bun run dev
 ```
 
-This serves named `.localhost` dev URLs through portless (`bunx portless list` shows them). `PORTLESS=0 bun run dev` uses fixed ports instead (web `:3000`, api `:4000`). `install.sh` sets portless's proxy up once with your Mac's password, and until then `bun run dev` runs it on `:1355`, which needs none (Settings' **Set up the web address** moves it to 443); by hand, from a terminal in the checkout: `sudo node_modules/.bin/portless service install`, then `node_modules/.bin/portless trust`.
+This serves named `.localhost` dev URLs through portless (`bunx portless list` shows them). `PORTLESS=0 bun run dev` uses fixed ports instead (web `:3000`, api `:4000`). On a Mac, `install.sh` sets portless's proxy up once with your password, and until then `bun run dev` runs it on `:1355`, which needs none (Settings' **Set up the web address** moves it to 443); by hand, from a terminal in the checkout: `sudo node_modules/.bin/portless service install`, then `node_modules/.bin/portless trust`.
 
 A checkout with no `.env` gets one from `.env.example` on its first `bun run dev`, with `BETTER_AUTH_SECRET` generated. A stack in a worktree under `.claude/worktrees/`, a factory session or a test run reads made-up sessions and shows a **Test data** badge.
 
@@ -111,7 +112,7 @@ Both run on `pull_request`, never `pull_request_target`, with a read-only token,
 `clock-ahead.yml` runs those clock-ahead jobs alone once a day on `canary`.
 `auto-review-label.yml` takes a pull request's `Review • 5/5` label off on every push, unless a verdict from the repo's owner or a collaborator already names the new head, and keeps every lower score; it runs on `pull_request` too, so a fork's pull request keeps its label, its token being read-only.
 
-Playground registers no self-hosted runner, since a fork's pull request could then run its code on that machine. `runnerProblems` (`packages/scripts/src/workflow-runners.ts`) holds every workflow to hosted images, and its test fails on a self-hosted one.
+Playground registers no self-hosted runner, since a fork's pull request could then run its code on that machine. `runnerProblems` (`packages/scripts/src/workflow-runners.ts`) holds every workflow to hosted images and accepts only the triggers it lists, none of which gives an outsider's act this repo's secrets, and its test fails on a workflow that breaks either.
 
 ## Maintaining
 

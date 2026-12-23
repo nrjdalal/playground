@@ -2,6 +2,7 @@
 import { dataDir } from "../../../env/src/data-dir"
 import { ownerSettings } from "../../../settings/src/owner"
 import { readPolicy } from "../../../settings/src/rendered"
+import { GH_LONG_MS, ghCall } from "../gh-read"
 import { renderNotes, type NoteCommit } from "./notes"
 
 type Compared = {
@@ -15,9 +16,9 @@ type Compared = {
 }
 
 const gh = (...args: string[]): string => {
-  const run = Bun.spawnSync(["gh", ...args], { stderr: "pipe", stdout: "pipe" })
-  if (run.exitCode !== 0) {
-    console.error(`release:notes: gh ${args.join(" ")} failed: ${run.stderr.toString().trim()}`)
+  const run = ghCall(args, { timeoutMs: GH_LONG_MS })
+  if (run.code !== 0) {
+    console.error(`release:notes: gh ${args.join(" ")} failed: ${run.stderr.trim()}`)
     process.exit(1)
   }
   return run.stdout.toString()

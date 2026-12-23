@@ -50,7 +50,8 @@ function stub(
           state: merged ? "MERGED" : "OPEN",
         }),
       )
-    if (line.startsWith("pr view 3") && line.includes("--json body")) return ok("Fix the export.")
+    if (line.startsWith("pr view 3") && line.includes("body,title"))
+      return ok(JSON.stringify({ body: "Fix the export.", title: "fix: the export" }))
     if (line.startsWith("pr view 3"))
       return ok(
         JSON.stringify({

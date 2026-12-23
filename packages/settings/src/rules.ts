@@ -19,7 +19,8 @@ export const ruleSettings = defineSettings({
   },
   "context.window": {
     default: 400_000,
-    description: "The context window, in tokens, every session compacts itself in.",
+    description:
+      "The context window, in tokens, a session compacts itself in by default; a start with --autocompact gives it its own.",
     schema: z.number().int().positive(),
   },
   "github.pollMinutes": {

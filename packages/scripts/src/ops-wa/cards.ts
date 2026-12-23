@@ -8,6 +8,7 @@ import {
 import { roleOfName } from "@packages/config/kinds"
 import { hideSecrets } from "@packages/settings"
 
+import { mergedBy } from "../pr-merge/preview"
 import { type Kind, type PublicList, patterns, type Repos } from "../trace-count/kinds"
 
 // An open Inbox item as `ask open --json` prints it, the fields a card on WhatsApp reads.
@@ -19,6 +20,8 @@ export type Card = {
     dismissedAt?: string
     snoozedUntil?: string
   } | null
+  // when it was posted, which updatedAt equals until its poster changes it
+  createdAt?: string
   from: string
   id: string
   kind: "decision" | "draft" | "update"
@@ -245,6 +248,49 @@ export const yesNoOf = (text: string, rows: Sent["rows"]): number | undefined =>
   const word = /^(yes|no)[.!]?$/i.exec(text.trim())?.[1]?.toLowerCase()
   if (!word || rows.length !== 2 || rows.filter((row) => row.go).length !== 1) return undefined
   return rows.findIndex((row) => row.go === (word === "yes"))
+}
+
+// Pure: the pull request a typed `<number> lgtm` names, the line's only words; undefined for any other words.
+export const lgtmOf = (text: string): number | undefined => {
+  const number = /^#?([1-9]\d{0,8})\s+lgtm[.!]?$/i.exec(text.trim())?.[1]
+  return number ? Number(number) : undefined
+}
+
+// Pure: the row a typed lgtm approves: the one for that pull request alone, on the one open preview card that names its number, a card whose every go row reads `Merge #<n> as shown` (pr-merge's README, The preview card). Another card with the number, on any repo, makes it a guess, so it gives none, as a card from another session than the dispatcher or outside the factory's scope does.
+export function lgtmRow(
+  open: Card[],
+  n: number,
+): { card: Card; repo: string; row: number; rows: Sent["rows"] } | undefined {
+  const named = open.flatMap((card) => {
+    if (card.kind !== "decision") return []
+    const rows = choicesOf(card.preview as ChoicePreview)?.rows ?? []
+    const merges = rows.filter((row) => row.go).map((row) => mergedBy(row.label.trim()))
+    if (merges.length === 0 || merges.some((numbers) => numbers.length === 0)) return []
+    const links = (card.preview.text ?? "").matchAll(
+      /https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/gi,
+    )
+    const repos = new Set(
+      [...links].filter((link) => Number(link[2]) === n).map((link) => link[1]!.toLowerCase()),
+    )
+    if (repos.size === 0 && !merges.some((numbers) => numbers.includes(n))) return []
+    const alone = merges.flatMap((numbers, i) =>
+      numbers.length === 1 && numbers[0] === n ? [i] : [],
+    )
+    return [{ alone, card, repos: [...repos], rows }]
+  })
+  const [hit] = named
+  if (!hit || named.length > 1 || hit.repos.length !== 1 || hit.alone.length !== 1) return undefined
+  const { card, rows } = hit
+  if (roleOfName(card.from) !== "dispatcher" || !factoryAsk(card)) return undefined
+  return { card, repo: hit.repos[0]!, row: hit.alone[0]!, rows }
+}
+
+// Pure: the line a typed lgtm gets back, naming what it approved, the repo redacted; a card changed since its post says that its yes does not count for the merge, since WhatsApp does not say which version was read.
+export const lgtmLine = (card: Card, repo: string, n: number, terms: Terms | undefined): string => {
+  const pr = terms ? redact(`${repo}#${n}`, terms) : `#${n}`
+  return card.updatedAt === card.createdAt
+    ? `approved ${pr} on ${tag(card.ref)}.`
+    : `your yes to ${pr} is recorded on ${tag(card.ref)}, but that card changed after it was posted, so the merge does not count it: the card must be posted again.`
 }
 
 // The lines a reply gets back when it answers nothing, and when it answers.
