@@ -307,6 +307,7 @@ export async function modelEval(options: EvalOptions, deps: EvalDeps): Promise<E
         endpoint,
         hfHome: engine.hfHome!,
         repo: engine.repo,
+        revision: engine.revision,
         root: options.root,
         runDir,
         setDir: sets.speed!.path,

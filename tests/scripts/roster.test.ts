@@ -752,6 +752,18 @@ describe("set", () => {
     expect(ok.code).toBe(0)
   })
 
+  // issue 4345: a new branch beside an old pr is how a finished-looking row ends a working worker
+  test("set branch= on a row holding a pr says the row still holds it, unless the call sets pr or keeps the branch", async () => {
+    const warned = await run(configWith([WITH_PR]), ["set", "worker-greed", "branch=pg-2-y"])
+    expect(warned.code).toBe(0)
+    expect(warned.err).toContain("still holds pr https://github.com/acme/app/pull/1")
+    for (const args of [["branch=pg-1-x"], ["branch=pg-2-y", "pr="], ["branch=pg-2-y", "pr=2"]]) {
+      const quiet = await run(configWith([WITH_PR]), ["set", "worker-greed", ...args])
+      expect(quiet.code).toBe(0)
+      expect(quiet.err).not.toContain("still holds pr")
+    }
+  })
+
   test("any other pr value is refused, naming the URL form, and the roster is left as it was", async () => {
     const config = configWith([WITH_PR])
     for (const args of [
