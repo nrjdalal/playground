@@ -77,16 +77,25 @@ describe("the home on the tunnel's address", () => {
     })
   })
 
-  test("never asks for the checks, which the API refuses there", async () => {
-    const view = await Bun.file(
-      new URL(
-        "../../../../../../web/next/src/components/dashboard/dashboard-view.tsx",
-        import.meta.url,
+  // First run asks for them only until the API answers its sign-in with a link alone, as it does while a tunnel is set
+  test("no page asks for the checks there, which the API refuses", async () => {
+    const src = join(import.meta.dir, "../../../../../../web/next/src")
+    const files = [...new Bun.Glob("**/*.tsx").scanSync(src)].toSorted()
+    const sources = await Promise.all(files.map((file) => Bun.file(join(src, file)).text()))
+    const reads = files.flatMap((file, i) =>
+      [...sources[i]!.matchAll(/useQuery\(\{[^}]*queryFn: read(?:Live)?Checks\b[^}]*\}\)/g)].map(
+        ([read]) => ({
+          file,
+          off: read.match(/enabled:.*(!config\.tunnel|refused !== LINK_ONLY)/)?.[1],
+        }),
       ),
-    ).text()
-    expect(view).toContain(
-      "enabled: allowed && !selected && !config.tunnel,\n    queryFn: readChecks,",
     )
+    expect(reads).toEqual([
+      { file: "components/dashboard/dashboard-view.tsx", off: "!config.tunnel" },
+      { file: "components/first-run/first-run.tsx", off: "refused !== LINK_ONLY" },
+      { file: "components/settings/mac-checks.tsx", off: "!config.tunnel" },
+      { file: "components/settings/templates.tsx", off: "!config.tunnel" },
+    ])
   })
 })
 
