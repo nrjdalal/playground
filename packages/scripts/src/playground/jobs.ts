@@ -94,6 +94,11 @@ export type Install =
   | { agents: string; launchctl: Run; uid: number }
   | { loginctl: Run; systemctl: Run; uid: number; units: string }
 
+// The launchd label of a job, or of a tick job's old own job, which a render takes off wherever it is installed; a tick job is always off here, since its beat runs inside ops-tick.
+const labelOf = (job: Record<string, unknown>) =>
+  job.launchd ?? (typeof job.tick === "string" ? `com.playground.${String(job.name)}` : undefined)
+const off = (job: Record<string, unknown>) => job.disabled === true || typeof job.tick === "string"
+
 // Each enabled launchd job launchd has not loaded gets its rendered plist in install's folder when none is there, and is bootstrapped, so a refused bootstrap is tried again on the next pass; each turned-off one has its plist there, if any, moved to the trash through the jobs-installed carve-out, then is booted out while launchd holds it, so a refused bootout is tried again too. A plist already there stays as it stands, since its PATH line differs with each shell the runner starts from and a rewrite would restart the job. A label that is not Playground's own (PLAYGROUND_AGENT) is left alone, so no other app's agent is loaded or stopped.
 const installAgents = async (
   install: Extract<Install, { launchctl: Run }>,
@@ -106,12 +111,12 @@ const installAgents = async (
   let code = 0
   const domain = `gui/${install.uid}`
   for (const job of jobs) {
-    const label = job.launchd
+    const label = labelOf(job)
     if (typeof label !== "string" || !PLAYGROUND_AGENT.test(`${label}.plist`)) continue
     const path = join(install.agents, `${label}.plist`)
     const text = plists.get(label)
     const on = Boolean(text) && job.disabled !== true
-    if (!on && job.disabled !== true) continue
+    if (!on && !off(job)) continue
     const loaded = (await install.launchctl(["print", `${domain}/${label}`])).code === 0
     if (on && !loaded) {
       if (!existsSync(path)) writeIfChanged(path, text!)
@@ -180,13 +185,13 @@ const installUnits = async (
     )
   }
   for (const job of jobs) {
-    const label = job.launchd
+    const label = labelOf(job)
     if (typeof label !== "string" || !PLAYGROUND_UNIT.test(`${label}.service`)) continue
     const unit = `${label}.service`
     const path = join(install.units, unit)
     const text = units.get(label)
     const on = Boolean(text) && job.disabled !== true
-    if (!on && job.disabled !== true) continue
+    if (!on && !off(job)) continue
     const active = (await install.systemctl(["is-active", "--quiet", unit])).code === 0
     if (on && !active) {
       if (!existsSync(path)) writeIfChanged(path, text!)

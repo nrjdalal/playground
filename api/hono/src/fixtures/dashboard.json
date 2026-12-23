@@ -5011,7 +5011,7 @@
         "id": "WA-FX-09",
         "kind": "edit",
         "of": "WA-FX-08",
-        "text": "*status*\nmerged: PR #102 lint cache\nin review: PR #103 docs links, 4 of 5\nnext: PR #104 search, eta _9:30 pm_\n2 in the Inbox: set a guard key, a Vercel key"
+        "text": "*status*\nmerged: PR #102 lint cache\nin review: PR #103 docs links, 4 of 5\nnext: PR #104 search, eta _9:30 pm_\n2 in the Inbox: #i12 set a guard key, #i15 a Vercel key"
       },
       {
         "at": "2026-01-01T11:20:00.000Z",

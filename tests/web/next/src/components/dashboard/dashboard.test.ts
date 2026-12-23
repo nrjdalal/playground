@@ -4,6 +4,7 @@ import {
   sessionsKeyOf,
   sessionsOf,
 } from "../../../../../../web/next/src/components/dashboard/dashboard"
+import { agentLabel } from "../../../../../../web/next/src/lib/agent-label"
 
 type Worker = NonNullable<Parameters<typeof sessionsOf>[0]>[number]
 const worker = (name: string, sessionId: string, rest: Partial<Worker> = {}): Worker =>
@@ -20,12 +21,18 @@ const worker = (name: string, sessionId: string, rest: Partial<Worker> = {}): Wo
 const board = [worker("dispatcher", "s-1", { role: "dispatcher" }), worker("pg-1244-worker", "s-2")]
 
 describe("sessionsOf", () => {
-  test("an @Name reaches its session's view by its raw name or its label, in any case", () => {
+  test("mentions holds each session's view by its raw name and its label, in lower case", () => {
     const { mentions } = sessionsOf(board, "dispatcher")
-    expect(mentions?.("pg-1244-worker")).toBe("/dashboard?worker=s-2")
-    expect(mentions?.("PG-1244-Worker")).toBe("/dashboard?worker=s-2")
-    expect(mentions?.("Dispatcher")).toBe("/dashboard?worker=s-1")
-    expect(mentions?.("nobody")).toBeNull()
+    expect(mentions?.["pg-1244-worker"]).toBe("/dashboard?worker=s-2")
+    expect(mentions?.[agentLabel("pg-1244-worker").toLowerCase()]).toBe("/dashboard?worker=s-2")
+    expect(mentions?.dispatcher).toBe("/dashboard?worker=s-1")
+    expect(mentions?.nobody).toBeUndefined()
+  })
+
+  test("a raw name wins over another session's label", () => {
+    const label = agentLabel("pg-1244-worker")
+    const { mentions } = sessionsOf([worker(label, "s-2"), worker("pg-1244-worker", "s-3")], null)
+    expect(mentions?.[label.toLowerCase()]).toBe("/dashboard?worker=s-2")
   })
 
   test("before the socket's first board there are no sessions and no mentions", () => {

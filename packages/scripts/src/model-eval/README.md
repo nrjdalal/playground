@@ -73,6 +73,7 @@ The box needs the pinned vLLM image (`engine.image`) pulled (serve pulls it), ll
 - **Sampler**: every 1 s during a run, load1, MemAvailable, the engine's running and waiting, and the GPU's clock, temperature and clocks event reasons.
 - **Throw-out**: a failed or timed-out request, a figure the bench result lacks, more running than the run's own concurrency (a foreign request), load1 over `throwOut.loadBench` + `throwOut.loadOver` for `throwOut.loadSeconds` samples in a row (skipped while `loadBench` is null), a clocks event reason inside `throwOut.throttleMask` (an unreadable one counts as every reason), or a failed post-run gate.
 - **Retries**: a thrown-out run reruns; a cell thrown out more than `retries` times is flagged `unstable` and has no figures, and a row with more than `noisyAbove` throw-outs is flagged `noisy`.
+- **Tokenizer**: when llama-benchy cannot load the model's tokenizer it prints that it fell back to gpt2 and exits 0: that cell then fails with no rerun and has no figures, the row is flagged `no tokenizer` for it, and the run says which tokenizer did not load.
 
 ## The suites
 
