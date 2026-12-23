@@ -370,6 +370,30 @@ function apply(entry: Agent, pairs: [string, string][], factoryRepo: string): vo
   }
 }
 
+// A worker's eta moves its queued PR's etaMerge in the same call, since the Pull requests tab reads that one.
+async function moveQueueEta(entry: Agent, pairs: [string, string][]): Promise<void> {
+  const eta = pairs.findLast(([k]) => k === "eta")?.[1]
+  // a checker's pr is its worker's
+  const pr = typeof entry.pr === "string" && !isChecker(entry) ? entry.pr : ""
+  if (!eta || !pr) return
+  const { queuePath } = await import("../packages/scripts/src/pr-merge/merge")
+  const file = queuePath()
+  try {
+    if (!(await Bun.file(file).exists())) return
+    const data = (await Bun.file(file).json()) as { queue?: { etaMerge?: string; pr?: unknown }[] }
+    // the queue holds the factory repo's numbers alone
+    const own = `https://github.com/${await factoryRepoOf()}/pull/`
+    const queued = data.queue?.find((e) => `${own}${Number(e.pr)}` === pr)
+    if (!queued) return
+    queued.etaMerge = eta
+    await writeAtomic(file, `${JSON.stringify(data, null, 2)}\n`)
+  } catch (error) {
+    console.error(
+      `roster.ts: ${file}: ${(error as Error).message.split("\n")[0]}; set its etaMerge by hand`,
+    )
+  }
+}
+
 // A session name is spawn.sh's word shape, lowercase words joined by hyphens: a shell loop once passed a whole sentence as a name and roster.ts made three agents of it.
 function checkName(cmd: string, name: string): void {
   if (/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name)) return
@@ -736,6 +760,7 @@ async function main(argv: string[]): Promise<void> {
           1,
         )
       apply(entry, pairs, factoryRepo)
+      await moveQueueEta(entry, pairs)
       begun(entry, pairs, false)
       // a prs+= of the same PR later in the call puts it back on purpose, so only what the call left removed is read back
       withdrawn = withdrawn.filter(
@@ -752,6 +777,7 @@ async function main(argv: string[]): Promise<void> {
       entry.lastReport = text
       entry.lastReportAt = now()
       apply(entry, pairs, factoryRepo)
+      await moveQueueEta(entry, pairs)
       begun(entry, pairs, true)
       parkHold(entry, pairs, false)
     } else if (cmd === "assign") {
