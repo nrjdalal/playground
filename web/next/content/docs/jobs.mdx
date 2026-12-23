@@ -87,6 +87,8 @@ After a drop it starts ssh again within 2 seconds, waiting up to a minute betwee
 The `ops-model-tunnel` job brings the peer's local model servers, which [`playground model use`](/docs/cli#start-a-local-model-playground-model-use) starts on its loopback, to this machine's loopback: one ssh connection forwards `127.0.0.1:18000` here to the peer's `127.0.0.1:8000`, and `18001` to `8001`, with nothing listening off loopback at either end.
 The peer is the one `localModels.machine` names in `PLAYGROUND_PEERS`, or the only one it names, reached with the key `PLAYGROUND_PEER_KEY` names (`~/.ssh/playground_spark` by default).
 After a drop it starts ssh again within 2 seconds, waiting up to a minute between tries while it keeps failing.
+A restart of the job onto new code leaves the ssh up, so a reply in flight is not cut: the new job takes that ssh over when its pid, start time and command still match the record the old job wrote, and ends it first when the machine, key or a forward changed.
+A job switched off, or one with no machine named, ends its ssh, and a port held by an ssh the job cannot prove its own is named in its status, with no process touched.
 
 ## Keep an idle Mac awake
 
