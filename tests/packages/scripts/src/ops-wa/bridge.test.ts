@@ -11,6 +11,7 @@ import {
   GUEST,
   guestLine,
   type Inbox,
+  LATE,
   type Media,
   NOTICE,
   ownerReadAt,
@@ -35,6 +36,8 @@ import {
   POLL_MAX,
   termsOf,
 } from "../../../../../packages/scripts/src/ops-wa/cards"
+import { writeChat } from "../../../../../packages/scripts/src/ops-wa/chat"
+import { keepPending, pendingOf } from "../../../../../packages/scripts/src/ops-wa/escalate"
 import { SEND, typingMs } from "../../../../../packages/scripts/src/ops-wa/habits"
 import { seedAlert } from "../../../../../packages/scripts/src/ops-wa/seed"
 import { votedOptions } from "../../../../../packages/scripts/src/ops-wa/votes"
@@ -1363,6 +1366,24 @@ describe("a multiSelect ask on WhatsApp (PG-3177)", () => {
       selectableCount: 0,
       values: ["1. nudge Ana", "2. nudge Bo", "3. nudge Cy", "4. none of these"],
     })
+  })
+
+  test("a vote on the card's poll is one line of the chat record, with the rows it picks", async () => {
+    const h = await withCards([ticks()])
+    await vote(h, ["1. nudge Ana", "3. nudge Cy"])
+    // the record writes in order, so once this line is in, each one before it is too
+    await writeChat(
+      h.dir,
+      { at: new Date(START).toISOString(), from: "owner", id: "end", kind: "text", text: "end" },
+      START,
+    )
+    const lines = readFileSync(join(h.dir, "chat.jsonl"), "utf8")
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => JSON.parse(l) as { kind: string; values?: string[] })
+    expect(lines.filter((l) => l.kind === "vote")).toEqual([
+      expect.objectContaining({ values: ["1. nudge Ana", "3. nudge Cy"] }),
+    ])
   })
 
   test("each tap's vote waits, and the newest answers the card once, after VOTE_SETTLE_MS with no newer vote", async () => {
@@ -2870,6 +2891,209 @@ describe("Inbox drafts on WhatsApp (#2873)", () => {
     await h.settle()
     expect(h.answers).toEqual([])
     expect(h.open[0]!.status).toBe("open")
+  })
+})
+
+// Baileys gives a message that waited on WhatsApp's side while ops-wa was not connected in an "append" batch, by its code and not yet by a real one.
+describe("a message the owner sends while ops-wa is not connected (#4293)", () => {
+  // one message from the owner before the gap, then what waited, handled a minute after it was sent
+  const gap = async (h: ReturnType<typeof harness> = harness()) => {
+    const before = h.fake.message(jid(OWNER), "before the gap")
+    h.fake.upsert([before])
+    await h.settle()
+    const old = h.fake.message(jid(OWNER), "an old one", { id: "old1" })
+    old.messageTimestamp -= 60
+    h.advance(MINUTE)
+    const waited = h.fake.message(jid(OWNER), "a made-up ask", { id: "late1" })
+    const sentAt = h.advance(0)
+    h.advance(MINUTE)
+    const relayed = h.relayed.length
+    const append = async (...messages: unknown[]) => {
+      h.fake.upsert(messages, "append")
+      await h.settle()
+      return h.relayed.slice(relayed)
+    }
+    return { append, before, h, old, sentAt, waited }
+  }
+
+  test("it reaches the dispatcher once, marked late with the time it was sent", async () => {
+    const { append, sentAt, waited } = await gap()
+    const lines = await append(waited)
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toStartWith(
+      `The owner's WhatsApp at ${new Date(sentAt).toISOString()}, id late1 reads: a made-up ask\n${LATE}\n`,
+    )
+    expect(lines[0]).toEndWith(REPLY)
+    expect(await append(waited)).toEqual(lines)
+  })
+
+  test("it is one line of the chat record at the time it was sent, also when it comes twice, and one from the alert number is none", async () => {
+    const { append, h, sentAt, waited } = await gap(harness(undefined, undefined, ALERT))
+    await append(waited)
+    await append(waited)
+    await append({ ...waited, key: { ...waited.key, id: "late2", remoteJid: jid(ALERT) } })
+    // the record writes in order, so once this line is in, each one before it is too
+    await writeChat(
+      h.dir,
+      { at: new Date(START).toISOString(), from: "owner", id: "end", kind: "text", text: "end" },
+      START,
+    )
+    const lines = readFileSync(join(h.dir, "chat.jsonl"), "utf8")
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => JSON.parse(l) as { at: string; id: string })
+      .filter((l) => l.id.startsWith("late"))
+    expect(lines).toEqual([
+      expect.objectContaining({ at: new Date(sentAt).toISOString(), id: "late1" }),
+    ])
+  })
+
+  test("one handled live before, an old one, ops-wa's own, a stranger's, the alert number's and one with no time are not handed on, each leaving one log line but ops-wa's own", async () => {
+    const { append, before, h, old, waited } = await gap(harness(undefined, undefined, ALERT))
+    const from = (who: string) => ({ ...waited, key: { ...waited.key, remoteJid: jid(who) } })
+    expect(
+      await append(
+        before,
+        old,
+        { ...waited, key: { ...waited.key, fromMe: true } },
+        from(STRANGER),
+        from(ALERT),
+        { ...waited, messageTimestamp: undefined },
+      ),
+    ).toEqual([])
+    expect(h.data).toEqual([])
+    expect(await h.dropped()).toEqual([])
+    const stopped =
+      "ops-wa: a late message of the owner's was handled before or is old, so it stops here"
+    const other = "ops-wa: a late message from another chat than the owner's stops here"
+    expect(h.logs).toEqual([stopped, stopped, other, other, stopped])
+  })
+
+  test("with no record of the owner's messages none is handed on, and with no id kept yet only one sent after the owner's last", async () => {
+    const { append, h, old, waited } = await gap()
+    const path = join(h.dir, "owner.json")
+    const owner = await Bun.file(path).json()
+    rmSync(path)
+    expect(await append(old, waited)).toEqual([])
+    await Bun.write(path, JSON.stringify({ ...owner, handled: undefined }))
+    const lines = await append(old, waited)
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toContain("reads: a made-up ask")
+  })
+
+  test("on the first restart onto ids, one overtaken by a live message or by a later late one still arrives, and an older one does not", async () => {
+    for (const type of ["append", "notify"]) {
+      const { append, h, old, waited } = await gap()
+      const path = join(h.dir, "owner.json")
+      await Bun.write(
+        path,
+        JSON.stringify({ ...(await Bun.file(path).json()), handled: undefined }),
+      )
+      h.fake.upsert([h.fake.message(jid(OWNER), "a later one")], type)
+      await h.settle()
+      const lines = await append(old, waited)
+      expect(lines.map((line) => /reads: (.*)/.exec(line)![1])).toEqual([
+        "a later one",
+        "a made-up ask",
+      ])
+    }
+  })
+
+  test("two that waited both arrive, in order, and so does one an earlier live message overtook", async () => {
+    const { append, h, waited } = await gap()
+    const second = h.fake.message(jid(OWNER), "a second ask", { id: "late2" })
+    h.fake.upsert([h.fake.message(jid(OWNER), "a live one")])
+    await h.settle()
+    const lines = await append(waited, second)
+    expect(lines.map((line) => /reads: (.*)/.exec(line)![1])).toEqual([
+      "a live one",
+      "a made-up ask",
+      "a second ask",
+    ])
+  })
+
+  test("a placeholder with no words yet does not stop the message that follows it under the same id", async () => {
+    const { append, h, waited } = await gap()
+    expect(await append({ ...waited, message: undefined })).toEqual([])
+    expect(h.logs).toEqual([
+      "ops-wa: a late message of the owner's holds nothing ops-wa reads, so it stops here",
+    ])
+    expect(await append(waited)).toHaveLength(1)
+  })
+
+  test("the words that follow a late placeholder as a live message are marked late too", async () => {
+    const { append, h, waited } = await gap()
+    await append({ ...waited, message: undefined })
+    h.fake.upsert([waited])
+    await h.settle()
+    expect(h.relayed.at(-1)).toContain(LATE)
+  })
+
+  test("the alert number's words that follow its late placeholder as a live message still reach the dispatcher as data", async () => {
+    const { append, h } = await gap(harness(undefined, undefined, ALERT))
+    const guest = h.fake.message(jid(ALERT), "a guest's words")
+    await append({ ...guest, message: undefined })
+    h.fake.upsert([guest])
+    await h.settle()
+    expect(h.data).toHaveLength(1)
+  })
+
+  test("a reaction on a pending alert handles it, late or live, and the same one again late is not handed on", async () => {
+    for (const type of ["append", "notify"]) {
+      const { append, h, waited } = await gap()
+      await keepPending(h.dir, { at: START, body: "a made-up alert", due: START, ids: ["a1"] })
+      const reaction = {
+        ...waited,
+        message: { reactionMessage: { key: { id: "a1" }, text: "👍" } },
+      }
+      h.fake.upsert([reaction], type)
+      await h.settle()
+      expect(await pendingOf(h.dir)).toEqual([])
+      expect(await append(reaction)).toEqual([])
+    }
+  })
+
+  test("the owner's 24 hours count from when it was sent", async () => {
+    const { append, h, sentAt, waited } = await gap()
+    await append(waited)
+    const owner = await Bun.file(join(h.dir, "owner.json")).json()
+    expect(owner.ownerAt).toBe(sentAt)
+  })
+
+  test("it answers no card, by its row, a quoted yes or a vote, and no draft: each arrives as text and the card stays open", async () => {
+    const h = await withCards([card(12), draftCard(20)])
+    const poll = h.polls()[0]!
+    const pollId = `m${h.fake.sent.indexOf(poll) + 1}`
+    const draftId = `m${h.fake.sent.findIndex((s) => s.content.text === DRAFT_TEXT) + 1}`
+    const { append } = await gap(h)
+    const sent = h.fake.sent.length
+    const quoting = (stanzaId: string, text: string) => ({
+      ...h.fake.message(jid(OWNER), ""),
+      message: { extendedTextMessage: { contextInfo: { stanzaId }, text } },
+    })
+    const secret = poll.content.poll!.messageSecret
+    const lines = await append(
+      h.fake.message(jid(OWNER), "1 #i12"),
+      quoting(pollId, "yes"),
+      quoting(draftId, "send"),
+      {
+        ...h.fake.message(jid(OWNER), ""),
+        message: {
+          pollUpdateMessage: {
+            pollCreationMessageKey: { id: pollId },
+            vote: encryptVote(pollId, secret, jid(OWNER), ["1. merge it"]),
+          },
+        },
+      },
+    )
+    expect(lines.map((line) => line.split("\n")[0]!.replace(/^.*?, id [^ ]+ /, ""))).toEqual([
+      "reads: 1 #i12",
+      "reads: yes",
+      "reads: send",
+      "holds a poll vote, which ops-wa does not read late: say so to the owner.",
+    ])
+    expect(h.answers).toEqual([])
+    expect(h.fake.sent).toHaveLength(sent)
   })
 })
 

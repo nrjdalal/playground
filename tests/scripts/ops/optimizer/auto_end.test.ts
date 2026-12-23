@@ -249,10 +249,76 @@ describe("sweep: ops-tick ends what the detector flags", () => {
     expect(cleaned).toEqual([])
     const text =
       "Ended k8wjf3-reviewer: checker-nothing (head scored); resume it on the next push (no resume record, so fill in its folder and session id): scripts/spawn.sh resume k8wjf3-reviewer <dir> <session id> --force --pr <PR url>"
-    expect(lines).toEqual([
-      { text, to: "builder" },
-      { text, to: "k8wjf3-worker" },
-    ])
+    expect(lines).toEqual([{ text, to: "k8wjf3-worker" }])
+  })
+
+  // #4289: the lead has nothing to do on it, since the worker runs the resume
+  describe("an idle reviewer's end line goes to its live worker alone, else to the lead", () => {
+    const scored: PrState = {
+      head: "abc1234567",
+      state: "open",
+      verdicts: [{ at: "abc1234", gate: "review" }],
+    }
+    const [reviewer, worker] = ["k8wjf3-reviewer", "k8wjf3-worker"]
+    const ended = (over: Parameters<typeof input>[0], deps = fakes().deps) =>
+      sweep(
+        input({
+          prState: async () => scored,
+          roster: {
+            [reviewer]: { kind: "reviewer", lead: "ops", name: reviewer, worker },
+            [worker]: { kind: "worker", name: worker, status: "working" },
+          },
+          sessions: { [reviewer]: live(reviewer), [worker]: live(worker, { status: "busy" }) },
+          workerPrs: async (name) => (name === worker ? [] : [NEXT]),
+          ...over,
+        }),
+        deps,
+      )
+
+    test("a live worker gets the one line", async () => {
+      expect(await ended({})).toEqual([
+        { text: expect.stringMatching(/^Ended k8wjf3-reviewer: checker-nothing/), to: worker },
+      ])
+    })
+
+    test("a parked worker counts as not live, so the lead gets it", async () => {
+      expect(
+        await ended({
+          roster: {
+            [reviewer]: { kind: "reviewer", lead: "ops", name: reviewer, worker },
+            [worker]: { kind: "worker", name: worker, status: "parked" },
+          },
+        }),
+      ).toEqual([
+        { text: expect.stringMatching(/^Ended k8wjf3-reviewer: checker-nothing/), to: "ops" },
+      ])
+    })
+
+    test("a worker still coming back has no live session yet, so the lead gets it", async () => {
+      expect(
+        await ended({ resumable: new Set([worker]), sessions: { [reviewer]: live(reviewer) } }),
+      ).toEqual([
+        { text: expect.stringMatching(/^Ended k8wjf3-reviewer: checker-nothing/), to: "ops" },
+      ])
+    })
+
+    test("a reviewer with no worker leaves it to the lead", async () => {
+      const target: Target = { kind: "reviewer", lead: "ops", name: reviewer, refs: [] }
+      expect(await endOne(target, "checker-nothing (head scored)", fakes().deps)).toEqual([
+        { text: expect.stringMatching(/^Ended k8wjf3-reviewer: checker-nothing/), to: "ops" },
+      ])
+    })
+
+    test("a Not ended line, and the end of a merged PR's reviewer, still go to the lead", async () => {
+      const { deps } = fakes({ unsaved: async () => "1 commit unpushed" })
+      expect(await ended({}, deps)).toEqual([
+        { text: expect.stringMatching(/^Not ended k8wjf3-reviewer/), to: "ops" },
+      ])
+      const merged: PrState = { ...scored, state: "merged" }
+      expect(await ended({ prState: async () => merged })).toEqual([
+        { text: expect.stringMatching(/^Ended k8wjf3-reviewer: checker-pr-done/), to: "ops" },
+      ])
+    })
   })
 
   // PG-2228: the hint keeps the account the session runs on, read from its resume record before the close, since a resume rewrites it.
@@ -290,10 +356,7 @@ describe("sweep: ops-tick ends what the detector flags", () => {
       const { lines } = await end(
         `${head}# account: seat-b@example.test\n${exec} --model claude-opus-5-5\n`,
       )
-      expect(lines).toEqual([
-        hint(" --account seat-b@example.test"),
-        hint(" --account seat-b@example.test"),
-      ])
+      expect(lines).toEqual([hint(" --account seat-b@example.test")])
     })
 
     test("a resume line for a reviewer whose record names the first account prints the workers' side ops-session-resume read", async () => {
@@ -304,10 +367,7 @@ describe("sweep: ops-tick ends what the detector flags", () => {
       )
       const { deps } = fakes({ resumeDir, side: async () => "seat-b@example.test" })
       const lines = (await endOne(target, "checker-nothing (head scored)", deps)).map((l) => l.text)
-      expect(lines).toEqual([
-        hint(" --account seat-b@example.test"),
-        hint(" --account seat-b@example.test"),
-      ])
+      expect(lines).toEqual([hint(" --account seat-b@example.test")])
     })
 
     // PG-3652: under a start policy the pass writes the policy's account as the workers' side, so the line names it over the side the last pass kept
@@ -327,26 +387,20 @@ describe("sweep: ops-tick ends what the detector flags", () => {
         side: async () => (await readSides(join(dir, "ops")))?.workers,
       })
       const lines = (await endOne(target, "checker-nothing (head scored)", deps)).map((l) => l.text)
-      expect(lines).toEqual([
-        hint(" --account seat-a@example.test"),
-        hint(" --account seat-a@example.test"),
-      ])
+      expect(lines).toEqual([hint(" --account seat-a@example.test")])
     })
 
     test("with no account line, the exec line's --account, as an own login's record holds it", async () => {
       const { lines } = await end(`${head}${exec} --account seat-c@example.test\n`)
-      expect(lines).toEqual([
-        hint(" --account seat-c@example.test"),
-        hint(" --account seat-c@example.test"),
-      ])
+      expect(lines).toEqual([hint(" --account seat-c@example.test")])
     })
 
     test("a record naming no account keeps its folder and session id, as spawn.sh quoted them", async () => {
-      expect((await end(`${head}${exec}\n`)).lines).toEqual([hint(""), hint("")])
+      expect((await end(`${head}${exec}\n`)).lines).toEqual([hint("")])
       const spaced = `/m/my\\ repo ${SID}`
       expect(
         (await end(`${head}exec /m/scripts/spawn.sh resume ${NAME} ${spaced} --pr ${URL}\n`)).lines,
-      ).toEqual([hint("", spaced), hint("", spaced)])
+      ).toEqual([hint("", spaced)])
     })
 
     test("with no resume record, the hint keeps its placeholders and names the missing record", async () => {
@@ -356,7 +410,7 @@ describe("sweep: ops-tick ends what the detector flags", () => {
         "<dir> <session id>",
         ` (no resume record at ${path}, so fill in its folder and session id)`,
       )
-      expect(lines).toEqual([missing, missing])
+      expect(lines).toEqual([missing])
     })
 
     test("a record whose exec line names no folder keeps its placeholders and says so", async () => {
@@ -366,7 +420,7 @@ describe("sweep: ops-tick ends what the detector flags", () => {
         "<dir> <session id>",
         ` (its resume record at ${path} names no folder, so fill in its folder and session id)`,
       )
-      expect(lines).toEqual([unnamed, unnamed])
+      expect(lines).toEqual([unnamed])
     })
   })
 
@@ -1600,7 +1654,7 @@ describe("cleanWorktree: each worktree a closed session used, removed with its c
       held: (path, pr) => cleanupHeld(path, pr, rm),
     })
     expect(await cleanWorktree(wt, "r ended", deps)).toBe(
-      `kept ${wt}: ${wt} is held by def456-reviewer, which the roster lists as working`,
+      `kept ${wt}: ${wt} is held by def456-reviewer, which the roster lists as working, by its PR https://github.com/o/r/pull/2435`,
     )
     expect(calls).toEqual([])
     expect(existsSync(wt)).toBe(true)
@@ -2318,6 +2372,7 @@ describe("cleanWorktree: each worktree a closed session used, removed with its c
     ])
     expect(carried).toEqual([
       {
+        lead: "builder",
         path: before,
         pr: target.pr,
         reason: "k3m9px-tester ended",
@@ -2327,10 +2382,37 @@ describe("cleanWorktree: each worktree a closed session used, removed with its c
     ])
     expect(existsSync(before)).toBe(true)
     spent["k3m9px-tester"] = 0
-    expect(await drainCarried(carried, deps)).toEqual([`removed ${before}`])
+    expect(await drainCarried(carried, deps)).toEqual([
+      { text: `Cleanup an earlier end carried: removed ${before}`, to: "builder" },
+    ])
     expect(charged).toEqual([clone, before].map((p) => `k3m9px-tester ${p}`))
     expect(existsSync(before)).toBe(false)
     expect(await drainCarried(carried, deps)).toEqual([])
+  })
+
+  // #4101: a scratchpad past the cap goes on a later beat, whose line alone holds the command that brings it back
+  test("a scratchpad the cap carries tells the ended session's own lead its restore command, however often it is carried, and an item with no lead tells ops", async () => {
+    const { main, projects, target } = cloned()
+    const pad = join(main, "..", "scratchpad-k3m9px-worker")
+    mkdirSync(pad)
+    const worker: Target = { ...target, kind: "worker", lead: "planner", name: "k3m9px-worker" }
+    const { deps } = fakes(main, [], undefined, { leftovers: () => [pad] })
+    const spent: Record<string, number> = { "k3m9px-worker": 3 }
+    const { carried } = capped(deps, spent)
+    const back = "playground rm --restore 20261102T120000Z-k3m9px-worker/1"
+    deps.rmOwn = async () => ({ ok: true, out: `Moved to the trash (2 files); ${back} brings it` })
+    const waits = `kept ${pad}: carried to the next auto-end beat, since k3m9px-worker has made its moves for this minute`
+    expect(await cleanupLive(projects, async () => deps)(worker)).toContain(waits)
+    const [first] = carried.filter((item) => item.path === pad)
+    const text = (line: string) => `Cleanup an earlier end carried: ${line}`
+    expect(await drainCarried([first!], deps)).toEqual([{ text: text(waits), to: "planner" }])
+    const again = carried.at(-1)!
+    expect(again).toEqual(first!)
+    spent["k3m9px-worker"] = 0
+    const gone = text(`removed ${pad} (${back} brings it back)`)
+    expect(await drainCarried([again], deps)).toEqual([{ text: gone, to: "planner" }])
+    const { lead: _, ...old } = first!
+    expect(await drainCarried([old], deps)).toEqual([{ text: gone, to: "ops" }])
   })
 
   test("a leftover a live process holds is kept with its pid in the lead's line and never moved, while the rest go (#2407)", async () => {
@@ -2350,6 +2432,22 @@ describe("cleanWorktree: each worktree a closed session used, removed with its c
       `removed ${free}`,
     ])
     expect(charged).toEqual([`k3m9px-worker ${free}`])
+  })
+
+  test("a moved leftover's line names the one command that brings it back", async () => {
+    const { main, projects, target } = cloned()
+    const worker: Target = { ...target, kind: "worker", name: "k3m9px-worker" }
+    const pad = join(main, "..", "scratchpad-k3m9px-worker")
+    const { deps } = fakes(main, [], undefined, { leftovers: () => [pad] })
+    capped(deps)
+    const back = "playground rm --restore 20261102T120000Z-k3m9px-worker/1"
+    deps.rmOwn = async () => ({
+      ok: true,
+      out: `Moved to the trash as 20261102T120000Z-k3m9px-worker/1 (3 files); ${back} brings it back`,
+    })
+    expect(await cleanupLive(projects, async () => deps)(worker)).toEqual([
+      `removed ${pad} (${back} brings it back)`,
+    ])
   })
 
   test("a leftover safe-delete refuses, a temp folder past 2 GB, is kept with its refusal in the lead's line while the rest go (#2407)", async () => {

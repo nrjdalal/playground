@@ -1689,11 +1689,13 @@
                     "options": [
                       {
                         "description": "6px between rows, twelve sessions fit",
-                        "label": "Tighter rows"
+                        "label": "Tighter rows",
+                        "preview": "+----------------------------+\n| Alpha          Opus · High |\n| Builder        Opus · High |\n| Ops            Opus · High |\n| Greed          reviewing   |\n| Lust           building    |\n| Sloth          building    |\n+----------------------------+\n  6px gap, 12 rows, no scroll"
                       },
                       {
                         "description": "Keep 8px and scroll past ten",
-                        "label": "Keep as is"
+                        "label": "Keep as is",
+                        "preview": "+----------------------------+\n| Alpha          Opus · High |\n|                            |\n| Builder        Opus · High |\n|                            |\n| Ops            Opus · High |\n|                            |\n| Greed          reviewing   |\n|                            |\n| Lust           building    |\n+----------------------------+\n  8px gap, 10 rows, then scroll"
                       }
                     ],
                     "question": "Fixture: which row spacing should the sidebar keep?"
@@ -5946,9 +5948,15 @@
         "comments": {
           "nodes": [
             {
+              "author": {
+                "login": "example"
+              },
               "body": "## ReviewBot · round 1: 4/5 at 1a2b3c4 · 0 blocking, 1 should-fix, 0 nits"
             },
             {
+              "author": {
+                "login": "example"
+              },
               "body": "## ReviewBot · round 2: 5/5 at 5d6e7f8 · 0 blocking, 0 should-fix, 0 nits"
             }
           ]

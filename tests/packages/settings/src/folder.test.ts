@@ -184,6 +184,12 @@ test("a guard's list is the union of the login's, each org's and core's, so a lo
   expect(hook(other!)).toEqual({ a: ["login", "core"], b: ["core"] })
 })
 
+// What lies beside a lock but the system lock's file, which stays.
+const lockLeftovers = (lock: string) =>
+  readdirSync(dirname(lock)).filter(
+    (name) => name.startsWith(basename(lock)) && name !== `${basename(lock)}.db`,
+  )
+
 test("a lock left behind by a write that died goes once stale", () => {
   mkdirSync(lockPath(data("locked")), { recursive: true })
   writeFileSync(join(lockPath(data("locked")), MARKER), "")
@@ -195,11 +201,88 @@ test("a lock left behind by a write that died goes once stale", () => {
   expect(existsSync(lockPath(data("locked")))).toBe(false)
 })
 
+// The late call judges the dead write's lock stale and moves it only once the first is inside its own write, or held out by the lock.
+test("two writes that meet one stale lock never both hold it", async () => {
+  const at = data("both")
+  const list = join(at, "list.json")
+  const gates = { first: join(at, "first"), late: join(at, "late") }
+  mkdirSync(lockPath(at), { recursive: true })
+  writeFileSync(join(lockPath(at), MARKER), "")
+  // the calls judge it by the real clock, which the clock-ahead pass does not move, so its age counts from no clock
+  utimesSync(lockPath(at), 0, 0)
+  writeFileSync(list, "[]")
+  const add = (name: "first" | "late") =>
+    Bun.spawn(
+      [
+        process.execPath,
+        ...(name === "late" ? ["--preload", join(import.meta.dir, "lock-gate-stub.ts")] : []),
+        "-e",
+        `import { existsSync, readFileSync, writeFileSync } from "node:fs"
+import { withLock } from ${JSON.stringify(folder)}
+const [gate, list, name] = ${JSON.stringify([gates[name], list, name])}
+writeFileSync(gate + ".up", "")
+withLock(${JSON.stringify(at)}, () => {
+  const read = JSON.parse(readFileSync(list, "utf8"))
+  if (name === "first") {
+    writeFileSync(gate + ".at", "")
+    while (!existsSync(gate + ".go")) Bun.sleepSync(5)
+  }
+  writeFileSync(list, JSON.stringify([...read, name]))
+})`,
+      ],
+      { env: { ...process.env, LOCK_GATE: gates[name] }, stderr: "ignore", stdout: "ignore" },
+    )
+  // Waits for a call to reach its gate, or for `ms` from its start when the lock may keep it from there.
+  const reached = async (gate: string, ms: number) => {
+    while (!existsSync(`${gate}.up`)) await Bun.sleep(5)
+    const end = Date.now() + ms
+    while (!existsSync(`${gate}.at`) && Date.now() < end) await Bun.sleep(5)
+  }
+  const late = add("late")
+  await reached(gates.late, 20_000)
+  const first = add("first")
+  await reached(gates.first, 1_500)
+  writeFileSync(`${gates.late}.go`, "")
+  await Promise.race([late.exited, Bun.sleep(1_500)])
+  writeFileSync(`${gates.first}.go`, "")
+  expect(await Promise.all([first.exited, late.exited])).toEqual([0, 0])
+  expect(JSON.parse(readFileSync(list, "utf8")).sort()).toEqual(["first", "late"])
+}, 60_000)
+
+// An older copy of this code knows the lock folder alone, so a live one keeps a write out, and stays.
+test("a write waits for an older copy's lock folder, then refuses, leaving it", () => {
+  const at = data("older")
+  const lock = lockPath(at)
+  mkdirSync(lock, { recursive: true })
+  writeFileSync(join(lock, "owner"), "older")
+  // stamped by the test's clock, since the clock-ahead pass moves that one and not the file system's
+  const now = new Date()
+  utimesSync(lock, now, now)
+  let ran = false
+  expect(() => withLock(at, () => (ran = true), { wait: 200 })).toThrow("another write holds")
+  expect(ran).toBe(false)
+  expect(readFileSync(join(lock, "owner"), "utf8")).toBe("older")
+  rmSync(lock, { recursive: true })
+  expect(withLock(at, () => "ran", { wait: 200 })).toBe("ran")
+})
+
+test.skipIf(process.getuid?.() === 0)(
+  "a system lock file it cannot write stops a write before it runs",
+  () => {
+    const at = data("read-only")
+    mkdirSync(dirname(lockPath(at)), { recursive: true })
+    writeFileSync(`${lockPath(at)}.db`, "", { mode: 0o444 })
+    let ran = false
+    expect(() => withLock(at, () => (ran = true))).toThrow("extensions.lock.db")
+    expect(ran).toBe(false)
+  },
+)
+
 test("a write's lock carries makeScratch's marker while it runs, and is gone after (#545)", () => {
   const lock = lockPath(data("marked"))
   expect(withLock(data("marked"), () => existsSync(join(lock, MARKER)))).toBe(true)
   expect(existsSync(lock)).toBe(false)
-  expect(readdirSync(dirname(lock)).filter((name) => name.startsWith(basename(lock)))).toEqual([])
+  expect(lockLeftovers(lock)).toEqual([])
 })
 
 test("an unmarked lock left behind goes aside once stale, and stays there with its refusal logged (#545)", () => {
@@ -211,7 +294,7 @@ test("an unmarked lock left behind goes aside once stale, and stays there with i
   const said = spyOn(console, "error").mockImplementation(() => {})
   try {
     expect(withLock(data("unmarked"), () => "ran", { wait: 1_000 })).toBe("ran")
-    const left = readdirSync(dirname(lock)).filter((name) => name.startsWith(basename(lock)))
+    const left = lockLeftovers(lock)
     expect(left).toHaveLength(1)
     expect(left[0]).toStartWith(`${basename(lock)}.stale-`)
     expect(String(said.mock.calls[0]?.[0])).toContain(`has no ${MARKER} marker`)

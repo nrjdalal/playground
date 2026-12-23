@@ -1123,6 +1123,36 @@ describe("feed items", () => {
     })
   })
 
+  test("a choice's preview keeps its line breaks, and a choice with none, or a blank one, has no such key (PG-1247)", () => {
+    const [question] = questionItem().questions
+    const options = [
+      { label: "Red", preview: "+---+\n| r |\n+---+" },
+      { label: "Blue" },
+      { label: "Green", preview: " \n " },
+      { label: "Grey", preview: { text: "not a string" } },
+    ]
+    const item = feedItemOf({ ...questionItem(), questions: [{ ...question, options }] })
+    expect(item?.kind === "question" && item.questions[0]?.options).toStrictEqual([
+      { description: null, label: "Red", preview: "+---+\n| r |\n+---+" },
+      { description: null, label: "Blue" },
+      { description: null, label: "Green" },
+      { description: null, label: "Grey" },
+    ])
+    expect(JSON.stringify(feedItemOf(questionItem()))).not.toContain("preview")
+  })
+
+  test("a choice's preview is cut at its bound and shows a character that would disguise it (PG-1247)", () => {
+    const [question] = questionItem().questions
+    const previewOf = (preview: string) => {
+      const options = [{ label: "Red", preview }]
+      const item = feedItemOf({ ...questionItem(), questions: [{ ...question, options }] })
+      return item?.kind === "question" ? item.questions[0]?.options[0]?.preview : undefined
+    }
+    expect(previewOf("x".repeat(6000))).toBe("x".repeat(6000))
+    expect(previewOf("x".repeat(6001))).toBe(`${"x".repeat(5999)}…`)
+    expect(previewOf("a\u202Eb")).toBe("a<U+202E>b")
+  })
+
   // AskUserQuestion can ask a single-choice and a multi-choice question in one Feed item, and its card holds both.
   test("a two-question picker maps to one card holding both questions, one multi-select", () => {
     const item = feedItemOf(twoQuestionItem())

@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test"
+import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test"
 import {
   chmodSync,
   existsSync,
@@ -49,6 +49,9 @@ import {
 } from "../../../../../packages/scripts/src/ops-tick/unused-card"
 import type { CleanupDeps } from "../../../../../scripts/ops/optimizer/auto_end"
 import { type Answers, fakeRun, ghErrors } from "./fake-run"
+
+// The heaviest row, one of other repos' checkouts, starts real git 137 times one after another, the clean's own starts included (counted), so each gets 1 s a start: one of 132 that met 30 s in a loaded CI batch had run at 0.23 s a start or slower.
+setDefaultTimeout(137_000)
 
 const CARD = "11111111-2222-3333-4444-555555555555"
 
@@ -1965,16 +1968,19 @@ describe("other repos' worktrees", () => {
   })
 
   // #1962
-  test("a worktree whose archive fails to write, or holds patches other than its commits no remote holds, is kept, the outbox line naming why", async () => {
-    const failed = night()
-    mkdirSync(join(failed.data, "scratchpad"), { recursive: true })
-    writeFileSync(join(failed.data, "scratchpad", "archive"), "")
-    await nightlyClean(failed.deps)(failed.ctx)
-    expect(existsSync(failed.w.unpushed)).toBe(true)
-    expect(outbox(failed.sent)).toContain(
-      `worktree ${failed.w.unpushed} kept: it has no PR and a commit no remote holds, and its archive at ${archiveOf(failed.data, failed.w.unpushed)} failed to write`,
+  test("a worktree whose archive fails to write is kept, the outbox line naming why", async () => {
+    const { ctx, data, deps, sent, w } = night()
+    mkdirSync(join(data, "scratchpad"), { recursive: true })
+    writeFileSync(join(data, "scratchpad", "archive"), "")
+    await nightlyClean(deps)(ctx)
+    expect(existsSync(w.unpushed)).toBe(true)
+    expect(outbox(sent)).toContain(
+      `worktree ${w.unpushed} kept: it has no PR and a commit no remote holds, and its archive at ${archiveOf(data, w.unpushed)} failed to write`,
     )
+  })
 
+  // #1962
+  test("a worktree whose archive holds patches other than its commits no remote holds is kept, the outbox line naming why", async () => {
     const { ctx, data, deps, sent, site, w } = night()
     // a merge commit, which git format-patch writes no patch for
     const side = git(site, "commit-tree", "-p", "main", "-m", "side", "main^{tree}").trim()
@@ -2305,6 +2311,48 @@ describe("other repos' worktrees", () => {
       await nightlyClean(deps)(ctx)
       expect(rms).toEqual([])
       expect(outbox(sent)).toContain(`worktree ${z.hub} kept: the roster could not be read`)
+    })
+
+    // #3693: a half-removed checker clone, whose git reads would answer for the main checkout
+    test("a review-* or test-* folder with no .git goes through playground rm --worktree, and one with a .git, or under another name, is left alone", async () => {
+      const { answers, ctx, deps, dir, rms, runs, sent } = zs()
+      const [half, before, kept, other] = [
+        "review-71",
+        "test-72-before",
+        "review-73",
+        "PG-74-half",
+      ].map((name) => {
+        mkdirSync(join(dir, name, "web"), { recursive: true })
+        return join(dir, name)
+      }) as [string, string, string, string]
+      writeFileSync(
+        join(kept, ".git"),
+        `gitdir: ${join(dirname(dirname(dir)), ".git", "worktrees", "review-73")}\n`,
+      )
+      for (const [i, path] of [half, before].entries())
+        answers[path] = { code: 0, out: `Moved to the trash as 20261111T03000${i}Z-shell/1\n` }
+      await nightlyClean(deps)(ctx)
+      for (const path of [half, before]) {
+        expect(rmOf(rms, path)).toHaveLength(1)
+        expect(rmOf(rms, path)[0]).not.toContain("--discard")
+        expect(outbox(sent)).toContain(`worktree ${path} as trash 20261111T03000`)
+        expect(runs.some((r) => r[0] === "git" && r.includes(path))).toBe(false)
+      }
+      for (const path of [kept, other]) expect(rmOf(rms, path)).toEqual([])
+    })
+
+    test("a half-removed checker clone a live roster row names stays, and so does every one while the roster cannot be read", async () => {
+      const { ctx, data, deps, dir, rms, sent } = zs()
+      const half = join(dir, "review-71")
+      mkdirSync(half)
+      const row = { name: "ghi789-reviewer", status: "working", task: `keep ${half}` }
+      writeFileSync(join(data, "roster.json"), JSON.stringify({ agents: [row] }))
+      await nightlyClean(deps)(ctx)
+      expect(rmOf(rms, half)).toEqual([])
+      expect(outbox(sent)).toContain(`worktree ${half} kept: the roster names it`)
+      writeFileSync(join(data, "roster.json"), "{")
+      await nightlyClean(deps)(ctx)
+      expect(rmOf(rms, half)).toEqual([])
     })
 
     test("a checkout rm's cap holds past the wait bound is left for the next run, named", async () => {

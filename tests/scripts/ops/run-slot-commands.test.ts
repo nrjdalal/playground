@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  rmSync,
   utimesSync,
   writeFileSync,
 } from "node:fs"
@@ -415,6 +416,9 @@ describe("the runner host", () => {
     const m = machine({ cores: here[1], load1: here[0] })
     const host = join(m.ops, "runner-host")
     mkdirSync(host)
+    writeFileSync(join(m.root, ".git"), "gitdir: x\n")
+    mkdirSync(join(m.root, "scripts", "ops"), { recursive: true })
+    writeFileSync(join(m.root, "scripts", "ops", "run-slot.sh"), "")
     if (off) writeFileSync(join(host, off), "")
     writeFileSync(
       join(host, "ci.sh"),
@@ -696,6 +700,45 @@ describe("the runner host", () => {
       PLAYGROUND_REPO: elsewhere,
     })
     expect(other.box).toBe(`exec ${other.root} -- bun run test:file ${FOUR.join(" ")}\n`)
+  })
+
+  // PG-4115: the box prepares a Playground checkout alone, so another repo's run goes to a local slot with no box attempt
+  test("a run from another repo's checkout stays here, with no box call", async () => {
+    const run = box(0)
+    rmSync(join(run.root, "scripts"), { recursive: true })
+    const r = await run(["bun", "test", ...FOUR])
+    expect(r.box).toBe("")
+    expect(r.loads).toBe(0)
+    expect(r.mac).toBe(`test ${FOUR.join(" ")}\n`)
+    expect(r.err).not.toContain("could not take it")
+  })
+
+  test("a run from a Playground checkout's subfolder still goes to the box", async () => {
+    const run = box(0)
+    mkdirSync(join(run.root, "web"))
+    const r = await run(["bun", "run", "--cwd", join(run.root, "web"), "test:file", ...FOUR])
+    expect(r.box).not.toBe("")
+  })
+
+  test("a reviewer's scratch clone of Playground, outside .claude/worktrees, goes to the box", async () => {
+    const run = box(0)
+    const clone = mkdtempSync(join(tmpdir(), "scratch-clone-"))
+    writeFileSync(join(clone, ".git"), "gitdir: z\n")
+    mkdirSync(join(clone, "scripts", "ops"), { recursive: true })
+    writeFileSync(join(clone, "scripts", "ops", "run-slot.sh"), "")
+    const r = await run(["bun", "run", "--cwd", clone, "test:file", ...FOUR])
+    expect(r.box).toContain(`exec ${realpathSync(clone)} -- bun run --cwd ${clone} test:file`)
+    expect(r.mac).toBe("")
+  })
+
+  test("a clone of another repo inside a Playground checkout stays here", async () => {
+    const run = box(0)
+    const clone = join(run.root, ".claude", "worktrees", "other")
+    mkdirSync(clone, { recursive: true })
+    writeFileSync(join(clone, ".git"), "gitdir: y\n")
+    const r = await run(["bun", "run", "--cwd", clone, "test:file", ...FOUR])
+    expect(r.box).toBe("")
+    expect(r.mac).not.toBe("")
   })
 
   // builder, 19 Oct: a Mac rerun of a red seen only on the box

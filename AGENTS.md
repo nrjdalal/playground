@@ -54,7 +54,7 @@ Start each task with the `codebase-map` skill to orient, then load the task skil
   Update it in the same change when a convention changes.
 - ALWAYS: For any frontend or UI change, verify it in a real browser with agent-browser before opening or updating a PR; drive the actual page or flow, do not rely on type-check and lint alone.
   Run the end-to-end flow when the change spans it or when asked.
-  Capture screenshots and videos only on a fixture stack (its `/api/health` reads `"dashboard":"fixture"`; see the dashboard section below): full-page shots before and after (`bun run verify screenshots --label before|after`) and a video of the flow before and after at the same viewport,
+  Capture screenshots and videos only on a fixture stack (its `/api/health` reads `"dashboard":"fixture"`; see `.agents/dashboard/stack.md`): full-page shots before and after (`bun run verify screenshots --label before|after`) and a video of the flow before and after at the same viewport,
   and attach them to the PR with `gh pr comment --attach`, each shot in the PR's table cropped to the changed region, the same crop on both sides (the `pr` skill's Evidence).
   See the `ui-verify` skill.
 
@@ -87,7 +87,7 @@ Write a compaction's summary as a handoff to the session that carries on under y
 
 Sign in as `LocalAgent` by the `dev` skill's Agent login, which holds the curl: local-only (`NODE_ENV=local`), gated on `AGENT_SIGNIN_ENABLED=true` in `.env`, which is off by default, and a trusted `Origin` header.
 It is off while `PLAYGROUND_TUNNEL_HOST` is set.
-On a worktree's stack the dashboard then shows the fixture's made-up sessions under its Test data badge, never the live ones (the dashboard section's source rule).
+On a worktree's stack the dashboard then shows the fixture's made-up sessions under its Test data badge, never the live ones (`.agents/dashboard/stack.md`'s source rule).
 
 ## Skills
 
@@ -107,12 +107,13 @@ The repo is public: write every file in it by the Commits section's people rule,
 - ALWAYS: Land everything you learn in this repo, as a PR or a line to your lead, so every session works better from what one learned ([the memory rule](./extensions/core/rules/memory.md), Claude Code's auto-memory included).
 - ALWAYS: Track Playground's work as GitHub issues on the repo `factory.repo` names, so every item carries a number: an item's ID is `PG-<issue number>`, its branch `PG-<n>-<slug>`, its PR scope `(PG-<n>)`, and the issue stays open until the PR that says `Closes #<n>` merges.
   The repo tracks the factory's own work alone, since an org's work goes in that org's extension repo and a person's in their login extension ([ADR 0016](./.agents/adr/0016-playground-is-generic-with-a-small-core.md)).
-  Read [.agents/issues.md](./.agents/issues.md) before you file one, research included, name its branch or close it by hand, which cites the evidence for each Done when item; no issue holds customer data, production numbers or secrets.
+  Read [.agents/issues.md](./.agents/issues.md) before you file one, research included, name its branch or close it by hand, citing the evidence for each Done when item; no issue holds customer data, production numbers or secrets.
 - ALWAYS: Keep app copy generic, so anyone can run the app: the app speaks to the signed-in owner as you and names no person, and an org-specific value (a GitHub org, a Linear team, a Slack channel, the dispatcher's name, a path) comes from config with a sensible default, while the skills stay the owner's own.
 - A new worktree takes a full `bun install` through run-slot, worktrees are removed one at a time, and one review worktree is kept across a PR's rounds ([scripts/README.md](./scripts/README.md#a-worktrees-node_modules), the cold-cache clone included).
 - Every worktree of a checkout shares one `git stash` list, so a pop can take another worker's entry: set work aside with a commit, and take a before-shot from a separate worktree on `origin/canary`.
 - Commit before a red-first swap, a chain stopping if it fails (`git commit ... || exit 1`), and restore with `git checkout HEAD -- <file>` ([.agents/testing.md](./.agents/testing.md#traps)); squash by the `gh-commit` skill's Notes.
-- When the owner asks to see a draft, a tree or a restructure, show it in chat and change no file until told to apply it.
+- When the owner asks to see a message draft (a chat message or a reply), post it to the Inbox as a `draft`, in to-inbox's shape.
+- When the owner asks to see a file's draft, a tree or a restructure, show it in chat and change no file until told to apply it.
 - Run inscope as `npx -y inscope@0.18.0 <command>`; it is not on `PATH`.
 - Format with `bun run format` (oxfmt, `.oxfmtrc.jsonc`), not prettier, whose semicolons and 80-column wraps survive an oxfmt pass.
 - Re-run `scripts/link-skills.sh`, which installs the home skill set and links the factory's files into the main checkout, after adding, renaming or removing a skill ([scripts/README.md](./scripts/README.md#link-skillssh-and-rerere)).
@@ -122,7 +123,7 @@ The repo is public: write every file in it by the Commits section's people rule,
 - ALWAYS: In every comment and review body on a repo whose owner `release-owners.json` lists, write "ship" or "publish step" where "release" (any case) would go, and "latest version" for a package's newest version, since an owner comment holding the word publishes to npm;
   `no-release-comment` refuses one, and a PR body there whose first non-empty line is not `## TL;DR` ([scripts/hooks/README.md](./scripts/hooks/README.md#no-release-comment)).
 - ALWAYS: File a new Linear ticket only after the owner's yes, posted as one Inbox `ticket` decision, and keep Playground's own work out of Linear; `no-linear-ticket` refuses a title no approval names ([scripts/hooks/README.md](./scripts/hooks/README.md#no-linear-ticket)).
-- ALWAYS: Keep Playground out of every ticket, PR, commit, branch, comment, chat message or DM of an org it works for, and every file in an org's repo; `no-playground-leak` refuses a write that holds a Playground term, and an unsigned post in the factory's channel ([scripts/hooks/README.md](./scripts/hooks/README.md#no-playground-leak)).
+- ALWAYS: Keep Playground out of every ticket, PR, commit, branch, comment, chat message or DM of an org it works for, and every file in an org's repo; `no-playground-leak` refuses an org write that holds a Playground term, and an unsigned post in the factory's channel ([scripts/hooks/README.md](./scripts/hooks/README.md#no-playground-leak)).
 - ALWAYS: Send every link in a Slack post as a link chip in its full shape, which `no-bare-slack-link`'s refusal gives ([scripts/hooks/README.md](./scripts/hooks/README.md#no-bare-slack-link)).
 - ALWAYS: Feed a row of `tests/scripts/hooks/fixtures/refused-forms/` to a guard only as `check()` input, whatever HOME or folder is set, since each row is a command that does what it says and can name a path outside HOME.
 - A factory session starts another only through `scripts/spawn.sh`: read [scripts/README.md](./scripts/README.md#spawnsh) before you change it or when it refuses a start you did not expect; `no-raw-spawn` refuses a raw cmux call, and a herdr call past a read or a scratch world of the session's own.
@@ -139,50 +140,13 @@ The repo is public: write every file in it by the Commits section's people rule,
 
 ### The dashboard app
 
-The app in `api/hono` and `web/next` is Playground's dashboard: a local-only board of the Claude Code sessions Playground started (its herdr servers' and the one it hosts), reached at `/dashboard`.
-Each topic below names when to read its file under `.agents/dashboard/`, which holds each ALWAYS line's rule whole, with its reasons: a change to a rule edits that file, and its line here when the meaning changes.
-
-- Stack: read `.agents/dashboard/stack.md` before you change how `bun run dev` starts, which machine a stack reads, the fixture, the dashboard's data folder, the organisation's config (`packages/config/src/org.ts`), the hosted build or the `claude_*` tables.
-  - ALWAYS: Start it (`bun run dev`) as a process of a herdr pane, or as a background task of an agent session in one, never detached with `( … &)` or `nohup`.
-  - ALWAYS: Serve first run's setup with none of the app's database or auth code loaded: with `POSTGRES_URL` empty, `api/hono/src/main.ts` serves `firstRun()`'s setup, checks, fix and health routes alone until Start a local container finishes.
-  - ALWAYS: A person's stack reads their own machine, while factory, test and `PLAYGROUND_FIXTURE` stacks read the fixture, the live dashboard's checkout reads the live machine and a hosted build reads none, as `dashboardSource()` in `api/hono/src/lib/dashboard/fixture.ts` decides.
-  - ALWAYS: Keep it on loopback: the API, `next dev` and the live dashboard's built next server bind 127.0.0.1, and the dashboard is never deployed, but for the hosted build, which mounts only sign-in, health and Yard's routes.
-  - ALWAYS: Keep the hosted build to its allowlist: `api/hono/src/index.ts` imports `hosted.ts` under `PLAYGROUND_HOSTED=1` and `local.ts` otherwise, and fails closed.
-  - ALWAYS: Carry only the GETs on `RELAY_GETS` and the POSTs on `RELAY_WRITES` the paired key signs through the relay, and `BOT_GETS` alone for a bot on `yard.logReaders` (`api/hono/src/lib/relay/protocol.ts`).
-  - ALWAYS: Stop `bun run dev` before running `bun run build`, `bun run check-types` or `bun run test`, or committing, in the same worktree.
-  - ALWAYS: Keep the dashboard on the owner rung: every route and the WebSocket pass `requireConsoleRole("owner")`, but first run's setup routes, which serve before any user exists, and, under `PLAYGROUND_HOSTED=1`, Yard's, which take the `member` rung or the one their route names.
-  - ALWAYS: Keep the `claude_*` tables (`packages/db/src/schema/claude.ts`: each stored session's transcript, line by line, Playground's own alone unless the stack opts in) in the dashboard's local Postgres on 127.0.0.1, never a shared database.
-  - ALWAYS: Read an organisation's own values from `packages/config/src/org.ts`, and every file the dashboard keeps outside the database from its data folder, `dataDir()`.
-- Herdr: read `.agents/dashboard/herdr.md` before you change a herdr call, how a session counts as live, how often the board refreshes or the System panel's commands.
-  - ALWAYS: Route every herdr call through `api/hono/src/lib/dashboard/herdr.ts`, the terminal the dashboard reads every session from.
-  - ALWAYS: Count a session record as live only through `liveRecords()`, which `listLive` applies to herdr's records before any read.
-  - ALWAYS: Run the System panel's commands only through `api/hono/src/lib/system/probe.ts`, whose `COMMANDS` holds each one's fixed argv.
-- Messages: read `.agents/dashboard/messages.md` before you change how a message, a file or an answer reaches a session, the composer, the session the dashboard hosts on the Agent SDK, how a transcript renders, or the outbox and the stream's scroll.
-  - ALWAYS: Send anything to a session through `deliver()` in `api/hono/src/lib/dashboard/deliver.ts`, and only for the owner's own acts, since its text reads as his (ADR 0020 aside).
-  - ALWAYS: Send a herdr session (herdr.md) the message as one `agent.prompt` through `prompt()` in herdr.ts, from `deliver()` alone (ADR 0020 aside).
-  - ALWAYS: Reach the session the dashboard hosts on the Claude Agent SDK only through `api/hono/src/lib/dashboard/sdk.ts`.
-  - ALWAYS: Keep a message's files in the owner-only attachments folder, never in a database.
-  - ALWAYS: Render text from a session's transcript through `TranscriptMarkdown`, or give your own Streamdown its `TRANSCRIPT_COMPONENTS` and `transcriptUrlTransform`.
-  - ALWAYS: Send a message from the web through the dashboard's outbox (`useDashboard().outbox`), not `sendMessage` alone.
-- Writes: read `.agents/dashboard/writes.md` before you change a dashboard write or a `bun run verify` check, and before you add, move or remove a dashboard page, a sidebar group or an owner-rung API route.
-  - ALWAYS: Guard every dashboard write with `requireTrustedOrigin` and `requireLoopback` (`api/hono/src/middlewares/dashboard.ts`) before the session is read, then the owner rung; first run's writes, with no session yet, take `requireThisMachine` in place of the rung, and the hosted build's Yard writes the guards writes.md names.
-  - ALWAYS: While a tunnel is set (`PLAYGROUND_TUNNEL_HOST`), trust its origin alone beside this machine's, and sign the owner in by a one-time link alone, never by the passwordless or the agent route.
-  - ALWAYS: Test a dashboard write on a fixture stack, and reach a real session only from a live-reads stack, against a throwaway probe.
-  - ALWAYS: Verify dashboard work with `bun run verify` (`--help` lists its checks) rather than a script of your own.
-  - ALWAYS: Keep the dashboard map current.
-    `packages/scripts/src/verify/dashboard-map.json` changes in the same PR as a dashboard page, a sidebar group or an owner-rung API route.
-- Sidebar: read `.agents/dashboard/sidebar.md` before you change the sidebar's rows, groups or lights, the Scripts group, the managers' order, its header's icons, the tab's favicon dot or the user menu.
-- Asks: read `.agents/dashboard/asks.md` before you change the Inbox or the aside window's tab squares, and before you run `playground ask` or `bun run thread`.
-- Apps: read `.agents/dashboard/apps.md` before you change an app under `/dashboard/apps`: Changelog and WhatsApp, or the parked Plan, Previews and Usage.
-- Dashboard: read `.agents/dashboard/dashboard.md` before you change `/dashboard`'s chat, an agent's view with its Pages tab, the System or Settings page, or `GET /api/v1/agents` and `GET /api/v1/system`.
-- Roster: read `.agents/dashboard/roster.md` before you change the roster's shape or its reader, `api/hono/src/lib/dashboard/roster.ts`.
-- Ingest: read `.agents/dashboard/ingest.md` before you change `bun run ingest`, and before you start or restart its follower.
-- Live: read `.agents/dashboard/live.md` before you change how the live dashboard rolls to a new head.
-- Sessions: read `.agents/dashboard/sessions.md` before you change the Sessions pages.
+- Read `.claude/rules/dashboard.md` before you change or review a file under `api/hono/`, `web/next/` or `packages/db/`, in whichever checkout it is, and before you run `bun run dev`, `bun run verify`, `bun run ingest`, `bun run thread` or `playground ask`; Claude Code loads it by itself only in the worktree the session started in.
+- ALWAYS: Start it (`bun run dev`) as a process of a herdr pane, or as a background task of an agent session in one, never detached with `( … &)` or `nohup`.
+- ALWAYS: Stop `bun run dev` before running `bun run build`, `bun run check-types` or `bun run test`, or committing, in the same worktree.
 
 ### Shipping a Playground PR
 
-The owner does not review Playground PRs: the review loop is the gate ([ADR 0004](./.agents/adr/0004-an-independent-reviewer-is-the-gate.md)), inside ZeroStarter's flow.
+The owner reviews no Playground PR but a visible web change, which also needs the owner's yes (pr-merge's `preview` gate): the review loop is the gate ([ADR 0004](./.agents/adr/0004-an-independent-reviewer-is-the-gate.md)), inside ZeroStarter's flow.
 
 1. Make the change on a branch from `origin/canary` in `.claude/worktrees/`, with a test or a red-first check when behaviour changes, and open it as a draft into `canary` whose body paraphrases its ask.
    Read [.agents/shipping.md](./.agents/shipping.md) before you write its body and again before the review's round 1.
