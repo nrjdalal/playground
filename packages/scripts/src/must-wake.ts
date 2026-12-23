@@ -85,6 +85,28 @@ export const MUST_WAKE: Entry[] = [
   },
   { example: "ops-down:dashboard", id: "job down (sweep)", test: /ops-down:/ },
   {
+    example: "could not start ops-sweep in herdr (stale); see ops/up.log",
+    id: "job not started",
+    test: /could not start \S+ in herdr/,
+  },
+  {
+    example: "ops-sweep is stale but its loop, pid 1, is still alive; not starting a second copy",
+    id: "job stale, loop alive",
+    test: /is still alive; not starting a second copy/,
+  },
+  {
+    example:
+      "User timer unit backup.service failed: result exit-code, exit status 1, at 09:00 UTC.",
+    id: "timer failed (sweep)",
+    test: /User timer unit \S+ failed/,
+  },
+  { example: "down:x7mh4d-runner", id: "runner down (sweep)", test: /(^|\s)down:/ },
+  {
+    example: "ops-beat-unreadable:ops-wa.json",
+    id: "beat unreadable (sweep)",
+    test: /ops-beat-unreadable:/,
+  },
+  {
     example: "ops-failing:ops-wa ops-stale:ops-wa",
     id: "job stopped (sweep)",
     test: /ops-(failing|stale):/,
