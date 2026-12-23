@@ -71,7 +71,7 @@ export const beatText = (r: Reading): string => {
     `*Health, ${ownerClock(r.at, r.zone)}*`,
     `🏷️ Main checkout: ${r.running.version}`,
     `🏗️ Dashboard: ${r.running.build}`,
-    `${mark(r.load5 > LOAD_WARN)} Mac: load ${r.load5.toFixed(0)} on ${r.cores} cores, ${r.idlePct === null ? "?" : r.idlePct.toFixed(0)}% CPU idle`,
+    `${mark(r.load5 > LOAD_WARN)} ${process.platform === "darwin" ? "Mac" : "Computer"}: load ${r.load5.toFixed(0)} on ${r.cores} cores, ${r.idlePct === null ? "?" : r.idlePct.toFixed(0)}% CPU idle`,
     `${mark(!memoryOk)} Memory: pressure ${r.pressure} (${PRESSURE_NAMES[r.pressure] ?? "unknown"}), ${r.freePct}% free${memoryOk ? "" : ", so spawn's gate refuses a Claude start"}`,
     `${mark(stuck > 0)} Sessions: ${r.sessions.working ?? 0} working, ${r.sessions.idle ?? 0} idle, ${stuck} stuck`,
     `${mark(r.late.length + r.down.length > 0)} Ops jobs: ${r.ok} ok${r.late.length ? `, late: ${r.late.join(", ")}` : ""}${r.down.length ? `, down: ${r.down.join(", ")}` : ""}`,

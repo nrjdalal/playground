@@ -7,6 +7,7 @@ import type { Snapshot, Speed } from "./speed"
 // The loopback ports a model server takes on its machine, the first free one first; on the peer, ops-model-tunnel forwards each to this machine's loopback at TUNNEL_OFFSET more.
 export const PORTS = [8000, 8001] as const
 export const TUNNEL_OFFSET = 10000
+export const TUNNEL_PORTS: number[] = PORTS.map((port) => port + TUNNEL_OFFSET)
 
 // One server playground model use started: the container it started it under, the only name it ever stops; its port on its machine; the memory share and the most sessions it was sized for; when it started, and when it last had a request, which the keep beat reads; the beat's last /metrics snapshot and the speed since the one before, which the local gate reads.
 export type ModelServer = {
@@ -20,14 +21,18 @@ export type ModelServer = {
   startedAt: string
 }
 
-// One machine's part: each server left running there, by its model's folder, the hold while a swap runs there, the keep beat's last refusal, said once, and each entry it skips, each named once.
+// A line ops was told and when, so the keep beat sends the same line again only hours later.
+export type Told = { at: string; line: string }
+
+// One machine's part: each server left running there, by its model's folder, the hold while a swap runs there, and what the keep beat told ops: that this machine's own server is down, its last refusal, and each entry it skips.
 export type MachineState = {
+  // the beats in a row this machine's own server has not answered, and when ops was last told
+  down?: { misses: number; toldAt?: string }
   // while set, nothing starts on that machine but `for`
   hold?: { for: string; since: string }
-  refused?: string
+  refused?: Told
   servers?: Record<string, ModelServer>
-  // each entry the keep beat skips, with the line ops was told, so each is told once
-  skipped?: Record<string, string>
+  skipped?: Record<string, Told>
 }
 
 // What playground model use did, kept in this machine's data folder, by machine: this one by its short hostname, a peer by its PLAYGROUND_PEERS name. The local-worker gate and the Dashboard's chat read it.

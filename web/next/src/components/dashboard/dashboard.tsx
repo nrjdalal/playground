@@ -95,8 +95,8 @@ export type SessionFacts = Pick<
 export type Sessions = {
   // The primary dispatcher's name as the API gives it; null until the socket's first board.
   dispatcher: string | null
-  // Each @Name a session wrote, as the view of the live session it names, by its raw name or else its label, in any case; null outside the dashboard, where no session is live.
-  mentions: ((mention: string) => string | null) | null
+  // The view an @Name opens, each live session's by its raw name or else its label, in lower case; null outside the dashboard, where no session is live.
+  mentions: Readonly<Record<string, string>> | null
   sessions: SessionFacts[] | null
 }
 
@@ -118,11 +118,12 @@ export const sessionsOf = (workers: Worker[] | null, dispatcher: string | null):
       sessionId,
     }),
   )
-  const views = new Map<string, string>()
-  for (const { name, sessionId } of sessions)
-    views.set(agentLabel(name).toLowerCase(), sessionView(sessionId))
-  for (const { name, sessionId } of sessions) views.set(name.toLowerCase(), sessionView(sessionId))
-  return { dispatcher, mentions: (mention) => views.get(mention.toLowerCase()) ?? null, sessions }
+  const views = (key: (name: string) => string) =>
+    sessions.map(
+      ({ name, sessionId }) => [key(name).toLowerCase(), sessionView(sessionId)] as const,
+    )
+  const mentions = Object.fromEntries([...views(agentLabel), ...views((name) => name)])
+  return { dispatcher, mentions, sessions }
 }
 
 // Pure: everything sessionsOf reads, as one string, so its value holds while that holds.

@@ -265,21 +265,38 @@ export async function saveItem(item: ViewerItem): Promise<void> {
     await saveFrom(attachmentDownloadUrl(file.id))
 }
 
-// Saves the shown file, or both sides of a before/after pair, under its item's title, as the API names it, Download in its tooltip; off while it saves, and a failed save shows a warning in its place and says so in its name and tooltip, so another press tries again. label names it where several sit together, a tile's naming its file.
+// Pure: what Download saves of a file or a pair, given which of its files are gone (its own, a pair's before included, and a pair's after): a pair whose after is gone its before alone, and null once its own is.
+export const savable = (
+  item: ViewerItem,
+  gone: { after: boolean; own: boolean },
+): ViewerItem | null => (gone.own ? null : item.pair && gone.after ? item.pair.before : item)
+
+// What Download saves by what the page has already asked for, asking for nothing itself: null once the API answered 404 for the file.
+export function useSavable(item: ViewerItem): ViewerItem | null {
+  const own = useAttachment(item.id, false, item.page?.url).missing
+  const after = useAttachment(item.pair?.after.id ?? item.id, false).missing
+  return savable(item, { after, own })
+}
+
+// Saves the shown file, or both sides of a before/after pair, under its item's title, as the API names it, Download in its tooltip; off while it saves, and a failed save shows a warning in its place and says so in its name and tooltip, so another press tries again. A file known to be gone has none, keeping its room where keepRoom asks, as OpenInNewTab does. label names it where several sit together, a tile's naming its file.
 export function Download({
   className = SQUARE,
   item,
+  keepRoom = false,
   label = "Download",
 }: {
   className?: string
   item: ViewerItem
+  keepRoom?: boolean
   label?: string
 }) {
   const [state, setState] = useState<"failed" | "idle" | "saving">("idle")
+  const file = useSavable(item)
+  if (!file) return keepRoom ? ROOM : null
   const save = async () => {
     setState("saving")
     try {
-      await saveItem(item)
+      await saveItem(file)
       setState("idle")
     } catch {
       setState("failed")
@@ -485,7 +502,7 @@ export function Viewer({
             </Button>
             <Separator className="mx-1 h-5" orientation="vertical" />
             <DialogTitle className={BAR_NAME}>{item.name}</DialogTitle>
-            <Download item={item} />
+            <Download item={item} keepRoom />
             <OpenInNewTab item={item} keepRoom />
             {/* a file the aside takes no tab for keeps the square's room, so the bar holds one width */}
             {onSidePanel &&
