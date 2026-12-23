@@ -198,9 +198,9 @@ export function Templates() {
       ) : entries.length ? (
         <ItemGroup className="gap-2">
           {entries.map(({ state, template }) => (
-            <Item key={template.id} variant="outline" size="sm">
+            <Item key={template.id} variant="outline" size="xs">
               <ItemContent>
-                <ItemTitle>{template.label}</ItemTitle>
+                <ItemTitle className="text-xs">{template.label}</ItemTitle>
                 <ItemDescription>
                   {[TEMPLATE_STATE_WORDS[state], templateWords(template)].join(" · ")}
                 </ItemDescription>
@@ -265,7 +265,9 @@ export function Templates() {
         <Empty>
           <EmptyHeader>
             <EmptyTitle>No templates</EmptyTitle>
-            <EmptyDescription>Add one to start a session from the sidebar.</EmptyDescription>
+            <EmptyDescription className="text-xs">
+              Add one to start a session from the sidebar.
+            </EmptyDescription>
           </EmptyHeader>
         </Empty>
       )}

@@ -8,6 +8,7 @@ import { SOURCES } from "../glm-refused-sources"
 import { OLD } from "../session-names"
 import {
   capacityLog,
+  execLine,
   FACTORY_SETTINGS,
   launchAfterRm,
   lw,
@@ -32,7 +33,7 @@ const THINKING: Record<string, string> = {
   xhigh: "thinking uncapped; ",
 }
 const env_ = (effort = "high", context = 122880) =>
-  `: effort ${effort}, ${THINKING[effort]}ANTHROPIC_BASE_URL=http://127.0.0.1:8000 ANTHROPIC_AUTH_TOKEN=local ANTHROPIC_DEFAULT_OPUS_MODEL=local ANTHROPIC_DEFAULT_SONNET_MODEL=local ANTHROPIC_DEFAULT_HAIKU_MODEL=local CLAUDE_CODE_MAX_CONTEXT_TOKENS=${context} ENABLE_TOOL_SEARCH=true `
+  `: effort ${effort}, ${THINKING[effort]}ANTHROPIC_BASE_URL=http://127.0.0.1:8000 ANTHROPIC_AUTH_TOKEN=local ANTHROPIC_DEFAULT_OPUS_MODEL=local ANTHROPIC_DEFAULT_SONNET_MODEL=local ANTHROPIC_DEFAULT_HAIKU_MODEL=local CLAUDE_CODE_MAX_CONTEXT_TOKENS=${context} CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS=8000 ENABLE_TOOL_SEARCH=true `
 const command = launchAfterRm
 const pinOf = (r: Spawned, name: string) =>
   readFileSync(lw(r.home, "backends", name), "utf8").toString()
@@ -145,6 +146,21 @@ describe("--backend local runs the session on the local model through Claude Cod
     expect(resumed.code, resumed.err).toBe(0)
     expect(command(resumed)).toStartWith(`(${env_()}env PLAYGROUND_ROLE=`)
     expect(pinOf(resumed, "worker-brave-otter")).toBe("claude-code local\n")
+  })
+
+  test("a local session's resume record keeps no effort, so a restore brings it back at high", async () => {
+    const r = await local([
+      "worker",
+      "worker-brave-otter",
+      "b.md",
+      "--backend",
+      "local",
+      "--effort",
+      "medium",
+    ])
+    expect(r.code, r.err).toBe(0)
+    expect(command(r)).toContain(" --effort medium ")
+    expect(execLine(r, "worker-brave-otter")).not.toContain("--effort")
   })
 
   test("a resume pinned on local takes no --backend", async () => {
@@ -501,6 +517,27 @@ describe("the local gate: at most the sessions this machine's model server takes
     expect(r.code, r.err).toBe(0)
   })
 
+  // #2716: a worker closed after its push gave its lane to another, and its resume for the review passed as already counted: seven sessions on a cap of six
+  test("a resume of a row closed 2 minutes ago is refused at the cap, since another session may hold its lane", async () => {
+    const name = "t4n7vx-worker"
+    const r = await local(
+      ["resume", name, root, ID],
+      roster([...six.map((n) => row(n)), row(name, "ended")]),
+      (home) => {
+        pinned([...six, name])(home)
+        mkdirSync(lw(home, "closes"), { recursive: true })
+        const at = new Date(Date.now() - 120_000)
+        writeFileSync(
+          lw(home, "closes", name),
+          `${Math.floor(at.getTime() / 1000)} ${at.toISOString().slice(0, 19)}Z working\n`,
+        )
+      },
+    )
+    expect(r.code).toBe(1)
+    expect(r.err).toContain(`6 live local sessions (${six.join(", ")})`)
+    expect(placing(r)).toEqual([])
+  })
+
   test("a state file that does not read refuses a local start, naming the file", async () => {
     const r = await local(start, {}, modelState("{ not json"))
     expect(r.code).toBe(1)
@@ -519,6 +556,7 @@ describe("the local gate: at most the sessions this machine's model server takes
     )
     expect(r.code, r.err).toBe(0)
     expect(r.curl).toBeUndefined()
+    expect(command(r)).not.toContain("CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS")
   })
 })
 

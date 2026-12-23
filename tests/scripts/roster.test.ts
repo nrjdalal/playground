@@ -56,6 +56,7 @@ const run = async (config: string, args: string[], readback?: Agent[]) => {
       ...process.env,
       CLAUDE_CONFIG_DIR: config,
       PLAYGROUND_DATA_DIR: join(config, "playground"),
+      PLAYGROUND_MERGE_QUEUE: join(config, "playground", "merge-queue.json"),
       ...(seed ? { ROSTER_READBACK_FILE: seed } : {}),
     },
     stderr: "pipe",
@@ -952,6 +953,17 @@ describe("an extension item as a checker's pr (#1851)", () => {
     expect(agentOf(removed.roster, "k3v9q2-reviewer")?.prs).toEqual([pull(1)])
   })
 
+  test("a pr that is an issue URL is refused on stderr with exit 2, which no-roster-write relies on, and writes nothing", async () => {
+    const r = await run(configWith([WITH_PR]), [
+      "set",
+      "worker-greed",
+      "pr=https://github.com/acme/app/issues/9",
+    ])
+    expect(r.code).toBe(2)
+    expect(r.err).toContain("roster.ts: pr takes https://github.com/<owner>/<name>/pull/<n>")
+    expect(agentOf(r.roster, "worker-greed")?.pr).toBe(WITH_PR.pr)
+  })
+
   test("a worker's pr takes no item ref", async () => {
     const r = await run(configWith([live]), ["set", "b4n8tz-worker", `pr=${REF}`])
     expect(r.code).toBe(2)
@@ -1344,6 +1356,7 @@ describe("endReason", () => {
     await run(config, ["set", "worker-greed", "status=done"])
     const assigned = await run(config, ["assign", "worker-greed", "Next", "Do the next one"])
     expect(agentOf(assigned.roster, "worker-greed")?.endReason).toBeUndefined()
+    expect(agentOf(assigned.roster, "worker-greed")?.status).toBe("working")
   })
 
   test("a plain ended write records none, so a close then a resume needs no --force", async () => {
@@ -2268,5 +2281,68 @@ describe("the write lock (#2966)", () => {
     expect(r.err).toContain(`took over ${lockPathFor(config)}, empty and over 30 s old`)
     expect(agentOf(r.roster, "worker-greed")?.eta).toBe(eta)
     expect(existsSync(lockPathFor(config))).toBe(false)
+  })
+})
+
+describe("an eta write moves its PR's merge-queue entry", () => {
+  const queue = JSON.stringify({
+    parked: [],
+    queue: [{ etaMerge: "2026-10-01T00:00:00Z", item: "Fix the export", pr: 1 }],
+  })
+  const row = (fields: Partial<Agent> = {}): Agent => ({ ...WITH_PR, ...fields })
+  // the run's queue file, seeded, and what it holds after
+  const moved = async (agent: Agent, seed: string, args: (at: string) => string[]) => {
+    const config = configWith([agent])
+    const path = join(config, "playground", "merge-queue.json")
+    writeFileSync(path, seed)
+    const at = inMinutes(30)
+    const r = await run(config, args(at))
+    return { ...r, at, queue: readFileSync(path, "utf8") }
+  }
+  const set = (name: string) => (at: string) => ["set", name, `eta=${at}`]
+
+  test("set and report move the row's eta and the queued etaMerge together", async () => {
+    for (const args of [
+      set("worker-greed"),
+      (at: string) => ["report", "worker-greed", "PR opened", `eta=${at}`],
+    ]) {
+      const r = await moved(row(), queue, args)
+      expect(r.code).toBe(0)
+      expect(agentOf(r.roster, "worker-greed")?.eta).toBe(r.at)
+      expect(JSON.parse(r.queue)).toEqual({
+        parked: [],
+        queue: [{ etaMerge: r.at, item: "Fix the export", pr: 1 }],
+      })
+    }
+  })
+
+  test("an unqueued PR, another repo's PR, a checker's row and an empty eta= leave the queue alone", async () => {
+    const cases: [Agent, (at: string) => string[]][] = [
+      [row({ pr: "https://github.com/acme/app/pull/2" }), set("worker-greed")],
+      [row({ pr: "https://github.com/acme/other/pull/1" }), set("worker-greed")],
+      [row({ kind: "reviewer", name: "k3v9q2-reviewer" }), set("k3v9q2-reviewer")],
+      [row(), () => ["set", "worker-greed", "eta="]],
+    ]
+    for (const [agent, args] of cases) {
+      const r = await moved(agent, queue, args)
+      expect(r.code).toBe(0)
+      expect(r.queue).toBe(queue)
+      expect(r.err).toBe("")
+    }
+  })
+
+  test("a call the roster refuses moves neither", async () => {
+    const r = await moved(row(), queue, (at) => ["set", "worker-greed", `eta=${at}`, "hold=#5"])
+    expect(r.code).toBe(2)
+    expect(r.queue).toBe(queue)
+  })
+
+  test("a queue file that does not read still writes the roster and names the file", async () => {
+    const r = await moved(row(), "not valid json", set("worker-greed"))
+    expect(r.code).toBe(0)
+    expect(agentOf(r.roster, "worker-greed")?.eta).toBe(r.at)
+    expect(r.queue).toBe("not valid json")
+    expect(r.err.trim().split("\n")).toHaveLength(1)
+    expect(r.err).toContain("merge-queue.json")
   })
 })
