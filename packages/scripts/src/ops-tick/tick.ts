@@ -17,6 +17,7 @@ import {
   accountKey,
   accountSettings,
   accountsOf,
+  gateSettings,
   readPolicy,
   ruleSettings,
 } from "@packages/settings"
@@ -385,43 +386,70 @@ const settleWeekAlerts = async (ctx: Context) => {
   if (failed) throw failed
 }
 
-// The hourly usage line goes to the builder when the week rose 10 points since the last one sent, or fell (a new week), its figure kept in tick/usage-sent.json once sent.
+// Each usage line costs the builder a turn, so the hourly one goes only with news: a week 10 points over the last one sent, a lower one, another account or week, or new words on a line with no week; what went is kept in tick/usage-sent.json.
 const usageLine = async (ctx: Context, line: string) => {
-  const week = Number(/\bweek (\d+(?:\.\d+)?)%/.exec(line)?.[1])
+  const [, account, used] = /^(\S+): week (\d+(?:\.\d+)?)%/.exec(line) ?? []
+  const usage = (await readJson(join(ctx.ops, "..", "usage.json")).catch(() => null)) as {
+    rate_limits?: { seven_day?: { resets_at?: number } }
+  } | null
+  const reset = Math.round((usage?.rate_limits?.seven_day?.resets_at ?? 0) / 3600)
+  const next = account ? { of: `${account}:${reset}`, week: Number(used) } : { words: line }
   const path = join(ctx.ops, "tick", "usage-sent.json")
-  const last = ((await readJson(path).catch(() => null)) as { week?: number } | null)?.week
-  const quiet = typeof last === "number" && week >= last && week < last + 10
+  const last = ((await readJson(path).catch(() => null)) ?? {}) as {
+    of?: string
+    week?: number
+    words?: string
+  }
+  const quiet = account
+    ? last.of === next.of && Number(used) >= last.week! && Number(used) < last.week! + 10
+    : last.words === line
   if (quiet || !(await ctx.send("builder", `usage: ${line}`, true))) return
-  if (Number.isNaN(week)) return
-  await mkdir(join(ctx.ops, "tick"), { recursive: true })
-  await writeAtomic(path, JSON.stringify({ week }))
+  await writeAtomic(path, JSON.stringify(next))
 }
 
 const ROOM_LOAD = 8
 const ROOM_STAY_MS = 10 * 60_000
 const ROOM_HOLD_MS = 30 * 60_000
+const ROOM_GAP_MS = 20 * 60_000
 
-// One line to the builder when load5 has stayed under ROOM_LOAD for 10 minutes, naming the room the spawn gate leaves, held 30 minutes after a send; tick/room.json keeps when the low load began and when the line last went, and the first read at or over the mark starts the count again.
+// The load the spawn gate reads and its line for a medium start, the cores less gates.smallReserve, so a line naming room never sends the builder into a refusal by load; null while either does not read.
+const loadGate = async (ctx: Context) => {
+  const loads = await readSysctl(ctx.run, "vm.loadavg")
+  const cores = Number(await readSysctl(ctx.run, "hw.ncpu"))
+  const read = await readPolicy(join(ctx.ops, ".."))
+  if (loads === null || !cores || read.refusal !== undefined) return null
+  const [load1 = 0, load5 = 0] = loads.replace(/[{}]/g, "").trim().split(/\s+/).map(Number)
+  const line = cores * (1 - gateSettings.get(read.settings, "gates.smallReserve"))
+  return { line, load: Math.max(load1, load5) }
+}
+
+// One line to the builder when load5 has stayed under ROOM_LOAD for 10 minutes and the spawn gate's load line has room for a start, held 30 minutes after a send; tick/room.json keeps when the low load began, its last reading and when the line last went, and a read at or over the mark, or a gap past ROOM_GAP_MS, starts the count again.
 const roomLine = async (ctx: Context, load5: number) => {
   const path = join(ctx.ops, "tick", "room.json")
   const state = ((await readJson(path).catch(() => null)) ?? {}) as {
+    read?: string
     since?: string
     sent?: string
   }
   const now = ctx.now.getTime()
   const next = { ...state }
-  if (load5 >= ROOM_LOAD) delete next.since
-  else {
-    next.since ??= isoSeconds(ctx.now)
+  if (load5 >= ROOM_LOAD) {
+    delete next.read
+    delete next.since
+  } else {
+    if (!next.read || now - Date.parse(next.read) > ROOM_GAP_MS) delete next.since
+    next.read = isoSeconds(ctx.now)
+    next.since ??= next.read
     const low = now - Date.parse(next.since)
     const held = next.sent !== undefined && now - Date.parse(next.sent) < ROOM_HOLD_MS
-    if (low >= ROOM_STAY_MS && !held) {
-      const text = `room: load5 ${load5} has stayed under ${ROOM_LOAD} for ${Math.floor(low / 60_000)} minutes, so the spawn gate has room for more lanes: start a ready one`
+    const gate = low >= ROOM_STAY_MS && !held ? await loadGate(ctx) : null
+    const room = gate ? Math.floor(gate.line - gate.load) : 0
+    if (gate && room >= 1) {
+      const text = `room: load5 ${load5} has stayed under ${ROOM_LOAD} for ${Math.floor(low / 60_000)} minutes, and max(load1, load5) ${gate.load} leaves ${room} under the spawn gate's load line of ${Number(gate.line.toFixed(1))} for a medium start: start ready lanes up to that (recent starts count on top; memory, slots, sessions and usage can still refuse)`
       if (await ctx.send("builder", text, true)) next.sent = isoSeconds(ctx.now)
     }
   }
   if (JSON.stringify(next) === JSON.stringify(state)) return
-  await mkdir(join(ctx.ops, "tick"), { recursive: true })
   await writeAtomic(path, JSON.stringify(next))
 }
 
@@ -572,6 +600,7 @@ const felled = async (ctx: Context, upPy: string, agents: Map<string | undefined
   )
   const out = (await ctx.run(["python3", "-I", upPy, "--sessions"])).out.split("\n")
   const sent: string[] = []
+  const down = new Set(out.map((line) => /^\S*spawn\.sh resume (\S+) /.exec(line)?.[1]))
   for (const [i, line] of out.entries()) {
     const name = /^\S*spawn\.sh resume (\S+) /.exec(line)?.[1]
     if (!name) continue
@@ -584,7 +613,8 @@ const felled = async (ctx: Context, upPy: string, agents: Map<string | undefined
     if (told.has(line)) continue
     const then = out[i + 1]?.startsWith("  then") ? ` ${out[i + 1]!.trim()}` : ""
     const boss = typeof agent?.reportsTo === "string" ? agent.reportsTo : ""
-    const reportsTo = STATUSES.live.includes(String(agents.get(boss)?.status)) ? boss : undefined
+    const up = STATUSES.live.includes(String(agents.get(boss)?.status)) && !down.has(boss)
+    const reportsTo = up ? boss : undefined
     if (
       await ctx.send(
         leadOf(name, agent?.worker, agent?.kind, reportsTo),
@@ -704,7 +734,7 @@ const glmCredits = async (ctx: Context) => {
   )
 }
 
-// Every Claude row of usage.accounts but the stored login and a row parked until a time ahead, which ops-usage reads, read by account-watch.py into usage-<local part>.json, so spawn.sh judges an --account start on a reading under its hour; each line lands in ops/log/account-watch.log, and a read that fails throws, so the beat reads failed. A login whose read fails twice in a row has a file past that hour, which spawn.sh skips, so ops is told once per run of failures, kept in tick/other-logins.json by login until a read passes.
+// Every Claude row of usage.accounts but the stored login, which ops-usage reads, and a row parked until a time ahead, each read by account-watch.py into usage-<local part>.json, so spawn.sh judges an --account start on a reading under its hour; each line lands in ops/log/account-watch.log, and a read that fails throws, so the beat reads failed. A login whose read fails twice in a row has a file past that hour, which spawn.sh skips, so ops is told once per run of failures, kept in tick/other-logins.json by login until a read passes.
 export const otherLogins = async (ctx: Context) => {
   const read = await readPolicy(join(ctx.ops, ".."))
   if (read.refusal !== undefined) throw new Error(`the policy does not read: ${read.refusal}`)
@@ -1184,11 +1214,7 @@ const readHoldUntil = (file: string, now: Date, maxMs = Infinity): Date | null =
 
 const SWEEP_HOLD_MAX_MS = 6 * 3_600_000
 
-// The hold Ops sets when it slows or pauses its sweep on purpose, a usage squeeze or maintenance: ops/sweep-hold-until holds a future ISO time with its zone, and while one stands the watch keeps quiet and clears its state, so it judges unheld time only and a lift never alerts for the held window; a missing, empty, past or unreadable time, or one more than 6 hours ahead, leaves the watch on.
-const sweepHold = (ctx: Context): boolean =>
-  readHoldUntil(join(ctx.ops, "sweep-hold-until"), ctx.now, SWEEP_HOLD_MAX_MS) !== null
-
-// A lead's own hold: ops/sweep-hold-until for Ops, ops/sweep-hold-until-builder for the Builder, each covering its own lead alone.
+// The hold a lead sets when it slows or pauses its sweep on purpose: ops/sweep-hold-until for Ops, which the relay watch reads too, and ops/sweep-hold-until-builder for the Builder, each a future ISO time with its zone; a missing, empty, past or unreadable time, or one more than 6 hours ahead, leaves the watch on.
 const leadHold = (ctx: Context, kind: "builder" | "ops"): boolean =>
   readHoldUntil(
     join(ctx.ops, kind === "ops" ? "sweep-hold-until" : "sweep-hold-until-builder"),
@@ -1229,7 +1255,7 @@ const relayWatch = async (ctx: Context) => {
     await unlink(statePath)
     return
   }
-  if (sweepHold(ctx)) {
+  if (leadHold(ctx, "ops")) {
     if (state) await unlink(statePath)
     return
   }
