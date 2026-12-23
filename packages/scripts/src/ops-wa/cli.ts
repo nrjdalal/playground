@@ -199,6 +199,7 @@ const main = async () => {
     delay: () => waSetting("wa.alertDelayMinutes"),
     device,
     dir,
+    log: (line: string) => console.log(line),
     now: Date.now,
     owner,
     // the quiet window, read afresh for each send, so the owner's change reaches a running ops-wa
@@ -291,6 +292,7 @@ const main = async () => {
     media: {
       dir: mediaDir(data),
       download: (m) => downloadMediaMessage(m as WAMessage, "buffer", {}),
+      limitMs: 300_000,
       transcribe: transcriber(
         modelPath(data),
         (command) => Bun.which(command) !== null,

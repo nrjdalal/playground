@@ -94,7 +94,9 @@ as the session-state hook does for one it did,
 and the Dashboard shows each one it finds as Stuck, with a red alarm, or as Paused · usage limit, with gray pause bars, when the usage limit alone holds it.
 Each night at 3:00 am, ops-tick's nightly clean removes what no merge's cleanup reached: worktrees and branches of merged or closed PRs, exited containers of worktrees that are gone, Docker's dangling images and build cache, turbo cache files over 2 days old, and a ship rehearsal's scratch folder left over a day.
 It keeps a worktree that another worktree or a scratch folder still links into, and names the first three links.
+A reviewer's or tester's clone left half removed, its folder there with no `.git`, goes to the trash too, unless a live session holds it.
 A merged or closed PR's worktree goes to the trash whatever it holds, and one whose merge or close `playground rm` cannot confirm goes there too under the owner's standing approval, each move restorable with `playground rm --restore`.
+Each photo, voice note, video and document WhatsApp brought goes to the trash 7 days after it came; a link, a folder and any file under another name stay.
 It spaces its deletes under `playground rm`'s limit of 3 a minute, so none is refused, and leaves what does not fit in a 10-minute wait for the next night.
 It then ends each script the factory left running after its worktree was removed, one whose parent process is gone, by its own process id, so no one ends it by hand in Activity Monitor; each one is named in the same log and outbox line.
 The same night it sweeps every other repo the factory works in: each checkout directly in the code root, or in `~/<org>` for an org `ext.links` guards.
@@ -284,7 +286,7 @@ Like the ticket guard, a hook that cannot start refuses the call, and one that t
 - An ask leads with a picture of the point (a diff or an ASCII flow; before and after pictures once the Inbox takes them) and a one-sentence note ([plain-words](./plain-words.md)), then short bullets, then what Approve does.
   `playground ask example` prints a template for each, and `playground ask new` posts a wall of prose, an unlinked PR, ticket or commit, or a too-wide code line with a hint on how to shape it.
 - Each decision is one Inbox item, with its sub-choices inside it, and a changed plan closes its old item before the new one goes up.
-- Every session compacts itself in one 400k window, GLM's included (a local session in a 120k one, inside its model's context), which spawn.sh sets on every start and resume (Inbox #i706), with a summary shaped by AGENTS.md's Compact Instructions.
+- Every session compacts itself, by default in one 400k window, GLM's included (a local session in a 120k one, inside its model's context), which spawn.sh sets on every start and resume (Inbox #i706) unless a worker's, a reviewer's or a tester's names its own with `--autocompact`, with a summary shaped by AGENTS.md's Compact Instructions.
   It keeps its surface and name; after a compaction it gets the glance lines from a hook, loads the factory skill again, and rereads its roster entry, its open Inbox items, its PRs and the register of settled decisions before it acts.
   A session spawn.sh did not start, the owner's own in a Playground checkout included, compacts at the settings files' 400k.
 - Each PR has one reviewer session across all its rounds, and from round 2 it reads only what changed since its last score, plus the findings still open.

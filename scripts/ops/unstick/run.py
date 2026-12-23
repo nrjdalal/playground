@@ -471,8 +471,20 @@ HEAVY = re.compile(r"(NODE_ENV=test bun test|(^|/)bun test tests|bun run test(:s
 HEAVY_PROGRAM = re.compile(r"^(\S*/)?(bun|node|turbo|tsc|next)(\s|$)")
 # run-slot.sh as ps shows it, run by a shell or by its own shebang
 RUN_SLOT = re.compile(r"^((\S*/)?(ba|z)?sh\s+)?(\S*/)?run-slot\.sh(\s|$)")
-# precommit:light runs outside the slots by rule (scripts/ops/README.md) and its checks (trace-count's test, which takes the commit slot through run-slot, and env-keys' one-package build, which takes it when turbo has work for it) take seconds, so nothing under it is a job or counts toward the cap
+# precommit:light runs outside the slots by rule (scripts/ops/README.md) and its checks (trace-count's test, and env-keys' one-package build, which takes the commit slot when turbo has work for it) take seconds, so nothing under it is a job or counts toward the cap
 PRECOMMIT_LIGHT = re.compile(r"^(\S*/)?bun\s+(\S*/)?packages/scripts/src/precommit-light\.ts(\s|$)")
+
+# a commit's test steps that take no slot, the runs LIGHT in packages/scripts/src/commit-slot.ts names, which its test holds this to: each is no job only as commit-slot.ts's own child, its whole command matched, so one more file or another script above it still alerts
+LIGHT_STEPS = (
+    "bun run test:file tests/AGENTS.test.ts",
+    "bun run test:file tests/cmux.test.ts tests/shell-read-redirect.test.ts",
+    "bun run test:file tests/no-raw-delete.test.ts",
+    "bun run test:file tests/packages/scripts/src/trace-count/count.test.ts",
+    "bun run test:file tests/packages/scripts/src/verify/dashboard-map.test.ts",
+    "bun run test:file tests/packages/scripts/src/workflow-runners.test.ts",
+    "bun run test:file tests/web/next/src/native-title.test.ts",
+)
+LIGHT_STEP = re.compile(r"^(\S*/)?bun --no-env-file packages/scripts/src/commit-slot\.ts (" + "|".join(map(re.escape, LIGHT_STEPS)) + r")\s*$")
 
 
 ORGS = None
@@ -538,7 +550,7 @@ def heavy_jobs(rows=None):
         # one job per tree: skip a heavy process whose ancestor is itself a heavy process already counted
         if any(a in cmds and HEAVY.search(cmds[a]) for a in chain):
             continue
-        if any(PRECOMMIT_LIGHT.match(cmds.get(a, "")) for a in chain):
+        if LIGHT_STEP.match(cmd) or any(PRECOMMIT_LIGHT.match(cmds.get(a, "")) for a in chain):
             continue
         cwd = subprocess.run(["lsof", "-a", "-p", pid, "-d", "cwd", "-Fn"], capture_output=True, text=True, timeout=10).stdout
         # a self-hosted runner's CI job runs the workflow's own steps, so it takes no run slot; it still counts toward the cap
@@ -574,13 +586,26 @@ def heavy_cap():
     return len(CPU_SLOTS)
 
 
+def proc_where(pid):
+    """the folder and the first 80 characters of the command of a process, read as the alert is made, with NAME=value words dropped; empty when it is gone"""
+    try:
+        cmd = subprocess.run(["ps", "-p", pid, "-o", "command="], capture_output=True, text=True, timeout=10).stdout.strip()
+        cwd = subprocess.run(["lsof", "-a", "-p", pid, "-d", "cwd", "-Fn"], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    folder = next((l[1:] for l in cwd.splitlines() if l.startswith("n")), "")
+    words = " ".join(w for w in cmd.split() if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", w))[:80]
+    return ", ".join(x for x in (f"in {folder}" if folder else "", f"running {words}" if words else "") if x)
+
+
 def slot_alerts(jobs, cap, at):
     """outside-slot for a suite or build that holds no slot: a run counts as holding the slot when the slot's holder is one of its ancestors, or the run itself started run-slot.sh, holding or still waiting, and runs no
     heavy step outside it, as commit-slot.ts's pre-commit and pre-push hold run-slot as a child; a dev stack holds no slot (run-slot refuses `bun run dev`) and a self-hosted runner's CI job takes none, so neither raises one, but each still counts toward the cap."""
     alerts = []
     for j in jobs:
         if not j["inside"] and j["kind"] not in ("ci job", "dev stack"):
-            alerts.append({"at": at, "kind": "outside-slot", "line": f"a {j['kind']} runs outside the run slots (pid {j['pid']}); use run-slot.sh", "name": j["where"], "since": at})
+            where = proc_where(j["pid"])
+            alerts.append({"at": at, "kind": "outside-slot", "line": f"a {j['kind']} runs outside the run slots (pid {j['pid']}{', ' + where if where else ''}); use run-slot.sh", "name": j["where"], "since": at})
     # run-slot already holds the suites inside it to the slots it opens, so only the jobs outside it count toward the cap (issue 3556: six suites in four slots read as 6 heavy jobs at cap 2)
     outside = [j for j in jobs if not j["inside"]]
     if len(outside) > cap:
@@ -896,11 +921,79 @@ def api_stop_alerts(state, found, now_t):
 
 
 # dispatcher, 15 Oct: worker-sure-note's harness held run-slot-3 at 0% CPU for 35 minutes after it moved on; a holder whose run used under
-# SLOT_IDLE_CPU seconds of CPU in SLOT_IDLE seconds is flagged to the builder once
+# SLOT_IDLE_CPU seconds of CPU in SLOT_IDLE seconds is flagged to the builder once; the CPU of a container started since the slot was taken counts toward it
 SLOT_IDLE, SLOT_IDLE_CPU = 900, 2.0
 # PG-731: a bun install downloads at near 0% CPU for up to about 31 minutes, and macOS's ps reports no I/O to tell it is moving, so a tree with a bun install process running (its own command, not a wrapper's argv) waits SLOT_IDLE_INSTALL instead
 SLOT_IDLE_INSTALL = 2700
 INSTALL = re.compile(r"^(?:\S*/)?bun\s+(?:add|i|install)(?:\s|$)")
+# a docker client in a slot's tree runs its work in containers outside the tree, so the containers started since the slot was taken (a slot build's builder container included) add their CPU time to the tree's; a build on docker's default builder has no container and reads by its tree alone
+DOCKER_VALUE_OPTIONS = {"-H", "--host", "-c", "--context", "--config", "-l", "--log-level", "-f", "--file", "-p", "--project-name", "--profile", "--env-file", "--project-directory", "--ansi", "--parallel", "--progress", "--builder", "--tlscacert", "--tlscert", "--tlskey"}
+docker_down = []
+
+
+def docker_client(command):
+    """True for a docker run, compose up or compose run and an image build: the verb after the options and their values, `docker compose -f a.yml run web` and `docker --context c run x` included"""
+    words = command.split()
+    if not words or not re.match(r"^(?:\S*/)?docker$", words[0]):
+        return False
+    verb, i = "", 1
+    while i < len(words):
+        w = words[i]
+        if w.startswith("-"):
+            i += 2 if w in DOCKER_VALUE_OPTIONS else 1
+            continue
+        verb = w
+        if w not in ("compose", "buildx", "container", "image"):
+            break
+        i += 1
+    return verb in ("build", "run", "up")
+
+
+def docker_out(args):
+    try:
+        r = subprocess.run(["docker", *args], capture_output=True, text=True, timeout=20)
+        if r.returncode == 0:
+            return r.stdout
+        why = f"exit {r.returncode}"
+    except (OSError, subprocess.SubprocessError) as e:
+        why = type(e).__name__
+    if not docker_down:
+        docker_down.append(why)
+        log(f"slot-idle: docker gave no answer ({why}), so a slot with a docker client reads by its process tree alone")
+    return None
+
+
+def container_cpu(since):
+    """The CPU time of the running containers started at or after `since` (epoch seconds) and their process ids as box:<pid>, or None when docker does not answer"""
+    listed = docker_out(["ps", "-q"])
+    if listed is None:
+        return None
+    ids = listed.split()
+    if not ids:
+        return 0.0, []
+    started = docker_out(["inspect", "-f", "{{.Id}} {{.State.StartedAt}}", *ids])
+    if started is None:
+        return None
+    total, pids = 0.0, []
+    for line in started.splitlines():
+        parts = line.split()
+        try:
+            at = calendar.timegm(time.strptime(parts[1][:19], "%Y-%m-%dT%H:%M:%S"))
+        except (IndexError, ValueError):
+            continue
+        if at < since:
+            continue
+        out = docker_out(["top", parts[0], "-o", "pid,time"])
+        if out is None:
+            return None
+        for row in out.splitlines()[1:]:
+            cols = row.split()
+            try:
+                total += cpu_seconds(cols[1])
+                pids.append(f"box:{cols[0]}")
+            except (IndexError, ValueError):
+                pass
+    return total, pids
 
 
 def cpu_seconds(t):
@@ -928,7 +1021,7 @@ def slot_idle_alerts(state, now_t):
     # the CPU slots alone: a commit, clone, quick or model slot's run can wait at 0% CPU by design
     for slot in CPU_SLOTS:
         try:
-            who, pid = open(os.path.join(OPS, f"{slot}.holder")).read().split()[:2]
+            who, pid, taken = (open(os.path.join(OPS, f"{slot}.holder")).read().split() + [""])[:3]
         except (OSError, ValueError):
             continue
         if not os.path.isdir(os.path.join(OPS, slot)) or not alive(pid):
@@ -942,6 +1035,16 @@ def slot_idle_alerts(state, now_t):
         total = round(sum(cpu.get(c, 0.0) for c in tree), 2)
         key = f"{slot}:{pid}"
         e = prev.get(key)
+        if any(docker_client(cmd.get(c, "")) for c in tree):
+            try:
+                since = calendar.timegm(time.strptime(taken, "%Y-%m-%dT%H:%M:%SZ"))
+            except ValueError:
+                since = now_t
+            boxes = container_cpu(since)
+            if boxes is not None:
+                # docker top lists live processes only, so a container that runs short processes reads flat, and a pid the last check did not see restarts the wait as a host's does
+                total = round(total + boxes[0], 2)
+                tree += boxes[1]
         # a total below the saved one means a step exited and took its CPU time with it, so the next step is measured from the new total
         # a pid the last check did not see started since, so its run is younger than the wait; an entry with no pids reads as this tree
         if not e or total - e["cpu"] >= SLOT_IDLE_CPU or total < e["cpu"] or set(tree) - set(e.get("pids", tree)):
