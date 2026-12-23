@@ -225,6 +225,8 @@ Done when the send, or its one re-send, returns success.
 A session on the other machine, a probe or worker started over `spawn.sh --ssh`, takes `playground send <name> <text>` both ways: it queues `{at, from, id, text, to}` in the outbox's `ops-peer.jsonl`, which Ops' ops-peer-relay job copies to the other machine ([LIFECYCLE.md](LIFECYCLE.md#starts-and-ends)).
 The session it names reads it through its own `playground alerts-wait <its name>` ([Keep the sweep running](#keep-the-sweep-running)) as `[ops-peer] <at> <from>: <text>`, so each side keeps its waiter running while the other lives.
 On the machine the job runs on, Ops' drain also sends an `ops-peer` line to a session in that machine's registry, the backstop for one with no waiter, and leaves every other one in its file.
+The send names what will read the line, and refuses with its reason (exit 2) a name nothing would read it for: one that ended, one it does not know, or a session of a machine with no Ops drain and no waiter of its own, which `SendMessage` reaches.
+Two names it does not know queue instead, and it says that it does not know where they run: a reviewer or tester with no roster row here, since a worker on the other machine starts its own checkers there, and any name where Ops' drain has never run, the other machine or a new one.
 Done when the send prints `queued <id> for <name>`.
 
 ## A headless run
@@ -297,7 +299,7 @@ A manager that wants fewer wake-ups adds `--quiet <pattern>` and writes no loop 
 and a line the code's must-wake list names (a message or an Inbox answer from the owner, a due or late ship, a stuck or failed session, a memory brake held past its limit, a peer, job or runner down, a failed user timer, an unreadable heartbeat, timer list or roster) always returns,
 since `--quiet` refuses a pattern that matches one.
 Run it with Bash `run_in_background`; when it exits it has printed one line: start it again at once, then act on the line, a stuck session's alert, a job's line such as a heads-up, or a late sweep's, whose line Ops answers by running its sweep or resuming the relay, and the dispatcher by resolving the stop, posting to the owner's Inbox only if it cannot.
-A waiter started after time down skips the alerts queued over 5 minutes before it began and names how many, since the relay sends each, a line copied from the other machine counted from its `relayedAt`, its arrival, so one sent while the link was down still prints;
+A waiter started after time down skips the alerts queued over 5 minutes before it began and names how many, since the relay sends each, while a `playground send` line prints at any age, oldest first, since no relay sends it on the second machine;
 while none runs, each alert also goes to Ops to send on, which is fast only while Ops' own waiter runs, so each line to Ops names Ops' restart while it does not.
 A worker a probe on its own machine reports to keeps no waiter, and its probe's alert comes by the relay alone; a probe on the other machine reports by `playground send`, so its spawner keeps a waiter while it lives ([Message a session](#message-a-session)).
 Each waiter keeps its own cursor (`alerts-wait/<name>` in the outbox), so a printed line is not printed again and a line addressed to another session waits for that session's waiter; Ops' `cursor.json` stays the drain's.
