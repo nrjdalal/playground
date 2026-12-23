@@ -62,7 +62,7 @@ export const groups: Group[] = [
     ],
   },
   {
-    folders: ["checkout"],
+    folders: ["process home"],
     guards: ["no-roster-write"],
     rows: () => [
       [
