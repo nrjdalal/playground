@@ -719,6 +719,54 @@ describe.skipIf(!dockerUp())("Yard's store", () => {
       )
     })
 
+    const requests = async (login: string) =>
+      Number((await sql`select count(*) from yard_invite where for_login = ${login}`)[0].count)
+
+    test("a login that waits is asked for once, whoever asks and at the same moment too, and again once the owner answered", async () => {
+      const both = await Promise.allSettled([
+        store.requestInvite(db, web("bo"), "fay"),
+        store.requestInvite(db, web("di"), "Fay"),
+      ])
+      expect(both.map((one) => one.status).sort()).toEqual(["fulfilled", "rejected"])
+      await expect(store.requestInvite(db, web("di"), "FAY")).rejects.toMatchObject({
+        message: "fay already waits for the owner's answer",
+        status: 409,
+      })
+      expect(await requests("fay")).toBe(1)
+      const [asked] = (await store.invites(db, web("ada", true))).filter(
+        (i) => i.forLogin === "fay",
+      )
+      await store.decideInvite(db, web("ada", true), asked!.id, "deny")
+      await store.requestInvite(db, web("bo"), "fay")
+      expect(await requests("fay")).toBe(2)
+    })
+
+    test("a member asks for 20 invites a UTC day, and the next is refused and makes no request", async () => {
+      await sql`delete from yard_invite where requested_by = 'bo'`
+      await sql`delete from yard_rate where key = 'writes:bo'`
+      await sql`insert into yard_invite (id, requested_by, for_login, status, created_at)
+        select gen_random_uuid(), 'bo', 'guest-' || n, 'revoked', now() from generate_series(1, 19) n`
+      await sql`insert into yard_invite (id, requested_by, for_login, status, created_at)
+        values (gen_random_uuid(), 'bo', 'yesterday', 'revoked', now() - interval '1 day')`
+      await store.requestInvite(db, web("bo"), "guest-20")
+      await expect(store.requestInvite(db, web("bo"), "guest-21")).rejects.toMatchObject({
+        message: "You asked for 20 invites today. Ask again tomorrow (UTC).",
+        status: 429,
+      })
+      expect(await requests("guest-21")).toBe(0)
+      await store.requestInvite(db, web("di"), "guest-21")
+      expect(await requests("guest-21")).toBe(1)
+    })
+
+    test("refused requests count toward the hour's writes, so they stop too", async () => {
+      await sql`delete from yard_rate where key = 'writes:ed'`
+      await store.requestInvite(db, web("ed"), "gil")
+      const refused = []
+      for (let n = 0; n < store.WRITES_HOUR; n++)
+        refused.push(await store.requestInvite(db, web("ed"), "gil").catch((e) => e.status))
+      expect(refused).toEqual([...Array(store.WRITES_HOUR - 1).fill(409), 429])
+    })
+
     test("an expired invite lets nobody in", async () => {
       const invite = await store.createInvite(db, web("ada", true), {})
       await sql`update yard_invite set expires_at = now() - interval '1 minute' where id = ${invite.id}`
