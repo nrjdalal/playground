@@ -325,6 +325,7 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
 - An eval night takes `gpu:<peer>` and `model:<peer>:<port>` alone, so run-slot's cpu work still flows to the runner host, while a `model-eval` run also takes `cpu:<peer>` for its window (PG-4075).
   A started `model-eval serve` holds `gpu:<peer>` and `model:<peer>:<port>` alone too, so its rows keep no cpu run away.
   Only an exclusive `cpu:<peer>` lease keeps every run on this machine ([ops/README.md](ops/README.md#run-slot)'s lease bullet).
+  A direct `ci.sh web <rev>`, `ci.sh <rev>` or `ci.sh exec` reads that lease too, and exits 255 with nothing run on the peer while it stands.
 - The lease table, `ops/leases.json` on this machine, holds every lease with its holder, mode (exclusive or shared), reason and expiry, and an expired one leaves on its own.
   Its commands are `bun run leases take <resource> --holder <name> --reason <why> [--for <n>m|<n>h] [--shared]`, `release --holder <name> [<resource>]`, `list` and `holds <cpu|gpu|model> [<host>]`, for `cpu:<machine>`, `gpu:<machine>` and `model:<machine>:<port>`.
 - A commit's pre-commit build takes `run-slot-commit` whenever turbo's dry run reads, whatever it would run, since such a build ran 8 to 23 s, a whole rebuild included, where a heavy lane's wait ran 17 to 27 minutes; a dry run that fails, times out or cannot be read waits as a big run ([ops/README.md](ops/README.md#run-slot)'s size bullet).
