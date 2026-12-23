@@ -37,7 +37,7 @@ import { runPlayground } from "./inbox-card"
 import { lostLines, revertedFiles } from "./lost"
 import { previewOf } from "./preview"
 import { reviewedOf } from "./reviewed"
-import { sharedHold } from "./shared-hold"
+import { allButHold, sharedHold } from "./shared-hold"
 import {
   markShipNowSeen,
   notShipper,
@@ -336,7 +336,7 @@ async function filesOf(
   return { added, files, removed, renamed }
 }
 
-// Why the PR is held: its own line or the `"*"` line in held-prs.json, else its shared hold or a ship marker standing on GitHub, which hold on every install; both stand on factory.repo alone, so another repo reads neither, and a factory.repo that does not read reads them anyway. The file reads first, with and without a line marked shared, which counts no more once its hold on GitHub is gone: that mark is written after the hold, so one set between the two reads still holds.
+// Why the PR is held: its own line or the `"*"` line in held-prs.json, else its shared hold, the hold on every PR but the named ones or a ship marker standing on GitHub, which hold on every install; all three stand on factory.repo alone, so another repo reads none, and a factory.repo that does not read reads them anyway. The file reads first, with and without a line marked shared, which counts no more once its hold on GitHub is gone: that mark is written after the hold, so one set between the two reads still holds.
 const holdOf = async (run: Run, repo: string, n: number): Promise<string | null> => {
   const now = Date.now()
   const factory = await factoryRepoOf().catch(() => null)
@@ -345,8 +345,12 @@ const holdOf = async (run: Run, repo: string, n: number): Promise<string | null>
     readHeld(heldPath(), repo, n, now, true),
   ])
   if (factory !== null && repo.toLowerCase() !== factory.toLowerCase()) return local
-  const [shared, marker] = await Promise.all([sharedHold(run, repo, n), shipHold(run, repo, now)])
-  return (shared === null ? unshared : local) ?? shared ?? marker
+  const [shared, allBut, marker] = await Promise.all([
+    sharedHold(run, repo, n),
+    allButHold(run, repo, n, now),
+    shipHold(run, repo, now),
+  ])
+  return (shared === null ? unshared : local) ?? shared ?? allBut ?? marker
 }
 
 // Everything the gates read about one PR, from gh: its state, head and base, the files its diff touches, every comment with its author, how far canary is ahead of its head, the state of each PR its body says it is stacked on, and its merge with canary now.
