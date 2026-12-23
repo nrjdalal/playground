@@ -23,7 +23,9 @@ const files = (n: number) => Array.from({ length: n }, (_, i) => new File(["x"],
 
 describe("byteLabel", () => {
   test("KB under a megabyte, never 0, and MB with one decimal above", () => {
-    expect(byteLabel(10)).toBe("1 KB")
+    expect(byteLabel(10)).toBe("0.01 KB")
+    expect(byteLabel(70)).toBe("0.07 KB")
+    expect(byteLabel(1024)).toBe("1 KB")
     expect(byteLabel(300_000)).toBe("293 KB")
     expect(byteLabel(1_400_000)).toBe("1.3 MB")
     expect(byteLabel(1_048_300)).toBe("1.0 MB")

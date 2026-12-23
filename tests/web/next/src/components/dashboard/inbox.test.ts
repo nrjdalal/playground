@@ -164,6 +164,10 @@ describe("an accept card shows what it accepts", () => {
     const html = card({ a: [] }, asked([second]))
     expect(row(html, "Approve")).toContain('aria-disabled="true"')
     expect(row(html, "Deny")).not.toContain('aria-disabled="true"')
+    // the plain pointer, on the row and on the hidden input over it
+    expect(row(html, "Approve")).toMatch(/[" ]cursor-default /)
+    expect(row(html, "Approve")).toContain("questionnaire-choice-input]]:cursor-default")
+    expect(row(html, "Deny")).not.toContain("cursor-default")
   })
 })
 
