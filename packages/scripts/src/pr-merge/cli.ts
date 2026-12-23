@@ -16,7 +16,8 @@ at that head and the head is up to date with canary:
                 "<owner>/<name>#*" line holds every PR on that repo, and a "*" line, until
                 it lapses (bun run ship:freeze), or a file that does not read, holds
                 every PR, as does, for a PR on factory.repo, the ship marker on GitHub
-                while it stands, or a read of it that fails for any reason but a 404
+                while it stands; bun run pr:hold holds one PR of factory.repo on every
+                machine; a read of either that fails for any reason but a 404 holds too
   base          it merges into canary
   code          this checkout's pr-merge code, verdicts.ts and the new-user gate's paths.ts,
                 uncommitted edits included, match origin/canary's, so a checkout behind

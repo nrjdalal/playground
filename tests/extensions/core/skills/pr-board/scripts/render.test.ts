@@ -6,6 +6,10 @@ import {
   rowOf,
 } from "../../../../../../extensions/core/skills/pr-board/scripts/fetch"
 import {
+  draftClear,
+  mergeClear,
+} from "../../../../../../extensions/core/skills/pr-board/scripts/go"
+import {
   build,
   etasOf,
   readTasks,
@@ -76,7 +80,7 @@ test("the code and updated columns are only as wide as their widest value", () =
     {
       merged: [],
       rows: [row({ code: 12345, n: 1 }), row({ code: 7, n: 2 })],
-      ship: null,
+      ships: [],
     },
     CONFIG,
     {},
@@ -97,7 +101,7 @@ test("every line holds to 72 columns, an emoji counted as 2", () => {
         row({ code: 1234567, last: "tester PASS", n: 12345, title: long }),
         row({ code: 3, n: 2, title: long, updated: "2026-12-05T10:00:00Z" }),
       ],
-      ship: null,
+      ships: [],
     },
     CONFIG,
     {},
@@ -116,7 +120,7 @@ test("only repos with a PR updated in the last 7 days are listed", () => {
         row({ n: 1, repo: "acme/app", updated: "2026-12-05T01:00:00Z" }),
         row({ n: 2, repo: "outside/lib", updated: "2026-12-04T23:00:00Z" }),
       ],
-      ship: null,
+      ships: [],
     },
     CONFIG,
     {},
@@ -130,7 +134,7 @@ test("a PR not updated in the last 7 days is left out of a listed repo, open, la
   const at = (n: number, days: number) =>
     row({ n, updated: new Date(NOW.getTime() - days * 24 * 3600_000).toISOString() })
   const card = build(
-    { merged: [], rows: [at(1, 6), at(2, 8), at(3, 6), at(4, 8), at(5, 6), at(6, 8)], ship: null },
+    { merged: [], rows: [at(1, 6), at(2, 8), at(3, 6), at(4, 8), at(5, 6), at(6, 8)], ships: [] },
     { ...CONFIG, later: ["acme/app#3", "acme/app#4"], never: ["acme/app#5", "acme/app#6"] },
     {},
     NOW,
@@ -145,6 +149,41 @@ test("a PR not updated in the last 7 days is left out of a listed repo, open, la
   expect(card.text).not.toMatch(/pull\/[246]\)/)
 })
 
+test("PG-4284 the board and the go check agree on a draft: ready only where prBoard.manual holds it", () => {
+  for (const manual of [[], ["acme/app"]]) {
+    const config = { ...CONFIG, manual, repos: ["acme/app"] }
+    const card = build(
+      { merged: [], rows: [row({ draft: true, n: 9 })], ship: null },
+      config,
+      {},
+      NOW,
+    )
+    expect(card.text.includes("Ready on your word")).toBe(draftClear(true, manual.length > 0))
+  }
+})
+
+test("PG-4091 a row is 🟢 exactly when the go check's rule clears it", () => {
+  const cases: [string, string[]][] = [
+    ["CLEAN", []],
+    ["UNSTABLE", ["CodeRabbit"]],
+    ["UNSTABLE", ["CodeRabbit", "test"]],
+    ["UNSTABLE", ["test"]],
+    ["UNSTABLE", []],
+    ["BLOCKED", ["CodeRabbit"]],
+  ]
+  for (const [merge, red] of cases) {
+    const rollup = merge === "CLEAN" ? "SUCCESS" : "PENDING"
+    const card = build(
+      { merged: [], rows: [row({ merge, n: 9, red, rollup })], ships: [] },
+      CONFIG,
+      {},
+      NOW,
+    )
+    const ready = card.text.includes("Ready on your word")
+    expect(ready).toBe(mergeClear(merge, red))
+  }
+})
+
 test("a row is ready only on CLEAN, or on UNSTABLE with CodeRabbit the only check not green", () => {
   const pending = { merge: "UNSTABLE", rollup: "PENDING" }
   const rows = [
@@ -155,7 +194,7 @@ test("a row is ready only on CLEAN, or on UNSTABLE with CodeRabbit the only chec
     row({ merge: "UNKNOWN", n: 5, repo: "outside/lib" }),
     row({ merge: "BLOCKED", n: 6 }),
   ]
-  const card = build({ merged: [], rows, ship: null }, CONFIG, {}, NOW)
+  const card = build({ merged: [], rows, ships: [] }, CONFIG, {}, NOW)
   const ready = card.text.split("\n").find((l) => l.includes("Ready on your word"))!
   expect([...ready.matchAll(/\[#(\d+)\]/g)].map((m) => m[1])).toEqual(["2", "3"])
   const state = (n: number) =>
@@ -170,7 +209,7 @@ test("the canary to main ship PR is hidden and every other author's PR is listed
     {
       merged: [],
       rows: [row({ base: "main", head: "canary", n: 7 }), row({ n: 8, title: "fix: by anyone" })],
-      ship: null,
+      ships: [],
     },
     CONFIG,
     {},
@@ -195,7 +234,7 @@ test("a repo in prBoard.hide leaves the card, its rows and merges gone, and ever
     {
       merged: [...merged, { mergedAt: "2026-12-11T20:30:00Z", n: 41, repo: "acme/factory" }],
       rows: [...shown, ...hidden],
-      ship: null,
+      ships: [],
     },
     { ...config, hide: ["acme/factory"] },
     { "acme/factory#6": "2026-12-12T02:00:00Z" },
@@ -203,7 +242,35 @@ test("a repo in prBoard.hide leaves the card, its rows and merges gone, and ever
   )
   expect(card.text).not.toContain("acme/factory")
   expect(card.text).not.toContain("hidden")
-  expect(card).toEqual(build({ merged, rows: shown, ship: null }, config, {}, NOW))
+  expect(card).toEqual(build({ merged, rows: shown, ships: [] }, config, {}, NOW))
+})
+
+test("Last ship names the newest ship of a repo not in prBoard.hide, and leaves the line out when every ship's repo is hidden", () => {
+  const ship = (repo: string, at: string, name: string) => ({
+    at,
+    name,
+    repo,
+    url: `https://github.com/${repo}/releases/tag/${name}`,
+  })
+  const ships = [
+    ship("acme/app", "2026-12-11T20:00:00Z", "v1.0.0"),
+    ship("acme/factory", "2026-12-11T21:45:00Z", "v2.0.0"),
+    ship("outside/lib", "2026-12-10T10:00:00Z", "v0.1.0"),
+  ]
+  const notes = (hide: string[], set = ships) =>
+    build(
+      { merged: [], rows: [row({ n: 1 })], ships: set },
+      { ...CONFIG, hide },
+      {},
+      NOW,
+    ).text.split("```")[2]!
+  expect(notes([])).toContain(
+    "- 🚀 Last ship: [v2.0.0](https://github.com/acme/factory/releases/tag/v2.0.0), 3:15 am",
+  )
+  expect(notes(["acme/factory"])).toContain(
+    "- 🚀 Last ship: [v1.0.0](https://github.com/acme/app/releases/tag/v1.0.0), 1:30 am",
+  )
+  expect(notes(["acme/factory"], ships.slice(1, 2))).not.toContain("Last ship")
 })
 
 test("settingOr reads a key the dashboard does not know yet as its default, and throws every other error", () => {
@@ -245,7 +312,7 @@ test("each row takes its state, and later and never PRs move to their own groups
         row({ n: 8, repo: "outside/lib", scored: false, tested: false }),
         row({ n: 9, rollup: "FAILURE" }),
       ],
-      ship: null,
+      ships: [],
     },
     { ...CONFIG, later: ["acme/app#5"], never: ["acme/app#6"] },
     {},
@@ -276,11 +343,14 @@ test("the notes hold the ready line, each ETA, the last ship, today's merges and
         row({ n: 1, title: "feat: ready one" }),
         row({ draft: true, n: 2, title: "fix: draft" }),
       ],
-      ship: {
-        at: "2026-12-11T21:45:00Z",
-        name: "v1.2.3",
-        url: "https://github.com/acme/app/releases/tag/v1.2.3",
-      },
+      ships: [
+        {
+          at: "2026-12-11T21:45:00Z",
+          name: "v1.2.3",
+          repo: "acme/app",
+          url: "https://github.com/acme/app/releases/tag/v1.2.3",
+        },
+      ],
     },
     CONFIG,
     { "acme/app#2": "2026-12-12T02:00:00Z" },
@@ -302,7 +372,7 @@ test("the notes hold the ready line, each ETA, the last ship, today's merges and
 })
 
 test("an unchanged render skips ask edit, and a changed one edits once", async () => {
-  const next = build({ merged: [], rows: [row({ n: 1 })], ship: null }, CONFIG, {}, NOW)
+  const next = build({ merged: [], rows: [row({ n: 1 })], ships: [] }, CONFIG, {}, NOW)
   const live: Card = { ...next, text: next.text.replace("{now}", "5:28 am IST") }
   const edits: Card[] = []
   const edit = async (card: Card) => {
@@ -310,13 +380,13 @@ test("an unchanged render skips ask edit, and a changed one edits once", async (
   }
   expect(await refresh(next, live, edit)).toBe("unchanged")
   expect(edits).toEqual([])
-  const moved = build({ merged: [], rows: [row({ n: 1, code: 300 })], ship: null }, CONFIG, {}, NOW)
+  const moved = build({ merged: [], rows: [row({ n: 1, code: 300 })], ships: [] }, CONFIG, {}, NOW)
   expect(await refresh(moved, live, edit)).toBe("edited")
   expect(edits).toEqual([moved])
 })
 
 test("a live card whose text the Inbox trimmed of its final newline reads unchanged", async () => {
-  const next = build({ merged: [], rows: [row({ n: 1 })], ship: null }, CONFIG, {}, NOW)
+  const next = build({ merged: [], rows: [row({ n: 1 })], ships: [] }, CONFIG, {}, NOW)
   const live: Card = { ...next, text: next.text.replace("{now}", "5:28 am IST").trimEnd() }
   const edits: Card[] = []
   expect(await refresh(next, live, async (card) => void edits.push(card))).toBe("unchanged")
@@ -354,7 +424,7 @@ test("one PR number in two repos links each row to its own PR", () => {
         row({ n: 5, repo: "acme/app", title: "feat: app side" }),
         row({ n: 5, repo: "acme/site", title: "feat: site side" }),
       ],
-      ship: null,
+      ships: [],
     },
     { ...CONFIG, repos: ["acme/app", "acme/site"] },
     {},
@@ -380,7 +450,7 @@ test("a row whose label starts another row's label anchors its links on its own 
         row({ n: 5, repo: "acme/app", title: "fix: sync" }),
         row({ n: 5, repo: "acme/site", title: "fix: sync bug" }),
       ],
-      ship: null,
+      ships: [],
     },
     { ...CONFIG, repos: ["acme/app", "acme/site"] },
     {},
@@ -394,7 +464,7 @@ test("a board of 70 rows keeps its links within ask's cap of 200, every row's nu
   const rows = Array.from({ length: 70 }, (_, i) =>
     row({ n: i + 1, repo: `acme/r${i % 7}`, title: `feat: change ${i + 1}` }),
   )
-  const card = build({ merged: [], rows, ship: null }, CONFIG, {}, NOW)
+  const card = build({ merged: [], rows, ships: [] }, CONFIG, {}, NOW)
   const total = Object.values(card.links).reduce((sum, map) => sum + Object.keys(map).length, 0)
   expect(total).toBeLessThanOrEqual(200)
   for (let n = 1; n <= 70; n++)
@@ -421,7 +491,7 @@ test("a stacked PR sits under its parent with a tree glyph, a child's child one 
         row({ base: "c1", n: 12, title: long, updated: "2026-12-11T22:00:00Z" }),
         row({ base: "p", n: 13, title: long, updated: "2026-12-11T21:00:00Z" }),
       ],
-      ship: null,
+      ships: [],
     },
     CONFIG,
     {},
@@ -446,7 +516,7 @@ test("a fork's head branch takes no PR under it, though it shares a base's name"
         row({ base: "canary", fork: true, head: "canary", n: 1, updated: "2026-12-11T20:00:00Z" }),
         row({ n: 2, updated: "2026-12-11T22:00:00Z" }),
       ],
-      ship: null,
+      ships: [],
     },
     CONFIG,
     {},
@@ -467,7 +537,7 @@ test("prBoard.order's live rows sit together as a tree in that order, closing up
         row({ n: 1163, title: long, updated: "2026-12-11T20:00:00Z" }),
         row({ n: 5, title: "feat: plain", updated: "2026-12-11T21:00:00Z" }),
       ],
-      ship: null,
+      ships: [],
     },
     { ...CONFIG, order: ["acme/app#1163", "acme/app#1138", "acme/app#1130"] },
     {},
@@ -495,7 +565,7 @@ test("an ordered row that is also a stack parent keeps its child under it, and a
         row({ base: "fix/audit", n: 1162, title: "fix: the deferrals" }),
         row({ n: 1163, title: long }),
       ],
-      ship: null,
+      ships: [],
     },
     {
       ...CONFIG,
@@ -515,7 +585,7 @@ test("an ordered row that is also a stack parent keeps its child under it, and a
 
 test("three children of one row take ├ ├ └, in a stack and in prBoard.order alike", () => {
   const glyphs = (order: string[], rows: Row[]) =>
-    table(build({ merged: [], rows, ship: null }, { ...CONFIG, order }, {}, NOW))
+    table(build({ merged: [], rows, ships: [] }, { ...CONFIG, order }, {}, NOW))
       .slice(3)
       .map((l) => /#\d+  [├└│ ]*/.exec(l)![0])
   const stack = [
@@ -543,7 +613,7 @@ test("rows in a loop of parents still print once each", () => {
         row({ base: "x", head: "y", n: 2 }),
         row({ base: "x", n: 3 }),
       ],
-      ship: null,
+      ships: [],
     },
     CONFIG,
     {},
@@ -564,7 +634,7 @@ test("a PR from canary or main into a feature branch parents nothing", () => {
         row({ n: 3, updated: "2026-12-11T22:00:00Z" }),
         row({ base: "main", n: 4, updated: "2026-12-11T23:00:00Z" }),
       ],
-      ship: null,
+      ships: [],
     },
     CONFIG,
     {},
@@ -587,7 +657,7 @@ test("a later PR in prBoard.order keeps 💤 and leaves the order, so the next l
         row({ n: 1, title: "feat: later one" }),
         row({ draft: true, n: 2, title: "feat: waiting one" }),
       ],
-      ship: null,
+      ships: [],
     },
     { ...CONFIG, later: ["acme/app#1"], order: ["acme/app#1", "acme/app#2"] },
     { "acme/app#2": "2026-12-12T02:00:00Z" },
@@ -605,7 +675,7 @@ test("a row is green with no CodeRabbit review, and in work with an open thread"
   // Row 3 carries CodeRabbit's text as a board.json the earlier fetch wrote still does
   const limited = { ...row({ n: 3 }), rabbit: "Review rate limited" } as Row
   const card = build(
-    { merged: [], rows: [row({ n: 1 }), row({ n: 2, threads: 1 }), limited], ship: null },
+    { merged: [], rows: [row({ n: 1 }), row({ n: 2, threads: 1 }), limited], ships: [] },
     CONFIG,
     {},
     NOW,
@@ -618,7 +688,7 @@ test("a row is green with no CodeRabbit review, and in work with an open thread"
 const blocks = (card: Card): string[] => card.text.split("```").filter((_, i) => i % 2)
 
 const taskRows = (tasks: string): string[] =>
-  blocks(build({ merged: [], rows: [row({})], ship: null }, CONFIG, {}, NOW, tasks))[1]!
+  blocks(build({ merged: [], rows: [row({})], ships: [] }, CONFIG, {}, NOW, tasks))[1]!
     .trim()
     .split("\n")
 
@@ -627,7 +697,7 @@ test("no tasks file, or one with no rows, adds no block under the table", async 
   expect(tasks).toBe("")
   for (const text of [tasks, "\n  \n"])
     expect(
-      blocks(build({ merged: [], rows: [row({})], ship: null }, CONFIG, {}, NOW, text)),
+      blocks(build({ merged: [], rows: [row({})], ships: [] }, CONFIG, {}, NOW, text)),
     ).toHaveLength(1)
 })
 
@@ -693,7 +763,7 @@ test("each repo header reads (manual) or (agentic), and a manual repo's draft th
         draft({ n: 6, merge: "DIRTY" }),
         draft({ n: 7, repo: "acme/site" }),
       ],
-      ship: null,
+      ships: [],
     },
     { ...CONFIG, manual: ["acme/app"], repos: ["acme/app", "acme/site"] },
     {},
@@ -720,7 +790,7 @@ test("a PR listed alone is marked on its row and ready at its gates, its repo st
         row({ draft: true, n: 2, repo: "outside/lib" }),
         row({ n: 3, repo: "outside/lib", scored: false }),
       ],
-      ship: null,
+      ships: [],
     },
     { ...CONFIG, manual: ["outside/lib#1", "outside/lib#3"] },
     {},
@@ -760,7 +830,7 @@ test("a reviewer login's 5/5 and PASS at the head on an owned repo render ready"
   const logins = countsOn([], "acme", "acme/app") ? ["dalonic-ai"] : []
   const card = (reviewers: string[]) =>
     build(
-      { merged: [], rows: [rowOf(node, "acme", undefined, reviewers)], ship: null },
+      { merged: [], rows: [rowOf(node, "acme", undefined, reviewers)], ships: [] },
       CONFIG,
       {},
       NOW,

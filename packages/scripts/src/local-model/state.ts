@@ -4,8 +4,9 @@ import { join } from "node:path"
 import { writeAtomic } from "../write-atomic"
 import type { Snapshot, Speed } from "./speed"
 
-// The loopback ports a model server takes on its machine, the first free one first; on the peer, ops-model-tunnel forwards each to this machine's loopback at 10000 more.
+// The loopback ports a model server takes on its machine, the first free one first; on the peer, ops-model-tunnel forwards each to this machine's loopback at TUNNEL_OFFSET more.
 export const PORTS = [8000, 8001] as const
+export const TUNNEL_OFFSET = 10000
 
 // One server playground model use started: the container it started it under, the only name it ever stops; its port on its machine; the memory share and the most sessions it was sized for; when it started, and when it last had a request, which the keep beat reads; the beat's last /metrics snapshot and the speed since the one before, which the local gate reads.
 export type ModelServer = {
@@ -71,3 +72,11 @@ export const modelServers = async (
   data: string,
   machine: string,
 ): Promise<Record<string, ModelServer>> => (await machineState(data, machine)).servers ?? {}
+
+// Pure: the port this machine's own server listens on, the first of PORTS the state names a server on, else the first of PORTS.
+export const herePort = (servers: Record<string, ModelServer>): number =>
+  PORTS.find((port) => Object.values(servers).some((server) => server?.port === port)) ?? PORTS[0]
+
+// Where this machine's own model server answers, which every reader of it asks; a state that does not read throws, as readModelState says.
+export const hereUrl = async (data: string): Promise<string> =>
+  `http://127.0.0.1:${herePort(await modelServers(data, thisMachine()))}`

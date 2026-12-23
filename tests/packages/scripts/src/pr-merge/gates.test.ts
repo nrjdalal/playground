@@ -436,7 +436,7 @@ describe("the new-user gate holds an installer or first-run diff for the gate's 
 
   test("its refusal names the matched files and the run that posts the verdict", () => {
     expect(gate({ files })?.detail).toBe(
-      "install.sh waits for the new-user gate: missing ## NewUserGate · PASS at 69a6a4c from acme; run ~/.playground/ops/run-slot.sh <your name> -- bun run gate:new-user 69a6a4c5e6caf46c4abda6a89de4ce6f3b309e88 --pr 7",
+      "install.sh waits for the new-user gate: missing ## NewUserGate · PASS at 69a6a4c from acme; run bun run gate:new-user 69a6a4c5e6caf46c4abda6a89de4ce6f3b309e88 --pr 7 --slot <your name>",
     )
   })
 

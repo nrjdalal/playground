@@ -19,7 +19,9 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
 - A factory session starts another only through `scripts/spawn.sh`, whose capacity gate refuses a start, failing closed, unless its gates pass in order: playbook's [SPAWN.md](../extensions/core/skills/playbook/SPAWN.md#capacity-gate), Capacity gate, holds each gate and its rule.
   It also refuses while a live session already holds the name, naming its pid (Claude Code would give the new one a generated name); a `claude -p` run, whose registry file reads `entrypoint` `sdk-cli`, holds no name, and a Mac with no `~/.claude/sessions` folder (Claude Code makes it with its first session) holds none.
   It launches every session with `--dangerously-skip-permissions`, beside `scripts/factory-settings.json`'s `skipDangerousModePermissionPrompt`, and, where inscope exports its own `CLAUDE_CONFIG_DIR`, with `env -u CLAUDE_CONFIG_DIR -u INSCOPE_CCD`.
-  Each start and resume compacts in one window for every kind, GLM's included (a local session's is 120,000 tokens, inside K's 131,072), the `context.window` setting's (400,000 tokens by default), set in the one `--settings` file it rebuilds on every launch from `scripts/factory-settings.json`, read by its real path in spawn.sh's own checkout and never through the data folder's link,
+  That file also sets `syncClaudeAiPlugins` and `syncClaudeAiSkills` to `false`, so a session spawn.sh starts lists none of the claude.ai account's plugins or skills, while a session started by hand keeps them.
+  Each start and resume with no `--autocompact` (below) compacts in one window for every kind, GLM's included (a local session's is 120,000 tokens, inside K's 131,072), the `context.window` setting's (400,000 tokens by default), set in the one `--settings` file it rebuilds on every launch from `scripts/factory-settings.json`,
+  read by its real path in spawn.sh's own checkout and never through the data folder's link,
   `~/.playground/factory-settings-<k>k.json` (`factory-settings-400k.json` by default, `factory-settings-manager-<k>k.json` for a dispatcher or a lead, `factory-settings-sandbox-<k>k.json` for a probe, and `factory-settings-sandbox-closed-<k>k-<name>.json`, a file of each session's own, for a `--sandbox` start),
   the same window that file gives a session spawn.sh did not start.
   A probe runs its shell commands in Claude Code's sandbox, which every child process inherits, so a delete a script makes where no guard hook sees it stays inside the write roots; its file is `factory-settings-sandbox-400k.json` (`factory-settings-glm-sandbox-400k.json` on GLM).
@@ -51,7 +53,7 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
   as a start or resume with no `--account` that lands on that login does (playbook's SPAWN.md, --account),
   and for any other checks only that the Keychain holds an item for it under the `usage.keychainService` setting's service (`playground-claude-oauth` by default),
   and the launch carries `CLAUDE_CODE_OAUTH_TOKEN="$(security find-generic-password ... -w)"` as text for the new pane's shell to expand, so the token reaches no argv, output or log, and that shell stops there on an empty token or key, before claude runs.
-  `--backend glm` runs the session on Z.ai's GLM through Claude Code (`ANTHROPIC_BASE_URL` its Anthropic-compatible endpoint, Opus and Sonnet mapped to `models.glm` with `[1m]` and Haiku to `models.glm`, 3x the plan's quota, the suffix gives Claude Code GLM's 1M window, compacting in the same 400k window as a Claude session does, with `ENABLE_TOOL_SEARCH=true`,
+  `--backend glm` runs the session on Z.ai's GLM through Claude Code (`ANTHROPIC_BASE_URL` its Anthropic-compatible endpoint, Opus and Sonnet mapped to `models.glm` with `[1m]` and Haiku to `models.glm`, 3x the plan's quota, the suffix gives Claude Code GLM's 1M window, compacting by default in the same 400k window as a Claude session does, with `ENABLE_TOOL_SEARCH=true`,
   since Claude Code loads every MCP tool's schema at start on a base URL that is not Anthropic's, and one `--settings`, the factory's rebuilt into `factory-settings-glm-400k.json` (`factory-settings-glm-manager-400k.json` for a dispatcher or a lead, `factory-settings-glm-sandbox-400k.json` for a probe) with telemetry off, so a GLM session exports no usage and keeps every factory hook),
   its key read the same way from the Keychain item, under the service `models.glmKeychainService` names (`playground-glm` by default), for a `usage.accounts` GLM row's label: the one `--account <label>` names, else the first GLM row's.
   It is refused for an `--account` that labels no GLM row, with no GLM row, with no such item, or for a reviewer or tester, which runs on Claude alone, since no reviewer or tester runs on GLM.
@@ -67,7 +69,7 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
   `low` off (`CLAUDE_CODE_EXTRA_BODY='{"thinking":{"type":"disabled"}}'`, since Claude Code sends no `thinking` field at `MAX_THINKING_TOKENS=0` off Anthropic's API), `medium` capped at 8192 tokens (`MAX_THINKING_TOKENS=8192` with `CLAUDE_CODE_MODEL_CAPABILITIES=local=-adaptive_thinking`, since adaptive thinking ignores the cap), and `high` and above uncapped.
   `packages/scripts/src/local-thinking-check.ts` prints what each level sends to a loopback stub.
   It is refused where GLM is (a reviewer or tester, an org's checkout, a brief naming a `glm-refused-sources` word), for a manager (the second dispatcher included) or a researcher, and beside `--account`, `--model` or `--ssh`; it is refused too when a GET of `/v1/models` on that port, 5 s at most, lists no `local`.
-  With no `--server` it runs on this machine's own server, on the port this machine's `models/state.json` names (`herePort`, `packages/scripts/src/spawn/local-cap.ts`): 8001 when the state names a server there alone, else 8000; the GET and the launch take that port.
+  With no `--server` it runs on this machine's own server, on the port this machine's `models/state.json` names (`herePort`, `packages/scripts/src/local-model/state.ts`): 8001 when the state names a server there alone, else 8000; the GET and the launch take that port.
   `playground model record <name> --port <port> --max-sessions <n>` writes that row for a server started by hand, its container left blank so the keep beat and a swap never stop it.
   `--server <port>` runs it on the peer's model through `ops-model-tunnel`'s loopback port, 18000 or 18001 (`TUNNEL_PORTS`, `packages/scripts/src/spawn/local-cap.ts`), refusing any other port and `--server` without `--backend local`; the GET and the launch then take that port.
   While an eval night's or a started `model-eval serve`'s exclusive `model:<peer>:<port>` lease in the data folder's `ops/leases.json` holds the peer's model, a start on a tunnel port falls back to this machine's own model with one stderr line naming the holder and its `until`,
@@ -95,6 +97,8 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
   since its verdict gates a merge; no backend pin records it, so a resume by hand takes it afresh and one with no `--model` runs on `models.default`.
   `--effort <level>` sets a start's or a resume's effort, one of low, medium, high, xhigh or max, with none the one a worker brief's class gives, else high; it is refused for any other value, an empty or missing value, given twice, and with restore, close or read.
   The resume record keeps an effort other than high on its exec line, so a restore runs at the same effort, and a resume with no `--effort` runs at high.
+  `--autocompact <size>` gives one worker, reviewer or tester a compact window of its own, 100k tokens or more (`200k` or `200000`), through Claude Code's flag of that name, which wins over the settings file's `autoCompactWindow`; it is refused for any other kind, on a local model, for any other value and given twice.
+  No record keeps it, so a restore, an account move, or a resume without it runs in `context.window`.
   `--title "<title>"` gives a start the plain title the sidebar reads it by, up to 40 characters: a `worker` is refused without one, and a reviewer's or tester's column with none takes `Review: ` or `Test: ` before its worker's roster title, keeps the title its row already holds, or is refused.
   A probe keeps its words-only default and a new runner takes its name, and every other mode refuses it, a resume, a close and a restore included.
   Keep a worker's title to 32 characters, so its checkers' titles show whole.
@@ -186,7 +190,7 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
   With `github.reviewers` set, on a repo the gh account owns or `github.reviewerRepos` lists, a checker whose every PR is on such a repo starts with `GH_CONFIG_DIR` at the data folder's `gh-reviewer`, so it posts from that login, and the start refuses when `gh-reviewer/hosts.yml` is missing.
   A checker's roster row is written before its pane opens, every other row once its session has started, since no-outside-pr-code reads the checker's PR at its first tool call; a checker's failed write refuses its start, and any other's warns.
   On a row that reads `ended` or `done`, which still lists the PRs it last served, which auto-end and the sweep read as done, `--pr` sets the row back to starting with `prs` of those PRs alone and `pr` of the first pull request named.
-  On any other row, a parked one included, or none, `--pr` joins `prs`, as `assign` does, and a row with no `pr` takes the first pull request named; roster.ts refuses that write while the row's `worker` is unset or ended, naming `roster.ts assign <checker> <title> <task> worker=<live worker> pr=<n>`, which a lead starting a checker from its own column runs first.
+  On any other row, a parked one included, or none, `--pr` joins `prs`, as `assign` does, and a row with no `pr` takes the first pull request named; roster.ts refuses that write while the row's `worker` is unset or ended, naming `roster.ts assign <checker> <title> <task> worker=<live worker> pr=<PR url>`, which a lead starting a checker from its own column runs first.
   `spawn.sh restore` passes a checker's `--pr` itself, its row's `pr` first, then the rest of its `prs`.
   The dashboard's login-expired restart closes the pane, which ends the row, so its resume of a checker passes `--pr` with the row's `pr` first, then the rest of its `prs`, read before the close.
   `spawn.sh restore` names such a checker as not restored and runs the rest, and exits 1, so ops:herdr's beat names it with the log that holds its line; once one of those two commands runs, `spawn.sh resume` brings it back.
@@ -280,7 +284,7 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
   It is a copy-on-write clone of a sibling worktree's `node_modules` with the same `bun.lock` (`~/.playground/ops/run-slot.sh <your name> -- cp -cR <sibling>/node_modules <worktree>/` on macOS, `cp -R --reflink=auto` in its place on Linux, whose `cp` has no `-c`, through run-slot since a clone is a heavy run: three load spikes on 13 Oct, fseventsd near 100%, came from clones),
   and once that clone succeeds, run-slot clones each workspace's own `node_modules` from the sibling with the same flags (`CLONE_WORKSPACES` in `scripts/ops/run-slot.sh`, run in the clone's own process group), so the worktree is ready for its checks with no install.
   A clone can wait before it starts, since run-slot spaces clones 180 s apart, holds one near the load brake or beside a big run (the Dashboard roll's clone, and one that has waited 10 minutes, pass a big run) and starts clone waiters oldest first, naming the hold on stderr ([ops/README.md](ops/README.md#run-slot)).
-  Neither route builds a `dist` folder or the data table metrics: `bun run test:file` builds every shared package whose `dist` is missing beside the unbuilt packages its files import,
+  Neither route builds a `dist` folder or the data table metrics: `bun run test:file` builds every shared package whose `dist` is missing or older than its `src` beside the unbuilt packages its files import,
   `bun run check-types:tests` builds the unbuilt packages its files import, and both write the metrics when missing before they run (`prebuildTests` in `packages/scripts/src/verify/prebuild.ts`), so a fresh worktree runs either one directly.
   A factory script needs no build either: under Bun each package it imports reads its `src` (the `bun` condition in that package's `exports`), so a fresh worktree runs `bun run name`, `playground` and pre-push's `prepush.ts` directly.
   The few imports that still read a `dist` each run after a build of their own, as `OWN_BUILD` in `tests/packages/exports.test.ts` lists, which fails on any other.
@@ -322,6 +326,7 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
 - An eval night takes `gpu:<peer>` and `model:<peer>:<port>` alone, so run-slot's cpu work still flows to the runner host, while a `model-eval` run also takes `cpu:<peer>` for its window (PG-4075).
   A started `model-eval serve` holds `gpu:<peer>` and `model:<peer>:<port>` alone too, so its rows keep no cpu run away.
   Only an exclusive `cpu:<peer>` lease keeps every run on this machine ([ops/README.md](ops/README.md#run-slot)'s lease bullet).
+  A direct `ci.sh web <rev>`, `ci.sh <rev>` or `ci.sh exec` reads that lease too, and exits 255 with nothing run on the peer while it stands.
 - The lease table, `ops/leases.json` on this machine, holds every lease with its holder, mode (exclusive or shared), reason and expiry, and an expired one leaves on its own.
   Its commands are `bun run leases take <resource> --holder <name> --reason <why> [--for <n>m|<n>h] [--shared]`, `release --holder <name> [<resource>]`, `list` and `holds <cpu|gpu|model> [<host>]`, for `cpu:<machine>`, `gpu:<machine>` and `model:<machine>:<port>`.
 - A commit's pre-commit build takes `run-slot-commit` whenever turbo's dry run reads, whatever it would run, since such a build ran 8 to 23 s, a whole rebuild included, where a heavy lane's wait ran 17 to 27 minutes; a dry run that fails, times out or cannot be read waits as a big run ([ops/README.md](ops/README.md#run-slot)'s size bullet).
@@ -363,14 +368,14 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
   The `invalid reflog entry` fsck then names for a moved object counts as repaired.
   fsck names a torn object two ways, both read: a `fatal: loose object <sha> ... is corrupt` stop for one a HEAD reaches, and an `error: <sha>: object corrupt or missing` line for one only a reflog names.
 - Every other break is reported only once two fsck runs in a row, 30 seconds apart, both name it, since a tree a session is still writing can read as missing in one.
-  It gets one line to Ops' waiter queue and one Inbox alert naming the path, and the beat changes nothing there.
-- The same line and alert name each worktree the cut caught mid-commit: its branch ref is an empty file, the last line of its reflog is torn, or its index names an empty object.
+  It gets one line to Ops' waiter queue and one line to the dispatcher naming the path, with no Inbox card, and the beat changes nothing there.
+- The same lines name each worktree the cut caught mid-commit: its branch ref is an empty file, the last line of its reflog is torn, or its index names an empty object.
   They give the four hand steps too, and the beat runs none of them, since a reset is a hand's call:
   1. Move the empty ref file aside, so packed-refs supplies the branch.
   2. Copy the reflog, then drop its torn last line.
   3. Save `git status` and `git diff`, then run a mixed `git reset`.
   4. Run `git fsck`; the repair is done when it exits 0.
-- A check that a live merge's lock or a failure kept unfinished through the window gets the same line and alert once the window ends, naming why, so a dropped check is never silent.
+- A check that a live merge's lock or a failure kept unfinished through the window gets the same lines once the window ends, naming why, so a dropped check is never silent.
   The logic lives in `packages/scripts/src/ops-tick/boot-check.ts`; tests: `bun run test:file tests/packages/scripts/src/ops-tick/boot-check.test.ts`.
 
 ## bun run test:skills

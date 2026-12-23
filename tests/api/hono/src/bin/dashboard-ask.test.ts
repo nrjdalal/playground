@@ -223,13 +223,13 @@ describe.skipIf(!dockerUp())("the bun run ask CLI", () => {
 
   const post = async (input: object = DECISION) => {
     const posted = await cli(["new"], JSON.stringify(input))
+    // stderr first, so a refusal fails as its own words, not as a wrong exit code or an empty stdout
+    expect(posted.stderr).toMatch(/posted #i\d+/)
+    const tag = /posted (#i\d+)/.exec(posted.stderr)?.[1]
     expect(posted.code).toBe(0)
     // the id alone on stdout, so `id=$(bun run ask new < f)` takes it whole; the tag on stderr
     expect(posted.stdout).toMatch(/^\S+\n$/)
-    const id = posted.stdout.trim()
-    const tag = /posted (#i\d+)/.exec(posted.stderr)?.[1]
-    expect(tag).toBeDefined()
-    return { id, tag: tag! }
+    return { id: posted.stdout.trim(), tag: tag! }
   }
 
   test("posts an item from stdin, prints its id, and reads it back by the id or its tag", async () => {
@@ -357,6 +357,96 @@ describe.skipIf(!dockerUp())("the bun run ask CLI", () => {
     await dismiss(id)
   })
 
+  // one row of a card changes in place, so a poster edits the row it owns rather than posting a second card (PG-3906)
+  test("ask row changes one row of a posted progress card in place, its version up by one, and refuses to drop a name no row holds", async () => {
+    const card = (text: string) => ({
+      from: "dispatcher",
+      kind: "update",
+      preview: { outcome: "merged", text },
+      title: "PG-3906 row",
+    })
+    const lines = [
+      "```progress",
+      "Sign-in | 40 | Waits on the ledger | 9:10 pm | waiting",
+      "Mac reads | 100 | Reads every Mac | 9:40 pm | active",
+      "```",
+      "",
+      "- One step landed.",
+    ]
+    const { id, tag } = await post(card(lines.join("\n")))
+    const before = JSON.parse((await cli(["get", id])).stdout)
+    const moved = await cli(["row", tag, "Sign-in", "--pct", "80", "--state", "active"])
+    expect(moved.code).toBe(0)
+    expect(moved.stderr).toContain(`ask: edited ${tag}`)
+    const after = JSON.parse((await cli(["get", id])).stdout)
+    expect(after.version).toBe(before.version + 1)
+    // the one line named changed, every other line byte for byte as it was
+    expect(after.preview.text).toBe(
+      [
+        "```progress",
+        "Sign-in | 80 | Waits on the ledger | 9:10 pm | active",
+        "Mac reads | 100 | Reads every Mac | 9:40 pm | active",
+        "```",
+        "",
+        "- One step landed.",
+      ].join("\n"),
+    )
+    const unknown = await cli(["row", tag, "--drop", "Ledger"])
+    expect(unknown.code).toBe(1)
+    expect(unknown.stderr).toContain('no row is named "Ledger"')
+    expect(JSON.parse((await cli(["get", id])).stdout).version).toBe(after.version)
+    // clear the card so a later test sees none as its in-flight card
+    await dismiss(id)
+  })
+
+  test("ask row reads its name right after the id or --drop, and refuses any other order", async () => {
+    const { id, tag } = await post({
+      from: "dispatcher",
+      kind: "update",
+      preview: {
+        outcome: "merged",
+        text: ["```progress", "Sign-in | 40 | Waits | 9:10 pm | waiting", "```"].join("\n"),
+      },
+      title: "PG-3906 row order",
+    })
+    const before = JSON.parse((await cli(["get", id])).stdout)
+    for (const args of [
+      ["row", tag, "--words", "Lands today", "Sign-in", "--pct", "80"],
+      ["row", tag, "--drop", "Sign-in", "--pct", "80"],
+    ]) {
+      const refused = await cli(args)
+      expect(refused.stderr).toContain("usage")
+      expect(refused.code).toBe(2)
+    }
+    const unchanged = await cli(["row", tag, "Sign-in"])
+    expect(unchanged.stderr).toContain("needs a field to change")
+    expect(unchanged.code).toBe(1)
+    expect(JSON.parse((await cli(["get", id])).stdout).version).toBe(before.version)
+    await dismiss(id)
+  })
+
+  // row reads the card from the Inbox and its words from its flags, so it lands from a terminal as it does from a script (PG-3906)
+  test("ask row lands with a stdin that never closes, since it reads no stdin", async () => {
+    const card = {
+      from: "dispatcher",
+      kind: "update",
+      preview: {
+        outcome: "merged",
+        text: ["```progress", "Sign-in | 40 | Waits on the ledger | 9:10 pm | waiting", "```"].join(
+          "\n",
+        ),
+      },
+      title: "PG-3906 row stdin",
+    }
+    const { id, tag } = await post(card)
+    const moved = await cli(["row", tag, "Sign-in", "--pct", "80"], OPEN)
+    expect(moved.code).toBe(0)
+    expect(moved.stderr).toContain(`ask: edited ${tag}`)
+    expect(JSON.parse((await cli(["get", id])).stdout).preview.text).toContain("Sign-in | 80 |")
+    // clear the card so a later test sees none as its in-flight card
+    await dismiss(id)
+  }, 15_000)
+
   test("new and edit refuse a bad ```ui block, naming it, and post a progress card unchanged (PG-2722)", async () => {
     const ui = (text: string) => ({
       from: "worker-envy",
@@ -454,6 +544,24 @@ describe.skipIf(!dockerUp())("the bun run ask CLI", () => {
       expect(shaped.stderr).not.toContain("one block of prose")
       expect(shaped.stderr).not.toContain("characters, past the")
     }
+  })
+
+  test("an approval's diff line past the drawing width draws no hint to shorten it, and get reads its words back whole", async () => {
+    const line = `+ Run \`bun packages/scripts/src/new-user-gate/cli.ts <pr>\` before the merge, and ${"read its verdict ".repeat(5)}first.`
+    expect(line.length).toBeGreaterThan(ASK_CODE_COLUMNS)
+    const text = `\`\`\`diff\n- Run the gate.\n${line}\n\`\`\`\n\nThe line names the gate's whole path.`
+    const posted = await cli(
+      ["new"],
+      JSON.stringify({
+        from: "worker-envy",
+        preview: { approve: "Land the line", deny: "Keep the old line", text, type: "ask" },
+        title: "Land this skill line?",
+      }),
+    )
+    expect(posted.code).toBe(0)
+    expect(posted.stderr).not.toContain("characters, past the")
+    const read = await cli(["get", posted.stdout.trim()])
+    expect(JSON.parse(read.stdout).preview.text).toBe(text)
   })
 
   test.skipIf(onLiveDashboard())(

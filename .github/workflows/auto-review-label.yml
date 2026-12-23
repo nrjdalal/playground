@@ -28,11 +28,11 @@ jobs:
             const { number, head } = context.payload.pull_request;
             const sha = head.sha.toLowerCase();
 
-            // the reviewer's verdict line, as packages/config/src/verdicts.ts reads it; only the repo owner's counts, as pr:merge's review gate reads it
+            // the reviewer's verdict line, as packages/config/src/verdicts.ts reads it; it counts the repo's owner and collaborators, where pr:merge counts the owner and github.reviewers, a machine's setting this run cannot read
             const VERDICT = /^##\s*Review(?:Bot)?\s*·\s*round\s+\d+:\s*\d\/5\s+at\s+([0-9a-f]{7,40})/i;
             const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number: number, per_page: 100 });
             const fresh = comments.some((c) => {
-              if (c.user?.login?.toLowerCase() !== owner.toLowerCase()) return false;
+              if (!['COLLABORATOR', 'OWNER'].includes(c.author_association)) return false;
               const at = VERDICT.exec((c.body ?? '').trimStart().split('\n')[0].trim())?.[1];
               return at !== undefined && sha.startsWith(at.toLowerCase());
             });

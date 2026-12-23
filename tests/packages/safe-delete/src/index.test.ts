@@ -7,6 +7,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   truncateSync,
@@ -14,7 +15,7 @@ import {
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { basename, dirname, join } from "node:path"
 
 import { hasManagerRole, ROSTER_KINDS } from "../../../../packages/config/src/kinds"
 import {
@@ -84,7 +85,7 @@ const file = (path: string, text = "x"): string => {
 const NOW = new Date("2026-11-02T12:00:00Z")
 const opts = { reason: "test", session: "j6rjgy-worker" }
 
-// #3424: one hook that deletes every test's tree at the end of the file passed its timeout under load.
+// #3424: one hook that deletes every test's tree at the end of the file ran past its timeout under load.
 describe("the file's cleanup", () => {
   let earlier = ""
   test("a test makes a temp root", () => {
@@ -93,6 +94,7 @@ describe("the file's cleanup", () => {
   })
 
   test("deletes it when that test ends, so no one hook deletes every tree", () => {
+    expect(earlier).not.toBe("")
     expect(existsSync(earlier)).toBe(false)
     expect(dirs).toEqual([])
   })
@@ -969,15 +971,19 @@ describe.each(Object.entries(CARVE_OUTS))("the %s carve-out", (name, carve) => {
   test("lets its own entry through and refuses its parent, a sibling and an entry over its cap", () => {
     const roots = machine()
     const folder = join(roots.home, carve.home ? "" : ".playground", carve.folder)
-    // a named carve-out's own entry is the file its pattern takes: a Playground plist or unit, or a kept page
+    // a named carve-out's own entry is the file its pattern takes: a Playground plist or unit, a kept page or a WhatsApp file
     const named = (stem: string) =>
-      [`com.playground.${stem}.plist`, `com.playground.${stem}.service`, `${stem}.html`].find((n) =>
-        carve.name!.test(n),
-      )!
+      [
+        `com.playground.${stem}.plist`,
+        `com.playground.${stem}.service`,
+        `${stem}.html`,
+        `2026-11-11T19-00-00-000Z-0a1b2c3d.${stem}`,
+      ].find((n) => carve.name!.test(n))!
     const own = file(join(folder, carve.name ? named("own") : "own"))
     const sibling = file(join(folder, "..", "sibling-of-carve-out", "own"))
     const over = join(folder, carve.name ? named("over") : "over")
-    if (carve.name) file(over, "x".repeat(carve.bytes + 1))
+    // sparse, since a carve-out's cap can be 2 GB
+    if (carve.name) truncateSync(file(over), carve.bytes + 1)
     else file(join(over, "big"), "x".repeat(Math.min(carve.bytes + 1, 4096)))
     if (!carve.name && carve.bytes >= 4096)
       for (let i = 0; i <= carve.files; i++) file(join(over, `f${i}`))
@@ -1002,9 +1008,12 @@ describe.each(Object.entries(CARVE_OUTS))("the %s carve-out", (name, carve) => {
       const folder = join(roots.home, carve.home ? "" : ".playground", carve.folder)
       const into = join(roots.home, target)
       const entry = carve.name
-        ? [`com.playground.x.plist`, `com.playground.x.service`, `notes.html`].find((n) =>
-            carve.name!.test(n),
-          )!
+        ? [
+            `com.playground.x.plist`,
+            `com.playground.x.service`,
+            `notes.html`,
+            `2026-11-11T19-00-00-000Z-0a1b2c3d.ogg`,
+          ].find((n) => carve.name!.test(n))!
         : "notes"
       const kept = file(join(into, entry), "secret")
       mkdirSync(dirname(folder), { recursive: true })
@@ -1171,7 +1180,7 @@ describe("worktreeRefusal", () => {
     )
     rosterOf([{ name: "pg-1", status: "working" }])
     expect(worktreeRefusal(wt, roots, { ...holders, freed })).toBe(
-      `${wt} is held by pg-1, which the roster lists as working`,
+      `${wt} is held by pg-1, which the roster lists as working, by its name`,
     )
   })
 
@@ -1338,7 +1347,7 @@ describe("worktreeRefusal", () => {
       const at = join(roots.main, ".claude", "worktrees", folder)
       git(roots.main, "worktree", "add", "-q", "-b", branch, at)
       writeFileSync(holders.roster, JSON.stringify({ agents: [{ name, status: "working" }] }))
-      const holds = `${at} is held by ${name}, which the roster lists as working`
+      const holds = `${at} is held by ${name}, which the roster lists as working, by its name`
       return [folder, worktreeRefusal(at, roots, holders) === holds]
     })
     expect(seen).toEqual(cases.map(([folder, , , held]) => [folder, held]))
@@ -1375,7 +1384,7 @@ describe("worktreeRefusal", () => {
         status: "working",
       })
       expect(worktreeRefusal(at, roots, holders)).toBe(
-        `${at} is held by ops, which the roster lists as working`,
+        `${at} is held by ops, which the roster lists as working, by its branch PG-9-ops-thing`,
       )
     })
 
@@ -1386,7 +1395,7 @@ describe("worktreeRefusal", () => {
         status: "working",
       })
       expect(worktreeRefusal(at, roots, holders)).toBe(
-        `${at} is held by ab12cd-worker, which the roster lists as working`,
+        `${at} is held by ab12cd-worker, which the roster lists as working, by its name`,
       )
     })
   })
@@ -1781,7 +1790,7 @@ describe("worktreeRefusal", () => {
     git(roots.main, "worktree", "add", "-q", "-b", "test-zs-1135-before", before, "canary")
     const row = { name: "bwbhk4-worker", pr: "https://github.com/o/r/pull/1135", status: "working" }
     writeFileSync(holders.roster, JSON.stringify({ agents: [row] }))
-    const held = `${before} is held by bwbhk4-worker, which the roster lists as working`
+    const held = `${before} is held by bwbhk4-worker, which the roster lists as working, by its PR ${row.pr}`
     // a merged head no clone here holds, as the before-clone lacked the PR's later head
     const lacked = { ...holders, mergedHead: () => "1".repeat(40) }
     expect(worktreeRefusal(before, roots, { ...holders, mergedHead: () => null })).toBe(held)
@@ -1790,6 +1799,213 @@ describe("worktreeRefusal", () => {
     rmSync(join(before, "notes.txt"))
     expect(worktreeRefusal(before, roots, lacked)).toBeNull()
   })
+})
+
+// #3693, #3583: a half-removed clone keeps no .git, so git run in it answers for the main checkout around it, and both modes of playground rm sent the caller to the other.
+describe("a folder with no .git directly in .claude/worktrees", () => {
+  const withBare = (name = "review-7") => {
+    const { holders, roots, wt } = withWorktree()
+    const bare = join(roots.main, ".claude", "worktrees", name)
+    file(join(bare, "web", "next", "page.tsx"), "page")
+    const move = (path: string, more: object = {}) =>
+      quarantine(path, { ...opts, worktree: { ...holders, ...more } }, roots, { now: NOW })
+    const rosterOf = (...agents: object[]) =>
+      writeFileSync(holders.roster, JSON.stringify({ agents }))
+    return { bare, holders, move, rosterOf, roots, wt }
+  }
+
+  test("goes to the trash by --worktree, whose restore puts it back, and the plain form refuses it naming --worktree", () => {
+    const { bare, move, roots } = withBare()
+    expect(quarantine(bare, opts, roots, { now: NOW })).toMatchObject({
+      refused: expect.stringContaining("playground rm --worktree removes it"),
+    })
+    expect(existsSync(bare)).toBe(true)
+    const done = move(bare)
+    expect(done).toMatchObject({ files: 1 })
+    expect(existsSync(bare)).toBe(false)
+    expect(restore((done as Quarantined).id, roots)).toEqual({ path: bare })
+    expect(readFileSync(join(bare, "web", "next", "page.tsx"), "utf8")).toBe("page")
+  })
+
+  test("stays while a live row names it, whatever its PR reads and whatever --pr or --discard says, and goes once the row has ended", () => {
+    const { bare, move, rosterOf } = withBare()
+    const pr = "https://github.com/o/r/pull/7"
+    const row = { name: "x9y8z7-reviewer", pr, status: "working" }
+    rosterOf(row)
+    const freed = { head: "", number: 7, state: "MERGED" as const }
+    const held = expect.stringContaining("is held by x9y8z7-reviewer")
+    const mergedHead = () => expect.unreachable("it asked GitHub for the PR's head")
+    for (const more of [{}, { pr }, { discard: true, freed, pr }, { mergedHead }])
+      expect(move(bare, more)).toMatchObject({ refused: held })
+    expect(existsSync(bare)).toBe(true)
+    rosterOf({ ...row, status: "ended" })
+    expect(move(bare)).toMatchObject({ files: 1 })
+  })
+
+  test.each(["test-7", "test-7-before"])(
+    "%s, which a live tester is still setting up with no .git yet, stays by the PR in its row's prs or by its process there",
+    (name) => {
+      const { bare, move, rosterOf } = withBare(name)
+      const prs = ["https://github.com/o/r/pull/6", "https://github.com/o/r/pull/7"]
+      rosterOf({ name: "x9y8z7-tester", prs, status: "working" })
+      expect(move(bare)).toMatchObject({
+        refused: expect.stringContaining(`is held by x9y8z7-tester`),
+      })
+      rosterOf({ name: "x9y8z7-tester", status: "working" })
+      expect(move(bare, { procs: [proc(7, "git clone", bare)] })).toMatchObject({
+        refused: expect.stringContaining("pid 7"),
+      })
+      expect(existsSync(bare)).toBe(true)
+    },
+  )
+
+  test("stays while the roster cannot be read, a process works in it, or a clone copies into it", () => {
+    const { bare, holders, move, wt } = withBare()
+    expect(move(bare, { procs: [proc(7, "zsh", join(bare, "web"))] })).toMatchObject({
+      refused: expect.stringContaining("pid 7"),
+    })
+    const clones = () => [{ destination: bare, pid: 8, source: wt, who: "abc123-worker" }]
+    expect(move(bare, { clones })).toMatchObject({ refused: expect.stringContaining("pid 8") })
+    writeFileSync(holders.roster, "{not json")
+    expect(move(bare)).toMatchObject({ refused: expect.stringContaining("cannot be read") })
+    expect(existsSync(bare)).toBe(true)
+  })
+
+  test("a link in its place, a folder in it, one beside the worktrees folder and one whose .git is empty stay refused", () => {
+    const { bare, move, roots } = withBare()
+    const folder = dirname(bare)
+    const link = join(folder, "review-8")
+    symlinkSync(bare, link)
+    const beside = join(roots.main, ".claude", "worktrees-old")
+    file(join(beside, "a"))
+    const emptied = join(folder, "review-9")
+    mkdirSync(join(emptied, ".git"), { recursive: true })
+    for (const path of [link, join(bare, "web"), beside, emptied, `${bare}/../..`])
+      expect(move(path)).toHaveProperty("refused")
+    expect(existsSync(join(bare, "web", "next", "page.tsx"))).toBe(true)
+    expect(existsSync(join(beside, "a"))).toBe(true)
+    expect(existsSync(emptied)).toBe(true)
+  })
+
+  test("keeps the tripwire, --discard included, since nothing proves its work is held elsewhere", () => {
+    const { bare, move } = withBare()
+    truncateSync(file(join(bare, "big.bin")), LIMITS.bytes + 1)
+    for (const discard of [false, true])
+      expect(move(bare, { discard })).toMatchObject({ kind: "tripwire" })
+    expect(existsSync(bare)).toBe(true)
+  })
+
+  test("a real linked worktree still needs --worktree, and a path in the main checkout outside .claude/worktrees stays refused", () => {
+    const { move, roots, wt } = withBare()
+    expect(quarantine(wt, opts, roots, { now: NOW })).toMatchObject({
+      refused: expect.stringContaining("playground rm --worktree removes it"),
+    })
+    expect(quarantine(join(roots.main, "README.md"), opts, roots, { now: NOW })).toMatchObject({
+      kind: "protected",
+    })
+    expect(move(join(roots.main, ".claude"))).toHaveProperty("refused")
+    expect(move(wt)).toHaveProperty("id")
+  })
+})
+
+// #3744: a hold that named only the session left its reader to find in the code which link had matched.
+test("a hold names each link that matched: the branch, the PR, the name or the id", () => {
+  const { holders, roots, wt } = withWorktree("PG-1-ab12cd-worker-x")
+  const pr = "https://github.com/o/r/pull/1"
+  const held = (row: object) => {
+    writeFileSync(holders.roster, JSON.stringify({ agents: [{ ...row, status: "working" }] }))
+    return worktreeRefusal(wt, roots, holders)?.split("which the roster lists as working, ")[1]
+  }
+  expect(held({ branch: "PG-1-thing", name: "zz99zz-worker" })).toBe("by its branch PG-1-thing")
+  expect(held({ name: "zz99zz-reviewer", pr })).toBe(`by its PR ${pr}`)
+  expect(held({ name: "ab12cd-worker" })).toBe("by its name")
+  expect(held({ name: "ab12cd-tester" })).toBe("by its id ab12cd")
+  expect(held({ branch: "PG-1-thing", name: "ab12cd-tester", pr })).toBe(
+    `by its branch PG-1-thing and its PR ${pr} and its id ab12cd`,
+  )
+})
+
+// #3790: a folder a one-off job left in ops/ had no way out, while every other entry there is a running job's own.
+describe("a listed one-off folder in ops/", () => {
+  const withOps = () => {
+    const roots = machine()
+    const ops = join(roots.home, ".playground", "ops")
+    const searxng = join(ops, "searxng")
+    file(join(searxng, "settings.yml"), "settings")
+    const as = (session: string, path: string) =>
+      quarantine(path, { ...opts, session }, roots, { now: NOW })
+    return { as, ops, roots, searxng }
+  }
+
+  test("moves for the ops session, and restore puts it back", () => {
+    const { as, roots, searxng } = withOps()
+    const done = as("ops", searxng)
+    expect(done).toMatchObject({ files: 1 })
+    expect(existsSync(searxng)).toBe(false)
+    expect(restore((done as Quarantined).id, roots)).toEqual({ path: searxng })
+    expect(readFileSync(join(searxng, "settings.yml"), "utf8")).toBe("settings")
+  })
+
+  test("stays for every other session, as do an unlisted folder, a path in it, ops/ itself and a .. out of it", () => {
+    const { as, ops, searxng } = withOps()
+    file(join(ops, "tick", "state.json"))
+    for (const session of ["j6rjgy-worker", "builder", "dispatcher", "ops-tick"])
+      expect(as(session, searxng)).toMatchObject({ kind: "protected" })
+    for (const path of [
+      join(ops, "tick"),
+      join(searxng, "settings.yml"),
+      ops,
+      `${searxng}/../tick`,
+    ])
+      expect(as("ops", path)).toMatchObject({ kind: "protected" })
+    expect(existsSync(join(ops, "tick", "state.json"))).toBe(true)
+    expect(existsSync(join(searxng, "settings.yml"))).toBe(true)
+  })
+
+  test("a link named for it, and one reached through an ops/ that is a link, stay", () => {
+    const { as, ops, roots, searxng } = withOps()
+    const away = join(roots.root, "away")
+    renameSync(searxng, away)
+    symlinkSync(away, searxng)
+    expect(as("ops", searxng)).toMatchObject({ kind: "protected" })
+    rmSync(searxng)
+    renameSync(away, searxng)
+    const moved = join(roots.home, ".playground", "ops-moved")
+    renameSync(ops, moved)
+    symlinkSync(moved, ops)
+    expect(as("ops", searxng)).toMatchObject({ kind: "protected" })
+    expect(existsSync(join(moved, "searxng", "settings.yml"))).toBe(true)
+  })
+
+  test("keeps the tripwire, by its size and by its file count", () => {
+    const { as, searxng } = withOps()
+    const big = file(join(searxng, "big.bin"))
+    truncateSync(big, LIMITS.bytes + 1)
+    expect(as("ops", searxng)).toMatchObject({ kind: "tripwire" })
+    truncateSync(big, 0)
+    for (let i = 0; i < LIMITS.files; i++) writeFileSync(join(searxng, `f${i}`), "")
+    expect(as("ops", searxng)).toMatchObject({ kind: "tripwire" })
+    expect(existsSync(searxng)).toBe(true)
+  })
+})
+
+// #2995: the refusal says how long is left, and comes after every other one, so a wait is never slept for a move something else refuses.
+test("the per-minute cap's refusal gives the seconds left, and any other refusal comes first", () => {
+  const roots = machine()
+  const at = (s: number) => ({ now: new Date(NOW.getTime() + s * 1000) })
+  for (const [i, s] of [0, 10, 20].entries())
+    expect(quarantine(file(join(roots.root, `a${i}`)), opts, roots, at(s))).toHaveProperty("id")
+  const next = file(join(roots.root, "next"))
+  expect(quarantine(next, opts, roots, at(25))).toMatchObject({
+    refused: expect.stringContaining("the next may go in 35 s"),
+    waitMs: 35_000,
+  })
+  const big = join(roots.root, "big")
+  truncateSync(file(join(big, "x")), LIMITS.bytes + 1)
+  const over = quarantine(big, opts, roots, at(25))
+  expect(over).toMatchObject({ kind: "tripwire", refused: expect.stringContaining("2 GB") })
+  expect(over).not.toHaveProperty("waitMs")
+  expect(quarantine(next, opts, roots, at(60))).toHaveProperty("id")
 })
 
 describe("removeScratch", () => {
@@ -2233,6 +2449,29 @@ test("the page carve-out moves only a plain HTML, caption or PDF directly in pre
   expect(readFileSync(html, "utf8")).toBe("page")
   expect(readFileSync(caption, "utf8")).toBe("caption")
   expect(readFileSync(pdf, "utf8")).toBe("pdf")
+})
+
+test("the wa-media carve-out moves only a file ops-wa named, directly in wa/media, and restore puts it back", () => {
+  const roots = machine()
+  const media = join(roots.home, ".playground", "wa", "media")
+  const named = { ...opts, carveOut: "wa-media" }
+  const note = file(join(media, "2026-11-11T19-00-00-000Z-0a1b2c3d.ogg"), "note")
+  const wav = file(join(media, "2026-11-11T19-00-00-000Z-0a1b2c3d.ogg.wav"), "wav")
+  const other = file(join(media, "plan.pdf"), "pdf")
+  const outbox = file(join(media, "..", "outbox", "2026-11-11T19-00-00-000Z-0a1b2c3d.pdf"))
+  const deeper = file(join(media, "sub", "2026-11-11T19-00-00-000Z-0a1b2c3d.pdf"))
+  const link = join(media, "2026-11-11T19-00-00-000Z-0a1b2c3e.pdf")
+  symlinkSync(other, link)
+  for (const path of [note, wav])
+    expect(quarantine(path, opts, roots, { now: NOW })).toMatchObject({ kind: "protected" })
+  for (const path of [other, outbox, deeper, link, join(media, "sub")])
+    expect(quarantine(path, named, roots, { now: NOW })).toMatchObject({ kind: "protected" })
+  for (const path of [note, wav])
+    expect(quarantine(path, named, roots, { now: NOW })).toMatchObject({ files: 1 })
+  expect(readdirSync(media).sort()).toEqual([basename(link), "plan.pdf", "sub"])
+  for (const entry of listTrash(roots.trash))
+    expect(restore(entry.id, roots)).toEqual({ path: entry.path })
+  expect(readFileSync(note, "utf8")).toBe("note")
 })
 
 // #2191: playground page --remove asks how many moves a session has left before it moves a page's first file, so the per-minute cap never stops a page partway.

@@ -86,20 +86,39 @@ const linesOf = async (path: string, read = readText): Promise<ChatLine[]> =>
     }
   })
 
-// The send and receive paths both write, so writes to one record run one after another, each whole (writeAtomic's 600) and each dropping the lines a day old.
+// The send and receive paths both write, so writes to one record run one after another, each whole (writeAtomic's 600) and each dropping the lines a day old; a line already there with the same id and kind is not written twice, so a message that arrives again after a reconnect stays one line.
 const queues = new Map<string, Promise<unknown>>()
+// the writes of each record not yet settled, so a write that hangs holds a count and never a growing queue: past QUEUE_MAX a line is refused, and a refused line is only a missing line in the record
+const pending = new Map<string, number>()
+export const QUEUE_MAX = 200
 
-export function writeChat(dir: string, line: ChatLine, now = Date.now()): Promise<void> {
+export function writeChat(
+  dir: string,
+  line: ChatLine,
+  now = Date.now(),
+  write: (path: string, text: string) => Promise<unknown> = writeAtomic,
+  max = QUEUE_MAX,
+): Promise<void> {
   const path = chatFile(dir)
-  const write = (queues.get(path) ?? Promise.resolve()).then(async () => {
-    const kept = (await linesOf(path)).filter((old) => now - Date.parse(old.at) < CHAT_KEEP_MS)
-    await writeAtomic(path, [...kept, shapeOf(line)].map((l) => `${JSON.stringify(l)}\n`).join(""))
+  const waiting = pending.get(path) ?? 0
+  if (waiting >= max)
+    return Promise.reject(
+      Object.assign(new Error("the chat record's queue is full"), { code: "EQUEUE" }),
+    )
+  pending.set(path, waiting + 1)
+  const run = (queues.get(path) ?? Promise.resolve()).then(async () => {
+    const all = await linesOf(path)
+    if (all.some((old) => old.id === line.id && old.kind === line.kind)) return
+    const kept = all.filter((old) => now - Date.parse(old.at) < CHAT_KEEP_MS)
+    await write(path, [...kept, shapeOf(line)].map((l) => `${JSON.stringify(l)}\n`).join(""))
   })
-  queues.set(
-    path,
-    write.catch(() => {}),
+  const settled = run.then(
+    () => {},
+    () => {},
   )
-  return write
+  void settled.then(() => pending.set(path, (pending.get(path) ?? 1) - 1))
+  queues.set(path, settled)
+  return run
 }
 
 // The record's lines after since and inside the last 24 hours, oldest first, so no word shows past its day while the file waits for its next write; it parses the file and nothing else. A caller's read (the dashboard's checked open) takes the file's place, its refusal thrown on.

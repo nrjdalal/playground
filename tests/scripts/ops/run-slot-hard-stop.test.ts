@@ -179,6 +179,9 @@ describe("a run the hard stop holds goes to the peer when the peer's load is low
     const m = at(21, true)
     const host = join(m.ops, "runner-host")
     mkdirSync(host)
+    writeFileSync(join(m.root, ".git"), "gitdir: x\n")
+    mkdirSync(join(m.root, "scripts", "ops"), { recursive: true })
+    writeFileSync(join(m.root, "scripts", "ops", "run-slot.sh"), "")
     if (off) writeFileSync(join(host, off), "")
     if (block) writeFileSync(join(host, "block"), "")
     const answer = there === null ? "exit 255" : `echo "${there}"; exit 0`
@@ -339,6 +342,9 @@ exit ${rc}
     const m = at(21, true)
     const host = join(m.ops, "runner-host")
     mkdirSync(host)
+    writeFileSync(join(m.root, ".git"), "gitdir: x\n")
+    mkdirSync(join(m.root, "scripts", "ops"), { recursive: true })
+    writeFileSync(join(m.root, "scripts", "ops", "run-slot.sh"), "")
     writeFileSync(
       join(host, "ci.sh"),
       `#!/bin/bash\necho "$*" >> ${join(host, "calls")}\necho "4.00 20"\n`,

@@ -249,10 +249,76 @@ describe("sweep: ops-tick ends what the detector flags", () => {
     expect(cleaned).toEqual([])
     const text =
       "Ended k8wjf3-reviewer: checker-nothing (head scored); resume it on the next push (no resume record, so fill in its folder and session id): scripts/spawn.sh resume k8wjf3-reviewer <dir> <session id> --force --pr <PR url>"
-    expect(lines).toEqual([
-      { text, to: "builder" },
-      { text, to: "k8wjf3-worker" },
-    ])
+    expect(lines).toEqual([{ text, to: "k8wjf3-worker" }])
+  })
+
+  // #4289: the lead has nothing to do on it, since the worker runs the resume
+  describe("an idle reviewer's end line goes to its live worker alone, else to the lead", () => {
+    const scored: PrState = {
+      head: "abc1234567",
+      state: "open",
+      verdicts: [{ at: "abc1234", gate: "review" }],
+    }
+    const [reviewer, worker] = ["k8wjf3-reviewer", "k8wjf3-worker"]
+    const ended = (over: Parameters<typeof input>[0], deps = fakes().deps) =>
+      sweep(
+        input({
+          prState: async () => scored,
+          roster: {
+            [reviewer]: { kind: "reviewer", lead: "ops", name: reviewer, worker },
+            [worker]: { kind: "worker", name: worker, status: "working" },
+          },
+          sessions: { [reviewer]: live(reviewer), [worker]: live(worker, { status: "busy" }) },
+          workerPrs: async (name) => (name === worker ? [] : [NEXT]),
+          ...over,
+        }),
+        deps,
+      )
+
+    test("a live worker gets the one line", async () => {
+      expect(await ended({})).toEqual([
+        { text: expect.stringMatching(/^Ended k8wjf3-reviewer: checker-nothing/), to: worker },
+      ])
+    })
+
+    test("a parked worker counts as not live, so the lead gets it", async () => {
+      expect(
+        await ended({
+          roster: {
+            [reviewer]: { kind: "reviewer", lead: "ops", name: reviewer, worker },
+            [worker]: { kind: "worker", name: worker, status: "parked" },
+          },
+        }),
+      ).toEqual([
+        { text: expect.stringMatching(/^Ended k8wjf3-reviewer: checker-nothing/), to: "ops" },
+      ])
+    })
+
+    test("a worker still coming back has no live session yet, so the lead gets it", async () => {
+      expect(
+        await ended({ resumable: new Set([worker]), sessions: { [reviewer]: live(reviewer) } }),
+      ).toEqual([
+        { text: expect.stringMatching(/^Ended k8wjf3-reviewer: checker-nothing/), to: "ops" },
+      ])
+    })
+
+    test("a reviewer with no worker leaves it to the lead", async () => {
+      const target: Target = { kind: "reviewer", lead: "ops", name: reviewer, refs: [] }
+      expect(await endOne(target, "checker-nothing (head scored)", fakes().deps)).toEqual([
+        { text: expect.stringMatching(/^Ended k8wjf3-reviewer: checker-nothing/), to: "ops" },
+      ])
+    })
+
+    test("a Not ended line, and the end of a merged PR's reviewer, still go to the lead", async () => {
+      const { deps } = fakes({ unsaved: async () => "1 commit unpushed" })
+      expect(await ended({}, deps)).toEqual([
+        { text: expect.stringMatching(/^Not ended k8wjf3-reviewer/), to: "ops" },
+      ])
+      const merged: PrState = { ...scored, state: "merged" }
+      expect(await ended({ prState: async () => merged })).toEqual([
+        { text: expect.stringMatching(/^Ended k8wjf3-reviewer: checker-pr-done/), to: "ops" },
+      ])
+    })
   })
 
   // PG-2228: the hint keeps the account the session runs on, read from its resume record before the close, since a resume rewrites it.
@@ -290,10 +356,7 @@ describe("sweep: ops-tick ends what the detector flags", () => {
       const { lines } = await end(
         `${head}# account: seat-b@example.test\n${exec} --model claude-opus-5-5\n`,
       )
-      expect(lines).toEqual([
-        hint(" --account seat-b@example.test"),
-        hint(" --account seat-b@example.test"),
-      ])
+      expect(lines).toEqual([hint(" --account seat-b@example.test")])
     })
 
     test("a resume line for a reviewer whose record names the first account prints the workers' side ops-session-resume read", async () => {
@@ -304,10 +367,7 @@ describe("sweep: ops-tick ends what the detector flags", () => {
       )
       const { deps } = fakes({ resumeDir, side: async () => "seat-b@example.test" })
       const lines = (await endOne(target, "checker-nothing (head scored)", deps)).map((l) => l.text)
-      expect(lines).toEqual([
-        hint(" --account seat-b@example.test"),
-        hint(" --account seat-b@example.test"),
-      ])
+      expect(lines).toEqual([hint(" --account seat-b@example.test")])
     })
 
     // PG-3652: under a start policy the pass writes the policy's account as the workers' side, so the line names it over the side the last pass kept
@@ -327,26 +387,20 @@ describe("sweep: ops-tick ends what the detector flags", () => {
         side: async () => (await readSides(join(dir, "ops")))?.workers,
       })
       const lines = (await endOne(target, "checker-nothing (head scored)", deps)).map((l) => l.text)
-      expect(lines).toEqual([
-        hint(" --account seat-a@example.test"),
-        hint(" --account seat-a@example.test"),
-      ])
+      expect(lines).toEqual([hint(" --account seat-a@example.test")])
     })
 
     test("with no account line, the exec line's --account, as an own login's record holds it", async () => {
       const { lines } = await end(`${head}${exec} --account seat-c@example.test\n`)
-      expect(lines).toEqual([
-        hint(" --account seat-c@example.test"),
-        hint(" --account seat-c@example.test"),
-      ])
+      expect(lines).toEqual([hint(" --account seat-c@example.test")])
     })
 
     test("a record naming no account keeps its folder and session id, as spawn.sh quoted them", async () => {
-      expect((await end(`${head}${exec}\n`)).lines).toEqual([hint(""), hint("")])
+      expect((await end(`${head}${exec}\n`)).lines).toEqual([hint("")])
       const spaced = `/m/my\\ repo ${SID}`
       expect(
         (await end(`${head}exec /m/scripts/spawn.sh resume ${NAME} ${spaced} --pr ${URL}\n`)).lines,
-      ).toEqual([hint("", spaced), hint("", spaced)])
+      ).toEqual([hint("", spaced)])
     })
 
     test("with no resume record, the hint keeps its placeholders and names the missing record", async () => {
@@ -356,7 +410,7 @@ describe("sweep: ops-tick ends what the detector flags", () => {
         "<dir> <session id>",
         ` (no resume record at ${path}, so fill in its folder and session id)`,
       )
-      expect(lines).toEqual([missing, missing])
+      expect(lines).toEqual([missing])
     })
 
     test("a record whose exec line names no folder keeps its placeholders and says so", async () => {
@@ -366,7 +420,7 @@ describe("sweep: ops-tick ends what the detector flags", () => {
         "<dir> <session id>",
         ` (its resume record at ${path} names no folder, so fill in its folder and session id)`,
       )
-      expect(lines).toEqual([unnamed, unnamed])
+      expect(lines).toEqual([unnamed])
     })
   })
 
@@ -749,6 +803,33 @@ describe("guards", () => {
 })
 
 describe("endMerged: right after a merge", () => {
+  // issue 4345: the merge's own end reads the row's branch as the sweep does
+  test("keeps a live worker on another, unmerged branch, and ends it once that branch is not", async () => {
+    const run = async (unmerged: boolean) => {
+      const { closed, deps } = fakes()
+      await endMerged(
+        URL,
+        "daaac8e0000",
+        input({
+          branchUnmerged: async () => unmerged,
+          roster: {
+            "yrpygg-worker": {
+              branch: "pg-2100-next",
+              kind: "worker",
+              name: "yrpygg-worker",
+              pr: URL,
+            },
+          },
+          sessions: { "yrpygg-worker": live("yrpygg-worker") },
+        }),
+        deps,
+      )
+      return closed
+    }
+    expect(await run(true)).toEqual([])
+    expect(await run(false)).toEqual(["yrpygg-worker"])
+  })
+
   test("ends the PR's worker, reviewer and tester, each row with the merged sha", async () => {
     const { closed, deps, reported } = fakes()
     const lines = await endMerged(
@@ -1600,7 +1681,7 @@ describe("cleanWorktree: each worktree a closed session used, removed with its c
       held: (path, pr) => cleanupHeld(path, pr, rm),
     })
     expect(await cleanWorktree(wt, "r ended", deps)).toBe(
-      `kept ${wt}: ${wt} is held by def456-reviewer, which the roster lists as working`,
+      `kept ${wt}: ${wt} is held by def456-reviewer, which the roster lists as working, by its PR https://github.com/o/r/pull/2435`,
     )
     expect(calls).toEqual([])
     expect(existsSync(wt)).toBe(true)

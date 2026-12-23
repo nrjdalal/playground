@@ -63,6 +63,9 @@ const UNPIN_FOR_ALL = 2 as proto.PinInChat.Type
 export const pinOf = (key: OwnKey, off = false): Content =>
   off ? { pin: key, type: UNPIN_FOR_ALL } : { pin: key, time: PIN_SECONDS, type: PIN_FOR_ALL }
 
+// The outbox name of each file's content, which the content itself carries only for a document, so the chat record names the file as the files route finds it.
+export const outboundNames = new WeakMap<object, string>()
+
 export type Outbound = { bytes: Buffer; kind: Kind; mimetype: string; name: string; text?: string }
 
 // A file named for a verb: its real path, refused unless it is a regular file in the outbox.
@@ -166,13 +169,18 @@ export const messagesOf = (parts: string[], shape: Shape = {}): Content[] => {
     }
   if (!file) return text
   const { bytes, mimetype } = file
-  if (file.kind === "audio") return [...text, { audio: bytes, mimetype, ptt: true }]
+  const named = <T extends object>(content: T): T => {
+    outboundNames.set(content, file.name)
+    return content
+  }
+  if (file.kind === "audio") return [...text, named({ audio: bytes, mimetype, ptt: true as const })]
   const caption = parts.find(Boolean)
-  const media: Content =
+  const media: Content = named(
     file.kind === "image"
       ? { caption, image: bytes, mimetype }
       : file.kind === "video"
         ? { caption, mimetype, video: bytes }
-        : { caption, document: bytes, fileName: file.name, mimetype }
+        : { caption, document: bytes, fileName: file.name, mimetype },
+  )
   return [media, ...text.slice(caption === undefined ? 0 : 1)]
 }

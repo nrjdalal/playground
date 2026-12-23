@@ -61,7 +61,7 @@ Files the latest version already holds write nothing, and two builds at one comm
 
 The runner reads the server's container, the one publishing the endpoint's port, with `docker inspect`, and refuses it when a flag in the config's `server` differs from the container's args, naming each, or when its image is not the `@sha256` digest `engine.image` pins.
 The speed suite also refuses a `llamaBenchy.bin` whose `--version` does not name `llamaBenchy.commit`.
-The row's engine record comes from the same read: vLLM's `/version`, the image digest, the chat template's sha256 (from `--chat-template` through its mount), the tool and reasoning parsers, the draft method and its token count, and the model's repo and revision (the container's `--revision`, or the HF cache's `refs/main` when it has none).
+The row's engine record comes from the same read: vLLM's `/version`, the image digest, the chat template's sha256 (from `--chat-template` through its mount), the tool and reasoning parsers, the draft method and its token count, and the model's repo and revision (the container's `--revision` when it is a full commit sha, else the sha the HF cache's `refs/<name>` holds for that branch or tag, `refs/main` when it has none, and `unknown` when the ref is missing or holds no sha). The speed suite reads the tokenizer from the snapshot folder of that sha, so it is the one the server runs.
 A failed `docker inspect` or an unreadable `/version` refuses with its reason, and a refused run makes no run folder.
 When parallel sessions share a per-run resource (a clone, a run folder, a served model's warmup), create it once behind a promise, one promise per run key in a `Map` that every session awaits, since a check-then-create (`existsSync`, then create) from several sessions at once races, and one such race lost a whole eval run.
 
@@ -69,7 +69,7 @@ The box needs the pinned vLLM image (`engine.image`) pulled (serve pulls it), ll
 
 ## Gates and throw-outs
 
-- **Gate**, before every run and after it: load5 at most `gate.load5Max`, no `ci-*` unit active, the engine's running and waiting both 0, no GPU compute process but the server container's, and MemAvailable within `gate.memSlackPct`% of the last clean run. A shut gate rechecks every `gate.recheckMinutes` for up to `gate.waitMinutes`, then the run stops.
+- **Gate**, before every run and after it: load5 at most `gate.load5Max`, no `ci-*` unit active, the engine's running and waiting both 0, no GPU compute process but the server container's, and MemAvailable (from /proc/meminfo, what `free -m` shows as available; on the GB10's shared memory, nvidia-smi's per-process memory reads low, so it is no gauge) within `gate.memSlackPct`% of the last clean run. A shut gate rechecks every `gate.recheckMinutes` for up to `gate.waitMinutes`, then the run stops.
 - **Sampler**: every 1 s during a run, load1, MemAvailable, the engine's running and waiting, and the GPU's clock, temperature and clocks event reasons.
 - **Throw-out**: a failed or timed-out request, a figure the bench result lacks, more running than the run's own concurrency (a foreign request), load1 over `throwOut.loadBench` + `throwOut.loadOver` for `throwOut.loadSeconds` samples in a row (skipped while `loadBench` is null), a clocks event reason inside `throwOut.throttleMask` (an unreadable one counts as every reason), or a failed post-run gate.
 - **Retries**: a thrown-out run reruns; a cell thrown out more than `retries` times is flagged `unstable` and has no figures, and a row with more than `noisyAbove` throw-outs is flagged `noisy`.
