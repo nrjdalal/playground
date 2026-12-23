@@ -74,6 +74,8 @@ const until = async (done: () => boolean, ms = 5_000) => {
   expect(done()).toBe(true)
 }
 
+const COMPUTER = process.platform === "darwin" ? "Mac" : "computer"
+
 describe("the tunnel's ssh (PG-2207)", () => {
   test("forwards the port from the Mac's loopback alone to the Spark's loopback alone, with the key by path", () => {
     const args = sshArgs(TUNNEL)
@@ -119,10 +121,10 @@ describe("why a tunnel cannot connect (PG-2207)", () => {
     ["ssh: connect to host spark-a port 22: Operation timed out", "spark-a is not reachable"],
     ["ssh: connect to host spark-a port 22: No route to host", "spark-a is not reachable"],
     ["Host key verification failed.", "host key unknown or changed for spark-a"],
-    ["bind [127.0.0.1]:1355: Address already in use", "port 1355 on this Mac is taken"],
+    ["bind [127.0.0.1]:1355: Address already in use", `port 1355 on this ${COMPUTER} is taken`],
     [
       "Could not request local forwarding.\nError: cannot listen to port: 1355",
-      "port 1355 on this Mac is taken",
+      `port 1355 on this ${COMPUTER} is taken`,
     ],
     [
       "Warning: Identity file /h/.ssh/playground_spark not accessible: No such file or directory.",
@@ -252,7 +254,9 @@ describe("the tunnel job's loop (PG-2207)", () => {
       },
     })
     expect(existsSync(ssh.log)).toBe(false)
-    expect(beatOf(data).lastResult).toBe("down: port 1355 on this Mac is taken by another program")
+    expect(beatOf(data).lastResult).toBe(
+      `down: port 1355 on this ${COMPUTER} is taken by another program`,
+    )
     expect(waits).toEqual([10, 20, 40])
     expect(posts).toEqual([])
   })
@@ -333,7 +337,7 @@ describe("the tunnel job's loop (PG-2207)", () => {
       guarded: async () => null,
       post: async (link) => (posts.push(link), "item-1"),
       served: async () =>
-        "this Mac does not trust the certificate the Dashboard on spark-a serves yet",
+        `this ${COMPUTER} does not trust the certificate the Dashboard on spark-a serves yet`,
       signal: stop.signal,
     })
     await until(

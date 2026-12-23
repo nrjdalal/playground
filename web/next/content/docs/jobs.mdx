@@ -17,9 +17,24 @@ On a Mac a third is on too, `jobs.opsKeepAwake`, which keeps an idle Mac awake (
 Settings > Jobs on the Dashboard lists every job, an org's own beside Playground's, with what it does, when it runs, whether it is on and whether your settings or an org's set it.
 Its switch saves the job's `enabled` field alone at the job's scope, your login's for Playground's job and its org's for an org's own, with a reason, over any other field your scope's value holds.
 
-A session cannot write a job's setting (the `no-extensions-write` hook refuses `playground settings set` and `reset` of every `jobs.<name>`, and `settings import-jobs` but its `--dry-run`), so it asks you with an Inbox guard decision whose value is `{"enabled": true}` or `{"enabled": false}` alone, or a new `{"config": {...}}` alone, or for an org's own job its whole row ([below](#an-orgs-own-job)); your Approve writes it the same way, an `enabled` or a `config` over the row its scope holds ([Inbox](/docs/inbox)).
-The one exception is how often a job runs: the Ops lead may set a job's row whose only change from the row your scope stores is `schedule.every`, its interval, where the job already runs on one and no other scope stores a row for it.
+A session cannot write a job's setting itself (the `no-extensions-write` hook refuses `playground settings set` and `reset` of every `jobs.<name>` but with `--propose`, and `settings import-jobs` but its `--dry-run`), so it asks you, on WhatsApp with `--propose` (below) or with an Inbox guard decision whose value is `{"enabled": true}` or `{"enabled": false}` alone, or a new `{"config": {...}}` alone, or for an org's own job its whole row ([below](#an-orgs-own-job)); your Approve writes it the same way, an `enabled` or a `config` over the row its scope holds ([Inbox](/docs/inbox)).
+The one part of it a session writes with no yes of yours is how often a job runs: the Ops lead may set a job's row whose only change from the row your scope stores is `schedule.every`, its interval, where the job already runs on one and no other scope stores a row for it.
 It does so with the `playground settings set` call alone on its line, since a variable set beside it could move the write to another scope.
+
+A session proposes the change on WhatsApp, while the `ops-wa` job runs and is linked to your number:
+
+```bash
+playground settings set jobs.opsSweep '{"enabled": true}' --propose
+playground settings reset jobs.opsSweep --propose
+```
+
+The command writes nothing itself: `ops-wa` sends you a question that names the job and its new value, and your typed yes within 10 minutes writes it at your login's scope.
+A no, any other message you type, or 10 minutes passing drops the question, and only one question waits at a time.
+`--propose` stands alone, with no `--scope` and no `--reason`.
+
+- A proposed set replaces the whole value your login's scope holds, where an Approve keeps the rest of it, so it names every field to keep.
+- A proposed reset drops that value, so the job reads your org's value, or Playground's default where no org sets one. With no value at your login's scope there is nothing to reset, and the command is refused.
+- An org's own job ([below](#an-orgs-own-job)) changes by a guard decision instead: a proposed set of one still asks you, but your yes sets nothing, since a proposal never writes at the org's scope, and a proposed reset is refused, since the job has no default to reset to.
 
 From your own terminal, set your scope's value, which replaces any value it held, with a reason:
 

@@ -49,7 +49,14 @@ const remove = (headers: Record<string, string>, server?: ReturnType<typeof peer
 
 const CODE = "made_up_sign_in_code_for_tests"
 
-// The guided Add Claude account's three writes, each with a body its route takes.
+const endSignIn = (headers: Record<string, string>, server?: ReturnType<typeof peer>) =>
+  app.request(
+    "http://127.0.0.1/api/v1/accounts/claude/setup/made-up-id",
+    { headers, method: "DELETE" },
+    server,
+  )
+
+// The guided Add Claude account's writes that take a body, each with one its route takes.
 const signIn =
   (path: string, body: unknown) =>
   (headers: Record<string, string>, server?: ReturnType<typeof peer>) =>
@@ -74,7 +81,7 @@ describe("the accounts routes", () => {
   })
 
   test("a write from another origin or off this machine is refused before the session is read", async () => {
-    for (const write of [add, remove, ...signInWrites]) {
+    for (const write of [add, remove, endSignIn, ...signInWrites]) {
       expect((await write({}, peer("127.0.0.1"))).status).toBe(403)
       expect((await write({ origin: "http://evil.localhost" }, peer("127.0.0.1"))).status).toBe(403)
       expect((await write({ origin: trusted() }, peer("192.168.1.20"))).status).toBe(403)

@@ -486,7 +486,7 @@ export const yardRouter = new Hono<{ Variables: YardVariables }>()
         ...authErrorResponses,
         ...forbiddenErrorResponses,
         ...validationErrorResponses,
-        503: errorResponse("MAC_OFFLINE", "The owner's Mac is offline"),
+        503: errorResponse("MAC_OFFLINE", "The owner's computer is offline"),
       },
     }),
     memberOrBot,
@@ -500,7 +500,7 @@ export const yardRouter = new Hono<{ Variables: YardVariables }>()
       const path = `${BOT_GETS[0]}${after === undefined ? "" : `?after=${after}`}`
       const answer = await hub.botRead(caller.bot.madeBy, login, { bot: caller.login, dm }, path)
       if (answer.type !== "response")
-        throw new ApiError(503, "MAC_OFFLINE", "The owner's Mac is offline")
+        throw new ApiError(503, "MAC_OFFLINE", "The owner's computer is offline")
       const body = Buffer.from(answer.body, "base64")
       if (answer.status === 200) {
         const message = await store.logLine(db, caller, dm, readLine(body.toString(), new Date()))

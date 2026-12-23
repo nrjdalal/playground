@@ -11,6 +11,7 @@ import {
   rmSync,
   statSync,
   unlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs"
 import { homedir } from "node:os"
@@ -145,7 +146,7 @@ const filesOf = (dir: string): string[] =>
     .map((entry) => relative(dir, join(entry.parentPath, entry.name)))
     .sort()
 
-// One merged plugin for a set of winners, under <data>/orgs/<set>/<hash>/: the folder is named by what it holds, so a session already running on an older one keeps it whole, and a second spawn with the same winners reuses it. It is built in a scratch folder beside it and renamed into place, losing the scratch marker once there.
+// One merged plugin for a set of winners, under <data>/orgs/<set>/<hash>/: the folder is named by what it holds, so a session already running on an older one keeps it whole, and a second spawn with the same winners reuses it, dated anew so nightly-clean's prune never takes one a start is about to load. It is built in a scratch folder beside it and renamed into place, losing the scratch marker once there.
 export const writePlugin = (data: string, set: string, winners: Winner[]): string => {
   const hash = createHash("sha256")
   for (const winner of [...winners].sort((a, b) => a.name.localeCompare(b.name)))
@@ -153,7 +154,10 @@ export const writePlugin = (data: string, set: string, winners: Winner[]): strin
       hash.update(`${winner.name}/${file}\0`).update(readFileSync(join(winner.dir, file)))
   const id = hash.digest("hex").slice(0, 16)
   const dir = join(data, "orgs", set, id)
-  if (existsSync(dir)) return dir
+  if (existsSync(dir)) {
+    utimesSync(dir, new Date(), new Date())
+    return dir
+  }
   const parent = dirname(dir)
   mkdirSync(parent, { recursive: true })
   const temp = makeScratch(`.${id}.`, parent)

@@ -1,5 +1,6 @@
 "use client"
 
+import { useComputer } from "@/components/common/computer"
 import { useDashboard } from "@/components/dashboard/dashboard"
 import { OwnerOnly } from "@/components/dashboard/owner-only"
 import { ReadOnlyLine } from "@/components/dashboard/read-only-line"
@@ -16,6 +17,7 @@ import { config } from "@/lib/config"
 
 // The Settings page the user menu opens, on the owner rung, its sections one under the other; the hosted build keeps Remote alone, whose pair request is the one write it sends, under the read-only line.
 export function SettingsHome() {
+  const computer = useComputer()
   const { allowed } = useDashboard()
   return (
     <>
@@ -40,7 +42,10 @@ export function SettingsHome() {
           <Remote />
         </div>
       ) : (
-        <OwnerOnly title="Settings are for the owner" why="They read this Mac's accounts" />
+        <OwnerOnly
+          title="Settings are for the owner"
+          why={`They read this ${computer}'s accounts`}
+        />
       )}
     </>
   )

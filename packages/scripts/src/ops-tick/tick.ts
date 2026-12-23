@@ -26,12 +26,22 @@ import {
 
 import {
   sweep as autoEndSweep,
+  faulted,
   type Line,
   liveDeps,
+  notEnded,
 } from "../../../../scripts/ops/optimizer/auto_end"
 import { liveInput } from "../../../../scripts/ops/optimizer/idle_sessions"
 import STATUSES from "../../../../scripts/roster-statuses.json"
-import { GH_HANGS, GH_TIMEOUT_MS, type GhAuth, ghDown, KEYRING_LOCKED } from "../gh-read"
+import { GH_LOGIN, ghLoginSource } from "../gh-login"
+import {
+  GH_HANGS,
+  GH_TIMEOUT_MS,
+  type GhAuth,
+  ghDown,
+  ghTimedOut,
+  KEYRING_LOCKED,
+} from "../gh-read"
 import { dueLine, lateLine, relayDownLine } from "../must-wake"
 import { beat as flowPulse, cycle as flowCycle, readProcs, whoOfRoster } from "../ops-flow/flow"
 import { procSource, readBootTime, readSysctl, readUpSince } from "../ops-machine/readings"
@@ -44,13 +54,16 @@ import { ALERT_JOB, waiterLive } from "../stuck-alert"
 import { swapBundles, unswapBundles } from "../swap-bundles"
 import { writeAtomic } from "../write-atomic"
 import { bootCheckPass } from "./boot-check"
+import { copyKeeper } from "./copy-keeper"
 import { dashboardWatch } from "./dashboard-watch"
 import { extLock } from "./ext-lock"
+import { ghSpend } from "./gh-spend"
 import { guardProbe } from "./guard-probe"
 import { hooksPath } from "./hooks-path"
 import { machineRecord } from "./machine-record"
 import { modelWatch } from "./model-watch"
 import { nightlyClean } from "./nightly-clean"
+import { prBoard } from "./pr-board"
 
 // ops-tick: runner-steady-tick's timed beats, run as a script with no model call. Each beat runs at its old cron, in machine wall time as CronCreate ran it, runs the same script, and queues what that script prints for the session it went to before, through notify.sh and the ops relay (ADR 0010); a beat whose script prints nothing sends nothing. The Lanes keeper comes in a later change; the 98% move to GLM is retired (Inbox #i827) for the account rotation (`scripts/ops/usage/login-flip.py`).
 export const CYCLE_SECONDS = 60
@@ -72,7 +85,14 @@ export type Context = {
   send: Send
 }
 
-export type Beat = { cron: string; name: string; run: (ctx: Context) => Promise<void>; to: string }
+export type Beat = {
+  // run as cli.ts --once in a process of its own, for a beat whose synchronous reads would stop every other beat
+  child?: true
+  cron: string
+  name: string
+  run: (ctx: Context) => Promise<void>
+  to: string
+}
 
 const fieldOf = (field: string, min: number, max: number): Set<number> | null => {
   const values = new Set<number>()
@@ -730,7 +750,7 @@ const liveEnds = async (now: Date): Promise<Line[]> => {
   return autoEndSweep(input, liveDeps(input.projectsDir ?? ""))
 }
 
-// Ends each worker, reviewer and tester whose work is done (auto_end.ts), one line for each to its lead, or to an idle reviewer's live worker; a session it could not end is told once until its line changes.
+// Ends each worker, reviewer and tester whose work is done (auto_end.ts), one line for each to its lead, or to an idle checker's live worker, told once until it changes; a session it could not end is told twice for one reason, then once as a fault.
 export const autoEnd =
   (ends: (now: Date) => Promise<Line[]> = liveEnds) =>
   async (ctx: Context) => {
@@ -743,9 +763,14 @@ export const autoEnd =
       ),
     )
     const said = await ends(ctx.now)
-    for (const line of said) if (!told.has(line.text)) await ctx.send(line.to, line.text)
+    const counts = join(ctx.ops, "tick", "auto-end-not-ended.json")
+    for (const line of await faulted(said, counts, ctx.now.getTime() / 1000))
+      if (!told.has(line.text)) await ctx.send(line.to, line.text)
     await mkdir(join(ctx.ops, "tick"), { recursive: true })
-    await Bun.write(toldPath, said.map((line) => `${line.text}\n`).join(""))
+    await Bun.write(
+      toldPath,
+      said.flatMap((line) => (notEnded(line) ? [] : [`${line.text}\n`])).join(""),
+    )
   }
 
 // One GLM credits line in ops/log/glm-credits.log: ops-zai-usage's file while its beat is ok within 15 minutes, else the endpoint read once.
@@ -1052,10 +1077,10 @@ export const shipDue = async (ctx: Context, lockRoot = lockRootOf()) => {
   if (JSON.stringify(mark) !== before) await writeAtomic(path, JSON.stringify(mark))
 }
 
-// The local models' keep beat (playground model use): each machine whose localModels.hereModel or localModels.peerModel is set gets that model back once another sits idle, or once it is down; loaded only here, since it reads the settings package.
+// The local models' keep beat (playground model use): each machine whose localModels.hereModel or localModels.peerModel is set gets that model back once another sits idle, or once it is down, each start setting its container to come back after a reboot, and ops hears when this machine's own server is down, kept or not; loaded only here, since it reads the settings package.
 const modelKeep = async (ctx: Context) => {
   const { keepBeat } = await import("../local-model/live")
-  for (const line of await keepBeat(dirname(ctx.ops))) await ctx.send("ops", line)
+  for await (const line of keepBeat(dirname(ctx.ops))) await ctx.send("ops", line)
 }
 
 // Every worktree of the repo's clone on canary, and the leads worktree on its leads branch, kept at the head of the origin branch each tracks (canary's, and for leads the branch the install cloned, which spawn.sh's cut sets: main on a public install), so every session runs that line rather than the live checkout: a fast-forward after a fetch, never in one holding an open change, an incoming change to bun.lock or a package.json fast-forwarding and installing back to back inside one run-slot slot (a fast-forward whose install then waited 42s for a slot once left a roster.ts run on new code and old node_modules) and owing that install in tick/canary-pull-owed.json until one exits 0, and a pull or install that fails named to ops once a failure, marked by its words in tick/canary-pull-told.json and cleared once that worktree pulls and owes no install.
@@ -1302,7 +1327,7 @@ const relayWatch = async (ctx: Context) => {
 
 export const TOKEN_INVALID = "gh token invalid"
 export const GH_OFFLINE = "GitHub unreachable (network)"
-export const KEYRING_WAITS = `${KEYRING_LOCKED}: no desktop session, so gh waits for one, a boot, or 6 hours`
+export const KEYRING_WAITS = `${KEYRING_LOCKED}: no desktop session, so gh waits for the keyring to open, a desktop session, a boot, or 6 hours`
 const BOOT_MS = 10 * 60_000
 const HOUR_MS = 60 * 60_000
 const KEYRING_PROBE_MS = 6 * HOUR_MS
@@ -1326,28 +1351,65 @@ const desktopUp = async (ctx: Context): Promise<boolean> => {
   })
 }
 
-// One probe of gh's sign-in, null when it reads, else why not: past timeoutMs gh hangs, the network's when a HEAD of https://github.com then fails too within 5 s (a proxy or route that never answers holds gh past the cap; github.com, not api.github.com, since the API's 60 token-free calls an hour are every other token-free read's on the machine), else the keyring's, a curl that cannot run (126, 127 or a throw) included; a failure whose Error line names a dial is the network's (gh calls the token invalid for any failed read), and a failure whose account line names the keyring as its store ("default" when the keyring gave no token, as a locked one gives none) with no desktop session up is the locked keyring's. ctx.run is async, so a hang holds no other beat.
-const ghProbe = async (ctx: Context, timeoutMs: number): Promise<string | null> => {
+// Whether the login keyring reads open, asked on the user's bus by its address, since the job may hold no session variables: a call, as get-property starts the keyring service even under --auto-start=no; false when nothing answers (no such service, macOS).
+const keyringOpen = async (ctx: Context): Promise<boolean> => {
+  const read = await ctx
+    .run(
+      [
+        "busctl",
+        `--address=unix:path=/run/user/${userInfo().uid}/bus`,
+        "--auto-start=no",
+        "call",
+        "org.freedesktop.secrets",
+        "/org/freedesktop/secrets/collection/login",
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        "ss",
+        "org.freedesktop.Secret.Collection",
+        "Locked",
+      ],
+      5000,
+    )
+    .catch(() => null)
+  return read?.code === 0 && read.out.trim() === "v b false"
+}
+
+// Whether gh keeps its login in its own file, so no keyring holds it back; false when gh gives no answer, and off Linux, where GH_LOGIN would reach the Keychain.
+const loginInFile = async (ctx: Context, platform: NodeJS.Platform): Promise<boolean> => {
+  if (platform !== "linux") return false
+  const read = await ctx.run(GH_LOGIN, 5000).catch(() => null)
+  return ghLoginSource(read?.out ?? "")?.startsWith("/") ?? false
+}
+
+// One probe of gh's active sign-in, since gh fails for any other account whose token a locked keyring keeps: null when it reads, else why not: past timeoutMs gh hangs, the network's when a HEAD of https://github.com then fails too within 5 s (a proxy or route that never answers holds gh past the cap; github.com, not api.github.com, since the API's 60 token-free calls an hour are every other token-free read's on the machine), else a plain timeout when gh's login lies in its own file, else the keyring's, a curl that cannot run (126, 127 or a throw) included; a failure whose Error line names a dial is the network's (gh calls the token invalid for any failed read), and a failure whose account line names the keyring as its store ("default" when the keyring gave no token, as a locked one gives none) with no desktop session up and no keyring that reads open is the locked keyring's. ctx.run is async, so a hang holds no other beat.
+const ghProbe = async (
+  ctx: Context,
+  timeoutMs: number,
+  platform: NodeJS.Platform,
+): Promise<string | null> => {
   const start = performance.now()
   const probe = await ctx
-    .run(["gh", "auth", "status", "-h", "github.com"], timeoutMs)
+    .run(["gh", "auth", "status", "--active", "-h", "github.com"], timeoutMs)
     .catch(() => ({ code: 1, out: "" }))
   if (performance.now() - start >= timeoutMs) {
     const reach = await ctx
       .run(["curl", "-sS", "-I", "-o", "/dev/null", "--max-time", "5", "https://github.com"], 6000)
       .catch(() => null)
-    return reach && ![0, 126, 127].includes(reach.code) ? GH_OFFLINE : GH_HANGS
+    if (reach && ![0, 126, 127].includes(reach.code)) return GH_OFFLINE
+    return (await loginInFile(ctx, platform)) ? ghTimedOut(timeoutMs) : GH_HANGS
   }
   if (probe.code === 0) return null
   if (/- Error: .*\bdial tcp\b/.test(probe.out)) return GH_OFFLINE
-  return /account \S+ \((?:default|keyring)\)/.test(probe.out) && !(await desktopUp(ctx))
+  return /account \S+ \((?:default|keyring)\)/.test(probe.out) &&
+    !(await desktopUp(ctx)) &&
+    !(await keyringOpen(ctx))
     ? KEYRING_LOCKED
     : TOKEN_INVALID
 }
 
-// gh-auth: probes gh's sign-in each minute for BOOT_MS after boot or wake and while it fails, else hourly, its last result in tick/gh-auth.json, which ghRead reads so no caller floods a broken gh. While its last probe read the locked keyring (KEYRING_LOCKED or GH_HANGS) and no desktop session is up, it starts no gh, since each gh start leaks fds in the keyring daemon until gh hangs: it rewrites the result as KEYRING_WAITS with a fresh at, so ghDown stays fresh and the alert stays open (or is posted, when its first post failed), and probes again once a desktop session is up, on the first beat after a boot or wake, or KEYRING_PROBE_MS after its last probe. The first failure sends one line to Ops' waiter queue and posts one Inbox alert naming the fix; it stays quiet while gh keeps failing, and once gh reads again says so to Ops and resolves the alert.
+// gh-auth: probes gh's sign-in each minute for BOOT_MS after boot or wake and while it fails, else hourly, its last result in tick/gh-auth.json, which ghRead reads so no caller floods a broken gh. While its last probe read the locked keyring (KEYRING_LOCKED or GH_HANGS) and no desktop session is up, it starts no gh that reaches the keyring, since each such start leaks fds in the keyring daemon until gh hangs: it rewrites the result as KEYRING_WAITS with a fresh at, so ghDown stays fresh and the alert stays open (or is posted, when its first post failed), and probes again once the keyring reads open, on Linux gh's login lies in its own file, or a desktop session is up, on the first beat after a boot or wake, or KEYRING_PROBE_MS after its last probe. The first failure sends one line to Ops' waiter queue and posts one Inbox alert naming the fix; it stays quiet while gh keeps failing, and once gh reads again says so to Ops and resolves the alert.
 export const ghAuth =
-  (timeoutMs = GH_TIMEOUT_MS) =>
+  (timeoutMs = GH_TIMEOUT_MS, platform: NodeJS.Platform = process.platform) =>
   async (ctx: Context) => {
     const path = join(ctx.ops, "tick", "gh-auth.json")
     const last = (await readJson(path).catch(() => null)) as GhAuth | null
@@ -1362,8 +1424,10 @@ export const ghAuth =
       [GH_HANGS, KEYRING_LOCKED].some((words) => last.reason?.includes(words)) &&
       probed >= upSince &&
       now - probed < KEYRING_PROBE_MS &&
-      !(await desktopUp(ctx))
-    const reason = waits ? KEYRING_WAITS : await ghProbe(ctx, timeoutMs)
+      !(await desktopUp(ctx)) &&
+      !(await keyringOpen(ctx)) &&
+      !(await loginInFile(ctx, platform))
+    const reason = waits ? KEYRING_WAITS : await ghProbe(ctx, timeoutMs, platform)
     const alert = last?.id && last.by ? { by: last.by, id: last.id } : null
     const roster = (await readJson(join(ctx.ops, "..", "roster.json")).catch(() => null)) as {
       agents?: unknown
@@ -1430,6 +1494,7 @@ export const BEATS: Beat[] = [
   { cron: "7 */2 * * *", name: "optimizer-tick", run: words("optimizer tick"), to: "optimizer" },
   { cron: "13 21 * * *", name: "optimizer-daily", run: words("optimizer daily"), to: "optimizer" },
   {
+    child: true,
     cron: "0 3 * * *",
     name: "nightly-clean",
     run: nightlyClean(),
@@ -1464,6 +1529,19 @@ export const BEATS: Beat[] = [
   { cron: "* * * * *", name: "flow", run: flowBeat, to: "the builder and ops" },
   { cron: "*/5 * * * *", name: "run-slot-hold", run: runSlotHold, to: "ops" },
   { cron: "* * * * *", name: "gh-auth", run: ghAuth(), to: "ops and the Inbox, once a failure" },
+  { cron: "53 * * * *", name: "gh-spend", run: ghSpend(), to: "ops/log/gh-spend.jsonl" },
+  {
+    cron: "*/5 * * * *",
+    name: "pr-board",
+    run: prBoard,
+    to: "the Inbox card prBoard.card names, ops on a second failure in a row",
+  },
+  {
+    cron: "*/5 * * * *",
+    name: "copy-keeper",
+    run: copyKeeper,
+    to: "ops, once a copy that moved or stays behind",
+  },
   {
     cron: "* * * * *",
     name: "boot-check",
@@ -1541,6 +1619,9 @@ const missedOf = (b: Beat, state: Runner, now: Date): Date | null => {
 }
 
 export type Unsent = { text: string; to: string }
+// The line --once --relay prints a child's lines on, for the job to send
+export const CHILD_LINES = "ops-tick: lines "
+type ChildLine = Unsent & { again?: boolean }
 
 // The beat's context with a send that never throws: a failed send is named in failed and reads false, so the beat goes on and nothing it marks as told is lost, and is kept in unsent for the beat's next run unless the beat finds it again itself (again), so a line whose words change each run goes out once, as it reads then; each line is tried once a run, so a line still failing stays one copy in unsent.
 export const guard = (ctx: Context, failed: string[], unsent: Unsent[] = []): Context => {
@@ -1583,7 +1664,50 @@ const beatHold = (b: Beat, ctx: Context, state: Runner, minute: string): boolean
   return true
 }
 
-// Starts every beat due this minute, and each daily beat whose minute passed unseen (missedOf), each on its own so a slow one holds no other; a beat whose hold-until file stands is skipped this minute, not put off; a beat that throws or fails a send is kept by name until it next runs clean.
+const CHILD_MS = 6 * 3_600_000
+
+// A child beat's run: cli.ts --once --relay in its own process, its lines sent here as any beat's, past the seat check and kept when a send fails.
+const runChild = async (name: string, ctx: Context) => {
+  const ran = await ctx.run(
+    [process.execPath, join(import.meta.dir, "cli.ts"), "--once", name, "--relay"],
+    CHILD_MS,
+  )
+  const said = ran.out.split("\n")
+  const lines = said.find((l) => l.startsWith(CHILD_LINES))
+  if (lines)
+    for (const line of JSON.parse(lines.slice(CHILD_LINES.length)) as ChildLine[])
+      await ctx.send(line.to, line.text, line.again)
+  if (ran.code === 0) return
+  const why = said.findLast((l) => l.startsWith(`ops-tick: ${name} `))
+  throw new Error(
+    why?.slice(`ops-tick: ${name} `.length) ??
+      `the child exited ${ran.code} with no reason, as one stopped at its ${CHILD_MS / 3_600_000} hour limit does`,
+  )
+}
+
+// One beat run by hand, or for the job that started it (relay), which sends the lines this prints instead: the lines to print and the exit code, a throw named as any failure is.
+export const once = async (b: Beat, ctx: Context, relay = false) => {
+  const failed: string[] = []
+  const lines: ChildLine[] = []
+  const send: Context["send"] = async (to, text, again) => {
+    lines.push({ again, text, to })
+    return true
+  }
+  try {
+    await b.run(guard(relay ? { ...ctx, send } : ctx, failed))
+  } catch (err) {
+    failed.push(err instanceof Error ? err.message : String(err))
+  }
+  return {
+    code: failed.length ? 1 : 0,
+    said: [
+      ...(lines.length ? [`${CHILD_LINES}${JSON.stringify(lines)}`] : []),
+      `ops-tick: ${b.name} ${failed.length ? failed.join("; ").replace(/\s+/g, " ") : "ran"}`,
+    ],
+  }
+}
+
+// Starts every beat due this minute, and each daily beat whose minute passed unseen (missedOf), each on its own so a slow one holds no other, a child beat in a process of its own so its synchronous reads hold none either; a beat whose hold-until file stands is skipped this minute, not put off; a beat that throws or fails a send is kept by name until it next runs clean.
 export function cycle(ctx: Context, state: Runner, beats: Beat[] = BEATS): Promise<void>[] {
   const minute = minuteOf(ctx.now)
   let keeps = false
@@ -1621,7 +1745,7 @@ export function cycle(ctx: Context, state: Runner, beats: Beat[] = BEATS): Promi
     const guarded = guard(seated(ctx), failed, unsent)
     try {
       for (const line of state.unsent.get(b.name) ?? []) await guarded.send(line.to, line.text)
-      await b.run(guarded)
+      await (b.child ? runChild(b.name, guarded) : b.run(guarded))
       if (failed.length) state.failures.set(b.name, failed.join("; "))
       else state.failures.delete(b.name)
     } catch (err) {

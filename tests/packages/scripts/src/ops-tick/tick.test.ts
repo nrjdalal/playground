@@ -19,12 +19,17 @@ import { setSessionNames } from "../../../../../packages/config/src/kinds"
 import {
   GH_HANGS,
   GH_TIMEOUT_MS,
+  ghTimedOut,
   KEYRING_LOCKED,
 } from "../../../../../packages/scripts/src/gh-read"
 import { cycle as flowCycle, readProcs } from "../../../../../packages/scripts/src/ops-flow/flow"
+import { run as realRun } from "../../../../../packages/scripts/src/ops-job/job"
 import {
   autoEnd,
+  beat as heartbeat,
+  type Beat,
   BEATS,
+  CHILD_LINES,
   type Context,
   cronMatches,
   cycle,
@@ -33,6 +38,7 @@ import {
   ghAuth,
   leadOf,
   nextDue,
+  once,
   resultOf,
   runSlotHold,
   runner,
@@ -118,9 +124,9 @@ describe("up", () => {
   })
 })
 
-// the sweep's ends, each line to its lead, and a session it could not end told once until its line changes.
+// the sweep's ends, each line to its lead, and a session it could not end told twice for one reason, then once as a fault.
 describe("auto-end", () => {
-  test("runs every 5 minutes, sends each end to its lead, and a refusal once", async () => {
+  test("runs every 5 minutes, sends each end to its lead once, a refusal twice, then one fault with the count", async () => {
     const ops = scratch()
     expect(beat("auto-end").cron).toBe("*/5 * * * *")
     const refused = {
@@ -131,9 +137,24 @@ describe("auto-end", () => {
     const first = fake(ops, at(13, 5))
     await autoEnd(async () => [ended, refused])(first.ctx)
     expect(first.sent).toEqual([ended, refused])
-    const again = fake(ops, at(13, 10))
-    await autoEnd(async () => [refused])(again.ctx)
-    expect(again.sent).toEqual([])
+    const beats = []
+    for (const [minute, said] of [
+      [10, [refused]],
+      [15, []],
+      [20, [refused]],
+      [25, [refused]],
+    ] as const) {
+      const next = fake(ops, at(13, minute))
+      await autoEnd(async () => [...said])(next.ctx)
+      beats.push(next.sent)
+    }
+    const fault = { ...refused, text: `Fault, 3 tries with one reason: ${refused.text}` }
+    expect(beats).toEqual([[refused], [], [fault], []])
+    const resumed = { text: "Ended q6dmtb-worker: worker-prs-done (merged)", to: "builder" }
+    await autoEnd(async () => [resumed])(fake(ops, at(13, 30)).ctx)
+    const held = fake(ops, at(13, 35))
+    await autoEnd(async () => [refused])(held.ctx)
+    expect(held.sent).toEqual([refused])
   })
 })
 
@@ -3233,7 +3254,7 @@ describe("gh-auth", () => {
   const kernAt = (date: Date) =>
     `{ sec = ${Math.floor(date.getTime() / 1000)}, usec = 0 } Sat Nov 14 05:25:54 2026\n`
 
-  // One beat run against a gh whose script is body, the machine up since boot; gh's calls are counted, a command in missing throws as Bun.spawn does for a binary not on PATH, and every other run answers by answers.
+  // One beat run against a gh whose script is body, the machine up since boot; gh's calls are counted, as are its reads through env, a command in missing throws as Bun.spawn does for a binary not on PATH, and every other run answers by answers.
   const probe = async (
     ops: string,
     now: Date,
@@ -3241,6 +3262,7 @@ describe("gh-auth", () => {
     answers: Answers = {},
     boot = DAY_AGO,
     missing: string[] = [],
+    platform: NodeJS.Platform = "linux",
   ) => {
     writeFileSync(join(bin, "gh"), `#!/bin/sh\n${body}\n`)
     chmodSync(join(bin, "gh"), 0o755)
@@ -3264,8 +3286,9 @@ describe("gh-auth", () => {
       return { code: await proc.exited, out: out + err }
     }
     // the hang alone is stopped at 300ms; any other gh keeps the real limit, since a loaded machine can take 300ms to start one and the probe would read it as a hang
-    await ghAuth(body === HANGING ? 300 : GH_TIMEOUT_MS)(made.ctx)
-    return { ...made, calls }
+    await ghAuth(body === HANGING ? 300 : GH_TIMEOUT_MS, platform)(made.ctx)
+    // asks counts the reads of where gh keeps its login, which start gh through env
+    return { ...made, asks: made.runs.filter((argv) => argv.includes("gh")).length, calls }
   }
 
   const waiter = (ops: string): string[] =>
@@ -3326,7 +3349,7 @@ describe("gh-auth", () => {
     expect(waiter(ops)).toHaveLength(1)
   })
 
-  test("a keyring store with no desktop session names the desktop sign-in, else the token", async () => {
+  test("a keyring store with no desktop session names the desktop sign-in, else, or once the keyring reads open, the token", async () => {
     const seated = JSON.stringify([{ seat: "seat0", user: ME }])
     const greeter = JSON.stringify([
       { seat: "seat0", user: "gdm" },
@@ -3336,6 +3359,7 @@ describe("gh-auth", () => {
       ["default", { loginctl: greeter }, KEYRING_LOCKED],
       ["keyring", { loginctl: greeter }, KEYRING_LOCKED],
       ["default", { loginctl: seated }, TOKEN_INVALID],
+      ["default", { busctl: "v b false\n", loginctl: greeter }, TOKEN_INVALID],
       ["/home/me/.config/gh/hosts.yml", { loginctl: greeter }, TOKEN_INVALID],
       ["default", { loginctl: { code: 99 }, who: `${ME} ttys001 Nov 17 09:00` }, KEYRING_LOCKED],
       ["default", { loginctl: { code: 99 }, who: `${ME} console Nov 17 09:00` }, TOKEN_INVALID],
@@ -3380,6 +3404,80 @@ describe("gh-auth", () => {
     await probe(ops, at(10, 0), failing("default"), GREETER)
     expect((await probe(ops, at(10, 1), PASSING, SEATED)).calls).toBe(1)
     expect(result(ops)).toEqual({ at: at(10, 1).toISOString(), ok: true })
+  })
+
+  // the Locked value as busctl prints it, and its refusal when no keyring service runs
+  test("a keyring that opens with no desktop is probed on the next beat, and one that stays locked or has no service is not", async () => {
+    const ops = scratch()
+    const locked = { ...GREETER, busctl: "v b true\n" }
+    await probe(ops, at(10, 0), failing("default"), locked)
+    const waited = await probe(ops, at(10, 1), PASSING, locked)
+    expect(waited.calls).toBe(0)
+    const none = await probe(ops, at(10, 2), PASSING, { ...GREETER, busctl: { code: 1 } })
+    expect(none.calls).toBe(0)
+    expect((await probe(ops, at(10, 3), PASSING, GREETER, DAY_AGO, ["busctl"])).calls).toBe(0)
+    const opened = await probe(ops, at(10, 4), PASSING, { ...GREETER, busctl: "v b false\n" })
+    expect(opened.calls).toBe(1)
+    expect(result(ops)).toEqual({ at: at(10, 4).toISOString(), ok: true })
+    // get-property starts the keyring service whatever the flag says, so the read is a call
+    const read = waited.runs.find((argv) => argv[0] === "busctl")!
+    expect(read).toContain("--auto-start=no")
+    expect(read).toContain("call")
+    expect(read.some((word) => word.startsWith("--address=unix:path=/run/user/"))).toBe(true)
+  })
+
+  test("with gh's login in its own file, a hang reads as a timeout the next beat tries again, and a wait on the keyring ends", async () => {
+    const login = (tokenSource: string) => ({
+      ...GREETER,
+      "--json hosts": JSON.stringify({ hosts: { "github.com": [{ active: true, tokenSource }] } }),
+      curl: { code: 0 },
+    })
+    const filed = login("/home/me/.config/gh/hosts.yml")
+    const ops = scratch()
+    const hung = await probe(ops, at(10, 0), HANGING, filed)
+    expect(result(ops).reason).toBe(ghTimedOut(300))
+    expect((await probe(ops, at(10, 1), PASSING, filed)).calls).toBe(1)
+    expect(result(ops)).toEqual({ at: at(10, 1).toISOString(), ok: true })
+    // no session bus, so the read starts no keyring service, and a proxy that refuses at once, since gh's own network read is what may hang
+    const read = hung.runs.find((argv) => argv.includes("--json"))!
+    expect(read).toContain("DBUS_SESSION_BUS_ADDRESS=disabled:")
+    expect(read).toContain("HTTPS_PROXY=http://127.0.0.1:9")
+    const moved = scratch()
+    await probe(moved, at(10, 0), HANGING, login("default"))
+    expect(result(moved).reason).toBe(GH_HANGS)
+    expect((await probe(moved, at(10, 1), PASSING, login("default"))).calls).toBe(0)
+    expect((await probe(moved, at(10, 2), PASSING, filed)).calls).toBe(1)
+  })
+
+  test("on a Mac a wait starts no gh at all, and a hang names the keyring as before", async () => {
+    const ops = scratch()
+    const mac = { ...GREETER, curl: { code: 0 } }
+    const hung = await probe(ops, at(10, 0), HANGING, mac, DAY_AGO, ["busctl"], "darwin")
+    expect(result(ops).reason).toBe(GH_HANGS)
+    const waited = await probe(ops, at(10, 1), PASSING, mac, DAY_AGO, ["busctl"], "darwin")
+    expect([hung.asks, waited.calls, waited.asks]).toEqual([0, 0, 0])
+  })
+
+  // gh auth status checks every account unless --active is given, and exits 1 for a second one whose token a locked keyring keeps
+  test("a second account in the locked keyring neither fails the probe nor has it run each minute", async () => {
+    const ops = scratch()
+    const body = `case "$*" in *--active*) ${PASSING} ;; *) ${failing("default")} ;; esac`
+    const filed = {
+      ...GREETER,
+      "--json hosts": JSON.stringify({
+        hosts: {
+          "github.com": [
+            { active: true, tokenSource: "/home/me/.config/gh/hosts.yml" },
+            { active: false, tokenSource: "default" },
+          ],
+        },
+      }),
+    }
+    const calls: number[] = []
+    for (const minute of [0, 1, 2])
+      calls.push((await probe(ops, at(10, minute), body, filed)).calls)
+    expect(calls).toEqual([1, 0, 0])
+    expect(result(ops)).toEqual({ at: at(10, 0).toISOString(), ok: true })
   })
 
   test("with no desktop, a locked keyring is probed again 6 hours after its last probe", async () => {
@@ -3492,5 +3590,91 @@ describe("gh-auth", () => {
     const ops = scratch()
     const failed = await probe(ops, at(10, 0), failing("keyring"), { loginctl: "[]" })
     expect(failed.runs.filter((argv) => argv[0] === "curl")).toEqual([])
+  })
+})
+
+// #3787: a long clean reads folders synchronously, which in this process stops every other beat and the heartbeat
+describe("a beat that runs as a child", () => {
+  const clean = (run: Beat["run"] = async () => {}): Beat => ({
+    child: true,
+    cron: "0 3 * * *",
+    name: "nightly-clean",
+    run,
+    to: "ops",
+  })
+  const other: Beat = {
+    cron: "0 3 * * *",
+    name: "tick",
+    run: async (ctx) => void (await ctx.send("builder", "usage line")),
+    to: "builder",
+  }
+
+  test("a child that blocks holds up neither a tick beat nor the heartbeat", async () => {
+    expect(beat("nightly-clean").child).toBe(true)
+    const dir = scratch()
+    const script = join(dir, "blocks.ts")
+    writeFileSync(script, 'Bun.sleepSync(1500)\nconsole.log("ops-tick: nightly-clean ran")\n')
+    const { ctx, sent } = fake(dir, at(3, 0))
+    const argvs: string[][] = []
+    ctx.run = (argv, timeoutMs) => {
+      argvs.push(argv.slice(1))
+      return realRun([argv[0]!, script], timeoutMs)
+    }
+    const state = runner()
+    const [child, tick] = cycle(ctx, state, [clean(), other])
+    let ended = false
+    void child!.then(() => (ended = true))
+    await tick
+    await heartbeat(join(dir, "beat.json"), at(3, 0), at(3, 0), resultOf(state))
+    await Bun.sleep(100)
+    expect({ ended, sent: sent.map((s) => s.text) }).toEqual({ ended: false, sent: ["usage line"] })
+    expect(existsSync(join(dir, "beat.json"))).toBe(true)
+    await child
+    expect(argvs).toEqual([
+      [expect.stringMatching(/ops-tick\/cli\.ts$/), "--once", "nightly-clean", "--relay"],
+    ])
+    expect(resultOf(state)).toBe("ok")
+  })
+
+  test("another beat's lines and result read the same with the child beside it", async () => {
+    const with_ = async (beats: Beat[]) => {
+      const { ctx, sent } = fake(scratch(), at(3, 0))
+      const state = runner()
+      await Promise.all(cycle(ctx, state, beats))
+      return { result: resultOf(state), sent }
+    }
+    expect(await with_([clean(), other])).toEqual(await with_([other]))
+  })
+
+  test("--once --relay prints the beat's lines and its reason, a throw's too", async () => {
+    const { ctx, sent } = fake(scratch(), at(3, 0))
+    const failing = clean(async (own) => {
+      await own.send("ops", "nightly line")
+      throw new Error("ENOSPC: no space left\non device")
+    })
+    expect(await once(failing, ctx, true)).toEqual({
+      code: 1,
+      said: [
+        `${CHILD_LINES}[{"text":"nightly line","to":"ops"}]`,
+        "ops-tick: nightly-clean ENOSPC: no space left on device",
+      ],
+    })
+    expect(sent).toEqual([])
+  })
+
+  test("the child's lines go out from here, one that fails again at the beat's next run", async () => {
+    const out = `${CHILD_LINES}[{"text":"nightly line","to":"ops"}]\nops-tick: nightly-clean ENOSPC\nBun v1\n`
+    const state = runner()
+    const first = fake(scratch(), at(3, 0), {}, ["nightly line"])
+    first.ctx.run = async () => ({ code: 1, out })
+    await Promise.all(cycle(first.ctx, state, [clean()]))
+    expect(resultOf(state)).toBe("nightly-clean: ENOSPC")
+    const next = fake(scratch(), new Date(2026, 9, 20, 3, 0, 10))
+    next.ctx.run = async () => ({ code: 137, out: "" })
+    await Promise.all(cycle(next.ctx, state, [clean()]))
+    expect(next.sent).toEqual([{ text: "nightly line", to: "ops" }])
+    expect(resultOf(state)).toBe(
+      "nightly-clean: the child exited 137 with no reason, as one stopped at its 6 hour limit does",
+    )
   })
 })

@@ -9,7 +9,15 @@ import { addEntries, peerRecordArgv } from "../machine-record/record"
 import { mainCheckout } from "../main-checkout"
 import { REPO, run } from "../ops-job/job"
 import { dashboardCheckout } from "../playground/probe"
-import { FIXED, keepUp, type Machine, type ModelDeps, recordServer, useModel } from "./model"
+import {
+  FIXED,
+  keepUp,
+  type Machine,
+  type ModelDeps,
+  recordServer,
+  useModel,
+  watchServer,
+} from "./model"
 import { peerOf } from "./peer"
 import { hereUrl, modelServers, thisMachine } from "./state"
 
@@ -157,10 +165,13 @@ export const runModel = async (words: string[]): Promise<number> => {
   return result.code
 }
 
-// The keep beat's lines for ops: each machine whose kept model is set, this one and then the peer; a peer that does not read throws, so the beat's failure says why.
-export const keepBeat = async (data: string): Promise<string[]> => {
+// The keep beat's lines for ops, each given as it is made, so a later failure loses none already marked as told: this machine's own server when it is down or back, then each machine whose kept model is set, this one and then the peer; a peer that does not read throws, so the beat's failure says why.
+export async function* keepBeat(data: string): AsyncGenerator<string> {
   const settings = settingsOf(data)
-  const lines: string[] = []
+  const here = await depsFor(data, { here: true }, () => {})
+  if ("why" in here) throw new Error(here.why)
+  const watched = await watchServer(here)
+  if (watched) yield watched
   const wheres = [
     ...(settings.hereModel ? [{ here: true as const }] : []),
     ...(settings.peerModel ? [{ peer: "" }] : []),
@@ -169,9 +180,8 @@ export const keepBeat = async (data: string): Promise<string[]> => {
     const deps = await depsFor(data, where, () => {})
     if ("why" in deps) throw new Error(deps.why)
     const line = await keepUp(deps)
-    if (line) lines.push(line)
+    if (line) yield line
   }
-  return lines
 }
 
 // A local model's current /metrics, this machine's own with no url given (hereUrl), so a session's stuck read can skip a session the model still serves; null when the read fails, the state's included, or its status is not 200.
