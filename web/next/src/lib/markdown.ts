@@ -112,30 +112,41 @@ export function cardLinks(markdown: string): Map<string, string> {
 
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 
-// Pure: a code line cut into its own text, the words that link (and, on a line holding an anchor of scoped whole, that anchor's own texts, multi-word or emoji, over a card-wide link), each a word the card links (cardLinks) or an Inbox ref (#iN), and only whole, so a longer number that starts the same never takes a shorter one's link, and each black square (U+2B1B), a poster's blank the width of an emoji that lines up an emoji column; the text is kept as written, so a column stays where it was.
+// Pure: a code line cut into its own text, the words that link (and, on a line holding an anchor of scoped whole, that anchor's own texts, multi-word or emoji, over a card-wide link, from its place to the next anchor's, the first anchor's from the line's start), each a word the card links (cardLinks) or an Inbox ref (#iN), and only whole, so a longer number that starts the same never takes a shorter one's link, and each black square (U+2B1B), a poster's blank the width of an emoji that lines up an emoji column; the text is kept as written, so a column stays where it was.
 export function codeLinkParts(
   line: string,
   flat: ReadonlyMap<string, string>,
   scoped: ReadonlyMap<string, ReadonlyMap<string, string>> = new Map(),
 ): CodePart[] {
-  const links = new Map(flat)
-  for (const [anchor, own] of scoped)
-    if (new RegExp(`(?<![\\w#])${escaped(anchor)}(?!\\w)`).test(line))
-      for (const [text, href] of own) links.set(text, href)
-  const words = [...links.keys()].sort((a, b) => b.length - a.length).map(escaped)
-  const word = new RegExp(
-    `(?<![\\w#])(?:${[...words, "#i(\\d{1,9})"].join("|")})(?!\\w)|\u2B1B\uFE0F?`,
-    "g",
-  )
+  const anchors = [...scoped]
+    .flatMap(([anchor, own]) =>
+      [...line.matchAll(new RegExp(`(?<![\\w#])${escaped(anchor)}(?!\\w)`, "g"))].map(
+        ({ index }) => ({ index, own }),
+      ),
+    )
+    .sort((a, b) => a.index - b.index)
   const parts: CodePart[] = []
   let last = 0
-  for (const match of line.matchAll(word)) {
-    const text = match[0]
-    const href = links.get(text)
-    const at = match.index ?? 0
-    if (at > last) parts.push(line.slice(last, at))
-    parts.push(href ? { href, text } : match[1] ? { ref: Number(match[1]), text } : { blank: text })
-    last = at + text.length
+  // the next anchor that starts a part: one inside a text that linked starts none
+  const after = (i: number) => anchors.findIndex(({ index }, j) => j > i && index >= last)
+  for (let i = 0; i !== -1; i = after(i)) {
+    const links = new Map([...flat, ...(anchors[i]?.own ?? [])])
+    const words = [...links.keys()].sort((a, b) => b.length - a.length).map(escaped)
+    const word = new RegExp(
+      `(?<![\\w#])(?:${[...words, "#i(\\d{1,9})"].join("|")})(?!\\w)|\u2B1B\uFE0F?`,
+      "g",
+    )
+    word.lastIndex = i ? anchors[i]!.index : 0
+    for (const match of line.matchAll(word)) {
+      if (match.index >= (anchors[after(i)]?.index ?? line.length)) break
+      const text = match[0]
+      const href = links.get(text)
+      if (match.index > last) parts.push(line.slice(last, match.index))
+      parts.push(
+        href ? { href, text } : match[1] ? { ref: Number(match[1]), text } : { blank: text },
+      )
+      last = match.index + text.length
+    }
   }
   if (last < line.length) parts.push(line.slice(last))
   return parts

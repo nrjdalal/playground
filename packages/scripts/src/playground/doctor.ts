@@ -277,7 +277,7 @@ export const proxyCheck = (repo: string, down: number | null): Check =>
     "portless proxy",
     false,
     down === null,
-    `the Dashboard runs on port ${FALLBACK_PORT} meanwhile; click Set up the web address in Settings' Things to fix, or run bash ${repo}/install.sh again in a terminal, which asks for your Mac's password once`,
+    `the Dashboard runs on port ${FALLBACK_PORT} meanwhile; click Set up the web address in Settings' Things to fix, or run bash ${repo}/install.sh again in a terminal, which asks for your ${process.platform === "darwin" ? "Mac" : "computer"}'s password once`,
     "the Dashboard's https://playground.localhost",
   )
 

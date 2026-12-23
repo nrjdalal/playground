@@ -224,7 +224,7 @@ describe("startLocal", () => {
     const url = await go(docker, "", { move: true, moveTo, onStep: (step) => steps.push(step) })
     expect(moveTo).toHaveBeenCalledWith("playground-db-x9Kq", 216, docker.run, noWait)
     expect(steps.indexOf("Moved")).toBeLessThan(
-      steps.indexOf("Checking the database is on this Mac"),
+      steps.findIndex((step) => step.startsWith("Checking the database is on this ")),
     )
     expect(noProve).toHaveBeenCalledWith(url)
     const again = new FakeDocker("Starting", ["playground-db-x9Kq"], 216)

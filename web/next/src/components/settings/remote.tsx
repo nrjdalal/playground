@@ -194,7 +194,8 @@ async function sendPair(pair: PairBody): Promise<string> {
     data?: { fingerprint: string }
     error?: { message: string }
   } | null
-  if (!response.ok || !body?.data) throw new Error(body?.error?.message ?? "The Mac did not answer")
+  if (!response.ok || !body?.data)
+    throw new Error(body?.error?.message ?? "Your computer did not answer")
   return body.data.fingerprint
 }
 
@@ -226,16 +227,16 @@ function PairThisBrowser() {
           <ItemDescription>
             {sent ? (
               <>
-                Approve <span className="font-mono">{sent}</span> in your Mac's Settings, under
+                Approve <span className="font-mono">{sent}</span> in your computer's Settings, under
                 Remote.
               </>
             ) : browserKey ? (
               <>
-                <span className="font-mono">{browserKey.fingerprint}</span>. Pair it with your Mac
-                to send from Yard.
+                <span className="font-mono">{browserKey.fingerprint}</span>. Pair it with your
+                computer to send from Yard.
               </>
             ) : (
-              "Pair this browser with your Mac to send from Yard. Its key stays in this browser."
+              "Pair this browser with your computer to send from Yard. Its key stays in this browser."
             )}
           </ItemDescription>
         </ItemContent>
