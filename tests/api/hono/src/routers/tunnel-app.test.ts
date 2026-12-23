@@ -129,13 +129,16 @@ describe.skipIf(!dockerUp())("the local API behind a tunnel", () => {
     "__Secure-made-up.session_token; Domain=.playground.localhost; HttpOnly; Path=/; SameSite=Lax; Secure"
   const PLAIN =
     "tunnel.session_token; Domain=spark.playground.localhost; HttpOnly; Path=/; SameSite=Lax"
+  const REFUSED = { cookies: [], refused: true, sessions: 0 }
 
-  test("with no tunnel set, signs in, and the tunnel's origin and cookie mean nothing", async () => {
+  test("with no tunnel set, signs in, a banned user gets no session, and the tunnel's origin and cookie mean nothing", async () => {
     const { kept, ...answers } = await run({})
     expect(kept).toStartWith("__Secure-made-up.session_token=")
     expect(answers).toEqual({
       agent: 302,
       allowed: [null, null],
+      bannedAgent: REFUSED,
+      bannedPasswordless: REFUSED,
       bound: "127.0.0.1",
       cookies: [SECURE],
       linkRoute: 404,
@@ -147,7 +150,7 @@ describe.skipIf(!dockerUp())("the local API behind a tunnel", () => {
     })
   }, 60_000)
 
-  test("takes the owner's write from the tunnel after the one-time link alone, on a cookie http keeps, and leaves this machine's sign-in as it was", async () => {
+  test("takes the owner's write from the tunnel after the one-time link alone, on a cookie http keeps, refuses a banned user's link, and leaves this machine's sign-in as it was", async () => {
     const { kept } = await run({})
     expect(
       await run({ KEPT_COOKIE: kept, PLAYGROUND_TUNNEL_HOST: "spark.playground.localhost" }),
@@ -157,6 +160,8 @@ describe.skipIf(!dockerUp())("the local API behind a tunnel", () => {
       agent: 404,
       agentFar: 404,
       allowed: Array(2).fill("http://spark.playground.localhost:13000"),
+      bannedLink: REFUSED,
+      bannedOwnLink: REFUSED,
       besideAnother: 200,
       bound: "127.0.0.1",
       cookies: [PLAIN],
