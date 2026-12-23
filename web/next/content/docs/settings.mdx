@@ -23,11 +23,11 @@ The square with this machine's initials, at the right end of the toolbar beside 
 
 `/dashboard/settings` holds one section for each thing you can set up.
 Open it from the user menu, or from the Settings square after Apps in the bar beside every page.
-On the hosted Yard it shows Remote alone, under the line "Read-only on Yard: send from your Mac", since pairing is the one change Settings takes from there.
+On the hosted Yard it shows Remote alone, under the line "Read-only on Yard: send from your computer", since pairing is the one change Settings takes from there.
 
 ### Things to fix
 
-While something Playground needs is missing on this machine, or an optional row has a button that fixes it (such as **Set up the web address** or **Trust the certificate** for portless, or on Linux **Trust it in Firefox** for the Certificate row), Settings lists it under **N things to fix** with the same rows as **Let's check this Mac**, each with the button that fixes it, and **Re-check**; the section goes once every one is fixed.
+While something Playground needs is missing on this machine, or an optional row has a button that fixes it (such as **Set up the web address** or **Trust the certificate** for portless, or on Linux **Trust it in Firefox** for the Certificate row), Settings lists it under **N things to fix** with the same rows as **Let's check this Mac** (**Let's check this computer** on Linux), each with the button that fixes it, and **Re-check**; the section goes once every one is fixed.
 On the tunnel's name it does not show: open Settings on the Dashboard's own machine to see it.
 
 ### Accounts
@@ -122,8 +122,8 @@ Under the key, this machine lists the last 20 writes from Yard that your paired 
 
 When the branch this copy follows (`main` or `canary`) has new changes, the user menu's square wears a green dot, and the menu shows **Update now** at its top, under Auto-hide tab bar on a wide screen.
 
-**Update now** sends that update to the dispatcher as a message from you, then opens your chat. On the `live.branch` branch, which updates itself on a schedule, the message asks for the update now; on any other branch it carries the update and how to take it. The app never updates by itself.
+**Update now** sends that update to Ops as a message from you, then opens Ops' view. When no single Ops session is running, the message goes to your dispatcher instead. A notice says where it went. On the `live.branch` branch, which updates itself on a schedule, the message asks for the update now; on any other branch it carries the update and how to take it. The app never updates by itself.
 
 ## If the app restarts
 
-When the app restarts, for example after an update, the page waits for it to come back and keeps you signed in. There is no sign-in window: a visit with no session signs you back in as this machine's owner. If the app stays down for more than a short time, the page says something went wrong, with **Try again**.
+When the app restarts, for example after an update, the page waits for it to come back and keeps you signed in. There is no sign-in window: a visit with no session signs you back in as this machine's owner. If the app stays down for more than a short time, the page says that it can't reach the API, and tries again every 5 seconds until the app is back.

@@ -1,13 +1,10 @@
 "use client"
 
-import { RouteError } from "@/components/common/route-error"
+import { RouteError, type RouteErrorProps } from "@/components/common/route-error"
 
 import "@/app/globals.css"
 
-export default function GlobalError(props: {
-  error: Error & { digest?: string }
-  reset: () => void
-}) {
+export default function GlobalError(props: RouteErrorProps) {
   return (
     <html lang="en">
       <body className="flex min-h-svh flex-col">

@@ -170,8 +170,11 @@ function PrivacyField({
   const isInvalid = !field.state.meta.isValid
   return (
     <Field data-invalid={isInvalid}>
-      <FieldLabel htmlFor={field.name}>{label}</FieldLabel>
+      <FieldLabel htmlFor={field.name} className="text-xs">
+        {label}
+      </FieldLabel>
       <Input
+        className="md:text-xs"
         id={field.name}
         name={field.name}
         autoComplete="off"
@@ -182,9 +185,12 @@ function PrivacyField({
         aria-invalid={isInvalid}
       />
       {isInvalid ? (
-        <FieldError errors={field.state.meta.errors as { message?: string }[]} />
+        <FieldError
+          className="text-xs"
+          errors={field.state.meta.errors as { message?: string }[]}
+        />
       ) : (
-        <FieldDescription>{description}</FieldDescription>
+        <FieldDescription className="text-xs">{description}</FieldDescription>
       )}
     </Field>
   )

@@ -301,11 +301,13 @@ describe("a session's account, for the capped account line and the dialog's room
     for (const [name, pin] of [
       ["here", "claude-code local"],
       ["tunnel", "claude-code local 18001"],
+      ["odd", "claude-code local port"],
       ["on-glm", "claude-code glm"],
     ])
       write(join(config, "playground", "backends", name!), `${pin}\n`)
     expect(await call(config, "is_local", "here")).toBe(true)
     expect(await call(config, "is_local", "tunnel")).toBe(true)
+    expect(await call(config, "is_local", "odd")).toBe(false)
     expect(await call(config, "is_local", "on-glm")).toBe(false)
     expect(await call(config, "is_local", "unpinned")).toBe(false)
   })
@@ -340,6 +342,19 @@ describe("a session's account, for the capped account line and the dialog's room
       "CAP 100%: own@example.net: a session hit a usage limit; on it:",
     )
     expect(sent[0]![1]).not.toMatch(/week|resets|at \d+%/)
+  })
+
+  test("a week that reaches 100 sends its line once after a refusal under 100 sent one for the same reset, and no refusal repeats either", async () => {
+    const config = machine(40, 22)
+    const sends = async (limited: string[] = []) =>
+      (await notified(config, "capped_alert", ["worker-plain"], limited)).notified.length
+    expect(await sends(["own@example.net"])).toBe(2)
+    expect(await sends(["own@example.net"])).toBe(0)
+    usage(config, "usage.json", "own@example.net", 100)
+    expect(await sends(["own@example.net"])).toBe(2)
+    expect(await sends()).toBe(0)
+    usage(config, "usage.json", "own@example.net", 40)
+    expect(await sends(["own@example.net"])).toBe(0)
   })
 
   test("an account at 100% that a refusal also holds keeps the line with its percentage", async () => {

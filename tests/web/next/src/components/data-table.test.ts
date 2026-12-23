@@ -17,7 +17,7 @@ const { useTable } = (await import(Bun.resolveSync("@tanstack/react-table", web)
 }
 
 // An empty table whose Role facet is set, as a cold load of /dashboard/system?role=Subagents is before the board lands.
-function Filtered(props: { empty?: Node; pending?: Node }) {
+function Filtered(props: { empty?: Node; pending?: Node; size?: "sm" }) {
   const table = useTable({
     columns: [{ accessorKey: "role", header: "Role" }],
     data: [],
@@ -38,5 +38,15 @@ describe("DataTable", () => {
     const html = renderToStaticMarkup(createElement(Filtered, { empty: "No agents yet" }))
     expect(html).toContain("No results")
     expect(html).not.toContain("No agents yet")
+  })
+
+  test("a small table's header row is a sidebar row high, and a stock table's keeps its height", () => {
+    const head = (size?: "sm") =>
+      renderToStaticMarkup(createElement(Filtered, { size })).match(
+        /<th[^>]*data-slot="table-head"[^>]*>/,
+      )?.[0]
+    expect(head("sm")).toMatch(/\bh-8\b/)
+    expect(head("sm")).not.toMatch(/\bh-10\b/)
+    expect(head()).toMatch(/\bh-10\b/)
   })
 })

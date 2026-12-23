@@ -570,7 +570,11 @@ export function DataTable<TData extends RowData>({
                             ? "descending"
                             : undefined
                       }
-                      className={cn("flex items-center overflow-hidden", layout.className)}
+                      className={cn(
+                        "flex items-center overflow-hidden",
+                        size === "sm" && "h-8",
+                        layout.className,
+                      )}
                       style={layout.style}
                     >
                       {header.isPlaceholder

@@ -8,6 +8,7 @@ import { SOURCES } from "../glm-refused-sources"
 import { OLD } from "../session-names"
 import {
   capacityLog,
+  execLine,
   FACTORY_SETTINGS,
   launchAfterRm,
   lw,
@@ -32,7 +33,7 @@ const THINKING: Record<string, string> = {
   xhigh: "thinking uncapped; ",
 }
 const env_ = (effort = "high", context = 122880) =>
-  `: effort ${effort}, ${THINKING[effort]}ANTHROPIC_BASE_URL=http://127.0.0.1:8000 ANTHROPIC_AUTH_TOKEN=local ANTHROPIC_DEFAULT_OPUS_MODEL=local ANTHROPIC_DEFAULT_SONNET_MODEL=local ANTHROPIC_DEFAULT_HAIKU_MODEL=local CLAUDE_CODE_MAX_CONTEXT_TOKENS=${context} ENABLE_TOOL_SEARCH=true `
+  `: effort ${effort}, ${THINKING[effort]}ANTHROPIC_BASE_URL=http://127.0.0.1:8000 ANTHROPIC_AUTH_TOKEN=local ANTHROPIC_DEFAULT_OPUS_MODEL=local ANTHROPIC_DEFAULT_SONNET_MODEL=local ANTHROPIC_DEFAULT_HAIKU_MODEL=local CLAUDE_CODE_MAX_CONTEXT_TOKENS=${context} CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS=8000 ENABLE_TOOL_SEARCH=true `
 const command = launchAfterRm
 const pinOf = (r: Spawned, name: string) =>
   readFileSync(lw(r.home, "backends", name), "utf8").toString()
@@ -145,6 +146,21 @@ describe("--backend local runs the session on the local model through Claude Cod
     expect(resumed.code, resumed.err).toBe(0)
     expect(command(resumed)).toStartWith(`(${env_()}env PLAYGROUND_ROLE=`)
     expect(pinOf(resumed, "worker-brave-otter")).toBe("claude-code local\n")
+  })
+
+  test("a local session's resume record keeps no effort, so a restore brings it back at high", async () => {
+    const r = await local([
+      "worker",
+      "worker-brave-otter",
+      "b.md",
+      "--backend",
+      "local",
+      "--effort",
+      "medium",
+    ])
+    expect(r.code, r.err).toBe(0)
+    expect(command(r)).toContain(" --effort medium ")
+    expect(execLine(r, "worker-brave-otter")).not.toContain("--effort")
   })
 
   test("a resume pinned on local takes no --backend", async () => {
@@ -501,6 +517,27 @@ describe("the local gate: at most the sessions this machine's model server takes
     expect(r.code, r.err).toBe(0)
   })
 
+  // #2716: a worker closed after its push gave its lane to another, and its resume for the review passed as already counted: seven sessions on a cap of six
+  test("a resume of a row closed 2 minutes ago is refused at the cap, since another session may hold its lane", async () => {
+    const name = "t4n7vx-worker"
+    const r = await local(
+      ["resume", name, root, ID],
+      roster([...six.map((n) => row(n)), row(name, "ended")]),
+      (home) => {
+        pinned([...six, name])(home)
+        mkdirSync(lw(home, "closes"), { recursive: true })
+        const at = new Date(Date.now() - 120_000)
+        writeFileSync(
+          lw(home, "closes", name),
+          `${Math.floor(at.getTime() / 1000)} ${at.toISOString().slice(0, 19)}Z working\n`,
+        )
+      },
+    )
+    expect(r.code).toBe(1)
+    expect(r.err).toContain(`6 live local sessions (${six.join(", ")})`)
+    expect(placing(r)).toEqual([])
+  })
+
   test("a state file that does not read refuses a local start, naming the file", async () => {
     const r = await local(start, {}, modelState("{ not json"))
     expect(r.code).toBe(1)
@@ -519,6 +556,7 @@ describe("the local gate: at most the sessions this machine's model server takes
     )
     expect(r.code, r.err).toBe(0)
     expect(r.curl).toBeUndefined()
+    expect(command(r)).not.toContain("CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS")
   })
 })
 
@@ -596,6 +634,30 @@ describe("--server picks the local model a local session runs on", () => {
     expect(pinOf(r, "t4n7vx-worker")).toBe(`claude-code local ${TUNNEL}\n`)
   })
 
+  test.each([
+    [
+      "a pin whose port is no number (#3938)",
+      "claude-code local port",
+      [],
+      "the backend pin for t4n7vx-worker reads claude-code local port, whose port is no number",
+    ],
+    [
+      "--server beside a standing pin (#3938)",
+      `claude-code local ${TUNNEL}`,
+      ["--server", String(PORTS[0] + 10000)],
+      "the pin decides how t4n7vx-worker runs; --backend, --harness or --server would change it mid-life",
+    ],
+  ])("a resume refuses %s, and the pin stays", async (_, backend, words, why) => {
+    const r = await local(["resume", "t4n7vx-worker", root, ID, ...words], {}, modelState(), {
+      backend,
+      name: "t4n7vx-worker",
+    })
+    expect(r.code).toBe(1)
+    expect(r.err).toContain(why)
+    expect(placing(r)).toEqual([])
+    expect(pinOf(r, "t4n7vx-worker")).toBe(`${backend}\n`)
+  })
+
   test("a tunnel whose server is down is refused before herdr runs, naming its address", async () => {
     const r = await local([...start, "--server", String(TUNNEL)], { FAKE_LOCAL_DOWN: "1" })
     expect(r.code).toBe(1)
@@ -613,14 +675,14 @@ describe("--server picks the local model a local session runs on", () => {
     expect(placing(r)).toEqual([])
   })
 
-  test("a port written with a leading zero is usage, so no pin can hide from its port's count (#3904)", async () => {
+  test("a port written with a leading zero is usage, so no pin can hide from its port's count (#3894)", async () => {
     const r = await local([...start, "--server", `0${TUNNEL}`])
     expect(r.code).toBe(2)
     expect(r.err).toContain("--server takes a port, once")
     expect(r.curl).toBeUndefined()
   })
 
-  test("--server 8000 is this machine's own model, pinned as a start with no --server is (#3904)", async () => {
+  test("--server 8000 is this machine's own model, pinned as a start with no --server is (#3894)", async () => {
     const r = await local([...start, "--server", "8000"])
     expect(r.code, r.err).toBe(0)
     expect(r.curl).toEqual([`-sS --max-time 5 ${at(8000)}/v1/models`])

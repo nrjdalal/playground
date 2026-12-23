@@ -5,8 +5,8 @@ import { type Settings, slackSettings } from "@packages/settings"
 import { noScopeHolds, type OrgsIo, whichSkill } from "./orgs"
 
 // What a core command says when this Mac lacks a service it reaches, told apart by what is set up: Slack by the owner's DM in the settings and the bundled slack extension in ext.bundled, the vault by the skill a scope holds.
-export const SLACK_NOT_SET_UP =
-  "Slack is not set up here: reach the owner through the Inbox with bun run ask new (an update)"
+export const SLACK_OFF = "Slack is not set up here"
+export const SLACK_NOT_SET_UP = `${SLACK_OFF}: reach the owner through the Inbox with bun run ask new (an update)`
 const VAULT_NOT_INSTALLED =
   "the vault is not installed: install an extension that holds the vault skill and link it to * (playground ext link <name> '*')"
 

@@ -47,7 +47,7 @@ export type OutboxMessage = {
 
 export const MAX_ATTEMPTS = 20
 
-// Pure: whether a message joined the outbox since the ids last seen. On a phone that brings the Chat tab forward: a send from the composer is there already, while Update now's from the sidebar is not (a reviewer's finding).
+// Pure: whether a message joined the outbox since the ids last seen. On a phone that brings the Chat tab forward: a send from the composer is there already, while one from elsewhere, such as the Preview pane's hand-back, is not.
 export const sentSince = (seen: ReadonlySet<string>, messages: { id: string }[]): boolean =>
   messages.some((m) => !seen.has(m.id))
 

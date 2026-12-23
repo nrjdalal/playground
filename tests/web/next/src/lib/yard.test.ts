@@ -170,6 +170,11 @@ describe("who reaches the hosted app", () => {
     expect(yardGate({ role: null })).toBe("invite")
   })
 
+  test("signed-in routes and pages follow the account's state: one that is not active goes to the invite page", () => {
+    for (const role of ["member", "admin", "owner"])
+      expect(yardGate({ banned: true, role })).toBe("invite")
+  })
+
   test("a member, an admin and the owner reach the app", () => {
     for (const role of ["member", "admin", "owner"]) expect(yardGate({ role })).toBe("app")
   })

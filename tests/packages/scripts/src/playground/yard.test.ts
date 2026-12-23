@@ -117,12 +117,15 @@ const setUp = (
   return { calls, io, lines, readers, stored }
 }
 
+const COMPUTER = process.platform === "darwin" ? "Mac" : "computer"
+const KEPT = process.platform === "darwin" ? "the Keychain" : "a file only you can read"
+
 describe("playground yard", () => {
   test("login checks the pasted token with Yard before the Keychain keeps it", async () => {
     const ok = setUp()
     expect(await runYard(["login"], ok.io)).toBe(0)
     expect(ok.stored).toEqual(["yard_pasted"])
-    expect(ok.lines).toEqual(["Signed in to Yard as @owner; the token is in the Keychain"])
+    expect(ok.lines).toEqual([`Signed in to Yard as @owner; the token is in ${KEPT}`])
     const refused = setUp({
       me: async () => {
         throw new YardError(401, "Unauthorized")
@@ -219,7 +222,7 @@ describe("playground yard", () => {
     expect(off.lines[0]).toContain("Yard is not set up here")
     const out = setUp({ token: null })
     expect(await runYard(["channels"], out.io)).toBe(1)
-    expect(out.lines).toEqual(["err: No Yard token on this Mac: run playground yard login"])
+    expect(out.lines).toEqual([`err: No Yard token on this ${COMPUTER}: run playground yard login`])
     const lost = setUp()
     expect(await runYard(["read", "#nope"], lost.io)).toBe(1)
     const slow = setUp({

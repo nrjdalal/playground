@@ -30,7 +30,13 @@ export function MacChecks() {
       </div>
       <ul className="grid gap-3">
         {rows.map((check) => (
-          <CheckRow key={check.name} check={check} onSettled={() => void refetch()} signedIn />
+          <CheckRow
+            key={check.name}
+            className="text-xs"
+            check={check}
+            onSettled={() => void refetch()}
+            signedIn
+          />
         ))}
       </ul>
     </section>
