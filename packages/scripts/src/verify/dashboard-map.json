@@ -435,6 +435,10 @@
       "use": "One item as it stands, or as the commit named by rev wrote it, the same item `playground ext show` reads from the folders."
     },
     {
+      "route": "GET /api/v1/ext/items/:scope/:kind/:key/change",
+      "use": "What accepting a proposal changes, both copies of each file whole, which an accept card in the Inbox draws for each proposal it holds, or why it cannot be shown, which turns that card's Approve off."
+    },
+    {
       "route": "GET /api/v1/ext/items/:scope/:kind/:key/diff",
       "use": "git's diff of an item between two commits, the same diff `playground ext diff` reads from the folders."
     },

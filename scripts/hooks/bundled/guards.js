@@ -11192,6 +11192,7 @@ var GUARD_WORDS = [
 
 // packages/settings/src/items.ts
 var ATTACHMENT_LIMIT = 50 * 1024 * 1024;
+var UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 // packages/settings/src/jobs.ts
 var jobSchema = strictObject({
@@ -15106,7 +15107,7 @@ var policy2 = (repos) => ({
   hosts: false,
   place: "an extension repository",
   what: "a write to an extension repository",
-  why: `The sync renders each extension repository's main into every session's store. A session commits in its clone on a branch other than the default, as a git commit call of its own, pushes that branch by its remote and refspec (git push origin HEAD:<branch>), opens a pull request, and lands it with bun run ext:merge <owner>/<repo> <n> at the review's 5/5. For anything else: ${OWNER_ROUTE}`
+  why: `The sync renders each extension repository's main into every session's store. A session commits in its clone on a branch other than the default, as a git commit call of its own, pushes that branch by its remote and refspec (git push origin HEAD:<branch>), opens a pull request, and lands it with bun run ext:merge <owner>/<repo> <n> at the review's 5/5, with the owner's yes on a change the owner alone accepts. For anything else: ${OWNER_ROUTE}`
 });
 async function check7(raw, environment = process.env, budget = 8000) {
   const data = dataDir(environment);

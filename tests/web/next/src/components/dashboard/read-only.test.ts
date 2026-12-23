@@ -81,7 +81,7 @@ describe("the hosted dashboard writes only what a paired key signs", () => {
     )
     expect(source).toContain("!folded && answers && (noted || !config.hosted) ? (")
     expect(source).toMatch(
-      /answerItem\(\s+item,\s+action,\s+text,\s+note\.trim\(\) \|\| undefined,\s+option,\s+options,\s+carries \? questionComments\(comments\) : undefined,\s+\)/,
+      /answerItem\(\s+item,\s+action,\s+text,\s+note\.trim\(\) \|\| undefined,\s+option,\s+options,\s+carries \? questionComments\(comments\) : undefined,\s+action === "approve" && changes\.length > 0\s+\? changes\.map\(\(read\) => read\.data\?\.base \?\? ""\)\s+: undefined,\s+\)/,
     )
   })
 
