@@ -14,8 +14,8 @@ const TextChange = dynamic(
 // What accepting one proposal changes, file by file, whole: each file's name and facts over its lines, or why the change cannot be shown.
 export function AcceptChange({ read }: { read: ChangeRead | undefined }) {
   if (!read) return null
-  if (read.error) return <p className="text-destructive">Approve is off: {read.error.message}</p>
   if (!read.data) return <Spinner />
+  if (read.data.why) return <p className="text-destructive">Approve is off: {read.data.why}</p>
   if (read.data.files.length === 0) return <p>It reads the same as the accepted copy.</p>
   return (
     <div className="flex min-w-0 flex-col gap-3" data-slot="accept-change">

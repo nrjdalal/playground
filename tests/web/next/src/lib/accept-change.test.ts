@@ -1,12 +1,35 @@
-import { describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, test } from "bun:test"
+import { join } from "node:path"
 
 import type { InboxItem } from "../../../../../api/hono/src/lib/dashboard/inbox"
 import {
   approveOff,
   type ChangedFile,
+  type ChangeRead,
+  changeQuery,
   fileFacts,
   shownProposals,
 } from "../../../../../web/next/src/lib/accept-change"
+
+// React Query from the web app's own packages, the copy accept-change.ts loads.
+const web = join(import.meta.dir, "../../../../../web/next")
+type Client = { mount: () => void; unmount: () => void }
+const { focusManager, QueryClient, QueryObserver } = (await import(
+  Bun.resolveSync("@tanstack/react-query", web)
+)) as {
+  focusManager: { setFocused: (focused?: boolean) => void }
+  QueryClient: new () => Client
+  QueryObserver: new (
+    client: Client,
+    options: unknown,
+  ) => { subscribe: (listener: (read: ChangeRead) => void) => () => void }
+}
+
+const real = globalThis.fetch
+afterEach(() => {
+  globalThis.fetch = real
+  focusManager.setFocused(undefined)
+})
 
 const copy = (change: Partial<NonNullable<ChangedFile["is"]>> = {}) => ({
   bytes: 4,
@@ -44,14 +67,47 @@ describe("what a card says of a file beside its lines", () => {
 describe("when an accept card's Approve is off", () => {
   test("until every change is read, and with the first reason once one cannot be", () => {
     expect(approveOff([])).toBeNull()
-    const data = { base: "none", files: [] }
-    expect(approveOff([{ data, error: null }])).toBeNull()
-    expect(approveOff([{ data, error: null }, { error: null }])).toBe(
-      "Approve is off until the change is read",
-    )
-    expect(approveOff([{ error: null }, { data, error: new Error("too large") }])).toBe(
+    const data = { base: "none", files: [], why: null }
+    expect(approveOff([{ data }])).toBeNull()
+    expect(approveOff([{ data }, {}])).toBe("Approve is off until the change is read")
+    expect(approveOff([{}, { data: { ...data, why: "too large" } }])).toBe(
       "Approve is off: too large",
     )
+  })
+
+  test("a failed read keeps its reason on screen until the window's focus reads the change", async () => {
+    let calls = 0
+    globalThis.fetch = (async () =>
+      ++calls === 1
+        ? Response.json({ error: { code: "BUSY", message: "try again" } }, { status: 503 })
+        : Response.json({ data: { base: "none", files: [] } })) as unknown as typeof fetch
+    const client = new QueryClient()
+    client.mount()
+    const seen: (string | null)[] = []
+    let next = () => {}
+    const settled = (count: number) =>
+      new Promise<void>((done) => {
+        next = () => void (seen.length >= count && done())
+        next()
+      })
+    const proposal = { key: "a", kind: "doc" as const, rev: "3f9a2c1d", scope: "acme" }
+    const stop = new QueryObserver(client, changeQuery(proposal)).subscribe((read) => {
+      const off = approveOff([read])
+      if (seen.length === 0 || seen.at(-1) !== off) seen.push(off)
+      next()
+    })
+    await settled(2)
+    focusManager.setFocused(false)
+    focusManager.setFocused(true)
+    await settled(3)
+    stop()
+    client.unmount()
+    expect(calls).toBe(2)
+    expect(seen).toEqual([
+      "Approve is off until the change is read",
+      "Approve is off: try again",
+      null,
+    ])
   })
 })
 

@@ -7,6 +7,7 @@ import { config } from "@/lib/config"
 
 export const CHANGE_QUERY_KEY = ["accept-change"] as const
 
+// Why a change cannot be read is part of the answer, never a thrown error, so a card keeps its reason on screen while the read runs again.
 async function fetchChange({ key, kind, rev, scope }: InboxProposal) {
   const { data, error } = await unwrap(
     apiClient.v1.ext.items[":scope"][":kind"][":key"].change.$get({
@@ -14,13 +15,12 @@ async function fetchChange({ key, kind, rev, scope }: InboxProposal) {
       query: { rev },
     }),
   )
-  if (error) throw new Error(error.message)
-  return data
+  return error ? { base: "", files: [], why: error.message } : { ...data, why: null }
 }
 
 type Change = Awaited<ReturnType<typeof fetchChange>>
 export type ChangedFile = Change["files"][number]
-export type ChangeRead = { data?: Change; error: Error | null }
+export type ChangeRead = { data?: Change }
 
 // Pure: the proposals an open accept card shows the change of, in the order Approve accepts them; none for any other card, nor on the hosted build, whose relay carries no accept.
 export const shownProposals = (item: InboxItem, hosted = config.hosted): InboxProposal[] =>
@@ -30,22 +30,19 @@ export const shownProposals = (item: InboxItem, hosted = config.hosted): InboxPr
 
 // Pure: why an accept card's Approve is off, or null when every change on it is read.
 export const approveOff = (reads: ChangeRead[]): string | null => {
-  const failed = reads.find((read) => read.error)
-  if (failed) return `Approve is off: ${failed.error!.message}`
+  const why = reads.find((read) => read.data?.why)?.data?.why
+  if (why) return `Approve is off: ${why}`
   return reads.every((read) => read.data) ? null : "Approve is off until the change is read"
 }
 
+export const changeQuery = (proposal: InboxProposal) => ({
+  queryFn: () => fetchChange(proposal),
+  queryKey: [...CHANGE_QUERY_KEY, proposal.scope, proposal.kind, proposal.key, proposal.rev],
+})
+
 // What an accept card's proposals change, each read from the store at the rev the card names, never from its poster's words.
 export function useAcceptChanges(item: InboxItem): ChangeRead[] {
-  return useQueries({
-    queries: shownProposals(item).map((proposal) => ({
-      queryFn: () => fetchChange(proposal),
-      queryKey: [...CHANGE_QUERY_KEY, proposal.scope, proposal.kind, proposal.key, proposal.rev],
-      // a read with no change drops its reason for a spinner while it runs again, so the window's focus leaves one alone
-      refetchOnWindowFocus: ({ state }: { state: { error: Error | null } }) => state.error === null,
-      retry: false,
-    })),
-  })
+  return useQueries({ queries: shownProposals(item).map(changeQuery) })
 }
 
 const LINK = "120000"

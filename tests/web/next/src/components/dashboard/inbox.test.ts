@@ -128,6 +128,7 @@ describe("an accept card shows what it accepts", () => {
         client.setQueryData([...CHANGE_QUERY_KEY, scope, kind, key, rev], {
           base: "none",
           files: reads[key],
+          why: null,
         })
     return render(false, item, false, {}, client)
   }
@@ -152,7 +153,8 @@ describe("an accept card shows what it accepts", () => {
   })
 
   test("why a change cannot be shown", () => {
-    const read = { error: new Error("the change to skill b is too large to show") }
+    const why = "the change to skill b is too large to show"
+    const read = { data: { base: "", files: [], why } }
     expect(renderToStaticMarkup(createElement(AcceptChange, { read }))).toContain(
       "Approve is off: the change to skill b is too large to show",
     )
