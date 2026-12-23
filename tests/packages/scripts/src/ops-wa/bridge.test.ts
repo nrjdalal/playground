@@ -41,8 +41,7 @@ import { keepPending, pendingOf } from "../../../../../packages/scripts/src/ops-
 import { SEND, typingMs } from "../../../../../packages/scripts/src/ops-wa/habits"
 import { seedAlert } from "../../../../../packages/scripts/src/ops-wa/seed"
 import { votedOptions } from "../../../../../packages/scripts/src/ops-wa/votes"
-import { reposOf } from "../../../../../packages/scripts/src/trace-count/kinds"
-import { originCheckout } from "../../../../machine"
+import { stubRepos } from "../../../../machine"
 import { ALERT, fakeSocket, groupJid, jid, OWNER, SPARE, STRANGER } from "./fake-socket"
 
 const dirs: string[] = []
@@ -936,11 +935,7 @@ describe("toWhatsApp", () => {
   })
 })
 
-// A stub origin list, the same on every machine, so the terms row names a made-up repo, not the running checkout's, which a clone with none lacks.
-const REPOS = reposOf(
-  { schemaVersion: 1, values: {} },
-  originCheckout(mkdtempSync(join(tmpdir(), "pg-2616-origin")), "example-owner/example-repo"),
-)
+const REPOS = stubRepos()
 // A made-up list for no-public-leak and an Inbox held in memory: its open cards, and each answer the bridge records through it.
 const TERMS = termsOf(
   { companies: ["Acmeworks"], handles: [], linearKeys: [], names: ["Quillon Barr"], slackIds: [] },
@@ -3622,8 +3617,4 @@ describe("the reminder before the owner's 24 hours close (#2905)", () => {
       "this chat can reply only within 24 hours of your last message, and those 24 hours end soon. send any reply to keep updates coming.",
     )
   })
-})
-
-test("the repo list its origin rows read names the stub repo, so a clone with no origin still checks them", () => {
-  expect(REPOS.public).toEqual(["example-owner/example-repo"])
 })
