@@ -1,4 +1,4 @@
-// playground ci-wait <pr> [--repo <owner/name>]: one wait on a PR's CI for every session, so none writes its own loop, which once read a required check GitHub had not yet created as done. It waits until each check the base branch's required status checks rule names has concluded, or, on a repo with no such rule, until each of pr:merge's REQUIRED_CHECKS whose workflow the repo has (active with its file on the PR's base, or a run at the head) exists at the PR's current head and has concluded and the newest run of its workflow there has finished, naming each check it skips (1 when the repo has none of them), then prints each conclusion and exits 0 when all passed, 1 when any did not, 1 at once on a PR GitHub reads as conflicting with its base (it starts no pull_request run on one), and 2 on a PR or repo GitHub does not know; it reads over REST every POLL_SECONDS (the github rule), waits out a rate limit's reset, and waits afresh on a head that moves.
+// playground ci-wait <pr> [--repo <owner/name>]: one wait on a PR's CI for every session, so none writes its own loop, which once read a required check GitHub had not yet created as done. It waits until each check the base branch's required status checks rule or protection names has concluded, or, with no such list, each of pr:merge's REQUIRED_CHECKS whose workflow the repo has (active with its file on the PR's base, or a run at the head), naming each check it skips (1 when the repo has none of them); either way each check is the one its workflow's newest run at the head holds, and that run has finished. It then prints each conclusion and exits 0 when all passed, 1 when any did not, 1 at once on a PR GitHub reads as conflicting with its base (it starts no pull_request run on one), and 2 on a PR or repo GitHub does not know; it reads over REST every POLL_SECONDS (the github rule), waits out a rate limit's reset, and waits afresh on a head that moves.
 import { GH_LONG_MS, ghCall } from "../gh-read"
 import { PASSED, REQUIRED_CHECKS, REQUIRED_WORKFLOWS } from "../pr-merge/gates"
 
@@ -21,21 +21,37 @@ export const machineGh: CiWaitDeps["gh"] = (args) => {
   return { code, stderr, stdout: stdout.toString() }
 }
 
-type Run = { conclusion: string | null; id: number; name: string; status: string }
+type Run = { conclusion: string | null; id: number; name: string; status: string; suite?: number }
 type Workflow = { name: string; path: string; state: string }
-type WorkflowRun = { id: number; name: string; started: string; status: string }
+type WorkflowRun = {
+  id: number
+  name: string
+  started: string
+  status: string
+  suite: number
+  workflow: number
+}
 
 // a rerun keeps its run's id and takes a new start time, so the start orders the runs, the id breaking a tie
-const newestStarted = (runs: WorkflowRun[], workflow: string | undefined) =>
-  runs
-    .filter((run) => run.name === workflow)
-    .reduce<WorkflowRun | undefined>(
-      (held, run) =>
-        held && (held.started > run.started || (held.started === run.started && held.id > run.id))
-          ? held
-          : run,
-      undefined,
-    )
+const newestStarted = (runs: WorkflowRun[]) =>
+  runs.reduce<WorkflowRun | undefined>(
+    (held, run) =>
+      held && (held.started > run.started || (held.started === run.started && held.id > run.id))
+        ? held
+        : run,
+    undefined,
+  )
+
+// The newest run of the check's own workflow, found by the check suite both share, else by the name a required check's workflow has; lacks is true when that run holds no check of this name yet, or ever.
+const latestRun = (runs: WorkflowRun[], name: string, check: Run | undefined) => {
+  const own = check && runs.find((run) => run.suite === check.suite)
+  const run = newestStarted(
+    runs.filter((other) =>
+      own ? other.workflow === own.workflow : other.name === REQUIRED_WORKFLOWS[name],
+    ),
+  )
+  return { lacks: !check || (!!own && run!.suite !== own.suite), run }
+}
 
 // gh api -i's answer: its headers, then its body after the first blank line.
 const split = (text: string): [Record<string, string>, string] => {
@@ -117,10 +133,18 @@ export async function ciWait(repo: string, n: string, deps: CiWaitDeps): Promise
         { absent: [] },
       )
       if (!named) continue
+      // classic branch protection names its checks on the branch, not in the rules
+      const guarded = await read<string[]>(
+        deps,
+        `repos/${repo}/branches/${encodeURIComponent(pr.base)}`,
+        "[.protection.required_status_checks.contexts // [] | .[]]",
+        { absent: [] },
+      )
+      if (!guarded) continue
       ruled = true
       // a rule's own list is waited on whole, with no check dropped for a workflow the repo lacks
-      if (named.length) {
-        required = [...new Set(named)]
+      if (named.length || guarded.length) {
+        required = [...new Set([...named, ...guarded])]
         listed = true
       }
     }
@@ -133,7 +157,7 @@ export async function ciWait(repo: string, n: string, deps: CiWaitDeps): Promise
     const runs = await read<Run[]>(
       deps,
       `repos/${repo}/commits/${head}/check-runs?per_page=100`,
-      "[.check_runs[] | {conclusion, id, name, status}]",
+      "[.check_runs[] | {conclusion, id, name, status, suite: .check_suite.id}]",
     )
     if (!runs) continue
     // a required check whose workflow the repo cannot run never comes (ZeroStarter has no auto-test), so the first missing check reads the repo's workflows once, which lists disabled ones and every one any branch ran, then the base's workflow files, and drops each check with no run at the head and no active workflow there; a failed or partial read skips nothing
@@ -192,27 +216,24 @@ export async function ciWait(repo: string, n: string, deps: CiWaitDeps): Promise
     const done = newest.every((run) => run?.status === "completed")
     if (done || required.some((name, i) => !newest[i] && REQUIRED_WORKFLOWS[name])) {
       // after a close and a reopen the old run's checks stand at the head until the new run creates its own, so concluded checks are read beside the head's workflow runs
-      const workflows = required.some((name) => REQUIRED_WORKFLOWS[name])
-        ? await read<WorkflowRun[]>(
-            deps,
-            `repos/${repo}/actions/runs?head_sha=${head}&per_page=100`,
-            "[.workflow_runs[] | {id, name, started: .run_started_at, status}]",
-          )
-        : []
+      const workflows = await read<WorkflowRun[]>(
+        deps,
+        `repos/${repo}/actions/runs?head_sha=${head}&per_page=100`,
+        "[.workflow_runs[] | {id, name, started: .run_started_at, status, suite: .check_suite_id, workflow: .workflow_id}]",
+      )
       if (!workflows) continue
-      const latest = required.map((name) => newestStarted(workflows, REQUIRED_WORKFLOWS[name]))
-      if (done && latest.every((run) => !run || run.status === "completed")) {
-        for (const run of newest) deps.out(`${run!.conclusion} ${run!.name}`)
-        return newest.every((run) => PASSED.has(run!.conclusion?.toUpperCase() ?? "")) ? 0 : 1
-      }
-      for (const [i, name] of required.entries()) {
-        const ended = latest[i]
-        if (!newest[i] && ended?.status === "completed") {
+      const latest = required.map((name, i) => latestRun(workflows, name, newest[i]))
+      for (const [i, { lacks, run }] of latest.entries()) {
+        if (lacks && run?.status === "completed") {
           deps.out(
-            `no ${name} check at ${head.slice(0, 7)}, though its ${REQUIRED_WORKFLOWS[name]} run finished: GitHub ended it without creating the check; rerun it with \`gh run rerun ${ended.id}\``,
+            `no ${required[i]} check at ${head.slice(0, 7)}, though its ${run.name} run finished: GitHub ended it without creating the check; rerun it with \`gh run rerun ${run.id}\``,
           )
           return 1
         }
+      }
+      if (done && latest.every(({ run }) => !run || run.status === "completed")) {
+        for (const run of newest) deps.out(`${run!.conclusion} ${run!.name}`)
+        return newest.every((run) => PASSED.has(run!.conclusion?.toUpperCase() ?? "")) ? 0 : 1
       }
     }
     await deps.sleep(POLL_SECONDS)
