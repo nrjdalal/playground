@@ -48,7 +48,7 @@ The other machine's Dashboard needs `PLAYGROUND_TUNNEL_HOST` set in its `.env` t
 Set it to a name other than the Dashboard's own, such as `spark.playground.localhost`, since on that name the web app calls `http://api.<name>:14000`, the port `ops-mac-tunnel` opens, which nothing serves on your Mac.
 The Dashboard then signs you in by a one-time link alone: run `bun run tunnel:link` on the Dashboard's machine, and open `https://dashboard.playground.localhost:1355` on your Mac followed by the path it prints last.
 
-Once the tunnel is up and your Mac trusts the certificate the other machine serves, the job posts the link to your Inbox once: click the card's title and the Dashboard opens in a new tab.
+Once the tunnel is up and your Mac trusts the certificate the other machine serves, the job posts the link to your Inbox once: click the link above the card's title and the Dashboard opens in a new tab.
 That Dashboard keeps a sign-in of its own, apart from your Mac's, since a stack on a port other than 443 names its sign-in cookie by its port.
 After a drop, the job starts ssh again within 2 seconds, waiting up to a minute between tries while it keeps failing.
 `playground doctor` shows a `tunnel` line while the job is on: ok with the link, or why it cannot connect, such as a key the other machine refused, a host key this Mac does not know yet, the port already taken on your Mac, or a certificate your Mac does not trust yet.
@@ -112,6 +112,7 @@ A job the registry does not know, such as one of your own scripts, stays in `job
 A job Playground no longer ships, such as `ops-awake`, stays in `jobs.json` turned off, so the runner stops it, and the Scripts list shows no row for it; a setting of it you still hold clears with `playground settings reset jobs.<camelName>`, `jobs.opsAwake` for `ops-awake`.
 Each `script` item an org holds as a folder is installed into `<data>/ops/<key>/` in the same pass, beside the state its job keeps there, which the render never touches.
 The folder's `.revision` names the accepted revision that last wrote it, and a job running from the folder restarts onto a new one at its next idle moment, never in the middle of a pass, logging the revision it picked up; a job that runs a skill's script from the extensions folder restarts the same way on accepted revisions of that skill or of any other its scripts import.
+A change to a skill's own code takes your yes before it is accepted ([Review](/docs/extensions#review)).
 A job's command names such a script by its place in your extensions, `ext:<scope>/<path>` (`python3 -I ext:<org>/skills/vault/scripts/vault.py run`), in place of a folder path: the runner turns each `ext:` word into the path `bun packages/scripts/src/playground/rendered.ts <scope>/<path>` prints, at each start, so the job runs the latest accepted revision with no row to repoint.
 A start whose `ext:` word your extensions lack opens no pane, and the runner writes the reader's refusal to `<data>/ops/up.log`.
 
