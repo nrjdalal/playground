@@ -1373,7 +1373,14 @@ describe("stalledPrs", () => {
     const two = pair(["src/x.ts", "src/y.ts"], ["src/x.ts", "src/y.ts"])
     const { out } = await sweeps(one, two, one, two)
     expect(out.map((lines) => lines.length)).toEqual([1, 1, 0, 0])
-    expect(out[1]![0]).toContain("both edit src/x.ts, src/y.ts:")
+    expect(out[1]![0]).toContain("both edit src/y.ts, src/x.ts:")
+  })
+
+  test("names a newly shared file first, past the four a line holds", async () => {
+    const four = ["a.ts", "b.ts", "c.ts", "d.ts"]
+    const five = [...four, "e.ts"]
+    const { out } = await sweeps(pair(four, four), pair(five, five))
+    expect(out[1]![0]).toContain("both edit e.ts, a.ts, b.ts, c.ts and 1 more:")
   })
 
   test("sends nothing for a pair that shares only tests and generated files", async () => {
@@ -1582,7 +1589,7 @@ describe("prlessBranches", () => {
 
 describe("failedTimers (#3809)", () => {
   const DAY = 86_400_000
-  type Unit = { at?: string; result?: string; service: string; status?: number }
+  type Unit = { at?: string; result?: string; run?: string; service: string; status?: number }
   const timers = (platform: NodeJS.Platform = "linux") => {
     const { ctx, ops } = setup()
     ctx.platform = platform
@@ -1605,7 +1612,7 @@ describe("failedTimers (#3809)", () => {
           .filter((u) => argv.includes(u.service))
           .map(
             (u) =>
-              `Result=${u.result ?? "success"}\nExecMainStatus=${u.status ?? 0}\nId=${u.service}\nExecMainExitTimestamp=${u.at ?? ""}\n`,
+              `Result=${u.result ?? "success"}\nExecMainStatus=${u.status ?? 0}\nId=${u.service}\nExecMainExitTimestamp=${u.at ?? ""}\nInvocationID=${u.run ?? "a1"}\n`,
           )
           .join("\n")
       return { code: 0, err: "", out }
@@ -1629,13 +1636,26 @@ describe("failedTimers (#3809)", () => {
   const line =
     "dispatcher: User timer unit nightly.service failed: result exit-code, exit status 3, at Tue 2026-10-20 11:50:00 UTC."
 
-  test("tells the dispatcher a failed run once, and a failure the next day again", async () => {
+  test("tells the dispatcher a failed run once, however long it stands", async () => {
+    const { sweep } = timers()
+    expect((await sweep(NOW, [failed])).told).toEqual([line])
+    expect((await sweep(NOW + DAY, [failed])).told).toEqual([])
+    expect((await sweep(NOW + 7 * DAY, [failed])).told).toEqual([])
+  })
+
+  test("tells a newer failed run a day after the last line, not before", async () => {
     const { sweep } = timers()
     expect((await sweep(NOW, [failed])).told).toEqual([line])
     expect((await sweep(NOW + 300_000, [failed])).told).toEqual([])
     expect((await sweep(NOW + 600_000, [{ service: "nightly.service" }])).told).toEqual([])
-    expect((await sweep(NOW + 900_000, [failed])).told).toEqual([])
-    expect((await sweep(NOW + DAY, [failed])).told).toEqual([line])
+    const newer = { ...failed, run: "b2" }
+    expect((await sweep(NOW + 900_000, [newer])).told).toEqual([])
+    expect((await sweep(NOW + DAY, [newer])).told).toEqual([line])
+  })
+
+  test("says nothing of a run an ExecCondition skipped", async () => {
+    const { sweep } = timers()
+    expect((await sweep(NOW, [{ ...failed, result: "exec-condition" }])).told).toEqual([])
   })
 
   test("says nothing of a unit that succeeds", async () => {
@@ -1659,11 +1679,13 @@ describe("failedTimers (#3809)", () => {
   })
 
   test.each([
-    ["Failed to connect to bus: No medium found", []],
-    ["Access denied", ["timers-unreadable (exit 1: Access denied)"]],
-  ])("reads a failed list saying %s as %j", async (err, found) => {
+    [1, "Failed to connect to bus: No medium found", []],
+    [1, "Failed to connect to user scope bus via local transport: No medium found", []],
+    [127, 'Executable not found in $PATH: "systemctl"', []],
+    [1, "Access denied", ["timers-unreadable (exit 1: Access denied)"]],
+  ])("reads a list failing %i with %s as %j", async (code, err, found) => {
     const { ctx } = timers()
-    ctx.run = async () => ({ code: 1, err, out: "" })
+    ctx.run = async () => ({ code, err, out: "" })
     expect(await failedTimers(ctx)).toEqual(found)
   })
 })

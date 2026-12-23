@@ -413,12 +413,12 @@ export async function chaseStale(ctx: Context, live: Map<string, string>): Promi
   return out
 }
 
-// Each user timer's service whose last run failed, on Linux alone: one line to the dispatcher a unit a day, by the time in timer-told.json. A unit jobs.json holds is left to opsDown, and a machine with no user bus has none to read.
+// Each user timer's service whose last run failed, on Linux alone: one line to the dispatcher a failed run, at most one a unit a day, by the run and time in timer-told.json. A unit jobs.json holds is left to opsDown, and a machine with no systemctl or user bus has none to read.
 export async function failedTimers(ctx: Context): Promise<string[]> {
   if (ctx.platform !== "linux") return []
   const read = (...args: string[]) => ctx.run(userSystemctl(args), { timeoutMs: 60_000 })
   const list = await read("list-timers", "--all", "--output=json")
-  if (list.err.includes("Failed to connect to bus")) return []
+  if (list.code === 127 || /Failed to connect to .*\bbus\b/.test(list.err)) return []
   let services: string[]
   try {
     if (list.code) throw new Error("failed")
@@ -433,20 +433,24 @@ export async function failedTimers(ctx: Context): Promise<string[]> {
   const shown = await read(
     "show",
     "--timestamp=utc",
-    "--property=Id,Result,ExecMainStatus,ExecMainExitTimestamp",
+    "--property=Id,Result,ExecMainStatus,ExecMainExitTimestamp,InvocationID",
     ...units,
   )
   if (shown.code) return [`timers-unreadable (${readCause(shown)})`]
   const path = join(here(ctx), "timer-told.json")
   const now = seconds(ctx)
-  const told = numbers(await readJson(path, {}))
-  const keep = Object.fromEntries(Object.entries(told).filter(([, at]) => now - at < 86_400))
+  const told = (await readJson<Record<string, { at: number; run: string }>>(path, {})) ?? {}
+  const keep = Object.fromEntries(Object.entries(told).filter(([id]) => units.includes(id)))
   for (const block of shown.out.split("\n\n")) {
     const unit = Object.fromEntries(
       block.split("\n").map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]),
     )
-    if (!unit.Id || !unit.Result || unit.Result === "success" || keep[unit.Id]) continue
-    keep[unit.Id] = now
+    // exec-condition is a run the unit chose to skip, which systemd does not mark failed
+    if (!unit.Id || !unit.Result || ["exec-condition", "success"].includes(unit.Result)) continue
+    const run = unit.InvocationID || (unit.ExecMainExitTimestamp ?? "")
+    const last = keep[unit.Id]
+    if (last && (last.run === run || now - last.at < 86_400)) continue
+    keep[unit.Id] = { at: now, run }
     const text = `User timer unit ${unit.Id} failed: result ${unit.Result}, exit status ${unit.ExecMainStatus}, at ${unit.ExecMainExitTimestamp || "a time systemd does not give"}.`
     await ctx.run(notifyArgv(ctx, text), {
       env: { ...process.env, NOTIFY_TO: "dispatcher" },
@@ -475,8 +479,9 @@ async function sharedFiles(ctx: Context, prs: { files: string[]; number: number 
       const before = told[pair] ?? []
       keep[pair] = [...new Set([...before, ...both])]
       if (both.every((f) => before.includes(f))) continue
+      const named = both.toSorted((x, y) => Number(before.includes(x)) - Number(before.includes(y)))
       const more = both.length > 4 ? ` and ${both.length - 4} more` : ""
-      const text = `PRs #${a.number} and #${b.number} both edit ${both.slice(0, 4).join(", ")}${more}: merge one first or fold them into one lane (DISPATCH.md).`
+      const text = `PRs #${a.number} and #${b.number} both edit ${named.slice(0, 4).join(", ")}${more}: merge one first or fold them into one lane (DISPATCH.md).`
       await ctx.run(notifyArgv(ctx, text), {
         env: { ...process.env, NOTIFY_TO: "builder" },
         timeoutMs: 60_000,
