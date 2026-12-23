@@ -261,6 +261,10 @@ describe.skipIf(!dockerUp())("an answer from WhatsApp, on the inbox store", () =
   })
 
   test.each([
+    [
+      "an accept",
+      { key: "tea", kind: "doc", rev: "3f9a2c1d", scope: "factory", type: "accept", why: "old" },
+    ],
     ["a delete", { type: "delete", what: "/tmp/made-up", why: "old" }],
     ["a budget", { amount: "$5", type: "budget", why: "a run" }],
     ["a schema", { shape: "a table", type: "schema" }],

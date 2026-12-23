@@ -62,6 +62,7 @@ describe("which cards go to WhatsApp", () => {
 
   // door 2: an allowlist, so every other kind stays in the Inbox whatever its words
   test.each([
+    ["an accept decision", { preview: { scope: "factory", type: "accept", why: "scored 5" } }],
     ["a delete decision", { preview: { type: "delete", what: "/tmp/x", why: "old" } }],
     ["a secret ask", { preview: { key: "FAKE_KEY", type: "secret" } }],
     ["a reveal card", { preview: { type: "reveal", why: "to read it" } }],
