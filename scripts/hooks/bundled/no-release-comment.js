@@ -4467,16 +4467,81 @@ var PR_BODY = spec(["-b", "--body"], ["-F", "--body-file"], [
   "-T",
   "-t"
 ]);
-var PR_BODIES = new Set(["pr create", "pr edit", "pr new"]);
-var PULL_PATH = /^pulls(?:\/\d+)?\/?$/;
+var PR_BODIES = new Set(["pr create", "pr edit", "pr new", "pr revert"]);
+var NUMBER = `(?:\\d+|[${UNKNOWN}${READ}]+)`;
+var PULL_PATH = new RegExp(`^pulls(?:/${NUMBER})?/?$`);
+var PR_MUTATION = /\b(?:createPullRequest|revertPullRequest|updatePullRequest)\b/;
 var PR_URL = /^https?:\/\/[^/]+\/[^/]+\/[^/]+\/(?:issues|pull)\/\d+/i;
 var API_URL = /api\.github\.com\/repos\/([^/\s]+)\/([^/\s]+)\/([^\s?#]+)/i;
 var COMMENT_PATH = /(?:^|\/)(?:comments|replies|reviews)(?:\/|$)/;
 var COMMENT_MUTATION = /\b(?:addComment|addPullRequestReview(?:Comment|Thread|ThreadReply)?|submitPullRequestReview|updateIssueComment|updatePullRequestReview(?:Comment)?)\b/;
 var MCP_COMMENT = /^mcp__.+__(?:add_comment_to_pending_review|add_issue_comment|add_reply_to_pull_request_comment|pull_request_review_write|update_issue_comment)$/;
+var READS = ["DELETE", "GET", "HEAD"];
 var BODY_KEY = /body/i;
 var GH = /\bgh\b|github/i;
-var MAYBE_COMMENT = /\b(?:api|close|comment|create|edit|new|reopen|review)/i;
+var NODE_ONLY = "a repository named only by a GraphQL node id";
+var GRAPHQL_BODY = /\bbody ?: ?(?:\$ ?(\w+)|"""((?:\\"""|[\s\S])*?)"""|("(?:\\.|[^"\\])*"))/g;
+var GRAPHQL_INPUT = /\binput ?: ?\$ ?(\w+)/g;
+var GRAPHQL_IGNORED = /("""(?:\\"""|[\s\S])*?"""|"(?:\\.|[^"\\])*")|(?:#.*|[\s,\uFEFF])+/g;
+async function prMutationBodies(fields, inputs, env) {
+  const documents = [];
+  const variables = new Map;
+  for (const f of fields) {
+    if (f.key === "query")
+      documents.push((await resolveText(f.text, env)).value);
+    else
+      variables.set(f.key, f.text);
+  }
+  for (const input of inputs) {
+    const text = await resolveText(input, env);
+    let parsed;
+    try {
+      parsed = JSON.parse(text.value);
+    } catch {
+      parsed = undefined;
+    }
+    if (parsed && typeof parsed === "object") {
+      if (typeof parsed.query === "string")
+        documents.push(parsed.query);
+      for (const [k, v] of Object.entries(parsed.variables ?? {}))
+        variables.set(k, { value: typeof v === "string" ? v : JSON.stringify(v) });
+    } else
+      documents.push(text.value);
+  }
+  const found = documents.filter((d) => PR_MUTATION.test(d.replace(GRAPHQL_IGNORED, (_, text) => text ? '""' : " ")));
+  if (found.length === 0)
+    return;
+  const bodies = [];
+  const named = (name) => variables.get(name) ?? unknown(`the GraphQL variable ${name}`);
+  for (const raw of found) {
+    const document = raw.replace(GRAPHQL_IGNORED, (_, text) => text ?? " ");
+    for (const m of document.matchAll(GRAPHQL_BODY)) {
+      if (m[1])
+        bodies.push(named(m[1]));
+      else if (m[2] !== undefined)
+        bodies.push({ value: m[2].trimStart() });
+      else
+        bodies.push(jsonText(m[3]));
+    }
+    for (const m of document.matchAll(GRAPHQL_INPUT)) {
+      const name = m[1] ?? "";
+      const nested = [...variables].filter(([key]) => key.startsWith(`${name}[`));
+      if (nested.length === 0)
+        bodies.push(await bodyOf2(named(name), env));
+      else
+        bodies.push(...nested.filter(([key]) => BODY_KEY.test(key)).map(([, text]) => text));
+    }
+  }
+  return bodies;
+}
+var jsonText = (literal) => {
+  try {
+    return { value: JSON.parse(literal ?? '""') };
+  } catch {
+    return unknown("an inline GraphQL body");
+  }
+};
+var MAYBE_COMMENT = /\b(?:api|close|comment|create|edit|new|reopen|revert|review)/i;
 var COMMENT_CALL = /(?:\b|_)(?:close|comment|reopen|review)(?:\b|_)|\bapi\b[\s\S]*(?:comments|graphql|replies|reviews)/i;
 var comment = async (cmd, { args, first, local, name, xargs }, env) => {
   if (name === "gh")
@@ -4542,22 +4607,28 @@ function altText(value) {
 }
 async function api(args, cmd, env, local, xargs) {
   const request = await ghApi(args, cmd, env, xargs);
-  if (!request || ["DELETE", "GET", "HEAD"].includes(request.method))
+  if (!request || READS.includes(request.method))
     return;
   const { endpoint, fields, inputs } = request;
   if (endpoint.value === "graphql") {
     const documents = [...fields.filter((f) => f.key === "query").map((f) => f.text), ...inputs];
     const resolved = await Promise.all(documents.map((d) => resolveText(d, env)));
+    const mutation = await prMutationBodies(fields, inputs, env);
+    if (mutation) {
+      const found = await order("gh api graphql", { guarded: true, label: NODE_ONLY }, mutation, env);
+      if (found)
+        return found;
+    }
     if (!resolved.some((d) => d.unknown || COMMENT_MUTATION.test(d.value)))
       return;
-    return judge("gh api graphql", { guarded: true, label: "a repository named only by a GraphQL node id" }, [...fields.map((f) => f.text), ...inputs], env, INLINE_QUERY);
+    return judge("gh api graphql", { guarded: true, label: NODE_ONLY }, [...fields.map((f) => f.text), ...inputs], env, INLINE_QUERY);
   }
   const path = endpoint.value.replace(/^https?:\/\/[^/]+/i, "").replace(/^\/+/, "").replace(/^api\/v3\//, "").split("?")[0];
   const match = /^repos\/([^/]+)\/([^/]+)\/(.+)$/.exec(path);
   const rest = match?.[3] ?? /^repositories\/[^/]+\/(.+)$/.exec(path)?.[1];
   const open = marked(path) || fromXargs(endpoint, xargs);
-  const pull = rest !== undefined && PULL_PATH.test(rest);
-  if (rest !== undefined ? !COMMENT_PATH.test(rest) && !pull && !open : !open)
+  const sets = rest !== undefined && PULL_PATH.test(rest);
+  if (rest !== undefined ? !COMMENT_PATH.test(rest) && !sets && !open : !open)
     return;
   let candidates = [undefined];
   if (match?.[1] === "{owner}")
@@ -4569,7 +4640,12 @@ async function api(args, cmd, env, local, xargs) {
     ...fields.filter((f) => marked(f.key) || BODY_KEY.test(f.key)).map((f) => f.text),
     ...await Promise.all(inputs.map((i) => bodyOf2(i, env)))
   ];
-  return (pull ? order : judge)(`gh api ${path.replaceAll(UNKNOWN, "*").replaceAll(READ, "*")}`, decide(candidates), bodies, env);
+  const what = `gh api ${path.replaceAll(UNKNOWN, "*").replaceAll(READ, "*")}`;
+  const target = decide(candidates);
+  const word = !sets || marked(rest ?? "") ? await judge(what, target, bodies, env) : undefined;
+  if (word || !sets)
+    return word;
+  return order(what, target, bodies, env);
 }
 async function bodyOf2(payload, env) {
   const text = await resolveText(payload, env);
@@ -4600,13 +4676,16 @@ async function bodyOf2(payload, env) {
 async function curl(args, cmd, env) {
   const { flags, positionals } = parseFlags(args, CURL_TAKES);
   const url = curlUrls(flags, positionals).map((u) => API_URL.exec(u.value)).find((m) => m !== null);
-  if (!url || !COMMENT_PATH.test(url[3]))
+  const method = flags.findLast((f) => f.name === "-X" || f.name === "--request")?.value;
+  const read = flags.some((f) => f.name === "-G" || f.name === "--get") || READS.includes(method?.value.toUpperCase() ?? "");
+  const sets = url !== undefined && !read && PULL_PATH.test(url[3]);
+  if (!url || !(COMMENT_PATH.test(url[3]) || sets))
     return;
   const data = await curlData(flags, cmd, env);
   if (data.length === 0)
     return;
   const owner = marked(url[1]) ? undefined : { owner: url[1], repo: url[2] };
-  return judge(`curl to api.github.com/repos/${url[1]}/${url[2]}`, decide([owner]), await Promise.all(data.map((d) => bodyOf2(d, env))), env);
+  return (sets ? order : judge)(`curl to api.github.com/repos/${url[1]}/${url[2]}`, decide([owner]), await Promise.all(data.map((d) => bodyOf2(d, env))), env);
 }
 function decide(candidates) {
   if (candidates.length === 0)

@@ -803,6 +803,33 @@ describe("guards", () => {
 })
 
 describe("endMerged: right after a merge", () => {
+  // issue 4345: the merge's own end reads the row's branch as the sweep does
+  test("keeps a live worker on another, unmerged branch, and ends it once that branch is not", async () => {
+    const run = async (unmerged: boolean) => {
+      const { closed, deps } = fakes()
+      await endMerged(
+        URL,
+        "daaac8e0000",
+        input({
+          branchUnmerged: async () => unmerged,
+          roster: {
+            "yrpygg-worker": {
+              branch: "pg-2100-next",
+              kind: "worker",
+              name: "yrpygg-worker",
+              pr: URL,
+            },
+          },
+          sessions: { "yrpygg-worker": live("yrpygg-worker") },
+        }),
+        deps,
+      )
+      return closed
+    }
+    expect(await run(true)).toEqual([])
+    expect(await run(false)).toEqual(["yrpygg-worker"])
+  })
+
   test("ends the PR's worker, reviewer and tester, each row with the merged sha", async () => {
     const { closed, deps, reported } = fakes()
     const lines = await endMerged(
@@ -1654,7 +1681,7 @@ describe("cleanWorktree: each worktree a closed session used, removed with its c
       held: (path, pr) => cleanupHeld(path, pr, rm),
     })
     expect(await cleanWorktree(wt, "r ended", deps)).toBe(
-      `kept ${wt}: ${wt} is held by def456-reviewer, which the roster lists as working`,
+      `kept ${wt}: ${wt} is held by def456-reviewer, which the roster lists as working, by its PR https://github.com/o/r/pull/2435`,
     )
     expect(calls).toEqual([])
     expect(existsSync(wt)).toBe(true)

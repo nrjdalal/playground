@@ -10376,6 +10376,12 @@ var CARVE_OUTS = {
     files: 1,
     folder: "previews",
     name: /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}\.(?:html|pdf|txt)$/
+  },
+  "wa-media": {
+    bytes: LIMITS.bytes,
+    files: 1,
+    folder: "wa/media",
+    name: /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-[0-9a-f]{8}\.[a-z0-9]{1,8}(?:\.wav)?$/
   }
 };
 
@@ -10737,6 +10743,7 @@ var modelSettings = defineSettings({
       "claude-opus-5-5",
       "claude-fable-5-2",
       "claude-fable-5-1",
+      "claude-sonnet-5-6",
       "claude-sonnet-5-5",
       "claude-haiku-5-5"
     ],
@@ -10950,7 +10957,7 @@ var ruleSettings = defineSettings({
   },
   "context.window": {
     default: 400000,
-    description: "The context window, in tokens, every session compacts itself in.",
+    description: "The context window, in tokens, a session compacts itself in by default; a start with --autocompact gives it its own.",
     schema: number2().int().positive()
   },
   "github.pollMinutes": {
@@ -12003,14 +12010,22 @@ function judgeCurl(args, factory) {
   const call = unread ? "curl call, whose method it cannot read," : `curl ${method} call`;
   const globs = !has("-g", "--globoff");
   for (const url of curlUrls(flags, positionals)) {
-    const host = /^(?:https?:\/\/)?(?:[^/@]*@)?api\.github\.com\.?(?::\d+)?(\/.*)?$/i.exec(url.value);
+    const host = /^(?:https?:\/\/)?(?:[^/@]*@)?api\.github\.com\.?(?::\d+)?(.*)$/i.exec(url.value);
     if (!host)
       continue;
     const raw = host[1] ?? "";
+    const rest = /^[^/?#]*/.exec(raw)[0];
+    if (rest && !marked(rest))
+      continue;
     const glob = globs && /[{}[\]]/.test(raw);
     if (marked(raw) || glob)
-      return `no-protected-push hook refuses this ${call}: its path on GitHub's API ${glob ? "holds a glob curl expands" : "is built at run time"}, so it may write a repository other than the factory's through the contents or git-data API, whose commits GitHub writes under the token account's email and signs with no key of the owner's. ${CONTENTS_FIX}`;
-    const m = REPO_PATH.exec(routed(apiPath(raw)).path);
+      return `no-protected-push hook refuses this ${call}: its path ${glob ? "on GitHub's API holds a glob curl expands" : "or port on GitHub's API is built at run time"}, so it may write a repository other than the factory's through the contents or git-data API, whose commits GitHub writes under the token account's email and signs with no key of the owner's. ${CONTENTS_FIX}`;
+    const { path } = routed(apiPath(raw));
+    const byId = /^repositories\/[^/]+(?:\/(.*))?$/i.exec(path);
+    const idApi = byId && unsignedApi(byId[1] ?? "", method);
+    if (idApi)
+      return `no-protected-push hook refuses this ${call}: repositories/<id>/ names a repository by its id, which the hook cannot place, and ${unsignedWhy(idApi, "one other than the factory's", true)}`;
+    const m = REPO_PATH.exec(path);
     if (!m || named({ owner: m[1], repo: m[2] }, factory))
       continue;
     const api = unsignedApi(m[3] ?? "", method);

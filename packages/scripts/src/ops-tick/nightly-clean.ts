@@ -6,7 +6,9 @@ import { basename, dirname, join, resolve } from "node:path"
 import { configDirOf } from "@packages/env/data-dir"
 import {
   archiveUnlanded,
+  bareWorktree,
   bundleToTrash,
+  movesLeft,
   quarantine,
   removeStale,
   type Roots,
@@ -21,6 +23,7 @@ import {
   cleanWorktree,
 } from "../../../../scripts/ops/optimizer/auto_end"
 import STATUSES from "../../../../scripts/roster-statuses.json"
+import { mediaDir } from "../ops-wa/folders"
 import { reapersOf } from "../orphan-reapers"
 import { REHEARSAL_PREFIX } from "../ship/rehearsal"
 import { machineRoots } from "../trash"
@@ -30,11 +33,13 @@ import type { Context } from "./tick"
 import { aged, linesOf, livePlaces, type Machine, unusedEverywhere } from "./unused"
 import { APPROVALS, approvalsOf, cardNight, type CardState, type Kept } from "./unused-card"
 
-// ops-tick's nightly-clean beat: what no merge's cleanup reaches, in order: stale worktrees (trashed, each restorable), the orphans of factory scripts whose worktree is gone and of test runs whose sandbox is gone (ended by their own pid, orphans.ts), every other repo's stale worktrees (git worktree remove, its branch kept, a tree with no PR once its commits no remote holds are archived), the scratch and scratchpad folders and loose scratch files of sessions that are gone or closed over 7 days ago (trashed, each restorable), branches (each not useful kept in a git bundle in the trash first, each other unmerged head archived as a tag first), worktree containers and Docker's dangling images and build cache, the turbo cache over 2 days old, each invitee rehearsal's marked folder over a day old (ship:rehearsal's backstop for a rehearsal that died before its clear), then each machine's unused space, listed (unused.ts) and removed only as an approval from Ops or a dispatcher on that night's list names it, the list sent to ops as one outbox line and never to the owner's Inbox (unused-card.ts); then one log line with the free disk before and after and each machine's unused total, which the System page also shows, and one outbox line to ops naming each keep first, then each removal and each machine's unused items. The list is its one decision: each container or volume no rule removes is kept and named as kept.
+// ops-tick's nightly-clean beat: what no merge's cleanup reaches, in order: stale worktrees (trashed, each restorable), the orphans of factory scripts whose worktree is gone and of test runs whose sandbox is gone (ended by their own pid, orphans.ts), every other repo's stale worktrees (git worktree remove, its branch kept, a tree with no PR once its commits no remote holds are archived), the scratch and scratchpad folders and loose scratch files of sessions that are gone or closed over 7 days ago (trashed, each restorable), the files ops-wa kept over 7 days ago (trashed, each restorable), branches (each not useful kept in a git bundle in the trash first, each other unmerged head archived as a tag first), worktree containers and Docker's dangling images and build cache, the turbo cache over 2 days old, each invitee rehearsal's marked folder over a day old (ship:rehearsal's backstop for a rehearsal that died before its clear), then each machine's unused space, listed (unused.ts) and removed only as an approval from Ops or a dispatcher on that night's list names it, the list sent to ops as one outbox line and never to the owner's Inbox (unused-card.ts); then one log line with the free disk before and after and each machine's unused total, which the System page also shows, and one outbox line to ops naming each keep first, then each removal and each machine's unused items. The list is its one decision: each container or volume no rule removes is kept and named as kept.
 
 const GB = 1024 ** 3
 // How long an ended row keeps its scratch/ and scratchpad/ folders after its newest closes/<name> record, whatever its endReason, since a resume can bring it back.
 const CLOSE_KEEP_MS = 7 * 86_400_000
+// How long a file the owner sent over WhatsApp stays in <data>/wa/media before it goes to the trash, which keeps it up to 7 days more.
+const MEDIA_KEEP_MS = 7 * 86_400_000
 const TURBO_CACHE = join(homedir(), ".cache", "turbo", "playground")
 
 export type Pr = { headRefOid: string; state: "CLOSED" | "MERGED" | "OPEN"; url: string }
@@ -115,6 +120,16 @@ export const foreignWorktrees = (main: string): string[] => {
     return at && !own.some((o) => at.startsWith(`${o}/`)) ? [{ linked: true, path }] : []
   })
   return [...found.filter((f) => f.linked), ...found.filter((f) => !f.linked)].map((f) => f.path)
+}
+
+// The half-removed checker clones directly in <main>/.claude/worktrees: each review-* or test-* folder with no .git of its own (bareWorktree), which git run in it answers for the main checkout.
+export const bareClones = (main: string): string[] => {
+  const dir = join(main, ".claude", "worktrees")
+  if (!existsSync(dir)) return []
+  return readdirSync(dir)
+    .filter((name) => /^(?:review|test)-/.test(name))
+    .map((name) => join(dir, name))
+    .filter((path) => bareWorktree(path, main))
 }
 
 // Pure: the PR number a review-<n>, test-<n> or test-<n>-before clone's folder names, else undefined.
@@ -527,8 +542,9 @@ export const nightlyClean =
           kept.push(`worktree ${w.path} kept: its trash move failed`)
         }
       }
-      // Other repos' checkouts in Playground's own .claude/worktrees, which git worktree list never names: one a live roster row's text names, one on no branch, on its repo's default branch or with no origin, or one with no PR, an open PR, PRs gh could not read or a HEAD not at or behind its PR's head (merge-base exits 1 past it, 128 when the PR's head is not in the checkout) stays, named, and every one stays while the roster cannot be read; the rest go through plain playground rm --worktree, never --discard, so rm's own holds (a clone its linked worktrees use, work not landed, a dirty tree) keep each, named.
-      const foreign = foreignWorktrees(main)
+      // Other repos' checkouts in Playground's own .claude/worktrees, which git worktree list never names: one a live roster row's text names, one on no branch, on its repo's default branch or with no origin, or one with no PR, an open PR, PRs gh could not read or a HEAD not at or behind its PR's head (merge-base exits 1 past it, 128 when the PR's head is not in the checkout) stays, named, and every one stays while the roster cannot be read; the rest go through plain playground rm --worktree, never --discard, so rm's own holds (a clone its linked worktrees use, work not landed, a dirty tree) keep each, named. A half-removed checker clone (bareClones) holds no git to read, so a live roster row's text and rm's holds alone keep it.
+      const bare = new Set(bareClones(main))
+      const foreign = [...foreignWorktrees(main), ...bare]
       const roster = foreign.length
         ? await readRoster(data, (row) => row?.status !== "ended")
         : null
@@ -541,7 +557,7 @@ export const nightlyClean =
       for (const path of foreign) {
         if (roster === null) keep.set(path, "the roster could not be read")
         else if (roster.texts.some((t) => t.includes(path))) keep.set(path, "the roster names it")
-        if (keep.has(path)) continue
+        if (keep.has(path) || bare.has(path)) continue
         const branch = await read(path, ["symbolic-ref", "--quiet", "--short", "HEAD"])
         const origin = await read(path, ["remote", "get-url", "origin"])
         const trunk = await read(path, [
@@ -787,6 +803,47 @@ export const nightlyClean =
       return read
         ? `trashed ${gone}, kept ${recent} closed under 7 days ago`
         : "none: the data folder holds no folder of theirs"
+    })
+    // Each plain file ops-wa kept over 7 days ago goes to the trash through safe-delete's wa-media carve-out, which takes only the names ops-wa writes; a link and a folder stay unread, and each other old file stays, named. safe-delete takes 3 moves a minute, so the step waits a minute for room, 10 minutes in all, and leaves the rest for the next night.
+    await step("WhatsApp files", async () => {
+      const dir = mediaDir(data)
+      const session = "nightly-clean-whatsapp"
+      const roots = deps.trashRoots()
+      const now = () => new Date(deps.now())
+      const old: string[] = []
+      for (const name of (await readdir(dir).catch(() => [])).toSorted()) {
+        const file = await lstat(join(dir, name)).catch(() => null)
+        if (file?.isFile() && ctx.now.getTime() - file.mtimeMs > MEDIA_KEEP_MS)
+          old.push(join(dir, name))
+      }
+      let trashed = 0
+      let waited = 0
+      for (const [i, path] of old.entries()) {
+        while (movesLeft(roots.trash, session, now()) === 0 && waited < CAP_WAIT_BOUND_MS) {
+          await deps.sleep(CAP_WAIT_MS)
+          waited += CAP_WAIT_MS
+        }
+        if (movesLeft(roots.trash, session, now()) === 0)
+          return `moved ${trashed} over 7 days old to the trash, left ${old.length - i} for the next night`
+        const moved = quarantine(
+          path,
+          {
+            carveOut: "wa-media",
+            reason: "nightly-clean: a WhatsApp file kept over 7 days",
+            session,
+          },
+          roots,
+          { now: now() },
+        )
+        if ("refused" in moved) kept.push(`WhatsApp file ${path} kept: ${moved.refused}`)
+        else {
+          trashed++
+          removed.push(
+            `WhatsApp file ${path} as trash ${moved.id} (playground rm --restore ${moved.id})`,
+          )
+        }
+      }
+      return `moved ${trashed} over 7 days old to the trash`
     })
     await step("branches", async () => {
       if (!prs) return "GitHub unreadable, none read"

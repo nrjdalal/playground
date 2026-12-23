@@ -80,7 +80,8 @@ Sessions run in bypass-permissions mode, yet some commands still prompt (`rm`, a
    each linked worktree of the clone first, since `--worktree` refuses a clone whose `git worktree list` still names one;
    under the data folder (`~/.playground`, or an absolute `PLAYGROUND_DATA_DIR`) only the caller's own `scratch/<name>/` and `scratchpad/<name>/`, its own loose file in `scratch/` (below),
    its own settings files, each a regular file named as safe-delete's `SESSION_SETTINGS` lists spawn.sh's per-session builds (`factory-settings-400k-memory-<name>.json` and the closed sandbox's `factory-settings-sandbox-closed-400k-<name>.json`, under any backend, `manager-` or sandbox tag and window),
-   a note directly in its own memory folder but `MEMORY.md` (a regular file), an ended session's whole `scratchpad/<folder>/` or `scratch/<folder>/` and a retired data folder whole (safe-delete's `RETIRED` list, `ci` today) clear,
+   a note directly in its own memory folder but `MEMORY.md` (a regular file), an ended session's whole `scratchpad/<folder>/` or `scratch/<folder>/`, a retired data folder whole (safe-delete's `RETIRED` list, `ci` today)
+   and, for the Ops lead's session alone, a one-off folder in `ops/` whole (safe-delete's `OPS_FOLDERS` list, `searxng` today) clear,
    through a plain `playground rm <path>`, and every other path there stays refused;
    the ended folder, a retired data folder, a folder inside the caller's own `scratchpad/<name>/` (a ship rehearsal's two clones) and the caller's own temp folder (`/tmp/playground-<name>.*`) or a path inside it skip the 5,000-file tripwire and keep the 2 GB cap.
    A guarded org's clone goes where `scripts/briefs/new-reviewer.md` puts it, in the org's folder (code-review-loop says why).
@@ -276,9 +277,12 @@ It reads its stuck alerts first (ops-stuck-alert.jsonl, where a session's own ho
 
 ```bash
 playground alerts-wait <your name>
+playground alerts-wait <your name> --quiet '<pattern>'
 ```
 
 Its line leads with its queue's `[ops-<job>]` tag, as the relay's copy does.
+A manager that wants fewer wake-ups adds `--quiet <pattern>` and writes no loop of its own: a matching line goes to the batch log in the data folder and the wait goes on, and a line the code's must-wake list names (a message or an Inbox answer from the owner, a due or late ship, a stuck or failed session, a memory brake held past its limit, a peer or job down) always returns,
+since `--quiet` refuses a pattern that matches one.
 Run it with Bash `run_in_background`; when it exits it has printed one line: start it again at once, then act on the line, a stuck session's alert, a job's line such as a heads-up, or a late sweep's, whose line Ops answers by running its sweep or resuming the relay, and the dispatcher by resolving the stop, posting to the owner's Inbox only if it cannot.
 A waiter started after time down skips the alerts queued over 5 minutes before it began and names how many, since the relay sends each, a line copied from the other machine counted from its `relayedAt`, its arrival, so one sent while the link was down still prints;
 while none runs, each alert also goes to Ops to send on, which is fast only while Ops' own waiter runs, so each line to Ops names Ops' restart while it does not.
@@ -320,9 +324,11 @@ Done when the session's state record reads `working` with `at` after the resume,
 A worker on another machine ends by its lead's `spawn.sh close <name>` here once it reports its merge ([SPAWN.md](SPAWN.md#a-worker-on-a-peer)).
 A finished worker, reviewer or tester ends automatically (`scripts/ops/optimizer/auto_end.ts`), so a lead ends one by hand only on a `Not ended` line, and reassigns or ends a worker on a `Kept` line:
 
-- `pr:merge` and the train's land end the merged PR's sessions by their roster `pr`, right after the merge; a worker `assign` gave a next task holds no `pr` of it, a checker whose worker's row names another PR is left to the sweep, which ends it once its own PRs are all merged or closed, and a session with another of its PRs open, its roster `prs` list's among them, stays, as the sweep holds it.
+- `pr:merge` and the train's land end the merged PR's sessions by their roster `pr`, right after the merge; a worker `assign` gave a next task holds no `pr` of it, a worker whose row's `branch` is another, existing branch with no merged PR stays,
+  a checker whose worker's row names another PR is left to the sweep, which ends it once its own PRs are all merged or closed, and a session with another of its PRs open, its roster `prs` list's among them, stays, as the sweep holds it.
 - ops-tick's auto-end beat, every 5 minutes, ends a checker whose own PRs are all merged or closed, whatever its worker holds, or whose worker is gone with no live worker serving one of its open PRs (the rule in full: `scripts/ops/README.md`'s `optimizer/` entry),
-  a worker whose PRs are all merged or closed and whose PR that closed last merged, an issue's URL among them never counting, while one whose last closed unmerged is kept as `worker-pr-closed` and its lead asked to reassign or end it,
+  a worker whose PRs are all merged or closed and whose PR that closed last merged, an issue's URL among them never counting, unless its row's `branch` is another, existing branch with no merged PR,
+  while one whose last closed unmerged is kept as `worker-pr-closed` and its lead asked to reassign or end it,
   as is one whose last merged while the data folder's `ops/capacity.jsonl` holds a worker start spawn.sh refused in the last 15 minutes, for 30 minutes after that merge at most, so the next lane finds it live,
   and a reviewer idle 30+ minutes whose every head carries its verdict.
   A session's PRs are its roster `pr` and `prs` list, its open branch PRs, its worker's, and every PR its own or its worker's transcript links, so one still open keeps it; a checker's merged-or-closed end reads its own alone, never its worker's.
@@ -363,7 +369,7 @@ A finished worker, reviewer or tester ends automatically (`scripts/ops/optimizer
   and a note directly in its own memory folder but `MEMORY.md` (a regular file) are the places `playground rm` clears there for that session alone, and every other path there stays refused,
   another live session's scratch included,
   but the ended session's `scratchpad/<folder>/` or `scratch/<folder>/` below.
-  `playground rm` takes 3 removals a session a minute and refuses a 4th ("refused a 4th removal"), so a cleanup by hand removes one path a call and, past the third, waits about 65 s before the next.
+  `playground rm` takes 3 removals a session a minute and refuses a 4th ("refused a 4th removal"), so a cleanup by hand removes one path a call, each with `--wait`, which sleeps until the next one is allowed (a reviewer in read mode gives no flag, and at most 3 removals a minute).
   A `scratchpad/<folder>/` or `scratch/<folder>/` whose session has ended, a real folder no live roster row names as itself or as `<folder>-<role>`, clears whole through `playground rm <path>`, so Ops clears it on its lead's word as it does a worktree.
   A session saves every download inside one of its own folders, `~/.playground/scratch/<name>/` or `scratchpad/<name>/` beside it; a loose regular file directly in `scratch/` named `<name>-*` or `<name>.*` is also its own, which `playground rm` clears, and every other loose entry there it refuses.
   A `scratch/` folder or loose `<id>-*` file, or a `scratchpad/` folder, left once its session is gone, with no live session, no roster row naming it that has not ended and no ended row naming it closed under 7 days ago, the nightly clean moves to the trash whole, past the 5,000-file tripwire ([LIFECYCLE.md](LIFECYCLE.md)).

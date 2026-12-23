@@ -28,6 +28,8 @@ import {
   modelDownOn,
   opsDirOf,
   primaryDispatcher,
+  REFUSED,
+  refusedAlert,
   RESTART_GRACE_MS,
   restartLine,
   resumeLine,
@@ -658,6 +660,115 @@ describe("a turn that ended on an API error (#1637)", () => {
     })
   })
 
+  // PG-4231: an organisation's refusal (REFUSED) stops every turn until the account changes, so a carry-on line only fails again
+  describe("a session its organisation refused", () => {
+    const at = (n: number) => pass(n).toISOString()
+    const record = (over: Partial<SessionState> = {}): SessionState => ({
+      ...failed("a"),
+      reason: REFUSED,
+      ...over,
+    })
+    const alerts = (over: Partial<SessionState> = {}) => {
+      const text = refusedAlert(named.a, record(over))
+      return [
+        ["m4n7pq-builder", text],
+        [OLD.dispatcher, text],
+      ]
+    }
+    const refusal = () => {
+      const { config, sent, states } = setup([])
+      const write = (over: Partial<SessionState> = {}) =>
+        writeFileSync(join(states, "a.json"), JSON.stringify(record(over)))
+      write()
+      return { config, sent, write }
+    }
+
+    test("gets no carry-on line, and its lead and the dispatcher one alert on the first pass", async () => {
+      const { config, sent } = refusal()
+      expect(await run(config, 1)).toEqual({ result: "ok", resumed: 2 })
+      expect(await run(config, 2)).toEqual({ result: "ok", resumed: 0 })
+      expect(await run(config, 90)).toEqual({ result: "ok", resumed: 0 })
+      expect(await sent()).toEqual(alerts())
+    })
+
+    test("the alert names the refusal and says a carry-on line does not fix it", () => {
+      const text = refusedAlert(named.a, record())
+      expect(text).toStartWith("k3m9px-worker stopped at 2026-10-22T12:10:51Z")
+      expect(text).toContain(REFUSED)
+      expect(text).toContain("a carry-on line does not fix that")
+    })
+
+    test("a new refusal, with the session's turn working between, sends no second alert", async () => {
+      const { config, sent, write } = refusal()
+      await run(config, 1)
+      write({ at: at(2), event: "UserPromptSubmit", reason: undefined, state: "working" })
+      await run(config, 3)
+      write({ at: at(4), event: "PermissionRequest", reason: "permission", state: "stuck" })
+      await run(config, 5)
+      write({ at: at(60) })
+      await run(config, 61)
+      expect(await sent()).toEqual(alerts())
+    })
+
+    test.each([
+      ["a clean turn", { event: "Stop", reason: undefined, state: "idle" }],
+      [
+        "a clean turn whose idle notice replaced its Stop",
+        { event: "Notification", reason: undefined, state: "idle" },
+      ],
+      ["a turn that ended on another error", { reason: "server_error" }],
+      ["a turn that ended at a usage limit", { reason: "rate_limit", state: "usage-limit" }],
+    ] as const)("after %s, a new refusal is told again", async (_, over) => {
+      const { config, sent, write } = refusal()
+      await run(config, 1)
+      write({ ...over, at: at(2) })
+      await run(config, 3)
+      write({ at: at(4) })
+      await run(config, 5)
+      const told = (await sent()).filter(([, text]) => text!.includes(REFUSED))
+      expect(told).toEqual([...alerts(), ...alerts({ at: at(4) })])
+    })
+
+    test("a turn that then fails for another reason gets its carry-on line", async () => {
+      const { config, sent, write } = refusal()
+      await run(config, 1)
+      write({ at: at(2), reason: "server_error" })
+      await run(config, 3)
+      expect(await sent()).toEqual([
+        ...alerts(),
+        ["k3m9px-worker", failedLine("server_error", false)],
+      ])
+    })
+
+    test("a session the account move just resumed is told only once its resume's first prompt had 2 minutes to land", async () => {
+      const { config, sent } = refusal()
+      const moved = (n: number) =>
+        cycle({
+          configDir: config,
+          live: async () => new Map([["a", { name: named.a, startedAt: pass(1).getTime() }]]),
+          now: pass(n),
+        })
+      expect(await moved(1)).toEqual({ result: "ok", resumed: 0 })
+      expect(await moved(2)).toEqual({ result: "ok", resumed: 0 })
+      expect(await moved(3)).toEqual({ result: "ok", resumed: 2 })
+      expect(await sent()).toEqual(alerts())
+    })
+
+    test("a paused session gets no alert until it works again", async () => {
+      const { config, sent } = refusal()
+      const row = (status: string) =>
+        writeFileSync(
+          join(config, "playground", "roster.json"),
+          JSON.stringify({ agents: [{ kind: "worker", name: named.a, status }] }),
+        )
+      row("paused")
+      expect(await run(config, 1)).toEqual({ result: "ok", resumed: 0 })
+      row("working")
+      expect(await run(config, 2)).toEqual({ result: "ok", resumed: 2 })
+      expect((await sent()).map(([, text]) => text)).toEqual(alerts().map(([, text]) => text))
+    })
+  })
+
   test("the line asks the session to redo its step, and the alert names the session, the reason and how long it has stood", () => {
     expect(failedLine("server_error", false)).toBe(
       "Your last turn ended on an API error (server_error). Carry on with your task from where you stopped: redo the step that failed.",
@@ -705,6 +816,23 @@ describe("the dispatcher a line goes to", () => {
     expect(await leadName(ops, "k3m9px-ops")).toBe("m4n7vw-dispatcher")
     expect(await leadName(ops, "m4n7vw-dispatcher")).toBe(OLD.builder)
     expect(await primaryDispatcher(opsWith([]))).toBe(OLD.dispatcher)
+  })
+
+  test.each([
+    ["a live manager its reportsTo names", "m4n7vw-planner", "working", "m4n7vw-planner"],
+    ["the builder once that manager is not live", "m4n7vw-planner", "ended", OLD.builder],
+    ["the builder with no reportsTo", undefined, "working", OLD.builder],
+  ])("a worker's is %s", async (_, reportsTo, status, lead) => {
+    const ops = opsWith([
+      { name: "m4n7vw-planner", status },
+      { name: "k3m9px-worker", reportsTo, status: "working" },
+    ])
+    expect(await leadName(ops, "k3m9px-worker")).toBe(lead)
+  })
+
+  test("a live row with no name is no one's reportsTo", async () => {
+    const ops = opsWith([{ status: "working" }, { name: "k3m9px-worker", status: "working" }])
+    expect(await leadName(ops, "k3m9px-worker")).toBe(OLD.builder)
   })
 })
 

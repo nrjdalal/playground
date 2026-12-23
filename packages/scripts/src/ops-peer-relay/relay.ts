@@ -4,6 +4,7 @@ import { join } from "node:path"
 
 import { orgOf, type Peer } from "@packages/config/org"
 
+import { peerDownLine } from "../must-wake"
 import { beat } from "../ops-tick/tick"
 import { KEY, whyOf } from "../ops-tunnel/tunnel"
 import { PEER_QUEUE, type PeerLine } from "../playground/send"
@@ -367,7 +368,7 @@ export async function keep({
           : null
       if (missing) {
         await say(name, `down: ${missing}`)
-        if (!down) await notify(`${name}: down: ${missing}`).catch(console.error)
+        if (!down) await notify(peerDownLine(name, missing)).catch(console.error)
         down = true
         await wait(maxWaitMs, signal)
         continue
@@ -398,7 +399,7 @@ export async function keep({
         name,
         `down: ${why}; ssh starts again in ${Math.ceil((slow ? maxWaitMs : next) / 1000)}s`,
       )
-      if (!down) await notify(`${name}: down: ${why}; it retries`).catch(console.error)
+      if (!down) await notify(peerDownLine(name, `${why}; it retries`)).catch(console.error)
       down = true
       await wait(slow ? maxWaitMs : next, signal)
       if (!slow) next = Math.min(next * 2, maxWaitMs)

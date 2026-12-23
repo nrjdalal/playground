@@ -56,7 +56,7 @@ A file of any other type, or outside the outbox, is refused, and a text document
 
 Each send prints the ids of the messages it sent, `wa send: sent (id <id>)`, or `(ids <id>, <id>)` for several, and an edit or a delete takes one of those ids alone.
 
-A photo, voice note, video or document from the owner arrives as a path in `<data>/wa/media/`: read a photo or document there with the Read tool, and take a voice note's or video's words from the line itself, or, when the line says it was not transcribed, ask the owner to write it out.
+A photo, voice note, video or document from the owner arrives as a path in `<data>/wa/media/`: read a photo or document there with the Read tool, and take a voice note's or video's words from the line itself, or, when the line says it was not transcribed, ask the owner to write it out; a line that says ops-wa could not save a file names its kind and no path. A file there goes to the trash 7 days after it came.
 A line ending `No reply is needed.` (a delete, or the owner's reaction on a reply) asks no `wa send`.
 
 ## Inbox cards on WhatsApp
@@ -73,9 +73,11 @@ A pin comes off only inside the owner's 24 hours, so one that settles after them
 A card that settles by any route gets one ✅ reaction on its own text; send no line saying it is done.
 The owner's reply naming a card (`1 #i12`) or vote goes to ops-wa alone, never to you: it answers the card through `bun run ask whatsapp`, and its poster reads the answer as any Inbox answer, with `via: "whatsapp"` on it.
 So does a `yes` or `no` quoting a card's text or poll, on a card of one go row and one no-go row; a bare `yes` still reaches you as the owner's words.
+So does a typed `<number> lgtm`, on the one open preview card with a row for that pull request alone (`lgtmRow` in `packages/scripts/src/ops-wa/cards.ts`); one that reaches you approved nothing.
+An answer to a copy of a card that changed since it went records nothing, and ops-wa itself tells the owner so and sends the newest text once ([ADR 0052](../../../../.agents/adr/0052-a-whatsapp-answer-names-the-version-it-read.md)); a ` ```progress ` row that moves is no such change.
 Each open draft, whatever its scope, goes to the owner's own chat once as two messages, a one-line intro naming it, where it goes and how to reply, then its words alone as written, so one long-press copies them; the sender refuses token shapes, and it leaves the waiting line ([ADR 0039](../../../../.agents/adr/0039-an-inbox-draft-reaches-the-owners-whatsapp.md)).
 The owner's reply quoting either message, `send` or the owner's own words, goes to ops-wa alone and posts the draft through `bun run ask whatsapp`, as the Inbox's Send does; a draft with files goes from the Inbox alone, and a draft its poster changed goes again, a reply to its old words posting nothing.
-A number alone or an id alone reaches you only while no card that went out waits on its choices and no setting question of ops-wa's waits (below), so read it as the owner's answer to your own question.
+A number alone or an id alone reaches you only while no card that went out waits on its choices and no setting question of ops-wa's waits (below): read a number as the owner's answer to your own question, and an id (`#i12`) as the owner naming that card, never as a yes to it: reply with what the card asks.
 
 ## The alert number
 
