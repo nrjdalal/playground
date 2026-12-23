@@ -821,7 +821,7 @@ async function drafts(io: Io & Mode, open: Card[], send: NonNullable<Mode["draft
   }
 }
 
-// The cards step of a pass: each open card on the allowlist goes out once, a settled one gets its ✅, and the rest stand as the live status's waiting line, by their titles.
+// The cards step of a pass: each open card on the allowlist goes out once, a settled one gets its ✅, and the rest stand as the live status's waiting line, by their ids and titles.
 async function cards(io: Io & Mode, inbox: Inbox) {
   const now = io.now()
   const state = await readOwn<Cards>(cardsFile(io.dir), {})

@@ -1068,7 +1068,9 @@ describe("Inbox cards on WhatsApp", () => {
       card(13, {}, { scope: "zyx-org" }),
     ])
     expect(h.texts()).toEqual([])
-    expect(await liveStatus(h)).toBe("2 PRs in review\n\n2 in the Inbox: card 12, card 13")
+    expect(await liveStatus(h)).toBe(
+      "2 PRs in review\n\n2 in the Inbox: #i12 card 12, #i13 card 13",
+    )
     expect(await say(h, "1 #i13")).toEqual([notSent(13)])
     expect(h.answers).toEqual([])
   })
@@ -1080,7 +1082,7 @@ describe("Inbox cards on WhatsApp", () => {
       card(14, { answer: { snoozedUntil: "2026-11-12T00:00:00Z" } }, { scope: undefined }),
     ])
     expect(h.texts()).toEqual([])
-    expect(await liveStatus(h)).toBe("2 PRs in review\n\n1 in the Inbox: card 12")
+    expect(await liveStatus(h)).toBe("2 PRs in review\n\n1 in the Inbox: #i12 card 12")
   })
 
   test("no card goes before the owner has written, since ops-wa never starts a chat", async () => {
@@ -1158,7 +1160,7 @@ describe("Inbox cards on WhatsApp", () => {
     expect(h.texts()).toEqual([])
     const status = await liveStatus(h)
     expect(status).toBe(
-      "2 PRs in review\n\n6 in the Inbox: card 20, card 21, card 22, card 23, card 24, +1",
+      "2 PRs in review\n\n6 in the Inbox: #i20 card 20, #i21 card 21, #i22 card 22, #i23 card 23, #i24 card 24, +1",
     )
     expect(status).not.toContain("15550000000")
     for (const ref of [20, 21, 22, 23, 24, 25])
@@ -1196,7 +1198,9 @@ describe("Inbox cards on WhatsApp", () => {
     ]
     const h = await withCards(open)
     expect(h.texts()).toEqual(["card 12\nmerge tonight?"])
-    expect(await liveStatus(h)).toBe("2 PRs in review\n\n2 in the Inbox: card 40, card 41")
+    expect(await liveStatus(h)).toBe(
+      "2 PRs in review\n\n2 in the Inbox: #i40 card 40, #i41 card 41",
+    )
     const status = h.fake.sent.length
     const id = `m${status}`
     open.push(card(42, {}, { scope: undefined }))
@@ -1204,7 +1208,7 @@ describe("Inbox cards on WhatsApp", () => {
     expect(h.fake.sent).toHaveLength(status + 1)
     expect(h.fake.sent.at(-1)!.content).toMatchObject({
       edit: { id },
-      text: "2 PRs in review\n\n3 in the Inbox: card 40, card 41, card 42",
+      text: "2 PRs in review\n\n3 in the Inbox: #i40 card 40, #i41 card 41, #i42 card 42",
     })
     await h.pass()
     expect(h.fake.sent).toHaveLength(status + 1)
@@ -1223,7 +1227,9 @@ describe("Inbox cards on WhatsApp", () => {
     open.push(card(41, {}, { scope: undefined }))
     await h.pass()
     expect(h.fake.sent).toHaveLength(sent)
-    expect(await liveStatus(h, "#12 merged")).toBe("#12 merged\n\n2 in the Inbox: card 40, card 41")
+    expect(await liveStatus(h, "#12 merged")).toBe(
+      "#12 merged\n\n2 in the Inbox: #i40 card 40, #i41 card 41",
+    )
     expect(h.fake.sent).toHaveLength(sent + 1)
   })
 
@@ -1235,14 +1241,14 @@ describe("Inbox cards on WhatsApp", () => {
     await liveStatus(h)
     const first = await sends()
     h.advance(60_000)
-    expect(await liveStatus(h, "#12 merged")).toBe("#12 merged\n\n1 in the Inbox: card 40")
+    expect(await liveStatus(h, "#12 merged")).toBe("#12 merged\n\n1 in the Inbox: #i40 card 40")
     expect(h.fake.sent.at(-1)!.content).toHaveProperty("edit")
     expect(await sends()).toBe(first + 1)
     h.advance(60_000)
     open.push(card(41, {}, { scope: undefined }))
     await h.pass()
     expect(h.fake.sent.at(-1)!.content).toMatchObject({
-      text: "#12 merged\n\n2 in the Inbox: card 40, card 41",
+      text: "#12 merged\n\n2 in the Inbox: #i40 card 40, #i41 card 41",
     })
     expect(await sends()).toBe(first + 1)
   })
@@ -1254,7 +1260,7 @@ describe("Inbox cards on WhatsApp", () => {
     const long = "x".repeat(SEND.partChars - 5)
     expect(await liveStatus(h, long)).toBe(long)
     expect(h.fake.sent).toHaveLength(sent + 1)
-    expect(await liveStatus(h, "#12 merged")).toBe("#12 merged\n\n1 in the Inbox: card 40")
+    expect(await liveStatus(h, "#12 merged")).toBe("#12 merged\n\n1 in the Inbox: #i40 card 40")
   })
 
   test("a waiting edit that fails is tried again on the next pass while the edit window lasts (PG-3888)", async () => {
@@ -1272,7 +1278,7 @@ describe("Inbox cards on WhatsApp", () => {
     await h.pass()
     expect(h.fake.sent).toHaveLength(sent + 1)
     expect(h.fake.sent.at(-1)!.content).toMatchObject({
-      text: "2 PRs in review\n\n2 in the Inbox: card 40, card 41",
+      text: "2 PRs in review\n\n2 in the Inbox: #i40 card 40, #i41 card 41",
     })
     await h.pass()
     expect(h.fake.sent).toHaveLength(sent + 1)
