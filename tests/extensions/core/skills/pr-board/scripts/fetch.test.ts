@@ -1,10 +1,14 @@
 import { expect, test } from "bun:test"
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 
 import {
   codeOf,
   generatedOf,
   rowOf,
 } from "../../../../../../extensions/core/skills/pr-board/scripts/fetch"
+import { scratchEnv } from "../../../../../scratch-env"
 
 const node = (over: Record<string, any> = {}): Record<string, any> => ({
   baseRefName: "canary",
@@ -253,4 +257,49 @@ test("rowOf reads a draft's gates as any PR's, which a manual repo's draft is re
     "me",
   )
   expect(row).toMatchObject({ draft: true, scored: true, tested: true, threads: 0 })
+})
+
+test("a run adds its points to the spend log, and a log it cannot write never fails the board", () => {
+  const dir = mkdtempSync(join(tmpdir(), "pr-board-fetch-"))
+  const bin = join(dir, "bin")
+  mkdirSync(bin)
+  const files = Array.from({ length: 150 }, (_, i) => `src/${i}.ts\\t2`).join("\\n")
+  const pull = node({
+    files: { nodes: [], pageInfo: { hasNextPage: true } },
+    repository: { gitattributes: null, nameWithOwner: "me/app" },
+  })
+  const page = JSON.stringify([
+    { data: { rateLimit: { cost: 3 }, search: { nodes: [pull] }, viewer: { login: "me" } } },
+  ])
+  writeFileSync(join(dir, "page.json"), page)
+  writeFileSync(
+    join(bin, "gh"),
+    `#!/bin/sh\ncase "$2" in graphql) cat '${dir}/page.json' ;; *) printf '${files}\\n' ;; esac\n`,
+  )
+  writeFileSync(join(bin, "playground"), `#!/bin/sh\necho '{"value":[]}'\n`)
+  for (const name of ["gh", "playground"]) chmodSync(join(bin, name), 0o755)
+  const fetch = (data: string) =>
+    Bun.spawnSync(
+      [
+        process.execPath,
+        "--no-env-file",
+        join(import.meta.dir, "../../../../../../extensions/core/skills/pr-board/scripts/fetch.ts"),
+      ],
+      {
+        env: scratchEnv(dir, { PATH: `${bin}:${process.env.PATH}`, PLAYGROUND_DATA_DIR: data }),
+        stderr: "pipe",
+        timeout: 30_000,
+      },
+    )
+  const data = join(dir, "data")
+  const run = fetch(data)
+  expect([run.stderr.toString(), run.exitCode]).toEqual(["", 0])
+  const log = readFileSync(join(data, "ops/log/gh-spend.jsonl"), "utf8")
+  const { at, ...line } = JSON.parse(log)
+  expect(Date.parse(at)).toBeGreaterThan(0)
+  expect(line).toEqual({ caller: "pr-board", core: 2, graphql: 3, login: "me" })
+  const blocked = join(dir, "blocked")
+  mkdirSync(blocked)
+  writeFileSync(join(blocked, "ops"), "a file where the folder goes")
+  expect(fetch(blocked).exitCode).toBe(0)
 })

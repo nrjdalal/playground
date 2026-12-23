@@ -319,6 +319,44 @@ The `tick` beat reads the newest finished `clock-ahead` run on `canary` through 
 
 Tests: `tests/packages/scripts/src/ops-tick/tick.test.ts`'s "a red daily clock-ahead run on canary".
 
+## Who spends the gh account's points
+
+Every session and job reads GitHub as one account, with one hourly limit for GraphQL and one for REST (`core`).
+`ops/log/gh-spend.jsonl` shows who spends them, one JSON line each, and `packages/scripts/src/gh-spend.ts` holds its shape:
+
+- ops-tick's `gh-spend` beat adds GitHub's own count once an hour: `used`, `remaining` and `reset` for both limits, from `gh api rate_limit`, which costs no points.
+  A reading whose `used` and `remaining` cannot both be true is marked `suspect`, since GitHub once answered 0 left with 0 used, which was no drain.
+- ops-sweep, pr:merge and the pr-board skill's `fetch.ts` each add the points of one run under their own name.
+  A GraphQL query asks GitHub for its cost and a REST call counts as 1.
+- `login` names the account, or reads `env token` when `GH_TOKEN` or `GITHUB_TOKEN` is set; nothing of the token is written.
+
+`bun packages/scripts/src/gh-spend.ts [hour]`, the hour in UTC as `2026-12-23T07`, prints that hour's reading, or the newest, with each caller's sum and the rest as `sessions and other callers`.
+GitHub counts from its own window's start, an hour before `reset`, so the sum takes the lines from that start to the reading, and what is spent after the reading shows nowhere.
+
+A sum that reads `at least` is no exact figure: `gh pr view` and its kind show no cost, and a paginated REST read shows no page count, so each counts as 1 point and the rest then reads `at most`.
+A log that cannot be written never stops its caller, and the beat drops the lines over 7 days old.
+
+Tests: `tests/packages/scripts/src/gh-spend.test.ts` and `tests/packages/scripts/src/ops-tick/gh-spend.test.ts`.
+
+## The PR board's beat
+
+ops-tick's `pr-board` beat runs the pr-board skill's `fetch.ts`, then `render.ts --edit`, every 5 minutes while `prBoard.card` names a card, so no session keeps a tick for it.
+Under 50 GraphQL points it waits for GitHub's reset.
+Ops hears of the second failure in a row and of the first run that works again, and `ops/log/pr-board.log` holds one line a run, an unchanged card's and a waiting run's included, so a newest line over 15 minutes old means the beat has stopped.
+
+Tests: `tests/packages/scripts/src/ops-tick/pr-board.test.ts`.
+
+## Installed copies
+
+ops-tick's `copy-keeper` beat keeps each clone `ops/local-builds.json` lists at its remote branch's tip, every 5 minutes, and does nothing with no such file.
+A row holds `repo` (`owner/name`), `branch` and `path`, with `host` when the copy is on another machine, read over ssh, and `browser` when a browser loads it as an extension.
+It only fast-forwards: a copy with work of its own, off its branch or diverged is left as it is, and nothing is installed.
+
+Ops hears when a copy a browser loads has moved, once when a copy has stayed behind for 15 minutes, and when that one is current again.
+`ops/log/copy-keeper.log` holds each move.
+
+Tests: `tests/packages/scripts/src/ops-tick/copy-keeper.test.ts`.
+
 ## The model watch
 
 ops-tick's `model-watch` beat (`packages/scripts/src/ops-tick/model-watch.ts`) starts every 5 minutes and runs once a day, on the first beat after 03:30 UTC, a gate it reads in UTC itself, since the tick's crons read machine wall time.
