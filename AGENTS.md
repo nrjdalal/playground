@@ -115,6 +115,7 @@ The repo is public: write every file in it by the Commits section's people rule,
 - When the owner asks to see a message draft (a chat message or a reply), post it to the Inbox as a `draft`, in to-inbox's shape.
 - When the owner asks to see a file's draft, a tree or a restructure, show it in chat and change no file until told to apply it.
 - Run inscope as `npx -y inscope@0.18.0 <command>`; it is not on `PATH`.
+- `~/.mcp.json` is Playground's shared list of MCP servers, for every Claude account.
 - Format with `bun run format` (oxfmt, `.oxfmtrc.jsonc`), not prettier, whose semicolons and 80-column wraps survive an oxfmt pass.
 - Re-run `scripts/link-skills.sh`, which installs the home skill set and links the factory's files into the main checkout, after adding, renaming or removing a skill ([scripts/README.md](./scripts/README.md#link-skillssh-and-rerere)).
 - The main checkout stays clean, since every installed skill follows it, and a worktree runs its own `bun install` before it commits, pushes or merges: a git hook that stops on `error: Script not found "node_modules/.bin/lefthook"` needs it ([scripts/README.md](./scripts/README.md#shared-git-hooks-and-the-turbo-cache)).

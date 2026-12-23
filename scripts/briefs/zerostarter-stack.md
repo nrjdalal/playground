@@ -7,6 +7,7 @@ Reference for a tester driving a ZeroStarter PR: how its stack starts on 127.0.0
 
 - Start each app as a background task of its own, through portless with a state folder of your own: `PORTLESS_HTTPS=0 PORTLESS_PORT=<port> PORTLESS_SYNC_HOSTS=0 PORTLESS_STATE_DIR=<state-dir>` on both lines, `<state-dir>` the 700 folder `mktemp -d` makes under `$TMPDIR`, since portless refuses a state folder under `~/.playground`, whose 775 folders other users can replace.
 - Pick `<port>` free by `lsof -nP -iTCP:<port> -sTCP:LISTEN`, never 3000 or 4000, since those are the apps' default ports, which another stack may hold.
+- Never count on your state folder to move the port of ZeroStarter's root `dev` script, which pins `PORTLESS_PORT=1355`, so two stacks started through it collide there.
 - Start the API and the web by `new-tester.md`'s lines, since the root `bun run dev` binds both apps on `*`: turbo's strict env mode drops `BUN_OPTIONS`, and `next dev` ignores portless's `HOST`.
 - Write `BUN_OPTIONS=--preload=<path>` in the `=` form, since the spaced form makes `bun run` print its usage and exit; `bun test` takes `--preload <path>` as its own flag.
 - In a fresh clone, run `~/.playground/ops/run-slot.sh <your name> -- env NODE_ENV=production SKIP_ENV_VALIDATION=true <clone>/node_modules/.bin/turbo run build --filter='./packages/*' --cwd=<clone>` once before any app starts, since until the shared packages are built the API's `tsdown --watch` cannot resolve `@packages/auth` and the web's `dev:app` fails with "Cannot find module '@packages/config/site'".
@@ -17,6 +18,7 @@ Reference for a tester driving a ZeroStarter PR: how its stack starts on 127.0.0
 ## Check
 
 - Run `bun <main checkout>/packages/scripts/src/loopback-check.ts --state-dir <state-dir>` before every drive and after every restart, adding `--pid <n>` for an app started outside portless; on Linux it also reads `ss -ltnp` for every one of the stack's pids, and refuses, naming `ss`, when `ss` is missing and `lsof` printed nothing for one.
+- Sign the agent in by a form that POSTs to `<api>/api/agents/sign-in-as` from a page on the stack's web origin, then `wait --url "**/dashboard"`: the route answers with a 302, so a page `fetch()` does not sign in.
 - It prints the state folder it read and each listener of the stack's own processes, and signals none of them.
 - Exit 0: drive. Exit 1: stop the drive, and restart the named app on 127.0.0.1 until the check passes. Exit 2: the stack is not up.
 
