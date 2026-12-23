@@ -5,6 +5,7 @@ import { factoryAsk } from "@packages/config/inbox"
 import type { Database } from "@packages/db"
 import { z } from "zod"
 
+import { CARD_CHANGED, shownWords } from "./approved-words"
 import { answerItem, type Deliver, getItem, itemTag } from "./inbox"
 
 // The folder ops-wa writes the owner's WhatsApp answer to: inside the one no-raw-wa keeps every session out of, so a file there is ops-wa's alone (ADR 0024).
@@ -17,6 +18,8 @@ const answerFile = z.union([
     option: z.number().int().min(0).optional(),
     // a multiSelect ask's every ticked option, from a vote or a reply of several numbers
     options: z.array(z.number().int().min(0)).min(1).optional(),
+    // the version of the card ops-wa sent (shownWords), none for a card it never sent or sent before it kept one
+    shown: z.string().optional(),
   }),
   // a draft's Send from the owner's own chat, with the owner's words in place of the draft's when given, and seen, the draft's updatedAt as it went there, so changed words are refused
   z.strictObject({
@@ -66,12 +69,20 @@ export async function whatsappAnswer(
     )
   if (parsed.action === "send" && "attachments" in item.preview && item.preview.attachments?.length)
     return refuse("a draft with files is sent only from the Inbox")
+  const shown = parsed.action === "send" ? undefined : parsed.shown
+  if (shown !== undefined && shown !== shownWords(item)) return refuse(CARD_CHANGED)
   const result = await answerItem(
     db,
     item.id,
     parsed.action === "send"
       ? { action: "send", seen: parsed.seen, text: parsed.text }
-      : { action: parsed.action, option: parsed.option, options: parsed.options },
+      : {
+          action: parsed.action,
+          option: parsed.option,
+          options: parsed.options,
+          // the version is this item's, so an edit that lands before the write is refused too
+          seen: shown === undefined ? undefined : item.updatedAt,
+        },
     { actor: { label: "WhatsApp" }, deliver, dispatcher, via: "whatsapp" },
   )
   return result.ok

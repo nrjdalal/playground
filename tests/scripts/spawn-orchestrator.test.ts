@@ -1,5 +1,5 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test"
-import { writeFileSync } from "node:fs"
+import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 import {
@@ -9,8 +9,10 @@ import {
   placing,
   RAN_ID,
   root,
+  scratch,
   script,
   spawn,
+  trusting,
   weekAt,
 } from "./spawn-fake"
 
@@ -230,6 +232,72 @@ describe("a manager start takes the capacity gate, and the first dispatcher star
     expect(capacityLog(r)).toEqual([
       expect.objectContaining({ gate: "load, memory, usage", verdict: "skipped" }),
     ])
+  })
+
+  // playground dispatcher's own start, startDispatcher, run against the real spawn.sh, since a stand-in that refuses the account hides that spawn.sh lets the first dispatcher past the usage gate (#3266)
+  const wrapper = join(scratch, "start-dispatcher.sh")
+  const START = `import { startDispatcher } from ${JSON.stringify(join(root, "packages/scripts/src/playground/spawn.ts"))}
+const data = process.env.HOME + "/.playground"
+const template = ${JSON.stringify(join(root, "scripts/briefs/dispatcher.md"))}
+console.log(JSON.stringify(await startDispatcher({ data, live: [], name: "dispatcher", spawn: ${JSON.stringify(script)}, template })))`
+  writeFileSync(join(scratch, "start-dispatcher.ts"), START)
+  writeFileSync(
+    wrapper,
+    `exec ${process.execPath} --no-env-file ${join(scratch, "start-dispatcher.ts")}\n`,
+  )
+  const RECORDED = "quilla@example.net"
+  const parkedUntil = `${new Date(Date.now() + 86_400_000).toISOString().slice(0, 19)}Z`
+  test.each([
+    ["with room starts on it", 30, {}, null],
+    ["whose week is spent takes the login a bare start picks", 100, {}, "its week reads 100%"],
+    [
+      "that is parked takes the login a bare start picks",
+      30,
+      { "usage.accounts": [{ email: RECORDED, parkedUntil }] },
+      `is parked until ${parkedUntil}`,
+    ],
+  ])("the dispatcher's record names an account: one %s (#3266)", async (_, week, settings, why) => {
+    const r = await spawn(
+      ["manager", "dispatcher", "b.md"],
+      [],
+      {
+        CLAUDE_JSON: trusting(undefined),
+        SETTINGS_JSON: JSON.stringify(settings),
+        USAGE_JSON: weekAt(20),
+      },
+      wrapper,
+      undefined,
+      (home) => {
+        const data = join(home, ".playground")
+        writeFileSync(
+          join(data, "usage-quilla.json"),
+          JSON.stringify({
+            ...JSON.parse(weekAt(week)),
+            account: RECORDED,
+            writtenAt: minutesAgo(0),
+          }),
+        )
+        mkdirSync(join(data, "resume"), { recursive: true })
+        writeFileSync(
+          join(data, "resume", "dispatcher.sh"),
+          `exec ${script} resume dispatcher ${root} ${RAN_ID} --account ${RECORDED}\n`,
+        )
+      },
+    )
+    const { code, message } = JSON.parse(r.out)
+    expect(code, message).toBe(0)
+    const launch = launchAfterRm(r)
+    expect(launch).toContain("claude -n dispatcher")
+    if (why === null) {
+      expect(message).toBe("Started dispatcher")
+      expect(launch).toContain(`-a ${RECORDED} -w`)
+    } else {
+      expect(message).toStartWith(
+        `Started dispatcher on this machine's own login, since the start's check held ${RECORDED}, its record's account: --account ${RECORDED}`,
+      )
+      expect(message).toContain(why)
+      expect(launch).not.toContain(RECORDED)
+    }
   })
 
   test("a stale usage.json's skip line drops its advice to run again", async () => {

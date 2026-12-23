@@ -258,7 +258,7 @@ export function DashboardAside({ children, split }: { children: ReactNode; split
     // the composer took the words while its tab was hidden, so its own focus missed
     requestAnimationFrame(() => document.getElementById(box)?.focus())
   }, [handed])
-  // a message sent to Playground from elsewhere (Update now) brings a phone's chat forward; one from the page's own box stays there
+  // a message sent to Playground from elsewhere (the Preview pane's hand-back) brings a phone's chat forward; one from the page's own box stays there
   const seen = useRef<ReadonlySet<string> | null>(null)
   useEffect(() => {
     const his = outbox.messages.filter((m) => m.to === primary?.name && !m.threadId)

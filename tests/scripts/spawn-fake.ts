@@ -96,10 +96,11 @@ fake(
 [ "$1" = DARWIN_USER_TEMP_DIR ] && { echo ${userTemp}/; exit 0; }
 exec /usr/bin/getconf "$@"`,
 )
-// A sandboxed start reads this machine's sandbox before its pane opens: uname reads Linux under LINUX_GETCONF or FAKE_LINUX, and bwrap prints FAKE_BWRAP_SAYS on stderr and exits FAKE_BWRAP_RC (0 by default), so no case runs the machine's own sandbox.
+// A sandboxed start reads this machine's sandbox before its pane opens: uname reads Linux under LINUX_GETCONF or FAKE_LINUX and Darwin under FAKE_MAC, and bwrap prints FAKE_BWRAP_SAYS on stderr and exits FAKE_BWRAP_RC (0 by default), so no case runs the machine's own sandbox.
 fake(
   "uname",
   `[ "$1" = -s ] && [ -n "$LINUX_GETCONF$FAKE_LINUX" ] && { echo Linux; exit 0; }
+[ "$1" = -s ] && [ -n "$FAKE_MAC" ] && { echo Darwin; exit 0; }
 exec /usr/bin/uname "$@"`,
 )
 fake("bwrap", `[ -z "$FAKE_BWRAP_SAYS" ] || echo "$FAKE_BWRAP_SAYS" >&2\nexit \${FAKE_BWRAP_RC:-0}`)
@@ -530,7 +531,7 @@ export const others = (n: number, from = 1000): Session[] =>
 export const workers = (n: number, from = 2000): Session[] =>
   Array.from({ length: n }, (_, k) => ({ name: `worker-w-${k}`, pid: from + k }))
 
-// A fake herdr at the path its pin names: it logs each call as one line of words each ended by a unit separator, answers placement as herdr 0.9.5 does, and shows the screens FAKE_SCREENS lists (trust, trustcut, mcp, mcpother, mcpmany, mcpmanyother, mcpplugin, mcpseven, mcpsevenother, mcpstatus, cut, bare, blank, ready) one row per wait, each matched against the wait's regex, and a picker's whole screen to a read, its pointer moved by the keys sent since, FAKE_LOST_KEY naming one herdr dropped.
+// A fake herdr at the path its pin names: it logs each call as one line of words each ended by a unit separator, answers placement as herdr 0.9.5 does, and shows the screens FAKE_SCREENS lists (trust, trustcut, mcp, mcpother, mcpmany, mcpmanyother, mcpplugin, mcpseven, mcpsevenother, mcpstatus, cut, bare, blank, ready) one row per wait, each matched against the wait's regex, and a prompt's whole screen to a read, its pointer moved by the keys sent since, FAKE_LOST_KEY naming the ones herdr dropped (1, or 1,2) and FAKE_EARLY_KEYS=1 dropping each sent within 250 ms of its screen, as Claude Code does. An Enter on the trust prompt writes the row it was marked on to herdr.trust.
 const herdrBin = join(bin, "herdr-fake")
 writeFileSync(
   herdrBin,
@@ -546,6 +547,19 @@ for a in r["agents"]:
     if a.get("name") == sys.argv[2]:
         a["status"] = "ended"
 json.dump(r, open(p, "w"))' "$HOME/.playground/roster.json" "$1"
+}
+# the keys sent since the screen's wait, less the ones lost
+keys_sent() {
+  tr '\\037' ' ' < "$HOME/herdr.calls" | awk -v lost=",\${FAKE_LOST_KEY:-0}," '$2 == "wait-output" {k = ""; c = 0} $2 == "early-key" {sub(/ [^ ]*$/, "", k)} $2 == "send-keys" && !index(lost, "," (++c) ",") {k = k " " $4} END {print k}'
+}
+now() { python3 -I -c 'import time; print(int(time.time() * 1000))'; }
+trust_row() {
+  case " $(keys_sent) " in *" down "*) echo "Yes, I trust this folder" ;; *) echo "No, exit" ;; esac
+}
+screen_now() {
+  n=$(($(cat "$HOME/herdr.screen" 2>/dev/null || echo 1) - 1))
+  IFS=, read -ra screens <<<"\${FAKE_SCREENS:-ready}"
+  echo "\${screens[$n]:-ready}"
 }
 case "$1 \${2:-}" in
   "--version "*) echo "herdr \${FAKE_HERDR_VERSION:-0.9.5}" ;;
@@ -578,6 +592,7 @@ case "$1 \${2:-}" in
   "pane wait-output")
     n=$(cat "$HOME/herdr.screen" 2>/dev/null || echo 0)
     echo $((n + 1)) > "$HOME/herdr.screen"
+    [ -z "$FAKE_EARLY_KEYS" ] || now > "$HOME/herdr.drawn"
     IFS=, read -ra screens <<<"\${FAKE_SCREENS:-ready}"
     case "\${screens[$n]:-ready}" in
       trust) l="❯ 1. Yes, I trust this folder" ;;
@@ -595,13 +610,24 @@ case "$1 \${2:-}" in
     # herdr matches the regex against one screen row at a time, so a row it does not match times out
     [[ $l =~ $5 ]] || { echo '{"error":{"code":"timeout","message":"timed out waiting for output match"}}'; exit 1; }
     printf '{"result":{"matched_line":"%s"}}\\n' "$l" ;;
+  "pane send-keys")
+    if [ -n "$FAKE_EARLY_KEYS" ] && [ $(($(now) - $(cat "$HOME/herdr.drawn"))) -lt 250 ]; then
+      printf 'pane\\037early-key\\037\\n' >> "$HOME/herdr.calls"
+    elif [ "$4" = enter ] && [[ $(screen_now) == trust* ]]; then
+      trust_row > "$HOME/herdr.trust"
+    fi ;;
   "pane read")
     # a pane's own text, for spawn.sh read
     [ -z "$FAKE_PANE_TEXT" ] || { printf '%s\\n' "$FAKE_PANE_TEXT"; exit 0; }
-    n=$(($(cat "$HOME/herdr.screen" 2>/dev/null || echo 1) - 1 ))
-    IFS=, read -ra screens <<<"\${FAKE_SCREENS:-ready}"
     one= many=
-    case "\${screens[$n]:-ready}" in
+    case "$(screen_now)" in
+      trust*)
+        marked=$(trust_row)
+        [ -z "$FAKE_TRUST_WARNS" ] || printf '%s\\n' "$FAKE_TRUST_WARNS"
+        for row in "No, exit" "Yes, I trust this folder"; do
+          [ "$row" = "$marked" ] && p="❯" || p=" "
+          printf '%s %s\\n' "$p" "$row"
+        done ;;
       mcp) one=fs ;;
       mcpother) one=evil ;;
       mcpmany) many="fs|git" ;;
@@ -610,10 +636,8 @@ case "$1 \${2:-}" in
       mcpseven) many="fs|git|a|b|c|d|e" ;;
       mcpsevenother) many="fs|git|a|b|c|d|evil" ;;
     esac
-    # the keys sent since the screen's wait, less the FAKE_LOST_KEY-th, which herdr dropped
-    keys=$(tr '\\037' ' ' < "$HOME/herdr.calls" | awk -v lost="\${FAKE_LOST_KEY:-0}" '$2 == "wait-output" {k = ""; c = 0} $2 == "send-keys" && ++c != lost {k = k " " $4} END {print k}')
     ups=0 downs=0
-    for key in $keys; do
+    for key in $(keys_sent); do
       [ "$key" = up ] && ups=$((ups + 1))
       [ "$key" = down ] && downs=$((downs + 1))
     done

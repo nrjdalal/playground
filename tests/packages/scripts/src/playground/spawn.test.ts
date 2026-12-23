@@ -285,6 +285,116 @@ describe("startDispatcher", () => {
     expect(existsSync(join(home, "argv"))).toBe(false)
   })
 
+  // #3266: after a reboot a start with no account opened a second dispatcher on a login that had ended, beside the one the restore was about to resume.
+  const record = (data: string, lines: string) => {
+    mkdirSync(join(data, "resume"), { recursive: true })
+    writeFileSync(join(data, "resume", "dispatcher.sh"), `#!/bin/bash\n${lines}\n`)
+  }
+  const EXEC = "exec /x/scripts/spawn.sh resume dispatcher /x 0a1b"
+
+  const GIVEN = `# account: acme@example.net\n${EXEC} --account acme@example.net --effort max`
+
+  test("a start takes the --account its resume record gives (#3266)", async () => {
+    const { data, home, spawn, template } = setup()
+    record(data, GIVEN)
+    expect(
+      (await startDispatcher({ data, live: [], name: "dispatcher", spawn, template })).code,
+    ).toBe(0)
+    expect(readFileSync(join(home, "argv"), "utf8")).toBe(
+      "manager dispatcher brief-dispatcher.md --account acme@example.net\n",
+    )
+  })
+
+  test("a record whose login the usage gate picked, and a Codex start, pass none, so the gate picks again (#3266)", async () => {
+    const { data, home, spawn, template } = setup()
+    record(data, `# account: acme@example.net\n${EXEC}`)
+    const start = { data, live: [], name: "dispatcher", spawn, template }
+    await startDispatcher(start)
+    expect(readFileSync(join(home, "argv"), "utf8")).not.toContain("--account")
+    record(data, GIVEN)
+    await startDispatcher({ ...start, harness: "codex" })
+    expect(readFileSync(join(home, "argv"), "utf8")).not.toContain("--account")
+  })
+
+  const SPENT = "--account acme@example.net: its week reads 100%"
+  test.each([
+    [
+      "refuses",
+      `echo "spawn.sh refuses dispatcher: ${SPENT}" >&2; exit 1`,
+      "# account: beta@example.net\n",
+      "beta@example.net",
+    ],
+    [
+      "passes the first dispatcher on",
+      `echo "spawn.sh: the first dispatcher starts past the usage gate, which would hold another start: ${SPENT}"; exit 0`,
+      "",
+      "this machine's own login",
+    ],
+  ])(
+    "an account the check %s is never started on: the start takes a bare start's login, naming it and why (#3266)",
+    async (_, check, line, on) => {
+      const { data, home, template } = setup()
+      record(data, GIVEN)
+      const spawn = fake(
+        home,
+        `echo "$@" >> "${home}/argv"
+case "$*" in *--check) ${check} ;; esac
+printf '%s' "${line}${EXEC}" > "${data}/resume/dispatcher.sh"`,
+      )
+      expect(
+        await startDispatcher({ data, live: [], name: "dispatcher", spawn, template }),
+      ).toEqual({
+        code: 0,
+        message: `Started dispatcher on ${on}, since the start's check held acme@example.net, its record's account: ${SPENT}`,
+      })
+      expect(readFileSync(join(home, "argv"), "utf8")).toBe(
+        "manager dispatcher brief-dispatcher.md --account acme@example.net --check\nmanager dispatcher brief-dispatcher.md\n",
+      )
+    },
+  )
+
+  test("a refusal that names no account keeps the record's one, and is the start's own answer (#3266)", async () => {
+    const { data, home, template } = setup()
+    record(data, GIVEN)
+    const refusal = "spawn.sh refuses dispatcher: the load gate holds it: load5 is 15"
+    const spawn = fake(home, `echo "$@" >> "${home}/argv"; echo "${refusal}" >&2; exit 1`)
+    expect(await startDispatcher({ data, live: [], name: "dispatcher", spawn, template })).toEqual({
+      code: 1,
+      message: refusal,
+    })
+    expect(readFileSync(join(home, "argv"), "utf8").trim().split("\n").at(-1)).toBe(
+      "manager dispatcher brief-dispatcher.md --account acme@example.net",
+    )
+  })
+
+  test("exits 3 and runs nothing while its server's restore still owes it, by its record's server (#3266)", async () => {
+    const { data, home, spawn, template } = setup()
+    const herdr = join(home, "herdr")
+    mkdirSync(herdr)
+    writeFileSync(join(herdr, "playground.restore"), "x\n")
+    const start = { data, herdr, live: [], name: "dispatcher", spawn, template }
+    record(data, EXEC)
+    expect(await startDispatcher(start)).toEqual({
+      code: 3,
+      message: "the restore is bringing dispatcher back",
+    })
+    expect(existsSync(join(home, "argv"))).toBe(false)
+    // Switch Alpha closed it and starts it again from its handoff, though the restore brought it back a moment ago
+    expect((await startDispatcher({ ...start, brief: "handoffs/d-switch.md" })).code).toBe(0)
+    record(data, `# server: scratch\n${EXEC}`)
+    expect((await startDispatcher(start)).code).toBe(0)
+  })
+
+  test("a marker with no resume record holds up no start, since the restore brings nothing back (#3266)", async () => {
+    const { data, home, spawn, template } = setup()
+    const herdr = join(home, "herdr")
+    mkdirSync(herdr)
+    writeFileSync(join(herdr, "playground.restore"), "x\n")
+    expect(
+      (await startDispatcher({ data, herdr, live: [], name: "dispatcher", spawn, template })).code,
+    ).toBe(0)
+  })
+
   test("exits 1 with spawn.sh's refusal line when it refuses", async () => {
     const { data, spawn: _, template } = setup()
     const home = scratch()

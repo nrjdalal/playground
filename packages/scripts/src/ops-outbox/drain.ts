@@ -1,4 +1,5 @@
 import { readdir } from "node:fs/promises"
+import { homedir } from "node:os"
 import { join } from "node:path"
 
 import { configDirOf } from "@packages/env/data-dir"
@@ -16,7 +17,7 @@ export const lineKey = (end: number, at: string): string => `${end}:${at}`
 export const handedPath = (outbox: string, name: string): string =>
   join(outbox, "alerts-wait", `${name}.handed`)
 
-// The file the relay writes the lines it sends to, which a watch passes over; its keys older than an hour are dropped as drain writes it.
+// The file the relay writes the lines it sends to, which a watch passes over; its keys older than an hour are dropped as drain writes it, but the send queue's, since a watch prints a send line at any age.
 export const relayedPath = (outbox: string): string => join(outbox, "relayed.json")
 const RELAYED_KEEP_MS = 60 * 60_000
 
@@ -63,16 +64,20 @@ export const tagged = (file: string, text: string): string => `[ops-${jobOf(file
 export const said = (entry: { from?: string; text?: string }): string =>
   `${entry.from ? `${entry.from}: ` : ""}${entry.text ?? ""}`
 
-// The names of this machine's sessions, from Claude Code's registry ({name, sessionId} files, as scripts/hooks/role.ts reads it), an unreadable one naming none.
-export async function localNames(configDir = configDirOf(process.env)): Promise<Set<string>> {
-  const dir = join(configDir, "sessions")
+// The names of this machine's sessions, from Claude Code's registry ({name, sessionId} files, as scripts/hooks/role.ts reads it) in each config dir given, an unreadable one naming none: Ops' own dir and ~/.claude, where spawn.sh starts a session when inscope sets a CLAUDE_CONFIG_DIR for Ops alone.
+export async function localNames(
+  configDirs: string[] = [...new Set([configDirOf(process.env), join(homedir(), ".claude")])],
+): Promise<Set<string>> {
   const names = new Set<string>()
-  for (const file of await readdir(dir).catch(() => [])) {
-    if (!file.endsWith(".json")) continue
-    const entry = (await Bun.file(join(dir, file))
-      .json()
-      .catch(() => null)) as { name?: unknown } | null
-    if (typeof entry?.name === "string") names.add(entry.name)
+  for (const configDir of configDirs) {
+    const dir = join(configDir, "sessions")
+    for (const file of await readdir(dir).catch(() => [])) {
+      if (!file.endsWith(".json")) continue
+      const entry = (await Bun.file(join(dir, file))
+        .json()
+        .catch(() => null)) as { name?: unknown } | null
+      if (typeof entry?.name === "string") names.add(entry.name)
+    }
   }
   return names
 }
@@ -132,7 +137,10 @@ async function writeRelayed(outbox: string, sent: LineKeys): Promise<void> {
   const next: LineKeys = {}
   for (const file of new Set([...Object.keys(kept), ...Object.keys(sent)])) {
     const keys = [...(kept[file] ?? []), ...(sent[file] ?? [])].filter(
-      (key) => Date.parse(key.slice(key.indexOf(":") + 1)) >= floor || sent[file]?.includes(key),
+      (key) =>
+        file === PEER_QUEUE ||
+        Date.parse(key.slice(key.indexOf(":") + 1)) >= floor ||
+        sent[file]?.includes(key),
     )
     if (keys.length > 0) next[file] = keys
   }

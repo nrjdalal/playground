@@ -58,16 +58,15 @@ const refusal = (run: Promise<unknown>) =>
     (error: { message: string; status: number }) => [error.status, error.message],
   )
 
+const SIGNED_OUT = `Yard has no token on this ${process.platform === "darwin" ? "Mac" : "computer"}: sign in with playground yard login`
+
 describe("the local Yard routes", () => {
   test("answer 404 with the reason while Yard is not set up or no token is in the Keychain, so the sidebar hides", async () => {
     expect(await refusal(setUp({ api: undefined }).yard.channels())).toEqual([
       404,
       "Yard is not set up on this Playground: set YARD_API_URL",
     ])
-    expect(await refusal(setUp({ token: null }).yard.channels())).toEqual([
-      404,
-      "Yard has no token on this Mac: sign in with playground yard login",
-    ])
+    expect(await refusal(setUp({ token: null }).yard.channels())).toEqual([404, SIGNED_OUT])
   })
 
   test("call the hosted Yard with the Keychain's token", async () => {
@@ -78,10 +77,7 @@ describe("the local Yard routes", () => {
 
   test("name who the token signs in as, so the channel knows its own posts", async () => {
     expect(await setUp().yard.me()).toEqual({ login: "owner", owner: true })
-    expect(await refusal(setUp({ token: null }).yard.me())).toEqual([
-      404,
-      "Yard has no token on this Mac: sign in with playground yard login",
-    ])
+    expect(await refusal(setUp({ token: null }).yard.me())).toEqual([404, SIGNED_OUT])
   })
 
   test("a post returns what Yard answered, a held one included, which the poll cards", async () => {

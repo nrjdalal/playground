@@ -59,7 +59,7 @@ describe("pairing this browser with the Mac", () => {
   test("refuses a Mac that received another key, as when the hosted side swaps one in, and never shows its fingerprint as this browser's", async () => {
     const attempt = pairBrowser({ ...store(KEY), send: async () => SWAPPED })
     await expect(attempt).rejects.toThrow(
-      `Your Mac received another key (${SWAPPED}, not this browser's ${KEY.fingerprint}). Approve nothing, and pair again.`,
+      `Your computer received another key (${SWAPPED}, not this browser's ${KEY.fingerprint}). Approve nothing, and pair again.`,
     )
   })
 

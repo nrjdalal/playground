@@ -63,7 +63,7 @@ function Sparkline({
   return (
     <ChartContainer
       config={sparkConfig(label)}
-      className="aspect-auto h-6 w-full"
+      className="aspect-auto h-4 w-full"
       role="img"
       aria-label={`${label} over the last hour`}
     >
@@ -423,7 +423,7 @@ export function SystemPanel() {
       )}
       {report && (
         <>
-          <div className="flex flex-col gap-1 text-sm">
+          <div className="flex flex-col gap-1 text-xs">
             <p>{report.capacity.line}</p>
             <p className="text-muted-foreground">
               {report.capacity.idle.line

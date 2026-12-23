@@ -496,7 +496,7 @@ export const installReading = (log: string | null): InstallReading => ({
 // Pure: what step 3 reads off the page: Alpha, or first run's checks.
 export const alphaReading = (text: string): AlphaReading => ({
   alpha: text.includes("Alpha"),
-  firstRun: text.includes("Let's check this Mac"),
+  firstRun: /Let's check this (Mac|computer)/.test(text),
 })
 
 // Pure: the Scripts group's rows a page shows Down or Failing, each by the name on the line above its state.

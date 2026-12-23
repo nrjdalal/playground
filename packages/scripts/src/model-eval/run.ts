@@ -18,9 +18,11 @@ import {
   cellAArgv,
   cellAFile,
   cellBArgv,
+  FELL_BACK,
   parseCellA,
   parseCellB,
   type SpeedPlan,
+  tokenizerOf,
 } from "./speed"
 import { passAll, type Summary, summary, wilson } from "./stats"
 import {
@@ -66,6 +68,8 @@ type Attempt<T> = (r: number, tries: number) => Promise<{ failed: number; figure
 class GateStop extends Error {}
 // an endpoint or transport failure, which reruns the item and counts apart from the model's own failures
 class InfraError extends Error {}
+// a bench that counted tokens with another tokenizer than the model's, which fails its cell with no rerun
+class TokenizerError extends Error {}
 
 const SPEED_CALL_MS = 60 * 60_000
 
@@ -370,6 +374,10 @@ export async function modelEval(options: EvalOptions, deps: EvalDeps): Promise<E
               drafted(async () => {
                 const path = join(runDir, `B-${cached ? "cached" : "cold"}-r${r}-t${tries}.json`)
                 const ran = await box.run(cellBArgv(plan, cached, bookUrl, path), SPEED_CALL_MS)
+                if (ran.out.includes(FELL_BACK))
+                  throw new TokenizerError(
+                    `llama-benchy did not load the tokenizer ${tokenizerOf(plan, plan.hfHome)} and fell back to gpt2`,
+                  )
                 const text = await deps.readHost(path)
                 if (ran.code !== 0 || text === null) return { failed: 1, figures: {} as Figures }
                 return {
@@ -385,7 +393,12 @@ export async function modelEval(options: EvalOptions, deps: EvalDeps): Promise<E
               }),
             false,
             config.speed.runs,
-          )
+          ).catch((error: unknown) => {
+            if (!(error instanceof TokenizerError)) throw error
+            flags.push(`${cell} no tokenizer`)
+            say(`${cell} failed: ${error.message}`)
+            return null
+          })
           if (runs) row.speed[cell] = summarize(runs)
         }
       } finally {

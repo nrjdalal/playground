@@ -16,7 +16,12 @@ import { join } from "node:path"
 import * as state from "../../../../../../extensions/core/skills/code-review-loop/scripts/state"
 import * as gate from "../../../../../../packages/config/src/verdicts"
 import { boxEnv } from "../../../../../../packages/scripts/src/box-env"
-import { GH_STALE_MS } from "../../../../../../packages/scripts/src/gh-read"
+import {
+  GH_HANGS,
+  GH_STALE_MS,
+  GH_TIMEOUT_MS,
+  KEYRING_LOCKED,
+} from "../../../../../../packages/scripts/src/gh-read"
 import { REQUIRED_CHECKS } from "../../../../../../packages/scripts/src/pr-merge/gates"
 import { TEST_DEADLINE_MS } from "../../../../../../packages/scripts/src/sandbox"
 
@@ -1548,6 +1553,118 @@ test("10 touched-tests: a test that walks imports with Bun's Transpiler is liste
   expect(listed).toContain("tests/packages/scripts/src/ops-outbox/drain.test.ts")
 })
 
+// the playground command's shape: a test spawns cli.ts by a joined path, and cli.ts imports probe.ts (#3032)
+const SPAWNED = {
+  "src/app/cli.ts": 'import { probe } from "./probe"\n',
+  "src/app/deep.ts": "x\n",
+  "src/app/probe.ts": 'import { deep } from "./deep"\n',
+  "src/other/lone.ts": "x\n",
+  "src/top.ts": 'const { probe } = await import("./app/probe.ts")\n',
+  "tests/src/app/cli.test.ts":
+    'const CLI = join(import.meta.dir, "../../../src/app/cli.ts")\nBun.spawnSync([CLI])\n',
+  "tests/src/reads.test.ts": 'readFileSync("src/app/cli.ts")\n',
+  "tests/src/says.test.ts": '// see src/app/cli.ts here\nBun.spawnSync(["true"])\n',
+  "tests/src/top.spawn.test.ts": 'execFileSync("bun", [`${ROOT}/src/top.ts`])\n',
+}
+
+const listedFor = (path: string): string[] => {
+  const repo = scratch()
+  scratchRepo(repo, SPAWNED)
+  writeFiles(repo, { [path]: "y\n" })
+  git(repo, "commit", "-qam", "change")
+  const { code, listed, stderr } = touched(repo)
+  expect(code, stderr).toBe(0)
+  return listed
+}
+
+test("10w touched-tests: a test that spawns a file by its path is listed for a change to a file that one imports (#3032)", () => {
+  expect(listedFor("src/app/probe.ts")).toEqual([
+    "tests/src/app/cli.test.ts",
+    "tests/src/top.spawn.test.ts",
+  ])
+})
+
+test("10x touched-tests: a change no spawned file imports itself lists no more tests than before (#3032)", () => {
+  expect(listedFor("src/other/lone.ts")).toEqual([])
+  expect(listedFor("src/app/deep.ts")).toEqual([])
+})
+
+test("10y touched-tests: this repo's cli.test.ts is listed for a change to probe.ts, which cli.ts imports (#3032)", () => {
+  const read = (path: string) => readFileSync(join(ROOT, path), "utf8")
+  const cli = "packages/scripts/src/playground/cli.ts"
+  const probe = "packages/scripts/src/playground/probe.ts"
+  const spawning = "tests/packages/scripts/src/playground/cli.test.ts"
+  const repo = scratch()
+  scratchRepo(repo, { [cli]: read(cli), [probe]: read(probe), [spawning]: read(spawning) })
+  writeFiles(repo, { [probe]: "y\n" })
+  git(repo, "commit", "-qam", "change probe")
+  expect(touched(repo).listed).toEqual([spawning])
+})
+
+test("10z touched-tests: an entry's @/ import counts as its relative one does, a path from the package's folder names the entry, and a regex's exec starts nothing (#3032)", () => {
+  const repo = scratch()
+  scratchRepo(repo, {
+    "api/one/src/bin/run.ts": 'import { load } from "@/lib/fixture"\n',
+    "api/one/src/lib/fixture.ts": "x\n",
+    "tests/api/one/joined.test.ts": 'Bun.spawn([join(API, "src/bin/run.ts")])\n',
+    "tests/api/one/whole.test.ts": 'Bun.spawn(["bun", join(ROOT, "api/one/src/bin/run.ts")])\n',
+    "tests/other.test.ts": 'Bun.spawn(["bun", "web/two/src/bin/run.ts"])\n',
+    "tests/regex.test.ts": '/x/.exec("api/one/src/bin/run.ts")\n',
+    "web/two/src/bin/run.ts": 'import { load } from "@/lib/fixture"\n',
+  })
+  writeFiles(repo, { "api/one/src/lib/fixture.ts": "y\n" })
+  git(repo, "commit", "-qam", "change the fixture")
+  expect(touched(repo).listed).toEqual([
+    "tests/api/one/joined.test.ts",
+    "tests/api/one/whole.test.ts",
+  ])
+})
+
+test("10zb touched-tests: a path joined in parts names the entry, whole or from its package's folder, and parts of another path do not (#3032)", () => {
+  const repo = scratch()
+  scratchRepo(repo, {
+    "api/one/src/bin/run.ts": 'import { steady } from "../steady"\n',
+    "api/one/src/steady.ts": "x\n",
+    "tests/lines.test.ts":
+      'const RUN = join(\n  root,\n  "api",\n  "one",\n  "src",\n  "bin",\n  "run.ts",\n)\nBun.spawn(["bun", RUN])\n',
+    "tests/other.test.ts": 'Bun.spawn(["bun", join(root, "api", "two", "src", "bin", "run.ts")])\n',
+    "tests/package.test.ts": 'Bun.spawn(["bun", join(API, "src", "bin", "run.ts")])\n',
+    "tests/reads.test.ts": 'readFileSync(join(root, "api", "one", "src", "bin", "run.ts"))\n',
+    "tests/up.test.ts": 'Bun.spawn([join(import.meta.dir, "..", "api/one", "src/bin/run.ts")])\n',
+  })
+  writeFiles(repo, { "api/one/src/steady.ts": "y\n" })
+  git(repo, "commit", "-qam", "change the import")
+  expect(touched(repo).listed).toEqual([
+    "tests/lines.test.ts",
+    "tests/package.test.ts",
+    "tests/up.test.ts",
+  ])
+})
+
+test("10zc touched-tests: a test that starts a program by a path joined in parts is listed for a change to the program itself (#3032)", () => {
+  const repo = scratch()
+  scratchRepo(repo, {
+    "scripts/roster.ts": "x\n",
+    "tests/hook.test.ts": 'Bun.spawn(["bun", join(ROOT, "scripts", "roster.ts")])\n',
+    "tests/reads.test.ts": 'readFileSync(join(ROOT, "scripts", "roster.ts"))\n',
+  })
+  writeFiles(repo, { "scripts/roster.ts": "y\n" })
+  git(repo, "commit", "-qam", "change the program")
+  expect(touched(repo).listed).toEqual(["tests/hook.test.ts"])
+})
+
+test("10za touched-tests: an entry that imports a folder counts as importing its index file (#3032)", () => {
+  const repo = scratch()
+  scratchRepo(repo, {
+    "packages/set/src/index.ts": "x\n",
+    "scripts/send.ts": 'import { set } from "../packages/set/src"\n',
+    "tests/send.test.ts": 'Bun.spawn(["bun", "scripts/send.ts"])\n',
+  })
+  writeFiles(repo, { "packages/set/src/index.ts": "y\n" })
+  git(repo, "commit", "-qam", "change the index")
+  expect(touched(repo).listed).toEqual(["tests/send.test.ts"])
+})
+
 test("10k a renamed file's old path still selects the test importing it", () => {
   const repo = scratch()
   scratchRepo(repo, {
@@ -2330,6 +2447,42 @@ test("12x merge: a pnpm-lock.yaml canary changed is named as LOCK-CHANGED, with 
   expect(out.calls).toEqual([])
 })
 
+test("12y merge: a base the head already holds runs no test and says why, and a head that holds an older canary but not its newest commit runs the list, or names its conflict (#4109)", async () => {
+  const [repo] = mergeRepo(
+    { "src/a.ts": "export const a = 2\n", "tests/src/a.test.ts": "RED in the PR\n" },
+    { "b.txt": "b, from canary\n" },
+  )
+  git(repo, "merge", "-q", "--no-edit", "canary")
+  const head = git(repo, "rev-parse", "HEAD")
+  const held = git(repo, "rev-parse", "--short=7", "canary")
+  const out = await runMerge(repo, head)
+  expect(out.lines).toEqual([
+    `CLEAN on ${held}: the head already holds it, so the merge is the head's own tree and no tests ran here; cite the head's own green CI run by code-review-loop's step 2, or, on a repo whose CI runs no tests, run them by hand by its touched-tests form`,
+  ])
+  expect(out.code).toBe(0)
+  expect(out.calls).toEqual([])
+  expect(git(repo, "rev-parse", "HEAD")).toBe(head)
+
+  const move = (files: Record<string, string>): string => {
+    git(repo, "checkout", "-q", "canary")
+    writeFiles(repo, files)
+    git(repo, "add", ".")
+    git(repo, "commit", "-qm", "canary moves again")
+    git(repo, "checkout", "-q", "--detach", head)
+    return git(repo, "rev-parse", "--short=7", "canary")
+  }
+  const moved = move({ "b.txt": "b, from canary again\n" })
+  const ran = await runMerge(repo, head)
+  expect(ran.calls[0]).toEqual(["probe-worker", "tests/src/a.test.ts"])
+  expect(ran.lines).toEqual([`CLEAN on ${moved}: 1 touched tests`, "HEAD-RED: tests/src/a.test.ts"])
+
+  const clash = move({ "src/a.ts": "export const a = 3\n" })
+  const conflict = await runMerge(repo, head)
+  expect(conflict.lines).toEqual([`CONFLICT on ${clash}: src/a.ts`])
+  expect(conflict.code).toBe(1)
+  expect(conflict.calls).toEqual([])
+})
+
 test("12e merge: a test run that throws still leaves the clone at the head (#2468)", async () => {
   const [repo, head] = mergeRepo(
     { "src/a.ts": "export const a = 2\n" },
@@ -2674,7 +2827,7 @@ test("13d merge still reads a real failed case in a chunk the deadline cut as th
   expect(out.code).toBe(1)
 })
 
-test("13e runnerOf: a test:file script runs bun, a pyproject.toml with a .venv runs pytest, neither runs none (#2971, #2974, #2987)", () => {
+test("13e runnerOf: a test:file script runs bun, a pyproject.toml with a .venv runs pytest, a package.json beside a bun.lock runs bun test, none of them runs none (#2971, #2974, #2987, #3351)", () => {
   const bun = scratch()
   writeFiles(bun, {
     "package.json": '{"scripts":{"test:file":"bun test"}}',
@@ -2688,9 +2841,16 @@ test("13e runnerOf: a test:file script runs bun, a pyproject.toml with a .venv r
   })
   const bare = scratch()
   writeFiles(bare, { "pyproject.toml": "[project]\n", "package.json": "not json" })
+  const locked = scratch()
+  writeFiles(locked, { "bun.lock": "{}\n", "package.json": '{"scripts":{"test":"bun test"}}' })
+  const lockAlone = scratch()
+  writeFiles(lockAlone, { "bun.lock": "{}\n" })
+  writeFiles(py, { "bun.lock": "{}\n" })
   expect(state.runnerOf(bun)).toBe("bun")
   expect(state.runnerOf(py)).toBe("pytest")
+  expect(state.runnerOf(locked)).toBe("bun-test")
   expect(state.runnerOf(bare)).toBeUndefined()
+  expect(state.runnerOf(lockAlone)).toBeUndefined()
 })
 
 test("13f testsArgv's pytest form runs the clone's own venv from the clone, its junit report with each case's file (#2971, #2974, #2987)", () => {
@@ -2728,7 +2888,7 @@ test("13g merge on a clone with no test runner says so, runs no test and names n
   const canary = git(repo, "rev-parse", "--short=7", "canary")
   const out = await runMerge(repo, head)
   expect(out.lines).toEqual([
-    `NO-RUNNER on ${canary}: the clone has no test:file script and no pyproject.toml with a .venv, so no touched test ran; run them by hand by code-review-loop's touched-tests form`,
+    `NO-RUNNER on ${canary}: the clone has no test:file script, no pyproject.toml with a .venv and no package.json beside a bun.lock, so no touched test ran; run them by hand by code-review-loop's touched-tests form`,
   ])
   expect(out.code).toBe(1)
   expect(out.calls).toEqual([])
@@ -3197,7 +3357,7 @@ test("io.run skips gh while the gh sign-in probe's fresh result reads failed, an
   expect(state.GH_STALE_SECONDS * 1000).toBe(GH_STALE_MS)
 })
 
-// the nightly clean stalls ops-tick 5 to 10 minutes, so a failed result counts as down for 15 (#3777)
+// a failed result counts as down for 15 minutes (#3777)
 const agedDown = (minutes: number) => {
   const data = mkdtempSync(join(tmpdir(), "state-gh-stale-"))
   dirs.push(data)
@@ -3293,7 +3453,7 @@ test("13y merge with no touched test on a repo with tests and no runner names th
   expect(out.calls).toEqual([])
   expect(out.code).toBe(1)
   expect(out.lines).toEqual([
-    `NO-RUNNER on ${canary}: the clone has no test:file script and no pyproject.toml with a .venv, so none of the whole suite's 1 tests ran; run them by hand by code-review-loop's The whole suite form`,
+    `NO-RUNNER on ${canary}: the clone has no test:file script, no pyproject.toml with a .venv and no package.json beside a bun.lock, so none of the whole suite's 1 tests ran; run them by hand by code-review-loop's The whole suite form`,
   ])
 })
 
@@ -3386,6 +3546,92 @@ test("13ze missed names every stray when nothing would run, else only those whos
   expect(state.missed(new Set(["tests/a.test.ts", "web/b.test.ts"]), ["web/b.ts"], 1)).toEqual([
     "web/b.test.ts",
   ])
+})
+
+test("13zf testsArgv's bun test form runs the clone's own bun test, kept on this machine, with the junit report, the by-hand form's per-test limit, each file as a path and the sandbox's deadline on the whole run (#3351)", () => {
+  const argv = state.testsArgv(
+    "probe-worker",
+    "/s/review-501",
+    [".tests/src/a.test.ts", "tests/b.test.ts"],
+    "/t/r.xml",
+    "bun-test",
+  )
+  expect(argv.slice(1)).toEqual([
+    "probe-worker",
+    "--",
+    "env",
+    "RUN_SLOT_HERE=1",
+    "perl",
+    "-e",
+    "alarm shift; exec @ARGV or die",
+    "1200",
+    "bun",
+    "--cwd=/s/review-501",
+    "test",
+    "--timeout",
+    "30000",
+    "--pass-with-no-tests",
+    "--reporter=junit",
+    "--reporter-outfile=/t/r.xml",
+    "./.tests/src/a.test.ts",
+    "./tests/b.test.ts",
+  ])
+})
+
+test("13zg merge on a Bun clone with a bun.lock and no test:file script runs its list with bun test, in the same chunks, and reads its red by the report (#3351)", async () => {
+  const many = Object.fromEntries(
+    Array.from({ length: 201 }, (_, i) => [`tests/src/c${i}.test.ts`, "green\n"]),
+  )
+  const [repo, head] = mergeRepo(
+    { ...many, "tests/src/c7.test.ts": "RED in the PR\n" },
+    { "b.txt": "b, from canary\n" },
+    { ...BUN_BASE, "bun.lock": "{}\n", "package.json": '{"scripts":{"test":"bun test"}}\n' },
+  )
+  const canary = git(repo, "rev-parse", "--short=7", "canary")
+  const out = await runMerge(repo, head)
+  expect(out.lines).toEqual([
+    `CLEAN on ${canary}: 201 touched tests`,
+    "HEAD-RED: tests/src/c7.test.ts",
+  ])
+  expect([...new Set(out.runners)]).toEqual(["bun-test"])
+  expect(out.calls.map((c) => c.length - 1)).toEqual([200, 1, 1, 1])
+})
+
+// On a locked keyring gh waits forever, so a stand-in that sleeps past the limit must end in the reason, never in its late answer (#3782)
+test("13zh io.run stops a gh that hangs at its limit, a paginated read at its longer one, and names the keyring once the gh sign-in probe does", () => {
+  const dir = scratch()
+  const data = join(dir, "data")
+  const beat = join(data, "ops", "tick", "gh-auth.json")
+  mkdirSync(join(data, "ops", "tick"), { recursive: true })
+  const fakeGh = (body: string) =>
+    writeFileSync(join(dir, "gh"), `#!/bin/sh\n${body}\nexec sleep 3\n`, { mode: 0o755 })
+  const saved = { data: process.env.PLAYGROUND_DATA_DIR, path: process.env.PATH }
+  const real = { ...state.io }
+  process.env.PLAYGROUND_DATA_DIR = data
+  process.env.PATH = `${dir}:${saved.path}`
+  Object.assign(state.io, { ghMs: 200, ghPagedMs: 400 })
+  try {
+    fakeGh("")
+    const timedOut = (s: string) => `gh unreachable: gh timed out after ${s} s`
+    expect(() => state.io.run("gh", "api", "user")).toThrow(timedOut("0.2"))
+    expect(() => state.io.run("env", "-u", "GH_CONFIG_DIR", "gh", "api", "user")).toThrow(
+      timedOut("0.2"),
+    )
+    expect(() => state.rest("repos/acme/app/pulls")).toThrow(timedOut("0.4"))
+    for (const reason of [GH_HANGS, KEYRING_LOCKED]) {
+      rmSync(beat, { force: true })
+      const last = JSON.stringify({ at: new Date().toISOString(), ok: false, reason })
+      fakeGh(`echo '${last}' > '${beat}'`)
+      expect(() => state.io.run("gh", "api", "user")).toThrow(`gh unreachable: ${reason}`)
+    }
+    expect(real.ghMs).toBe(GH_TIMEOUT_MS)
+    expect(real.ghPagedMs).toBeGreaterThan(real.ghMs)
+  } finally {
+    Object.assign(state.io, real)
+    process.env.PATH = saved.path
+    if (saved.data === undefined) delete process.env.PLAYGROUND_DATA_DIR
+    else process.env.PLAYGROUND_DATA_DIR = saved.data
+  }
 })
 
 // PG-2575: a PR still below 5/5 at round 4 sends its lead one line
@@ -3564,18 +3810,144 @@ test("PG-2575 pr sends the round-4 line to the PR's lead at round 4 below 5/5 al
   )
 })
 
-// A fake run-slot.sh in a scratch HOME, where testsArgv looks for it: "wait" marks it reached and waits as a queued run would; "pass" ends green with no report
-const slotHome = (mode: "wait" | "pass"): string => {
+// A fake run-slot.sh in a scratch HOME, where testsArgv looks for it: "wait" marks it reached and waits as a queued run would; "pass" ends green with no report; "run" runs the command itself
+const slotHome = (mode: "wait" | "pass" | "run"): string => {
   const home = scratch()
   mkdirSync(join(home, ".playground", "ops"), { recursive: true })
   const slot = join(home, ".playground", "ops", "run-slot.sh")
-  writeFileSync(
-    slot,
-    mode === "wait" ? `#!/bin/sh\n: > "${home}/waiting"\nexec sleep 30\n` : "#!/bin/sh\nexit 0\n",
-  )
+  const body = {
+    pass: "exit 0",
+    run: 'shift 2\n"$@"',
+    wait: `: > "${home}/waiting"\nexec sleep 30`,
+  }
+  writeFileSync(slot, `#!/bin/sh\n${body[mode]}\n`)
   chmodSync(slot, 0o755)
   return home
 }
+
+// These run the real bun test, since a fake run reports every file it is given, while bun passes over a listed file it cannot match and still exits 0
+const bunCase = (name: string, body: string): string =>
+  `import { expect, test } from "bun:test"\ntest("${name}", () => {\n  ${body}\n})\n`
+const GREEN = bunCase("green", "expect(1).toBe(1)")
+// touched-tests lists a Python test that walks the repo in any repo, a pyproject.toml or none
+const WALKS = "import os\n\ndef test_one():\n    assert not list(os.walk('.'))\n"
+const BUN_TEST_BASE = {
+  "b.txt": "b\n",
+  "bun.lock": "{}\n",
+  "package.json": "{}\n",
+  "tests/src/a.test.ts": GREEN,
+}
+const realMerge = (
+  pr: Record<string, string>,
+  base: Record<string, string> = {},
+): { canary: string; code: number; lines: string[] } => {
+  const [repo, head] = mergeRepo(pr, { "b.txt": "b, from canary\n" }, { ...BUN_TEST_BASE, ...base })
+  const out = Bun.spawnSync([process.execPath, STATE_TS, "merge", repo, head, "canary", "probe"], {
+    env: boxEnv(slotHome("run")),
+    stderr: "pipe",
+    stdout: "pipe",
+  })
+  // the run's own first line is bun's version, on the stdout it shares
+  const lines = out.stdout.toString().trim().split("\n")
+  return {
+    canary: git(repo, "rev-parse", "--short=7", "canary"),
+    code: out.exitCode ?? 1,
+    lines: lines.filter((l) => l && !l.startsWith("bun test v")),
+  }
+}
+const passedOver = (canary: string, files: string): string =>
+  `NO-RUNNER on ${canary}: bun test's report leaves out ${files}, so each never ran there and reads neither red nor clean; run each by hand with the runner its own CI uses`
+
+test.each([
+  ["a pytest file that walks a repo with no pyproject.toml", "tests/test_walk.py", {}],
+  [
+    "a pytest file in a repo whose pyproject.toml has no .venv",
+    "tests/test_mod.py",
+    { "pyproject.toml": "[project]\n" },
+  ],
+  [
+    "a test the repo's own bunfig ignores",
+    "tests/slow/x.test.ts",
+    { "bunfig.toml": '[test]\npathIgnorePatterns = ["tests/slow/**"]\n' },
+  ],
+] as [string, string, Record<string, string>][])(
+  "13zi merge names %s as never run, beside a green test and alone, never CLEAN (#3351)",
+  (_name, file, base) => {
+    const text = file.endsWith(".py") ? WALKS : GREEN
+    const beside = realMerge({ [file]: text, "tests/src/b.test.ts": GREEN }, base)
+    expect(beside.lines).toEqual([passedOver(beside.canary, file)])
+    expect(beside.code).toBe(1)
+    const alone = realMerge({ [file]: text }, base)
+    expect(alone.lines).toEqual([passedOver(alone.canary, file)])
+    expect(alone.code).toBe(1)
+  },
+)
+
+test("13zj merge with the real bun test runs a test under a dot folder, and a red there is read (#3351)", () => {
+  const green = realMerge({ "tests/.github/x.test.ts": GREEN })
+  expect(green.lines).toEqual([`CLEAN on ${green.canary}: 1 touched tests`])
+  expect(green.code).toBe(0)
+  const red = realMerge({ "tests/.github/x.test.ts": bunCase("red", "expect(1).toBe(2)") })
+  expect(red.lines).toContain("HEAD-RED: tests/.github/x.test.ts")
+})
+
+test("13zk merge with the real bun test names a red, a file that throws as it loads and a file it never ran, each as its own (#3351)", () => {
+  const out = realMerge({
+    "tests/src/b.test.ts": GREEN,
+    "tests/src/red.test.ts": bunCase("red", "expect(1).toBe(2)"),
+    "tests/src/throws.test.ts": 'throw new Error("load")\n',
+    "tests/test_walk.py": WALKS,
+  })
+  expect(out.lines).toEqual([
+    passedOver(out.canary, "tests/test_walk.py"),
+    "HEAD-RED: tests/src/red.test.ts tests/src/throws.test.ts",
+  ])
+  expect(out.code).toBe(1)
+})
+
+// A loop that never yields holds bun's own per-test timer, so only a limit from outside the process ends it
+test("13zl a bun test run that hangs is ended at its deadline, and merge reads it as TIMEOUT, neither red nor clean (#3351)", async () => {
+  const clone = scratch()
+  writeFiles(clone, {
+    "package.json": "{}\n",
+    "tests/hang.test.ts": bunCase("hang", "for (;;) {}"),
+  })
+  const argv = state.testsArgv(
+    "probe",
+    clone,
+    ["tests/hang.test.ts"],
+    join(clone, "r.xml"),
+    "bun-test",
+  )
+  const limited = argv.slice(3).map((a) => (a === String(state.DEADLINE_SECONDS) ? "1" : a))
+  const run = Bun.spawnSync(["sh", "-c", '"$@"; exit $?', "sh", ...limited], {
+    stderr: "pipe",
+    stdout: "pipe",
+    timeout: 20_000,
+  })
+  expect(state.cutOf({ code: run.exitCode ?? 0, out: "" }, "bun-test")).toBe(
+    "the merge check's deadline (1200 s)",
+  )
+  expect(state.cutOf({ code: 142, out: "" }, "bun")).toBeUndefined()
+  const [repo, head] = mergeRepo(
+    { "tests/src/b.test.ts": GREEN },
+    { "b.txt": "b, from canary\n" },
+    BUN_TEST_BASE,
+  )
+  const canary = git(repo, "rev-parse", "--short=7", "canary")
+  const out = await runMerge(
+    repo,
+    head,
+    () => [],
+    undefined,
+    () => undefined,
+    () => 142,
+  )
+  expect(out.lines).toEqual([
+    `TIMEOUT on ${canary}: on the merge, chunk 1 of 1 (1 file) hit the merge check's deadline (1200 s), so the files it had not reported read neither red nor clean: tests/src/b.test.ts`,
+  ])
+  expect(out.code).toBe(1)
+})
 
 test("PG-3920 merge stopped by a signal while it waits for a run slot leaves the clone at the head", async () => {
   const [repo, head] = mergeRepo(
