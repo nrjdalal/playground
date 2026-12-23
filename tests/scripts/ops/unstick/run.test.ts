@@ -12,6 +12,7 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { LIGHT } from "../../../../packages/scripts/src/commit-slot"
 import { HERDR_SESSIONS } from "../../../../packages/scripts/src/ops-herdr/herdr"
 import { refusalOf } from "../../../../packages/scripts/src/playground/prompt"
 import { callKey, transcriptOf } from "../../../../packages/scripts/src/stuck-alert"
@@ -1600,17 +1601,50 @@ describe("ops-unstick's slot alerts", () => {
 
   test("a suite outside a slot still raises outside-slot", async () => {
     const jobs = [
-      { inside: false, kind: "suite", pid: "104", where: "pg-2121-dev-stack-outside-slot" },
+      { inside: false, kind: "suite", pid: "999104", where: "pg-2121-dev-stack-outside-slot" },
     ]
     expect(await call(scratch(), "slot_alerts", jobs, 2, at)).toEqual([
       {
         at,
         kind: "outside-slot",
-        line: "a suite runs outside the run slots (pid 104); use run-slot.sh",
+        line: "a suite runs outside the run slots (pid 999104); use run-slot.sh",
         name: "pg-2121-dev-stack-outside-slot",
         since: at,
       },
     ])
+  })
+
+  test("an outside-slot line names the process's folder and the first words of its command, with no NAME=value word and at most 80 characters", async () => {
+    const config = scratch()
+    const bin = join(config, "bin")
+    mkdirSync(bin)
+    writeFileSync(
+      join(bin, "ps"),
+      `#!/bin/bash\necho "API_KEY=hunter2 TOKEN=abc bun run test:file ${"x".repeat(100)}"\n`,
+    )
+    writeFileSync(
+      join(bin, "lsof"),
+      `#!/bin/bash\necho p4242\necho n/x/.claude/worktrees/pg-9-demo\n`,
+    )
+    for (const name of ["ps", "lsof"]) chmodSync(join(bin, name), 0o755)
+    const jobs = [{ inside: false, kind: "suite", pid: "4242", where: "pg-9-demo" }]
+    const alerts = (await callWith(
+      { PATH: `${bin}:${process.env.PATH}` },
+      config,
+      "slot_alerts",
+      jobs,
+      2,
+      at,
+    )) as {
+      line: string
+    }[]
+    const line = alerts[0]?.line ?? ""
+    expect(line).toContain("pid 4242")
+    expect(line).toContain("/x/.claude/worktrees/pg-9-demo")
+    expect(line).toContain("bun run test:file xxx")
+    expect(line).not.toContain("hunter2")
+    expect(line).not.toContain("TOKEN")
+    expect(line).not.toContain("x".repeat(80))
   })
 
   test("a self-hosted runner's CI job reads as a ci job, raises no outside-slot and counts toward the cap", async () => {
@@ -1825,6 +1859,53 @@ describe("ops-unstick's slot alerts", () => {
     expect(await call(scratch(), "slot_alerts", jobs, 2, at)).toHaveLength(1)
   })
 
+  // a commit's light test step as ps shows it: lefthook (its shell gives way to a lone command), commit-slot.ts running the step bare, then its test:file, its sandbox and bun test
+  const slotStep = (
+    command: string,
+    slot = "bun --no-env-file packages/scripts/src/commit-slot.ts",
+  ) => [
+    "  999461      1 git commit -m x",
+    "  999462 999461 bun node_modules/.bin/lefthook run pre-commit",
+    `  999463 999462 ${slot} ${command}`,
+    `  999464 999463 ${command}`,
+    `  999465 999464 bun packages/scripts/src/test-sandbox.ts ${command.split(" ").slice(3).join(" ")}`,
+    `  999466 999465 bun test ${command.split(" ").slice(3).join(" ")}`,
+  ]
+
+  for (const command of LIGHT)
+    test(`a commit's ${command}, which takes no slot, is no job and raises no outside-slot`, async () => {
+      const jobs = await call(scratch(), "heavy_jobs", slotStep(command))
+      expect(jobs).toEqual([])
+      expect(await call(scratch(), "slot_alerts", jobs, 2, at)).toEqual([])
+    })
+
+  test("the light steps spared are commit-slot.ts's own", () => {
+    const list = readFileSync(RUN_PY, "utf8").split("LIGHT_STEPS = (\n")[1]!.split("\n)")[0]!
+    expect([...list.matchAll(/"([^"]+)"/g)].map((m) => m[1]!)).toEqual(LIGHT)
+  })
+
+  const light = LIGHT[0]!
+  for (const [name, rows, pid] of [
+    [
+      "a commit's test:file of another file",
+      slotStep("bun run test:file tests/x.test.ts"),
+      "999463",
+    ],
+    ["a light step with one more file", slotStep(`${light} tests/x.test.ts`), "999463"],
+    ["a commit's test:skills", slotStep("bun run test:skills"), "999463"],
+    [
+      "a light step's command under another script",
+      slotStep(light, "bun --no-env-file packages/scripts/src/other.ts"),
+      "999463",
+    ],
+    ["a light step's command run by hand", [`  999464      1 ${light}`], "999464"],
+  ] as const)
+    test(`${name}, run outside a slot, still raises outside-slot`, async () => {
+      const jobs = await call(scratch(), "heavy_jobs", rows)
+      expect(jobs).toEqual([{ inside: false, kind: "suite", pid, where: "?" }])
+      expect(await call(scratch(), "slot_alerts", jobs, 2, at)).toHaveLength(1)
+    })
+
   // precommit:light's tree as ps shows it: bun run, the script, then trace-count's test:file, its sandbox and bun test
   const precommitLight = [
     "  999451      1 bun run precommit:light /x/msg.txt",
@@ -2000,6 +2081,123 @@ describe("ops-unstick's slot alerts", () => {
       "  999477 999476 0:00.00 sleep 900",
     ]
     expect(await idleCheck(wrapped, 0.01, 1000)).toEqual(["slot-idle"])
+  })
+
+  // an idle docker client under the holder (taken at 10:17Z), a stand-in docker that answers as the real engine does: `ps -q` lists the containers, `inspect` gives each start, and `top` refuses a call with no pid column (a null list is a docker with no answer); the saved baseline is `cpu` over the pids the check saw, idle since `ago` seconds
+  const STARTED = { after: "2026-11-03T10:18:00.123456789Z", before: "2026-11-03T10:00:00Z" }
+  const dockerRun = async (
+    containers: Record<string, { started: string; time: string }> | null,
+    cpu: number,
+    more: { client?: string; pids?: string[] } = {},
+  ) => {
+    const config = scratch()
+    const ops = join(config, "playground", "ops")
+    const bin = join(config, "bin")
+    mkdirSync(join(ops, "run-slot-3"), { recursive: true })
+    mkdirSync(join(ops, "unstick"))
+    mkdirSync(bin)
+    writeFileSync(join(ops, "run-slot-3.holder"), `worker-x ${process.pid} 2026-11-03T10:17:00Z\n`)
+    writeFileSync(
+      join(bin, "ps"),
+      `#!/bin/bash\necho "  999490 ${process.pid} 0:00.01 ${more.client ?? "docker run --rm builder make"}"\n`,
+    )
+    const ids = Object.keys(containers ?? {})
+    const lines = Object.entries(containers ?? {}).map(
+      ([id, c]) =>
+        `if [ "$1 $2" = "top ${id}" ]; then echo "PID TIME"; echo "1 ${c.time}"; exit 0; fi`,
+    )
+    const starts = Object.entries(containers ?? {}).map(([id, c]) => `echo "${id} ${c.started}"`)
+    writeFileSync(
+      join(bin, "docker"),
+      `#!/bin/bash
+${
+  containers
+    ? `if [ "$1 $2" = "ps -q" ]; then echo ${ids.join(" ")}; exit 0; fi
+if [ "$1" = inspect ]; then ${starts.join("; ") || ":"}; exit 0; fi
+if [ "$1" = top ] && [ "$3 $4" != "-o pid,time" ]; then echo "Couldn't find PID field in ps output" >&2; exit 1; fi
+${lines.join("\n")}
+`
+    : ""
+}exit 1
+`,
+    )
+    for (const name of ["ps", "docker"]) chmodSync(join(bin, name), 0o755)
+    const now = Date.now() / 1000
+    const key = `run-slot-3:${process.pid}`
+    const state = {
+      slot_idle: {
+        [key]: { cpu, pids: more.pids ?? ["999490"], since: now - 1000, told: true },
+      },
+    }
+    const after = (await drive({ PATH: `${bin}:${process.env.PATH}` }, config, {
+      args: [state, now],
+      fn: "slot_idle_alerts",
+      state: true,
+    })) as {
+      result: { kind: string }[]
+      state: { slot_idle: Record<string, { cpu: number }> }
+    }
+    const log = existsSync(join(ops, "unstick", "unstick.log"))
+      ? readFileSync(join(ops, "unstick", "unstick.log"), "utf8")
+      : ""
+    return {
+      kinds: after.result.map((a) => a.kind),
+      log,
+      saved: after.state.slot_idle[key],
+    }
+  }
+  const BUSY = { abc: { started: STARTED.after, time: "0:05:00" } }
+
+  test("an idle docker client whose container started since the slot was taken raises no slot-idle", async () => {
+    const run = await dockerRun(BUSY, 0.01)
+    expect(run.kinds).toEqual([])
+    expect(run.saved?.cpu).toBe(300.01)
+  })
+
+  const SEEN = ["999490", "box:1"]
+
+  test("an idle docker client whose container's CPU time stands still still raises slot-idle", async () => {
+    expect((await dockerRun(BUSY, 300.01, { pids: SEEN })).kinds).toEqual(["slot-idle"])
+  })
+
+  test("a container process the last check did not see restarts the wait, as a host's does, so short processes that read no CPU raise no slot-idle", async () => {
+    expect((await dockerRun(BUSY, 300.01)).kinds).toEqual([])
+  })
+
+  test("a container that started before the slot was taken adds nothing", async () => {
+    const old = { abc: { started: STARTED.before, time: "0:05:00" } }
+    expect((await dockerRun(old, 0.01)).kinds).toEqual(["slot-idle"])
+  })
+
+  test("a docker that gives no answer leaves the tree's own reading, the check does not fail and the log names it once", async () => {
+    const run = await dockerRun(null, 0.01)
+    expect(run.kinds).toEqual(["slot-idle"])
+    expect(run.saved?.cpu).toBe(0.01)
+    expect(run.log.match(/docker gave no answer/g)).toHaveLength(1)
+  })
+
+  test("a busy docker build, its builder container started since the slot was taken, raises no slot-idle, and a still one does", async () => {
+    const build = "docker buildx build -t x ."
+    expect((await dockerRun(BUSY, 0.01, { client: build })).kinds).toEqual([])
+    expect((await dockerRun(BUSY, 300.01, { client: build, pids: SEEN })).kinds).toEqual([
+      "slot-idle",
+    ])
+  })
+
+  test("a client with an option before its verb is a docker client, and docker version or ps is none", async () => {
+    for (const client of [
+      "docker compose -f a.yml run web",
+      "docker compose --project-name p up",
+      "docker --context c run x",
+      "docker compose --progress plain build",
+      "docker --tlscacert ca.pem run x",
+      "/usr/bin/docker container run x",
+    ])
+      expect((await dockerRun(BUSY, 0.01, { client })).kinds).toEqual([])
+    expect((await dockerRun(BUSY, 0.01, { client: "docker ps -a" })).kinds).toEqual(["slot-idle"])
+    expect(
+      (await dockerRun(BUSY, 0.01, { client: "docker compose --project-name p build" })).kinds,
+    ).toEqual([])
   })
 
   // the heavy-job cap reads run-slot.sh's own count of the CPU slots held or open, on a machine at load1 2 with the given off-switches
