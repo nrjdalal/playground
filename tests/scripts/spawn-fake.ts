@@ -267,6 +267,7 @@ export const zai = (fiveHourUsed: number, weekUsed: number) => ({
 // The options spawn.sh reads a value after, so a word after one is that value, not the mode's.
 const VALUED = [
   "--account",
+  "--autocompact",
   "--backend",
   "--brief",
   "--effort",
