@@ -112,11 +112,12 @@
   whose `https` origin Next proxies as an external one;
   the owner's pages read through the relay (the relay rule below).
   `/`, which redirects to `/dashboard` locally, is the hosted build's way in, the navbar's Sign in with GitHub, and sends a signed-in owner on to `/dashboard`, where a channel opens beside the sessions, another member on to `/yard`, and one with no invite yet to `/yard/invite`.
-  A GitHub sign-in that ends in an error comes back to `/` as well, where one fixed line says so and its Dismiss clears the address.
+  A GitHub sign-in that is cancelled or refused comes back to `/` as well, where one fixed line says so and its Dismiss clears the address; one whose state Better Auth cannot read ends on Better Auth's own error page.
   The owner reaches `/dashboard` from Yard's own shell through its footer menu's Dashboard item (`YardFooter`).
   Every hosted web response carries `X-Content-Type-Options: nosniff` and `Referrer-Policy: same-origin` (`securityHeaders` in `web/next/src/lib/security-headers.ts`, set in `next.config.ts`), and every page a CSP that runs only the app's own scripts and those holding the request's nonce, with `object-src 'none'`,
   `base-uri 'self'` and `frame-ancestors 'none'` (`secure`, run by `web/next/src/proxy.ts`).
-  Every API answer, local or hosted, carries Hono's `secureHeaders` from `baseApp` (`api/hono/src/lib/base-app.ts`), which writes over a route's own value, so a content policy and the four headers turned off there are each route's own to set, and an API page that posts a form sets its referrer rule in a `<meta>`, since under the shared one a browser posts it with `Origin: null`.
+  Every answer from `baseApp` (`api/hono/src/lib/base-app.ts`) but a CORS preflight, local or hosted, carries Hono's `secureHeaders`, which writes over a route's own value, so a content policy and a frame rule are each route's own to set.
+  It also carries `Referrer-Policy: same-origin` where the route sends none of its own, since under `no-referrer` a browser posts a page's own form with `Origin: null`, which the write guard refuses.
   The root layout reads that nonce for next-themes' inline script on the hosted build alone, so every hosted page renders per request while the local build adds no header and keeps its static pages.
   The Inbox viewer's framed pages take that policy too, so their scripts carry the nonce (asks.md, the `html` page).
   Yard's own pages, `/yard/**` (a channel at `/yard/c/<id>`, Account and tokens, the approve pages and the invite page), are the mirror: their layout answers a local stack with the app's 404 (`hostedPagesOnly`), and on the hosted build they gate on the session,

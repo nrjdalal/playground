@@ -66,7 +66,7 @@ describe("response headers", () => {
     const answer = await ask(handler ? baseApp().get("/made-up", handler) : baseApp())
     expect(answer.status).toBe(status)
     expect(answer.headers.get("x-content-type-options")).toBe("nosniff")
-    expect(answer.headers.get("referrer-policy")).toBe("no-referrer")
+    expect(answer.headers.get("referrer-policy")).toBe("same-origin")
   })
 
   const bytes = new Uint8Array([1])
@@ -94,7 +94,7 @@ describe("response headers", () => {
         serveChatFile({ bytes, type: "application/pdf" } as Parameters<typeof serveChatFile>[0]),
     ],
     [
-      "a changelog's picture and a relayed answer",
+      "an answer with a policy written by hand",
       () =>
         new Response(bytes, {
           headers: {

@@ -6,6 +6,7 @@ import { join } from "node:path"
 // The routers' auth refuses Better Auth's default secret under NODE_ENV=production, which CI's build step sets. Set before the router loads.
 process.env.BETTER_AUTH_SECRET ||= "tunnel-test-secret-not-for-use-anywhere"
 const { tunnelRoutes } = await import("../../../../../api/hono/src/routers/tunnel")
+const { baseApp } = await import("../../../../../api/hono/src/lib/base-app")
 const { onboardRoutes } = await import("../../../../../api/hono/src/routers/onboard")
 const { setupApp } = await import("../../../../../api/hono/src/lib/setup/app")
 const { org } = await import("../../../../../api/hono/src/lib/org")
@@ -123,12 +124,15 @@ describe("/sign-in", () => {
     expect(signedIn).toEqual([])
   })
 
-  // a browser posts this form with Origin null, which guardWrites refuses, under the referrer rule baseApp sends
-  test("the page sets its own referrer rule before its form", async () => {
-    const page = await (await world().app.request("http://127.0.0.1/sign-in")).text()
-    const rule = page.indexOf('<meta name="referrer" content="same-origin">')
-    expect(rule).toBeGreaterThan(-1)
-    expect(rule).toBeLessThan(page.indexOf("<form"))
+  test("the page's form signs in with the Origin a browser posts under the page's referrer rule", async () => {
+    const { app, signedIn } = world()
+    const served = baseApp().route("/", app) as unknown as App
+    const page = await served.request("http://127.0.0.1/sign-in")
+    // the Fetch standard: no-referrer sends a form's post with Origin null, same-origin sends the page's own
+    const origin = page.headers.get("referrer-policy") === "same-origin" ? LOCAL : "null"
+    const answer = await post(served, "/sign-in", origin, mintLink(dir))
+    expect([answer.status, answer.headers.get("location")]).toEqual([303, "/dashboard"])
+    expect(signedIn).toEqual(["owner-1"])
   })
 
   test("signs in once with the link, then refuses it", async () => {
