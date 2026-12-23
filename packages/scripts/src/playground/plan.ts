@@ -30,6 +30,14 @@ playground dispatcher [--harness claude-code|codex] [--brief <file>]
                       start the dispatcher in a herdr workspace of its own, on the harness --harness names (spawn.sh --harness, the Dashboard's Start passing harness.alpha), its brief copied from scripts/briefs/dispatcher.md into the data folder as brief-<dispatcher>.md when missing (playground update keeps an unedited copy on the template, and an edited one stays), or the data folder's <file> (a handoff Switch wrote): exit 0 started, 3 already running, 1 refused with spawn.sh's reason
 playground planner | builder | ops | optimizer
                       start that manager as playground dispatcher starts the dispatcher, its brief from scripts/briefs/<manager>.md; the dispatcher runs it the first time it routes work there, and the optimizer at its own start
+playground plan add <lane> <id> --title <title> --outcome <line> [--rank <n>]
+                      add an item to a lane of the data folder's bundles/plan.json, at its end or at place --rank, --outcome being the plain-words line the owner reads; each plan verb takes a lock, keeps the file before it as plan.json.bak, stamps the time, and refuses an unknown lane or id and any item the Dashboard would refuse
+playground plan move <id> <lane>
+                      move an item to the end of that lane
+playground plan claim <id> <session>
+                      mark an item in flight under that session, from now
+playground plan done <id>
+                      mark an item done, from now, and take it out of the in-flight list
 playground status     one line each for the Dashboard, the follower, each dispatcher, GLM and each herdr server
 playground sweep <lead>
                       what changed since that lead's last sweep (alerts, the merge queue, load5 crossing 15, the single-slot flag, its rows' passed ETAs, its parked rows' closed or unreadable holds, and for the builder a missing or stale merge queue), or quiet
@@ -202,6 +210,10 @@ export const WORDS: Record<string, number | "rest"> = {
   "owner-run": 1,
   page: 1,
   picker: "rest",
+  "plan add": 2,
+  "plan claim": 2,
+  "plan done": 1,
+  "plan move": 2,
   planner: 0,
   priority: 0,
   "priority off": 1,
