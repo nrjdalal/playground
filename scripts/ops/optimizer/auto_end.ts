@@ -3,7 +3,7 @@
 // Guards: only a worker, reviewer or tester is ever ended, never a manager, the dispatcher, a runner, the optimizer or a probe; it must be not busy for 10+ minutes (a reviewer or tester whose own PRs are all merged or closed once it reads `idle`), and a worker not in `shell`, since its background task is a step of its chore; uncommitted or unpushed work in a worktree it used keeps it open, told to its lead.
 // After a close, each worktree the session used is cleaned (cleanWorktree): its dev stack stopped, the worktree moved to the trash, its containers and branch removed, or kept with the reason; a checker's end cleans the other kind's clones of its PR an earlier end kept the same way, once no other live checker row names that PR as its pr, or, until that PR reads merged or closed, in its prs.
 // Then its leftovers go to the trash too: its scratch and scratchpad folders, its own settings files and its temp folders. Every move is charged to the ended session under safe-delete's cap of 3 a minute, and a move past the cap is carried to the next auto-end beat.
-// Every end and every refusal is one line for its lead; it signals nothing itself but through bun run dev:stop, which signals only the process groups that worktree's stack recorded.
+// Every end and every refusal is one line for its lead, but an idle reviewer's end is for its live worker; it signals nothing itself but through bun run dev:stop, which signals only the process groups that worktree's stack recorded.
 
 import {
   existsSync,
@@ -55,6 +55,8 @@ export type Target = {
   refs: string[]
   sessionId?: string
   worker?: string
+  // the worker has a live session and a roster row that has not finished, so a parked one is not live
+  workerLive?: boolean
 }
 
 export type Line = { text: string; to: string }
@@ -85,7 +87,7 @@ export function endsOn(row: Row): string | null {
 const leadOf = (lead?: string, worker?: string) =>
   lead ?? (managerKindOfName(worker ?? "") === "ops" ? "ops" : "builder")
 
-// One session ended, its unsaved work checked first; the line for its lead either way, and a reviewer ended idle tells its worker too, who resumes it in the folder and by the session id its resume record names, read before the close, on the workers' side while ops-session-resume reads one, else on its record's account.
+// One session ended, its unsaved work checked first; the line for its lead either way, but a reviewer ended idle tells its worker alone while that worker is live, who resumes it in the folder and by the session id its resume record names, read before the close, on the workers' side while ops-session-resume reads one, else on its record's account.
 export async function endOne(target: Target, why: string, deps: EndDeps): Promise<Line[]> {
   const to = leadOf(target.lead, target.worker)
   if (!ENDABLE.has(target.kind ?? ""))
@@ -113,12 +115,7 @@ export async function endOne(target: Target, why: string, deps: EndDeps): Promis
   const { dir = "<dir>", sessionId = "<session id>" } = record ?? {}
   const account = (await deps.side?.()) ?? record?.account
   const text = `Ended ${target.name}: ${why}${after}; resume it on the next push${missing}: scripts/spawn.sh resume ${target.name} ${dir} ${sessionId} --force --pr ${target.pr ?? "<PR url>"}${account ? ` --account ${account}` : ""}`
-  return target.worker && target.worker !== to
-    ? [
-        { text, to },
-        { text, to: target.worker },
-      ]
-    : [{ text, to }]
+  return [{ text, to: target.worker && target.workerLive ? target.worker : to }]
 }
 
 // A worker start refused this recently keeps a done worker, for this long after its last PR closed.
@@ -188,7 +185,9 @@ export async function sweep(input: CollectInput, deps: EndDeps): Promise<Line[]>
       })
       continue
     }
-    out.push(...(await endOne(row, `${why}${mark}`, deps)))
+    const worker = row.worker ?? ""
+    const workerLive = !!input.sessions[worker] && !FINISHED.has(input.roster[worker]?.status ?? "")
+    out.push(...(await endOne({ ...row, workerLive }, `${why}${mark}`, deps)))
   }
   return out
 }

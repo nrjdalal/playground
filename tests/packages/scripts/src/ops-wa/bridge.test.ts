@@ -36,6 +36,7 @@ import {
   POLL_MAX,
   termsOf,
 } from "../../../../../packages/scripts/src/ops-wa/cards"
+import { writeChat } from "../../../../../packages/scripts/src/ops-wa/chat"
 import { keepPending, pendingOf } from "../../../../../packages/scripts/src/ops-wa/escalate"
 import { SEND, typingMs } from "../../../../../packages/scripts/src/ops-wa/habits"
 import { seedAlert } from "../../../../../packages/scripts/src/ops-wa/seed"
@@ -1365,6 +1366,24 @@ describe("a multiSelect ask on WhatsApp (PG-3177)", () => {
       selectableCount: 0,
       values: ["1. nudge Ana", "2. nudge Bo", "3. nudge Cy", "4. none of these"],
     })
+  })
+
+  test("a vote on the card's poll is one line of the chat record, with the rows it picks", async () => {
+    const h = await withCards([ticks()])
+    await vote(h, ["1. nudge Ana", "3. nudge Cy"])
+    // the record writes in order, so once this line is in, each one before it is too
+    await writeChat(
+      h.dir,
+      { at: new Date(START).toISOString(), from: "owner", id: "end", kind: "text", text: "end" },
+      START,
+    )
+    const lines = readFileSync(join(h.dir, "chat.jsonl"), "utf8")
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => JSON.parse(l) as { kind: string; values?: string[] })
+    expect(lines.filter((l) => l.kind === "vote")).toEqual([
+      expect.objectContaining({ values: ["1. nudge Ana", "3. nudge Cy"] }),
+    ])
   })
 
   test("each tap's vote waits, and the newest answers the card once, after VOTE_SETTLE_MS with no newer vote", async () => {
@@ -2906,6 +2925,27 @@ describe("a message the owner sends while ops-wa is not connected (#4293)", () =
     )
     expect(lines[0]).toEndWith(REPLY)
     expect(await append(waited)).toEqual(lines)
+  })
+
+  test("it is one line of the chat record at the time it was sent, also when it comes twice, and one from the alert number is none", async () => {
+    const { append, h, sentAt, waited } = await gap(harness(undefined, undefined, ALERT))
+    await append(waited)
+    await append(waited)
+    await append({ ...waited, key: { ...waited.key, id: "late2", remoteJid: jid(ALERT) } })
+    // the record writes in order, so once this line is in, each one before it is too
+    await writeChat(
+      h.dir,
+      { at: new Date(START).toISOString(), from: "owner", id: "end", kind: "text", text: "end" },
+      START,
+    )
+    const lines = readFileSync(join(h.dir, "chat.jsonl"), "utf8")
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => JSON.parse(l) as { at: string; id: string })
+      .filter((l) => l.id.startsWith("late"))
+    expect(lines).toEqual([
+      expect.objectContaining({ at: new Date(sentAt).toISOString(), id: "late1" }),
+    ])
   })
 
   test("one handled live before, an old one, ops-wa's own, a stranger's, the alert number's and one with no time are not handed on, each leaving one log line but ops-wa's own", async () => {
