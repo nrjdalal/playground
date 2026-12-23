@@ -38,6 +38,7 @@
   A program running as the owner's own user there could still read that file, as it could the browser's own data.
   `bun run tunnel:link` prints a link for this machine's browser when the opener cannot open one.
   A link opened on the tunnel's origin sets a cookie of its own, `tunnel.session_token` (`packages/auth/src/index.ts`): no Secure flag, since Safari drops a Secure cookie over http, and the tunnel's name as its Domain, so no host outside that name is sent it.
+  A request on the tunnel's address is read by that cookie alone (`authOf` there), since a browser signed in on both addresses also sends it the https one's, so a log out there holds.
   Every other address keeps its cookie, its name and its Secure flag, whether a tunnel is set or not, and with none set the tunnel's cookie signs nobody in.
 - ALWAYS: Test a dashboard write on a fixture stack, where it lands in the fixture's scratch copy.
   Only a test that must reach a real session uses a live-reads stack (`PLAYGROUND_LIVE_READS=true` in the worktree's `.env`), never for a screenshot, and against a throwaway session, never a real one:
