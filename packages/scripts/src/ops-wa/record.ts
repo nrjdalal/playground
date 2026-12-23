@@ -1,7 +1,7 @@
 import { type ChatLine, writeChat } from "./chat"
 import { extensionOf } from "./media"
 import { type Content, outboundNames } from "./outbound"
-import { MESSAGE_EDIT, type Part, quoteOf, REVOKE, str, textOf, unwrap, captionOf } from "./text"
+import { captionOf, MESSAGE_EDIT, type Part, quoteOf, REVOKE, str, textOf, unwrap } from "./text"
 
 type Message = Record<string, unknown>
 type Line = ChatLine
@@ -144,11 +144,11 @@ export function incomingLines(message: Message, id: string, at: number): Line[] 
   const words = textOf(message)
   if (words) {
     const said = quoteOf(message.extendedTextMessage as Part)
-    const id_ = str(
+    const quotedId = str(
       ((message.extendedTextMessage as Part)?.contextInfo as { stanzaId?: unknown } | undefined)
         ?.stanzaId,
     )
-    const quote = id_ ? { id: id_, text: said ?? "" } : undefined
+    const quote = quotedId ? { id: quotedId, text: said ?? "" } : undefined
     return [{ ...base, kind: "text", ...(quote ? { quote } : {}), text: words }]
   }
   return []

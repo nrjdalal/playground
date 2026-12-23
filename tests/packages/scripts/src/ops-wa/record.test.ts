@@ -399,7 +399,7 @@ describe("a failed, hung or slow write never touches a message", () => {
 })
 
 describe("the record's lines for each kind", () => {
-  test("sentLines names none for a content with no kind of the record's", () => {
+  test("sentLines gives a voice note one line and a content with no kind of the record's none", () => {
     expect(
       sentLines({ audio: Buffer.from("x"), mimetype: "audio/ogg", ptt: true }, "m1", START),
     ).toHaveLength(1)
