@@ -8,7 +8,7 @@ test("a dashboard action is also looked up under its old desk name, which rows w
   expect(storedAs("role.change")).toEqual(["role.change"])
 })
 
-test("spawn.sh starts a local session on the server and served name the dashboard reads, each kept once in config", async () => {
+test("spawn.sh's default local server and served name are the ones config keeps", async () => {
   const spawn = await Bun.file(join(import.meta.dir, "../../../../scripts/spawn.sh")).text()
   expect(spawn).toContain(`\nLOCAL_URL=${LOCAL_URL}\n`)
   expect(spawn).toContain(`\nLOCAL_SERVED=${LOCAL_SERVED}\n`)
