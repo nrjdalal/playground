@@ -1,4 +1,6 @@
-import { LOCAL_SERVED, LOCAL_URL, MAKER_NAME } from "@packages/config/console"
+import { LOCAL_SERVED, MAKER_NAME } from "@packages/config/console"
+import { dataDir } from "@packages/env/data-dir"
+import { hereUrl } from "@packages/scripts/local-model"
 
 import { readFixtureMachine, readsLive } from "@/lib/dashboard/fixture"
 
@@ -30,7 +32,8 @@ export const localModel = async (
 ): Promise<string | null> => {
   if (!live) return readFixtureMachine().localModel ?? null
   if (kept && now - kept.at < KEEP_MS) return kept.root
-  const root = await fetcher(`${LOCAL_URL}/v1/models`, { signal: AbortSignal.timeout(READ_MS) })
+  const root = await hereUrl(dataDir())
+    .then((url) => fetcher(`${url}/v1/models`, { signal: AbortSignal.timeout(READ_MS) }))
     .then((answer) => (answer.ok ? answer.json() : null))
     .then(servedRoot)
     .catch(() => null)

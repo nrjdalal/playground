@@ -71,3 +71,11 @@ export const modelServers = async (
   data: string,
   machine: string,
 ): Promise<Record<string, ModelServer>> => (await machineState(data, machine)).servers ?? {}
+
+// Pure: the port this machine's own server listens on, the first of PORTS the state names a server on, else the first of PORTS.
+export const herePort = (servers: Record<string, ModelServer>): number =>
+  PORTS.find((port) => Object.values(servers).some((server) => server?.port === port)) ?? PORTS[0]
+
+// Where this machine's own model server answers, which every reader of it asks; a state that does not read throws, as readModelState says.
+export const hereUrl = async (data: string): Promise<string> =>
+  `http://127.0.0.1:${herePort(await modelServers(data, thisMachine()))}`
