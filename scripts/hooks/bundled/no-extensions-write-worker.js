@@ -11885,6 +11885,7 @@ var UNREAD = { quoted: false, value: UNKNOWN };
 var PARALLEL_FLAGS = /^(?:-[jP]\d+%?|-[krtuv]|--(?:bar|bg|dry-run|eta|fg|gnu|group|keep-order|lb|line-buffer|progress|tag|ungroup|verbose|wait|will-cite)|--(?:delay|halt|id|jobs|joblog|max-procs|retries|timeout)=.*)$/;
 var PARALLEL_TAKES = /^(?:-[jP]|--(?:delay|halt|id|jobs|joblog|max-procs|retries|timeout))$/;
 var PARALLEL_CUTS = /^(?:-[aCdLnN]$|-[nNL]\d+$|-[0mX]$|--(?:arg-file|colsep|delimiter|max-args|null)(?:=|$))/;
+var PARALLEL_LISTS = /^:{3,4}\+?$/;
 var PLACEHOLDER = /\{(?:=.*?=|[-+\d./#%]+)\}/g;
 var QUOTED_BY_PARALLEL = /[^\w./:=@%+,~-]/g;
 function parallelLines(name, args) {
@@ -11908,12 +11909,12 @@ function parallelLines(name, args) {
   if (!mark)
     return;
   const words = args.slice(at);
-  const colons = words.findIndex((word) => /^:{3,4}\+?$/.test(word.value));
+  const colons = words.findIndex((word) => PARALLEL_LISTS.test(word.value));
   const call = (colons === -1 ? words : words.slice(0, colons)).map((w) => w.value).join(" ");
   if (!call)
     return [];
   const listed = words[colons]?.value === ":::" ? words.slice(colons + 1) : [];
-  const read = (word) => literal2(word) && !/^:{3,4}\+?$|[{\n]/.test(word.value);
+  const read = (word) => literal2(word) && !PARALLEL_LISTS.test(word.value) && !/[{\n]/.test(word.value);
   const inputs = !cuts && listed.length > 0 && listed.every(read) ? listed : [UNREAD];
   const adds = !call.includes(mark) && (colons !== -1 || name !== "sem");
   return inputs.map(({ value }) => () => {
@@ -11929,29 +11930,27 @@ function aliasesOf(args) {
     return eq > 0 && !/^[-+]/.test(value) ? [[value.slice(0, eq), { anywhere, text: value.slice(eq + 1) }]] : [];
   });
 }
-var STARTS = /[;&|(){\n]\s*$|(?:^|\s)(?:!|do|elif|else|if|then|time|until|while)\s*$/;
+var aside = (env) => ({ ...env, files: new Map(env.files), vars: new Map(env.vars) });
 function unaliased(words, aliases) {
-  const start = () => ({ redirects: [], scope: 0, words: [] });
-  let ways = [{ commands: [start()], open: true, used: [] }];
+  let ways = [{ line: "", open: true, put: false, read: [] }];
   for (const word of words)
     ways = ways.flatMap((way) => {
       tick();
-      const last = way.commands.at(-1);
-      const joined = (added) => [
-        ...way.commands.slice(0, -1),
-        { ...last, words: [...last.words, ...added] }
-      ];
+      const line = way.line && way.line + " ";
+      const typed = word.source ?? word.raw ?? `'${word.value.replaceAll("'", () => "'\\''")}'`;
       const texts = (word.quoted ? [] : aliases.get(word.value) ?? []).filter((alias) => way.open || alias.anywhere);
-      const typed = { ...way, commands: joined([word]), open: false };
-      return [typed].concat(texts.flatMap(({ text }) => {
-        const [head, ...rest] = lex(text).commands;
-        const commands = [...joined(head?.words ?? []), ...rest];
-        const used = [...way.used, word.value];
-        const on = { commands, open: /\s$/.test(text) || text === "" && way.open, used };
-        return STARTS.test(text) ? [on, { commands: [...commands, start()], open: true, used }] : [on];
-      }));
+      const read = texts.length > 0 ? [...way.read, word.value] : way.read;
+      return [
+        { ...way, line: line + typed, open: false, read },
+        ...texts.map(({ text }) => ({
+          line: line + text,
+          open: /\s$/.test(text) || text === "" && way.open,
+          put: true,
+          read
+        }))
+      ];
     });
-  return ways.filter(({ used }) => used.length > 0).map((way) => ({ ...way, commands: way.commands.filter((c) => c.words.length > 0) }));
+  return ways.filter((way) => way.put);
 }
 var IDENTITY = ["CLAUDE_CODE_SESSION_ID", "CLAUDE_CONFIG_DIR", "PLAYGROUND_ROLE"];
 var SETS = /^(?:CLAUDE_CODE_SESSION_ID|CLAUDE_CONFIG_DIR|PLAYGROUND_ROLE)\+?=/;
@@ -13684,7 +13683,7 @@ async function inspect(raw, environment, rootNames, unknown = false) {
       if (parts.some((value) => value && isCli({ quoted: false, value }, [env.cwd])))
         calls.push([UNREAD]);
       for (const line of lines ?? []) {
-        const verdict = await run(lex(line()), { ...env }, cliOnly, true);
+        const verdict = await run(lex(line()), aside(env), cliOnly, true);
         if (verdict)
           return verdict;
       }
@@ -13698,9 +13697,9 @@ async function inspect(raw, environment, rootNames, unknown = false) {
     else if (first && aliases.size > 0) {
       const outer = spent;
       const free = new Map([...aliases].filter(([key]) => !outer.has(key)));
-      for (const { commands, used } of unaliased(cmd.words.slice(cmd.words.indexOf(first)), free)) {
-        spent = new Set([...outer, ...used]);
-        const verdict = await run({ ...lexed, commands }, { ...env }, visit, true).finally(() => spent = outer);
+      for (const { line, read } of unaliased(cmd.words.slice(cmd.words.indexOf(first)), free)) {
+        spent = new Set([...outer, ...read]);
+        const verdict = await run(lex(line, env.known), aside(env), visit, true).finally(() => spent = outer);
         if (verdict)
           return verdict;
       }

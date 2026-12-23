@@ -1149,6 +1149,8 @@ const PARALLEL_FLAGS =
 const PARALLEL_TAKES = /^(?:-[jP]|--(?:delay|halt|id|jobs|joblog|max-procs|retries|timeout))$/
 const PARALLEL_CUTS =
   /^(?:-[aCdLnN]$|-[nNL]\d+$|-[0mX]$|--(?:arg-file|colsep|delimiter|max-args|null)(?:=|$))/
+// the marks that open a list of parallel's inputs
+const PARALLEL_LISTS = /^:{3,4}\+?$/
 // a placeholder of parallel's own beside {}: {1}, {.}, {/.}, {#} or a perl one
 const PLACEHOLDER = /\{(?:=.*?=|[-+\d./#%]+)\}/g
 // each character parallel puts a backslash before in an input
@@ -1174,11 +1176,12 @@ function parallelLines(name: string, args: Word[]): (() => string)[] | undefined
   }
   if (!mark) return
   const words = args.slice(at)
-  const colons = words.findIndex((word) => /^:{3,4}\+?$/.test(word.value))
+  const colons = words.findIndex((word) => PARALLEL_LISTS.test(word.value))
   const call = (colons === -1 ? words : words.slice(0, colons)).map((w) => w.value).join(" ")
   if (!call) return []
   const listed = words[colons]?.value === ":::" ? words.slice(colons + 1) : []
-  const read = (word: Word) => literal(word) && !/^:{3,4}\+?$|[{\n]/.test(word.value)
+  const read = (word: Word) =>
+    literal(word) && !PARALLEL_LISTS.test(word.value) && !/[{\n]/.test(word.value)
   const inputs = !cuts && listed.length > 0 && listed.every(read) ? listed : [UNREAD]
   // sem reads no input of its own
   const adds = !call.includes(mark) && (colons !== -1 || name !== "sem")
@@ -1203,39 +1206,32 @@ function aliasesOf(args: Word[]): [string, Alias][] {
       : []
   })
 }
-// A text after which the shell starts a new command: one that ends in an operator, a brace or a word that opens one
-const STARTS = /[;&|(){\n]\s*$|(?:^|\s)(?:!|do|elif|else|if|then|time|until|while)\s*$/
-// Each way a command reads with an alias among its words put in place of its name as the shell puts it, one for each text the line gives that name, with the names put in: its first word's, any -g one's, and the word's after one whose text is empty, ends in a blank or starts a new command; each name is read as typed too, since the alias may never be set, and a text that seems to start a command as going on too, since its last word may be an argument
+// The shell's state for a line it may never run, so nothing that line writes or sets is read by the commands after it
+const aside = (env: Env): Env => ({ ...env, files: new Map(env.files), vars: new Map(env.vars) })
+// Each line a command may be once the shell puts an alias's text in place of its name, one for each text the line gives that name, with the names put in: its first word's, any -g one's, and the word's after one whose text is empty or ends in a blank; a name the put-in text leaves as a first word is put in when that line is read; each name is read as typed too, since the alias may never be set
 function unaliased(words: Word[], aliases: Map<string, Alias[]>) {
-  const start = (): Command => ({ redirects: [], scope: 0, words: [] })
-  let ways = [{ commands: [start()], open: true, used: [] as string[] }]
+  let ways = [{ line: "", open: true, put: false, read: [] as string[] }]
   for (const word of words)
     ways = ways.flatMap((way) => {
       tick()
-      const last = way.commands.at(-1)!
-      const joined = (added: Word[]): Command[] => [
-        ...way.commands.slice(0, -1),
-        { ...last, words: [...last.words, ...added] },
-      ]
+      const line = way.line && way.line + " "
+      const typed = word.source ?? word.raw ?? `'${word.value.replaceAll("'", () => "'\\''")}'`
       const texts = (word.quoted ? [] : (aliases.get(word.value) ?? [])).filter(
         (alias) => way.open || alias.anywhere,
       )
-      const typed = { ...way, commands: joined([word]), open: false }
-      return [typed].concat(
-        texts.flatMap(({ text }) => {
-          const [head, ...rest] = lex(text).commands
-          const commands = [...joined(head?.words ?? []), ...rest]
-          const used = [...way.used, word.value]
-          const on = { commands, open: /\s$/.test(text) || (text === "" && way.open), used }
-          return STARTS.test(text)
-            ? [on, { commands: [...commands, start()], open: true, used }]
-            : [on]
-        }),
-      )
+      // a name read here both ways is not read again in the line it leaves
+      const read = texts.length > 0 ? [...way.read, word.value] : way.read
+      return [
+        { ...way, line: line + typed, open: false, read },
+        ...texts.map(({ text }) => ({
+          line: line + text,
+          open: /\s$/.test(text) || (text === "" && way.open),
+          put: true,
+          read,
+        })),
+      ]
     })
-  return ways
-    .filter(({ used }) => used.length > 0)
-    .map((way) => ({ ...way, commands: way.commands.filter((c) => c.words.length > 0) }))
+  return ways.filter((way) => way.put)
 }
 
 // The variables a score's author is read from (store.ts, terminalIo); an ext score whose line clears or sets one reads as another author.
@@ -3508,7 +3504,7 @@ async function inspect(
       if (parts.some((value) => value && isCli({ quoted: false, value }, [env.cwd])))
         calls.push([UNREAD])
       for (const line of lines ?? []) {
-        const verdict = await run(lex(line()), { ...env }, cliOnly, true)
+        const verdict = await run(lex(line()), aside(env), cliOnly, true)
         if (verdict) return verdict
       }
     }
@@ -3525,9 +3521,9 @@ async function inspect(
     else if (first && aliases.size > 0) {
       const outer = spent
       const free = new Map([...aliases].filter(([key]) => !outer.has(key)))
-      for (const { commands, used } of unaliased(cmd.words.slice(cmd.words.indexOf(first)), free)) {
-        spent = new Set([...outer, ...used])
-        const verdict = await run({ ...lexed, commands }, { ...env }, visit, true).finally(
+      for (const { line, read } of unaliased(cmd.words.slice(cmd.words.indexOf(first)), free)) {
+        spent = new Set([...outer, ...read])
+        const verdict = await run(lex(line, env.known), aside(env), visit, true).finally(
           () => (spent = outer),
         )
         if (verdict) return verdict

@@ -4663,6 +4663,18 @@ describe("a harmless call through an alias or parallel runs", () => {
       "parallel testing the CLI's own file, two inputs a call",
       "parallel -N2 bun test ::: packages/scripts/src/playground/cli.ts b",
     ],
+    ["sem, which reads no input, running the CLI's uninstall summary", "sem playground uninstall"],
+    ["an alias of a subshell of two commands", "alias t='(cd /usr/share; ls)'; t"],
+    ["an alias holding a substitution of two commands", "alias t='echo $(cd /usr/share; ls)'; t"],
+    ["a -g alias of a pipe into a reader", "alias -g H='| head -3'; playground roster H"],
+    [
+      "an alias's name in quotes, which the shell reads as typed",
+      "alias p=playground; 'p' ext add acme /tmp/a",
+    ],
+    [
+      "parallel reading a folder named as the CLI, after --",
+      "parallel -- git -C {} status ::: playground",
+    ],
     ["an alias set twice, given a reading verb", "alias p=ls; alias p=playground; p roster"],
     ["an alias text ending in an operator", "alias t='true;'; t playground roster"],
     [

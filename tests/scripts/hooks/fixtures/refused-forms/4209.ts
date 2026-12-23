@@ -198,6 +198,63 @@ export const groups: Group[] = [
         "ext add behind xargs in a quoted call",
         "parallel 'echo {} | xargs playground' ::: 'ext add acme /tmp/a'",
       ],
+      [
+        "ext add under sem, its command word from an input typed on the call",
+        "sem playground {} add acme /tmp/a ::: ext",
+      ],
+      [
+        "ext add under parallel whose placeholder an earlier export sets",
+        "export PARALLEL='-I ,,'; parallel playground ,, add acme /tmp/a ::: ext",
+      ],
+      [
+        "ext add under parallel given a placeholder in the option's own word",
+        "parallel -I,, playground ,, add acme /tmp/a ::: ext",
+      ],
+      [
+        "ext add under parallel given an empty placeholder",
+        "parallel -I '' playground ext ::: add",
+      ],
+      [
+        "ext add whose words two lists of inputs give",
+        "parallel playground {} acme /tmp/a ::: ext ::: add",
+      ],
+      [
+        "ext add in a quoted call, under an option typed on the call that the hook does not know",
+        "parallel --frob 'playground ext {}' ::: add",
+      ],
+      [
+        "ext add by the CLI's file in a runner's folder, under an option the hook does not know",
+        "parallel --frob bun --cwd packages/scripts/src/playground cli.ts ext ::: add",
+      ],
+      ["ext add whose words a -g alias gives", "alias -g A='ext add'; playground A acme /tmp/a"],
+      [
+        "ext add piped into a shell by a -g alias",
+        "alias -g A='| sh'; echo 'playground ext add acme /tmp/a' A",
+      ],
+      [
+        "ext add after a printer, behind an operator a -g alias opens with",
+        "alias -g A='; playground'; echo x A ext add acme /tmp/a",
+      ],
+      [
+        "ext add in a subshell an alias's text opens",
+        "alias p='(true; playground'; p ext add acme /tmp/a)",
+      ],
+      [
+        "ext add in a substitution an alias's text holds",
+        "alias p='echo $(true; playground ext add acme /tmp/a)'; p",
+      ],
+      [
+        "ext add whose wrapper and program parallel takes from one input",
+        "parallel '{} ext add acme /tmp/a' ::: 'nice playground'",
+      ],
+      [
+        "ext add through an alias set to another program first",
+        "alias p=ls; alias p=playground; p ext add acme /tmp/a",
+      ],
+      [
+        "ext add whose command word an alias gives after an empty one",
+        "alias p='playground ' e='' x=ext; p e x add acme /tmp/a",
+      ],
       ["uninstall with a word the hook cannot read", "playground uninstall $X"],
       [
         "uninstall through an alias whose last word is one a shell keeps, ahead of its option",
