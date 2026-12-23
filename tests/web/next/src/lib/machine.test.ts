@@ -25,6 +25,10 @@ describe("thisMachine", () => {
     expect(thisMachine(health("fixture"))).toBe(FIXTURE_MACHINE)
   })
 
+  test("the hosted build names your computer, since the reader may hold another device", () => {
+    expect(thisMachine(health("hosted"))).toBe("Your computer")
+  })
+
   test("only a stack whose API says it reads this machine names it", () => {
     expect(thisMachine(health("live"))).toBe(machineName(hostname()))
   })

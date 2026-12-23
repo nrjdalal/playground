@@ -362,7 +362,7 @@ export function DashboardView() {
           {home === "error" ? (
             <NoChat
               title={empty.title}
-              why={`This ${computer}'s checks could not be read: ${checks.error?.message.replace(/\.$/, "")}. Reload the page to try again.`}
+              why={`${config.hosted ? "Your computer" : `This ${computer}`}'s checks could not be read: ${checks.error?.message.replace(/\.$/, "")}. Reload the page to try again.`}
             />
           ) : home === "checks" && checks.data ? (
             <div className="flex justify-center">

@@ -12,5 +12,6 @@ export const machineName = (host: string): string => host.replace(/\.local$/i, "
 export const thisMachine = (health: unknown): string => {
   const dashboard = (health as { data?: { dashboard?: unknown } } | null)?.data?.dashboard
   if (dashboard === "fixture") return FIXTURE_MACHINE
+  if (dashboard === "hosted") return "Your computer"
   return dashboard === "live" ? machineName(hostname()) : UNNAMED
 }

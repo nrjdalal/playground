@@ -48,7 +48,8 @@ export function LoginExpired({ label, worker }: { label: string; worker: Worker 
       <AlertDescription>
         <p>
           Add a Claude account and {label} restarts on it, with its conversation kept. Signed in
-          again on this {computer} already? Restart it on that login.
+          again on {config.hosted ? "your computer" : `this ${computer}`} already? Restart it on
+          that login.
         </p>
         {config.hosted ? (
           <ReadOnlyLine className="mt-2" />
