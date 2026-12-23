@@ -2,7 +2,7 @@ import { appendFile, mkdir } from "node:fs/promises"
 import { dirname, join } from "node:path"
 
 import { managerOf } from "@packages/config/kinds"
-import { modelSettings, readPolicy, ruleSettings } from "@packages/settings"
+import { modelSettings, readPolicy, readPolicyOrDefaults, ruleSettings } from "@packages/settings"
 
 import { ownerTime } from "../../../../api/hono/src/lib/dashboard/ask-clock"
 import { writeAtomic } from "../write-atomic"
@@ -452,24 +452,16 @@ export const modelWatch =
     const told = new Set(kept?.told)
     try {
       const page = await readPage()
-      const { settings } = await readPolicy(data)
-      const running = modelSettings.get(
-        settings ?? { schemaVersion: 1 as const, values: {} },
-        "models.claude",
-      )
+      // settings that do not read name no id to compare with, so the watch says nothing rather than compare with the defaults
+      const { refusal, settings } = readPolicyOrDefaults(data)
+      if (refusal !== undefined) throw new Error(refusal)
+      const running = modelSettings.get(settings!, "models.claude")
       for (const { ours, theirs } of newerClaude(page, running, told)) {
         const line = `model-watch: Anthropic lists ${theirs.id}, newer than the ${theirs.family} we run (${ours.id})${priceOf(page, theirs)}. No setting changed.`
         if (await ctx.send("dispatcher", line, true)) told.add(theirs.id)
       }
     } catch (error) {
       skipped.push(`Anthropic's models page: skipped today, ${(error as Error).message}`)
-    }
-    if (skipped.length) {
-      await mkdir(join(ctx.ops, "log"), { recursive: true })
-      await appendFile(
-        join(ctx.ops, "log", "model-watch.log"),
-        skipped.map((line) => `${now} ${line}\n`).join(""),
-      )
     }
     await writeAtomic(
       path,
@@ -481,4 +473,11 @@ export const modelWatch =
         told: told.size ? [...told].sort() : undefined,
       }),
     )
+    if (skipped.length) {
+      await mkdir(join(ctx.ops, "log"), { recursive: true })
+      await appendFile(
+        join(ctx.ops, "log", "model-watch.log"),
+        skipped.map((line) => `${now} ${line}\n`).join(""),
+      )
+    }
   }

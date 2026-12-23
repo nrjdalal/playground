@@ -333,7 +333,7 @@ A failed read skips that lab or source for the day, its models left unseen, with
 
 It then reads Anthropic's public models page (`MODELS_PAGE`, markdown, no key) and compares, for each class of `models.claude`, the newest id there with the newest id in the setting, by version number, a dated copy counting as the same id.
 A newer one sends the dispatcher one line with the class, the id we run, the new id and the page's prices, once ever (`told` in `model-watch.json`); it changes no setting, and a line that did not reach the dispatcher goes again the next day.
-A page that does not answer, or lists no model, sends nothing and writes one line to the log.
+A page that does not answer or lists no model, or settings that do not read, sends nothing and writes one line to the log.
 
 Tests: `tests/packages/scripts/src/ops-tick/model-watch.test.ts`, on a saved copy of the page in its `fixtures/`.
 

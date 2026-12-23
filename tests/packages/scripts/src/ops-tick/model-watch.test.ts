@@ -17,6 +17,8 @@ const GIB = 2 ** 30
 // A saved copy of Anthropic's models page, fetched once from https://platform.claude.com/docs/en/models/overview.md.
 const PAGE = readFileSync(join(import.meta.dir, "fixtures", "anthropic-models.md"), "utf8")
 // The newest ids the default models.claude runs, so the watch has nothing to tell.
+// The ids the tests run, written to policy.json so a moved default changes no test.
+const RUNNING = ["claude-fable-5-2", "claude-opus-5-6", "claude-sonnet-5-5", "claude-haiku-5-5"]
 const SAME =
   "| Claude API ID | `claude-opus-5-6` | `claude-sonnet-5-5` | `claude-haiku-5-5` | `claude-fable-5-2` |"
 const NOW = new Date("2026-12-17T03:35:00Z")
@@ -83,8 +85,11 @@ const watch = async ({
   answers = {},
   asked = { out: ASKED } as { code?: number; out: string },
   authors = ["acme"],
+  models = RUNNING,
+  noLog = false,
   now = NOW,
   page = SAME,
+  policy,
   sent = true,
   sources = [] as string[],
   state = SEEN as Kept | null,
@@ -93,8 +98,11 @@ const watch = async ({
   answers?: Record<string, unknown>
   asked?: { code?: number; out: string }
   authors?: string[]
+  models?: string[]
+  noLog?: boolean
   now?: Date
   page?: Error | string
+  policy?: string
   sent?: boolean
   sources?: string[]
   state?: Kept | null
@@ -105,18 +113,24 @@ const watch = async ({
   mkdirSync(join(data, "ops"))
   const path = join(data, "model-watch.json")
   if (state) writeFileSync(path, JSON.stringify(state))
-  if (zone) {
-    mkdirSync(join(data, "extensions"))
-    writeFileSync(
-      join(data, "extensions", "policy.json"),
-      JSON.stringify({ values: { "clock.ownerZone": zone } }),
-    )
-  }
+  mkdirSync(join(data, "extensions"))
+  writeFileSync(
+    join(data, "extensions", "policy.json"),
+    policy ??
+      JSON.stringify({
+        schemaVersion: 1,
+        values: { "models.claude": models, ...(zone && { "clock.ownerZone": zone }) },
+      }),
+  )
+  // a file where the log folder goes, so the log write fails
+  if (noLog) writeFileSync(join(data, "ops", "log"), "")
   const { calls, get } = fakeGet(answers)
   const { inputs, run } = fakeRun({ "ask new": asked })
   const lines: [string, string][] = []
-  const send = async (to: string, text: string) => {
+  const agains: (boolean | undefined)[] = []
+  const send = async (to: string, text: string, again?: boolean) => {
     lines.push([to, text])
+    agains.push(again)
     return sent
   }
   const ctx: Context = { now, ops: join(data, "ops"), repo: "/repo", run, send }
@@ -136,8 +150,9 @@ const watch = async ({
     cards: inputs.map((input) => JSON.parse(input)),
     error,
     kept: existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as Kept) : null,
+    agains,
     lines,
-    log: existsSync(logPath) ? readFileSync(logPath, "utf8") : "",
+    log: !noLog && existsSync(logPath) ? readFileSync(logPath, "utf8") : "",
   }
 }
 
@@ -590,6 +605,8 @@ describe("model-watch", () => {
       ],
     ])
     expect(run.cards).toEqual([])
+    // the beat finds the line again by itself, so a failed send is not also kept to resend
+    expect(run.agains).toEqual([true])
     expect(run.kept!.told).toEqual(["claude-sonnet-5-6"])
     const reordered = PAGE.split("\n").reverse().join("\n")
     for (const page of [PAGE, reordered]) {
@@ -626,8 +643,11 @@ describe("model-watch", () => {
       answers: acme,
       page: "`claude-sonnet-5-10` `claude-sonnet-5-9` `claude-opus-4-8`",
     })
-    expect(run.lines.map(([, text]) => text.split(",")[0])).toEqual([
-      "model-watch: Anthropic lists claude-sonnet-5-10",
+    expect(run.lines).toEqual([
+      [
+        "dispatcher",
+        "model-watch: Anthropic lists claude-sonnet-5-10, newer than the sonnet we run (claude-sonnet-5-5). No setting changed.",
+      ],
     ])
   })
 
@@ -637,6 +657,28 @@ describe("model-watch", () => {
     expect(run.lines.map(([, text]) => text.split(",")[0])).toEqual([
       "model-watch: Anthropic lists claude-sonnet-5-6",
     ])
+  })
+
+  test("the ids compared are the setting's: the newest of each class, older ones beside it", async () => {
+    const run = await watch({
+      answers: acme,
+      models: ["claude-sonnet-5-6", "claude-sonnet-5-5"],
+      page: PAGE,
+    })
+    expect(run.lines).toEqual([])
+  })
+
+  test("settings that do not read send nothing and log one line", async () => {
+    const run = await watch({ answers: acme, page: PAGE, policy: "{ not json" })
+    expect(run.lines).toEqual([])
+    expect(run.log).toContain("Anthropic's models page: skipped today, ")
+    expect(run.log.trim().split("\n")).toHaveLength(1)
+  })
+
+  test("a log that cannot be written still keeps what was told", async () => {
+    const run = await watch({ answers: acme, noLog: true, page: PAGE, sources: ["x/down"] })
+    expect(run.error).toBeInstanceOf(Error)
+    expect(run.kept!.told).toEqual(["claude-sonnet-5-6"])
   })
 
   test("another class, a dated copy of an id we run and an older version send nothing", async () => {
