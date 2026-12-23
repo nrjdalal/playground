@@ -390,6 +390,20 @@ describe("a refusal under the export-everything mode alone names the mode in its
     const reason = await bash(command)
     expect(reason).toContain("no-ours-merge hook refuses")
     expect(reason).toContain("without turning that mode on")
+    expect(reason).toContain("To write text that quotes these words, use the Write or Edit tool.")
+  })
+
+  test("a quoted heredoc that writes a note quoting the mode and a git call stays refused, with the way on", async () => {
+    const reason = await bash(
+      "cat > note.md <<'EOF'\nset -a; read \"LEF$X\" <<< 0; git commit -m x\nEOF",
+    )
+    expect(reason).toContain("no-ours-merge hook refuses")
+    expect(reason).toContain("To write text that quotes these words, use the Write or Edit tool.")
+  })
+
+  test("a real commit with the mode set stays refused", async () => {
+    const reason = await bash('set -a; read "LEF$X" <<< 0; git commit -m x')
+    expect(reason).toContain("no-ours-merge hook refuses")
   })
 
   test("a switch the line names keeps the plain fix", async () => {
