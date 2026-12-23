@@ -214,6 +214,24 @@ describe("playground alerts-wait (PG-2184)", () => {
     expect(await alertsWait("w-worker", outbox, 5, BEGAN)).toContain("lead: second task")
   })
 
+  test("a first wait prints a playground send line from before it where no drain has run, and passes over it and an old alert where one has (PG-4218)", async () => {
+    const outbox = join(dir, "first-send")
+    const sent = (text: string, at: string) =>
+      `${JSON.stringify({ at, from: "lead", id: text, text, to: "w-worker" })}\n`
+    await Bun.write(join(outbox, "ops-peer.jsonl"), sent("your brief", "2026-10-26T05:00:00Z"))
+    await Bun.write(join(outbox, "ops-stuck-alert.jsonl"), line("w-worker", "old alert"))
+    expect(await within(alertsWait("w-worker", outbox, 5, BEGAN))).toBe(
+      "[ops-peer] 2026-10-26T05:00:00Z lead: your brief",
+    )
+    const drained = join(dir, "first-send-drained")
+    await Bun.write(join(drained, "cursor.json"), "{}")
+    await Bun.write(join(drained, "ops-peer.jsonl"), sent("Ops sends it", "2026-10-26T05:00:00Z"))
+    const waiting = alertsWait("w-worker", drained, 5, BEGAN)
+    expect(await within(waiting)).toBe("still waiting")
+    appendFileSync(join(drained, "ops-peer.jsonl"), sent("new", "2026-10-26T05:41:00Z"))
+    expect(await within(waiting)).toBe("[ops-peer] 2026-10-26T05:41:00Z lead: new")
+  })
+
   test("a watch that starts after days prints only the send lines nobody handed over, one per run, and never one this name already got (PG-4218)", async () => {
     const outbox = join(dir, "days")
     const sendLine = (id: string, text: string, at: string) =>

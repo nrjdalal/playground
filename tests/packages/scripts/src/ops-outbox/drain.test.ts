@@ -447,6 +447,21 @@ describe("a line reaches its session once, by its watch or else by the relay (PG
     expect(await texts(dir)).toEqual(["[ops-dashboard] worker line", "[ops-peer] on this machine"])
   })
 
+  test("an ops-peer line the drain sent hours ago stays out of the session's next watch, past later drains (PG-4218)", async () => {
+    const { dir, queue } = started()
+    await drain(dir)
+    const peer = join(dir, "ops-peer.jsonl")
+    const old = new Date(Date.now() - 2 * 3_600_000).toISOString().replace(/\.\d+Z$/, "Z")
+    appendFileSync(peer, `${JSON.stringify({ at: old, text: "sent once", to: "builder" })}\n`)
+    expect(await texts(dir)).toEqual(["[ops-peer] sent once"])
+    queue([to("x-worker", "another line")])
+    expect(await texts(dir)).toEqual(["[ops-dashboard] another line"])
+    const waiting = alertsWait("builder", dir, 5, BEGAN)
+    expect(await within(waiting)).toBe("still waiting")
+    appendFileSync(peer, to("builder", "new"))
+    expect(await within(waiting)).toBe(`[ops-peer] ${at} new`)
+  })
+
   test("a record that is missing, cut off or not JSON loses no line", async () => {
     for (const bad of ["{", "not json", "[]", '{"ops-dashboard.jsonl":"x"}']) {
       const { dir, queue } = started()

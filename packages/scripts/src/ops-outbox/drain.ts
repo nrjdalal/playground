@@ -17,7 +17,7 @@ export const lineKey = (end: number, at: string): string => `${end}:${at}`
 export const handedPath = (outbox: string, name: string): string =>
   join(outbox, "alerts-wait", `${name}.handed`)
 
-// The file the relay writes the lines it sends to, which a watch passes over; its keys older than an hour are dropped as drain writes it.
+// The file the relay writes the lines it sends to, which a watch passes over; its keys older than an hour are dropped as drain writes it, but the send queue's, since a watch prints a send line at any age.
 export const relayedPath = (outbox: string): string => join(outbox, "relayed.json")
 const RELAYED_KEEP_MS = 60 * 60_000
 
@@ -137,7 +137,10 @@ async function writeRelayed(outbox: string, sent: LineKeys): Promise<void> {
   const next: LineKeys = {}
   for (const file of new Set([...Object.keys(kept), ...Object.keys(sent)])) {
     const keys = [...(kept[file] ?? []), ...(sent[file] ?? [])].filter(
-      (key) => Date.parse(key.slice(key.indexOf(":") + 1)) >= floor || sent[file]?.includes(key),
+      (key) =>
+        file === PEER_QUEUE ||
+        Date.parse(key.slice(key.indexOf(":") + 1)) >= floor ||
+        sent[file]?.includes(key),
     )
     if (keys.length > 0) next[file] = keys
   }

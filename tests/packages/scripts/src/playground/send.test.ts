@@ -17,9 +17,9 @@ import {
   MAX_LINE_BYTES,
   PEER_QUEUE,
   peerLine,
-  readerOf,
   sendPeer,
 } from "../../../../../packages/scripts/src/playground/send"
+import { readerOf } from "../../../../../packages/scripts/src/playground/send-reader"
 import { waiterPidPath } from "../../../../../packages/scripts/src/stuck-alert"
 import { scratchEnv } from "../../../../scratch-env"
 
@@ -112,9 +112,16 @@ describe("playground send knows who reads a line (PG-4218)", () => {
     { kind: "probe", name: "ssh-probe", status: "working" },
     { kind: "worker", name: "down-worker", status: "working" },
   ]
-  const known = { drains: true, here: new Set(["x-reviewer"]), roster, waits: false }
+  const known = {
+    drains: true,
+    here: new Set(["x-reviewer"]),
+    roster,
+    waits: false,
+    wrote: false,
+  }
   const far = { ...known, drains: false }
   const other = { reader: "its alerts-wait on the other machine prints it" }
+  const unsure = { reader: expect.stringContaining("this machine does not know where it runs") }
 
   test("where Ops' drain runs, its sweep sends to a name in the registry", () => {
     expect(readerOf("x-reviewer", known)).toEqual({
@@ -138,8 +145,24 @@ describe("playground send knows who reads a line (PG-4218)", () => {
   })
 
   test("where no drain has run, a peer or a new machine, an unknown name queues and one that ended is refused", () => {
-    expect(readerOf("lead", far)).toEqual(other)
+    expect(readerOf("lead", far)).toEqual(unsure)
+    expect(readerOf("down-worker", far)).toEqual(unsure)
     expect(readerOf("gone-worker", far)).toEqual({ error: expect.stringContaining("ended") })
+  })
+
+  test("a name that wrote from the other machine is there, on either machine", () => {
+    expect(readerOf("nobody-worker", { ...known, wrote: true })).toEqual(other)
+    expect(readerOf("lead", { ...far, wrote: true })).toEqual(other)
+  })
+
+  test("where Ops' drain runs, a checker with no row queues as unknown while any row names another machine, else is refused", () => {
+    expect(readerOf("b7k2mq-reviewer", known)).toEqual(unsure)
+    expect(readerOf("b7k2mq-tester", known)).toEqual(unsure)
+    const refused = { error: expect.stringContaining("no session named b7k2mq-reviewer") }
+    const alone = roster.filter((row) => !("machine" in row))
+    expect(readerOf("b7k2mq-reviewer", { ...known, roster: alone })).toEqual(refused)
+    const down = [...roster, { kind: "reviewer", name: "b7k2mq-reviewer", status: "working" }]
+    expect(readerOf("b7k2mq-reviewer", { ...known, roster: down })).toEqual(refused)
   })
 
   test("where no drain has run, a name in the registry queues while its alerts-wait is live, else is refused", () => {
@@ -178,7 +201,11 @@ describe("the playground send command on each machine (PG-4218)", () => {
           : [],
       send: async (to: string) => {
         const child = Bun.spawn([process.execPath, "--no-env-file", cli, "send", to, "hi"], {
-          env: scratchEnv(home, { PLAYGROUND_DATA_DIR: join(home, "data") }),
+          // Ops' own config folder, which holds no session here, so each is found under ~/.claude
+          env: scratchEnv(home, {
+            CLAUDE_CONFIG_DIR: join(home, "ops-config"),
+            PLAYGROUND_DATA_DIR: join(home, "data"),
+          }),
           stderr: "pipe",
           stdout: "pipe",
         })
@@ -202,7 +229,7 @@ describe("the playground send command on each machine (PG-4218)", () => {
     const { code, err, out } = await far.send("lead")
     expect(err).toBe("")
     expect(code).toBe(0)
-    expect(out).toMatch(/^queued \S+ for lead: its alerts-wait on the other machine prints it/)
+    expect(out).toMatch(/^queued \S+ for lead: this machine does not know where it runs/)
     expect(far.queued()).toEqual(["lead"])
   }, 15_000)
 
@@ -231,6 +258,33 @@ describe("the playground send command on each machine (PG-4218)", () => {
     expect(code).toBe(0)
     expect(out).toContain("its alerts-wait on me@192.0.2.2 prints it")
     expect(main.queued()).toEqual(["far-worker"])
+  }, 15_000)
+
+  test("where Ops' drain runs, a first message to a checker on the second machine queues, and a reply to a name that wrote from there", async () => {
+    const main = machine(
+      "main-to-checker",
+      true,
+      [{ kind: "worker", machine: "me@192.0.2.2", name: "far-worker", status: "working" }],
+      ["lead"],
+    )
+    const first = await main.send("b7k2mq-reviewer")
+    expect(first.code).toBe(0)
+    expect(first.out).toContain("this machine does not know where it runs")
+    const wrote = {
+      at: "2026-11-16T20:00:00Z",
+      from: "far-runner",
+      id: "1",
+      text: "up",
+      to: "lead",
+    }
+    appendFileSync(
+      join(main.outbox, PEER_QUEUE),
+      `${JSON.stringify({ ...wrote, relayedAt: "2026-11-16T20:00:01Z" })}\n`,
+    )
+    const reply = await main.send("far-runner")
+    expect(reply.code).toBe(0)
+    expect(reply.out).toContain("its alerts-wait on the other machine prints it")
+    expect(main.queued()).toEqual(["b7k2mq-reviewer", "lead", "far-runner"])
   }, 15_000)
 
   test("where Ops' drain runs, a name nothing knows exits 2 and queues nothing, and a session of the registry queues", async () => {

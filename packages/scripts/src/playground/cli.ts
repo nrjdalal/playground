@@ -507,7 +507,8 @@ const alertsWaitFor = async ([name, ...flags]: string[]): Promise<number> => {
 
 // playground send: one line for a session on the other machine, queued in the outbox's ops-peer.jsonl for ops-peer-relay to copy there (send.ts).
 const sendTo = async ([to, ...words]: string[]): Promise<number> => {
-  const { peerLine, readerOf, sendPeer } = await import("./send")
+  const { PEER_QUEUE, peerLine, sendPeer } = await import("./send")
+  const { readerOf } = await import("./send-reader")
   const { sessionName } = await import("../trash")
   const line = peerLine(to!, words.join(" "), await sessionName(), new Date(), crypto.randomUUID())
   if ("error" in line) {
@@ -515,19 +516,16 @@ const sendTo = async ([to, ...words]: string[]): Promise<number> => {
     return 2
   }
   const { localNames } = await import("../ops-outbox/drain")
-  const { waiterLive } = await import("../stuck-alert")
+  const { linesFrom } = await import("../ops-peer-relay/queue")
+  const { rosterAgents, waiterLive } = await import("../stuck-alert")
   const outbox = join(dataDir(), "ops", "outbox")
-  const roster = (await Bun.file(join(dataDir(), "roster.json"))
-    .json()
-    .catch(() => ({}))) as { agents?: unknown }
-  const rows = (
-    Array.isArray(roster.agents) ? roster.agents : Object.values(roster.agents ?? {})
-  ) as { kind?: string; machine?: string; name?: string; status?: string }[]
+  const { reads } = await linesFrom(join(outbox, PEER_QUEUE), 0)
   const read = readerOf(line.to, {
     drains: await Bun.file(join(outbox, "cursor.json")).exists(),
     here: await localNames(),
-    roster: rows,
+    roster: await rosterAgents(process.env),
     waits: await waiterLive(outbox, line.to),
+    wrote: reads.some((read) => read.line.from === line.to && read.line.relayedAt),
   })
   if ("error" in read) {
     console.error(`playground: ${read.error}; SendMessage reaches a session of this machine`)

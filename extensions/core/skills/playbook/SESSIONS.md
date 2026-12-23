@@ -214,8 +214,8 @@ Done when the send, or its one re-send, returns success.
 A session on the other machine, a probe or worker started over `spawn.sh --ssh`, takes `playground send <name> <text>` both ways: it queues `{at, from, id, text, to}` in the outbox's `ops-peer.jsonl`, which Ops' ops-peer-relay job copies to the other machine ([LIFECYCLE.md](LIFECYCLE.md#starts-and-ends)).
 The session it names reads it through its own `playground alerts-wait <its name>` ([Keep the sweep running](#keep-the-sweep-running)) as `[ops-peer] <at> <from>: <text>`, so each side keeps its waiter running while the other lives.
 On the machine the job runs on, Ops' drain also sends an `ops-peer` line to a session in that machine's registry, the backstop for one with no waiter, and leaves every other one in its file.
-The send names what will read the line, and refuses with its reason (exit 2) a name nothing would read it for: one that ended, one no machine holds, or a session of a machine with no Ops drain and no waiter of its own, which `SendMessage` reaches.
-Where Ops' drain has never run, the other machine or a new one, a name that machine does not know queues.
+The send names what will read the line, and refuses with its reason (exit 2) a name nothing would read it for: one that ended, one it does not know, or a session of a machine with no Ops drain and no waiter of its own, which `SendMessage` reaches.
+Two names it does not know queue instead, and it says that it does not know where they run: a reviewer or tester while a roster row names another machine, whose workers start their own checkers there, and any name where Ops' drain has never run, the other machine or a new one.
 Done when the send prints `queued <id> for <name>`.
 
 ## A headless run

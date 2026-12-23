@@ -27,7 +27,7 @@ const queues = async (outbox: string): Promise<string[]> =>
     .filter((f) => /^ops-.+\.jsonl$/.test(f))
     .sort((a, b) => Number(b === ALERTS) - Number(a === ALERTS) || a.localeCompare(b))
 
-// alerts-wait/<name> holds a byte offset per queue, each queue the outbox held when it was written, so a queue it does not name was made since and is read from its start; a bare number, from when the waiter read the stuck alerts alone, is that queue's offset, and the other queues start at their end, as every queue does on a first wait.
+// alerts-wait/<name> holds a byte offset per queue, each queue the outbox held when it was written, so a queue it does not name was made since and is read from its start; a bare number, from when the waiter read the stuck alerts alone, is that queue's offset, and the other queues start at their end, as every queue does on a first wait, but the send queue where no Ops drain has run.
 const readCursor = async (
   path: string,
 ): Promise<{ at: Record<string, number>; whole: boolean }> => {
@@ -85,8 +85,11 @@ export async function alertsWait(
   await mkdir(join(outbox, "alerts-wait"), { recursive: true })
   await Bun.write(waiterPidPath(outbox, name), String(process.pid))
   const { at, whole } = await readCursor(cursorPath)
-  if (!whole)
+  if (!whole) {
+    // where no Ops drain has run, nothing else sends a playground send line from before this wait
+    if (!(await Bun.file(join(outbox, "cursor.json")).exists())) at[PEER_QUEUE] ??= 0
     for (const file of await queues(outbox)) at[file] ??= Bun.file(join(outbox, file)).size
+  }
   let skipped = 0
   for (;;) {
     for (const file of await queues(outbox)) {
