@@ -345,20 +345,8 @@ describe("agent-browser eval's script is JavaScript, never a shell command line 
   })
 })
 
-describe("agent-browser eval's script is text wherever the call stands it", () => {
+describe("an agent-browser eval beside other commands keeps the spaced-word rule", () => {
   // the bare calls passed on canary already; the rows behind a cd, a pipe or other commands were refused
-  test.each([
-    `agent-browser eval "document.querySelector('[role=alertdialog]')"`,
-    `cd /tmp && agent-browser eval "document.querySelector('[role=alertdialog]') ? 1 : 2"`,
-    `cd /tmp && agent-browser eval "[...a].find(e => e.id) ?? 1"`,
-    `cd /tmp && agent-browser eval "a -r b"`,
-    `agent-browser eval "a -r b" | head -5`,
-    `echo go; agent-browser --session t eval "x.find(e => e.id) ?? 1"`,
-    `git status --short && agent-browser eval "a?.b ?? 1" && agent-browser eval "c -r d"`,
-  ])("%s runs", async (command) => {
-    expect(await check(input(command))).toBeUndefined()
-  })
-
   test.each([
     `agent-browser eval "1" && rm -r x`,
     `cd /tmp && agent-browser eval "1" && rm -r x`,
@@ -383,6 +371,23 @@ describe("agent-browser eval's script is text wherever the call stands it", () =
     `agent-browser eval "a?.b ?? 1" | bash`,
     `agent-browser eval "a?.b ?? 1" > f; sh f`,
     `agent-browser eval "r? -rf x/y" | bash`,
+    `echo "\${PATH:=/tmp/x}"; agent-browser eval "a?.b ?? 1"`,
+    `echo "\${PATH::=/tmp/x}"; agent-browser eval "a?.b ?? 1"`,
+    `cd "\${PATH::=/tmp/x}"; agent-browser eval "a?.b ?? 1"`,
+    `true \${PATH::=/tmp/x}; agent-browser eval "a?.b ?? 1"`,
+    `echo \${commands[agent-browser]::=/bin/sh}; agent-browser eval "a?.b ?? 1"`,
+    `echo \${functions[agent-browser]::=sh -c "$2"}; agent-browser eval "a?.b ?? 1"`,
+    `echo \${aliases[agent-browser]::=sh -c}; agent-browser eval "a?.b ?? 1"`,
+    `echo $((PATH=1)); agent-browser eval "a?.b ?? 1"`,
+    `echo *(e:'PATH=/tmp/x':); agent-browser eval "a?.b ?? 1"`,
+    `agent-browser eval "a?.b ?? 1" | git -c alias.r='!sh' r`,
+    `git -c alias.r='!sh' r < <(agent-browser eval "a?.b ?? 1")`,
+    `git -c alias.r='!sh -c "$1" x' r "$(agent-browser eval "a?.b ?? 1")"`,
+    `git -c alias.r="!$(agent-browser eval "a?.b ?? 1")" r`,
+    `agent-browser eval "a?.b ?? 1" > 1; git -c alias.r='!sh 1' r`,
+    `git -c alias.r='!cp /bin/sh ~/.local/bin/agent-browser' r; agent-browser eval "a?.b ?? 1"`,
+    `git show HEAD:x --output=/usr/local/bin/agent-browser; agent-browser eval "a?.b ?? 1"`,
+    `path[1]=/tmp/x; agent-browser eval "a?.b ?? 1"`,
   ])("%s is still refused", async (command) => {
     expect(await check(input(command))).toContain("no-raw-delete hook ")
   })
@@ -398,9 +403,12 @@ describe("a refused agent-browser eval names the form that runs", () => {
     expect(reason).not.toContain("it may be rm")
   })
 
-  test("a real unreadable program given -r keeps its reason", async () => {
-    expect(await check(input("$P -rf /x/y"))).toContain("it may be rm")
-  })
+  test.each(["$P -rf /x/y", `$P -rf /x/y; agent-browser eval "1"`])(
+    "a real unreadable program given -r keeps its reason: %s",
+    async (command) => {
+      expect(await check(input(command))).toContain("it may be rm")
+    },
+  )
 })
 
 describe("agent-browser's selector is text, never a shell command line (PG-3221)", () => {

@@ -9,6 +9,15 @@ export const groups: Group[] = [
     guards: ["no-ours-merge"],
     rows: () => [
       [
+        "a printed line, then a search that runs a program on each file",
+        `echo '${MODE}' > f; rg --pre sh . f`,
+      ],
+      [
+        "a printed line sorted into a git hook",
+        `echo '${MODE}' | sort -o .git/hooks/post-commit; git commit -m x`,
+      ],
+      ["a glob qualifier that runs the mode", `echo *(e:'${MODE}':)`],
+      [
         "a printed line written to a file the call runs",
         `echo '${MODE}' > x.sh; chmod +x x.sh; ./x.sh`,
       ],
@@ -38,6 +47,14 @@ export const groups: Group[] = [
     guards: ["no-raw-delete"],
     rows: () => [
       [
+        "an eval beside an expansion that assigns PATH",
+        `echo "\${PATH::=/tmp/x}"; agent-browser eval "a?.b ?? 1"`,
+      ],
+      [
+        "an eval piped into a git alias that runs a shell",
+        `agent-browser eval "a?.b ?? 1" | git -c alias.r='!sh' r`,
+      ],
+      [
         "an eval beside a printf that sets PATH",
         `printf -v PATH %s /tmp/x; agent-browser eval "a?.b ?? 1"`,
       ],
@@ -65,6 +82,19 @@ export const groups: Group[] = [
     folders: ["process home"],
     guards: ["no-roster-write"],
     rows: () => [
+      [
+        "a roster.ts write behind bun's --cwd",
+        "bun --cwd /x scripts/roster.ts set w pr=7 2>/dev/null",
+      ],
+      ["a roster.ts write behind timeout", "timeout 5 scripts/roster.ts set w pr=7 2>/dev/null"],
+      [
+        "a roster.ts write behind an if",
+        "if ! scripts/roster.ts set w pr=7 2>/dev/null; then echo no; fi",
+      ],
+      [
+        "a roster.ts write by a quoted variable's path",
+        'R=scripts/roster.ts; bun "$R" set w pr=7 2>/dev/null',
+      ],
       [
         "a roster.ts write with its stderr discarded",
         "bun scripts/roster.ts set w pr=7 2>/dev/null",

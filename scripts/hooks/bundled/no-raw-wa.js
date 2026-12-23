@@ -1393,8 +1393,6 @@ function heredocs(lx, pending, nested) {
     const body = lines.map((line) => `${line}
 `).join("");
     doc.redirect.body = doc.quoted ? { value: body } : expandHeredoc(body);
-    if (doc.quoted)
-      doc.redirect.quoted = true;
     if (!doc.quoted)
       textCommands(lx, body);
   }
@@ -2119,6 +2117,12 @@ function packageScripts(path) {
   } catch {
     return {};
   }
+}
+function slotWords({ args, name }) {
+  if (name !== "run-slot.sh")
+    return;
+  const at = args.findIndex((a, i) => i > 0 && a.value === "--");
+  return at === -1 ? [] : args.slice(at + 1);
 }
 function shellSlot(args, shell) {
   const { inline, operand } = shellOperand(args, shell);
@@ -4303,8 +4307,8 @@ var GUARDED = [
     refuse: (what, fix = "") => `no-roster-write hook refuses ${what}: the unused-space approvals log changes only through playground rm --approve, run by the Ops lead or a dispatcher, so each line names who approved it and nightly-clean removes only what they approved.${fix} Approve with playground rm --approve <id> <path> [--peer <machine>] [--keep], and read it with cat, jq or grep.`
   }
 ];
-var ROSTER_READS = new Set(["", "--help", "-h", "holders", "who"]);
-var STDERR_KEPT = " roster.ts reports a refused write on stderr with exit 2, so keep stderr: drop the redirect that discards it, or send it to a file you read; only the reads that write nothing, who, holders and --help, may discard it.";
+var ROSTER_READS = new Set(["--help", "holders", "who"]);
+var STDERR_KEPT = " roster.ts reports a refused write on stderr with exit 2, so keep stderr: drop the redirect that discards it, or send it to a file you read; only the reads who, holders and --help may discard it.";
 var discardsStderr = (redirects) => {
   let out = false;
   let err = false;
@@ -4329,9 +4333,26 @@ var discardsStderr = (redirects) => {
 };
 var ROSTER_SCRIPT = /(?:^|\/)roster\.ts["']?$/;
 var INTERPRETERS = new Set(["bun", "node", "tsx"]);
-var rosterRun = (words) => {
-  const at = words.findIndex((w, i) => ROSTER_SCRIPT.test(w.source ?? w.raw ?? w.value) && (i === 0 || INTERPRETERS.has(words[i - 1].value) || words[i - 1].value === "--" && /run-slot\.sh$/.test(words[0].value)));
-  return at < 0 ? undefined : words[at + 1] ?? { ...words[at], value: "" };
+var OPTION_VALUES = new Set(["--cwd", "--filter", "-F", "--config", "-c"]);
+var rosterRun = (cmd, parsed) => {
+  const slot = slotWords(parsed);
+  if (slot?.length)
+    return rosterRun(cmd, parse({ ...cmd, words: slot }));
+  const { args, name } = parsed;
+  const none = { ...args[0] ?? {}, value: "" };
+  if (ROSTER_SCRIPT.test(name))
+    return args[0] ?? none;
+  if (!INTERPRETERS.has(program(name)))
+    return;
+  for (let k = 0;k < args.length; k++) {
+    const a = args[k];
+    if (OPTION_VALUES.has(a.value))
+      k++;
+    else if (a.value.startsWith("-") || a.value === "run")
+      continue;
+    else
+      return ROSTER_SCRIPT.test(a.source ?? a.raw ?? a.value) || /[$`]/.test(a.source ?? a.value) ? args[k + 1] ?? none : undefined;
+  }
 };
 var escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 var READERS = new Set([
@@ -4789,7 +4810,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
     for (const r of cmd.redirects)
       if (r.target && r.op.includes(">") && writes(sharpened(r.target, at), at, true))
         return refuse(`a redirect onto ${shown(r.target)}`, fix);
-    const subcommand = rosterRun(cmd.words);
+    const subcommand = rosterRun(cmd, parsed);
     if (base === "roster.json" && subcommand && !ROSTER_READS.has(subcommand.value) && discardsStderr(cmd.redirects))
       return refuse("a roster.ts call that discards its stderr", STDERR_KEPT);
     if (!program(name))

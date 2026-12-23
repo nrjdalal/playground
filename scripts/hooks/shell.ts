@@ -28,15 +28,7 @@ export type Word = Text & {
   source?: string
 }
 // `bodyFed` is the compound command's input redirect this one is run()'s copy of, on a command in its body, which stdinOf passes over
-type Redirect = {
-  body?: Text
-  bodyFed?: Redirect
-  fd: string
-  op: string
-  // Set on a heredoc whose delimiter was quoted, so its body is text the shell expands nothing in
-  quoted?: boolean
-  target?: Word
-}
+type Redirect = { body?: Text; bodyFed?: Redirect; fd: string; op: string; target?: Word }
 export type Command = {
   // Set on a while's or an until's condition outside every other loop, and on the script an eval or a source there reads, which the shell runs at least once: a cd there leaves the folder before it behind, as a sure cd does, while `repeated` reads each later pass
   atLeastOnce?: boolean
@@ -1018,15 +1010,6 @@ const realFolder = (dir: string): string => {
 }
 export const EXPORTS = new Set(["declare", "export", "local", "readonly", "typeset"])
 export const PRINTERS = new Set(["echo", "printf"])
-// Whether a command puts text in a file: a redirect that writes anywhere but the null, stdout or stderr device, or tee with a file to write
-export const writesFile = (cmd: Command): boolean =>
-  cmd.redirects.some(
-    (r) =>
-      r.op.includes(">") &&
-      !/^\/dev\/(?:null|stderr|stdout)$/.test(r.target?.value ?? "") &&
-      !/^&?\d*-?$/.test(r.target?.value ?? "x"),
-  ) ||
-  (cmd.words[0]?.value === "tee" && cmd.words.slice(1).some((w) => !w.value.startsWith("-")))
 // Every git-reading hook's one list of the words git 2.56 steps over before its subcommand: each option that takes the next word as its value, and --exec-path, which takes none but whose bare form prints git's folder and exits, so the word after it never runs.
 export const GIT_TAKES = new Set([
   "-C",
@@ -1637,7 +1620,6 @@ function heredocs(lx: Lexer, pending: Pending[], nested: boolean): void {
     }
     const body = lines.map((line) => `${line}\n`).join("")
     doc.redirect.body = doc.quoted ? { value: body } : expandHeredoc(body)
-    if (doc.quoted) doc.redirect.quoted = true
     if (!doc.quoted) textCommands(lx, body)
   }
 }

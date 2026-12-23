@@ -22,12 +22,9 @@ import {
   knownVariables,
   lex,
   marked,
-  parse,
   PRINTERS,
-  writesFile,
   program,
   run,
-  RUNS_TEXT,
   SHELLS,
   type Text,
   visible,
@@ -593,69 +590,6 @@ const mergeCall = (command: string): boolean => {
   return /\bcommit\b/.test(bare) && /(?:^|[\s{,])-[^\s-]*n/.test(bare)
 }
 
-// The programs a pipe may feed or a heredoc may reach with text they only read, search or copy
-const READERS = new Set([
-  "cat",
-  "cut",
-  "egrep",
-  "fgrep",
-  "grep",
-  "head",
-  "jq",
-  "less",
-  "rg",
-  "sort",
-  "tail",
-  "tee",
-  "tr",
-  "uniq",
-  "wc",
-])
-// The programs that only search or show the files they name, so their words are patterns and names
-const SEARCHERS = new Set(["cat", "cut", "egrep", "fgrep", "grep", "head", "rg", "tail", "wc"])
-// The programs whose quoted heredoc is text they copy
-const COPIERS = new Set(["cat", "tee"])
-// The programs that run nothing and start none, so a call of them alone leaves every text they carry unread
-const INERT = new Set(["cd", "ls", "pwd", "sort", "tr", "true", "uniq", ":"])
-
-// The words the shell runs, leaving out the text a printer prints, a searcher matches and a quoted heredoc a copier copies; the whole call when a command on it is a shell or loads text, or when a pipe feeds a program that may run what it reads
-const ranText = (command: string, commands: Command[]): string => {
-  const parsed = commands.map((cmd) => ({ cmd, ...parse(cmd) }))
-  const reading = (name: string, args: Word[]) =>
-    (name === "bun" && args[0]?.value === "install") ||
-    PRINTERS.has(name) ||
-    SEARCHERS.has(name) ||
-    COPIERS.has(name) ||
-    READERS.has(name) ||
-    INERT.has(name)
-  const keeps =
-    parsed.some(({ name }) => name === "git") && parsed.some(({ cmd }) => writesFile(cmd))
-  const plain = parsed.every(
-    ({ also, args, capped, cmd, name }) =>
-      (reading(name, args) || name === "git") &&
-      !cmd.held &&
-      !cmd.kept &&
-      !SHELLS.has(name) &&
-      !RUNS_TEXT.has(name) &&
-      !cmd.runsStdin &&
-      !cmd.feedsShell &&
-      also.length === 0 &&
-      !capped &&
-      (!cmd.stdin || READERS.has(name)),
-  )
-  if (!plain || keeps) return command
-  return parsed
-    .map(({ cmd, name }) =>
-      [
-        ...(PRINTERS.has(name) || SEARCHERS.has(name)
-          ? []
-          : cmd.words.map((w) => w.source ?? w.value)),
-        ...cmd.redirects.map((r) => (r.quoted && COPIERS.has(name) ? "" : (r.body?.value ?? ""))),
-      ].join(" "),
-    )
-    .join(" ; ")
-}
-
 async function inspect(
   raw: string,
   environment: Record<string, string | undefined>,
@@ -688,15 +622,14 @@ async function inspect(
   }
   const lexed = lex(command, env.known)
   const only = lexed.commands.length === 1 ? lexed.commands[0] : undefined
-  const ran = ranText(command, lexed.commands)
-  const seen: Seen = { named: exported(BARE(ran)) }
+  const seen: Seen = { named: exported(BARE(command)) }
   const verdict = await run(
     lexed,
     env,
     visitor(0, { budget, line: command, now, only, read, seen }),
     true,
   )
-  if (verdict || !seen.named || !GIT_LINE.test(BARE(ran))) return verdict
+  if (verdict || !seen.named || !GIT_LINE.test(BARE(command))) return verdict
   return `no-ours-merge hook refuses this call: the line sets ${seen.named} and names a git commit, merge, pull or push it may run with that variable in its environment through a command it cannot read. ${without(seen.named)}`
 }
 

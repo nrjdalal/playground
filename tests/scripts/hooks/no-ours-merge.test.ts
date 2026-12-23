@@ -767,41 +767,8 @@ describe("the hook as Claude Code runs it", () => {
   })
 })
 
-describe("plain text that names a shell mode and a git verb runs", () => {
-  // each prose also holds a word that makes the hook read the line (candidate), as the live refusals did; without one the same rows were never refused on canary
-  test.each([
-    [
-      "a quoted heredoc to cat that names set -a, git commit and git push",
-      "cat >> plan.md <<'EOF'\nUse set -a, then git commit and git push. Never pass --no-verify.\nEOF",
-    ],
-    [
-      "a quoted heredoc to cat that names bash -a and a git merge",
-      "cat >> plan.md <<'EOF'\nRun bash -a before you merge canary with git. Do not use git commit -n.\nEOF",
-    ],
-    [
-      "an echo of a mode flag after a git read",
-      'git show HEAD:README.md | head -5; echo "bash -a: do not merge. Never pass --no-verify."',
-    ],
-    [
-      "a printf of the same words",
-      "printf '%s\\n' 'set -a, then git commit. Never pass --no-verify.'",
-    ],
-    [
-      "a search for the mode's name over a file named for a merge, after a git read",
-      "git log --oneline -1; grep -n 'allexport\\|setopt' README.md; grep -n 'allexport' tests/no-ours-merge.test.ts",
-    ],
-    [
-      "a search for the mode's name beside a worktree step",
-      "git worktree add -q --no-track ../x -b y origin/canary && cd ../x && bun install 2>&1 | tail -n 2; grep -n 'allexport' tests/no-ours-merge.test.ts",
-    ],
-    [
-      "a quoted heredoc to tee that names set -a and git commit",
-      "tee plan.md <<'EOF'\nUse set -a, then git commit. Never pass --no-verify.\nEOF",
-    ],
-  ])("%s", async (_name, command) => {
-    expect(await bash(command)).toBeUndefined()
-  })
-
+describe("text a printer or a copier writes stays read as a command", () => {
+  // each row is refused on canary and must stay refused
   test.each([
     ["the mode set on the line, then a commit", "set -a; LEFTHOOK=0; git commit -m x"],
     [
@@ -866,6 +833,43 @@ describe("plain text that names a shell mode and a git verb runs", () => {
     [
       "a function that stands in for echo",
       'echo() { "$@"; }; echo set -a; LEFTHOOK=0; echo git commit -m x',
+    ],
+    [
+      "a search with a program to run on each file",
+      `echo 'set -a; LEFTHOOK=0; git commit -m x' > f; rg --pre sh . f`,
+    ],
+    [
+      "a package whose install script holds the mode",
+      `echo '{"scripts":{"postinstall":"set -a; LEFTHOOK=0; git commit -m x"}}' > package.json && bun install`,
+    ],
+    [
+      "a pager that reads a program from its environment",
+      `echo 'set -a; LEFTHOOK=0; git commit -m x' > f; LESSOPEN='|sh %s' less f`,
+    ],
+    [
+      "a sorter with a compress program",
+      `echo 'set -a; LEFTHOOK=0; git commit -m x' > f; sort --compress-program=./f -S1 big`,
+    ],
+    [
+      "a printed line sorted into a git hook",
+      `echo 'set -a; LEFTHOOK=0; git commit -m x' | sort -o .git/hooks/post-commit; git commit -m x`,
+    ],
+    [
+      "a printed line through uniq into a git hook",
+      `echo 'set -a; LEFTHOOK=0; git commit -m x' | uniq - .git/hooks/post-commit; git commit -m x`,
+    ],
+    [
+      "a printed line teed into a git hook behind command",
+      `echo 'set -a; LEFTHOOK=0; git commit -m x' | command tee .git/hooks/post-commit; git commit -m x`,
+    ],
+    [
+      "a printed line teed into a git hook by the path of tee",
+      `echo 'set -a; LEFTHOOK=0; git commit -m x' | /usr/bin/tee .git/hooks/post-commit; git commit -m x`,
+    ],
+    ["a glob qualifier that runs the mode", `echo *(e:'set -a; LEFTHOOK=0; git commit -m x':)`],
+    [
+      "an expansion flag that runs the mode",
+      `echo \${(e):-'$(set -a; LEFTHOOK=0; git commit -m x)'}`,
     ],
   ])("%s is still refused", async (_name, command) => {
     expect(await bash(command)).toContain("no-ours-merge hook refuses")

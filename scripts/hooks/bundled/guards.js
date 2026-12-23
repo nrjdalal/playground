@@ -1022,7 +1022,6 @@ var realFolder = (dir) => {
 };
 var EXPORTS = new Set(["declare", "export", "local", "readonly", "typeset"]);
 var PRINTERS = new Set(["echo", "printf"]);
-var writesFile = (cmd) => cmd.redirects.some((r) => r.op.includes(">") && !/^\/dev\/(?:null|stderr|stdout)$/.test(r.target?.value ?? "") && !/^&?\d*-?$/.test(r.target?.value ?? "x")) || cmd.words[0]?.value === "tee" && cmd.words.slice(1).some((w) => !w.value.startsWith("-"));
 var GIT_TAKES = new Set([
   "-C",
   "-c",
@@ -1587,8 +1586,6 @@ function heredocs(lx, pending, nested) {
     const body = lines.map((line) => `${line}
 `).join("");
     doc.redirect.body = doc.quoted ? { value: body } : expandHeredoc(body);
-    if (doc.quoted)
-      doc.redirect.quoted = true;
     if (!doc.quoted)
       textCommands(lx, body);
   }
@@ -19968,38 +19965,6 @@ var mergeCall = (command) => {
     return true;
   return /\bcommit\b/.test(bare) && /(?:^|[\s{,])-[^\s-]*n/.test(bare);
 };
-var READERS3 = new Set([
-  "cat",
-  "cut",
-  "egrep",
-  "fgrep",
-  "grep",
-  "head",
-  "jq",
-  "less",
-  "rg",
-  "sort",
-  "tail",
-  "tee",
-  "tr",
-  "uniq",
-  "wc"
-]);
-var SEARCHERS2 = new Set(["cat", "cut", "egrep", "fgrep", "grep", "head", "rg", "tail", "wc"]);
-var COPIERS2 = new Set(["cat", "tee"]);
-var INERT = new Set(["cd", "ls", "pwd", "sort", "tr", "true", "uniq", ":"]);
-var ranText = (command, commands) => {
-  const parsed = commands.map((cmd) => ({ cmd, ...parse(cmd) }));
-  const reading = (name, args) => name === "bun" && args[0]?.value === "install" || PRINTERS.has(name) || SEARCHERS2.has(name) || COPIERS2.has(name) || READERS3.has(name) || INERT.has(name);
-  const keeps = parsed.some(({ name }) => name === "git") && parsed.some(({ cmd }) => writesFile(cmd));
-  const plain = parsed.every(({ also, args, capped, cmd, name }) => (reading(name, args) || name === "git") && !cmd.held && !cmd.kept && !SHELLS.has(name) && !RUNS_TEXT.has(name) && !cmd.runsStdin && !cmd.feedsShell && also.length === 0 && !capped && (!cmd.stdin || READERS3.has(name)));
-  if (!plain || keeps)
-    return command;
-  return parsed.map(({ cmd, name }) => [
-    ...PRINTERS.has(name) || SEARCHERS2.has(name) ? [] : cmd.words.map((w) => w.source ?? w.value),
-    ...cmd.redirects.map((r) => r.quoted && COPIERS2.has(name) ? "" : r.body?.value ?? "")
-  ].join(" ")).join(" ; ");
-};
 async function inspect13(raw, environment, now, read, budget) {
   let payload;
   try {
@@ -20026,10 +19991,9 @@ async function inspect13(raw, environment, now, read, budget) {
   };
   const lexed = lex(command, env.known);
   const only = lexed.commands.length === 1 ? lexed.commands[0] : undefined;
-  const ran = ranText(command, lexed.commands);
-  const seen = { named: exported(BARE4(ran)) };
+  const seen = { named: exported(BARE4(command)) };
   const verdict = await run2(lexed, env, visitor2(0, { budget, line: command, now, only, read, seen }), true);
-  if (verdict || !seen.named || !GIT_LINE.test(BARE4(ran)))
+  if (verdict || !seen.named || !GIT_LINE.test(BARE4(command)))
     return verdict;
   return `no-ours-merge hook refuses this call: the line sets ${seen.named} and names a git commit, merge, pull or push it may run with that variable in its environment through a command it cannot read. ${without(seen.named)}`;
 }
@@ -20927,21 +20891,6 @@ var DATA = new Set([
   "sed"
 ]);
 var isData = (name) => DATA.has(name) || /^python[\d.]*$/.test(name);
-var BESIDE = new Set([
-  "agent-browser",
-  "cd",
-  "echo",
-  "git",
-  "grep",
-  "head",
-  "ls",
-  "pwd",
-  "sleep",
-  "tail",
-  "true",
-  "wc"
-]);
-var inert = (c) => BESIDE.has(c.words[0]?.value ?? "") && c.words[0]?.source === c.words[0]?.value && !c.held && !c.kept && !writesFile(c);
 var scriptStaysText = (cmd, args, browserOnly) => browserOnly.has(cmd) && browserEval(args);
 var EVAL_REASON = "the eval's inline script runs as JavaScript and deletes nothing; run it as agent-browser eval --stdin < <file>";
 var BROWSER_FLAGS = new Set(["--ignore-https-errors", "--json"]);
@@ -21000,7 +20949,7 @@ function packageOf(name, args) {
     return words[0];
   return words[0] && subs.includes(words[0].value) ? words[1] : undefined;
 }
-var READERS4 = new Set([...PRINTERS, "egrep", "fgrep", "grep", "rg"]);
+var READERS3 = new Set([...PRINTERS, "egrep", "fgrep", "grep", "rg"]);
 var APPENDS = new Set(["gxargs", "parallel"]);
 var RUNS2 = {
   fd: new Set(["--exec", "--exec-batch", "-X", "-x"]),
@@ -21117,7 +21066,7 @@ async function inspect16(raw, environment) {
     vars: new Map
   };
   const lexed = lex(command, env.known);
-  const browserOnly = new Set(lexed.commands.every(inert) ? lexed.commands.filter((c) => c.words[0]?.source === "agent-browser") : []);
+  const browserOnly = new Set(lexed.commands.every((c) => c.words[0]?.source === "agent-browser") ? lexed.commands : []);
   const line = (text, at) => run2(lex(text, at.known), { ...at, vars: new Map(at.vars) }, visit);
   const visitAs = (reach) => async (cmd, parsed, at) => {
     if (cmd.casePattern)
@@ -21134,7 +21083,7 @@ async function inspect16(raw, environment) {
       }
     }
     const pkg = packageOf(name, args);
-    if (!READERS4.has(name) && !JUDGED.has(name))
+    if (!READERS3.has(name) && !JUDGED.has(name))
       for (const [k, a] of args.entries()) {
         if (hidden(a)) {
           if (!isData(name) && args.slice(k).some((w) => spellsRecursive(w.value)))
@@ -21156,7 +21105,7 @@ async function inspect16(raw, environment) {
         continue;
       const found = await line(text, at);
       if (found)
-        return found;
+        return name === "agent-browser" && args.some((w) => w.value === "eval") ? found.replace("it may be rm", () => EVAL_REASON) : found;
     }
   };
   const visit = visitAs(OWN);
@@ -21230,9 +21179,7 @@ async function inspect16(raw, environment) {
           return found;
       }
   };
-  const refused = await run2(lexed, env, visit);
-  const evalCall = lexed.commands.some((c) => c.words[0]?.source === "agent-browser" && c.words.some((w) => w.value === "eval"));
-  return evalCall ? refused?.replace("given -r: it may be rm", () => `given -r: ${EVAL_REASON}`) : refused;
+  return run2(lexed, env, visit);
 }
 var bare = (command) => command.replace(/[\\'"]/g, "");
 var SPELLED = [...RM, ...DELETER_PROGRAMS, ...SHRED, "chflags", "chmod"];
@@ -22013,8 +21960,8 @@ var GUARDED2 = [
     refuse: (what, fix = "") => `no-roster-write hook refuses ${what}: the unused-space approvals log changes only through playground rm --approve, run by the Ops lead or a dispatcher, so each line names who approved it and nightly-clean removes only what they approved.${fix} Approve with playground rm --approve <id> <path> [--peer <machine>] [--keep], and read it with cat, jq or grep.`
   }
 ];
-var ROSTER_READS = new Set(["", "--help", "-h", "holders", "who"]);
-var STDERR_KEPT = " roster.ts reports a refused write on stderr with exit 2, so keep stderr: drop the redirect that discards it, or send it to a file you read; only the reads that write nothing, who, holders and --help, may discard it.";
+var ROSTER_READS = new Set(["--help", "holders", "who"]);
+var STDERR_KEPT = " roster.ts reports a refused write on stderr with exit 2, so keep stderr: drop the redirect that discards it, or send it to a file you read; only the reads who, holders and --help may discard it.";
 var discardsStderr = (redirects) => {
   let out = false;
   let err = false;
@@ -22039,12 +21986,29 @@ var discardsStderr = (redirects) => {
 };
 var ROSTER_SCRIPT = /(?:^|\/)roster\.ts["']?$/;
 var INTERPRETERS3 = new Set(["bun", "node", "tsx"]);
-var rosterRun = (words) => {
-  const at = words.findIndex((w, i) => ROSTER_SCRIPT.test(w.source ?? w.raw ?? w.value) && (i === 0 || INTERPRETERS3.has(words[i - 1].value) || words[i - 1].value === "--" && /run-slot\.sh$/.test(words[0].value)));
-  return at < 0 ? undefined : words[at + 1] ?? { ...words[at], value: "" };
+var OPTION_VALUES = new Set(["--cwd", "--filter", "-F", "--config", "-c"]);
+var rosterRun = (cmd, parsed) => {
+  const slot = slotWords(parsed);
+  if (slot?.length)
+    return rosterRun(cmd, parse({ ...cmd, words: slot }));
+  const { args, name } = parsed;
+  const none = { ...args[0] ?? {}, value: "" };
+  if (ROSTER_SCRIPT.test(name))
+    return args[0] ?? none;
+  if (!INTERPRETERS3.has(program(name)))
+    return;
+  for (let k = 0;k < args.length; k++) {
+    const a = args[k];
+    if (OPTION_VALUES.has(a.value))
+      k++;
+    else if (a.value.startsWith("-") || a.value === "run")
+      continue;
+    else
+      return ROSTER_SCRIPT.test(a.source ?? a.raw ?? a.value) || /[$`]/.test(a.source ?? a.value) ? args[k + 1] ?? none : undefined;
+  }
 };
 var escape3 = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-var READERS5 = new Set([
+var READERS4 = new Set([
   "[",
   "basename",
   "bat",
@@ -22082,7 +22046,7 @@ var READERS5 = new Set([
   "wc"
 ]);
 var PLACERS = new Set(["cp", "ditto", "install", "ln", "mv", "rsync"]);
-var COPIERS3 = new Set(["cp", "ditto", "rsync"]);
+var COPIERS2 = new Set(["cp", "ditto", "rsync"]);
 var TARGET_FLAG = new Set(["cp", "install", "ln", "mv"]);
 var WRITERS2 = new Set([
   "bzip2",
@@ -22263,7 +22227,7 @@ var FIND_FILES = new Set(["-fls", "-fprint", "-fprint0", "-fprintf"]);
 var FIND_OR = new Set(["!", ",", "-not", "-o", "-or"]);
 var ITEMS = 100;
 var FIND_FLAGS = /^-(?:[EHLPXdsx]+|O\d*|D\S+)$/;
-var KNOWN = new Set([...FINDS, ...PLACERS, ...READERS5, ...SEDS3, ...WRITERS2]);
+var KNOWN = new Set([...FINDS, ...PLACERS, ...READERS4, ...SEDS3, ...WRITERS2]);
 var shown4 = (word) => word.source ?? visible(word.value);
 var inPlace2 = (args) => args.some((a) => /^-[A-Za-z]*i|^--in-place/.test(a.value));
 var sortOutputs = (args) => args.flatMap((a, i) => {
@@ -22477,7 +22441,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
       return true;
     let found = false;
     const note = async (_, p) => {
-      if (!READERS5.has(toolOf(p.name)))
+      if (!READERS4.has(toolOf(p.name)))
         found = true;
       return;
     };
@@ -22499,7 +22463,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
     for (const r of cmd.redirects)
       if (r.target && r.op.includes(">") && writes(sharpened(r.target, at), at, true))
         return refuse(`a redirect onto ${shown4(r.target)}`, fix);
-    const subcommand = rosterRun(cmd.words);
+    const subcommand = rosterRun(cmd, parsed);
     if (base === "roster.json" && subcommand && !ROSTER_READS.has(subcommand.value) && discardsStderr(cmd.redirects))
       return refuse("a roster.ts call that discards its stderr", STDERR_KEPT);
     if (!program(name))
@@ -22563,7 +22527,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
       const sources = args.filter((a) => a !== dest && !a.value.startsWith("-"));
       if (sources.some((s) => basename13(s.value).toLowerCase() === base) && into.some(({ path }) => isRoster(resolve14(path, base), targets)))
         return refuse(`${tool} of a ${base} into ${dest && shown4(dest)}`);
-      if (COPIERS3.has(tool))
+      if (COPIERS2.has(tool))
         return;
     }
     if (SEDS3.has(tool)) {
@@ -22578,7 +22542,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
         if (writes(out, at, true))
           return refuse(`sort -o onto ${shown4(out)}`, fix);
     }
-    if (READERS5.has(tool))
+    if (READERS4.has(tool))
       return;
     const writer = WRITERS2.has(tool) || SEDS3.has(tool);
     const flag = RECURSIVE.get(tool);

@@ -22,7 +22,6 @@ import {
   type Parsed,
   pathOf,
   PRINTERS,
-  writesFile,
   program,
   readPath,
   rootFed,
@@ -79,32 +78,10 @@ const DATA = new Set([
   "sed",
 ])
 const isData = (name: string) => DATA.has(name) || /^python[\d.]*$/.test(name)
-// The programs that may stand beside agent-browser on a call whose eval script stays text: each runs nothing it is given, starts no program and leaves agent-browser's lookup and its output alone
-const BESIDE = new Set([
-  "agent-browser",
-  "cd",
-  "echo",
-  "git",
-  "grep",
-  "head",
-  "ls",
-  "pwd",
-  "sleep",
-  "tail",
-  "true",
-  "wc",
-])
-// Whether a command is one that may stand beside agent-browser: a listed program that writes no file, holds no function body and no assignment before it
-const inert = (c: Command) =>
-  BESIDE.has(c.words[0]?.value ?? "") &&
-  c.words[0]?.source === c.words[0]?.value &&
-  !c.held &&
-  !c.kept &&
-  !writesFile(c)
-// agent-browser's eval runs its script as JavaScript in the page, so its words stay text, as one of the call's own commands on a call made of agent-browser and the BESIDE programs alone, with only these of its options before eval: --session's name, --args' launch flags holding no blank, which the spaced-word rule never reads, and the flags --ignore-https-errors and --json
+// agent-browser's eval runs its script as JavaScript in the page, so its words stay text, as one of the call's own commands on a call made of bare agent-browser commands alone, with only these of its options before eval: --session's name, --args' launch flags holding no blank, which the spaced-word rule never reads, and the flags --ignore-https-errors and --json
 const scriptStaysText = (cmd: Command, args: Word[], browserOnly: Set<Command>) =>
   browserOnly.has(cmd) && browserEval(args)
-// An agent-browser eval's inline script reads as a program given -r, though it runs as JavaScript and deletes nothing, and the form that runs is its --stdin
+// An agent-browser eval's inline script that reads as a program given -r runs as JavaScript and deletes nothing, and the form that runs is its --stdin
 const EVAL_REASON =
   "the eval's inline script runs as JavaScript and deletes nothing; run it as agent-browser eval --stdin < <file>"
 const BROWSER_FLAGS = new Set(["--ignore-https-errors", "--json"])
@@ -360,11 +337,9 @@ async function inspect(raw: string, environment: Record<string, string | undefin
     vars: new Map(),
   }
   const lexed = lex(command, env.known)
-  // the call's own commands that open with the bare word agent-browser, wherever they stand on the line, when every command on it is one that may stand beside it (BESIDE); a line read out of a word, or a program's words run as their own command, is never one of them
+  // the call's own commands, when each opens with the bare word agent-browser; a line read out of a word, or a program's words run as their own command, is never one of them
   const browserOnly = new Set(
-    lexed.commands.every(inert)
-      ? lexed.commands.filter((c) => c.words[0]?.source === "agent-browser")
-      : [],
+    lexed.commands.every((c) => c.words[0]?.source === "agent-browser") ? lexed.commands : [],
   )
   const line = (text: string, at: Env) =>
     run(lex(text, at.known), { ...at, vars: new Map(at.vars) }, visit)
@@ -412,7 +387,10 @@ async function inspect(raw: string, environment: Record<string, string | undefin
       for (const text of new Set(words.map((w) => w.replace(/^!/, "")))) {
         if (!/\s/.test(text)) continue
         const found = await line(text, at)
-        if (found) return found
+        if (found)
+          return name === "agent-browser" && args.some((w) => w.value === "eval")
+            ? found.replace("it may be rm", () => EVAL_REASON)
+            : found
       }
     }
   const visit = visitAs(OWN)
@@ -526,13 +504,7 @@ async function inspect(raw: string, environment: Record<string, string | undefin
         if (found) return found
       }
   }
-  const refused = await run(lexed, env, visit)
-  const evalCall = lexed.commands.some(
-    (c) => c.words[0]?.source === "agent-browser" && c.words.some((w) => w.value === "eval"),
-  )
-  return evalCall
-    ? refused?.replace("given -r: it may be rm", () => `given -r: ${EVAL_REASON}`)
-    : refused
+  return run(lexed, env, visit)
 }
 
 const bare = (command: string) => command.replace(/[\\'"]/g, "")
