@@ -1127,7 +1127,8 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   by its flag.
   A body file named through a variable the same line sets to a literal absolute path is read as that path, a commit's message file too, when nothing earlier in the call can have changed the file:
   each earlier command is an assignment, `cd`, `echo`, `printf`, `cat`, `:` or `true`, its words all readable, redirecting into no other file.
-  A command the reader places in no one folder is judged in each folder it may run in, and in none named too when one of them cannot be named.
+  A command the reader places in no one folder is judged in each folder it may run in, and in none named too when one of them cannot be named,
+  when nothing earlier in the call can have changed a file it posts, as above; else it is judged with no folder named.
   `gh pr create` with no `--head` also carries the branch it opens from and the commits it may push, those its branch's push remote holds no live branch of, read from its checkout, so outside a checkout it is refused as text it cannot read.
   With `--head` it opens from that pushed branch and pushes nothing, so it is judged on its own title, body and body file wherever it runs.
   Only a parsed `-H` or `--head` flag counts, the last one given, as gh keeps it, and only when its value is a non-empty literal: one empty, only whitespace, unreadable, or holding `$`, a backtick, a glob character or a quote reads as no `--head`, so the commits and the branch are read as before.

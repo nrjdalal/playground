@@ -562,8 +562,13 @@ function folders(env: Env): Env[] {
   return unnamed ? [...named, { ...env, cwd: undefined, cwdSure: undefined }] : named
 }
 
-async function inFolders(env: Env, judged: (here: Env) => Promise<string | undefined>) {
-  for (const here of folders(env)) {
+async function inFolders(
+  cmd: Command,
+  env: Env,
+  judged: (here: Env) => Promise<string | undefined>,
+) {
+  // a folder's copy of a file an earlier command may change says nothing about what is posted
+  for (const here of untouched(cmd, env) ? folders(env) : [env]) {
     const verdict = await judged(here)
     if (verdict) return verdict
   }
@@ -584,16 +589,16 @@ const leak: Visit = async (cmd, parsed, env) => {
   const group =
     GH_GROUPS.has(head) || (state().policy.anyWrite && (head === "alias" || head === "repo"))
   if (name === "gh" || (first?.unknown && group)) {
-    const verdict = await inFolders(env, (here) => gh(args, cmd, here, parsed.local, xargs))
+    const verdict = await inFolders(cmd, env, (here) => gh(args, cmd, here, parsed.local, xargs))
     // Under anyWrite, an unknown program whose words read as no gh write may still run one after them.
     if (verdict || name === "gh" || !state().policy.anyWrite) return verdict
   }
   const pusher = state().policy.anyWrite && (head === "send-pack" || head === "subtree")
   if (name === "git" || (first?.unknown && (head === "commit" || head === "push" || pusher)))
     return state().policy.git
-      ? inFolders(env, (here) => git(args, cmd, here, parsed.local))
+      ? inFolders(cmd, env, (here) => git(args, cmd, here, parsed.local))
       : undefined
-  if (name === "curl") return inFolders(env, (here) => curl(args, cmd, here, xargs))
+  if (name === "curl") return inFolders(cmd, env, (here) => curl(args, cmd, here, xargs))
   if (PRINTERS.has(name)) return
   // A wrapper the reader does not know (`vault run -- gh ...`, `uv run git ...`) runs the command after it.
   const at = args.findIndex((a) => INNER.has(program(a.value)))
@@ -842,23 +847,17 @@ function prCreate(rest: Word[], flags: Flag[], env: Env): Placed[] {
 // The commands that change no file but one they redirect into
 const KEEPS_FILES = new Set([":", "cat", "cd", "echo", "printf", "true"])
 
-// A file a flag names, read through a variable the line sets to a literal only when no earlier command of the call can have changed that file, else as written, which refuses
-function heldPath(word: Word, cmd: Command, env: Env) {
+// Whether no command of the call before a write can have changed a file it posts: each one only redirects, into `path` alone when given, and the write is the first word of its command, so no loop's or condition's own run of it
+function untouched(cmd: Command, env: Env, path?: string): boolean {
   const { line } = state()
   const own = cmd.bareOf ?? cmd
   const at = line?.commands.indexOf(own) ?? -1
-  const held = line && at >= 0 ? heldWord(word, env, line.steadyAt(own)) : undefined
-  // the post is gh or git as the first word after its assignments, so no loop's or condition's own run of it
   const first = own.words.find((w) => !ASSIGN.test(w.value))?.value
-  const read =
-    held &&
-    isAbsolute(held.value) &&
-    (first === "gh" || first === "git") &&
-    line?.commands.slice(0, at).every((c) => keeps(c, held.value, env, line.steadyAt(c)))
-  return readPath(read ? held : word, env)
+  if (!line || at < 0 || !["curl", "gh", "git"].includes(first ?? "")) return false
+  return line.commands.slice(0, at).every((c) => keeps(c, env, line.steadyAt(c), path))
 }
 
-function keeps(cmd: Command, path: string, env: Env, steady: Steady): boolean {
+function keeps(cmd: Command, env: Env, steady: Steady, path?: string): boolean {
   const words = cmd.words.map((w) => w.value)
   if (cmd.cdRedefined || cmd.words.some((w) => marked(w.value) && !heldWord(w, env, steady)))
     return false
@@ -866,11 +865,21 @@ function keeps(cmd: Command, path: string, env: Env, steady: Steady): boolean {
     if (!KEEPS_FILES.has(words[0] ?? "") || (words[0] === "printf" && words[1] === "-v"))
       return false
   }
-  return cmd.redirects.every(
-    ({ op, target }) =>
-      !op.includes(">") ||
-      (!!target && (target.value === path || /^(?:\/dev\/null|\d+|-)$/.test(target.value))),
-  )
+  return cmd.redirects.every(({ op, target }) => {
+    if (!op.includes(">")) return true
+    if (!target || marked(target.value)) return false
+    return (
+      path === undefined || target.value === path || /^(?:\/dev\/null|\d+|-)$/.test(target.value)
+    )
+  })
+}
+
+// A file a flag names, read through a variable the line sets to a literal only when no earlier command of the call can have changed that file, else as written, which refuses
+function heldPath(word: Word, cmd: Command, env: Env) {
+  const { line } = state()
+  const held = line && heldWord(word, env, line.steadyAt(cmd.bareOf ?? cmd))
+  const read = held && isAbsolute(held.value) && untouched(cmd, env, held.value)
+  return readPath(read ? held : word, env)
 }
 
 const branch = (dir: string | undefined): Text =>

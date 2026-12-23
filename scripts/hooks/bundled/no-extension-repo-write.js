@@ -12204,8 +12204,8 @@ function folders(env) {
   const unnamed = env.cwdUnread || env.cwdAnywhere;
   return unnamed ? [...named, { ...env, cwd: undefined, cwdSure: undefined }] : named;
 }
-async function inFolders(env, judged) {
-  for (const here of folders(env)) {
+async function inFolders(cmd, env, judged) {
+  for (const here of untouched(cmd, env) ? folders(env) : [env]) {
     const verdict = await judged(here);
     if (verdict)
       return verdict;
@@ -12227,15 +12227,15 @@ var leak = async (cmd, parsed, env) => {
   const head = args[0]?.value ?? "";
   const group = GH_GROUPS.has(head) || state().policy.anyWrite && (head === "alias" || head === "repo");
   if (name === "gh" || first?.unknown && group) {
-    const verdict = await inFolders(env, (here) => gh(args, cmd, here, parsed.local, xargs));
+    const verdict = await inFolders(cmd, env, (here) => gh(args, cmd, here, parsed.local, xargs));
     if (verdict || name === "gh" || !state().policy.anyWrite)
       return verdict;
   }
   const pusher = state().policy.anyWrite && (head === "send-pack" || head === "subtree");
   if (name === "git" || first?.unknown && (head === "commit" || head === "push" || pusher))
-    return state().policy.git ? inFolders(env, (here) => git(args, cmd, here, parsed.local)) : undefined;
+    return state().policy.git ? inFolders(cmd, env, (here) => git(args, cmd, here, parsed.local)) : undefined;
   if (name === "curl")
-    return inFolders(env, (here) => curl(args, cmd, here, xargs));
+    return inFolders(cmd, env, (here) => curl(args, cmd, here, xargs));
   if (PRINTERS.has(name))
     return;
   const at = args.findIndex((a) => INNER.has(program(a.value)));
@@ -12418,16 +12418,16 @@ function prCreate(rest, flags, env) {
   return texts;
 }
 var KEEPS_FILES = new Set([":", "cat", "cd", "echo", "printf", "true"]);
-function heldPath(word, cmd, env) {
+function untouched(cmd, env, path) {
   const { line } = state();
   const own = cmd.bareOf ?? cmd;
   const at = line?.commands.indexOf(own) ?? -1;
-  const held = line && at >= 0 ? heldWord(word, env, line.steadyAt(own)) : undefined;
   const first = own.words.find((w) => !ASSIGN.test(w.value))?.value;
-  const read = held && isAbsolute3(held.value) && (first === "gh" || first === "git") && line?.commands.slice(0, at).every((c) => keeps(c, held.value, env, line.steadyAt(c)));
-  return readPath(read ? held : word, env);
+  if (!line || at < 0 || !["curl", "gh", "git"].includes(first ?? ""))
+    return false;
+  return line.commands.slice(0, at).every((c) => keeps(c, env, line.steadyAt(c), path));
 }
-function keeps(cmd, path, env, steady) {
+function keeps(cmd, env, steady, path) {
   const words = cmd.words.map((w) => w.value);
   if (cmd.cdRedefined || cmd.words.some((w) => marked(w.value) && !heldWord(w, env, steady)))
     return false;
@@ -12435,7 +12435,19 @@ function keeps(cmd, path, env, steady) {
     if (!KEEPS_FILES.has(words[0] ?? "") || words[0] === "printf" && words[1] === "-v")
       return false;
   }
-  return cmd.redirects.every(({ op, target }) => !op.includes(">") || !!target && (target.value === path || /^(?:\/dev\/null|\d+|-)$/.test(target.value)));
+  return cmd.redirects.every(({ op, target }) => {
+    if (!op.includes(">"))
+      return true;
+    if (!target || marked(target.value))
+      return false;
+    return path === undefined || target.value === path || /^(?:\/dev\/null|\d+|-)$/.test(target.value);
+  });
+}
+function heldPath(word, cmd, env) {
+  const { line } = state();
+  const held = line && heldWord(word, env, line.steadyAt(cmd.bareOf ?? cmd));
+  const read = held && isAbsolute3(held.value) && untouched(cmd, env, held.value);
+  return readPath(read ? held : word, env);
 }
 var branch = (dir) => gitText(dir, ["branch", "--show-current"], "the current branch");
 var TEXT_FIELD = /body|branch|comment|description|head|message|name|notes|query|ref|subject|text|title/i;

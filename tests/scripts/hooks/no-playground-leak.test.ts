@@ -1262,6 +1262,15 @@ describe("a write it cannot place", () => {
     expect(await bash(command(dirs.made!), dirs.lw)).toContain("its text holds")
   })
 
+  test("an earlier command that may change a file keeps the refusal, whichever folder it runs in", async () => {
+    const post = `gh pr comment 5 -F clean.md`
+    expect(await bash(`cd ${dirs.own} | cat; ${post}`, dirs.made)).toBeUndefined()
+    for (const earlier of ["sed -i s/a/b/ clean.md", "python3 edit.py"])
+      expect(await bash(`cd ${dirs.own} | cat; ${earlier}; ${post}`, dirs.made)).toContain(
+        "cannot tell which repository it writes to",
+      )
+  })
+
   test("a folder it cannot name among the candidates keeps the refusal (popd)", async () => {
     expect(await bash(`cd ${dirs.own}; popd; gh pr comment 5 --body ok`, dirs.made)).toContain(
       "cannot tell which repository it writes to",
