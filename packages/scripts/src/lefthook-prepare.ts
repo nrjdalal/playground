@@ -32,9 +32,9 @@ const run = (args: string[]) =>
 // Each core.hooksPath set, after the file that holds it, while git reads hooks from a folder other than the repo's own; else "".
 const hooksElsewhere = () => {
   const paths = ["--git-path", "hooks", "--git-common-dir"]
-  const { exitCode, stdout } = run(["git", "rev-parse", "--path-format=absolute", ...paths])
+  const { stdout } = run(["git", "rev-parse", "--path-format=absolute", ...paths])
   const [hooks, common] = stdout.toString().trim().split("\n")
-  if (exitCode !== 0 || hooks === `${common}/hooks`) return ""
+  if (hooks === `${common}/hooks`) return ""
   const saved = run(["git", "config", "--show-origin", "--get-all", "core.hooksPath"])
   return saved.stdout.toString().trim().replaceAll("\t", " ")
 }

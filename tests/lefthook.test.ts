@@ -1665,11 +1665,11 @@ test("the install's prepare refuses a core.hooksPath that points elsewhere, nami
     const own = await Bun.file(config).text()
     const saved = (path: string) => Bun.write(config, `${own}[core]\n\thooksPath = ${path}\n`)
     await Bun.write(join(dir, "old-hooks/pre-commit"), "#!/bin/sh\n# lefthook\n")
-    for (const path of ["old-hooks", "/dev/null"]) {
+    for (const path of ["old-hooks", "/dev/null", ""]) {
       await saved(path)
       const { code, out } = prepare(dir)
       expect(code).toBe(1)
-      expect(out).toContain(`file:.git/config ${path}`)
+      expect(out).toContain(`file:.git/config ${path}`.trim())
     }
     await saved(join(realpathSync(dir), ".git/hooks"))
     expect(prepare(dir)).toMatchObject({ code: 0 })
@@ -1686,6 +1686,8 @@ test("the install's prepare refuses a core.hooksPath that points elsewhere, nami
         Bun.spawnSync(["git", ...user, ...args], { cwd: dir, env: SCRATCH_ENV }).exitCode,
       ).toBe(0)
     symlinkSync(join(dir, "node_modules"), join(worktree, "node_modules"))
+    expect(prepare(worktree)).toMatchObject({ code: 0 })
+    await saved(join(realpathSync(dir), ".git/hooks"))
     expect(prepare(worktree)).toMatchObject({ code: 0 })
     await saved("/dev/null")
     const refused = prepare(worktree)
