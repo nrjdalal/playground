@@ -14,6 +14,15 @@ import {
 import { useNow } from "@/lib/dashboard"
 import { type Bubble as BubbleData, dayLabel, previewOf } from "@/lib/whatsapp-chat"
 
+const DOWN_KEYS = new Set(["ArrowDown", "End", "PageDown", " "])
+
+// The stock scroller stops following on any wheel, touch or scroll key and starts again on a scroll event, which a view already at its end never fires, so an act that scrolls down fires one there.
+function followAtEnd({ currentTarget: view }: { currentTarget: HTMLElement }) {
+  if (view.scrollHeight - view.clientHeight - view.scrollTop <= 8) {
+    view.dispatchEvent(new Event("scroll"))
+  }
+}
+
 // The chat as your phone shows it: Playground's name over what the chat is, the pinned message, each day's bubbles under its day, and a footer. The bubbles alone scroll: they open at the newest, and a new one is followed only from the end. onQuote and onVote, which the sandbox alone gives, let you quote a message and vote on a poll.
 export function Phone({
   bubbles,
@@ -53,7 +62,16 @@ export function Phone({
       ) : null}
       <MessageScrollerProvider autoScroll defaultScrollPosition="end">
         <MessageScroller className="bg-muted/40 flex-1">
-          <MessageScrollerViewport aria-label="WhatsApp chat">
+          <MessageScrollerViewport
+            aria-label="WhatsApp chat"
+            onKeyDown={(e) => {
+              if (DOWN_KEYS.has(e.key) && !e.shiftKey) followAtEnd(e)
+            }}
+            onTouchEnd={followAtEnd}
+            onWheel={(e) => {
+              if (e.deltaY > 0) followAtEnd(e)
+            }}
+          >
             <MessageScrollerContent className="gap-1.5 p-3">
               {bubbles.length === 0 ? (
                 <p className="text-muted-foreground self-center py-8 text-xs">

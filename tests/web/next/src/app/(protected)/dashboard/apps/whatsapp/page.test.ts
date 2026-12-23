@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 import { join } from "node:path"
 
 import { Sandbox } from "../../../../../../../../../web/next/src/app/(protected)/dashboard/apps/whatsapp/components/sandbox"
@@ -19,6 +19,15 @@ const { renderToStaticMarkup } = (await import(Bun.resolveSync("react-dom/server
 const { QueryClientProvider } = (await import(Bun.resolveSync("@tanstack/react-query", web))) as {
   QueryClientProvider: unknown
 }
+const { MessageScroller } = (await import(
+  Bun.resolveSync("@shadcn/react/message-scroller", web)
+)) as { MessageScroller: { Viewport: (props: Viewport) => unknown } }
+
+type Act = { deltaY?: number; key?: string; shiftKey?: boolean }
+type Viewport = Record<
+  "onKeyDown" | "onTouchEnd" | "onWheel",
+  (act: Act & { currentTarget: unknown }) => void
+>
 
 const lines = [
   { at: "2026-01-01T09:00:00.000Z", from: "playground", id: "a", kind: "text", text: "first" },
@@ -80,5 +89,51 @@ describe("the phone while its chat is not there", () => {
     ["Sandbox", Sandbox],
   ] as const)("holds %s's spinner, so nothing moves when the chat comes", (_, view) => {
     expect(count(draw(view, null), `${FRAME} [aria-busy=true]`)).toBe(1)
+  })
+})
+
+// The stock scroller follows a new message again only once its viewport hears a scroll, so each act is judged by whether it fires one.
+describe("an act on the chat's viewport", () => {
+  const drawn = spyOn(MessageScroller, "Viewport")
+  draw(Page, WHATSAPP_QUERY_KEY)
+  const viewport = drawn.mock.calls[0]![0]
+  drawn.mockRestore()
+
+  function scrolls(on: keyof Viewport, act: Act, fromEnd = 0) {
+    const fired: string[] = []
+    viewport[on]({
+      shiftKey: false,
+      ...act,
+      currentTarget: {
+        clientHeight: 500,
+        dispatchEvent: (event: Event) => fired.push(event.type),
+        scrollHeight: 1500,
+        scrollTop: 1000 - fromEnd,
+      },
+    })
+    return fired
+  }
+
+  test.each([
+    ["a wheel down", "onWheel", { deltaY: 1 }],
+    ["ArrowDown", "onKeyDown", { key: "ArrowDown" }],
+    ["End", "onKeyDown", { key: "End" }],
+    ["PageDown", "onKeyDown", { key: "PageDown" }],
+    ["Space", "onKeyDown", { key: " " }],
+    ["a touch that ends", "onTouchEnd", {}],
+  ] as const)("%s goes on following at the end, and up to 8px from it", (_, on, act) => {
+    expect(scrolls(on, act)).toEqual(["scroll"])
+    expect(scrolls(on, act, 8)).toEqual(["scroll"])
+    expect(scrolls(on, act, 9)).toEqual([])
+  })
+
+  test.each([
+    ["a wheel up", "onWheel", { deltaY: -1 }],
+    ["ArrowUp", "onKeyDown", { key: "ArrowUp" }],
+    ["Home", "onKeyDown", { key: "Home" }],
+    ["PageUp", "onKeyDown", { key: "PageUp" }],
+    ["Space with Shift", "onKeyDown", { key: " ", shiftKey: true }],
+  ] as const)("%s at the end fires nothing", (_, on, act) => {
+    expect(scrolls(on, act)).toEqual([])
   })
 })
