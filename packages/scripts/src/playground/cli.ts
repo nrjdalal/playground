@@ -173,7 +173,7 @@ const sweep = async (lead: string): Promise<number> => {
   const { readHolds, readOpenPrs, runSweep } = await import("./sweep")
   const { factoryRepoOf } = await import("./setting")
   try {
-    // with no factory.repo to read, each issue or PR hold reads as unreadable and the open PRs as unread, rather than stopping the sweep
+    // with no factory.repo to read, each bare hold of a row with no repo of its own reads as unreadable and the open PRs as unread, rather than stopping the sweep
     const factory = await factoryRepoOf().catch(() => "")
     console.log(
       (

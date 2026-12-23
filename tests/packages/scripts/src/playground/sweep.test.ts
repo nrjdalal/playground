@@ -296,7 +296,7 @@ describe("playground sweep", () => {
       const asked: string[] = []
       const read = async (wanted: string[]) => {
         asked.push(...wanted)
-        return Object.fromEntries(wanted.map((hold) => [hold, states[hold] ?? null]))
+        return { states: Object.fromEntries(wanted.map((hold) => [hold, states[hold] ?? null])) }
       }
       return { asked, read }
     }
@@ -358,7 +358,7 @@ describe("playground sweep", () => {
       expect(reader.asked).toEqual([])
     })
 
-    // a bare #<n> hold is read in the repo the row works in, else the factory's (#3352)
+    // a bare #<n> hold is read in the repo the row works in, else the factory's
     test.each([
       ["pr", { pr: "https://github.com/acme-labs/acme-app/pull/9" }],
       ["repo", { repo: "acme-labs/acme-app" }],
@@ -383,12 +383,9 @@ describe("playground sweep", () => {
       const asked: string[] = []
       const read = async (wanted: string[]) => {
         asked.push(...wanted)
-        return Object.fromEntries(
-          wanted.map((hold) => [
-            hold,
-            hold.startsWith("acme-labs/acme-app#") ? ("open" as const) : ("closed" as const),
-          ]),
-        )
+        const state = (hold: string) =>
+          hold.startsWith("acme-labs/acme-app#") ? ("open" as const) : ("closed" as const)
+        return { states: Object.fromEntries(wanted.map((hold) => [hold, state(hold)])) }
       }
       expect(await runSweep("builder", dir, NOW, 4, read)).toEqual(["quiet"])
       expect(asked).toEqual(["acme-labs/acme-app#12"])
@@ -526,7 +523,7 @@ describe("a gh that cannot read", () => {
     let opened = 0
     const hold = async (wanted: string[]) => (
       asked.push(...wanted),
-      { unreachable: "gh hangs: keyring locked" }
+      { states: {}, unreachable: "gh hangs: keyring locked" }
     )
     const open = async () => (opened++, null)
     expect(await runSweep("builder", dir, NOW, 4, hold, open)).toEqual([
@@ -534,6 +531,35 @@ describe("a gh that cannot read", () => {
     ])
     expect(asked).toEqual(["#12", "#13"])
     expect(opened).toBe(0)
+  })
+
+  test("a hold read before gh stopped answering still prints", async () => {
+    const dir = folder([
+      { ...ROW, hold: "#12", name: "q7r2tn-worker" },
+      { ...ROW, hold: "acme-labs/acme-app#13", name: "b7k2mq-worker" },
+    ])
+    const hold = async () => ({
+      states: { "#12": "closed" as const },
+      unreachable: "gh timed out after 10 s",
+    })
+    expect(await runSweep("builder", dir, NOW, 4, hold)).toEqual([
+      "gh unreachable: gh timed out after 10 s",
+      "parked on closed hold: q7r2tn-worker #12 (t)",
+    ])
+  })
+
+  test("a gh that does not start reads each hold as null", async () => {
+    const dir = folder()
+    const saved = { data: process.env.PLAYGROUND_DATA_DIR, path: process.env.PATH }
+    process.env.PATH = mkdtempSync(join(root, "empty-"))
+    process.env.PLAYGROUND_DATA_DIR = dir
+    try {
+      expect(await readHolds(dir, "acme/archive")(["#12"])).toEqual({ states: { "#12": null } })
+    } finally {
+      process.env.PATH = saved.path
+      if (saved.data === undefined) delete process.env.PLAYGROUND_DATA_DIR
+      else process.env.PLAYGROUND_DATA_DIR = saved.data
+    }
   })
 
   test("an unreachable open-PR read prints the line and keeps the last queue check", async () => {
@@ -560,6 +586,7 @@ describe("a gh that cannot read", () => {
     process.env.PLAYGROUND_DATA_DIR = dir
     try {
       expect(await readHolds(dir, "acme/archive")(["#12"])).toEqual({
+        states: {},
         unreachable: "gh token invalid",
       })
       expect(await readOpenPrs("acme/archive")()).toEqual({ unreachable: "gh token invalid" })
@@ -572,7 +599,7 @@ describe("a gh that cannot read", () => {
   })
 })
 
-// one GraphQL query for each repo, a bare #<n> in the factory's (#3302, #3406, #3352)
+// one GraphQL query for each repo, a bare #<n> in the factory's
 describe("readHolds reads each repo's holds in one call", () => {
   test("two repos take two calls, and a number that is nothing reads null", async () => {
     const dir = folder()
@@ -595,11 +622,15 @@ esac
     process.env.PLAYGROUND_DATA_DIR = dir
     try {
       expect(
-        await readHolds(dir, "acme/archive")(["#12", "acme-labs/acme-app#12", "#13", "#14"]),
-      ).toEqual({ "#12": "open", "#13": "closed", "#14": null, "acme-labs/acme-app#12": "closed" })
+        await readHolds(dir, "acme/archive")(["#12", "acme-labs/acme-app#12", "#013", "#14"]),
+      ).toEqual({
+        states: { "#12": "open", "#013": "closed", "#14": null, "acme-labs/acme-app#12": "closed" },
+      })
       const logged = readFileSync(calls, "utf8").trim().split("\n")
       expect(logged).toHaveLength(2)
       expect(logged[0]).toContain('owner: "acme", name: "archive"')
+      expect(logged[0]).toContain("h0: issueOrPullRequest(number: 12)")
+      expect(logged[0]).toContain("h1: issueOrPullRequest(number: 13)")
       expect(logged[1]).toContain('owner: "acme-labs", name: "acme-app"')
     } finally {
       process.env.PATH = saved.path
