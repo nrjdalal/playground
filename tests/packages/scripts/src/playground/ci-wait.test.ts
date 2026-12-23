@@ -580,6 +580,33 @@ describe("playground ci-wait (PG-2113)", () => {
     },
   )
 
+  // a push run and a pull_request run of one workflow share a head, and the run that started first can create its check last
+  test.each([
+    ["success", "success", 0],
+    ["failure", "success", 1],
+  ])(
+    "the run that started last answers with its own %s check, though an older run's check has the higher id",
+    async (own, older, exit) => {
+      const { code, lines, sleeps } = await wait([
+        pr(A),
+        runs(
+          A,
+          [BUILD, "completed", own, 3, 200],
+          [BUILD, "completed", older, 9, 100],
+          ["test", "completed", "success", 4],
+        ),
+        workflows(
+          A,
+          ["auto-check-build", "completed", 10, "2026-11-14T07:00:00Z", 100],
+          ["auto-check-build", "completed", 20, "2026-11-14T07:50:00Z", 200],
+        ),
+      ])
+      expect(code).toBe(exit)
+      expect(sleeps).toEqual([])
+      expect(lines).toContain(`${own} ${BUILD}`)
+    },
+  )
+
   test("a PR or repo GitHub does not know, or a login it refuses, exits 2 at once rather than waiting for good", async () => {
     for (const status of ["404 Not Found", "401 Unauthorized"]) {
       const { code, lines, sleeps } = await wait([{ path: `repos/${REPO}/pulls/7`, status }])

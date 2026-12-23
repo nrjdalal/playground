@@ -42,15 +42,22 @@ const newestStarted = (runs: WorkflowRun[]) =>
     undefined,
   )
 
-// The newest run of the check's own workflow, found by the check suite both share, else by the name a required check's workflow has; lacks is true when that run holds no check of this name yet, or ever.
-const latestRun = (runs: WorkflowRun[], name: string, check: Run | undefined) => {
+// The newest run of the check's own workflow, found by the check suite both share, else by the name a required check's workflow has, with that run's own check of this name, undefined when it holds none yet, or ever.
+const latestRun = (runs: WorkflowRun[], name: string, checks: Run[]) => {
+  const [check] = newestRequired(checks, [name])
   const own = check && runs.find((run) => run.suite === check.suite)
   const run = newestStarted(
     runs.filter((other) =>
       own ? other.workflow === own.workflow : other.name === REQUIRED_WORKFLOWS[name],
     ),
   )
-  return { lacks: !check || (!!own && run!.suite !== own.suite), run }
+  const held = own
+    ? newestRequired(
+        checks.filter((c) => c.suite === run!.suite),
+        [name],
+      )[0]
+    : check
+  return { check: held, run }
 }
 
 // gh api -i's answer: its headers, then its body after the first blank line.
@@ -222,9 +229,9 @@ export async function ciWait(repo: string, n: string, deps: CiWaitDeps): Promise
         "[.workflow_runs[] | {id, name, started: .run_started_at, status, suite: .check_suite_id, workflow: .workflow_id}]",
       )
       if (!workflows) continue
-      const latest = required.map((name, i) => latestRun(workflows, name, newest[i]))
-      for (const [i, { lacks, run }] of latest.entries()) {
-        if (lacks && run?.status === "completed") {
+      const latest = required.map((name) => latestRun(workflows, name, runs))
+      for (const [i, { check, run }] of latest.entries()) {
+        if (!check && run?.status === "completed") {
           deps.out(
             `no ${required[i]} check at ${head.slice(0, 7)}, though its ${run.name} run finished: GitHub ended it without creating the check; rerun it with \`gh run rerun ${run.id}\``,
           )
@@ -232,8 +239,10 @@ export async function ciWait(repo: string, n: string, deps: CiWaitDeps): Promise
         }
       }
       if (done && latest.every(({ run }) => !run || run.status === "completed")) {
-        for (const run of newest) deps.out(`${run!.conclusion} ${run!.name}`)
-        return newest.every((run) => PASSED.has(run!.conclusion?.toUpperCase() ?? "")) ? 0 : 1
+        for (const { check } of latest) deps.out(`${check!.conclusion} ${check!.name}`)
+        return latest.every(({ check }) => PASSED.has(check!.conclusion?.toUpperCase() ?? ""))
+          ? 0
+          : 1
       }
     }
     await deps.sleep(POLL_SECONDS)
