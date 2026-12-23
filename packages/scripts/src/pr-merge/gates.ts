@@ -373,7 +373,7 @@ function newUserGate(facts: PrFacts): Gate | null {
       ok: ran.pass,
     }
   return {
-    detail: `${matched.join(", ")} waits for the new-user gate: missing ## NewUserGate · PASS at ${facts.head.slice(0, 7)} from ${facts.owner}; run ~/.playground/ops/run-slot.sh <your name> -- bun run gate:new-user ${facts.head} --pr ${facts.n}`,
+    detail: `${matched.join(", ")} waits for the new-user gate: missing ## NewUserGate · PASS at ${facts.head.slice(0, 7)} from ${facts.owner}; run bun run gate:new-user ${facts.head} --pr ${facts.n} --slot <your name>`,
     name: "new-user",
     ok: false,
   }

@@ -12740,14 +12740,22 @@ function judgeCurl(args, factory) {
   const call = unread ? "curl call, whose method it cannot read," : `curl ${method} call`;
   const globs = !has("-g", "--globoff");
   for (const url of curlUrls(flags, positionals)) {
-    const host = /^(?:https?:\/\/)?(?:[^/@]*@)?api\.github\.com\.?(?::\d+)?(\/.*)?$/i.exec(url.value);
+    const host = /^(?:https?:\/\/)?(?:[^/@]*@)?api\.github\.com\.?(?::\d+)?(.*)$/i.exec(url.value);
     if (!host)
       continue;
     const raw = host[1] ?? "";
+    const rest = /^[^/?#]*/.exec(raw)[0];
+    if (rest && !marked(rest))
+      continue;
     const glob = globs && /[{}[\]]/.test(raw);
     if (marked(raw) || glob)
-      return `no-protected-push hook refuses this ${call}: its path on GitHub's API ${glob ? "holds a glob curl expands" : "is built at run time"}, so it may write a repository other than the factory's through the contents or git-data API, whose commits GitHub writes under the token account's email and signs with no key of the owner's. ${CONTENTS_FIX}`;
-    const m = REPO_PATH.exec(routed(apiPath(raw)).path);
+      return `no-protected-push hook refuses this ${call}: its path ${glob ? "on GitHub's API holds a glob curl expands" : "or port on GitHub's API is built at run time"}, so it may write a repository other than the factory's through the contents or git-data API, whose commits GitHub writes under the token account's email and signs with no key of the owner's. ${CONTENTS_FIX}`;
+    const { path } = routed(apiPath(raw));
+    const byId = /^repositories\/[^/]+(?:\/(.*))?$/i.exec(path);
+    const idApi = byId && unsignedApi(byId[1] ?? "", method);
+    if (idApi)
+      return `no-protected-push hook refuses this ${call}: repositories/<id>/ names a repository by its id, which the hook cannot place, and ${unsignedWhy(idApi, "one other than the factory's", true)}`;
+    const m = REPO_PATH.exec(path);
     if (!m || named({ owner: m[1], repo: m[2] }, factory))
       continue;
     const api = unsignedApi(m[3] ?? "", method);
@@ -15869,7 +15877,7 @@ if (false) {}
 
 // scripts/hooks/no-extensions-write.ts
 var WHY_ROOT = "every guard reads its list and policy.json from there, so a session's write would change what a guard allows.";
-var ROUTE2 = `${WHY_ROOT} A guard's setting changes through playground settings set or reset <key> --propose, where ops-wa asks the owner on WhatsApp and writes on their yes. A key ops-wa refuses to propose, a masked one included, goes to the owner as an Inbox guard decision (playground ask new), whose Approve sets or resets it. A guard's list changes only by the owner typing the playground command as a ! command in the dispatcher's terminal window, which runs without hooks: tell your lead, and the dispatcher hands the owner the command. A session writes nothing there by hand.`;
+var ROUTE2 = `${WHY_ROOT} A guard's setting changes through playground settings set or reset <key> --propose, where ops-wa asks the owner on WhatsApp and writes on their yes. A key ops-wa refuses to propose, a masked one included, goes to the owner as an Inbox guard decision (playground ask new), whose Approve sets or resets it. A guard's list changes only by the owner typing the playground command as a ! command in the dispatcher's terminal window, which runs without hooks: tell your lead, and the dispatcher hands the owner the command. A session writes nothing there by hand. When what it names is text of your own script and no file, make the edit with Edit or Write, one real path in each call.`;
 var OWNER_RUNS = new Set(["init", "sync"]);
 var OWNER_RUN = "a step ops-wa runs once the owner says yes";
 var OWNER_RUN_ROUTE = `${WHY_ROOT} Ask for it with playground owner-run ext-init or ext-sync, and --on <peer> for another machine: ops-wa asks the owner on WhatsApp, runs it on their yes and tells them the result. A session runs neither itself and hands the owner no command to type.`;
@@ -19908,28 +19916,45 @@ var optionName = (word) => word.toLowerCase().replace(/[_-]/g, "");
 var turnsOn = (name, inverted) => optionName(name) === (inverted ? "noallexport" : "allexport");
 var holdsName = (word) => /(?<![\w./]|[\w./]-)allexport(?![\w./-])/i.test(word);
 var attached = (word) => !/^[\w-]+$/.test(word) && holdsName(word);
+var keyTurnsOn = (name, value) => value !== "off" && turnsOn(name, false) || value !== "on" && turnsOn(name, true);
+var clusterTurnsOn = (word, next = "") => {
+  const [, sign, rest] = /^([-+])[A-Za-z0-9]*?o(.*)$/.exec(word) ?? [];
+  const names = /^.[A-Za-z0-9]*o$/.test(word) ? [rest, next] : [rest];
+  return !!sign && names.some((name) => turnsOn(name, sign === "+") || attached(name));
+};
 var namesMode = (bare) => {
-  let verb;
-  let sign;
-  for (const word of bare.match(/[^\s;&|()]+|[;&|()]/g) ?? []) {
-    if (/^[;&|()]$/.test(word))
-      verb = sign = undefined;
-    else if (sign) {
-      if (turnsOn(word, sign === "+") || attached(word))
-        return true;
-      sign = undefined;
-    } else if (verb) {
-      if (turnsOn(word, verb === "unsetopt") || attached(word))
-        return true;
-    } else if (word === "setopt" || word === "unsetopt")
-      verb = word;
-    else if (/^[-+][A-Za-z]*o$/.test(word))
-      sign = word[0];
-    else if (word.startsWith("--") && turnsOn(word.slice(2), false))
+  let verbs = [];
+  let spared = false;
+  let off = -1;
+  let list = false;
+  const words = bare.match(/[^\s;&|()]+|[;&|()]/g) ?? [];
+  for (const [k, word] of words.entries()) {
+    if (/^[;&|]$/.test(word))
+      list = false;
+    const keys = word.matchAll(/([\w-]+)\]\+?:{0,2}=(\w*)/g);
+    if ([...keys].some(([, key, value]) => keyTurnsOn(key, value)))
       return true;
+    if (list && keyTurnsOn(word, words[k + 1]))
+      return true;
+    if (/^options\+?=$/.test(word) || word === "options" && words[k - 1] === "-A")
+      list = true;
+    if (verbs.some((verb) => turnsOn(word, verb === "unsetopt") || attached(word)))
+      return true;
+    if (/^[;&|()]$/.test(word)) {
+      verbs = [];
+      spared = false;
+    } else if (word === "setopt" || word === "unsetopt") {
+      verbs.push(word);
+      spared ||= k !== off;
+    } else if (word.startsWith("--") && turnsOn(word.slice(2), false))
+      return true;
+    else if (clusterTurnsOn(word, words[k + 1]))
+      return true;
+    else if (k !== off && /^[-+][A-Za-z]*o$/.test(word))
+      off = k + 1;
     else if (/^SHELLOPTS=/i.test(word) && word.slice(10).split(/[:,]/).some((name) => turnsOn(name, false)))
       return true;
-    else if (holdsName(word))
+    else if (!spared && k !== off && holdsName(word))
       return true;
   }
   return false;

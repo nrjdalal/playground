@@ -23,8 +23,14 @@ describe("the oldest waiter's run-slot.next write leaves one line in run-slot.ru
     m.hold("run-slot", 3, "big")
     m.hold("run-slot-2", 3, "big")
     const w = m.start("worker-n")
-    while (!existsSync(join(m.ops, "run-slot.next"))) await Bun.sleep(20)
-    const next = readFileSync(join(m.ops, "run-slot.next"), "utf8").trim()
+    // the shell creates the file empty and writes the line after, so a read in between holds no whole line
+    let line = ""
+    while (!line.endsWith("\n")) {
+      await Bun.sleep(20)
+      if (existsSync(join(m.ops, "run-slot.next")))
+        line = readFileSync(join(m.ops, "run-slot.next"), "utf8")
+    }
+    const next = line.trim()
     expect(next).not.toBe("")
     // the log line lands a few ms behind the file write (rlog's date substitution), so poll for it rather than read once
     let logged: string[] = []
