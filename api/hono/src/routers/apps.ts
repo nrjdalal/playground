@@ -16,7 +16,8 @@ import {
   readPreview,
   readPreviews,
 } from "@/lib/apps/previews"
-import { chatSchema, readChat, readChatFile, type ChatFile } from "@/lib/apps/whatsapp"
+import { readChat, readChatFile, type ChatFile } from "@/lib/apps/whatsapp"
+import { chatSchema } from "@/lib/apps/whatsapp-chat"
 import { DISPATCHER } from "@/lib/dashboard/workers"
 import { attachmentDisposition } from "@/lib/download"
 import {

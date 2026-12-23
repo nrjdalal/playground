@@ -144,6 +144,12 @@ describe("the sandbox route", () => {
     expect(files.filter((file) => /ops-wa\/(cli|life|server|votes)\.ts$/.test(file))).toEqual([])
   })
 
+  test("reaches no live chat: neither the file that reads ops-wa's record nor the router that serves it", () => {
+    const { files } = importGraph(join(SRC, "routers/whatsapp-sandbox.ts"))
+    expect(files).not.toContain("lib/apps/whatsapp.ts")
+    expect(files).not.toContain("routers/apps.ts")
+  })
+
   test("the relay carries it from nowhere, and the hosted build does not mount it", () => {
     expect(relayAllowed("POST", "/api/v1/apps/whatsapp/sandbox")).toBe(false)
     expect(importGraph(join(SRC, "hosted.ts")).files).not.toContain("routers/whatsapp-sandbox.ts")

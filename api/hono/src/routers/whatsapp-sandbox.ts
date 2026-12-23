@@ -5,7 +5,7 @@ import { Hono } from "hono"
 import { describeRoute, resolver } from "hono-openapi"
 import { z } from "zod"
 
-import { chatSchema } from "@/lib/apps/whatsapp"
+import { chatSchema } from "@/lib/apps/whatsapp-chat"
 import {
   ApiError,
   authErrorResponses,
