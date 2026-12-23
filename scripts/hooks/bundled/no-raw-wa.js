@@ -4485,7 +4485,7 @@ var GUARDED = [
   }
 ];
 var ROSTER_READS = new Set(["", "--help", "-h", "holders", "who"]);
-var STDERR_KEPT = " roster.ts reports a refused write on stderr with exit 2, so keep stderr: drop the redirect that discards it, or send it to a file you read; only who, holders and its usage, which write nothing, may discard it.";
+var STDERR_KEPT = " roster.ts reports a refused write on stderr with exit 2, so keep stderr: drop the redirect that discards it, or send it to a file you read; only the reads that write nothing, who, holders and --help, may discard it.";
 var discardsStderr = (redirects) => {
   let out = false;
   let err = false;

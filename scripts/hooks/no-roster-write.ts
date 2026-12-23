@@ -56,7 +56,7 @@ const GUARDED: Guarded[] = [
 // The roster.ts subcommands that only read, whose refusal nobody needs to see (`who` and `holders`), and the usage it prints for no subcommand or --help
 const ROSTER_READS = new Set(["", "--help", "-h", "holders", "who"])
 const STDERR_KEPT =
-  " roster.ts reports a refused write on stderr with exit 2, so keep stderr: drop the redirect that discards it, or send it to a file you read; only who, holders and its usage, which write nothing, may discard it."
+  " roster.ts reports a refused write on stderr with exit 2, so keep stderr: drop the redirect that discards it, or send it to a file you read; only the reads that write nothing, who, holders and --help, may discard it."
 
 // Whether a command's redirects, applied left to right, leave its stderr nowhere: 2> or &> to /dev/null, 2>&- , or 2>&1 after stdout went there
 const discardsStderr = (redirects: { fd: string; op: string; target?: Word }[]): boolean => {
