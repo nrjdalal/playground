@@ -158,7 +158,7 @@ test("PG-4091 a row is 🟢 exactly when the go check's rule clears it", () => {
   for (const [merge, red] of cases) {
     const rollup = merge === "CLEAN" ? "SUCCESS" : "PENDING"
     const card = build(
-      { merged: [], rows: [row({ merge, n: 9, red, rollup })], ship: null },
+      { merged: [], rows: [row({ merge, n: 9, red, rollup })], ships: [] },
       CONFIG,
       {},
       NOW,
