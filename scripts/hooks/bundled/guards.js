@@ -23589,6 +23589,43 @@ async function check30(raw, environment = process.env, main = mainCheckout2(reso
 }
 if (false) {}
 
+// scripts/hooks/zsh-ref-hint.ts
+var TRAP = /\$[A-Za-z_]\w*:[Ffgw]*[APQacehlqrstu]/;
+var OTHER_SHELL = /(?:^|[\s;&|(/])(?:ba|da|k|s)?sh\s/;
+var PARTS = /'[^']*'|\\[\s\S]|"(?:\\[\s\S]|[^"\\])*"/g;
+var read = (source) => source.replace(PARTS, (part) => part[0] === '"' ? part.replace(/\\[\s\S]/g, " ") : " ");
+var HINT = "zsh-ref-hint: this git call holds a ref of the form `$NAME:path`. zsh reads some letters after `$NAME:` as a modifier, such as t, r, e and s, inside double quotes too, so git can get a ref other than the one written. The form zsh leaves alone is `${NAME}:path`.";
+var visit7 = async (_cmd, { args, name }) => {
+  if (name !== "git")
+    return;
+  const { rest } = gitCommand(args);
+  const end = rest.findIndex((word) => word.value === "--");
+  const refs = end === -1 ? rest : rest.slice(0, end);
+  return refs.some(({ source }) => source && TRAP.test(read(source))) ? HINT : undefined;
+};
+async function hint(raw, environment = process.env) {
+  try {
+    const { cwd, tool_input, tool_name, turn_id } = JSON.parse(raw);
+    const command = tool_input?.command;
+    if (tool_name !== "Bash" || turn_id !== undefined || typeof command !== "string")
+      return;
+    if (!TRAP.test(command) || OTHER_SHELL.test(command))
+      return;
+    if (program(environment.SHELL ?? "zsh") !== "zsh" || !await fromFactory(raw, environment))
+      return;
+    const known = knownVariables(command, environment, cwd);
+    const env = { cwd, files: new Map, known, process: environment, vars: new Map };
+    return await Promise.race([
+      run2(lex(command, known), env, visit7),
+      Bun.sleep(1000).then(() => {
+        return;
+      })
+    ]);
+  } catch {
+    return;
+  }
+}
+
 // scripts/hooks/guards.ts
 var GUARDS = [
   { factory: false, name: "no-desktop-owner-app", run: (raw, env) => check(raw, env) },
@@ -23657,8 +23694,12 @@ async function check31(raw, environment = process.env, guards = GUARDS, wait = D
 async function hook(guards = GUARDS, deadline = DEADLINE) {
   const raw = await input("guards", "guard", deadline);
   const reason = await check31(raw, process.env, guards, deadline - performance.now());
-  if (!reason)
+  if (!reason) {
+    const additionalContext = await hint(raw);
+    if (additionalContext)
+      console.log(JSON.stringify({ hookSpecificOutput: { additionalContext, hookEventName: "PreToolUse" } }));
     return 0;
+  }
   console.error(reason);
   return 2;
 }
