@@ -4,7 +4,7 @@ import { sumOf } from "../local-model/speed"
 import { COMMIT } from "./row"
 import type { RunnerConfig } from "./versions"
 
-// What one speed call needs: the endpoint, the evals folder and the paths in it, the model's repo for its tokenizer and the host's HF cache.
+// What one speed call needs: the endpoint, the evals folder and the paths in it, the model's repo and revision for its tokenizer, and the host's HF cache.
 export type SpeedPlan = {
   config: RunnerConfig
   endpoint: string
