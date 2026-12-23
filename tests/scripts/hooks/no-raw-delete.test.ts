@@ -189,10 +189,23 @@ describe("a delete the hook refuses, naming playground rm", () => {
     expect(reason).toContain("bun install rebuild a node_modules in place")
   })
 
-  test("a command built from a value it cannot read, in a call that names a delete, is pointed at a script file", async () => {
+  test("a command built from a value it cannot read, in a call that names a delete, is told the ways out", async () => {
     const reason = await check(input(`A=(echo -rf ${NEVER_MADE}); A[0]=rm; "\${A[@]}"`))
     expect(reason).toContain("a command built from a value it cannot read")
-    expect(reason).toContain("write the script to a file and run it")
+    expect(reason).toContain(
+      "One of these: write the program and its words out in the call; use Edit or Write for a file of your own; run the script as a call of its own; or report the refusal to your lead.",
+    )
+  })
+
+  test("the script refused beside a named delete runs as a call of its own, and one that names the delete itself stays refused", async () => {
+    const script = 'A=(bun test); A+=(x); "${A[@]}"'
+    expect(await check(input(`rm notes.txt; ${script}`))).toContain(
+      "a command built from a value it cannot read",
+    )
+    expect(await check(input(script))).toBeUndefined()
+    expect(await check(input(`A=(echo -rf ${NEVER_MADE}); A[0]=rm; "\${A[@]}"`))).toContain(
+      "a command built from a value it cannot read",
+    )
   })
 
   test("a word it cannot read is named by its variable", async () => {

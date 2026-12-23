@@ -23,7 +23,7 @@ import {
 import { targetWords } from "../../../../../../packages/config/src/delete-targets"
 import { ASK_CODE_COLUMNS } from "../../../../../../packages/config/src/inbox"
 import { ownerGate } from "../../../../../../packages/scripts/src/ext-merge/owner"
-import { mergedBy } from "../../../../../../packages/scripts/src/pr-merge/preview"
+import { mergedBy } from "../../../../../../packages/scripts/src/pr-merge/merged-by"
 import { WAIVER_LABEL } from "../../../../../../packages/scripts/src/pr-merge/ship-lines"
 
 const PROSE =

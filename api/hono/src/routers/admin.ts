@@ -2,10 +2,12 @@ import { sValidator } from "@hono/standard-validator"
 import type { Session } from "@packages/auth"
 import type { BanRefusal, RoleChangeRefusal } from "@packages/auth/access"
 import {
+  ACCESS_ROLE,
   ALLOWLIST_KINDS,
   CONSOLE_ROLES,
   consoleRole,
   parseAllowlistRule,
+  reachesConsole,
   refuseBan,
   refuseRoleChange,
 } from "@packages/auth/access"
@@ -25,6 +27,7 @@ import {
   waitlist,
   waitlistRemoveSummary,
   type ActivityEvent,
+  type Transaction,
 } from "@packages/db"
 import { and, asc, desc, eq, ilike, inArray, isNull, notInArray, or, sql } from "drizzle-orm"
 import { Hono } from "hono"
@@ -177,6 +180,24 @@ const allowlistCreateSchema = z.object({
 const WRITTEN_ROW = { email: user.email }
 
 const alreadyListed = (value: string) => `${value} is already on the list.`
+
+// Both set routes over accounts lock the owners, the actor and the targets in one statement in id order, so no two sets take those rows in opposite orders and every guard weighs a locked row; the actor is in it because its activity rows lock its row too.
+const lockAccounts = async (tx: Transaction, actorId: string, targets: string[]) => {
+  const rows = await tx
+    .select()
+    .from(user)
+    .where(or(eq(user.role, "owner"), eq(user.id, actorId), inArray(user.id, targets)))
+    .orderBy(asc(user.id))
+    .for("update")
+  const byId = new Map(rows.map((row) => [row.id, row]))
+  // The guards weigh the locked rows, the actor's included; a ban that has run out does not count, as at sign-in.
+  const actor = byId.get(actorId)
+  const banned = actor?.banned && !(actor.banExpires && actor.banExpires < new Date())
+  if (!reachesConsole({ banned, role: actor?.role }, ACCESS_ROLE)) {
+    throw new ApiError(403, "FORBIDDEN", "Console access required")
+  }
+  return { actorRole: actor?.role, byId, owners: rows.filter((row) => row.role === "owner") }
+}
 
 const asUserResponse = (row: {
   banned: boolean | null
@@ -373,30 +394,21 @@ const { data, error } = await unwrap(
       const targets = uniqueIds(ids)
 
       const results = await db.transaction(async (tx) => {
-        const rows = await tx.select().from(user).where(inArray(user.id, targets))
-        const byId = new Map(rows.map((row) => [row.id, row]))
+        const locked = await lockAccounts(tx, actor.id, targets)
         // Counted once under the lock, then kept in step as the loop demotes. The single-row route can ask "is this the last owner" per request and be right; a batch holding two of the three owners would otherwise pass both guards on the same stale count and leave the install with none.
-        let owners = rows.some((row) => row.role === "owner")
-          ? (
-              await tx
-                .select({ id: user.id })
-                .from(user)
-                .where(eq(user.role, "owner"))
-                .for("update")
-            ).length
-          : 0
+        let owners = locked.owners.length
 
         const outcomes = new Map<string, BatchOutcome>()
         const records: ActivityEvent[] = []
-        // Written in id order, answered in the order asked. Two admins acting on overlapping selections take the same row locks in the same sequence, so they queue instead of deadlocking.
+        // Written in id order, answered in the order asked.
         for (const id of [...targets].sort()) {
-          const target = byId.get(id)
+          const target = locked.byId.get(id)
           if (!target) {
             outcomes.set(id, refused(id, "NOT_FOUND", "User not found"))
             continue
           }
           const refusal = refuseRoleChange({
-            actorRole: actor.role,
+            actorRole: locked.actorRole,
             isSelf: actor.id === target.id,
             nextRole,
             targetIsLastOwner: target.role === "owner" && owners <= 1,
@@ -410,7 +422,7 @@ const { data, error } = await unwrap(
             .update(user)
             // Stamped so the allowlist treats this rung as decided: without it, demoting someone a rule still matches would be undone by their next sign-in.
             .set({ role: nextRole, roleSetAt: new Date() })
-            // The rung read above is part of the qual, which makes this a compare-and-set: a change landing between that read and this write means the guard weighed the wrong rank, so the write finds nothing and the row is reported as raced rather than acted on.
+            // The locked rung is part of the qual, a backstop: the lock holds it until this write, and a write that found nothing would be reported as raced, never applied to a rank the guard did not weigh.
             .where(
               and(
                 eq(user.id, id),
@@ -477,19 +489,10 @@ const { data, error } = await unwrap(
       const targets = uniqueIds(ids)
 
       const results = await db.transaction(async (tx) => {
-        const rows = await tx.select().from(user).where(inArray(user.id, targets))
-        const byId = new Map(rows.map((row) => [row.id, row]))
-        // Locked whenever the set writes an owner row, not only when it bans one. An unban writes owner rows too, and a transaction that writes them without holding this lock can deadlock against one that takes it: this select acquires in scan order while the loop below takes its rows in id order, so the two orders can cross. Taking it first in every transaction that touches an owner makes "owner set, then targets ascending" a single order everything follows.
-        const owners = rows.some((row) => row.role === "owner")
-          ? await tx
-              .select({ banned: user.banned, id: user.id })
-              .from(user)
-              .where(eq(user.role, "owner"))
-              .for("update")
-          : []
+        const locked = await lockAccounts(tx, actor.id, targets)
         // Owners who can still sign in, counted under the lock and kept in step as the loop bans, for the same reason the role route counts: banning two of the three in one set must not pass both guards on one stale count.
         // Unbanned only, where the role route counts every owner: a banned owner cannot sign in to grant anyone else, so they do not keep the install reachable, while a banned owner still outranks an admin.
-        let active = owners.filter((owner) => !owner.banned).length
+        let active = locked.owners.filter((owner) => !owner.banned).length
 
         const outcomes = new Map<string, BatchOutcome>()
         const records: {
@@ -498,15 +501,15 @@ const { data, error } = await unwrap(
           summary: string
         }[] = []
         const swept: string[] = []
-        // Written in id order, answered in the order asked, so two admins acting on overlapping selections queue on the same row locks instead of deadlocking on opposite orders.
+        // Written in id order, answered in the order asked.
         for (const id of [...targets].sort()) {
-          const target = byId.get(id)
+          const target = locked.byId.get(id)
           if (!target) {
             outcomes.set(id, refused(id, "NOT_FOUND", "User not found"))
             continue
           }
           const refusal = refuseBan({
-            actorRole: actor.role,
+            actorRole: locked.actorRole,
             isSelf: actor.id === target.id,
             targetRole: target.role,
           })
@@ -529,8 +532,8 @@ const { data, error } = await unwrap(
             .update(user)
             // Both directions clear the expiry and the reason: the plugin auto-unbans once banExpires is in the past, so a ban that left a stale one would undo itself on the next session check.
             .set({ banExpires: null, banned, banReason: null })
-            // The rung is the qual, so a promotion landing between the read and this write means the guard weighed the wrong rank and the row is reported as raced.
-            // banned is deliberately not in the qual. Racing this row is last-write-wins, and every outcome of that is the later intent: two bans are idempotent, and a ban losing to an unban leaves the person unbanned with their sessions already swept, which is what an unban means. In the qual, a repeated ban would answer CONFLICT instead of success.
+            // The locked rung is the qual, the same backstop as in the role route.
+            // banned is deliberately not in the qual: in it, a repeated ban would answer CONFLICT instead of success.
             .where(
               and(
                 eq(user.id, id),
@@ -544,7 +547,6 @@ const { data, error } = await unwrap(
           }
           if (banned) {
             swept.push(id)
-            // target.banned comes from the read above the lock, so a ban landing in between could drift this count. It cannot matter today: the actor is refused their own account, so a signed-in owner always remains, which is the same reason the zero-owner case is unreachable at all.
             if (target.role === "owner" && !target.banned) active -= 1
           }
           records.push({

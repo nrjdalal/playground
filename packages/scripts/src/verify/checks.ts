@@ -331,6 +331,8 @@ export class Browser {
 
   private async once(args: string[]): Promise<Record<string, unknown>> {
     const proc = Bun.spawn(await this.command(args), {
+      // agent-browser 0.45.1 turns a page's own smooth scrolling off unless this is set, and a check or a recorded take has to see the motion the owner sees; 0.43.0 reads no such variable.
+      env: { ...process.env, AGENT_BROWSER_SMOOTH_SCROLLING: "1" },
       stderr: "pipe",
       stdout: "pipe",
     })

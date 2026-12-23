@@ -88,7 +88,7 @@ import {
   ROOT_TIMEOUT_MS,
   stepArgv,
 } from "../system/root"
-import { approvedWords } from "./approved-words"
+import { approvedWords, stillApproved } from "./approved-words"
 import { holdsProgressBlock, type InflightCard, isDispatcher, isLedgerTitle } from "./ask-shape"
 import { ID_PATTERN } from "./attachments"
 import { checkoutRoot, currentSource, type DashboardSource } from "./fixture"
@@ -1981,7 +1981,7 @@ const wordsOf = ({ preview, title }: { preview: unknown; title: string }): unkno
     ),
   )
 
-// The poster replaces its own item's title and preview in place (`bun run ask edit`), checked as postItem checks a new one, so one card carries a progress to its end: an update until the owner presses Dismiss or its poster resolves it, an edit that changes its words after his Done bringing it back to the list unread (reopened), and an ask until it closes, answered, archived, put away with Later or replied to alike, an edit to one he replied to taking the reply off so it waits on him again. Another session's item, a change of kind and a closed item are refused.
+// The poster replaces its own item's title and preview in place (`bun run ask edit`), checked as postItem checks a new one, so one card carries a progress to its end: an update until the owner presses Dismiss or its poster resolves it, an edit that changes its words after his Done bringing it back to the list unread (reopened), and an ask until it closes, answered, archived, put away with Later or replied to alike, an edit to one he replied to taking the reply off so it waits on him again. Another session's item, a change of kind, a closed item and new words or files on a decision he approved are refused.
 export async function editItem(
   db: Database,
   key: string,
@@ -2022,9 +2022,25 @@ export async function editItem(
       ok: false,
     }
   }
+  const approved = item.kind === "decision" && item.status === "approved"
+  if (approved && approvedWords({ preview, title: data.title }) !== approvedWords(item)) {
+    const tag = itemTag(item.ref)
+    return {
+      code: "CONFLICT",
+      // the bare i form, since a shell reads an unquoted # as a comment
+      message: `The owner approved ${tag}, so its words and files stay. Post a new card with \`playground ask new\`, then close this one with \`playground ask ack i${item.ref} --no-link "replaced by <new ref>"\``,
+      ok: false,
+    }
+  }
+  const words = (item.answer as { words?: string } | null)?.words
+  const rekept = approved && words !== undefined && stillApproved(item, words)
   const [row] = await db
     .update(inboxItem)
     .set({
+      // the edit gives the files new ids, so a yes kept by ids is kept again by their bytes
+      ...(rekept && {
+        answer: sql`${inboxItem.answer} || jsonb_build_object('words', ${approvedWords(item)}::text)`,
+      }),
       // an edit answers his reply, so the card waits on him again
       ...(choiceOf(item) === "replied" && { answer: null }),
       ...(reopens && {

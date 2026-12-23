@@ -62,6 +62,7 @@ describe("defineSettings", () => {
       "gates.glmLoad5Max",
       "gates.glmSwapinsMax",
       "gates.memoryFreeMin",
+      "gates.openPrCap",
       "gates.reviewReserve",
       "gates.sessionCap",
       "gates.smallLoadMult",

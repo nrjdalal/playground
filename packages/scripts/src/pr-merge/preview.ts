@@ -3,6 +3,7 @@
 import type { Gate, PrFacts, Verdict } from "./gates"
 import { cardRefusals, INBOX_ID, readItem, type InboxItem } from "./inbox-card"
 import type { Run } from "./merge"
+import { mergedBy } from "./merged-by"
 
 // What the gate reads beside the diff and the body: the card, the dispatcher's session name (the one sender a card may come from), the repo its PR links name, and whether the visible files read the same at the card's sha and at the head, or why that could not be read.
 export type Preview = {
@@ -37,12 +38,6 @@ export const previewLinesOf = (body: string) =>
   })
 
 const CONFIRMED = /^##\s*Tester(?:Bot)?\s*·\s*PASS\s+at\s+[0-9a-f]{7,40}\s*·\s*no visible change$/i
-
-// Pure: the PR numbers a card's row merges, `Merge #<n>, #<n> as shown`; none for any other label.
-export const mergedBy = (label: string): number[] => {
-  const list = /^Merge (#\d+(?:, #\d+)*) as shown$/.exec(label)?.[1] ?? ""
-  return [...list.matchAll(/#(\d+)/g)].map((number) => Number(number[1]))
-}
 
 // Pure: whether one line of the card's text names this PR's link and the sha its shots were taken at.
 const names = (item: InboxItem, link: string, sha: string): boolean =>

@@ -31,7 +31,7 @@ Reviewed check change: `<path>`
 
 Then, in this order:
 
-- **Spec** (the right thing): every spec line from step 3, marked delivered, partial or missing with where, then each finding as `- [blocking|should-fix|nit] path:line: what is wrong. Fix: what to do. (measured|reasoned)`, quoting the spec line it answers. For a finding that asks for a behaviour, `Fix:` states the behaviour wanted, not only the defect, so the fix cannot be read the other way. When the ticket carries samples, your samples table from step 4 follows, every row at this head. Keep the two axes apart, never merged or re-ranked, so one cannot hide the other.
+- **Spec** (the right thing): every spec line from step 3, marked delivered, partial or missing with where, then each finding as `- [blocking|should-fix|nit] path:line: what is wrong. Fix: what to do. (measured|reasoned)`, quoting the spec line it answers. For a finding that asks for a behaviour, `Fix:` states the behaviour wanted, not only the defect, so the fix cannot be read the other way. When the ticket carries samples, your samples table from step 4 follows, every row at this head. Keep the two axes apart, never merged or re-ranked, so one cannot hide the other. Cite a file the ship rule guards by the rule's name (the ship rule's test), never by its path, since a verdict quoting the path is refused.
 - **Standards** (built well): the same shape, citing the rule (`AGENTS.md`, a skill, your brief) or naming the smell as a judgement call.
 - **Threads**: how many you closed and at which commit, and how many stay open.
 - **Checked** and **Not verified**: what was read in full, skimmed and run (VERIFY.md).

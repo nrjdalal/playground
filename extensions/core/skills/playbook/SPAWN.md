@@ -117,6 +117,12 @@ It also refuses while a live session already holds the name (below).
 A refusal names its gate and what it read: close a session that is done ([End](SESSIONS.md#end)), or wait for the reading to fall, and run it again.
 Its one bypass is the first dispatcher's (above); past the gate otherwise only the owner starts a session, from his own terminal, whose sessions load no factory hook, or a PR changes the gate.
 
+**Open pull requests**, read before gate 1: a worker for new build work is refused while 25 or more pull requests (`gates.openPrCap`) are open on `factory.repo`, leaving out the ship's and every one the held list names, so merge or close some first;
+a repair of a red `canary` starts with `--priority`, once the dispatcher has given the word for its window (`playground priority on <name> --reason "canary is red: <why>"`).
+A resume, a checker, a runner, a `--reads-only` worker, one in a guarded org's checkout and one whose roster row's `pr` is open there pass it, and any other `--priority` start skips it too, saying so.
+A count that does not read refuses the start, naming why, and an unset `factory.repo` caps nothing.
+The count is one GitHub call, kept 5 minutes in the data folder's `ops/open-prs.json` (`packages/scripts/src/spawn/open-prs.ts`) and made again for a takeover whose pull request the kept list lacks, and its refusal writes no `capacity.jsonl` row.
+
 ## Layout
 
 A session that works with others opens as a full-height column to the right of the newest one in their workspace, never wrapped into a grid (side by side gives the most room, so nothing wraps): a worker's workspace reads worker | reviewer | tester, and the managers' reads `dispatcher` | `planner` | `builder` | `ops`.
@@ -387,6 +393,7 @@ Both take a probe's own start, `spawn.sh probe <name> <reports-to> <brief>`, any
 2. Run the start here.
    It copies the brief into the peer's data folder under the same name, then runs `<main checkout>/scripts/spawn.sh worker <name> <brief> <the same words less --ssh and --key>` there over ssh, adding `--reports-to <the session here>` when the start names none.
    The peer checks the `--in` folder, the login and every gate; a refusal stops the start with the peer's words, and this machine writes nothing.
+   The open pull requests cap reads the peer's own roster and held list, so a takeover that only this machine's roster names waits there at the cap.
    The worker runs on the peer's own stored login, which the peer's account check reads; an `--account` names a login in the peer's store, and no token crosses from this machine.
    Done when spawn.sh exits 0 and this machine's roster row reads `machine=<user@host>`.
 3. Talk to it through the outbox: its prompt names `playground send <reports-to> <text>` and a background `playground alerts-wait <name>`, since SendMessage reaches no other machine ([SESSIONS.md](SESSIONS.md#message-a-session)).

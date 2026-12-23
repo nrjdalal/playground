@@ -227,7 +227,7 @@ A session on the other machine, a probe or worker started over `spawn.sh --ssh`,
 The session it names reads it through its own `playground alerts-wait <its name>` ([Keep the sweep running](#keep-the-sweep-running)) as `[ops-peer] <at> <from>: <text>`, so each side keeps its waiter running while the other lives.
 On the machine the job runs on, Ops' drain also sends an `ops-peer` line to a session in that machine's registry, the backstop for one with no waiter, and leaves every other one in its file.
 The send names what will read the line, and refuses with its reason (exit 2) a name nothing would read it for: one that ended, one it does not know, or a session of a machine with no Ops drain and no waiter of its own, which `SendMessage` reaches.
-Two names it does not know queue instead, and it says that it does not know where they run: a reviewer or tester with no roster row here, since a worker on the other machine starts its own checkers there, and any name where Ops' drain has never run, the other machine or a new one.
+Three kinds of name queue instead, and it says that it does not know where they run: a reviewer or tester with no roster row here, since a worker on the other machine starts its own checkers there; a probe whose row names no machine; and, where Ops' drain has never run (the other machine or a new one), a name that no row, running session or earlier line of its own places.
 Done when the send prints `queued <id> for <name>`.
 
 ## A headless run
@@ -304,6 +304,7 @@ A waiter started after time down skips the alerts queued over 5 minutes before i
 while none runs, each alert also goes to Ops to send on, which is fast only while Ops' own waiter runs, so each line to Ops names Ops' restart while it does not.
 A worker a probe on its own machine reports to keeps no waiter, and its probe's alert comes by the relay alone; a probe on the other machine reports by `playground send`, so its spawner keeps a waiter while it lives ([Message a session](#message-a-session)).
 Each waiter keeps its own cursor (`alerts-wait/<name>` in the outbox), so a printed line is not printed again and a line addressed to another session waits for that session's waiter; Ops' `cursor.json` stays the drain's.
+A waiter ends with the session that started it, taking no line and exiting 3, so it never holds that session's worktree.
 A manager's stop with no live waiter is refused once, naming its restart ([no-chat-question](../../../../scripts/hooks/README.md#no-chat-question)), and an owner WhatsApp line the dispatcher has not answered in a minute goes to Ops to send on when its waiter neither runs nor has handed it an alert since the line came.
 Done when the task is running; the relay sends only the lines it did not print, so act on each one that reaches you.
 
@@ -315,9 +316,10 @@ A Monitor or watch script runs under zsh, which does not word-split `$list`: loo
 Run each measurement as its own background task, since a chained task signals only when the whole chain ends, and a stall in its first stage once stayed hidden for 41 minutes.
 A wait on an owner step starts with two checks: the step's card is open in the Inbox as an ask the owner can answer, and its precondition can come true (whatever writes the file or state it waits on is running).
 When either check fails, report it to your lead at once, since a dead waiter, one whose condition can never come true, waits for good: one sat about 3 hours on a file only a job that was off could write.
-Wait on CI with `playground ci-wait <pr>` as a background task (`--repo <owner/name>` for a PR on another repo, such as a ZeroStarter PR, since it reads this repo by default), which polls the PR's head over REST every 5 minutes (the **github** rule's cap) until each check pr:merge needs whose workflow the repo has exists there and has concluded, then exits 0 when all passed and 1 when any failed,
-waiting afresh on a head that moves, since a hand-written loop once read a check GitHub had not yet created as done.
-A repo with no `auto-test` workflow waits on `Audit, Lint, and Build` alone, and one with neither exits 1.
+Wait on CI with `playground ci-wait <pr>` as a background task (`--repo <owner/name>` for a PR on another repo, such as a ZeroStarter PR, since it reads this repo by default), which polls the PR's head over REST every 5 minutes (the **github** rule's cap) until each check the base branch's required status checks rule or protection names,
+or with no such list each check pr:merge needs whose workflow the repo has, exists there and has concluded, then exits 0 when all passed and 1 when any failed,
+waiting too while a check's workflow run that started last is still going, and afresh on a head that moves, since a hand-written loop once read a check GitHub had not yet created as done.
+With no such list, a repo with no `auto-test` workflow waits on `Audit, Lint, and Build` alone, and one with neither exits 1.
 A workflow counts only while its state is `active` and its file is on the PR's base branch, so a disabled one, or one only another branch ran, is skipped too, unless its check already has a run at the head; a read of the list or the base that fails skips nothing, and ci-wait waits on, naming the read.
 It exits 1 at once on a PR that conflicts with its base, naming the merge it needs, since GitHub starts no CI run on one and a reopen starts none either; merge the base into the branch and push.
 Before you report CI green, read the check-runs at the head sha once in the foreground (`gh api --paginate 'repos/<repo>/commits/<head sha>/check-runs?per_page=100'`, matched by `.app.slug`, since a head with the full suite has more than the 30 runs one page holds).

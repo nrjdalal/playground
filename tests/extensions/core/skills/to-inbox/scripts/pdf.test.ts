@@ -16,7 +16,7 @@ const browserReason = async () => {
     return "agent-browser is not on this machine, so pdf.ts cannot print here"
   }
   const open = Bun.spawnSync(
-    ["agent-browser", "open", "--headless", "--session", "pdf-probe-4023", "about:blank"],
+    ["agent-browser", "open", "--session", "pdf-probe-4023", "about:blank"],
     { cwd: ROOT, timeout: 45_000, stderr: "pipe", stdout: "pipe" },
   )
   Bun.spawnSync(["agent-browser", "close", "--session", "pdf-probe-4023"], {
