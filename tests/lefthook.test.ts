@@ -1037,6 +1037,83 @@ test("a commit through the pre-commit's lint-staged leaves the stash list as it 
   }
 }, 60_000)
 
+// this repo's own lint-staged step and config in a scratch repo, deps-manager.ts held back a second: it still ends before the formatter reads, so the commit holds its rewrite formatted, with the member it wrote and without the unstaged edit of one it did not
+test("a committed package.json holds what deps-manager wrote, formatted", async () => {
+  const config = Bun.YAML.parse(await Bun.file(join(ROOT, "lefthook.yml")).text()) as {
+    "pre-commit": { commands: Record<string, Record<string, unknown>>; piped?: boolean }
+  }
+  const lint = config["pre-commit"].commands["lint-staged"]!
+  const bin = join(ROOT, "node_modules/.bin")
+  const dir = mkdtempSync(join(tmpdir(), "lefthook-manifest-"))
+  const env = { ...SCRATCH_ENV, PATH: `${bin}:${SCRATCH_ENV.PATH}` }
+  const run = (argv: string[]) => {
+    const result = Bun.spawnSync(argv, { cwd: dir, env, stdin: "ignore" })
+    return { code: result.exitCode, out: result.stdout.toString() + result.stderr.toString() }
+  }
+  const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`
+  const member = { name: "a", dependencies: { left: "1.0.0" } }
+  try {
+    for (const argv of [
+      ["git", "init", "-q"],
+      ["git", "config", "user.email", "t@t"],
+      ["git", "config", "user.name", "t"],
+    ])
+      expect(run(argv)).toMatchObject({ code: 0 })
+    for (const file of [".lintstagedrc.json", ".oxfmtrc.jsonc"])
+      copyFileSync(join(ROOT, file), join(dir, file))
+    await Bun.write(
+      join(dir, "packages/scripts/src/deps-manager.ts"),
+      `await Bun.sleep(1000)\nBun.spawnSync(["bun", ${JSON.stringify(join(ROOT, "packages/scripts/src/deps-manager.ts"))}], { stdio: ["ignore", "inherit", "inherit"] })\n`,
+    )
+    await Bun.write(join(dir, "packages/a/package.json"), json(member))
+    await Bun.write(join(dir, "packages/b/package.json"), json({ name: "b" }))
+    expect(run(["git", "add", "-A"])).toMatchObject({ code: 0 })
+    expect(run(["git", "commit", "-qm", "init"])).toMatchObject({ code: 0 })
+    await Bun.write(
+      join(dir, "lefthook.yml"),
+      JSON.stringify({
+        "pre-commit": {
+          commands: {
+            "lint-staged": {
+              ...lint,
+              run: String(lint.run).replace("bunx lint-staged", join(bin, "lint-staged")),
+            },
+          },
+          piped: config["pre-commit"].piped,
+        },
+      }),
+    )
+    await Bun.write(join(dir, "packages/b/package.json"), json({ name: "b", private: true }))
+    // no catalog yet, and a key that sorts after it: deps-manager appends the catalog last, and only a formatter that reads later puts it back
+    await Bun.write(
+      join(dir, "package.json"),
+      json({
+        name: "root",
+        workspaces: ["packages/*"],
+        dependencies: { right: "2.0.0" },
+        zzz: true,
+      }),
+    )
+    expect(run(["git", "add", "package.json"])).toMatchObject({ code: 0 })
+    // installed, so the commit itself runs the hook, once
+    expect(run(["bun", join(ROOT, LEFTHOOK_BIN), "install"])).toMatchObject({ code: 0 })
+    expect(run(["git", "commit", "-qm", "root"])).toMatchObject({ code: 0 })
+    const committed = run(["git", "show", "HEAD:package.json"]).out
+    expect(JSON.parse(committed).catalog).toEqual({ left: "^1.0.0", right: "^2.0.0" })
+    const formatted = Bun.spawnSync([join(bin, "oxfmt"), "--stdin-filepath", "package.json"], {
+      cwd: dir,
+      env,
+      stdin: Buffer.from(committed),
+    })
+    expect(committed).toBe(formatted.stdout.toString())
+    expect(run(["git", "show", "--name-only", "--format=", "HEAD"]).out.trim().split("\n")).toEqual(
+      ["package.json", "packages/a/package.json"],
+    )
+  } finally {
+    rmSync(dir, { force: true, recursive: true })
+  }
+}, 60_000)
+
 // lefthook on this repo's own env-keys and build steps (each run swapped for an echo, env-keys's failing or passing), in a scratch repo: a .env with gaps stops the commit at env-keys, named in one step, before the build fails on its first missing key
 test("the pre-commit env-keys step runs before the build and stops it on a short .env", async () => {
   const config = Bun.YAML.parse(await Bun.file(join(ROOT, "lefthook.yml")).text()) as {

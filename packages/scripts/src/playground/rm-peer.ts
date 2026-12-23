@@ -20,11 +20,11 @@ import { mainCheckout } from "../main-checkout"
 import { CARD_ID } from "../ops-tick/unused-card"
 import { sessionName } from "../trash"
 import { removePath, rmArgs, type RmDeps, rmDeps } from "./rm"
-import { removeSet, shardSet } from "./shards"
+import { removeSet, shardSet, sizesOf } from "./shards"
 
 // The far end of an approved removal on a peer's own machine, run from there by the ssh `peerArgv` shapes: <path> <bytes> <card>, a path on the record or under a recorded folder at the card's exact size, re-checked here before the same deleteWeights drops it.
 export const RM_PEER_USAGE =
-  "usage: playground rm --card <id> --peer <machine> <path> (a far end takes <path> <bytes> <card>) | [--worktree] <path> --peer <machine> (a far end takes --session <name> then rm's words, the roster on stdin)"
+  "usage: playground rm --card <id> --peer <machine> <path> (a far end takes <path> <bytes> <card>, or --bytes <path> to read its size alone) | [--worktree] <path> --peer <machine> (a far end takes --session <name> then rm's words, the roster on stdin)"
 
 export type RmPeerDeps = {
   data: string
@@ -33,8 +33,37 @@ export type RmPeerDeps = {
   session: () => Promise<string> | string
 }
 
+// This peer's machine record and the folders on it.
+const recordOf = async (deps: RmPeerDeps) => {
+  const { entries } = await readRecord(deps.data).catch(() => ({ entries: [] }))
+  return {
+    entries,
+    folders: entries.filter((entry) => entry.kind === "folder").map((entry) => entry.path),
+  }
+}
+
+// --bytes <path>: the sizes a delete decision's removal is held to, since the decision names none, each file the path names as "<bytes> <ms anything in it last changed> <path>"; read-only, and only for model weights, the one kind a peer's card removes.
+const printSizes = async (path: string, deps: RmPeerDeps): Promise<number> => {
+  if (!isWeights(path, deps.home, (await recordOf(deps)).folders)) {
+    console.error(
+      `playground: ${path} is no model weights here, all a card removes on a peer, so it stays`,
+    )
+    return 1
+  }
+  try {
+    for (const file of sizesOf(path)) console.log(`${file.bytes} ${file.newest} ${file.path}`)
+    return 0
+  } catch (error) {
+    console.error(
+      `playground: ${path} does not read whole (${(error as Error).message}), so it stays`,
+    )
+    return 1
+  }
+}
+
 // The peer's far end: <path> <bytes> <card>, or why the bytes or card do not read, a path on the record or under a recorded folder at its exact size, re-checked on this peer and deleted with the same deleteWeights, its record entry dropped.
 export async function runRmPeer(words: string[], deps: RmPeerDeps): Promise<number> {
+  if (words[0] === "--bytes" && words.length === 2) return printSizes(words[1]!, deps)
   if (words.length < 3) {
     console.error(`playground: ${RM_PEER_USAGE}`)
     return 2
@@ -46,12 +75,11 @@ export async function runRmPeer(words: string[], deps: RmPeerDeps): Promise<numb
     return 2
   }
   if (!CARD_ID.test(card)) {
-    console.error(`playground: ${card} is not a nightly-clean card id`)
+    console.error(`playground: ${card} is not a card's id`)
     return 2
   }
   // recorded: the path is on this peer's own machine record, or isWeights accepts it under ~/models or a recorded folder, so the peer uses the one shared rule
-  const { entries } = await readRecord(deps.data).catch(() => ({ entries: [] }))
-  const folders = entries.filter((entry) => entry.kind === "folder").map((entry) => entry.path)
+  const { entries, folders } = await recordOf(deps)
   if (!entries.some((entry) => entry.path === path) && !isWeights(path, deps.home, folders)) {
     console.error(`playground: ${path} is not on the machine record, so it stays`)
     return 1
@@ -62,7 +90,7 @@ export async function runRmPeer(words: string[], deps: RmPeerDeps): Promise<numb
   if (!set) {
     const done = deleteWeights(
       path,
-      { approved: { bytes, card }, folders, reason: `nightly-clean card ${card}`, session },
+      { approved: { bytes, card }, folders, reason: `card ${card}`, session },
       roots,
     )
     if ("refused" in done) {
@@ -75,12 +103,7 @@ export async function runRmPeer(words: string[], deps: RmPeerDeps): Promise<numb
     console.log(dropped.length ? `${logged}; its machine record entry is dropped` : logged)
     return 0
   }
-  const done = removeSet(
-    set,
-    { bytes, card },
-    { folders, reason: `nightly-clean card ${card}`, session },
-    roots,
-  )
+  const done = removeSet(set, { bytes, card }, { folders, reason: `card ${card}`, session }, roots)
   if ("refused" in done) {
     console.error(`playground: ${done.refused}`)
     // a protected or tripwire refusal exits 3, so the near end tells the dispatcher of it as a local one does

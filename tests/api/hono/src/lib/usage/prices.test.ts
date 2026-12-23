@@ -26,6 +26,12 @@ describe("costOf", () => {
     expect(costOf("claude-opus-5-6", { ...none, cacheRead: 1e6 })).toBeCloseTo(0.2)
   })
 
+  test("prices Sonnet 5.6 as Sonnet 5.5", () => {
+    expect(costOf("claude-sonnet-5-6", { ...none, input: 1e6 })).toBe(2)
+    expect(costOf("claude-sonnet-5-6", { ...none, output: 1e6 })).toBe(10)
+    expect(costOf("claude-sonnet-5-6", { ...none, cacheRead: 1e6 })).toBeCloseTo(0.1)
+  })
+
   test("prices Haiku 5.5 at its base tier", () => {
     expect(costOf("claude-haiku-5-5", { ...none, input: 1e6, output: 1e6 })).toBe(0.6)
     expect(costOf("claude-haiku-5-5", { ...none, cacheRead: 1e6 })).toBeCloseTo(0.01)
