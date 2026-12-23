@@ -1355,7 +1355,7 @@ const TS = /\.tsx?$/
 const PACKAGE = /^(?:api|packages|web)\/[^/]+\//
 
 // Whether a TypeScript file imports one of these stems, by its relative path or its package's @/
-export const importsStem = (text: string, file: string, stems: Set<string>): boolean =>
+const importsStem = (text: string, file: string, stems: Set<string>): boolean =>
   [...text.matchAll(FILE_IMPORT)].some((m) => {
     const path = m[1]!.startsWith("@/")
       ? join(PACKAGE.exec(file)?.[0] ?? "", "src", m[1]!.slice(2))
@@ -1363,10 +1363,10 @@ export const importsStem = (text: string, file: string, stems: Set<string>): boo
     return stems.has(path) || (TS.test(path) && stems.has(stemOf(path)))
   })
 
-// A test that starts a process and writes this file's path, its extension included: whole, as a string or the end of one, or from its package's folder, as a whole string (join(API, "src/x.ts")); strings side by side also read as one path, as a join in parts writes it (join(root, "scripts", "x.ts"))
+// A test that starts a process and writes this file's path, its extension included: whole, as a string or after a slash, or from its package's folder, as a whole string (join(API, "src/x.ts")); strings side by side also read as one path, as a join in parts writes it (join(root, "scripts", "x.ts"))
 const BESIDE = /["'`]\s*,\s*["'`]/g
 const SPAWNS = /\bspawn(?:Sync)?\b|(?<!\.)\bexec(?:File)?(?:Sync)?\(|\$`/
-export const spawnsPath = (text: string, path: string): boolean => {
+const spawnsPath = (text: string, path: string): boolean => {
   const escaped = (name: string) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
   const whole = new RegExp(`["'\`/]${escaped(path)}["'\`\\s]`)
   const inPackage = new RegExp(`["'\`]${escaped(path.replace(PACKAGE, ""))}["'\`]`)
@@ -1376,14 +1376,15 @@ export const spawnsPath = (text: string, path: string): boolean => {
   )
 }
 
-// The tests that spawn a .ts file importing a changed one, one level up alone, since a walk to the top reaches nearly every entry file through one shared helper
-const spawnsImporter = (
+// The tests that spawn a changed .ts file or one importing it, one level up alone, since a walk to the top reaches nearly every entry file through one shared helper
+const spawnsChanged = (
   clone: string,
   head: string,
   root: string,
   tests: Set<string>,
   changed: string[],
 ): string[] => {
+  const program = (f: string) => f.endsWith(".ts") && !f.startsWith(`${root}/`)
   // an import of a folder reads its index file
   const stems = new Set(
     changed
@@ -1399,10 +1400,11 @@ const spawnsImporter = (
       "-F",
       [...stems].map((s) => basename(s)),
     ),
-  ].filter((f) => f.endsWith(".ts") && !f.startsWith(`${root}/`))
+  ].filter(program)
   const entries = Object.entries(readBlobs(clone, head, near))
     .filter(([f, text]) => importsStem(text, f, stems))
     .map(([f]) => f)
+    .concat(changed.filter(program))
   const names = entries.map((e) => basename(e))
   const naming = [...grep(clone, head, root, "-F", names)].filter((t) => tests.has(t))
   return Object.entries(readBlobs(clone, head, naming))
@@ -1459,7 +1461,7 @@ export const touchedTests = (clone: string, base: string, head: string): string[
   const nearTexts = readBlobs(clone, head, near)
   for (const [t, text] of Object.entries(nearTexts))
     if (changed.some((f) => spelledNear(text, f, t, root))) picked.add(t)
-  for (const t of spawnsImporter(clone, head, root, tests, changed)) picked.add(t)
+  for (const t of spawnsChanged(clone, head, root, tests, changed)) picked.add(t)
   const tsScanCandidates = [...grep(clone, head, root, "-E", [SCAN_TS])].filter(
     (f) => !f.endsWith(".py"),
   )
