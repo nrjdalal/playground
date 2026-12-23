@@ -75,6 +75,7 @@ const setup = ({
     main: "/main",
     now: () => NOW,
     ops,
+    platform: "darwin",
     repo: "/repo",
     run,
   }

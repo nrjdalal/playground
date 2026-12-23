@@ -6,8 +6,10 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   symlinkSync,
   truncateSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
@@ -71,6 +73,67 @@ test("runRmPeer takes three words, and refuses a wrong byte count, card, or too 
     2,
   )
   expect(await runRmPeer(["/m/x.gguf", "7", "not-a-card"], deps)).toBe(2)
+})
+
+test("runRmPeer --bytes prints each file a weights path names with its size and last change, deletes nothing, and refuses any other path", async () => {
+  const m = machine()
+  const hub = join(m.home, "models", "hf", "hub", "models--nvidia--Qwen-27B")
+  const shards = [1, 2].map((i) => file(join(hub, `m-0000${i}-of-00002.gguf`), "0123456"))
+  const note = file(join(m.home, "note.txt"), "x")
+  const { log, error } = console
+  const read = async (path: string) => {
+    const said: string[] = []
+    console.log = console.error = (line: string) => void said.push(line)
+    try {
+      return { code: await runRmPeer(["--bytes", path], m.deps), said }
+    } finally {
+      Object.assign(console, { error, log })
+    }
+  }
+  const sized = await read(shards[0]!)
+  expect(sized.code).toBe(0)
+  expect(sized.said.map((line) => line.replace(/ \d+ /, " <ms> "))).toEqual(
+    shards.map((path) => `7 <ms> ${path}`),
+  )
+  for (const path of [note, join(m.home, ".ssh", "id_ed25519")]) {
+    const refused = await read(path)
+    expect(refused.code).toBe(1)
+    expect(refused.said.join("\n")).toContain("is no model weights here")
+  }
+  expect([...shards, note].every((path) => existsSync(path))).toBe(true)
+})
+
+// Each case changes one file of a repo a moment after the yes, which must read older than the newest time printed; the yes is a file's change time, since CLOCK_AHEAD_DAYS moves Date.now() and not the disk's clock.
+test.each<[string, (file: string) => void]>([
+  ["a new file in an old folder", (old) => writeFileSync(join(old, "..", "new.gguf"), "x")],
+  [
+    "a file rewritten in place at its old size and date",
+    (old) => {
+      const { atime, mtime } = statSync(old)
+      writeFileSync(old, "6543210")
+      utimesSync(old, atime, mtime)
+    },
+  ],
+])("runRmPeer --bytes prints a change time after the yes for %s", async (_, change) => {
+  const m = machine()
+  const hub = join(m.home, "models", "hf", "hub", "models--nvidia--Qwen-27B")
+  const old = file(join(hub, "blobs", "b"), "0123456")
+  const { log } = console
+  const newest = async () => {
+    let line = ""
+    console.log = (said: string) => void (line = said)
+    try {
+      expect(await runRmPeer(["--bytes", hub], m.deps)).toBe(0)
+    } finally {
+      console.log = log
+    }
+    return Number(line.split(" ")[1])
+  }
+  const yes = Math.ceil(statSync(file(join(m.home, "yes"), "x")).ctimeMs)
+  expect(await newest()).toBeLessThanOrEqual(yes)
+  await Bun.sleep(20)
+  change(old)
+  expect(await newest()).toBeGreaterThan(yes)
 })
 
 test("runRmPeer refuses a path not on the machine record, and leaves it", async () => {
