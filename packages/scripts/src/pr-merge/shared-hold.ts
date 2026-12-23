@@ -3,7 +3,8 @@ import { dropOwnHold, ownHold, writeOwnHold } from "./held"
 import type { Run, RunResult } from "./merge"
 
 const nameOf = (n: number) => `HOLD_PR_${n}`
-const variable = (repo: string, n: number) => `repos/${repo}/actions/variables/${nameOf(n)}`
+const pathOf = (repo: string, name: string) => `repos/${repo}/actions/variables/${name}`
+const variable = (repo: string, n: number) => pathOf(repo, nameOf(n))
 const notFound = (result: RunResult) => result.code !== 0 && /\bHTTP 404\b/.test(result.stderr)
 const why = (result: RunResult) => result.stderr.trim() || `gh exited ${result.code}`
 
@@ -44,6 +45,70 @@ export function targetsOf(words: string[], factory: string): Target[] | null {
 export const keyOf = ({ n, repo }: { n: number; repo: string }): string => `${repo}#${n}`
 
 export type Done = { kind: "failed" | "held" | "kept" | "lifted" | "none"; line: string }
+
+// The one record of a hold on every PR but the ones it names, `<until> <n> <n>`, apart from each HOLD_PR_<n> so neither lift touches the other.
+const ALL_BUT = "HOLD_ALL_BUT"
+
+// Pure: the record's end and the numbers it lets through, or null when it is not one.
+const allButOf = (value: string): { but: number[]; until: number } | null => {
+  const [end = "", ...words] = value.split(" ")
+  const until = Date.parse(end)
+  if (Number.isNaN(until) || new Date(until).toISOString() !== end) return null
+  if (!words.length || !words.every((word) => /^[1-9]\d*$/.test(word))) return null
+  return { but: words.map(Number), until }
+}
+
+// pr:merge's read: why the record holds this PR at `now`, or null when it is not set, has ended or names the PR; a read or a value that fails holds every PR, a named one too.
+export async function allButHold(
+  run: Run,
+  repo: string,
+  n: number,
+  now: number,
+): Promise<string | null> {
+  const read = await run(["api", pathOf(repo, ALL_BUT), "--jq", ".value"])
+  if (notFound(read)) return null
+  if (read.code !== 0) return `the hold ${ALL_BUT} on GitHub does not read: ${why(read)}`
+  const value = read.stdout.trim()
+  const record = allButOf(value)
+  if (!record)
+    return `the hold ${ALL_BUT} on GitHub does not read: ${value.slice(0, 200) || "no value"}`
+  if (now >= record.until || record.but.includes(n)) return null
+  return `every PR but ${record.but.map((m) => `#${m}`).join(", ")} is held until ${new Date(record.until).toISOString()} (${ALL_BUT} on GitHub)`
+}
+
+// Sets the record, over a standing one.
+export async function holdAllBut(
+  run: Run,
+  repo: string,
+  but: number[],
+  until: number,
+): Promise<Done> {
+  const end = new Date(until).toISOString()
+  const fields = ["-f", `name=${ALL_BUT}`, "-f", `value=${[end, ...but].join(" ")}`]
+  let set = await run(["api", "-X", "PATCH", pathOf(repo, ALL_BUT), ...fields])
+  if (notFound(set))
+    set = await run(["api", "-X", "POST", `repos/${repo}/actions/variables`, ...fields])
+  return set.code === 0
+    ? {
+        kind: "held",
+        line: `every PR of ${repo} but ${but.join(" ")} is held on every machine until ${end}; to lift it: bun run pr:hold --all-but --lift`,
+      }
+    : {
+        kind: "failed",
+        line: `GitHub refused ${ALL_BUT} (${why(set)}), so this hold is not set, and a standing one, if any, holds as before; it needs admin rights on ${repo}`,
+      }
+}
+
+export async function liftAllBut(run: Run, repo: string): Promise<Done> {
+  const deleted = await run(["api", "-X", "DELETE", pathOf(repo, ALL_BUT)])
+  if (notFound(deleted)) return { kind: "none", line: "no hold on every PR stands on GitHub" }
+  return deleted.code === 0
+    ? { kind: "lifted", line: "the hold on every PR is lifted; each PR's own hold stands" }
+    : {
+        kind: "failed",
+        line: `the hold on every PR stands: GitHub refused the lift (${why(deleted)})`,
+      }
+}
 
 // Holds one PR: its local line first, so it holds here even while GitHub does not answer, then, on factory.repo, its variable. A PR held already keeps that hold and its reason; a line written by hand is shared as it stands.
 export async function hold(
