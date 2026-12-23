@@ -817,6 +817,18 @@ describe("the dispatcher a line goes to", () => {
     expect(await leadName(ops, "m4n7vw-dispatcher")).toBe(OLD.builder)
     expect(await primaryDispatcher(opsWith([]))).toBe(OLD.dispatcher)
   })
+
+  test.each([
+    ["a live manager its reportsTo names", "m4n7vw-planner", "working", "m4n7vw-planner"],
+    ["the builder once that manager is not live", "m4n7vw-planner", "ended", OLD.builder],
+    ["the builder with no reportsTo", undefined, "working", OLD.builder],
+  ])("a worker's is %s", async (_, reportsTo, status, lead) => {
+    const ops = opsWith([
+      { name: "m4n7vw-planner", status },
+      { name: "k3m9px-worker", reportsTo, status: "working" },
+    ])
+    expect(await leadName(ops, "k3m9px-worker")).toBe(lead)
+  })
 })
 
 // a stuck session its manager has not answered goes to OLD.dispatcher after 5 minutes, and a session working with no tool call for 15 to its manager; a session that has ended gets neither.

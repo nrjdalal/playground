@@ -2,7 +2,7 @@ import "@packages/env/aliases"
 import { appendFile, mkdir, readdir, stat } from "node:fs/promises"
 import { join } from "node:path"
 
-import { dispatcherOf, isManagerKind, managerOf } from "@packages/config/kinds"
+import { dispatcherOf, isManagerKind, kindOf, managerOf } from "@packages/config/kinds"
 import {
   parseSessionState,
   type SessionState,
@@ -13,6 +13,7 @@ import { dataDirOf } from "@packages/env/data-dir"
 import { readPin } from "@packages/settings"
 
 import { roleOfName } from "../../../../scripts/hooks/role"
+import STATUSES from "../../../../scripts/roster-statuses.json"
 import { metricsBusy } from "../local-model/model"
 import { TUNNEL_OFFSET } from "../local-model/state"
 import { escalateMs, leadOf } from "../ops-tick/tick"
@@ -353,10 +354,13 @@ export async function liveSessions(configDir: string): Promise<Map<string, LiveS
 // The hook runs in every session that loads this checkout's project settings, the owner's own included, so only a factory session gets a line, and never a probe, whose spawner answers it, as ops-unstick does.
 const resumable = (name: string): boolean => !["", "probe"].includes(roleOfName(name))
 
-// The lead told of a failed turn, by tick.ts's leadOf over the roster beside the ops folder: the builder's seat, else the primary dispatcher (dispatcherOf), whose own goes to the builder's.
+// The lead told of a failed turn: a worker's live reportsTo, else by tick.ts's leadOf over the roster beside the ops folder: the builder's seat, else the primary dispatcher (dispatcherOf), whose own goes to the builder's.
 export async function leadName(ops: string, name: string): Promise<string> {
   const agents = await rosterAgents(ops)
   const agent = agents?.find((entry) => entry?.name === name)
+  const boss = agents?.find((entry) => entry?.name === agent?.reportsTo)
+  if (kindOf(name, agent?.kind) === "worker" && STATUSES.live.includes(String(boss?.status)))
+    return String(boss?.name)
   const primary = dispatcherOf(agents, 1)
   const kind = name === primary ? "builder" : leadOf(name, agent?.worker, agent?.kind)
   return isManagerKind(kind) ? managerOf(agents, kind) : primary
@@ -374,6 +378,7 @@ export const rosterAgents = async (ops: string) => {
       kind?: unknown
       name?: unknown
       priority?: unknown
+      reportsTo?: unknown
       status?: unknown
       task?: unknown
       worker?: unknown
