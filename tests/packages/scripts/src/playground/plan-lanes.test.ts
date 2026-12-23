@@ -123,6 +123,16 @@ describe("plan move, claim and done", () => {
     expect(raw(path).lanes[0].items[0].finish).toBeNull()
   })
 
+  test("claim keeps the forecast finish of an item not done", () => {
+    const { path } = seed()
+    const forecast = raw(path)
+    const finish = "2026-10-09T00:00:00Z"
+    Object.assign(forecast.lanes[0].items[0], { finish, status: "READY" })
+    writeFileSync(path, JSON.stringify(forecast))
+    expect(run(path, ["claim", "1", "worker-a"]).code).toBe(0)
+    expect(raw(path).lanes[0].items[0].finish).toBe(finish)
+  })
+
   test("done stamps the finish and takes the item out of flight", () => {
     const { path } = seed()
     run(path, ["claim", "1", "worker-a"])

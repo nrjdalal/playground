@@ -76,8 +76,9 @@ const editOf = (words: string[]) => {
       said: `${second} claimed ${first}`,
       edit: (file: File, at: string) => {
         const { item } = itemOf(file, first)
+        // Only a done item's finish is past; any other is the Planner's forecast.
+        if (item.status === "DONE") item.finish = null
         Object.assign(item, { start: at, status: "IN FLIGHT", worker: second })
-        if (item.finish) item.finish = null
         const rows = file.inFlight ?? []
         const row = rows.find((r) => r.id === first)
         file.inFlight = [
@@ -110,12 +111,12 @@ const locked = <T>(path: string, run: () => T): T => {
   }
 }
 
-// The default is the CLI's data folder, never the API's planPath(), which names the fixture's in a factory session.
 // playground plan: one edit of the plan file under its lock, written by rename with the file before it kept as .bak, and only when the Dashboard's reader reads the edited item back.
 export const runPlan = (
   words: string[],
   {
     now = () => new Date(),
+    // The CLI's data folder, never the API's planPath(), which names the fixture's in a factory session.
     path = join(dataDir(), "bundles", "plan.json"),
   }: { now?: () => Date; path?: string } = {},
 ): Result => {
