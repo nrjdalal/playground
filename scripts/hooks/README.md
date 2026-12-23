@@ -766,9 +766,9 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   Its refusal asks for every word written literally: a file's path held in a shell variable is such a word, in the same call too, so write the path out (`playground ext put <scope> doc <slug> /tmp/a.md --reason "<why>"`).
   It judges a `playground` call with the words an outer layer adds, so `alias p=playground; p roster` runs.
   An alias the line sets by `alias <name>=<text>` is read as each text the line gives it and as typed, with the words after it (`unaliased`).
-  GNU `parallel` is read as the calls it runs, one for each input typed after `:::` (`parallelCalls`), so `parallel playground ext search ::: a b` runs.
-  Any other input counts as one word it cannot read, and so does a word of the call that holds a special character outside `{}`.
-  Every `playground` call counts as unread once `parallel` has its `PARALLEL` variable, or an option past those in `PARALLEL_FLAGS` and `PARALLEL_TAKES`.
+  GNU `parallel` is read as the shell lines it runs, one for each input typed after `:::` (`parallelLines`), and only the `playground` calls on them are judged, so `parallel playground ext search ::: a b` runs.
+  Any other input counts as one word it cannot read, and so does a placeholder other than `{}`.
+  Every `playground` call counts as unread once `parallel` has its `PARALLEL` variable, or an option outside the hook's lists (`PARALLEL_FLAGS` and the two below it).
   So put many docs in bulk as one `ext put` call each, every word literal.
   `ext put` of a doc, a rule or any other reviewed kind, every read, `ext score` and `reject`, a score of 5 included, which accepts the proposal itself (`judgeItem` in `packages/settings/src/items.ts`) with no `accept` card after it, but for a script, a skill whose own code changes, or a rule or a skill that names a guard hook, a setting a guard reads or who may read a log (`ownerAccepts` there),
   which waits for the owner's accept, `settings set` of any other key, `settings import-jobs --dry-run` and writes elsewhere in the data folder (handoffs, the roster) run.

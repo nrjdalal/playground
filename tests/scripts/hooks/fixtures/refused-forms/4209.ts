@@ -166,6 +166,30 @@ export const groups: Group[] = [
         "ext add as parallel's second command, after a reader",
         "parallel grep x a ';' playground ext {} acme /tmp/a ::: add",
       ],
+      [
+        "ext add in a quoted call, under an option the hook does not know",
+        "PARALLEL='-N3' parallel 'playground ext' ::: add acme /tmp/a",
+      ],
+      [
+        "ext add in a quoted call whose input is cut into words",
+        "parallel --colsep ' ' 'playground ext' ::: 'add acme /tmp/a'",
+      ],
+      [
+        "ext add in a shell's script in a quoted call",
+        "parallel \"bash -c 'playground ext {} acme /tmp/a'\" ::: add",
+      ],
+      [
+        "ext add in a shell's script given as a word",
+        "parallel 'sh -c \"playground ext {} acme /tmp/a\"' ::: add",
+      ],
+      [
+        "ext add behind an eval under parallel, its verb from its input",
+        "parallel eval playground ext ::: 'add acme /tmp/a'",
+      ],
+      [
+        "ext add as a quoted call's second command, with no blank before it",
+        "parallel 'true;playground ext {} acme /tmp/a' ::: add",
+      ],
     ],
   },
 ]

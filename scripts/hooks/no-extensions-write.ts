@@ -1143,19 +1143,29 @@ function cliCalls(parsed: Parsed, env: Env): Word[][] {
 // GNU parallel by each name it installs under
 const PARALLEL = new Set(["env_parallel", "parallel", "sem"])
 const UNREAD: Word = { quoted: false, value: UNKNOWN }
-// parallel's options that change no word of the calls it runs: those that stand alone, and those that take the next word
+// parallel's options the hook knows: those that stand alone, those that take the next word, and those that only change how its input is cut into words
 const PARALLEL_FLAGS =
-  /^(?:-j\d+%?|-k|-[nN]1|--(?:bar|bg|dry-run|eta|fg|keep-order|line-buffer|progress|tag|wait)|--(?:delay|halt|id|jobs|joblog|retries|timeout)=.*)$/
+  /^(?:-j\d+%?|-[krtuv]|--(?:bar|bg|dry-run|eta|fg|gnu|group|keep-order|lb|line-buffer|progress|tag|ungroup|verbose|wait|will-cite)|--(?:delay|halt|id|jobs|joblog|retries|timeout)=.*)$/
 const PARALLEL_TAKES = /^(?:-j|--(?:delay|halt|id|jobs|joblog|retries|timeout))$/
-// Each call parallel runs, one for each input typed after :::, put in place of {} (or -I's own mark), or at the end with no mark; an input typed no such way is one word the hook cannot read. A shell reads the call's own words again, so each is split at its blanks, and one of any but plain characters is unread. Undefined when another option may change which words those are.
-function parallelCalls(name: string, args: Word[], env: Env): Word[][] | undefined {
+const PARALLEL_CUTS =
+  /^(?:-[aCdLnN]$|-[nNL]\d+$|-[0mX]$|--(?:arg-file|colsep|delimiter|max-args|null)(?:=|$))/
+// a placeholder of parallel's own beside {}: {1}, {.}, {/.}, {#} or a perl one
+const PLACEHOLDER = /\{(?:=.*?=|[-+\d./#%]+)\}/g
+// Each line parallel hands a shell: the words of its call joined by a blank, with an input typed after ::: in place of {} (or -I's own mark), or at the end with no mark; an input the hook cannot read is one unread part, and so is any other placeholder. Undefined when an option it does not know may change where the call starts or which mark it holds. Each is built when it is read, so many inputs of a long call never sit in memory at once.
+function parallelLines(name: string, args: Word[]): (() => string)[] | undefined {
   let at = 0
+  let cuts = false
   let mark = "{}"
   for (; args[at] && (marked(args[at].value) || args[at].value.startsWith("-")); at++) {
     const { value } = args[at]
-    const takes = value === "-I" || PARALLEL_TAKES.test(value)
+    const cut = PARALLEL_CUTS.test(value)
+    const takes =
+      value === "-I" ||
+      PARALLEL_TAKES.test(value) ||
+      (cut && /^-(?:[aCdLnN]|-(?!null)[^=]+)$/.test(value))
     if (value.startsWith("-I")) mark = value.slice(2) || (args[at + 1]?.value ?? "")
-    else if (!takes && value !== "--" && !PARALLEL_FLAGS.test(value)) return
+    else if (!takes && !cut && value !== "--" && !PARALLEL_FLAGS.test(value)) return
+    cuts ||= cut
     if (takes) at++
     // an option's word the hook cannot read may split into more of them
     if (marked(value) || marked(args[at]?.value ?? "")) return
@@ -1163,30 +1173,20 @@ function parallelCalls(name: string, args: Word[], env: Env): Word[][] | undefin
   if (!mark) return
   const words = args.slice(at)
   const colons = words.findIndex((word) => /^:{3,4}\+?$/.test(word.value))
-  const typed = (colons === -1 ? words : words.slice(0, colons)).flatMap((word) =>
-    word.value.split(/\s+/).map((value) => (value === word.value ? word : { ...word, value })),
-  )
-  if (typed.length === 0) return []
-  const holds = (word: Word) => word.value.includes(mark)
-  const plain = (word: Word) => /^[\w./:=@%+,~-]*$/.test(word.value.replaceAll(mark, ""))
+  const call = (colons === -1 ? words : words.slice(0, colons)).map((w) => w.value).join(" ")
+  if (!call) return []
   const listed = words[colons]?.value === ":::" ? words.slice(colons + 1) : []
-  const read = (word: Word) => literal(word) && !/^:{3,4}\+?$|\{/.test(word.value)
-  const inputs = listed.length > 0 && listed.every(read) ? listed : [UNREAD]
-  // a reader alone runs none of its words, and a printer's may feed a shell
-  const own = typed.map((word) => (holds(word) ? UNREAD : word))
-  const reader = parse({ redirects: [], scope: 0, words: own })
-  if (typed.every(plain) && !PRINTERS.has(reader.name) && reads(reader, env)) return []
+  const read = (word: Word) => literal(word) && !/^:{3,4}\+?$|[{\n]/.test(word.value)
+  const inputs = !cuts && listed.length > 0 && listed.every(read) ? listed : [UNREAD]
   // sem reads no input of its own
-  const adds = !typed.some(holds) && (colons !== -1 || name !== "sem")
-  return inputs.map((input) => [
-    ...typed.flatMap((word, k): Word[] => {
-      if (!plain(word) || (holds(word) && marked(input.value))) return [{ ...word, ...UNREAD }]
-      if (!holds(word)) return [word]
-      const value = word.value.replaceAll(mark, () => input.value)
-      return (k === 0 ? value.split(/\s+/) : [value]).map((v) => ({ quoted: false, value: v }))
-    }),
-    ...(adds ? [input] : []),
-  ])
+  const adds = !call.includes(mark) && (colons !== -1 || name !== "sem")
+  return inputs.map(({ value }) => () => {
+    const input = value.replace(/[^\w./:=@%+,~-]/g, (c) => (c === UNKNOWN ? c : "\\" + c))
+    const line = call.startsWith(mark) ? value + call.slice(mark.length) : call
+    return (
+      line.replaceAll(mark, () => input).replace(PLACEHOLDER, UNKNOWN) + (adds ? " " + input : "")
+    )
+  })
 }
 
 // What an alias gives its name: its text, and whether the shell puts it in place of a word anywhere on a line (zsh's -g) rather than of a command's first word alone
@@ -3054,6 +3054,15 @@ async function inspect(
     !named.endsWith(" in its text") &&
     !inRoot(named) &&
     (textDepth > 0 || READERS.has(program(parse(cmd).name)) || narrow(cmd, env))
+  // what a playground call on a line parallel runs writes, and nothing else of that line; a printer's words may feed a shell
+  const cliOnly: Visit = async (cmd, parsed, env) => {
+    const { first, name, xargs } = parsed
+    if (ownFirst(cmd, first) && !PRINTERS.has(name) && reads(parsed, env)) return
+    const write = cliCalls(parsed, env)
+      .map((words) => cliWrite(xargs ? [...words, UNREAD] : words, tuning))
+      .find(Boolean)
+    if (write) return refuse(write)
+  }
   const visit: Visit = async (cmd: Command, parsed, env) => {
     // a case pattern is matched, never run, so its words are no path and no program; a substitution in it is its own command
     if (patterns.has(cmd)) return
@@ -3488,21 +3497,22 @@ async function inspect(
       ...(argWord ? [argWord] : []),
     ]
     const calls = reader ? [] : cliCalls(parsed, env)
-    // the words of each call parallel runs, all unread when its PARALLEL variable or an option may change them
-    const viaParallel = () => {
-      if (reader || !PARALLEL.has(program(name))) return []
+    // what the calls parallel runs write, each line of them read as a shell's; with an option or a PARALLEL variable that may change them, any CLI word in them counts
+    if (!reader && PARALLEL.has(program(name))) {
       const set = parsed.local.has("PARALLEL") || env.vars.has("PARALLEL")
-      const started = set ? undefined : parallelCalls(program(name), args, env)
-      return started
-        ? started.flatMap((words) => cliCalls(parse({ redirects: [], scope: 0, words }), env))
-        : calls.map(() => [UNREAD])
+      const lines = set ? undefined : parallelLines(program(name), args)
+      const parts = lines ? [] : args.flatMap((word) => word.value.split(/[\s"'`;&|()<>]+/))
+      if (calls.length > 0 && !lines) calls.push([UNREAD])
+      if (parts.some((value) => value && isCli({ quoted: false, value }, [env.cwd])))
+        calls.push([UNREAD])
+      for (const line of lines ?? []) {
+        const verdict = await run(lex(line()), { ...env }, cliOnly, true)
+        if (verdict) return verdict
+      }
     }
     const write =
-      [
-        ...calls.map((words) => (xargs?.replace ? words : [...words, ...stdinWords])),
-        ...viaParallel(),
-      ]
-        .map((words) => cliWrite(words, tuning))
+      calls
+        .map((words) => cliWrite(xargs?.replace ? words : [...words, ...stdinWords], tuning))
         .find(Boolean) ??
       (calls.some((words) => scoreAsOther(words, cmd, parsed, env)) ? SCORE_AS_OTHER : undefined)
     if (write) return refuse(write)

@@ -4650,6 +4650,19 @@ describe("a harmless call through an alias or parallel runs", () => {
       "parallel given a mark of its own for a reader",
       "parallel -I % grep -l playground % ::: a.md",
     ],
+    [
+      "parallel running a quoted build in each folder",
+      "parallel 'cd {} && bun run build' ::: web/next api/hono",
+    ],
+    ["parallel removing a file off the folder", "parallel rm {} ::: /tmp/a"],
+    [
+      "parallel running a quoted search into a pipe",
+      "parallel 'playground ext search {} | head -3' ::: a b",
+    ],
+    [
+      "parallel testing the CLI's own file, two inputs a call",
+      "parallel -N2 bun test ::: packages/scripts/src/playground/cli.ts b",
+    ],
     ["an alias set twice, given a reading verb", "alias p=ls; alias p=playground; p roster"],
     ["an alias text ending in an operator", "alias t='true;'; t playground roster"],
     ["uninstall with no option", "playground uninstall"],
