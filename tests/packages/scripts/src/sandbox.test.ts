@@ -165,6 +165,7 @@ test("a sandbox built inside the box runs argv as it is, keeping the outermost r
   try {
     expect(boxed(["bun", "test"])).toEqual(["bun", "test"])
     expect(env.TEST_SANDBOX_OUTER_PID).toBe(process.env.TEST_SANDBOX_OUTER_PID ?? "")
+    expect<string | undefined>(env.TEST_SANDBOX_OUTER_NS).toBe(process.env.TEST_SANDBOX_OUTER_NS)
   } finally {
     rmSync(scratch, { force: true, recursive: true })
   }

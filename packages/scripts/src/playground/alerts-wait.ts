@@ -1,7 +1,8 @@
-// playground alerts-wait <name>: a session's background wait on the outbox, so it wakes within a second or two rather than after the relay's own turn (74s measured on 26 Oct, against the owner's 30s). It reads every job queue in the outbox (ops-<job>.jsonl, where notify.sh and each job queue their lines, a session's own hook its stuck alerts and ops-tick's relay watch its late-stop line), the stuck alerts first, from byte cursors of its own per name, prints the first new line addressed to the name, led by its queue's `[ops-<job>]` tag as the drain's is, and exits; Ops' drain sends each line from its own cursor.json that this watch did not hand over, as the backstop, and the watch passes over each line the drain sent. It keeps its pid in alerts-wait/<name>.pid while it waits, so stuck-alert can tell a manager with no waiter from one with.
-import { mkdir, readdir, unlink } from "node:fs/promises"
+// playground alerts-wait <name>: a session's background wait on the outbox, so it wakes within a second or two rather than after the relay's own turn (74s measured on 26 Oct, against the owner's 30s). It reads every job queue in the outbox (ops-<job>.jsonl, where notify.sh and each job queue their lines, a session's own hook its stuck alerts and ops-tick's relay watch its late-stop line), the stuck alerts first, from byte cursors of its own per name, prints the first new line addressed to the name (with --quiet <pattern>, a line it matches that is not on the must-wake list goes to ops/log/alerts-quiet.log and the wait goes on), led by its queue's `[ops-<job>]` tag as the drain's is, and exits; Ops' drain sends each line from its own cursor.json that this watch did not hand over, as the backstop, and the watch passes over each line the drain sent. It keeps its pid in alerts-wait/<name>.pid while it waits, so stuck-alert can tell a manager with no waiter from one with.
+import { appendFile, mkdir, readdir, unlink } from "node:fs/promises"
 import { join } from "node:path"
 
+import { mustWake } from "../must-wake"
 import {
   handedPath,
   lineKey,
@@ -15,6 +16,9 @@ import { ALERT_JOB, WAITER_GRACE_MS, waiterPidPath } from "../stuck-alert"
 import { writeAtomic } from "../write-atomic"
 
 const ALERTS = `ops-${ALERT_JOB}.jsonl`
+
+// The batch log of a --quiet wait's lines, in ops/log of the data folder.
+export const QUIET_LOG = "alerts-quiet.log"
 
 // The queues in the outbox, the stuck alerts first, since a prompt times out in 120s.
 const queues = async (outbox: string): Promise<string[]> =>
@@ -74,6 +78,7 @@ export async function alertsWait(
   outbox: string,
   pollMs = 1000,
   began = new Date(),
+  quiet?: RegExp,
 ): Promise<string> {
   const cursorPath = join(outbox, "alerts-wait", name)
   await mkdir(join(outbox, "alerts-wait"), { recursive: true })
@@ -107,9 +112,15 @@ export async function alertsWait(
           skipped++
           continue
         }
+        const printed = tagged(file, `${entry.at ?? ""} ${said(entry)}`)
         at[file] = offset
         await Bun.write(cursorPath, JSON.stringify(at))
         await recordHanded(outbox, name, file, lineKey(offset, entry.at ?? ""))
+        if (quiet && quiet.test(printed) && !mustWake(file, printed)) {
+          await mkdir(join(outbox, "..", "log"), { recursive: true })
+          await appendFile(join(outbox, "..", "log", QUIET_LOG), `${printed}\n`)
+          continue
+        }
         await unlink(waiterPidPath(outbox, name)).catch(() => {})
         const note = skipped
           ? `(skipped ${skipped} older alert${skipped === 1 ? "" : "s"}, queued over ${WAITER_GRACE_MS / 60_000} minutes before this wait began; the relay sends each) `
