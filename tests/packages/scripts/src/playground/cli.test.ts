@@ -43,7 +43,7 @@ describe("the shebang", () => {
 })
 
 describe("bare dispatcher", () => {
-  // a copy of the dispatcher folder and the portless-ca.ts, user-systemctl.ts, store's rendered.ts, herdr pin, data-dir.ts, the dev stack's ca-trust.ts, proxy.ts and live-dashboard.ts and the sessions' proc-start.ts it imports in a scratch repo, with ops-herdr, up.py's python3 (its body given) and every command the probes run stubbed, so nothing real starts; a case adds stubs and repo files of its own
+  // a copy of the dispatcher folder and the portless-ca.ts, user-systemctl.ts, store's rendered.ts, herdr pin, data-dir.ts, the dev stack's ca-trust.ts, proxy.ts and live-dashboard.ts, the sessions' proc-start.ts and the restore's restoring.ts it imports in a scratch repo, with ops-herdr, up.py's python3 (its body given) and every command the probes run stubbed, so nothing real starts; a case adds stubs and repo files of its own
   const dispatcher = async (
     python3: string,
     more: Record<string, string> = {},
@@ -68,10 +68,11 @@ describe("bare dispatcher", () => {
         join(dirname(CLI), "../../../../api/hono/src/lib/dev", file),
         join(repo, "api/hono/src/lib/dev", file),
       )
-    cpSync(
-      join(dirname(CLI), "../../../../api/hono/src/lib/sessions/proc-start.ts"),
-      join(repo, "api/hono/src/lib/sessions/proc-start.ts"),
-    )
+    for (const file of ["dashboard/restoring.ts", "sessions/proc-start.ts"])
+      cpSync(
+        join(dirname(CLI), "../../../../api/hono/src/lib", file),
+        join(repo, "api/hono/src/lib", file),
+      )
     cpSync(
       join(dirname(CLI), "../../../settings/src/rendered.ts"),
       join(repo, "packages/settings/src/rendered.ts"),
@@ -168,6 +169,28 @@ describe("bare dispatcher", () => {
     expect(err).toContain(`playground: ${refusal}\n`)
     expect(err).not.toContain("Traceback")
     expect(out).toEndWith(`Left for you:\n  - The dispatcher didn't start: ${refusal}\n`)
+  }, 15_000)
+
+  test("a dispatcher the restore is bringing back is said once, never as a start that failed (#3266)", async () => {
+    const server = Bun.serve({ fetch: () => new Response("ok"), hostname: "127.0.0.1", port: 0 })
+    const { child } = await dispatcher(
+      "exit 0",
+      { bunx: `echo http://127.0.0.1:${server.port}`, open: "exit 0" },
+      {
+        "../.playground/herdr/playground.restore": "x\n",
+        "../.playground/resume/dispatcher.sh": "exec spawn.sh resume dispatcher /x 0a1b\n",
+        "scripts/briefs/dispatcher.md": "brief\n",
+        "scripts/spawn.sh": "echo 'spawn.sh refuses dispatcher: it ran' >&2\nexit 1\n",
+      },
+    )
+    const deadline = setTimeout(() => child.kill(), 10_000)
+    await child.exited
+    clearTimeout(deadline)
+    server.stop(true)
+    expect(await new Response(child.stderr).text()).toContain(
+      "playground: the restore is bringing dispatcher back\n",
+    )
+    expect(await new Response(child.stdout).text()).not.toContain("The dispatcher didn't start")
   }, 15_000)
 
   // On a first start the run's first read names an idle ~/.portless's URL, and the stack's API starts the proxy that serves later, so the open step reads the URLs again after the wait (#2299)

@@ -4,7 +4,7 @@ import { homedir, loadavg } from "node:os"
 import { join } from "node:path"
 
 import { getSessionNames, type NamedKind, setSessionNames } from "@packages/config/kinds"
-import { configDirOf, dataDir } from "@packages/env/data-dir"
+import { configDirOf, dataDir, herdrDir } from "@packages/env/data-dir"
 import { modelSettings, readPolicyOrDefaults, readSessionNames } from "@packages/settings"
 
 import { livePair } from "../../../../api/hono/src/lib/dev/live-dashboard"
@@ -90,6 +90,7 @@ const manager = async (
   const result = await startDispatcher({
     ...options,
     data: HOME_DATA,
+    herdr: herdrDir(process.env),
     live: liveSessions((live) => live === name).map((d) => d.name),
     name,
     send: sendBrief,
@@ -247,7 +248,8 @@ const dashboard = async (): Promise<number> => {
     } else if (step === "dispatcher") {
       console.log(`Starting ${getSessionNames().names.dispatcher}…`)
       const started = await manager("dispatcher")
-      if (started.code !== 0) failed.push(`The dispatcher didn't start: ${started.message}`)
+      // 3 starts nothing: a session holds the name, or the restore is bringing it back
+      if (started.code === 1) failed.push(`The dispatcher didn't start: ${started.message}`)
     } else if (step === "wait") {
       const started = Date.now()
       const state = { shownAt: started, startedAt: started }
