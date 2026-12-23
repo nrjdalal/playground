@@ -401,6 +401,27 @@ describe("a refused agent-browser eval names the form that runs", () => {
     const reason = await check(input(command))
     expect(reason).toContain("agent-browser eval --stdin < <file>")
     expect(reason).not.toContain("it may be rm")
+    expect(reason).not.toContain("in place of the variable")
+  })
+
+  const WAY_ON =
+    "If the call deletes nothing, write the program's path out in place of the variable; for playground rm, put the path in double quotes."
+
+  test.each([
+    ["a program held in a variable given -r", "$P foo -r", "./tools/run.sh foo -r"],
+    ["a path held in a variable given to playground rm", "playground rm $P", 'playground rm "$P"'],
+  ])(
+    "%s is refused with the written form named, and the written form runs",
+    async (_, refused, written) => {
+      const reason = await check(input(refused))
+      expect(reason).toContain("no-raw-delete hook refuses")
+      expect(reason).toContain(WAY_ON)
+      expect(await check(input(written))).toBeUndefined()
+    },
+  )
+
+  test("a refusal no variable reaches does not carry the way on", async () => {
+    expect(await check(input("rm -rf /x/y"))).not.toContain(WAY_ON)
   })
 
   test.each(["$P -rf /x/y", `$P -rf /x/y; agent-browser eval "1"`])(

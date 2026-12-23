@@ -20868,6 +20868,7 @@ if (false) {}
 import { realpathSync as realpathSync6 } from "fs";
 import { basename as basename11, dirname as dirname10, join as join23, resolve as resolve11, sep as sep4 } from "path";
 var INSTEAD4 = "Move it to the 7-day trash with playground rm <path> (a worktree: playground rm --worktree <path>), which takes up to 5,000 files or 2 GB; leave a bigger tree or a scratch folder in place for your lead's cleanup, and let bun install rebuild a node_modules in place. A plain rm of a file inside your own worktree or Claude Code's session scratchpad under /tmp/claude-<uid>/, with no -r, still runs.";
+var UNREAD2 = `${INSTEAD4} If the call deletes nothing, write the program's path out in place of the variable; for playground rm, put the path in double quotes.`;
 var OWN_PAD = "It sits in your own scratchpad folder, where playground rm <path> moves it whole to the 7-day trash up to 2 GB, with no file limit and its node_modules not counted: run it yourself, since your lead cannot move a live session's scratchpad. A plain rm of a file inside your own worktree or Claude Code's session scratchpad under /tmp/claude-<uid>/, with no -r, still runs.";
 var WORKTREE = "Remove a worktree with playground rm --worktree <path>, which moves it to the 7-day trash once no live session holds it (a clean worktree, detached at a commit canary already has, counts as held by none), it holds no uncommitted change and its work has landed on canary or on a branch origin still holds.";
 var refuse14 = (what, why = "a recursive delete is final, and one aimed wrong takes a whole tree", instead = INSTEAD4) => `no-raw-delete hook refuses ${what}: ${why}. ${instead}`;
@@ -21019,7 +21020,7 @@ function judgeRm(args, xargs, env, roots, { nested }) {
       return refuse14(`a recursive rm (${a.value})`, undefined, !nested && inPad(args, env, roots) ? OWN_PAD : INSTEAD4);
     const spread = marked(a.value) && (!nested || !a.quoted);
     if (spread || options && spellsRecursive(a.value) || option && hidden(a))
-      return refuse14(`an rm with a word the hook cannot read (${shown3(a)})`, "it may be -r or any path");
+      return refuse14(`an rm with a word the hook cannot read (${shown3(a)})`, "it may be -r or any path", UNREAD2);
     if (!option)
       targets.push(a);
   }
@@ -21087,7 +21088,7 @@ async function inspect16(raw, environment) {
       for (const [k, a] of args.entries()) {
         if (hidden(a)) {
           if (!isData(name) && args.slice(k).some((w) => spellsRecursive(w.value)))
-            return refuse14(`a program the hook cannot read (${shown3(a)}) given -r`, "it may be rm");
+            return refuse14(`a program the hook cannot read (${shown3(a)}) given -r`, "it may be rm", UNREAD2);
           continue;
         }
         const named = unversioned(program(a.value));
@@ -21105,7 +21106,7 @@ async function inspect16(raw, environment) {
         continue;
       const found = await line(text, at);
       if (found)
-        return name === "agent-browser" && args.some((w) => w.value === "eval") ? found.replace("it may be rm", () => EVAL_REASON) : found;
+        return name === "agent-browser" && args.some((w) => w.value === "eval") ? found.replace("it may be rm", () => EVAL_REASON).replace(UNREAD2, () => INSTEAD4) : found;
     }
   };
   const visit = visitAs(OWN);
@@ -21117,7 +21118,7 @@ async function inspect16(raw, environment) {
     const end = args.findIndex((a) => !a.value.startsWith("-") && !hidden(a));
     const lead = end < 0 ? args : args.slice(0, end);
     if (first && hidden(first) && (spellsRecursive(first.value) || args.some((a) => spellsRecursive(a.value)) || lead.some((a) => hidden(a) && !a.quoted)))
-      return refuse14(`a program the hook cannot read (${shown3(first)}) given -r`, "it may be rm");
+      return refuse14(`a program the hook cannot read (${shown3(first)}) given -r`, "it may be rm", UNREAD2);
     const slot = slotWords(parsed);
     if (slot)
       return examine({ ...cmd, words: slot }, at, visitAs(reach), false);

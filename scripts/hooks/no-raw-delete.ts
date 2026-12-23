@@ -42,6 +42,9 @@ import {
 const INSTEAD =
   "Move it to the 7-day trash with playground rm <path> (a worktree: playground rm --worktree <path>), which takes up to 5,000 files or 2 GB; leave a bigger tree or a scratch folder in place for your lead's cleanup, and let bun install rebuild a node_modules in place. A plain rm of a file inside your own worktree or Claude Code's session scratchpad under /tmp/claude-<uid>/, with no -r, still runs."
 
+// The way on for a refusal a variable's word reaches
+const UNREAD = `${INSTEAD} If the call deletes nothing, write the program's path out in place of the variable; for playground rm, put the path in double quotes.`
+
 // playground rm's whole case for a path inside the caller's own data-folder scratchpad: the byte cap alone, node_modules uncounted (safe-delete's `whole`).
 const OWN_PAD =
   "It sits in your own scratchpad folder, where playground rm <path> moves it whole to the 7-day trash up to 2 GB, with no file limit and its node_modules not counted: run it yourself, since your lead cannot move a live session's scratchpad. A plain rm of a file inside your own worktree or Claude Code's session scratchpad under /tmp/claude-<uid>/, with no -r, still runs."
@@ -281,6 +284,7 @@ function judgeRm(
       return refuse(
         `an rm with a word the hook cannot read (${shown(a)})`,
         "it may be -r or any path",
+        UNREAD,
       )
     if (!option) targets.push(a)
   }
@@ -365,7 +369,11 @@ async function inspect(raw: string, environment: Record<string, string | undefin
           // a word it cannot read in a program's place, given -r, may be rm; a data program's words stay its own (`gh pr checks $N -R <repo>`)
           if (hidden(a)) {
             if (!isData(name) && args.slice(k).some((w) => spellsRecursive(w.value)))
-              return refuse(`a program the hook cannot read (${shown(a)}) given -r`, "it may be rm")
+              return refuse(
+                `a program the hook cannot read (${shown(a)}) given -r`,
+                "it may be rm",
+                UNREAD,
+              )
             continue
           }
           const named = unversioned(program(a.value))
@@ -389,7 +397,7 @@ async function inspect(raw: string, environment: Record<string, string | undefin
         const found = await line(text, at)
         if (found)
           return name === "agent-browser" && args.some((w) => w.value === "eval")
-            ? found.replace("it may be rm", () => EVAL_REASON)
+            ? found.replace("it may be rm", () => EVAL_REASON).replace(UNREAD, () => INSTEAD)
             : found
       }
     }
@@ -418,7 +426,11 @@ async function inspect(raw: string, environment: Record<string, string | undefin
         args.some((a) => spellsRecursive(a.value)) ||
         lead.some((a) => hidden(a) && !a.quoted))
     )
-      return refuse(`a program the hook cannot read (${shown(first)}) given -r`, "it may be rm")
+      return refuse(
+        `a program the hook cannot read (${shown(first)}) given -r`,
+        "it may be rm",
+        UNREAD,
+      )
     const slot = slotWords(parsed)
     if (slot) return examine({ ...cmd, words: slot }, at, visitAs(reach), false)
     if (RM.has(name)) return judgeRm(args, xargs !== undefined || reach.appends, at, roots, reach)
