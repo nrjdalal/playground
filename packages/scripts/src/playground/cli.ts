@@ -479,10 +479,11 @@ const picker = async (args: string[]): Promise<number> => {
   return code
 }
 
-// playground alerts-wait <name> [--quiet <pattern>]: blocks until the next outbox line for a manager, a stuck session's alert, the relay watch's late-stop line or any job's line addressed to it (alerts-wait.ts), then prints it; a line the pattern matches goes to ops/log/alerts-quiet.log and the wait goes on, unless it is on the must-wake list, which a pattern matching one is refused for (must-wake.ts).
+// playground alerts-wait <name> [--quiet <pattern>]: blocks until the next outbox line for a manager, a stuck session's alert, the relay watch's late-stop line or any job's line addressed to it (alerts-wait.ts), then prints it; a line the pattern matches goes to ops/log/alerts-quiet.log and the wait goes on, unless it is on the must-wake list, which a pattern matching one is refused for (must-wake.ts). Exits 3 with nothing on stdout once the session it runs under has ended, so a loop that starts it again can stop.
 const alertsWaitFor = async ([name, ...flags]: string[]): Promise<number> => {
   const { alertsWait } = await import("./alerts-wait")
   const { quietRefusal } = await import("../must-wake")
+  const { sessionEnded } = await import("./session-above")
   let quiet: RegExp | undefined
   if (flags[0] === "--quiet") {
     try {
@@ -506,7 +507,13 @@ const alertsWaitFor = async ([name, ...flags]: string[]): Promise<number> => {
     console.error(`playground: alerts-wait takes only --quiet <pattern>, not ${flags.join(" ")}`)
     return 2
   }
-  console.log(await alertsWait(name!, join(dataDir(), "ops", "outbox"), 1000, new Date(), quiet))
+  const outbox = join(dataDir(), "ops", "outbox")
+  const line = await alertsWait(name!, outbox, 1000, new Date(), quiet, sessionEnded())
+  if (!line) {
+    console.error("playground: alerts-wait stops, since the session that started it has ended")
+    return 3
+  }
+  console.log(line)
   return 0
 }
 

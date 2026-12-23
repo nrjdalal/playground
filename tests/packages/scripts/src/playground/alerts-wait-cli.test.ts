@@ -1,14 +1,19 @@
 import { afterAll, afterEach, describe, expect, test } from "bun:test"
 import {
   appendFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
+
+import { alive } from "../../../../../packages/scripts/src/playground/probe"
+import { waiterPidPath } from "../../../../../packages/scripts/src/stuck-alert"
 
 const root = mkdtempSync(join(tmpdir(), "alerts-wait-cli-"))
 afterAll(() => rmSync(root, { force: true, recursive: true }))
@@ -64,4 +69,88 @@ describe("the playground alerts-wait command with --quiet (PG-4173)", () => {
       "a cleanup carried",
     )
   }, 15_000)
+})
+
+describe("a waiter ends with the session that started it (PG-4194)", () => {
+  // A stand-in session: it starts the command in a shell of its own, as a session's background task runs, and ends once its stdin closes.
+  const SESSION = `Bun.spawn(["sh", "-c", process.env.COMMAND], { detached: true, stderr: "ignore", stdin: "ignore", stdout: "ignore" }); await Bun.stdin.text(); process.exit(0)`
+  const start = async (at: string, shell: (command: string) => string) => {
+    const data = join(root, at)
+    const outbox = join(data, "ops", "outbox")
+    const queue = join(outbox, "ops-tick.jsonl")
+    const out = join(data, "out")
+    mkdirSync(outbox, { recursive: true })
+    appendFileSync(queue, "")
+    // the installed command is a link named playground to cli.ts, whose first line finds bun on PATH
+    const bin = join(data, "bin")
+    mkdirSync(bin)
+    symlinkSync(cli, join(bin, "playground"))
+    const command = `playground alerts-wait probe-ops > "${out}"`
+    const session = Bun.spawn([process.execPath, "--no-env-file", "-e", SESSION], {
+      env: {
+        ...scratchEnv(root, { PLAYGROUND_DATA_DIR: data }),
+        COMMAND: shell(command),
+        PATH: [bin, dirname(process.execPath), process.env.PATH].join(":"),
+      },
+      stdin: "pipe",
+    })
+    const pidFile = waiterPidPath(outbox, "probe-ops")
+    while (!existsSync(pidFile) || !readFileSync(pidFile, "utf8")) await Bun.sleep(5)
+    const pid = Number(readFileSync(pidFile, "utf8"))
+    const gone = async (turns = 50) => {
+      for (let i = 0; i < turns && alive(pid); i++) await Bun.sleep(100)
+      return !alive(pid)
+    }
+    return {
+      data,
+      end: async () => {
+        await session.stdin.end()
+        await session.exited
+      },
+      gone,
+      out,
+      pidFile,
+      queue,
+      // a waiter still up takes this line, prints it and exits, so no test leaves one behind
+      stop: async () => {
+        appendFileSync(queue, line("probe-ops", "the test is over"))
+        await gone()
+      },
+    }
+  }
+
+  for (const [at, how, shell] of [
+    [
+      "wrapped",
+      "whose shell outlives the session",
+      (c: string) => `${c}; echo $? > "$PLAYGROUND_DATA_DIR/code"`,
+    ],
+    ["direct", "that runs straight under the session", (c: string) => `exec ${c}`],
+  ] as const)
+    test(`one ${how} exits with nothing printed, its pid file gone`, async () => {
+      const waiter = await start(at, shell)
+      try {
+        await waiter.end()
+        expect(await waiter.gone()).toBe(true)
+        expect(existsSync(waiter.pidFile)).toBe(false)
+        expect(readFileSync(waiter.out, "utf8")).toBe("")
+        if (at === "wrapped")
+          expect(readFileSync(join(waiter.data, "code"), "utf8").trim()).toBe("3")
+      } finally {
+        await waiter.stop()
+      }
+    }, 20_000)
+
+  test("one whose session stays waits on, and prints the next line", async () => {
+    const waiter = await start("stays", (c) => `${c}; true`)
+    try {
+      expect(await waiter.gone(25)).toBe(false)
+      appendFileSync(waiter.queue, line("probe-ops", "x-worker is stuck"))
+      expect(await waiter.gone()).toBe(true)
+      expect(readFileSync(waiter.out, "utf8")).toContain("x-worker is stuck")
+    } finally {
+      await waiter.stop()
+      await waiter.end()
+    }
+  }, 20_000)
 })

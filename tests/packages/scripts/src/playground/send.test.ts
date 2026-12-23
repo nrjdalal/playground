@@ -22,6 +22,7 @@ import {
 import { readerOf } from "../../../../../packages/scripts/src/playground/send-reader"
 import { waiterPidPath } from "../../../../../packages/scripts/src/stuck-alert"
 import { scratchEnv } from "../../../../scratch-env"
+import { waitStarted } from "./wait-started"
 
 const dir = mkdtempSync(join(tmpdir(), "send-"))
 afterAll(() => rmSync(dir, { force: true, recursive: true }))
@@ -78,7 +79,7 @@ describe("alerts-wait reads a peer line (PG-2444)", () => {
   test("prints it led by [ops-peer] and its sender's name", async () => {
     const outbox = join(dir, "wait")
     const waiting = alertsWait("probe-b", outbox, 5, new Date("2026-11-16T20:00:30Z"))
-    await Bun.sleep(30)
+    await waitStarted(outbox, "probe-b")
     appendFileSync(join(outbox, PEER_QUEUE), peer("PR #1 merged", "2026-11-16T20:00:00Z"))
     expect(await waiting).toBe("[ops-peer] 2026-11-16T20:00:00Z probe-a: PR #1 merged")
   })
