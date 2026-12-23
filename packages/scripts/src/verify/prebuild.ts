@@ -16,7 +16,7 @@ import { stackIn } from "../../../../api/hono/src/lib/dev/stop"
 import { registryName } from "../../../../scripts/hooks/role"
 import { withoutShebang } from "../shebang"
 
-// verify, pr:merge, the dev launcher, ask, thread, test:file and check-types:tests reach each workspace package through its built dist (its `types` always, its code where the entry has no `bun` condition), which a fresh worktree lacks, and which a pulled change can outgrow; it builds them only then, since a rebuild cleans the dist a running stack in this worktree imports (`bun run dev` refuses before this runs while one does). A dist that exists counts as unbuilt when a file under its package's `src` is newer than it while no stack runs in this worktree (since `bun run verify` runs beside this worktree's stack, and a rebuild under it hangs it), or when it lacks a name the target's sources import from it, those it reaches through relative, `@/` and absolute imports into this checkout included.
+// verify, pr:merge, the dev launcher, ask, thread, test:file and check-types:tests reach each workspace package through its built dist (its `types` always, its code where the entry has no `bun` condition), which a fresh worktree lacks, and which a pulled change can outgrow; it builds them only then, since a rebuild cleans the dist a running stack in this worktree imports (`bun run dev` refuses before this runs while one does). A dist that exists counts as unbuilt when a file under its package's `src`, or for test:file under that of a built package it depends on, is newer than it while no stack runs in this worktree (since `bun run verify` runs beside this worktree's stack, and a rebuild under it hangs it), or when it lacks a name the target's sources import from it, those it reaches through relative, `@/` and absolute imports into this checkout included.
 const VERIFY = import.meta.dir
 const SRC = join(VERIFY, "..")
 const ROOT = join(VERIFY, "../../../..")
@@ -459,6 +459,29 @@ const prebuild = async (target: string, missing: string[]): Promise<number> => {
   return 0
 }
 
+// A test's child process may load code no source names (a path read at run time, an aliased spawn), so test:file builds every shared package whose dist is missing, or older than the newest src of the package and of every built workspace package it depends on (a clone kept across rounds, whose src a push or canary moved; a package inlines its dependencies' code), whatever the files import, but the named ones; a current dist stays as it is, and none is rebuilt while a stack runs in this worktree.
+const sharedToBuild = (named: Set<string>): string[] => {
+  const stackUp = Boolean(stackIn(ROOT))
+  const newestSrc = new Map(
+    workspaces(ROOT)
+      .filter(({ path, pkg }) => pkg.scripts?.build && existsSync(join(path, "src")))
+      .map(({ path }) => [path, newestUnder(join(path, "src"))]),
+  )
+  return workspaces(ROOT)
+    .filter(
+      ({ dir, path, pkg }) =>
+        pkg.scripts?.build &&
+        /^(?:api|packages)\//.test(dir) &&
+        (!existsSync(join(path, "dist")) ||
+          (!stackUp &&
+            Math.max(0, ...builtWith([packageOf(dir)]).map((built) => newestSrc.get(built) ?? 0)) >
+              newestUnder(join(path, "dist")))) &&
+        !named.has(packageOf(dir)),
+    )
+    .map(({ dir }) => `${dir}/dist`)
+    .sort()
+}
+
 // test:file's step before bun test, and with `types` check-types:tests' before bun check: what the given test paths reach, by the conditions each reader takes.
 export const prebuildTests = async (paths: string[], types = false): Promise<number> => {
   const sources = await reach(testFiles(paths))
@@ -477,22 +500,7 @@ export const prebuildTests = async (paths: string[], types = false): Promise<num
     types ? {} : importedNames(sources),
     (specifier) => builtFile(specifier, ROOT, conditions),
   )
-  // a test's child process may load code no source names (a path read at run time, an aliased spawn), so test:file also builds every shared package whose dist is missing, whatever its files import; a dist that is present stays as it is
-  if (!types) {
-    const named = new Set(missing.map(packageOf))
-    missing.push(
-      ...workspaces(ROOT)
-        .filter(
-          ({ dir, path, pkg }) =>
-            pkg.scripts?.build &&
-            /^(?:api|packages)\//.test(dir) &&
-            !existsSync(join(path, "dist")) &&
-            !named.has(packageOf(dir)),
-        )
-        .map(({ dir }) => `${dir}/dist`)
-        .sort(),
-    )
-  }
+  if (!types) missing.push(...sharedToBuild(new Set(missing.map(packageOf))))
   return prebuild(types ? "check-types:tests" : "test:file", missing)
 }
 
