@@ -141,6 +141,8 @@ const OPTIONS = [
   { label: "Wait for the next ship" },
 ]
 
+const KEYCHAIN_MARK = process.platform === "darwin" ? "Keychain" : "Private file"
+
 describe("what bun run ask takes", () => {
   test("an ask or an update may carry a links map for its code blocks' words: https pages, keys of at most 64 characters, at most 200 entries", () => {
     const pr = "https://github.com/acme/app/pull/101"
@@ -6225,10 +6227,10 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
       )
       expect(provided.ok && provided.item.answer).toMatchObject({
         choice: "provided",
-        results: [{ environment: "Keychain", exitCode: 0, line: "saved" }],
+        results: [{ environment: KEYCHAIN_MARK, exitCode: 0, line: "saved" }],
       })
       expect(payloadOf(sent[0]?.text ?? "")?.results).toEqual([
-        { environment: "Keychain", exitCode: 0, line: "saved" },
+        { environment: KEYCHAIN_MARK, exitCode: 0, line: "saved" },
       ])
       for (const kept of [
         JSON.stringify(provided),
@@ -6273,7 +6275,7 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
       })
       const saved = provided.ok ? provided.item.answer : null
       expect(saved).toMatchObject({
-        results: [{ environment: "Keychain", exitCode: 0, line: "saved" }],
+        results: [{ environment: KEYCHAIN_MARK, exitCode: 0, line: "saved" }],
       })
       const sent: Delivery[] = []
       const retried = await store.retryDelivery(db, posted.id, {
@@ -6287,7 +6289,7 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
       expect(sink.calls).toHaveLength(0)
       expect(sent).toHaveLength(1)
       expect(payloadOf(sent[0]?.text ?? "")).toMatchObject({
-        results: [{ environment: "Keychain", exitCode: 0, line: "saved" }],
+        results: [{ environment: KEYCHAIN_MARK, exitCode: 0, line: "saved" }],
         verb: "submit",
       })
       expect(sent[0]?.text).not.toContain(VALUE)
@@ -6313,7 +6315,11 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
       )
       expect(refused.ok && refused.item.answer).toMatchObject({
         results: [
-          { environment: "Keychain", exitCode: 1, line: "the Keychain refused it: no item for …" },
+          {
+            environment: KEYCHAIN_MARK,
+            exitCode: 1,
+            line: "the Keychain refused it: no item for …",
+          },
         ],
       })
       expect(JSON.stringify(refused)).not.toContain(VALUE)

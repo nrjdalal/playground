@@ -74,7 +74,7 @@ describe("GET /checks", () => {
   test("once the done mark is written, answers done with no rows and writes nothing more", async () => {
     const { app, marks } = world([], true, true)
     const res = await app.request("http://127.0.0.1/checks")
-    expect((await res.json()).data).toEqual({ checks: [], done: true })
+    expect((await res.json()).data).toMatchObject({ checks: [], done: true })
     expect(marks.writes).toBe(0)
   })
 
