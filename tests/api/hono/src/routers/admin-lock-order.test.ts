@@ -120,6 +120,8 @@ describe.skipIf(!dockerUp())("two admin set requests at once", () => {
     ["status: the actor drops to admin", "200 FORBIDDEN,ok", ["open", "banned"], 1],
     ["status: the actor drops to member", "403", ["open", "open"], 0],
     ["status: a target becomes an owner", "200 FORBIDDEN,ok", ["open", "banned"], 1],
+    ["role: the actor is banned", "403", ["admin", "user"], 0],
+    ["status: the actor is banned", "403", ["open", "open"], 0],
   ] as const)(
     "the guards weigh the locked rows, the actor's included: %s",
     (name, answer, rows, recorded) => {
@@ -127,12 +129,16 @@ describe.skipIf(!dockerUp())("two admin set requests at once", () => {
     },
   )
 
-  test.each(["two sole owners demoting each other", "two sole owners banning each other"])(
-    "%s leaves an owner who can sign in",
-    (name) => {
-      expect(out[name]).toEqual({ answers: ["200 ok", "200 FORBIDDEN"], ownersWhoCanSignIn: 1 })
-    },
-  )
+  test.each([
+    ["two sole owners demoting each other", "200 FORBIDDEN"],
+    ["two sole owners banning each other", "403"],
+  ])("%s leaves an owner who can sign in", (name, second) => {
+    expect(out[name]).toEqual({ answers: ["200 ok", second], ownersWhoCanSignIn: 1 })
+  })
+
+  test("an actor's expired ban does not count, and the sign-in owner count still holds", () => {
+    expect(out["an actor's expired ban"]).toEqual(["200 FORBIDDEN"])
+  })
 
   test("Postgres stops no transaction for a deadlock", () => {
     expect(out.deadlocks).toBe(0)

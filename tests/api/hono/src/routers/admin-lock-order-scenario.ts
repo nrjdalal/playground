@@ -132,19 +132,19 @@ out["an admin's sets on an owner and on no account"] = [
   await send(ban(w.boss, [w.o, "nobody"])),
 ]
 
-// A rung changes while a set waits for that row: what the set answers, leaves on its targets and records.
+// An account changes while a set waits for that row: what the set answers, leaves on its targets and records.
 const changed = async (
   name: string,
   path: SetCall["path"],
   who: "actor" | "target",
-  to: string,
+  change: string,
 ) => {
   const w = await world(name)
   const [actor, ids] = who === "actor" ? [w.x, [w.boss, w.t]] : [w.boss, [w.t, w.u]]
   const count = async () => (await pg`select count(*)::int as n from activity`)[0].n as number
   const before = await count()
   const [answer] = await race(
-    `update "user" set role = '${to}' where id = '${who === "actor" ? actor : w.t}'`,
+    `update "user" set ${change} where id = '${who === "actor" ? actor : w.t}'`,
     path === "role" ? role(actor, ids) : ban(actor, ids),
   )
   const rows = await Promise.all(
@@ -156,23 +156,54 @@ const changed = async (
   return { answer, recorded: (await count()) - before, rows }
 }
 for (const path of ["role", "status"] as const) {
-  out[`${path}: the actor drops to admin`] = await changed(`${path}-admin`, path, "actor", "admin")
-  out[`${path}: the actor drops to member`] = await changed(`${path}-out`, path, "actor", "member")
-  out[`${path}: a target becomes an owner`] = await changed(`${path}-up`, path, "target", "owner")
+  out[`${path}: the actor drops to admin`] = await changed(
+    `${path}-admin`,
+    path,
+    "actor",
+    "role = 'admin'",
+  )
+  out[`${path}: the actor drops to member`] = await changed(
+    `${path}-out`,
+    path,
+    "actor",
+    "role = 'member'",
+  )
+  out[`${path}: a target becomes an owner`] = await changed(
+    `${path}-up`,
+    path,
+    "target",
+    "role = 'owner'",
+  )
+  out[`${path}: the actor is banned`] = await changed(
+    `${path}-banned`,
+    path,
+    "actor",
+    "banned = true",
+  )
 }
 
 // Two owners act on each other with no other owner in the database.
+const soleOwners = (x: string, y: string) =>
+  pg`update "user" set role = 'user' where role = 'owner' and id not in (${x}, ${y})`
 for (const [name, set] of [
   ["two sole owners demoting each other", (a: string, b: string) => role(a, [b], "admin")],
   ["two sole owners banning each other", (a: string, b: string) => ban(a, [b])],
 ] as const) {
   const w = await world(name.replaceAll(" ", "-"))
-  await pg`update "user" set role = 'user' where role = 'owner' and id not in (${w.x}, ${w.y})`
+  await soleOwners(w.x, w.y)
   const answers = await race(RECORD, set(w.x, w.y), set(w.y, w.x))
   const [{ n }] =
     await pg`select count(*)::int as n from "user" where role = 'owner' and banned is not true`
   out[name] = { answers, ownersWhoCanSignIn: n }
 }
+
+// The one way left to an actor the sign-in count leaves out: a ban on them that has already run out.
+w = await world("expired")
+await soleOwners(w.x, w.y)
+out["an actor's expired ban"] = await race(
+  `update "user" set banned = true, ban_expires = now() - interval '1 day' where id = '${w.x}'`,
+  ban(w.x, [w.y]),
+)
 
 // Postgres flushes a backend's counts within a second.
 await Bun.sleep(1500)

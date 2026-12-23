@@ -7,9 +7,9 @@ import {
   CONSOLE_ROLES,
   consoleRole,
   parseAllowlistRule,
+  reachesConsole,
   refuseBan,
   refuseRoleChange,
-  roleAtLeast,
 } from "@packages/auth/access"
 import { ACTIVITY_ACTIONS, storedAs } from "@packages/config/console"
 import {
@@ -190,12 +190,13 @@ const lockAccounts = async (tx: Transaction, actorId: string, targets: string[])
     .orderBy(asc(user.id))
     .for("update")
   const byId = new Map(rows.map((row) => [row.id, row]))
-  // The gate's rank rule again, on the locked row: the session was read before this set waited for it.
-  const actorRole = byId.get(actorId)?.role
-  if (!roleAtLeast(actorRole, ACCESS_ROLE)) {
+  // The guards weigh the locked rows, the actor's included; a ban that has run out does not count, as at sign-in.
+  const actor = byId.get(actorId)
+  const banned = actor?.banned && !(actor.banExpires && actor.banExpires < new Date())
+  if (!reachesConsole({ banned, role: actor?.role }, ACCESS_ROLE)) {
     throw new ApiError(403, "FORBIDDEN", "Console access required")
   }
-  return { actorRole, byId, owners: rows.filter((row) => row.role === "owner") }
+  return { actorRole: actor?.role, byId, owners: rows.filter((row) => row.role === "owner") }
 }
 
 const asUserResponse = (row: {
