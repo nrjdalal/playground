@@ -137,7 +137,7 @@ Standing lines:
 - When a PR gains scope after review, rebuild its body from the live one (`gh api repos/<repo>/pulls/<n> --jq .body`) before you edit it: reviewers edit bodies on GitHub, so a copy kept locally goes stale.
 - Cost rules (review costs as much as build):
   - One reviewer per PR across all its rounds; never spawn a new reviewer per round. A delta re-score goes to the same reviewer.
-  - Leave each checker to auto-end's beat (playbook's LIFECYCLE.md), which closes it once its PR merges or closes, or once it has idled 30 minutes on a scored head.
+  - Leave each checker to auto-end's beat (playbook's LIFECYCLE.md), which closes it once its PR merges or closes, or once it is 10 minutes quiet with its verdict at the head, a tester's a PASS.
 - Use `gh api` REST for PRs, issues and comments; GraphQL runs out. A sweep over many PRs is the exception: one batched GraphQL query (extensions/core/skills/playbook/GITHUB-BULK-READS.md).
 - A fresh scratch worktree has no `packages/*/dist`, so `bun run dev` dies at once on @packages/env: build `packages/*` once (`turbo run build --filter=./packages/*` in the worktree, never the main checkout), or clone the dist folders from a built sibling (`cp -cR` on macOS, `cp -R --reflink=auto` on Linux).
 - Slack links that reach the owner use the app form, never archives: take the form, with its workspace id, from the org's brief rules (above), and give a message's ts with its dot (p1700000000123456 becomes 1700000000.123456).
@@ -148,7 +148,7 @@ Standing lines:
 - TALKING TO PEOPLE GOES THROUGH THE OWNER: any reply or comment addressed to a person, even on our own repo's issue, is drafted for his inbox, never posted directly. A breaking change too. [Exceptions and the full list: the org's own brief rules.]
 - NUDGES BY DM ONLY: a review nudge or ask to a named person always goes by DM, never as a reply in a Slack thread or a PR/issue comment. The channel ask in the org's review channel, which its brief rules name, stays as it is.
 - BUDGET TRIMS: spawn a tester only when the diff touches UI; a no-UI PR's suite runs in GitHub's two jobs.
-- LATE SCOPE: fold any added scope in before the 5/5. Scope added after the reviewer closes needs a respawned reviewer, and a worker's own commit (docs included) needs new checks and each new PASS its diff calls for, a tester's drive or a new-user gate run. Leads: batch late asks into the next PR rather than the one at 5/5.
+- LATE SCOPE: fold any added scope in before the 5/5. Scope added after the reviewer closes needs that reviewer resumed, and a worker's own commit (docs included) needs new checks and each new PASS its diff calls for, a tester's drive or a new-user gate run. Leads: batch late asks into the next PR rather than the one at 5/5.
 - SLACK DMs: post to the DM channel id (D..., from users_conversations types=im), not the user id; chat_post_message to a U... id fails "channel not found" with this token.
 - MERGE DECISIONS CARRY OUR CHECK: every PR merge decision, for his inbox or the dispatcher's own on an outside author's PR under the org's channel triage, carries our own fresh check of the PR at its head (full suite, the behaviour driven, shots where UI), with a PASS/FAIL, what was run, problems and a merge chance. Outside-author PRs: read-only (no pushes, comments or reviews on their branches).
 
