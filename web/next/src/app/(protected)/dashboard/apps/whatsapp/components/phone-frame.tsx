@@ -1,13 +1,13 @@
 import type { ReactNode } from "react"
 
-// The phone the chat sits in: a 420 by 812 shape as large as its cell's height and width allow, whose body, side edge and island are decoration. A window under the `framed` variant's size, a real phone's, draws none of it, and the chat fills the cell.
+// The phone the chat sits in: a 420 by 812 shape as large as its cell's height and width allow, whose body, side edge and island are decoration. In a pane under 12rem wide that shape would leave the chat no height, so the phone takes its cell's. A window under the `framed` variant's size, a real phone's, draws none of it, and the chat fills the cell.
 export function PhoneFrame({ children }: { children: ReactNode }) {
   return (
     <div
       data-slot="phone-frame"
       className="framed:@container-size col-span-full min-h-0 min-w-0 self-stretch @max-3xs/whatsapp:row-start-3 @md/whatsapp:[grid-area:1/2/-1/3]"
     >
-      <div className="framed:aspect-[420/812] framed:h-[min(812px,100cqh,100cqw*812/420)] framed:p-2.5 relative mx-auto h-full min-w-0">
+      <div className="framed:aspect-[420/812] framed:h-[min(812px,100cqh,100cqw*812/420)] framed:p-2.5 @max-[12rem]/whatsapp:framed:aspect-auto @max-[12rem]/whatsapp:framed:h-full relative mx-auto h-full min-w-0">
         <span
           aria-hidden="true"
           data-part="edge"
