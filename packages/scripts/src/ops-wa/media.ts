@@ -54,6 +54,8 @@ export const stdoutRun =
     return { code: await proc.exited, out }
   }
 
+export const within = <T>(_ms: number, run: Promise<T>): Promise<T> => run
+
 // A voice note's or a video's words through whisper.cpp on this Mac, after ffmpeg turns it into the 16 kHz wav whisper-cli reads; undefined while ffmpeg, whisper-cli or the model is missing, or either run fails, so the note goes on not transcribed.
 export const transcriber =
   (model: string, has: (command: string) => boolean, exists: (path: string) => boolean, run: Run) =>

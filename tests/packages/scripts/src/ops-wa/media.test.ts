@@ -11,6 +11,7 @@ import {
   type Run,
   stdoutRun,
   transcriber,
+  within,
 } from "../../../../../packages/scripts/src/ops-wa/media"
 
 const dirs: string[] = []
@@ -133,7 +134,7 @@ describe("reading a voice note on this Mac", () => {
         "1",
         `${note}.wav`,
       ],
-      ["whisper-cli", "-m", MODEL, "-nt", "-np", "-f", `${note}.wav`],
+      ["whisper-cli", "-m", MODEL, "-l", "auto", "-nt", "-np", "-f", `${note}.wav`],
     ])
     expect(existsSync(`${note}.wav`)).toBe(false)
   })
@@ -154,6 +155,19 @@ describe("reading a voice note on this Mac", () => {
       )(note),
     ).toBeUndefined()
     expect(existsSync(`${note}.wav`)).toBe(false)
+  })
+})
+
+describe("a download's time limit", () => {
+  test("one that ends in time gives its bytes, and one that fails gives its own error", async () => {
+    expect(await within(10_000, Promise.resolve("bytes"))).toBe("bytes")
+    await expect(within(10_000, Promise.reject(new Error("media gone")))).rejects.toThrow(
+      "media gone",
+    )
+  })
+
+  test("one that never ends fails at the limit, so the next message is not held back", async () => {
+    await expect(within(20, new Promise(() => {}))).rejects.toThrow("took over 0.02 s")
   })
 })
 
