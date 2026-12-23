@@ -1,5 +1,13 @@
 import { afterAll, describe, expect, test } from "bun:test"
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import {
+  closeSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -253,6 +261,13 @@ describe("a URL read from a file", () => {
   const url = file("url", "https://example.com/a?b=c\n")
   const flag = file("headed", "--headed\n")
   const open = `agent-browser open "$(cat ${url})"`
+  const link = (name: string, target: string) => {
+    symlinkSync(target, join(dir, name))
+    return join(dir, name)
+  }
+  mkdirSync(join(dir, "folder"))
+  const fd = openSync(url, "r")
+  afterAll(() => closeSync(fd))
 
   test.each([
     ["quoted", `agent-browser open "$(cat ${url})"`],
@@ -274,6 +289,16 @@ describe("a URL read from a file", () => {
     ["another scheme", `agent-browser open "$(cat ${file("scheme", "file:///etc/hosts")})"`],
     ["no file", `agent-browser open "$(cat ${dir}/missing)"`],
     ["a relative path", 'agent-browser open "$(cat url)"'],
+    ["a path under /proc", `agent-browser open "$(cat /proc/self/root${url})"`],
+    ["a path under /dev", `agent-browser open "$(cat /dev/fd/${fd})"`],
+    [
+      "a link to one under /proc",
+      `agent-browser open "$(cat ${link("root", "/proc/self/root")}${url})"`,
+    ],
+    ["a link to one under /dev", `agent-browser open "$(cat ${link("fd", "/dev/fd")}/${fd})"`],
+    ["a link to a file", `agent-browser open "$(cat ${link("linked", url)})"`],
+    ["a folder", `agent-browser open "$(cat ${dir}/folder)"`],
+    ["a path that climbs", `agent-browser open "$(cat ${dir}/folder/../url)"`],
     ["a file the line writes first", `echo --headed > ${url}; agent-browser open "$(cat ${url})"`],
     ["a program that prints the path", `agent-browser open "$(head -1 ${url})"`],
     ["a file the line copies over", `cp ${dir}/flag ${url}; agent-browser open "$(cat ${url})"`],

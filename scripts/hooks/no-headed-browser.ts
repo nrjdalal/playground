@@ -1,5 +1,5 @@
 // PreToolUse hook for every session run from this repo, through guards.ts: refuses an agent-browser call that opens a headed window (--headed, AGENT_BROWSER_HEADED set, or an extension with no headless launch arg), a playwright call with --headed, or one whose words it cannot read, as scripts/hooks/README.md's section states.
-import { isAbsolute } from "node:path"
+import { realpathSync, statSync } from "node:fs"
 
 import { input } from "./input"
 import {
@@ -33,7 +33,7 @@ const refused = (form: string, tool = "agent-browser") =>
   `${GUARD} hook refused this ${tool} call: it opens a headed browser window (${form}), and every browser test runs headless (ui-verify skill). A headed window opens only on the owner's yes: tell your lead, who asks the owner with an Inbox decision (playground ask new); on that yes the owner runs the command with the ! prefix in the dispatcher's terminal, where it runs outside the hooks. To test, run it headless: drop --headed, leave AGENT_BROWSER_HEADED unset, and give an --extension session --args "--headless=new".`
 
 const unread = (what: string) =>
-  `${GUARD} hook refused this browser call: it cannot read ${what} before the command runs, so it cannot tell whether the call opens a headed window. Write each agent-browser or playwright word, and each AGENT_BROWSER_ variable it sets, literally. For a URL known only at run time, write it alone to a file in one call, then run this one line alone in the next: agent-browser open "$(cat /absolute/path)"`
+  `${GUARD} hook refused this browser call: it cannot read ${what} before the command runs, so it cannot tell whether the call opens a headed window. Write each agent-browser or playwright word, and each AGENT_BROWSER_ variable it sets, literally. For a URL known only at run time, write it alone to an ordinary file, by a path with no link in it, in one call, then run this one line alone in the next: agent-browser open "$(cat /absolute/path)"`
 
 // A flag's values in the call, by `--flag value` and `--flag=value`, in order.
 const flagValues = (values: string[], flag: string): string[] =>
@@ -48,10 +48,21 @@ const flagValues = (values: string[], flag: string): string[] =>
 // The one line whose URL may come from a file, read whole: a list of what may stand near the call could never be complete, since a redirect, a function, a variable or an array can each change the file or the cat that reads it
 const URL_FILE_LINE =
   /^\s*(?:~\/\.playground\/ops\/run-slot\.sh \w[\w.-]* -- )?agent-browser (?:--session \w[\w.-]* )?open "\$\(cat \/[\w./-]+\)"\s*$/
-// The one URL a word reads whole from a file, undefined when the file holds anything more
+// Whether a path names an ordinary file the shell reads as the hook does: a path under /proc or /dev can name another file in each process, and a link can lead through one, so a path that holds a link is refused too, macOS's own /private aside
+function ordinary(path: string): boolean {
+  try {
+    const real = realpathSync(path)
+    if (real !== path && real !== `/private${path}`) return false
+    return !/^\/(?:dev|proc)\//.test(real) && statSync(real).isFile()
+  } catch {
+    return false
+  }
+}
+
+// The one URL a word reads whole from an ordinary file, undefined when the file holds anything more
 async function urlFromFile(word: Word, env: Env): Promise<Word | undefined> {
   const [path] = word.reads ?? []
-  if (!path || unreadable(path) || !isAbsolute(path.value)) return
+  if (!path || unreadable(path) || !ordinary(path.value)) return
   const { unknown, value } = await resolveText(word, env)
   return !unknown && /^https?:\/\/\S+\n*$/.test(value) ? { quoted: true, value } : undefined
 }

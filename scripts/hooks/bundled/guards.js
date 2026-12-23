@@ -18171,7 +18171,7 @@ async function refusal(raw, environment = process.env, load5 = currentLoad5()) {
 if (false) {}
 
 // scripts/hooks/no-headed-browser.ts
-import { isAbsolute as isAbsolute8 } from "path";
+import { realpathSync as realpathSync5, statSync as statSync6 } from "fs";
 var GUARD3 = "no-headed-browser";
 var TOOLS2 = /^(agent-browser|playwright)(?:@.*)?$/;
 var MENTION2 = /agent-browser|playwright/i;
@@ -18179,12 +18179,22 @@ var OFF = new Set(["", "0", "false"]);
 var HEADLESS = new Set(["--headless", "--headless=new"]);
 var FIND_RUNS2 = new Set(["-exec", "-execdir", "-ok", "-okdir"]);
 var refused = (form, tool = "agent-browser") => `${GUARD3} hook refused this ${tool} call: it opens a headed browser window (${form}), and every browser test runs headless (ui-verify skill). A headed window opens only on the owner's yes: tell your lead, who asks the owner with an Inbox decision (playground ask new); on that yes the owner runs the command with the ! prefix in the dispatcher's terminal, where it runs outside the hooks. To test, run it headless: drop --headed, leave AGENT_BROWSER_HEADED unset, and give an --extension session --args "--headless=new".`;
-var unread3 = (what) => `${GUARD3} hook refused this browser call: it cannot read ${what} before the command runs, so it cannot tell whether the call opens a headed window. Write each agent-browser or playwright word, and each AGENT_BROWSER_ variable it sets, literally. For a URL known only at run time, write it alone to a file in one call, then run this one line alone in the next: agent-browser open "$(cat /absolute/path)"`;
+var unread3 = (what) => `${GUARD3} hook refused this browser call: it cannot read ${what} before the command runs, so it cannot tell whether the call opens a headed window. Write each agent-browser or playwright word, and each AGENT_BROWSER_ variable it sets, literally. For a URL known only at run time, write it alone to an ordinary file, by a path with no link in it, in one call, then run this one line alone in the next: agent-browser open "$(cat /absolute/path)"`;
 var flagValues = (values, flag) => values.flatMap((v, k) => v === flag && values[k + 1] !== undefined ? [values[k + 1]] : v.startsWith(`${flag}=`) ? [v.slice(flag.length + 1)] : []);
 var URL_FILE_LINE = /^\s*(?:~\/\.playground\/ops\/run-slot\.sh \w[\w.-]* -- )?agent-browser (?:--session \w[\w.-]* )?open "\$\(cat \/[\w./-]+\)"\s*$/;
+function ordinary(path) {
+  try {
+    const real = realpathSync5(path);
+    if (real !== path && real !== `/private${path}`)
+      return false;
+    return !/^\/(?:dev|proc)\//.test(real) && statSync6(real).isFile();
+  } catch {
+    return false;
+  }
+}
 async function urlFromFile(word, env) {
   const [path] = word.reads ?? [];
-  if (!path || unreadable(path) || !isAbsolute8(path.value))
+  if (!path || unreadable(path) || !ordinary(path.value))
     return;
   const { unknown, value } = await resolveText(word, env);
   return !unknown && /^https?:\/\/\S+\n*$/.test(value) ? { quoted: true, value } : undefined;
@@ -18519,7 +18529,7 @@ if (false) {}
 
 // scripts/hooks/no-linear-ticket.ts
 import { realpath } from "fs/promises";
-import { basename as basename9, dirname as dirname7, isAbsolute as isAbsolute9, join as join17, resolve as resolve9, sep as sep3 } from "path";
+import { basename as basename9, dirname as dirname7, isAbsolute as isAbsolute8, join as join17, resolve as resolve9, sep as sep3 } from "path";
 var CREATE = /\bissue(?:batch)?create\b/i;
 var LINEAR = /linear\.app/i;
 var GITHUB = /^https?:\/\/(?:[\w-]+\.)*github\.com(?:[/:?#]|$)/i;
@@ -18746,7 +18756,7 @@ async function readApproval(path) {
 async function fileTool(tool, path, cwd, environment) {
   if (isDispatcher(environment) || typeof path !== "string" || path === "")
     return;
-  const absolute = isAbsolute9(path) ? path : resolve9(typeof cwd === "string" ? cwd : "/", path);
+  const absolute = isAbsolute8(path) ? path : resolve9(typeof cwd === "string" ? cwd : "/", path);
   if (await inApprovals(absolute, environment))
     return refuseApprovals(tool, environment);
 }
@@ -20328,8 +20338,8 @@ async function check19(raw, environment = process.env, now = new Date, read = li
 if (false) {}
 
 // scripts/hooks/no-outside-pr-code.ts
-import { existsSync as existsSync10, lstatSync as lstatSync2, mkdirSync as mkdirSync4, readFileSync as readFileSync9, realpathSync as realpathSync5 } from "fs";
-import { basename as basename11, dirname as dirname9, isAbsolute as isAbsolute10, join as join22, resolve as resolve10 } from "path";
+import { existsSync as existsSync10, lstatSync as lstatSync2, mkdirSync as mkdirSync4, readFileSync as readFileSync9, realpathSync as realpathSync6 } from "fs";
+import { basename as basename11, dirname as dirname9, isAbsolute as isAbsolute9, join as join22, resolve as resolve10 } from "path";
 var CHECKERS = new Set(["reviewer", "tester"]);
 var TOOLS3 = new Set(["Bash", "Monitor"]);
 var FILE_TOOLS4 = new Map([
@@ -20459,7 +20469,7 @@ var REASONS = {
 };
 function real3(path) {
   try {
-    return realpathSync5.native(path);
+    return realpathSync6.native(path);
   } catch {
     return resolve10(path);
   }
@@ -20509,7 +20519,7 @@ function gitAllows(words, folder, lookup, environment) {
     return false;
   const dashC = words[1] === "-C";
   const [sub, ...all] = words.slice(dashC ? 3 : 1);
-  const written = dashC && folder ? isAbsolute10(words[2]) ? words[2] : `${folder}/${words[2]}` : folder;
+  const written = dashC && folder ? isAbsolute9(words[2]) ? words[2] : `${folder}/${words[2]}` : folder;
   const at = written === undefined ? undefined : real3(written);
   if (at === undefined || bareAt(at, lookup) || all.some((w) => gitRuns(w, sub)))
     return false;
@@ -20740,7 +20750,7 @@ async function check20(raw, environment = process.env, lookup = live2(environmen
   const why = await readMode(sessionId, lookup);
   if (!why)
     return;
-  const directory = typeof cwd === "string" && isAbsolute10(cwd) ? cwd : undefined;
+  const directory = typeof cwd === "string" && isAbsolute9(cwd) ? cwd : undefined;
   if (key !== undefined || patch) {
     const named = patch ? typeof command === "string" ? patchPaths(command) : [] : [toolInput?.[key]];
     let git = named.length === 0;
@@ -20748,7 +20758,7 @@ async function check20(raw, environment = process.env, lookup = live2(environmen
       git ||= named.some((path) => {
         if (typeof path !== "string")
           return true;
-        const at = isAbsolute10(path) ? path : patch && directory ? resolve10(directory, path) : undefined;
+        const at = isAbsolute9(path) ? path : patch && directory ? resolve10(directory, path) : undefined;
         return gitFolder(at === undefined ? undefined : placed(at), lookup);
       });
     } catch {
@@ -21178,7 +21188,7 @@ async function check22(raw, environment = process.env, checkout) {
 if (false) {}
 
 // scripts/hooks/no-raw-delete.ts
-import { realpathSync as realpathSync6 } from "fs";
+import { realpathSync as realpathSync7 } from "fs";
 import { basename as basename12, dirname as dirname10, join as join23, resolve as resolve11, sep as sep4 } from "path";
 var INSTEAD4 = "Move it to the 7-day trash with playground rm <path> (a worktree: playground rm --worktree <path>), which takes up to 5,000 files or 2 GB; leave a bigger tree or a scratch folder in place for your lead's cleanup, and let bun install rebuild a node_modules in place. A plain rm of a file inside your own worktree or Claude Code's session scratchpad under /tmp/claude-<uid>/, with no -r, still runs.";
 var UNREAD2 = `${INSTEAD4} If the call deletes nothing, write the program's path out in place of the variable; for playground rm, put the path in double quotes.`;
@@ -21279,7 +21289,7 @@ var hidden = (word) => unreadable(word) || !!word.glob && /[*?]|\[[^\]]*\]/.test
 var prefixOf = (v, option, shortest) => v.length >= shortest && option.startsWith(v);
 function real4(path) {
   try {
-    return realpathSync6(path);
+    return realpathSync7(path);
   } catch {
     const parent = dirname10(path);
     return parent === path ? path : resolve11(real4(parent), basename12(path));
@@ -21809,7 +21819,7 @@ async function check24(raw, environment = process.env) {
 if (false) {}
 
 // scripts/hooks/no-raw-vercel.ts
-import { basename as basename13, isAbsolute as isAbsolute11, resolve as resolve13 } from "path";
+import { basename as basename13, isAbsolute as isAbsolute10, resolve as resolve13 } from "path";
 var NAMES2 = ["vc", "vercel"];
 var words = (text) => new Set(text.split(" "));
 var GLOBAL = {
@@ -22102,7 +22112,7 @@ function yardStep(name, args, shell) {
   const file = words[0] === "run" ? words[1] : words[0];
   if (file === undefined)
     return false;
-  const path = isAbsolute11(file) ? file : chained ? resolve13(chained, file) : undefined;
+  const path = isAbsolute10(file) ? file : chained ? resolve13(chained, file) : undefined;
   const step = file === "ship:yard" || (path ? STEP_FILE.test(path) : basename13(file) === "yard.ts");
   const end = args.findIndex((a, k) => k > at && a.value === "--");
   return step && !args.slice(at + 1, end === -1 ? undefined : end).some((a) => STEP_HELP.has(a.value));
@@ -22254,12 +22264,12 @@ async function check25(raw, environment = process.env) {
 }
 
 // scripts/hooks/no-raw-wa.ts
-import { realpathSync as realpathSync8 } from "fs";
+import { realpathSync as realpathSync9 } from "fs";
 import { homedir as homedir6 } from "os";
 import { resolve as resolve15 } from "path";
 
 // scripts/hooks/no-roster-write.ts
-import { realpathSync as realpathSync7 } from "fs";
+import { realpathSync as realpathSync8 } from "fs";
 import { homedir as homedir5 } from "os";
 import { basename as basename14, dirname as dirname11, posix as posix2, resolve as resolve14 } from "path";
 var GUARDED2 = [
@@ -22424,7 +22434,7 @@ var targetsOf = (environment, file) => {
   const data = dataDirOf(environment);
   let real = data;
   try {
-    real = realpathSync7(data);
+    real = realpathSync8(data);
   } catch {}
   return [...new Set([data, real].map((d) => resolve14(d, file).toLowerCase()))];
 };
@@ -22921,7 +22931,7 @@ var targetsOf2 = (environment) => {
   const typed = resolve15(dataDirOf(environment), "whatsapp");
   let real = typed;
   try {
-    real = resolve15(realpathSync8(dataDirOf(environment)), "whatsapp");
+    real = resolve15(realpathSync9(dataDirOf(environment)), "whatsapp");
   } catch {}
   return [...new Set([typed, real].map((p) => p.toLowerCase()))];
 };
@@ -22929,7 +22939,7 @@ var queuesOf = (environment) => {
   const data = dataDirOf(environment);
   let real = data;
   try {
-    real = realpathSync8(data);
+    real = realpathSync9(data);
   } catch {}
   return [
     ...new Set([data, real].flatMap((d) => [...OWNER_JOBS].map((job) => resolve15(d, "ops", "outbox", `ops-${job}.jsonl`).toLowerCase())))
