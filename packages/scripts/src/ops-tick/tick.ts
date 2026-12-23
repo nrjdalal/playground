@@ -1312,7 +1312,7 @@ export const ghAuth =
     await writeAtomic(path, JSON.stringify({ ...failing, ...posted }))
   }
 
-// boot-check: once per boot, never a wake, inside BOOT_MS (bootCheckPass in boot-check.ts): a merge lock and each run-slot lane taken before the boot let go, git fsck on the shared store, a gate-owned worktree's torn object repaired, and every other break two runs show, with each worktree caught mid-commit, one line to Ops' waiter queue and one line to the dispatcher; a check that never finished inside BOOT_MS is one line to Ops after it.
+// boot-check: once per boot, never a wake, inside BOOT_MS (bootCheckPass in boot-check.ts): a merge lock and each run-slot lane taken before the boot let go, git fsck on the shared store, a gate-owned worktree's torn object repaired, and every other break two runs show, with each worktree caught mid-commit, one line to Ops' waiter queue and one line to the dispatcher; a check that never finished inside BOOT_MS is one line to each after it.
 export const bootCheck =
   (lockRoot?: string, wait = () => Bun.sleep(30_000)) =>
   async (ctx: Context) => {
@@ -1322,9 +1322,8 @@ export const bootCheck =
     } | null
     const ops = managerOf(roster?.agents, "ops")
     await bootCheckPass(ctx, boot, ctx.now.getTime() - boot < BOOT_MS, {
-      alert: async (title, text) => {
-        await ctx.send("dispatcher", `${title}\n${text}`)
-      },
+      alert: (title, text) =>
+        queueWaiterLine(ctx, dispatcherOf(roster?.agents, 1), `${title}\n${text}`),
       lockRoot: lockRoot ?? lockRootOf(),
       tell: (text) => queueWaiterLine(ctx, ops, text),
       wait,
@@ -1386,7 +1385,7 @@ export const BEATS: Beat[] = [
     cron: "* * * * *",
     name: "boot-check",
     run: bootCheck(),
-    to: "ops, and the Inbox for a break it leaves",
+    to: "ops, and the dispatcher for a break it leaves",
   },
   {
     cron: "* * * * *",
