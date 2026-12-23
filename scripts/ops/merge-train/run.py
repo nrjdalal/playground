@@ -2,7 +2,7 @@
 """ops-merge-train: merge-on-ready as a script ops job, no model, no session; Ops runs it, and it shows under Runners.
 
 Every CYCLE seconds, in its own worktree reset to origin/canary (.claude/worktrees/train), it runs `bun run pr:train ready`, which merges,
-through pr:merge, the first PR in queue order whose every gate passes at its head, GitHub's checks there included; one merge a cycle, and a
+through pr:merge, each PR in queue order whose every gate passes at its head, GitHub's checks there included, until its list or time budget ends; a
 cycle whose open PRs and canary are unchanged since the last scan merges nothing.
 Single instance (flock); the heartbeat (ops-merge-train.json) beats from a thread.
 """
@@ -117,8 +117,8 @@ def tell_lead(text):
 
 
 def merge_ready():
-    """Merge-on-ready: `pr:train ready` merges, through pr:merge, the first PR in queue order whose every gate passes at its head.
-    One merge per call; returns a detail, or None."""
+    """Merge-on-ready: `pr:train ready` merges, through pr:merge, each PR in queue order whose every gate passes at its head.
+    Returns a detail naming each merge, or None."""
     if os.path.exists(NO_READY):
         return None
     code, out, err = train("ready", "--json", timeout=900)
@@ -126,17 +126,22 @@ def merge_ready():
         log(f"merge-on-ready: pr:train ready exited {code}: {first_error(err or out)}")
         return None
     try:
-        merged = json.loads(out[out.index("{"):]).get("merged")
+        report = json.loads(out[out.index("{"):])
     except ValueError:
         return None
-    if not merged:
+    # a throw after a pass's first merge exits 0 as that PR's refusal, so the log is where it shows
+    for r in report.get("refused") or []:
+        log(f"merge-on-ready: #{r['n']} refused: {r['why']}")
+    merges = report.get("merges")
+    if not merges:
         return None
-    n, sha = merged["n"], merged["sha"]
-    log(f"merge-on-ready #{n} at {sha[:7]}: {merged.get('why', '')}")
-    tell_owner(n, f"#{n}: merged on ready as {sha[:7]}")
-    tell_lead(f"merged #{n} {sha[:7]} (merge-on-ready)")
+    for m in merges:
+        log(f"merge-on-ready #{m['n']} at {m['sha'][:7]}: {m.get('why', '')}")
+        tell_owner(m["n"], f"#{m['n']}: merged on ready as {m['sha'][:7]}")
+    named = ", ".join(f"#{m['n']} {m['sha'][:7]}" for m in merges)
+    tell_lead(f"merged {named} (merge-on-ready)")
     state["rebuild_now"] = True
-    return f"merged #{n} on ready as {sha[:7]}"
+    return f"merged on ready: {named}"
 
 
 def fingerprint():

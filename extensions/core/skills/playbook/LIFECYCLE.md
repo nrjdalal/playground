@@ -57,7 +57,7 @@ Sessions that work together share a workspace as full-height columns ([SPAWN.md]
   named `ops-*.json` so the Dashboard finds a new job by its file alone,
   in the shape `heartbeatSchema` in `api/hono/src/lib/dashboard/ops.ts` reads (`job`, `pid`, `startedAt`, `lastBeatAt`, `lastResult`, `cycleSeconds`), written atomically each beat by a loop that does not wait on the work.
   The Dashboard lists each under Scripts, by its plain name and its `jobs.json` `schedule`: Running while `lastResult` is `ok`, or a steady healthy beat ops-sweep keeps too (`up: ` for the tunnels, `idle: ` for the peer relay), and the beat is within three cycles,
-  Waiting while it starts `waiting: ` (a job with nothing to read yet, muted and not broken), Failing on any other result, Down once the beat goes stale, the pid goes or the loop writes `loop exited <code>` or `supervisor exited`.
+  Waiting while it starts `waiting: ` (a job with nothing to read yet, muted and not broken), Restarting for up to 2 minutes after ops-restart stops it, until its new process beats, Failing on any other result, Down once the beat goes stale, the pid goes or the loop writes `loop exited <code>` or `supervisor exited`.
   Each ops-up pass's render installs and removes the launchd jobs whose label is `com.playground.*`, and leaves any other label alone.
   A launchd job turned on in Settings > Jobs is bootstrapped while `launchctl print` finds it unloaded, so a refused bootstrap is tried again on the next pass.
   Its plist is written into `~/Library/LaunchAgents` only when none is there, and a plist already there stays as it stands.
@@ -71,7 +71,7 @@ Sessions that work together share a workspace as full-height columns ([SPAWN.md]
   ops-keep-awake (`packages/scripts/src/ops-keep-awake/`, on by default on a Mac) runs on macOS alone: it is on `MAC_ONLY` in `packages/settings/src/jobs.ts`, which the render leaves out of `jobs.json` on any other platform, so Linux has no job and no restart loop.
   It holds `caffeinate -i -s` as its one child, so an idle Mac with its display off stays awake and the ops jobs and ops-wa run on; it needs no sudo and sets no `pmset` value, and `pmset -g assertions` lists its hold.
   ops-dashboard runs the dashboard checkout's own `scripts/ops/dashboard/`, swapping onto it in the same pid at each start and after a roll that changes it (`.agents/dashboard/live.md`).
-  ops-merge-train is merge-on-ready, a job and never a worker: every 60 seconds it reads the open PRs' heads and checks, and on any change runs `bun run pr:train ready`, which merges the first PR in queue order whose every gate passes; its beat's `lastResult` is `ok` or the command that failed and why.
+  ops-merge-train is merge-on-ready, a job and never a worker: every 60 seconds it reads the open PRs' heads and checks, and on any change runs `bun run pr:train ready`, which merges each PR in queue order whose every gate passes; its beat's `lastResult` is `ok` or the command that failed and why.
   ops-unstick (`scripts/ops/unstick/run.py`) watches for stuck sessions, by the **unstick** rule.
   ops-tunnel (`packages/scripts/src/ops-tunnel/`, off by default) runs on a Mac whose Dashboard lives on another machine, holding `ssh -L 127.0.0.1:<port>:127.0.0.1:<port>` with the key `~/.ssh/playground_spark`.
   Its `jobs.opsTunnel` row's `config.host` names the machine, and `config.port` is the same at both ends, 1355 by default.

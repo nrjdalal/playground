@@ -15,6 +15,7 @@ import {
   ROOT_DIR,
   ROOT_STEPS,
 } from "../../../../../../packages/config/src/inbox"
+import { AcceptChange } from "../../../../../../web/next/src/components/dashboard/accept-change"
 import { DashboardContext } from "../../../../../../web/next/src/components/dashboard/dashboard"
 import {
   AskChoices,
@@ -30,6 +31,7 @@ import {
   Questionnaire,
   QuestionnaireItem,
 } from "../../../../../../web/next/src/components/ui/questionnaire"
+import { CHANGE_QUERY_KEY } from "../../../../../../web/next/src/lib/accept-change"
 import { EMPTY_PICKS, readPicks, savePicks } from "../../../../../../web/next/src/lib/ask-picks"
 import { cardDraftKey, readDrafts, saveDraft } from "../../../../../../web/next/src/lib/drafts"
 import { INBOX_QUERY_KEY, SHELF_LABELS, type Shelf } from "../../../../../../web/next/src/lib/inbox"
@@ -38,6 +40,9 @@ import { tipsOf } from "../../tooltips"
 // React and React Query resolve from the web app's own packages, which this directory cannot see; the calls the test makes are typed here rather than through a path into node_modules.
 type Node = unknown
 type CreateElement = (type: unknown, props?: unknown, ...children: Node[]) => Node
+type Client = {
+  setQueryData: (key: unknown, data: unknown) => void
+}
 const web = join(import.meta.dir, "../../../../../../web/next")
 const { createElement } = (await import(Bun.resolveSync("react", web))) as {
   createElement: CreateElement
@@ -47,7 +52,7 @@ const { renderToStaticMarkup } = (await import(Bun.resolveSync("react-dom/server
 }
 const { QueryClient, QueryClientProvider } = (await import(
   Bun.resolveSync("@tanstack/react-query", web)
-)) as { QueryClient: new () => unknown; QueryClientProvider: unknown }
+)) as { QueryClient: new () => Client; QueryClientProvider: unknown }
 
 const decision = {
   answer: null,
@@ -71,11 +76,12 @@ const render = (
   item: InboxItem = decision,
   updated = false,
   extra: { defaultOpen?: boolean; marked?: boolean; shelf?: Shelf } = {},
+  client = new QueryClient(),
 ) =>
   renderToStaticMarkup(
     createElement(
       QueryClientProvider,
-      { client: new QueryClient() },
+      { client },
       createElement(
         DashboardContext,
         { value: { workers: [] } as unknown as DashboardContext },
@@ -104,6 +110,62 @@ const named = (html: string, label: string): string =>
       return own.includes(`>${label}`) || own.split(">")[0]!.includes(`aria-label="${label}"`)
     })
     ?.split(">")[0] ?? ""
+
+describe("an accept card shows what it accepts", () => {
+  const proposal = { key: "a", kind: "doc", rev: "3f9a2c1d", scope: "acme" }
+  const second = { key: "b", kind: "skill", rev: "4a0b1c2d", scope: "acme" }
+  const asked = (more?: object[]) =>
+    ({
+      ...decision,
+      preview: { ...proposal, more, type: "accept", why: "made up" },
+    }) as unknown as InboxItem
+  const copy = { bytes: 4, mode: "100644", text: "text" }
+  // each proposal's change as the store gave it, or nothing yet
+  const card = (reads: Record<string, object[]>, item: InboxItem) => {
+    const client = new QueryClient()
+    for (const { key, kind, rev, scope } of [proposal, second])
+      if (reads[key])
+        client.setQueryData([...CHANGE_QUERY_KEY, scope, kind, key, rev], {
+          base: "none",
+          files: reads[key],
+          why: null,
+        })
+    return render(false, item, false, {}, client)
+  }
+  // the label that holds the Approve or the Deny row
+  const row = (html: string, word: "Approve" | "Deny") => {
+    const at = html.indexOf(`>${word}</span>`)
+    return html.slice(html.lastIndexOf("<label", at), at)
+  }
+
+  test("each file by its name and what becomes of it, one change a proposal in a set, with Approve on", () => {
+    const html = card(
+      {
+        a: [{ is: copy, name: "a.md", was: null }],
+        b: [{ is: { ...copy, mode: "100755" }, name: "run.sh", was: copy }],
+      },
+      asked([second]),
+    )
+    expect(html.match(/data-slot="accept-change"/g)).toHaveLength(2)
+    expect(html).toContain("a.md</code> new")
+    expect(html).toContain("run.sh</code> changed, runs from now on")
+    expect(row(html, "Approve")).not.toContain('aria-disabled="true"')
+  })
+
+  test("why a change cannot be shown", () => {
+    const why = "the change to skill b is too large to show"
+    const read = { data: { base: "", files: [], why } }
+    expect(renderToStaticMarkup(createElement(AcceptChange, { read }))).toContain(
+      "Approve is off: the change to skill b is too large to show",
+    )
+  })
+
+  test("Approve is off until every change is read, and Deny stays on", () => {
+    const html = card({ a: [] }, asked([second]))
+    expect(row(html, "Approve")).toContain('aria-disabled="true"')
+    expect(row(html, "Deny")).not.toContain('aria-disabled="true"')
+  })
+})
 
 // A result line that names its poster (Queued for, Send unconfirmed) names it by its label, and the label keeps the raw session name on hover, as the sender label does. The dashboard here holds no live session, so the poster reads as plain text with its hover.
 describe("a queued answer's poster", () => {
@@ -391,14 +453,14 @@ describe("one action where two overlapped, and Draft where the app has a draft A
       preview: { link, text: "hi", to: "Merritt DM" },
     }) as InboxItem
 
-  test("a card's answer names the updatedAt it showed, so the API refuses one to words its poster edited since", () => {
+  test("a card's answer names the updatedAt it showed and an accept's Approve the copies it drew against, so the API refuses one to words or a copy changed since", () => {
     const card = readFileSync(join(web, "src/components/dashboard/inbox.tsx"), "utf8")
     const client = readFileSync(join(web, "src/lib/inbox.ts"), "utf8")
     expect(card).toMatch(
-      /answerItem\(\s+item,\s+action,\s+text,\s+note\.trim\(\) \|\| undefined,\s+option,\s+options,\s+carries \? questionComments\(comments\) : undefined,\s+\)/,
+      /answerItem\(\s+item,\s+action,\s+text,\s+note\.trim\(\) \|\| undefined,\s+option,\s+options,\s+carries \? questionComments\(comments\) : undefined,\s+action === "approve" && changes\.length > 0\s+\? changes\.map\(\(read\) => read\.data\?\.base \?\? ""\)\s+: undefined,\s+\)/,
     )
     expect(client).toContain(
-      "json: { action, comments, note, option, options, seen: updatedAt, text }",
+      "json: { action, comments, drawn, note, option, options, seen: updatedAt, text }",
     )
   })
 

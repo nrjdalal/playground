@@ -54,12 +54,12 @@ export function BundledExtensions() {
             <Item
               key={row.name}
               role="listitem"
-              size="sm"
+              size="xs"
               variant="outline"
               className="items-start"
             >
-              <ItemContent className="min-w-0 gap-1.5 py-1 text-xs">
-                <ItemTitle>{words.title}</ItemTitle>
+              <ItemContent className="min-w-0 text-xs group-data-[size=xs]/item:gap-1">
+                <ItemTitle className="text-xs">{words.title}</ItemTitle>
                 <ItemDescription className="text-xs">{words.description}</ItemDescription>
                 {row.name === "whatsapp" && <WhatsappNumbers />}
               </ItemContent>
