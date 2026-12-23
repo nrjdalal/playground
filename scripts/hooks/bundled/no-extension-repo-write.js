@@ -10328,7 +10328,8 @@ var jobSchema = strictObject({
     strictObject({ always: literal(true) }),
     strictObject({ every: number2().int().positive() })
   ]),
-  stop: string2().min(1).optional()
+  stop: string2().min(1).optional(),
+  tick: string2().min(1).optional()
 });
 var fromStored = (row) => {
   if (!row || typeof row !== "object" || Array.isArray(row))
@@ -10356,6 +10357,13 @@ var launchd = (name, job) => ({
   program: ["{bun}", "--no-env-file", `{checkout}/packages/scripts/src/${name}/cli.ts`],
   ...job
 });
+var tick2 = (name, beat, job) => ({
+  callsModel: false,
+  enabled: false,
+  heartbeat: name,
+  tick: beat,
+  ...job
+});
 var bunJob = (name, root = "{checkout}") => `{bun} --no-env-file ${root}/packages/scripts/src/${name}/cli.ts`;
 var JOBS = {
   "ops-changelog": terminal("ops-changelog", bunJob("ops-changelog", "{dashboard}"), {
@@ -10378,7 +10386,7 @@ var JOBS = {
     description: "Syncs each extension with its private repository, pushed only after a clean secrets scan, then on each peer: within 5 minutes of a change, and at 02:30.",
     schedule: { every: 300 }
   }),
-  "ops-flow": launchd("ops-flow", {
+  "ops-flow": tick2("ops-flow", "flow", {
     description: "Tells the leads when a session holds a run slot over 15 minutes, or a model slot over 120.",
     schedule: { every: 60 }
   }),
