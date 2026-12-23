@@ -1981,7 +1981,18 @@ const wordsOf = ({ preview, title }: { preview: unknown; title: string }): unkno
     ),
   )
 
-// The poster replaces its own item's title and preview in place (`bun run ask edit`), checked as postItem checks a new one, so one card carries a progress to its end: an update until the owner presses Dismiss or its poster resolves it, an edit that changes its words after his Done bringing it back to the list unread (reopened), and an ask until it closes, answered, archived, put away with Later or replied to alike, an edit to one he replied to taking the reply off so it waits on him again. Another session's item, a change of kind and a closed item are refused.
+// Pure: what an approved card was approved with: its words and each file's bytes, the owner's own Plan mark aside.
+const approvedContent = ({ preview, title }: { preview: unknown; title: string }): unknown =>
+  JSON.parse(
+    JSON.stringify({ preview, title }, (key, value) => {
+      if (key === "planned") return undefined
+      return key === "attachments" && Array.isArray(value)
+        ? value.map(({ id, ...file }: InboxAttachment) => (file.sha256 ? file : { ...file, id }))
+        : value
+    }),
+  )
+
+// The poster replaces its own item's title and preview in place (`bun run ask edit`), checked as postItem checks a new one, so one card carries a progress to its end: an update until the owner presses Dismiss or its poster resolves it, an edit that changes its words after his Done bringing it back to the list unread (reopened), and an ask until it closes, answered, archived, put away with Later or replied to alike, an edit to one he replied to taking the reply off so it waits on him again. Another session's item, a change of kind, a closed item and new words or files on a decision he approved are refused.
 export async function editItem(
   db: Database,
   key: string,
@@ -2019,6 +2030,19 @@ export async function editItem(
     return {
       code: "CONFLICT",
       message: "This item is closed: done, dismissed, settled, resolved or closed by its poster",
+      ok: false,
+    }
+  }
+  if (
+    item.kind === "decision" &&
+    item.status === "approved" &&
+    !isDeepStrictEqual(approvedContent({ ...data, preview }), approvedContent(item))
+  ) {
+    const tag = itemTag(item.ref)
+    return {
+      code: "CONFLICT",
+      // the bare i form, since a shell reads an unquoted # as a comment
+      message: `The owner approved ${tag}, so its words and files stay. Post a new card with \`playground ask new\`, then close this one with \`playground ask ack i${item.ref} --no-link "replaced by <new ref>"\``,
       ok: false,
     }
   }

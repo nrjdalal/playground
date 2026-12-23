@@ -3369,7 +3369,7 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
   })
 
   // pr:merge reads the owner's yes from the card, so the answer keeps what it was given to and an edit since shows, on any Dashboard (PG-3949)
-  test("an Approve keeps its card's words, which the stored card matches until its poster edits it, and any other answer keeps none", async () => {
+  test("an Approve keeps its card's words, which the stored card matches and other words would not, and any other answer keeps none", async () => {
     const ask = (text: string) =>
       decision({ options: [{ label: "Merge #12 as shown" }], text, type: "ask" })
     const posted = await post(ask("one"))
@@ -3384,11 +3384,8 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
     const stored = async () => approvedWords((await store.getItem(db, posted.id))!)
     expect(words).toMatch(/^[0-9a-f]{64}$/)
     expect(await stored()).toBe(words!)
-    expect(await store.editItem(db, posted.id, ask("two"))).toMatchObject({
-      item: { answer: { words }, status: "approved" },
-      ok: true,
-    })
-    expect(await stored()).not.toBe(words!)
+    const stands = (await store.getItem(db, posted.id))!
+    expect(approvedWords({ ...stands, preview: ask("two").preview })).not.toBe(words!)
 
     const denied = await post(ask("one"))
     const no = await store.answerItem(db, denied.id, { action: "deny" }, { actor })
@@ -3625,6 +3622,93 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
         code: "CONFLICT",
         ok: false,
       })
+    })
+  })
+
+  describe("an approved decision takes no new words (#4497)", () => {
+    const file = (n: number, byte: string) => ({
+      id: `3f0e7a52-1c4b-4d2a-9e6f-00000000000${n}.png`,
+      kind: "image",
+      name: "after.png",
+      sha256: byte.repeat(64),
+    })
+    const card = { attachments: [file(1, "a")], text: "one", type: "ask" }
+    const approve = async (preview: object, answer: object = { action: "approve" }) => {
+      const posted = await post(decision(preview))
+      const done = await store.answerItem(db, posted.id, answer as never, { actor })
+      if (!done.ok) throw new Error(done.message)
+      return done.item
+    }
+    const refuses = async (approved: InboxItem, input: object) => {
+      expect(await store.editItem(db, approved.id, input)).toMatchObject({
+        code: "CONFLICT",
+        ok: false,
+      })
+      expect(await store.getItem(db, approved.id)).toEqual(approved)
+    }
+
+    test("new words or a new title are refused, and the card and its answer stay", async () => {
+      const approved = await approve(card)
+      await refuses(approved, decision({ ...card, text: "two" }))
+      await refuses(approved, { ...decision(card), title: "Ship something else?" })
+    })
+
+    test("a picked option is an approval too", async () => {
+      const options = { options: OPTIONS, text: "one", type: "ask" }
+      const approved = await approve(options, { action: "approve", option: 0 })
+      await refuses(approved, decision({ ...options, text: "two" }))
+    })
+
+    test("a changed file under the same name is refused", async () => {
+      const approved = await approve(card)
+      await refuses(approved, decision({ ...card, attachments: [file(2, "b")] }))
+    })
+
+    test("the same words and files, copied again under new ids, still edit", async () => {
+      const approved = await approve(card)
+      expect(
+        await store.editItem(db, approved.id, decision({ ...card, attachments: [file(2, "a")] })),
+      ).toMatchObject({ item: { status: "approved" }, ok: true })
+    })
+
+    test("the refusal names both commands with the card's own number", async () => {
+      const approved = await approve(card)
+      expect(await store.editItem(db, approved.id, decision({ ...card, text: "two" }))).toEqual({
+        code: "CONFLICT",
+        message: `The owner approved #i${approved.ref}, so its words and files stay. Post a new card with \`playground ask new\`, then close this one with \`playground ask ack i${approved.ref} --no-link "replaced by <new ref>"\``,
+        ok: false,
+      })
+    })
+
+    test("an update after the owner's Done, an unanswered or put-off decision and a replied one still take new words", async () => {
+      const progress = {
+        from: "builder",
+        kind: "update",
+        preview: { outcome: "finding", text: "40%" },
+        title: "Round 3",
+      }
+      const update = await post(progress)
+      await store.dismissItems(db, [update.id])
+      expect(
+        await store.editItem(db, update.id, {
+          ...progress,
+          preview: { outcome: "finding", text: "80%" },
+        }),
+      ).toMatchObject({ ok: true, reopened: true })
+      const later = await post(decision(card))
+      await store.scheduleItem(db, later.id, new Date(Date.now() + 3_600_000).toISOString())
+      const open = await post(decision(card))
+      const replied = await post(decision(card))
+      await store.recordReply(db, replied.ref)
+      for (const item of [later, open, replied]) {
+        expect(await store.editItem(db, item.id, decision({ ...card, text: "two" }))).toMatchObject(
+          {
+            item: { preview: { text: "two" }, status: "open" },
+            ok: true,
+          },
+        )
+      }
+      await store.settleItem(db, later.id)
     })
   })
 
