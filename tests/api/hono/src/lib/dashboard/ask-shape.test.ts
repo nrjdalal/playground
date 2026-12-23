@@ -53,7 +53,7 @@ describe("shapeHints", () => {
     expect(
       shapeHints({
         ...ask(short),
-        preview: { options: [{ label: "Port it" }], text: short, type: "ask" },
+        preview: { options: [{ label: "Port it (Recommended)" }], text: short, type: "ask" },
       }),
     ).toEqual([])
     expect(shapeHints(ask(short))).toEqual([])
@@ -62,12 +62,36 @@ describe("shapeHints", () => {
       shapeHints({
         ...ask(short),
         preview: {
-          questions: [{ options: [{ label: "A" }, { label: "B" }], question: "Which?" }],
+          questions: [
+            { options: [{ label: "A" }, { label: "B" }], question: "Which?", recommended: 0 },
+          ],
           text: short,
           type: "ask",
         },
       }),
     ).toEqual([])
+  })
+
+  test("hints at options that name no recommended pick, and stays quiet once one does", () => {
+    const short = "Port the export fix to staging and main."
+    const asked = (extra: object) =>
+      shapeHints({ ...ask(short), preview: { text: short, type: "ask", ...extra } })
+    const rows = (...labels: string[]) => labels.map((label) => ({ label }))
+    const hint = [{ kind: "unrecommended" as const }]
+    expect(asked({ options: rows("Port it", "Hold it") })).toEqual(hint)
+    expect(asked({ options: rows("Port it (Recommended)", "Hold it") })).toEqual([])
+    expect(asked({ deny: "Hold it (Recommended)", options: rows("Port it") })).toEqual([])
+    // an owner's-act card's labels report what the owner did, so none is a pick
+    expect(asked({ options: rows("I turned it off", "I left it on") })).toEqual([])
+    // a preview card's rows are the words pr:merge reads, so they take no mark
+    expect(asked({ options: rows("Merge #12, #13 as shown", "Merge #13 as shown") })).toEqual([])
+    const question = (recommended?: number) => ({
+      options: rows("A", "B"),
+      question: "Which?",
+      recommended,
+    })
+    expect(asked({ questions: [question(0), question()] })).toEqual(hint)
+    expect(asked({ questions: [question(0), question(1)] })).toEqual([])
   })
 
   test("stays quiet on short prose and on every kind but an ask", () => {
@@ -154,7 +178,9 @@ describe("shapeHints: unlinked refs (#1020)", () => {
     })
     expect(unlinked("Landed at d05240d6.")).toEqual({ kind: "unlinked", refs: ["d05240d6"] })
     expect(
-      shapeHints(ask("Port it.\n\n- See #1000.", { options: [{ label: "Port it" }] })),
+      shapeHints(
+        ask("Port it.\n\n- See #1000.", { options: [{ label: "Port it (Recommended)" }] }),
+      ),
     ).toEqual([{ kind: "unlinked", refs: ["#1000"] }])
   })
 

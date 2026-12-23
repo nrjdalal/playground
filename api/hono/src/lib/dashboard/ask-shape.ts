@@ -22,6 +22,7 @@ export type ShapeHint =
   | { kind: "prose" }
   | { kind: "unlabelled" }
   | { kind: "unlinked"; refs: string[] }
+  | { kind: "unrecommended" }
   | { kind: "wide"; longest: number }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -70,7 +71,20 @@ const unlinkedRefs = (text: string): string[] => {
   return [...refs]
 }
 
-// Pure: the hints for an `ask` decision: one when its text runs past PROSE_LIMIT with no list, no code block and no attachments, one when it labels no options, one when a code block other than a diff holds a line past ASK_CODE_COLUMNS, one when a line names a PR, a tracker ID or a commit with no link on it; the wide and unlinked ones alone for a read-only update's text, which renders on the same card; none for any other item, which posts either way.
+// pr:merge matches a preview card's row word for word (packages/scripts/src/pr-merge/preview.ts)
+const PREVIEW_ROW = /^Merge #\d+(?:, #\d+)* as shown$/
+
+// Pure: whether an ask offers options and names no pick among them; an owner's-act card, whose every label starts "I ", and a preview card have none to name.
+const lacksPick = ({ deny, options, questions }: Record<string, unknown>): boolean => {
+  if (Array.isArray(questions))
+    return questions.some((each) => isRecord(each) && each.recommended === undefined)
+  if (!Array.isArray(options)) return false
+  const labels = options.map((each) => (isRecord(each) ? String(each.label) : ""))
+  if (labels.every((label) => label.startsWith("I ") || PREVIEW_ROW.test(label))) return false
+  return ![...labels, String(deny)].some((label) => label.endsWith("(Recommended)"))
+}
+
+// Pure: the hints for an `ask` decision: one when its text runs past PROSE_LIMIT with no list, no code block and no attachments, one when it labels no options, one when its options name no recommended pick, one when a code block other than a diff holds a line past ASK_CODE_COLUMNS, one when a line names a PR, a tracker ID or a commit with no link on it; the wide and unlinked ones alone for a read-only update's text, which renders on the same card; none for any other item, which posts either way.
 export function shapeHints(input: unknown): ShapeHint[] {
   const preview = isRecord(input) ? input.preview : undefined
   if (!isRecord(preview) || typeof preview.text !== "string") return []
@@ -91,6 +105,7 @@ export function shapeHints(input: unknown): ShapeHint[] {
   ) {
     hints.push({ kind: "unlabelled" })
   }
+  if (ask && lacksPick(preview)) hints.push({ kind: "unrecommended" })
   const refs = unlinkedRefs(text)
   if (refs.length > 0) hints.push({ kind: "unlinked", refs })
   const longest = longestCodeLine(text)
@@ -319,7 +334,7 @@ export const ASK_EXAMPLES = {
     from: "builder",
     preview: {
       deny: "Keep it on dev",
-      options: [{ label: "Port the fix to staging, then main" }],
+      options: [{ label: "Port the fix to staging, then main (Recommended)" }],
       text: [
         "```diff",
         "- const limit = 100",
@@ -341,7 +356,7 @@ export const ASK_EXAMPLES = {
     from: "builder",
     preview: {
       deny: "Turn the request down",
-      options: [{ label: "Take the request and run the dry run" }],
+      options: [{ label: "Take the request and run the dry run (Recommended)" }],
       text: [
         "```",
         "web-api",
@@ -393,6 +408,7 @@ export const ASK_EXAMPLES = {
         {
           options: [{ label: "Now" }, { label: "After the next ship" }],
           question: "When should it go out?",
+          recommended: 1,
         },
       ],
       text: "Two calls on the export fix, one for each.",
@@ -425,7 +441,7 @@ export const ASK_EXAMPLES = {
         { group: "Inbox card", label: "after", src: "/Users/you/shots/card-after.png" },
       ],
       deny: "Keep the card as it is",
-      options: [{ label: "Build the row as the after picture shows" }],
+      options: [{ label: "Build the row as the after picture shows (Recommended)" }],
       text: [
         "The Inbox card can show its pictures as one thumbnail row.",
         "",
