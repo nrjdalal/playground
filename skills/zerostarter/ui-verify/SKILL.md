@@ -119,7 +119,7 @@ gh pr comment <n> --body-file body.md \
 
 Keep each comment to about 8 attachments, since a comment with 16 drew an HTTP 502 from GitHub partway and every file after it was dropped. A row's before and after go up in the same comment, so a pair is read back, and fixed, in one place.
 
-In the comment that uploads, write each image as `![alt](<path>)`, in a table cell too, since an `<img>` tag with a local path stays a dead link. The PR body's table then uses `<img width="100%">` with the uploaded address.
+In the comment that uploads, write each image as `![alt](<the attached path>)`, in a table cell too, since gh rewrites that form to the uploaded file and leaves an `<img>` tag with a local path a dead link. The PR body's table then uses `<img width="100%">` with the uploaded address.
 
 Read the posted comment back with `gh api repos/<repo>/issues/comments/<id> --jq .body`: its attachment count equals the number sent, any missing file goes in a follow-up comment, and no image points at a local path.
 
