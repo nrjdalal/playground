@@ -69,9 +69,8 @@ describe.each([
     expect(count(html, `${SCROLLS} [data-bar]`)).toBe(0)
   })
 
-  test("takes the keyboard's focus under its own name, and shows it", () => {
+  test("takes the keyboard's focus under its own name", () => {
     expect(count(html, `${SCROLLS}[tabindex="0"][aria-label="WhatsApp chat"]`)).toBe(1)
-    expect(count(html, `${SCROLLS}[class*="focus-visible:ring"]`)).toBe(1)
   })
 })
 

@@ -86,7 +86,7 @@ function Modes() {
     <div
       ref={ref}
       style={{ marginBottom: covered }}
-      className="grid min-h-0 flex-1 grid-cols-[auto_minmax(0,1fr)_auto] grid-rows-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-4 @md/whatsapp:grid-cols-[clamp(9rem,30cqw,16rem)_minmax(0,1fr)] @md/whatsapp:grid-rows-[auto_auto_minmax(0,1fr)] @md/whatsapp:items-start @md/whatsapp:gap-x-6"
+      className="grid min-h-0 flex-1 grid-cols-[auto_minmax(0,1fr)_auto] grid-rows-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-4 @md/whatsapp:grid-cols-[clamp(9rem,30cqw,16rem)_minmax(0,1fr)] @md/whatsapp:grid-rows-[auto_auto_minmax(0,1fr)] @md/whatsapp:items-start @md/whatsapp:gap-x-6 [@media(height<32rem)]:min-h-96"
     >
       <ToggleGroup
         aria-label="Which chat shows"

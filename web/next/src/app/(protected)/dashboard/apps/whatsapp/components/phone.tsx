@@ -52,10 +52,7 @@ export function Phone({
       ) : null}
       <MessageScrollerProvider autoScroll defaultScrollPosition="end">
         <MessageScroller className="bg-muted/40 flex-1">
-          <MessageScrollerViewport
-            aria-label="WhatsApp chat"
-            className="focus-visible:ring-ring/50 outline-none focus-visible:ring-3 focus-visible:ring-inset"
-          >
+          <MessageScrollerViewport aria-label="WhatsApp chat">
             <MessageScrollerContent className="gap-1.5 p-3">
               {bubbles.length === 0 ? (
                 <p className="text-muted-foreground self-center py-8 text-xs">

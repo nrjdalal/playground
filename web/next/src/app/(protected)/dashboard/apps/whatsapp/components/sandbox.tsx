@@ -57,7 +57,7 @@ export function Sandbox() {
   }
   return (
     <>
-      <p className="text-muted-foreground text-xs">
+      <p className="text-muted-foreground text-xs @max-xs/whatsapp:sr-only">
         Made-up cards. Nothing here reaches your phone, your Inbox or an agent.
       </p>
       <Button

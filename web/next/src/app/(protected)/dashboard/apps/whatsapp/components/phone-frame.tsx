@@ -5,9 +5,9 @@ export function PhoneFrame({ children }: { children: ReactNode }) {
   return (
     <div
       data-slot="phone-frame"
-      className="framed:@container-size col-span-full min-h-0 min-w-0 @md/whatsapp:[grid-area:1/2/-1/3]"
+      className="framed:@container-size col-span-full min-h-0 min-w-0 self-stretch @md/whatsapp:[grid-area:1/2/-1/3]"
     >
-      <div className="framed:aspect-[420/812] framed:h-[min(812px,100cqh,100cqw*812/420)] framed:p-2.5 relative mx-auto h-full">
+      <div className="framed:aspect-[420/812] framed:h-[min(812px,100cqh,100cqw*812/420)] framed:p-2.5 relative mx-auto h-full min-w-0">
         <span
           aria-hidden="true"
           data-part="edge"
@@ -18,13 +18,13 @@ export function PhoneFrame({ children }: { children: ReactNode }) {
           data-part="body"
           className="bg-muted framed:block absolute inset-0 hidden rounded-[2.75rem] border"
         />
-        <div className="bg-background framed:rounded-[2.125rem] relative flex h-full flex-col overflow-hidden rounded-xl border">
+        <div className="bg-background framed:rounded-[2.125rem] @container relative flex h-full flex-col overflow-hidden rounded-xl border">
           <span
             aria-hidden="true"
             data-part="island"
             className="bg-card framed:flex hidden h-7 shrink-0 items-end justify-center"
           >
-            <span className="bg-foreground h-4.5 w-20 rounded-full" />
+            <span className="bg-foreground dark:bg-background h-4.5 w-20 rounded-full" />
           </span>
           {children}
         </div>
