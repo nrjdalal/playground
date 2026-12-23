@@ -7295,7 +7295,7 @@ async function loadList(guard, path, valid, empty, environment = process.env) {
 
 // scripts/hooks/no-playground-leak.ts
 import { AsyncLocalStorage as AsyncLocalStorage3 } from "async_hooks";
-import { basename as basename2, isAbsolute as isAbsolute3, join as join6 } from "path";
+import { basename as basename2, join as join6 } from "path";
 
 // scripts/hooks/github.ts
 function repoOf(text) {
@@ -11752,10 +11752,6 @@ var TIED = new Set([
   "psvar",
   "watch"
 ]);
-function holdable(key, named, counts) {
-  return counts.get(key) === 1 && named.plain.has(key) && !SHELL_SETS.has(key) && !SHELL_SETS_PREFIX.test(key) && !TIED.has(key);
-}
-var NONE2 = { has: () => false };
 var NUMERIC = new Set(["float", "integer"]);
 var TYPESETS = new Set(["declare", "export", "local", "readonly", "typeset"]);
 var TESTS = new Set(["[", "[[", "test"]);
@@ -11832,106 +11828,6 @@ function setterCounts(named, commands, parses) {
   }
   return counts;
 }
-var CHECKED = /^\[ -n "\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})" \]$/;
-var checkedKey = (cmd, next) => {
-  if (next?.follows !== "||" || next.detached || !/^exit \d+$/.test(written(next)))
-    return;
-  const key = CHECKED.exec(written(cmd));
-  return key?.[1] ?? key?.[2];
-};
-var EXPORTS_READ = /^export ([A-Za-z_]\w*)="?\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})"?$/;
-var written = (cmd) => cmd.words.map((w) => w.source ?? "").join(" ");
-function steadyNames(named, commands, past = false) {
-  const parses = commands.map((cmd) => parse3(cmd));
-  const counts = setterCounts(named, commands, parses);
-  if (!counts)
-    return () => NONE2;
-  const set = new Map;
-  const pasts = new Map;
-  const checks = new Map;
-  let moves = false;
-  const exports = new Map;
-  const where = new Map;
-  const open = [];
-  const loops = new Map;
-  let chain = 0;
-  let depth = 0;
-  for (const [at, cmd] of commands.entries()) {
-    if (cmd.follows !== "&&")
-      chain++;
-    where.set(cmd, { at, chain });
-    const top = depth === 0 && cmd.scope === 0;
-    for (let k = 0;k < cmd.words.length; k++) {
-      const { quoted, value } = cmd.words[k];
-      if (quoted)
-        break;
-      if (value === "function")
-        k++;
-      else if (OPENS2.has(value))
-        depth++;
-      else if (CLOSES2.has(value))
-        depth--;
-      else if (!LEADS.has(value))
-        break;
-    }
-    if (depth < 0)
-      return () => NONE2;
-    while (open.length > 0 && depth < open.at(-1).depth)
-      open.pop();
-    if (open.length > 0)
-      loops.set(cmd, new Map(open.map((o) => [o.key, o.values])));
-    const head = forList(cmd, named);
-    if (head)
-      open.push({ depth, ...head });
-    const always = !cmd.follows || cmd.follows === ";" || cmd.follows === "&";
-    const moved = moves && cmd.follows === "&&";
-    const isMove = top && !cmd.detached && ["cd", "pushd"].includes(parses[at].name);
-    moves = (always || moved) && (isMove || moved && parses[at].name === "");
-    if (!top || cmd.detached || !always && cmd.follows !== "&&")
-      continue;
-    const key = checkedKey(cmd, commands[at + 1]);
-    if (key !== undefined && set.has(key))
-      checks.set(key, at + 1);
-    const [, given, plain, braced] = always && EXPORTS_READ.exec(written(cmd)) || [];
-    if (given && (checks.get(plain ?? braced) ?? at) < at && holdable(given, named, named.counts))
-      checks.set(given, at);
-    if (bareExport(parses[at])) {
-      for (const w of parses[at].args) {
-        const key = w.value.slice(0, w.value.indexOf("="));
-        if (holdable(key, named, counts))
-          exports.set(key, always ? { at } : { at, chain });
-      }
-      continue;
-    }
-    const [first] = cmd.words;
-    if (!first || !ASSIGN.test(first.value) || parses[at].name !== "")
-      continue;
-    if (/^[A-Za-z_]\w*\+?=\(/.test(first.value))
-      continue;
-    for (const key of parses[at].local.keys())
-      if (holdable(key, named, counts))
-        set.set(key, always ? { at } : { at, chain });
-    const literal = first.source?.slice(first.source.indexOf("=") + 1) ?? "";
-    if (past && moved && cmd.words.length === 1 && LITERAL.test(literal) && /^["']?\//.test(literal)) {
-      for (const key of parses[at].local.keys())
-        if (holdable(key, named, counts))
-          pasts.set(key, at);
-    }
-  }
-  return (cmd) => {
-    const here = where.get(cmd);
-    if (!here)
-      return NONE2;
-    const before = (from) => !!from && from.at < here.at && (from.chain === undefined || from.chain === here.chain);
-    return {
-      checked: (key) => (checks.get(key) ?? here.at) < here.at,
-      exported: (key) => before(exports.get(key)),
-      has: (key) => before(set.get(key)),
-      loop: (key) => loops.get(cmd)?.get(key),
-      past: (key) => (pasts.get(key) ?? here.at) < here.at
-    };
-  };
-}
 function startingVariables(command, environment, known) {
   const commands = lex(command, known).commands;
   const counts = setterCounts(namings2(command), commands, commands.map((cmd) => parse3(cmd)));
@@ -11949,45 +11845,7 @@ function startingVariables(command, environment, known) {
   }
   return starting;
 }
-var LITERAL = /^(?:[\w./:@%+,-]|'[^'\s]*'|"[^"$`\\\s]*")+$/;
 var bareExport = ({ args, name }) => name === "export" && args.length > 0 && args.every((w) => !w.quoted && ASSIGN.test(w.value) && PLAIN_NAME.test(w.value.slice(0, w.value.indexOf("="))));
-function forList(cmd, named) {
-  const at = cmd.words.findIndex((w) => w.quoted || !(LEADS.has(w.value) || w.value === "{"));
-  if (at === -1 || cmd.words[at].quoted || cmd.words[at].value !== "for")
-    return;
-  const [key, word, ...values] = cmd.words.slice(at + 1);
-  if (!key || key.quoted || !PLAIN_NAME.test(key.value) || named.counts.get(key.value) !== 1)
-    return;
-  if (!word || word.quoted || word.value !== "in" || values.length === 0)
-    return;
-  if (values.some((w) => marked(w.value) || /[*?[\]{}]/.test(w.value)))
-    return;
-  return { key: key.value, values: values.map((w) => w.value) };
-}
-function heldWord(word, env, steady) {
-  return word.raw && marked(word.value) ? relexed(word.raw, heldVars(env, steady, word.raw)) : undefined;
-}
-function relexed(raw, known) {
-  const words = lex(raw, known).commands.at(-1)?.words ?? [];
-  return words.length === 1 && !marked(words[0].value) ? words[0] : undefined;
-}
-function heldVars(env, steady, raw) {
-  const alone = raw?.match(/^"\$\{?([A-Za-z_]\w*)\}?"$/)?.[1];
-  const known = { ...env.known };
-  for (const [key, text] of env.vars) {
-    const held = steady.has(key) || key === alone && !!steady.past?.(key) && env.process[key] === undefined;
-    if (key === "TMPDIR" || !held)
-      continue;
-    if (!text.unknown && !marked(text.value))
-      known[key] = tildeHome(text.value, "quoted" in text && text.quoted === true);
-    else if ("raw" in text && typeof text.raw === "string") {
-      const again = relexed(text.raw, known)?.value;
-      if (again?.startsWith(`${key}=`))
-        known[key] = tildeHome(again.slice(key.length + 1));
-    }
-  }
-  return known;
-}
 
 // scripts/hooks/no-playground-leak.ts
 var withPlace = (text, name, fix) => ({
@@ -12270,7 +12128,7 @@ async function judge(what, target, texts, env, extras = []) {
     if (!hit)
       return;
     const group = /^gh (pr|issue) /.exec(what)?.[1];
-    const ways = group && extras.some((t) => /^\d+$/.test(t.value)) ? `Pass its full URL (https://github.com/<owner>/<repo>/${group === "pr" ? "pull" : "issues"}/<n>) or -R <owner>/<repo>, so the hook can read which repository it is` : "Name where it goes by its literal value in a call of its own (gh -R <owner>/<repo>, the pull request number or URL, git -C /abs/checkout, the URL itself, or a REST endpoint naming the repository in place of a GraphQL node id)";
+    const ways = group && extras.some((t) => /^\d+$/.test(t.value)) ? `Pass its full URL (https://github.com/<owner>/<repo>/${group === "pr" ? "pull" : "issues"}/<n>) or -R <owner>/<repo>, so the hook can read which repository it is` : "Name where it goes by its literal value in a call of its own (gh -R <owner>/<repo>, the pull request number or URL, git -C /abs/checkout, the URL itself, or a REST endpoint naming the repository in place of a GraphQL node id), or run a cd in a call of its own and the write in the next";
     return refuse2(what, target, `the hook cannot tell whether it writes to ${state().policy.place}, and its text holds ${holds}`, `${ways}, or ${lower(fix ?? "")} ${NOT_RUN}`);
   }
   if (hit)
@@ -12290,20 +12148,6 @@ function decide(candidates) {
   return { label: "", where: "other" };
 }
 var XARGS_INPUT = { quoted: false, unknown: "xargs's input", value: UNKNOWN };
-function folders(env) {
-  if (env.cwd)
-    return [env];
-  const named = places(env);
-  const unnamed = env.cwdUnread || env.cwdAnywhere;
-  return unnamed ? [...named, { ...env, cwd: undefined, cwdSure: undefined }] : named;
-}
-async function inFolders(cmd, env, judged) {
-  for (const here of untouched(cmd, env) ? folders(env) : [env]) {
-    const verdict = await judged(here);
-    if (verdict)
-      return verdict;
-  }
-}
 var leak = async (cmd, parsed, env) => {
   const { first, name, xargs } = parsed;
   if (state().policy.anyWrite)
@@ -12320,15 +12164,15 @@ var leak = async (cmd, parsed, env) => {
   const head = args[0]?.value ?? "";
   const group = GH_GROUPS.has(head) || state().policy.anyWrite && (head === "alias" || head === "repo");
   if (name === "gh" || first?.unknown && group) {
-    const verdict = await inFolders(cmd, env, (here) => gh(args, cmd, here, parsed.local, xargs));
+    const verdict = await gh(args, cmd, env, parsed.local, xargs);
     if (verdict || name === "gh" || !state().policy.anyWrite)
       return verdict;
   }
   const pusher = state().policy.anyWrite && (head === "send-pack" || head === "subtree");
   if (name === "git" || first?.unknown && (head === "commit" || head === "push" || pusher))
-    return state().policy.git ? inFolders(cmd, env, (here) => git(args, cmd, here, parsed.local)) : undefined;
+    return state().policy.git ? git(args, cmd, env, parsed.local) : undefined;
   if (name === "curl")
-    return inFolders(cmd, env, (here) => curl(args, cmd, here, xargs));
+    return curl(args, cmd, env, xargs);
   if (PRINTERS.has(name))
     return;
   const at = args.findIndex((a) => INNER.has(program(a.value)));
@@ -12414,7 +12258,7 @@ async function gh(args, cmd, env, local, xargs) {
     } else if (found.texts.includes(name))
       texts.push(withPlace(value, place));
     else if (found.files.includes(name)) {
-      const file = value.value === "-" && !value.unknown ? await stdinOf(cmd, env) : await heldPath(value, cmd, env);
+      const file = value.value === "-" && !value.unknown ? await stdinOf(cmd, env) : await readPath(value, env);
       texts.push(withPlace(file, place));
     } else if (name === "-R" || name === "--repo")
       repos.push(value);
@@ -12509,38 +12353,6 @@ function prCreate(rest, flags, env) {
     texts.push(...base && !base.includes(UNKNOWN) ? commitTexts(env.cwd, [`origin/${base}..HEAD`], "the commits --fill reads", ", which --fill reads") : [unknown2("the base --fill reads from")]);
   }
   return texts;
-}
-var KEEPS_FILES = new Set([":", "cat", "cd", "echo", "printf", "true"]);
-function untouched(cmd, env, path) {
-  const { line } = state();
-  const own = cmd.bareOf ?? cmd;
-  const at = line?.commands.indexOf(own) ?? -1;
-  const first = own.words.find((w) => !ASSIGN.test(w.value))?.value;
-  if (!line || at < 0 || !["curl", "gh", "git"].includes(first ?? ""))
-    return false;
-  return line.commands.slice(0, at).every((c) => keeps(c, env, line.steadyAt(c), path));
-}
-function keeps(cmd, env, steady, path) {
-  const words = cmd.words.map((w) => w.value);
-  if (cmd.cdRedefined || cmd.words.some((w) => marked(w.value) && !heldWord(w, env, steady)))
-    return false;
-  if (!words.every((w) => ASSIGN.test(w))) {
-    if (!KEEPS_FILES.has(words[0] ?? "") || words[0] === "printf" && words[1] === "-v")
-      return false;
-  }
-  return cmd.redirects.every(({ op, target }) => {
-    if (!op.includes(">"))
-      return true;
-    if (!target || marked(target.value))
-      return false;
-    return path === undefined || target.value === path || /^(?:\/dev\/null|\d+|-)$/.test(target.value);
-  });
-}
-function heldPath(word, cmd, env) {
-  const { line } = state();
-  const held = line && heldWord(word, env, line.steadyAt(cmd.bareOf ?? cmd));
-  const read = held && isAbsolute3(held.value) && untouched(cmd, env, held.value);
-  return readPath(read ? held : word, env);
 }
 var branch = (dir) => gitText(dir, ["branch", "--show-current"], "the current branch");
 var TEXT_FIELD = /body|branch|comment|description|head|message|name|notes|query|ref|subject|text|title/i;
@@ -12923,7 +12735,7 @@ async function git(args, cmd, env, local = new Map, depth = 0) {
     if (name === "-m" || name === "--message")
       texts.push(value);
     else if (name === "-F" || name === "--file") {
-      texts.push(value.value === "-" && !value.unknown ? await stdinOf(cmd, here) : await heldPath(value, cmd, here));
+      texts.push(value.value === "-" && !value.unknown ? await stdinOf(cmd, here) : await readPath(value, here));
     } else if (["-C", "-c", "--reedit-message", "--reuse-message"].includes(name)) {
       texts.push(value.unknown || value.reads?.length ? unknown2("the message of a commit the hook cannot name") : gitText(dir, ["log", "-1", "--format=%B", value.value], `the message of ${value.value}`));
     } else
@@ -13281,16 +13093,12 @@ async function inspect(raw, environment) {
     const own = knownVariables(command, environment, directory);
     const env = {
       cwd: directory,
-      cwdSure: directory,
       files: new Map,
       known: { ...own, ...startingVariables(command, environment, own) },
       process: environment,
       vars: new Map
     };
-    const lexed = lex(command, env.known);
-    const steadyAt = steadyNames(namings2(command), lexed.commands);
-    state().line = { commands: lexed.commands, steadyAt };
-    return run2(lexed, env, leak);
+    return run2(lex(command, env.known), env, leak);
   }
   if (typeof tool === "string")
     return mcp(tool, input);

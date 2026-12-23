@@ -2,7 +2,7 @@
 import "../../packages/env/src/aliases"
 import { AsyncLocalStorage } from "node:async_hooks"
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
-import { basename, isAbsolute, join } from "node:path"
+import { basename, join } from "node:path"
 
 import { dataDir, dataDirOf } from "../../packages/env/src/data-dir"
 import {
@@ -43,7 +43,6 @@ import {
   parseFlags,
   pastDeadline,
   pathOf,
-  places,
   PRINTERS,
   program,
   readPath,
@@ -59,9 +58,8 @@ import {
   type Visit,
   type Word,
   type Xargs,
-  ASSIGN,
 } from "./shell"
-import { heldWord, namings, startingVariables, type Steady, steadyNames } from "./steady"
+import { startingVariables } from "./steady"
 
 type Environment = Record<string, string | undefined>
 // Where a write lands: on a surface the guard guards, off it, or somewhere the hook cannot tell; `byText` marks one only the network or the run could place (a GraphQL node id, a URL the run computes), which anyWrite judges by its text alone.
@@ -461,8 +459,6 @@ const leakPolicy = (orgs: Set<string>, term = /(?!)/): Policy => ({
 type Call = {
   changed: boolean
   cleared: Cleared
-  // the Bash call's commands as lexed, and the variables each one holds
-  line?: { commands: Command[]; steadyAt: (cmd: Command) => Steady }
   moved: boolean
   movedBefore: boolean
   policy: Policy
@@ -521,7 +517,7 @@ async function judge(
     const ways =
       group && extras.some((t) => /^\d+$/.test(t.value))
         ? `Pass its full URL (https://github.com/<owner>/<repo>/${group === "pr" ? "pull" : "issues"}/<n>) or -R <owner>/<repo>, so the hook can read which repository it is`
-        : "Name where it goes by its literal value in a call of its own (gh -R <owner>/<repo>, the pull request number or URL, git -C /abs/checkout, the URL itself, or a REST endpoint naming the repository in place of a GraphQL node id)"
+        : "Name where it goes by its literal value in a call of its own (gh -R <owner>/<repo>, the pull request number or URL, git -C /abs/checkout, the URL itself, or a REST endpoint naming the repository in place of a GraphQL node id), or run a cd in a call of its own and the write in the next"
     return refuse(
       what,
       target,
@@ -554,26 +550,6 @@ function decide(candidates: (Repo | undefined)[]): Target {
 // Under anyWrite, the arguments an xargs with no replace string appends from its input, which the hook cannot read.
 const XARGS_INPUT: Word = { quoted: false, unknown: "xargs's input", value: UNKNOWN }
 
-// Where the reader names no one folder, a command is judged in each folder it may run in, and in none named too when one of them cannot be named
-function folders(env: Env): Env[] {
-  if (env.cwd) return [env]
-  const named = places(env)
-  const unnamed = env.cwdUnread || env.cwdAnywhere
-  return unnamed ? [...named, { ...env, cwd: undefined, cwdSure: undefined }] : named
-}
-
-async function inFolders(
-  cmd: Command,
-  env: Env,
-  judged: (here: Env) => Promise<string | undefined>,
-) {
-  // a folder's copy of a file an earlier command may change says nothing about what is posted
-  for (const here of untouched(cmd, env) ? folders(env) : [env]) {
-    const verdict = await judged(here)
-    if (verdict) return verdict
-  }
-}
-
 const leak: Visit = async (cmd, parsed, env) => {
   const { first, name, xargs } = parsed
   if (state().policy.anyWrite) pastDeadline()
@@ -589,16 +565,14 @@ const leak: Visit = async (cmd, parsed, env) => {
   const group =
     GH_GROUPS.has(head) || (state().policy.anyWrite && (head === "alias" || head === "repo"))
   if (name === "gh" || (first?.unknown && group)) {
-    const verdict = await inFolders(cmd, env, (here) => gh(args, cmd, here, parsed.local, xargs))
+    const verdict = await gh(args, cmd, env, parsed.local, xargs)
     // Under anyWrite, an unknown program whose words read as no gh write may still run one after them.
     if (verdict || name === "gh" || !state().policy.anyWrite) return verdict
   }
   const pusher = state().policy.anyWrite && (head === "send-pack" || head === "subtree")
   if (name === "git" || (first?.unknown && (head === "commit" || head === "push" || pusher)))
-    return state().policy.git
-      ? inFolders(cmd, env, (here) => git(args, cmd, here, parsed.local))
-      : undefined
-  if (name === "curl") return inFolders(cmd, env, (here) => curl(args, cmd, here, xargs))
+    return state().policy.git ? git(args, cmd, env, parsed.local) : undefined
+  if (name === "curl") return curl(args, cmd, env, xargs)
   if (PRINTERS.has(name)) return
   // A wrapper the reader does not know (`vault run -- gh ...`, `uv run git ...`) runs the command after it.
   const at = args.findIndex((a) => INNER.has(program(a.value)))
@@ -690,9 +664,7 @@ async function gh(
     } else if (found.texts.includes(name)) texts.push(withPlace(value, place))
     else if (found.files.includes(name)) {
       const file =
-        value.value === "-" && !value.unknown
-          ? await stdinOf(cmd, env)
-          : await heldPath(value, cmd, env)
+        value.value === "-" && !value.unknown ? await stdinOf(cmd, env) : await readPath(value, env)
       texts.push(withPlace(file, place))
     } else if (name === "-R" || name === "--repo") repos.push(value)
   }
@@ -842,44 +814,6 @@ function prCreate(rest: Word[], flags: Flag[], env: Env): Placed[] {
     )
   }
   return texts
-}
-
-// The commands that change no file but one they redirect into
-const KEEPS_FILES = new Set([":", "cat", "cd", "echo", "printf", "true"])
-
-// Whether no command of the call before a write can have changed a file it posts: each one only redirects, into `path` alone when given, and the write is the first word of its command, so no loop's or condition's own run of it
-function untouched(cmd: Command, env: Env, path?: string): boolean {
-  const { line } = state()
-  const own = cmd.bareOf ?? cmd
-  const at = line?.commands.indexOf(own) ?? -1
-  const first = own.words.find((w) => !ASSIGN.test(w.value))?.value
-  if (!line || at < 0 || !["curl", "gh", "git"].includes(first ?? "")) return false
-  return line.commands.slice(0, at).every((c) => keeps(c, env, line.steadyAt(c), path))
-}
-
-function keeps(cmd: Command, env: Env, steady: Steady, path?: string): boolean {
-  const words = cmd.words.map((w) => w.value)
-  if (cmd.cdRedefined || cmd.words.some((w) => marked(w.value) && !heldWord(w, env, steady)))
-    return false
-  if (!words.every((w) => ASSIGN.test(w))) {
-    if (!KEEPS_FILES.has(words[0] ?? "") || (words[0] === "printf" && words[1] === "-v"))
-      return false
-  }
-  return cmd.redirects.every(({ op, target }) => {
-    if (!op.includes(">")) return true
-    if (!target || marked(target.value)) return false
-    return (
-      path === undefined || target.value === path || /^(?:\/dev\/null|\d+|-)$/.test(target.value)
-    )
-  })
-}
-
-// A file a flag names, read through a variable the line sets to a literal only when no earlier command of the call can have changed that file, else as written, which refuses
-function heldPath(word: Word, cmd: Command, env: Env) {
-  const { line } = state()
-  const held = line && heldWord(word, env, line.steadyAt(cmd.bareOf ?? cmd))
-  const read = held && isAbsolute(held.value) && untouched(cmd, env, held.value)
-  return readPath(read ? held : word, env)
 }
 
 const branch = (dir: string | undefined): Text =>
@@ -1349,7 +1283,7 @@ async function git(
       texts.push(
         value.value === "-" && !value.unknown
           ? await stdinOf(cmd, here)
-          : await heldPath(value, cmd, here),
+          : await readPath(value, here),
       )
     } else if (["-C", "-c", "--reedit-message", "--reuse-message"].includes(name)) {
       texts.push(
@@ -1931,17 +1865,13 @@ async function inspect(raw: string, environment: Environment): Promise<string | 
     const own = knownVariables(command, environment, directory)
     const env: Env = {
       cwd: directory,
-      cwdSure: directory,
       files: new Map(),
       // a variable of the session's starting environment is read as its value, so `git -C "$PLAYGROUND_REPO" push` is placed by the clone it names
       known: { ...own, ...startingVariables(command, environment, own) },
       process: environment,
       vars: new Map(),
     }
-    const lexed = lex(command, env.known)
-    const steadyAt = steadyNames(namings(command), lexed.commands)
-    state().line = { commands: lexed.commands, steadyAt }
-    return run(lexed, env, leak)
+    return run(lex(command, env.known), env, leak)
   }
   if (typeof tool === "string") return mcp(tool, input)
 }

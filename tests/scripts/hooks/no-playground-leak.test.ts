@@ -24,8 +24,8 @@ let scratch = ""
 let config = ""
 // The hook's lists: its terms as the repo holds them, and made-up cleared conversations.
 let lists = ""
-// Checkouts: Acme's (`lw`), one whose unpushed commit names a session (`leaky`), one on a branch named for one (`named`), one on an ordinary probe branch (`infra`), one with a tag whose message names OLD.dispatcher (`tagged`), OLD.dispatcher's own (`made`), and a second of that repository (`own`).
-const dirs = { infra: "", leaky: "", lw: "", made: "", named: "", own: "", tagged: "" }
+// Checkouts: Acme's (`lw`), one whose unpushed commit names a session (`leaky`), one on a branch named for one (`named`), one on an ordinary probe branch (`infra`), one with a tag whose message names OLD.dispatcher (`tagged`), and OLD.dispatcher's own (`made`).
+const dirs = { infra: "", leaky: "", lw: "", made: "", named: "", tagged: "" }
 
 function git(dir: string, ...args: string[]): void {
   const proc = Bun.spawnSync(
@@ -65,7 +65,6 @@ beforeAll(async () => {
     "https://github.com/acme/archive.git",
     `${OLD.dispatcher}: init`,
   )
-  dirs.own = await checkout("own", "https://github.com/acme/archive.git", "Fix")
   config = join(scratch, "config")
   await Bun.write(
     join(config, "playground", "roster.json"),
@@ -1241,40 +1240,6 @@ describe("a write it cannot place", () => {
     expect(
       await bash(lost(`GH_REPO=acme-blue/app gh pr comment 5 -F "$S/x"`), dirs.made),
     ).toContain("cannot read its text")
-  })
-
-  // a cd in a pipeline or in the background leaves the shell in one of two folders, both named
-  test.each([
-    [
-      "gh after a background cd",
-      (to: string) => `cd ${to} & gh pr comment 5 --body ${OLD.dispatcher}`,
-    ],
-    [
-      "gh after a piped cd",
-      (to: string) => `cd ${to} | cat; gh pr comment 5 --body ${OLD.dispatcher}`,
-    ],
-    [
-      "a commit after a piped cd",
-      (to: string) => `cd ${to} | cat; git commit -m ${OLD.dispatcher}`,
-    ],
-  ])("%s runs when no folder it may be in is an org's, else refuses", async (_, command) => {
-    expect(await bash(command(dirs.own!), dirs.made)).toBeUndefined()
-    expect(await bash(command(dirs.made!), dirs.lw)).toContain("its text holds")
-  })
-
-  test("an earlier command that may change a file keeps the refusal, whichever folder it runs in", async () => {
-    const post = `gh pr comment 5 -F clean.md`
-    expect(await bash(`cd ${dirs.own} | cat; ${post}`, dirs.made)).toBeUndefined()
-    for (const earlier of ["sed -i s/a/b/ clean.md", "python3 edit.py"])
-      expect(await bash(`cd ${dirs.own} | cat; ${earlier}; ${post}`, dirs.made)).toContain(
-        "cannot tell which repository it writes to",
-      )
-  })
-
-  test("a folder it cannot name among the candidates keeps the refusal (popd)", async () => {
-    expect(await bash(`cd ${dirs.own}; popd; gh pr comment 5 --body ok`, dirs.made)).toContain(
-      "cannot tell which repository it writes to",
-    )
   })
 
   test("passes when its text holds none, readable or not", async () => {
