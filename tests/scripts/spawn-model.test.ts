@@ -4,7 +4,17 @@ import { join } from "node:path"
 
 import { restartArgv, resumeFlags } from "../../api/hono/src/lib/dashboard/restart"
 import { PRIORITY_MOVE, resumeCommand } from "../../packages/scripts/src/ops-session-resume/move"
-import { execLine, launchAfterRm, lw, placing, RAN_ID, root, scratch, spawn } from "./spawn-fake"
+import {
+  execLine,
+  launchAfterRm,
+  launchOf,
+  lw,
+  placing,
+  RAN_ID,
+  root,
+  scratch,
+  spawn,
+} from "./spawn-fake"
 
 // Every case starts spawn.sh once, so its limit is the sum of what one start may take: spawn.sh's own timeouts, 120 s on herdr's screen, 13 s on vm_stat and 10 s on top, and 20 s for the rest, 19.9 s being one whole start on the loaded runner box.
 setDefaultTimeout(163_000)
@@ -12,7 +22,7 @@ setDefaultTimeout(163_000)
 describe("--model picks the Claude model a session runs on", () => {
   const command = launchAfterRm
   const MODELS =
-    "claude-opus-5-6, claude-opus-5-5, claude-fable-5-2, claude-fable-5-1, claude-sonnet-5-5 or claude-haiku-5-5"
+    "claude-opus-5-6, claude-opus-5-5, claude-fable-5-2, claude-fable-5-1, claude-sonnet-5-6, claude-sonnet-5-5 or claude-haiku-5-5"
   const claudePin = { name: "worker-brave-otter", backend: "claude" }
 
   test.each([
@@ -174,7 +184,7 @@ describe("--model picks the Claude model a session runs on", () => {
     expect(placing(r)).toEqual([])
   })
 
-  test("the usage header names --model and its six ids", async () => {
+  test("the usage header names --model and its seven ids", async () => {
     const r = await spawn([], [])
     expect(r.code).toBe(2)
     expect(r.err).toContain("--model <id>")
@@ -182,6 +192,7 @@ describe("--model picks the Claude model a session runs on", () => {
     expect(r.err).toContain("claude-opus-5-6")
     expect(r.err).toContain("claude-fable-5-2")
     expect(r.err).toContain("claude-fable-5-1")
+    expect(r.err).toContain("claude-sonnet-5-6")
     expect(r.err).toContain("claude-sonnet-5-5")
     expect(r.err).toContain("claude-haiku-5-5")
   })
@@ -288,6 +299,14 @@ describe("--model picks the Claude model a session runs on", () => {
     )
     expect(r.code, r.err).toBe(0)
     expect(command(r)).toContain(" --model claude-opus-6 --effort high ")
+  })
+
+  test("a Claude start names models.claude's first Sonnet for its helpers, none when it lists none", async () => {
+    const listed = await spawn(["worker", "worker-brave-otter", "b.md"], [])
+    expect(launchOf(listed)).toContain("export ANTHROPIC_DEFAULT_SONNET_MODEL=claude-sonnet-5-6\n")
+    const unlisted = await spawn(["worker", "worker-brave-otter", "b.md"], [], added)
+    expect(unlisted.code, unlisted.err).toBe(0)
+    expect(launchOf(unlisted)).not.toContain("ANTHROPIC_DEFAULT_SONNET_MODEL")
   })
 
   test("models.default names the model a start that gives none runs on", async () => {
@@ -403,9 +422,9 @@ describe("a worker brief's Class: line picks its model and effort", () => {
 
   test.each([
     { line: "Class: opus", model: "claude-opus-5-6", effort: "high" },
-    { line: "Class: sonnet", model: "claude-sonnet-5-5", effort: "medium" },
+    { line: "Class: sonnet", model: "claude-sonnet-5-6", effort: "medium" },
     { line: "Class: haiku", model: "claude-haiku-5-5", effort: "medium" },
-    { line: "Class: sonnet high", model: "claude-sonnet-5-5", effort: "high" },
+    { line: "Class: sonnet high", model: "claude-sonnet-5-6", effort: "high" },
     { line: "Class: local", model: "local", effort: "high" },
   ])("$line launches on $model at $effort", async ({ line, model, effort }) => {
     const r = await spawn([...start], [], { BRIEF_CLASS: line })
@@ -416,7 +435,7 @@ describe("a worker brief's Class: line picks its model and effort", () => {
 
   test.each([
     { args: ["--model", "claude-opus-5-5"], launches: "claude-opus-5-5 --effort medium" },
-    { args: ["--effort", "low"], launches: "claude-sonnet-5-5 --effort low" },
+    { args: ["--effort", "low"], launches: "claude-sonnet-5-6 --effort low" },
   ])("$args wins over Class: sonnet", async ({ args, launches }) => {
     const r = await spawn([...start, ...args], [], { BRIEF_CLASS: "Class: sonnet" })
     expect(r.code).toBe(0)
@@ -441,7 +460,7 @@ describe("a worker brief's Class: line picks its model and effort", () => {
 
   test("the resume record keeps the class's model and effort, so a restore runs on them", async () => {
     const r = await spawn([...start], [], { BRIEF_CLASS: "Class: sonnet" })
-    expect(record(r.home)).toContain("--model claude-sonnet-5-5 --effort medium")
+    expect(record(r.home)).toContain("--model claude-sonnet-5-6 --effort medium")
   })
 
   test("Class: sonnet takes the claude-sonnet model models.claude lists, not an id typed into spawn.sh", async () => {

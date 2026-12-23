@@ -264,6 +264,7 @@ Like the ticket guard, a hook that cannot start refuses the call, and one that t
   A lead picks any other session's model and effort by brief-rush's model rule, through a worker brief's `Class:` line, or spawn.sh's `--model` and `--effort` at a start or a resume, and the owner's word in the **override** shape outranks both.
 - Every session runs on `models.default` (Opus) unless it was started on GLM, on the local model, as a worker of a `Class: sonnet` or `haiku` brief, or with spawn.sh's `--model` naming another of `models.claude`, and every subagent it starts for work runs on Sonnet unless its call names a model,
   from the factory settings' `CLAUDE_CODE_SUBAGENT_MODEL=sonnet` (the owner approved #i492, 17 Oct; on GLM the alias maps to GLM), so a brief or subagent call that needs Opus names `model: opus`.
+  A Claude start or resume sets `ANTHROPIC_DEFAULT_SONNET_MODEL` to the first `claude-sonnet-` id in `models.claude`, so the alias reads as that model.
   The owner picks another model for a dispatcher, the Assistant or the hosted session in the menu left of Send in its Dashboard composer.
 - A suggestion, from anyone, is tested before a session acts on it or repeats it, and a decision that claims no change for this machine or the owner's setup cites the command and output that measured it.
 - No worker is spawned while the System panel reads No room, and the panel's idle line stays empty: no worker's dev stack idles 15 minutes.
