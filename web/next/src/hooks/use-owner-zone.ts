@@ -10,12 +10,12 @@ const readOwnerZone = async (): Promise<string> => {
   return String(data.value)
 }
 
-// The owner's zone, the clock.ownerZone setting, which every time shown to the owner reads in; undefined until read, and UTC, the setting's default, when the read is refused (no extensions login yet, as on a fixture stack).
+// The owner's zone, the clock.ownerZone setting, which every time shown to the owner reads in; undefined until read, and UTC, the setting's default, when a read fails with none held (no extensions login yet, as on a fixture stack).
 export function useOwnerZone(): string | undefined {
   const { data, isError } = useQuery({
     queryKey: ["setting", "clock.ownerZone"],
     queryFn: readOwnerZone,
     retry: false,
   })
-  return isError ? "UTC" : data
+  return data ?? (isError ? "UTC" : undefined)
 }
