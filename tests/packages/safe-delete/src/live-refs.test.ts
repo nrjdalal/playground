@@ -78,7 +78,11 @@ describe("a hook call's live reads share one budget", () => {
 
   test("a HEAD read after the call's shared time is used up returns null and asks no remote", () => {
     writeFileSync(log, "")
-    const heads = withLiveBudget(() => [liveDefault(repo, "h1"), liveDefault(repo, "live")], 1_500)
+    // the call's own budget stays unspent, so only the HEAD reads' shared time can stop the second
+    const heads = withLiveBudget(() => [
+      liveDefault(repo, "h1", 1_500),
+      liveDefault(repo, "live", 1_500),
+    ])
     expect(heads).toEqual([null, null])
     expect(asked("h1")).toBe(1)
     expect(asked("live")).toBe(0)
