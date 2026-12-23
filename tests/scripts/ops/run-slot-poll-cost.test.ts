@@ -7,6 +7,25 @@ import { machine, shim, stop, waiter, lookedSince, type Waiter } from "./run-slo
 // the slowest row here, the head's, took 72 s beside the rate files at load5 15 to 34 (issue 1671, measured), so each row has about 5 times its time
 setDefaultTimeout(360_000)
 
+// a wait that ends the row after 100 s, naming its stage and each waiter's state and last lines, since a stuck waiter hung the row to its limit on an idle runner and left no trace (issue 3995); the slowest whole row took 72 s, and 72 + 100 is under the row's 360
+const until = async (stage: string, ready: () => boolean, waiters: Record<string, Waiter>) => {
+  const end = Date.now() + 100_000
+  while (!ready()) {
+    if (Date.now() > end)
+      throw new Error(
+        [`stuck at: ${stage}`]
+          .concat(
+            Object.entries(waiters).map(
+              ([name, { err, p }]) =>
+                `${name}: exit ${p.exitCode}, signal ${p.signalCode}, ${err.length} characters, last:\n${err.slice(-1500)}`,
+            ),
+          )
+          .join("\n"),
+      )
+    await Bun.sleep(50)
+  }
+}
+
 // round 1 of the review of issue 1338's fix: a head whose idle poll watched the files and the load alone missed the CPU opening slots 2 to 4, and waited 20 polls
 describe("a waiter at the head reads the gate that held its last look", () => {
   test("so a run held by shut lanes takes run-slot-2 within a poll of the CPU opening them", async () => {
@@ -78,7 +97,7 @@ describe("a waiter behind the head", () => {
     const asleep = (w: Waiter) => /^\+0 sleep 1$/m.test(w.err)
     // the older waiter fits the units throughout, so first_waiter names it at every look, and it leaves run-slot to the pick
     const older = waiter(m, path, "worker-w", ["touch"], poll)
-    while (!asleep(older)) await Bun.sleep(50)
+    await until("older sleeps", () => asleep(older), { older })
     const gate = join(m.root, "gate")
     // both runs are worker-p's and share one marker, so the first touches none and the marker says the second ran (issue 1612: the first's touch passed the row before its count began)
     const first = waiter(
@@ -88,19 +107,22 @@ describe("a waiter behind the head", () => {
       ["bash", "-c", `until [ -e "${gate}" ]; do sleep 0.1; done`],
       poll,
     )
-    while (!asleep(first)) await Bun.sleep(50)
+    await until("first sleeps", () => asleep(first), { first, older })
     const second = waiter(m, path, "worker-p", ["touch"], poll)
-    while (!asleep(second)) await Bun.sleep(50)
+    await until("second sleeps", () => asleep(second), { first, older, second })
     m.release("run-slot")
-    while (!/^run-slot\.sh: worker-p holds run-slot$/m.test(first.err)) await Bun.sleep(50)
+    const held = () => /^run-slot\.sh: worker-p holds run-slot$/m.test(first.err)
+    await until("first holds run-slot", held, { first, older, second })
     // the older waiter looks at the first run's take before its end
     const seen = older.err.length
-    while (!lookedSince(older, seen)) await Bun.sleep(50)
+    await until("older looks", () => lookedSince(older, seen), { first, older, second })
     const from = second.err.length
     writeFileSync(gate, "")
-    await first.p.exited
+    const ended = () => first.p.exitCode !== null || first.p.signalCode !== null
+    await until("first ends", ended, { first, older, second })
     const sleeps = () => second.err.slice(from).match(/^\+0 sleep 1$/gm)?.length ?? 0
-    while (!existsSync(second.marker) && sleeps() < 10) await Bun.sleep(50)
+    const settled = () => existsSync(second.marker) || sleeps() >= 10
+    await until("second runs or sleeps 10 times", settled, { first, older, second })
     expect(sleeps()).toBeLessThanOrEqual(3)
     expect(existsSync(older.marker)).toBe(false)
     await Promise.all([stop(older.p), stop(second.p)])

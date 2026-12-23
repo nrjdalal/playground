@@ -1,5 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs"
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 
@@ -116,6 +124,112 @@ describe("the daily check (PG-2538)", () => {
     expect(findings(record, now, new Map(), [])).toEqual(named.map((path) => `misplaced: ${path}`))
   })
 
+  test("a tool-owned path in home raises no finding, and any other new path there still does (#2962)", async () => {
+    await seed(data, [], places())
+    for (const name of [
+      ".agent-desktop",
+      ".zcompdump",
+      ".zcompdump-host-5.9",
+      ".zcompdump.host.123",
+    ])
+      writeFileSync(join(home, name), "")
+    const made = join(home, ".agent-desktop-notes")
+    writeFileSync(made, "")
+    expect(await check(data, places())).toEqual([`misplaced: ${made}`])
+  })
+
+  describe("systemd links an OS preset made (#2963)", () => {
+    let etc: string
+    const wants = () => join(home, ".config", "systemd", "user", "snap.wants")
+    const os = () => places({ osRoots: [etc] })
+    const link = (target: string, name: string) => symlinkSync(target, join(wants(), name))
+    beforeEach(() => {
+      etc = join(root, "etc")
+      mkdirSync(join(etc, "xdg", "systemd", "user"), { recursive: true })
+      writeFileSync(join(etc, "xdg", "systemd", "user", "a.service"), "")
+    })
+    const seeded = async () => {
+      await seed(data, [], os())
+      mkdirSync(wants(), { recursive: true })
+    }
+
+    test("the snap preset shape raises no finding", async () => {
+      await seeded()
+      link(join(etc, "xdg", "systemd", "user", "a.service"), "a.service")
+      expect(await check(data, os())).toEqual([])
+    })
+
+    test("a link that resolves elsewhere raises one finding", async () => {
+      await seeded()
+      link(join(etc, "xdg", "systemd", "user", "a.service"), "a.service")
+      mkdirSync(join(root, "elsewhere"))
+      writeFileSync(join(root, "elsewhere", "mine.service"), "")
+      link(join(root, "elsewhere", "mine.service"), "mine.service")
+      expect(await check(data, os())).toEqual([`misplaced: ${join(wants(), "mine.service")}`])
+    })
+
+    test("an enabled unit in a .wants folder the record already names raises nothing", async () => {
+      const user = join(home, ".config", "systemd", "user")
+      mkdirSync(join(user, "default.target.wants"), { recursive: true })
+      writeFileSync(join(home, "mine.service"), "")
+      await seed(data, [], os())
+      await addEntries(data, [entry(join(user, "default.target.wants"))])
+      symlinkSync(join(home, "mine.service"), join(user, "default.target.wants", "mine.service"))
+      expect(await check(data, os())).toEqual([])
+    })
+
+    test("a link into the home folder from a new .wants folder raises one finding", async () => {
+      writeFileSync(join(home, "mine.service"), "")
+      await seeded()
+      link(join(home, "mine.service"), "mine.service")
+      expect(await check(data, os())).toEqual([`misplaced: ${join(wants(), "mine.service")}`])
+    })
+
+    test("a file named like a .wants folder raises a finding", async () => {
+      await seed(data, [], os())
+      mkdirSync(join(home, ".config", "systemd", "user"), { recursive: true })
+      writeFileSync(wants(), "")
+      expect(await check(data, os())).toContain(`misplaced: ${wants()}`)
+    })
+
+    test("a user folder below systemd/user is no systemd folder", async () => {
+      await seed(data, [], os())
+      const deep = join(home, ".config", "systemd", "user", "user", "x.wants")
+      mkdirSync(deep, { recursive: true })
+      writeFileSync(join(deep, "mine.service"), "")
+      expect(await check(data, os())).toContain(`misplaced: ${join(home, ".config", "systemd")}`)
+    })
+
+    test("a dangling link raises one finding", async () => {
+      await seeded()
+      link(join(etc, "gone.service"), "gone.service")
+      expect(await check(data, os())).toEqual([`misplaced: ${join(wants(), "gone.service")}`])
+    })
+
+    test("a mixed .wants folder raises a finding for the non-OS entry alone", async () => {
+      await seeded()
+      link(join(etc, "xdg", "systemd", "user", "a.service"), "a.service")
+      writeFileSync(join(wants(), "mine.service"), "")
+      expect(await check(data, os())).toEqual([`misplaced: ${join(wants(), "mine.service")}`])
+    })
+
+    test("a unit file raises one finding", async () => {
+      await seeded()
+      writeFileSync(join(wants(), "mine.service"), "")
+      expect(await check(data, os())).toEqual([`misplaced: ${join(wants(), "mine.service")}`])
+    })
+
+    test("a factory unit in systemd/user keeps its own entry beside OS-made links", async () => {
+      await seeded()
+      link(join(etc, "xdg", "systemd", "user", "a.service"), "a.service")
+      const unit = join(home, ".config", "systemd", "user", "factory.service")
+      writeFileSync(unit, "")
+      expect(await check(data, os())).toEqual(
+        [`misplaced: ${join(home, ".config", "systemd")}`, `misplaced: ${unit}`].sort(),
+      )
+    })
+  })
+
   test("a new path inside the factory's homes reads unrecorded, outside them misplaced", async () => {
     await seed(data, [], places())
     mkdirSync(join(home, "models"))
@@ -149,6 +263,94 @@ describe("the daily check (PG-2538)", () => {
     expect(await check(data, places())).toEqual([])
     rmSync(made, { recursive: true })
     expect(await check(data, places())).toEqual([`gone: ${made}`])
+  })
+
+  describe("a gone root path names the root command that moved it (PG-4080)", () => {
+    const AT = "2026-11-17T09:04:32Z"
+    const said = (MESSAGE: unknown, at = AT) =>
+      JSON.stringify({ MESSAGE, __REALTIME_TIMESTAMP: String(Date.parse(at) * 1000) })
+    const pkexec = (command: string, at?: string) =>
+      said(
+        `me: Executing command [USER=root] [TTY=unknown] [CWD=/home/me] [COMMAND=${command}]`,
+        at,
+      )
+    const sudo = (command: string, at?: string) =>
+      said(`      me : TTY=pts/1 ; PWD=/home/me ; USER=root ; COMMAND=${command}`, at)
+    const policy = () => join(root, "etc", "policy.json")
+    // the check's lines for one recorded path that is gone, over a stub journal, null for a machine with none
+    const gone = async (journal: string[] | null, path = policy()) => {
+      await seed(data, [], places())
+      await addEntries(data, [entry(path, { kind: "file" })])
+      const asked: string[][] = []
+      const lines = await check(
+        data,
+        places({
+          run: async (argv) => {
+            if (argv[0] !== "journalctl") return { code: 127, out: "" }
+            asked.push(argv)
+            if (!journal) throw new Error("no journalctl here")
+            return { code: 0, out: journal.join("\n") }
+          },
+        }),
+      )
+      return { asked, lines }
+    }
+
+    test("by pkexec or by sudo, with its time", async () => {
+      const command = `/usr/bin/mv ${policy()} /var/backups/`
+      const { asked, lines } = await gone([pkexec(command)])
+      expect(lines).toEqual([`gone: ${policy()}, last named by pkexec ${command} at ${AT}`])
+      expect(asked).toEqual([
+        [
+          "journalctl",
+          "--no-pager",
+          "--output=json",
+          "--output-fields=MESSAGE",
+          `--since=@${NOW.getTime() / 1000}`,
+          "SYSLOG_IDENTIFIER=pkexec",
+          "SYSLOG_IDENTIFIER=sudo",
+        ],
+      ])
+      expect((await gone([sudo(command)])).lines).toEqual([
+        `gone: ${policy()}, last named by sudo ${command} at ${AT}`,
+      ])
+    })
+
+    test("the last one, a later read of the path aside, and a shell's text on one line", async () => {
+      const { lines } = await gone([
+        sudo(`/usr/bin/install new ${policy()}`, "2026-11-17T07:00:00Z"),
+        pkexec(`/bin/sh -c 'cd /\nmv "${policy()}" /tmp'`),
+        sudo(`/usr/bin/ls -l ${policy()}`, "2026-11-17T10:00:00Z"),
+      ])
+      expect(lines).toEqual([
+        `gone: ${policy()}, last named by pkexec /bin/sh -c 'cd / mv "${policy()}" /tmp' at ${AT}`,
+      ])
+    })
+
+    test("with no command that ran since and names it, the line stays as it is", async () => {
+      const move = `/usr/bin/mv ${policy()} /tmp`
+      const { lines } = await gone([
+        sudo(`/usr/bin/mv ${policy()}.bak ${policy()}/child /x${policy()} /tmp`),
+        sudo(move, "2026-11-17T05:00:00Z"),
+        said(`me : a password is required ; PWD=/home/me ; USER=root ; COMMAND=${move}`),
+        said(
+          `me: Error executing command as another user: Not authorized [USER=root] [COMMAND=${move}]`,
+        ),
+        said([109, 118]),
+        said(null),
+        "not json",
+        "",
+      ])
+      expect(lines).toEqual([`gone: ${policy()}`])
+      expect((await gone(null)).lines).toEqual([`gone: ${policy()}`])
+    })
+
+    test("a gone path under home reads no journal", async () => {
+      const mine = join(home, ".cache", "mine")
+      const { asked, lines } = await gone([], mine)
+      expect(lines).toEqual([`gone: ${mine}`])
+      expect(asked).toEqual([])
+    })
   })
 
   test("a place the check should read but cannot reads unreadable once a run, never gone or new, and a recorded path in it too", async () => {

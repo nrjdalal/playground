@@ -8,7 +8,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs"
-import { tmpdir } from "node:os"
+import { hostname, tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { proxyDown } from "../../../../../api/hono/src/lib/dev/proxy"
@@ -18,6 +18,7 @@ import {
   certificateCheck,
   chromeDir,
   dataCheck,
+  forPeer,
   herdrCheck,
   jobChecks,
   launchdChecks,
@@ -26,15 +27,17 @@ import {
   linkChecks,
   linuxChromium,
   missing,
+  notNeeded,
   proxyCheck,
   registryJobsText,
+  TICK_JOBS,
   toolChecks,
   tunnelChecks,
   versionCheck,
 } from "../../../../../packages/scripts/src/playground/doctor"
 import { writeRoot } from "../../../../../packages/settings/src/folder"
 // registers the jobs.<name> settings policyJson resolves, as the store's writer has them
-import "../../../../../packages/settings/src/jobs"
+import { JOBS } from "../../../../../packages/settings/src/jobs"
 import { extensionsDir } from "../../../../../packages/settings/src/rendered"
 import { policyJson } from "../../../../../packages/settings/src/settings-folder"
 
@@ -51,7 +54,13 @@ describe("toolChecks", () => {
       () => true,
     )
     expect(checks.filter((c) => c.status !== "ok")).toEqual([])
-    expect(checks.map((c) => c.name)).toEqual([...REQUIRED, "uv", "whisper-cli", "gh login"])
+    expect(checks.map((c) => c.name)).toEqual([
+      ...REQUIRED,
+      "ffmpeg",
+      "uv",
+      "whisper-cli",
+      "gh login",
+    ])
     expect(missing(checks)).toBe(false)
   })
 
@@ -66,11 +75,12 @@ describe("toolChecks", () => {
     expect(missing(checks)).toBe(true)
   })
 
-  test("uv, whisper-cli and the gh login are optional", () => {
+  test("ffmpeg, uv, whisper-cli and the gh login are optional", () => {
     const checks = toolChecks(
-      (cmd) => cmd !== "uv" && cmd !== "whisper-cli",
+      (cmd) => cmd !== "ffmpeg" && cmd !== "uv" && cmd !== "whisper-cli",
       () => false,
     )
+    expect(checks.find((c) => c.name === "ffmpeg")!.status).toBe("optional")
     expect(checks.find((c) => c.name === "uv")!.status).toBe("optional")
     expect(checks.find((c) => c.name === "whisper-cli")!.status).toBe("optional")
     expect(missing(checks)).toBe(false)
@@ -109,10 +119,13 @@ describe("toolChecks", () => {
       "uv: missing; fix: curl -LsSf https://astral.sh/uv/install.sh | sh (the skills' tests)",
     )
     expect(fixes("linux").find((fix) => fix.startsWith("whisper-cli: "))).toContain("whisper.cpp")
+    expect(fixes("linux").find((fix) => fix.startsWith("ffmpeg: "))).toContain(
+      "sudo apt install ffmpeg",
+    )
     expect(fixes("linux").find((fix) => fix.startsWith("node: "))).toContain("20.9 or newer")
     expect(fixes("darwin")).toContain("uv: missing; fix: brew install uv (the skills' tests)")
     expect(fixes("darwin").find((fix) => fix.startsWith("whisper-cli: "))).toContain(
-      "brew install whisper-cpp ffmpeg",
+      "brew install whisper-cpp, and a model",
     )
   })
 
@@ -324,6 +337,19 @@ describe("the jobs check on a machine with a store", () => {
     ])
   })
 
+  test("a job ops-tick runs is checked for no label, though a stored row from before the fold still holds one", () => {
+    const stored = JSON.stringify({
+      values: { "jobs.opsFlow": { enabled: true, launchd: "com.playground.ops-flow" } },
+    })
+    expect(jobChecks(registryJobsText(stored), () => false, "darwin")).toEqual([
+      { detail: "every ops job is off", name: "jobs", status: "ok" },
+    ])
+    const ticks = Object.entries(JOBS)
+      .filter(([, job]) => job.tick)
+      .map(([name]) => name)
+    expect(TICK_JOBS).toEqual(ticks)
+  })
+
   test("a launchd job its row turns on by enabled alone reads its label from the registry (PG-1196)", () => {
     const rows = [{ key: "jobs.opsTick", scope: "made-up-me", value: { enabled: true } }]
     expect(
@@ -355,9 +381,115 @@ test("line lays a check out as check.sh does", () => {
   )
 })
 
+// A data folder whose settings name roles by machine, and whose roster holds these rows, neither written when null.
+const peerData = (roles: Record<string, string> | null, agents: { name: string }[] | null) => {
+  const data = mkdtempSync(join(scratch, "peer-"))
+  if (roles)
+    writeRoot(
+      extensionsDir(data),
+      new Map([["policy.json", JSON.stringify({ values: { "machine.role": roles } })]]),
+    )
+  if (agents) writeFileSync(join(data, "roster.json"), JSON.stringify({ agents }))
+  return data
+}
+
+describe("a peer (PG-3785)", () => {
+  const ON = ["ops-herdr", "ops-restore", "ops-session-resume", "ops-tick", "ops-zai-usage"]
+  // a made-up machine with no herdr and no test browser, and none of the tools and jobs named
+  const checks = (gone: string[]) => [
+    ...toolChecks(
+      (cmd) => !gone.includes(cmd),
+      () => true,
+    ),
+    herdrCheck(join(scratch, "no-herdr"), "sum", "1", null),
+    browserCheck(
+      join(scratch, "no-browser"),
+      () => false,
+      () => false,
+    ),
+    ...jobChecks(
+      JSON.stringify({ jobs: ON.map((name) => ({ launchd: `com.x.${name}`, name })) }),
+      (label) => !gone.includes(label.slice("com.x.".length)),
+      "linux",
+    ),
+  ]
+  const named = (list: ReturnType<typeof checks>, status: string) =>
+    list.filter((c) => c.status === status).map((c) => c.name)
+
+  test("with no workers it needs no gh, node, herdr or test browser, nor the jobs that serve sessions or the main machine", () => {
+    const read = forPeer(
+      checks(["gh", "node", ...ON.filter((name) => name !== "ops-zai-usage")]),
+      notNeeded(peerData({ box: "peer" }, null), "box"),
+    )
+    expect(missing(read)).toBe(false)
+    const unneeded = read.filter((c) => c.detail === "not needed on a peer")
+    expect(unneeded.map((c) => c.name)).toEqual([
+      "gh",
+      "node",
+      "herdr",
+      "test browser",
+      "job ops-herdr",
+      "job ops-restore",
+      "job ops-session-resume",
+      "job ops-tick",
+    ])
+    expect(new Set(unneeded.map((c) => c.status))).toEqual(new Set(["optional"]))
+  })
+
+  test("with workers, by a row in its own roster, it needs all but the main machine's jobs", () => {
+    const read = forPeer(
+      checks(["gh", "node", ...ON]),
+      notNeeded(peerData({ box: "peer" }, [{ name: "made-up-worker" }]), "box"),
+    )
+    expect(named(read, "MISSING")).toEqual([
+      "gh",
+      "node",
+      "herdr",
+      "test browser",
+      "job ops-herdr",
+      "job ops-session-resume",
+      "job ops-zai-usage",
+    ])
+    expect(named(read, "optional")).toEqual(["job ops-restore", "job ops-tick"])
+  })
+
+  test("a roster with no rows is no workers, and one that does not read hides no miss", () => {
+    expect(notNeeded(peerData({ box: "peer" }, []), "box").has("gh")).toBe(true)
+    const data = peerData({ box: "peer" }, null)
+    writeFileSync(join(data, "roster.json"), "{")
+    expect(notNeeded(data, "box").has("gh")).toBe(false)
+  })
+
+  test("a missing docker, or a job a peer runs too, is still MISSING there", () => {
+    const read = forPeer(
+      checks(["docker", "gh", "ops-tick", "ops-zai-usage"]),
+      notNeeded(peerData({ box: "peer" }, null), "box"),
+    )
+    expect(named(read, "MISSING")).toEqual(["docker", "job ops-zai-usage"])
+  })
+
+  test("a need that is met reads ok on a peer as anywhere", () => {
+    const met = checks([]).filter((c) => c.status === "ok")
+    expect(forPeer(met, notNeeded(peerData({ box: "peer" }, null), "box"))).toEqual(met)
+  })
+
+  test("a machine the setting does not name, or names factory, or with no settings, reads every check as it is", () => {
+    const all = checks(["docker", "gh", "node", ...ON])
+    const others: (Record<string, string> | null)[] = [
+      null,
+      {},
+      { box: "factory" },
+      { other: "peer" },
+    ]
+    for (const roles of others)
+      expect(forPeer(all, notNeeded(peerData(roles, null), "box"))).toEqual(all)
+  })
+})
+
 describe("doctor.ts --tools", () => {
   // a PATH of stubs holding only the tools given, and bun itself
-  const run = (tools: string[], ...more: string[]) => {
+  const run = (tools: string[], ...more: string[]) => runOn({}, tools, ...more)
+  const runOn = (roles: Record<string, string>, tools: string[], ...more: string[]) => {
     const bin = mkdtempSync(join(scratch, "bin-"))
     symlinkSync(process.execPath, join(bin, "bun"))
     for (const tool of tools) {
@@ -367,7 +499,7 @@ describe("doctor.ts --tools", () => {
     const home = join(bin, "home")
     mkdirSync(home)
     const proc = Bun.spawnSync([process.execPath, "--no-env-file", DOCTOR, "--tools", ...more], {
-      env: { HOME: home, PATH: bin },
+      env: { HOME: home, PATH: bin, PLAYGROUND_DATA_DIR: peerData(roles, null) },
     })
     return { code: proc.exitCode, out: proc.stdout.toString() }
   }
@@ -381,6 +513,7 @@ describe("doctor.ts --tools", () => {
     const checks = JSON.parse(out) as { name: string; status: string }[]
     expect(checks.filter((c) => c.status !== "ok").map((c) => c.name)).toEqual([
       "claude",
+      "ffmpeg",
       "uv",
       "whisper-cli",
       "gh login",
@@ -396,6 +529,24 @@ describe("doctor.ts --tools", () => {
     expect(code).toBe(0)
     expect(out).not.toContain("MISSING")
     expect(out).toMatch(/^optional +gh login/m)
+  })
+
+  test("a peer with no gh or node exits 0, and --json leaves both out, so install.sh installs neither (PG-3785)", () => {
+    const tools = REQUIRED.filter((t) => !["bun", "gh", "node"].includes(t))
+    const peer = { [hostname().split(".")[0]!]: "peer" }
+    const { code, out } = runOn(peer, tools)
+    expect(code).toBe(0)
+    expect(out).toMatch(/^optional +gh +not needed on a peer$/m)
+    expect(out).toMatch(/^optional +node +not needed on a peer$/m)
+    const names = (json: string) => (JSON.parse(json) as { name: string }[]).map((c) => c.name)
+    const json = runOn(peer, tools, "--json")
+    expect(json.code).toBe(0)
+    const unnamed = run(tools, "--json")
+    expect(unnamed.code).toBe(1)
+    expect(names(unnamed.out)).toEqual(expect.arrayContaining(["gh", "node"]))
+    expect(names(json.out)).toEqual(
+      names(unnamed.out).filter((name) => name !== "gh" && name !== "node"),
+    )
   })
 
   test("a required tool missing exits 1 and names it", () => {

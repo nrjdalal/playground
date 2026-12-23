@@ -69,7 +69,7 @@ function PlanTable<T extends RowData>({
   rows: T[]
 }) {
   const table = useStaticTable({ columnConfig, columns, data: rows, getRowId })
-  if (rows.length === 0) return <p className="text-muted-foreground text-sm">{empty}</p>
+  if (rows.length === 0) return <p className="text-muted-foreground text-xs">{empty}</p>
   return <DataTable aria-label={label} size="sm" table={table} />
 }
 

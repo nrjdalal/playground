@@ -46,7 +46,7 @@ const gh: Run = async (args) => {
       JSON.stringify({ ...view, isDraft: false, state: "OPEN", statusCheckRollup: greenChecks() }),
     )
   }
-  if (joined.includes("/actions/variables/SHIP_MARKER"))
+  if (joined.includes("/actions/variables/"))
     return { code: 1, stderr: "gh: Not Found (HTTP 404)", stdout: "" }
   if (joined.includes("/files")) return ok("README.md\n")
   if (joined.includes("/comments")) {
@@ -55,7 +55,8 @@ const gh: Run = async (args) => {
   }
   if (joined.includes("/compare/")) return ok("0")
   if (joined.startsWith("api graphql")) return ok(reviewedAnswer())
-  if (joined.includes("--json body")) return ok("Closes #112")
+  if (joined.includes("--json body,title"))
+    return ok(JSON.stringify({ body: "Closes #112", title: "feat(PG-112): x" }))
   if (joined.startsWith("pr merge")) {
     console.log("ready")
     await lineIn()
