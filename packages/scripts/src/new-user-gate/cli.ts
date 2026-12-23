@@ -65,7 +65,7 @@ const USAGE_JOB = "ops-usage"
 const USAGE_SCRIPT = "Claude usage readings"
 // The 5-hour window's used percent step 5 writes over usageReading's.
 const NEW_FIVE_HOUR = 37
-// The exit of a run the load held, apart from a failed step's or spawn's 1 and a refused run's 2 (its usage, its start inside run-slot, its sha, its checkout, its stand-ins or the lock).
+// The exit of a run the load held, apart from a failed step's or spawn's 1 and a refused run's 2 (its usage, its start inside run-slot, its missing zsh, its sha, its checkout, its stand-ins or the lock).
 export const LOAD_EXIT = 3
 // The exit of the copy in a slot that found another gate run's lock held, so the run that started it waits for that lock outside again.
 export const LOCK_EXIT = 4

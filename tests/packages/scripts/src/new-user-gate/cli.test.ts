@@ -1048,9 +1048,12 @@ describe("a run whose machine stays over the load line", () => {
         writeFileSync(file, `#!/bin/sh\n${body}\n`, { mode: 0o755 })
       mkdirSync(bin)
       mkdirSync(join(data, "ops"), { recursive: true })
-      // git answers for a commit whose gate code is this checkout's, and sysctl for a quiet machine; run-slot and gh write down each call
+      // git answers for a commit whose gate code is this checkout's, and sysctl for a quiet machine; sysctl, run-slot and gh write down each call
       program(join(bin, "git"), `[ "$1" != rev-parse ] || echo ${"a".repeat(40)}`)
-      program(join(bin, "sysctl"), `[ "$2" = hw.ncpu ] && echo 10 || echo "{ 1.00 1.00 1.00 }"`)
+      program(
+        join(bin, "sysctl"),
+        `echo load >> "${calls}"; [ "$2" = hw.ncpu ] && echo 10 || echo "{ 1.00 1.00 1.00 }"`,
+      )
       program(join(bin, "gh"), `echo gh >> "${calls}"`)
       program(join(data, "ops", "run-slot.sh"), `echo slot >> "${calls}"`)
       const gateRun = () => {
@@ -1079,7 +1082,7 @@ describe("a run whose machine stays over the load line", () => {
         expect(existsSync(calls)).toBe(false)
         program(join(bin, "zsh"), "exit 0")
         expect(gateRun().code).toBe(0)
-        expect(readFileSync(calls, "utf8")).toBe("slot\n")
+        expect(readFileSync(calls, "utf8")).toBe("load\nload\nslot\n")
       } finally {
         rmSync(home, { force: true, recursive: true })
       }
