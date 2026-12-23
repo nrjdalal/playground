@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query"
 
 import { Phone } from "@/app/(protected)/dashboard/apps/whatsapp/components/phone"
 import { useDashboard } from "@/components/dashboard/dashboard"
+import { HEADER_GAP, LastReadLine } from "@/components/dashboard/last-read-line"
 import { OwnerOnly } from "@/components/dashboard/owner-only"
 import { PageHeader } from "@/components/shell/page-header"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -26,7 +27,7 @@ function Chat() {
       </div>
     )
   }
-  if (chat.isError) {
+  if (chat.isLoadingError) {
     return (
       <Alert variant="destructive">
         <AlertTitle>The chat did not load</AlertTitle>
@@ -34,7 +35,12 @@ function Chat() {
       </Alert>
     )
   }
-  return <Phone {...bubblesOf(chat.data.lines)} />
+  return (
+    <div className="relative">
+      {chat.isRefetchError && <LastReadLine className={HEADER_GAP} />}
+      <Phone {...bubblesOf(chat.data.lines)} />
+    </div>
+  )
 }
 
 // The WhatsApp app: a read-only mirror of the chat between ops-wa and your number, drawn as your phone draws it.

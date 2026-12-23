@@ -8,6 +8,7 @@ import { Since, textColumn } from "@/app/(protected)/dashboard/apps/plan/compone
 import { Section } from "@/app/(protected)/dashboard/apps/plan/components/section"
 import { AgentLink } from "@/components/dashboard/agent-link"
 import { useDashboard } from "@/components/dashboard/dashboard"
+import { HEADER_GAP, LastReadLine } from "@/components/dashboard/last-read-line"
 import { DataTable, useStaticTable, type ColumnConfig } from "@/components/data-table"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
@@ -238,14 +239,14 @@ function Earlier({ now, reports }: { now: Date; reports: OpsReport[] }) {
 
 // The Report tab: what is going on and why, in plain words. Now reads the plan and the Dashboard's board; the rest is the ops report the ops-report job writes.
 export function ReportPanel({ now }: { now: Date }) {
-  const { data, error, isPending, refetch } = useQuery({
+  const { data, error, isLoadingError, isPending, isRefetchError, refetch } = useQuery({
     queryKey: REPORT_QUERY_KEY,
     queryFn: fetchReport,
     refetchInterval: 60_000,
   })
-  const { data: plan } = useQuery({ queryKey: PLAN_QUERY_KEY, queryFn: fetchPlan })
+  const plan = useQuery({ queryKey: PLAN_QUERY_KEY, queryFn: fetchPlan })
   if (isPending) return <Spinner />
-  if (error) {
+  if (isLoadingError) {
     return (
       <Empty>
         <EmptyHeader>
@@ -262,7 +263,8 @@ export function ReportPanel({ now }: { now: Date }) {
   }
   const { report } = data
   return (
-    <div className="flex flex-col gap-6">
+    <div className="relative flex flex-col gap-6">
+      {(isRefetchError || plan.isRefetchError) && <LastReadLine className={HEADER_GAP} />}
       {data.problems.length > 0 && (
         <Problems
           problems={data.problems}
@@ -273,7 +275,7 @@ export function ReportPanel({ now }: { now: Date }) {
           }
         />
       )}
-      <Now now={now} plan={plan?.plan ?? null} />
+      <Now now={now} plan={plan.data?.plan ?? null} />
       {report ? (
         <>
           <Attention report={report} />

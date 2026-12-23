@@ -14,6 +14,7 @@ import * as React from "react"
 import { Checkpoint } from "@/components/checkpoint"
 import { AgentLink } from "@/components/dashboard/agent-link"
 import { useDashboard } from "@/components/dashboard/dashboard"
+import { HEADER_GAP, LastReadLine } from "@/components/dashboard/last-read-line"
 import { OwnerOnly } from "@/components/dashboard/owner-only"
 import { Hint } from "@/components/hint"
 import { PageHeader } from "@/components/shell/page-header"
@@ -314,9 +315,12 @@ function Log({ label, session }: { label: string; session: SessionDetail }) {
       className="flex min-w-0 flex-col gap-3"
     >
       <div className="flex items-center justify-between gap-4">
-        <h2 id="log-heading" className="text-sm font-medium">
-          Log
-        </h2>
+        <div className="flex min-w-0 items-baseline gap-2">
+          <h2 id="log-heading" className="text-sm font-medium">
+            Log
+          </h2>
+          {log.isRefetchError && <LastReadLine className="truncate" />}
+        </div>
         <div className="flex items-center gap-2">
           <Switch id="every-line" checked={everything} onCheckedChange={setEverything} />
           <Label htmlFor="every-line">Every line</Label>
@@ -329,9 +333,12 @@ function Log({ label, session }: { label: string; session: SessionDetail }) {
           onLoad={() => void log.fetchNextPage()}
         />
       )}
+      {log.isFetchNextPageError && (
+        <p className="text-destructive text-xs">Older lines did not load: {log.error.message}</p>
+      )}
       {log.isPending ? (
         <Spinner />
-      ) : log.isError ? (
+      ) : log.isLoadingError ? (
         <Alert variant="destructive">
           <AlertTitle>The log did not load</AlertTitle>
           <AlertDescription>{log.error.message}</AlertDescription>
@@ -371,7 +378,7 @@ export function Session({ id }: { id: string }) {
         <Spinner />
       </div>
     )
-  if (session.isError) {
+  if (session.isLoadingError) {
     return (
       <>
         <PageHeader title="Session" />
@@ -393,7 +400,8 @@ export function Session({ id }: { id: string }) {
         }
         description={session.data.task ? oneLine(session.data.task) : undefined}
       />
-      <div className="grid min-w-0 gap-6">
+      <div className="relative grid min-w-0 gap-6">
+        {session.isRefetchError && <LastReadLine className={HEADER_GAP} />}
         <Facts session={session.data} />
         <Chain label={label} session={session.data} />
         <Children session={session.data} />

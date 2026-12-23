@@ -7,6 +7,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import * as React from "react"
 
 import { ConfirmDialog } from "@/components/common/confirm-dialog"
+import { LastReadLine } from "@/components/dashboard/last-read-line"
 import { readLiveChecks } from "@/components/first-run/checks"
 import { Hint } from "@/components/hint"
 import { Button } from "@/components/ui/button"
@@ -179,16 +180,19 @@ export function Templates() {
       className="flex scroll-mt-4 flex-col gap-2"
     >
       <div className="flex items-center justify-between gap-2">
-        <h2 id="settings-templates" className="text-muted-foreground text-sm font-medium">
-          Templates
-        </h2>
+        <div className="flex min-w-0 items-baseline gap-2">
+          <h2 id="settings-templates" className="text-muted-foreground text-sm font-medium">
+            Templates
+          </h2>
+          {setting.isRefetchError && <LastReadLine className="truncate" />}
+        </div>
         <Button variant="outline" size="sm" disabled={!writable} onClick={() => setEditing({})}>
           Add template
         </Button>
       </div>
       {setting.isPending ? (
         <div aria-busy="true" className="h-14" />
-      ) : setting.error ? (
+      ) : setting.isLoadingError ? (
         <Empty>
           <EmptyHeader>
             <EmptyTitle>Templates could not be read</EmptyTitle>

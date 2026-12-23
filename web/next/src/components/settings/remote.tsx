@@ -2,10 +2,11 @@
 
 import { RELAY_PREFIX } from "@packages/message"
 import { RiKey2Line, RiShieldKeyholeLine } from "@remixicon/react"
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query"
 import * as React from "react"
 
 import { ConfirmDialog } from "@/components/common/confirm-dialog"
+import { LastReadLine } from "@/components/dashboard/last-read-line"
 import { Button } from "@/components/ui/button"
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
 import {
@@ -29,29 +30,39 @@ const REMOTE_KEY = ["remote"] as const
 // How often the Mac's Remote section reads again, so a pair request sent from Yard shows while the page is open.
 const REMOTE_POLL_MS = 5000
 
+const readRemote = async () => {
+  const { data, error } = await unwrap(apiClient.v1.remote.$get())
+  if (error) throw new Error(error.message)
+  return data
+}
+
 // Settings > Remote: on this Mac, the browser key Yard's writes will count from and the pair request waiting on Approve; on the hosted Yard, this browser's own key and the pair request it sends to the Mac.
 export function Remote() {
+  const read = useQuery({
+    enabled: !config.hosted,
+    queryFn: readRemote,
+    queryKey: REMOTE_KEY,
+    refetchInterval: REMOTE_POLL_MS,
+  })
   return (
     <section aria-labelledby="settings-remote" className="flex flex-col gap-2">
-      <h2 id="settings-remote" className="text-muted-foreground text-sm font-medium">
-        Remote
-      </h2>
-      {config.hosted ? <PairThisBrowser /> : <MacRemote />}
+      <div className="flex min-w-0 items-baseline gap-2">
+        <h2 id="settings-remote" className="text-muted-foreground text-sm font-medium">
+          Remote
+        </h2>
+        {read.isRefetchError && <LastReadLine className="truncate" />}
+      </div>
+      {config.hosted ? <PairThisBrowser /> : <MacRemote read={read} />}
     </section>
   )
 }
 
-function MacRemote() {
+function MacRemote({
+  read: { data, error, isLoadingError, isPending },
+}: {
+  read: UseQueryResult<Awaited<ReturnType<typeof readRemote>>>
+}) {
   const queryClient = useQueryClient()
-  const { data, error, isPending } = useQuery({
-    queryFn: async () => {
-      const { data, error } = await unwrap(apiClient.v1.remote.$get())
-      if (error) throw new Error(error.message)
-      return data
-    },
-    queryKey: REMOTE_KEY,
-    refetchInterval: REMOTE_POLL_MS,
-  })
   const [revoking, setRevoking] = React.useState(false)
   const now = new Date()
   const refresh = () => queryClient.invalidateQueries({ queryKey: REMOTE_KEY })
@@ -80,7 +91,7 @@ function MacRemote() {
   })
 
   if (isPending) return <div aria-busy="true" className="h-14" />
-  if (error)
+  if (isLoadingError)
     return (
       <Empty>
         <EmptyHeader>

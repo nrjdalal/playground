@@ -82,6 +82,7 @@ import {
 } from "@/components/dashboard/chat-scroll"
 import { composerId } from "@/components/dashboard/composer"
 import { useDashboard, type DashboardStream } from "@/components/dashboard/dashboard"
+import { LastReadLine } from "@/components/dashboard/last-read-line"
 import { LoginExpired } from "@/components/dashboard/login-expired"
 import { NeedsYouCard } from "@/components/dashboard/needs-you-card"
 import { ScrollBar } from "@/components/dashboard/scroll-bar"
@@ -329,42 +330,58 @@ function SubagentIcon({ worker }: { worker: Pick<Worker, "localModel" | "model">
   return Logo ? <Logo aria-hidden /> : null
 }
 
-// A subagent's run as AI Elements' Task: the Agent call's row, opening to the subagent's own steps, read from its transcript while it is open (again every few seconds while it runs), then what it reported. Its steps are known once Claude Code names the subagent, which a run in the background does at once and one in the foreground when it reports.
-function SubagentRun({ part, worker }: { part: DashboardToolPart; worker: Worker }) {
-  const [open, setOpen] = useState(false)
-  const agentId = outputOf(part)?.agentId ?? null
-  const running = subagentRunning(part, worker.tasks)
+// A subagent's own steps, read from its transcript, again every few seconds while it runs.
+export function SubagentSteps({
+  agentId,
+  running,
+  worker,
+}: {
+  agentId: string
+  running: boolean
+  worker: Worker
+}) {
   const steps = useQuery({
-    enabled: open && agentId !== null,
     queryFn: async () => {
-      const { data, error } = await fetchSubagentSteps(worker.sessionId, agentId ?? "")
+      const { data, error } = await fetchSubagentSteps(worker.sessionId, agentId)
       if (error) throw new Error(error.message)
       return toUIMessages(data)
     },
     queryKey: ["subagent-steps", worker.sessionId, agentId],
     refetchInterval: running ? SUBAGENT_REFRESH_MS : false,
   })
+  if (steps.isPending) return <Spinner />
+  if (steps.isLoadingError) return <p>Its steps did not load: {steps.error.message}</p>
+  return (
+    <>
+      {steps.isRefetchError && <LastReadLine />}
+      {steps.data.length === 0 ? (
+        <p>No steps yet.</p>
+      ) : (
+        steps.data.map((message) => (
+          <div key={message.id} className="flex flex-col gap-2">
+            <Parts message={message} variant="tinted" worker={worker} />
+          </div>
+        ))
+      )}
+    </>
+  )
+}
+
+// A subagent's run as AI Elements' Task: the Agent call's row, opening to the subagent's own steps, read from its transcript while it is open (again every few seconds while it runs), then what it reported. Its steps are known once Claude Code names the subagent, which a run in the background does at once and one in the foreground when it reports.
+function SubagentRun({ part, worker }: { part: DashboardToolPart; worker: Worker }) {
+  const agentId = outputOf(part)?.agentId ?? null
+  const running = subagentRunning(part, worker.tasks)
   return (
     <Trace>
-      <TraceCollapsible open={open} onOpenChange={setOpen}>
+      <TraceCollapsible>
         <TraceCollapsibleTrigger>
           <ToolLine icon={<SubagentIcon worker={worker} />} part={part} />
         </TraceCollapsibleTrigger>
         <TraceCollapsibleContent className="flex flex-col gap-2 text-xs">
           {agentId === null ? (
             <p>Its steps show here once it reports.</p>
-          ) : steps.isPending ? (
-            <Spinner />
-          ) : steps.isError ? (
-            <p>Its steps did not load: {steps.error.message}</p>
-          ) : steps.data.length === 0 ? (
-            <p>No steps yet.</p>
           ) : (
-            steps.data.map((message) => (
-              <div key={message.id} className="flex flex-col gap-2">
-                <Parts message={message} variant="tinted" worker={worker} />
-              </div>
-            ))
+            <SubagentSteps agentId={agentId} running={running} worker={worker} />
           )}
           <ToolOutput part={part} />
         </TraceCollapsibleContent>

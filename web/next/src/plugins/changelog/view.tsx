@@ -10,6 +10,7 @@ import { parseAsString, useQueryState } from "nuqs"
 import * as React from "react"
 
 import { useDashboard } from "@/components/dashboard/dashboard"
+import { HEADER_GAP, LastReadLine } from "@/components/dashboard/last-read-line"
 import { OwnerOnly } from "@/components/dashboard/owner-only"
 import { SetupEmpty } from "@/components/dashboard/setup-empty"
 import {
@@ -294,7 +295,7 @@ function Changelog({ entries, seenAt }: { entries: ChangelogEntry[]; seenAt: str
 
 export function ChangelogView() {
   const { allowed } = useDashboard()
-  const { data, error, isPending } = useQuery({
+  const { data, error, isLoadingError, isPending, isRefetchError } = useQuery({
     enabled: allowed,
     queryFn: fetchChangelog,
     queryKey: CHANGELOG_QUERY_KEY,
@@ -303,9 +304,14 @@ export function ChangelogView() {
   return (
     <>
       <PageHeader title={TITLE} />
+      {isRefetchError && (
+        <div className="relative">
+          <LastReadLine className={HEADER_GAP} />
+        </div>
+      )}
       {isPending ? (
         <Spinner />
-      ) : error ? (
+      ) : isLoadingError ? (
         <p className="text-destructive text-sm">{error.message}</p>
       ) : (
         <Changelog entries={data.entries} seenAt={data.seenAt} />
