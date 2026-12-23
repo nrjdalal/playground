@@ -847,6 +847,87 @@ describe("one night's run against a fixture data folder", () => {
     expect(state.sent).toEqual({ at: "2026-11-17T03:00:00.000Z", id: CARD, items: [items[1]] })
   })
 
+  // the list's moves go under rm's 3-a-minute cap, as the worktree step's do (#4151)
+  test.each([
+    ["moves all 5, none refused by rm's cap", false, false],
+    ["moves all 5 after the worktree step used up the wait, one refused move retried", true, false],
+    ["still moves the rest at the next run, the clean ended in the middle of a wait", false, true],
+  ])("an approved list of 5 folders %s", async (_name, spent, ended) => {
+    const items = [1, 2, 3, 4, 5].map((n) => ({
+      bytes: 1024 ** 3,
+      kind: "rehearsal" as const,
+      machine: "spark-9dfb",
+      path: `/home/me/.playground/scratchpad/ops/rehearse${n}`,
+    }))
+    const { ctx, deps, ops } = night({}, () => ({
+      card: { at: "2026-11-17T03:00:00.000Z", id: CARD, items },
+    }))
+    writeFileSync(
+      join(ops, "tick", APPROVALS),
+      items
+        .map((item) =>
+          JSON.stringify({
+            at: "2026-11-17T09:00:00.000Z",
+            by: "ops",
+            bytes: item.bytes,
+            choice: "remove",
+            list: CARD,
+            machine: item.machine,
+            path: item.path,
+          }),
+        )
+        .join("\n"),
+    )
+    const gone = new Set<string>()
+    deps.unused = async () => [
+      {
+        items: items
+          .filter((i) => !gone.has(i.path))
+          .map(({ bytes, kind, path }) => ({ bytes, kind, path, recorded: true })),
+        machine: "spark-9dfb",
+      },
+    ]
+    // rm's own cap: a 4th move inside a minute is refused
+    let clock = 0
+    deps.now = () => clock
+    deps.sleep = async (ms) => void (clock += ms)
+    const moved: number[] = []
+    let refused = 0
+    let others = spent ? 1 : 0
+    const capped = {
+      code: 1,
+      out: "playground: refused a 4th removal: playground rm moved 3 paths in the last minute\n",
+    }
+    const run = ctx.run
+    ctx.run = async (argv, timeoutMs, stdin) => {
+      // the worktree step's move, refused for as long as it waits
+      if (spent && argv.includes("--worktree")) return capped
+      if (!argv.includes("--card")) return run(argv, timeoutMs, stdin)
+      // another session's moves fill the minute once, so the first is refused and goes again
+      if (others-- > 0) return capped
+      if (moved.filter((at) => clock - at < 60_000).length >= 3) {
+        refused++
+        return capped
+      }
+      moved.push(clock)
+      gone.add(argv[4]!)
+      return { code: 0, out: "moved\n" }
+    }
+    if (ended) {
+      // a process stopped mid-wait runs nothing after it, so this wait never ends
+      const waiting = Promise.withResolvers<void>()
+      deps.sleep = () => (waiting.resolve(), new Promise<void>(() => {}))
+      void nightlyClean(deps)(ctx)
+      await waiting.promise
+      expect(moved.length).toBeLessThan(5)
+      deps.sleep = async (ms) => void (clock += ms)
+      clock += 60_000
+    }
+    await nightlyClean(deps)(ctx)
+    expect({ moved: moved.length, refused }).toEqual({ moved: 5, refused: 0 })
+    if (spent) expect(clock).toBeGreaterThan(600_000)
+  })
+
   test("an image of unknown age is kept off the night's lines, its first night written to the state file for the next run", async () => {
     const { ctx, deps, ops, sent } = night()
     const path = "docker image pulled:1"
