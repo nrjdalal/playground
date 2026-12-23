@@ -186,6 +186,7 @@
       "cache": false
     },
     "start": {
+      "passThroughEnv": ["GIT_SHA"],
       "persistent": true,
       "cache": false
     }
