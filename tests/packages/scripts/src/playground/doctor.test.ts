@@ -297,6 +297,8 @@ test("ghLoginChecks names which of gh's own login and the reviewers' lies in the
   const data = mkdtempSync(join(tmpdir(), "gh-logins-"))
   const reviewer = join(data, "gh-reviewer")
   const path = process.env.PATH
+  const folder = process.env.GH_CONFIG_DIR
+  delete process.env.GH_CONFIG_DIR
   const answer = (main: string, second: string) => {
     const hosts = (source: string) =>
       JSON.stringify({ hosts: { "github.com": [{ active: true, tokenSource: source }] } })
@@ -326,12 +328,21 @@ test("ghLoginChecks names which of gh's own login and the reviewers' lies in the
       { detail: "/home/me/.config/gh/hosts.yml", name: "gh login storage", status: "ok" },
       kept("gh reviewer login storage"),
     ])
+    // a checker's own session runs with GH_CONFIG_DIR at the reviewer login
+    process.env.GH_CONFIG_DIR = reviewer
+    expect(ghLoginChecks(data)[0]).toEqual({
+      detail: "/home/me/.config/gh/hosts.yml",
+      name: "gh login storage",
+      status: "ok",
+    })
     answer("GH_TOKEN", join(reviewer, "hosts.yml"))
     expect(ghLoginChecks(data)).toEqual([
       { detail: join(reviewer, "hosts.yml"), name: "gh reviewer login storage", status: "ok" },
     ])
   } finally {
     process.env.PATH = path
+    if (folder === undefined) delete process.env.GH_CONFIG_DIR
+    else process.env.GH_CONFIG_DIR = folder
     rmSync(data, { recursive: true })
   }
 })

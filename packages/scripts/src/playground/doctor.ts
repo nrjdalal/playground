@@ -457,10 +457,9 @@ export const lingerCheck = (linger: string | null, uid: number): Check =>
     "keeps the ops jobs running with no one logged in",
   )
 
-// Where gh keeps the login of a config folder, gh's own by default, or null when it names none.
-const readGhLogin = (folder?: string): string | null => {
+// Where gh keeps the login env's config folder holds, or null when it names none.
+const readGhLogin = (env: NodeJS.ProcessEnv): string | null => {
   try {
-    const env = folder ? { ...process.env, GH_CONFIG_DIR: folder } : process.env
     const run = Bun.spawnSync(GH_LOGIN, { env, stderr: "ignore", timeout: 10_000 })
     return ghLoginSource(run.stdout.toString())
   } catch {
@@ -468,9 +467,11 @@ const readGhLogin = (folder?: string): string | null => {
   }
 }
 
-// Where gh keeps its own login, and the reviewers' once the data folder holds one (spawn.sh): optional in the keyring, which a restart leaves locked; no line for a login gh names nowhere, or a token from a variable.
+// Where gh keeps its own login, read past the reviewers' folder a checker's session names in GH_CONFIG_DIR, and the reviewers' once the data folder holds one (spawn.sh): optional in the keyring, which a restart leaves locked; no line for a login gh names nowhere, or a token from a variable.
 export const ghLoginChecks = (data: string): Check[] => {
   const reviewer = join(data, "gh-reviewer")
+  const main = { ...process.env }
+  if (main.GH_CONFIG_DIR === reviewer) delete main.GH_CONFIG_DIR
   const row = (name: string, source: string | null): Check[] =>
     source === "default"
       ? [
@@ -485,9 +486,9 @@ export const ghLoginChecks = (data: string): Check[] => {
         ? [{ detail: source, name, status: "ok" }]
         : []
   return [
-    ...row("gh login storage", readGhLogin()),
+    ...row("gh login storage", readGhLogin(main)),
     ...(existsSync(join(reviewer, "hosts.yml"))
-      ? row("gh reviewer login storage", readGhLogin(reviewer))
+      ? row("gh reviewer login storage", readGhLogin({ ...main, GH_CONFIG_DIR: reviewer }))
       : []),
   ]
 }

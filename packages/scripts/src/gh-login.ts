@@ -1,4 +1,4 @@
-// Asks gh where its active github.com login lies, with no session bus, so no keyring service starts or answers, and a proxy that refuses at once, since gh also tries the login on GitHub and hangs with the network.
+// Asks gh where its active github.com login lies, for Linux: with no session bus, so no keyring service starts or answers (a Mac's Keychain needs no bus), and a proxy that refuses at once, since gh also tries the login on GitHub and hangs with the network.
 export const GH_LOGIN = [
   "env",
   "DBUS_SESSION_BUS_ADDRESS=disabled:",

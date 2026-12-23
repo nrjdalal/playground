@@ -3234,7 +3234,7 @@ describe("gh-auth", () => {
   const kernAt = (date: Date) =>
     `{ sec = ${Math.floor(date.getTime() / 1000)}, usec = 0 } Sat Nov 14 05:25:54 2026\n`
 
-  // One beat run against a gh whose script is body, the machine up since boot; gh's calls are counted, a command in missing throws as Bun.spawn does for a binary not on PATH, and every other run answers by answers.
+  // One beat run against a gh whose script is body, the machine up since boot; gh's calls are counted, as are its reads through env, a command in missing throws as Bun.spawn does for a binary not on PATH, and every other run answers by answers.
   const probe = async (
     ops: string,
     now: Date,
@@ -3242,6 +3242,7 @@ describe("gh-auth", () => {
     answers: Answers = {},
     boot = DAY_AGO,
     missing: string[] = [],
+    platform: NodeJS.Platform = "linux",
   ) => {
     writeFileSync(join(bin, "gh"), `#!/bin/sh\n${body}\n`)
     chmodSync(join(bin, "gh"), 0o755)
@@ -3265,8 +3266,9 @@ describe("gh-auth", () => {
       return { code: await proc.exited, out: out + err }
     }
     // the hang alone is stopped at 300ms; any other gh keeps the real limit, since a loaded machine can take 300ms to start one and the probe would read it as a hang
-    await ghAuth(body === HANGING ? 300 : GH_TIMEOUT_MS)(made.ctx)
-    return { ...made, calls }
+    await ghAuth(body === HANGING ? 300 : GH_TIMEOUT_MS, platform)(made.ctx)
+    // asks counts the reads of where gh keeps its login, which start gh through env
+    return { ...made, asks: made.runs.filter((argv) => argv.includes("gh")).length, calls }
   }
 
   const waiter = (ops: string): string[] =>
@@ -3425,6 +3427,37 @@ describe("gh-auth", () => {
     expect(result(moved).reason).toBe(GH_HANGS)
     expect((await probe(moved, at(10, 1), PASSING, login("default"))).calls).toBe(0)
     expect((await probe(moved, at(10, 2), PASSING, filed)).calls).toBe(1)
+  })
+
+  test("on a Mac a wait starts no gh at all, and a hang names the keyring as before", async () => {
+    const ops = scratch()
+    const mac = { ...GREETER, curl: { code: 0 } }
+    const hung = await probe(ops, at(10, 0), HANGING, mac, DAY_AGO, ["busctl"], "darwin")
+    expect(result(ops).reason).toBe(GH_HANGS)
+    const waited = await probe(ops, at(10, 1), PASSING, mac, DAY_AGO, ["busctl"], "darwin")
+    expect([hung.asks, waited.calls, waited.asks]).toEqual([0, 0, 0])
+  })
+
+  // gh auth status checks every account unless --active is given, and exits 1 for a second one whose token a locked keyring keeps
+  test("a second account in the locked keyring neither fails the probe nor has it run each minute", async () => {
+    const ops = scratch()
+    const body = `case "$*" in *--active*) ${PASSING} ;; *) ${failing("default")} ;; esac`
+    const filed = {
+      ...GREETER,
+      "--json hosts": JSON.stringify({
+        hosts: {
+          "github.com": [
+            { active: true, tokenSource: "/home/me/.config/gh/hosts.yml" },
+            { active: false, tokenSource: "default" },
+          ],
+        },
+      }),
+    }
+    const calls: number[] = []
+    for (const minute of [0, 1, 2])
+      calls.push((await probe(ops, at(10, minute), body, filed)).calls)
+    expect(calls).toEqual([1, 0, 0])
+    expect(result(ops)).toEqual({ at: at(10, 0).toISOString(), ok: true })
   })
 
   test("with no desktop, a locked keyring is probed again 6 hours after its last probe", async () => {
