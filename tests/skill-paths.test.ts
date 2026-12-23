@@ -33,6 +33,9 @@ for (const path of paths) {
   for (let i = 0; i < parts.length; i++) ends.add(parts.slice(i).join("/"))
 }
 
+// a word under one of these is a path whatever its ending, a folder with no last slash or a .py file included
+const tops = new Set(tracked.map((file) => file.split("/")[0]!))
+
 const scripts = new Set<string>()
 for (const file of tracked.filter((f) => f === "package.json" || f.endsWith("/package.json"))) {
   const json = (await Bun.file(join(ROOT, file)).json()) as { scripts?: Record<string, string> }
@@ -67,7 +70,7 @@ const named = (text: string): { paths: string[]; scripts: string[] } => {
     paths: words
       .map((word) => word.replace(/^["'(]+|["'),.;]+$/g, "").replace(/(?:#|:\d).*$/, ""))
       .filter((word) => word.includes("/") && !NOT_A_REPO_PATH.test(word))
-      .filter((word) => FILE.test(word) || word.endsWith("/")),
+      .filter((word) => FILE.test(word) || word.endsWith("/") || tops.has(word.split("/")[0]!)),
     scripts: code.flatMap((span) =>
       [...span.matchAll(/\bbun run ([a-z][\w:-]*)(?![\w./-])/g)].map((match) => match[1]!),
     ),
