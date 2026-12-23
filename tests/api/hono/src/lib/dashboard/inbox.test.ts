@@ -3671,6 +3671,34 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
       ).toMatchObject({ item: { status: "approved" }, ok: true })
     })
 
+    test("an edit that changes nothing keeps the yes (#4512)", async () => {
+      const approved = await approve(card)
+      const edited = await store.editItem(
+        db,
+        approved.id,
+        decision({ ...card, attachments: [file(2, "a")] }),
+      )
+      if (!edited.ok) throw new Error(edited.message)
+      expect(approvedWords(edited.item)).toBe((edited.item.answer as { words: string }).words)
+    })
+
+    test("a yes kept by ids is kept by bytes when an edit changes nothing", async () => {
+      const approved = await approve(card)
+      // the fingerprint an earlier version gave this card, when it told files apart by their ids
+      const byIds = "7ad77f3bc38b507360f45e5ef9e170d65953accd19c30a9a954c697e329e05ea"
+      const sql = new SQL(url)
+      await sql`update inbox_item set answer = jsonb_set(answer, '{words}', to_jsonb(${byIds}::text)) where id = ${approved.id}`
+      await sql.close()
+      const edited = await store.editItem(
+        db,
+        approved.id,
+        decision({ ...card, attachments: [file(2, "a")] }),
+      )
+      if (!edited.ok) throw new Error(edited.message)
+      expect(approvedWords(edited.item)).toBe((edited.item.answer as { words: string }).words)
+      expect((edited.item.answer as { choice: string }).choice).toBe("approve")
+    })
+
     test("the refusal names both commands with the card's own number", async () => {
       const approved = await approve(card)
       expect(await store.editItem(db, approved.id, decision({ ...card, text: "two" }))).toEqual({
