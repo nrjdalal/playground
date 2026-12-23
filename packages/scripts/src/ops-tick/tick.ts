@@ -1614,7 +1614,7 @@ const runChild = async (name: string, ctx: Context, unsent: Unsent[]) => {
   if (ran.code !== 0) throw new Error(said.at(-1)!.replace(`ops-tick: ${name} `, ""))
 }
 
-// Starts every beat due this minute, and each daily beat whose minute passed unseen (missedOf), each on its own so a slow one holds no other; a beat whose hold-until file stands is skipped this minute, not put off; a beat that throws or fails a send is kept by name until it next runs clean.
+// Starts every beat due this minute, and each daily beat whose minute passed unseen (missedOf), each on its own so a slow one holds no other, a child beat in a process of its own so its synchronous reads hold none either; a beat whose hold-until file stands is skipped this minute, not put off; a beat that throws or fails a send is kept by name until it next runs clean.
 export function cycle(ctx: Context, state: Runner, beats: Beat[] = BEATS): Promise<void>[] {
   const minute = minuteOf(ctx.now)
   let keeps = false

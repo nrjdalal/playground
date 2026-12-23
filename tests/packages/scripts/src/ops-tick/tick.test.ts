@@ -3465,6 +3465,22 @@ describe("a beat that runs as a child", () => {
     expect(resultOf(state)).toBe("nightly-clean: send to ops failed: notify.sh exited 1")
   })
 
+  test("a child that ends normally leaves the result ok and sends nothing of its own", async () => {
+    const { ctx, sent } = fake(scratch(), at(3, 0))
+    const state = runner()
+    const beats = [
+      {
+        child: true as const,
+        cron: "0 3 * * *",
+        name: "nightly-clean",
+        run: async () => {},
+        to: "ops",
+      },
+    ]
+    await Promise.all(cycle(ctx, state, beats))
+    expect({ result: resultOf(state), sent }).toEqual({ result: "ok", sent: [] })
+  })
+
   test("a line the child could not send goes again at the beat's next run", async () => {
     const { ctx, sent } = fake(scratch(), at(3, 0))
     const run = ctx.run
