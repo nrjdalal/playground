@@ -434,10 +434,10 @@ describe("a worker brief's Class: line picks its model and effort", () => {
   })
 
   test.each([
-    { args: ["--model", "claude-opus-5-5"], launches: "claude-opus-5-5 --effort high" },
+    { args: ["--model", "claude-opus-5-5"], launches: "claude-opus-5-5 --effort medium" },
     { args: ["--effort", "low"], launches: "claude-sonnet-5-6 --effort low" },
-  ])("$args wins over Class: sonnet", async ({ args, launches }) => {
-    const r = await spawn([...start, ...args], [], { BRIEF_CLASS: "Class: sonnet" })
+  ])("$args wins over Class: sonnet medium", async ({ args, launches }) => {
+    const r = await spawn([...start, ...args], [], { BRIEF_CLASS: "Class: sonnet medium" })
     expect(r.code).toBe(0)
     expect(launchAfterRm(r)).toContain(` --model ${launches} `)
   })
