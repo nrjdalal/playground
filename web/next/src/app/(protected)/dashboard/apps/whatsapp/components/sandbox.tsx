@@ -71,7 +71,7 @@ export function Sandbox() {
         onVote={(of, values) => play.mutate({ kind: "vote", of, values })}
         footer={
           <form
-            className="flex flex-col gap-2"
+            className="text-foreground flex flex-col gap-2"
             onSubmit={(event) => {
               event.preventDefault()
               if (!text.trim() || play.isPending) return

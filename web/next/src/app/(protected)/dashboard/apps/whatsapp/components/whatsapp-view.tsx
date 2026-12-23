@@ -52,7 +52,7 @@ const MODES = { live: "Live", sandbox: "Sandbox" } as const
 function Modes() {
   const [mode, setMode] = useState<keyof typeof MODES>("live")
   return (
-    <>
+    <div className="flex flex-col gap-4">
       <ToggleGroup
         aria-label="Which chat shows"
         className="mx-auto"
@@ -70,7 +70,7 @@ function Modes() {
         ))}
       </ToggleGroup>
       {mode === "live" ? <Chat /> : <Sandbox />}
-    </>
+    </div>
   )
 }
 
