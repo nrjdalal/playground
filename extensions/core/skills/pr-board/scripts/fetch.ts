@@ -24,7 +24,7 @@ export type Row = {
 export type Board = {
   merged: { mergedAt: string; n: number; repo: string }[]
   rows: Row[]
-  ship: { at: string; name: string; url: string } | null
+  ships: { at: string; name: string; repo: string; url: string }[]
 }
 
 type Json = Record<string, any>
@@ -212,15 +212,15 @@ const allFiles = (repo: string, n: number) =>
       return { lines: Number(line.slice(at + 1)), path: line.slice(0, at) }
     })
 
-// The notes' facts: the configured repos' merges in the last 26 hours, which holds any zone's today, and their newest release.
-const notesOf = (repos: string[], now: Date): Pick<Board, "merged" | "ship"> => {
-  if (!repos.length) return { merged: [], ship: null }
+// The notes' facts: the configured repos' merges in the last 26 hours, which holds any zone's today, and each one's newest release with its repo.
+const notesOf = (repos: string[], now: Date): Pick<Board, "merged" | "ships"> => {
+  if (!repos.length) return { merged: [], ships: [] }
   const since = new Date(now.getTime() - 26 * 3600_000).toISOString().slice(0, 19)
   const q = `is:pr is:merged merged:>=${since}Z ${repos.map((r) => `repo:${r}`).join(" ")}`
   const releases = repos
     .map((r, i) => {
       const [owner, name] = r.split("/")
-      return `r${i}: repository(owner: "${owner}", name: "${name}") { latestRelease { tagName url publishedAt } }`
+      return `r${i}: repository(owner: "${owner}", name: "${name}") { nameWithOwner latestRelease { tagName url publishedAt } }`
     })
     .join("\n")
   const query = `query($q: String!) {
@@ -230,17 +230,25 @@ const notesOf = (repos: string[], now: Date): Pick<Board, "merged" | "ship"> => 
   }`
   const data = JSON.parse(gh("api", "graphql", "-f", `query=${query}`, "-f", `q=${q}`)).data
   spent += data.rateLimit.cost
-  const ship = repos
-    .map((_, i) => data[`r${i}`]?.latestRelease)
-    .filter(Boolean)
-    .sort((a: Json, b: Json) => b.publishedAt.localeCompare(a.publishedAt))[0]
   return {
     merged: data.merged.nodes.map((m: Json) => ({
       mergedAt: m.mergedAt,
       n: m.number,
       repo: m.repository.nameWithOwner,
     })),
-    ship: ship ? { at: ship.publishedAt, name: ship.tagName, url: ship.url } : null,
+    ships: repos.flatMap((_, i) => {
+      const ship = data[`r${i}`]?.latestRelease
+      return ship
+        ? [
+            {
+              at: ship.publishedAt,
+              name: ship.tagName,
+              repo: data[`r${i}`].nameWithOwner,
+              url: ship.url,
+            },
+          ]
+        : []
+    }),
   }
 }
 

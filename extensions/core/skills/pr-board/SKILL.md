@@ -15,7 +15,7 @@ Each is a `playground settings` key, set with `playground settings set <key> '<j
 | Key               | Default | Holds                                                                                                                                                |
 | ----------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `prBoard.card`    | `""`    | The card's id. Empty, `render.ts` prints the board and edits nothing.                                                                                |
-| `prBoard.hide`    | `[]`    | Repos left off the card, as `owner/name`: their group, rows and merges; `fetch.ts` still reads their PRs.                                            |
+| `prBoard.hide`    | `[]`    | Repos left off the card, as `owner/name`: their group, rows, merges and ships; `fetch.ts` still reads their PRs.                                     |
 | `prBoard.later`   | `[]`    | PRs listed under 💤 later, as `owner/name#number`.                                                                                                   |
 | `prBoard.manual`  | `[]`    | Repos (`owner/name`) and single PRs (`owner/name#number`) whose merge waits on the owner's word.                                                     |
 | `prBoard.never`   | `[]`    | PRs listed under 🚫 do not merge, as `owner/name#number`.                                                                                            |
@@ -48,7 +48,7 @@ A **trusted login** is the gh account's own, and, on a repo the gh account owns 
 - Only PRs updated in the last 7 days, 💤 and 🚫 rows included, and no repo in `prBoard.hide`; a repo with no such PR has no rows.
 - Every author's PR in `prBoard.repos` is listed, and only the gh account's own PRs elsewhere; the canary→main ship PR is hidden.
 - Tasks block: a second code block right under the table, from the data folder's `pr-board/tasks.txt`, which the session that keeps the board writes, one `what | % | note | eta | state` row per line, `eta` an ISO UTC time or plain words. Rows in state `active` come first, the rest follow in file order, each line held to 72 columns by cutting its note. No file, or no rows, means no block.
-- Lean notes: a "Ready on your word" line, its ordered rows first in that order, one short line for each live PR that is not 🟢 and has an ETA in the roster, with that ETA, the last ship, today's merges as links, and a one-line italic legend. No history, hashes or measurements.
+- Lean notes: a "Ready on your word" line, its ordered rows first in that order, one short line for each live PR that is not 🟢 and has an ETA in the roster, with that ETA, the newest ship of a repo not in `prBoard.hide`, today's merges as links, and a one-line italic legend. No history, hashes or measurements.
 
 ## 1. Refresh
 

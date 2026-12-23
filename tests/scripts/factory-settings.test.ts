@@ -23,6 +23,19 @@ describe("prompt suggestions", () => {
   })
 })
 
+// The claude.ai account's skills and plugins grew every first request and no session used one; a session the owner starts by hand keeps them
+describe("claude.ai account skills and plugins", () => {
+  test.each(["syncClaudeAiPlugins", "syncClaudeAiSkills"])(
+    "scripts/factory-settings.json turns %s off",
+    async (key) => {
+      const settings = (await Bun.file(
+        join(root, "scripts", "factory-settings.json"),
+      ).json()) as Record<string, unknown>
+      expect(settings[key]).toBe(false)
+    },
+  )
+})
+
 type Hook = { hooks: { command: string }[]; matcher?: string }
 const preToolUse = async (file: string) =>
   (

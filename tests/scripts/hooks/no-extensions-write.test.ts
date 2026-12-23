@@ -1720,6 +1720,35 @@ describe("a quoted argument is read as a command line only where a program runs 
     expect(reason).not.toContain("report it to your lead as a false positive")
   })
 
+  // a script's own text misread as a path or a command: until the reader takes it as text, its refusal names the way on
+  test.each([
+    [
+      "a sed script that reads a second file in",
+      "sed -i '/^- \\*\\*Before:\\*\\*/r /abs/scratch/ev.txt' /abs/scratch/body.md",
+    ],
+    [
+      "two sed scripts, one that reads a second file in",
+      "sed -i -e '/^- \\*\\*Before:\\*\\*/r /abs/scratch/ev.txt' -e '/^- \\*\\*Before:\\*\\*/d' /abs/scratch/body.md",
+    ],
+    [
+      "an arrow before a pattern in a string bun -e writes",
+      `bun -e 'await Bun.write("src/a.ts", "const f = (w) => /^[1-9]\\\\d*$/.test(w)")'`,
+    ],
+    [
+      "an arrow before a pattern in backticks bun -e writes",
+      "bun -e 'await Bun.write(\"src/a.ts\", `const f = (w) => /^[1-9]\\\\d*$/.test(w)`)'",
+    ],
+    [
+      "a playground call with a variable, in text bun -e writes",
+      "bun -e 'await Bun.write(\"src/a.md\", `x\nplayground ext put $S doc a /tmp/a.md\n`)'",
+    ],
+  ])("a refusal of %s names Edit and Write", async (_, command) => {
+    for (const platform of ["darwin", "linux"] as const)
+      expect(await as(platform, () => bash(command, WORK))).toContain(
+        "When what it names is text of your own script and no file, make the edit with Edit or Write, one real path in each call.",
+      )
+  })
+
   test("a refusal names a program it cannot read as such", async () => {
     expect(await at("git -c alias.x='!$1 ~' x rm", homedir())).toContain(
       "refuses a program it cannot read on",
