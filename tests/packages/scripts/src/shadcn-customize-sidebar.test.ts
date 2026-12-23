@@ -53,7 +53,7 @@ describe("labelLetsThrough", () => {
     )
   })
 
-  test("the checked-in sidebar.tsx carries it, so the label never covers the first icon", async () => {
+  test("the checked-in sidebar.tsx carries it, so the label never covers the icon above it", async () => {
     const source = await Bun.file(SIDEBAR).text()
     expect(source).toContain(LABEL_HIDDEN)
     expect(labelLetsThrough(source)).toBe(source)

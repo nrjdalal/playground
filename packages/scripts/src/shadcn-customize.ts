@@ -289,7 +289,7 @@ export function bodyScroll(source: string): string {
   return source.replace(REGISTRY_BODY_SCROLL, BODY_SCROLL)
 }
 
-// sidebar.tsx: a group's label, see-through in the collapsed sidebar and pulled up over the group's first icon, takes no pointer there, so the icon keeps its whole face; idempotent, and it throws when the label hides another way.
+// sidebar.tsx: a group's label, see-through in the collapsed sidebar and pulled up over the last icon of the group above, takes no pointer there, so the icon keeps its whole face; idempotent, and it throws when the label hides another way.
 export const LABEL_HIDDEN =
   "group-data-[collapsible=icon]:pointer-events-none group-data-[collapsible=icon]:-mt-8 group-data-[collapsible=icon]:opacity-0"
 const REGISTRY_LABEL_HIDDEN =
