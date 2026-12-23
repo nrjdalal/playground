@@ -293,6 +293,12 @@ const isPicture = (name: string, file: { bytes: Buffer; mode: string }): boolean
 export type ChangedCopy = { bytes: number; mode: string; text: string | null }
 export type ChangedFile = { is: ChangedCopy | null; name: string; was: ChangedCopy | null }
 
+// Whether the folder at a path holds a .git entry, its target there or not.
+const holdsGit = (at: string): boolean =>
+  existsSync(at) &&
+  statSync(at).isDirectory() &&
+  lstatSync(join(at, ".git"), { throwIfNoEntry: false }) !== undefined
+
 // What accepting the proposal at rev changes, for its card: each file that differs between the accepted copy and the proposal, both whole, and base, git's mode and id of the accepted copy it was read against, or none. It reads the files judgeItem would move, and refuses what a card could not show in full: a proposal that is not rev's, files no commit holds, a git repository of its own in either copy, a file that is neither text nor a picture, and a change past CHANGE_LIMIT.
 export const proposalChange = (
   data: string,
@@ -318,7 +324,7 @@ export const proposalChange = (
   if (
     entries.code !== 0 ||
     /^160000 /m.test(entries.out) ||
-    copies.some((copy) => existsSync(join(dir, copy, ".git")))
+    copies.some((copy) => holdsGit(join(dir, copy)))
   )
     return refuse(`${item} holds a git repository, whose files a card cannot show`)
   const status = extGit(dir, [
