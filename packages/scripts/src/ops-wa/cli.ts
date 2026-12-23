@@ -292,6 +292,7 @@ const main = async () => {
     media: {
       dir: mediaDir(data),
       download: (m) => downloadMediaMessage(m as WAMessage, "buffer", {}),
+      limitMs: 300_000,
       transcribe: transcriber(
         modelPath(data),
         (command) => Bun.which(command) !== null,

@@ -41,7 +41,7 @@ playground add --title "<title>" --account <email>   # a worker on that Claude l
 playground add --kind runner <name>                  # a runner, titled by its name
 ```
 
-Every start passes a capacity check first: the Mac's load, its free memory, and the Claude account's week, and a name a live session already holds is refused.
+Every start passes a capacity check first: the machine's load, its free memory, and the Claude account's week, and a name a live session already holds is refused.
 A refusal names the check and its reading, so you can wait or free room.
 
 A worker, reviewer or tester ends on its own once its work is done: right after its pull request merges, or, when `jobs.opsTick` is on ([Turn a job on](/docs/jobs#turn-a-job-on)), at the 5-minute check that finds it finished.
