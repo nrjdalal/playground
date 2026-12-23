@@ -34,6 +34,17 @@ export const shardSet = (path: string): string[] | null => {
   return set.length > 0 ? set : null
 }
 
+// What one path removes: its bytes and when it was made, in ms, 0 for one that is gone.
+export type Sized = { born: number; bytes: number; path: string }
+
+export const sizeOf = (path: string): Sized => {
+  const born = Math.floor(lstatSync(path, { throwIfNoEntry: false })?.birthtimeMs ?? 0)
+  return { born, bytes: born ? bytesOf(path) : 0, path }
+}
+
+// Each file an outright delete of one path removes: every shard of the set it names, else the path alone.
+export const sizesOf = (path: string): Sized[] => (shardSet(path) ?? [path]).map(sizeOf)
+
 // The shard set removed whole, each shard checked before any delete: the sizes summed, a mismatch refused, each shard a real file, not protected and model weights, and only then each at its own size, so one shard that is refused leaves the rest.
 export const removeSet = (
   set: string[],

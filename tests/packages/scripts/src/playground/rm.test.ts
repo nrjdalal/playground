@@ -17,6 +17,7 @@ import {
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 
+import { approvedWords } from "../../../../../api/hono/src/lib/dashboard/approved-words"
 import { CARVE_OUTS, LIMITS, listTrash } from "../../../../../packages/safe-delete/src"
 import { GH_HANGS } from "../../../../../packages/scripts/src/gh-read"
 import { APPROVALS, type CardItem } from "../../../../../packages/scripts/src/ops-tick/unused-card"
@@ -30,12 +31,14 @@ import {
   type RmDeps,
   rmArgs,
   rmDeps,
+  rmPeerBytesCommand,
   rmPeerCommand,
   runRm,
   WAIT_MAX_MS,
 } from "../../../../../packages/scripts/src/playground/rm"
 import { runRmPeerMove } from "../../../../../packages/scripts/src/playground/rm-peer"
 import { takeLock } from "../../../../../packages/scripts/src/playground/spawn"
+import type { InboxItem } from "../../../../../packages/scripts/src/pr-merge/inbox-card"
 
 test("rm takes one path, or --worktree's with an optional --discard and --pr, with an optional reason", () => {
   expect(rmArgs(["old"])).toEqual({
@@ -2601,11 +2604,11 @@ test("rmDeps' gh reads make no gh call while the gh-auth beat's fresh result rea
 
 const CARD = "11111111-2222-3333-4444-555555555555"
 
-test("runRm --card takes only a nightly-clean card id, so no flag reads as one", async () => {
+test("runRm --card takes only a card's id, so no flag reads as one", async () => {
   const { deps, repo } = approvedMachine((path) => [{ bytes: 7, machine: "spark-a", path }])
   const { code, err } = await rmTold([repo, "--card", "--ack"], deps)
   expect(code).toBe(2)
-  expect(err.join("\n")).toContain("--ack is not a nightly-clean card id")
+  expect(err.join("\n")).toContain("--ack is not a card's id")
   expect(existsSync(repo)).toBe(true)
 })
 
@@ -2861,6 +2864,254 @@ test("runRm --peer sends one rm-peer command to the named peer and relays its li
   expect(out.join("\n")).toContain("Deleted the weights on the peer")
   expect(existsSync(repo)).toBe(true)
   expect(readFileSync(join(deps.data, "machine-record.json"), "utf8")).toBe(record)
+})
+
+// #2895: a delete decision of any session's, approved as it stands a minute from now unless `over` says otherwise, which a --card run reads once the approvals say the card is no nightly-clean list.
+const decisionOf = (
+  what: string | undefined,
+  over: Partial<InboxItem> = {},
+  why = "left over",
+): InboxItem => {
+  const preview = { type: "delete", ...(what === undefined ? {} : { what }), why }
+  const title = "Delete the old build tree"
+  return {
+    answer: {
+      at: new Date(Date.now() + 60_000).toISOString(),
+      choice: "approve",
+      words: approvedWords({ preview, title }),
+    },
+    from: "k3m9px-worker",
+    id: CARD,
+    kind: "decision",
+    preview,
+    status: "approved",
+    title,
+    ...over,
+  }
+}
+const decided = (deps: RmDeps, item: InboxItem | string): RmDeps => ({
+  ...deps,
+  approvals: async () => `list ${CARD} is not the list nightly-clean saved`,
+  decision: async () => item,
+})
+// A build tree in HOME over the 2 GB cap, its one file sparse.
+const bigTree = (path: string) => {
+  file(join(path, "big.bin"))
+  truncateSync(join(path, "big.bin"), LIMITS.bytes + 1)
+  return path
+}
+
+test("runRm --card moves a path over the size cap that an approved delete decision names, which goes back whole; with no card the cap refuses it", async () => {
+  const { deps, home } = machine()
+  const tree = bigTree(join(home, "old-build"))
+  const live = decided(deps, decisionOf(`The old tree, \`${tree}/\`, 2 GB.`))
+  const plain = await rmTold([tree], live)
+  expect(plain.code).toBe(1)
+  expect(plain.err.join("\n")).toContain("past the tripwire")
+  const { code, out } = await rmTold([tree, "--card", CARD], live)
+  expect(code).toBe(0)
+  expect(existsSync(tree)).toBe(false)
+  const [entry] = listTrash(join(deps.data, "trash"))
+  expect(out.join("\n")).toContain(
+    `playground rm --restore ${entry!.id} brings it back, and its disk space comes back once the trash lets it go`,
+  )
+  expect(entry).toMatchObject({ approved: CARD, path: tree })
+  expect(await runRm(["--restore", entry!.id], deps)).toBe(0)
+  expect(lstatSync(join(tree, "big.bin")).size).toBe(LIMITS.bytes + 1)
+})
+
+test.each<[string, (tree: string) => InboxItem | string, string]>([
+  [
+    "a denied delete",
+    (tree) => decisionOf(tree, { answer: { choice: "deny" }, status: "denied" }),
+    "reads denied, not approved by the owner",
+  ],
+  [
+    "an open delete",
+    (tree) => decisionOf(tree, { answer: undefined, status: "open" }),
+    "reads open",
+  ],
+  [
+    "an ask approved with the path in it",
+    (tree) => decisionOf(tree, { preview: { type: "ask", what: tree } }),
+    "is no delete decision",
+  ],
+  ["an update", (tree) => decisionOf(tree, { kind: "update" }), "not a decision"],
+  ["a decision with no what", () => decisionOf(undefined), "names nothing in its what"],
+  ["a what that names a sibling", (tree) => decisionOf(`${tree}-2`), "does not name"],
+  ["a what that names the folder above", (tree) => decisionOf(dirname(tree)), "does not name"],
+  ["a what that names a path inside", (tree) => decisionOf(join(tree, "big.bin")), "does not name"],
+  ["a what that names it on a peer", (tree) => decisionOf(`spark-b:${tree}`), "does not name"],
+  [
+    "a what edited after the yes",
+    (tree) => ({ ...decisionOf("/somewhere/else"), preview: { type: "delete", what: tree } }),
+    "was edited after the owner's yes",
+  ],
+  [
+    "a yes with no fingerprint",
+    (tree) => {
+      const item = decisionOf(tree)
+      return { ...item, answer: { ...item.answer, words: undefined } }
+    },
+    "does not record what the owner approved",
+  ],
+  [
+    "a path made after the yes",
+    (tree) => {
+      const item = decisionOf(tree)
+      return { ...item, answer: { ...item.answer, at: "2026-11-18T00:00:00.000Z" } }
+    },
+    "was made after",
+  ],
+  [
+    "a yes with no time",
+    (tree) => {
+      const item = decisionOf(tree)
+      return { ...item, answer: { ...item.answer, at: undefined } }
+    },
+    "was made after",
+  ],
+  ["an Inbox that does not read", () => "playground ask get exited 1", "did not read"],
+])("runRm --card refuses %s, and the path stays", async (_, item, said) => {
+  const { deps, home } = machine()
+  const tree = bigTree(join(home, "old-build"))
+  const { code, err } = await rmTold([tree, "--card", CARD], decided(deps, item(tree)))
+  expect(code).toBe(1)
+  expect(err.join("\n")).toContain(said)
+  expect(existsSync(tree)).toBe(true)
+  expect(existsSync(join(deps.data, "trash"))).toBe(false)
+})
+
+test("runRm --card refuses a path the decision names by a .. or through a symlink, and a protected one", async () => {
+  const { deps, home } = machine()
+  const tree = bigTree(join(home, "old-build"))
+  const link = join(home, "link")
+  symlinkSync(tree, link)
+  file(join(home, ".ssh", "id_ed25519"), "key")
+  for (const [path, said] of [
+    [`${home}/x/../old-build`, "no .."],
+    [link, "is a symlink"],
+    [join(link, "big.bin"), "goes through a symlink"],
+    [join(home, ".ssh"), "protected"],
+    [join(deps.data, "roster.json"), "protected"],
+  ] as const) {
+    const { code, err } = await rmTold([path, "--card", CARD], decided(deps, decisionOf(path)))
+    expect(code).toBe(1)
+    expect(err.join("\n")).toContain(said)
+  }
+  expect(existsSync(join(tree, "big.bin"))).toBe(true)
+  expect(existsSync(join(home, ".ssh", "id_ed25519"))).toBe(true)
+})
+
+// #3790, #4062: an ended session's folder past the cap goes the day it closes, on the owner's yes alone.
+test.each(["scratch", "scratchpad"])(
+  "runRm --card moves an ended session's %s folder at any size, by either card, and refuses a live one's and an unlisted ops folder",
+  async (dir) => {
+    const { deps } = machine()
+    const folder = (name: string) => bigTree(join(deps.data, dir, name))
+    const ended = folder("k3m9px-worker")
+    const live = folder("q7w2zz-worker")
+    const ops = bigTree(join(deps.data, "ops", "tick"))
+    writeFileSync(
+      join(deps.data, "roster.json"),
+      JSON.stringify({
+        agents: [
+          { name: "k3m9px-worker", status: "ended" },
+          { name: "q7w2zz-worker", status: "working" },
+        ],
+      }),
+    )
+    const yes = decided(deps, decisionOf(`${ended} ${live} ${ops}`))
+    expect((await rmTold([ended], yes)).err.join("\n")).toContain("past the tripwire")
+    expect((await rmTold([ended, "--card", CARD], yes)).code).toBe(0)
+    expect(existsSync(ended)).toBe(false)
+    const [entry] = listTrash(join(deps.data, "trash"))
+    expect(await runRm(["--restore", entry!.id], deps)).toBe(0)
+    const pick = { bytes: LIMITS.bytes + 1, machine: "spark-a", path: ended }
+    const listed = { ...deps, approvals: async () => [pick], machine: "spark-a" }
+    expect((await rmTold([ended, "--card", CARD], listed)).code).toBe(0)
+    expect(existsSync(ended)).toBe(false)
+    for (const path of [live, ops]) {
+      const { code, err } = await rmTold([path, "--card", CARD], yes)
+      expect(code).toBe(1)
+      expect(err.join("\n")).toContain("protected")
+      expect(existsSync(path)).toBe(true)
+    }
+  },
+)
+
+test("runRm --card moves the one weights file an approved delete decision names to the trash, where a nightly-clean Remove deletes it outright", async () => {
+  const { deps, shard } = shardedMachine()
+  const { code } = await rmTold(
+    [shard(1), "--card", CARD],
+    decided(deps, decisionOf(`${shard(1)}, 50 bytes`)),
+  )
+  expect(code).toBe(0)
+  expect([1, 2, 3, 4].map((i) => existsSync(shard(i)))).toEqual([false, true, true, true])
+  const [entry] = listTrash(join(deps.data, "trash"))
+  expect(entry).toMatchObject({ approved: CARD, path: shard(1) })
+  expect(existsSync(join(deps.data, "trash", "deleted.jsonl"))).toBe(false)
+})
+
+// A why that says a peer's delete is for good, and a peer that answers the size read with `sizes` and the delete with its done line.
+const LASTING = "left over; this cannot be undone"
+const sizedPeer = (sizes: string, code = 0) => {
+  const seen: PeerRun[] = []
+  const peer: RmDeps["peer"] = async (machine, command) => {
+    seen.push({ command, machine })
+    return command.includes("--bytes")
+      ? { code, out: sizes }
+      : { code: 0, out: "Deleted the weights on the peer" }
+  }
+  return { peer, seen }
+}
+
+test("runRm --card --peer reads a named path's size on the peer, says it cannot be undone, then deletes it there at that size, and refuses a card that does not say so", async () => {
+  const { deps } = machine()
+  const path = "/home/me/models/old.gguf"
+  const { peer, seen } = sizedPeer(`700 1000 ${path}\n`)
+  const words = [path, "--card", CARD, "--peer", "spark-b"]
+  const unsaid = await rmTold(words, decided({ ...deps, peer }, decisionOf(`spark-b:${path}`)))
+  expect(unsaid.code).toBe(1)
+  expect(unsaid.err.join("\n")).toContain("does not say `cannot be undone`")
+  expect(seen).toEqual([])
+  const yes = decided({ ...deps, peer }, decisionOf(`spark-b:${path}`, {}, LASTING))
+  const { code, out } = await rmTold(words, yes)
+  expect(code).toBe(0)
+  expect(out[0]).toContain("which cannot be undone")
+  expect(seen).toEqual([
+    { command: rmPeerBytesCommand(path), machine: "spark-b" },
+    { command: rmPeerCommand(path, 700, CARD), machine: "spark-b" },
+  ])
+})
+
+test.each<[string, string, string, number, string]>([
+  ["a path the what names on this machine", "/m/x.gguf", "7 1000 /m/x.gguf", 0, "does not name"],
+  ["a path named on another peer", "spark-c:/m/x.gguf", "7 1000 /m/x.gguf", 0, "does not name"],
+  ["a peer's refusal", "spark-b:/m/x.gguf", "playground: no weights here", 1, "no weights here"],
+  ["a peer that says nothing", "spark-b:/m/x.gguf", "", 0, "did not answer"],
+  [
+    "a peer's path made after the yes",
+    "spark-b:/m/x.gguf",
+    "7 99999999999999 /m/x.gguf",
+    0,
+    "was made after",
+  ],
+  [
+    "a shard the what leaves out",
+    "spark-b:/m/x.gguf",
+    "7 1000 /m/x.gguf\n7 1000 /m/y.gguf",
+    0,
+    "does not name spark-b:/m/y.gguf",
+  ],
+])("runRm --card --peer refuses %s, and sends no delete", async (_, what, sizes, exit, said) => {
+  const { deps } = machine()
+  const { peer, seen } = sizedPeer(sizes, exit)
+  const yes = decided({ ...deps, peer }, decisionOf(what, {}, LASTING))
+  const { code, err } = await rmTold(["/m/x.gguf", "--card", CARD, "--peer", "spark-b"], yes)
+  expect(code).toBe(1)
+  expect(err.join("\n")).toContain(said)
+  expect(seen.filter(({ command }) => !command.includes("--bytes"))).toEqual([])
 })
 
 test("runRm --peer passes a path with a space or a quote to the peer as one word", () => {

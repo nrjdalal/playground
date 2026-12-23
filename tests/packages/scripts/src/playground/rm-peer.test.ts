@@ -73,6 +73,34 @@ test("runRmPeer takes three words, and refuses a wrong byte count, card, or too 
   expect(await runRmPeer(["/m/x.gguf", "7", "not-a-card"], deps)).toBe(2)
 })
 
+test("runRmPeer --bytes prints each file a weights path names with its size and birth time, deletes nothing, and refuses any other path", async () => {
+  const m = machine()
+  const hub = join(m.home, "models", "hf", "hub", "models--nvidia--Qwen-27B")
+  const shards = [1, 2].map((i) => file(join(hub, `m-0000${i}-of-00002.gguf`), "0123456"))
+  const note = file(join(m.home, "note.txt"), "x")
+  const { log, error } = console
+  const read = async (path: string) => {
+    const said: string[] = []
+    console.log = console.error = (line: string) => void said.push(line)
+    try {
+      return { code: await runRmPeer(["--bytes", path], m.deps), said }
+    } finally {
+      Object.assign(console, { error, log })
+    }
+  }
+  const sized = await read(shards[0]!)
+  expect(sized.code).toBe(0)
+  expect(sized.said.map((line) => line.replace(/ \d+ /, " <ms> "))).toEqual(
+    shards.map((path) => `7 <ms> ${path}`),
+  )
+  for (const path of [note, join(m.home, ".ssh", "id_ed25519")]) {
+    const refused = await read(path)
+    expect(refused.code).toBe(1)
+    expect(refused.said.join("\n")).toContain("is no model weights here")
+  }
+  expect([...shards, note].every((path) => existsSync(path))).toBe(true)
+})
+
 test("runRmPeer refuses a path not on the machine record, and leaves it", async () => {
   const m = machine()
   const path = file(join(m.home, "scratch", "off-record.gguf"), "0123456")
