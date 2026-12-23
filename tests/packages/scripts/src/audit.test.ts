@@ -12,7 +12,7 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { TRY_MS, fakeBun, lockOf } from "./audit-fake"
+import { type Row, TRY_MS, fakeBun, lockOf, lockWith } from "./audit-fake"
 
 const SCRIPT = join(import.meta.dir, "../../../../packages/scripts/src/audit.ts")
 const dirs: string[] = []
@@ -122,7 +122,8 @@ const over = (head: string, base: string, env: Record<string, string> = {}) => {
   }
 }
 
-const CANARY: [string, string, string][] = [
+const LODASH: Row = ["lodash", "GHSA-new-one", "high"]
+const CANARY: Row[] = [
   ["dompurify", "GHSA-cg2g-xh64-v4q7", "critical"],
   ["toml", "GHSA-toml-high", "high"],
 ]
@@ -154,6 +155,33 @@ describe("audit --new-over (#1704)", () => {
     expect(err).toContain("this head adds 1")
     expect(err).toContain("GHSA-new-one (lodash, high)")
     expect(err).not.toContain("dompurify")
+  })
+
+  test("an advisory the service answers for the head, and not for the same lockfile at the base, adds nothing (#4312)", () => {
+    const base = lockWith({ dompurify: ["1.0.0"], toml: ["1.0.0"] })
+    const { code, err, out } = over(lockOf(...CANARY), base)
+    expect(err).toBe("")
+    expect(out).toContain("this head adds no advisory")
+    expect(code).toBe(0)
+  })
+
+  test("a head that moves a package adds an advisory only when it affects no version at the base", () => {
+    const added = (base: string[], head: string[], ...baseRows: Row[]) =>
+      over(lockWith({ lodash: head }, LODASH), lockWith({ lodash: base }, ...baseRows)).code
+    expect(added(["2.0.0"], ["1.0.0"])).toBe(1)
+    expect(added(["2.0.0"], ["2.0.0", "1.0.0"])).toBe(1)
+    // from one affected version to another, on one range, then on two that npm serves as two rows of one id
+    expect(added(["1.0.0"], ["1.1.0"])).toBe(0)
+    expect(added(["3.0.0"], ["1.0.0"], ["lodash", "GHSA-new-one", "high", ">=3.0.0 <3.1.0"])).toBe(
+      0,
+    )
+    // a prerelease, which Bun.semver leaves out of a plain range, stays as it is
+    expect(added(["1.0.0-beta.1"], ["1.0.0-beta.1"])).toBe(0)
+  })
+
+  test("an advisory on two packages is added when the base holds only the other one", () => {
+    const es: Row = ["lodash-es", "GHSA-new-one", "high"]
+    expect(over(lockOf(LODASH, es), lockOf(LODASH)).code).toBe(1)
   })
 
   test("an added advisory below the level, or one --ignore names, passes", () => {

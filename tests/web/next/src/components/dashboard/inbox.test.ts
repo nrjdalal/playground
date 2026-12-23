@@ -321,6 +321,29 @@ describe("a card's change and colour: its updated time, and colour for its kind 
     }
   })
 
+  test("every card kind draws its link once, above its title", () => {
+    const PR = "https://github.com/acme/app/pull/12"
+    const answer = {
+      at: "2026-10-12T10:20:00.000Z",
+      choice: "approve",
+      link: PR,
+      linkLabel: "Closed",
+    }
+    const cards: [object, string][] = [
+      [{ kind: "update", preview: { link: PR, outcome: "merged" }, status: "done" }, "acme/app#12"],
+      [{ kind: "draft", preview: { link: PR, text: "hi", to: "Merritt" } }, "Open thread"],
+      [{ answer, status: "approved" }, "Closed acme/app#12"],
+    ]
+    for (const [extra, label] of cards) {
+      const html = opened({ ...decision, title: "The title", ...extra } as InboxItem)
+      expect(html.split(`href="${PR}"`)).toHaveLength(2)
+      expect(html.split(`href="${PR}"`)[1]).toMatch(new RegExp(`^[^>]*>${label}<`))
+      expect(html.indexOf(PR)).toBeLessThan(html.indexOf("The title"))
+    }
+    const source = readFileSync(join(web, "src/components/dashboard/inbox.tsx"), "utf8")
+    expect(source.split("<Place item={item} onOpen={read} />")).toHaveLength(3)
+  })
+
   test("each dispatcher's name takes its own tone in the band, blue for Alpha and purple for Bravo", () => {
     const from = (who: string) => render(false, { ...decision, from: who } as InboxItem)
     expect(from("dispatcher")).toMatch(/class="text-info"[^>]*>Alpha</)

@@ -48,7 +48,7 @@ The other machine's Dashboard needs `PLAYGROUND_TUNNEL_HOST` set in its `.env` t
 Set it to a name other than the Dashboard's own, such as `spark.playground.localhost`, since on that name the web app calls `http://api.<name>:14000`, the port `ops-mac-tunnel` opens, which nothing serves on your Mac.
 The Dashboard then signs you in by a one-time link alone: run `bun run tunnel:link` on the Dashboard's machine, and open `https://dashboard.playground.localhost:1355` on your Mac followed by the path it prints last.
 
-Once the tunnel is up and your Mac trusts the certificate the other machine serves, the job posts the link to your Inbox once: click the card's title and the Dashboard opens in a new tab.
+Once the tunnel is up and your Mac trusts the certificate the other machine serves, the job posts the link to your Inbox once: click the link above the card's title and the Dashboard opens in a new tab.
 That Dashboard keeps a sign-in of its own, apart from your Mac's, since a stack on a port other than 443 names its sign-in cookie by its port.
 After a drop, the job starts ssh again within 2 seconds, waiting up to a minute between tries while it keeps failing.
 `playground doctor` shows a `tunnel` line while the job is on: ok with the link, or why it cannot connect, such as a key the other machine refused, a host key this Mac does not know yet, the port already taken on your Mac, or a certificate your Mac does not trust yet.
@@ -87,6 +87,8 @@ After a drop it starts ssh again within 2 seconds, waiting up to a minute betwee
 The `ops-model-tunnel` job brings the peer's local model servers, which [`playground model use`](/docs/cli#start-a-local-model-playground-model-use) starts on its loopback, to this machine's loopback: one ssh connection forwards `127.0.0.1:18000` here to the peer's `127.0.0.1:8000`, and `18001` to `8001`, with nothing listening off loopback at either end.
 The peer is the one `localModels.machine` names in `PLAYGROUND_PEERS`, or the only one it names, reached with the key `PLAYGROUND_PEER_KEY` names (`~/.ssh/playground_spark` by default).
 After a drop it starts ssh again within 2 seconds, waiting up to a minute between tries while it keeps failing.
+A restart of the job onto new code leaves the ssh up, so a reply in flight is not cut: the new job takes that ssh over when its pid, start time and command still match the record the old job wrote, and ends it first when the machine, key or a forward changed.
+A job switched off, or one with no machine named, ends its ssh, and a port held by an ssh the job cannot prove its own is named in its status, with no process touched.
 
 ## Keep an idle Mac awake
 
