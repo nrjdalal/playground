@@ -490,7 +490,7 @@
   A character that hides or reorders text shows as its code, such as `[U+202E]`.
   Approve is off, on the card and in `answerItem` (`acceptUnread`), while any proposal on it does not read whole, and the card says why: the proposal is no longer at `rev`, its files hold a change no commit has, either copy is or holds a git repository of its own,
   a file is neither text nor a png, jpg, gif or webp picture that cannot run, or its text passes 200,000 characters, old and new together (`CHANGE_LIMIT`).
-  Its Approve sends `drawn`, the `base` of each change the card showed (git's id of the accepted copy, or `none`), and `answerItem` refuses one whose accepted copy has moved since: the card says so in one sentence and reads its change again.
+  Its Approve sends `drawn`, the `base` of each change the card showed (git's mode and id of the accepted copy, or `none`), and `answerItem` refuses one whose accepted copy has moved since: the card says so in one sentence and reads its change again.
   Split a change past the limit into smaller proposals before you post its card.
   Approve is claimed in `answerItem`'s one versioned write, so a double click runs once, then runs `ext accept <scope> <kind> <key> <rev> --reason "the owner approved it in the Inbox (#iN)"` for each proposal in order through `runCli()` (`api/hono/src/lib/store/extensions.ts`):
   one fixed argv a proposal (`acceptArgs`), no shell, no `PLAYGROUND_ROLE`, against the stack's data folder, a fixture stack's own.

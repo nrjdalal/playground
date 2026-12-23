@@ -696,11 +696,15 @@ describe("what an accept changes, read for its card", () => {
     judgeItem(scratch, item, first, { kind: "accept" }, OWNER)
     const second = revOf(putItem(scratch, item, doc("two"), WORKER, false))
     const before = base(second)
-    expect(before).toMatch(/^[0-9a-f]{40,}$/)
+    expect(before).toMatch(/^100644 blob [0-9a-f]{40,}$/)
     revOf(putItem(scratch, { ...item, key: "card-base-other" }, doc("x"), OWNER, true))
     expect(base(second)).toBe(before)
     revOf(putItem(scratch, item, doc("one, and a line since"), OWNER, true))
     expect(base(second)).not.toBe(before)
+    const text = base(second)
+    chmodSync(inFolder("docs/card-base.md"), 0o755)
+    commit("the accepted copy runs")
+    expect(base(second)).toBe(text.replace("100644", "100755"))
   })
 
   test("a link gives where it points and is never read through", () => {

@@ -1135,7 +1135,7 @@ export const answerInputSchema = z
     comments: z
       .record(z.string().regex(QUESTION_KEY, "Must name a question, q1 on"), sent(LIMITS.note))
       .optional(),
-    drawn: z.array(z.string().max(64)).max(21).optional(),
+    drawn: z.array(z.string().max(100)).max(21).optional(),
     note: sent(LIMITS.note).optional(),
     option: z
       .number()

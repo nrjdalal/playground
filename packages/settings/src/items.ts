@@ -293,7 +293,7 @@ const isPicture = (name: string, file: { bytes: Buffer; mode: string }): boolean
 export type ChangedCopy = { bytes: number; mode: string; text: string | null }
 export type ChangedFile = { is: ChangedCopy | null; name: string; was: ChangedCopy | null }
 
-// What accepting the proposal at rev changes, for its card: each file that differs between the accepted copy and the proposal, both whole, and base, git's id of the accepted copy it was read against, or none. It reads the files judgeItem would move, and refuses what a card could not show in full: a proposal that is not rev's, files no commit holds, a git repository of its own in either copy, a file that is neither text nor a picture, and a change past CHANGE_LIMIT.
+// What accepting the proposal at rev changes, for its card: each file that differs between the accepted copy and the proposal, both whole, and base, git's mode and id of the accepted copy it was read against, or none. It reads the files judgeItem would move, and refuses what a card could not show in full: a proposal that is not rev's, files no commit holds, a git repository of its own in either copy, a file that is neither text nor a picture, and a change past CHANGE_LIMIT.
 export const proposalChange = (
   data: string,
   ref: Ref,
@@ -310,6 +310,8 @@ export const proposalChange = (
     return refuse(
       `the proposal of ${item} changed after this card was posted: it is at ${head.slice(0, 7)}, not ${rev.slice(0, 7)}`,
     )
+  // read before the files, so a write between the two leaves the older id, which the Approve then refuses
+  const base = extGit(dir, ["ls-tree", "HEAD", "--", path]).out.split("\t")[0] || "none"
   const copies = [path, join(PROPOSED, path)]
   // git keeps a repository inside this one as a single entry, so neither its status nor filesIn names what it holds
   const entries = extGit(dir, ["ls-files", "-s", "--", ...copies])
@@ -347,11 +349,7 @@ export const proposalChange = (
     ? refuse(
         `the change to ${item} is too large to show: ${shown} characters, over the limit of ${CHANGE_LIMIT}`,
       )
-    : {
-        base: extGit(dir, ["rev-parse", "--quiet", "--verify", `HEAD:${path}`]).out || "none",
-        files,
-        ok: true,
-      }
+    : { base, files, ok: true }
 }
 
 export type Verdict = { kind: "accept" } | { kind: "reject" } | { kind: "score"; score: number }
