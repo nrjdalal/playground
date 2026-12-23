@@ -127,7 +127,8 @@ The list is its one decision: a container or unused volume over 1 GB that no rul
 Each machine keeps a record of every path the factory put on it, `machine-record.json` in the data folder, written by `playground record add` and the steps that make such a path: an Inbox root card that ran, `link-skills.sh`'s links outside the data folder, and the run folder and Postgres image the runner box's heavy runs use (`ci.sh`).
 A path the OS made, a snapd unit under `~/.config` for example, goes through `playground record known <path> --why "<who made it>"` so the nightly check skips it.
 Every night at 3:45 a check compares it with the watched places here and on each peer: the home folder's top level, `~/.bun/bin`, `~/.cache`, `~/.config`, systemd user units, `~/.local/bin`, Docker's images and containers, and the root-step folders.
-It sends ops one line a finding: a new path the record lacks (misplaced outside `paths.factoryHomes`, unrecorded inside, Finder's `.DS_Store` and Claude Code's leftover `.claude.json.tmp.<pid>.<hex>`, agent-desktop's `.agent-desktop`, zsh's `.zcompdump*` and the links in `~/.config/systemd/user`'s `.wants` folders that resolve into `/etc` or `/usr` aside), a recorded path that is gone,
+It sends ops one line a finding: a new path the record lacks (misplaced outside `paths.factoryHomes`, unrecorded inside, Finder's `.DS_Store` and Claude Code's leftover `.claude.json.tmp.<pid>.<hex>`, agent-desktop's `.agent-desktop`, zsh's `.zcompdump*` and the links in `~/.config/systemd/user`'s `.wants` folders that resolve into `/etc` or `/usr` aside),
+a recorded path that is gone (outside the home folder with the last `pkexec` or `sudo` command that names it, when the journal holds one),
 a root-only place the user cannot list and the record holds a path in (known with its reason, never unreadable, and left out where the record holds none), or one it cannot read.
 A worker spawns its own reviewer and tester, each briefed from a template it fills in, and the Dashboard nests them under it; the reviewer scores the PR through [code-review-loop](./code-review-loop.md).
 A probe lives for one test and never waits on the owner.
@@ -157,7 +158,7 @@ No factory session blocks on him: one that posted a decision carries on or ends 
 ## Focus
 
 For a focused stretch, such as a timed test, a demo or an hour of deep work, `playground focus on --session <name> --reason "<why>"` gives one session the Mac for up to 180 minutes.
-While it stands, every merge waits, every other session's heavy run waits in the queue, and no new session starts, while the factory's own upkeep and that session's own reviewer and tester keep running.
+While it stands, every merge waits, every other session's heavy run waits in the queue, and no new session starts but that session itself, its reviewer and its tester, while the factory's own upkeep and those checkers' runs go on.
 For an urgent ticket, `run-slot.sh preempt` also stops the runs other sessions already hold, and each says to run it again once focus ends.
 A priority start (spawn.sh's `--priority`) passes the gates `SPAWN.md` names for it while a priority file that passes it stands, its roster row marked so it counts against no later start.
 It passes focus too on any of them: `priority.json`, an org's own `priority-<name>.json`, a session's own window for the start of the session it names, whoever runs it, or a job's own `priority-start.json`.
