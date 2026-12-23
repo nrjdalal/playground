@@ -13,7 +13,7 @@ export type Check = {
 }
 
 // The checks read: every row, or none once the done mark is written, and the mark itself.
-export type ChecksRead = { checks: Check[]; done: boolean }
+export type ChecksRead = { checks: Check[]; computer: "Mac" | "computer"; done: boolean }
 
 // One fix as the API reads it back: its last output lines, a sign-in's link and one-time code (none for Claude Code's) while it waits for the owner, and a failure's reason.
 export type FixJob = {
@@ -62,9 +62,14 @@ const isCheck = (value: unknown): value is Check => {
 
 // Pure: the checks read in GET /api/v1/onboard/checks's body, in the API's order, or undefined when it does not read as one.
 export const checksOf = (body: unknown): ChecksRead | undefined => {
-  const data = (body as { data?: { checks?: unknown; done?: unknown } } | null)?.data
+  const data = (body as { data?: { checks?: unknown; done?: unknown; platform?: unknown } } | null)
+    ?.data
   return Array.isArray(data?.checks) && data.checks.every(isCheck) && typeof data.done === "boolean"
-    ? { checks: data.checks, done: data.done }
+    ? {
+        checks: data.checks,
+        computer: data.platform === "darwin" ? "Mac" : "computer",
+        done: data.done,
+      }
     : undefined
 }
 

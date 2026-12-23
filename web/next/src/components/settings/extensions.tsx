@@ -27,6 +27,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { cn } from "cn"
 import * as React from "react"
 
+import { useComputer } from "@/components/common/computer"
 import { ConfirmDialog } from "@/components/common/confirm-dialog"
 import { Hint } from "@/components/hint"
 import { BundledExtensions } from "@/components/settings/bundled-extensions"
@@ -95,6 +96,7 @@ const own = { onKeyDown: (event: React.KeyboardEvent) => event.stopPropagation()
 
 // Settings > Extensions: every extension in the order sessions read them, first wins, each with its links, its items by kind, its last sync and a menu (Sync now, Open on GitHub, Why, Remove); core stays last and locked. Drag a card's handle, or focus it and use Space and the arrows, to move it.
 export function Extensions() {
+  const computer = useComputer()
   // rows null is the API's word for no login; a failed read leaves them undefined and says so instead
   const {
     data: rows,
@@ -200,7 +202,7 @@ export function Extensions() {
           if (!open) setRemoving(null)
         }}
         title={`Remove ${shown.current?.name ?? ""}?`}
-        description="No session reads it once it leaves the order, links and repos. Its folder stays on this Mac, and Add brings it back."
+        description={`No session reads it once it leaves the order, links and repos. Its folder stays on this ${computer}, and Add brings it back.`}
         action="Remove"
         variant="destructive"
         pending={remove.isPending}
