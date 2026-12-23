@@ -9,7 +9,7 @@ import { JOB, keep } from "./tunnel"
 
 const data = engineData(JOB)
 
-// The Inbox card the owner opens the link from: one update from Ops, whose title is the link.
+// The Inbox card the owner opens the link from: one update from Ops, its link in the place line above its title.
 const post = async (link: string, host: string): Promise<string | null> => {
   const roster: { agents?: unknown } | null = await Bun.file(join(data, "roster.json"))
     .json()
@@ -20,7 +20,7 @@ const post = async (link: string, host: string): Promise<string | null> => {
     preview: {
       link,
       outcome: "finding",
-      text: `This Mac reaches the Dashboard on ${host} through the tunnel job. Click the title to open it; it opens while the job runs.`,
+      text: `This Mac reaches the Dashboard on ${host} through the tunnel job. Click the link above the title to open it; it opens while the job runs.`,
     },
     title: `Open the Dashboard on ${host}`,
   }

@@ -36,6 +36,7 @@ The notes keep to one line each: what is ready on your word, the merge order's P
 
 Before a merge on your word, the session reads the PR fresh rather than from the board: its head, draft state, merge state, checks, unresolved threads and the review and tester lines at that head.
 It writes them as one line of literal values, and merges only at that head, so a push after your yes never lands unseen.
+A CodeRabbit review still pending, which is optional, does not stop it, and any other check that is not green does.
 
 ## It's working if
 

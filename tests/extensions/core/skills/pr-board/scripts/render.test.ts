@@ -5,6 +5,7 @@ import {
   type Row,
   rowOf,
 } from "../../../../../../extensions/core/skills/pr-board/scripts/fetch"
+import { mergeClear } from "../../../../../../extensions/core/skills/pr-board/scripts/go"
 import {
   build,
   etasOf,
@@ -143,6 +144,28 @@ test("a PR not updated in the last 7 days is left out of a listed repo, open, la
     ].map((m) => m[1]),
   ).toEqual(["1", "3", "5"])
   expect(card.text).not.toMatch(/pull\/[246]\)/)
+})
+
+test("PG-4091 a row is 🟢 exactly when the go check's rule clears it", () => {
+  const cases: [string, string[]][] = [
+    ["CLEAN", []],
+    ["UNSTABLE", ["CodeRabbit"]],
+    ["UNSTABLE", ["CodeRabbit", "test"]],
+    ["UNSTABLE", ["test"]],
+    ["UNSTABLE", []],
+    ["BLOCKED", ["CodeRabbit"]],
+  ]
+  for (const [merge, red] of cases) {
+    const rollup = merge === "CLEAN" ? "SUCCESS" : "PENDING"
+    const card = build(
+      { merged: [], rows: [row({ merge, n: 9, red, rollup })], ship: null },
+      CONFIG,
+      {},
+      NOW,
+    )
+    const ready = card.text.includes("Ready on your word")
+    expect(ready).toBe(mergeClear(merge, red))
+  }
 })
 
 test("a row is ready only on CLEAN, or on UNSTABLE with CodeRabbit the only check not green", () => {

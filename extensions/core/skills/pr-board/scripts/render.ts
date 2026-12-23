@@ -2,6 +2,7 @@
 import { join } from "node:path"
 
 import { type Board, boardPath, type Row } from "./fetch"
+import { mergeClear } from "./go"
 
 export type Config = {
   hide: string[]
@@ -129,11 +130,10 @@ const state = (r: Row, { manual, repos }: Config): string => {
   const own = isManual(r, manual)
   const held = r.draft ? "📝" : "🟠"
   if (r.draft && !own) return held
-  const rabbit = r.merge === "UNSTABLE" && r.red.length && r.red.every((c) => c === "CodeRabbit")
-  if (r.merge !== "CLEAN" && !rabbit) return held
+  if (!mergeClear(r.merge, r.red)) return held
   if (!own && !repos.includes(r.repo)) return "🟢"
   if (!r.scored || !r.tested || r.threads) return held
-  return !rabbit && r.rollup && r.rollup !== "SUCCESS" ? held : "🟢"
+  return r.merge === "CLEAN" && r.rollup && r.rollup !== "SUCCESS" ? held : "🟢"
 }
 
 export const build = (
