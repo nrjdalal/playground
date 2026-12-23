@@ -60,7 +60,7 @@ const needs = (peer: string, { claudeEmails, keychainService, reviewers }: PeerN
   )
   if (reviewers)
     list.push({
-      fix: `GH_CONFIG_DIR=~/.playground/gh-reviewer gh auth login on that machine, as the reviewer login`,
+      fix: `GH_CONFIG_DIR=~/.playground/gh-reviewer gh auth login --insecure-storage on that machine, as the reviewer login`,
       name: "reviewer github login",
       words: [["env", `GH_CONFIG_DIR=${REVIEWER_GH}`, "gh", "auth", "status", "-h", "github.com"]],
     })
