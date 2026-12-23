@@ -55,7 +55,8 @@ const gh: Run = async (args) => {
   }
   if (joined.includes("/compare/")) return ok("0")
   if (joined.startsWith("api graphql")) return ok(reviewedAnswer())
-  if (joined.includes("--json body")) return ok("Closes #112")
+  if (joined.includes("--json body,title"))
+    return ok(JSON.stringify({ body: "Closes #112", title: "feat(PG-112): x" }))
   if (joined.startsWith("pr merge")) {
     console.log("ready")
     await lineIn()

@@ -7,6 +7,7 @@ import { modelHeld } from "../leases/cli"
 import { FILE } from "../leases/table"
 import type { Speed } from "../local-model/speed"
 import {
+  herePort,
   type ModelServer,
   modelServers,
   PORTS,
@@ -21,10 +22,6 @@ export const LOCAL_SESSION_CAP = 6
 // The ports a local start takes (spawn.sh's --server): this machine's own server, on the first of PORTS by default, and each port the peer's ops-model-tunnel forwards here, at TUNNEL_OFFSET more.
 export const HERE_PORT = PORTS[0]
 export const TUNNEL_PORTS: number[] = PORTS.map((port) => port + TUNNEL_OFFSET)
-
-// Pure: the port this machine's own server listens on, the first of PORTS the state names a server on, else the first of PORTS.
-export const herePort = (servers: Record<string, ModelServer>): number =>
-  PORTS.find((port) => Object.values(servers).some((server) => server?.port === port)) ?? HERE_PORT
 
 // The peer serves 4 requests at once beside its other checks, so a session through the tunnel starts low.
 export const TUNNEL_SESSION_CAP = 2

@@ -16,8 +16,8 @@ import {
 // Every case runs spawn.sh, which starts fake processes and waits on them; one took 19.9s on the loaded runner box, so each gets twice that.
 setDefaultTimeout(40_000)
 
-// every kind of session compacts in one 400k window.
-describe("every session compacts in one 400k window (#1805)", () => {
+// every kind of session compacts by default in one 400k window; spawn-autocompact.test.ts holds a start with a window of its own.
+describe("every session compacts by default in one 400k window (#1805)", () => {
   const id = "a7e37f18-1fa1-4cb2-a26e-4ff414fd4b27"
   const settingsOf = (r: { home: string }, file: string) => join(r.home, ".playground", file)
   const builtOf = (r: { home: string }, file: string) =>
