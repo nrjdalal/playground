@@ -118,10 +118,11 @@ describe("a waiter behind the head", () => {
     await until("older looks", () => lookedSince(older, seen), { first, older, second })
     const from = second.err.length
     writeFileSync(gate, "")
-    await until("first ends", () => first.p.exitCode !== null, { first, older, second })
+    const ended = () => first.p.exitCode !== null || first.p.signalCode !== null
+    await until("first ends", ended, { first, older, second })
     const sleeps = () => second.err.slice(from).match(/^\+0 sleep 1$/gm)?.length ?? 0
     const settled = () => existsSync(second.marker) || sleeps() >= 10
-    await until("second runs or sleeps 10 times", settled, { older, second })
+    await until("second runs or sleeps 10 times", settled, { first, older, second })
     expect(sleeps()).toBeLessThanOrEqual(3)
     expect(existsSync(older.marker)).toBe(false)
     await Promise.all([stop(older.p), stop(second.p)])
