@@ -88,16 +88,17 @@ const fakeBrowser = (wait: "hang" | "fail") => {
   const dir = mkdtempSync(join(tmpdir(), "verify-close-"))
   const log = join(dir, "calls.log")
   const hung = join(dir, "hung.pid")
+  const smooth = join(dir, "smooth.log")
   const answer =
     wait === "hang"
       ? `echo $$ > "${hung}"; i=0; while [ $i -lt 300 ] && kill -0 $PPID 2>/dev/null; do sleep 0.1; i=$((i+1)); done; echo '{"success":true,"data":{}}'`
       : `echo '{"success":false,"error":"boom"}'`
   writeFileSync(
     join(dir, "agent-browser"),
-    `#!/bin/sh\necho "$*" >> "${log}"\ncase "$*" in *"wait --url"*) ${answer};; *) echo '{"success":true,"data":{"result":true}}';; esac\n`,
+    `#!/bin/sh\necho "$*" >> "${log}"\necho "$AGENT_BROWSER_SMOOTH_SCROLLING" >> "${smooth}"\ncase "$*" in *"wait --url"*) ${answer};; *) echo '{"success":true,"data":{"result":true}}';; esac\n`,
   )
   chmodSync(join(dir, "agent-browser"), 0o755)
-  return { dir, env: { ...process.env, PATH: `${dir}:${process.env.PATH}` }, hung, log }
+  return { dir, env: { ...process.env, PATH: `${dir}:${process.env.PATH}` }, hung, log, smooth }
 }
 
 // Whether the process with this pid still runs: signal 0 sends nothing and only asks.
@@ -169,14 +170,15 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
   }, 20_000)
 }
 
-test("verify closes its browser session when a browser call fails", async () => {
-  const { dir, env, log } = fakeBrowser("fail")
+test("verify closes its browser session when a browser call fails, each call keeping the page's own smooth scrolling", async () => {
+  const { dir, env, log, smooth } = fakeBrowser("fail")
   const served = stack()
   try {
     const run = Bun.spawn(ROWS(served.url), { env, stdin: "ignore", stdout: "pipe" })
     expect(await run.exited).toBe(1)
     expect(await new Response(run.stdout).text()).toContain("boom")
     closesItsOwn(readFileSync(log, "utf8"))
+    expect(new Set(readFileSync(smooth, "utf8").trim().split("\n"))).toEqual(new Set(["1"]))
   } finally {
     await served.server.stop(true)
     rmSync(dir, { force: true, recursive: true })

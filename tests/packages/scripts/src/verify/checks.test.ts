@@ -12,7 +12,6 @@ import {
   endedResult,
   fixtureDirOf,
   health,
-  browserEnv,
   launchArgs,
   problems,
   READY,
@@ -1021,12 +1020,5 @@ describe("fixtureDirOf", () => {
     ] as const)
       expect(fixtureDirOf(env, checkout, scratch)).toBe(fixtureDir(env, checkout, scratch))
     expect(fixtureDirOf({}, worktree, scratch)).toBe(join(worktree, ".turbo", "dashboard-fixture"))
-  })
-})
-
-test("every verify browser keeps the page's own smooth scrolling", () => {
-  expect(browserEnv({ PATH: "/bin" })).toEqual({
-    AGENT_BROWSER_SMOOTH_SCROLLING: "1",
-    PATH: "/bin",
   })
 })

@@ -289,12 +289,6 @@ const caPem = (): string | null => {
   return ca ? readFileSync(ca, "utf8") : null
 }
 
-// agent-browser 0.45.1 turns a page's own smooth scrolling off unless this is set, and a check or a recorded take has to see the motion the owner sees; 0.43.0 reads no such variable.
-export const browserEnv = <T extends Record<string, string | undefined>>(env: T) => ({
-  ...env,
-  AGENT_BROWSER_SMOOTH_SCROLLING: "1",
-})
-
 // One agent-browser session per check (verify-<pid>-<check>), so parallel workers never share a browser, its cookies or its console, and a check never reconnects to the session the last check is still closing. Init scripts (paths), VISIT_SCRIPT's first, are registered on its first command and then run before every page's own.
 export class Browser {
   readonly session: string
@@ -337,7 +331,8 @@ export class Browser {
 
   private async once(args: string[]): Promise<Record<string, unknown>> {
     const proc = Bun.spawn(await this.command(args), {
-      env: browserEnv(process.env),
+      // agent-browser 0.45.1 turns a page's own smooth scrolling off unless this is set, and a check or a recorded take has to see the motion the owner sees; 0.43.0 reads no such variable.
+      env: { ...process.env, AGENT_BROWSER_SMOOTH_SCROLLING: "1" },
       stderr: "pipe",
       stdout: "pipe",
     })
