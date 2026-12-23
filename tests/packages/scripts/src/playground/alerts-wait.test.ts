@@ -258,7 +258,7 @@ describe("playground alerts-wait (PG-2184)", () => {
     expect(await alertsWait("w-worker", outbox, 5, BEGAN)).toContain("lead: second task")
   })
 
-  test("a first wait prints a playground send line from before it where no drain has run, and passes over it and an old alert where one has (PG-4218)", async () => {
+  test("where no drain has run, a first wait prints a playground send line from before it and passes over an old alert; where one has, it passes over that line too (PG-4218)", async () => {
     const outbox = join(dir, "first-send")
     const sent = (text: string, at: string) =>
       `${JSON.stringify({ at, from: "lead", id: text, text, to: "w-worker" })}\n`
