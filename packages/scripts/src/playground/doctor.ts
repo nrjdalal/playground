@@ -194,7 +194,7 @@ export const herdrCheck = (path: string, want: string, version: string, own: str
         existsSync(path) ? `${path} is not the pinned ${version}` : `${path} is missing`,
       )
 
-// The test browser on Linux arm64, where agent-browser's own install refuses: Chrome for Testing stable, fetched from Google's feed at a versioned path, named in agent-browser's own user config (`agent-browser --help`: "~/.agent-browser/config.json  User-level defaults"), which every agent-browser call reads first; `--no-sandbox` since AppArmor blocks Chromium's sandbox.
+// The test browser on Linux arm64: Chrome for Testing stable, fetched from Google's feed at a versioned path, named in agent-browser's own user config (`agent-browser --help`: "~/.agent-browser/config.json  User-level defaults"), which every agent-browser call reads first; `--no-sandbox` since AppArmor blocks Chromium's sandbox.
 export const AGENT_BROWSER_PIN = "0.45.1"
 export const CHROME_STABLE = "159.0.8154.112"
 export const chromeDir = (home: string): string =>
