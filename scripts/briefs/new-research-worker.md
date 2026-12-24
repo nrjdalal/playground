@@ -40,6 +40,7 @@ Save a PDF in `~/.playground/scratch/<your name>/` with `curl -sL -o <file> <url
 To find a document inside archives, list each archive's names first (`unzip -Z1 <archive>`), extract only the document globs you will open into `~/.playground/scratch/<your name>/` with `-x '*whatsapp/*'`, count their pages with one `pdfinfo` pass, and remove the extract with `playground rm` once you have the answer, so your scratch stays under rm's tripwire and personal files leave it.
 A refusal of an extraction by `no-env-dump` means its archive holds a private path (a name holding `credential`, `.env*`, a name holding `token`, `wa-*` or `whatsapp/`) or cannot be listed: follow the way out its message names.
 An answer about a tool or a library gives what its official docs recommend first, each point linked, then where the case at hand follows or departs from it, with why, so the reader judges the plan against its source.
+An answer about anything new to us gives how others do it next, by the **prior art** rule.
 Read any docs diff or code block from its source file (the docs repo on GitHub) when one exists. The rendered page's plain text drops the +/- markers, so an old line and a new line read the same.
 Render a markdown report into a one-file page for `playground page` with `Bun.markdown.html`, which adds no dependency.
 
