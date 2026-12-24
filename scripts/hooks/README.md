@@ -1123,7 +1123,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   A lone `&` is a background, never a pipe's: `&&`, a redirect (`2>&1`, `&>`, `>&2`), `|` and `|&` pass, so `playground alerts-wait <name> && <next>` runs.
 - The plain one-shot runs, typed or as the harness's background task, and so does any call with no watcher.
   A loop that reads a line and then breaks is refused like any other, since the list is closed; the option that filters lines, `playground alerts-wait <name> --quiet <pattern>`, replaces such a loop, and the refusal names it.
-  A same-user bypass sits outside the list: the word spelled apart, a crontab line fed by a heredoc or a here-string, several cron lines in one `echo` or `printf`, a filter before `crontab`, a `coproc`, a function called with a lone `&`, or an `xargs`, since the rule guards an accident, not evasion.
+  A same-user bypass sits outside the list: the word spelled apart, a crontab line fed by a heredoc or a here-string, several cron lines in one `echo` or `printf`, a filter before `crontab`, a `coproc`, a function called with a lone `&`, or an `xargs` that reads the call from its input, since the rule guards an accident, not evasion.
   It fails closed on a hook input it cannot read, and on a call naming `alerts-wait` that the reader cannot walk; its tests are `bun run test:file tests/scripts/hooks/no-keepalive-watcher.test.ts`.
 
 ## no-kill-by-name
