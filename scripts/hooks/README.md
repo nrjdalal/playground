@@ -1,7 +1,7 @@
 # The factory's hooks
 
 Each Claude Code hook in this folder, in full: what it refuses or writes, for whom, and why.
-AGENTS.md names each hook and points here, and this file holds each one's text.
+AGENTS.md points here, and this file holds each hook's text.
 Read a hook's section before you change the hook, its tests or its registration, or when it refuses a call you did not expect.
 Widen what a hook allows only by one literal form it reads whole, tracking no shell state (variables, functions, loops, traps), and have it refuse every other form with a reason that names the literal one.
 A guard that models a shell feature refuses every spelling of it that it does not read, by a pattern wide enough to hold the feature's family, so the next spelling a review finds is refused already; no-extensions-write's glob-option switch on a remote line is the shape (`globSwitch` in `scripts/hooks/shell.ts`).
@@ -1710,8 +1710,8 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
 
 - ALWAYS: In every comment and review body on a repo whose owner `release-owners.json` lists, write "ship" or "publish step" where "release" (any case) would go, and "latest version" for a package's newest version: there an owner comment holding the word publishes to npm, and gh and the GitHub MCP post as the owner.
   A session run from this repo has the PreToolUse hook `scripts/hooks/no-release-comment.ts`, run on Bash by [guards](#guards) and registered in both settings files on the GitHub MCP comment and pull request write tools, which refuses such a comment before it posts, and refuses one whose text or repository it cannot read (a GraphQL comment names no repository, so it is always checked).
-  To post a body it can read, write it with the Write tool first, then post it in a call of its own with `--body-file` naming that file by its literal absolute path, or by a variable the same line sets to that literal (`B=/abs/body.md; gh pr comment 12 --body-file "$B"`, `D=/abs; gh pr comment 12 -F "$D/body.md"`), whose file a write through that variable earlier on the line holds as written.
-  It cannot read a path built from any other variable or a file a heredoc with an expansion writes in the same call, and its refusal then names this recipe, as no-playground-leak's does.
+  To post a body it can read, write it with the Write tool first, then post it in a call of its own with `--body-file` naming that file by its literal absolute path (`gh pr comment 12 --body-file /abs/body.md`).
+  Its refusal of a path it cannot read, or of a file a heredoc with an expansion writes in the same call, names this recipe, as no-playground-leak's does.
   A GraphQL query and each of its fields reach it only as text written in the command or a file named by its literal absolute path, so it refuses one held in a shell variable (`Q='…'; gh api graphql -f query="$Q"`), and its refusal then names both ways.
   An `--attach` reads only what gh posts, its alt text after `#`, else its file's name, so a path built from a variable (`"$S/after.png#After"`) passes when the variable sits before the alt's first `#`, or, with no `#`, before the name's last `/`.
   Its refusal gives the way out for a file, rule or patch that holds the word: name the file or rule by what it is ("the ship rule") with its line number, a docs page whose URL's path ends in the word by its title in words, and keep the patch out of the comment.

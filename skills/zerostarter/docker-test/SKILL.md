@@ -56,7 +56,9 @@ docker compose down
 
 ## Self-containment check (catches runtime auto-install)
 
-The api runner ships only `bundle/`, so the bundle must resolve every import with no `node_modules`. When one is missing, Bun's runtime auto-install fetches it from npm, so a container that "works" online may be downloading packages at cold start or on a later request. The image runs `bun --no-install`, which turns that off: a missing import fails at once instead. Two probes prove both halves, offline:
+The api runner ships only `bundle/`, so the bundle must resolve every import with no `node_modules`. When one is missing, Bun's runtime auto-install fetches it from npm, so a container that "works" online may be downloading packages at cold start or on a later request. The image runs `bun --no-install`, which turns that off: a missing import fails at once instead. Two probes prove both halves, offline.
+
+The offline probe's `.env.docker` takes a database address on `localhost`. With no network, `host.docker.internal` stalls each database call about 5 s (measured in zerostarter).
 
 ```bash
 sed 's/ #.*//' .env > .env.docker
@@ -95,4 +97,5 @@ document.body.appendChild(Object.assign(document.createElement("form"), { method
 ## Notes
 
 - Start the daemon if needed: `open -a Docker`, then poll `docker info` until ready.
+- `--no-cache` skips turbo's cache folder too, so such a build never tests a cached replay. To test one, change a build argument that turbo does not read, build without `--no-cache`, and look for `FULL TURBO`.
 - `.dockerignore` excludes real `.env*` from the build context (only `.env.example` enters), so the context itself carries no secret.

@@ -755,6 +755,29 @@ test("05x checks: a cancelled run from before the waiter started is waited past 
   expect(naps).toEqual([300])
 })
 
+test("05ad checks: a newer skipped run gives way to the finished or running one under it, and counts when it stands alone", async () => {
+  const [out, naps] = await checksThrough(
+    [still],
+    [runs(run(AUDIT, "success"), run("test", "success"), run("test", "skipped", 2))],
+  )
+  expect(out).toBe(`CHECK success ${AUDIT}\nCHECK success test`)
+  expect(naps).toEqual([])
+  const [later, laterNaps] = await checksThrough(
+    [still],
+    [
+      runs(run(AUDIT, "success"), run("test", null), run("test", "skipped", 2, 1000100)),
+      runs(run(AUDIT, "success"), run("test", "failure", 1, 1000200), run("test", "skipped", 2)),
+    ],
+  )
+  expect(later).toBe(`CHECK success ${AUDIT}\nCHECK failure test`)
+  expect(laterNaps).toEqual([300])
+  const [alone] = await checksThrough(
+    [still],
+    [runs(run(AUDIT, "success"), run("test", "skipped", 1, 1000100))],
+  )
+  expect(alone).toBe(`CHECK success ${AUDIT}\nCHECK skipped test`)
+})
+
 test("05r checks: a gate check with no run yet, or two runs of one name, waits on the newest (#1410)", async () => {
   const [out] = await checksThrough(
     [still],

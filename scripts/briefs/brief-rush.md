@@ -53,7 +53,7 @@ Standing lines:
 - Never `git stash` in a worktree: the stash list is shared by every worktree, so a `stash pop` can take another worker's entry. Take before-shots from a separate worktree on origin/canary, or commit first and check out the base.
 - agent-browser sessions are machine-wide: open yours with `--session <your-name>` on every command, and close only your own with `agent-browser --session <your-name> close`, never `close --all`, which closes every other session's too.
 - No general-purpose subagents.
-- Plain commands, one per call. After your first `cd <worktree>`, no `cd`, no `rm`, no `sh -c`, `bash -c` or `zsh -c`, and no sleep-polling.
+- Plain commands, one per call. A call that a guard refuses runs none of its parts: send the other parts again, since an edit chained before a refused commit is lost, and the next commit goes without it. After your first `cd <worktree>`, no `cd`, no `rm`, no `sh -c`, `bash -c` or `zsh -c`, and no sleep-polling.
 - Signal only processes you started. Stop your stack with bun run dev:stop.
 - In every comment on a repo whose owner `release-owners.json` lists, write "ship" or "publish step", and "latest version" for a package's newest version, never the other word.
 - Never use AskUserQuestion.

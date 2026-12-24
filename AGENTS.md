@@ -2,7 +2,7 @@
 
 Guidance for AI coding agents working in this repository, a Bun monorepo: the `web/next` app, the `api/hono` service, and shared `packages/*` (auth, config, db, env, message, redis, safe-delete, settings), with build-only tooling in `packages/scripts`.
 The canonical starter also carries the `packages/cli` npm binary and the `tests/` suite, neither of which a fork takes; this guide and every skill ship to a fork whole, rebranded to its name.
-Start each task with the `codebase-map` skill to orient, then load the task skill that fits (see [Skills](#skills)).
+Load the `codebase-map` skill when a task reaches an area you do not know, and load the task skill that fits (see [Skills](#skills)).
 
 ## Workflow
 
@@ -29,6 +29,7 @@ Start each task with the `codebase-map` skill to orient, then load the task skil
 - ALWAYS: Make the smallest change that meets the task's Done when, by YAGNI, so whatever you choose stays light with a small footprint: no speculative option, layer, setting or dependency.
   Before asking for review, ask what can be removed.
   What does go in follows the [minimal rule](./extensions/core/rules/minimal.md).
+- ALWAYS: Before you build a form, a dialog, a table, a page, a data read, a route or a script, find how this repo already does it, and build yours from that pattern and its shared pieces.
 - ALWAYS: Use `@/` for imports, if applicable.
   An API file the web's tests import is the exception: it imports relatively (`api/hono/src/plugins/changelog/image-id.ts`), since `@/` resolves to `web/next/src` there.
 - ALWAYS: Put every test under the repo-root `tests/` directory, mirroring the path of the file it covers (`api/hono/src/lib/dashboard/account.ts` is tested by `tests/api/hono/src/lib/dashboard/account.test.ts`).
@@ -131,8 +132,6 @@ The repo is public: write every file in it by the Commits section's people rule,
 - A factory session starts another only through `scripts/spawn.sh`: read [scripts/README.md](./scripts/README.md#spawnsh) before you change it or when it refuses a start you did not expect; `no-raw-spawn` refuses a raw cmux call, and a herdr call past a read or a scratch world of the session's own.
 - The herdr servers belong to one ops job, `bun run ops:herdr`: read [scripts/README.md](./scripts/README.md#the-herdr-servers) before you change that job or its `pin.json`.
 - The factory's hooks: read a hook's section of [scripts/hooks/README.md](./scripts/hooks/README.md) before you change it, its tests or its registration, and when it refuses a call you did not expect.
-  Beside the five named above, they are `after-compact`, `after-resume`, `guards`, `no-chat-question`, `no-desktop-owner-app`, `no-env-dump`, `no-extension-repo-write`, `no-extensions-write`, `no-false-green`, `no-glm-heavy-path`, `no-headed-browser`, `no-headless-login`, `no-hidden-program`, `no-kill-by-name`, `no-live-sign-in`, `no-mac-web-build`, `no-main-checkout`, `no-off-palette-label`,
-  `no-ours-merge`, `no-outside-pr-code`, `no-prompt-stop`, `no-protected-push`, `no-public-leak`, `no-raw-delete`, `no-raw-vercel`, `no-raw-wa`, `no-roster-write`, `no-sleep-poll`, `no-stash`, `no-unslotted-run`, `rules`, `session-state` and `writing-first`.
 
 ### The factory
 
