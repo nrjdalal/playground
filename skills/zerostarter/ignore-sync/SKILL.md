@@ -18,7 +18,7 @@ source: https://github.com/nrjdalal/zerostarter
 Two divergences are sanctioned:
 
 - **The `**/` prefix.** Docker matches each pattern from the build context's root, while git matches a pattern with no slash before its end at any depth ([Build context](https://docs.docker.com/build/concepts/context/)). So `.dockerignore` writes each folder pattern git matches at any depth with a `**/` prefix (`node_modules/` becomes `**/node_modules/`), which keeps every workspace's `.next`, `dist` and `node_modules` out of the context. A pattern git anchors to the root, one with a slash before its end (`.claude/worktrees/`), stays as written.
-- **The labeled override block**, for a git-only or docker-only override. There the label is all that differs, `# git overrides` versus `# docker overrides`, and today each block carries only `!.env.example`.
+- **The labeled override block**, for a git-only or docker-only override. The label differs, `# git overrides` versus `# docker overrides`, and each block carries `!.env.example`. The docker block also carries `.git`: the images build from `turbo prune`'s output, which holds none, so the history would only slow the first copy and void its cache on every commit.
 
 ## .env stays out of the context
 
@@ -31,11 +31,12 @@ diff -u .gitignore <(sed 's#^\*\*/##' .dockerignore)
 grep -nE '^[^#!/*][^/]*/$' .dockerignore
 ```
 
-Done when the grep prints nothing (a folder pattern without its `**/`) and the diff's only difference is the override block's label:
+Done when the grep prints nothing (a folder pattern without its `**/`) and the diff's only difference is the override block's label and `.git`:
 
 ```diff
 -# git overrides
 +# docker overrides
++.git
 ```
 
 Any other differing line is a missed sync.
