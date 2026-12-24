@@ -61,7 +61,7 @@ The api runner ships only `bundle/`, so the bundle must resolve every import wit
 The block's first line gives the offline probe's `.env.docker` a database address on `localhost`. With no network, `host.docker.internal` stalls each database call about 5 s (measured in zerostarter).
 
 ```bash
-sed -e 's/ #.*//' -e 's/host\.docker\.internal/localhost/' .env > .env.docker
+sed -e 's/ #.*//' -e 's|host\.docker\.internal|localhost|' .env > .env.docker
 docker run -d --name t-offline --network=none --env-file .env.docker <image>
 docker exec t-offline sh -c 'for i in $(seq 1 30); do wget -qO- http://localhost:4000/api/health && exit 0; sleep 1; done; exit 1'
 docker logs t-offline        # on failure: "Cannot find package 'X'" = an import the bundle needs and does not carry
