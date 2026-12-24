@@ -204,7 +204,7 @@ since a table fixed at the top of the file locks every stamp to the load, and a 
 
 ## End-to-end tests
 
-No end-to-end suite exists, and `bun run test:e2e` passes until `tests/` holds an `*.e2e.test.ts` file.
+No end-to-end suite exists, and `bun run test:e2e` passes until `tests/` or a folder in it holds an `*e2e.test.ts` or `*e2e.test.tsx` file.
 
 The new-user gate is the one end-to-end run: `bun run gate:new-user <sha>` (`packages/scripts/src/new-user-gate/`) installs that sha the way `curl | bash` does, in a scratch HOME inside its box,
 with stand-ins for claude, gh, brew, security and sudo, a logging curl (`stubs.ts`), a docker that reaches only the containers the box made (`docker.ts`) and its own portless proxy on port 14155.

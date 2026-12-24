@@ -13,3 +13,11 @@ test("CI reads the docs with --strict before its type check, which rewrites a dr
   expect(strict).toBeGreaterThan(-1)
   expect(types).toBeGreaterThan(strict)
 })
+
+test("the runner host's suite reads the docs with --strict before its type check too", async () => {
+  const lines = (await Bun.file(join(ROOT, "scripts/ops/runner-host/suite.sh")).text()).split("\n")
+  const strict = lines.indexOf("step docs 300 bun packages/scripts/src/docs.ts --strict")
+  const types = lines.findIndex((line) => line.startsWith("step check-types "))
+  expect(strict).toBeGreaterThan(-1)
+  expect(types).toBeGreaterThan(strict)
+})

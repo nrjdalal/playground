@@ -306,6 +306,8 @@ over=()
 step audit 300 bun packages/scripts/src/audit.ts --audit-level moderate --ignore GHSA-67mh-4wv8-2f99 "${over[@]}"
 step format:check 600 bun run format:check
 step lint 600 bun run lint
+# before the type check, which rewrites a drifted page and so hides it
+step docs 300 bun packages/scripts/src/docs.ts --strict
 step check-types 1200 bun run check-types
 step db:migrate 600 env -u NODE_ENV -u SKIP_ENV_VALIDATION bun run db:migrate
 test_step
