@@ -5,7 +5,7 @@ import type { MESSAGE_KINDS } from "@packages/message"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useEffect, useState } from "react"
 
-import { unwrap } from "@/lib/api/client"
+import { readError, unwrap } from "@/lib/api/client"
 import { config } from "@/lib/config"
 import { queryRetry } from "@/lib/query"
 import { holdsForFirstTry } from "@/lib/threads"
@@ -37,7 +37,7 @@ async function yard<T>(path: string, init?: { body?: unknown; method?: string })
       method: init?.method ?? "GET",
     }) as Promise<{ ok: boolean; json: () => Promise<{ data: T }> }>,
   )
-  if (error) throw Object.assign(new Error(error.message), { code: error.code })
+  if (error) throw readError(error)
   return data as T
 }
 

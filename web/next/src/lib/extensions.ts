@@ -1,13 +1,15 @@
 import type { BundledRow, ExtensionRow } from "@api/hono"
 
+import { type ApiError, readError } from "@/lib/api/client"
+
 export type { BundledRow, ExtensionRow }
 
 // An answer's data, or its error thrown with the API's own words.
-export const answer = async <R extends { data: unknown; error: { message: string } | null }>(
+export const answer = async <R extends { data: unknown; error: ApiError | null }>(
   call: Promise<R>,
 ): Promise<NonNullable<R["data"]>> => {
   const { data, error } = await call
-  if (error) throw new Error(error.message)
+  if (error) throw readError(error)
   return data as NonNullable<R["data"]>
 }
 

@@ -51,7 +51,7 @@ const ENTRIES = [
   },
   {
     description:
-      "Your chat with Playground on WhatsApp, live and read-only, as your phone shows it.",
+      "Your chat with Playground on WhatsApp, read-only, and a sandbox to try its cards in.",
     icon: RiWhatsappLine,
     id: "whatsapp",
     segment: "whatsapp",

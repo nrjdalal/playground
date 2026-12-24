@@ -314,7 +314,6 @@ test("prebuild given pr-merge reads every source it reaches through a relative i
   expect(workspaceImports(await sourcesIn("pr-merge"))).toContain("@packages/config/kinds")
 })
 
-// code-review-loop's VERIFY.md has a reviewer run a scratch test from its scratchpad that imports the clone's modules by absolute path
 test("a scratch test outside the checkout reaches the packages a module it imports by absolute path imports", async () => {
   const dir = mkdtempSync(join(tmpdir(), "prebuild-scratch-"))
   try {
@@ -1249,7 +1248,7 @@ test(
 test("test:file and check-types:tests run the prebuild before their tests and types", async () => {
   const pkg = await Bun.file(join(ROOT, "package.json")).json()
   expect(pkg.scripts["check-types:tests"]).toBe(
-    "if [ -d tests ]; then bun packages/scripts/src/verify/prebuild.ts tests --types && find tests -name tsconfig.json -print0 | xargs -0 -n1 bun check --no-pretty -p; fi",
+    "if [ -d tests ]; then bun packages/scripts/src/verify/prebuild.ts tests --types && find tests -name tsconfig.json -print0 | xargs -0 -n1 bun check --no-pretty $CHECK_FLAGS -p; fi",
   )
   const sandbox = await Bun.file(join(ROOT, "packages/scripts/src/test-sandbox.ts")).text()
   expect(sandbox).toContain("await prebuildTests(")

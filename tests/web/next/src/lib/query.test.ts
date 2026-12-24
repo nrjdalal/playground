@@ -5,6 +5,7 @@ import {
   RATE_LIMITED_MESSAGE,
   RATE_LIMIT_DELAYS_MS,
   isRateLimited,
+  isRefused,
   makeQueryClient,
   queryRetry,
   queryRetryDelay,
@@ -69,19 +70,22 @@ afterAll(() => {
 // A read whose answers the test scripts: each call takes the next, "429" failing as a limited read does.
 function read(answers: string[]) {
   const client = makeQueryClient()
+  const queryKey = ["read", Math.random()]
   let calls = 0
   const observer = new QueryObserver(client, {
     queryFn: async () => {
       const answer = answers[Math.min(calls++, answers.length - 1)]
       if (answer === "429") throw new Error(RATE_LIMITED_MESSAGE)
+      if (answer === "401") throw Object.assign(new Error("Unauthorized"), { code: "UNAUTHORIZED" })
+      if (answer === "403") throw Object.assign(new Error("Forbidden"), { code: "FORBIDDEN" })
       if (answer === "500") throw new Error("Internal Server Error")
       return answer
     },
-    queryKey: ["read", Math.random()],
+    queryKey,
   })
   const seen: Result[] = []
   const unsubscribe = observer.subscribe((result) => seen.push(result))
-  return { calls: () => calls, observer, seen, unsubscribe }
+  return { calls: () => calls, client, observer, queryKey, seen, unsubscribe }
 }
 
 describe("a rate-limited read", () => {
@@ -116,6 +120,73 @@ describe("a rate-limited read", () => {
     await advance(7_000)
     expect(observer.getCurrentResult().error).toBeInstanceOf(Error)
     expect(calls()).toBe(4)
+    unsubscribe()
+  })
+})
+
+describe("a refused read", () => {
+  test.each(["401", "403"])(
+    "drops what it held on a %s, at once, until the next good read",
+    async (status) => {
+      const { calls, observer, unsubscribe } = read(["first", status, "second"])
+      await advance(0)
+      expect(observer.getCurrentResult().data).toBe("first")
+      void observer.refetch()
+      await advance(0)
+      expect(calls()).toBe(2)
+      expect(observer.getCurrentResult().data).toBeUndefined()
+      expect(isRefused(observer.getCurrentResult().error)).toBe(true)
+      void observer.refetch()
+      await advance(0)
+      expect(observer.getCurrentResult()).toMatchObject({ data: "second", error: null })
+      unsubscribe()
+    },
+  )
+
+  test("stays up while the next read runs, until a good one", async () => {
+    const { observer, unsubscribe } = read(["first", "401", "403", "401", "second"])
+    await advance(0)
+    void observer.refetch()
+    await advance(0)
+    for (const message of ["Unauthorized", "Forbidden"]) {
+      expect(observer.getCurrentResult()).toMatchObject({ data: undefined, error: { message } })
+      void observer.refetch()
+      expect(observer.getCurrentResult()).toMatchObject({
+        data: undefined,
+        error: { message },
+        isFetching: true,
+        isPending: false,
+      })
+      await advance(0)
+    }
+    void observer.refetch()
+    await advance(0)
+    expect(observer.getCurrentResult()).toMatchObject({ data: "second", error: null })
+    void observer.refetch()
+    expect(observer.getCurrentResult()).toMatchObject({ data: "second", error: null })
+    unsubscribe()
+  })
+
+  test("does not come back once the read holds something put there by hand", async () => {
+    const { client, observer, queryKey, unsubscribe } = read(["first", "401", "second"])
+    await advance(0)
+    void observer.refetch()
+    await advance(0)
+    client.setQueryData(queryKey, "by hand")
+    void observer.refetch()
+    expect(observer.getCurrentResult()).toMatchObject({ data: "by hand", error: null })
+    await advance(0)
+    expect(observer.getCurrentResult()).toMatchObject({ data: "second", error: null })
+    unsubscribe()
+  })
+
+  test("is no other failure: a 500 keeps what the read held", async () => {
+    const { observer, unsubscribe } = read(["first", "500"])
+    await advance(0)
+    void observer.refetch()
+    await advance(7_000)
+    expect(observer.getCurrentResult().error).toBeInstanceOf(Error)
+    expect(observer.getCurrentResult().data).toBe("first")
     unsubscribe()
   })
 })

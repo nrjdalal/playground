@@ -107,6 +107,15 @@ describe("the preview gate holds a visible web change for the owner's yes", () =
     expect(refused?.detail).toContain(SAME_LINE)
   })
 
+  test("a yes kept when files counted by their ids still passes (#4512)", () => {
+    const shot = { id: "a.png", kind: "image", name: "after.png", sha256: "a".repeat(64) }
+    const preview = { ...card().preview, attachments: [shot] }
+    const words = "d65b65afed7f655529b558f63b5a65520d8fd6e8db5eb72c34f894cc0d7d4cdd"
+    expect(onCard(card({ answer: { choice: "approve", option: 0, words }, preview }))?.ok).toBe(
+      true,
+    )
+  })
+
   test("a card the owner approved passes, naming it", () => {
     expect(onCard(card())).toEqual({
       detail: `the owner approved it on Inbox ${ID}`,

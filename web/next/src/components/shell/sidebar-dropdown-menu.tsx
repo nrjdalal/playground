@@ -17,7 +17,7 @@ import { SidebarMenuButton, useSidebar } from "@/components/ui/sidebar"
 
 type Identity = {
   leading: ReactNode
-  primary: ReactNode
+  primary: string
   secondary: ReactNode
   secondaryClassName?: string
 }
@@ -55,6 +55,7 @@ export function SidebarDropdownMenu({
         render={
           <SidebarMenuButton
             size="lg"
+            tooltip={trigger.primary}
             // grows to its words, so the border never clips the avatar or the second line
             className="data-[popup-open]:bg-sidebar-accent data-[popup-open]:text-sidebar-accent-foreground h-auto min-h-8 border"
           />

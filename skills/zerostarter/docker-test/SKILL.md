@@ -56,7 +56,9 @@ docker compose down
 
 ## Self-containment check (catches runtime auto-install)
 
-The api runner ships only `bundle/`, so the bundle must resolve every import with no `node_modules`. When one is missing, Bun's runtime auto-install fetches it from npm, so a container that "works" online may be downloading packages at cold start or on a later request. The image runs `bun --no-install`, which turns that off: a missing import fails at once instead. Two probes prove both halves, offline:
+The api runner ships only `bundle/`, so the bundle must resolve every import with no `node_modules`. When one is missing, Bun's runtime auto-install fetches it from npm, so a container that "works" online may be downloading packages at cold start or on a later request. The image runs `bun --no-install`, which turns that off: a missing import fails at once instead. Two probes prove both halves, offline.
+
+The offline probe's `.env.docker` takes a database address on `localhost`. With no network, `host.docker.internal` stalls each database call about 5 s (measured in zerostarter).
 
 ```bash
 sed 's/ #.*//' .env > .env.docker
@@ -70,6 +72,8 @@ docker rm -fv t-offline
 ```
 
 Health alone proves nothing about sign-in: the telemetry import fires on the first Better Auth call, not at boot. Before `--no-install`, this container fetched `@opentelemetry/api` (some 640 files) on that call whenever it had a network, and stalled on it when it did not. Run the same `docker diff` on the online container after a sign-in; entries under `.bun/install/cache` mean a runtime install got past the flag (history: `--external hono` in the bundle build fetched hono from npm at cold start).
+
+A start with no `git` and no checkout needs no Docker: CI's `Start the API bundle` step, run locally as `bun packages/scripts/src/bundle-start.ts` after `~/.playground/ops/run-slot.sh <your name> -- env NODE_ENV=production SKIP_ENV_VALIDATION=true bunx turbo run build --filter=@api/hono`, fails when the built bundle exits or gives no `/api/health` answer.
 
 ## Single-libc check (web image, catches silent re-bloat)
 
@@ -93,4 +97,5 @@ document.body.appendChild(Object.assign(document.createElement("form"), { method
 ## Notes
 
 - Start the daemon if needed: `open -a Docker`, then poll `docker info` until ready.
+- `--no-cache` skips turbo's cache folder too, so such a build never tests a cached replay. To test one, change a build argument that turbo does not read, build without `--no-cache`, and look for `FULL TURBO`.
 - `.dockerignore` excludes real `.env*` from the build context (only `.env.example` enters), so the context itself carries no secret.

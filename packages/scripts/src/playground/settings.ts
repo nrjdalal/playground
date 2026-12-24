@@ -10,7 +10,8 @@ import {
   settingHistory,
 } from "@packages/settings"
 
-import { type Io, need, one, type Out, parseWords, print, Usage, valueOf } from "./store"
+import { type Io, need, one, type Out, parseWords, print, Usage } from "./store"
+import { valueOf } from "./value"
 
 // playground settings: reads and writes the settings files in the extensions folder itself, with no dashboard needed; a write is one commit in its scope's clone, under the lock every writer takes.
 

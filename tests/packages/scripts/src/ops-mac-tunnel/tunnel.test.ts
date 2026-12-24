@@ -51,13 +51,30 @@ const routes = (web: number, api: number) =>
   ])
 
 describe("ops-mac-tunnel: argv", () => {
-  test("both forwards bind loopback at both ends, with the keepalives", () => {
+  test("both forwards bind loopback at both ends, with the keepalives and one fixed command", () => {
     const argv = tunnelArgv(CONFIG, { api: 4086, web: 33065 })
     expect(argv.join(" ")).toBe(
-      "-N -v -o BatchMode=yes -o ConnectTimeout=10 -o ControlMaster=no -o ControlPath=none" +
-        " -o ExitOnForwardFailure=yes -o ServerAliveCountMax=3 -o ServerAliveInterval=15" +
-        " -R 127.0.0.1:13000:127.0.0.1:33065 -R 127.0.0.1:14000:127.0.0.1:4086 mac",
+      "-T -v -o BatchMode=yes -o ConnectTimeout=10 -o ControlMaster=no -o ControlPath=none" +
+        " -o ExitOnForwardFailure=yes -o RemoteCommand=none -o ServerAliveCountMax=3" +
+        " -o ServerAliveInterval=15" +
+        " -R 127.0.0.1:13000:127.0.0.1:33065 -R 127.0.0.1:14000:127.0.0.1:4086 mac" +
+        " sh -c 'while sleep 15 && echo; do :; done'",
     )
+  })
+
+  test("the far command prints bytes and ends once its reader goes away", async () => {
+    const command = tunnelArgv(CONFIG, { api: 4086, web: 33065 }).at(-1)!
+    // SIGPIPE is ignored, so the failed write alone has to end it
+    const script = `trap '' PIPE; exec ${command.replace("sleep 15", "sleep 0.1")}`
+    const far = Bun.spawn(["sh", "-c", script], { stderr: "ignore", stdout: "pipe" })
+    try {
+      const reader = far.stdout.getReader()
+      expect(new TextDecoder().decode((await reader.read()).value)).toStartWith("\n")
+      await reader.cancel()
+      expect(await Promise.race([far.exited.then(() => "ended"), Bun.sleep(3_000)])).toBe("ended")
+    } finally {
+      far.kill()
+    }
   })
 })
 

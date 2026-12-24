@@ -16,16 +16,10 @@ import { API_UNAVAILABLE } from "@/lib/auth/session"
 
 export type RouteErrorProps = {
   error: Error & { digest?: string }
-  reset: () => void
   retry: () => void
 }
 
-export function RouteError({
-  error,
-  reset,
-  retry,
-  className,
-}: RouteErrorProps & { className?: string }) {
+export function RouteError({ error, retry, className }: RouteErrorProps & { className?: string }) {
   const apiDown = error.digest === API_UNAVAILABLE
 
   useEffect(() => {
@@ -42,7 +36,7 @@ export function RouteError({
         <EmptyDescription>An unexpected error occurred while loading this page.</EmptyDescription>
       </EmptyHeader>
       <EmptyContent>
-        <Button variant="outline" onClick={() => reset()}>
+        <Button variant="outline" onClick={() => retry()}>
           <RiRefreshLine />
           Try again
         </Button>

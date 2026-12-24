@@ -47,6 +47,10 @@ export type ApiError = {
   message: string
 } & Record<string, unknown>
 
+// What a read throws once the API answers it with an error: its words, and its code, by which makeQueryClient tells a refusal.
+export const readError = ({ code, message }: ApiError) =>
+  Object.assign(new Error(message), { code })
+
 // Success payload from the { data } envelope; a body without `data` yields never and unwrap reports it as an error.
 type SuccessData<B> = B extends { data: infer D } ? D : never
 

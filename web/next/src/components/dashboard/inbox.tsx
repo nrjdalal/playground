@@ -237,6 +237,7 @@ import {
   updatedSince,
   uploadsOn,
   useInbox,
+  useLanded,
   verbs,
   waiting,
   withRanks,
@@ -536,7 +537,9 @@ export function AskChoices({
                 "text-xs",
                 yesNo && "[&_[data-slot=questionnaire-choice-shortcut]]:hidden!",
                 SIDE_TONES[row.go ? "approve" : "deny"],
-                held !== null && "opacity-50",
+                // the choice's own hidden input takes the pointer, so it drops the hand too
+                held !== null &&
+                  "cursor-default opacity-50 [&_[data-slot=questionnaire-choice-input]]:cursor-default",
               )}
               value={`${row.letter}: ${row.label}`}
               onChange={() => {
@@ -1278,6 +1281,7 @@ export function InboxCard({
   // set by such a card's empty-box Reply, so a muted line under its box says where the note goes, until the box holds text
   const [hinted, setHinted] = useState(false)
   const titleId = useId()
+  const { isIn, land } = useLanded(item)
   // every write the card makes goes through here, and a card whose answer the relay does not carry sends nothing; a refusal shows in the Mac's own words
   const settle = async (write: () => Promise<unknown>) => {
     if (!answers) return false
@@ -1303,10 +1307,12 @@ export function InboxCard({
       setPending(false)
     }
   }
-  const onProvide = () => {
+  const onProvide = async () => {
     const value = secret
     setSecret("")
-    return settle(() => provideSecret(item, value))
+    const sent = await settle(() => provideSecret(item, value))
+    if (sent) land()
+    return sent
   }
   // Schedule's picked time, drawn as its own footer line, since the card's right group never wraps
   const [picking, setPicking] = useState(false)
@@ -1367,7 +1373,7 @@ export function InboxCard({
   // the hosted build's relay carries no read mark, so a click there leaves it to this Mac
   const read = () =>
     unread && !paused && !config.hosted ? void settle(() => markRead([item.id])) : undefined
-  const busy = pending || paused
+  const busy = pending || paused || isIn
   // a row that just moved under him keeps its buttons focusable, dimmed and saying why, so focus stays put and a click meant for another item lands on none
   const hold = paused ? OFF_FOCUSABLE : {}
   const held = paused ? PAUSED_WHY : undefined
@@ -1392,6 +1398,7 @@ export function InboxCard({
           : undefined,
       ),
     )
+    if (sent) land()
     if (sent && carries) {
       setNote("")
       setComments(questions.map(() => ""))
@@ -1919,6 +1926,11 @@ export function InboxCard({
         </div>
       )}
       {error && <p className="text-destructive basis-full text-xs">{error}</p>}
+      {isIn && (
+        <p role="status" className="text-muted-foreground basis-full text-xs">
+          Your answer is in. This card moves once the list loads again.
+        </p>
+      )}
     </CardFooter>
   )
 
@@ -1971,7 +1983,7 @@ export function InboxCard({
       size="sm"
       className={cn(
         // no outer card: the item sits flat on the Inbox, edge to edge, under its KindBand; a card a link opens scrolls to where the list's first card sits, clear of the stuck header
-        "relative wrap-anywhere overflow-visible rounded-none bg-transparent px-0 pt-0 ring-0 outline-none scroll-mt-16 [&_[data-slot=card-content]]:px-0 [&_[data-slot=card-footer]]:rounded-none [&_[data-slot=card-footer]]:border-t-0 [&_[data-slot=card-footer]]:bg-transparent [&_[data-slot=card-footer]]:px-0 [&_[data-slot=card-header]]:px-0",
+        "relative wrap-anywhere overflow-visible rounded-none bg-transparent px-0 pt-0 ring-0 outline-none scroll-mt-16 first:scroll-mt-22 [&_[data-slot=card-content]]:px-0 [&_[data-slot=card-footer]]:rounded-none [&_[data-slot=card-footer]]:border-t-0 [&_[data-slot=card-footer]]:bg-transparent [&_[data-slot=card-footer]]:px-0 [&_[data-slot=card-header]]:px-0",
         folded && "cursor-pointer",
         // a card collapsed by hand is its band alone, with no gap or room under it
         fold === "collapsed" && "gap-0 pb-0",

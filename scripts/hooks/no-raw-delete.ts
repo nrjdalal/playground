@@ -414,7 +414,7 @@ async function inspect(raw: string, environment: Record<string, string | undefin
       return refuse(
         "a command built from a value it cannot read, in a call that names a delete",
         "it may be any delete",
-        `Write the program and its words out in the call, or write the script to a file and run it. ${INSTEAD}`,
+        `One of these: write the program and its words out in the call; use Edit or Write for a file of your own; run the script as a call of its own; or report the refusal to your lead. ${INSTEAD}`,
       )
     // a program word the hook cannot read (a variable, a brace, a glob) given -r, or led by a word it cannot read either (`$RM $FLAGS`), may be a recursive rm; a readable word ends the lead (`$T git clone $S/x`)
     const end = args.findIndex((a) => !a.value.startsWith("-") && !hidden(a))

@@ -282,6 +282,12 @@ test("the pre-commit type checks fail a staged type error in a test or a package
         "tests/a.test.ts": "export const n: number = 1\n",
       }),
     ).toMatchObject({ code: 0 })
+    // each check saves its result, so the next commit checks only what changed, and an error in a file it saved as clean still fails
+    for (const tree of ["packages/scripts", "tests"])
+      expect(existsSync(join(dir, tree, "tsconfig.bun-check.tsbuildinfo"))).toBe(true)
+    const again = await commitWith({ "tests/a.test.ts": 'export const n: number = "two"\n' })
+    expect(again.code).not.toBe(0)
+    expect(again.out).toContain("TS2322")
     // both trees broken on disk but neither staged: the commit runs neither check
     await Bun.write(join(dir, "packages/scripts/src/x.ts"), "await Promise.resolve()\n")
     await Bun.write(join(dir, "tests/a.test.ts"), 'export const n: number = "one"\n')
@@ -1182,6 +1188,7 @@ test("the pre-commit rule test runs when the rules change, and a broken pin refu
     ".claude/rules/dashboard.md",
     ".claude/settings.json",
     "AGENTS.md",
+    "scripts/hooks/README.md",
     "tests/AGENTS.test.ts",
     ...topics,
   ]
@@ -1274,6 +1281,12 @@ test("the pre-commit rule test runs when the rules change, and a broken pin refu
     })
     expect(brokenTopic.code).not.toBe(0)
     expect(brokenTopic.out).toContain("Run it (`bun run dev`)")
+
+    const noSection = await hookWith({
+      "scripts/hooks/README.md": (text) => text.replace("\n## guards\n", "\n## guard\n"),
+    })
+    expect(noSection.code).not.toBe(0)
+    expect(noSection.out).toContain("has its section in scripts/hooks/README.md")
 
     // the test itself staged alone, with a pin no rule holds, runs and refuses too
     const pinned = await hookWith({
@@ -1643,6 +1656,50 @@ test("the install's prepare puts back a hook that was deleted or replaced while 
     await Bun.write(hook, "#!/bin/sh\necho foreign\n")
     expect(prepare(dir)).toMatchObject({ code: 0 })
     expect(await Bun.file(hook).text()).toBe(installed)
+  } finally {
+    rmSync(dir, { force: true, recursive: true })
+  }
+}, 60_000)
+
+// a hooks path that points elsewhere stops the checkout's hooks, and one whose hooks name lefthook once read as matching, so the install passed with no word
+test("the install's prepare refuses a core.hooksPath that points elsewhere, naming it and the file that holds it", async () => {
+  const prepare = await preparer()
+  const dir = mkdtempSync(join(tmpdir(), "lefthook-prepare-"))
+  const config = join(dir, ".git/config")
+  try {
+    await scratchRepo(dir)
+    expect(prepare(dir)).toMatchObject({ code: 0 })
+    const own = await Bun.file(config).text()
+    const saved = (path: string) => Bun.write(config, `${own}[core]\n\thooksPath = ${path}\n`)
+    await Bun.write(join(dir, "old-hooks/pre-commit"), "#!/bin/sh\n# lefthook\n")
+    for (const path of ["old-hooks", "/dev/null", ""]) {
+      await saved(path)
+      const { code, out } = prepare(dir)
+      expect(code).toBe(1)
+      expect(out).toContain(`file:.git/config ${path}`.trim())
+    }
+    await saved(join(realpathSync(dir), ".git/hooks"))
+    expect(prepare(dir)).toMatchObject({ code: 0 })
+    // a linked worktree reads the main checkout's hooks and config, so its install passes and refuses with it
+    await Bun.write(config, own)
+    const worktree = join(dir, "worktree")
+    const user = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
+    for (const args of [
+      ["add", "lefthook.yml"],
+      ["commit", "-q", "--no-verify", "-m", "base"],
+      ["worktree", "add", "-q", worktree],
+    ])
+      expect(
+        Bun.spawnSync(["git", ...user, ...args], { cwd: dir, env: SCRATCH_ENV }).exitCode,
+      ).toBe(0)
+    symlinkSync(join(dir, "node_modules"), join(worktree, "node_modules"))
+    expect(prepare(worktree)).toMatchObject({ code: 0 })
+    await saved(join(realpathSync(dir), ".git/hooks"))
+    expect(prepare(worktree)).toMatchObject({ code: 0 })
+    await saved("/dev/null")
+    const refused = prepare(worktree)
+    expect(refused.code).toBe(1)
+    expect(refused.out).toContain(`file:${join(realpathSync(dir), ".git/config")} /dev/null`)
   } finally {
     rmSync(dir, { force: true, recursive: true })
   }

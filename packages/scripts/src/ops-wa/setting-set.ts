@@ -14,10 +14,9 @@ import {
   shownValue,
 } from "@packages/settings"
 
-import { valueOf } from "../playground/store"
+import { valueOf } from "../playground/value"
 import { keptMessage, wordHashes, wordKey } from "./alert-set"
 import { readOwn, writeOwn } from "./habits"
-import type { ownerSteps } from "./owner-run"
 import { seedAlert } from "./seed"
 
 // confirm.json, ops-wa's alone: the one setting a guarded key waits to apply on, until the owner's yes within CONFIRM_MS (ADR 0035); a session's proposal of a set (ADR 0041) or a reset (ADR 0049) or its step (ADR 0048) waits there too, its id the question's own
@@ -191,7 +190,11 @@ export type SettingSetIo = {
   repeat: (line: string) => Promise<readonly string[]>
   resets: ReturnType<typeof ownerResets>
   // owner-run's steps, which an io that takes settings alone leaves out
-  steps?: ReturnType<typeof ownerSteps>
+  steps?: {
+    ask: (step: string, on?: string) => Promise<{ name: string; question: string }>
+    run: (step: string, on?: string) => Promise<string>
+    tell: (line: string) => Promise<readonly string[]>
+  }
   // one line to the owner's WhatsApp
   // the ids of the messages the line went out as, where the sender gives them
   tell: (line: string) => Promise<readonly string[] | void>
