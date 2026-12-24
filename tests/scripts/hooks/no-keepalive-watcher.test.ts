@@ -130,6 +130,27 @@ describe("a call it cannot read is refused, failing closed", () => {
   })
 })
 
+describe("each manager's plain watcher call runs, with and without --quiet", () => {
+  const SEATS = [
+    "assistant",
+    "builder",
+    "dispatcher",
+    "dispatcher-2",
+    "ops",
+    "optimizer",
+    "planner",
+  ]
+  test.each(
+    SEATS.flatMap((name) => [
+      `playground alerts-wait ${name}`,
+      `playground alerts-wait ${name} --quiet 'sweep is late'`,
+      `playground alerts-wait ${name} --quiet '^\\[ops-(tick|sweep)\\] (idle|no [a-z]+ & no news)$'`,
+    ]),
+  )("%s", async (command) => {
+    expect(await check(input(command))).toBe(undefined)
+  })
+})
+
 describe("passes the one-shot, and text that only names the watcher", () => {
   test.each([
     "playground alerts-wait dispatcher",
@@ -272,6 +293,12 @@ describe("a lone & is a background wherever it ends, and a split chain or a here
     `${W} &|`,
     `if true; then ${W} & fi # x`,
     `for i in 1; do sleep 1 & done; ${W} & # x`,
+    `echo "a | # b"\n${W} &`,
+    `${W} | (cat) &`,
+    `${W} |& (cat) &`,
+    `${W} || (cat) &`,
+    `${W} <&3 | cat &`,
+    `${W} | sed s/a/\\&/ | cat &`,
   ])("refused: %s", async (command) => {
     expect(await check(input(command))).toContain("one-shot")
   })
@@ -307,6 +334,9 @@ describe("a lone & is a background wherever it ends, and a split chain or a here
     `playground send ops "start ${W} & then act"`,
     `gh pr comment 1 --body "run '${W} &' never"`,
     `${W} --quiet 'a & b'`,
+    `${W} | cat; (cat) &`,
+    `{ ${W} | cat; echo a & }`,
+    `{ ${W}; (cat) & }`,
   ])("runs: %s", async (command) => {
     expect(await check(input(command))).toBe(undefined)
   })
