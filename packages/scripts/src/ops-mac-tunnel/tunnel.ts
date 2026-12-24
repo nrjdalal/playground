@@ -6,7 +6,7 @@ import { orgOf, type Org } from "@packages/config/org"
 import { prefixOf } from "../../../../api/hono/src/lib/dev/proxy"
 import { beat, CYCLE_SECONDS } from "../ops-tick/tick"
 
-// ops-mac-tunnel: holds one reverse ssh from this machine, which runs the Dashboard, to another, so that machine's loopback ports reach the live web and API on this one's loopback. Both ends bind 127.0.0.1, and it runs no command on the far machine.
+// ops-mac-tunnel: holds one reverse ssh from this machine, which runs the Dashboard, to another, so that machine's loopback ports reach the live web and API on this one's loopback. Both ends bind 127.0.0.1, and the one command it runs on the far machine is FAR_LOOP.
 export const JOB = "ops-mac-tunnel"
 
 export type Config = Org["tunnel"]
@@ -34,18 +34,23 @@ export const configOf = (dashboardEnv: string, env: Record<string, string | unde
   return orgOf({ ...file, PLAYGROUND_TUNNEL_TARGET: target }).tunnel
 }
 
-// Pure: ssh's argv: no remote command and no prompt, both forwards on loopback at both ends, a forward that cannot bind ending ssh, and -v for the line that says each forward took. The user's ssh config applies, so target may be one of its host aliases.
+// fixed, with no input from any setting: after a sleep the far sshd may have nothing to send and keep the old link's ports, so this byte draws a reset that ends that session; it writes no file, and ends once a write fails
+const FAR_LOOP = "sh -c 'while sleep 15 && echo; do :; done'"
+
+// Pure: ssh's argv: FAR_LOOP with no terminal and no prompt, both forwards on loopback at both ends, a forward that cannot bind ending ssh, and -v for the line that says each forward took. The user's ssh config applies, so target may be one of its host aliases, whose own RemoteCommand would clash with FAR_LOOP and is turned off.
 export const tunnelArgv = ({ api, target, web }: Config, local: Ports): string[] => [
-  "-N",
+  "-T",
   "-v",
   ...["BatchMode=yes", "ConnectTimeout=10", "ControlMaster=no", "ControlPath=none"]
-    .concat(["ExitOnForwardFailure=yes", "ServerAliveCountMax=3", "ServerAliveInterval=15"])
+    .concat(["ExitOnForwardFailure=yes", "RemoteCommand=none"])
+    .concat(["ServerAliveCountMax=3", "ServerAliveInterval=15"])
     .flatMap((option) => ["-o", option]),
   "-R",
   `127.0.0.1:${web}:127.0.0.1:${local.web}`,
   "-R",
   `127.0.0.1:${api}:127.0.0.1:${local.api}`,
   target,
+  FAR_LOOP,
 ]
 
 const MIN_WAIT_MS = 2_000

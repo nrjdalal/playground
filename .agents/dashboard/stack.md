@@ -231,7 +231,7 @@
   off by default (`WORK_GITHUB_ORG`, a GitHub login or none, and `WORK_LABEL`, Work; dashboard.md).
   The tunnel's name is `PLAYGROUND_TUNNEL_HOST`, none by default, and the machine it ends on `PLAYGROUND_TUNNEL_TARGET`, a `user@host` or ssh alias, `mac` (the rule on loopback above),
   on which `ops-mac-tunnel` opens the loopback ports `PLAYGROUND_TUNNEL_API_PORT`, 14000, and `PLAYGROUND_TUNNEL_WEB_PORT`, 13000: its forwards bind 127.0.0.1 at both ends.
-  It runs no command there, and the far machine needs nothing installed: its browser opens `http://<name>:<web port>` on its own loopback.
+  The one command it runs there is its fixed `sh` loop (`FAR_LOOP` in `packages/scripts/src/ops-mac-tunnel/tunnel.ts`), and the far machine needs nothing installed: its browser opens `http://<name>:<web port>` on its own loopback.
   The web build bakes the name and the API port as `NEXT_PUBLIC_PLAYGROUND_TUNNEL_HOST` and `NEXT_PUBLIC_PLAYGROUND_TUNNEL_API_PORT`, filled from `PLAYGROUND_TUNNEL_HOST` and `PLAYGROUND_TUNNEL_API_PORT`, and `getClientApiUrl` (`web/next/src/lib/config.ts`) returns `http://api.<name>:<API port>` only when the browser's hostname equals the name exactly;
   the dashboard's WebSocket follows the same URL.
   Name it under `playground.localhost` (as `spark.playground.localhost`), since a browser reads a `.localhost` name as its own loopback and gives its plain http page what it gives an https one (the clipboard, `crypto.randomUUID`).
