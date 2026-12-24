@@ -44,7 +44,8 @@ export function WhatsappNumbers() {
     queryFn: () => readWhatsappSetting(WHATSAPP_KEYS.owner),
   })
   const scope = login.data?.scope
-  if (!scope || !device.isSuccess || !owner.isSuccess) return null
+  // a failed read keeps the last one's data, so what is typed here stays
+  if (!scope || device.data === undefined || owner.data === undefined) return null
   return <WhatsappForm saved={{ device: device.data, owner: owner.data }} scope={scope} />
 }
 

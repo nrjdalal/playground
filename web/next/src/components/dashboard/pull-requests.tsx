@@ -6,6 +6,7 @@ import { site } from "@packages/config/site"
 import { RiGitPullRequestLine } from "@remixicon/react"
 import * as React from "react"
 
+import { LastReadLine } from "@/components/dashboard/last-read-line"
 import { SetupEmpty } from "@/components/dashboard/setup-empty"
 import { DataTable, textColumn, useStaticTable, type ColumnConfig } from "@/components/data-table"
 import { Hint } from "@/components/hint"
@@ -273,7 +274,7 @@ export function WorkPulls({ now, queue }: { now: number; queue: WorkQueue }) {
 // An agent's Pull requests pane, parked off the aside's bar until it is built again: the pull request it works on, or on the dispatcher's view every pull across the factory in merge order (queued first, then open, then parked, then merged and closed), one table a repository, all from the agents board's cached read.
 export function PullRequests({ worker }: { worker: Worker }) {
   const now = useNow()
-  const { data, error, isPending } = useAgentsBoard()
+  const { data, error, isLoadingError, isPending, isRefetchError } = useAgentsBoard()
   const dispatcher = worker.role === "dispatcher"
   const sections = data ? viewPulls(data.agents, worker.sessionId, dispatcher, data.pullsQueue) : []
   const setup = pullsSetup(data ? pullProblemOf(data.agents, worker.sessionId, dispatcher) : null)
@@ -302,12 +303,15 @@ export function PullRequests({ worker }: { worker: Worker }) {
   return (
     <section aria-labelledby="pull-requests" className="flex flex-col gap-3">
       {/* on a phone the Pull requests tab below already says it */}
-      <h2 id="pull-requests" className="text-sm font-medium max-md:sr-only">
-        Pull requests
-      </h2>
+      <div className="flex min-w-0 items-baseline gap-2 max-md:contents">
+        <h2 id="pull-requests" className="text-sm font-medium max-md:sr-only">
+          Pull requests
+        </h2>
+        {isRefetchError && <LastReadLine className="truncate" />}
+      </div>
       {isPending ? (
         <CenterSpinner />
-      ) : error ? (
+      ) : isLoadingError ? (
         <p className="text-destructive text-sm">{error.message}</p>
       ) : work ? (
         <>

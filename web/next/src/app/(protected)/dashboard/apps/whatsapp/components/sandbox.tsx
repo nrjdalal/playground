@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 
 import { Phone } from "@/app/(protected)/dashboard/apps/whatsapp/components/phone"
+import { HEADER_GAP, LastReadLine } from "@/components/dashboard/last-read-line"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -42,7 +43,7 @@ export function Sandbox() {
       </div>
     )
   }
-  if (chat.isError) {
+  if (chat.isLoadingError) {
     return (
       <Alert variant="destructive">
         <AlertTitle>The sandbox did not start</AlertTitle>
@@ -52,7 +53,8 @@ export function Sandbox() {
   }
   return (
     <>
-      <div className="mx-auto flex w-full max-w-sm items-center justify-between gap-3">
+      <div className="relative mx-auto flex w-full max-w-sm items-center justify-between gap-3">
+        {chat.isRefetchError && <LastReadLine className={HEADER_GAP} />}
         <p className="text-muted-foreground text-xs">
           Made-up cards. Nothing here reaches your phone, your Inbox or an agent.
         </p>

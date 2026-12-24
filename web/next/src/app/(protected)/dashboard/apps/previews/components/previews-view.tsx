@@ -7,6 +7,7 @@ import { parseAsArrayOf, parseAsString, useQueryState } from "nuqs"
 import * as React from "react"
 
 import { useDashboard } from "@/components/dashboard/dashboard"
+import { HEADER_GAP, LastReadLine } from "@/components/dashboard/last-read-line"
 import { OwnerOnly } from "@/components/dashboard/owner-only"
 import { FacetedFilter } from "@/components/data-table"
 import { Hint } from "@/components/hint"
@@ -128,7 +129,7 @@ export function PreviewsView() {
   const now = new Date(useNow())
   const { allowed } = useDashboard()
   const [picked, setPicked] = useQueryState(useUrlKey("topic"), topicParser)
-  const { data, error, isPending, refetch } = useQuery({
+  const { data, error, isLoadingError, isPending, isRefetchError, refetch } = useQuery({
     enabled: allowed,
     queryKey: PREVIEWS_QUERY_KEY,
     queryFn: fetchPreviews,
@@ -158,10 +159,11 @@ export function PreviewsView() {
   return (
     <>
       {header}
-      <div className="flex flex-col gap-6">
+      <div className="relative flex flex-col gap-6">
+        {isRefetchError && <LastReadLine className={HEADER_GAP} />}
         {isPending ? (
           <Spinner />
-        ) : error ? (
+        ) : isLoadingError ? (
           <Empty>
             <EmptyHeader>
               <EmptyTitle>The previews could not be read</EmptyTitle>

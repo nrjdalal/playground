@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test"
+import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 
@@ -34,7 +34,14 @@ import {
 import { CHANGE_QUERY_KEY } from "../../../../../../web/next/src/lib/accept-change"
 import { EMPTY_PICKS, readPicks, savePicks } from "../../../../../../web/next/src/lib/ask-picks"
 import { cardDraftKey, readDrafts, saveDraft } from "../../../../../../web/next/src/lib/drafts"
-import { INBOX_QUERY_KEY, SHELF_LABELS, type Shelf } from "../../../../../../web/next/src/lib/inbox"
+import {
+  fetchInbox,
+  INBOX_QUERY_KEY,
+  SHELF_LABELS,
+  type Shelf,
+  useLanded,
+} from "../../../../../../web/next/src/lib/inbox"
+import { makeQueryClient } from "../../../../../../web/next/src/lib/query"
 import { tipsOf } from "../../tooltips"
 
 // React and React Query resolve from the web app's own packages, which this directory cannot see; the calls the test makes are typed here rather than through a path into node_modules.
@@ -164,6 +171,10 @@ describe("an accept card shows what it accepts", () => {
     const html = card({ a: [] }, asked([second]))
     expect(row(html, "Approve")).toContain('aria-disabled="true"')
     expect(row(html, "Deny")).not.toContain('aria-disabled="true"')
+    // the plain pointer, on the row and on the hidden input over it
+    expect(row(html, "Approve")).toMatch(/[" ]cursor-default /)
+    expect(row(html, "Approve")).toContain("questionnaire-choice-input]]:cursor-default")
+    expect(row(html, "Deny")).not.toContain("cursor-default")
   })
 })
 
@@ -2075,6 +2086,77 @@ describe("the Inbox when a read fails", () => {
     expect(during.replace(new RegExp(`<p[^>]*>${NOTE}</p>`), "")).toBe(before)
     await read(client, good)
     expect(page(client)).toBe(before)
+  })
+
+  test.each([
+    [401, "UNAUTHORIZED", "Unauthorized"],
+    [403, "FORBIDDEN", "Forbidden"],
+  ])("a %i shows the refusal alone", async (status, code, message) => {
+    const client = makeQueryClient() as unknown as Reads
+    ;(client as unknown as { setDefaultOptions: (options: object) => void }).setDefaultOptions({
+      queries: { retryOnMount: false },
+    })
+    await read(client, good)
+    expect(page(client)).toContain(decision.title)
+    const api = spyOn(globalThis, "fetch").mockImplementation((async () =>
+      Response.json({ error: { code, message } }, { status })) as unknown as typeof fetch)
+    await read(client, fetchInbox)
+    api.mockRestore()
+    const html = page(client)
+    expect(html).toContain(message)
+    expect(html).not.toContain(NOTE)
+    expect(html).not.toContain(decision.title)
+  })
+
+  // the list cannot say that an answer went through, so the card does
+  describe("a card whose answer the API took", () => {
+    const IN = "Your answer is in. This card moves once the list loads again."
+    const answer = (client: Reads, item: InboxItem = decision) => {
+      let land = () => {}
+      const Probe = () => {
+        land = useLanded(item).land
+        return null
+      }
+      renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(Probe)))
+      land()
+    }
+    const secret = {
+      ...decision,
+      id: "id-42",
+      preview: { key: "MADE_UP_KEY", sink: { item: "made-up", type: "keychain" }, type: "secret" },
+    } as unknown as InboxItem
+
+    test.each([
+      ["a decision", decision],
+      ["a secret ask", secret],
+    ])("%s says so with its buttons off while the list does not load", async (_, item) => {
+      const client = new QueryClient() as Reads
+      const card = (now = item) => render(false, now, false, { defaultOpen: true }, client)
+      await read(client, good)
+      await read(client, failed)
+      expect(card()).not.toContain(IN)
+      expect(named(card(), "Later")).not.toContain('disabled=""')
+      answer(client, item)
+      expect(card()).toContain(IN)
+      expect(named(card(), "Later")).toContain('disabled=""')
+      // the next good read brings the item changed
+      expect(card({ ...item, updatedAt: "2026-10-12T10:26:00.000Z" })).not.toContain(IN)
+    })
+
+    test("says nothing while the list loads, since the card moves at once", async () => {
+      const client = new QueryClient() as Reads
+      await read(client, good)
+      answer(client)
+      expect(render(false, decision, false, { defaultOpen: true }, client)).not.toContain(IN)
+    })
+
+    test("is marked by an answer and by a secret's Submit, each once it is sent", async () => {
+      const source = await Bun.file(join(web, "src/components/dashboard/inbox.tsx")).text()
+      for (const handler of ["const onProvide = async", "const onAnswer: Answer = async"]) {
+        const body = source.slice(source.indexOf(handler)).split("\n  }\n")[0]
+        expect(body).toMatch(/const sent = await settle\([\s\S]*if \(sent\) land\(\)/)
+      }
+    })
   })
 
   test("with no good one yet, shows the error alone", async () => {
