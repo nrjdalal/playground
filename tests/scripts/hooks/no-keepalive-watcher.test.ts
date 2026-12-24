@@ -353,6 +353,9 @@ describe("a lone & is a background wherever it ends, and a split chain or a here
     `${W}; until false; do echo b; done &`,
     `${W}; select i in 1 2; do echo b; done &`,
     `${W}; if true; then { echo b; }; fi &`,
+    `${W}; if false; then :; else { echo b; }; fi &`,
+    `${W}; "fi" &`,
+    `select x in $(${W}); do echo $x; done`,
     `${W}; for i in 1; do if true; then echo b; fi; done &`,
     `${W} --quiet nohup`,
   ])("runs: %s", async (command) => {
