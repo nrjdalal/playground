@@ -79,6 +79,7 @@ since two guard PRs that reserved a command for one role each took 6 rounds, 4 t
 A guard that reads a program started by a wrapper (`xargs`, `env`, `nice`, `timeout` and the like) names in its plan every wrapper option that changes what runs or what it runs with,
 such as xargs' `-I`, `-J` and `--replace`, whose replace string can stand for the program's own word, and `--process-slot-var`, which sets a variable such as `PATH` in the program's environment, since one PR's round 1 found two such bypasses its new reader had opened.
 A plan to loosen a guard holds the count of newly allowed calls from a replay of a rough version over the real calls, and when the count is 0 and the refusal's own message names a working form, only that message or the skill line changes.
+A loosening the count does ask for starts as one exact line the guard reads whole, and any other call keeps the answer it had.
 A refusal by any guard reaches the session's lead at once, and the lead tells every worker on the same task before anyone runs the same thing again.
 Anything else bundles into one PR or sequences one PR after the other.
 A worker is spawned for one chore and ends when the chore is done, so the room it held fills again as work finishes: a fix for live breakage or security first, then a queued org ticket, else the next item of the planner's first lane with no worker, where his own asks sit ahead of the chores the factory proposed.
@@ -148,6 +149,7 @@ The leads keep watch with a sweep: every 15 minutes each one runs `playground sw
 for the Builder, a merge queue file that is missing or out of step with the open PRs, and for Ops, once an hour, each ops switch still on with its reason) or `quiet`,
 and on news it checks its own agents for a picker waiting, a permission prompt, silence with no report, or a session gone, and acts on it.
 A stuck session tells its manager at once: the manager allows a permission prompt when the command is needed and otherwise denies it with a simpler way to do it (`playground picker`), citing the standing rule that settles the answer when one does, and a session still stuck after 5 minutes goes to Playground;
+a deny ends a main session's turn, so the manager sends the reason as a message right after it;
 what only the owner can answer becomes a decision in Playground's Inbox, since he reads the Inbox rather than every chat.
 A worker silent for an hour after a review round, with no push and no new report on its roster row, is asked why, and a bug it found outside its chore goes to its lead, who files it as an issue of its own at once rather than a detour, unless it blocks the PR.
 The Builder also chases any open PR of ours that has seen no opening, commit, verdict or comment for 30 minutes and is not just waiting on its checks, on merge-on-ready or, in another repo, on the owner's merge word (out of draft, green, its newest verdict 5/5 at the head), and any whose last 4 review scores are the same score below 5, where it narrows the change,
