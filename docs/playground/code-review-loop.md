@@ -65,6 +65,7 @@ The reviewer leaves every other check on the head, `GitGuardian` on `factory.rep
   When the issue asks that a word is taken out everywhere, round 1 also runs the search command the PR's Evidence names, and the verdict names the reviewer's count beside the PR's; a form the command leaves out is a finding with every place it still stands.
   When the PR moves text out of a file, it greps the old file's name over the whole repo, code comments included, since pointers to the old file can sit anywhere.
 - A new setting, flag or format passes the four checks of the **minimal** rule, and a PR that changes what a new project gets has an owner's first steps tried by hand in a project made from its head.
+- Anything new to us shows both looks of the **prior art** rule, each link opened.
 - A reviewer reuses its newest free review clone, one whose PR has merged or closed and for which `roster.ts holders <old>` exits 1, naming no live row, and whose folder still holds its `.git`, moving it to `review-<n>` before it checks out PR n, since the nightly clean reads a detached clone's PR from its folder's name; it makes a fresh clone, about 115k files, only when none is free.
   An outside repo's review clone is a standalone clone, which `git worktree move` refuses, so the reviewer moves its folder once its origin names the PR's repo.
   It checks PR n out by fetching the PR's branch and matching the fetched sha to the PR's head, since a new PR's `pull/<n>/head` ref can be missing for a while, and stops with the fetch's line when the branch is gone.

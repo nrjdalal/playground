@@ -45,6 +45,17 @@ describe("code-review-loop names CI green only from state.ts checks (#2517)", ()
   })
 })
 
+describe("code-review-loop checks the look at others' work (#4571)", () => {
+  test("step 4 and the docs page hold anything new to us to both looks of prior art, each link opened", async () => {
+    expect((await stepFour()).split("\n")[0]).toContain(
+      "and anything new to us shows both looks of **prior art**, each link opened",
+    )
+    expect(await page()).toContain(
+      "Anything new to us shows both looks of the **prior art** rule, each link opened",
+    )
+  })
+})
+
 describe("code-review-loop keeps its reviewer for the merge (#1067)", () => {
   test("after a 5/5 the reviewer keeps its waiter, and auto-end closes it on a scored head (#4489)", async () => {
     const step = (await skill()).match(/^8\. \*\*Report and wait\.\*\*.*$/m)?.[0] ?? ""
