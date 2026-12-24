@@ -1188,6 +1188,7 @@ test("the pre-commit rule test runs when the rules change, and a broken pin refu
     ".claude/rules/dashboard.md",
     ".claude/settings.json",
     "AGENTS.md",
+    "scripts/hooks/README.md",
     "tests/AGENTS.test.ts",
     ...topics,
   ]
