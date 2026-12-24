@@ -299,6 +299,14 @@ describe("a lone & is a background wherever it ends, and a split chain or a here
     `${W} || (cat) &`,
     `${W} <&3 | cat &`,
     `${W} | sed s/a/\\&/ | cat &`,
+    `if true; then ${W}; fi &`,
+    `case x in x) ${W};; esac &`,
+    `${W} | while read -r l; do echo $l; done &`,
+    `${W} |& cat &`,
+    `echo '@daily ${W}' | crontab -`,
+    `/usr/bin/nohup ${W}`,
+    `screen -dm /usr/local/bin/${W}`,
+    `while true; do eval '${W}'; done`,
   ])("refused: %s", async (command) => {
     expect(await check(input(command))).toContain("one-shot")
   })
@@ -337,6 +345,16 @@ describe("a lone & is a background wherever it ends, and a split chain or a here
     `${W} | cat; (cat) &`,
     `{ ${W} | cat; echo a & }`,
     `{ ${W}; (cat) & }`,
+    `${W}; { echo b; } &`,
+    `${W}; if true; then echo b; fi &`,
+    `${W}; case x in x) echo b;; esac &`,
+    `${W}; for i in 1 2; do echo b; done &`,
+    `${W}; while true; do echo b; done &`,
+    `${W}; until false; do echo b; done &`,
+    `${W}; select i in 1 2; do echo b; done &`,
+    `${W}; if true; then { echo b; }; fi &`,
+    `${W}; for i in 1; do if true; then echo b; fi; done &`,
+    `${W} --quiet nohup`,
   ])("runs: %s", async (command) => {
     expect(await check(input(command))).toBe(undefined)
   })
