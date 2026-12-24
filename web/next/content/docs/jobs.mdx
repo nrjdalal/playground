@@ -71,9 +71,12 @@ After a drop, the job starts ssh again within 2 seconds, waiting up to a minute 
 ## Bring the Dashboard to another machine
 
 The `ops-mac-tunnel` job works the other way round from `ops-tunnel`: it runs on the machine that runs the Dashboard and brings it to a second machine that holds no key into this one.
-It holds one `ssh -N -R` connection, so the other machine's `127.0.0.1:13000` reaches the live web app here and its `127.0.0.1:14000` reaches the live API, with nothing listening off loopback at either end.
+It holds one `ssh -R` connection, so the other machine's `127.0.0.1:13000` reaches the live web app here and its `127.0.0.1:14000` reaches the live API, with nothing listening off loopback at either end.
 The other machine needs ssh turned on and a key from this one, and its ssh server keeps `GatewayPorts no`, the default.
-Nothing is installed on it, and the job runs no command there.
+Nothing is installed on it.
+The job runs one command there, the same for every setup: `sh -c 'while sleep 15 && echo; do :; done'`, which prints a byte every 15 seconds and ends once a write fails.
+The command writes no file, and your login shell there reads its startup files to run it, as for any ssh command.
+The account you sign in to there needs a shell that can start `sh`: one with `nologin` as its shell cannot hold the link.
 Name it with `PLAYGROUND_TUNNEL_TARGET`, a `user@host` or an alias from this machine's ssh config (`mac` by default), in the Dashboard's `.env`, where the job's own environment wins.
 Move the two ports with `PLAYGROUND_TUNNEL_WEB_PORT` and `PLAYGROUND_TUNNEL_API_PORT` in the Dashboard's `.env` alone, since the Dashboard trusts the web port it reads there, and restart the Dashboard.
 Set `PLAYGROUND_TUNNEL_HOST` in the Dashboard's `.env` alone, the name the Dashboard serves under there, and restart the Dashboard: you then sign in by a one-time link alone ([Dashboard](/docs/dashboard)), and the job starts no ssh until it is set.
@@ -85,10 +88,16 @@ On the other machine, `curl -s 127.0.0.1:14000/api/health` answers while the tun
 The job reads which ports the live Dashboard is on from portless's route file and starts ssh again when they move.
 After a drop it starts ssh again after a wait of 2 seconds that doubles up to 30 seconds while it keeps failing, and goes back to 2 seconds once a link has held a minute.
 When the link goes silent instead, as when the other machine sleeps, ssh takes about a minute to notice before it ends.
-The other machine's ssh server can keep the old link's two ports long after that, since by default it looks for a lost client only with TCP keepalive, which waits two hours on Linux, and each new ssh then fails with `remote forward failure`.
-Set `ClientAliveInterval 15` and `ClientAliveCountMax 3` in that machine's `sshd_config`, then reload its ssh server on Linux, so it drops a dead link and frees the ports.
+The other machine's ssh server can keep the old link's two ports long after that, and each new ssh then fails with `remote port forwarding failed`.
+It may have nothing to send on the old link, and by default it then looks for a lost client only with TCP keepalive, which waits two hours on Linux.
+The byte from the job's command gives it something to send: this machine answers with a TCP reset, and the server ends the old session and frees the ports.
+In a container with a Linux `sshd` and a simulated silent loss, the ports were free 5 seconds after packets could pass again following 1 minute of silence, and 116 seconds following 10 minutes, since TCP waits longer between resends while nothing answers.
+When nothing ever answered for the old link, the ports were free after 16 minutes, when Linux gave up resending.
+Without the command they were still held in each of those cases, watched for 3 to 22 minutes.
+No real sleep and wake and no macOS `sshd` were measured.
+The second way, on its own or with the command, is to set `ClientAliveInterval 15` and `ClientAliveCountMax 3` in that machine's `sshd_config`, then reload its ssh server on Linux, so it drops a dead link and frees the ports.
 A link that was already open keeps the old settings, so if the job is on, turn it off and on again afterwards.
-After a simulated silent loss, the tunnel was back in 57 seconds with those two settings and still down at 160 seconds without them: one run each against a Linux `sshd`, with no real sleep and wake and no macOS `sshd` measured.
+With those two settings and no command, the tunnel was back in 57 seconds after a simulated silent loss, and without them it was still down at 160 seconds: one run each against a Linux `sshd`.
 It also ends ssh when the Dashboard's `.env` loses the name, and starts none until the name is set again.
 The Dashboard's Scripts list shows it as Reverse tunnel: running while its line reads `up:` with both ports open there, and failing with a `down:` line that says why otherwise.
 
