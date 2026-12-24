@@ -91,11 +91,9 @@ When the link goes silent instead, as when the other machine sleeps, ssh takes a
 The other machine's ssh server can keep the old link's two ports long after that, and each new ssh then fails with `remote port forwarding failed`.
 It may have nothing to send on the old link, and by default it then looks for a lost client only with TCP keepalive, which waits two hours on Linux.
 The byte from the job's command gives it something to send: this machine answers with a TCP reset, and the server ends the old session and frees the ports.
-In a container with a Linux `sshd` and a simulated silent loss, the ports were free 5 seconds after packets could pass again following 1 minute of silence, and 116 seconds following 10 minutes, since TCP waits longer between resends while nothing answers.
-When nothing ever answered for the old link, the ports were free after 16 minutes, when Linux gave up resending.
-Without the command they were still held in each of those cases, watched for 3 to 22 minutes.
-No real sleep and wake and no macOS `sshd` were measured.
-The second way, on its own or with the command, is to set `ClientAliveInterval 15` and `ClientAliveCountMax 3` in that machine's `sshd_config`, then reload its ssh server on Linux, so it drops a dead link and frees the ports.
+In a container with a Linux `sshd` and a simulated silent loss, the command freed the ports at once when the server's processes were frozen meanwhile, as in a sleep, and in 4.5 to 116 seconds when they ran through 1 to 10 minutes of silence; when nothing ever answered for the old link, it took 16 minutes.
+Without the command the ports were still held in every case, and no real sleep and wake and no macOS `sshd` were measured.
+A second way does not wait on TCP's resends: set `ClientAliveInterval 15` and `ClientAliveCountMax 3` in that machine's `sshd_config`, then reload its ssh server on Linux, so it drops a dead link and frees the ports.
 A link that was already open keeps the old settings, so if the job is on, turn it off and on again afterwards.
 With those two settings and no command, the tunnel was back in 57 seconds after a simulated silent loss, and without them it was still down at 160 seconds: one run each against a Linux `sshd`.
 It also ends ssh when the Dashboard's `.env` loses the name, and starts none until the name is set again.

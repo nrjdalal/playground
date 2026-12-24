@@ -64,11 +64,9 @@ describe("ops-mac-tunnel: argv", () => {
 
   test("the far command prints bytes and ends once its reader goes away", async () => {
     const command = tunnelArgv(CONFIG, { api: 4086, web: 33065 }).at(-1)!
-    // the real 15 s wait, shortened
-    const far = Bun.spawn(["sh", "-c", command.replace("sleep 15", "sleep 0.1")], {
-      stderr: "ignore",
-      stdout: "pipe",
-    })
+    // SIGPIPE is ignored, so the failed write alone has to end it
+    const script = `trap '' PIPE; exec ${command.replace("sleep 15", "sleep 0.1")}`
+    const far = Bun.spawn(["sh", "-c", script], { stderr: "ignore", stdout: "pipe" })
     try {
       const reader = far.stdout.getReader()
       expect(new TextDecoder().decode((await reader.read()).value)).toStartWith("\n")
