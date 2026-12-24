@@ -2160,10 +2160,6 @@ describe("a curl write whose API host is spelled longer (PG-4363)", () => {
   test.each([
     ["a read with a brace after the host", 'curl "https://api.github.com{/repos/made-up/other}"'],
     [
-      "a write with globbing off, whose host curl takes as written",
-      'curl -g -X PUT "https://api.github.com{/repos/made-up/other/contents/x}" -d x',
-    ],
-    [
       "a comment at an empty port",
       `curl -X POST https://api.github.com:/repos/made-up/other/issues/5/comments -d '{"body":"x"}'`,
     ],
@@ -2173,5 +2169,506 @@ describe("a curl write whose API host is spelled longer (PG-4363)", () => {
     ],
   ])("runs: %s", async (_, command) => {
     expect(await as("worker", command)).toBeUndefined()
+  })
+})
+
+describe("a curl write whose address curl reads another way (PG-4444)", () => {
+  const PATH = "repos/made-up/other/contents/x"
+  const BRACED = `"https://api.github.com/{repos}/made-up/other/contents/x"`
+  test.each([
+    ["globbing turned back on", `-g --no-globoff -X PUT ${BRACED}`],
+    [
+      "globbing off for an earlier transfer alone",
+      `-g https://example.com/ --next -X PUT ${BRACED}`,
+    ],
+    ["a brace the shell expands under -g", `-g -X PUT https://api.github.com{/${PATH},/zen}`],
+    ["a brace inside the host", `-X PUT "https://api.{github}.com/${PATH}"`],
+    ["a percent escape in the host", `-X PUT https://api%2egithub.com/${PATH}`],
+    ["a percent escape beside a brace in the host", `-X PUT "https://api%2e{github}.com/${PATH}"`],
+    ["one slash after the scheme", `-X PUT https:/api.github.com/${PATH}`],
+    ["three slashes after the scheme", `-X PUT https:///api.github.com/${PATH}`],
+    ["a percent escape for a letter of the host", `-X PUT https://api.%67ithub.com/${PATH}`],
+    ["a range for a letter of the host", `-X PUT "https://api.[f-h]ithub.com/${PATH}"`],
+    ["a stepped range in the host", `-X PUT "https://api.[c-g:4]ithub.com/${PATH}"`],
+    ["a number range in the host's escape", `-X PUT "https://api.%[66-67]ithub.com/${PATH}"`],
+    [
+      "a brace that closes in the path",
+      `-X PUT "https://{api.github.com/repos}/made-up/other/contents/x"`,
+    ],
+    ["a brace that holds the slashes", `-X PUT "https:{//}api.github.com/${PATH}"`],
+    ["a brace round the scheme", `-X PUT "{https}://api.github.com/${PATH}"`],
+    ["a brace round the whole address", `-X PUT "{https://api.github.com/${PATH}}"`],
+    ["a backslash in a brace", `-X PUT 'https://api.{\\github}.com/${PATH}'`],
+    [
+      "a brace whose second member is the host",
+      `-X PUT "https://{example.com,api.github.com}/${PATH}"`,
+    ],
+    [
+      "a brace whose first member names another host",
+      `-X PUT "https://api.github.com{.example.com,}/${PATH}"`,
+    ],
+    ["a sequence the shell expands in the host", `-g -X PUT https://api.{f..h}ithub.com/${PATH}`],
+    [
+      "a brace the shell expands round a run-time part",
+      "-g -X PUT https://api.github.com/{repos/$R/contents/x,zen}",
+    ],
+    ["a glob in the path alone", `-X PUT ${BRACED}`],
+    ["a glob under --url", `-X PUT --url "https://api.{github}.com/${PATH}"`],
+    ["a brace inside another host", `-X PUT "https://api.{gitlab}.com/${PATH}"`],
+    ["a percent escape in another host", `-X PUT https://api%2eexample.com/${PATH}`],
+    [
+      "a brace that closes in another host's path",
+      `-X PUT "https://{example.com/repos}/made-up/other/contents/x"`,
+    ],
+    [
+      "a brace that makes the API's name the start of another host",
+      `-X PUT "https://{api.github.com}.example.com/${PATH}"`,
+    ],
+    ["a range over many other hosts", `-X PUT "https://10.0.0.[1-254]/${PATH}"`],
+    [
+      "the factory's own contents under a percent escape",
+      "-X PUT https://api%2egithub.com/repos/made-up/app/contents/x",
+    ],
+  ])("refused: %s", async (_, args) => {
+    const reason = await as("worker", `curl ${args} -d x`)
+    expect(reason).toContain("no-protected-push hook refuses this curl")
+  })
+
+  test.each([
+    ["globbing turned off again", `--no-globoff -g -X PUT ${BRACED}`],
+    ["one slash before another host", `-X PUT https:/example.com/${PATH}`],
+    ["a range far past another host", `-X PUT "https://example.com/[1-99999]"`],
+    ["globbing off in its long form", `--globoff -X PUT ${BRACED}`],
+    ["a -g call that reads", `-g -G https://api.github.com/${PATH}`],
+  ])("runs: %s", async (_, args) => {
+    expect(await as("worker", `curl ${args} -d x`)).toBeUndefined()
+  })
+})
+
+// The rows that hold the curl reader's conditions: with one taken out, a row here goes red (PG-4444)
+describe("each part of a curl call is read as curl reads it (PG-4444)", () => {
+  const HOST = "https://api.github.com"
+  const PATH = "repos/made-up/other/contents/x"
+  const URL = `${HOST}/${PATH}`
+  test.each([
+    ["-X with no data", `-X PUT ${URL}`],
+    ["--request with no data", `--request PUT ${URL}`],
+    ["the last of two methods", `-X GET -X PUT ${URL}`],
+    ...["-d", "--data", "--data-raw", "--json", "-F", "--form", "--form-string"].map((flag) => [
+      `${flag} with no method`,
+      `${flag} a=b ${URL}`,
+    ]),
+    ["-T with no method", `-T x ${URL}`],
+    ["--upload-file with no method", `--upload-file x ${URL}`],
+    [
+      "a transfer after -:",
+      `-g https://example.com/ -: -X PUT "${HOST}/{repos}/made-up/other/contents/x"`,
+    ],
+    [
+      "a brace in the host the reader cannot expand",
+      `-g -X PUT https://api.{$H,github}.com/${PATH}`,
+    ],
+    ["a range in a harmless path", `-X PUT "${HOST}/[1-2]"`],
+    [
+      "a brace that names a harmless path first",
+      `-X PUT "https://{api.github.com/zen?,api.github.com/}${PATH}"`,
+    ],
+    ["a repository's id, in capitals", `-X PUT ${HOST}/Repositories/123/contents/x`],
+    ["a path in capitals", `-X PUT ${HOST}/Repos/made-up/other/Contents/x`],
+    ["an address with no scheme", `-X PUT api.github.com/${PATH}`],
+    ["an address over http", `-X PUT http://api.github.com/${PATH}`],
+    ["an address in capitals", `-X PUT HTTPS://API.GITHUB.COM/${PATH}`],
+    ["a user part built at run time", `-X PUT "${HOST.replace("//", "//$TOKEN@")}/${PATH}"`],
+    ["a host with a trailing dot", `-X PUT https://api.github.com./${PATH}`],
+    ["a run-time part right after the host", `-X PUT "${HOST}$P"`],
+    ["a brace in the host over http", `-X PUT "http://api.{github}.com/${PATH}"`],
+    ["a brace in the host after a scheme in capitals", `-X PUT "HTTPS://api.{github}.com/${PATH}"`],
+    ["a brace in the host after three slashes", `-X PUT "https:///api.{github}.com/${PATH}"`],
+    ["a host that a run-time part ends before an at sign", `-X PUT "${HOST}$X@localhost/x"`],
+    ["a closing brace before an at sign", `-X PUT "${HOST}?}@"`],
+    ["a user part with a question mark", `-X PUT "${HOST.replace("//", "//a?b@")}/${PATH}"`],
+    ["a brace right after the host that makes another name", `-X PUT "${HOST}{a,b}/${PATH}"`],
+    ["a bracket right after the host that never closes", `-X PUT "${HOST}[/${PATH}"`],
+    [
+      "a user part built at run time before a port",
+      `-X PUT "${HOST.replace("//", "//$TOKEN@")}:443/${PATH}"`,
+    ],
+    ["a run-time part between two of the API's names", `-X PUT "${HOST}:$X@${HOST.slice(8)}"`],
+    ["a query before an at sign", `-X PUT "${HOST}?@/{a,b}"`],
+    ["a fragment before an at sign", `-X PUT "${HOST}#@/{a,b}"`],
+    ["a port curl turns down", `-X PUT ${HOST}:99999/${PATH}`],
+    ["a tab after a range's dash", `-X PUT "https://api.%[66-\t67]ithub.com/${PATH}"`],
+    ["a brace in the host after one slash", `-X PUT "https:/api.{github}.com/${PATH}"`],
+    ["an opening brace in the path", `-X PUT "${HOST}/zen{"`],
+    ["a closing brace in the path", `-X PUT "${HOST}/zen}"`],
+    ["a closing bracket in the path", `-X PUT "${HOST}/zen]"`],
+    ["a blank after a range's dash", `-X PUT "https://api.%[66- 67]ithub.com/${PATH}"`],
+    ["the first number of a range", `-X PUT "https://api.%[67-68]ithub.com/${PATH}"`],
+    [
+      "a stepped sequence the shell expands downwards",
+      `-g -X PUT https://api.{h..f..-1}ithub.com/${PATH}`,
+    ],
+    [
+      "a long list of sequences the shell expands",
+      `-X PUT https://{a..z}{o..q}i.github.com/${PATH}`,
+    ],
+    [
+      "a sequence the shell expands beside a run-time path",
+      "-g -X PUT https://api.{f..h}ithub.com/$X",
+    ],
+    [
+      "a list the shell expands inside another one",
+      `-g -X PUT https://{example.com/a,{api,www}.github.com/${PATH}}`,
+    ],
+    [
+      "a list the shell expands in the path under --url=",
+      `-g -X PUT --url=${HOST}/repos/made-up/other/contents/{x,y}`,
+    ],
+    [
+      "a list the shell expands in the host under --url=",
+      `-g -X PUT --url=https://{api,www}.github.com/${PATH}`,
+    ],
+    ["a quoted brace in a list the shell expands", `-X PUT https://{"}",api}.github.com/${PATH}`],
+    ["an escaped brace in a list the shell expands", `-X PUT https://{\\{,api}.github.com/${PATH}`],
+    ["a quoted brace in a list under --url=", `-X PUT --url=https://{'}',api}.github.com/${PATH}`],
+    [
+      "two quoted braces that pair with each other",
+      `-X PUT https://{api,"}x{"}.github.com/${PATH}`,
+    ],
+    ["a sequence from a digit to a letter", `-g -X PUT https://api.{0..z}ithub.com/${PATH}`],
+    ["a sequence from a negative number", `-X PUT https://api.%6{-1..7}ithub.com/${PATH}`],
+    ["a sequence from a signed number", `-X PUT https://api.%6{+1..7}ithub.com/${PATH}`],
+    ["a sequence down to a negative number", `-X PUT https://api.%6{7..-1}ithub.com/${PATH}`],
+    ["a sequence with a signed step", `-X PUT https://api.%6{1..7..+1}ithub.com/${PATH}`],
+    ["an invisible character in the host", `-X PUT "https://api\u200d.github.com/${PATH}"`],
+    ["another invisible character in the host", `-X PUT "https://api\u200c.github.com/${PATH}"`],
+    ["an escape for an invisible character", `-X PUT "https://api%E2%80%8D.github.com/${PATH}"`],
+    [
+      "an escape for an invisible character beside a brace",
+      `-X PUT "https://api%E2%80%8D.{github}.com/${PATH}"`,
+    ],
+    ["an escaped brace in a set of curl's", `-X PUT 'https://{\\{,api}.github.com/${PATH}'`],
+    ["a colon with no port before the path", `-X PUT "${HOST.slice(8)}:/${PATH}"`],
+    [
+      "a comment through a brace in the host",
+      `-X POST "https://api.{github}.com/repos/made-up/other/issues/5/comments" -d x`,
+    ],
+    [
+      "an invisible character in another host",
+      `-X PUT "https://api%E2%80%8D.example.com/${PATH}" -d x`,
+    ],
+    [
+      "an upload to a long query with an at sign",
+      `-T f "https://bucket.example.com?s=${"a".repeat(1100)}&u=a@b"`,
+    ],
+    [
+      "a host that is not plain, a brace after it with globbing off, which curl itself turns down",
+      '-g -X PUT "https://api.github.com{/repos/made-up/other/contents/x}" -d x',
+    ],
+    ["a host outside ASCII", '-X POST "https://m\u00fcnchen.example/x" -d x'],
+    ["a port's set that holds another host", '-X POST "http://localhost:{1@localhost,2}/x" -d x'],
+    ["a port's range of letters", '-X POST "http://localhost:[a-c]/x" -d x'],
+    ["a user part in a brace", `-X PUT "https://{a@localhost/,b}@${HOST.slice(8)}/${PATH}"`],
+    ["a range in the port of the API's own address", `-X PUT "${HOST}:[443-444]/zen"`],
+    ["a set in a part of that port", `-X PUT "${HOST}:44{3,4}/${PATH}"`],
+    ["a set the shell expands in a part of that port", `-g -X PUT ${HOST}:44{3,4}/${PATH}`],
+    [
+      "a port of 100,000 digits and a letter",
+      `-X POST "http://localhost:${"1".repeat(100_000)}x/"`,
+    ],
+    ["a range in a user part", `-X PUT "${HOST}[a-c]@localhost/x"`],
+    ["another host's name before the API's", `-X PUT "https://a@b@${HOST.slice(8)}/${PATH}"`],
+    [
+      "a brace round a run-time part in the host",
+      `-X PUT "https://{$A,b}@${HOST.slice(8)}/${PATH}"`,
+    ],
+    ["a list the shell expands in the path under -g", `-g -X PUT ${HOST}/{${PATH},zen}`],
+    ["an opening bracket in the path", `-X PUT "${HOST}/zen["`],
+    ["a brace after a run-time user part", `-X PUT "https://$T@api.{github}.com/${PATH}"`],
+    ["a trailing dot after a run-time user part", `-X PUT "https://$T@${HOST.slice(8)}./${PATH}"`],
+    [
+      "capitals after a run-time user part",
+      `-X PUT "https://$T@${HOST.slice(8).toUpperCase()}/${PATH}"`,
+    ],
+    [
+      "the API's host after a run-time part and a question mark",
+      `-X PUT "$X?u:p@${HOST.slice(8)}/${PATH}"`,
+    ],
+    [
+      "a glob on the API's host after a run-time part and a question mark",
+      `-X PUT "$X?u:p@${HOST.slice(8)}{a,b}"`,
+    ],
+    ["a backslash in the host", `-X PUT 'https://api.github.com\\${PATH}'`],
+    ["an at sign after another host's query opens", '-X POST "https://example.com?x=@y" -d x'],
+    ["an at sign after another host's fragment opens", '-X POST "https://example.com#@y" -d x'],
+    [
+      "a scheme whose colon a sequence makes",
+      `gophers{0..z}//${HOST.slice(8)}{0..z}443/_PUT%20/${PATH}`,
+    ],
+    [
+      "a scheme whose colon a sequence down makes",
+      `gophers{z..0}//${HOST.slice(8)}{z..0}443/_PUT%20/${PATH}`,
+    ],
+    [
+      "a scheme whose colon a sequence between two signs makes",
+      `gophers{+..";"}//${HOST.slice(8)}/_PUT%20/${PATH}`,
+    ],
+    ["a brace that holds a scheme and its colon", `{gophers:,x}//${HOST.slice(8)}/_PUT%20/${PATH}`],
+    [
+      "a brace that makes a scheme of its slashes",
+      `"gophers:{//}api.github.com:443/_PUT%20/${PATH}"`,
+    ],
+    ["a scheme that sends the method alone", `-X PUT wss${HOST.slice(5)}/${PATH} -d x`],
+    [
+      "a scheme that sends a request of the caller's",
+      `"gophers${HOST.slice(5)}:443/_PUT%20/${PATH}"`,
+    ],
+    ["such a scheme under -g", `-g "gophers${HOST.slice(5)}:443/_PUT%20/${PATH}"`],
+    ["such a scheme with -I", `-I "gophers${HOST.slice(5)}:443/_PUT%20/${PATH}"`],
+    ["such a scheme in a brace", `"{gophers,https}${HOST.slice(5)}:443/_PUT%20/${PATH}"`],
+    [
+      "such a scheme before a brace in the host",
+      `"gophers://api.{github}.com:443/_PUT%20/${PATH}"`,
+    ],
+    ["a scheme in capitals with one slash", `"WSS:/api.github.com/${PATH}" -d x`],
+    [
+      "such a scheme before a list the shell expands with a quoted brace",
+      `gophers://{"}",api}.github.com:443/_PUT%20/${PATH}`,
+    ],
+    ["an at sign in the path", `-X PUT ${URL}@b`],
+    ["a tree made", `-X POST ${HOST}/repos/made-up/other/git/trees`],
+    ["a query after the path", `-X POST ${HOST}/repos/made-up/other/git/blobs?a=b`],
+    ["a fragment after the path", `-X POST ${HOST}/repos/made-up/other/git/blobs#a`],
+    ["two slashes in the path", `-X PUT ${HOST}/repos//made-up/other//contents/x`],
+    ["an address after --, past a word that looks like an option", `-d x -- -G ${URL}`],
+  ])("refused: %s", async (_, args) => {
+    expect(await as("worker", `curl ${args}`)).toContain("no-protected-push hook refuses this curl")
+  })
+
+  // read as an option of its own, the -X after each would make the call a GET
+  test.each([
+    "-d",
+    "--data",
+    "--data-ascii",
+    "--data-binary",
+    "--data-raw",
+    "--data-urlencode",
+    "-F",
+    "--form",
+    "--form-string",
+    "--json",
+    "-T",
+    "--upload-file",
+    "-A",
+    "--user-agent",
+    "-b",
+    "--cookie",
+    "-c",
+    "--cookie-jar",
+    "--cacert",
+    "-D",
+    "--dump-header",
+    "-e",
+    "--referer",
+    "-H",
+    "--header",
+    "-K",
+    "--config",
+    "-m",
+    "--max-time",
+    "-o",
+    "--output",
+    "-u",
+    "--user",
+    "--url",
+    "-w",
+    "--write-out",
+    "-x",
+    "--proxy",
+  ])("refused: %s takes the word after it as its value", async (flag) => {
+    expect(await as("worker", `curl -d x ${flag} -X GET ${URL}`)).toContain(
+      "no-protected-push hook refuses this curl",
+    )
+  })
+
+  test("a refusal says when the hook cannot read the method, and that the call may commit", async () => {
+    const reason = await as("worker", `curl -X "$M" ${URL}`)
+    expect(reason).toContain("refuses this curl call, whose method it cannot read,")
+    expect(reason).toContain("it may commit to made-up/other")
+  })
+
+  test.each([
+    ["-I with data, which curl itself turns down", `-I -d a=b ${URL}`],
+    ["--head with data, which curl itself turns down", `--head -d a=b ${URL}`],
+    ["--get with data", `--get -d a=b ${URL}`],
+    ["a read whose method is in small letters", `-X get ${URL}`],
+    ["a host that ends in the API's name", `-X PUT https://x${HOST.slice(8)}/${PATH}`],
+    ["an address that does not parse", `-X PUT "http://localhost:99999/${PATH}"`],
+    ["a host built at run time", `-X PUT "https://$H/${PATH}"`],
+    ["a path in the query of the API's own address", `-X PUT "${HOST}?a=/${PATH}"`],
+    ["a path in the fragment of the API's own address", `-X PUT "${HOST}#/${PATH}"`],
+    ["a range far past another host, in its query", '-X POST "https://example.com?a=[1-99999]"'],
+    ["a range far past another host, in its fragment", '-X POST "https://example.com#[1-99999]"'],
+    ["the factory's own contents in capitals", `-X PUT ${HOST}/repos/Made-Up/APP/contents/x`],
+    ["a read over a range of many hosts", '"https://10.[0-255].[0-255].1/x"'],
+    ["a read of a range of files", '-sSfLO "https://example.com/part[001-250].zip"'],
+    ["a read of a set of localhost pages", '-s "http://localhost:3000/{a,b,c}"'],
+    ["a read of a set of localhost pages the shell expands", "-s http://localhost:3000/{a,b,c}"],
+    ["a write to a set of localhost pages", '-X POST "http://localhost:3000/{a,b}" -d x'],
+    ["a write to a range of localhost ports", '-X POST "http://localhost:[3000-3009]/x" -d x'],
+    [
+      "a write to localhost ports the shell expands",
+      "-X POST http://localhost:{3000..3005}/x -d x",
+    ],
+    [
+      "a write to a list of localhost ports the shell expands",
+      '-X POST http://"localhost":{3000,3001}/x -d x',
+    ],
+    [
+      "a write to pages the shell expands beside a run-time part",
+      "-X POST http://localhost:3000/{a,b}/$X -d x",
+    ],
+    [
+      "a write to pages the shell expands with a quoted brace in the query",
+      `-X POST http://localhost:3000/{a,b}?f='{"a":1}' -d x`,
+    ],
+    [
+      "a comment, its scheme in capitals",
+      `-X POST HTTPS${HOST.slice(5)}/repos/made-up/other/issues/5/comments -d x`,
+    ],
+    ["a sweep of localhost ports that reads", '"localhost:[1-65535]/x"'],
+    [
+      "a read with long JSON in an option the hook does not know",
+      `-G --url-query '{"q":"${"a".repeat(3000)}"}' https://example.com/search`,
+    ],
+    ["a websocket on this machine", '"ws://localhost:3000/x"'],
+    ["a write over a websocket on this machine", '-X POST "ws://localhost:3000/x" -d x'],
+    ["a file read by its address", '"file:///tmp/a%20b"'],
+    ["a file whose address opens like the API's", '"file:/api.github.com/x"'],
+    ["a file whose name is no host", '"file:///tmp a/x"'],
+    ["a host with an underscore", '-X POST "http://host_name:3000/x" -d x'],
+    ["an IPv6 address with a zone", '-X POST "http://[fe80::1%25eth0]:3000/x" -d x'],
+    ["a user part with an escape", '-X POST "http://u:p%40x@localhost:3000/x" -d x'],
+    ["a query with an at sign after a run-time address", '-X POST "$URL?email=a@b" -d x'],
+    ["pages the shell expands after a run-time address", "-X POST $URL{/a,/b} -d x"],
+    ["a write to a set of localhost ports", '-X POST "http://localhost:{3000,3001}/x" -d x'],
+    ["a host with a hyphen", '-X POST "http://my-host.example.com/x" -d x'],
+    ["an IPv6 address with a dotted end", '-X POST "http://[::ffff:127.0.0.1]:3000/x" -d x'],
+    ["a port a file gives", '-X POST "http://localhost:$(cat /tmp/made-up-port)/x" -d x'],
+    [
+      "another host after a run-time user part",
+      `-X PUT "https://$T@${HOST.slice(8)}.example.com/{a,b}"`,
+    ],
+    ["a comment over http", "-X POST http://api.github.com/repos/made-up/other/issues/5/comments"],
+    ["a read of a set of hosts with a port and no scheme", "{a,b}.example.com:3000/x"],
+    ["a read of a set of addresses with ports and no scheme", "{localhost:3000,localhost:3001}/x"],
+    ["a read of a sequence of hosts with a port and no scheme", "node{1..3}:9100/x"],
+    ["a read of a sequence of letters with a port and no scheme", "node{a..c}:9100/x"],
+    ["a read of a sequence of capitals with a port and no scheme", "node{A..C}:9100/x"],
+    ["a write to a port that ends in a set", '-X POST "http://localhost:300{0,1}/x"'],
+    ["a write to a port that ends in a range", '-X POST "http://localhost:300[0-1]/x"'],
+    ["a write to a port that opens with a set", '-X POST "http://localhost:{30,31}00/x"'],
+    ["a read of a host with a port and a brace in its query", "'localhost:3000?q={a}&m=b@c'"],
+    ["a write to a stepped range of localhost ports", '-X POST "http://localhost:[3000-3010:2]/x"'],
+    ["a read of a host outside ASCII with dots in its path", '"m\u00fcnchen.example/a/../x"'],
+    ["a read of a set of paths on the API with a colon", '"api.github.com/repos/{a,b}?t=x:y"'],
+    ["a read of a set of hosts over http", '"http://{a,b}.example.com/x"'],
+    ["a read of a set of hosts, its scheme in capitals", '"HTTPS://{a,b}.example.com/x"'],
+    ["a read of a host outside ASCII with a port", '"m\u00fcnchen.example:3000/x"'],
+    ["a read of a set of paths on the API with a port", '"api.github.com:443/repos/{a,b}"'],
+    [
+      "a path in the query after a run-time user part",
+      `-X PUT "https://$T@${HOST.slice(8)}?a=/${PATH}"`,
+    ],
+    ["a run-time port", '-X POST "http://localhost:$PORT/x" -d x'],
+    ["a read of a host outside ASCII", '"https://m\u00fcnchen.example/x"'],
+    ["a read of an escape in the host", '"https://api%2eexample.com/x"'],
+    ["a read of a set of hosts with no scheme", '"{a,b}.example.com/x"'],
+    ["a write to a path alone", "-X POST --unix-socket /var/run/a.sock http://localhost/x -d x"],
+    ["another scheme on another host", '-X PUT "wss://example.com/x" -d x'],
+    ["an upload over ftp to another host", '-T x "ftp://example.com/x"'],
+    ["a read of a path with a port and no scheme", `"${HOST.slice(8)}:443/${PATH}"`],
+    ["a read of a path the shell expands", `${HOST}/repos/made-up/other/contents/{x,y}`],
+    ["a read of a host with no scheme and a quoted brace", `{api,www}.github.com/x?f='{a}'`],
+    ["a write to an IPv6 address", '-X POST "http://[::1]:3000/x" -d x'],
+    ["a write with a brace in its data alone", `-X POST http://localhost:3000/x -d '{"a":[1-2]}'`],
+  ])("runs: %s", async (_, args) => {
+    expect(await as("worker", `curl ${args}`)).toBeUndefined()
+  })
+
+  test("a refusal names a host the hook does not read as the reason", async () => {
+    expect(await as("worker", `curl -X PUT "https://api.{github}.com/${PATH}"`)).toContain(
+      "its address names its host in a way the hook does not read (write it out whole, over http or https),",
+    )
+  })
+
+  // read as an address, each value would be a host the hook does not read
+  test.each([
+    "--aws-sigv4",
+    "--cert",
+    "--ciphers",
+    "--connect-to",
+    "--dns-servers",
+    "-E",
+    "--expand-data",
+    "--expand-header",
+    "--expand-json",
+    "--expand-output",
+    "--expand-user",
+    "--key",
+    "--netrc-file",
+    "--output-dir",
+    "--proxy-pass",
+    "--request-target",
+    "--noproxy",
+    "--oauth2-bearer",
+    "--pass",
+    "--proto",
+    "--proto-redir",
+    "--proxy-header",
+    "--proxy-user",
+    "-Q",
+    "--quote",
+    "-r",
+    "--range",
+    "--resolve",
+    "--time-cond",
+    "--tls13-ciphers",
+    "-U",
+    "--url-query",
+    "--variable",
+    "-z",
+  ])("runs: %s takes the word after it as its value", async (flag) => {
+    expect(
+      await as("worker", `curl -X POST ${flag} 'a,b: {"c":1}' http://localhost:3000/x -d x`),
+    ).toBeUndefined()
+  })
+
+  test("a refusal names a glob as the reason", async () => {
+    expect(await as("worker", `curl -X PUT "${HOST}/{zen}"`)).toContain("its address holds a glob,")
+  })
+
+  test("a refusal names a run-time path as the reason", async () => {
+    expect(await as("worker", `curl -X PUT "${HOST}/$P"`)).toContain(
+      "its path or port on GitHub's API is built at run time",
+    )
+  })
+
+  test("with no factory repository to read, a curl write runs", async () => {
+    const torn = storeWith(join(scratch, "torn"), {}, { "factory.repo": "made-up/app" })
+    await Bun.write(join(torn, "extensions", "policy.json"), "{")
+    const extra = { PLAYGROUND_DATA_DIR: torn }
+    expect(await as("worker", `curl -X PUT ${URL} -d x`, dirs.app, extra)).toBeUndefined()
+  })
+
+  test("a curl call the hook fails on is refused", async () => {
+    const environment = {
+      get PLAYGROUND_DATA_DIR(): string {
+        throw new Error("made up")
+      },
+    }
+    expect(await check(input("curl https://example.com", "/tmp"), environment)).toContain(
+      "could not read this call (Error: made up)",
+    )
   })
 })

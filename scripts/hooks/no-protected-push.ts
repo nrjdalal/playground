@@ -28,6 +28,7 @@ import {
   places,
   PRINTERS,
   program,
+  READ,
   run,
   slotWords,
   type Text,
@@ -1003,10 +1004,78 @@ async function judgeApi(
   }
 }
 
-// A curl write to the contents or git-data API of any repository but the factory's, its method curl's own (-X, else an upload's PUT, -I's HEAD, or POST for data -G does not turn into a query), its URL on GitHub's API read past any userinfo, a trailing dot and a port, an empty one included, its path as gh api's endpoint is; a path on that API built at run time or holding a glob curl expands (either one right after the host included, read as the path) may route to any of those, a dot segment included, so it is refused on every repository, and a contents or git-data write under repositories/<id>/ is refused by its id
+// The options whose value may hold what no plain host does, past the ones every guard's reader knows, so a value is not read as an address
+const CURL_VALUES = [
+  "--aws-sigv4",
+  "--cert",
+  "--ciphers",
+  "--connect-to",
+  "--dns-servers",
+  "-E",
+  "--expand-data",
+  "--expand-header",
+  "--expand-json",
+  "--expand-output",
+  "--expand-user",
+  "--key",
+  "--netrc-file",
+  "--noproxy",
+  "--oauth2-bearer",
+  "--output-dir",
+  "--pass",
+  "--proto",
+  "--proto-redir",
+  "--proxy-header",
+  "--proxy-pass",
+  "--proxy-user",
+  "-Q",
+  "--quote",
+  "-r",
+  "--range",
+  "--request-target",
+  "--resolve",
+  "--time-cond",
+  "--tls13-ciphers",
+  "-U",
+  "--url-query",
+  "--variable",
+  "-z",
+]
+// A character curl's globs are made of
+const GLOB = /[{}[\]]/
+// A host written out whole: an optional user part with no brace or bracket, a name or a bracketed IPv6 address, and an optional port, a set or a range of digits included, since neither names another host
+const PLAIN_HOST =
+  /^(?:[^{[]*@)?([\w.-]*|\[[\w:.%]+\])(?::\d*(?:(\{(?:[\d,]*|\d+\.\.\d+)\}|\[\d+-\d+(?::\d+)?\])\d*)?)?$/
+
+// What follows the host in a URL on GitHub's API, undefined for another host, and null for a URL the hook does not read: its host neither plain nor built at run time, since a list of the spellings curl and the shell resolve is never complete, or the API's host over a scheme but http and https, whose request the caller may write whole
+function apiRest(url: string): string | null | undefined {
+  const [, scheme = "http", text = "", path = ""] =
+    /^(?:([a-z\d]+):\/{1,3})?([^/]*)([\s\S]*)$/i.exec(url) ?? []
+  if (/^file$/i.test(scheme)) return
+  const host = text.split(/[?#]/)[0]!
+  const query = text.slice(host.length)
+  const plain = PLAIN_HOST.exec(host.replaceAll(UNKNOWN, "0").replaceAll(READ, "0"))
+  let rest: string | undefined
+  if (marked(host) && (plain || (marked(host[0]!) && !host.includes("@")))) {
+    // a host built at run time is read as another one, unless the API's name is written in it and what follows is empty or holds a run-time part or a glob
+    const [, after, more] =
+      /^(?:[^@]*@)??api\.github\.com\.?(?::\d*)?([^?#]*)([\s\S]*)$/i.exec(text) ?? []
+    if (after === "" || marked(after ?? "") || GLOB.test(after ?? "")) rest = after! + more
+  } else if (!plain || query.includes("@")) return null
+  else if (/^api\.github\.com\.?$/i.test(plain[1]!)) rest = (plain[2] ?? "") + query
+  if (rest === undefined) return
+  return /^https?$/i.test(scheme) ? rest + path : null
+}
+
+// Whether an address may open with a scheme but http and https, as written or once the shell or curl expands a brace: a colon before a digit opens none, and a sequence makes a colon only between a digit or a sign and what is no digit
+const mayTakeScheme = (url: string): boolean =>
+  !/^https?:\//i.test(url) &&
+  (url.includes(":/") || (url.includes("{") && /:(?!\d)|[^a-z]\.\.\D|\D\.\.[^a-z]/i.test(url)))
+
+// A curl write to the contents or git-data API of any repository but the factory's, its method curl's own (-X, else an upload's PUT, -I's HEAD, or POST for data -G does not turn into a query), its host on GitHub's API or in a spelling the hook does not read (apiRest), its path as gh api's endpoint is; a path on that API built at run time, or a glob past the host, may route to any of those, a dot segment included, so it is refused on every repository, a contents or git-data write under repositories/<id>/ is refused by its id, and a read is refused over a scheme but http and https alone
 function judgeCurl(args: Word[], factory: string): string | undefined {
   if (!factory) return
-  const { flags, positionals } = parseFlags(args, CURL_TAKES)
+  const { flags, positionals } = parseFlags(args, new Set([...CURL_TAKES, ...CURL_VALUES]))
   const has = (...names: string[]) => flags.some((f) => names.includes(f.name))
   const given = flags.findLast((f) => f.name === "-X" || f.name === "--request")?.value
   const unread = !!given && unreadable(given)
@@ -1024,19 +1093,18 @@ function judgeCurl(args: Word[], factory: string): string | undefined {
           : sends && !has("-G", "--get")
             ? "POST"
             : "GET"
-  if (method === "GET" || method === "HEAD") return
+  const reads = method === "GET" || method === "HEAD"
   const call = unread ? "curl call, whose method it cannot read," : `curl ${method} call`
-  const globs = !has("-g", "--globoff")
+  // -g holds for one transfer and --no-globoff takes it back, so it counts only as the last of the two in a call of one transfer
+  const last = flags.findLast((f) => /^(?:-g|--(?:no-)?globoff)$/.test(f.name))?.name
+  const literal = !has("-:", "--next") && (last === "-g" || last === "--globoff")
   for (const url of curlUrls(flags, positionals)) {
-    const host = /^(?:https?:\/\/)?(?:[^/@]*@)?api\.github\.com\.?(?::\d*)?(.*)$/i.exec(url.value)
-    if (!host) continue
-    const raw = host[1] ?? ""
-    // a rest before the path that is not built at run time names another host, such as api.github.com.example.com, unless it opens with a glob curl expands
-    const rest = /^[^/?#]*/.exec(raw)![0]
-    if (rest && !marked(rest) && !(globs && /^[{[]/.test(rest))) continue
-    const glob = globs && /[{}[\]]/.test(raw)
-    if (marked(raw) || glob)
-      return `no-protected-push hook refuses this ${call}: its path ${glob ? "on GitHub's API holds a glob curl expands" : "or port on GitHub's API is built at run time"}, so it may write a repository other than the factory's through the contents or git-data API, whose commits GitHub writes under the token account's email and signs with no key of the owner's. ${CONTENTS_FIX}`
+    const raw = apiRest(url.value)
+    if (raw === undefined || (reads && (raw !== null || !mayTakeScheme(url.value)))) continue
+    // the shell expands an unquoted brace itself, -g or not, so -g leaves only a word the reader read whole as written
+    const glob = (!literal || !!url.unknown) && GLOB.test(raw ?? "")
+    if (raw === null || glob || marked(raw))
+      return `no-protected-push hook refuses this ${call}: its ${raw === null ? "address names its host in a way the hook does not read (write it out whole, over http or https)" : glob ? "address holds a glob, which the hook reads as any path on GitHub's API" : "path or port on GitHub's API is built at run time"}, so it may write a repository other than the factory's through the contents or git-data API, whose commits GitHub writes under the token account's email and signs with no key of the owner's. ${CONTENTS_FIX}`
     const { path } = routed(apiPath(raw))
     const byId = /^repositories\/[^/]+(?:\/(.*))?$/i.exec(path)
     const idApi = byId && unsignedApi(byId[1] ?? "", method)
@@ -1075,7 +1143,7 @@ async function inspect(
   const command = (input as { command?: unknown } | null)?.command
   if (
     typeof command !== "string" ||
-    !/git|push|\bgh\b|--pag|--pre\b|\$|`/i.test(command.replace(/[\\'"]/g, ""))
+    !/git|push|\bcurl\b|\bgh\b|--pag|--pre\b|\$|`/i.test(command.replace(/[\\'"]/g, ""))
   )
     return
   const factory = factoryOf()
@@ -1200,7 +1268,7 @@ async function inspect(
   return run(lex(command, env.known), env, visit)
 }
 
-// Fails closed only on a call that names a push or another route it reads (a merge, a ref, a file write, GraphQL, any gh api call): an error on any other call lets it run, so a parser bug cannot block every Bash command.
+// Fails closed only on a call that names a push or another route it reads (a merge, a ref, a file write, GraphQL, any gh api or curl call): an error on any other call lets it run, so a parser bug cannot block every Bash command.
 export async function check(
   raw: string,
   environment: Environment = process.env,
