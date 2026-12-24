@@ -56,7 +56,9 @@ docker compose down
 
 ## Self-containment check (catches runtime auto-install)
 
-The api runner ships only `bundle/`, so the bundle must resolve every import with no `node_modules`. When one is missing, Bun's runtime auto-install fetches it from npm, so a container that "works" online may be downloading packages at cold start or on a later request. The image runs `bun --no-install`, which turns that off: a missing import fails at once instead. Two probes prove both halves, offline:
+The api runner ships only `bundle/`, so the bundle must resolve every import with no `node_modules`. When one is missing, Bun's runtime auto-install fetches it from npm, so a container that "works" online may be downloading packages at cold start or on a later request. The image runs `bun --no-install`, which turns that off: a missing import fails at once instead. Two probes prove both halves, offline.
+
+The offline probe's `.env.docker` takes a database address on `localhost`. With no network, `host.docker.internal` stalls each database call about 5 s (measured in zerostarter).
 
 ```bash
 sed 's/ #.*//' .env > .env.docker
@@ -68,8 +70,6 @@ time docker exec t-offline sh -c 'wget -qO- --post-data=x --header="Origin: http
 docker diff t-offline | grep .bun/install/cache   # must print nothing
 docker rm -fv t-offline
 ```
-
-The offline probe's `.env.docker` takes a database address on `localhost`. With no network, `host.docker.internal` stalls each database call about 5 s (measured in zerostarter).
 
 Health alone proves nothing about sign-in: the telemetry import fires on the first Better Auth call, not at boot. Before `--no-install`, this container fetched `@opentelemetry/api` (some 640 files) on that call whenever it had a network, and stalled on it when it did not. Run the same `docker diff` on the online container after a sign-in; entries under `.bun/install/cache` mean a runtime install got past the flag (history: `--external hono` in the bundle build fetched hono from npm at cold start).
 
