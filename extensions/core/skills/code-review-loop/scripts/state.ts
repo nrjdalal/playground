@@ -1910,7 +1910,7 @@ export const cmdWait = (repo: string, n: string, sha: string): Promise<void> =>
 // The ci rule's checks, pr:merge's REQUIRED_CHECKS (packages/scripts/src/pr-merge/gates.ts), which a test holds equal.
 export const GATE_CHECKS = ["Audit, Lint, and Build", "test"]
 
-// Of two runs one name lists (filter=latest lists a re-run in place of its first), the higher id is the newer; a red that concluded before the waiter started is waited past until a newer run concludes, so a re-run after a reported red is seen. Names given after the sha are another repo's gate checks, in place of GATE_CHECKS.
+// Of two runs one name lists (filter=latest lists a re-run in place of its first), the higher id is the newer, and a skipped run counts only when no other run has that name; a red that concluded before the waiter started is waited past until a newer run concludes, so a re-run after a reported red is seen. Names given after the sha are another repo's gate checks, in place of GATE_CHECKS.
 export const cmdChecks = (
   repo: string,
   n: string,
@@ -1925,11 +1925,14 @@ export const cmdChecks = (
       "[.check_runs[] | {completed_at, conclusion, id, name}]",
     )
     if (!runs) return null
-    const newest = names.map((name) =>
-      (runs as Json[])
-        .filter((r) => r.name === name)
-        .reduce<Json | undefined>((a, r) => (a && a.id > r.id ? a : r), undefined),
-    )
+    const newest = names.map((name) => {
+      const named = (runs as Json[]).filter((r) => r.name === name)
+      const ran = named.filter((r) => r.conclusion !== "skipped")
+      return (ran.length ? ran : named).reduce<Json | undefined>(
+        (a, r) => (a && a.id > r.id ? a : r),
+        undefined,
+      )
+    })
     const counts = (r: Json | undefined): boolean =>
       !!r?.conclusion &&
       (r.conclusion === "success" || Date.parse(r.completed_at) / 1000 >= started)
