@@ -17,6 +17,7 @@ const GUARDS = [
   "no-glm-heavy-path",
   "no-headed-browser",
   "no-headless-login",
+  "no-keepalive-watcher",
   "no-kill-by-name",
   "no-linear-ticket",
   "no-live-sign-in",
