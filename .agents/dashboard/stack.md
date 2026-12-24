@@ -34,7 +34,7 @@
   since asked in an idle `~/.portless` it names http where the 1355 proxy serves https, and the proxy's redirect reads as down.
   Settings' Things to fix then offers **Set up the web address** (the `proxy` fix) to a stack on that folder alone, whose service install reads portless's own folder on 443 alone, so the 1355 proxy and every stack on it keep running, and each stack lands on 443 at its next start.
 - ALWAYS: Serve first run's setup with none of the app's database or auth code loaded: with `POSTGRES_URL` unset or empty, `api/hono/src/main.ts` serves `firstRun()` (`api/hono/src/lib/setup/app.ts`), which imports neither `@packages/db` nor better-auth, and each of its writes passes `requireTrustedOrigin`, `requireLoopback` and `requireThisMachine` (`api/hono/src/middlewares/dashboard.ts`).
-  First run and a tunnel don't mix: each setup write also passes `refuseTunnel`, so finish first run before you set `PLAYGROUND_TUNNEL_HOST`.
+  First run and a tunnel don't mix: each setup write also passes `refuseTunnel`, so finish first run before you set `PLAYGROUND_TUNNEL_HOST`; on the tunnel's address the pane asks for no checks, and with no database or no owner yet it says to finish on the computer that runs Playground, with the tunnel off (`refusedAs` in `components/first-run/first-run.tsx`).
   Its only database code comes in through `container.ts`: Bun's `SQL` and drizzle's `bun-sql` driver and migrator for the migration, and `provenLocal()` (`api/hono/src/lib/sessions/guard.ts`) for the proof before it.
   Its database is first run's own, by the owner's override: on loopback alone, on a random port, with user and database `postgres` and a random password, read back from `docker inspect` when it reuses the container, and `install.mdx` and `troubleshooting.mdx` say so in plain words.
   A reused container the guard refuses as exposed fails with `exposed: true` in setup's state, so the Database row's button reads Move the database onto this Mac alone (this computer on Linux), and that click moves it onto loopback (`moveToLoopback()`, `api/hono/src/lib/setup/move.ts`, the roll's move in live.md),
@@ -112,9 +112,12 @@
   whose `https` origin Next proxies as an external one;
   the owner's pages read through the relay (the relay rule below).
   `/`, which redirects to `/dashboard` locally, is the hosted build's way in, the navbar's Sign in with GitHub, and sends a signed-in owner on to `/dashboard`, where a channel opens beside the sessions, another member on to `/yard`, and one with no invite yet to `/yard/invite`.
+  A GitHub sign-in that is cancelled or refused comes back to `/` as well, where one fixed line says so and its Dismiss clears the address; one whose state Better Auth cannot read ends on Better Auth's own error page.
   The owner reaches `/dashboard` from Yard's own shell through its footer menu's Dashboard item (`YardFooter`).
   Every hosted web response carries `X-Content-Type-Options: nosniff` and `Referrer-Policy: same-origin` (`securityHeaders` in `web/next/src/lib/security-headers.ts`, set in `next.config.ts`), and every page a CSP that runs only the app's own scripts and those holding the request's nonce, with `object-src 'none'`,
   `base-uri 'self'` and `frame-ancestors 'none'` (`secure`, run by `web/next/src/proxy.ts`).
+  Every answer from `baseApp` (`api/hono/src/lib/base-app.ts`) but a CORS preflight, local or hosted, carries Hono's `secureHeaders`, which writes over a route's own value, so a content policy and a frame rule are each route's own to set.
+  It also carries `Referrer-Policy: same-origin` where the route sends none of its own, since under `no-referrer` a browser posts a page's own form with `Origin: null`, which the write guard refuses.
   The root layout reads that nonce for next-themes' inline script on the hosted build alone, so every hosted page renders per request while the local build adds no header and keeps its static pages.
   The Inbox viewer's framed pages take that policy too, so their scripts carry the nonce (asks.md, the `html` page).
   Yard's own pages, `/yard/**` (a channel at `/yard/c/<id>`, Account and tokens, the approve pages and the invite page), are the mirror: their layout answers a local stack with the app's 404 (`hostedPagesOnly`), and on the hosted build they gate on the session,
@@ -228,7 +231,7 @@
   off by default (`WORK_GITHUB_ORG`, a GitHub login or none, and `WORK_LABEL`, Work; dashboard.md).
   The tunnel's name is `PLAYGROUND_TUNNEL_HOST`, none by default, and the machine it ends on `PLAYGROUND_TUNNEL_TARGET`, a `user@host` or ssh alias, `mac` (the rule on loopback above),
   on which `ops-mac-tunnel` opens the loopback ports `PLAYGROUND_TUNNEL_API_PORT`, 14000, and `PLAYGROUND_TUNNEL_WEB_PORT`, 13000: its forwards bind 127.0.0.1 at both ends.
-  It runs no command there, and the far machine needs nothing installed: its browser opens `http://<name>:<web port>` on its own loopback.
+  The one command it runs there is its fixed `sh` loop (`FAR_LOOP` in `packages/scripts/src/ops-mac-tunnel/tunnel.ts`), and the far machine needs nothing installed: its browser opens `http://<name>:<web port>` on its own loopback.
   The web build bakes the name and the API port as `NEXT_PUBLIC_PLAYGROUND_TUNNEL_HOST` and `NEXT_PUBLIC_PLAYGROUND_TUNNEL_API_PORT`, filled from `PLAYGROUND_TUNNEL_HOST` and `PLAYGROUND_TUNNEL_API_PORT`, and `getClientApiUrl` (`web/next/src/lib/config.ts`) returns `http://api.<name>:<API port>` only when the browser's hostname equals the name exactly;
   the dashboard's WebSocket follows the same URL.
   Name it under `playground.localhost` (as `spark.playground.localhost`), since a browser reads a `.localhost` name as its own loopback and gives its plain http page what it gives an https one (the clipboard, `crypto.randomUUID`).

@@ -1,5 +1,7 @@
 "use client"
 
+import { useRef } from "react"
+
 import {
   AlertDialog,
   AlertDialogAction,
@@ -31,17 +33,22 @@ export function ConfirmDialog({
   title: React.ReactNode
   variant?: "default" | "destructive"
 }) {
+  // a caller clears what the dialog names as it closes, so the last open words hold while it fades
+  const shown = useRef({ action, description, title, variant })
+  if (open) shown.current = { action, description, title, variant }
+  const words = shown.current
+
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>{title}</AlertDialogTitle>
-          <AlertDialogDescription>{description}</AlertDialogDescription>
+          <AlertDialogTitle>{words.title}</AlertDialogTitle>
+          <AlertDialogDescription>{words.description}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel disabled={pending}>Cancel</AlertDialogCancel>
           <AlertDialogAction
-            variant={variant}
+            variant={words.variant}
             disabled={pending}
             onClick={(event) => {
               // The dialog would close on click and take the pending state with it, so the mutation would lose what it was acting on.
@@ -49,7 +56,7 @@ export function ConfirmDialog({
               onConfirm()
             }}
           >
-            {action}
+            {words.action}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

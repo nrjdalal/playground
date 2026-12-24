@@ -138,7 +138,11 @@ export function Navbar() {
               variant="outline"
               onClick={() => {
                 setLeaving(true)
-                void authClient.signIn.social({ callbackURL: config.app.url, provider: "github" })
+                void authClient.signIn.social({
+                  callbackURL: config.app.url,
+                  errorCallbackURL: config.app.url,
+                  provider: "github",
+                })
               }}
             >
               {leaving ? <Spinner /> : <RiGithubFill aria-hidden="true" />}

@@ -10,7 +10,7 @@ import {
 import { keepPreviousData, useQuery } from "@tanstack/react-query"
 import { z } from "zod"
 
-import { apiClient, unwrap } from "@/lib/api/client"
+import { apiClient, readError, unwrap } from "@/lib/api/client"
 import { findDelivery, type OutboxMessage } from "@/lib/outbox"
 import { queryRetry } from "@/lib/query"
 
@@ -35,7 +35,7 @@ export async function patchThread(id: string, patch: ThreadPatch): Promise<Threa
 
 export async function fetchThreadMessages(id: string) {
   const { data, error } = await unwrap(apiClient.v1.threads[":id"].messages.$get({ param: { id } }))
-  if (error) throw Object.assign(new Error(error.message), { code: error.code })
+  if (error) throw readError(error)
   return data
 }
 

@@ -7,6 +7,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import * as React from "react"
 
 import { ConfirmDialog } from "@/components/common/confirm-dialog"
+import { LastReadLine } from "@/components/dashboard/last-read-line"
 import { readLiveChecks } from "@/components/first-run/checks"
 import { Hint } from "@/components/hint"
 import { Button } from "@/components/ui/button"
@@ -39,6 +40,7 @@ import {
 } from "@/components/ui/select"
 import { toast } from "@/components/ui/toast"
 import { ACCOUNTS_QUERY_KEY, readAccounts } from "@/lib/accounts"
+import { config } from "@/lib/config"
 import { LIVE_CHECKS_QUERY_KEY } from "@/lib/onboard"
 import { EFFORT_LABELS, MODEL_LABELS } from "@/lib/session-setting"
 import {
@@ -100,10 +102,14 @@ export function Templates() {
   if (pending) shown.current = pending
   const section = React.useRef<HTMLElement>(null)
   const landed = React.useRef(false)
-  const checks = useQuery({ queryKey: LIVE_CHECKS_QUERY_KEY, queryFn: readLiveChecks })
-  const settled = !setting.isPending && !accounts.isPending && !checks.isPending
+  const checks = useQuery({
+    enabled: !config.tunnel,
+    queryKey: LIVE_CHECKS_QUERY_KEY,
+    queryFn: readLiveChecks,
+  })
+  const settled = !setting.isPending && !accounts.isPending && (config.tunnel || !checks.isPending)
 
-  // This Mac's checks and Accounts above draw from the same reads, so once all three settle the section stays where the scroll puts it.
+  // This Mac's checks and Accounts above draw from the same reads, so once all three settle the section stays where the scroll puts it; the tunnel's address reads no checks.
   React.useEffect(() => {
     if (!settled || landed.current) return
     landed.current = true
@@ -179,16 +185,19 @@ export function Templates() {
       className="flex scroll-mt-4 flex-col gap-2"
     >
       <div className="flex items-center justify-between gap-2">
-        <h2 id="settings-templates" className="text-muted-foreground text-sm font-medium">
-          Templates
-        </h2>
+        <div className="flex min-w-0 items-baseline gap-2">
+          <h2 id="settings-templates" className="text-muted-foreground text-sm font-medium">
+            Templates
+          </h2>
+          {setting.isRefetchError && <LastReadLine className="truncate" />}
+        </div>
         <Button variant="outline" size="sm" disabled={!writable} onClick={() => setEditing({})}>
           Add template
         </Button>
       </div>
       {setting.isPending ? (
         <div aria-busy="true" className="h-14" />
-      ) : setting.error ? (
+      ) : setting.isLoadingError ? (
         <Empty>
           <EmptyHeader>
             <EmptyTitle>Templates could not be read</EmptyTitle>

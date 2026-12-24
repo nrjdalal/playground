@@ -1,7 +1,7 @@
-// PreToolUse hook: refuses a GitHub comment or review on a repo of an owner release-owners.json names whose text contains "release" (any case), since there an owner comment with that word publishes to npm, and gh and the GitHub MCP post as that owner; on those repos it also refuses a pull request body that does not open with ## TL;DR.
+// PreToolUse hook: refuses a GitHub comment or review on a repo of an owner release-owners.json names whose text contains "release" (any case), since there an owner comment with that word publishes to npm, and gh and the GitHub MCP post as that owner; on those repos it also refuses a pull request body that does not open with ## TL;DR, and a gh pr create or edit body lacking a template heading.
 import { join } from "node:path"
 
-import { tldrFirst } from "../../packages/scripts/src/pr-merge/body"
+import { missingHeadings, releaseBody, tldrFirst } from "../../packages/scripts/src/pr-merge/body"
 import { coreDir } from "../../packages/settings/src/rendered"
 import { implicitRepos, type Repo, repoOf } from "./github"
 import { input } from "./input"
@@ -240,12 +240,11 @@ async function gh(
     ...(xargs && !xargs.replace ? [undefined] : []),
   ]
   const target = decide(named.length > 0 ? named : implicitRepos(env, local))
-  return (PR_BODIES.has(key) ? order : judge)(
-    `gh ${key}`,
-    target,
-    bodies.map((b) => viaXargs(b, xargs)),
-    env,
-  )
+  const texts = bodies.map((b) => viaXargs(b, xargs))
+  const base = flags.findLast((f) => f.name === "-B" || f.name === "--base")?.value
+  return PR_BODIES.has(key)
+    ? order(`gh ${key}`, target, texts, env, base)
+    : judge(`gh ${key}`, target, texts, env)
 }
 
 // What `--attach '<file>#<alt>'` puts in the comment: the alt text, else the file's name; a variable before the first `#`, else before the last `/`, reaches neither, so that part reads as known.
@@ -415,6 +414,7 @@ async function order(
   target: Target,
   bodies: Text[],
   env: Env,
+  base?: Word,
 ): Promise<string | undefined> {
   if (!target.guarded) return
   const texts = (await Promise.all(bodies.map((b) => resolveText(b, env)))).filter(
@@ -430,6 +430,17 @@ async function order(
   }
   if (texts.some((t) => !tldrFirst(t.value)))
     return why("its body does not open with `## TL;DR`", ORDER)
+  if (!/^gh pr (create|edit|new)$/.test(what)) return
+  // a release PR goes into main; a call that names no base is told by its body's shape alone
+  const release = (body: string) => (!base || base.value === "main") && releaseBody(body)
+  const missing = texts
+    .map((t) => (release(t.value) ? [] : missingHeadings(t.value)))
+    .find((m) => m.length > 0)
+  if (missing)
+    return why(
+      `its body lacks ${new Intl.ListFormat("en").format(missing)}`,
+      "Write the body by the pr skill's template (load the pr skill), then run the command again.",
+    )
 }
 
 function mcp(tool: string, input: Record<string, unknown> | undefined): string | undefined {

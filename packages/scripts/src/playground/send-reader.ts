@@ -3,7 +3,7 @@ import { kindOfName } from "@packages/config/kinds"
 
 type Row = { kind?: unknown; machine?: unknown; name?: unknown; status?: unknown }
 
-// Pure: who reads a line for a name, or why nobody would. here: this machine's registry names. drains: Ops' drain has run here (its cursor.json exists), so only a session another machine started is unknown here. waits: that name's alerts-wait is live here. wrote: a line of its own came from another machine. An --ssh probe's row names no machine, and a worker on another machine starts its own checkers there, which have no row here at all.
+// Pure: who reads a line for a name, or why nobody would. here: this machine's registry names. drains: Ops' drain has run here (its cursor.json exists), so only a session another machine started is unknown here. waits: that name's alerts-wait is live here. wrote: a line of its own came from another machine. An --ssh probe's row names no machine, so it reads as one of this machine that has gone, and a worker on another machine starts its own checkers there, which have no row here at all.
 export const readerOf = (
   to: string,
   {
@@ -23,10 +23,10 @@ export const readerOf = (
   }
   const row = roster.find((r) => r.name === to)
   if (row?.status === "ended") return { error: `${to} has ended (its roster row reads ended)` }
-  if (row?.machine || wrote || (drains && row?.kind === "probe"))
+  if (row?.machine || wrote)
     return { reader: `its alerts-wait on ${row?.machine ?? "the other machine"} prints it` }
   const checker = ["reviewer", "tester"].includes(kindOfName(to) ?? "")
-  if (!drains || (!row && checker))
+  if (!drains || row?.kind === "probe" || (!row && checker))
     return {
       reader: "this machine does not know where it runs; its alerts-wait there prints the line",
     }

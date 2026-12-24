@@ -7,6 +7,7 @@ import * as React from "react"
 
 import { ConfirmDialog } from "@/components/common/confirm-dialog"
 import { useAsideDocs } from "@/components/dashboard/aside-docs"
+import { LastReadLine } from "@/components/dashboard/last-read-line"
 import { Hint } from "@/components/hint"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
@@ -223,7 +224,7 @@ export function PageList({
 export function Pages({ all, session }: { all: boolean; session: string }) {
   const now = useNow()
   const queryClient = useQueryClient()
-  const { data, error, isPending, refetch } = useQuery({
+  const { data, error, isLoadingError, isPending, isRefetchError, refetch } = useQuery({
     queryFn: () => fetchPages(session),
     queryKey: [...PREVIEWS_QUERY_KEY, "pages", session],
     refetchInterval: 30_000,
@@ -246,12 +247,15 @@ export function Pages({ all, session }: { all: boolean; session: string }) {
   return (
     <section aria-labelledby="pages" className="flex flex-col gap-3">
       {/* on a phone the Pages tab below already says it */}
-      <h2 id="pages" className="text-sm font-medium max-md:sr-only">
-        Pages
-      </h2>
+      <div className="flex min-w-0 items-baseline gap-2 max-md:contents">
+        <h2 id="pages" className="text-sm font-medium max-md:sr-only">
+          Pages
+        </h2>
+        {isRefetchError && <LastReadLine className="truncate" />}
+      </div>
       {isPending ? (
         <CenterSpinner />
-      ) : error ? (
+      ) : isLoadingError ? (
         <Alert variant="destructive">
           <AlertTitle>The pages could not be read</AlertTitle>
           <AlertDescription>

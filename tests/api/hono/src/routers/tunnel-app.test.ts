@@ -136,6 +136,8 @@ describe.skipIf(!dockerUp())("the local API behind a tunnel", () => {
     expect(kept).toStartWith("__Secure-made-up.session_token=")
     expect(answers).toEqual({
       agent: 302,
+      agentAccounts: 0,
+      agentRefused: Array(2).fill([403, "AGENT_LOGIN_FAILED"]),
       allowed: [null, null],
       bannedAgent: REFUSED,
       bannedPasswordless: REFUSED,

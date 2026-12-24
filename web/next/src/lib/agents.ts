@@ -6,7 +6,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useEffect, useRef } from "react"
 
 import { labelParts, labelText, setRosterKinds, type LabelFacts } from "@/lib/agent-label"
-import { apiClient, unwrap } from "@/lib/api/client"
+import { apiClient, readError, unwrap } from "@/lib/api/client"
 import {
   agentGroup,
   GROUP_OF,
@@ -49,7 +49,7 @@ export const AGENTS_MESSAGE_COALESCE_MS = 5_000
 
 export async function fetchAgents() {
   const { data, error } = await unwrap(apiClient.v1.agents.$get())
-  if (error) throw new Error(error.message)
+  if (error) throw readError(error)
   setRosterKinds(data.agents)
   return data
 }

@@ -6,6 +6,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs"
 import { homedir, tmpdir } from "node:os"
@@ -285,6 +286,12 @@ describe("startDispatcher", () => {
     expect(existsSync(join(home, "argv"))).toBe(false)
   })
 
+  // The system stamps a written file with the real time, so the marker takes the test's clock, which the clock-ahead pass moves
+  const restoreMarker = (herdr: string) => {
+    const path = join(herdr, "playground.restore")
+    writeFileSync(path, "x\n")
+    utimesSync(path, new Date(), new Date())
+  }
   // #3266: after a reboot a start with no account opened a second dispatcher on a login that had ended, beside the one the restore was about to resume.
   const record = (data: string, lines: string) => {
     mkdirSync(join(data, "resume"), { recursive: true })
@@ -371,7 +378,7 @@ printf '%s' "${line}${EXEC}" > "${data}/resume/dispatcher.sh"`,
     const { data, home, spawn, template } = setup()
     const herdr = join(home, "herdr")
     mkdirSync(herdr)
-    writeFileSync(join(herdr, "playground.restore"), "x\n")
+    restoreMarker(herdr)
     const start = { data, herdr, live: [], name: "dispatcher", spawn, template }
     record(data, EXEC)
     expect(await startDispatcher(start)).toEqual({
@@ -389,7 +396,7 @@ printf '%s' "${line}${EXEC}" > "${data}/resume/dispatcher.sh"`,
     const { data, home, spawn, template } = setup()
     const herdr = join(home, "herdr")
     mkdirSync(herdr)
-    writeFileSync(join(herdr, "playground.restore"), "x\n")
+    restoreMarker(herdr)
     expect(
       (await startDispatcher({ data, herdr, live: [], name: "dispatcher", spawn, template })).code,
     ).toBe(0)

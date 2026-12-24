@@ -1,12 +1,12 @@
 import type { Spend, WindowView } from "@api/hono"
 
-import { apiClient, unwrap } from "@/lib/api/client"
+import { apiClient, readError, unwrap } from "@/lib/api/client"
 
 export const USAGE_QUERY_KEY = ["apps", "usage"] as const
 
 export async function fetchUsage() {
   const { data, error } = await unwrap(apiClient.v1.apps.usage.$get())
-  if (error) throw new Error(error.message)
+  if (error) throw readError(error)
   return data
 }
 

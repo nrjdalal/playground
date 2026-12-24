@@ -124,6 +124,11 @@ describe("SidebarUserMenu", () => {
     expect(html).toContain("agent@local.host")
     expect(html).not.toContain("aria-busy")
   })
+
+  // the tooltip's words draw on hover alone, so a static render shows its trigger
+  test("the menu's button has a tooltip, which names it in the collapsed sidebar", () => {
+    expect(menu({})).toMatch(/<button[^>]* data-base-ui-tooltip-trigger/)
+  })
 })
 
 // The menu's items render only once it opens, so its first item is read from the source.

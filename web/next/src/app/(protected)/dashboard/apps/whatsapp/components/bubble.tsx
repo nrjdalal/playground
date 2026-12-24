@@ -1,10 +1,11 @@
-import { RiCheckDoubleLine, RiForbidLine } from "@remixicon/react"
+import { RiCheckDoubleLine, RiForbidLine, RiReplyLine } from "@remixicon/react"
 import { cn } from "cn"
 
 import { FileTile, LocationTile } from "@/app/(protected)/dashboard/apps/whatsapp/components/media"
 import { Poll } from "@/app/(protected)/dashboard/apps/whatsapp/components/poll"
 import { Runs } from "@/app/(protected)/dashboard/apps/whatsapp/components/runs"
-import { type Bubble as BubbleData } from "@/lib/whatsapp-chat"
+import { Button } from "@/components/ui/button"
+import { type Bubble as BubbleData, previewOf } from "@/lib/whatsapp-chat"
 
 const clock = (at: string) =>
   new Date(at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
@@ -19,7 +20,9 @@ function Meta({ bubble }: { bubble: BubbleData }) {
   )
 }
 
-function Body({ bubble }: { bubble: BubbleData }) {
+type Vote = (of: string, values: string[]) => void
+
+function Body({ bubble, onVote }: { bubble: BubbleData; onVote?: Vote }) {
   const { body } = bubble
   switch (body.kind) {
     case "deleted":
@@ -34,7 +37,7 @@ function Body({ bubble }: { bubble: BubbleData }) {
     case "location":
       return <LocationTile {...body} />
     case "poll":
-      return <Poll {...body} />
+      return <Poll {...body} onVote={onVote && ((values) => onVote(bubble.id, values))} />
     case "text":
       return (
         <>
@@ -56,8 +59,16 @@ function Body({ bubble }: { bubble: BubbleData }) {
   }
 }
 
-// One message as your phone draws it: Playground's on the left with whether you got and read it, yours on the right, with its time, an edit and the reactions on it.
-export function Bubble({ bubble }: { bubble: BubbleData }) {
+// One message as your phone draws it: Playground's on the left with whether you got and read it, yours on the right, with its time, an edit and the reactions on it, and in the sandbox a button that quotes it.
+export function Bubble({
+  bubble,
+  onQuote,
+  onVote,
+}: {
+  bubble: BubbleData
+  onQuote?: (bubble: BubbleData) => void
+  onVote?: Vote
+}) {
   const mine = bubble.from === "owner"
   return (
     <div
@@ -65,10 +76,22 @@ export function Bubble({ bubble }: { bubble: BubbleData }) {
         "relative max-w-xs rounded-lg border px-2.5 py-1.5 text-sm break-words",
         mine ? "self-end bg-primary/10" : "self-start bg-background",
         bubble.reactions.length > 0 && "mb-3",
+        onQuote && !mine && "mr-7",
       )}
     >
-      <Body bubble={bubble} />
+      <Body bubble={bubble} onVote={onVote} />
       <Meta bubble={bubble} />
+      {onQuote && !mine ? (
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          className="text-muted-foreground absolute top-1/2 left-full ml-1 -translate-y-1/2"
+          aria-label={`Quote ${previewOf(bubble)}`}
+          onClick={() => onQuote(bubble)}
+        >
+          <RiReplyLine />
+        </Button>
+      ) : null}
       {bubble.reactions.length > 0 ? (
         <span className="bg-background absolute -bottom-3 left-2 rounded-full border px-1 text-xs">
           {bubble.reactions.join(" ")}

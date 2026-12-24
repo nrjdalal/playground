@@ -1179,6 +1179,76 @@ describe("ci.sh load", () => {
   })
 })
 
+// PG-4274: run-slot reads the box's load and free places before it sends a waiting run, one ssh call that only reads
+describe("ci.sh places", () => {
+  const places = (answer: string, rc = 0) => {
+    const root = mkdtempSync(join(tmpdir(), "runner-places-"))
+    dirs.push(root)
+    const b = join(root, "bin")
+    mkdirSync(b)
+    bin(b, "ssh", `printf '%s\\n' "\${@: -1}" >> "${root}/argv"; printf '${answer}'; exit ${rc}`)
+    const p = Bun.spawnSync(["bash", join(DIR, "ci.sh"), "places"], {
+      env: { HOME: root, PATH: `${b}:/usr/bin:/bin`, RUNNER_HOST: "203.0.113.7" },
+    })
+    const argv = existsSync(join(root, "argv")) ? readFileSync(join(root, "argv"), "utf8") : ""
+    return {
+      argv: argv.trim().split("\n").filter(Boolean),
+      code: p.exitCode,
+      out: p.stdout.toString(),
+    }
+  }
+
+  test("prints load1, cores, free places and slots from one ssh call that changes nothing", () => {
+    const r = places("3.42 20 3 4\\n")
+    expect(r.code).toBe(0)
+    expect(r.out).toBe("3.42 20 3 4\n")
+    expect(r.argv).toHaveLength(1)
+    expect(r.argv[0]).toContain("/proc/loadavg")
+    expect(r.argv[0]).toContain("flock -n")
+    expect(r.argv[0]).not.toMatch(/(^|[^2])>|\brm\b|mkdir|install|systemd|touch/)
+  })
+
+  test("counts the slots no run holds, less the runs queued for one", () => {
+    const root = mkdtempSync(join(tmpdir(), "runner-places-"))
+    dirs.push(root)
+    const b = join(root, "bin")
+    const box = join(root, ".cache", "playground-ci")
+    mkdirSync(b)
+    mkdirSync(join(box, "queue"), { recursive: true })
+    writeFileSync(join(box, "slots"), "4\n")
+    for (const i of [1, 2, 3]) writeFileSync(join(box, `slot-${i}.lock`), "")
+    // the stand-in ssh runs the words it is sent, its loadavg a file of this folder since a Mac has no /proc
+    writeFileSync(join(root, "loadavg"), "3.42 1 1 1/1 1\n")
+    bin(
+      b,
+      "ssh",
+      `words=\${@: -1}; from=/proc/loadavg; exec bash -c "\${words//$from/${root}/loadavg}"`,
+    )
+    bin(b, "nproc", "echo 20")
+    // slot 2 is held
+    bin(b, "flock", '[ "$2" != slot-2.lock ]')
+    const places = () =>
+      Bun.spawnSync(["bash", join(DIR, "ci.sh"), "places"], {
+        env: { HOME: root, PATH: `${b}:/usr/bin:/bin`, RUNNER_HOST: "203.0.113.7" },
+      }).stdout.toString()
+    expect(places()).toBe("3.42 20 3 4\n")
+    writeFileSync(join(box, "queue", "1-a"), "")
+    expect(places()).toBe("3.42 20 2 4\n")
+  })
+
+  test("a box that does not answer, or answers something else, exits 255 with nothing printed", () => {
+    for (const [answer, rc] of [
+      ["", 255],
+      ["oops\\n", 0],
+      ["3.42 20\\n", 0],
+    ] as const) {
+      const r = places(answer, rc)
+      expect(r.code).toBe(255)
+      expect(r.out).toBe("")
+    }
+  })
+})
+
 describe("ci.sh exec", () => {
   test("a command whose output has no final newline still ends green, its output whole", () => {
     const r = fakeBox("done-no-newline")

@@ -13,6 +13,7 @@ import {
 } from "../../../../api/hono/src/lib/dev/proxy"
 import { dataDir } from "../../../env/src/data-dir"
 import { readPolicyFile } from "../../../settings/src/rendered"
+import { GH_LOGIN, ghLoginSource } from "../gh-login"
 import { assetOf, herdrPath, PIN_SOURCE, pinnedSum } from "../ops-herdr/pin"
 import { userSystemctl } from "../user-systemctl"
 import { probe } from "./ca-trust"
@@ -194,8 +195,8 @@ export const herdrCheck = (path: string, want: string, version: string, own: str
         existsSync(path) ? `${path} is not the pinned ${version}` : `${path} is missing`,
       )
 
-// The test browser on Linux arm64, where agent-browser's own install refuses: Chrome for Testing stable, fetched from Google's feed at a versioned path, named in agent-browser's own user config (`agent-browser --help`: "~/.agent-browser/config.json  User-level defaults"), which every agent-browser call reads first; `--no-sandbox` since AppArmor blocks Chromium's sandbox.
-export const AGENT_BROWSER_PIN = "0.43.0"
+// The test browser on Linux arm64: Chrome for Testing stable, fetched from Google's feed at a versioned path, named in agent-browser's own user config (`agent-browser --help`: "~/.agent-browser/config.json  User-level defaults"), which every agent-browser call reads first; `--no-sandbox` since AppArmor blocks Chromium's sandbox.
+export const AGENT_BROWSER_PIN = "0.45.1"
 export const CHROME_STABLE = "159.0.8154.112"
 export const chromeDir = (home: string): string =>
   join(home, ".cache", "chrome-for-testing", CHROME_STABLE)
@@ -205,11 +206,18 @@ export const linuxChromium = (home: string): string =>
 export const agentBrowserConfig = (home: string): string =>
   join(home, ".agent-browser", "config.json")
 
-// ok while agent-browser is on PATH, the pinned Chrome for Testing is installed and runs, and agent-browser's config launches it without the sandbox; else MISSING with each step still to do.
+// The version `agent-browser --version` prints, null when it prints none.
+export const agentBrowserVersion = (): string | null =>
+  Bun.spawnSync(["agent-browser", "--version"], { stderr: "ignore" })
+    .stdout.toString()
+    .match(/\d+\.\d+\.\d+/)?.[0] ?? null
+
+// ok while agent-browser is on PATH, the pinned Chrome for Testing is installed and runs, and agent-browser's config launches it without the sandbox; else MISSING with each step still to do. An installed version other than the pin is named beside it and reads ok still.
 export const browserCheck = (
   home: string,
   has: (cmd: string) => boolean,
   runs: (argv: string[]) => boolean,
+  version: () => string | null,
 ): Check => {
   const chrome = linuxChromium(home)
   const config = agentBrowserConfig(home)
@@ -222,19 +230,24 @@ export const browserCheck = (
   const fixes = [
     !has("agent-browser") && `bun add -g agent-browser@${AGENT_BROWSER_PIN}`,
     !(existsSync(chrome) && runs([chrome, "--version"])) &&
-      `mkdir -p ${chromeDir(home)} && curl -fsSL ${chromeZip} -o ${chromeDir(home)}/chrome.zip && unzip -qo ${chromeDir(home)}/chrome.zip -d ${chromeDir(home)}`,
+      `mkdir -p ${chromeDir(home)} && curl -fsSL ${chromeZip} -o ${chromeDir(home)}/chrome.zip, then unzip -qo ${chromeDir(home)}/chrome.zip -d ${chromeDir(home)}`,
     !(
       read.executablePath === chrome &&
       typeof read.args === "string" &&
       read.args.split(/[\n,]/).includes("--no-sandbox")
     ) && `write ${config} as {"executablePath": "${chrome}", "args": "--no-sandbox"}`,
   ].filter((fix): fix is string => typeof fix === "string")
+  const installed = has("agent-browser") ? version() : AGENT_BROWSER_PIN
+  const named =
+    installed === AGENT_BROWSER_PIN
+      ? installed
+      : `${installed ?? "of an unread version"} (the pin is ${AGENT_BROWSER_PIN})`
   return check(
     "test browser",
     true,
     fixes.length === 0,
     fixes.join(", then "),
-    `agent-browser ${AGENT_BROWSER_PIN} on Chrome for Testing ${CHROME_STABLE}, from ${config}`,
+    `agent-browser ${named} on Chrome for Testing ${CHROME_STABLE}, from ${config}`,
   )
 }
 
@@ -456,6 +469,42 @@ export const lingerCheck = (linger: string | null, uid: number): Check =>
     "keeps the ops jobs running with no one logged in",
   )
 
+// Where gh keeps the login env's config folder holds, or null when it names none.
+const readGhLogin = (env: NodeJS.ProcessEnv): string | null => {
+  try {
+    const run = Bun.spawnSync(GH_LOGIN, { env, stderr: "ignore", timeout: 10_000 })
+    return ghLoginSource(run.stdout.toString())
+  } catch {
+    return null
+  }
+}
+
+// Where gh keeps its own login, read past the reviewers' folder a checker's session names in GH_CONFIG_DIR, and the reviewers' once the data folder holds one (spawn.sh): optional in the keyring, which a restart leaves locked; no line for a login gh names nowhere, or a token from a variable.
+export const ghLoginChecks = (data: string): Check[] => {
+  const reviewer = join(data, "gh-reviewer")
+  const main = { ...process.env }
+  if (main.GH_CONFIG_DIR === reviewer) delete main.GH_CONFIG_DIR
+  const row = (name: string, source: string | null): Check[] =>
+    source === "default"
+      ? [
+          {
+            detail:
+              "in the login keyring, which a restart locks until you sign in at the desktop, so gh reads no GitHub with it until then",
+            name,
+            status: "optional",
+          },
+        ]
+      : source?.startsWith("/")
+        ? [{ detail: source, name, status: "ok" }]
+        : []
+  return [
+    ...row("gh login storage", readGhLogin(main)),
+    ...(existsSync(join(reviewer, "hosts.yml"))
+      ? row("gh reviewer login storage", readGhLogin({ ...main, GH_CONFIG_DIR: reviewer }))
+      : []),
+  ]
+}
+
 const readLinger = (uid: number): string | null => {
   try {
     const shown = Bun.spawnSync(
@@ -499,7 +548,7 @@ export const peerOf = async (
   }
 }
 
-// Every check on this machine, whatever its role: the tools, the data folder, the pinned herdr, the links into the checkout, the release it is at, on macOS portless's proxy service, on Linux arm64 the test browser, on Linux the browsers' trust of portless's CA, the jobs launchd, or on Linux systemd, should hold, on Linux linger, each peer's needs (peer-check.ts), and the tunnel's state while its job is on.
+// Every check on this machine, whatever its role: the tools, the data folder, the pinned herdr, the links into the checkout, the release it is at, on macOS portless's proxy service, on Linux arm64 the test browser, on Linux the browsers' trust of portless's CA, the jobs launchd, or on Linux systemd, should hold, on Linux where gh keeps its logins and linger, each peer's needs (peer-check.ts), and the tunnel's state while its job is on.
 const everyCheck = async (repo: string, home: string, data: string): Promise<Check[]> => [
   ...tools(),
   dataCheck(data, existsSync),
@@ -514,14 +563,14 @@ const everyCheck = async (repo: string, home: string, data: string): Promise<Che
     ? [proxyCheck(repo, await proxyDown(process.env, serviceDir(portlessDir())))]
     : []),
   ...(process.platform === "linux" && process.arch === "arm64"
-    ? [browserCheck(home, (cmd) => Bun.which(cmd) !== null, exitsZero)]
+    ? [browserCheck(home, (cmd) => Bun.which(cmd) !== null, exitsZero, agentBrowserVersion)]
     : []),
   ...(process.platform === "linux" ? await certificateOf(home, repo) : []),
   ...(process.platform === "darwin" || process.platform === "linux"
     ? await launchdChecks(data, jobLoaded(process.platform))
     : []),
   ...(process.platform === "linux"
-    ? [lingerCheck(readLinger(process.getuid!()), process.getuid!())]
+    ? [...ghLoginChecks(data), lingerCheck(readLinger(process.getuid!()), process.getuid!())]
     : []),
   ...(await peerOf(repo, data)),
   ...tunnelOfData(data),

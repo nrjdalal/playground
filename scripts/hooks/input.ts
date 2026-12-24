@@ -22,3 +22,14 @@ export async function input(name: string, kind: Kind, deadline = DEADLINE): Prom
   )
   process.exit(2)
 }
+
+// The text a guard judges once its reader has thrown: the Bash command an input names, none when it names no command, or the input as it came when it is no JSON, quotes and backslashes gone, since the shell reads p"k"ill as pkill.
+export function unreadText(raw: string): string {
+  let text = raw
+  try {
+    const command = (JSON.parse(raw) as { tool_input?: { command?: unknown } } | null)?.tool_input
+      ?.command
+    text = typeof command === "string" ? command : ""
+  } catch {}
+  return text.replace(/["'\\]/g, "")
+}

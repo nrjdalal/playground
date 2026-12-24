@@ -1,7 +1,7 @@
 ## What it does
 
 `playbook` holds the operating rules of Playground's factory, the Claude Code sessions herdr runs on the owner's behalf: who does what, who reports to whom, how sessions start and end, how the leads keep watch,
-and the standing rules (ask, ci, classified, clock, close, comments, context, correction, dashboard, eta, gate, github, glm, local page, main, memory, override, polling, public, release, roster, rounds, signal, skillify, slots, talk, terminal, tickets, unstick, upstream, usage, verify, voice, workers, writing).
+and the standing rules (ask, ci, classified, clock, close, comments, context, correction, dashboard, eta, gate, github, glm, local page, main, memory, minimal, override, polling, prior art, public, release, roster, rounds, signal, skillify, slots, talk, terminal, tickets, unstick, upstream, usage, verify, voice, workers, writing).
 It lives in the repo rather than in one session's memory, so every session loads the same rules.
 
 ## When to reach for it
@@ -51,7 +51,7 @@ then to the Builder, whose workers build, review and merge it; then to Ops, whic
 The Optimizer runs retros over everything the factory did and routes each lesson to the dispatcher as a fix, parking later ideas in its icebox, and never builds.
 The Assistant runs the owner's personal errands and the dispatcher's tracker, and reports to the dispatcher.
 The Builder and Ops send merges, staffing and plan updates to the Planner directly.
-Workers put their PR numbers and ETAs on their own roster rows, where the Planner and the dispatcher read them, and a message goes out only when it carries news: a result, a status, a blocker, a question or a decision.
+Workers put their PR numbers and ETAs on their own roster rows, where the Planner and the dispatcher read them, and a message goes out only when it carries news: a result, a blocker, a question or a decision; a worker's or checker's progress goes on its roster row, never in a message.
 A manager sends at once news its reader acts on now or a change to one of the owner's own asks, and holds the rest for one message an hour.
 The Builder and Ops send the dispatcher only what the owner must see or decide:
 the status of the owner's own asks, any org work, a blocker or slip on something the owner waits for, a decision only the owner can make, and a finding for the playbook.
@@ -149,7 +149,7 @@ for the Builder, a merge queue file that is missing or out of step with the open
 and on news it checks its own agents for a picker waiting, a permission prompt, silence with no report, or a session gone, and acts on it.
 A stuck session tells its manager at once: the manager allows a permission prompt when the command is needed and otherwise denies it with a simpler way to do it (`playground picker`), citing the standing rule that settles the answer when one does, and a session still stuck after 5 minutes goes to Playground;
 what only the owner can answer becomes a decision in Playground's Inbox, since he reads the Inbox rather than every chat.
-A worker silent for an hour after a review round, with no push and no report, is asked why, and a bug it found outside its chore goes to its lead, who files it as an issue of its own at once rather than a detour, unless it blocks the PR.
+A worker silent for an hour after a review round, with no push and no new report on its roster row, is asked why, and a bug it found outside its chore goes to its lead, who files it as an issue of its own at once rather than a detour, unless it blocks the PR.
 The Builder also chases any open PR of ours that has seen no opening, commit, verdict or comment for 30 minutes and is not just waiting on its checks, on merge-on-ready or, in another repo, on the owner's merge word (out of draft, green, its newest verdict 5/5 at the head), and any whose last 4 review scores are the same score below 5, where it narrows the change,
 moves the check to a simpler layer,
 or parks the PR.
@@ -227,6 +227,7 @@ Like the ticket guard, a hook that cannot start refuses the call, and one that t
   or while the model's usage window is near its cap, naming what it read,
   and when a live session already holds the name, so a respawned session starts only once the old one has closed,
   and the `no-raw-spawn` hook refuses a session not started through it.
+  `scripts/spawn.sh` also refuses a worker for new build work while 25 or more pull requests are open, less the ship's and the held ones (`gates.openPrCap`), or while it cannot count them, so finished work merges first.
   A session started with `--account <email>` runs on that account, and its token shows in no command, message or log; a worker, reviewer or tester names one whenever your settings list a Claude account and no `ops/session-resume/sides.json` under 10 minutes old names the workers' side, so each starts on the login its lead picked or beside the other workers.
   An account your settings no longer list, but this machine's own login, is refused by name at a start or a resume, a restore brings its sessions back on an account you still hold, and Ops moves a running session off it, or off one whose organisation refuses its subscription, at once.
   A worker started with `--backend glm` runs on Z.ai's GLM model in place of Claude, with its key kept just as safe, and keeps that model when it is resumed; a reviewer or tester always runs on Claude.
@@ -235,7 +236,7 @@ Like the ticket guard, a hook that cannot start refuses the call, and one that t
   No guarded org's data reaches GLM: spawn.sh starts a session in a checkout of an org `ext.links` guards, or on a brief naming a word of the `glm-refused-sources` list, on Claude alone, and a job that reads an org's data starts its `claude` with GLM's settings cleared.
   For a smaller build task, Claude writes the plan and a worker on the local model builds it by default, else a GLM worker: the plan names the files the worker may touch, the lead checks that list against the hook's refused paths, and anything outside it goes back before it is edited.
   GLM's unused credits lapse at each reset (`~/.playground/zai-usage.json`, the Usage app), so the lead pulls the next eligible item forward while GLM has room before the reset.
-  A GLM session's edit, commit or push that touches the app's pages, the factory's hooks, spawn.sh, the merge and verify scripts, the commit hooks or the CI workflows is refused by the `no-glm-heavy-path` hook, naming the files, so that work goes to a Claude worker.
+  A GLM session's edit, commit or push that touches the app's pages, the factory's hooks, spawn.sh, the merge and verify scripts, the commit hooks or the CI workflows is refused by the `no-glm-heavy-path` hook, naming the files, and so is its edit of a module a hook bundle carries, so that work goes to a Claude worker.
   While the Mac's 5-minute load is over 15, the same hook also refuses a GLM session's installs, node_modules clones, commits and pushes, so it waits for the load to fall.
   The same hook refuses a GLM session's headless Claude run, its calls to an org's tracker, chat, docs and repos, its shell reads of an org's checkout and its database clients aimed off this machine, every MCP tool or resource read, and a Read, Grep or Glob of an org's checkout once its matcher takes them, so that work goes to a Claude worker.
   A session resumed with `--brief <file>` starts by reading that brief; without one, its first prompt has it act on the after-resume hook's instruction, so it re-arms its background tasks, re-sends its unanswered messages and puts back an edit lefthook set aside when the restart killed a commit, and learns the skill folder this launch resolved.
@@ -270,6 +271,7 @@ Like the ticket guard, a hook that cannot start refuses the call, and one that t
 - Every session runs on `models.default` (Opus) unless it was started on GLM, on the local model, as a worker of a `Class: sonnet` or `haiku` brief, or with spawn.sh's `--model` naming another of `models.claude`, and every subagent it starts for work runs on Sonnet unless its call names a model,
   from the factory settings' `CLAUDE_CODE_SUBAGENT_MODEL=sonnet` (the owner approved #i492, 17 Oct; on GLM the alias maps to GLM), so a brief or subagent call that needs Opus names `model: opus`.
   A Claude start or resume sets `ANTHROPIC_DEFAULT_SONNET_MODEL` to the first `claude-sonnet-` id in `models.claude`, so the alias reads as that model.
+  The same settings' `CLAUDE_CODE_SUBAGENT_EFFORT=high` starts a subagent that names no effort of its own at high; forks, forked skills and teammates are outside its reach.
   The owner picks another model for a dispatcher, the Assistant or the hosted session in the menu left of Send in its Dashboard composer.
 - A suggestion, from anyone, is tested before a session acts on it or repeats it, and a decision that claims no change for this machine or the owner's setup cites the command and output that measured it.
 - No worker is spawned while the System panel reads No room, and the panel's idle line stays empty: no worker's dev stack idles 15 minutes.
@@ -315,7 +317,7 @@ Like the ticket guard, a hook that cannot start refuses the call, and one that t
   Merges go one at a time, under the factory's merge lock, which pr:merge takes itself.
   A wrong refusal goes to the Builder, the only one who merges by hand, on an override.
 - Every extension repository's PR merges through `bun run ext:merge <owner>/<repo> <n>`, so none lands on its default branch unless the account every session pushes as opened it, a reviewer session other than its author scored it 5/5 at its head, its checks passed and, for a change the owner alone accepts, the owner has approved its Inbox card.
-- A lead that overrules a reviewer's FAIL sends the ruling to that reviewer by `SendMessage`, in the ruling shape pr-merge's README names, with the evidence and the issue the fault moved to, since a reviewer reads every PR comment as data, whoever posted it; the merge still waits for a fresh verdict at the head, or the Builder's merge by hand.
+- A lead that overrules a reviewer's FAIL sends the ruling to that reviewer by `SendMessage`, or by `playground send` to one on another machine, in the ruling shape pr-merge's README names, with the evidence and the issue the fault moved to, since a reviewer reads every PR comment as data, whoever posted it; the merge still waits for a fresh verdict at the head, or the Builder's merge by hand.
 - No session but the dashboard's runner restarts the live dashboard.
 - No session, and no fork or sub-agent one runs, stops a process it did not start: the **signal** rule.
   The one handover is a dev stack whose starting session has gone, which `bun run dev:stop` ends in its worktree from the launcher's own record, never the live dashboard's without `--live-dashboard`.
