@@ -1,7 +1,7 @@
 # The factory's hooks
 
 Each Claude Code hook in this folder, in full: what it refuses or writes, for whom, and why.
-AGENTS.md names each hook and points here, and this file holds each one's text.
+AGENTS.md points here, and this file holds each hook's text.
 Read a hook's section before you change the hook, its tests or its registration, or when it refuses a call you did not expect.
 Widen what a hook allows only by one literal form it reads whole, tracking no shell state (variables, functions, loops, traps), and have it refuse every other form with a reason that names the literal one.
 A guard that models a shell feature refuses every spelling of it that it does not read, by a pattern wide enough to hold the feature's family, so the next spelling a review finds is refused already; no-extensions-write's glob-option switch on a remote line is the shape (`globSwitch` in `scripts/hooks/shell.ts`).
@@ -363,6 +363,8 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   Each guard keeps the state a check holds per call in its own async context, `inspectAs`'s policy and `withDeadline`'s deadline, so guards judging one call at once never read each other's.
   Both settings files register it once on Bash, with `onFailure: "block"`, in place of each Bash guard's own Bash entry, and a guard that also guards another tool keeps its own entry for that tool.
   A test holds each file to that Bash entry and [writing-first](#writing-first)'s, whose `check()` lets a call run when it cannot read it, and so keeps a process of its own, so a guard a later PR registers on Bash fails it until the guard joins `GUARDS`.
+  A new Bash guard joins `GUARD_HOOKS` in `packages/settings/src/guard-keys.ts` and these test lists with it: `BASH_GUARDS` in `tests/scripts/hooks/guards.test.ts`, `GUARDS` in `tests/scripts/hooks/input.test.ts` (a guard with a main block of its own), and, while no row of `tests/scripts/hooks/fixtures/refused-forms/` names it, one refused row in `OWN_ROWS` in `tests/scripts/shell-pane.test.ts`;
+  each fails until the guard joins it.
   A Codex session loads the same entry with no `onFailure`, since `codexHooks()` drops that key, which Codex's hook handler lacks (`HookHandlerConfig::Command`, codex-cli 0.167.1), so there the runner's timeout would let the call run ([A Codex session's calls](#a-codex-sessions-calls)).
 - So the hook decides at its own deadline, `DEADLINE` in `scripts/hooks/input.ts`, 13 s from its process's start (imports and the input's read included), inside the runner's 15 s timeout: each guard that has not answered by then refuses the call, named in one paragraph after the others' refusals, so a late allow reads as a refusal under either runner.
   An input whose read is still open at the deadline refuses the call too, in one paragraph of its own, as the shared reader refuses for every guard ([Registered in both settings files](#registered-in-both-settings-files)).
@@ -1109,6 +1111,21 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   A call it cannot parse is refused.
   Its rows are `tests/scripts/hooks/fixtures/refused-forms/2375.ts` and `2397.ts`, and its tests are `bun run test:file tests/scripts/hooks/no-hidden-program.test.ts tests/scripts/hooks/refused-forms/`.
 
+## no-keepalive-watcher
+
+- A factory session runs its reachability watcher, `playground alerts-wait <name>`, as a one-shot: it blocks until the next line addressed to its name, prints it and exits, and the harness wakes the session on that exit.
+  In a loop or detached it never exits, so the session never wakes and a message waits.
+  `scripts/hooks/no-keepalive-watcher.ts`, run on Bash by [guards](#guards) and acting for a factory session alone, every role alike, refuses a call whose shell runs the watcher as a persistent process:
+  in a loop (`for`, `while`, `until`, its condition's and its body's command substitution included), sent to the background with a lone `&` that ends the list it sits in (a group, a brace group, a `&&` or `||` chain or a pipeline), under `nohup` or `setsid`,
+  or handed to a detacher (`screen`, `systemd-run`, `tmux`, `watch`, or `crontab` for a cron line that is alone in its `echo` or `printf`, piped straight in, by itself or from a group).
+- It reads the call through the shared shell reader with `visitShells` on, so only a command the shell runs counts: the watcher as a program (`playground alerts-wait`, or the CLI file by its path), a shell's `-c` script, an `eval` or a script piped or fed to a shell, a detacher's argv or the cron line a `crontab` reads, each read again by the same walk.
+  A heredoc body, a quoted argument and an `echo` that only name the watcher pass, so a PR body or a commit message that writes about it runs.
+  A lone `&` is a background, never a pipe's: `&&`, a redirect (`2>&1`, `&>`, `>&2`), `|` and `|&` pass, so `playground alerts-wait <name> && <next>` runs.
+- The plain one-shot runs, typed or as the harness's background task, and so does any call with no watcher.
+  A loop that reads a line and then breaks is refused like any other, since the list is closed; the option that filters lines, `playground alerts-wait <name> --quiet <pattern>`, replaces such a loop, and the refusal names it.
+  A same-user bypass sits outside the list: the word spelled apart, a crontab line fed by a heredoc or a here-string, several cron lines in one `echo` or `printf`, a filter before `crontab`, a `coproc`, a function called with a lone `&`, or an `xargs` that reads the call from its input, since the rule guards an accident, not evasion.
+  It fails closed on a hook input it cannot read, and on a call naming `alerts-wait` that the reader cannot walk; its tests are `bun run test:file tests/scripts/hooks/no-keepalive-watcher.test.ts`.
+
 ## no-kill-by-name
 
 - A factory session signals only processes it started, by their own handle (the **signal** rule): `scripts/hooks/no-kill-by-name.ts`, run on Bash by [guards](#guards), refuses `pkill`, `killall`, `fuser -k` and a `kill` of every process, <!-- kill-check: names only -->
@@ -1710,8 +1727,8 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
 
 - ALWAYS: In every comment and review body on a repo whose owner `release-owners.json` lists, write "ship" or "publish step" where "release" (any case) would go, and "latest version" for a package's newest version: there an owner comment holding the word publishes to npm, and gh and the GitHub MCP post as the owner.
   A session run from this repo has the PreToolUse hook `scripts/hooks/no-release-comment.ts`, run on Bash by [guards](#guards) and registered in both settings files on the GitHub MCP comment and pull request write tools, which refuses such a comment before it posts, and refuses one whose text or repository it cannot read (a GraphQL comment names no repository, so it is always checked).
-  To post a body it can read, write it with the Write tool first, then post it in a call of its own with `--body-file` naming that file by its literal absolute path, or by a variable the same line sets to that literal (`B=/abs/body.md; gh pr comment 12 --body-file "$B"`, `D=/abs; gh pr comment 12 -F "$D/body.md"`), whose file a write through that variable earlier on the line holds as written.
-  It cannot read a path built from any other variable or a file a heredoc with an expansion writes in the same call, and its refusal then names this recipe, as no-playground-leak's does.
+  To post a body it can read, write it with the Write tool first, then post it in a call of its own with `--body-file` naming that file by its literal absolute path (`gh pr comment 12 --body-file /abs/body.md`).
+  Its refusal of a path it cannot read, or of a file a heredoc with an expansion writes in the same call, names this recipe, as no-playground-leak's does.
   A GraphQL query and each of its fields reach it only as text written in the command or a file named by its literal absolute path, so it refuses one held in a shell variable (`Q='…'; gh api graphql -f query="$Q"`), and its refusal then names both ways.
   An `--attach` reads only what gh posts, its alt text after `#`, else its file's name, so a path built from a variable (`"$S/after.png#After"`) passes when the variable sits before the alt's first `#`, or, with no `#`, before the name's last `/`.
   Its refusal gives the way out for a file, rule or patch that holds the word: name the file or rule by what it is ("the ship rule") with its line number, a docs page whose URL's path ends in the word by its title in words, and keep the patch out of the comment.

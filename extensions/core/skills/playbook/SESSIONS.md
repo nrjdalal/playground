@@ -68,6 +68,9 @@ Sessions run in bypass-permissions mode, yet some commands still prompt (`rm`, a
    A refused command moved into a file, another tool or another session is the same command, unless that message names the move.
    A loosening goes ahead only when no working form exists or the refusal recurs.
    Before you build a loosening, replay a rough version of it over the real calls (`bun run hooks:differential replay`, on a scratch branch that is never merged) and put the count of newly allowed calls in the plan and the brief; when the count is 0 and a working form exists, fix only the refusal's message or the skill line.
+   A loosening that the count asks for starts as one exact line, read whole: plain words, with no quote, variable or glob, and nothing else on the line.
+   Any other call gets the guard's answer from before.
+   A list of what may stand near the call can never be complete, so it is never the shape.
    A loosening's plan and brief name the one class of forms it lets run, and every other form keeps canary's verdict, as the refused-forms harness (`tests/scripts/hooks/refused-forms/`) checks row by row.
    By round 3 on that guard, or at its reviewer's ask for a scope ruling, the lead narrows the PR to that list or moves the protection to a layer that parses no shell, since a guard asked to stop every form never closes: on 1 Nov one ran 16 rounds over 299 minutes, each finding one more shell form, then shipped refusing read-only awk.
    Every new guard or gate states its shape in its plan before round 1: an allow list or a list of refused forms, that it fails closed, and which roles pass (for a command one role alone runs, an allow list of its subcommands checked against the launching process's role, as `launchAbove` in `packages/scripts/src/ship/yard.ts` reads it);
@@ -259,6 +262,8 @@ playground picker <session> allow <key> --rule <name>
 When a standing rule settles the answer, add `--rule <name>`, the name `playground rules` lists it under with a hyphen for each space (`--rule local-page`), to either form; picker refuses a name no rules file holds and presses nothing.
 
 Allow presses Yes once in the session's herdr pane while its prompt shows that call, a subagent's command included; deny presses No (Escape), and the relay sends the session the reason.
+In a main session a deny ends the turn, so send the reason with `SendMessage` right after it, since the relay can take 5 minutes.
+A subagent goes on by itself.
 A hook's confirmation prompt is a permission prompt too, and so is one whose long command Claude Code clips at the pane's top: picker then matches the rows still showing to the end of the call's command.
 Each answer is a line in `ops/picker.log`: the time, the manager, the answer, the session, the command's first 120 characters and, with `--rule`, `under **<name>**`, which a deny's message to the session names too.
 Done when it prints that line; it refuses any caller but the session's manager or the primary dispatcher, a deny with no reason, a dispatcher's session, a session in no herdr pane, and a key no waiting call or shown prompt matches, which means the prompt changed: wait for its next alert.

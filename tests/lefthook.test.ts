@@ -1188,6 +1188,7 @@ test("the pre-commit rule test runs when the rules change, and a broken pin refu
     ".claude/rules/dashboard.md",
     ".claude/settings.json",
     "AGENTS.md",
+    "scripts/hooks/README.md",
     "tests/AGENTS.test.ts",
     ...topics,
   ]
@@ -1280,6 +1281,12 @@ test("the pre-commit rule test runs when the rules change, and a broken pin refu
     })
     expect(brokenTopic.code).not.toBe(0)
     expect(brokenTopic.out).toContain("Run it (`bun run dev`)")
+
+    const noSection = await hookWith({
+      "scripts/hooks/README.md": (text) => text.replace("\n## guards\n", "\n## guard\n"),
+    })
+    expect(noSection.code).not.toBe(0)
+    expect(noSection.out).toContain("has its section in scripts/hooks/README.md")
 
     // the test itself staged alone, with a pin no rule holds, runs and refuses too
     const pinned = await hookWith({

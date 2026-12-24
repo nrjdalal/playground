@@ -479,7 +479,7 @@ const picker = async (args: string[]): Promise<number> => {
   return code
 }
 
-// playground alerts-wait <name> [--quiet <pattern>]: blocks until the next outbox line for a manager, a stuck session's alert, the relay watch's late-stop line or any job's line addressed to it (alerts-wait.ts), then prints it; a line the pattern matches goes to ops/log/alerts-quiet.log and the wait goes on, unless it is on the must-wake list, which a pattern matching one is refused for (must-wake.ts). Exits 3 with nothing on stdout once the session it runs under has ended, so a loop that starts it again can stop.
+// playground alerts-wait <name> [--quiet <pattern>]: blocks until the next outbox line for a manager, a stuck session's alert, the relay watch's late-stop line or any job's line addressed to it (alerts-wait.ts), then prints it; a line the pattern matches goes to ops/log/alerts-quiet.log and the wait goes on, unless it is on the must-wake list, which a pattern matching one is refused for (must-wake.ts). The session starts it again after each line; once that session has ended, the watcher exits 3 with nothing on stdout.
 const alertsWaitFor = async ([name, ...flags]: string[]): Promise<number> => {
   const { alertsWait } = await import("./alerts-wait")
   const { quietRefusal } = await import("../must-wake")

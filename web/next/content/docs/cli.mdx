@@ -172,8 +172,8 @@ It refuses a path that is not a linked worktree on a branch portless prefixes, a
 
 `playground alerts-wait <name>` waits until the next line in the outbox addressed to `<name>`, prints it, and exits: a stuck session's alert or the relay watch's late-stop line first, else any job's line, such as a firefighting heads-up to the Builder.
 Each name keeps its own place in each queue, so a printed line is not printed again, and a line addressed to another session waits for that session.
-A manager keeps it running as a background task and starts it again after each line, so it hears in a second or two rather than waiting for the relay.
-Once the session that started it has ended, it takes no line and exits 3 within a second or two, so a loop that starts it again can stop there.
+A manager keeps it running as a background task and starts it again itself, one call for each line, so it hears in a second or two rather than waiting for the relay.
+Once the session that started it has ended, the watcher takes no line and exits 3 within a second or two.
 `--quiet <pattern>` writes each matching line to `ops/log/alerts-quiet.log` in the data folder and waits on; a line on the code's must-wake list (the owner's words, a due or late ship, a stuck or failed session, a memory-brake hold, a peer, relay, job or runner down, a failed user timer, an unreadable heartbeat, timer list or roster) always prints, and a pattern that matches one is refused, naming the line.
 A session on another machine keeps one running too, for the lines `playground send` brings it, which print led by `[ops-peer]` and the sender's name.
 

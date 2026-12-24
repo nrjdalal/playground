@@ -46,6 +46,7 @@ The same script tells a base merge apart from new work: any commit of the PR's o
 After a `canary` merge into a JSON fixture whose rows are near-identical, the reviewer reads the merged rows by key with `jq` and checks each added field on its own row against both sides.
 Its waiter for the next push polls GitHub's REST API, so a waiting reviewer spends none of the GraphQL budget every session shares.
 While the head's gate checks are not all green, its `checks` waiter takes the next push's waiter's place: it also ends once each concludes at the head, and started again after a red it waits for that check's re-run, so a red that clears on a re-run, which moves no head, is still seen.
+A skipped run counts only when no other run has that check's name.
 The gate checks are `Audit, Lint, and Build` and `test`, or, on a repo whose required checks have other names, the names `gh pr checks <n> --required` lists that the head's check runs also carry, passed after the head, since the waiter reads check runs alone and a required commit status never ends it.
 Playground requires none and passes no names; any other repo that requires none passes its own gate checks, read from its workflows at the head, ZeroStarter's being `test e2e cli-check 'Audit, Lint, and Build'`, since the waiter waits for every name it is given.
 The reviewer leaves every other check on the head, `GitGuardian` on `factory.repo` included, to pr:merge.
@@ -65,6 +66,7 @@ The reviewer leaves every other check on the head, `GitGuardian` on `factory.rep
   When the issue asks that a word is taken out everywhere, round 1 also runs the search command the PR's Evidence names, and the verdict names the reviewer's count beside the PR's; a form the command leaves out is a finding with every place it still stands.
   When the PR moves text out of a file, it greps the old file's name over the whole repo, code comments included, since pointers to the old file can sit anywhere.
 - A new setting, flag or format passes the four checks of the **minimal** rule, and a PR that changes what a new project gets has an owner's first steps tried by hand in a project made from its head.
+- Anything new to us shows the three parts of the **prior art** rule, each link opened.
 - A reviewer reuses its newest free review clone, one whose PR has merged or closed and for which `roster.ts holders <old>` exits 1, naming no live row, and whose folder still holds its `.git`, moving it to `review-<n>` before it checks out PR n, since the nightly clean reads a detached clone's PR from its folder's name; it makes a fresh clone, about 115k files, only when none is free.
   An outside repo's review clone is a standalone clone, which `git worktree move` refuses, so the reviewer moves its folder once its origin names the PR's repo.
   It checks PR n out by fetching the PR's branch and matching the fetched sha to the PR's head, since a new PR's `pull/<n>/head` ref can be missing for a while, and stops with the fetch's line when the branch is gone.
@@ -132,6 +134,8 @@ The reviewer leaves every other check on the head, `GitGuardian` on `factory.rep
 - A claim about one environment of a deploy-config repo reads that environment's values on the branch its ArgoCD app targets, not on the PR's branch.
 - A finding against a rule written in the code, such as a ratchet that never rises, stays blocking when the brief lists the bend as agreed, unless that agreement quotes the rule's owner.
 - A branch is called untested only once a grep of the tests for its effect and its entry point finds nothing, a mutation of it turns no test red, and the repo's testing guide has been read, so a suggested test never breaks that guide.
+- In round 1 the reviewer takes out each condition the diff adds, starting from the count in the PR's Evidence, and puts every one that leaves the tests green in that one verdict, since such gaps otherwise come up one a round.
+  One test that cannot fail means a look at every other test that uses the changed default.
 - A test that fails only on the runner box counts against the score once a rerun on the Mac fails too, so a difference in the box alone never lowers a score.
   A runner-box red that a Mac rerun turns green gets one issue to root-cause it, or to delete the test with the reason, as a `BATCH-RED` does in [code-review-loop's step 2](../../extensions/core/skills/code-review-loop/SKILL.md).
   A runner-box green on a test that reads this machine's own state (global git config, home dotfiles) stands only once a Mac rerun (`RUN_SLOT_HERE=1`) agrees, since the box reads its own.

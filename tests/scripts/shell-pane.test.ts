@@ -70,6 +70,7 @@ const PATHS: Paths = {
 const OWN_ROWS: Record<string, string[]> = {
   "no-false-green": ["bun run test | grep pass"],
   "no-headed-browser": ["agent-browser --headed open https://example.com"],
+  "no-keepalive-watcher": ["while true; do playground alerts-wait ops; done"],
   "no-linear-ticket": [`cp /dev/null ${join(dataDir(), "ticket-approvals")}/`],
   "no-live-sign-in": ["curl -X POST https://api.playground.localhost/api/v1/onboard/sign-in"],
   "no-mac-web-build": ["docker compose build web"],

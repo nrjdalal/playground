@@ -56,10 +56,12 @@ docker compose down
 
 ## Self-containment check (catches runtime auto-install)
 
-The api runner ships only `bundle/`, so the bundle must resolve every import with no `node_modules`. When one is missing, Bun's runtime auto-install fetches it from npm, so a container that "works" online may be downloading packages at cold start or on a later request. The image runs `bun --no-install`, which turns that off: a missing import fails at once instead. Two probes prove both halves, offline:
+The api runner ships only `bundle/`, so the bundle must resolve every import with no `node_modules`. When one is missing, Bun's runtime auto-install fetches it from npm, so a container that "works" online may be downloading packages at cold start or on a later request. The image runs `bun --no-install`, which turns that off: a missing import fails at once instead. Two probes prove both halves, offline.
+
+The block's first line turns `host.docker.internal` into `localhost` in the offline probe's `.env.docker`. With no network, `host.docker.internal` stalls each database call about 5 s (measured in zerostarter).
 
 ```bash
-sed 's/ #.*//' .env > .env.docker
+sed -e 's/ #.*//' -e 's|host\.docker\.internal|localhost|' .env > .env.docker
 docker run -d --name t-offline --network=none --env-file .env.docker <image>
 docker exec t-offline sh -c 'for i in $(seq 1 30); do wget -qO- http://localhost:4000/api/health && exit 0; sleep 1; done; exit 1'
 docker logs t-offline        # on failure: "Cannot find package 'X'" = an import the bundle needs and does not carry
@@ -95,4 +97,5 @@ document.body.appendChild(Object.assign(document.createElement("form"), { method
 ## Notes
 
 - Start the daemon if needed: `open -a Docker`, then poll `docker info` until ready.
+- `--no-cache` skips turbo's cache folder too, so such a build never tests a cached replay. To test one, change a build argument that turbo does not read, build without `--no-cache`, and look for `FULL TURBO`.
 - `.dockerignore` excludes real `.env*` from the build context (only `.env.example` enters), so the context itself carries no secret.

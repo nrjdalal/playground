@@ -81,13 +81,16 @@ describe("bun run dev", () => {
     }
   }, 30_000)
 
-  test("passes GIT_SHA through to the dev tasks without hashing it, so a commit costs no cache", async () => {
+  test("passes GIT_SHA through to each task that runs an app without hashing it, so a commit costs no cache", async () => {
     const turbo = Bun.JSONC.parse(await Bun.file(join(ROOT, "turbo.json")).text()) as {
       globalEnv: string[]
       tasks: Record<string, { env?: string[]; passThroughEnv?: string[] }>
     }
-    expect(turbo.tasks.dev?.passThroughEnv).toContain("GIT_SHA")
-    expect(turbo.tasks["@web/next#dev"]?.passThroughEnv).toContain("GIT_SHA")
+    for (const task of ["@web/next#dev", "dev", "serve", "start"])
+      expect([task, turbo.tasks[task]?.passThroughEnv]).toEqual([
+        task,
+        expect.arrayContaining(["GIT_SHA"]),
+      ])
     expect(turbo.globalEnv).not.toContain("GIT_SHA")
     expect(Object.values(turbo.tasks).flatMap((task) => task.env ?? [])).not.toContain("GIT_SHA")
   })
