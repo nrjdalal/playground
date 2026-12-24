@@ -33,6 +33,7 @@ pre-commit:
         - ".claude/rules/*.md"
         - "AGENTS.md"
         - "CLAUDE.md"
+        - "scripts/hooks/README.md"
         - "tests/AGENTS.test.ts"
       run: bun --no-env-file packages/scripts/src/commit-slot.ts bun run test:file tests/AGENTS.test.ts
     dashboard-map:

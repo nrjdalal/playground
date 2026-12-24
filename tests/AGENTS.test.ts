@@ -21,6 +21,7 @@ const ALWAYS = [
   "Keep documentation in sync with",
   "When code, a convention, a",
   "Make the smallest change that",
+  "Before you build a form,",
   "Use `@/` for imports, if",
   "Put every test under the",
   "Put a new build or",
