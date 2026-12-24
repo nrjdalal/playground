@@ -15,7 +15,10 @@ export const reapersOf = (procs: Row[], self: number): Set<number> => {
   return reapers
 }
 
-// Pure: ps -A -o pid=,ppid=,command= rows, each read once.
+// The ps read rowsOf takes.
+export const PS_ROWS = ["ps", "-A", "-ww", "-o", "pid=,ppid=,command="]
+
+// Pure: PS_ROWS' rows, each read once.
 export const rowsOf = (out: string): Row[] =>
   out.split("\n").flatMap((line) => {
     const m = /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(line)
@@ -24,7 +27,4 @@ export const rowsOf = (out: string): Row[] =>
 
 // reapersOf for this process, from one ps read.
 export const orphanReapers = (): Set<number> =>
-  reapersOf(
-    rowsOf(Bun.spawnSync(["ps", "-A", "-ww", "-o", "pid=,ppid=,command="]).stdout.toString()),
-    process.pid,
-  )
+  reapersOf(rowsOf(Bun.spawnSync(PS_ROWS).stdout.toString()), process.pid)

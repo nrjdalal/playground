@@ -25,7 +25,7 @@ set -euo pipefail
 #   --check            with any mode but restore, close or read, anywhere among its words: run every check and gate but the live-name one, print "ok: <name> can start" and start or close nothing
 #   --priority         with any mode but restore, close or read, anywhere among its words: the start passes the gates playbook's SPAWN.md, Capacity gate, names for a priority start, its roster row marked priority=1 so it counts against no later start, while a priority file stands in the data folder (priority.json, an urgent window, an org's own priority-<name>.json, its own urgent window, a session's own window that playground priority on opens, for that session's own start and its reviewer's and tester's alone, which take it with no flag too (CHECKS_FOR), though focus still holds theirs, until off or the lapse moves it aside as .lifted-<ts>, or priority-start.json, a job's own starts), and focus's refusal while any does; it is refused while none does, and a priority*.json that is no JSON object passes none.
 #   --sandbox          with worker, probe or a reviewer's or probe's column alone, anywhere among its words: the session runs its shell commands in the closed sandbox, a probe's sandbox that also closes loopback, Keychain reads and the data folder's secret files, holds outbound hosts to the ones a worker's loop needs, and a worker or reviewer with no --in starts in a detached worktree made for it (review-<n> for this checkout's PR n, else <name>), whose folder, git entry and the main checkout's FETCH_HEAD, objects, refs and logs it writes, canary's, main's and live.branch's refs left shut; its roster row records sandbox=on, which a resume keeps and a start without it clears
-#   --reads-only       with worker alone, anywhere among its words: the worker only reads (research, a fetch, an investigation) and runs nothing through run-slot, which its brief bars, so its start passes the slots gate while the other gates still hold it (playbook's SPAWN.md, Capacity gate)
+#   --reads-only       with worker alone, anywhere among its words: the worker only reads (research, a fetch, an investigation) and runs nothing through run-slot, which its brief bars, so its start passes the slots gate and the open pull requests cap while the other gates still hold it (playbook's SPAWN.md, Capacity gate)
 #   --remote-control <name>  with probe alone, anywhere among its words: the probe's claude starts with Claude Code's --remote-control <name>, a name of lowercase words joined by hyphens; it warns on a start that runs on a token (an --account one, or an --ssh one whose machine holds no ~/.claude/.credentials.json), where Remote Control forms no link; restore leaves a probe started with it down
 #   --ssh <user@host> --key <file>  with probe or worker, anywhere among its words, each needing the other: the probe's claude runs on that machine under ssh -tt from its pane here, a plain user@host and an absolute path to a readable key file, both checked before any pane opens; the pane first copies the launch's settings file, skill plugin and brief into one new folder on that machine, the probe's temp folder, which the remote claude reads them from, and the other machine's own shell runs the launch with its own $HOME/.bun/bin put on PATH and reads an --account token from its own store; the load and memory gates read that machine through the System view's peer read, the other gates this one, and the roster row and spawn.sh close stay as a probe's, and restore leaves it down; an exclusive cpu lease on that machine in the lease table refuses either start, naming its holder (PG-4075);
 #                      with worker, the start runs on that machine through its own spawn.sh, at this main checkout's path, its brief copied into its data folder under the same name, the same words less --ssh and --key plus --reports-to: its gate, run-slot, herdr, --in and login are the peer's, a peer refusal stops the start, this machine's roster row names machine=<user@host>, ~/.playground/peers/<name> keeps the handle, and close and read of the name run the peer's own over ssh
@@ -51,7 +51,7 @@ set -euo pipefail
 #     The runtime is recorded at every start and resume in ~/.playground/runtimes/<name>, a resume rewriting whatever word the pin held.
 #
 # <name> is lowercase words joined by hyphens that give its kind: a new one from `bun run name <kind>` (<id>-<kind>), an old `<kind>-<words>` one, or a manager's own; the mode gives the kind, and a name that gives none or another is refused, but on a resume.
-# <brief> is a file under ~/.playground, a worker's holding one line "Class: opus|sonnet|haiku|local [effort]": opus (models.default) at high, sonnet and haiku at medium, local as --backend local; --model, --effort and --backend win. Every other session runs at high effort unless --effort names another,
+# <brief> is a file under ~/.playground, a worker's holding one line "Class: opus|sonnet|haiku|local [effort]": opus (models.default) and sonnet at high, haiku at medium, local as --backend local; --model, --effort and --backend win. Every other session runs at high effort unless --effort names another,
 # on models.default unless --model names another of models.claude, on models.glm with --backend glm, or on the local model with --backend local. The first dispatcher reports to no one: its <reports-to> is the lead that briefs it.
 # Each start lands in the roster.
 
@@ -1972,7 +1972,8 @@ if [ "$MODE" = worker ]; then
     case "$class" in
       opus) level=${level:-high} ;;
       sonnet | haiku)
-        level=${level:-medium}
+        [ "$class" = sonnet ] || level=${level:-medium}
+        level=${level:-high}
         model=$(printf '%s\n' $CLAUDE_MODELS | grep -m1 "^claude-$class-" || true)
         [ -n "$model" ] || refuse "$BRIEF names Class: $class, and models.claude lists no claude-$class model: list one, or name another class"
         ;;
@@ -2372,6 +2373,14 @@ if [ -n "$NAME_PROJECT" ]; then
   fi
   SESSION=$(basename "$named" .jsonl)
 fi
+# New build work waits while too many pull requests are open (playbook's SPAWN.md, Capacity gate); it reads before the capacity gate, whose pass logs a start.
+if [ "$MODE" = worker ] && [ -z "$READS_ONLY" ] && ! { org=$(checkout_org) && [ -n "$org" ]; }; then
+  if [ -n "$PRIORITY_FILE" ]; then
+    echo "spawn.sh: $NAME skips the open pull requests cap, as a priority start on ${PRIORITY_FILE##*/}"
+  else
+    said=$( (cd / && env $UNSET "$BUN" --no-env-file "$REPO/packages/scripts/src/spawn/open-prs.ts" "$(roster_field "$NAME" pr)") 2>&1) || refuse "$said"
+  fi
+fi
 gate_capacity
 # Codex runs on the login its CODEX_HOME holds, so a Claude login the usage gate picked stays off its launch.
 if [ "$HARNESS" = codex ]; then ACCOUNT= PICKED=; fi
@@ -2442,7 +2451,9 @@ own = sys.argv[5].lower() + "/"
 sys.exit(0 if reviewers and named and all(repo.lower().startswith(own) or repo.lower() in listed for repo in named) else 1)
 PY
   then
-    [ -f "$DATA/gh-reviewer/hosts.yml" ] || refuse "this $ROLE's repo takes a github.reviewers login, and $DATA/gh-reviewer holds no hosts.yml: sign the reviewer login in there with GH_CONFIG_DIR=$DATA/gh-reviewer gh auth login, or empty github.reviewers"
+    # on Linux in gh's own file, since a restart locks the login keyring; a Mac's Keychain opens with the sign-in
+    plain=; [ "$(uname -s)" = Linux ] && plain=" --insecure-storage"
+    [ -f "$DATA/gh-reviewer/hosts.yml" ] || refuse "this $ROLE's repo takes a github.reviewers login, and $DATA/gh-reviewer holds no hosts.yml: sign the reviewer login in there with GH_CONFIG_DIR=$DATA/gh-reviewer gh auth login$plain, or empty github.reviewers"
     CARRY="${CARRY}GH_CONFIG_DIR=$(printf %q "$DATA/gh-reviewer") "
   fi
 fi

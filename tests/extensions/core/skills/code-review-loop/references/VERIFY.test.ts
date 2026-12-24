@@ -31,7 +31,20 @@ describe("VERIFY.md", () => {
     expect(line).toContain(
       "A hook that fails to load under `--no-install` takes `node_modules` through run-slot's clone",
     )
-    expect(line).toContain("To prove any other suspected logic bug, write a scratch test")
+    expect(line).toContain(
+      "To prove any other suspected logic bug, write a scratch test in the clone's own `tests/` folder",
+    )
+    expect(line).toContain("bun --cwd=<clone> run test:file tests/<name>.test.ts")
+    expect(line).toContain("take the file out with `playground rm <its absolute path>`")
+  })
+
+  test("asks round 1 for an owner's first steps when the files of a new project change (#4514)", async () => {
+    const line =
+      (await Bun.file(VERIFY).text())
+        .split("\n")
+        .find((l) => l.startsWith("- **Take an owner's first steps.**")) ?? ""
+    expect(line).toContain("make a project from the head in round 1")
+    expect(line).toContain("Round 1's verdict lists each step with its result")
   })
 
   test("tells each sub-agent to make its scratch folder first and to write every probe output to an absolute path inside it (#415's out.txt in the main checkout)", async () => {

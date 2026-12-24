@@ -41,7 +41,7 @@ Only the shared packages (`@packages/*` and `@api/hono`) are built, never the we
 `bun run test:file <paths>` builds every shared package whose `dist` is missing, or older than a file under its `src` or under that of a built package it depends on, while no stack runs in this worktree, as a clone kept across a reviewer's rounds has after a push or canary moves a package (`@packages/*` and `@api/hono`, turbo's cache keeping the rest cheap),
 beside the packages its files import whose `dist` is missing, is older than a file under its package's `src` while no stack runs in this worktree, or lacks a name they import, those reached through relative, `@/` and absolute imports into this checkout included,
 and writes the data table's metrics when missing (`prebuildTests` in `packages/scripts/src/verify/prebuild.ts`, under `NODE_ENV=production SKIP_ENV_VALIDATION=true`), so a fresh clone runs it directly.
-So a scratch test outside the checkout that imports its modules by absolute path builds what they import, while an absolute import into another clone stays unread.
+So a scratch test outside the checkout that imports its modules by absolute path builds what they import, while an absolute import into another clone stays unread; on Linux one under `~/.playground` matches nothing, since the sandbox empties that folder.
 It also builds a package whose dist file a test names by path (`packages/env/dist/gaps.mjs`), when that package's `dist` folder is missing.
 A file that spawns a child process (`Bun.spawn`, `spawnSync`, `execFile`, the `$` shell), whatever the program, may start Bun on code the import scan cannot follow, a `bun -e` text, a path read at run time or a helper's binary in a variable, so test:file builds every shared package for it as it builds a package its files import, above (`tests/api/hono/src/bin/dashboard-thread.test.ts`).
 `bun run check-types:tests` does the same for the packages its files import, type-only imports included, and builds `@api/hono`'s declarations, which the web's types import.
@@ -204,7 +204,7 @@ since a table fixed at the top of the file locks every stamp to the load, and a 
 
 ## End-to-end tests
 
-No end-to-end suite exists: `bun run test:e2e` matches no file.
+No end-to-end suite exists, and `bun run test:e2e` passes until `tests/` holds an `*.e2e.test.ts` file.
 
 The new-user gate is the one end-to-end run: `bun run gate:new-user <sha>` (`packages/scripts/src/new-user-gate/`) installs that sha the way `curl | bash` does, in a scratch HOME inside its box,
 with stand-ins for claude, gh, brew, security and sudo, a logging curl (`stubs.ts`), a docker that reaches only the containers the box made (`docker.ts`) and its own portless proxy on port 14155.

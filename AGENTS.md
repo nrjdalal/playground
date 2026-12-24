@@ -2,7 +2,7 @@
 
 Guidance for AI coding agents working in this repository, a Bun monorepo: the `web/next` app, the `api/hono` service, and shared `packages/*` (auth, config, db, env, message, redis, safe-delete, settings), with build-only tooling in `packages/scripts`.
 The canonical starter also carries the `packages/cli` npm binary and the `tests/` suite, neither of which a fork takes; this guide and every skill ship to a fork whole, rebranded to its name.
-Start each task with the `codebase-map` skill to orient, then load the task skill that fits (see [Skills](#skills)).
+Load the `codebase-map` skill when a task reaches an area you do not know, and load the task skill that fits (see [Skills](#skills)).
 
 ## Workflow
 
@@ -28,6 +28,8 @@ Start each task with the `codebase-map` skill to orient, then load the task skil
 
 - ALWAYS: Make the smallest change that meets the task's Done when, by YAGNI, so whatever you choose stays light with a small footprint: no speculative option, layer, setting or dependency.
   Before asking for review, ask what can be removed.
+  What does go in follows the [minimal rule](./extensions/core/rules/minimal.md).
+- ALWAYS: Before you build a form, a dialog, a table, a page, a data read, a route or a script, find how this repo already does it, and build yours from that pattern and its shared pieces.
 - ALWAYS: Use `@/` for imports, if applicable.
   An API file the web's tests import is the exception: it imports relatively (`api/hono/src/plugins/changelog/image-id.ts`), since `@/` resolves to `web/next/src` there.
 - ALWAYS: Put every test under the repo-root `tests/` directory, mirroring the path of the file it covers (`api/hono/src/lib/dashboard/account.ts` is tested by `tests/api/hono/src/lib/dashboard/account.test.ts`).
@@ -122,7 +124,7 @@ The repo is public: write every file in it by the Commits section's people rule,
 - Run `bun run test:skills` yourself before pushing a command that starts a database or stops a process, since pre-push runs it only when a push changes a file on its glob ([scripts/README.md](./scripts/README.md#bun-run-testskills)).
 - The em-dash rule above has one exception: an output format the user specified, such as linear's table, where `—` marks an empty cell.
 - ALWAYS: In every comment and review body on a repo whose owner `release-owners.json` lists, write "ship" or "publish step" where "release" (any case) would go, and "latest version" for a package's newest version, since an owner comment holding the word publishes to npm;
-  `no-release-comment` refuses one, and a PR body there whose first non-empty line is not `## TL;DR` ([scripts/hooks/README.md](./scripts/hooks/README.md#no-release-comment)).
+  `no-release-comment` refuses one, and a PR body there that opens without `## TL;DR` or lacks a template heading ([scripts/hooks/README.md](./scripts/hooks/README.md#no-release-comment)).
 - ALWAYS: File a new Linear ticket only after the owner's yes, posted as one Inbox `ticket` decision, and keep Playground's own work out of Linear; `no-linear-ticket` refuses a title no approval names ([scripts/hooks/README.md](./scripts/hooks/README.md#no-linear-ticket)).
 - ALWAYS: Keep Playground out of every ticket, PR, commit, branch, comment, chat message or DM of an org it works for, and every file in an org's repo; `no-playground-leak` refuses an org write that holds a Playground term, and an unsigned post in the factory's channel ([scripts/hooks/README.md](./scripts/hooks/README.md#no-playground-leak)).
 - ALWAYS: Send every link in a Slack post as a link chip in its full shape, which `no-bare-slack-link`'s refusal gives ([scripts/hooks/README.md](./scripts/hooks/README.md#no-bare-slack-link)).
@@ -130,9 +132,6 @@ The repo is public: write every file in it by the Commits section's people rule,
 - A factory session starts another only through `scripts/spawn.sh`: read [scripts/README.md](./scripts/README.md#spawnsh) before you change it or when it refuses a start you did not expect; `no-raw-spawn` refuses a raw cmux call, and a herdr call past a read or a scratch world of the session's own.
 - The herdr servers belong to one ops job, `bun run ops:herdr`: read [scripts/README.md](./scripts/README.md#the-herdr-servers) before you change that job or its `pin.json`.
 - The factory's hooks: read a hook's section of [scripts/hooks/README.md](./scripts/hooks/README.md) before you change it, its tests or its registration, and when it refuses a call you did not expect.
-  Beside the five named above, they are `after-compact`, `after-resume`, `guards`, `no-chat-question`, `no-desktop-owner-app`, `no-env-dump`, `no-extension-repo-write`, `no-extensions-write`, `no-false-green`, `no-glm-heavy-path`, `no-headed-browser`, `no-headless-login`,
-  `no-hidden-program`, `no-keepalive-watcher`, `no-kill-by-name`, `no-live-sign-in`, `no-mac-web-build`, `no-main-checkout`, `no-off-palette-label`,
-  `no-ours-merge`, `no-outside-pr-code`, `no-prompt-stop`, `no-protected-push`, `no-public-leak`, `no-raw-delete`, `no-raw-vercel`, `no-raw-wa`, `no-roster-write`, `no-sleep-poll`, `no-stash`, `no-unslotted-run`, `rules`, `session-state` and `writing-first`.
 
 ### The factory
 

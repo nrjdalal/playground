@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { chatLineSchema } from "../../../../../api/hono/src/lib/apps/whatsapp"
+import { chatLineSchema } from "../../../../../api/hono/src/lib/apps/whatsapp-chat"
 import { bridge, sender } from "../../../../../packages/scripts/src/ops-wa/bridge"
 import {
   type ChatLine,

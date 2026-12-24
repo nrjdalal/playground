@@ -155,7 +155,7 @@ export function UsersDataTable() {
     },
   })
 
-  // The last intent, kept so the labels hold while the dialog animates closed: pendingStatus goes null on close, and reading it directly would flip Ban to Unban for a frame on the way out.
+  // The last intent, still set once pendingStatus goes null on close; ConfirmDialog holds its own words as it fades, so this copy is spare.
   const lastStatus = React.useRef(pendingStatus)
   if (pendingStatus) lastStatus.current = pendingStatus
   const shownStatus = pendingStatus ?? lastStatus.current

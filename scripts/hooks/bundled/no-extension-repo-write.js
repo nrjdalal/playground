@@ -10117,7 +10117,7 @@ var READS = new Set(["list", "show"]);
 var WRITES = new Set(["create", "store"]);
 var INSTEAD = `Every worktree shares one stash list, so a stash taken by position or without a name can be another session's work. Commit a WIP commit on your own branch instead (git commit -m 'chore: wip <what>'), or take before-shots from a separate worktree on origin/canary, made by absolute path under the main checkout so it nests in no other worktree (git worktree add --detach "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/.claude/worktrees/<name>" origin/canary). git stash list, git stash show, git stash push -m <message> and git stash apply <full sha> stay allowed.`;
 var refuse = (what, why) => `no-stash hook refuses ${what}: ${why}. ${INSTEAD}`;
-var UNREAD = refuse("a command built from a value it cannot read, in a call that names git stash", "it may be a stash by position. Write the program and its words out in the call, or write the script to a file and run it");
+var UNREAD = refuse("a command built from a value it cannot read, in a call that names git stash", "it may be a stash by position. One of these: write the program and its words out in the call; use Edit or Write for a file of your own; run the script as a call of its own; or report the refusal to your lead");
 var BROWSER_CLOSE = new Set(["close", "exit", "quit"]);
 if (false) {}
 
@@ -10511,7 +10511,7 @@ var factorySettings = defineSettings({
   },
   "factory.repo": {
     default: "",
-    description: "The repository the factory's pull requests land in, the checkout's origin when unset: pr:merge needs GitGuardian's check there, Checks reads its PRs, and the roster links a bare PR number into it.",
+    description: "The repository the factory's pull requests land in, the checkout's origin when unset: pr:merge needs GitGuardian's check there, Checks reads its PRs, the roster links a bare PR number into it, and gates.openPrCap counts the pull requests open there, or none while this is unset.",
     schema: repo
   },
   "factory.shipper": {
@@ -10536,6 +10536,11 @@ var gateSettings = defineSettings({
     default: 8,
     description: "The free memory share, in percent, a Claude session starts at or over.",
     schema: number2().int().min(0).max(100)
+  },
+  "gates.openPrCap": {
+    default: 25,
+    description: "The open pull requests, less the ship's and the held ones, at which a worker for new build work does not start, so finished work merges first; 100 at most, the one page the count reads.",
+    schema: number2().int().positive().max(100)
   },
   "gates.reviewReserve": {
     default: 0.125,
@@ -12052,7 +12057,9 @@ async function judge(what, target, texts, env, extras = []) {
   if (target.where === "unknown") {
     if (!hit)
       return;
-    return refuse2(what, target, `the hook cannot tell whether it writes to ${state().policy.place}, and its text holds ${holds}`, `Name where it goes by its literal value in a call of its own (gh -R <owner>/<repo>, the pull request number or URL, git -C /abs/checkout, the URL itself, or a REST endpoint naming the repository in place of a GraphQL node id), or ${lower(fix ?? "")} ${NOT_RUN}`);
+    const group = /^gh (pr|issue) /.exec(what)?.[1];
+    const ways = group && extras.some((t) => /^\d+$/.test(t.value)) ? `Pass its full URL (https://github.com/<owner>/<repo>/${group === "pr" ? "pull" : "issues"}/<n>) or -R <owner>/<repo>, so the hook can read which repository it is` : "Name where it goes by its literal value in a call of its own (gh -R <owner>/<repo>, the pull request number or URL, git -C /abs/checkout, the URL itself, or a REST endpoint naming the repository in place of a GraphQL node id)";
+    return refuse2(what, target, `the hook cannot tell whether it writes to ${state().policy.place}, and its text holds ${holds}`, `${ways}, or ${lower(fix ?? "")} ${NOT_RUN}`);
   }
   if (hit)
     return refuse2(what, target, `its text holds ${holds}`, fix ?? hit.fix);

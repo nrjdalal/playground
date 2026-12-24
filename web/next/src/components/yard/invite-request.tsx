@@ -13,7 +13,11 @@ import { INVITES_KEY, yardApi, type YardInvite } from "@/lib/yard-api"
 // A member's request to let a GitHub login in waits until the owner's own signed-in web session opens it here, which mints its code, shown this once to pass on, or denies it; a token never can.
 export function InviteRequest({ id, role }: { id: string; role: string | null | undefined }) {
   const owner = roleAtLeast(role, "owner")
-  const { data: invite, isPending } = useQuery({
+  const {
+    data: invite,
+    error,
+    isPending,
+  } = useQuery({
     enabled: owner,
     queryFn: async () => (await yardApi.invites()).invites.find((row) => row.id === id) ?? null,
     queryKey: [...INVITES_KEY, id],
@@ -37,7 +41,13 @@ export function InviteRequest({ id, role }: { id: string; role: string | null | 
         description="Let a GitHub login into Yard, or turn it away."
       />
       <div className="flex flex-col gap-4">
-        <RequestState decide={decide} isPending={isPending} owner={owner} shown={shown} />
+        <RequestState
+          decide={decide}
+          error={error}
+          isPending={isPending}
+          owner={owner}
+          shown={shown}
+        />
       </div>
     </PageShell>
   )
@@ -46,11 +56,13 @@ export function InviteRequest({ id, role }: { id: string; role: string | null | 
 // What the page says of the request: who may decide, whether it exists, and where its decision stands.
 function RequestState({
   decide,
+  error,
   isPending,
   owner,
   shown,
 }: {
   decide: (action: "approveInvite" | "denyInvite") => Promise<void>
+  error: Error | null
   isPending: boolean
   owner: boolean
   shown: YardInvite | null | undefined
@@ -59,7 +71,11 @@ function RequestState({
     return <p className="text-muted-foreground text-sm">Only the owner lets someone in.</p>
   if (!shown)
     return isPending ? null : (
-      <p className="text-muted-foreground text-sm">No invite request has this link.</p>
+      <p className="text-muted-foreground text-sm">
+        {error
+          ? `The request could not be read: ${error.message}`
+          : "No invite request has this link."}
+      </p>
     )
   return (
     <>

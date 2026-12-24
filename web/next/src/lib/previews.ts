@@ -1,13 +1,13 @@
 import type { Preview } from "@api/hono"
 
-import { apiClient, unwrap } from "@/lib/api/client"
+import { apiClient, readError, unwrap } from "@/lib/api/client"
 import { queryRetry } from "@/lib/query"
 
 export const PREVIEWS_QUERY_KEY = ["apps", "previews"] as const
 
 export async function fetchPreviews() {
   const { data, error } = await unwrap(apiClient.v1.apps.previews.$get({ query: {} }))
-  if (error) throw new Error(error.message)
+  if (error) throw readError(error)
   return data
 }
 
@@ -20,7 +20,7 @@ export async function fetchPages(session: string) {
   const { data, error } = await unwrap(
     apiClient.v1.apps.previews.$get({ query: { session } }, { init: { signal } }),
   )
-  if (error) throw new Error(signal.aborted ? PAGES_TIMED_OUT : error.message)
+  if (error) throw signal.aborted ? new Error(PAGES_TIMED_OUT) : readError(error)
   return data
 }
 

@@ -8,6 +8,11 @@ paths:
 # The dashboard app
 
 The app in `api/hono` and `web/next` is Playground's dashboard: a local-only board of the Claude Code sessions Playground started (its herdr servers' and the one it hosts), reached at `/dashboard`.
+
+- In new React code, keep `useEffect` for syncing with an outside system.
+  Read state in render or on the server, run a side effect in the event handler that causes it, fetch through the framework or the query hooks, and subscribe to an outside store with `useSyncExternalStore`.
+  React Compiler memoizes for you, so a `useMemo`, a `useCallback` or a `useLayoutEffect` needs a reason you can name in the PR.
+
 Each topic below names when to read its file under `.agents/dashboard/`, which holds each ALWAYS line's rule whole, with its reasons: a change to a rule edits that file, and its line here when the meaning changes.
 
 - Stack: read `.agents/dashboard/stack.md` before you change how `bun run dev` starts, which machine a stack reads, the fixture, the dashboard's data folder, the organisation's config (`packages/config/src/org.ts`), the hosted build or the `claude_*` tables.

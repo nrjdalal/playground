@@ -64,10 +64,12 @@ jobs:
         # GHSA-67mh-4wv8-2f99 (esbuild): only dev tooling reaches it, and its parent's latest still pins the old range
         run: bun packages/scripts/src/audit.ts --audit-level moderate --ignore GHSA-67mh-4wv8-2f99 --new-over origin/${{ github.base_ref }}
 
-      - name: Format, Lint, Check-types, and Build
+      - name: Format, Lint, Docs, Check-types, and Build
         run: |
           bun run format:check
           bun run lint
+          # before the type check, which rewrites a drifted page and so hides it from the build's own strict read
+          bun packages/scripts/src/docs.ts --strict
           # turbo's tasks for the packages this PR changes, their dependents and @packages/scripts (turbo.json's @packages/scripts#check-types says why), each from its cache when its inputs are unchanged
           bunx turbo run check-types build --filter='...[origin/${{ github.base_ref }}]' --filter=@packages/scripts
           # the root checks import packages/* and @api/hono through dist, and web/next's tests the generated data-table metrics, which a PR changing none of them leaves unmade on a clean checkout
@@ -78,6 +80,10 @@ jobs:
         env:
           NODE_ENV: production
           SKIP_ENV_VALIDATION: true
+
+      # the Docker image ships api/hono/bundle alone, with no git and no checkout, which the tests' machine has
+      - name: Start the API bundle
+        run: bun packages/scripts/src/bundle-start.ts
 
   # the suite's shards and, on a ship PR, a PR that changes the pass's set-up and the daily run, the clock-ahead pass's jobs (clocksFor), by tests/timings.json with the last passing run's shard timings merged over it: test-shards.ts legs gives each as many as its budget needs
   shards:

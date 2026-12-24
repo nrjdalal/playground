@@ -4,6 +4,7 @@ import { useForm } from "@tanstack/react-form"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { cn } from "cn"
 
+import { LastReadLine } from "@/components/dashboard/last-read-line"
 import { SetUpSettings } from "@/components/settings/set-up-settings"
 import { Button } from "@/components/ui/button"
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
@@ -42,12 +43,18 @@ export function Jobs() {
     queryFn: () => readJobs(scope!),
     queryKey: JOBS_QUERY_KEY,
   })
-  const error = login.error ?? jobs.error
+  const reads = [login, jobs]
+  const error = reads.find((read) => read.isLoadingError)?.error
   return (
     <section aria-labelledby="settings-jobs" className="flex flex-col gap-2">
-      <h2 id="settings-jobs" className="text-muted-foreground text-sm font-medium">
-        Jobs
-      </h2>
+      <div className="flex min-w-0 items-baseline gap-2">
+        <h2 id="settings-jobs" className="text-muted-foreground text-sm font-medium">
+          Jobs
+        </h2>
+        {!error && reads.some((read) => read.isRefetchError) && (
+          <LastReadLine className="truncate" />
+        )}
+      </div>
       {login.data?.login === false ? (
         <SetUpSettings />
       ) : error ? (

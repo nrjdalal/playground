@@ -2,7 +2,7 @@
 
 import { rowOfAnswer } from "@packages/config/inbox"
 
-import { approvedWords } from "../../../../api/hono/src/lib/dashboard/approved-words"
+import { stillApproved } from "../../../../api/hono/src/lib/dashboard/approved-words"
 import type { Run } from "./merge"
 
 // An Inbox item as playground ask get prints it: the fields a gate reads.
@@ -74,7 +74,7 @@ export function cardRefusals(
     )
   if (
     words !== undefined &&
-    words !== approvedWords({ preview: item.preview ?? {}, title: item.title ?? "" })
+    !stillApproved({ preview: item.preview ?? {}, title: item.title ?? "" }, words)
   )
     refusals.push(`${at} was edited after the owner's yes: post a new card`)
   if (questions || item.answer?.options)

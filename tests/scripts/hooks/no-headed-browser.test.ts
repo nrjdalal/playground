@@ -69,7 +69,7 @@ const REFUSED: [string, string, string][] = [
   ["npx agent-browser --headed open https://example.com", HEADED, "(--headed)"],
   ["npx -y agent-browser@0.43.0 --headed open https://example.com", HEADED, "(--headed)"],
   ["bunx agent-browser --headed open https://example.com", HEADED, "(--headed)"],
-  // agent-browser lowercases AGENT_BROWSER_HEADED and never trims it, so a padded off value is headed (flags.rs env_var_is_truthy, v0.43.0)
+  // agent-browser lowercases AGENT_BROWSER_HEADED and never trims it, so a padded off value is headed (flags.rs env_var_is_truthy, v0.45.1)
   [
     'AGENT_BROWSER_HEADED=" 0" agent-browser open https://example.com',
     HEADED,
@@ -90,7 +90,7 @@ const REFUSED: [string, string, string][] = [
     HEADED,
     "AGENT_BROWSER_HEADED= ",
   ],
-  // agent-browser splits --args on a comma only before spaces or tabs and --, so another blank there keeps one launch arg (flags.rs split_launch_args, v0.43.0)
+  // agent-browser splits --args on a comma only before spaces or tabs and --, so another blank there keeps one launch arg (flags.rs split_launch_args, v0.45.1)
   [
     "agent-browser --extension /tmp/ext --args $'--mute-audio,\\v--headless=new' open about:blank",
     HEADED,

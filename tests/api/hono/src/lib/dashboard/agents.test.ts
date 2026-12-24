@@ -55,6 +55,7 @@ import { verdictsAt } from "../../../../../../packages/scripts/src/pr-merge/gate
 import { inFixture, onLiveDashboard } from "../../../../../dashboard-fixture"
 import { withGhDown } from "../../../../../gh-down"
 import { liveReads } from "../../../../../live-reads"
+import { storeWith } from "../../../../../scripts/hooks/render-set"
 import { OLD, SEEDED_NAMES } from "../../../../../session-names"
 
 // workers.ts sets the names its data folder holds when it loads; the cases name the managers' old names, as a machine past the switch does.
@@ -1401,7 +1402,7 @@ describe("agentsBoard", () => {
     const home3 = mkdtempSync(join(tmpdir(), "agents-board-reused-"))
     process.env.CLAUDE_CONFIG_DIR = home3
     process.env.PLAYGROUND_DATA_DIR = join(home3, "playground")
-    mkdirSync(join(home3, "playground"))
+    storeWith(join(home3, "playground"), {}, { "factory.repo": "acme/factory" })
     writeFileSync(
       join(home3, "playground", "roster.json"),
       JSON.stringify({
@@ -1418,7 +1419,10 @@ describe("agentsBoard", () => {
       ["worker-envy", null, null, "PG-200"],
       ["worker-lust", "PG-100-first", "open", "PG-200"],
     ])
-    expect(board.agents.every((a) => a.issuesUrl?.endsWith("/issues/"))).toBe(true)
+    expect(board.agents.map((a) => a.issuesUrl)).toEqual([
+      "https://github.com/acme/factory/issues/",
+      "https://github.com/acme/factory/issues/",
+    ])
     process.env.CLAUDE_CONFIG_DIR = home
     process.env.PLAYGROUND_DATA_DIR = join(home, "playground")
     rmSync(home3, { force: true, recursive: true })

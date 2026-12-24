@@ -7,6 +7,7 @@ import sharp from "sharp"
 
 import { liveSock, sender } from "../../../../../packages/scripts/src/ops-wa/bridge"
 import { outboxDir } from "../../../../../packages/scripts/src/ops-wa/outbound"
+import { readPhoto } from "../../../../../packages/scripts/src/ops-wa/photo"
 import { fakeSocket, OWNER, SPARE } from "./fake-socket"
 
 const dirs: string[] = []
@@ -36,6 +37,7 @@ const harness = (linked = true, refuses?: string) => {
     dir: join(data, "whatsapp"),
     now: Date.now,
     owner: OWNER,
+    photo: readPhoto,
     sleep: async () => {},
     sock,
   })

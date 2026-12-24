@@ -17,13 +17,13 @@ export const agentsRouter = new Hono()
   // off while a tunnel is set: its Origin check is no proof against a process on the tunnel's far end, and its account holds the owner rung
   .use(async (c, next) => (agentSignInEnabled() && !org.tunnel.host ? next() : c.notFound()))
   .post("/sign-in-as", async (c) => {
-    const fail = (message: string): never => {
-      throw new ApiError(500, "AGENT_LOGIN_FAILED", message)
+    const fail = (message: string, status: 403 | 500 = 500): never => {
+      throw new ApiError(status, "AGENT_LOGIN_FAILED", message)
     }
 
     const origin = c.req.header("origin")
-    if (!origin) return fail("missing Origin header")
-    if (!env.HONO_TRUSTED_ORIGINS.includes(origin)) return fail("untrusted Origin")
+    if (!origin) return fail("missing Origin header", 403)
+    if (!env.HONO_TRUSTED_ORIGINS.includes(origin)) return fail("untrusted Origin", 403)
     const dashboardUrl = `${origin}/dashboard`
 
     const ctx = await auth.$context
