@@ -12019,30 +12019,85 @@ async function judgeApi(rest, cmd, parsed, env, factory, settled, fed, inputsJud
       return `no-protected-push hook refuses this gh api ${call}: ${sure ? method : "a write, whose method it cannot read,"} to ${tail ? `${tail} of ${place}` : place} is not on the hook's list of gh api writes (API_WRITES in scripts/hooks/no-protected-push.ts). ${sure ? ADD_ROUTE : adds ? XARGS_WORD_FIX : METHOD_FIX}`;
   }
 }
+var CURL_VALUES = [
+  "--aws-sigv4",
+  "--cert",
+  "--ciphers",
+  "--connect-to",
+  "--dns-servers",
+  "-E",
+  "--expand-data",
+  "--expand-header",
+  "--expand-json",
+  "--expand-output",
+  "--expand-user",
+  "--key",
+  "--netrc-file",
+  "--noproxy",
+  "--oauth2-bearer",
+  "--output-dir",
+  "--pass",
+  "--proto",
+  "--proto-redir",
+  "--proxy-header",
+  "--proxy-pass",
+  "--proxy-user",
+  "-Q",
+  "--quote",
+  "-r",
+  "--range",
+  "--request-target",
+  "--resolve",
+  "--time-cond",
+  "--tls13-ciphers",
+  "-U",
+  "--url-query",
+  "--variable",
+  "-z"
+];
+var GLOB = /[{}[\]]/;
+var PLAIN_HOST = /^(?:[^{[]*@)?([\w.-]*|\[[\w:.%]+\])(?::\d*(?:(\{(?:[\d,]*|\d+\.\.\d+)\}|\[\d+-\d+(?::\d+)?\])\d*)?)?$/;
+function apiRest(url) {
+  const [, scheme = "http", text = "", path = ""] = /^(?:([a-z\d]+):\/{1,3})?([^/]*)([\s\S]*)$/i.exec(url) ?? [];
+  if (/^file$/i.test(scheme))
+    return;
+  const host = text.split(/[?#]/)[0];
+  const query = text.slice(host.length);
+  const plain = PLAIN_HOST.exec(host.replaceAll(UNKNOWN, "0").replaceAll(READ, "0"));
+  let rest;
+  if (marked(host) && (plain || marked(host[0]) && !host.includes("@"))) {
+    const [, after, more] = /^(?:[^@]*@)??api\.github\.com\.?(?::\d*)?([^?#]*)([\s\S]*)$/i.exec(text) ?? [];
+    if (after === "" || marked(after ?? "") || GLOB.test(after ?? ""))
+      rest = after + more;
+  } else if (!plain || query.includes("@"))
+    return null;
+  else if (/^api\.github\.com\.?$/i.test(plain[1]))
+    rest = (plain[2] ?? "") + query;
+  if (rest === undefined)
+    return;
+  return /^https?$/i.test(scheme) ? rest + path : null;
+}
+var mayTakeScheme = (url) => !/^https?:\//i.test(url) && (url.includes(":/") || url.includes("{") && /:(?!\d)|[^a-z]\.\.\D|\D\.\.[^a-z]/i.test(url));
 function judgeCurl(args, factory) {
   if (!factory)
     return;
-  const { flags, positionals } = parseFlags(args, CURL_TAKES);
+  const { flags, positionals } = parseFlags(args, new Set([...CURL_TAKES, ...CURL_VALUES]));
   const has = (...names) => flags.some((f) => names.includes(f.name));
   const given = flags.findLast((f) => f.name === "-X" || f.name === "--request")?.value;
   const unread = !!given && unreadable(given);
   const sends = flags.some((f) => /^(?:-d|--data(?:-[a-z]+)?|--json|-F|--form(?:-string)?)$/.test(f.name));
   const method = unread ? "POST" : given ? given.value.toUpperCase() : has("-T", "--upload-file") ? "PUT" : has("-I", "--head") ? "HEAD" : sends && !has("-G", "--get") ? "POST" : "GET";
-  if (method === "GET" || method === "HEAD")
-    return;
+  const reads = method === "GET" || method === "HEAD";
   const call = unread ? "curl call, whose method it cannot read," : `curl ${method} call`;
-  const globs = !has("-g", "--globoff");
+  const last = flags.findLast((f) => /^(?:-g|--(?:no-)?globoff)$/.test(f.name))?.name;
+  const literal = !has("-:", "--next") && (last === "-g" || last === "--globoff");
   for (const url of curlUrls(flags, positionals)) {
-    const host = /^(?:https?:\/\/)?(?:[^/@]*@)?api\.github\.com\.?(?::\d*)?(.*)$/i.exec(url.value);
-    if (!host)
+    const raw = apiRest(url.value);
+    if (raw === undefined || reads && (raw !== null || !mayTakeScheme(url.value)))
       continue;
-    const raw = host[1] ?? "";
-    const rest = /^[^/?#]*/.exec(raw)[0];
-    if (rest && !marked(rest) && !(globs && /^[{[]/.test(rest)))
-      continue;
-    const glob = globs && /[{}[\]]/.test(raw);
-    if (marked(raw) || glob)
-      return `no-protected-push hook refuses this ${call}: its path ${glob ? "on GitHub's API holds a glob curl expands" : "or port on GitHub's API is built at run time"}, so it may write a repository other than the factory's through the contents or git-data API, whose commits GitHub writes under the token account's email and signs with no key of the owner's. ${CONTENTS_FIX}`;
+    const glob = (!literal || !!url.unknown) && GLOB.test(raw ?? "");
+    if (raw === null || glob || marked(raw))
+      return `no-protected-push hook refuses this ${call}: its ${raw === null ? "address names its host in a way the hook does not read (write it out whole, over http or https)" : glob ? "address holds a glob, which the hook reads as any path on GitHub's API" : "path or port on GitHub's API is built at run time"}, so it may write a repository other than the factory's through the contents or git-data API, whose commits GitHub writes under the token account's email and signs with no key of the owner's. ${CONTENTS_FIX}`;
     const { path } = routed(apiPath(raw));
     const byId = /^repositories\/[^/]+(?:\/(.*))?$/i.exec(path);
     const idApi = byId && unsignedApi(byId[1] ?? "", method);
@@ -12076,7 +12131,7 @@ async function inspect(raw, environment, checkout) {
   if (tool !== "Bash")
     return;
   const command = input?.command;
-  if (typeof command !== "string" || !/git|push|\bgh\b|--pag|--pre\b|\$|`/i.test(command.replace(/[\\'"]/g, "")))
+  if (typeof command !== "string" || !/git|push|\bcurl\b|\bgh\b|--pag|--pre\b|\$|`/i.test(command.replace(/[\\'"]/g, "")))
     return;
   const factory = factoryOf();
   const builder = () => builderLead(raw, environment);

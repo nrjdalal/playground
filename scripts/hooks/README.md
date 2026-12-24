@@ -1593,18 +1593,25 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   - `gh api` writes to the contents API, `repos/<owner>/<repo>/contents/<path>`, and to the git-data API, `git/blobs`, `git/trees`, `git/commits` and `git/refs` with each ref below it, a ref's delete aside, since it writes no commit.
     Its method is read as above (any but `GET` and `HEAD`, or one it cannot read, the method `-f`, `-F` or `--input` implies included), and its path as GitHub routes it, in any letter case; a placeholder gh may fill with the factory's repository keeps that repository's judging.
   - `curl` writes to the same paths on `api.github.com`, its method curl's own (`-X`, else `PUT` for an upload, `HEAD` for `-I`, or `POST` for data `-G` does not turn into a query), the host read past a user part, a trailing dot and a port, an empty one included,
-    and a write to a URL on that API whose path or port is built at run time or holds a glob curl expands, each right after the host included, on any repository,
+    and a write to a URL on that API whose path or port is built at run time or holds a glob curl expands, on any repository,
     since a `..` there may reach one of those paths.
+    It refuses a write to any host that is neither plain nor built at run time, since curl and the shell resolve more spellings to that API than a list can hold.
+    A plain host is ASCII letters, digits, dots, hyphens and underscores, or a bracketed IPv6 address, with an optional user part and port; the port alone may hold a set or a range, of digits.
+    An `@` after a `?` or `#` and before the first slash makes the host unplain.
+    Such a write runs once its host is a plain one.
+    Any call to that API over a scheme but `http` and `https` is refused, a read included, since such a scheme may send a request the caller wrote whole.
+    A read is refused too when a brace may give its address such a scheme, and runs with `http://` or `https://` in front.
+    `-g` (`--globoff`) turns the globs off only as the last of it and `--no-globoff`, in a call with no `--next`, and never for a word with an unquoted brace list or a run-time part.
     A write to those paths on a repository named by its id, `repositories/<id>/`, is refused too, since the hook cannot place it.
   - The GitHub tools' `create_or_update_file`, `delete_file` and `push_files`, one whose owner or repository it cannot read included.
-    A session can still get past it by a form outside these, such as a `curl` whose URL names no GitHub host in its text, or another HTTP client.
+    A session can still get past it by a form outside these, such as a `curl` whose scheme or host is built at run time or set by an option, or another HTTP client.
 - It refuses every ready mark outside `bun run pr:ready <n> -R <owner/repo>` (`packages/scripts/src/pr-merge/mark-ready-cli.ts`), on any repository and for every role, since a ready mark hands a PR on to the owner or to merge-on-ready:
   `gh pr ready` in any form, past the same wrappers and readings as `gh pr merge` (a bare `--undo`, `--help` or `-h` before any `--` runs, unless a word there sets one of them by `=` or is built at run time, since gh takes a bool flag's last value), `gh api graphql` running `markPullRequestReadyForReview` (off `MUTATIONS`, with its own refusal and no line to the dispatcher),
   and the GitHub tool `update_pull_request` with `draft: false`.
   pr:ready marks the PR only once every review thread is resolved, CodeRabbit's included, whose review is optional, and refuses on a read that fails (`readyOf` in `reviewed.ts`); pr:merge's own ready mark runs as its child, never a Bash call, behind its `threads` gate, which reads the same.
   Every other `gh` call, a REST write to another repository's other paths and a read run.
 - It is a check with no process of its own, which [guards](#guards) runs on Bash and [no-playground-leak](#no-playground-leak)'s process on the GitHub tools, so it goes live in one ship ([Plan a hook's ships](#plan-a-hooks-ships), step 1).
-  It fails closed only on a call that names a push or another route it reads (a merge, a ready mark, a ref, a file write, a branch's name or protection, a ruleset, GraphQL, any `gh api` call); a subcommand built at run time (`git "$S" origin main`) is read as a push and refused where it may land.
+  It fails closed only on a call that names a push or another route it reads (a merge, a ready mark, a ref, a file write, a branch's name or protection, a ruleset, GraphQL, any `gh api` or `curl` call); a subcommand built at run time (`git "$S" origin main`) is read as a push and refused where it may land.
   Its tests are `bun run test:file tests/scripts/hooks/no-protected-push.test.ts`.
 
 ## no-raw-delete
