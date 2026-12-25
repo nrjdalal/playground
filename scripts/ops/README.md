@@ -64,7 +64,6 @@ How run-slot runs the factory's **slots** rule (`extensions/core/rules/slots.md`
   The kernel's own out-of-memory kill, when the whole machine runs out, also ends a whole run once it picks one of its processes: exit 137, with no `limit` line.
   A nested call with a lane of its own (`--model-bound`, a docker build, a clone or a large touched set) has a scope of its own: when the limit ends the outer run, the nested command goes on under its own limit, with no `run-slot.sh` above it to give its lane back or write its `end` line.
   A second sub-group holds a small python process that waits for the command, then writes `peak <who> <pid> peak=<MB>MB limit=<MB>MB` to `run-slot.runs.log`, with `override` after a set limit; a run the limit ended also gets a `limit` line there and one line on stderr with the limit and what to do, and exits 137.
-  The scope is not read from outside, since `OOMPolicy=kill` ends a reader inside it and systemd 255 keeps no `MemoryPeak` once a scope has ended.
   With no user bus (macOS, the test sandbox) or a systemd with no `--expand-environment` (older than 254), the run goes on as before, after one stderr line that says no limit is set; the runner host sets none either, since `ci.sh` runs the command there without `run-slot.sh`.
   A Docker build's own processes run under the Docker daemon, outside the limit, in the capped builder.
   `bun tests/scripts/ops/run-slot-mem-limit-proof.ts`, run bare on Linux, proves the real kill at 300 MB in a scratch ops folder, which the test sandbox cannot, having no user bus.
