@@ -1195,6 +1195,8 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   it refuses a `!` alias, an alias whose value or name it cannot read (a variable, a `--config-env` value), an alias that names another alias, and a subcommand it cannot read after one.
   A same-user session can still get past it, for example through a git alias set in a config file it does not read.
   The guarded GitHub orgs are the ones the `ext.links` setting links (`guardedOrgs` in `packages/settings/src/ext.ts`), read from the data folder's policy at each call, so a machine with no extensions guards Linear and Slack alone, and a policy it cannot read refuses a writing call with the fix.
+  A write can go to more than one place, and it is guarded when any place the guards find in it is guarded.
+  When they find a place that they cannot read, the write's text decides, save for a `gh` write whose repository they cannot read, below.
   It also refuses a guarded org's write whose text it cannot read, refuses a write it cannot place (a pull request number in a variable, a GraphQL mutation) only when its text holds a term, and passes every other write, the factory's own repository's included.
   Unlike those, a `gh` write whose repository the hook cannot place is refused whatever its text, since that repository may be a guarded org's, and its refusal names `--repo <owner>/<name>` as the fix.
   It cannot place one naming its repository through a value it cannot read (`-R $R`, `GH_REPO=$R`, `gh api repos/$R/...`), or naming none (no `-R`, `GH_REPO`, pull request URL or literal `repos/<owner>/<name>` endpoint) from a directory the hook lost (after a `cd`, `popd` or `env -C` it cannot follow).
