@@ -18,6 +18,7 @@ import { dataDirOf } from "@packages/env/data-dir"
 
 import { rosterRole } from "../../../scripts/hooks/role"
 import { LOADS, markOf, SKILL, TYPED } from "../../../scripts/hooks/writing-first"
+import { clock, MAX_STARTS, noStarts, withGitCount } from "../../safe-delete/src/git"
 
 // Measures a head's hooks against a canary sha, each form or call reaching each hook's check() as data alone and never run, under --role's role and a scratch data folder, a hook canary lacks against an allow-all baseline: `sweep --forms <module>` passes the forms a module exports from the home, the data folder and a worktree, `replay` the last day's Bash calls from this machine's transcripts, `--role session` each under its own session's role and the writing-first marks its own transcript gives it, `--glm` every Bash call a GLM model made, from every transcript on disk, as a GLM session's; a clean head's result is stored under its key and printed again for a day without a run; started bare it queues itself through run-slot, as commit-slot.ts queues a commit's build.
 
@@ -130,23 +131,27 @@ async function pinned<T>(repo: string | undefined, run: () => Promise<T>): Promi
   }
 }
 
+// The most starts of git the head's hooks made in one call or form, printed after the run beside the limit a call is held to
+let most = 0
+export const mostStarts = (): number => most
+
 // The env a call reaches check() under: the home and PATH alone unless the run gives more (envOf, below); main undefined leaves a hook's own default in place, as a call with no third argument does
 const allows = (check: Check, call: Call, env: Env, main?: string, repo?: string) =>
-  pinned(
-    repo,
-    async () =>
-      (await check(
-        JSON.stringify({
-          cwd: call.cwd,
-          hook_event_name: "PreToolUse",
-          ...(call.session === undefined ? {} : { session_id: call.session }),
-          tool_input: { command: call.command },
-          tool_name: "Bash",
-        }),
-        env,
-        main,
-      )) === undefined,
-  )
+  pinned(repo, async () => {
+    const starts = noStarts()
+    const raw = JSON.stringify({
+      cwd: call.cwd,
+      hook_event_name: "PreToolUse",
+      ...(call.session === undefined ? {} : { session_id: call.session }),
+      tool_input: { command: call.command },
+      tool_name: "Bash",
+    })
+    const reason = await withGitCount({ note: () => {}, starts, until: clock() + DAY }, () =>
+      check(raw, env, main),
+    )
+    most = Math.max(most, starts[0]!)
+    return reason === undefined
+  })
 
 const bare = (home: string) => (): Env => ({ HOME: home, PATH: process.env.PATH })
 
@@ -770,6 +775,7 @@ async function main(args: string[]): Promise<number> {
     )
     return 1
   }
+  console.error(`hook-differential: at most ${most} starts of git in one call, of ${MAX_STARTS}`)
   if (found && unmoved(root, found, options))
     await store(dataDirOf(process.env, home), found, result)
   return 0

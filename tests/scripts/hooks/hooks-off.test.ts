@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test"
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -101,6 +101,17 @@ describe("an owner's exception passes a commit with its hooks off", () => {
   ])("%s", async (_, cwd, command) => {
     expect(await commit(cwd(), command)).toBeUndefined()
   })
+})
+
+test("the exception's reads of the repo each end within 2 s", async () => {
+  const spawn = spyOn(Bun, "spawnSync")
+  try {
+    expect(await commit(develop, "git commit -n -m x")).toBeUndefined()
+    const reads = spawn.mock.calls.filter(([argv]) => (argv as unknown as string[])[2] === develop)
+    expect(reads.map(([, options]) => options?.timeout)).toEqual([2_000, 2_000])
+  } finally {
+    spawn.mockRestore()
+  }
 })
 
 describe("a commit with its hooks off is still refused", () => {

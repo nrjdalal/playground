@@ -359,13 +359,18 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   no-hidden-program, no-prepare-write, no-protected-push, no-raw-vercel, no-roster-write and no-sleep-poll, checks with no process of their own, run behind `fromFactory` through their `check`, [no-playground-leak](#no-playground-leak)'s process runs no-prepare-write and no-protected-push on the GitHub tools, and [no-raw-wa](#no-raw-wa)'s runs no-roster-write on the file tools.
   It refuses with every refusal they give, one paragraph each, in `GUARDS`' order, and reads `fromFactory` once a call for the gated ones.
   A guard that throws outside the shared reader's `lex` and `run` refuses the call, naming the guard and the fix, so one broken guard fails closed and the others still judge the call.
-  A call that an error in `lex` or `run` cut short, one from a guard's own step inside them included, is refused with one line alone, which says to run its parts as separate calls, since each guard judges those again.
+  A call that an error in `lex` or `run` cut short, one from a guard's own step inside them included, is refused with one line alone, which says to run its parts as separate calls, or to name fewer folders, since each guard judges those again.
   That one line stands in place of every other answer, and of what a guard's own section says of a call it cannot read.
   The reader notes it for the call (`withReading` in `scripts/hooks/shell.ts`), no-extensions-write's Worker sends its note back with its answer, and a guard behind `fromFactory` notes nothing in another session, where it does not run.
   Such a call also leaves one row in the data folder's `ops/guards-unread.log` (mode 600): the time, the session, each guard that could not read it, the cause and the line's length, never the line.
   A cause keeps a system's error code, such as `ENOENT`, and an error's words only for the reader's own errors, the engine's full stack and Bun's missing git, since another error's words can quote the call, and the log starts again past 1 MiB.
   A call whose command holds more than 131,072 bytes gets that one line too, in every session, with no guard started and none named in its row, since Linux starts no shell on a line that long.
   A shell on a Mac takes a longer one, so there too its parts go as calls of their own.
+  The guards start git from one place, `packages/safe-delete/src/git.ts`, which counts its starts for the whole call, no-extensions-write's Worker included.
+  A call that needs more than 1,060 starts (`MAX_STARTS`) gets that one line too.
+  Each start runs for the time the call has left, so a call whose git reads outlast the guards' own time is refused with the deadline's line, which names each guard that ran out of time and which `packages/scripts/src/guard-ask.ts` reads as a slow machine.
+  A push that sends very many merges can meet the count in a GLM session, since no-glm-heavy-path reads each merge by itself, and its lead pushes it.
+  A test fails when a guard starts git in any other way, and it lists every other program the guards start.
   A call no guard refuses can carry one hint, `scripts/hooks/zsh-ref-hint.ts`'s, as PreToolUse `additionalContext`, and still runs: in a factory session whose `SHELL` is zsh or unset, zsh reads some letters after `$NAME:` in a `git` argument, bare or inside double quotes, as a modifier, so the hint names `${NAME}:path`; an error in it gives no hint.
   Each guard keeps the state a check holds per call in its own async context, `inspectAs`'s policy and `withDeadline`'s deadline, so guards judging one call at once never read each other's.
   Both settings files register it once on Bash, with `onFailure: "block"`, in place of each Bash guard's own Bash entry, and a guard that also guards another tool keeps its own entry for that tool.

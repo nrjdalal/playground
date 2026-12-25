@@ -4,6 +4,13 @@ import { appendFileSync, existsSync, mkdirSync, statSync, writeFileSync } from "
 import { join } from "node:path"
 
 import { dataDirOf } from "../../packages/env/src/data-dir"
+import {
+  clock,
+  gitCount,
+  noStarts,
+  TOO_LONG,
+  withGitCount,
+} from "../../packages/safe-delete/src/git"
 import { withLiveBudget } from "../../packages/safe-delete/src/live-refs"
 import { DEADLINE, input } from "./input"
 import { check as desktopOwnerApp } from "./no-desktop-owner-app"
@@ -39,7 +46,7 @@ import { check as sleepPoll } from "./no-sleep-poll"
 import { check as stash } from "./no-stash"
 import { check as unslottedRun } from "./no-unslotted-run"
 import { fromFactory, sessionOf } from "./role"
-import { type Reading, withReading } from "./shell"
+import { noteUnread, type Reading, withReading } from "./shell"
 import { hint } from "./zsh-ref-hint"
 
 type Environment = Record<string, string | undefined>
@@ -98,12 +105,12 @@ const late = (names: string[]) =>
   `guards hook: ${names.join(", ")} did not answer by its deadline, about ${DEADLINE / 1000} s, inside the runner's 15 s timeout, so the call is refused; split it into smaller calls, or report it to your lead.`
 
 export const UNREAD =
-  "guards hook: the guards could not read this line, so the call is refused. Run its parts as separate calls."
+  "guards hook: the guards could not read this line, so the call is refused. Run its parts as separate calls, or name fewer folders."
 
 // Past this size the log starts again, as once.py empties a job's stderr
 export const UNREAD_LOG_MAX = 1 << 20
 
-// One row a call the reader could not finish, or one past MAX_COMMAND, in the data folder's ops/guards-unread.log, never the line itself; a log that cannot be written changes no answer
+// One row a call the reader could not finish, one past MAX_COMMAND, or one git's starts or time cut short, in the data folder's ops/guards-unread.log, never the line itself; a log that cannot be written changes no answer
 const logUnread = (raw: string, environment: Environment, guards: string[], cause: string) => {
   try {
     const dir = join(dataDirOf(environment), "ops")
@@ -140,7 +147,7 @@ function pastLimit(raw: string): boolean {
   }
 }
 
-// Every refusal the guards give, in GUARDS' order, one paragraph each, or undefined when none refuses; the factory's gate is read once, for the guards that take it. Past the wait, each guard that has not answered refuses the call, naming it, so no runner's timeout decides it; the timer fires only while no guard holds the event loop. A call the reader could not finish for a guard that judges this session is refused with UNREAD alone, since each guard judges its parts again; a call past MAX_COMMAND gets the same answer, with no guard started.
+// Every refusal the guards give, in GUARDS' order, one paragraph each, or undefined when none refuses; the factory's gate is read once, for the guards that take it. Past the wait, each guard that has not answered refuses the call, naming it, so no runner's timeout decides it; the timer fires only while no guard holds the event loop. A call the reader could not finish for a guard that judges this session is refused with UNREAD alone, since each guard judges its parts again, and so is one whose starts of git pass MAX_STARTS; one refused for git's time alone gets late()'s words, for the guards it names; a call past MAX_COMMAND gets UNREAD too, with no guard started.
 export async function check(
   raw: string,
   environment: Environment = process.env,
@@ -155,8 +162,14 @@ export async function check(
   const verdicts: (string | undefined)[] = []
   const answered = new Set<number>()
   const readings: Reading[] = guards.map(() => ({}))
+  // every guard's starts of git share one count and end by the call's own deadline
+  const count = {
+    note: noteUnread,
+    starts: gitCount()?.starts ?? noStarts(),
+    until: clock() + wait,
+  }
   // every guard's live reads of a push's remote share one budget, so a hung remote leaves the call inside its timeout
-  const all = withLiveBudget(() =>
+  const judged = () =>
     Promise.all(
       guards.map(async ({ factory: gated, name, run }, i) => {
         try {
@@ -167,8 +180,8 @@ export async function check(
         }
         answered.add(i)
       }),
-    ),
-  )
+    )
+  const all = withGitCount(count, () => withLiveBudget(judged))
   let timer: ReturnType<typeof setTimeout> | undefined
   const slow = await Promise.race([
     all.then(() => []),
@@ -179,11 +192,15 @@ export async function check(
       )
     }),
   ]).finally(() => clearTimeout(timer))
-  const unread = readings.find((reading) => reading.unread)?.unread
-  if (unread) {
+  const causes = readings.flatMap((reading) => reading.unread ?? [])
+  if (causes.length > 0) {
     const names = guards.filter((_, i) => readings[i]!.unread).map(({ name }) => name)
-    logUnread(raw, environment, names, unread)
-    return UNREAD
+    const cause = causes.find((c) => c !== TOO_LONG) ?? TOO_LONG
+    logUnread(raw, environment, names, cause)
+    if (cause !== TOO_LONG) return UNREAD
+    return late(
+      guards.map(({ name }) => name).filter((n, i) => names.includes(n) || !answered.has(i)),
+    )
   }
   const reasons = [...verdicts, slow.length > 0 ? late(slow) : undefined]
   return reasons.filter(Boolean).join("\n\n") || undefined

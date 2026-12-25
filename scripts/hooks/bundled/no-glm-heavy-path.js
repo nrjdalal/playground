@@ -68,21 +68,54 @@ var dataDirOf = (env, home = env.HOME || homedir()) => {
 };
 var dataDir = (env = process.env) => dataDirOf(env);
 
-// packages/safe-delete/src/live-refs.ts
+// packages/safe-delete/src/git.ts
 import { AsyncLocalStorage } from "async_hooks";
-var budget = new AsyncLocalStorage;
+var MAX_STARTS = 1060;
+var counting = new AsyncLocalStorage;
+var clock = () => performance.timeOrigin + performance.now();
+var TOO_MANY = `more than ${MAX_STARTS} starts of git`;
+var TOO_LONG = "git past the guards' time";
+function stop({ note }, cause) {
+  note(cause);
+  throw new RangeError(cause);
+}
+function admit(own) {
+  const count = counting.getStore();
+  if (!count)
+    return own;
+  if (Atomics.add(count.starts, 0, 1) >= MAX_STARTS)
+    stop(count, TOO_MANY);
+  const left = Math.ceil(count.until - clock());
+  if (left <= 0)
+    stop(count, TOO_LONG);
+  return Math.min(own ?? left, left);
+}
+function inTime() {
+  const count = counting.getStore();
+  if (count && clock() >= count.until)
+    stop(count, TOO_LONG);
+}
+function git(args, options = {}) {
+  const timeout = admit(options.timeout);
+  const read = Bun.spawnSync(["git", ...args], { stdout: "pipe", ...options, timeout });
+  inTime();
+  return { exitCode: read.exitCode, stderr: `${read.stderr ?? ""}`, stdout: `${read.stdout ?? ""}` };
+}
+
+// packages/safe-delete/src/live-refs.ts
+import { AsyncLocalStorage as AsyncLocalStorage2 } from "async_hooks";
+var budget = new AsyncLocalStorage2;
 function withLiveBudget(body, ms = 6000) {
   return budget.getStore() ? body() : budget.run({ heads: new Map, reads: new Map, until: performance.now() + ms }, body);
 }
 var run = (at, args, env, timeout) => {
-  const proc = Bun.spawnSync(["git", "-C", at, ...args], {
+  const { exitCode, stdout } = git(["-C", at, ...args], {
     env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", ...env },
     stderr: "ignore",
     stdin: "ignore",
-    stdout: "pipe",
     timeout
   });
-  return { ok: proc.exitCode === 0, out: proc.stdout.toString() };
+  return { ok: exitCode === 0, out: stdout };
 };
 function liveHeads(at, remote, timeout) {
   const live = run(at, ["ls-remote", "--heads", "--", remote], quiet(at), timeout);
@@ -5388,12 +5421,12 @@ function remoteRepo(url) {
 function remotes(cwd) {
   if (!cwd)
     return [];
-  const git = Bun.spawnSync(["git", "-C", cwd, "config", "--get-regexp", "^remote\\..*\\.url$"], {
+  const read = git(["-C", cwd, "config", "--get-regexp", "^remote\\..*\\.url$"], {
     stderr: "ignore"
   });
-  if (git.exitCode !== 0)
+  if (read.exitCode !== 0)
     return [];
-  return git.stdout.toString().split(`
+  return read.stdout.split(`
 `).flatMap((line) => {
     const repo = remoteRepo(line.slice(line.indexOf(" ") + 1));
     return repo ? [repo] : [];
@@ -5586,7 +5619,7 @@ function sessionOf(raw) {
 }
 
 // scripts/hooks/shell.ts
-import { AsyncLocalStorage as AsyncLocalStorage2 } from "async_hooks";
+import { AsyncLocalStorage as AsyncLocalStorage3 } from "async_hooks";
 import { lstatSync, readdirSync, readFileSync as readFileSync3, realpathSync, statSync } from "fs";
 import { homedir as homedir3 } from "os";
 import { basename, dirname, isAbsolute as isAbsolute2, resolve as resolve2 } from "path";
@@ -5598,13 +5631,13 @@ var LARGE = "a text too large to read";
 var DEEP = "scripts nested too deep";
 var PAST = "past the hook's time";
 var SCRIPT_LARGE = "a script too large to read";
-var deadlines = new AsyncLocalStorage2;
+var deadlines = new AsyncLocalStorage3;
 function pastDeadline() {
   const deadline = deadlines.getStore();
   if (deadline !== undefined && performance.now() > deadline)
     throw new RangeError(PAST);
 }
-var readingOf = new AsyncLocalStorage2;
+var readingOf = new AsyncLocalStorage3;
 var OWN_WORDS = [
   SCRIPT_LARGE,
   LARGE,
@@ -9939,13 +9972,13 @@ function installOrClone(name, args) {
 }
 function names2(dir, args, separator = `
 `) {
-  const proc = Bun.spawnSync(["git", "-C", dir, ...args], {
+  const proc = git(["-C", dir, ...args], {
     env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
     stderr: "ignore"
   });
   if (proc.exitCode !== 0)
     return null;
-  return proc.stdout.toString().split(separator).filter((line) => line !== "");
+  return proc.stdout.split(separator).filter((line) => line !== "");
 }
 var pathsOf = (dir, [sub, ...rest]) => names2(dir, [sub, "-z", ...rest], "\x00");
 var plain = (w) => !unreadable(w);
@@ -9954,13 +9987,13 @@ function changedBy(dir, ours, theirs) {
   return base ? pathsOf(dir, ["diff", "--name-only", "--no-renames", base, theirs]) : null;
 }
 function mergedTree(dir, ours, theirs) {
-  const proc = Bun.spawnSync(["git", "-C", dir, "merge-tree", "--write-tree", ours, theirs], {
+  const proc = git(["-C", dir, "merge-tree", "--write-tree", ours, theirs], {
     env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
     stderr: "ignore"
   });
   if (proc.exitCode !== 0 && proc.exitCode !== 1)
     return null;
-  return proc.stdout.toString().split(`
+  return proc.stdout.split(`
 `)[0] || null;
 }
 function beyondMerge(files, ours, theirs, read, dir) {
@@ -10061,7 +10094,7 @@ function rebased(dir, named, source, dest, held) {
   const old = names2(dir, ["rev-parse", "-q", "--verify", `refs/remotes/${remote}/${branch}`])?.[0];
   if (!old)
     return;
-  const ancestor = Bun.spawnSync(["git", "-C", dir, "merge-base", "--is-ancestor", old, source], {
+  const ancestor = git(["-C", dir, "merge-base", "--is-ancestor", old, source], {
     env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
     stderr: "ignore"
   });

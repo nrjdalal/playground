@@ -899,6 +899,10 @@ describe("git reset --keep origin/main, the one way back from a stray local comm
       }),
     ],
     ["another branch", repo("branch", (main) => git(main, "checkout", "-q", "-b", "other"))],
+    [
+      "no origin/main to read",
+      repo("gone", (main) => git(main, "update-ref", "-d", "refs/remotes/origin/main")),
+    ],
   ])("refuses it with %s", async (_name, main) => {
     expect(await reset(main, "git reset --keep origin/main")).toContain(
       "no-main-checkout hook refuses git reset",

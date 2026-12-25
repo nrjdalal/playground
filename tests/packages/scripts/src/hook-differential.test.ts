@@ -16,6 +16,7 @@ import {
 import { tmpdir } from "node:os"
 import { dirname, join, relative, resolve } from "node:path"
 
+import { git } from "../../../../packages/safe-delete/src/git"
 import {
   calls,
   canaryTree,
@@ -27,6 +28,7 @@ import {
   keyOf,
   linesOf,
   loadedTree,
+  mostStarts,
   parse,
   replay,
   resultPath,
@@ -327,6 +329,17 @@ describe("sweep and replay", () => {
     ])
     const { counts } = await replay(() => "refused", recorder([]), list, "/h")
     expect(counts).toEqual({ calls: 2, "newly allowed": 2, "newly refused": 0, same: 0 })
+  })
+
+  test("the most starts of git one call makes is kept, from the head's side", async () => {
+    const asks = (command: string) => {
+      for (let i = 0; i < Number(command); i++) git(["--version"])
+      return undefined
+    }
+    const head: Check = (raw) => asks(JSON.parse(raw).tool_input.command)
+    const list = ["2", "5", "3"].map((command) => ({ command, cwd: "/h" }))
+    await replay(() => undefined, head, list, "/h")
+    expect(mostStarts()).toBe(5)
   })
 
   test("check() gets the caller's PATH beside the home, so a hook that runs a program finds it", async () => {
@@ -1181,6 +1194,7 @@ describe("a stored result", () => {
     const cut = run(at, root, argv(), { RUN_SLOT_NICE: "10" })
     expect(cut.exitCode).toBe(0)
     expect(changedOf(cut.stderr.toString())).toHaveLength(21)
+    expect(cut.stderr.toString()).toContain("at most 0 starts of git in one call, of 1060")
     expect(changedOf(cut.stderr.toString()).at(-1)).toBe(
       "x: 7 more changed lines not shown (--all prints them)",
     )
