@@ -186,7 +186,12 @@ describe("hooks:bundle during a merge (#673)", () => {
       const proc = Bun.spawnSync(["git", "-C", root, ...args], { env })
       if (proc.exitCode !== 0) throw new Error(proc.stderr.toString())
     }
-    for (const file of ["hooks-bundle.ts", "ops-tick/guard-probe.ts", "write-atomic.ts"]) {
+    for (const file of [
+      "guard-ask.ts",
+      "hooks-bundle.ts",
+      "ops-tick/guard-probe.ts",
+      "write-atomic.ts",
+    ]) {
       const to = join(root, "packages", "scripts", "src", file)
       mkdirSync(join(to, ".."), { recursive: true })
       copyFileSync(join(ROOT, "packages", "scripts", "src", file), to)
@@ -302,7 +307,12 @@ describe("--check reads a tree git holds, never the working files", () => {
       const proc = Bun.spawnSync(["git", "-C", root, ...args], { env })
       if (proc.exitCode !== 0) throw new Error(proc.stderr.toString())
     }
-    for (const file of ["hooks-bundle.ts", "ops-tick/guard-probe.ts", "write-atomic.ts"]) {
+    for (const file of [
+      "guard-ask.ts",
+      "hooks-bundle.ts",
+      "ops-tick/guard-probe.ts",
+      "write-atomic.ts",
+    ]) {
       const to = join(root, "packages", "scripts", "src", file)
       mkdirSync(join(to, ".."), { recursive: true })
       copyFileSync(join(ROOT, "packages", "scripts", "src", file), to)

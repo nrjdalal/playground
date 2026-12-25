@@ -24,6 +24,7 @@ const env = {
 }
 const SRC = join("packages", "scripts", "src")
 const SOURCES = [
+  "guard-ask.ts",
   "hooks-bundle.ts",
   "hooks-merge-canary.ts",
   "ops-tick/guard-probe.ts",

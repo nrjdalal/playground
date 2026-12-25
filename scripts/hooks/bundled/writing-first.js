@@ -4989,6 +4989,9 @@ var READ = "\x01";
 var MAX_BYTES = 1048576;
 var MAX_SCRIPT = 131072;
 var LARGE = "a text too large to read";
+var DEEP = "scripts nested too deep";
+var PAST = "past the hook's time";
+var SCRIPT_LARGE = "a script too large to read";
 var deadlines = new AsyncLocalStorage2;
 async function withDeadline(budget, body) {
   return await deadlines.run(performance.now() + budget, body);
@@ -4996,13 +4999,29 @@ async function withDeadline(budget, body) {
 function pastDeadline() {
   const deadline = deadlines.getStore();
   if (deadline !== undefined && performance.now() > deadline)
-    throw new RangeError("past the hook's time");
+    throw new RangeError(PAST);
 }
 var readingOf = new AsyncLocalStorage2;
-function noteUnread() {
+var OWN_WORDS = [
+  SCRIPT_LARGE,
+  LARGE,
+  "Maximum call stack size exceeded.",
+  PAST,
+  DEEP,
+  'Executable not found in $PATH: "git"'
+];
+var causeOf = (error) => {
+  if (!(error instanceof Error))
+    return "a thrown value, withheld";
+  const words = OWN_WORDS.includes(error.message) ? error.message : "words withheld, since they can quote the call";
+  const { code } = error;
+  const kept = typeof code === "string" && /^[A-Z0-9_]+$/.test(code) ? ` ${code}` : "";
+  return `${error.name}${kept}: ${words}`;
+};
+function noteUnread(cause) {
   const reading = readingOf.getStore();
   if (reading)
-    reading.unread = true;
+    reading.unread ??= cause;
 }
 var steps = 0;
 function tick() {
@@ -5011,13 +5030,13 @@ function tick() {
 }
 function lexScript(value, env) {
   if (deadlines.getStore() !== undefined && value.length > MAX_SCRIPT)
-    throw new RangeError("a script too large to read");
+    throw new RangeError(SCRIPT_LARGE);
   return lex(value, env.known);
 }
 function filled(script, mark, value) {
   const count = script.split(mark).length - 1;
   if (deadlines.getStore() !== undefined && script.length + count * value.length > MAX_SCRIPT)
-    throw new RangeError("a script too large to read");
+    throw new RangeError(SCRIPT_LARGE);
   return script.replaceAll(mark, () => value);
 }
 var held2 = (text) => text.value.length > MAX_BYTES ? unknown(LARGE) : text;
@@ -5918,7 +5937,7 @@ function lex(src, known = {}) {
   try {
     return lexAll(src, known);
   } catch (error) {
-    noteUnread();
+    noteUnread(causeOf(error));
     throw error;
   }
 }
@@ -6985,14 +7004,15 @@ function shellSlot(args, shell) {
 }
 async function run(lexed, env, visit, builtins = false) {
   if (running >= MAX_RUNS) {
-    noteUnread();
-    throw new RangeError("scripts nested too deep");
+    const deep = new RangeError(DEEP);
+    noteUnread(causeOf(deep));
+    throw deep;
   }
   running++;
   try {
     return await runAll(lexed, env, visit, builtins);
   } catch (error) {
-    noteUnread();
+    noteUnread(causeOf(error));
     throw error;
   } finally {
     running--;
