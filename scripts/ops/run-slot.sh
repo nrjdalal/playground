@@ -4,7 +4,7 @@
 # It takes ops/run-slot, run-slot-2, run-slot-3 or run-slot-4 by mkdir, as the load rules (lanes_open) open them and its size's load units fit, waiting and
 # retrying while none does; writes "<who> <its own pid> <iso> <units> <size>" to the slot's .holder file beside it, then a touched set's file count when the run names one (RUN_SLOT_FILES)
 # (a quick lane writes "<who> <pid> <iso>", the clone lane adding its two checkouts, clone_ends); runs the command as its
-# child, in a new session and process group, which RUN_SLOT_HELD tells "<slot> <pid>" so it can give the slot back early (giveBackSlot) and a run-slot call inside it runs in that slot at once (nested_pass);
+# child, in a new session and process group, on Linux under a memory limit (RUN_SLOT_LAUNCH), which RUN_SLOT_HELD tells "<slot> <pid>" so it can give the slot back early (giveBackSlot) and a run-slot call inside it runs in that slot at once (nested_pass);
 # and gives the slot back (rmdir) however it ends: success, failure or a signal. A holder whose
 # pid has died is reclaimed; a slot whose holder line has no pid, or has no holder line, is held until it is 2 hours old, or while its age reads back empty. It prints the slot
 # it took to stderr and exits with the command's code.
@@ -2321,7 +2321,171 @@ mem_brake() {
   done
 }
 
-# runs the command as the leader of a process group of its own (macOS has no setsid(1)), which reap stops once it ends, and exits with its code; where Claude Code's sandbox refuses the new group or the nice, it says so on stderr and runs the command without it
+# The command's launcher (issue 4595). It takes a process group of its own and the nice, then on Linux gives the run a memory limit: an eighth of the machine's memory, never under 12 GB, or RUN_SLOT_MEM_MAX MB. It runs "keep" in a user scope of its own and waits outside it, so where systemd-run makes none, it runs the command itself. keep puts the command in a sub-group with memory.oom.group, so a run past the limit ends whole, and keep, outside that sub-group, lives to read memory.peak and memory.events (OOMPolicy=kill ends a reader inside the scope, and systemd 255 keeps no peak for one outside). Where a limit cannot be set, it says so in one line and runs the command without one.
+RUN_SLOT_LAUNCH='
+import os, pwd, signal, sys, time
+
+# memory alone is delegated: every controller turns on the CPU one beside the scope too, where nice then stops counting against the sessions
+SCOPE = ["systemd-run", "--user", "--scope", "--quiet", "--expand-environment=no", "-p", "Delegate=memory", "--"]
+FLOOR_MB = 12288
+# what systemd-run needs or adds, which the command gets as the caller had it
+CALLERS = ("DBUS_SESSION_BUS_ADDRESS", "INVOCATION_ID", "XDG_RUNTIME_DIR")
+STOPS = {signal.SIGHUP, signal.SIGINT, signal.SIGTERM}
+
+
+def say(text):
+    print("run-slot.sh: " + text, file=sys.stderr, flush=True)
+
+
+def read(path):
+    with open(path) as f:
+        return f.read()
+
+
+def write(path, value):
+    with open(path, "w") as f:
+        f.write(value)
+
+
+def unlimited(why, command):
+    say("no memory limit is set on this run: " + why)
+    # a stop that came in while they were blocked ends the run here
+    signal.pthread_sigmask(signal.SIG_UNBLOCK, STOPS)
+    os.execvp(command[0], command)
+
+
+# the parent waits through a stop of the run, which the child gets: it holds the stops blocked, and one that came in before the fork goes on to the child. An exec keeps a blocked stop blocked, and an ignored one ignored, so the parent ignores none, and unlimited() lets them through
+def fork():
+    signal.pthread_sigmask(signal.SIG_BLOCK, STOPS)
+    child = os.fork()
+    if child:
+        for s in signal.sigpending() & STOPS:
+            os.kill(child, s)
+    else:
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, STOPS)
+    return child
+
+
+# a signal reads as its negative number (os.waitstatus_to_exitcode is Python 3.9)
+def ended(child):
+    status = os.waitpid(child, 0)[1]
+    return -os.WTERMSIG(status) if os.WIFSIGNALED(status) else os.WEXITSTATUS(status)
+
+
+def start(source, proc, sysdir, log, who, pid, *command):
+    nice = os.environ.get("RUN_SLOT_NICE", "10")
+    for step, call in (("its own process group", os.setsid), ("nice " + nice, lambda: os.nice(int(nice)))):
+        try:
+            call()
+        except OSError as error:
+            say(f"runs the command without {step} ({error.strerror})")
+    if sys.platform != "linux":
+        unlimited("only Linux has one", command)
+    env = dict(os.environ)
+    if not env.get("XDG_RUNTIME_DIR"):
+        # a scratch HOME, a test or the new-user gate box, never reaches the live user manager
+        try:
+            home = pwd.getpwuid(os.getuid()).pw_dir
+        except KeyError:
+            home = None
+        if not home or env.get("HOME") != home:
+            unlimited("there is no user bus", command)
+        env["XDG_RUNTIME_DIR"] = f"/run/user/{os.getuid()}"
+    asked = env.get("RUN_SLOT_MEM_MAX", "")
+    if asked.isdigit() and int(asked) > 0:
+        limit, over = int(asked), " override"
+    else:
+        try:
+            total = int(read(proc + "/meminfo").split("MemTotal:")[1].split()[0])
+        except (OSError, IndexError, ValueError):
+            unlimited("the memory of this machine could not be read", command)
+        limit, over = max(total // 8 // 1024, FLOOR_MB), ""
+        if asked:
+            say(f"RUN_SLOT_MEM_MAX={asked} is no count of MB, so the limit is {limit} MB")
+    kept = [f"{key}={os.environ[key]}" for key in CALLERS if key in os.environ]
+    # the stderr of systemd-run is a pipe: keep writes one NUL to it once its scope holds it, then takes its own stderr back
+    said, pipe = os.pipe()
+    child = fork()
+    if not child:
+        own = os.dup(2)
+        os.set_inheritable(own, True)
+        os.dup2(pipe, 2)
+        keep_args = [str(own), proc, sysdir, log, who, pid, str(limit), over, str(len(kept)), *kept, *command]
+        try:
+            os.execvpe(SCOPE[0], SCOPE + [sys.executable, "-I", "-c", source, source, "keep", *keep_args], env)
+        except OSError as error:
+            os.write(2, error.strerror.encode())
+            os._exit(127)
+    os.close(pipe)
+    with os.fdopen(said, "rb") as f:
+        words = f.read()
+    made = words.endswith(b"\0")
+    if made:
+        os.write(2, words[:-1])
+    code = ended(child)
+    # a stop that ended systemd-run before it made the scope ends the run, and never starts it without a limit
+    if made or code < 0:
+        sys.exit(code if code >= 0 else 128 - code)
+    why = (words.decode(errors="replace").strip().splitlines() or [f"exit {code}"])[-1]
+    unlimited(f"systemd-run made no scope ({why})", command)
+
+
+def keep(source, own, proc, sysdir, log, who, pid, limit, over, count, *rest):
+    os.write(2, b"\0")
+    os.dup2(int(own), 2)
+    os.close(int(own))
+    kept, command = dict(pair.split("=", 1) for pair in rest[: int(count)]), list(rest[int(count) :])
+    for key in CALLERS:
+        os.environ.pop(key, None)
+    os.environ.update(kept)
+    try:
+        scope = sysdir + "/fs/cgroup" + read(proc + "/self/cgroup").split("::", 1)[1].strip()
+        run = scope + "/run"
+        os.mkdir(scope + "/keep")
+        os.mkdir(run)
+        write(scope + "/keep/cgroup.procs", str(os.getpid()))
+        write(scope + "/cgroup.subtree_control", "+memory")
+        write(run + "/memory.max", str(int(limit) << 20))
+        write(run + "/memory.swap.max", "0")
+        write(run + "/memory.oom.group", "1")
+    except (OSError, IndexError) as error:
+        unlimited(f"its group could not be made ({error})", command)
+    child = fork()
+    if not child:
+        try:
+            write(run + "/cgroup.procs", str(os.getpid()))
+        except OSError as error:
+            say(f"no memory limit is set on this run: its group took no process ({error.strerror})")
+        os.execvp(command[0], command)
+    code = ended(child)
+    try:
+        peak = str(int(read(run + "/memory.peak")) >> 20) + "MB"
+    except (OSError, ValueError):
+        peak = "-"
+    try:
+        events = dict(line.split() for line in read(run + "/memory.events").splitlines())
+    except OSError:
+        events = {}
+    lines = [f"peak {who} {pid} peak={peak} limit={limit}MB{over}"]
+    # oom counts this group reaching its own limit, so a kill for the machine as a whole is not read as one
+    if int(events.get("oom", 0)) and int(events.get("oom_kill", 0)):
+        shown = " ".join(" ".join(command).split())
+        shown = shown if len(shown) <= 120 else shown[:120] + "..."
+        lines.append(f"limit {who} {pid} killed limit={limit}MB{over}, raise it with RUN_SLOT_MEM_MAX=<MB>: {shown}")
+        say(f"the memory limit of {limit} MB ended this whole run, {who} pid {pid}: {shown}. Find what grows, or if the run needs more, set RUN_SLOT_MEM_MAX=<MB> before run-slot.sh, not after --, and run it again")
+    try:
+        stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        with open(log, "a") as f:
+            f.write("".join(f"{stamp} {line}\n" for line in lines))
+    except OSError:
+        pass
+    sys.exit(code if code >= 0 else 128 - code)
+
+
+{"keep": keep, "start": start}[sys.argv[2]](sys.argv[1], *sys.argv[3:])
+'
+
+# runs the command as the leader of a process group of its own (macOS has no setsid(1)), which reap stops once it ends, with a memory limit on Linux (RUN_SLOT_LAUNCH), and exits with its code; where Claude Code's sandbox refuses the new group or the nice, it says so on stderr and runs the command without it
 run_command() {
   local code
   [ "${KIND:-}" = clone ] && set -- python3 -I -c "$CLONE_WORKSPACES" "$@"
@@ -2332,14 +2496,7 @@ run_command() {
   [ "${DOCKER:-}" = each ] && set -- "$BUN" "$(checkout_root)/packages/scripts/src/docker-build.ts" each -- "$@"
   # the lane and this pid, so a command whose last step only waits can give the lane back while it waits, as free() would (giveBackSlot in packages/scripts/src/playground/give-back.ts; issue 2644)
   [ -z "$SLOT" ] || export RUN_SLOT_HELD="$SLOT $$"
-  python3 -I -c '
-import os, sys
-for step, call in (("its own process group", os.setsid), ("nice " + os.environ.get("RUN_SLOT_NICE", "10"), lambda: os.nice(int(os.environ.get("RUN_SLOT_NICE", "10"))))):
-    try:
-        call()
-    except OSError as error:
-        print(f"run-slot.sh: runs the command without {step} ({error.strerror})", file=sys.stderr)
-os.execvp(sys.argv[1], sys.argv[1:])' "$@" <&3 3<&- &
+  python3 -I -c "$RUN_SLOT_LAUNCH" "$RUN_SLOT_LAUNCH" start "$PROC" "$SYS" "$OPS/run-slot.runs.log" "$WHO" "$$" "$@" <&3 3<&- &
   CHILD=$!
   # the child's record, the one handle preempt signals
   [ -n "$SLOT" ] && echo "$CHILD" > "$SLOT.child"
