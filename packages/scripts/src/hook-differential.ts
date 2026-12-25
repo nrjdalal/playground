@@ -63,6 +63,8 @@ async function underOneLoad<T>(run: () => Promise<T>): Promise<T> {
 export const ROOT_READS: Record<string, string> = {
   "packages/scripts/src/main-checkout.ts":
     "pinned: mainCheckout() reads PLAYGROUND_REPO first, which both sides get as the head's main checkout",
+  "packages/scripts/src/playground/orgs.ts":
+    "unreached: it reads its own folder only where it runs as a program, which no hook does",
   "packages/scripts/src/playground/setting.ts":
     "pinned: no-protected-push's factoryRepo reads its checkout's origin when factory.repo is unset, and canary's tree takes the head main checkout's origin",
   "packages/settings/src/rendered.ts":
@@ -78,7 +80,7 @@ export const ROOT_READS: Record<string, string> = {
   "scripts/hooks/no-main-checkout.ts":
     "pinned: on TAKES_MAIN, so check() takes the head's main checkout",
   "scripts/hooks/no-playground-leak.ts":
-    "its own tree: skillNames() lists the tracked skills/playground, which ships with each version",
+    "its own tree: its skill names come from the tracked skill folders, which ship with each version, and from the data folder both sides share",
   "scripts/hooks/no-raw-spawn.ts": "verdict-free: spawn.sh's path is only in the refusal text",
   "scripts/hooks/no-unslotted-run.ts":
     "pinned: on TAKES_MAIN, so check() takes the head's main checkout",

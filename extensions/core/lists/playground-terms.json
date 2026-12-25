@@ -1,6 +1,6 @@
 {
   "aliases": [],
-  "everyday": ["builder", "ops", "planner", "pr"],
+  "everyday": ["agent-desktop", "app-install", "builder", "ops", "planner", "pr"],
   "names": [
     "com.playground",
     "glm",

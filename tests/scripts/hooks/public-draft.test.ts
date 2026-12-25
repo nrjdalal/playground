@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"
+import { chmodSync, mkdirSync } from "node:fs"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -29,10 +30,18 @@ const FIGURE_REFUSAL =
 let scratch = ""
 let data = ""
 let terms: Record<string, unknown> = {}
+// A checkout the check reads must hold a skill, or it refuses every draft
+const skill = (checkout: string) =>
+  Bun.write(join(checkout, "extensions", "core", "skills", "quill-mark", "SKILL.md"), "---\n")
 
 beforeAll(async () => {
   scratch = await mkdtemp(join(tmpdir(), "public-draft-"))
   data = join(scratch, "data")
+  await skill(scratch)
+  await Bun.write(
+    join(scratch, "extensions", "acme-ext", "skills", "paper-trail", "SKILL.md"),
+    "---\n",
+  )
   // the repo's own terms plus a made-up tool's name, and a made-up session in the roster
   terms = await Bun.file(join(root, "extensions", "core", "lists", "playground-terms.json")).json()
   storeWith(
@@ -98,6 +107,8 @@ describe("publicDraftHit", () => {
     ["a factory term (a tool's or a session's name)", "Quillforge runs the floor."],
     ["a factory term (a tool's or a session's name)", "Thanks to zq7v2k-worker for the fix."],
     ["a factory term (a tool's or a session's name)", "A worker-envy session did it."],
+    ["a factory term (a tool's or a session's name)", "I ran quill-mark on it."],
+    ["a factory term (a tool's or a session's name)", "I ran paper-trail on it."],
     ["a person's name", "Quilla Marsh wrote the first draft."],
     ["a handle", "Thanks @qmarsh for the review."],
     ["a company term", "Built with Vantorix."],
@@ -129,6 +140,7 @@ describe("publicDraftHit", () => {
     expect(reposOf({ schemaVersion: 1, values: {} }, checkout).public).toEqual([
       "acme/made-up-origin",
     ])
+    await skill(checkout)
     const checked = await publicDraftHit(
       "The code is in acme/made-up-origin.",
       { PLAYGROUND_DATA_DIR: unset },
@@ -146,6 +158,34 @@ describe("publicDraftHit", () => {
     const checked = await publicDraftHit(OWN_WORDS, { PLAYGROUND_DATA_DIR: broken }, scratch)
     expect(checked.refusal).toContain("no-public-leak hook refused this call")
     expect(checked.hit).toBeUndefined()
+  })
+
+  test("refuses a draft while no skill name can be read, naming Ops", async () => {
+    const checked = await publicDraftHit(
+      OWN_WORDS,
+      { PLAYGROUND_DATA_DIR: data },
+      join(scratch, "no-skills"),
+    )
+    expect(checked.refusal).toContain("no skill name can be read")
+    expect(checked.refusal).toContain("Ops")
+  })
+
+  test.each([
+    ["shut-skills", "extensions/acme-ext/skills"],
+    ["shut-extension", "extensions/acme-ext"],
+  ])("refuses a draft while a skill folder cannot be opened (%s)", async (name, folder) => {
+    const checkout = join(scratch, name)
+    await skill(checkout)
+    mkdirSync(join(checkout, "extensions", "acme-ext", "skills"), { recursive: true })
+    const shut = join(checkout, folder)
+    chmodSync(shut, 0o000)
+    try {
+      const checked = await publicDraftHit(OWN_WORDS, { PLAYGROUND_DATA_DIR: data }, checkout)
+      expect(checked.refusal).toContain("no skill name can be read")
+      expect(checked.refusal).toContain(`${data}/extensions cannot be opened`)
+    } finally {
+      chmodSync(shut, 0o700)
+    }
   })
 
   test("with no store, the owner's words pass on the checkout's own terms and a figure still refuses", async () => {
