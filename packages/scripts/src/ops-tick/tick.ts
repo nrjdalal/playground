@@ -1516,7 +1516,7 @@ export const BEATS: Beat[] = [
     run: relayWatch,
     to: "ops, then the dispatcher at unstick's escalation, or the dispatcher at once while Ops is down",
   },
-  { cron: "*/10 * * * *", name: "guard-probe", run: guardProbe, to: "dispatcher" },
+  { cron: "*/10 * * * *", name: "guard-probe", run: guardProbe, to: "ops and the dispatcher" },
   { cron: "*/5 * * * *", name: "ext-lock", run: extLock(), to: "ops/log/ext-lock.log" },
   { cron: "*/5 * * * *", name: "hooks-path", run: hooksPath, to: "ops" },
   {

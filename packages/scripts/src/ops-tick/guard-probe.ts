@@ -1,6 +1,14 @@
 import { unlink } from "node:fs/promises"
 import { join } from "node:path"
 
+import {
+  askGuards,
+  firstWords,
+  type GuardAnswer,
+  guardsRefuseLine,
+  RUNS_GUARD,
+  whoFailed,
+} from "../guard-ask"
 import { writeAtomic } from "../write-atomic"
 import type { Context } from "./tick"
 
@@ -19,27 +27,49 @@ export const guardsIn = (text: string): string[] => {
   return [...new Set(names.filter((name): name is string => !!name))]
 }
 
+// The two sessions the plain call is asked for, by the role each runs with
+const SESSIONS = [
+  { name: "with a role", role: "worker" },
+  { name: "with no role", role: "" },
+]
+// an hour, less a margin for a tick that lands a moment early
+const AGAIN_MS = 55 * 60_000
+
+// The plain call asked of the Bash guards for both sessions; ops and the dispatcher are told when one does not get it through, once a change of who does not and again each hour while it lasts, and the state is kept in tick/guard-ask.json.
+const askPlainCall = async (ctx: Context) => {
+  const statePath = join(ctx.ops, "tick", "guard-ask.json")
+  const failed: (Exclude<GuardAnswer, { answer: "passes" }> & { name: string })[] = []
+  for (const { name, role } of SESSIONS) {
+    const got = await askGuards(ctx.repo, role, ctx.run)
+    if (got.answer !== "passes") failed.push({ ...got, name })
+  }
+  const told = (await Bun.file(statePath)
+    .json()
+    .catch(() => null)) as { at?: number; key?: string } | null
+  if (!failed.length) {
+    if (told) await unlink(statePath)
+    return
+  }
+  const key = whoFailed(failed)
+  if (told?.key === key && ctx.now.getTime() - (told.at ?? 0) < AGAIN_MS) return
+  const text = guardsRefuseLine(failed, ctx.repo)
+  const sent = [await ctx.send("ops", text, true), await ctx.send("dispatcher", text, true)]
+  if (sent.every(Boolean))
+    await writeAtomic(statePath, JSON.stringify({ at: ctx.now.getTime(), key }))
+}
+
 // Each guard's own exit on an empty input, run as its wrapper runs it but without the wrapper's tail, which turns a crash into a refusal: 0 or 2 is a guard that starts, and any other exit, a missing script's included, is one whose wrapper refuses every factory call it guards; the dispatcher is told once a change of what is broken, and the state is kept in tick/guard-probe.json.
-export const guardProbe = async (ctx: Context) => {
+const tellBroken = async (ctx: Context, guards: string[]) => {
   const statePath = join(ctx.ops, "tick", "guard-probe.json")
-  const guards = await preToolUseGuards(ctx.repo)
   const broken: string[] = []
   for (const name of guards) {
     const { code, out } = await ctx.run(
-      [
-        "sh",
-        "-c",
-        'cd -P "$1" && s="scripts/hooks/bundled/$2.js" && { [ -f "$s" ] || s="scripts/hooks/$2.ts"; } && exec bun --no-env-file "$s"',
-        "guard-probe",
-        ctx.repo,
-        name,
-      ],
+      ["sh", "-c", `${RUNS_GUARD} && exec bun --no-env-file "$s"`, "guard-probe", ctx.repo, name],
       30_000,
       "{}",
     )
     if (code === 0 || code === 2) continue
-    const lines = out.split("\n").map((line) => line.trim())
-    const why = (lines.find((line) => /^error:/i.test(line)) ?? lines.find(Boolean))?.slice(0, 80)
+    const why = firstWords(out)?.slice(0, 80)
     broken.push(`${name} (exit ${code}${why ? `: ${why}` : ""})`)
   }
   const told = (await Bun.file(statePath)
@@ -54,4 +84,11 @@ export const guardProbe = async (ctx: Context) => {
   if (told?.text === text) return
   if (await ctx.send("dispatcher", text, true))
     await writeAtomic(statePath, JSON.stringify({ text }))
+}
+
+export const guardProbe = async (ctx: Context) => {
+  const guards = await preToolUseGuards(ctx.repo)
+  await tellBroken(ctx, guards)
+  // after the crash line, so a fault in the plain call loses none
+  if (guards.includes("guards")) await askPlainCall(ctx)
 }

@@ -23,6 +23,66 @@ __export(exports_iso, {
   time: () => time2
 });
 
+// scripts/hooks/guards.ts
+import { appendFileSync as appendFileSync3, existsSync as existsSync12, mkdirSync as mkdirSync5, statSync as statSync7, writeFileSync as writeFileSync3 } from "fs";
+import { join as join27 } from "path";
+
+// packages/env/src/aliases.ts
+var DESK_ENV = new Set([
+  "APPROVALS_ENABLED",
+  "ATTACHMENTS_DIR",
+  "BARE_NAMES",
+  "CHANGELOG_DIR",
+  "DATA_DIR",
+  "DEBUG_",
+  "DEBUG_PASTE_DIR",
+  "DISPATCHER",
+  "DISPATCHER_SECONDARY",
+  "FIXTURE",
+  "FIXTURE_DIR",
+  "FIXTURE_LAUNCHED",
+  "HERDR_",
+  "HERDR_ALONE",
+  "HERDR_DIR",
+  "HERDR_SESSION",
+  "HERDR_SESSIONS",
+  "LIVE_READS",
+  "MERGED_PULLS",
+  "OWNER_NAME",
+  "PREVIEWS_DIR",
+  "SDK_PERMISSION_MODE",
+  "SDK_PROBE_DIR"
+]);
+var renamedEnv = (name) => {
+  if (!name.startsWith("DESK_"))
+    return;
+  const rest = name.slice("DESK_".length);
+  if (DESK_ENV.has(rest) || [...DESK_ENV].some((p) => p.endsWith("_") && rest.startsWith(p)))
+    return `PLAYGROUND_${rest}`;
+};
+var applyEnvAliases = (env = process.env) => {
+  for (const [name, value] of Object.entries(env)) {
+    const renamed = renamedEnv(name);
+    if (renamed && !env[renamed])
+      env[renamed] = value;
+  }
+};
+applyEnvAliases();
+
+// packages/env/src/data-dir.ts
+import { homedir } from "os";
+import { isAbsolute, join, resolve } from "path";
+var configDirOf = (env = process.env) => env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
+var dataDirOf = (env, home = env.HOME || homedir()) => {
+  const named = env.PLAYGROUND_DATA_DIR;
+  if (!named)
+    return join(home, ".playground");
+  if (!isAbsolute(named))
+    throw new Error(`PLAYGROUND_DATA_DIR is relative (${named}), so each process would read it from its own folder: set it to an absolute path`);
+  return resolve(named);
+};
+var dataDir = (env = process.env) => dataDirOf(env);
+
 // packages/safe-delete/src/live-refs.ts
 import { AsyncLocalStorage } from "async_hooks";
 var budget = new AsyncLocalStorage;
@@ -155,52 +215,10 @@ function unreadText(raw) {
 import { realpathSync as realpathSync2 } from "fs";
 import { join as join5, resolve as resolve3 } from "path";
 
-// packages/env/src/aliases.ts
-var DESK_ENV = new Set([
-  "APPROVALS_ENABLED",
-  "ATTACHMENTS_DIR",
-  "BARE_NAMES",
-  "CHANGELOG_DIR",
-  "DATA_DIR",
-  "DEBUG_",
-  "DEBUG_PASTE_DIR",
-  "DISPATCHER",
-  "DISPATCHER_SECONDARY",
-  "FIXTURE",
-  "FIXTURE_DIR",
-  "FIXTURE_LAUNCHED",
-  "HERDR_",
-  "HERDR_ALONE",
-  "HERDR_DIR",
-  "HERDR_SESSION",
-  "HERDR_SESSIONS",
-  "LIVE_READS",
-  "MERGED_PULLS",
-  "OWNER_NAME",
-  "PREVIEWS_DIR",
-  "SDK_PERMISSION_MODE",
-  "SDK_PROBE_DIR"
-]);
-var renamedEnv = (name) => {
-  if (!name.startsWith("DESK_"))
-    return;
-  const rest = name.slice("DESK_".length);
-  if (DESK_ENV.has(rest) || [...DESK_ENV].some((p) => p.endsWith("_") && rest.startsWith(p)))
-    return `PLAYGROUND_${rest}`;
-};
-var applyEnvAliases = (env = process.env) => {
-  for (const [name, value] of Object.entries(env)) {
-    const renamed = renamedEnv(name);
-    if (renamed && !env[renamed])
-      env[renamed] = value;
-  }
-};
-applyEnvAliases();
-
 // packages/scripts/src/main-checkout.ts
 import { existsSync } from "fs";
-import { dirname, join } from "path";
-var mainCheckout = (from = join(__CHECKOUT + "/packages/scripts/src", "..", "..", "..")) => {
+import { dirname, join as join2 } from "path";
+var mainCheckout = (from = join2(__CHECKOUT + "/packages/scripts/src", "..", "..", "..")) => {
   if (process.env.PLAYGROUND_REPO)
     return process.env.PLAYGROUND_REPO;
   const git = Bun.spawnSync([
@@ -212,25 +230,11 @@ var mainCheckout = (from = join(__CHECKOUT + "/packages/scripts/src", "..", ".."
     "--git-common-dir"
   ]);
   const root = git.exitCode === 0 ? dirname(git.stdout.toString().trim()) : from;
-  return existsSync(join(root, "scripts", "spawn.sh")) ? root : join(dirname(from), "playground");
+  return existsSync(join2(root, "scripts", "spawn.sh")) ? root : join2(dirname(from), "playground");
 };
 
 // scripts/hooks/lists.ts
 import { existsSync as existsSync3 } from "fs";
-
-// packages/env/src/data-dir.ts
-import { homedir } from "os";
-import { isAbsolute, join as join2, resolve } from "path";
-var configDirOf = (env = process.env) => env.CLAUDE_CONFIG_DIR || join2(homedir(), ".claude");
-var dataDirOf = (env, home = env.HOME || homedir()) => {
-  const named = env.PLAYGROUND_DATA_DIR;
-  if (!named)
-    return join2(home, ".playground");
-  if (!isAbsolute(named))
-    throw new Error(`PLAYGROUND_DATA_DIR is relative (${named}), so each process would read it from its own folder: set it to an absolute path`);
-  return resolve(named);
-};
-var dataDir = (env = process.env) => dataDirOf(env);
 
 // packages/settings/src/rendered.ts
 import { existsSync as existsSync2, readFileSync } from "fs";
@@ -332,6 +336,9 @@ var NOT_RUN = "The refusal stopped this whole Bash call, so none of its commands
 var MAX_BYTES = 1048576;
 var MAX_SCRIPT = 131072;
 var LARGE = "a text too large to read";
+var DEEP = "scripts nested too deep";
+var PAST = "past the hook's time";
+var SCRIPT_LARGE = "a script too large to read";
 var deadlines = new AsyncLocalStorage2;
 async function withDeadline(budget, body) {
   return await deadlines.run(performance.now() + budget, body);
@@ -339,14 +346,30 @@ async function withDeadline(budget, body) {
 function pastDeadline() {
   const deadline = deadlines.getStore();
   if (deadline !== undefined && performance.now() > deadline)
-    throw new RangeError("past the hook's time");
+    throw new RangeError(PAST);
 }
 var readingOf = new AsyncLocalStorage2;
 var withReading = (reading, body) => readingOf.run(reading, body);
-function noteUnread() {
+var OWN_WORDS = [
+  SCRIPT_LARGE,
+  LARGE,
+  "Maximum call stack size exceeded.",
+  PAST,
+  DEEP,
+  'Executable not found in $PATH: "git"'
+];
+var causeOf = (error) => {
+  if (!(error instanceof Error))
+    return "a thrown value, withheld";
+  const words = OWN_WORDS.includes(error.message) ? error.message : "words withheld, since they can quote the call";
+  const { code } = error;
+  const kept = typeof code === "string" && /^[A-Z0-9_]+$/.test(code) ? ` ${code}` : "";
+  return `${error.name}${kept}: ${words}`;
+};
+function noteUnread(cause) {
   const reading = readingOf.getStore();
   if (reading)
-    reading.unread = true;
+    reading.unread ??= cause;
 }
 var steps = 0;
 function tick() {
@@ -355,13 +378,13 @@ function tick() {
 }
 function lexScript(value, env) {
   if (deadlines.getStore() !== undefined && value.length > MAX_SCRIPT)
-    throw new RangeError("a script too large to read");
+    throw new RangeError(SCRIPT_LARGE);
   return lex(value, env.known);
 }
 function filled(script, mark, value) {
   const count = script.split(mark).length - 1;
   if (deadlines.getStore() !== undefined && script.length + count * value.length > MAX_SCRIPT)
-    throw new RangeError("a script too large to read");
+    throw new RangeError(SCRIPT_LARGE);
   return script.replaceAll(mark, () => value);
 }
 var held = (text) => text.value.length > MAX_BYTES ? unknown(LARGE) : text;
@@ -1275,7 +1298,7 @@ function lex(src, known = {}) {
   try {
     return lexAll(src, known);
   } catch (error) {
-    noteUnread();
+    noteUnread(causeOf(error));
     throw error;
   }
 }
@@ -2348,14 +2371,15 @@ function shellSlot(args, shell) {
 }
 async function run2(lexed, env, visit, builtins = false) {
   if (running >= MAX_RUNS) {
-    noteUnread();
-    throw new RangeError("scripts nested too deep");
+    const deep = new RangeError(DEEP);
+    noteUnread(causeOf(deep));
+    throw deep;
   }
   running++;
   try {
     return await runAll(lexed, env, visit, builtins);
   } catch (error) {
-    noteUnread();
+    noteUnread(causeOf(error));
     throw error;
   } finally {
     running--;
@@ -16454,7 +16478,7 @@ async function guarded(raw, environment = process.env, wait = 12000, url = new U
       new Promise((done) => {
         worker.onmessage = (event) => {
           if (event.data.unread)
-            noteUnread();
+            noteUnread(event.data.unread);
           done(event.data.reason);
         };
         worker.onerror = () => done(NO_WORKER);
@@ -24322,15 +24346,38 @@ var GUARDS = [
 var threw = (name, error) => `guards hook: ${name} threw (${error instanceof Error ? error.message : String(error)}), so the call is refused until it runs; report it to your lead.`;
 var late = (names) => `guards hook: ${names.join(", ")} did not answer by its deadline, about ${DEADLINE / 1000} s, inside the runner's 15 s timeout, so the call is refused; split it into smaller calls, or report it to your lead.`;
 var UNREAD3 = "guards hook: the guards could not read this line, so the call is refused. Run its parts as separate calls.";
+var UNREAD_LOG_MAX = 1 << 20;
+var logUnread = (raw, environment, guards, cause) => {
+  try {
+    const dir = join27(dataDirOf(environment), "ops");
+    const path = join27(dir, "guards-unread.log");
+    let command;
+    try {
+      command = JSON.parse(raw).tool_input?.command;
+    } catch {}
+    const row = {
+      at: new Date().toISOString(),
+      session: sessionOf(raw),
+      guards,
+      cause,
+      length: typeof command === "string" ? command.length : raw.length
+    };
+    mkdirSync5(dir, { recursive: true });
+    const full = existsSync12(path) && statSync7(path).size > UNREAD_LOG_MAX;
+    const write = full ? writeFileSync3 : appendFileSync3;
+    write(path, `${JSON.stringify(row)}
+`, { mode: 384 });
+  } catch {}
+};
 async function check32(raw, environment = process.env, guards = GUARDS, wait = DEADLINE) {
   let factory;
   const verdicts = [];
   const answered = new Set;
-  const reading = {};
+  const readings = guards.map(() => ({}));
   const all = withLiveBudget(() => Promise.all(guards.map(async ({ factory: gated, name, run }, i) => {
     try {
       if (!gated || await (factory ??= fromFactory(raw, environment)))
-        verdicts[i] = await withReading(reading, () => run(raw, environment));
+        verdicts[i] = await withReading(readings[i], () => run(raw, environment));
     } catch (error) {
       verdicts[i] = threw(name, error);
     }
@@ -24343,8 +24390,12 @@ async function check32(raw, environment = process.env, guards = GUARDS, wait = D
       timer = setTimeout(() => done(guards.filter((_, i) => !answered.has(i)).map(({ name }) => name)), wait);
     })
   ]).finally(() => clearTimeout(timer));
-  if (reading.unread)
+  const unread = readings.find((reading) => reading.unread)?.unread;
+  if (unread) {
+    const names = guards.filter((_, i) => readings[i].unread).map(({ name }) => name);
+    logUnread(raw, environment, names, unread);
     return UNREAD3;
+  }
   const reasons = [...verdicts, slow.length > 0 ? late(slow) : undefined];
   return reasons.filter(Boolean).join(`
 
@@ -24367,6 +24418,7 @@ if (import.meta.main)
 export {
   GUARDS,
   UNREAD3 as UNREAD,
+  UNREAD_LOG_MAX,
   check32 as check,
   hook
 };

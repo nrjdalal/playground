@@ -143,6 +143,10 @@ export const NOT_RUN =
 const MAX_BYTES = 1_048_576
 const MAX_SCRIPT = 131_072
 const LARGE = "a text too large to read"
+// thrown to end a reading, and kept whole in the unread log, since none holds anything of a call
+const DEEP = "scripts nested too deep"
+const PAST = "past the hook's time"
+const SCRIPT_LARGE = "a script too large to read"
 
 // The performance.now() past which every lex, expansion and walk step throws a RangeError, set by a hook that must answer inside its timeout; each withDeadline call holds its own in its async context, so overlapping checks in one process never share one.
 const deadlines = new AsyncLocalStorage<number>()
@@ -155,21 +159,41 @@ export async function withDeadline<T>(budget: number, body: () => Promise<T>): P
 // Throws once the walk is past its deadline, for a visit whose spawns take time no tick sees.
 export function pastDeadline(): void {
   const deadline = deadlines.getStore()
-  if (deadline !== undefined && performance.now() > deadline)
-    throw new RangeError("past the hook's time")
+  if (deadline !== undefined && performance.now() > deadline) throw new RangeError(PAST)
 }
 
 // What the reader notes of one hook call: that a reading in it ended early, for which guards.ts gives the call one answer.
-export type Reading = { unread?: true }
+export type Reading = { unread?: string }
 const readingOf = new AsyncLocalStorage<Reading>()
 
 // Runs body with every reading inside it noting on `reading` an error that ends it.
 export const withReading = <T>(reading: Reading, body: () => T): T => readingOf.run(reading, body)
 
-// Notes that a reading of the call ended early, which a guard whose check runs in a Worker calls for it, since no async context crosses a thread.
-export function noteUnread(): void {
+// The words the reader and its helpers throw themselves, the engine's for a full stack and Bun's for a missing git, none of which holds anything of a call; no other program's name, since a call can choose it
+const OWN_WORDS = [
+  SCRIPT_LARGE,
+  LARGE,
+  "Maximum call stack size exceeded.",
+  PAST,
+  DEEP,
+  'Executable not found in $PATH: "git"',
+]
+
+// An error as a log may keep it: any other error's words can quote the call, so its name and a system's code, such as ENOENT, stand for them
+export const causeOf = (error: unknown): string => {
+  if (!(error instanceof Error)) return "a thrown value, withheld"
+  const words = OWN_WORDS.includes(error.message)
+    ? error.message
+    : "words withheld, since they can quote the call"
+  const { code } = error as { code?: unknown }
+  const kept = typeof code === "string" && /^[A-Z0-9_]+$/.test(code) ? ` ${code}` : ""
+  return `${error.name}${kept}: ${words}`
+}
+
+// Notes that a reading of the call ended early, and why, which a guard whose check runs in a Worker calls for it, since no async context crosses a thread.
+export function noteUnread(cause: string): void {
   const reading = readingOf.getStore()
-  if (reading) reading.unread = true
+  if (reading) reading.unread ??= cause
 }
 
 let steps = 0
@@ -185,7 +209,7 @@ export function tick(): void {
 // A script a shell, eval or source reads, held under a deadline to the size of a command the hook reads.
 function lexScript(value: string, env: Env): Lexed {
   if (deadlines.getStore() !== undefined && value.length > MAX_SCRIPT)
-    throw new RangeError("a script too large to read")
+    throw new RangeError(SCRIPT_LARGE)
   return lex(value, env.known)
 }
 
@@ -193,7 +217,7 @@ function lexScript(value: string, env: Env): Lexed {
 export function filled(script: string, mark: string, value: string): string {
   const count = script.split(mark).length - 1
   if (deadlines.getStore() !== undefined && script.length + count * value.length > MAX_SCRIPT)
-    throw new RangeError("a script too large to read")
+    throw new RangeError(SCRIPT_LARGE)
   // a function replacement, so a value holding `$'` or `$&` is inserted as written, never as a replacement pattern
   return script.replaceAll(mark, () => value)
 }
@@ -1275,7 +1299,7 @@ export function lex(src: string, known: Record<string, string> = {}): Lexed {
   try {
     return lexAll(src, known)
   } catch (error) {
-    noteUnread()
+    noteUnread(causeOf(error))
     throw error
   }
 }
@@ -2532,14 +2556,15 @@ export async function run(
 ): Promise<string | undefined> {
   // each script a shell, eval or source reads holds its text until it returns, so a deep chain of them can outgrow the hook's memory and time
   if (running >= MAX_RUNS) {
-    noteUnread()
-    throw new RangeError("scripts nested too deep")
+    const deep = new RangeError(DEEP)
+    noteUnread(causeOf(deep))
+    throw deep
   }
   running++
   try {
     return await runAll(lexed, env, visit, builtins)
   } catch (error) {
-    noteUnread()
+    noteUnread(causeOf(error))
     throw error
   } finally {
     running--
