@@ -14521,12 +14521,26 @@ function soleOrg(places = []) {
     return [...orgs][0];
 }
 var elsewhere = (path) => /%2e|(?:^|\/)\.\.?(?:[/?#]|$)/i.test(path);
-function settled(target, path) {
-  if (!state().policy.hosts || target.where !== "other" || !elsewhere(path.split(/[?#]/)[0]))
+var MOVES_REPO = /^repos\/[^/]+\/[^/]+\/(?:forks|generate|transfer)(?:[/?#]|$)/;
+var REPOINTS = /^(?:add|set-url|rename)$|^(?:branch|remote|url)\./i;
+var FOREIGN = /^[a-z]+:\/\/(?!(?:[^/]*\.)?github\.com\.*[:/?#])[a-z\d.-]+(?::\d+)?(?:[/?#]|$)/i;
+var foreign = (url) => FOREIGN.test(url);
+var pathElsewhere = (url) => !foreign(url) && elsewhere(url.split(/[?#]/)[0]);
+function settled(target, url, hidden = pathElsewhere(url)) {
+  if (!hidden || target.where !== "other" || state().policy.anyWrite)
     return target;
-  return { byText: true, label: "a URL the hook cannot place", where: "unknown" };
+  return { byText: true, label: "a place the hook cannot tell", where: "unknown" };
 }
-var reaching = (target, remote, dir) => target.where === "guarded" ? { ...target, places: pushTarget(remote, dir).places } : target;
+function reaching(target, remote, dir) {
+  const all = pushTarget(remote, dir);
+  if (target.where === "unknown")
+    return all.where === "guarded" ? { ...all, places: undefined } : target;
+  if (target.where === "guarded")
+    return { ...target, places: all.places };
+  if (all.where === "guarded" || state().changed)
+    return all;
+  return settled(target, "", !!all.unread);
+}
 var XARGS_INPUT = { quoted: false, unknown: "xargs's input", value: UNKNOWN };
 var leak = async (cmd, parsed, env) => {
   const { first, name, xargs } = parsed;
@@ -14534,7 +14548,8 @@ var leak = async (cmd, parsed, env) => {
     pastDeadline();
   const appended = state().policy.anyWrite && xargs && xargs.replace === undefined;
   const args = appended && parsed.args.at(-1) !== XARGS_INPUT ? [...parsed.args, XARGS_INPUT] : parsed.args;
-  if (state().policy.anyWrite && changesState(cmd, parsed))
+  const repoints = parsed.args.some((a) => REPOINTS.test(a.value));
+  if ((state().policy.anyWrite || repoints) && changesState(cmd, parsed))
     state().changed = true;
   if (state().policy.anyWrite) {
     state().movedBefore = state().moved;
@@ -14760,7 +14775,7 @@ async function api2(args, cmd, env, local, xargs) {
   if (request.method === "DELETE" && !state().policy.anyWrite)
     return;
   const { endpoint, fields, inputs } = request;
-  const posted = (f) => endpoint.value === "graphql" || f.key.includes(UNKNOWN) || TEXT_FIELD.test(f.key);
+  const posted = ({ key, text }) => endpoint.value === "graphql" || key.includes(UNKNOWN) || TEXT_FIELD.test(key) || state().policy.unchecked && !NAMING_KEY.test(key) && !/^(?:\d+|true|false|null)$/.test(text.value);
   const texts = [...fields.filter(posted).map((f) => f.text), ...inputs];
   const extras = [endpoint, ...fields.filter((f) => !posted(f)).map((f) => f.text)];
   if (endpoint.value === "graphql") {
@@ -14812,6 +14827,11 @@ async function api2(args, cmd, env, local, xargs) {
     return judge3(what, decide([undefined]), texts, env, extras);
   else
     return judge3(what, settled({ label: "", where: "other" }, value), texts, env, extras);
+  if (candidates.length > 0 && !state().policy.anyWrite && MOVES_REPO.test(path)) {
+    for (const { key, text } of fields)
+      if (/^(?:new_owner|organization|owner)$/.test(key) && !text.unknown && !marked(text.value))
+        candidates.push({ owner: text.value, repo: "*" });
+  }
   const target = settled(decide(candidates), value);
   const reached = elsewhere(endpoint.value) ? { ...target, places: [undefined] } : target;
   return unplaced(what, candidates, env) ?? judge3(what, reached, texts, env, extras);
@@ -14895,6 +14915,9 @@ async function curl(args, cmd, env, xargs) {
     if (redirect && args.some((a) => /github/i.test(a.value)))
       return judge3("curl", { label: "a host the call redirects to", where: "unknown" }, [], env);
   }
+  const literal = flags.some((f) => f.name === "-g" || f.name === "--globoff");
+  const globbed = (url) => !literal && /[[{]/.test(url.replace(/\[[\da-f.]*:[\da-f:.]*\]/i, ""));
+  const config = flags.some((f) => f.name === "-K" || f.name === "--config");
   const targets = urls.map((u) => {
     if (u.unknown === XARGS_INPUT.unknown || state().policy.anyWrite && fromXargs(u, xargs))
       return u.unknown || curlWrites(flags) ? { label: "a URL xargs supplies from its input", where: "unknown" } : { label: "", where: "other" };
@@ -14915,7 +14938,8 @@ async function curl(args, cmd, env, xargs) {
       };
     const repo = /api\.github\.com\/repos\/([^/\s]+)\/([^/\s?#]+)/i.exec(value);
     const named = repo ? decide([{ owner: repo[1], repo: repo[2] }]) : { label: "", where: "other" };
-    return settled(named, value);
+    const hidden = config || (redirect || globbed(value) && !foreign(url)) && curlWrites(flags);
+    return settled(named, url, hidden || pathElsewhere(url));
   });
   const target = targets.find((t) => t.where === "guarded") ?? targets.find((t) => t.where === "unknown");
   if (!target)
@@ -14937,9 +14961,8 @@ async function curl(args, cmd, env, xargs) {
   }
   if (xargs && !xargs.replace)
     data.push(unknown("the arguments xargs appends"));
-  const literal = flags.some((f) => f.name === "-g" || f.name === "--globoff");
-  const places = targets.flatMap((t, i) => !literal && /[[{]/.test(urls[i].value) || elsewhere(urls[i].value) ? [undefined] : t.places ?? [undefined]);
-  if (redirect || flags.some((f) => f.name === "-K" || f.name === "--config"))
+  const places = targets.flatMap((t, i) => globbed(urls[i].value) || elsewhere(urls[i].value) ? [undefined] : t.places ?? [undefined]);
+  if (redirect || config)
     places.push(undefined);
   return judge3("curl", { ...target, places }, data.map((t) => viaXargs(t, xargs)), env, urls);
 }
@@ -15116,8 +15139,11 @@ async function git3(args, cmd, env, local = new Map, depth = 0) {
   const checkout = dir ? remotes(dir) : [];
   if (sub === "push")
     return push(rest, here, checkout);
-  if (dir && checkout.length === 0)
-    return;
+  if (dir && checkout.length === 0) {
+    const all = state().policy.anyWrite ? undefined : pushTarget(undefined, dir);
+    if (all?.where !== "guarded" && !all?.unread)
+      return;
+  }
   if (state().policy.anyWrite) {
     const target = decide(dir ? checkout : [undefined]);
     if (target.where !== "guarded")
@@ -15180,10 +15206,9 @@ function splitCmdline(body) {
     words.push({ quoted: false, value: word });
   return words;
 }
+var onDisk = (url) => /^file:/i.test(url) || !/^(?:[a-z][a-z\d+.-]*:\/\/|[^/:]+:)/i.test(url);
 function placeUrl(url) {
-  if (url.includes("::") || /^file:/i.test(url))
-    return;
-  if (/^[a-z][a-z\d+.-]*:\/\//i.test(url) || /^[^/:]+:/.test(url))
+  if (!url.includes("::") && !onDisk(url))
     return remoteRepo(url);
 }
 function pushTarget(remote, dir) {
@@ -15194,14 +15219,21 @@ function pushTarget(remote, dir) {
     return text.unknown ? undefined : text.value.split(`
 `).filter(Boolean);
   };
-  const urls = (name) => lines(["remote", "get-url", "--push", "--all", name])?.map(placeUrl);
+  let unread = false;
+  const place = (url) => {
+    const repo = placeUrl(url);
+    unread ||= !repo && !onDisk(url);
+    return repo;
+  };
+  const urls = (name) => lines(["remote", "get-url", "--push", "--all", name])?.map(place);
   const rules = () => lines(["config", "--get-regexp", "^url\\..*\\.(push)?insteadof$"]) ?? [];
   const literal = (url) => {
     const rewritten = rules().some((line) => {
       const prefix = line.slice(line.indexOf(" ") + 1);
       return line.includes(" ") && prefix !== "" && url.startsWith(prefix);
     });
-    return rewritten ? undefined : placeUrl(url);
+    unread ||= rewritten;
+    return rewritten ? undefined : place(url);
   };
   if (!remote) {
     const names = lines(["remote"]);
@@ -15210,12 +15242,13 @@ function pushTarget(remote, dir) {
     const current = name ? `|branch\\.${name}\\.(pushremote|remote)` : "";
     const keys = lines(["config", "--get-regexp", `^(remote\\.pushdefault${current})$`]);
     const picked = (keys ?? []).map((line) => line.slice(line.indexOf(" ") + 1)).filter((value) => value !== "" && value !== "." && !names?.includes(value));
-    return decide([
+    const all = decide([
       ...names ? names.flatMap((name) => urls(name) ?? [undefined]) : [undefined],
       ...picked.map(literal)
     ]);
+    return { ...all, unread };
   }
-  return decide(urls(remote.value) ?? [literal(remote.value)]);
+  return { ...decide(urls(remote.value) ?? [literal(remote.value)]), unread };
 }
 var BRANCH_PUSH_FLAGS = new Set([
   "--dry-run",
@@ -15326,9 +15359,12 @@ async function push(rest, env, checkout, takes = PUSH_TAKES2, plain = false) {
     const url = gitText(env.cwd, ["remote", "get-url", remote.value], `the URL of remote ${remote.value}`);
     target = decide([url.unknown ? undefined : remoteRepo(url.value)]);
   }
+  const repo = flags.findLast((f) => f.name === "--repo")?.value;
+  if (target.where === "other" && !remote && repo)
+    pushTo = repo.value;
+  target = reaching(target, remote ?? repo, env.cwd);
   if (target.where === "other")
     return;
-  target = reaching(target, remote ?? flags.findLast((f) => f.name === "--repo")?.value, env.cwd);
   const texts = flags.flatMap((f) => f.value && (f.name === "-o" || f.name === "--push-option") ? [withPlace(f.value, "a push option")] : []);
   const sources = [];
   if (names.has("--all") || names.has("--branches") || names.has("--mirror")) {
