@@ -159,8 +159,14 @@ describe("standinCall", () => {
     ])
       expect(moved(command)).toBeUndefined()
     expect(moved('cd "/gone/my repo" && git push')?.command).toBe(`cd "${clone}" && git push`)
-    // a path that goes on past its quote, or holds a variable, is not written whole
+    expect(moved(`cd "/gone/it's mine" && git push`)?.command).toBe(`cd "${clone}" && git push`)
+    // a path that goes on past its quote or its line, or holds a variable, is not written whole
     expect(moved('cd "/gone/my repo"/x && cd "/gone/my repo/$n"')).toBeUndefined()
+    expect(moved('cd "/gone/my\nrepo" && ls')).toBeUndefined()
+    // a quoted folder the stand-in lacks is made there, and one still missing is seen
+    moved(`cd "${gone}/two words" && ls`)
+    expect(existsSync(join(own, "two words"))).toBe(true)
+    expect(stillGone({ command: 'cd "/gone/my repo" && ls', cwd: main }, home)).toBe(true)
   })
 
   test("in a call that goes to the stand-in, and in no other, the main checkout is the stand-in's, a ~ or $HOME spelling climbing out of the home to it", () => {
