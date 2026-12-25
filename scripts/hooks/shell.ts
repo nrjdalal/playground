@@ -159,6 +159,19 @@ export function pastDeadline(): void {
     throw new RangeError("past the hook's time")
 }
 
+// What the reader notes of one hook call: that a reading in it ended early, for which guards.ts gives the call one answer.
+export type Reading = { unread?: true }
+const readingOf = new AsyncLocalStorage<Reading>()
+
+// Runs body with every reading inside it noting on `reading` an error that ends it.
+export const withReading = <T>(reading: Reading, body: () => T): T => readingOf.run(reading, body)
+
+// Notes that a reading of the call ended early, which a guard whose check runs in a Worker calls for it, since no async context crosses a thread.
+export function noteUnread(): void {
+  const reading = readingOf.getStore()
+  if (reading) reading.unread = true
+}
+
 let steps = 0
 
 // The steps tick() has counted so far, so a test bounds a reader's work by a count that holds under any load.
@@ -1259,6 +1272,15 @@ function decode(raw: string, ansi = false): string {
 }
 
 export function lex(src: string, known: Record<string, string> = {}): Lexed {
+  try {
+    return lexAll(src, known)
+  } catch (error) {
+    noteUnread()
+    throw error
+  }
+}
+
+function lexAll(src: string, known: Record<string, string>): Lexed {
   const lx: Lexer = { commands: [], i: 0, known, scope: 0, scopes: [-1], src, token: freshToken() }
   list(lx, 0, false)
   calledAgain(lx.commands, src)
@@ -2509,10 +2531,16 @@ export async function run(
   builtins = false,
 ): Promise<string | undefined> {
   // each script a shell, eval or source reads holds its text until it returns, so a deep chain of them can outgrow the hook's memory and time
-  if (running >= MAX_RUNS) throw new RangeError("scripts nested too deep")
+  if (running >= MAX_RUNS) {
+    noteUnread()
+    throw new RangeError("scripts nested too deep")
+  }
   running++
   try {
     return await runAll(lexed, env, visit, builtins)
+  } catch (error) {
+    noteUnread()
+    throw error
   } finally {
     running--
   }

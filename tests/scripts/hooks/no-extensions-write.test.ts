@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test"
+import { afterAll, describe, expect, spyOn, test } from "bun:test"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join, relative } from "node:path"
@@ -3151,6 +3151,30 @@ describe("the hook's run", () => {
     expect(await guarded(raw, ENV, 5_000, url)).toContain(
       "its check's Worker did not start or failed",
     )
+  })
+
+  test("the Worker ends once the call is judged", async () => {
+    const end = spyOn(Worker.prototype, "terminate")
+    try {
+      await guarded(JSON.stringify({ tool_input: { command: "true" }, tool_name: "Bash" }), ENV)
+      expect(end).toHaveBeenCalledTimes(1)
+    } finally {
+      end.mockRestore()
+    }
+  })
+
+  test("the timer is cleared once the call is judged", async () => {
+    const [set, clear] = [spyOn(globalThis, "setTimeout"), spyOn(globalThis, "clearTimeout")]
+    const raw = JSON.stringify({ tool_input: { command: "true" }, tool_name: "Bash" })
+    try {
+      await guarded(raw, ENV, 4_321)
+      const at = set.mock.calls.findIndex(([, wait]) => wait === 4_321)
+      expect(at).toBeGreaterThan(-1)
+      expect(clear.mock.calls.some(([timer]) => timer === set.mock.results[at]!.value)).toBe(true)
+    } finally {
+      set.mockRestore()
+      clear.mockRestore()
+    }
   })
 
   test("it fails open on input it cannot read", async () => {
