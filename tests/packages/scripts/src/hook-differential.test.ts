@@ -16,6 +16,7 @@ import {
 import { tmpdir } from "node:os"
 import { basename, dirname, join, relative, resolve } from "node:path"
 
+import { makeScratch } from "../../../../packages/safe-delete/src"
 import {
   calls,
   canaryTree,
@@ -242,7 +243,7 @@ describe("linesOf", () => {
     expect(linesOf("x", lines(20), false)).toEqual(lines(20).map((l) => `x: ${l}`))
     expect(linesOf("x", lines(21), false)).toEqual([
       ...lines(20).map((l) => `x: ${l}`),
-      "x: 1 more changed lines not shown (--all prints them)",
+      "x: 1 more lines not shown (--all prints them)",
     ])
     expect(linesOf("x", lines(21), true)).toEqual(lines(21).map((l) => `x: ${l}`))
   })
@@ -341,6 +342,7 @@ describe("sweep and replay", () => {
       return folder
     }
     const standin = {
+      live: at("stand-live"),
       main: at("stand-main"),
       others: { canary: at("oc"), detached: at("od"), "own branch": at("oo") },
       root: join(DIR, "states"),
@@ -376,6 +378,19 @@ describe("sweep and replay", () => {
     expect(changed).toEqual([
       `refused ${call.cwd} [from a stand-in: own branch, canary, detached] :: ls`,
     ])
+    // calls that read the same once moved count once, unless their session or its load differs
+    const calls = [call, { ...call }, { ...call, name: "x-worker" }, { ...call, loaded: true }]
+    const merged = await replay(
+      refuses,
+      refuses,
+      calls,
+      "/h",
+      undefined,
+      undefined,
+      undefined,
+      gone,
+    )
+    expect(merged.counts).toMatchObject({ calls: 3, "from a stand-in": 3, merged: 1 })
     expect(await judged(["git", "version"])).toEqual(["wo", "wo"])
     expect(await judged(["git", "version"], true)).toEqual(["wo", "wo", "wc", "wc", "wd", "wd"])
     expect(await judged(["git", "-C", DIR, "branch", "--show-current"])).toEqual([
@@ -386,6 +401,22 @@ describe("sweep and replay", () => {
       "wd",
       "wd",
     ])
+  })
+
+  test("a call judged in place that goes to a missing folder lists a difference, and counts as not judged when both sides agree", async () => {
+    const cwd = join(DIR, "nowhere")
+    const found = await replay(
+      () => undefined,
+      (raw) => (raw.includes("REFUSE") ? "refused" : undefined),
+      [
+        { command: "ls", cwd },
+        { command: "ls REFUSE", cwd },
+      ],
+      "/h",
+    )
+    expect(found.counts).toMatchObject({ "newly refused": 1, "not judged": 1, same: 0 })
+    expect(found.causes).toEqual({ "go to a missing folder": 1, threw: 0 })
+    expect(found.changed).toEqual([`refused ${cwd} :: ls REFUSE`])
   })
 
   test("check() gets the caller's PATH beside the home, so a hook that runs a program finds it", async () => {
@@ -445,17 +476,18 @@ describe("a run under a role", () => {
     const real = join(DIR, name)
     for (const dir of ["extensions", "ops/dashboard", "session-state", "ticket-approvals"])
       mkdirSync(join(real, dir), { recursive: true })
+    mkdirSync(join(real, "hook-outside-pr"), { recursive: true })
     mkdirSync(join(real, "writing-first"), { recursive: true })
     writeFileSync(join(real, "writing-first", "s1"), "")
     writeFileSync(join(real, "roster.json"), "{}")
     return real
   }
 
-  test("the scratch data folder copies the roster, starts writing-first's marks empty, and links every other entry of the real one", () => {
+  test("the scratch data folder copies the roster and no-outside-pr-code's folder, starts writing-first's marks empty, and links every other entry of the real one", () => {
     const real = realData("real-data")
     const data = scratchData(real, DIR)
     expect(data).not.toBe(real)
-    for (const own of ["roster.json", "writing-first"])
+    for (const own of ["hook-outside-pr", "roster.json", "writing-first"])
       expect(lstatSync(join(data, own)).isSymbolicLink()).toBe(false)
     expect(readFileSync(join(data, "roster.json"), "utf8")).toBe("{}")
     expect(readdirSync(join(data, "writing-first"))).toEqual([])
@@ -858,7 +890,7 @@ describe("a hook that reads the live load", () => {
     )
     return hooks
   }
-  const push = [{ command: "git push origin x", cwd: "/h" }]
+  const push = [{ command: "git push origin x", cwd: DIR }]
   const same = { "newly allowed": 0, "newly refused": 0, same: 1 }
 
   test("a replay hands both sides of a call one load, so equal heads read the same", async () => {
@@ -942,7 +974,7 @@ describe("a hook that takes the main checkout", () => {
       same: 3,
     })
     expect(changed).toEqual([])
-    const call = { command: "echo x > /main/f", cwd: "/h" }
+    const call = { command: "echo x > /main/f", cwd: DIR }
     expect((await replay(canary, head, [call], "/h", "/main")).counts).toMatchObject({
       "newly refused": 0,
       same: 1,
@@ -1028,7 +1060,7 @@ export const check = (raw) => {
       const replayed = await replay(
         canary,
         head,
-        [{ command, cwd: "/h" }],
+        [{ command, cwd: DIR }],
         "/h",
         undefined,
         headRoot,
@@ -1245,13 +1277,16 @@ describe("a stored result", () => {
     expect(cut.exitCode).toBe(0)
     expect(changedOf(cut.stderr.toString())).toHaveLength(21)
     expect(changedOf(cut.stderr.toString()).at(-1)).toBe(
-      "x: 7 more changed lines not shown (--all prints them)",
+      "x: 7 more lines not shown (--all prints them)",
     )
     const all = run(at, root, argv("--all"), { RUN_SLOT_NICE: "10" })
     expect(all.exitCode).toBe(0)
     expect(all.stdout.toString()).not.toContain("reused:")
     const lines = changedOf(all.stderr.toString())
-    expect([lines.length, lines.some((l) => l.includes("more changed lines"))]).toEqual([27, false])
+    expect([lines.length, lines.some((l) => l.includes("more lines not shown"))]).toEqual([
+      27,
+      false,
+    ])
     const key = keyOf({
       canary: sha,
       options: parse(argv("--all"))!,
@@ -1265,7 +1300,10 @@ describe("a stored result", () => {
     const at = home("uncut")
     const { argv, root } = flipped("uncut-repo", 6)
     const lines = changedOf(run(at, root, argv(), { RUN_SLOT_NICE: "10" }).stderr.toString())
-    expect([lines.length, lines.some((l) => l.includes("more changed lines"))]).toEqual([18, false])
+    expect([lines.length, lines.some((l) => l.includes("more lines not shown"))]).toEqual([
+      18,
+      false,
+    ])
   })
 
   test("--all moves the key, so a cut result is never reused for it", () => {
@@ -1365,6 +1403,74 @@ export const check = (raw: string, env: Record<string, string | undefined>) => {
       "newly refused": 1,
       same: 0,
     })
+  })
+
+  test("a replay judges a factory worktree's call with the stand-in's main checkout on both sides, the live Dashboard's in the stand-in's live worktree, and clears a stand-in left a day ago", () => {
+    const at = home("standin-mains")
+    const { root } = repo("standin-mains-repo")
+    const hooks = join(root, "scripts", "hooks")
+    writeFileSync(join(hooks, "no-main-checkout.ts"), `export const check = () => undefined\n`)
+    writeFileSync(
+      join(hooks, "guards.ts"),
+      `export const GUARDS = [{ name: "no-main-checkout", run: () => undefined }]
+export const check = async (raw: string, env: object, guards = GUARDS) => {
+  for (const guard of guards) await guard.run(raw, env)
+  return undefined
+}
+`,
+    )
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", "canary")
+    writeFileSync(
+      join(hooks, "no-main-checkout.ts"),
+      `import { appendFileSync } from "node:fs"
+export const check = (raw: string, env: Record<string, string | undefined>, main?: string) => {
+  const { cwd } = JSON.parse(raw)
+  appendFileSync(\`\${env.HOME}/seen\`, \`\${JSON.stringify([cwd, main, process.env.PLAYGROUND_REPO])}\\n\`)
+  return undefined
+}
+`,
+    )
+    git(root, "commit", "-qam", "head")
+    const dashboard = join(root, ".claude", "worktrees", "desk")
+    git(root, "worktree", "add", "-q", "-b", "live/dashboard", dashboard)
+    mkdirSync(join(at, ".claude", "projects", "p"), { recursive: true })
+    writeFileSync(
+      join(at, ".claude", "projects", "p", "s.jsonl"),
+      [dashboard, join(root, ".claude", "worktrees", "gone")]
+        .map((cwd) =>
+          JSON.stringify({
+            cwd,
+            message: { content: [{ input: { command: "ls" }, name: "Bash", type: "tool_use" }] },
+            timestamp: new Date().toISOString(),
+          }),
+        )
+        .join("\n"),
+    )
+    const left = makeScratch("hook-differential-standin-", DIR)
+    utimesSync(left, new Date(0), new Date(0))
+    for (const hook of ["no-main-checkout", "guards"]) {
+      rmSync(join(at, "seen"), { force: true })
+      const done = run(at, root, ["replay", "--canary", "HEAD~1", "--hook", hook], {
+        RUN_SLOT_NICE: "10",
+      })
+      expect(done.exitCode).toBe(0)
+      expect(done.stderr.toString()).toContain(
+        `${hook}: not judged, by cause: 0 go to a missing folder, 0 threw`,
+      )
+      const seen = [...new Set(readFileSync(join(at, "seen"), "utf8").trim().split("\n"))].map(
+        (line) => JSON.parse(line) as [string, string, string],
+      )
+      const mains = [...new Set(seen.flatMap(([, main, named]) => [main, named]))]
+      expect(mains).toHaveLength(1)
+      expect(mains[0]).not.toBe(root)
+      expect(seen.map(([cwd]) => relative(mains[0]!, cwd)).toSorted()).toEqual(
+        ["canary", "detached", "live", "own"].map((name) => `.claude/worktrees/standin-${name}`),
+      )
+    }
+    expect(
+      readdirSync(DIR).filter((name) => name.startsWith("hook-differential-standin-")),
+    ).toEqual([])
   })
 
   test("a role-gated hook finds its refusals under --role, and with --role session each call is judged as its own session, the default counted", () => {
@@ -1665,6 +1771,7 @@ export const check = (raw: string) => {
       real(
         "y: refused @/.claude/worktrees/live [from a stand-in: canary] :: git push origin topic",
       ),
+      "y: not judged, by cause: 0 go to a missing folder, 0 threw",
     ])
   })
 
@@ -1716,7 +1823,8 @@ export const check = (raw: string, env: Record<string, string | undefined>) => {
     expect(lines).toEqual([
       "once: differences that did not repeat when judged again:",
       real("once: refused @ :: ls"),
-      "thrower: not judged, by cause: 1 threw",
+      "once: not judged, by cause: 0 go to a missing folder, 0 threw",
+      "thrower: not judged, by cause: 0 go to a missing folder, 1 threw",
       real("thrower: not judged @ :: ls (threw: made up)"),
     ])
   })

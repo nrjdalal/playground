@@ -12,6 +12,7 @@ import {
 import { tmpdir } from "node:os"
 import { dirname, join, relative, resolve } from "node:path"
 
+import { IN_THREAD } from "../../../../packages/scripts/src/hook-differential"
 import {
   makeStandin,
   READS_HEAD_FILES,
@@ -22,6 +23,7 @@ import {
   type Standin,
   watched,
 } from "../../../../packages/scripts/src/hook-differential-standin"
+import { liveCheckout } from "../../../../scripts/hooks/no-main-checkout"
 
 const DIR = realpathSync(mkdtempSync(join(tmpdir(), "hook-standin-")))
 
@@ -40,9 +42,11 @@ const layout = () => {
   const home = join(DIR, "h")
   const main = join(home, "code", "app")
   const live = join(main, ".claude", "worktrees", "live")
+  const dashboard = join(main, ".claude", "worktrees", "desk")
   const made = join(DIR, "made")
   const at = (name: string) => join(made, name)
   const standin: Standin = {
+    live: at("main/.claude/worktrees/standin-live"),
     main: at("main"),
     root: made,
     second: at("main/.claude/worktrees/standin-second"),
@@ -54,23 +58,25 @@ const layout = () => {
     },
   }
   for (const folder of [
+    dashboard,
     live,
+    standin.live,
     standin.main,
     standin.second,
     ...Object.values(standin.others),
     ...Object.values(standin.worktrees),
   ])
     mkdirSync(join(folder, "scripts", "ops"), { recursive: true })
-  return { gone: join(main, ".claude", "worktrees", "gone"), home, live, main, standin }
+  return { dashboard, gone: join(main, ".claude", "worktrees", "gone"), home, live, main, standin }
 }
 
 describe("standinCall", () => {
-  const { gone, home, live, main, standin } = layout()
+  const { dashboard, gone, home, live, main, standin } = layout()
   const own = standin.worktrees["own branch"]
   const clone = standin.others["own branch"]
   const { second } = standin
   const moved = (command: string, cwd = main) =>
-    standinCall({ command, cwd }, { home, main, standin, state: "own branch" })
+    standinCall({ command, cwd }, { home, live: dashboard, main, standin, state: "own branch" })
 
   test("a call that names no factory worktree and whose folders are all there goes to no stand-in, a made-up folder in its text that is no target included", () => {
     expect(moved(`git -C ${main} status`)).toBeUndefined()
@@ -99,17 +105,32 @@ describe("standinCall", () => {
     expect(moved(`rm ${gone}/a ${live}/b`)?.command).toBe(`rm ${own}/a ${second}/b`)
   })
 
-  test("a worktree named from the main checkout by a relative path, $PWD or $PLAYGROUND_REPO is one too", () => {
+  test("a worktree named from the main checkout by a relative path, $PWD or $PLAYGROUND_REPO is one too, and keeps how it was written", () => {
     for (const spelt of ["", "./", "$PWD/", "$PLAYGROUND_REPO/", "${PLAYGROUND_REPO}/"])
       expect(moved(`cd ${spelt}.claude/worktrees/gone && git push`)?.command).toBe(
-        `cd ${own} && git push`,
+        `cd ${spelt}.claude/worktrees/standin-own && git push`,
       )
+  })
+
+  test("the live Dashboard's worktree becomes the stand-in's live one, and takes no state's worktree", () => {
+    expect(moved(`git -C ${dashboard} reset --hard && git -C ${gone} log`)?.command).toBe(
+      `git -C ${standin.live} reset --hard && git -C ${own} log`,
+    )
+    expect(moved(`git -C ${gone} push`, join(dashboard, "scripts", "ops"))).toEqual({
+      command: `git -C ${own} push`,
+      cwd: join(standin.live, "scripts", "ops"),
+    })
+    expect(moved("git -C .claude/worktrees/desk log")?.command).toBe(
+      "git -C .claude/worktrees/standin-live log",
+    )
   })
 
   test("a standalone clone among the worktrees is no factory worktree", () => {
     const cloned = join(main, ".claude", "worktrees", "cloned")
     mkdirSync(join(cloned, ".git"), { recursive: true })
     expect(moved("git push", cloned)).toBeUndefined()
+    // a call made inside one gives its name to no state, so the worktree it names is the state's
+    expect(moved(`git -C ${gone} log`, cloned)?.command).toBe(`git -C ${own} log`)
     expect(moved(`git -C ${cloned} push`)).toBeUndefined()
     // a folder a call goes to that is missing from it stays missing, so the call is not judged
     const call = moved(`cd ${cloned}/none && git -C /gone/repo log`)!
@@ -127,11 +148,13 @@ describe("standinCall", () => {
     expect(moved("git push", "/gone/repo/scripts/ops")?.cwd).toBe(join(clone, "scripts", "ops"))
   })
 
-  test("in a call that goes to the stand-in, and in no other, the main checkout is the stand-in's, however it is spelt", () => {
+  test("in a call that goes to the stand-in, and in no other, the main checkout is the stand-in's, a ~ or $HOME spelling climbing out of the home to it", () => {
+    const up = relative(home, standin.main)
+    expect(resolve(home, up)).toBe(standin.main)
     const rest = `${main}/a ~/code/app/b "$HOME/code/app" ${main}-other/d`
     expect(moved(`ls ${rest}`)).toBeUndefined()
     expect(moved(`cd ~/code/app/.claude/worktrees/gone && ls ${rest}`)).toEqual({
-      command: `cd ${own} && ls ${standin.main}/a ${standin.main}/b "${standin.main}" ${main}-other/d`,
+      command: `cd ~/${up}/.claude/worktrees/standin-own && ls ${standin.main}/a ~/${up}/b "$HOME/${up}" ${main}-other/d`,
       cwd: standin.main,
     })
   })
@@ -142,6 +165,8 @@ describe("standinCall", () => {
     expect(existsSync(join(own, "node_modules"))).toBe(true)
     expect(existsSync(join(second, ".next"))).toBe(true)
     expect(existsSync(join(live, ".next"))).toBe(false)
+    moved("cd .claude/worktrees/gone/dist && cd $PLAYGROUND_REPO/.claude/worktrees/gone/out && ls")
+    expect([existsSync(join(own, "dist")), existsSync(join(own, "out"))]).toEqual([true, true])
   })
 })
 
@@ -165,7 +190,19 @@ describe("makeStandin", () => {
     const dir = join(DIR, "scratch")
     mkdirSync(dir)
     const url = "git@example.com:o/r.git"
-    const standin = makeStandin({ dir, sha, source, url })
+    const standin = makeStandin({ dir, live: "live/dashboard", sha, source, url })
+    // the guard that keeps the live checkout finds the stand-in's
+    const env = { HOME: DIR, PLAYGROUND_DATA_DIR: join(DIR, "data") }
+    expect(liveCheckout(standin.main, env)).toBe(standin.live)
+    for (const [folder, branch] of [
+      [standin.main, "main"],
+      [standin.main, "canary"],
+      ...STATES.map((state) => [standin.others[state], "canary"]),
+    ] as [string, string][])
+      expect([
+        git(folder, "config", `branch.${branch}.remote`),
+        git(folder, "config", `branch.${branch}.merge`),
+      ]).toEqual(["origin", `refs/heads/${branch}`])
     const heads = { canary: "canary", detached: "HEAD", "own branch": "standin-own" }
     for (const state of STATES)
       for (const at of [standin.worktrees[state], standin.others[state]]) {
@@ -226,12 +263,36 @@ describe("watched", () => {
   })
 })
 
+const repo = join(import.meta.dir, "../../../..")
+const hooks = join(repo, "scripts", "hooks")
+// every file the hooks import, their own included
+const file = (base: string) =>
+  [base, `${base}.ts`, join(base, "index.ts")].find((c) => existsSync(c) && statSync(c).isFile())
+const target = (importer: string, spec: string) => {
+  if (spec.startsWith(".")) return file(resolve(dirname(importer), spec))
+  const pkg = /^@packages\/([^/]+)(?:\/(.+))?$/.exec(spec)
+  if (pkg) return file(join(repo, "packages", pkg[1]!, "src", pkg[2] ?? "index"))
+  const own = /^@\/(.+)$/.exec(spec)
+  const home = /^(.*\/packages\/[^/]+)\//.exec(importer)?.[1]
+  return own && home ? file(join(home, "src", own[1]!)) : undefined
+}
+const transpiler = new Bun.Transpiler({ loader: "ts" })
+const graph = (path: string, seen: Set<string>) => {
+  if (seen.has(path)) return seen
+  seen.add(path)
+  for (const { path: spec } of transpiler.scanImports(readFileSync(path, "utf8"))) {
+    const found = target(path, spec)
+    if (found) graph(found, seen)
+  }
+  return seen
+}
+const reached = new Set<string>()
+for (const name of new Bun.Glob("*.ts").scanSync(hooks)) graph(join(hooks, name), reached)
+
 describe("READS_HEAD_FILES", () => {
-  const repo = join(import.meta.dir, "../../../..")
-  const hooks = join(repo, "scripts", "hooks")
   // a path to HEAD, a ref or the index, built or written out, since watched() sees programs and no file's read
   const STATE =
-    /join\([^()]*"(?:FETCH_HEAD|HEAD|MERGE_HEAD|ORIG_HEAD|index|packed-refs|refs)"\s*[,)]|(?:readFile\w*|Bun\.file)\([^\n]*(?:\/HEAD\b|packed-refs|\.git\/(?:index|refs))/
+    /(?:join|resolve)\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*?["'`](?:[^"'`\s]*\/)?(?:FETCH_HEAD|HEAD|MERGE_HEAD|ORIG_HEAD|index|packed-refs|refs(?:\/[^"'`\s]*)?)["'`]\s*[,)]|(?<!refs\/remotes\/)\$\{[^}]*\}\/(?:[^`\s]*\/)?(?:HEAD|packed-refs|refs\/heads[^`\s]*|\.git\/index)`|(?:readFile\w*|Bun\.file)\([^\n]*(?:\/HEAD\b|packed-refs|\.git\/(?:index|refs))/
   // each file that reads one for a verdict, with the function that does: a hook that imports it gets every state
   const READERS: Record<string, string> = { "scripts/hooks/no-main-checkout.ts": "liveCheckout" }
   // each file whose read answers alike in every state, with why
@@ -239,29 +300,6 @@ describe("READS_HEAD_FILES", () => {
     "packages/settings/src/extensions.ts":
       "the time an extension's checkout in the data folder last fetched, which is no checkout of the stand-in",
   }
-  const file = (base: string) =>
-    [base, `${base}.ts`, join(base, "index.ts")].find((c) => existsSync(c) && statSync(c).isFile())
-  const target = (importer: string, spec: string) => {
-    if (spec.startsWith(".")) return file(resolve(dirname(importer), spec))
-    const pkg = /^@packages\/([^/]+)(?:\/(.+))?$/.exec(spec)
-    if (pkg) return file(join(repo, "packages", pkg[1]!, "src", pkg[2] ?? "index"))
-    const own = /^@\/(.+)$/.exec(spec)
-    const home = /^(.*\/packages\/[^/]+)\//.exec(importer)?.[1]
-    return own && home ? file(join(home, "src", own[1]!)) : undefined
-  }
-  const transpiler = new Bun.Transpiler({ loader: "ts" })
-  const graph = (path: string, seen: Set<string>) => {
-    if (seen.has(path)) return seen
-    seen.add(path)
-    for (const { path: spec } of transpiler.scanImports(readFileSync(path, "utf8"))) {
-      const found = target(path, spec)
-      if (found) graph(found, seen)
-    }
-    return seen
-  }
-  const reached = new Set<string>()
-  for (const name of new Bun.Glob("*.ts").scanSync(hooks)) graph(join(hooks, name), reached)
-
   test("every file the hooks import that reads a HEAD, a ref or the index is placed, or is named here", () => {
     const reading = [...reached]
       .filter((path) => STATE.test(readFileSync(path, "utf8")))
@@ -285,16 +323,26 @@ describe("READS_HEAD_FILES", () => {
 })
 
 describe("the hooks' programs", () => {
-  test("no hook starts one past Bun.spawn and Bun.spawnSync as they are called, where watched() sees each", () => {
-    const repo = join(import.meta.dir, "../../../..")
-    const PAST =
-      /from "(?:node:)?child_process"|import \{[^}]*(?:\$|spawn)[^}]*\} from "bun"|\{[^}]*spawn[^}]*\} = Bun\b|= Bun\.spawn(?:Sync)?\b(?!\()|Bun\.\$/
-    const files = [
-      ...[...new Bun.Glob("*.ts").scanSync(join(repo, "scripts/hooks"))].map((file) =>
-        join(repo, "scripts/hooks", file),
-      ),
-      join(repo, "packages/safe-delete/src/live-refs.ts"),
-    ]
-    expect(files.filter((file) => PAST.test(readFileSync(file, "utf8")))).toEqual([])
+  // the files that start one through node:child_process, none of which reads a branch
+  const ALIKE = [
+    "packages/env/src/gaps.ts",
+    "packages/settings/src/keychain.ts",
+    "packages/settings/src/reviewers.ts",
+  ]
+  const PAST =
+    /from "(?:node:)?child_process"|import\(\s*["'](?:node:)?child_process|import \{[^}]*(?:\$|spawn)[^}]*\} from "bun"|\{[^}]*spawn[^}]*\} = Bun\b|[=(,:]\s*Bun\.spawn(?:Sync)?\b(?!\s*[(.'])|Bun\.\$/
+
+  test("no file the hooks import starts one past Bun.spawn and Bun.spawnSync as they are called, where watched() sees each, but for those named here", () => {
+    const past = [...reached]
+      .filter((path) => PAST.test(readFileSync(path, "utf8")))
+      .map((path) => relative(repo, path))
+    expect(past.filter((path) => !ALIKE.includes(path))).toEqual([])
+  })
+
+  test("a Worker, where watched() sees no program, is started by a guard judged in this thread alone", () => {
+    const working = [...new Bun.Glob("*.ts").scanSync(hooks)]
+      .filter((name) => readFileSync(join(hooks, name), "utf8").includes("new Worker("))
+      .map((name) => name.replace(/\.ts$/, ""))
+    expect(working.filter((name) => !IN_THREAD.includes(name))).toEqual([])
   })
 })
