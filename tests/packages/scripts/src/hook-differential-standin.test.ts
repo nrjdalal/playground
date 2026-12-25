@@ -1,0 +1,300 @@
+import { afterAll, describe, expect, test } from "bun:test"
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs"
+import { tmpdir } from "node:os"
+import { dirname, join, relative, resolve } from "node:path"
+
+import {
+  makeStandin,
+  READS_HEAD_FILES,
+  readsBranch,
+  standinCall,
+  STATES,
+  stillGone,
+  type Standin,
+  watched,
+} from "../../../../packages/scripts/src/hook-differential-standin"
+
+const DIR = realpathSync(mkdtempSync(join(tmpdir(), "hook-standin-")))
+
+afterAll(() => rmSync(DIR, { force: true, recursive: true }))
+
+const git = (cwd: string, ...args: string[]) =>
+  Bun.spawnSync(
+    ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args],
+    { cwd, stderr: "pipe", stdout: "pipe" },
+  )
+    .stdout.toString()
+    .trim()
+
+// a home, a main checkout in it with one live worktree, and a stand-in's folders, each holding scripts/ops
+const layout = () => {
+  const home = join(DIR, "h")
+  const main = join(home, "code", "app")
+  const live = join(main, ".claude", "worktrees", "live")
+  const made = join(DIR, "made")
+  const at = (name: string) => join(made, name)
+  const standin: Standin = {
+    main: at("main"),
+    root: made,
+    second: at("main/.claude/worktrees/standin-second"),
+    others: { canary: at("oc"), detached: at("od"), "own branch": at("oo") },
+    worktrees: {
+      canary: at("main/.claude/worktrees/standin-canary"),
+      detached: at("main/.claude/worktrees/standin-detached"),
+      "own branch": at("main/.claude/worktrees/standin-own"),
+    },
+  }
+  for (const folder of [
+    live,
+    standin.main,
+    standin.second,
+    ...Object.values(standin.others),
+    ...Object.values(standin.worktrees),
+  ])
+    mkdirSync(join(folder, "scripts", "ops"), { recursive: true })
+  return { gone: join(main, ".claude", "worktrees", "gone"), home, live, main, standin }
+}
+
+describe("standinCall", () => {
+  const { gone, home, live, main, standin } = layout()
+  const own = standin.worktrees["own branch"]
+  const clone = standin.others["own branch"]
+  const { second } = standin
+  const moved = (command: string, cwd = main) =>
+    standinCall({ command, cwd }, { home, main, standin, state: "own branch" })
+
+  test("a call that names no factory worktree and whose folders are all there goes to no stand-in, a made-up folder in its text that is no target included", () => {
+    expect(moved(`git -C ${main} status`)).toBeUndefined()
+    expect(moved("cat /no/such/file && ls /no/such/folder .claude/worktrees")).toBeUndefined()
+    expect(moved("cd /no/such-$n && git push")).toBeUndefined()
+    expect(moved(`ls ${main}/.claude/worktrees/PG-$n`)).toBeUndefined()
+    expect(moved("cd scripts/none && git push", join(main, "none"))).toBeUndefined()
+    expect(moved("ls .claude/worktrees/live", "/")).toBeUndefined()
+  })
+
+  test("a factory worktree, live or gone, becomes the state's worktree, and every other one the call names the second, so two worktrees stay two", () => {
+    for (const worktree of [live, gone]) {
+      expect(moved("git push", join(worktree, "scripts", "ops"))).toEqual({
+        command: "git push",
+        cwd: join(own, "scripts", "ops"),
+      })
+      expect(moved(`cat ${worktree}/a.ts && git -C "${worktree}" push`)).toEqual({
+        command: `cat ${own}/a.ts && git -C "${own}" push`,
+        cwd: standin.main,
+      })
+    }
+    expect(moved(`git -C ${gone} log && git -C ${live} push`, live)).toEqual({
+      command: `git -C ${second} log && git -C ${own} push`,
+      cwd: own,
+    })
+    expect(moved(`rm ${gone}/a ${live}/b`)?.command).toBe(`rm ${own}/a ${second}/b`)
+  })
+
+  test("a worktree named from the main checkout by a relative path, $PWD or $PLAYGROUND_REPO is one too", () => {
+    for (const spelt of ["", "./", "$PWD/", "$PLAYGROUND_REPO/", "${PLAYGROUND_REPO}/"])
+      expect(moved(`cd ${spelt}.claude/worktrees/gone && git push`)?.command).toBe(
+        `cd ${own} && git push`,
+      )
+  })
+
+  test("a standalone clone among the worktrees is no factory worktree", () => {
+    const cloned = join(main, ".claude", "worktrees", "cloned")
+    mkdirSync(join(cloned, ".git"), { recursive: true })
+    expect(moved("git push", cloned)).toBeUndefined()
+    expect(moved(`git -C ${cloned} push`)).toBeUndefined()
+    // a folder a call goes to that is missing from it stays missing, so the call is not judged
+    const call = moved(`cd ${cloned}/none && git -C /gone/repo log`)!
+    expect(stillGone(call, home)).toBe(true)
+    expect(existsSync(join(cloned, "none"))).toBe(false)
+  })
+
+  test("cd, git -C and a folder option to a gone folder take the stand-in clone, keeping the part the clone holds", () => {
+    const at = (command: string) => moved(command)?.command
+    expect(at("cd /gone/repo && git push")).toBe(`cd ${clone} && git push`)
+    expect(at("git -C '/gone/repo/scripts/ops/' log")).toBe(`git -C '${clone}/scripts/ops/' log`)
+    expect(at("pushd ~/gone && git --git-dir=/gone/repo/scripts log")).toBe(
+      `pushd ${clone} && git --git-dir=${clone}/scripts log`,
+    )
+    expect(moved("git push", "/gone/repo/scripts/ops")?.cwd).toBe(join(clone, "scripts", "ops"))
+  })
+
+  test("in a call that goes to the stand-in, and in no other, the main checkout is the stand-in's, however it is spelt", () => {
+    const rest = `${main}/a ~/code/app/b "$HOME/code/app" ${main}-other/d`
+    expect(moved(`ls ${rest}`)).toBeUndefined()
+    expect(moved(`cd ~/code/app/.claude/worktrees/gone && ls ${rest}`)).toEqual({
+      command: `cd ${own} && ls ${standin.main}/a ${standin.main}/b "${standin.main}" ${main}-other/d`,
+      cwd: standin.main,
+    })
+  })
+
+  test("a folder the call goes to that the stand-in lacks, such as node_modules, is made there, so the call is judged", () => {
+    const call = moved(`cd ${live}/.next && git push`, join(gone, "node_modules"))!
+    expect(stillGone(call, home)).toBe(false)
+    expect(existsSync(join(own, "node_modules"))).toBe(true)
+    expect(existsSync(join(second, ".next"))).toBe(true)
+    expect(existsSync(join(live, ".next"))).toBe(false)
+  })
+})
+
+describe("makeStandin", () => {
+  test("each state is a folder of its own on that HEAD, at the sha, with the source's remote-tracking refs and origin, and the source is left as it was", () => {
+    const source = join(DIR, "source")
+    mkdirSync(source)
+    git(source, "init", "-q", "-b", "main")
+    writeFileSync(join(source, "a"), "1")
+    git(source, "add", "-A")
+    git(source, "commit", "-qm", "one")
+    const sha = git(source, "rev-parse", "HEAD")
+    git(source, "update-ref", "refs/remotes/origin/canary", sha)
+    git(source, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/canary")
+    const read = () => [
+      git(source, "for-each-ref"),
+      git(source, "worktree", "list"),
+      git(source, "config", "--list", "--local"),
+    ]
+    const before = read()
+    const dir = join(DIR, "scratch")
+    mkdirSync(dir)
+    const url = "git@example.com:o/r.git"
+    const standin = makeStandin({ dir, sha, source, url })
+    const heads = { canary: "canary", detached: "HEAD", "own branch": "standin-own" }
+    for (const state of STATES)
+      for (const at of [standin.worktrees[state], standin.others[state]]) {
+        expect([
+          git(at, "rev-parse", "--abbrev-ref", "HEAD"),
+          git(at, "rev-parse", "HEAD"),
+          git(at, "rev-parse", "origin/canary"),
+          git(at, "symbolic-ref", "refs/remotes/origin/HEAD"),
+          git(at, "remote", "get-url", "origin"),
+          git(at, "status", "--porcelain"),
+          readFileSync(join(at, "a"), "utf8"),
+        ]).toEqual([heads[state], sha, sha, "refs/remotes/origin/canary", url, "", "1"])
+      }
+    expect(git(standin.second, "rev-parse", "--abbrev-ref", "HEAD")).toBe("HEAD")
+    expect(git(standin.second, "rev-parse", "HEAD")).toBe(sha)
+    expect(standin.root).toBe(dir)
+    for (const state of STATES)
+      expect(dirname(git(standin.worktrees[state], "rev-parse", "--git-common-dir"))).toBe(
+        standin.main,
+      )
+    expect(git(standin.main, "rev-parse", "--abbrev-ref", "HEAD")).toBe("main")
+    expect(git(standin.main, "status", "--porcelain", "--ignored=no")).toBe("?? .claude/")
+    expect(read()).toEqual(before)
+  })
+})
+
+describe("watched", () => {
+  test("git's reads of config, remotes and folders answer alike in every state, and every other program may not", () => {
+    for (const argv of [
+      "git config --get remote.origin.url",
+      "git -C /r ls-remote --heads -- origin",
+      "git -c core.quotepath=false remote get-url origin",
+      "/usr/bin/git version",
+      "git --list-cmds=builtins",
+      "git -C /r rev-parse --path-format=absolute --git-common-dir",
+    ])
+      expect([argv, readsBranch(argv.split(" "))]).toEqual([argv, false])
+    for (const argv of [
+      "git rev-parse --abbrev-ref HEAD",
+      "git -C /r symbolic-ref -q --short HEAD",
+      "git branch --show-current",
+      "git -C /r log -1",
+      "git diff --cached",
+      "gh pr view",
+      "bun x.ts",
+    ])
+      expect([argv, readsBranch(argv.split(" "))]).toEqual([argv, true])
+  })
+
+  test("says whether what ran may read the branch, through spawn and spawnSync, and puts both back", async () => {
+    const { spawn, spawnSync } = Bun
+    const quiet = await watched(async () => Bun.spawnSync(["git", "version"]).exitCode)
+    expect(quiet).toEqual({ read: false, value: 0 })
+    expect((await watched(() => Bun.spawn(["true"]).exited)).read).toBe(true)
+    expect((await watched(async () => Bun.spawnSync({ cmd: ["true"] }))).read).toBe(true)
+    await expect(watched(() => Promise.reject(new Error("made up")))).rejects.toThrow("made up")
+    expect([Bun.spawn, Bun.spawnSync]).toEqual([spawn, spawnSync])
+  })
+})
+
+describe("READS_HEAD_FILES", () => {
+  const repo = join(import.meta.dir, "../../../..")
+  const hooks = join(repo, "scripts", "hooks")
+  // a path to HEAD, a ref or the index, built or written out, since watched() sees programs and no file's read
+  const STATE =
+    /join\([^()]*"(?:FETCH_HEAD|HEAD|MERGE_HEAD|ORIG_HEAD|index|packed-refs|refs)"\s*[,)]|(?:readFile\w*|Bun\.file)\([^\n]*(?:\/HEAD\b|packed-refs|\.git\/(?:index|refs))/
+  // each file that reads one for a verdict, with the function that does: a hook that imports it gets every state
+  const READERS: Record<string, string> = { "scripts/hooks/no-main-checkout.ts": "liveCheckout" }
+  // each file whose read answers alike in every state, with why
+  const ALIKE: Record<string, string> = {
+    "packages/settings/src/extensions.ts":
+      "the time an extension's checkout in the data folder last fetched, which is no checkout of the stand-in",
+  }
+  const file = (base: string) =>
+    [base, `${base}.ts`, join(base, "index.ts")].find((c) => existsSync(c) && statSync(c).isFile())
+  const target = (importer: string, spec: string) => {
+    if (spec.startsWith(".")) return file(resolve(dirname(importer), spec))
+    const pkg = /^@packages\/([^/]+)(?:\/(.+))?$/.exec(spec)
+    if (pkg) return file(join(repo, "packages", pkg[1]!, "src", pkg[2] ?? "index"))
+    const own = /^@\/(.+)$/.exec(spec)
+    const home = /^(.*\/packages\/[^/]+)\//.exec(importer)?.[1]
+    return own && home ? file(join(home, "src", own[1]!)) : undefined
+  }
+  const transpiler = new Bun.Transpiler({ loader: "ts" })
+  const graph = (path: string, seen: Set<string>) => {
+    if (seen.has(path)) return seen
+    seen.add(path)
+    for (const { path: spec } of transpiler.scanImports(readFileSync(path, "utf8"))) {
+      const found = target(path, spec)
+      if (found) graph(found, seen)
+    }
+    return seen
+  }
+  const reached = new Set<string>()
+  for (const name of new Bun.Glob("*.ts").scanSync(hooks)) graph(join(hooks, name), reached)
+
+  test("every file the hooks import that reads a HEAD, a ref or the index is placed, or is named here", () => {
+    const reading = [...reached]
+      .filter((path) => STATE.test(readFileSync(path, "utf8")))
+      .map((path) => relative(repo, path))
+    expect(reading.toSorted()).toEqual(Object.keys({ ...ALIKE, ...READERS }).toSorted())
+  })
+
+  test("every hook that imports such a reader, its own file's too, gets every state, and guards, which runs them all", () => {
+    const using = Object.entries(READERS).flatMap(([at, reader]) => {
+      const own = at.split("/").at(-1)!.replace(/\.ts$/, "")
+      const imported = new RegExp(`import \\{[^}]*\\b${reader}\\b[^}]*\\} from "\\./${own}"`)
+      return [
+        own,
+        ...[...new Bun.Glob("*.ts").scanSync(hooks)]
+          .filter((name) => imported.test(readFileSync(join(hooks, name), "utf8")))
+          .map((name) => name.replace(/\.ts$/, "")),
+      ]
+    })
+    expect(READS_HEAD_FILES.toSorted()).toEqual([...new Set(["guards", ...using])].toSorted())
+  })
+})
+
+describe("the hooks' programs", () => {
+  test("no hook starts one past Bun.spawn and Bun.spawnSync as they are called, where watched() sees each", () => {
+    const repo = join(import.meta.dir, "../../../..")
+    const PAST =
+      /from "(?:node:)?child_process"|import \{[^}]*(?:\$|spawn)[^}]*\} from "bun"|\{[^}]*spawn[^}]*\} = Bun\b|= Bun\.spawn(?:Sync)?\b(?!\()|Bun\.\$/
+    const files = [
+      ...[...new Bun.Glob("*.ts").scanSync(join(repo, "scripts/hooks"))].map((file) =>
+        join(repo, "scripts/hooks", file),
+      ),
+      join(repo, "packages/safe-delete/src/live-refs.ts"),
+    ]
+    expect(files.filter((file) => PAST.test(readFileSync(file, "utf8")))).toEqual([])
+  })
+})
