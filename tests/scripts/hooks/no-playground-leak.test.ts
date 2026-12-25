@@ -705,36 +705,128 @@ describe("our skills' names are terms too, read from each scope's skill folders"
     expect(await check(both, environment, undefined, lists)).toContain("globex/app")
   })
 
-  test("an org's own names are refused on one write that reaches another guarded org too, whichever comes first", async () => {
+  test("an org's own names pass where the one guarded org a write reaches is linked, and every other write counts as going to every guarded org, on each path", async () => {
     const environment = await store(
-      "by-remotes",
+      "by-places",
       { "acme-ext": ["acme-blue"], "other-ext": ["globex"] },
       ["acme-ext/skills/release-train"],
     )
-    const run = (cwd: string, command: string) =>
-      check(
-        JSON.stringify({ cwd, tool_input: { command }, tool_name: "Bash" }),
-        environment,
-        undefined,
-        lists,
-      )
-    const commit = (cwd: string) => run(cwd, 'git commit -m "the release-train run"')
-    const [blue, globex] = ["acme-blue", "globex"].map((org) => `https://github.com/${org}/app.git`)
-    for (const [name, first, second] of [
-      ["blue-first", blue!, globex!],
-      ["globex-first", globex!, blue!],
-    ]) {
-      const cwd = await checkout(name!, first!, "Fix")
-      git(cwd, "remote", "add", "other", second!)
-      expect(await commit(cwd)).toContain('"release-train"')
-      git(cwd, "remote", "set-url", first === globex ? "origin" : "other", blue!)
-      expect(await commit(cwd)).toBeUndefined()
+    const run = (cwd: string, tool_name: string, tool_input: object) =>
+      check(JSON.stringify({ cwd, tool_input, tool_name }), environment, undefined, lists)
+    const bash = (command: string, cwd = scratch) => run(cwd, "Bash", { command })
+    const https = (org: string, repo = "app") => `https://github.com/${org}/${repo}.git`
+    let made = 0
+    const clone = async (remotes: string[]) => {
+      const cwd = await checkout(`places-${made++}`, remotes[0]!, "the release-train run", "fix")
+      remotes.slice(1).forEach((url, at) => git(cwd, "remote", "add", `r${at}`, url))
+      return cwd
     }
-    // a repository the hook cannot read, beside the org's own, may be any guarded org's
-    const post = 'gh pr comment https://github.com/acme-blue/app/pull/1 -b "the release-train run"'
-    expect(await run(scratch, post)).toBeUndefined()
-    expect(await run(scratch, `${post} -R "$OTHER"`)).toContain('"release-train"')
-  })
+    const words = "the release-train run"
+    const fromCheckout = {
+      commit: async (remotes: string[]) => bash(`git commit -m "${words}"`, await clone(remotes)),
+      "bare push": async (remotes: string[]) => bash("git push", await clone(remotes)),
+      "pr create": async (remotes: string[]) =>
+        bash(`gh pr create -R acme-blue/app --title Fix --body "${words}"`, await clone(remotes)),
+      "comment in the checkout": async (remotes: string[]) =>
+        bash(`gh pr comment 1 -b "${words}"`, await clone(remotes)),
+    }
+    const oneLinked = [
+      [https("acme-blue")],
+      [https("acme-blue"), https("sam")],
+      [https("acme-blue"), "git@github.com:acme-blue/app.git"],
+      [https("acme-blue"), https("Acme-Blue", "docs")],
+    ]
+    const beside = [https("globex"), "/srv/mirror.git"]
+    for (const [name, write] of Object.entries(fromCheckout)) {
+      for (const remotes of oneLinked)
+        expect([name, await write(remotes)]).toEqual([name, undefined])
+      // gh posts to a GitHub remote alone, so a local path beside one is no place for its comment
+      for (const other of name === "comment in the checkout" ? [beside[0]!] : beside)
+        for (const remotes of [
+          [https("acme-blue"), other],
+          [other, https("acme-blue")],
+        ])
+          expect([name, remotes, await write(remotes)]).toEqual([
+            name,
+            remotes,
+            expect.stringContaining('"release-train"'),
+          ])
+    }
+
+    // a push goes to the remote it names alone, and gh pr create pushes unless --head names the branch
+    const besideOther = await clone([https("acme-blue"), https("globex")])
+    const create = `gh pr create -R acme-blue/app --title Fix --body "${words}"`
+    for (const command of [
+      "git push origin HEAD",
+      "git push --repo origin",
+      `${create} --head fix`,
+    ])
+      expect([command, await bash(command, besideOther)]).toEqual([command, undefined])
+    for (const [command, cwd] of [
+      [create, scratch],
+      ...['""', '" "', '"$BRANCH"', "'fix*'"].map((head) => [
+        `${create} --head ${head}`,
+        besideOther,
+      ]),
+    ])
+      expect([command, await bash(command!, cwd)]).toEqual([
+        command,
+        expect.stringContaining('"release-train"'),
+      ])
+
+    const comment = (org: string) => `https://api.github.com/repos/${org}/app/issues/1/comments`
+    const curl = (...urls: string[]) => bash(`curl -d "${words}" ${urls.join(" ")}`)
+    for (const urls of [
+      [comment("acme-blue")],
+      [comment("acme-blue"), comment("sam")],
+      [comment("acme-blue"), comment("acme-blue")],
+    ])
+      expect(await curl(...urls)).toBeUndefined()
+    for (const other of [
+      comment("globex"),
+      "https://api.linear.app/graphql",
+      "https://example.com/in",
+      '"$OTHER"',
+    ])
+      for (const urls of [
+        [comment("acme-blue"), other],
+        [other, comment("acme-blue")],
+      ])
+        expect([urls, await curl(...urls)]).toEqual([
+          urls,
+          expect.stringContaining('"release-train"'),
+        ])
+    const post = `gh pr comment https://github.com/acme-blue/app/pull/1 -b "${words}"`
+    expect(await bash(post)).toBeUndefined()
+    expect(await bash(`${post} -R acme-blue/app`)).toBeUndefined()
+    for (const other of ["globex/app", '"$OTHER"'])
+      expect(await bash(`${post} -R ${other}`)).toContain('"release-train"')
+
+    const api = (org: string) =>
+      bash(`gh api repos/${org}/app/issues/1/comments -f body="${words}"`)
+    const mcp = (owner: string) =>
+      run(scratch, "mcp__github__add_issue_comment", { body: words, owner, repo: "app" })
+    for (const write of [api, mcp]) {
+      expect(await write("acme-blue")).toBeUndefined()
+      expect(await write("globex")).toContain('"release-train"')
+    }
+    expect(await run(scratch, "mcp__linear__save_comment", { body: words })).toContain(
+      '"release-train"',
+    )
+
+    // with one org guarded, or an extension linked to each guarded org, a write that counts as going to all of them is still the org's own
+    const linear = JSON.stringify({
+      tool_input: { body: words },
+      tool_name: "mcp__linear__save_comment",
+    })
+    for (const [name, linked] of [
+      ["one-guarded", ["acme-blue"]],
+      ["all-linked", ["acme-blue", "globex"]],
+    ] as const) {
+      const only = await store(name, { "acme-ext": [...linked] }, ["acme-ext/skills/release-train"])
+      expect(await check(linear, only, undefined, lists)).toBeUndefined()
+    }
+  }, 30_000)
 
   test("a bundled extension and an installed one of the same name both have their names refused", async () => {
     const checkout = await made("same-scope", [

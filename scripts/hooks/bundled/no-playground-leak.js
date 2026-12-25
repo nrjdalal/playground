@@ -13266,8 +13266,8 @@ var MAYBE = /curl|gh|git/i;
 var MAYBE_ANY = /alias|curl|gh|git|repo|send-pack|subtree/i;
 var WRITE_CALL = /\b(?:curl|gh|git)\b|github|linear|slack/i;
 var leakPolicy = (orgs, term = () => /(?!)/) => ({
-  find: (text, owners) => {
-    const found = term(owners).exec(visible(text))?.[0];
+  find: (text, owner) => {
+    const found = term(owner).exec(visible(text))?.[0];
     return found ? { detail: `"${found}", a factory term`, fix: REPHRASE } : undefined;
   },
   git: true,
@@ -13301,7 +13301,8 @@ async function judge2(what, target, texts, env, extras = []) {
     return refuseAny(what, target);
   const resolved = await Promise.all(texts.map((t) => resolveText(t, env)));
   const seen = (await Promise.all(extras.map((t) => resolveText(t, env)))).filter((t) => !t.unknown);
-  const hits = [...resolved, ...seen].map((t) => state().policy.find(t.value, target.owners));
+  const org = soleOrg(target.places);
+  const hits = [...resolved, ...seen].map((t) => state().policy.find(t.value, org));
   const at = hits.findIndex(Boolean);
   const hit = hits[at];
   const where = texts[at]?.where;
@@ -13324,16 +13325,28 @@ async function judge2(what, target, texts, env, extras = []) {
 function decide(candidates) {
   const ours = candidates.filter((c) => c !== undefined && state().policy.guarded(c));
   if (ours[0])
-    return {
-      label: `${ours[0].owner}/${ours[0].repo}`,
-      owners: candidates.every(Boolean) ? ours.map((c) => c.owner) : undefined,
-      where: "guarded"
-    };
+    return { label: `${ours[0].owner}/${ours[0].repo}`, places: candidates, where: "guarded" };
   if (candidates.length === 0 || candidates.some((c) => !c)) {
     return { label: "a repository the hook cannot resolve", where: "unknown" };
   }
-  return { label: "", where: "other" };
+  return { label: "", places: candidates, where: "other" };
 }
+function soleOrg(places = []) {
+  const known = places.flatMap((place) => place ?? []);
+  if (known.length < places.length)
+    return;
+  const guarded = known.filter((place) => state().policy.guarded(place));
+  const orgs = new Set(guarded.map((place) => place.owner.toLowerCase()));
+  if (orgs.size === 1)
+    return [...orgs][0];
+}
+var elsewhere = (path) => /%2e|(?:^|\/)\.\.?(?:[/?#]|$)/i.test(path);
+function settled(target, path) {
+  if (!state().policy.hosts || target.where !== "other" || !elsewhere(path))
+    return target;
+  return { byText: true, label: "a URL the hook cannot place", where: "unknown" };
+}
+var reaching = (target, remote, dir) => target.where === "guarded" ? { ...target, places: pushTarget(remote, dir).places } : target;
 var XARGS_INPUT = { quoted: false, unknown: "xargs's input", value: UNKNOWN };
 var leak = async (cmd, parsed, env) => {
   const { first, name, xargs } = parsed;
@@ -13471,9 +13484,18 @@ async function gh(args, cmd, env, local, xargs) {
     if (refused)
       return refused;
   }
-  const target = decide(named.length > 0 ? named : fallback);
-  if (key === "pr create" && target.where !== "other")
+  let target = decide(named.length > 0 ? named : fallback);
+  if (key === "pr create" && target.where !== "other") {
     texts.push(...prCreate2(rest, flags, env));
+    if (mayPush(flags))
+      target = {
+        ...target,
+        places: [
+          ...target.places ?? [undefined],
+          ...pushTarget(undefined, env.cwd).places ?? [undefined]
+        ]
+      };
+  }
   return judge2(`gh ${key}`, target, texts.map((t) => viaXargs(t, xargs)), env, positionals);
 }
 function destination(what, owner, name, fix) {
@@ -13526,11 +13548,14 @@ function unplaced(what, source, env) {
     return refuse4(what, decide([]), "an earlier command in the call changes the git or gh state it is placed by", PLACE_FIX);
   return refuse4(what, decide([]), lost ? "the hook cannot tell which repository it writes to, since it names none and runs in a directory the hook lost (after a cd, popd or env -C it cannot follow)" : "the hook cannot tell which repository it writes to, since it names it through a value the hook cannot read", `Name the repository by its literal value (--repo <owner>/<name>, or repos/<owner>/<name>/... for gh api), or cd to a literal path, in a call of its own. ${NOT_RUN}`);
 }
+function mayPush(flags) {
+  const head = flags.findLast((f) => f.name === "-H" || f.name === "--head")?.value;
+  return !head || unreadable(head) || !head.value.trim() || /[$`*?[\]'"]/.test(head.value);
+}
 function prCreate2(rest, flags, env) {
   const values = rest.map((w) => w.value);
   const texts = [];
-  const head = flags.findLast((f) => f.name === "-H" || f.name === "--head")?.value;
-  if (!head || unreadable(head) || !head.value.trim() || /[$`*?[\]'"]/.test(head.value)) {
+  if (mayPush(flags)) {
     const read = env.cwd ? readHeld(env.cwd, pushRemote(env.cwd)) : undefined;
     texts.push(...commitTexts(env.cwd, ["HEAD", "--not", ...read?.held ?? []], "the commits it may push", ", which it may push", read?.unread), withPlace(branch(env.cwd), "the branch it opens from"));
   }
@@ -13606,8 +13631,10 @@ async function api2(args, cmd, env, local, xargs) {
   else if (marked(value))
     return judge2(what, decide([undefined]), texts, env, extras);
   else
-    return;
-  return unplaced(what, candidates, env) ?? judge2(what, decide(candidates), texts, env, extras);
+    return judge2(what, settled({ label: "", where: "other" }, value), texts, env, extras);
+  const target = settled(decide(candidates), value);
+  const reached = elsewhere(endpoint.value) ? { ...target, places: [undefined] } : target;
+  return unplaced(what, candidates, env) ?? judge2(what, reached, texts, env, extras);
 }
 async function apiDestination(what, request, path, env) {
   const { fields, inputs, method } = request;
@@ -13683,8 +13710,8 @@ async function curl(args, cmd, env, xargs) {
   const { flags, positionals } = parseFlags(args, CURL_TAKES);
   const urls = curlUrls(flags, positionals);
   const globs = state().policy.anyWrite === true && !flags.some((f) => f.name === "-g" || f.name === "--globoff");
+  const redirect = args.some((a, i) => /^--(?:connect-to|request-target|resolve)(?:=|$)/.test(a.value) || (a.value === "-H" || a.value === "--header") && /^\s*host\s*:/i.test(args[i + 1]?.value ?? "") || /^(?:-H|--header=)\s*host\s*:/i.test(a.value));
   if (state().policy.anyWrite) {
-    const redirect = args.some((a, i) => /^--(?:connect-to|request-target|resolve)(?:=|$)/.test(a.value) || (a.value === "-H" || a.value === "--header") && /^\s*host\s*:/i.test(args[i + 1]?.value ?? "") || /^(?:-H|--header=)\s*host\s*:/i.test(a.value));
     if (redirect && args.some((a) => /github/i.test(a.value)))
       return judge2("curl", { label: "a host the call redirects to", where: "unknown" }, [], env);
   }
@@ -13707,7 +13734,8 @@ async function curl(args, cmd, env, xargs) {
         where: "unknown"
       };
     const repo = /api\.github\.com\/repos\/([^/\s]+)\/([^/\s?#]+)/i.exec(value);
-    return repo ? decide([{ owner: repo[1], repo: repo[2] }]) : { label: "", where: "other" };
+    const named = repo ? decide([{ owner: repo[1], repo: repo[2] }]) : { label: "", where: "other" };
+    return settled(named, value);
   });
   const target = targets.find((t) => t.where === "guarded") ?? targets.find((t) => t.where === "unknown");
   if (!target)
@@ -13729,7 +13757,11 @@ async function curl(args, cmd, env, xargs) {
   }
   if (xargs && !xargs.replace)
     data.push(unknown2("the arguments xargs appends"));
-  return judge2("curl", target, data.map((t) => viaXargs(t, xargs)), env, urls);
+  const literal = flags.some((f) => f.name === "-g" || f.name === "--globoff");
+  const places = targets.flatMap((t, i) => !literal && /[[{]/.test(urls[i].value) || elsewhere(urls[i].value) ? [undefined] : t.places ?? [undefined]);
+  if (redirect || flags.some((f) => f.name === "-K" || f.name === "--config"))
+    places.push(undefined);
+  return judge2("curl", { ...target, places }, data.map((t) => viaXargs(t, xargs)), env, urls);
 }
 function curlWrites(flags) {
   const method = flags.find((f) => f.name === "-X" || f.name === "--request")?.value;
@@ -13928,7 +13960,8 @@ async function git2(args, cmd, env, local = new Map, depth = 0) {
     } else
       extras.push(value);
   }
-  return judge2("git commit", decide(dir ? checkout : [undefined]), texts, env, extras);
+  const target = reaching(decide(dir ? checkout : [undefined]), undefined, dir);
+  return judge2("git commit", target, texts, env, extras);
 }
 function builtin2(sub) {
   builtins2 ??= new Set(Bun.spawnSync(["git", "--list-cmds=builtins"], { stderr: "ignore" }).stdout.toString().split(`
@@ -14115,6 +14148,7 @@ async function push(rest, env, checkout, takes = PUSH_TAKES2, plain = false) {
   }
   if (target.where === "other")
     return;
+  target = reaching(target, remote ?? flags.findLast((f) => f.name === "--repo")?.value, env.cwd);
   const texts = flags.flatMap((f) => f.value && (f.name === "-o" || f.name === "--push-option") ? [withPlace(f.value, "a push option")] : []);
   const sources = [];
   if (names.has("--all") || names.has("--branches") || names.has("--mirror")) {
@@ -14231,11 +14265,12 @@ function mcp(tool, input) {
     const repo = { owner, repo: typeof input.repo === "string" ? input.repo : "*" };
     if (!state().policy.guarded(repo))
       return;
-    target = { label: `${repo.owner}/${repo.repo}`, owners: [repo.owner], where: "guarded" };
+    target = { label: `${repo.owner}/${repo.repo}`, places: [repo], where: "guarded" };
     if (state().policy.anyWrite)
       return CONVERSATION_TOOL.test(name) ? undefined : refuseAny(what, target, "");
   }
-  const hit = strings(input).map((text) => state().policy.find(text, target.owners)).find(Boolean);
+  const org = soleOrg(target.places);
+  const hit = strings(input).map((text) => state().policy.find(text, org)).find(Boolean);
   if (hit)
     return refuse4(what, target, `its text holds ${hit.detail}`, hit.fix);
 }
@@ -14266,7 +14301,8 @@ var unnamedPolicy = (orgs, fix) => ({
 });
 function termsFor(environment, skills, links, orgs) {
   const built = new Map;
-  return (reach = orgs) => {
+  return (owner) => {
+    const reach = owner ? [owner] : orgs;
     const own = (linked = []) => reach.length > 0 && reach.every((org) => linked.includes(org.toLowerCase()));
     const names = [...skills.extensions].filter(([scope]) => !own(links[scope]));
     const key = names.map(([scope]) => scope).join();
