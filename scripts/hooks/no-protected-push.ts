@@ -2,6 +2,7 @@
 import "../../packages/env/src/aliases"
 import { dispatcherOf } from "../../packages/config/src/kinds"
 import { dataDir } from "../../packages/env/src/data-dir"
+import { git as startGit } from "../../packages/safe-delete/src/git"
 import { factoryRepo } from "../../packages/scripts/src/playground/setting"
 import { liveNames, queueLine, rosterAgents } from "../../packages/scripts/src/stuck-alert"
 import { readPolicyOrDefaults } from "../../packages/settings/src/rendered"
@@ -114,18 +115,18 @@ const GUARD_FIX =
   "main's and canary's names, their protection and the repository's rulesets are the owner's to change: send the change up the chain for an Inbox decision."
 
 const git = (dir: string, args: string[]): string | undefined => {
-  const out = Bun.spawnSync(["git", "-C", dir, ...args], {
+  const out = startGit(["-C", dir, ...args], {
     env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
     stderr: "ignore",
   })
-  return out.exitCode === 0 ? out.stdout.toString() : undefined
+  return out.exitCode === 0 ? out.stdout : undefined
 }
 const lines = (text: string | undefined) => (text ?? "").split("\n").filter(Boolean)
 
 let builtins: Set<string> | undefined
 const builtin = (sub: string): boolean =>
   (builtins ??= new Set(
-    lines(Bun.spawnSync(["git", "--list-cmds=builtins"], { stderr: "ignore" }).stdout.toString()),
+    lines(startGit(["--list-cmds=builtins"], { stderr: "ignore" }).stdout),
   )).has(sub)
 
 // A branch a refspec's destination names, lowercase: a name under refs/heads/ or bare, undefined for any other ref.

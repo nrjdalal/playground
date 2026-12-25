@@ -4,7 +4,7 @@ import type { Context } from "./ops-tick/tick"
 export type GuardAnswer = { answer: "passes" } | { answer: "refused" | "slow"; words: string }
 
 // The words a guard that ran out of time refuses with, which tell a busy machine from a fault
-const SLOW = /did not (answer|arrive) by its deadline|(past|inside) the hook's time/
+export const SLOW = /did not (answer|arrive) by its deadline|(past|inside) the hook's time/
 // The runner's 15 s in a real session, so an answer past it is slow, as no session would wait for it
 const TIMEOUT_MS = 15_000
 // what a run stopped at its timeout exits with

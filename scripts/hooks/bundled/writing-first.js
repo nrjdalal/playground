@@ -124,8 +124,16 @@ function roleOfName(name) {
 var SEATLESS = new Set(["ended", "parked"]);
 
 // packages/safe-delete/src/live-refs.ts
+import { AsyncLocalStorage as AsyncLocalStorage2 } from "async_hooks";
+
+// packages/safe-delete/src/git.ts
 import { AsyncLocalStorage } from "async_hooks";
-var budget = new AsyncLocalStorage;
+var MAX_STARTS = 1060;
+var counting = new AsyncLocalStorage;
+var TOO_MANY = `more than ${MAX_STARTS} starts of git`;
+
+// packages/safe-delete/src/live-refs.ts
+var budget = new AsyncLocalStorage2;
 var UNREAD_READ = "The guard could not read the remote's branches, so it cannot tell which commits the push adds.";
 var UNREAD_REMOTE = `${UNREAD_READ} Run the same push again, and if it is refused again, report to your lead.`;
 
@@ -4980,7 +4988,7 @@ var liveSettings = defineSettings({
 });
 
 // scripts/hooks/shell.ts
-import { AsyncLocalStorage as AsyncLocalStorage2 } from "async_hooks";
+import { AsyncLocalStorage as AsyncLocalStorage3 } from "async_hooks";
 import { lstatSync, readdirSync, readFileSync as readFileSync2, realpathSync, statSync } from "fs";
 import { homedir as homedir3 } from "os";
 import { basename, dirname, isAbsolute as isAbsolute3, resolve as resolve3 } from "path";
@@ -4992,7 +5000,7 @@ var LARGE = "a text too large to read";
 var DEEP = "scripts nested too deep";
 var PAST = "past the hook's time";
 var SCRIPT_LARGE = "a script too large to read";
-var deadlines = new AsyncLocalStorage2;
+var deadlines = new AsyncLocalStorage3;
 async function withDeadline(budget, body) {
   return await deadlines.run(performance.now() + budget, body);
 }
@@ -5001,7 +5009,7 @@ function pastDeadline() {
   if (deadline !== undefined && performance.now() > deadline)
     throw new RangeError(PAST);
 }
-var readingOf = new AsyncLocalStorage2;
+var readingOf = new AsyncLocalStorage3;
 var OWN_WORDS = [
   SCRIPT_LARGE,
   LARGE,

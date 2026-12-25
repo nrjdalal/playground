@@ -5,6 +5,7 @@ import { readFileSync, statSync } from "node:fs"
 import { basename, join } from "node:path"
 
 import { dataDir, dataDirOf } from "../../packages/env/src/data-dir"
+import { git as startGit } from "../../packages/safe-delete/src/git"
 import {
   liveDefault,
   pushRemote,
@@ -1204,11 +1205,11 @@ function commitTexts(
 // The text of a git read in a checkout, or an unknown naming what it stood for when the read fails.
 function gitText(dir: string | undefined, args: string[], what: string): Text {
   if (!dir) return unknown(`${what}, in a checkout the hook cannot resolve`)
-  const proc = Bun.spawnSync(["git", "-C", dir, ...args], {
+  const proc = startGit(["-C", dir, ...args], {
     env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
     stderr: "ignore",
   })
-  return proc.exitCode === 0 ? { value: proc.stdout.toString() } : unknown(what)
+  return proc.exitCode === 0 ? { value: proc.stdout } : unknown(what)
 }
 
 async function git(
@@ -1362,10 +1363,7 @@ async function git(
 // Whether git runs a word as its own command, which no alias can replace.
 function builtin(sub: string): boolean {
   builtins ??= new Set(
-    Bun.spawnSync(["git", "--list-cmds=builtins"], { stderr: "ignore" })
-      .stdout.toString()
-      .split("\n")
-      .filter(Boolean),
+    startGit(["--list-cmds=builtins"], { stderr: "ignore" }).stdout.split("\n").filter(Boolean),
   )
   return builtins.has(sub)
 }

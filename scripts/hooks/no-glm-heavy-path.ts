@@ -12,6 +12,7 @@ import { loadavg } from "node:os"
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path"
 
 import { dataDir } from "../../packages/env/src/data-dir"
+import { git } from "../../packages/safe-delete/src/git"
 import {
   pushRemote,
   readHeld,
@@ -199,15 +200,12 @@ function installOrClone(name: string, args: Word[]): string | undefined {
 
 // What a git read lists, one a line (NUL-separated for paths), or null when the read fails.
 function names(dir: string, args: string[], separator = "\n"): string[] | null {
-  const proc = Bun.spawnSync(["git", "-C", dir, ...args], {
+  const proc = git(["-C", dir, ...args], {
     env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
     stderr: "ignore",
   })
   if (proc.exitCode !== 0) return null
-  return proc.stdout
-    .toString()
-    .split(separator)
-    .filter((line) => line !== "")
+  return proc.stdout.split(separator).filter((line) => line !== "")
 }
 
 // The paths a git read lists, read with -z, since a line lists a path holding a non-ASCII byte, a tab, " or \ quoted and escaped.
@@ -223,12 +221,12 @@ function changedBy(dir: string, ours: string, theirs: string): string[] | null {
 
 // The tree git's own merge of two commits makes, conflicts left as markers, or null when it cannot merge them.
 function mergedTree(dir: string, ours: string, theirs: string): string | null {
-  const proc = Bun.spawnSync(["git", "-C", dir, "merge-tree", "--write-tree", ours, theirs], {
+  const proc = git(["-C", dir, "merge-tree", "--write-tree", ours, theirs], {
     env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
     stderr: "ignore",
   })
   if (proc.exitCode !== 0 && proc.exitCode !== 1) return null
-  return proc.stdout.toString().split("\n")[0] || null
+  return proc.stdout.split("\n")[0] || null
 }
 
 // Keeps only the files whose result differs from git's own merge of two sides, since a file git merged by itself holds no change of this session's; keeps them all when that merge cannot be read.
@@ -363,7 +361,7 @@ function rebased(
   const remote = named ?? pushRemote(dir, branch)
   const old = names(dir, ["rev-parse", "-q", "--verify", `refs/remotes/${remote}/${branch}`])?.[0]
   if (!old) return
-  const ancestor = Bun.spawnSync(["git", "-C", dir, "merge-base", "--is-ancestor", old, source], {
+  const ancestor = git(["-C", dir, "merge-base", "--is-ancestor", old, source], {
     env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
     stderr: "ignore",
   })

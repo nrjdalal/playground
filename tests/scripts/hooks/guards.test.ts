@@ -11,7 +11,17 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import {
+  clock,
+  git,
+  gitCount,
+  MAX_STARTS,
+  noStarts,
+  TOO_LONG,
+  withGitCount,
+} from "../../../packages/safe-delete/src/git"
 import { liveDefault } from "../../../packages/safe-delete/src/live-refs"
+import { SLOW } from "../../../packages/scripts/src/guard-ask"
 import { GUARD_HOOKS } from "../../../packages/settings/src/guard-keys"
 import { check, type Guard, GUARDS, UNREAD_LOG_MAX } from "../../../scripts/hooks/guards"
 import { guarded } from "../../../scripts/hooks/no-extensions-write"
@@ -21,8 +31,10 @@ import {
   lex,
   noteUnread,
   pastDeadline,
+  type Reading,
   run,
   withDeadline,
+  withReading,
 } from "../../../scripts/hooks/shell"
 import { scratchEnv } from "../../scratch-env"
 import { storeWith } from "./render-set"
@@ -91,6 +103,9 @@ const input = (command: string, extra: Record<string, unknown> = {}) =>
     tool_name: "Bash",
     ...extra,
   })
+
+const UNREAD =
+  "guards hook: the guards could not read this line, so the call is refused. Run its parts as separate calls, or name fewer folders."
 
 const fake = (name: string, factory: boolean, run: Guard["run"]): Guard => ({ factory, name, run })
 
@@ -358,8 +373,6 @@ describe("guards runs no-outside-pr-code", () => {
 })
 
 describe("a call the reader cannot finish", () => {
-  const UNREAD =
-    "guards hook: the guards could not read this line, so the call is refused. Run its parts as separate calls."
   const worker = { ...process.env, PLAYGROUND_ROLE: "worker" }
   const glm = { ...worker, ANTHROPIC_BASE_URL: "https://api.z.ai/api/anthropic" }
   const scratch = mkdtempSync(join(tmpdir(), "guards-unread-"))
@@ -811,6 +824,154 @@ describe("each guard keeps its own per-call state in one process", () => {
     expect(await check(at("true"), env, [short(), long()])).toBe("short past")
     expect(await check(at("true"), env, [long(), short()])).toBe("short past")
     expect(() => pastDeadline()).not.toThrow()
+  })
+})
+
+describe("a call's starts of git", () => {
+  const scratch = mkdtempSync(join(tmpdir(), "guards-git-"))
+  const data = storeWith(
+    join(scratch, "data"),
+    {},
+    { "ext.links": { "made-up-org": ["acme-blue"] } },
+  )
+  const worker = { ...process.env, PLAYGROUND_DATA_DIR: data, PLAYGROUND_ROLE: "worker" }
+  const glm = { ...worker, ANTHROPIC_BASE_URL: "https://api.z.ai/api/anthropic" }
+  const real = (name: string) => GUARDS.filter((guard) => guard.name === name)
+
+  // check() on a call that made `made` starts already, with the starts it ends on
+  const after = async (
+    made: number,
+    raw: string,
+    environment: NodeJS.ProcessEnv,
+    guards: Guard[],
+  ) => {
+    const starts = noStarts()
+    starts[0] = made
+    const outer = { note: () => {}, starts, until: 0 }
+    const reason = await withGitCount(outer, () => check(raw, environment, guards))
+    return { reason, starts: starts[0] }
+  }
+  // a guard that starts git n times and catches the error
+  const asks = (name: string, n: number) =>
+    fake(name, false, async () => {
+      try {
+        for (let i = 0; i < n; i++) git(["--version"])
+      } catch {}
+      return undefined
+    })
+
+  test("all guards share one count, and a guard that catches the error still refuses a call past the limit", async () => {
+    const two = [asks("first", 2), asks("second", 2)]
+    expect((await after(MAX_STARTS - 4, input("x"), worker, two)).reason).toBe(undefined)
+    expect((await after(MAX_STARTS - 3, input("x"), worker, two)).reason).toBe(UNREAD)
+    expect(UNREAD).not.toMatch(SLOW)
+    const [row] = readFileSync(join(data, "ops", "guards-unread.log"), "utf8")
+      .trim()
+      .split("\n")
+    expect(JSON.parse(row!)).toMatchObject({
+      cause: `more than ${MAX_STARTS} starts of git`,
+      guards: ["second"],
+    })
+  })
+
+  test("a real guard refuses a call past the limit", async () => {
+    const folder = join(scratch, "one")
+    mkdirSync(join(folder, "repo", ".git"), { recursive: true })
+    const line = input(`find ${folder} -name x`, { cwd: scratch })
+    const guard = real("no-glm-heavy-path")
+    expect(await after(0, line, glm, guard)).toEqual({ reason: undefined, starts: 1 })
+    expect((await after(MAX_STARTS, line, glm, guard)).reason).toBe(UNREAD)
+  })
+
+  test("no-extensions-write's Worker adds to the call's own count", async () => {
+    const line = input("echo 'rm -rf a' > a/f", { cwd: scratch })
+    const guard = real("no-extensions-write")
+    expect(await after(0, line, worker, guard)).toEqual({ reason: undefined, starts: 1 })
+    expect((await after(MAX_STARTS, line, worker, guard)).reason).toBe(UNREAD)
+  })
+
+  test("no-extensions-write's Worker starts no git once the call's time has passed", async () => {
+    const line = input("echo 'rm -rf a' > a/f", { cwd: scratch })
+    const reading: Reading = {}
+    const count = { note: () => {}, starts: noStarts(), until: clock() - 1 }
+    await withReading(reading, () => withGitCount(count, () => guarded(line, worker)))
+    expect(reading.unread).toBe("git past the guards' time")
+  })
+
+  test("a read over many folders is refused, and the same read over fewer runs", async () => {
+    const [many, few] = [join(scratch, "many"), join(scratch, "few")]
+    for (const at of [many, few])
+      for (let i = 0; i < (at === many ? 10 : 2); i++)
+        mkdirSync(join(at, `repo-${i}`, ".git"), { recursive: true })
+    const guard = real("no-glm-heavy-path")
+    const read = (...folders: string[]) =>
+      after(
+        MAX_STARTS - 5,
+        input(`find ${folders.join(" ")} -maxdepth 4 -name x`, { cwd: scratch }),
+        glm,
+        guard,
+      )
+    expect((await read(many, few)).reason).toBe(UNREAD)
+    expect((await read(few)).reason).toBe(undefined)
+  })
+
+  test("a call whose time passes while a guard reads git is refused as a late one, naming each such guard", async () => {
+    let ahead = 0
+    const now = performance.now.bind(performance)
+    const time = spyOn(performance, "now").mockImplementation(() => now() + ahead)
+    const spawn = spyOn(Bun, "spawnSync")
+    const slow = fake("slow", false, async () => {
+      ahead = 60_000
+      try {
+        git(["--version"])
+      } catch {}
+      return undefined
+    })
+    const log = join(data, "ops", "guards-unread.log")
+    try {
+      const reason = await check(input("x"), worker, [slow, fake("quick", false, async () => "no")])
+      expect(reason).toStartWith("guards hook: slow did not answer by its deadline")
+      expect(reason).toMatch(SLOW)
+      expect(reason).not.toContain("\n")
+      expect(spawn).not.toHaveBeenCalled()
+      const row = readFileSync(log, "utf8").trim().split("\n").at(-1)
+      expect(JSON.parse(row!)).toMatchObject({ cause: TOO_LONG, guards: ["slow"] })
+    } finally {
+      time.mockRestore()
+      spawn.mockRestore()
+    }
+  })
+
+  const notes = (name: string, cause: string) =>
+    fake(name, false, async () => (noteUnread(cause), undefined))
+
+  test("a guard that never answers is named beside one whose git ran out of time", async () => {
+    const stuck = fake("stuck", false, () => new Promise(() => {}))
+    const reason = await check(input("x"), worker, [notes("slow", TOO_LONG), stuck], 50)
+    expect(reason).toStartWith("guards hook: slow, stuck did not answer by its deadline")
+  })
+
+  test("a call with another cause beside git's time gets the one message", async () => {
+    const two = [notes("slow", TOO_LONG), notes("unread", "another cause")]
+    expect(await check(input("x"), worker, two.toReversed())).toBe(UNREAD)
+    expect(await check(input("x"), worker, two)).toBe(UNREAD)
+    const row = readFileSync(join(data, "ops", "guards-unread.log"), "utf8")
+      .trim()
+      .split("\n")
+      .at(-1)
+    expect(JSON.parse(row!)).toMatchObject({ cause: "another cause", guards: ["slow", "unread"] })
+  })
+
+  test("two calls judged at once never share a count", async () => {
+    const counts: unknown[] = []
+    const notes = fake("notes", false, async () => {
+      counts.push(gitCount()?.starts)
+      return undefined
+    })
+    await Promise.all([check(input("x"), worker, [notes]), check(input("x"), worker, [notes])])
+    expect(counts).toHaveLength(2)
+    expect(counts[0]).toBeInstanceOf(Int32Array)
+    expect(counts[0]).not.toBe(counts[1])
   })
 })
 

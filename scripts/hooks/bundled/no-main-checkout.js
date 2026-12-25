@@ -59,6 +59,40 @@ var dataDirOf = (env, home = env.HOME || homedir()) => {
   return resolve(named);
 };
 
+// packages/safe-delete/src/git.ts
+import { AsyncLocalStorage } from "async_hooks";
+var MAX_STARTS = 1060;
+var counting = new AsyncLocalStorage;
+var clock = () => performance.timeOrigin + performance.now();
+var TOO_MANY = `more than ${MAX_STARTS} starts of git`;
+var TOO_LONG = "git past the guards' time";
+function stop({ note }, cause) {
+  note(cause);
+  throw new RangeError(cause);
+}
+function admit(own) {
+  const count = counting.getStore();
+  if (!count)
+    return own;
+  if (Atomics.add(count.starts, 0, 1) >= MAX_STARTS)
+    stop(count, TOO_MANY);
+  const left = Math.ceil(count.until - clock());
+  if (left <= 0)
+    stop(count, TOO_LONG);
+  return Math.min(own ?? left, left);
+}
+function inTime() {
+  const count = counting.getStore();
+  if (count && clock() >= count.until)
+    stop(count, TOO_LONG);
+}
+function git(args, options = {}) {
+  const timeout = admit(options.timeout);
+  const read = Bun.spawnSync(["git", ...args], { stdout: "pipe", ...options, timeout });
+  inTime();
+  return { exitCode: read.exitCode, stderr: `${read.stderr ?? ""}`, stdout: `${read.stdout ?? ""}` };
+}
+
 // node_modules/.bun/zod@4.6.7/node_modules/zod/v4/core/util.js
 function joinValues(array, separator = "|") {
   return array.map((val) => stringifyPrimitive(val)).join(separator);
@@ -4975,7 +5009,7 @@ function sessionOf(raw) {
 }
 
 // scripts/hooks/shell.ts
-import { AsyncLocalStorage } from "async_hooks";
+import { AsyncLocalStorage as AsyncLocalStorage2 } from "async_hooks";
 import { lstatSync, readdirSync, readFileSync as readFileSync3, realpathSync, statSync } from "fs";
 import { homedir as homedir3 } from "os";
 import { basename, dirname, isAbsolute as isAbsolute3, resolve as resolve3 } from "path";
@@ -4987,13 +5021,13 @@ var LARGE = "a text too large to read";
 var DEEP = "scripts nested too deep";
 var PAST = "past the hook's time";
 var SCRIPT_LARGE = "a script too large to read";
-var deadlines = new AsyncLocalStorage;
+var deadlines = new AsyncLocalStorage2;
 function pastDeadline() {
   const deadline = deadlines.getStore();
   if (deadline !== undefined && performance.now() > deadline)
     throw new RangeError(PAST);
 }
-var readingOf = new AsyncLocalStorage;
+var readingOf = new AsyncLocalStorage2;
 var OWN_WORDS = [
   SCRIPT_LARGE,
   LARGE,
@@ -9382,16 +9416,16 @@ async function liveWriter(raw, environment) {
 function keepReset(sub, rest, cwd) {
   if (sub !== "reset" || rest.join(" ") !== "--keep origin/main" || !cwd)
     return false;
-  const git = (...args) => {
-    const read = Bun.spawnSync(["git", "-C", cwd, ...args], { stderr: "ignore", stdout: "pipe" });
-    return read.exitCode === 0 ? read.stdout.toString() : undefined;
+  const git2 = (...args) => {
+    const read = git(["-C", cwd, ...args], { stderr: "ignore" });
+    return read.exitCode === 0 ? read.stdout : undefined;
   };
-  if (git("symbolic-ref", "-q", "HEAD")?.trim() !== "refs/heads/main")
+  if (git2("symbolic-ref", "-q", "HEAD")?.trim() !== "refs/heads/main")
     return false;
-  if (git("status", "--porcelain") !== "")
+  if (git2("status", "--porcelain") !== "")
     return false;
-  const dropped = git("rev-list", "origin/main..main");
-  return dropped !== undefined && dropped === git("rev-list", "origin/main..main", "--not", "--remotes");
+  const dropped = git2("rev-list", "origin/main..main");
+  return dropped !== undefined && dropped === git2("rev-list", "origin/main..main", "--not", "--remotes");
 }
 function gitMoves(sub, rest) {
   if (GIT_MOVES.has(sub))
