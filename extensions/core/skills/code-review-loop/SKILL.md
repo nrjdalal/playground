@@ -53,10 +53,20 @@ On a colleague's work-org PR whose review ask came to the owner, the session tha
 
 A PR that changes a hook source or a refused-forms fixture gets two marks from `state.ts pr`, each a `GUARD` line:
 
-- At round 1, a body with no `Closed list:` line (or `Allow list:`) is a blocking finding, and so is a body with no `N forms swept` count when the PR may loosen a guard: a line of code removed from a hook source or a refused-forms fixture, one added to a hook source that already existed (a new allow-list row, an early pass), or a diff too large to carry a patch, which the script cannot read and so counts as one. A changed blank, comment or import line does not count, and a refactor answers with its sweep count.
+- At round 1, a body with no `Closed list:` line (or `Allow list:`) is a blocking finding, and so is a body with no `N forms swept` count when the PR may loosen a guard: a line of code removed from a hook source or a refused-forms fixture, one added to a hook source that already existed (a new allow-list row, an early pass), or a diff too large to carry a patch, which the script cannot read and so counts as one. A changed blank, comment or import line does not count, and a refactor answers with its sweep count. On a private guard gap, the count of forms swept goes to the lead and the reviewer, who checks it in the private file, and the body leaves it out. A body with neither the line nor the lead's word that the gap is private is still a blocking finding.
 - From round 3 below 5/5, score against the body's closed list: a form canary refuses that the head lets run stays a finding, as step 4's refusal table scores it, and any other spelling, one canary lets run too, goes to a follow-up issue in class words.
 
 **Done when** each `GUARD` line the run printed is filed as a finding or followed in that round's score.
+
+## The review of a local commit
+
+A guard change is reviewed on its local commit before its first push.
+
+- The reviewer reads the whole local diff: code, tests, names, comments and the commit message.
+- "Clean" names one full sha, and the reviewer says it only when every fresh reader has ended.
+- The first verdict on GitHub says `after N local rounds`.
+- When the lead says that the gap is private, that verdict leaves out the gap's count and its forms, which go to the lead and the worker by message.
+- On a private gap, the title and the text of the PR get the lead's yes before anything is on GitHub.
 
 ## The last 5/5
 

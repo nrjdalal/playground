@@ -59,6 +59,7 @@ Sessions run in bypass-permissions mode, yet some commands still prompt (`rm`, a
    A guard's plan and its brief (a hook or a gate that refuses calls) each name its threat model as a closed list of literal forms (for a path guard: an Edit or Write tool call on the path, and a shell write, copy, move or delete that names the path literally),
    say plainly that a same-user session can still get past the guard by a form outside that list, and hold a Done when that names only forms from that list.
    The PR body states that list on a line that opens `Closed list:` (or `Allow list:`) in class words, each private form left out, and its sweep count as `N forms swept`, since the review script `state.ts pr` reads both and files a missing one as a blocking finding at round 1.
+   On a private gap the body leaves the count out (code-review-loop).
    The lead keeps each private form that list cites in a mode-600 file of its own folder, copied there before the checker holding it ends ([LIFECYCLE.md](LIFECYCLE.md)'s auto-end line).
    A guard that reads a program started by a wrapper (`xargs`, `env`, `nice`, `timeout` and the like) names in its plan every wrapper option that changes what runs or what it runs with,
    such as xargs' `-I`, `-J` and `--replace`, whose replace string can stand for the program's own word, and `--process-slot-var`, which sets a variable such as `PATH` in the program's environment, since one PR's round 1 found two such bypasses its new reader had opened.
@@ -73,9 +74,11 @@ Sessions run in bypass-permissions mode, yet some commands still prompt (`rm`, a
    A list of what may stand near the call can never be complete, so it is never the shape.
    A loosening's plan and brief name the one class of forms it lets run, and every other form keeps canary's verdict, as the refused-forms harness (`tests/scripts/hooks/refused-forms/`) checks row by row.
    By round 3 on that guard, or at its reviewer's ask for a scope ruling, the lead narrows the PR to that list or moves the protection to a layer that parses no shell, since a guard asked to stop every form never closes: on 1 Nov one ran 16 rounds over 299 minutes, each finding one more shell form, then shipped refusing read-only awk.
-   Every new guard or gate states its shape in its plan before round 1: an allow list or a list of refused forms, that it fails closed, and which roles pass (for a command one role alone runs, an allow list of its subcommands checked against the launching process's role, as `launchAbove` in `packages/scripts/src/ship/yard.ts` reads it);
+   Every new guard or gate, and every fix to what an old one reads, states its shape in its plan before round 1: an allow list or a list of refused forms, that it fails closed, and which roles pass (for a command one role alone runs, an allow list of its subcommands checked against the launching process's role, as `launchAbove` in `packages/scripts/src/ship/yard.ts` reads it);
    the lead's plan review checks that line before the worker builds,
    since two guard PRs that reserved a command for one role each took 6 rounds, 4 to 5 of their 12 spent on lists of refused spellings that the final allow list or launch check made moot.
+   When the plain form of a call always works, the plan tries the allow list first: it says what plain is, refuses the rest, and replays the real calls (`bun run hooks:differential replay`).
+   It keeps that shape when no newly refused call is ordinary work.
    A worker starts its checkers in one step, once its PR's head is ready (its checks green at it): its reviewer always, and its tester (`bun run name tester`) with it when a tester's drive is due, since a reviewer started later left heads waiting over an hour; ops-sweep tells the worker's lead of a head ready 20 minutes with no review round and no live reviewer.
    A re-test after a merge or a new head reuses the ended tester's clones under the same name, rolled onto the new head, a 0.6 s install measured, against the full install a fresh clone needs.
    Done when both are briefed, or the reviewer alone for a PR with no `web/next/` change.
@@ -98,7 +101,11 @@ Sessions run in bypass-permissions mode, yet some commands still prompt (`rm`, a
    The worker and the reviewer build that table from two runs: `bun run hooks:merge-canary` on the head, then `bun run test:file tests/scripts/hooks/refused-forms/` through run-slot with canary's guards checked out over the head's (`git checkout origin/canary -- scripts/hooks`, then `git checkout HEAD -- scripts/hooks` after).
    Each name that fails under "every refused form stays refused unless the allow list names it", and its twin "every refused form stays refused in its Codex shape", is a row whose verdict differs between canary and the head, and every row that passes keeps canary's.
    On 23 Nov, a run with the guards from before a PR that added three sources of rows failed 240 names, 120 rows in each shape, every one a row of those three sources (measured).
-   A worker's brief also says that before each review round the worker sweeps: it runs canary's hook and the head's hook over that fixture plus forms of its own around the loosened class (a `source`, a function or alias defined in the same call, a name hashed in the same call), and fixes each form outside the class whose verdict differs, pinning each one canary refuses as a fixture row,
+   A worker's brief also says that the worker sweeps every change to what a guard reads, one that only refuses more included, before the reviewer's first read and before each later round.
+   It runs canary's hook and the head's over that fixture plus forms built from parts, each part of the call times each value it can take (a `source`, a function or alias defined in the same call, a name hashed in the same call).
+   It first plants one looser answer and sees the sweep find it, then sends the reviewer the sha and the count of looser answers outside the plan's class, which is 0.
+   The forms ask no real host: git uses local files alone (`GIT_ALLOW_PROTOCOL=file`) and `gh` has no sign-in.
+   The worker fixes each form outside the class whose verdict differs, pinning each one canary refuses as a fixture row,
    since on 2 Nov the one hook PR that swept about 75 forms before round 3 found three classes there that the reviewer would otherwise have found one a round.
    The sweep is done when every form it ran outside the class gets canary's verdict at the head under review.
    The body labels both counts apart: the refused-forms test's own result as `refused-forms/: N/M` passing, and the sweep harness's form count as forms swept, since on 2 Nov a body gave a harness's 1,248 forms as the test's pass count and round 1 filed it as a should-fix.

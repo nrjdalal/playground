@@ -56,6 +56,7 @@ A manager sends at once news its reader acts on now or a change to one of the ow
 The Builder and Ops send the dispatcher only what the owner must see or decide:
 the status of the owner's own asks, any org work, a blocker or slip on something the owner waits for, a decision only the owner can make, and a finding for the playbook.
 While a card on a PR's merge is open, its lead has Ops list the PR in the held list, and lifts it once the owner's answer arrives, since a draft or ready PR at its gates merges on its own and races his reply.
+A PR that has a merge order goes on the held list when its draft opens, since a green draft at 5/5 merges on its own.
 Each manager is found by what it does, its kind (the builder, ops, the planner and the optimizer), not by a fixed name, so a manager started again under a new name gets its reports, its alerts and the Dashboard's place for it at once:
 `roster.ts who builder` prints whoever holds the builder's seat, and every script, hook and Dashboard read that looks for a manager follows the same rule, falling back to today's names.
 Four routes skip the planner, which hears after: two fast lanes (a live break or a tiny fix the owner points at, straight to the Builder; a machine or ops incident, straight to Ops), a backlog fix a free slot takes, and a task the owner calls priority.
@@ -73,9 +74,11 @@ A stack held at 5/5 until the owner's try syncs with canary only on a conflict, 
 A worker that merges canary or a stack's parent in keeps that merge plain and commits each edit after it on its own, since review scores an edit inside a merge as blocking.
 A lane's item aims at about 1,000 changed lines or fewer, and a bigger diff splits off canary as a new PR, since a diff too big to read whole finds new blocking issues every round.
 A premise in a brief or a plan about how a tool behaves cites the file:line it was read at plus the line quoted, or else its file:line at a named sha, and the lead's plan review sends back a premise with neither, since a folded change once rested on an unread premise about where `spawn.sh resume` runs and cost a round.
-Every new guard or gate states its shape in its plan before round 1: an allow list or a list of refused forms, that it fails closed, and which roles pass (for a command one role alone runs, an allow list of its subcommands checked against the launching process's role, as `launchAbove` in `packages/scripts/src/ship/yard.ts` reads it);
+Every new guard or gate, and every fix to what an old one reads, states its shape in its plan before round 1: an allow list or a list of refused forms, that it fails closed, and which roles pass (for a command one role alone runs, an allow list of its subcommands checked against the launching process's role, as `launchAbove` in `packages/scripts/src/ship/yard.ts` reads it);
 the lead's plan review checks that line before the worker builds,
 since two guard PRs that reserved a command for one role each took 6 rounds, 4 to 5 of their 12 spent on lists of refused spellings that the final allow list or launch check made moot.
+When the plain form of a call always works, the plan tries the allow list first: it says what plain is, refuses the rest, and replays the real calls (`bun run hooks:differential replay`).
+It keeps that shape when no newly refused call is ordinary work.
 A guard that reads a program started by a wrapper (`xargs`, `env`, `nice`, `timeout` and the like) names in its plan every wrapper option that changes what runs or what it runs with,
 such as xargs' `-I`, `-J` and `--replace`, whose replace string can stand for the program's own word, and `--process-slot-var`, which sets a variable such as `PATH` in the program's environment, since one PR's round 1 found two such bypasses its new reader had opened.
 A plan to loosen a guard holds the count of newly allowed calls from a replay of a rough version over the real calls, and when the count is 0 and the refusal's own message names a working form, only that message or the skill line changes.

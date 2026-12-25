@@ -134,7 +134,7 @@ The reviewer leaves every other check on the head, `GitGuardian` on `factory.rep
 - A claim about one environment of a deploy-config repo reads that environment's values on the branch its ArgoCD app targets, not on the PR's branch.
 - A finding against a rule written in the code, such as a ratchet that never rises, stays blocking when the brief lists the bend as agreed, unless that agreement quotes the rule's owner.
 - A branch is called untested only once a grep of the tests for its effect and its entry point finds nothing, a mutation of it turns no test red, and the repo's testing guide has been read, so a suggested test never breaks that guide.
-- In round 1 the reviewer takes out each condition the diff adds, starting from the count in the PR's Evidence, and puts every one that leaves the tests green in that one verdict, since such gaps otherwise come up one a round.
+- In round 1 the reviewer takes out each condition the diff adds, moves or rewrites, and in a later round those the push does, starting from the count in the PR's Evidence, and puts every one that leaves the tests green in that one verdict, since such gaps otherwise come up one a round.
   One test that cannot fail means a look at every other test that uses the changed default.
 - A test that fails only on the runner box counts against the score once a rerun on the Mac fails too, so a difference in the box alone never lowers a score.
   A runner-box red that a Mac rerun turns green gets one issue to root-cause it, or to delete the test with the reason, as a `BATCH-RED` does in [code-review-loop's step 2](../../extensions/core/skills/code-review-loop/SKILL.md).
@@ -169,7 +169,10 @@ The reviewer leaves every other check on the head, `GitGuardian` on `factory.rep
 - A PR still at round 4 below 5/5 reaches its lead as one `[ops-review]` line, which the lead's `alerts-wait` prints, so its lead rules on the fourth failing round rather than the PR running on to a seventh.
 - A PR that changes a hook source or a refused-forms fixture gets `GUARD` lines from `state.ts pr`.
   At round 1, a body with no `Closed list:` line, or a possible loosening with no `N forms swept` count, is a blocking finding.
+  On a private guard gap, the count goes to the lead and the reviewer, and the body leaves it out.
   From round 3 below 5/5, a form canary refuses stays a finding and any other spelling goes to a follow-up in class words.
+- A guard change is reviewed on its local commit before its first push: the reviewer reads the whole local diff, "clean" names one full sha, and the first verdict on GitHub says after how many local rounds.
+  On a private gap, that verdict leaves out the gap's count and its forms, and the PR's title and text get the lead's yes before anything is on GitHub.
 - A PR's 5/5 verdict says the fresh full read found nothing blocking or should-fix and `bun run check-types` ran green, or green CI at the head stood in for it; a red run is a blocking finding.
 - Before a 5/5 posts, `bun run pr:merge <n> --explain`, bare and unpiped, reads ✓ on every gate but ready, ci, review, checks, preview, tester and new-user (`code` reads ✗ in a clone whose gate code differs from `origin/canary`'s, which is the clone's and no finding),
   since the body gate also needs a doc that a reviewer's patch or the last commit changed named in the Evidence; a ✗ is a finding for the worker.
