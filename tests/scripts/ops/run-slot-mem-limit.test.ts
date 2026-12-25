@@ -58,7 +58,7 @@ const scoped = ({ totalKb = 128 * GIB_KB, systemdRun = SYSTEMD_RUN } = {}) => {
 
 const UNLIMITED = /^run-slot\.sh: no memory limit is set on this run: .*$/gm
 
-// A Mac's system python3 is 3.9, which reads the whole launcher before it runs any of it, and a CI python is newer: this parses it as 3.9 would, and names each quote a f-string repeats inside itself, which 3.12 alone allows
+// A Mac's system python3 is 3.9, which reads the whole launcher before it runs any of it, and a CI python is newer: this parses it as 3.9 would, and names each quote a f-string repeats inside itself and each backslash inside its braces, which 3.12 alone allows
 const PARSE_AS_39 = `
 import ast, io, sys, tokenize
 source = sys.stdin.read()
@@ -66,6 +66,10 @@ ast.parse(source, feature_version=(3, 9))
 inside = []
 for token in tokenize.generate_tokens(io.StringIO(source).readline):
     name = tokenize.tok_name[token.type]
+    # a f-string's own text is a FSTRING_MIDDLE: every other token inside one is between its braces
+    braced = len(inside) > (name in ("FSTRING_MIDDLE", "FSTRING_END"))
+    if braced and "\\\\" in token.string:
+        print(f"line {token.start[0]}: {token.line.strip()}")
     if name in ("STRING", "FSTRING_START"):
         quote = token.string.lstrip("rRbBuUfF")[0]
         if quote in inside:
@@ -76,11 +80,25 @@ for token in tokenize.generate_tokens(io.StringIO(source).readline):
         inside.pop()
 `
 
+const parsedAs39 = (source: string) => {
+  const p = Bun.spawnSync(["python3", "-I", "-c", PARSE_AS_39], { stdin: Buffer.from(source) })
+  return p.stdout.toString() + p.stderr.toString()
+}
+
 test("the launcher parses on Python 3.9", () => {
   const launcher = readFileSync(SCRIPT, "utf8").match(/^RUN_SLOT_LAUNCH='\n([\s\S]*?)^'$/m)![1]!
-  const p = Bun.spawnSync(["python3", "-I", "-c", PARSE_AS_39], { stdin: Buffer.from(launcher) })
-  expect(p.stderr.toString()).toBe("")
-  expect(p.stdout.toString()).toBe("")
+  expect(parsedAs39(launcher)).toBe("")
+})
+
+test.each([
+  ["a quote repeated inside its f-string", 'x = f"{a["b"]}"\n'],
+  ["a backslash inside an f-string's braces", "x = f\"{'\\n'.join(a)}\"\n"],
+])("the 3.9 parse refuses %s", (_, source) => {
+  expect(parsedAs39(source)).toStartWith("line 1: x = f")
+})
+
+test("the 3.9 parse takes a backslash in a f-string's own text", () => {
+  expect(parsedAs39('x = f"a\\n{b}\\n"\n')).toBe("")
 })
 
 describe.skipIf(process.platform !== "linux")("run-slot's memory limit", () => {
@@ -323,6 +341,23 @@ describe("run-slot where no memory limit can be set", () => {
         `#!/bin/bash\necho "Failed to connect to bus: No medium found" >&2\nexit 1\n`,
     })
     unlimited(s, "systemd-run made no scope (Failed to connect to bus: No medium found)")
+  })
+
+  test.skipIf(process.platform !== "linux")("where a stop still ends the command", async () => {
+    const s = scoped({ systemdRun: () => `#!/bin/bash\nexit 1\n` })
+    const ready = join(s.m.root, "ready")
+    const stopped = join(s.m.root, "stopped")
+    // 10 s at most, so a stop that never reaches it reads as a failure and no hang
+    const command = `trap ': > ${stopped}; exit 0' TERM; : > ${ready}; for i in {1..100}; do /bin/sleep 0.1; done`
+    const p = spawn(["bash", SCRIPT, "worker-m", "--", "bash", "-c", command], {
+      cwd: s.m.root,
+      env: s.env(),
+      ops: s.m.ops,
+    })
+    await within(() => existsSync(ready), "the command", s.m)
+    p.kill("SIGTERM")
+    expect(await p.exited).toBe(143)
+    expect(existsSync(stopped)).toBe(true)
   })
 
   test.skipIf(process.platform !== "linux")("where its group cannot be made", () => {

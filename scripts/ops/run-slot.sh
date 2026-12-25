@@ -2349,19 +2349,20 @@ def write(path, value):
 
 def unlimited(why, command):
     say("no memory limit is set on this run: " + why)
+    # a stop that came in while they were blocked ends the run here
+    signal.pthread_sigmask(signal.SIG_UNBLOCK, STOPS)
     os.execvp(command[0], command)
 
 
-# the parent waits through a stop of the run, which the child gets: the stops are held across the fork, and one that came in before it goes on to the child
+# the parent waits through a stop of the run, which the child gets: it holds the stops blocked, and one that came in before the fork goes on to the child. An exec keeps a blocked stop blocked, and an ignored one ignored, so the parent ignores none, and unlimited() lets them through
 def fork():
     signal.pthread_sigmask(signal.SIG_BLOCK, STOPS)
     child = os.fork()
     if child:
         for s in signal.sigpending() & STOPS:
             os.kill(child, s)
-        for s in STOPS:
-            signal.signal(s, signal.SIG_IGN)
-    signal.pthread_sigmask(signal.SIG_UNBLOCK, STOPS)
+    else:
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, STOPS)
     return child
 
 
