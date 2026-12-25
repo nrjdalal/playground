@@ -10,6 +10,7 @@ The reviewer reads the skill's newest text from the main checkout at its first r
 
 It replaces review-bot.
 What review-bot learned stays; what changed is who runs it: one reviewer session per PR, spawned by the PR's worker once its head is ready, in the same step as its tester, rather than one loop polling every repo in an org.
+A guard change's reviewer starts earlier, on the local commit, by playbook's `SESSIONS.md` (Spawn).
 
 ## When to reach for it
 
@@ -169,7 +170,7 @@ The reviewer leaves every other check on the head, `GitGuardian` on `factory.rep
 - A PR still at round 4 below 5/5 reaches its lead as one `[ops-review]` line, which the lead's `alerts-wait` prints, so its lead rules on the fourth failing round rather than the PR running on to a seventh.
 - A PR that changes a hook source or a refused-forms fixture gets `GUARD` lines from `state.ts pr`.
   At round 1, a body with no `Closed list:` line, or a possible loosening with no `N forms swept` count, is a blocking finding.
-  On a private guard gap, the count goes to the lead and the reviewer, and the body leaves it out.
+  On a private guard gap, the count goes to the lead and the reviewer, and the body leaves it out; without the lead's word that the gap is private, a missing count is still blocking.
   From round 3 below 5/5, a form canary refuses stays a finding and any other spelling goes to a follow-up in class words.
 - A guard change is reviewed on its local commit before its first push: the reviewer reads the whole local diff, "clean" names one full sha, and the first verdict on GitHub says after how many local rounds.
   On a private gap, that verdict leaves out the gap's count and its forms, and the PR's title and text get the lead's yes before anything is on GitHub.

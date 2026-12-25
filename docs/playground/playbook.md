@@ -56,7 +56,7 @@ A manager sends at once news its reader acts on now or a change to one of the ow
 The Builder and Ops send the dispatcher only what the owner must see or decide:
 the status of the owner's own asks, any org work, a blocker or slip on something the owner waits for, a decision only the owner can make, and a finding for the playbook.
 While a card on a PR's merge is open, its lead has Ops list the PR in the held list, and lifts it once the owner's answer arrives, since a draft or ready PR at its gates merges on its own and races his reply.
-A PR that has a merge order goes on the held list when its draft opens, since a green draft at 5/5 merges on its own.
+A PR whose merge waits for another PR or for a ship goes on the held list when its draft opens, and comes off when its turn comes, since a green draft at 5/5 merges on its own.
 Each manager is found by what it does, its kind (the builder, ops, the planner and the optimizer), not by a fixed name, so a manager started again under a new name gets its reports, its alerts and the Dashboard's place for it at once:
 `roster.ts who builder` prints whoever holds the builder's seat, and every script, hook and Dashboard read that looks for a manager follows the same rule, falling back to today's names.
 Four routes skip the planner, which hears after: two fast lanes (a live break or a tiny fix the owner points at, straight to the Builder; a machine or ops incident, straight to Ops), a backlog fix a free slot takes, and a task the owner calls priority.
