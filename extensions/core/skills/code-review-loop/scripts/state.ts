@@ -396,7 +396,7 @@ export const guardLines = (
       )
     if (loosensGuard(files) && !FORMS_SWEPT.test(text))
       lines.push(
-        "GUARD BLOCKING at round 1: the PR may loosen a guard (a changed line of code in a hook source, or a diff with no patch to read) and its body gives no `N forms swept` count; file it as a blocking finding (playbook's SESSIONS.md, Spawn)",
+        "GUARD BLOCKING at round 1: the PR may loosen a guard (a changed line of code in a hook source, or a diff with no patch to read) and its body gives no `N forms swept` count. On a private guard gap, the count of forms swept goes to the lead and the reviewer, who checks it in the private file, and the body leaves it out. A body with neither the line nor the lead's word that the gap is private is still a blocking finding (playbook's SESSIONS.md, Spawn)",
       )
     return lines
   }
