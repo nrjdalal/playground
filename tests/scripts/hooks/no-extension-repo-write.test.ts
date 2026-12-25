@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { liveDefault, withLiveBudget } from "../../../packages/safe-delete/src/live-refs"
 import { check } from "../../../scripts/hooks/no-extension-repo-write"
 import { remoteDefault } from "../../../scripts/hooks/no-playground-leak"
 import { NOT_RUN as ENGINE_NOT_RUN } from "../../../scripts/hooks/shell"
@@ -161,6 +162,35 @@ beforeAll(async () => {
     git(dirs[name], "update-ref", `refs/remotes/${remote}/feature`, "HEAD")
     git(dirs[name], "symbolic-ref", `refs/remotes/${remote}/HEAD`, `refs/remotes/${remote}/feature`)
   }
+  // late holds remotes that push to the guarded repository, each with a local HEAD naming feature: agrees, whose own HEAD is feature, answers, whose own HEAD is trunk, cased, whose own is Trunk, headless, which holds no branch, and slow, whose ssh a test sets; capital is headless with a local HEAD naming Feature, settled and mastered are slow with a local HEAD naming main and master, and pushonly has no fetch URL
+  dirs.late = join(scratch, "work", "late")
+  git(scratch, "clone", "-q", join(scratch, "work", "copy"), dirs.late)
+  for (const name of ["answers", "headless"])
+    git(scratch, "init", "-q", "--bare", "-b", "trunk", join(scratch, "work", `${name}.git`))
+  git(dirs.tagged, "push", "-q", join(scratch, "work", "answers.git"), "HEAD:trunk")
+  git(scratch, "init", "-q", "--bare", "-b", "Trunk", join(scratch, "work", "cased.git"))
+  git(dirs.tagged, "push", "-q", join(scratch, "work", "cased.git"), "HEAD:Trunk")
+  for (const [name, fetch] of [
+    ["agrees", join(scratch, "work", "copy")],
+    ["answers", join(scratch, "work", "answers.git")],
+    ["capital", join(scratch, "work", "headless.git")],
+    ["cased", join(scratch, "work", "cased.git")],
+    ["headless", join(scratch, "work", "headless.git")],
+    ["mastered", "ssh://git@made-up.invalid/slow.git"],
+    ["settled", "ssh://git@made-up.invalid/slow.git"],
+    ["slow", "ssh://git@made-up.invalid/slow.git"],
+  ]) {
+    git(dirs.late, "remote", "add", name, fetch)
+    git(dirs.late, "remote", "set-url", "--push", name, `${EXT}.git`)
+    git(dirs.late, "update-ref", `refs/remotes/${name}/feature`, "HEAD")
+    git(dirs.late, "symbolic-ref", `refs/remotes/${name}/HEAD`, `refs/remotes/${name}/feature`)
+  }
+  git(dirs.late, "symbolic-ref", "refs/remotes/capital/HEAD", "refs/remotes/capital/Feature")
+  git(dirs.late, "symbolic-ref", "refs/remotes/mastered/HEAD", "refs/remotes/mastered/master")
+  git(dirs.late, "symbolic-ref", "refs/remotes/settled/HEAD", "refs/remotes/settled/main")
+  git(dirs.late, "config", "remote.pushonly.pushurl", `${EXT}.git`)
+  git(dirs.late, "update-ref", "refs/remotes/pushonly/feature", "HEAD")
+  git(dirs.late, "symbolic-ref", "refs/remotes/pushonly/HEAD", "refs/remotes/pushonly/feature")
   git(scratch, "init", "-q", "--bare", "-b", "main", join(dirs.dashed, "loose"))
   git(dirs.dashed, "push", "-q", join(dirs.dashed, "loose"), "HEAD:main")
 })
@@ -679,7 +709,9 @@ describe("a push of branches other than the default passes, and every other push
       ["a branch by its full ref", "git push origin HEAD:refs/heads/feature", "ext"],
       ["a force-push to a branch", "git push --force-with-lease origin HEAD:feature", "ext"],
       ["a force-push to a branch by +", "git push origin +HEAD:feature", "ext"],
-      ["main when the remote's HEAD names another branch", "git push origin HEAD:main2", "trunk"],
+      ["a branch when the remote's HEAD names another", "git push answers HEAD:main2", "late"],
+      ["a branch of a remote that names no HEAD", "git push headless HEAD:main2", "late"],
+      ["a branch of a remote with no fetch URL", "git push pushonly HEAD:main2", "late"],
       [
         "a branch a clone of a local copy's origin/HEAD names",
         "git push origin feature",
@@ -1020,6 +1052,85 @@ describe("it fails closed", () => {
   })
 })
 
+// Runs body with git's ssh remotes answered by the command ssh
+const over = async (ssh: string, body: () => Promise<void>) => {
+  const before = [process.env.GIT_ALLOW_PROTOCOL, process.env.GIT_SSH_COMMAND]
+  process.env.GIT_ALLOW_PROTOCOL = "file:ssh"
+  process.env.GIT_SSH_COMMAND = ssh
+  try {
+    await body()
+  } finally {
+    process.env.GIT_ALLOW_PROTOCOL = before[0]
+    if (before[1] === undefined) delete process.env.GIT_SSH_COMMAND
+    else process.env.GIT_SSH_COMMAND = before[1]
+  }
+}
+
+describe("a push whose remote gives no live answer", () => {
+  const AGAIN = "Run the same push again. If it is refused again, check that the remote answers."
+
+  test(
+    "a late remote: the push is refused and says to run it again",
+    () =>
+      over("sh -c 'sleep 7' x", async () => {
+        expect(await refused(bash("git push slow HEAD:topic", dirs.late))).toContain(AGAIN)
+      }),
+    30_000,
+  )
+
+  test("a remote that answers with an error: the same", () =>
+    over("false", async () => {
+      expect(await refused(bash("git push slow HEAD:topic", dirs.late))).toContain(AGAIN)
+    }))
+
+  test(
+    "a push to the remote's own default after a late one used the call's time is refused",
+    () =>
+      over("sh -c 'sleep 7' x", async () => {
+        const held = withLiveBudget(async () => {
+          liveDefault(dirs.late, "slow")
+          return refused(bash("git push answers HEAD:trunk", dirs.late))
+        })
+        expect(await held).toContain(AGAIN)
+      }),
+    30_000,
+  )
+
+  test("the branch the local HEAD names: a reply that names another lets it pass, one that names it refuses it, and no reply says to run it again", () =>
+    over("false", async () => {
+      expect(await run(bash("git push answers HEAD:feature", dirs.late))).toBeUndefined()
+      expect(await refused(bash("git push agrees HEAD:feature", dirs.late))).not.toContain(AGAIN)
+      expect(await refused(bash("git push slow HEAD:feature", dirs.late))).toContain(AGAIN)
+    }))
+
+  test.each([
+    ["main", "git push slow HEAD:main"],
+    ["master", "git push slow HEAD:master"],
+    ["a delete", "git push slow --delete topic"],
+  ])("%s is refused with no word on another run", (_, line) =>
+    over("false", async () => {
+      expect(await refused(bash(line, dirs.late))).not.toContain(AGAIN)
+    }),
+  )
+
+  test.each([
+    ["main", "settled"],
+    ["master", "mastered"],
+  ])("a branch passes where the local HEAD names %s, with no live read", (_, remote) =>
+    over("false", async () => {
+      expect(await run(bash(`git push ${remote} HEAD:topic`, dirs.late))).toBeUndefined()
+    }),
+  )
+
+  test("the branch the local HEAD names is refused in the case it is spelt in", async () => {
+    await refused(bash("git push capital HEAD:Feature", dirs.late))
+  })
+
+  test("a remote's own default is refused in the case it is spelt in", async () => {
+    expect(await refused(bash("git push cased HEAD:Trunk", dirs.late))).not.toContain(AGAIN)
+  })
+})
+
 // PG-3185: the default a commit's branchHead and a push's branchOnly both read, here through a clone whose fetch URL is a local path, which the commit rule does not place
 describe("remoteDefault reads the remote's own HEAD past the local origin/HEAD", () => {
   test.each([
@@ -1042,18 +1153,14 @@ describe("remoteDefault reads the remote's own HEAD past the local origin/HEAD",
     expect(await Bun.file(join(dirs.dashed, "HEAD")).exists()).toBe(false)
   })
 
-  test("a commit's reads of three hung remotes share one 5 s budget and keep each local default", async () => {
-    const before = [process.env.GIT_ALLOW_PROTOCOL, process.env.GIT_SSH_COMMAND]
-    process.env.GIT_ALLOW_PROTOCOL = "file:ssh"
-    process.env.GIT_SSH_COMMAND = "sh -c 'sleep 7' x"
-    try {
-      const start = performance.now()
-      await refused(bash("git commit -m x", dirs.hung))
-      expect(performance.now() - start).toBeLessThan(7_000)
-    } finally {
-      process.env.GIT_ALLOW_PROTOCOL = before[0]
-      if (before[1] === undefined) delete process.env.GIT_SSH_COMMAND
-      else process.env.GIT_SSH_COMMAND = before[1]
-    }
-  }, 30_000)
+  test(
+    "a commit's reads of three hung remotes share one 5 s budget and keep each local default",
+    () =>
+      over("sh -c 'sleep 7' x", async () => {
+        const start = performance.now()
+        await refused(bash("git commit -m x", dirs.hung))
+        expect(performance.now() - start).toBeLessThan(7_000)
+      }),
+    30_000,
+  )
 })
