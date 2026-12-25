@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -408,4 +408,52 @@ test("the way back sits inside the 400 characters notify.sh keeps, under a long 
   )
   expect(line.slice(0, 400)).toContain(`playground update --to <version> in ${repo}.`)
   expect(line.indexOf(words)).toBe(line.lastIndexOf(words))
+})
+
+test("a checkout whose core folders hold no skill is told to ops and the dispatcher, once an hour, until a skill is back", async () => {
+  const at = join(scratch, "no-skills")
+  mkdirSync(join(at, "scripts"), { recursive: true })
+  writeFileSync(
+    join(at, "scripts", "factory-settings.json"),
+    JSON.stringify({
+      hooks: {
+        PreToolUse: [{ hooks: [{ command: wrapper("no-playground-leak") }], matcher: "^Bash$" }],
+      },
+    }),
+  )
+  const beat = async (now: number) => {
+    const sent: { text: string; to: string }[] = []
+    await guardProbe({
+      now: new Date(now),
+      ops: join(at, "data", "ops"),
+      repo: at,
+      run: fakeRun({}).run,
+      send: async (to, text) => {
+        sent.push({ text, to })
+        return true
+      },
+    })
+    return sent
+  }
+  const start = Date.UTC(2026, 10, 2, 12, 0)
+  const first = await beat(start)
+  expect(first.map(({ to }) => to)).toEqual(["ops", "dispatcher"])
+  expect(first[0]!.text).toContain("No skill name can be read")
+  expect(existsSync(join(at, "data", "ops", "tick", "skill-names.json"))).toBe(true)
+  expect(await beat(start + 10 * 60_000)).toEqual([])
+  expect(await beat(start + 60 * 60_000)).toHaveLength(2)
+  mkdirSync(join(at, "extensions", "core", "skills", "quill-mark"), { recursive: true })
+  writeFileSync(join(at, "extensions", "core", "skills", "quill-mark", "SKILL.md"), "---\n")
+  expect(await beat(start + 70 * 60_000)).toEqual([])
+  expect(existsSync(join(at, "data", "ops", "tick", "skill-names.json"))).toBe(false)
+  const shut = join(at, "data", "extensions", "acme-ext", "skills")
+  mkdirSync(shut, { recursive: true })
+  chmodSync(shut, 0o000)
+  try {
+    const told = await beat(start + 80 * 60_000)
+    expect(told).toHaveLength(2)
+    expect(told[0]!.text).toContain(`${join(at, "data")}/extensions cannot be opened`)
+  } finally {
+    chmodSync(shut, 0o700)
+  }
 })

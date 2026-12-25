@@ -1,7 +1,7 @@
 // PreToolUse hook for the factory's sessions, loaded from the factory settings file and, for a session resumed without its settings, the project settings, acting only for a factory session (role.ts): refuses a write to a guarded org's surface (Linear, Slack, a repository of an org ext.links guards, through gh, git, curl or the GitHub MCP) whose text holds a factory term, since the factory is private and stays out of every company write in any shape; a Slack MCP chat posting tool's post to a conversation in slack-cleared.json passes, signed where its entry names a signature; on the servers of an org whose extension gates its Slack sends (slack.gatedSends), every Slack write but a post to that org's self-DM is refused, and so is a curl that writes to Slack's API.
 import "../../packages/env/src/aliases"
 import { AsyncLocalStorage } from "node:async_hooks"
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
+import { readFileSync, statSync } from "node:fs"
 import { basename, join } from "node:path"
 
 import { dataDir, dataDirOf } from "../../packages/env/src/data-dir"
@@ -12,8 +12,10 @@ import {
   UNREAD_READ,
   withLiveBudget,
 } from "../../packages/safe-delete/src/live-refs"
+import { ownSkillNames, type OwnNames } from "../../packages/scripts/src/playground/orgs"
 import { guardedOrgs } from "../../packages/settings/src/ext"
 import { coreDir, readPolicy, readPolicySync } from "../../packages/settings/src/rendered"
+import { extLinksSchema } from "../../packages/settings/src/settings"
 import { gatedSendsSchema } from "../../packages/settings/src/slack"
 import { implicitRepos, type Repo, remoteRepo, remotes, repoOf } from "./github"
 import { input } from "./input"
@@ -62,8 +64,13 @@ import {
 import { startingVariables } from "./steady"
 
 type Environment = Record<string, string | undefined>
-// Where a write lands: on a surface the guard guards, off it, or somewhere the hook cannot tell; `byText` marks one only the network or the run could place (a GraphQL node id, a URL the run computes), which anyWrite judges by its text alone.
-type Target = { byText?: true; label: string; where: "guarded" | "other" | "unknown" }
+// Where a write lands: on a surface the guard guards, off it, or somewhere the hook cannot tell; `places` are the repositories it goes to, undefined for one the hook cannot tell or that names none, and `byText` marks one only the network or the run could place (a GraphQL node id, a URL the run computes), which anyWrite judges by its text alone.
+type Target = {
+  byText?: true
+  label: string
+  places?: (Repo | undefined)[]
+  where: "guarded" | "other" | "unknown"
+}
 // What a hit in a write's text is, and the plain-words fix its refusal names.
 export type Hit = { detail: string; fix: string }
 // A text a write publishes, with the place in the write it fills and that place's own fix, so a refusal names which text held the term.
@@ -76,8 +83,11 @@ const withPlace = (text: Text, name: string, fix?: string): Placed => ({
 export type Policy = {
   anyWrite?: true
   branchPush?: true
-  find: (text: string) => Hit | undefined
+  // `owner` is the one guarded org the text goes to, left out when the strict rule applies
+  find: (text: string, owner?: string) => Hit | undefined
   gates?: Gate[]
+  // the hit every text a write carries is, while none can be checked for a skill's name
+  unchecked?: Hit
   git: boolean
   guard: string
   guarded: (repo: Repo) => boolean
@@ -192,7 +202,7 @@ function chipsSigned(blocks: unknown, signature: string): boolean {
 const escape = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 const HANDLE = /^[a-z\d][\w.-]{1,63}$/i
 const MAX_ROSTER_BYTES = 1_048_576
-// The checkout this hook runs from, whose skills/ holds the factory's skills.
+// The checkout this hook runs from, whose skill folders hold core's skills and the bundled extensions'.
 const CHECKOUT = join(import.meta.dir, "..", "..")
 
 // Every agent's name in the roster, since sessions are renamed and no list in the repo keeps up; a name that is an everyday word (`builder`) is left out so a guarded org's own words pass, and a roster that is missing or unreadable adds none.
@@ -214,23 +224,10 @@ export function rosterNames(environment: Environment): string[] {
 const notEveryday = (name: string): boolean =>
   HANDLE.test(name) && !terms.everyday.some((w) => w.toLowerCase() === name.toLowerCase())
 
-// Our own skills' names (`skills/playground/<name>/SKILL.md`), read each call so a new skill is covered with no edit; ZeroStarter's in `skills/zerostarter` are everyday words (dev, design, release), and so is the skill named for the company.
-export function skillNames(checkout = CHECKOUT): string[] {
-  const ours = join(checkout, "skills", "playground")
-  try {
-    return readdirSync(ours, { withFileTypes: true })
-      .filter((d) => d.isDirectory() && existsSync(join(ours, d.name, "SKILL.md")))
-      .map((d) => d.name)
-      .filter(notEveryday)
-  } catch {
-    return []
-  }
-}
-
 // A term stands alone: no letter or digit touches it, so `_` and `-` count as edges (`PLAYGROUND_ROLE` holds playground), and a name ending in `_` is a prefix (`PLAYGROUND_` holds `PLAYGROUND_ROLE`). A session pattern takes only the seven sins, so `worker-pool` and `probe-path` are not one; other probes are matched by their roster name.
-function pattern(environment: Environment, checkout = CHECKOUT): RegExp {
+function pattern(environment: Environment, skills: readonly string[]): RegExp {
   const sources = [
-    ...[...terms.names, ...terms.aliases, ...rosterNames(environment), ...skillNames(checkout)].map(
+    ...[...terms.names, ...terms.aliases, ...rosterNames(environment), ...skills].map(
       (n) => escape(n).replace(/ /g, "[\\s_-]+") + (n.endsWith("_") ? "[a-z\\d_]*" : ""),
     ),
     ...terms.paths.map(escape),
@@ -440,10 +437,13 @@ const MAYBE_ANY = /alias|curl|gh|git|repo|send-pack|subtree/i
 // What an internal error still refuses: a call to a guarded org's tool or a writing command.
 const WRITE_CALL = /\b(?:curl|gh|git)\b|github|linear|slack/i
 
-// term is the pattern check() builds each call, from the terms file, the roster and the skills as they stand; one matching nothing outside a check
-const leakPolicy = (orgs: Set<string>, term = /(?!)/): Policy => ({
-  find: (text) => {
-    const found = term.exec(visible(text))?.[0]
+// term gives the pattern check() builds each call, from the terms file, the roster and the skills as they stand; one matching nothing outside a check
+const leakPolicy = (
+  orgs: Set<string>,
+  term: (owner?: string) => RegExp = () => /(?!)/,
+): Policy => ({
+  find: (text, owner) => {
+    const found = term(owner).exec(visible(text))?.[0]
     return found ? { detail: `"${found}", a factory term`, fix: REPHRASE } : undefined
   },
   git: true,
@@ -504,7 +504,12 @@ async function judge(
   if (state().policy.anyWrite && !target.byText) return refuseAny(what, target)
   const resolved = await Promise.all(texts.map((t) => resolveText(t, env)))
   const seen = (await Promise.all(extras.map((t) => resolveText(t, env)))).filter((t) => !t.unknown)
-  const hits = [...resolved, ...seen].map((t) => state().policy.find(t.value))
+  const org = soleOrg(target.places)
+  const { find, unchecked } = state().policy
+  const hits = [
+    ...resolved.map((t) => unchecked ?? find(t.value, org)),
+    ...seen.map((t) => find(t.value, org)),
+  ]
   const at = hits.findIndex(Boolean)
   const hit = hits[at]
   const where = texts[at]?.where
@@ -539,13 +544,37 @@ async function judge(
 
 // Guarded when any candidate is a repository the policy guards, unknown when one cannot be read or none is named, else not guarded.
 function decide(candidates: (Repo | undefined)[]): Target {
-  const ours = candidates.find((c) => c && state().policy.guarded(c))
-  if (ours) return { label: `${ours.owner}/${ours.repo}`, where: "guarded" }
+  const ours = candidates.filter((c) => c !== undefined && state().policy.guarded(c)) as Repo[]
+  if (ours[0])
+    return { label: `${ours[0].owner}/${ours[0].repo}`, places: candidates, where: "guarded" }
   if (candidates.length === 0 || candidates.some((c) => !c)) {
     return { label: "a repository the hook cannot resolve", where: "unknown" }
   }
-  return { label: "", where: "other" }
+  return { label: "", places: candidates, where: "other" }
 }
+
+// The one guarded org a write reaches, where each place it goes is a known repository; only this reads a target's places, so a path that states none gets every org's rule
+function soleOrg(places: (Repo | undefined)[] = []): string | undefined {
+  const known = places.flatMap((place) => place ?? [])
+  if (known.length < places.length) return
+  const guarded = known.filter((place) => state().policy.guarded(place))
+  const orgs = new Set(guarded.map((place) => place.owner.toLowerCase()))
+  if (orgs.size === 1) return [...orgs][0]
+}
+
+// A path that may name another place than it reads
+const elsewhere = (path: string): boolean => /%2e|(?:^|\/)\.\.?(?:[/?#]|$)/i.test(path)
+
+// A write whose place the hook cannot tell is judged by its text
+function settled(target: Target, path: string): Target {
+  if (!state().policy.hosts || target.where !== "other" || !elsewhere(path.split(/[?#]/)[0]!))
+    return target
+  return { byText: true, label: "a URL the hook cannot place", where: "unknown" }
+}
+
+// A write from a checkout goes wherever a push from it can, a remote's every push URL counted
+const reaching = (target: Target, remote: Word | undefined, dir: string | undefined): Target =>
+  target.where === "guarded" ? { ...target, places: pushTarget(remote, dir).places } : target
 
 // Under anyWrite, the arguments an xargs with no replace string appends from its input, which the hook cannot read.
 const XARGS_INPUT: Word = { quoted: false, unknown: "xargs's input", value: UNKNOWN }
@@ -687,8 +716,18 @@ async function gh(
     const refused = unplaced(`gh ${key}`, flagged.length > 0 ? flagged : fallback, env)
     if (refused) return refused
   }
-  const target = decide(named.length > 0 ? named : fallback)
-  if (key === "pr create" && target.where !== "other") texts.push(...prCreate(rest, flags, env))
+  let target = decide(named.length > 0 ? named : fallback)
+  if (key === "pr create" && target.where !== "other") {
+    texts.push(...prCreate(rest, flags, env))
+    if (mayPush(flags))
+      target = {
+        ...target,
+        places: [
+          ...(target.places ?? [undefined]),
+          ...(pushTarget(undefined, env.cwd).places ?? [undefined]),
+        ],
+      }
+  }
   return judge(
     `gh ${key}`,
     target,
@@ -780,12 +819,17 @@ function unplaced(what: string, source: (Repo | undefined)[], env: Env): string 
   )
 }
 
+// gh pr create pushes the branch itself unless --head names one it can read
+function mayPush(flags: Flag[]): boolean {
+  const head = flags.findLast((f) => f.name === "-H" || f.name === "--head")?.value
+  return !head || unreadable(head) || !head.value.trim() || /[$`*?[\]'"]/.test(head.value)
+}
+
 // What `gh pr create` publishes beyond its flags: with no --head, the branch it opens from and the commits it may push, those its branch's push remote holds no live branch of (readHeld) (with --head it opens from that branch, already pushed, and pushes nothing; gh keeps the last --head, and only a non-empty literal counts, so one empty, only whitespace, unreadable, or holding $, a backtick, a glob character or a quote reads as none), and with --fill the messages it reads.
 function prCreate(rest: Word[], flags: Flag[], env: Env): Placed[] {
   const values = rest.map((w) => w.value)
   const texts: Placed[] = []
-  const head = flags.findLast((f) => f.name === "-H" || f.name === "--head")?.value
-  if (!head || unreadable(head) || !head.value.trim() || /[$`*?[\]'"]/.test(head.value)) {
+  if (mayPush(flags)) {
     const read = env.cwd ? readHeld(env.cwd, pushRemote(env.cwd)) : undefined
     texts.push(
       ...commitTexts(
@@ -895,8 +939,10 @@ async function api(
   else if (marked(value) && (/^(repos|orgs)\//.test(path) || marked(path.split("/")[0])))
     candidates = [undefined]
   else if (marked(value)) return judge(what, decide([undefined]), texts, env, extras)
-  else return
-  return unplaced(what, candidates, env) ?? judge(what, decide(candidates), texts, env, extras)
+  else return judge(what, settled({ label: "", where: "other" }, value), texts, env, extras)
+  const target = settled(decide(candidates), value)
+  const reached = elsewhere(endpoint.value) ? { ...target, places: [undefined] } : target
+  return unplaced(what, candidates, env) ?? judge(what, reached, texts, env, extras)
 }
 
 // Under anyWrite, the repository a REST call creates, renames, generates, forks under a new name or transfers to, read from its fields.
@@ -988,15 +1034,15 @@ async function curl(
   const globs =
     state().policy.anyWrite === true &&
     !flags.some((f) => f.name === "-g" || f.name === "--globoff")
+  // A Host header, --connect-to, --request-target or --resolve sends the request somewhere its URL does not name.
+  const redirect = args.some(
+    (a, i) =>
+      /^--(?:connect-to|request-target|resolve)(?:=|$)/.test(a.value) ||
+      ((a.value === "-H" || a.value === "--header") &&
+        /^\s*host\s*:/i.test(args[i + 1]?.value ?? "")) ||
+      /^(?:-H|--header=)\s*host\s*:/i.test(a.value),
+  )
   if (state().policy.anyWrite) {
-    // A Host header, --connect-to, --request-target or --resolve beside a word naming GitHub sends the request somewhere its URL does not name.
-    const redirect = args.some(
-      (a, i) =>
-        /^--(?:connect-to|request-target|resolve)(?:=|$)/.test(a.value) ||
-        ((a.value === "-H" || a.value === "--header") &&
-          /^\s*host\s*:/i.test(args[i + 1]?.value ?? "")) ||
-        /^(?:-H|--header=)\s*host\s*:/i.test(a.value),
-    )
     if (redirect && args.some((a) => /github/i.test(a.value)))
       return judge("curl", { label: "a host the call redirects to", where: "unknown" }, [], env)
   }
@@ -1020,7 +1066,10 @@ async function curl(
         where: "unknown",
       }
     const repo = /api\.github\.com\/repos\/([^/\s]+)\/([^/\s?#]+)/i.exec(value)
-    return repo ? decide([{ owner: repo[1], repo: repo[2] }]) : { label: "", where: "other" }
+    const named: Target = repo
+      ? decide([{ owner: repo[1], repo: repo[2] }])
+      : { label: "", where: "other" }
+    return settled(named, value)
   })
   const target =
     targets.find((t) => t.where === "guarded") ?? targets.find((t) => t.where === "unknown")
@@ -1041,9 +1090,18 @@ async function curl(
     }
   }
   if (xargs && !xargs.replace) data.push(unknown("the arguments xargs appends"))
+  // A call whose places cannot all be read takes the strict rule
+  const literal = flags.some((f) => f.name === "-g" || f.name === "--globoff")
+  const places = targets.flatMap((t, i) =>
+    (!literal && /[[{]/.test(urls[i]!.value)) || elsewhere(urls[i]!.value)
+      ? [undefined]
+      : (t.places ?? [undefined]),
+  )
+  if (redirect || flags.some((f) => f.name === "-K" || f.name === "--config"))
+    places.push(undefined)
   return judge(
     "curl",
-    target,
+    { ...target, places },
     data.map((t) => viaXargs(t, xargs)),
     env,
     urls,
@@ -1297,7 +1355,8 @@ async function git(
       )
     } else extras.push(value)
   }
-  return judge("git commit", decide(dir ? checkout : [undefined]), texts, env, extras)
+  const target = reaching(decide(dir ? checkout : [undefined]), undefined, dir)
+  return judge("git commit", target, texts, env, extras)
 }
 
 // Whether git runs a word as its own command, which no alias can replace.
@@ -1530,6 +1589,7 @@ async function push(
     target = decide([url.unknown ? undefined : remoteRepo(url.value)])
   }
   if (target.where === "other") return
+  target = reaching(target, remote ?? flags.findLast((f) => f.name === "--repo")?.value, env.cwd)
   const texts: Placed[] = flags.flatMap((f) =>
     f.value && (f.name === "-o" || f.name === "--push-option")
       ? [withPlace(f.value, "a push option")]
@@ -1644,6 +1704,10 @@ function gatedCurl(urls: Word[]): string | undefined {
   return `no-playground-leak hook refused curl to Slack's API: an org gates its Slack sends (slack.gatedSends), so a Slack write goes through ${paths.join(" or ")}, and curl passes only a read method on /api/. Send it through that path.`
 }
 
+// An MCP input's key that only says where or how a write goes
+const NAMING_KEY =
+  /^(?:id|method|merge_method|organization|owner|repo|state)$|(?:_id|Id|_number|Number)$/
+
 function strings(node: unknown): string[] {
   if (typeof node === "string") return [node]
   if (Array.isArray(node)) return node.flatMap(strings)
@@ -1695,11 +1759,20 @@ function mcp(tool: string, input: Record<string, unknown> | undefined): string |
     }
     const repo = { owner, repo: typeof input.repo === "string" ? input.repo : "*" }
     if (!state().policy.guarded(repo)) return
-    target = { label: `${repo.owner}/${repo.repo}`, where: "guarded" }
+    target = { label: `${repo.owner}/${repo.repo}`, places: [repo], where: "guarded" }
     if (state().policy.anyWrite)
       return CONVERSATION_TOOL.test(name) ? undefined : refuseAny(what, target, "")
   }
-  const hit = strings(input).map(state().policy.find).find(Boolean)
+  const org = soleOrg(target.places)
+  const { find, unchecked } = state().policy
+  const worded = Object.entries(input).some(
+    ([k, v]) => !NAMING_KEY.test(k) && strings(v).length > 0,
+  )
+  const hit =
+    (worded ? unchecked : undefined) ??
+    strings(input)
+      .map((text) => find(text, org))
+      .find(Boolean)
   if (hit) return refuse(what, target, `its text holds ${hit.detail}`, hit.fix)
 }
 
@@ -1709,12 +1782,15 @@ function candidate(command: string): boolean {
   return command.includes("$'") || maybe.test(command.replace(/[\\'"]/g, ""))
 }
 
-// The factory-term pattern the hook reads a write with, for a check outside it (the public-draft check, public-draft.ts): the terms list read as the hook reads it, with the roster and the skills as they stand, or the list's refusal.
+// The factory-term pattern the hook reads a write with, for a check outside it (the public-draft check, public-draft.ts): the terms list read as the hook reads it, with the roster and the skills as they stand, or the list's refusal; `unnamed` is the fix where the list read and no skill name could be.
 export async function factoryTerms(
   environment: Environment = process.env,
   checkout = CHECKOUT,
   lists = join(coreDir(), "lists"),
-): Promise<{ pattern: RegExp; refusal?: undefined } | { pattern?: undefined; refusal: string }> {
+): Promise<
+  | { pattern: RegExp; refusal?: undefined; skills: OwnNames; unnamed?: undefined }
+  | { pattern?: undefined; refusal: string; skills?: undefined; unnamed?: string }
+> {
   const loaded = await guardList(
     "no-playground-leak",
     "playground-terms",
@@ -1725,7 +1801,44 @@ export async function factoryTerms(
   )
   if (loaded.refusal !== undefined) return { refusal: loaded.refusal }
   terms = loaded.list
-  return { pattern: pattern(environment, checkout) }
+  const data = dataDirOf(environment)
+  const skills = ownSkillNames(checkout, data, terms.everyday)
+  if (!skills) {
+    const unnamed = `Tell Ops that no skill name can be read: core's skill folders in ${checkout} hold no skill, or a skill folder in ${checkout} or ${data}/extensions cannot be opened. Ops restores it, or fixes the folders in packages/scripts/src/playground/orgs.ts.`
+    return {
+      refusal: `no-playground-leak hook: no text can be checked for a skill's name. ${unnamed}`,
+      unnamed,
+    }
+  }
+  const all = [...skills.core, ...[...skills.extensions.values()].flat()]
+  return { pattern: pattern(environment, all), skills }
+}
+
+// While no skill name can be read, each text a write carries is a hit, and its other values are read for the terms alone
+const unnamedPolicy = (orgs: Set<string>, terms: RegExp, fix: string): Policy => ({
+  ...leakPolicy(orgs, () => terms),
+  unchecked: { detail: "words that cannot be checked for a skill's name", fix },
+})
+
+// The pattern for a write to `owner`, the one guarded org it reaches; every other write counts as going to every guarded org: an org's own extension names its skills in that org's words, so they are left out where ext.links links that extension to each org the write counts as going to
+function termsFor(
+  environment: Environment,
+  skills: OwnNames,
+  links: Record<string, string[]>,
+  orgs: string[],
+): (owner?: string) => RegExp {
+  const built = new Map<string, RegExp>()
+  return (owner) => {
+    const reach = owner ? [owner] : orgs
+    const own = (linked: string[] = []) =>
+      reach.length > 0 && reach.every((org) => linked.includes(org.toLowerCase()))
+    const names = [...skills.extensions].filter(([scope]) => !own(links[scope]))
+    const key = names.map(([scope]) => scope).join()
+    const found =
+      built.get(key) ?? pattern(environment, [...skills.core, ...names.flatMap(([, list]) => list)])
+    built.set(key, found)
+    return found
+  }
 }
 
 // The hook's verdict: fullCheck's, for every call but one unrefusable passes before any list is read.
@@ -1763,7 +1876,8 @@ export async function fullCheck(
   lists = join(coreDir(), "lists"),
 ): Promise<string | undefined> {
   const loadedTerms = await factoryTerms(environment, checkout, lists)
-  if (loadedTerms.refusal !== undefined) return refusedList(raw, loadedTerms.refusal)
+  if (loadedTerms.refusal !== undefined && !loadedTerms.unnamed)
+    return refusedList(raw, loadedTerms.refusal)
   const loadedCleared = await guardList(
     "no-playground-leak",
     "slack-cleared",
@@ -1783,12 +1897,11 @@ export async function fullCheck(
   const gates = orgs.flatMap((org) =>
     gateOf(org, readPolicySync(dataDir(environment), org).settings?.values ?? {}),
   )
-  return inspectAs(
-    { ...leakPolicy(new Set(orgs), loadedTerms.pattern), gates },
-    raw,
-    environment,
-    loadedCleared.list,
-  )
+  const links = extLinksSchema.safeParse(read.settings.values["ext.links"]).data ?? {}
+  const policy = loadedTerms.skills
+    ? leakPolicy(new Set(orgs), termsFor(environment, loadedTerms.skills, links, orgs))
+    : unnamedPolicy(new Set(orgs), pattern(environment, []), loadedTerms.unnamed!)
+  return inspectAs({ ...policy, gates }, raw, environment, loadedCleared.list)
 }
 
 // An org's declared gate, none when it declares none, or why its declaration does not read.
@@ -1828,7 +1941,7 @@ export async function inspectAs(
         const subject = subjectOf(raw)
         // Under anyWrite a call that may write is refused whatever it names, since an error it caused may hide where it writes.
         const writes = WRITE_CALL.test(subject) || (given.anyWrite && candidate(subject))
-        if (!writes || (!given.anyWrite && !given.find(subject))) return
+        if (!writes || (!given.anyWrite && !(given.unchecked ?? given.find(subject)))) return
         if (given.anyWrite)
           return `${given.guard} hook refused this call: it could not read it (${error}), so it cannot tell whether it is ${given.what}. Split it into plain commands and run them again.`
         return `${given.guard} hook could not read this call (${error}), which may carry ${given.what} to ${given.place}, so it refuses it. Split it into plain commands and run them again.`
@@ -1859,7 +1972,7 @@ async function inspect(raw: string, environment: Environment): Promise<string | 
     payload = undefined
   }
   if (typeof payload !== "object" || payload === null) {
-    return WRITE_CALL.test(raw) && state().policy.find(raw)
+    return WRITE_CALL.test(raw) && (state().policy.unchecked ?? state().policy.find(raw))
       ? `${state().policy.guard} hook could not parse its input, which may carry ${state().policy.what} to ${state().policy.place}, so it refuses the call.`
       : undefined
   }
