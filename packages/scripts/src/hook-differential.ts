@@ -24,6 +24,7 @@ import { LOADS, markOf, SKILL, TYPED } from "../../../scripts/hooks/writing-firs
 import {
   makeStandin,
   READS_HEAD_FILES,
+  ownEnv,
   standinCall,
   STATES,
   stillGone,
@@ -494,7 +495,12 @@ export async function replay(
 }
 
 const git = (cwd: string, args: string[]) => {
-  const run = Bun.spawnSync(["git", ...args], { cwd, stderr: "pipe", stdout: "pipe" })
+  const run = Bun.spawnSync(["git", ...args], {
+    cwd,
+    env: ownEnv(),
+    stderr: "pipe",
+    stdout: "pipe",
+  })
   if (run.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${run.stderr.toString().trim()}`)
   return run.stdout.toString().trim()
 }
@@ -807,7 +813,7 @@ async function main(args: string[]): Promise<number> {
         base: join(tmpdir(), "hook-differential"),
         root,
         run: (argv, cwd, stdin) =>
-          Bun.spawnSync(argv, { cwd, stderr: "inherit", stdin, stdout: "pipe" }),
+          Bun.spawnSync(argv, { cwd, env: ownEnv(), stderr: "inherit", stdin, stdout: "pipe" }),
         sha,
       }),
     hooks,
@@ -828,6 +834,7 @@ async function main(args: string[]): Promise<number> {
   const headMain = dirname(git(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]))
   // canary's unpacked tree has no git origin, so setting.ts's factoryRepo would read none there and no-protected-push would count every repository as the factory's: the tree takes the head main checkout's origin, so both sides read the same repository
   const origin = Bun.spawnSync(["git", "-C", headMain, "remote", "get-url", "origin"], {
+    env: ownEnv(),
     stderr: "ignore",
   })
   if (origin.exitCode === 0) {

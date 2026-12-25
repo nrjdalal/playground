@@ -68,9 +68,14 @@ const BRANCHES: Record<State, { branch?: string; folder: string }> = {
   detached: { folder: "detached" },
 }
 
+// The environment without the GIT_ variables a git hook or alias sets, which would point a call at their repository rather than its own folder; passed to each spawn, since Bun hands a child the variables the process started with
+export const ownEnv = () =>
+  Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")))
+
 const git = (cwd: string, args: string[], stdin?: string) => {
   const run = Bun.spawnSync(["git", "-c", "core.hooksPath=/dev/null", ...args], {
     cwd,
+    env: ownEnv(),
     stderr: "pipe",
     stdin: stdin === undefined ? "ignore" : Buffer.from(stdin),
     stdout: "pipe",

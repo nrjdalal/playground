@@ -1233,6 +1233,36 @@ describe("a stored result", () => {
   const keyAt = (root: string, argv: string[], canary: string, at = DIR) =>
     keyOf({ canary, options: parse(argv)!, projects: join(at, "projects"), root })?.key
 
+  test("a replay started with GIT_DIR set, as a git hook or alias starts it, leaves that repository as it was", () => {
+    const at = home("git-dir")
+    const { root } = repo("git-dir-repo")
+    git(root, "remote", "add", "origin", "https://example.invalid/o/r.git")
+    const other = repo("git-dir-other").root
+    mkdirSync(join(at, ".claude", "projects", "p"), { recursive: true })
+    writeFileSync(
+      join(at, ".claude", "projects", "p", "s.jsonl"),
+      JSON.stringify({
+        cwd: join(DIR, "git-dir-gone"),
+        message: { content: [{ input: { command: "git push" }, name: "Bash", type: "tool_use" }] },
+        timestamp: new Date().toISOString(),
+      }),
+    )
+    const held = () => [
+      readFileSync(join(other, ".git", "config"), "utf8"),
+      readFileSync(join(other, ".git", "index")).toString("base64"),
+      git(other, "for-each-ref"),
+      git(other, "worktree", "list"),
+    ]
+    const before = held()
+    const result = run(at, root, ["replay", "--canary", "HEAD", "--hook", "x"], {
+      GIT_DIR: join(other, ".git"),
+      RUN_SLOT_NICE: "10",
+    })
+    expect(held()).toEqual(before)
+    expect(result.exitCode).toBe(0)
+    expect(result.stdout.toString()).toContain(`"from a stand-in":1`)
+  })
+
   test("a second run at the same key prints the first run's counts under its reused: line and starts no run-slot job", () => {
     const at = home("reused")
     const { forms, root, sha, tree } = repo("reused-repo")
