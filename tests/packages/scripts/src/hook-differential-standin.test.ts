@@ -148,6 +148,21 @@ describe("standinCall", () => {
     expect(moved("git push", "/gone/repo/scripts/ops")?.cwd).toBe(join(clone, "scripts", "ops"))
   })
 
+  test("a quoted folder ends at its own quote, spaces included, so one that is there is not gone", () => {
+    const there = join(DIR, "two words")
+    mkdirSync(join(there, "it's; (1)"), { recursive: true })
+    for (const command of [
+      `cd "${there}" && git push`,
+      `git -C '${there}' log`,
+      `cd "${there}/it's; (1)"`,
+      `bash -c "cd '${there}' && ls"`,
+    ])
+      expect(moved(command)).toBeUndefined()
+    expect(moved('cd "/gone/my repo" && git push')?.command).toBe(`cd "${clone}" && git push`)
+    // a path that goes on past its quote, or holds a variable, is not written whole
+    expect(moved('cd "/gone/my repo"/x && cd "/gone/my repo/$n"')).toBeUndefined()
+  })
+
   test("in a call that goes to the stand-in, and in no other, the main checkout is the stand-in's, a ~ or $HOME spelling climbing out of the home to it", () => {
     const up = relative(home, standin.main)
     expect(resolve(home, up)).toBe(standin.main)
@@ -194,6 +209,7 @@ describe("makeStandin", () => {
     // the guard that keeps the live checkout finds the stand-in's
     const env = { HOME: DIR, PLAYGROUND_DATA_DIR: join(DIR, "data") }
     expect(liveCheckout(standin.main, env)).toBe(standin.live)
+    expect(git(standin.live, "rev-parse", "HEAD")).toBe(sha)
     for (const [folder, branch] of [
       [standin.main, "main"],
       [standin.main, "canary"],

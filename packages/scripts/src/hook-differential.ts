@@ -367,7 +367,7 @@ export async function calls(
 
 // Printed once by a replay that judged a call from the stand-in
 export const STANDIN_NOTE =
-  "hook-differential: each factory worktree call, and each call to a gone folder, is judged from a stand-in, so check a change to how a guard reads a worktree's own changed or untracked files or its commits another way"
+  "hook-differential: each factory worktree call, and each call to a gone folder, is judged from a stand-in, so check a change to how a guard reads a worktree's own changed or untracked files or its commits, or treats a missing worktree or folder, another way"
 
 // How a replay judges a call that names a factory worktree, there or gone, or goes to a gone folder: the two checks built with the stand-in's main checkout, whether every state is judged whatever the first one ran, the live Dashboard's real checkout when there is one, the main argument a TAKES_MAIN hook gets, and the real main checkout the call names
 export type Gone = {
@@ -836,7 +836,7 @@ async function main(args: string[]): Promise<number> {
   }
   const result = { changed: [] as string[], counts: [] as string[] }
   // a run stopped by a signal leaves its stand-in behind, so the next one removes those past a day old
-  if (mode === "replay") removeStale(STANDIN_PREFIX, tmpdir(), 86_400_000, new Date())
+  if (mode === "replay") removeStale(STANDIN_PREFIX, tmpdir(), DAY, new Date())
   const scratch = mode === "replay" ? makeScratch(STANDIN_PREFIX) : undefined
   try {
     const url = origin.exitCode === 0 ? origin.stdout.toString().trim() : undefined

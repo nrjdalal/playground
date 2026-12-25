@@ -151,9 +151,21 @@ export function makeStandin({
   return { live: dashboard, main, others, root, second, worktrees }
 }
 
-// The folder a call goes to after cd, pushd or a folder option, written out whole: a path that holds a variable or a glob names no folder to look for
-const TARGET =
-  /(\b(?:cd|pushd)\s+|(?<=\s)-C\s+|--(?:cwd|git-dir|work-tree)(?:\s+|=))(["']?)((?:~|\$HOME|\$\{HOME\})(?:\/[^\s'"`;|&()<>$*?{}[\]\\]*)?|\/[^\s'"`;|&()<>$*?{}[\]\\]*)(?=[\s'"`;|&()<>]|$)/g
+// A path written out whole, from the home or from the root, in one kind of character: one that holds a variable or a glob names no folder to look for
+const path = (char: string) => String.raw`(?:~|\$HOME|\$\{HOME\})(?:/${char}*)?|/${char}*`
+const END = String.raw`(?=[\s'"\x60;|&()<>]|$)`
+// The folder a call goes to after cd, pushd or a folder option: a bare path ends where its word does, and a quoted one at its own quote, spaces included
+const TARGET = new RegExp(
+  [
+    String.raw`(\b(?:cd|pushd)\s+|(?<=\s)-C\s+|--(?:cwd|git-dir|work-tree)(?:\s+|=))`,
+    "(?:",
+    String.raw`(["'])(${path(String.raw`(?:(?!\2)[^\n\x60$*?{}[\]\\])`)})(?=\2${END})`,
+    "|",
+    String.raw`(${path(String.raw`[^\s'"\x60;|&()<>$*?{}[\]\\]`)})${END}`,
+    ")",
+  ].join(""),
+  "g",
+)
 
 const expanded = (path: string, home: string) =>
   resolve(path.replace(/^(?:~|\$HOME|\$\{HOME\})/, () => home))
@@ -237,10 +249,11 @@ export function standinCall<C extends { command: string; cwd: string }>(
   const cwd = folder(resolve(trees(call.cwd)))
   const command = trees(call.command).replace(
     TARGET,
-    (whole: string, lead: string, quote: string, written: string) => {
-      const path = expanded(written, home)
-      const to = folder(path)
-      return to === path ? whole : `${lead}${quote}${to}${written.endsWith("/") ? "/" : ""}`
+    (whole: string, lead: string, quote = "", quoted?: string, bare?: string) => {
+      const written = quoted ?? bare!
+      const at = expanded(written, home)
+      const to = folder(at)
+      return to === at ? whole : `${lead}${quote}${to}${written.endsWith("/") ? "/" : ""}`
     },
   )
   if (!moved) return undefined
@@ -267,7 +280,7 @@ export function standinCall<C extends { command: string; cwd: string }>(
 // The folders a call goes to: its own, then each one its text names
 const targets = ({ command, cwd }: { command: string; cwd: string }, home: string) => [
   cwd,
-  ...[...command.matchAll(TARGET)].map((match) => expanded(match[3]!, home)),
+  ...[...command.matchAll(TARGET)].map((match) => expanded((match[3] ?? match[4])!, home)),
 ]
 
 // Whether a call still goes to a folder that is not there
