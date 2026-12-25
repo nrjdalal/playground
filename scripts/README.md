@@ -418,7 +418,7 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
   It judges no-extensions-write by the `check()` that hook's Worker runs, in this thread (`IN_THREAD`), since a Worker's start was most of its time, so a change to `guarded()`'s Worker or its 12 s timeout is not measured by it.
 - Each form and call reaches the hook only as data, through its `check()` with `HOME`, `PATH` and a data folder of the run's own (`PLAYGROUND_DATA_DIR`) in its environment, and none is run; its input names the event, `"hook_event_name": "PreToolUse"`, as Claude Code's does, so a hook that judges only in that branch is reached.
   Both sides of each form and call read one 5-minute load, read once: each hook on `TAKES_LOAD` (no-glm-heavy-path, which refuses a push above `glm.readOnlyLoad5`) takes it as its `check()`'s `load5`, and as its `refusal()`'s under `--hook guards`, so it never crosses that limit between the two reads.
-  That folder, one per hook, copies the real data folder's `COPIED` entries (the roster), starts its `EMPTY` ones (writing-first's marks) empty and links every other entry, so a hook's write lands in the copy while each read and each protected path resolves to the real entry;
+  That folder, one per hook, copies the real data folder's `COPIED` entries (the roster and no-outside-pr-code's `hook-outside-pr`), starts its `EMPTY` ones (writing-first's marks) empty and links every other entry, so a hook's write lands in the copy while each read and each protected path resolves to the real entry;
   `ops` is a folder of its own whose entries link to the real ones but its `outbox`, which starts empty, so a line a hook queues (no-protected-push's to the dispatcher) reaches no live session; the folder stays in the temp folder after the run, as the registry `--role session` writes does.
   A hook canary lacks replays against a baseline that allows every call, so each call it refuses counts as newly refused, and its counts line carries `"baseline":"allow-all: canary has no such hook"`.
   With no role a role-gated hook allows every call before it judges one, so its counts read 0: `--role <role>` runs every `check()` under `PLAYGROUND_ROLE=<role>`, and its counts line carries the `role`.
@@ -430,17 +430,21 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
   A call that names a factory worktree, or goes to a folder that is gone, is judged from a stand-in (`hook-differential-standin.ts`).
   A guard that reads git in a missing folder reads nothing on either side, so a change to that read lists no line, and a worktree that is still there has moved on since the call.
   The stand-in is a scratch clone of the run's own at the `--canary` sha, with the real origin's URL and the main checkout's remote-tracking refs, and it goes with the run, which changes no real worktree, branch or data folder.
-  The worktree a call works in (its folder's, else the first it names) becomes a linked worktree of the stand-in, any other one a second, and any other gone folder a clone, keeping the part of its path the clone holds.
+  A run stopped by a signal leaves its stand-in in the temp folder, and the next replay removes each one past a day old.
+  The live Dashboard's worktree becomes the stand-in's worktree on the `live.branch` branch, so no-main-checkout finds a live checkout there.
+  Of the others, the worktree a call works in (its folder's, else the first it names) becomes a linked worktree of the stand-in, any other one a second, and any other gone folder a clone, keeping the part of its path the clone holds.
   In such a call alone the main checkout's path becomes the stand-in's, the output keeps the call as it was made, and a folder the stand-in lacks, such as `node_modules`, is made there, empty.
+  A path keeps how it was written: a relative path and `$PLAYGROUND_REPO` stay, and `~` or `$HOME` reaches the stand-in in the temp folder by `..`, so a guard that compares such a path as text reads another one.
   A standalone clone among the worktrees stays where it is, and so does a path through a variable other than `$PLAYGROUND_REPO` or `$PWD`.
-  Each is judged in three states of `HEAD` (its own branch, `canary`, detached), and a listed line names the states it differs in (`[from a stand-in: canary]`).
+  Each is judged in up to three states of `HEAD` (its own branch, `canary`, detached), and a listed line names the states it differs in (`[from a stand-in: canary]`).
   The last two are judged only when the first ran a program that may read the branch: any but git's reads of config, remotes and folders (`readsBranch`).
   The hooks on `READS_HEAD_FILES` read a `HEAD` from a file, so theirs are judged in all three;
   a test fails on any other read of a `HEAD`, a ref or the index in a file they import, and holds each hook's programs to `Bun.spawn` and `Bun.spawnSync`, where the replay sees them.
   Calls that read the same once moved count once, and the rest of them as `merged`.
   The stand-in holds nothing of a worktree's own: not its name, its changed and untracked files or its unpushed commits, so check a change to how a guard reads those with a test of its own.
-  Guards that read them today: no-glm-heavy-path (a push's paths, staged and untracked files), no-outside-pr-code (a script's first line), no-playground-leak and no-public-leak (a push's commit messages, a body file), no-raw-delete (a link a delete goes through), no-release-comment (a body file), and each guard that follows a script a call runs.
-  A call that still goes to a missing folder, or that a hook throws on, counts as `not judged`, with the count of each cause printed, and each throw.
+  Guards that read them today: no-extensions-write (a file fed to a command on its input, the links in a folder), no-glm-heavy-path (a push's paths, staged and untracked files), no-headed-browser (a file of addresses),
+  no-linear-ticket (a query or body file), no-outside-pr-code (a script's first line), no-playground-leak and no-public-leak (a push's commit messages, a body file), no-raw-delete (a link a delete goes through), no-release-comment (a body file), and each guard that follows a script a call runs.
+  A call that goes to a missing folder and reads the same on both sides, judged from the stand-in or in place, or that a hook throws on, counts as `not judged`; a replay prints the count of each cause, at 0 too, and each throw.
   A replay judges each difference a second time, since a live read of a remote can fail on one side alone:
   one that does not come out the same is printed under `differences that did not repeat when judged again:` and counted as `did not repeat`.
   `--glm`, for a replay alone, keeps the Bash calls a GLM model made, by each call's own `message.model`, from every transcript on disk whatever its age, and runs each `check()` with `ANTHROPIC_BASE_URL` at the GLM endpoint (`GLM_BASE_URL`), the one no-glm-heavy-path reads as a GLM session, with `glm` on its counts line.
@@ -462,7 +466,7 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
   A call judged from a stand-in reads the factory's own origin too.
   Replay it only where the run is allowed to read every such remote, and write in the Evidence that the replay read them with this Mac's credentials, printing no token and no remote URL.
 - It prints one line of counts per hook, the figures a hook PR's Evidence quotes: forms, cases, the same, newly allowed and newly refused, split by the form's class; calls, the same, newly allowed and newly refused, `from a stand-in`, `merged`, `did not repeat` and `not judged`.
-  The first 20 changed cases of each hook go to stderr, so read them there, and past 20 one more line says how many it cut, `<hook>: <n> more changed lines not shown (--all prints them)`.
+  The first 20 changed cases of each hook go to stderr, so read them there, and past 20 one more line says how many it cut, `<hook>: <n> more lines not shown (--all prints them)`.
   `--all` prints every changed case, and the stored result keeps every one, so a guard PR's run takes `--all`, since its Evidence lists every everyday call it newly refuses.
   A sweep lists only the cases outside the form's class and the newly refused ones, and transcript text stays out of the repo and the PR.
 - A run at a clean worktree stores its counts and changed cases under a key in the data folder (`hook-differential/results/<key>.json`), once it finds the worktree still clean at the key's tree and a sweep's forms module still the key's blob; a run whose inputs moved under it stores nothing.
@@ -471,7 +475,7 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
   A run whose key matches a stored result under 24 hours old prints that result under a first line `reused: <key> from <iso>, head <tree sha>, canary <sha>`, queueing and building nothing, so a reviewer at the author's head and base quotes the author's sweep.
   A worktree with any modified or untracked file, any changed part of the key, `--fresh`, or a result 24 hours old runs fresh; a replay's key moves with every new transcript line, so a replay mostly runs fresh.
 - Started bare with no stored result to reuse, it queues itself through `run-slot.sh`, as `commit-slot.ts` queues a commit's build, and says so on stderr with the queue's depth; inside a ticket, or where `run-slot.sh` is not executable, it runs as it is.
-  Tests: `bun run test:file tests/packages/scripts/src/hook-differential.test.ts`.
+  Tests: `bun run test:file tests/packages/scripts/src/hook-differential.test.ts tests/packages/scripts/src/hook-differential-standin.test.ts`.
 
 ## An edit script's replacements
 
