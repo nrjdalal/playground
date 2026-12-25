@@ -675,6 +675,8 @@ describe("our skills' names are terms too, read from each scope's skill folders"
     expect(await comment("acme-blue/app", "the release-train run", two)).toBeUndefined()
     expect(await comment("globex/app", "the release-train run", two)).toContain('"release-train"')
     expect(await linear("the release-train run", two)).toContain('"release-train"')
+    const fork = { organization: "acme-blue", owner: "globex", repo: "release-train" }
+    expect(await mcp("mcp__github__fork_repository", fork, two)).toContain('"release-train"')
   })
 
   test("with no guarded GitHub org, an extension linked everywhere still has its names refused on Linear", async () => {
@@ -1045,6 +1047,138 @@ describe("writes elsewhere pass, terms and all", () => {
       await bash(`gh api graphql -f query='{ search(query: "${OLD.dispatcher}") { issueCount } }'`),
     ).toBeUndefined()
     expect(await bash(`gh pr view 1 ${LW}`)).toBeUndefined()
+  })
+})
+
+describe("a new or forked repository and an added remote are judged", () => {
+  test.each([
+    ["a description", `gh repo create acme-blue/x --private -d "${OLD.dispatcher}"`],
+    ["a name", `gh repo new acme-blue/${OLD.dispatcher}`],
+    ["a name in a URL", `gh repo create git@github.com:acme-blue/${OLD.dispatcher}`],
+    ["a fork's name", `gh repo fork acme/tool --org acme-blue --fork-name ${OLD.dispatcher}`],
+    [
+      "a fork by gh api",
+      `gh api repos/acme/tool/forks -f organization=acme-blue -f name=${OLD.dispatcher}`,
+    ],
+    [
+      "a fork by gh api's query",
+      `gh api "repos/acme/tool/forks?organization=acme-blue" -f name=${OLD.dispatcher}`,
+    ],
+  ])("is refused at a term in %s", async (_, command) => {
+    expect(await bash(command)).toContain(`"${OLD.dispatcher}"`)
+  })
+
+  test("is refused at a term by the GitHub MCP's fork", async () => {
+    const input = { organization: "acme-blue", owner: "acme", repo: OLD.dispatcher }
+    expect(await mcp("mcp__github__fork_repository", input)).toContain(`"${OLD.dispatcher}"`)
+    const unread = { organization: "acme-blue", owner: 1 }
+    expect(await mcp("mcp__github__fork_repository", unread)).toContain("its owner is not text")
+  })
+
+  test("passes with no owner named, which is the signed-in account", async () => {
+    expect(await bash(`gh repo create ${OLD.dispatcher} --private`)).toBeUndefined()
+    expect(await bash(`gh repo fork acme/tool --fork-name ${OLD.dispatcher}`)).toBeUndefined()
+  })
+
+  test("passes in an account that is not guarded, whatever its name and text", async () => {
+    for (const command of [
+      `gh repo create acme/${OLD.dispatcher} -d "${OLD.dispatcher}"`,
+      'gh repo create "acme/$NAME" --source . --push',
+      `gh repo fork acme/tool --org acme --fork-name ${OLD.dispatcher}`,
+    ])
+      expect(await bash(command)).toBeUndefined()
+  })
+
+  test("is refused at a create whose arguments xargs adds", async () => {
+    const call = "echo a | xargs -I{} gh repo create acme-blue/x --private --source . {}"
+    expect(await bash(call)).toContain("cannot read its text")
+  })
+
+  test("passes a create whose --push is off", async () => {
+    expect(await bash("gh repo create acme-blue/x --source . --push=false")).toBeUndefined()
+  })
+
+  test("counts the checkout's name for a fork that names none", async () => {
+    const dir = await checkout("forked", `https://github.com/acme/${OLD.dispatcher}.git`, "Init")
+    expect(await bash("gh repo fork --org acme-blue", dir)).toContain(`"${OLD.dispatcher}"`)
+    expect(await bash("gh repo fork --org acme-blue --fork-name tool", dir)).toBeUndefined()
+    expect(await bash('cd "$D" && gh repo fork --org acme-blue')).toContain("cannot read its text")
+  })
+
+  test("takes the name as unread for a fork after the call changes a remote", async () => {
+    const dir = await checkout("renamed", "https://github.com/acme/tool.git", "Init")
+    const move = `git remote set-url origin https://github.com/acme/${OLD.dispatcher}.git`
+    expect(await bash(`${move} && gh repo fork --org acme-blue`, dir)).toContain(
+      "cannot read its text",
+    )
+  })
+
+  test.each([
+    [
+      "an owner it cannot read",
+      'gh repo create "$NAME" --private',
+      "Write the owner and the name plainly",
+    ],
+    [
+      "an owner it cannot read after a host",
+      "gh repo create github.com/$SLUG --private",
+      "Write the owner and the name plainly",
+    ],
+    [
+      "an owner xargs supplies",
+      "echo acme-blue/x | xargs gh repo create --private",
+      "Write the owner and the name plainly",
+    ],
+    [
+      "a create that also pushes",
+      "gh repo create acme-blue/x --source . --push",
+      "Create it without --push, then push in a call of its own",
+    ],
+  ])("%s is refused with its way out", async (_, command, way) => {
+    expect(await bash(command)).toContain(way)
+  })
+
+  test("keeps a guarded push address for a commit after gh adds a remote", async () => {
+    const dir = await checkout("pushed", "https://github.com/acme/tool.git", "Init")
+    const adds = ["gh repo fork --remote", "gh repo create mine --source ."]
+    const commit = 'git commit --allow-empty -m "$M"'
+    for (const add of adds) expect(await bash(`${add} && ${commit}`, dir)).toBeUndefined()
+    git(dir, "remote", "set-url", "--push", "origin", "https://github.com/acme-blue/tool.git")
+    for (const add of adds)
+      expect(await bash(`${add} && ${commit}`, dir)).toContain("cannot read its text")
+  })
+
+  test("tells a push after a repointed remote to name its place", async () => {
+    const dir = await checkout("repointed", "https://github.com/acme/tool.git", OLD.dispatcher)
+    const said = await bash(
+      "git remote set-url origin https://github.com/acme/x.git && git push",
+      dir,
+    )
+    expect(said).toContain("by its literal value")
+    expect(said).not.toContain("run the commit")
+  })
+
+  test("leaves a commit beside a readable open remote as it was", async () => {
+    const dir = await checkout("beside", "https://github.com/acme/tool.git", "Init")
+    const call = `gh repo create mine --source . && git commit -m "${OLD.dispatcher}"`
+    expect(await bash(call, dir)).toBeUndefined()
+  })
+
+  test("a commit after the call adds a remote is judged, and names its way out", async () => {
+    const dir = join(scratch, "new")
+    await mkdir(dir, { recursive: true })
+    git(dir, "init", "-q")
+    const add = "git remote add origin https://github.com/acme/archive.git"
+    expect(await bash(`${add} && git commit -m "${OLD.dispatcher}"`, dir)).toContain(
+      "then run the commit in a call of its own",
+    )
+    expect(await bash(`${add} && git commit -m "Fix the export button"`, dir)).toBeUndefined()
+    const lost = `cd "$D" && ${add} && git commit -m "${OLD.dispatcher}"`
+    expect(await bash(lost, dir)).toContain("by its literal value")
+    for (const by of ["gh repo create acme/archive --source .", "gh repo fork --remote"])
+      expect(await bash(`${by} && git commit -m "${OLD.dispatcher}"`, dir)).toContain(
+        "then run the commit in a call of its own",
+      )
   })
 })
 
