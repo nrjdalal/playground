@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test"
+import { afterAll, describe, expect, mock, test } from "bun:test"
 import {
   chmodSync,
   existsSync,
@@ -13,6 +13,7 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs"
+import * as os from "node:os"
 import { tmpdir } from "node:os"
 import { basename, dirname, join, relative, resolve } from "node:path"
 
@@ -401,6 +402,17 @@ describe("sweep and replay", () => {
       "wd",
       "wd",
     ])
+  })
+
+  test("a listed line holds the first 300 characters of its command", async () => {
+    const command = `ls ${"x".repeat(400)}`
+    const { changed } = await replay(
+      () => undefined,
+      () => "refused",
+      [{ command, cwd: DIR }],
+      "/h",
+    )
+    expect(changed).toEqual([`refused ${DIR} :: ${command.slice(0, 300)}`])
   })
 
   test("a call judged in place that goes to a missing folder lists a difference, and counts as not judged when both sides agree", async () => {
@@ -911,6 +923,24 @@ describe("a hook that reads the live load", () => {
     expect((await replay(gated, gated, push, "/h")).counts).toMatchObject(same)
   })
 
+  test("a replay and a sweep read the load once for both sides, so a load that moves between two reads changes no verdict", async () => {
+    const real = os.loadavg
+    let reads = 0
+    mock.module("node:os", () => ({
+      ...os,
+      loadavg: () => (reads++ % 2 === 0 ? [10, 10, 10] : [20, 20, 20]),
+    }))
+    try {
+      const hook = join(tree("moving"), "no-glm-heavy-path.ts")
+      const gated = await checkOf(hook, "no-glm-heavy-path", "/main")
+      expect((await replay(gated, gated, push, "/h")).counts).toMatchObject(same)
+      const { counts } = await sweep(gated, gated, [{ command: "git push origin x" }], "/h")
+      expect(counts).toMatchObject({ cases: 3, same: 3 })
+    } finally {
+      mock.module("node:os", () => ({ ...os, loadavg: real }))
+    }
+  })
+
   test("each TAKES_LOAD hook's check() and refusal() take the load third", async () => {
     const hooks = join(import.meta.dir, "../../../../scripts/hooks")
     for (const name of TAKES_LOAD) {
@@ -1066,6 +1096,15 @@ export const check = (raw) => {
         headRoot,
       )
       expect(replayed.counts).toMatchObject({ "newly refused": 0, same: 1 })
+      // each side refuses the write against an allow-all side, so both read the head's main checkout and not the caller's
+      const call = [{ command, cwd: DIR }]
+      const allow = () => undefined
+      expect((await replay(allow, head, call, "/h", undefined, headRoot)).counts).toMatchObject({
+        "newly refused": 1,
+      })
+      expect((await replay(canary, allow, call, "/h", undefined, headRoot)).counts).toMatchObject({
+        "newly allowed": 1,
+      })
       expect(process.env.PLAYGROUND_REPO).toBe("/elsewhere")
     } finally {
       if (was === undefined) delete process.env.PLAYGROUND_REPO
@@ -1471,6 +1510,56 @@ export const check = (raw: string, env: Record<string, string | undefined>, main
     expect(
       readdirSync(DIR).filter((name) => name.startsWith("hook-differential-standin-")),
     ).toEqual([])
+  })
+
+  test("a call judged in place, and a sweep, read the head's main checkout on both sides, and only a hook that takes it gets it third", () => {
+    const at = home("in-place")
+    const made = repo("in-place-repo")
+    const root = realpathSync(made.root)
+    const hooks = join(root, "scripts", "hooks")
+    const recorder = (name: string) => `import { appendFileSync } from "node:fs"
+export const check = (_raw: string, env: Record<string, string | undefined>, main?: string) => {
+  appendFileSync(\`\${env.HOME}/seen-${name}\`, \`\${JSON.stringify([main ?? null, process.env.PLAYGROUND_REPO ?? null])}\\n\`)
+  return undefined
+}
+`
+    writeFileSync(join(hooks, "no-main-checkout.ts"), recorder("main"))
+    writeFileSync(join(hooks, "x.ts"), recorder("plain"))
+    writeFileSync(
+      join(hooks, "guards.ts"),
+      `export const GUARDS = [{ name: "no-main-checkout", run: () => undefined }]
+export const check = async (raw: string, env: object, guards = GUARDS) => {
+  for (const guard of guards) await guard.run(raw, env)
+  return undefined
+}
+`,
+    )
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", "recorders")
+    mkdirSync(join(at, ".claude", "projects", "p"), { recursive: true })
+    mkdirSync(join(at, "w"))
+    writeFileSync(
+      join(at, ".claude", "projects", "p", "s.jsonl"),
+      JSON.stringify({
+        cwd: join(at, "w"),
+        message: { content: [{ input: { command: "ls" }, name: "Bash", type: "tool_use" }] },
+        timestamp: new Date().toISOString(),
+      }),
+    )
+    for (const [hook, file, main] of [
+      ["guards", "seen-main", root],
+      ["no-main-checkout", "seen-main", root],
+      ["x", "seen-plain", null],
+    ] as const)
+      for (const mode of [["replay"], ["sweep", "--forms", made.forms]]) {
+        rmSync(join(at, file), { force: true })
+        const done = run(at, root, [...mode, "--canary", "HEAD", "--hook", hook], {
+          RUN_SLOT_NICE: "10",
+        })
+        expect(done.exitCode).toBe(0)
+        const seen = [...new Set(readFileSync(join(at, file), "utf8").trim().split("\n"))]
+        expect([hook, mode[0], seen]).toEqual([hook, mode[0], [JSON.stringify([main, root])]])
+      }
   })
 
   test("a role-gated hook finds its refusals under --role, and with --role session each call is judged as its own session, the default counted", () => {
