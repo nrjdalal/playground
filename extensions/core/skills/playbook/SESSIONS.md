@@ -81,6 +81,7 @@ Sessions run in bypass-permissions mode, yet some commands still prompt (`rm`, a
    It keeps that shape when no newly refused call is ordinary work.
    A worker starts its checkers in one step, once its PR's head is ready (its checks green at it): its reviewer always, and its tester (`bun run name tester`) with it when a tester's drive is due, since a reviewer started later left heads waiting over an hour; ops-sweep tells the worker's lead of a head ready 20 minutes with no review round and no live reviewer.
    A guard change's reviewer reads the local commit before the first push (code-review-loop, The review of a local commit): one from an earlier PR, that the lead names or resumes, since `spawn.sh` starts none without a PR.
+   It stays that PR's reviewer: as the draft opens, the worker points its roster row at the PR (`roster.ts assign`).
    A re-test after a merge or a new head reuses the ended tester's clones under the same name, rolled onto the new head, a 0.6 s install measured, against the full install a fresh clone needs.
    Done when both are briefed, or the reviewer alone for a PR with no `web/next/` change.
    A worker's brief says that before a push it runs check-types through run-slot, marks its head green with `bun packages/scripts/src/touched-green.ts <its name>` (which runs the whole list `extensions/core/skills/code-review-loop/scripts/state.ts touched-tests <worktree> origin/canary HEAD` prints through run-slot, a docs-only head only the tests on it that can read a doc,
@@ -106,7 +107,7 @@ Sessions run in bypass-permissions mode, yet some commands still prompt (`rm`, a
    It runs canary's hook and the head's over that fixture plus forms built from parts, each part of the call times each value it can take (a `source`, a function or alias defined in the same call, a name hashed in the same call).
    It first plants one looser answer and sees the sweep find it, then sends the reviewer the sha and the count of looser answers outside the plan's class, which is 0.
    The forms ask no real host: git uses local files alone (`GIT_ALLOW_PROTOCOL=file`) and `gh` has no sign-in.
-   The worker fixes each form outside the class whose verdict differs, pinning each one canary refuses as a fixture row,
+   The worker fixes each form outside the class whose verdict differs, except a stricter one that the plan names, pinning each one canary refuses as a fixture row,
    since on 2 Nov the one hook PR that swept about 75 forms before round 3 found three classes there that the reviewer would otherwise have found one a round.
    The sweep is done when every form it ran outside the class gets canary's verdict, or a stricter one that the plan names, at the head under review.
    The body labels both counts apart, except on a private gap, where it leaves the sweep's count out: the refused-forms test's own result as `refused-forms/: N/M` passing, and the sweep harness's form count as forms swept, since on 2 Nov a body gave a harness's 1,248 forms as the test's pass count and round 1 filed it as a should-fix.

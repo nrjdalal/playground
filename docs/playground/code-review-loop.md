@@ -172,7 +172,7 @@ The reviewer leaves every other check on the head, `GitGuardian` on `factory.rep
   At round 1, a body with no `Closed list:` line, or a possible loosening with no `N forms swept` count, is a blocking finding.
   On a private guard gap, the count goes to the lead and the reviewer, and the body leaves it out; without the lead's word that the gap is private, a missing count is still blocking.
   From round 3 below 5/5, a form canary refuses stays a finding and any other spelling goes to a follow-up in class words.
-- A guard change is reviewed on its local commit before its first push: the reviewer reads the whole local diff, "clean" names one full sha, and the first verdict on GitHub says after how many local rounds.
+- A guard change is reviewed on its local commit before its first push: the reviewer reads the whole local diff, "clean" names one full sha and waits until every fresh reader has ended, and the first verdict on GitHub says after how many local rounds.
   On a private gap, that verdict leaves out the gap's count and its forms, and the PR's title and text get the lead's yes before anything is on GitHub.
 - A PR's 5/5 verdict says the fresh full read found nothing blocking or should-fix and `bun run check-types` ran green, or green CI at the head stood in for it; a red run is a blocking finding.
 - Before a 5/5 posts, `bun run pr:merge <n> --explain`, bare and unpiped, reads ✓ on every gate but ready, ci, review, checks, preview, tester and new-user (`code` reads ✗ in a clone whose gate code differs from `origin/canary`'s, which is the clone's and no finding),
