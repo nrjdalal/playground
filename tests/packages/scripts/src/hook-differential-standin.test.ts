@@ -155,6 +155,7 @@ describe("standinCall", () => {
       'cd "$X" && git -C ../gone push',
       'cd "$X" && git -C ../../gone push',
       "cd - && git -C ../../gone push",
+      "cd - && cat ../desk/a",
       "git -C ../cloned push",
     ])
       expect(moved(command, live)?.command).toBe(command)
@@ -181,6 +182,12 @@ describe("standinCall", () => {
     expect(moved("echo cd; git -C ../gone push", live)?.command).toBe(
       `echo cd; git -C ${second} push`,
     )
+    // a plain word past no lead is no path, a ./ may come first, and a -C moves no later path
+    expect(moved("cd .. && echo desk", live)?.command).toBe("cd .. && echo desk")
+    expect(moved("cat ./../desk/a", live)?.command).toBe(`cat ${standin.live}/a`)
+    expect(
+      moved(`git -C ${gone} log && git -C ../../other push`, join(live, "scripts"))?.command,
+    ).toBe(`git -C ${second} log && git -C ${second} push`)
     // from a folder of the main checkout that is in no worktree
     expect(moved("git -C ../.claude/worktrees/gone log", join(main, "scripts"))?.command).toBe(
       `git -C ${own} log`,
