@@ -65,11 +65,12 @@ import {
 import { startingVariables } from "./steady"
 
 type Environment = Record<string, string | undefined>
-// Where a write lands: on a surface the guard guards, off it, or somewhere the hook cannot tell; `places` are the repositories it goes to, undefined for one the hook cannot tell or that names none, and `byText` marks one only the network or the run could place (a GraphQL node id, a URL the run computes), which anyWrite judges by its text alone.
+// Where a write lands: on a surface the guard guards, off it, or somewhere the hook cannot tell; `places` are the repositories it goes to, undefined for one the hook cannot tell or that names none, and `byText` marks one only the network or the run could place (a GraphQL node id, a URL the run computes), which anyWrite judges by its text alone; `unread` marks a push address the hook cannot read.
 type Target = {
   byText?: true
   label: string
   places?: (Repo | undefined)[]
+  unread?: boolean
   where: "guarded" | "other" | "unknown"
 }
 // What a hit in a write's text is, and the plain-words fix its refusal names.
@@ -456,7 +457,7 @@ const leakPolicy = (
   why: "the factory is private, so nothing about it, its skills or its sessions goes into anything a guarded org sees, in any shape.",
 })
 // One inspectAs call's own state, held in its async context so checks that overlap in one process never read each other's: its policy, Slack's cleared conversations and the folder the call starts in.
-// Under anyWrite, `changed` and `moved` say whether the call has run a git or gh command or a program the hook cannot name, and `movedBefore` whether one ran before the command being read, which may have moved the branch a bare push reads its remote from.
+// Under anyWrite, `changed` and `moved` say whether the call has run a git or gh command or a program the hook cannot name, and `movedBefore` whether one ran before the command being read, which may have moved the branch a bare push reads its remote from; outside it only `changed` is set, by a command that repoints a remote.
 type Call = {
   changed: boolean
   cleared: Cleared
@@ -566,16 +567,27 @@ function soleOrg(places: (Repo | undefined)[] = []): string | undefined {
 // A path that may name another place than it reads
 const elsewhere = (path: string): boolean => /%2e|(?:^|\/)\.\.?(?:[/?#]|$)/i.test(path)
 
+const MOVES_REPO = /^repos\/[^/]+\/[^/]+\/(?:forks|generate|transfer)(?:[/?#]|$)/
+const REPOINTS = /^(?:add|set-url|rename)$|^(?:branch|remote|url)\./i
+const FOREIGN = /^[a-z]+:\/\/(?!(?:[^/]*\.)?github\.com\.*[:/?#])[a-z\d.-]+(?::\d+)?(?:[/?#]|$)/i
+const foreign = (url: string) => FOREIGN.test(url)
+const pathElsewhere = (url: string) => !foreign(url) && elsewhere(url.split(/[?#]/)[0]!)
+
 // A write whose place the hook cannot tell is judged by its text
-function settled(target: Target, path: string): Target {
-  if (!state().policy.hosts || target.where !== "other" || !elsewhere(path.split(/[?#]/)[0]!))
-    return target
-  return { byText: true, label: "a URL the hook cannot place", where: "unknown" }
+function settled(target: Target, url: string, hidden = pathElsewhere(url)): Target {
+  if (!hidden || target.where !== "other" || state().policy.anyWrite) return target
+  return { byText: true, label: "a place the hook cannot tell", where: "unknown" }
 }
 
-// A write from a checkout goes wherever a push from it can, a remote's every push URL counted
-const reaching = (target: Target, remote: Word | undefined, dir: string | undefined): Target =>
-  target.where === "guarded" ? { ...target, places: pushTarget(remote, dir).places } : target
+// A write from a checkout takes all the places found for a push from it
+function reaching(target: Target, remote: Word | undefined, dir: string | undefined): Target {
+  const all = pushTarget(remote, dir)
+  if (target.where === "unknown")
+    return all.where === "guarded" ? { ...all, places: undefined } : target
+  if (target.where === "guarded") return { ...target, places: all.places }
+  if (all.where === "guarded" || state().changed) return all
+  return settled(target, "", !!all.unread)
+}
 
 // Under anyWrite, the arguments an xargs with no replace string appends from its input, which the hook cannot read.
 const XARGS_INPUT: Word = { quoted: false, unknown: "xargs's input", value: UNKNOWN }
@@ -586,7 +598,8 @@ const leak: Visit = async (cmd, parsed, env) => {
   const appended = state().policy.anyWrite && xargs && xargs.replace === undefined
   const args =
     appended && parsed.args.at(-1) !== XARGS_INPUT ? [...parsed.args, XARGS_INPUT] : parsed.args
-  if (state().policy.anyWrite && changesState(cmd, parsed)) state().changed = true
+  const repoints = parsed.args.some((a) => REPOINTS.test(a.value))
+  if ((state().policy.anyWrite || repoints) && changesState(cmd, parsed)) state().changed = true
   if (state().policy.anyWrite) {
     state().movedBefore = state().moved
     if (MOVERS.has(name) || first?.unknown) state().moved = true
@@ -622,7 +635,7 @@ const leak: Visit = async (cmd, parsed, env) => {
     : `${verdict} ${read}`
 }
 
-// Under anyWrite, whether a command changes what a later write in the call is placed by: a git config write, a remote added, renamed, removed or repointed, a clone, init or submodule, gh's clone, fork, set-default or config set, or any other command naming a .git path or a git config file.
+// Whether a command changes what a later write in the call is placed by (outside anyWrite, asked of a repointing command alone): a git config write, a remote added, renamed, removed or repointed, a clone, init or submodule, gh's clone, fork, set-default or config set, or any other command naming a .git path or a git config file.
 function changesState(cmd: Command, { args, name }: Parsed): boolean {
   const words = args.map((a) => a.value)
   if (name === "gh") return GH_STATE.has(ghCommand(args).head.join(" "))
@@ -864,7 +877,7 @@ function prCreate(rest: Word[], flags: Flag[], env: Env): Placed[] {
 const branch = (dir: string | undefined): Text =>
   gitText(dir, ["branch", "--show-current"], "the current branch")
 
-// gh api fields whose value is text a write posts; the rest (a number, a SHA) are searched only when readable.
+// gh api fields whose value is text a write posts; the rest (a number, a SHA) are searched only when readable, save while no skill name can be read.
 const TEXT_FIELD =
   /body|branch|comment|description|head|message|name|notes|query|ref|subject|text|title/i
 
@@ -884,8 +897,13 @@ async function api(
   }
   if (request.method === "DELETE" && !state().policy.anyWrite) return
   const { endpoint, fields, inputs } = request
-  const posted = (f: { key: string }) =>
-    endpoint.value === "graphql" || f.key.includes(UNKNOWN) || TEXT_FIELD.test(f.key)
+  const posted = ({ key, text }: { key: string; text: Text }) =>
+    endpoint.value === "graphql" ||
+    key.includes(UNKNOWN) ||
+    TEXT_FIELD.test(key) ||
+    (state().policy.unchecked &&
+      !NAMING_KEY.test(key) &&
+      !/^(?:\d+|true|false|null)$/.test(text.value))
   const texts = [...fields.filter(posted).map((f) => f.text), ...inputs]
   const extras = [endpoint, ...fields.filter((f) => !posted(f)).map((f) => f.text)]
   if (endpoint.value === "graphql") {
@@ -941,6 +959,10 @@ async function api(
     candidates = [undefined]
   else if (marked(value)) return judge(what, decide([undefined]), texts, env, extras)
   else return judge(what, settled({ label: "", where: "other" }, value), texts, env, extras)
+  if (candidates.length > 0 && !state().policy.anyWrite && MOVES_REPO.test(path))
+    for (const { key, text } of fields)
+      if (/^(?:new_owner|organization|owner)$/.test(key) && !text.unknown && !marked(text.value))
+        candidates.push({ owner: text.value, repo: "*" })
   const target = settled(decide(candidates), value)
   const reached = elsewhere(endpoint.value) ? { ...target, places: [undefined] } : target
   return unplaced(what, candidates, env) ?? judge(what, reached, texts, env, extras)
@@ -1047,6 +1069,10 @@ async function curl(
     if (redirect && args.some((a) => /github/i.test(a.value)))
       return judge("curl", { label: "a host the call redirects to", where: "unknown" }, [], env)
   }
+  const literal = flags.some((f) => f.name === "-g" || f.name === "--globoff")
+  const globbed = (url: string) =>
+    !literal && /[[{]/.test(url.replace(/\[[\da-f.]*:[\da-f:.]*\]/i, ""))
+  const config = flags.some((f) => f.name === "-K" || f.name === "--config")
   const targets = urls.map((u): Target => {
     if (u.unknown === XARGS_INPUT.unknown || (state().policy.anyWrite && fromXargs(u, xargs)))
       return u.unknown || curlWrites(flags)
@@ -1070,7 +1096,8 @@ async function curl(
     const named: Target = repo
       ? decide([{ owner: repo[1], repo: repo[2] }])
       : { label: "", where: "other" }
-    return settled(named, value)
+    const hidden = config || ((redirect || (globbed(value) && !foreign(url))) && curlWrites(flags))
+    return settled(named, url, hidden || pathElsewhere(url))
   })
   const target =
     targets.find((t) => t.where === "guarded") ?? targets.find((t) => t.where === "unknown")
@@ -1092,14 +1119,10 @@ async function curl(
   }
   if (xargs && !xargs.replace) data.push(unknown("the arguments xargs appends"))
   // A call whose places cannot all be read takes the strict rule
-  const literal = flags.some((f) => f.name === "-g" || f.name === "--globoff")
   const places = targets.flatMap((t, i) =>
-    (!literal && /[[{]/.test(urls[i]!.value)) || elsewhere(urls[i]!.value)
-      ? [undefined]
-      : (t.places ?? [undefined]),
+    globbed(urls[i]!.value) || elsewhere(urls[i]!.value) ? [undefined] : (t.places ?? [undefined]),
   )
-  if (redirect || flags.some((f) => f.name === "-K" || f.name === "--config"))
-    places.push(undefined)
+  if (redirect || config) places.push(undefined)
   return judge(
     "curl",
     { ...target, places },
@@ -1109,7 +1132,7 @@ async function curl(
   )
 }
 
-// Under anyWrite, whether a curl may write: a method other than GET or HEAD (or one the hook cannot read), a form or an upload, or data -G does not turn into a query.
+// Whether a curl may write: a method other than GET or HEAD (or one the hook cannot read), a form or an upload, or data -G does not turn into a query.
 function curlWrites(flags: Flag[]): boolean {
   const method = flags.find((f) => f.name === "-X" || f.name === "--request")?.value
   if (method && (unreadable(method) || !/^(?:GET|HEAD)$/i.test(method.value))) return true
@@ -1323,7 +1346,10 @@ async function git(
   const checkout = dir ? remotes(dir) : []
   if (sub === "push") return push(rest, here, checkout)
   // A checkout with no remote publishes nothing; one the hook cannot find may be a guarded org's.
-  if (dir && checkout.length === 0) return
+  if (dir && checkout.length === 0) {
+    const all = state().policy.anyWrite ? undefined : pushTarget(undefined, dir)
+    if (all?.where !== "guarded" && !all?.unread) return
+  }
   if (state().policy.anyWrite) {
     // A commit changes only the local clone, so under anyWrite it is refused only in a guarded repository's clone, and under branchPush it passes there on a branch the push rule lets through, while nothing in the call could move HEAD or where git writes first.
     const target = decide(dir ? checkout : [undefined])
@@ -1396,10 +1422,13 @@ function splitCmdline(body: string): Word[] | undefined {
   return words
 }
 
-// A URL git reaches over the network, by owner and name; undefined for a local path, a file:// URL or a remote helper's <transport>::<address>, which the hook cannot place.
+// A folder on this machine or a file:// URL, which is no place to guard
+const onDisk = (url: string) =>
+  /^file:/i.test(url) || !/^(?:[a-z][a-z\d+.-]*:\/\/|[^/:]+:)/i.test(url)
+
+// A URL git reaches over the network, by owner and name; undefined for one on this machine or a remote helper's <transport>::<address>, which the hook cannot place.
 function placeUrl(url: string): Repo | undefined {
-  if (url.includes("::") || /^file:/i.test(url)) return
-  if (/^[a-z][a-z\d+.-]*:\/\//i.test(url) || /^[^/:]+:/.test(url)) return remoteRepo(url)
+  if (!url.includes("::") && !onDisk(url)) return remoteRepo(url)
 }
 
 // Under anyWrite, where a push goes as git resolves it: a configured remote's every push URL (pushurl, each url, pushInsteadOf applied), every remote's when none is named, else the literal URL, which is unknown when an insteadOf or pushInsteadOf rule's prefix matches it.
@@ -1414,8 +1443,13 @@ function pushTarget(remote: Word | undefined, dir: string | undefined): Target {
     const text = gitText(dir, args, "a remote")
     return text.unknown ? undefined : text.value.split("\n").filter(Boolean)
   }
-  const urls = (name: string) =>
-    lines(["remote", "get-url", "--push", "--all", name])?.map(placeUrl)
+  let unread = false
+  const place = (url: string) => {
+    const repo = placeUrl(url)
+    unread ||= !repo && !onDisk(url)
+    return repo
+  }
+  const urls = (name: string) => lines(["remote", "get-url", "--push", "--all", name])?.map(place)
   const rules = () => lines(["config", "--get-regexp", "^url\\..*\\.(push)?insteadof$"]) ?? []
   // A literal URL, unknown when an insteadOf or pushInsteadOf rule's prefix matches it.
   const literal = (url: string) => {
@@ -1423,7 +1457,8 @@ function pushTarget(remote: Word | undefined, dir: string | undefined): Target {
       const prefix = line.slice(line.indexOf(" ") + 1)
       return line.includes(" ") && prefix !== "" && url.startsWith(prefix)
     })
-    return rewritten ? undefined : placeUrl(url)
+    unread ||= rewritten
+    return rewritten ? undefined : place(url)
   }
   if (!remote) {
     const names = lines(["remote"])
@@ -1438,12 +1473,13 @@ function pushTarget(remote: Word | undefined, dir: string | undefined): Target {
     const picked = (keys ?? [])
       .map((line) => line.slice(line.indexOf(" ") + 1))
       .filter((value) => value !== "" && value !== "." && !names?.includes(value))
-    return decide([
+    const all = decide([
       ...(names ? names.flatMap((name) => urls(name) ?? [undefined]) : [undefined]),
       ...picked.map(literal),
     ])
+    return { ...all, unread }
   }
-  return decide(urls(remote.value) ?? [literal(remote.value)])
+  return { ...decide(urls(remote.value) ?? [literal(remote.value)]), unread }
 }
 
 // Under branchPush, the flags a push of branches may carry; any other (--all, --mirror, --tags, --delete, --repo, -o) leaves it refused.
@@ -1586,8 +1622,10 @@ async function push(
     )
     target = decide([url.unknown ? undefined : remoteRepo(url.value)])
   }
+  const repo = flags.findLast((f) => f.name === "--repo")?.value
+  if (target.where === "other" && !remote && repo) pushTo = repo.value
+  target = reaching(target, remote ?? repo, env.cwd)
   if (target.where === "other") return
-  target = reaching(target, remote ?? flags.findLast((f) => f.name === "--repo")?.value, env.cwd)
   const texts: Placed[] = flags.flatMap((f) =>
     f.value && (f.name === "-o" || f.name === "--push-option")
       ? [withPlace(f.value, "a push option")]

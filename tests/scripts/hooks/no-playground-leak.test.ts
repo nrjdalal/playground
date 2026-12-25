@@ -989,6 +989,11 @@ describe("writes elsewhere pass, terms and all", () => {
       `gh api repos/acme/archive/issues/9/comments -f body="${OLD.dispatcher}"`,
     ],
     ["curl to another API", `curl -d text="${OLD.dispatcher}" https://example.com/hook`],
+    [
+      "curl on acme/archive",
+      `curl -d body="${OLD.dispatcher}" https://api.github.com/repos/acme/archive/issues/9/comments`,
+    ],
+    ["a push to acme/archive", `git push https://github.com/acme/archive.git HEAD:worker-envy/fix`],
   ])("%s", async (_, command) => {
     expect(await bash(command)).toBeUndefined()
   })
