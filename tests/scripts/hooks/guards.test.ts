@@ -1,14 +1,29 @@
 import { describe, expect, spyOn, test } from "bun:test"
-import { mkdtempSync } from "node:fs"
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { liveDefault } from "../../../packages/safe-delete/src/live-refs"
 import { GUARD_HOOKS } from "../../../packages/settings/src/guard-keys"
-import { check, type Guard, GUARDS } from "../../../scripts/hooks/guards"
+import { check, type Guard, GUARDS, UNREAD_LOG_MAX } from "../../../scripts/hooks/guards"
 import { guarded } from "../../../scripts/hooks/no-extensions-write"
 import { inspectAs, type Policy } from "../../../scripts/hooks/no-playground-leak"
-import { lex, noteUnread, pastDeadline, run, withDeadline } from "../../../scripts/hooks/shell"
+import {
+  causeOf,
+  lex,
+  noteUnread,
+  pastDeadline,
+  run,
+  withDeadline,
+} from "../../../scripts/hooks/shell"
 import { storeWith } from "./render-set"
 
 const ROOT = join(import.meta.dir, "..", "..", "..")
@@ -420,7 +435,10 @@ describe("a call the reader cannot finish", () => {
     }
     expect(sent).toEqual([
       { reason: undefined, unread: undefined },
-      { reason: expect.stringContaining("no-extensions-write hook"), unread: true },
+      {
+        reason: expect.stringContaining("no-extensions-write hook"),
+        unread: "RangeError: past the hook's time",
+      },
     ])
   })
 
@@ -491,13 +509,13 @@ describe("a call the reader cannot finish", () => {
   })
 
   test("a guard for the factory's sessions decides nothing in another session", async () => {
-    const guards = [fake("gated", true, async () => (noteUnread(), undefined))]
+    const guards = [fake("gated", true, async () => (noteUnread("made up"), undefined))]
     expect(await check(input("x"), worker, guards)).toBe(UNREAD)
     expect(await check(input("x"), {}, guards)).toBe(undefined)
   })
 
   test("a guard for every session decides in each", async () => {
-    const guards = [fake("open", false, async () => (noteUnread(), undefined))]
+    const guards = [fake("open", false, async () => (noteUnread("made up"), undefined))]
     expect(await check(input("x"), worker, guards)).toBe(UNREAD)
     expect(await check(input("x"), {}, guards)).toBe(UNREAD)
   })
@@ -506,7 +524,7 @@ describe("a call the reader cannot finish", () => {
     const guards = (wait: number, unread: boolean) => [
       fake("a", false, async () => {
         await Bun.sleep(wait)
-        if (unread) noteUnread()
+        if (unread) noteUnread("made up")
       }),
     ]
     expect(
@@ -516,6 +534,175 @@ describe("a call the reader cannot finish", () => {
       ]),
     ).toEqual([UNREAD, undefined])
     expect(await check(input("x"), worker, guards(0, false))).toBe(undefined)
+  })
+
+  // a data folder of its own, and the log's rows in it
+  const logged = (name: string) => {
+    const data = join(scratch, name)
+    const path = join(data, "ops", "guards-unread.log")
+    const rows = () =>
+      readFileSync(path, "utf8")
+        .trim()
+        .split("\n")
+        .map((row) => JSON.parse(row))
+    return { env: { ...worker, PLAYGROUND_DATA_DIR: data }, path, rows }
+  }
+  const reads = (error: () => Error) =>
+    fake("walks", false, async () => {
+      const env = { files: new Map(), known: {}, process: {}, vars: new Map() }
+      const visit = async () => {
+        throw error()
+      }
+      return run(lex("true"), env, visit).catch(() => undefined)
+    })
+
+  test("a call the reader cannot finish leaves a row: the time, the session, each guard, the cause and the line's length, never the line", async () => {
+    const { env, path, rows } = logged("row")
+    const command = "echo made-up-secret-1234"
+    const raw = input(command, { session_id: "s-1" })
+    const guards = [
+      reads(() => new Error(`cannot open ${command}`)),
+      fake("passes", false, async () => undefined),
+      fake("reads late", false, () =>
+        late(async () => lex(line)).then(
+          () => undefined,
+          () => undefined,
+        ),
+      ),
+    ]
+    expect(await check(raw, env, guards)).toBe(UNREAD)
+    expect(rows()).toEqual([
+      {
+        at: expect.stringMatching(/^\d{4}-\d\d-\d\dT/),
+        cause: "Error: words withheld, since they can quote the call",
+        guards: ["walks", "reads late"],
+        length: command.length,
+        session: "s-1",
+      },
+    ])
+    expect(readFileSync(path, "utf8")).not.toContain("made-up-secret")
+    expect(statSync(path).mode & 0o777).toBe(0o600)
+  })
+
+  test("an error that holds a call's words in its message, code, path and syscall leaves none in the row", async () => {
+    const { env, path, rows } = logged("coded")
+    const secret = "made-up secret"
+    const held = { code: secret, path: secret, syscall: secret }
+    await check(input("x"), env, [reads(() => Object.assign(new Error(secret), held))])
+    expect(rows()[0].cause).toBe("Error: words withheld, since they can quote the call")
+    expect(readFileSync(path, "utf8")).not.toContain("made-up")
+  })
+
+  test("the reader's own words are kept as the cause", async () => {
+    const { env, rows } = logged("own")
+    await check(input("x"), env, [
+      fake("late", false, () =>
+        late(async () => lex(line)).then(
+          () => undefined,
+          () => undefined,
+        ),
+      ),
+    ])
+    expect(rows()[0].cause).toBe("RangeError: past the hook's time")
+  })
+
+  test("the first cause is the one kept: a Worker's own, and the depth limit's before the walk it ends", async () => {
+    const threaded = logged("threaded")
+    await check(input("x"), threaded.env, [
+      judged(GUARDS.find(({ name }) => name === "no-extensions-write")!),
+    ])
+    expect(threaded.rows()[0].cause).toBe("a stub's cause")
+    const deep = logged("deep")
+    const env = { files: new Map(), known: {}, process: {}, vars: new Map() }
+    let left = 256
+    const visit = async (): Promise<undefined> => {
+      if (left-- > 0) await run(lex("true"), env, visit)
+    }
+    await check(input("x"), deep.env, [
+      fake("nests", false, () => run(lex("true"), env, visit).catch(() => undefined)),
+    ])
+    expect(deep.rows()[0].cause).toBe("RangeError: scripts nested too deep")
+    const twice = logged("twice")
+    await check(input("x"), twice.env, [
+      fake("twice", false, async () => (noteUnread("one"), noteUnread("two"), undefined)),
+    ])
+    expect(twice.rows()[0].cause).toBe("one")
+  })
+
+  test("a cause keeps the words the reader or the engine wrote, and no other", () => {
+    for (const words of [
+      "a script too large to read",
+      "a text too large to read",
+      "Maximum call stack size exceeded.",
+      "past the hook's time",
+      "scripts nested too deep",
+    ]) {
+      expect(causeOf(new RangeError(words))).toBe(`RangeError: ${words}`)
+      expect(causeOf(new RangeError(`${words} made-up-secret`))).not.toContain("made-up-secret")
+    }
+    expect(causeOf(new TypeError("echo made-up-secret"))).toBe(
+      "TypeError: words withheld, since they can quote the call",
+    )
+    expect(causeOf("echo made-up-secret")).toBe("a thrown value, withheld")
+  })
+
+  test("an error's code is kept where it is a system's own, and its words are not", () => {
+    const coded = (code: unknown) =>
+      causeOf(Object.assign(new Error("echo made-up-secret"), { code }))
+    for (const code of ["EAGAIN", "ENOENT", "ENOMEM", "ERR_INVALID_ARG_TYPE", "E2BIG"])
+      expect(coded(code)).toBe(`Error ${code}: words withheld, since they can quote the call`)
+    for (const code of ["made-up-secret", "lower", "A B", "", 13, undefined])
+      expect(coded(code)).toBe("Error: words withheld, since they can quote the call")
+  })
+
+  test("a missing git shows in the row, from a real run of the guards", () => {
+    const home = join(scratch, "no-git")
+    mkdirSync(join(home, "bin"), { recursive: true })
+    symlinkSync(process.execPath, join(home, "bin", "bun"))
+    const data = join(home, "data")
+    const root = join(import.meta.dir, "..", "..", "..")
+    const ran = Bun.spawnSync(
+      ["bun", "--no-env-file", join(root, "scripts", "hooks", "guards.ts")],
+      {
+        env: {
+          HOME: home,
+          PATH: join(home, "bin"),
+          PLAYGROUND_DATA_DIR: data,
+          PLAYGROUND_ROLE: "worker",
+        },
+        stderr: "pipe",
+        stdin: Buffer.from(input("git push", { cwd: root, hook_event_name: "PreToolUse" })),
+        stdout: "pipe",
+      },
+    )
+    expect(ran.exitCode).toBe(2)
+    const row = JSON.parse(readFileSync(join(data, "ops", "guards-unread.log"), "utf8"))
+    expect(row.cause).toBe('Error ENOENT: Executable not found in $PATH: "git"')
+  })
+
+  test("a call the reader finishes leaves no log, and a log that cannot be written changes no answer", async () => {
+    const clean = logged("clean")
+    expect(await check(input("x"), clean.env, [fake("passes", false, async () => undefined)])).toBe(
+      undefined,
+    )
+    expect(existsSync(clean.path)).toBe(false)
+    const blocked = join(scratch, "blocked")
+    writeFileSync(blocked, "a file where the data folder would be")
+    const guards = [fake("open", false, async () => (noteUnread("made up"), undefined))]
+    expect(await check(input("x"), { ...worker, PLAYGROUND_DATA_DIR: blocked }, guards)).toBe(
+      UNREAD,
+    )
+  })
+
+  test("the log starts again once it is past its size", async () => {
+    const { env, path, rows } = logged("full")
+    const guards = [fake("open", false, async () => (noteUnread("made up"), undefined))]
+    await check(input("x"), env, guards)
+    await check(input("x"), env, guards)
+    expect(rows()).toHaveLength(2)
+    writeFileSync(path, "x".repeat(UNREAD_LOG_MAX + 1))
+    await check(input("x"), env, guards)
+    expect(rows()).toHaveLength(1)
   })
 
   test("an error of a guard's own outside the reader still names that guard", async () => {

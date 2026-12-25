@@ -4034,7 +4034,7 @@ export async function guarded(
     return await Promise.race([
       new Promise<string | undefined>((done) => {
         worker.onmessage = (event: MessageEvent<Reading & { reason?: string }>) => {
-          if (event.data.unread) noteUnread()
+          if (event.data.unread) noteUnread(event.data.unread)
           done(event.data.reason)
         }
         worker.onerror = () => done(NO_WORKER)

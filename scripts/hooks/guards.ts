@@ -1,5 +1,9 @@
 // PreToolUse hook on Bash: runs every Bash guard's check in this one process, as each guard's own main block runs it, and refuses with every refusal they give, so a Bash call starts one bun rather than one a guard; a guard that throws refuses the call, naming it.
 
+import { appendFileSync, existsSync, mkdirSync, statSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+
+import { dataDirOf } from "../../packages/env/src/data-dir"
 import { withLiveBudget } from "../../packages/safe-delete/src/live-refs"
 import { DEADLINE, input } from "./input"
 import { check as desktopOwnerApp } from "./no-desktop-owner-app"
@@ -34,7 +38,7 @@ import { check as rosterWrite } from "./no-roster-write"
 import { check as sleepPoll } from "./no-sleep-poll"
 import { check as stash } from "./no-stash"
 import { check as unslottedRun } from "./no-unslotted-run"
-import { fromFactory } from "./role"
+import { fromFactory, sessionOf } from "./role"
 import { type Reading, withReading } from "./shell"
 import { hint } from "./zsh-ref-hint"
 
@@ -96,6 +100,32 @@ const late = (names: string[]) =>
 export const UNREAD =
   "guards hook: the guards could not read this line, so the call is refused. Run its parts as separate calls."
 
+// Past this size the log starts again, as once.py empties a job's stderr
+export const UNREAD_LOG_MAX = 1 << 20
+
+// One row a call the reader could not finish, in the data folder's ops/guards-unread.log, never the line itself; a log that cannot be written changes no answer
+const logUnread = (raw: string, environment: Environment, guards: string[], cause: string) => {
+  try {
+    const dir = join(dataDirOf(environment), "ops")
+    const path = join(dir, "guards-unread.log")
+    let command: unknown
+    try {
+      command = (JSON.parse(raw) as { tool_input?: { command?: unknown } }).tool_input?.command
+    } catch {}
+    const row = {
+      at: new Date().toISOString(),
+      session: sessionOf(raw),
+      guards,
+      cause,
+      length: typeof command === "string" ? command.length : raw.length,
+    }
+    mkdirSync(dir, { recursive: true })
+    const full = existsSync(path) && statSync(path).size > UNREAD_LOG_MAX
+    const write = full ? writeFileSync : appendFileSync
+    write(path, `${JSON.stringify(row)}\n`, { mode: 0o600 })
+  } catch {}
+}
+
 // Every refusal the guards give, in GUARDS' order, one paragraph each, or undefined when none refuses; the factory's gate is read once, for the guards that take it. Past the wait, each guard that has not answered refuses the call, naming it, so no runner's timeout decides it; the timer fires only while no guard holds the event loop. A call the reader could not finish for a guard that judges this session is refused with UNREAD alone, since each guard judges its parts again.
 export async function check(
   raw: string,
@@ -106,14 +136,14 @@ export async function check(
   let factory: Promise<boolean> | undefined
   const verdicts: (string | undefined)[] = []
   const answered = new Set<number>()
-  const reading: Reading = {}
+  const readings: Reading[] = guards.map(() => ({}))
   // every guard's live reads of a push's remote share one budget, so a hung remote leaves the call inside its timeout
   const all = withLiveBudget(() =>
     Promise.all(
       guards.map(async ({ factory: gated, name, run }, i) => {
         try {
           if (!gated || (await (factory ??= fromFactory(raw, environment))))
-            verdicts[i] = await withReading(reading, () => run(raw, environment))
+            verdicts[i] = await withReading(readings[i]!, () => run(raw, environment))
         } catch (error) {
           verdicts[i] = threw(name, error)
         }
@@ -131,7 +161,12 @@ export async function check(
       )
     }),
   ]).finally(() => clearTimeout(timer))
-  if (reading.unread) return UNREAD
+  const unread = readings.find((reading) => reading.unread)?.unread
+  if (unread) {
+    const names = guards.filter((_, i) => readings[i]!.unread).map(({ name }) => name)
+    logUnread(raw, environment, names, unread)
+    return UNREAD
+  }
   const reasons = [...verdicts, slow.length > 0 ? late(slow) : undefined]
   return reasons.filter(Boolean).join("\n\n") || undefined
 }
