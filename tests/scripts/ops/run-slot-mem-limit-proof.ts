@@ -47,6 +47,16 @@ check(
 const bad = run("exit 7")
 check("a failing command keeps its exit code", bad.code === 7, bad)
 
+// the controllers the run's scope has beside it: cpu there would let a run weigh as much as every session together, whatever its nice
+const beside = run(
+  `cat "/sys/fs/cgroup$(dirname "$(dirname "$(${GROUP})")")/cgroup.subtree_control"`,
+)
+check(
+  "no cpu controller is on beside the run",
+  /\bmemory\b/.test(beside.out) && !/\bcpu\b/.test(beside.out),
+  beside,
+)
+
 const bystander = Bun.spawn(["sleep", "60"])
 const over = run(`(sleep 3; echo SIBLING-ALIVE) & ${HOG}; echo PARENT-ALIVE`)
 check("a run past the limit fails with 137", over.code === 137, over)
@@ -56,7 +66,15 @@ check(
   over.err.includes("the memory limit of 300 MB ended this whole run"),
   over.err,
 )
-check("the log says so", / limit proof \d+ killed limit=300MB override /m.test(log()), log())
+check(
+  "the log says so",
+  / limit proof \d+ killed limit=300MB override, raise it with RUN_SLOT_MEM_MAX=<MB>: /m.test(
+    log(),
+  ),
+  log(),
+)
+// the spawnSync above blocked the loop, which has to turn once to see an exit
+await Bun.sleep(100)
 check(
   "a process outside the run lives",
   bystander.exitCode === null && !bystander.killed,

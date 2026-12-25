@@ -2321,14 +2321,16 @@ mem_brake() {
   done
 }
 
-# The command's launcher (issue 4595). It takes a process group of its own and the nice, then on Linux gives the run a memory limit: an eighth of the machine's memory, never under 12 GB, or RUN_SLOT_MEM_MAX MB. It runs "keep" in a user scope of its own, which puts the command in a sub-group with memory.oom.group, so a run past the limit ends whole, and keep, outside that sub-group, lives to read memory.peak and memory.events (OOMPolicy=kill ends a reader inside the scope, and systemd 255 keeps no peak for one outside). Where a limit cannot be set, it says so in one line and runs the command without one.
+# The command's launcher (issue 4595). It takes a process group of its own and the nice, then on Linux gives the run a memory limit: an eighth of the machine's memory, never under 12 GB, or RUN_SLOT_MEM_MAX MB. It runs "keep" in a user scope of its own and waits outside it, so where systemd-run makes none, it runs the command itself. keep puts the command in a sub-group with memory.oom.group, so a run past the limit ends whole, and keep, outside that sub-group, lives to read memory.peak and memory.events (OOMPolicy=kill ends a reader inside the scope, and systemd 255 keeps no peak for one outside). Where a limit cannot be set, it says so in one line and runs the command without one.
 RUN_SLOT_LAUNCH='
-import os, pwd, signal, subprocess, sys, time
+import os, pwd, signal, sys, time
 
-SCOPE = ["systemd-run", "--user", "--scope", "--quiet", "--expand-environment=no", "-p", "Delegate=yes", "--"]
+# memory alone is delegated: every controller turns on the CPU one beside the scope too, where nice then stops counting against the sessions
+SCOPE = ["systemd-run", "--user", "--scope", "--quiet", "--expand-environment=no", "-p", "Delegate=memory", "--"]
 FLOOR_MB = 12288
 # what systemd-run needs or adds, which the command gets as the caller had it
 CALLERS = ("DBUS_SESSION_BUS_ADDRESS", "INVOCATION_ID", "XDG_RUNTIME_DIR")
+STOPS = {signal.SIGHUP, signal.SIGINT, signal.SIGTERM}
 
 
 def say(text):
@@ -2350,6 +2352,23 @@ def unlimited(why, command):
     os.execvp(command[0], command)
 
 
+# the parent waits through a stop of the run, which the child gets: the stops are held across the fork, and one that came in before it goes on to the child
+def fork():
+    signal.pthread_sigmask(signal.SIG_BLOCK, STOPS)
+    child = os.fork()
+    if child:
+        for s in signal.sigpending() & STOPS:
+            os.kill(child, s)
+        for s in STOPS:
+            signal.signal(s, signal.SIG_IGN)
+    signal.pthread_sigmask(signal.SIG_UNBLOCK, STOPS)
+    return child
+
+
+def ended(child):
+    return os.waitstatus_to_exitcode(os.waitpid(child, 0)[1])
+
+
 def start(source, proc, sysdir, log, who, pid, *command):
     nice = os.environ.get("RUN_SLOT_NICE", "10")
     for step, call in (("its own process group", os.setsid), ("nice " + nice, lambda: os.nice(int(nice)))):
@@ -2362,10 +2381,13 @@ def start(source, proc, sysdir, log, who, pid, *command):
     env = dict(os.environ)
     if not env.get("XDG_RUNTIME_DIR"):
         # a scratch HOME, a test or the new-user gate box, never reaches the live user manager
-        bus = f"/run/user/{os.getuid()}"
-        if env.get("HOME") != pwd.getpwuid(os.getuid()).pw_dir or not os.path.exists(bus + "/bus"):
+        try:
+            home = pwd.getpwuid(os.getuid()).pw_dir
+        except KeyError:
+            home = None
+        if not home or env.get("HOME") != home:
             unlimited("there is no user bus", command)
-        env["XDG_RUNTIME_DIR"] = bus
+        env["XDG_RUNTIME_DIR"] = f"/run/user/{os.getuid()}"
     asked = env.get("RUN_SLOT_MEM_MAX", "")
     if asked.isdigit() and int(asked) > 0:
         limit, over = int(asked), " override"
@@ -2377,19 +2399,38 @@ def start(source, proc, sysdir, log, who, pid, *command):
         limit, over = max(total // 8 // 1024, FLOOR_MB), ""
         if asked:
             say(f"RUN_SLOT_MEM_MAX={asked} is no count of MB, so the limit is {limit} MB")
-    try:
-        probe = subprocess.run(SCOPE + ["true"], env=env, capture_output=True, text=True)
-        failed = probe.returncode and (probe.stderr.strip().splitlines() or [f"exit {probe.returncode}"])[-1]
-    except OSError as error:
-        failed = error.strerror
-    if failed:
-        unlimited(f"systemd-run made no scope ({failed})", command)
     kept = [f"{key}={os.environ[key]}" for key in CALLERS if key in os.environ]
-    keep_args = [proc, sysdir, log, who, pid, str(limit), over, str(len(kept)), *kept, *command]
-    os.execvpe(SCOPE[0], SCOPE + [sys.executable, "-I", "-c", source, source, "keep", *keep_args], env)
+    # the stderr of systemd-run is a pipe: keep writes one NUL to it once its scope holds it, then takes its own stderr back
+    said, pipe = os.pipe()
+    child = fork()
+    if not child:
+        own = os.dup(2)
+        os.set_inheritable(own, True)
+        os.dup2(pipe, 2)
+        keep_args = [str(own), proc, sysdir, log, who, pid, str(limit), over, str(len(kept)), *kept, *command]
+        try:
+            os.execvpe(SCOPE[0], SCOPE + [sys.executable, "-I", "-c", source, source, "keep", *keep_args], env)
+        except OSError as error:
+            os.write(2, error.strerror.encode())
+            os._exit(127)
+    os.close(pipe)
+    with os.fdopen(said, "rb") as f:
+        words = f.read()
+    made = words.endswith(b"\0")
+    if made:
+        os.write(2, words[:-1])
+    code = ended(child)
+    # a stop that ended systemd-run before it made the scope ends the run, and never starts it without a limit
+    if made or code < 0:
+        sys.exit(code if code >= 0 else 128 - code)
+    why = (words.decode(errors="replace").strip().splitlines() or [f"exit {code}"])[-1]
+    unlimited(f"systemd-run made no scope ({why})", command)
 
 
-def keep(source, proc, sysdir, log, who, pid, limit, over, count, *rest):
+def keep(source, own, proc, sysdir, log, who, pid, limit, over, count, *rest):
+    os.write(2, b"\0")
+    os.dup2(int(own), 2)
+    os.close(int(own))
     kept, command = dict(pair.split("=", 1) for pair in rest[: int(count)]), list(rest[int(count) :])
     for key in CALLERS:
         os.environ.pop(key, None)
@@ -2406,20 +2447,16 @@ def keep(source, proc, sysdir, log, who, pid, limit, over, count, *rest):
         write(run + "/memory.oom.group", "1")
     except (OSError, IndexError) as error:
         unlimited(f"its group could not be made ({error})", command)
-    # ignored here, so a stop of the run leaves this waiting for the command, and set back in the command
-    before = {s: signal.signal(s, signal.SIG_IGN) for s in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)}
-    child = os.fork()
+    child = fork()
     if not child:
-        for s, handler in before.items():
-            signal.signal(s, handler)
         try:
             write(run + "/cgroup.procs", str(os.getpid()))
         except OSError as error:
             say(f"no memory limit is set on this run: its group took no process ({error.strerror})")
         os.execvp(command[0], command)
-    code = os.waitstatus_to_exitcode(os.waitpid(child, 0)[1])
+    code = ended(child)
     try:
-        peak = f"{int(read(run + "/memory.peak")) >> 20}MB"
+        peak = str(int(read(run + "/memory.peak")) >> 20) + "MB"
     except (OSError, ValueError):
         peak = "-"
     try:
@@ -2431,7 +2468,7 @@ def keep(source, proc, sysdir, log, who, pid, limit, over, count, *rest):
     if int(events.get("oom", 0)) and int(events.get("oom_kill", 0)):
         shown = " ".join(" ".join(command).split())
         shown = shown if len(shown) <= 120 else shown[:120] + "..."
-        lines.append(f"limit {who} {pid} killed limit={limit}MB{over} {shown}")
+        lines.append(f"limit {who} {pid} killed limit={limit}MB{over}, raise it with RUN_SLOT_MEM_MAX=<MB>: {shown}")
         say(f"the memory limit of {limit} MB ended this whole run, {who} pid {pid}: {shown}. Find what grows, or if the run needs more, set RUN_SLOT_MEM_MAX=<MB> before run-slot.sh, not after --, and run it again")
     try:
         stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
