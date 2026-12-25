@@ -2366,8 +2366,10 @@ def fork():
     return child
 
 
+# a signal reads as its negative number (os.waitstatus_to_exitcode is Python 3.9)
 def ended(child):
-    return os.waitstatus_to_exitcode(os.waitpid(child, 0)[1])
+    status = os.waitpid(child, 0)[1]
+    return -os.WTERMSIG(status) if os.WIFSIGNALED(status) else os.WEXITSTATUS(status)
 
 
 def start(source, proc, sysdir, log, who, pid, *command):

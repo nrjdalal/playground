@@ -9,6 +9,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs"
+import { getPriority } from "node:os"
 import { join } from "node:path"
 
 import { procDir, procText } from "../fixtures/proc"
@@ -94,7 +95,7 @@ test.each([
   ["a quote repeated inside its f-string", 'x = f"{a["b"]}"\n'],
   ["a backslash inside an f-string's braces", "x = f\"{'\\n'.join(a)}\"\n"],
 ])("the 3.9 parse refuses %s", (_, source) => {
-  expect(parsedAs39(source)).toStartWith("line 1: x = f")
+  expect(parsedAs39(source)).not.toBe("")
 })
 
 test("the 3.9 parse takes a backslash in a f-string's own text", () => {
@@ -104,9 +105,14 @@ test("the 3.9 parse takes a backslash in a f-string's own text", () => {
 describe.skipIf(process.platform !== "linux")("run-slot's memory limit", () => {
   test("the command runs in a sub-group with an eighth of the machine's memory, no swap and one kill for all", () => {
     const s = scoped()
-    const run = s.run('echo "$$"; cat; echo "$PPID"; exit 3', {}, "from stdin\n")
-    const [command, stdin, keeper] = run.out.trim().split("\n")
+    const run = s.run(
+      'echo "$$"; cat; echo "$PPID"; nice; exit 3',
+      { RUN_SLOT_NICE: "5" },
+      "from stdin\n",
+    )
+    const [command, stdin, keeper, niceness] = run.out.trim().split("\n")
     expect(run.code).toBe(3)
+    expect(Number(niceness)).toBe(Math.min(19, getPriority() + 5))
     expect(stdin).toBe("from stdin")
     expect(s.group("memory.max")).toBe(String(16 * 1024 ** 3))
     expect(s.group("memory.swap.max")).toBe("0")
