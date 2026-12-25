@@ -1,4 +1,5 @@
 // The lines `playground alerts-wait --quiet` can never quiet: each entry is a line built by its writer's function, a queue its writer fills, or fixed words that a test checks against the writer's own source (must-wake.test.ts).
+import { guardsRefuseLine } from "./guard-ask"
 import { tagged } from "./ops-outbox/drain"
 import { isoSeconds } from "./playground/send"
 import { alertText } from "./stuck-alert"
@@ -139,6 +140,11 @@ export const MUST_WAKE: Entry[] = [
   },
   { example: relayDownLine(false, 1, "the relay"), id: "sweep late", test: /sweep is late/ },
   { example: peerDownLine("mac", "the key is missing"), id: "peer down", test: /: down: / },
+  {
+    example: guardsRefuseLine([{ answer: "refused", name: "with a role", words: "no" }], "/repo"),
+    id: "guards refuse",
+    test: /Guards on the plain call/,
+  },
 ]
 
 const tag = (e: Entry): string => tagged(`ops-${e.job ?? "tick"}.jsonl`, e.example)

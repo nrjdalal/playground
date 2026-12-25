@@ -302,7 +302,7 @@ playground alerts-wait <your name> --quiet '<pattern>'
 
 Its line leads with its queue's `[ops-<job>]` tag, as the relay's copy does.
 A manager that wants fewer wake-ups adds `--quiet <pattern>` and writes no loop of its own: a matching line goes to the batch log in the data folder and the wait goes on,
-and a line the code's must-wake list names (a message or an Inbox answer from the owner, a due or late ship, a stuck or failed session, a memory brake held past its limit, a peer, job or runner down, a failed user timer, an unreadable heartbeat, timer list or roster) always returns,
+and a line the code's must-wake list names (a message or an Inbox answer from the owner, a due or late ship, a stuck or failed session, a plain call that does not get through the guards, a memory brake held past its limit, a peer, job or runner down, a failed user timer, an unreadable heartbeat, timer list or roster) always returns,
 since `--quiet` refuses a pattern that matches one.
 Run it with Bash `run_in_background`; when it exits it has printed one line: start it again at once, then act on the line, a stuck session's alert, a job's line such as a heads-up, or a late sweep's, whose line Ops answers by running its sweep or resuming the relay, and the dispatcher by resolving the stop, posting to the owner's Inbox only if it cannot.
 A waiter started after time down skips the alerts queued over 5 minutes before it began and names how many, since the relay sends each, while a `playground send` line prints at any age, oldest first, since no relay sends it on the second machine;

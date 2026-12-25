@@ -49,6 +49,7 @@ import {
   lex,
   marked,
   NO_GLOB,
+  noteUnread,
   onlyReserved,
   outputOf,
   ownFirst,
@@ -59,6 +60,7 @@ import {
   PRINTERS,
   program,
   READ,
+  type Reading,
   readPath,
   remoteEnv,
   run,
@@ -4031,7 +4033,10 @@ export async function guarded(
   try {
     return await Promise.race([
       new Promise<string | undefined>((done) => {
-        worker.onmessage = (event) => done(event.data)
+        worker.onmessage = (event: MessageEvent<Reading & { reason?: string }>) => {
+          if (event.data.unread) noteUnread(event.data.unread)
+          done(event.data.reason)
+        }
         worker.onerror = () => done(NO_WORKER)
         worker.postMessage({ environment, raw })
       }),

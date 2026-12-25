@@ -5,7 +5,7 @@ export type Tip = { ref: string; sha: string }
 
 // A hook call's budget: the time every live read inside it may take in all, and each remote's read, so several scans in one call read a remote once and a hung remote holds the call for the budget alone.
 type Budget = {
-  heads: Map<string, string | null>
+  heads: Map<string, string | null | undefined>
   headsUntil?: number
   reads: Map<string, Tip[] | null>
   until: number
@@ -54,17 +54,22 @@ function quiet(at: string): Record<string, string> {
   return env
 }
 
-// The branch remote's own HEAD names, read live once per remote in a call, every such read in a call sharing timeout ms and what is left of the call's budget (withLiveBudget); null when it cannot be read.
-export function liveDefault(at: string, remote: string, timeout = 5_000): string | null {
+// The branch remote's own HEAD names, read live once per remote in a call, every such read in a call sharing timeout ms and what is left of the call's budget (withLiveBudget); null when the remote answers and names none, undefined when no answer comes.
+export function liveDefault(
+  at: string,
+  remote: string,
+  timeout = 5_000,
+): string | null | undefined {
   const call = budget.getStore()
   const key = `${at}\0${remote}`
-  const had = call?.heads.get(key)
-  if (had !== undefined) return had
+  if (call?.heads.has(key)) return call.heads.get(key)
   if (call) call.headsUntil ??= Math.min(call.until, performance.now() + timeout)
   const left = call ? Math.floor(call.headsUntil! - performance.now()) : timeout
   const live =
     left > 0 ? run(at, ["ls-remote", "--symref", "--", remote, "HEAD"], quiet(at), left) : undefined
-  const head = (live?.ok && /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(live.out)?.[1]) || null
+  const head = live?.ok
+    ? (/^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(live.out)?.[1] ?? null)
+    : undefined
   call?.heads.set(key, head)
   return head
 }

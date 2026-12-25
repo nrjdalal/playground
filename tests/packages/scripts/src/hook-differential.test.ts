@@ -538,10 +538,12 @@ describe("a run under a role", () => {
     const real = realData("outbox-data")
     mkdirSync(join(real, "ops", "outbox"), { recursive: true })
     writeFileSync(join(real, "ops", "outbox", "ops-stuck-alert.jsonl"), "{}\n")
+    writeFileSync(join(real, "ops", "guards-unread.log"), "{}\n")
     const data = scratchData(real, DIR)
     for (const own of ["ops", "ops/outbox"])
       expect(lstatSync(join(data, own)).isSymbolicLink()).toBe(false)
     expect(readdirSync(join(data, "ops", "outbox"))).toEqual([])
+    expect(readdirSync(join(data, "ops"))).not.toContain("guards-unread.log")
     expect(existsSync(join(scratchData(join(DIR, "no-such-data"), DIR), "ops", "outbox"))).toBe(
       true,
     )

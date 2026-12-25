@@ -6210,14 +6210,13 @@ function quiet(at) {
 function liveDefault(at, remote, timeout = 5000) {
   const call = budget.getStore();
   const key = `${at}\x00${remote}`;
-  const had = call?.heads.get(key);
-  if (had !== undefined)
-    return had;
+  if (call?.heads.has(key))
+    return call.heads.get(key);
   if (call)
     call.headsUntil ??= Math.min(call.until, performance.now() + timeout);
   const left = call ? Math.floor(call.headsUntil - performance.now()) : timeout;
   const live = left > 0 ? run(at, ["ls-remote", "--symref", "--", remote, "HEAD"], quiet(at), left) : undefined;
-  const head = live?.ok && /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(live.out)?.[1] || null;
+  const head = live?.ok ? /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(live.out)?.[1] ?? null : undefined;
   call?.heads.set(key, head);
   return head;
 }
@@ -7442,11 +7441,36 @@ var NOT_RUN = "The refusal stopped this whole Bash call, so none of its commands
 var MAX_BYTES = 1048576;
 var MAX_SCRIPT = 131072;
 var LARGE = "a text too large to read";
+var DEEP = "scripts nested too deep";
+var PAST = "past the hook's time";
+var SCRIPT_LARGE = "a script too large to read";
 var deadlines = new AsyncLocalStorage2;
 function pastDeadline() {
   const deadline = deadlines.getStore();
   if (deadline !== undefined && performance.now() > deadline)
-    throw new RangeError("past the hook's time");
+    throw new RangeError(PAST);
+}
+var readingOf = new AsyncLocalStorage2;
+var OWN_WORDS = [
+  SCRIPT_LARGE,
+  LARGE,
+  "Maximum call stack size exceeded.",
+  PAST,
+  DEEP,
+  'Executable not found in $PATH: "git"'
+];
+var causeOf = (error) => {
+  if (!(error instanceof Error))
+    return "a thrown value, withheld";
+  const words = OWN_WORDS.includes(error.message) ? error.message : "words withheld, since they can quote the call";
+  const { code } = error;
+  const kept = typeof code === "string" && /^[A-Z0-9_]+$/.test(code) ? ` ${code}` : "";
+  return `${error.name}${kept}: ${words}`;
+};
+function noteUnread(cause) {
+  const reading = readingOf.getStore();
+  if (reading)
+    reading.unread ??= cause;
 }
 var steps = 0;
 function tick2() {
@@ -7455,13 +7479,13 @@ function tick2() {
 }
 function lexScript(value, env) {
   if (deadlines.getStore() !== undefined && value.length > MAX_SCRIPT)
-    throw new RangeError("a script too large to read");
+    throw new RangeError(SCRIPT_LARGE);
   return lex(value, env.known);
 }
 function filled(script, mark, value) {
   const count = script.split(mark).length - 1;
   if (deadlines.getStore() !== undefined && script.length + count * value.length > MAX_SCRIPT)
-    throw new RangeError("a script too large to read");
+    throw new RangeError(SCRIPT_LARGE);
   return script.replaceAll(mark, () => value);
 }
 var held2 = (text) => text.value.length > MAX_BYTES ? unknown2(LARGE) : text;
@@ -8360,6 +8384,14 @@ function decode2(raw, ansi = false) {
   });
 }
 function lex(src, known = {}) {
+  try {
+    return lexAll(src, known);
+  } catch (error) {
+    noteUnread(causeOf(error));
+    throw error;
+  }
+}
+function lexAll(src, known) {
   const lx = { commands: [], i: 0, known, scope: 0, scopes: [-1], src, token: freshToken() };
   list(lx, 0, false);
   calledAgain(lx.commands, src);
@@ -9421,11 +9453,17 @@ function shellSlot(args, shell) {
   return args.slice(args.indexOf(operand));
 }
 async function run2(lexed, env, visit, builtins = false) {
-  if (running >= MAX_RUNS)
-    throw new RangeError("scripts nested too deep");
+  if (running >= MAX_RUNS) {
+    const deep = new RangeError(DEEP);
+    noteUnread(causeOf(deep));
+    throw deep;
+  }
   running++;
   try {
     return await runAll(lexed, env, visit, builtins);
+  } catch (error) {
+    noteUnread(causeOf(error));
+    throw error;
   } finally {
     running--;
   }
@@ -12842,16 +12880,18 @@ function branchOnly(flags, positionals, dir) {
   if (!remote || specs.length === 0 || flags.some((f) => !BRANCH_PUSH_FLAGS.has(f.name)))
     return false;
   const defaults = new Set(["main", "master"]);
+  let unread = false;
   if (!/[:/]/.test(remote.value)) {
     const config = gitText(dir, ["config", "--list"], "the checkout's git config");
     if (config.unknown || config.value.split(`
 `).some((line) => line.startsWith(`remote.${remote.value}.push=`)))
       return false;
-    const head = remoteDefault(dir, remote.value);
-    if (head)
-      defaults.add(head);
+    const head = defaultOf(dir, remote.value);
+    unread = head.unread === true;
+    if (head.name && !unread)
+      defaults.add(head.name);
   }
-  return specs.every((spec) => {
+  const others = specs.every((spec) => {
     if (unreadable(spec) || /[*?[\\\s]/.test(spec.value))
       return false;
     const [source, destination, more] = spec.value.replace(/^\+/, "").split(":");
@@ -12865,6 +12905,7 @@ function branchOnly(flags, positionals, dir) {
     const name = (destination ?? source).replace(/^(?:refs\/)?heads\//, "");
     return name !== "" && !/^(?:refs\/|@$|head$|tag$)/i.test(name) && !defaults.has(name.toLowerCase());
   });
+  return others && unread ? "unread" : others;
 }
 function branchHead(dir) {
   const head = gitText(dir, ["symbolic-ref", "--short", "-q", "HEAD"], "the checkout's branch");
@@ -12883,23 +12924,31 @@ function branchHead(dir) {
   }
   return !defaults.has(name);
 }
-function remoteDefault(dir, remote) {
+function defaultOf(dir, remote) {
   const local = gitText(dir, ["symbolic-ref", "--short", "-q", `refs/remotes/${remote}/HEAD`], "the remote's default branch");
   if (local.unknown)
-    return;
+    return {};
   const name = local.value.trim().slice(remote.length + 1).toLowerCase();
   if (name === "main" || name === "master")
-    return name;
+    return { name };
   const url = gitText(dir, ["config", "--get", `remote.${remote}.url`], "the remote's URL");
   const remoteHead = url.unknown ? null : liveDefault(dir, remote);
-  return remoteHead ? remoteHead.toLowerCase() : name;
+  if (remoteHead === undefined)
+    return { name, unread: true };
+  return { name: remoteHead?.toLowerCase() ?? name };
 }
+var remoteDefault = (dir, remote) => defaultOf(dir, remote).name;
+var UNREAD_DEFAULT = "the remote did not say which branch is its default, so the hook cannot tell whether the push writes it";
+var PUSH_AGAIN = "Run the same push again. If it is refused again, check that the remote answers.";
 async function push(rest, env, checkout, takes = PUSH_TAKES2, plain = false) {
   const { flags, positionals } = parseFlags(rest, takes);
   if (state().policy.anyWrite) {
     const remote = positionals[0] ?? flags.findLast((f) => f.name === "--repo")?.value;
     const target = pushTarget(remote, env.cwd);
-    if (plain && state().policy.branchPush && target.where === "guarded" && env.cwd && branchOnly(flags, positionals, env.cwd))
+    const passes = plain && state().policy.branchPush && target.where === "guarded" && env.cwd && branchOnly(flags, positionals, env.cwd);
+    if (passes === "unread")
+      return refuse2("git push", target, UNREAD_DEFAULT, PUSH_AGAIN);
+    if (passes)
       return;
     return judge("git push", target, [], env);
   }

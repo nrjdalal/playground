@@ -1406,12 +1406,13 @@ const BRANCH_PUSH_FLAGS = new Set([
   "-v",
 ])
 
-// Under branchPush, whether a push names its remote and writes only branches other than the default (main, master and the remote's HEAD), each refspec read as a literal: no HEAD or @ as the branch, glob, tag, other refs/ path, delete, or refspec remote.<name>.push could remap.
-function branchOnly(flags: Flag[], positionals: Word[], dir: string): boolean {
+// Under branchPush, whether a push names its remote and writes only branches other than the default (main, master and the remote's HEAD), each refspec read as a literal: no HEAD or @ as the branch, glob, tag, other refs/ path, delete, or refspec remote.<name>.push could remap; "unread" when only the remote could say so and gave no answer.
+function branchOnly(flags: Flag[], positionals: Word[], dir: string): boolean | "unread" {
   const [remote, ...specs] = positionals
   if (!remote || specs.length === 0 || flags.some((f) => !BRANCH_PUSH_FLAGS.has(f.name)))
     return false
   const defaults = new Set(["main", "master"])
+  let unread = false
   if (!/[:/]/.test(remote.value)) {
     const config = gitText(dir, ["config", "--list"], "the checkout's git config")
     if (
@@ -1419,10 +1420,11 @@ function branchOnly(flags: Flag[], positionals: Word[], dir: string): boolean {
       config.value.split("\n").some((line) => line.startsWith(`remote.${remote.value}.push=`))
     )
       return false
-    const head = remoteDefault(dir, remote.value)
-    if (head) defaults.add(head)
+    const head = defaultOf(dir, remote.value)
+    unread = head.unread === true
+    if (head.name && !unread) defaults.add(head.name)
   }
-  return specs.every((spec) => {
+  const others = specs.every((spec) => {
     if (unreadable(spec) || /[*?[\\\s]/.test(spec.value)) return false
     const [source, destination, more] = spec.value.replace(/^\+/, "").split(":")
     if (more !== undefined || !source || destination === "") return false
@@ -1440,6 +1442,7 @@ function branchOnly(flags: Flag[], positionals: Word[], dir: string): boolean {
       name !== "" && !/^(?:refs\/|@$|head$|tag$)/i.test(name) && !defaults.has(name.toLowerCase())
     )
   })
+  return others && unread ? "unread" : others
 }
 
 // Under branchPush, whether the checkout's HEAD, read before the call runs, is a named branch the push rule lets through: not main, master or any remote's HEAD branch.
@@ -1457,23 +1460,31 @@ function branchHead(dir: string): boolean {
   return !defaults.has(name)
 }
 
-// The default branch, lower case, of the remote a clone names: its local refs/remotes/<remote>/HEAD, and when that names a branch other than main or master, which stay refused anyway, the configured remote's own HEAD (liveDefault), since a clone of a local copy takes the copy's checked-out branch as that ref (issue 3185); the local one stands when no remote of that name is configured or it cannot be read, and none when the local ref is unset.
-export function remoteDefault(dir: string, remote: string): string | undefined {
+// The default branch, lower case, of the remote a clone names: its local refs/remotes/<remote>/HEAD, and when that names a branch other than main or master, which stay refused anyway, the configured remote's own HEAD (liveDefault), since a clone of a local copy takes the copy's checked-out branch as that ref (issue 3185); the local one stands when no remote of that name is configured, when the remote names none, and when no answer comes, which `unread` tells; none when the local ref is unset.
+function defaultOf(dir: string, remote: string): { name?: string; unread?: true } {
   const local = gitText(
     dir,
     ["symbolic-ref", "--short", "-q", `refs/remotes/${remote}/HEAD`],
     "the remote's default branch",
   )
-  if (local.unknown) return undefined
+  if (local.unknown) return {}
   const name = local.value
     .trim()
     .slice(remote.length + 1)
     .toLowerCase()
-  if (name === "main" || name === "master") return name
+  if (name === "main" || name === "master") return { name }
   const url = gitText(dir, ["config", "--get", `remote.${remote}.url`], "the remote's URL")
   const remoteHead = url.unknown ? null : liveDefault(dir, remote)
-  return remoteHead ? remoteHead.toLowerCase() : name
+  if (remoteHead === undefined) return { name, unread: true }
+  return { name: remoteHead?.toLowerCase() ?? name }
 }
+
+export const remoteDefault = (dir: string, remote: string): string | undefined =>
+  defaultOf(dir, remote).name
+
+const UNREAD_DEFAULT =
+  "the remote did not say which branch is its default, so the hook cannot tell whether the push writes it"
+const PUSH_AGAIN = "Run the same push again. If it is refused again, check that the remote answers."
 
 // git push publishes the names of the refs it pushes and the messages of every commit the remote it pushes to (the one it names, else git's push remote) holds no live branch of (readHeld), each one when that remote cannot be read.
 async function push(
@@ -1487,14 +1498,14 @@ async function push(
   if (state().policy.anyWrite) {
     const remote = positionals[0] ?? flags.findLast((f) => f.name === "--repo")?.value
     const target = pushTarget(remote, env.cwd)
-    if (
+    const passes =
       plain &&
       state().policy.branchPush &&
       target.where === "guarded" &&
       env.cwd &&
       branchOnly(flags, positionals, env.cwd)
-    )
-      return
+    if (passes === "unread") return refuse("git push", target, UNREAD_DEFAULT, PUSH_AGAIN)
+    if (passes) return
     return judge("git push", target, [], env)
   }
   const names = new Set(flags.map((f) => f.name))

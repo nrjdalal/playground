@@ -200,7 +200,7 @@ export const COPIED = ["hook-outside-pr", "roster.json"]
 // writing-first's marks, started empty, since today's marks would decide a past call: a replay writes each session's mark as its transcript loads the skill (replay, below)
 export const EMPTY = ["writing-first"]
 
-// A data folder of the run's own, so a check()'s write lands there while every read and protected path resolves to the real data folder's entry through its link; ops is a folder of its own whose entries link to the real ones but the outbox, started empty, since a line a check() queues there (no-protected-push's to the dispatcher) would reach a live session
+// A data folder of the run's own, so a check()'s write lands there while every read and protected path resolves to the real data folder's entry through its link; ops is a folder of its own whose entries link to the real ones but two: the outbox, started empty, since a line a check() queues there (no-protected-push's to the dispatcher) would reach a live session, and guards-unread.log, left out, since a replayed call would add its row to the live log
 export function scratchData(real: string, base = tmpdir()): string {
   const data = mkdtempSync(join(base, "hook-differential-data-"))
   for (const entry of existsSync(real) ? readdirSync(real) : [])
@@ -208,7 +208,8 @@ export function scratchData(real: string, base = tmpdir()): string {
     else if (entry === "ops") {
       mkdirSync(join(data, entry))
       for (const own of readdirSync(join(real, entry)))
-        if (own !== "outbox") symlinkSync(join(real, entry, own), join(data, entry, own))
+        if (own !== "outbox" && own !== "guards-unread.log")
+          symlinkSync(join(real, entry, own), join(data, entry, own))
     } else if (!EMPTY.includes(entry)) symlinkSync(join(real, entry), join(data, entry))
   for (const entry of EMPTY) mkdirSync(join(data, entry))
   mkdirSync(join(data, "ops", "outbox"), { recursive: true })

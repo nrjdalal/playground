@@ -1997,7 +1997,12 @@ const scratch = async (stage: "pre-commit" | "pre-push") => {
     expect(run(["git", "-c", "user.name=t", "-c", "user.email=t@t", ...args])).toMatchObject({
       code: 0,
     })
-  for (const file of ["hooks-bundle.ts", "ops-tick/guard-probe.ts", "write-atomic.ts"]) {
+  for (const file of [
+    "guard-ask.ts",
+    "hooks-bundle.ts",
+    "ops-tick/guard-probe.ts",
+    "write-atomic.ts",
+  ]) {
     const to = join(dir, "packages", "scripts", "src", file)
     mkdirSync(join(to, ".."), { recursive: true })
     copyFileSync(join(ROOT, "packages", "scripts", "src", file), to)
