@@ -379,6 +379,27 @@ describe("sweep and replay", () => {
     expect(changed).toEqual([
       `refused ${call.cwd} [from a stand-in: own branch, canary, detached] :: ls`,
     ])
+    // a file stands where the call's folder should be, so nothing is judged there
+    const held = join(
+      standin.main,
+      ".claude",
+      "worktrees",
+      basename(standin.worktrees["own branch"]),
+    )
+    mkdirSync(held, { recursive: true })
+    writeFileSync(join(held, "f"), "")
+    const allow: Check = () => undefined
+    const blocked = await replay(
+      allow,
+      allow,
+      [{ command: `cd ${main}/.claude/worktrees/gone/f/sub && ls`, cwd: call.cwd }],
+      "/h",
+      undefined,
+      undefined,
+      undefined,
+      { ...gone, canary: allow, head: allow },
+    )
+    expect(blocked.counts).toMatchObject({ "not judged": 1, same: 0 })
     // calls that read the same once moved count once, unless their session or its load differs
     const calls = [call, { ...call }, { ...call, name: "x-worker" }, { ...call, loaded: true }]
     const merged = await replay(
@@ -1462,9 +1483,10 @@ export const check = async (raw: string, env: object, guards = GUARDS) => {
     git(root, "commit", "-qm", "canary")
     writeFileSync(
       join(hooks, "no-main-checkout.ts"),
-      `import { appendFileSync } from "node:fs"
+      `import { appendFileSync, readFileSync } from "node:fs"
 export const check = (raw: string, env: Record<string, string | undefined>, main?: string) => {
   const { cwd } = JSON.parse(raw)
+  appendFileSync(\`\${env.HOME}/branch\`, readFileSync(\`\${main}/.git/worktrees/standin-live/HEAD\`))
   appendFileSync(\`\${env.HOME}/seen\`, \`\${JSON.stringify([cwd, main, process.env.PLAYGROUND_REPO])}\\n\`)
   return undefined
 }
@@ -1472,7 +1494,12 @@ export const check = (raw: string, env: Record<string, string | undefined>, main
     )
     git(root, "commit", "-qam", "head")
     const dashboard = join(root, ".claude", "worktrees", "desk")
-    git(root, "worktree", "add", "-q", "-b", "live/dashboard", dashboard)
+    git(root, "worktree", "add", "-q", "-b", "live/other", dashboard)
+    mkdirSync(join(at, ".playground", "extensions"), { recursive: true })
+    writeFileSync(
+      join(at, ".playground", "extensions", "policy.json"),
+      JSON.stringify({ values: { "live.branch": "live/other" } }),
+    )
     mkdirSync(join(at, ".claude", "projects", "p"), { recursive: true })
     writeFileSync(
       join(at, ".claude", "projects", "p", "s.jsonl"),
@@ -1488,8 +1515,11 @@ export const check = (raw: string, env: Record<string, string | undefined>, main
     )
     const left = makeScratch("hook-differential-standin-", DIR)
     utimesSync(left, new Date(0), new Date(0))
+    // the stand-in of a replay that runs beside this one
+    const running = makeScratch("hook-differential-standin-", DIR)
     for (const hook of ["no-main-checkout", "guards"]) {
       rmSync(join(at, "seen"), { force: true })
+      rmSync(join(at, "branch"), { force: true })
       const done = run(at, root, ["replay", "--canary", "HEAD~1", "--hook", hook], {
         RUN_SLOT_NICE: "10",
       })
@@ -1500,6 +1530,9 @@ export const check = (raw: string, env: Record<string, string | undefined>, main
       const seen = [...new Set(readFileSync(join(at, "seen"), "utf8").trim().split("\n"))].map(
         (line) => JSON.parse(line) as [string, string, string],
       )
+      expect([...new Set(readFileSync(join(at, "branch"), "utf8").trim().split("\n"))]).toEqual([
+        "ref: refs/heads/live/other",
+      ])
       const mains = [...new Set(seen.flatMap(([, main, named]) => [main, named]))]
       expect(mains).toHaveLength(1)
       expect(mains[0]).not.toBe(root)
@@ -1509,7 +1542,8 @@ export const check = (raw: string, env: Record<string, string | undefined>, main
     }
     expect(
       readdirSync(DIR).filter((name) => name.startsWith("hook-differential-standin-")),
-    ).toEqual([])
+    ).toEqual([basename(running)])
+    rmSync(running, { force: true, recursive: true })
   })
 
   test("a call judged in place, and a sweep, read the head's main checkout on both sides, and only a hook that takes it gets it third", () => {
@@ -1519,7 +1553,8 @@ export const check = (raw: string, env: Record<string, string | undefined>, main
     const hooks = join(root, "scripts", "hooks")
     const recorder = (name: string) => `import { appendFileSync } from "node:fs"
 export const check = (_raw: string, env: Record<string, string | undefined>, main?: string) => {
-  appendFileSync(\`\${env.HOME}/seen-${name}\`, \`\${JSON.stringify([main ?? null, process.env.PLAYGROUND_REPO ?? null])}\\n\`)
+  const own = env.PLAYGROUND_DATA_DIR?.includes("hook-differential-data-") ?? false
+  appendFileSync(\`\${env.HOME}/seen-${name}\`, \`\${JSON.stringify([main ?? null, process.env.PLAYGROUND_REPO ?? null, env.PLAYGROUND_ROLE ?? null, own])}\\n\`)
   return undefined
 }
 `
@@ -1536,6 +1571,9 @@ export const check = async (raw: string, env: object, guards = GUARDS) => {
     )
     git(root, "add", "-A")
     git(root, "commit", "-qm", "recorders")
+    // a real run starts in a worktree, whose main checkout is another folder
+    const from = join(root, ".claude", "worktrees", "run")
+    git(root, "worktree", "add", "-q", "--detach", from)
     mkdirSync(join(at, ".claude", "projects", "p"), { recursive: true })
     mkdirSync(join(at, "w"))
     writeFileSync(
@@ -1553,12 +1591,15 @@ export const check = async (raw: string, env: object, guards = GUARDS) => {
     ] as const)
       for (const mode of [["replay"], ["sweep", "--forms", made.forms]]) {
         rmSync(join(at, file), { force: true })
-        const done = run(at, root, [...mode, "--canary", "HEAD", "--hook", hook], {
-          RUN_SLOT_NICE: "10",
-        })
+        const argv = [...mode, "--canary", "HEAD", "--hook", hook, "--role", "worker"]
+        const done = run(at, from, argv, { RUN_SLOT_NICE: "10" })
         expect(done.exitCode).toBe(0)
         const seen = [...new Set(readFileSync(join(at, file), "utf8").trim().split("\n"))]
-        expect([hook, mode[0], seen]).toEqual([hook, mode[0], [JSON.stringify([main, root])]])
+        expect([hook, mode[0], seen]).toEqual([
+          hook,
+          mode[0],
+          [JSON.stringify([main, root, "worker", true])],
+        ])
       }
   })
 

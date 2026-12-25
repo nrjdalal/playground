@@ -229,6 +229,28 @@ describe("makeStandin", () => {
   })
 })
 
+describe("a live.branch the stand-in holds already", () => {
+  test("goes to the live worktree and to no other, whether the main checkout or a state held it", () => {
+    const source = join(DIR, "held")
+    mkdirSync(source)
+    git(source, "init", "-q", "-b", "main")
+    git(source, "commit", "-qm", "one", "--allow-empty")
+    const sha = git(source, "rev-parse", "HEAD")
+    for (const branch of ["main", "canary", "standin-own"]) {
+      const dir = join(DIR, `held-${branch}`)
+      mkdirSync(dir)
+      const standin = makeStandin({ dir, live: branch, sha, source })
+      // the first block is the main checkout, which the guard does not count
+      const linked = git(standin.main, "worktree", "list", "--porcelain").split("\n\n").slice(1)
+      expect(
+        linked
+          .filter((block) => block.split("\n").includes(`branch refs/heads/${branch}`))
+          .map((block) => block.split("\n")[0]),
+      ).toEqual([`worktree ${standin.live}`])
+    }
+  })
+})
+
 describe("watched", () => {
   test("git's reads of config, remotes and folders answer alike in every state, and every other program may not", () => {
     for (const argv of [
