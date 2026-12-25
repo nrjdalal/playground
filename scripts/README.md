@@ -437,15 +437,17 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
   A path keeps how it was written: a relative path and `$PLAYGROUND_REPO` stay, and `~` or `$HOME` reaches the stand-in in the temp folder by `..`, and a guard that compares any moved path as text reads the stand-in's.
   A guard that asks whether a worktree or folder is there gets yes in the stand-in for one that is gone, so check a change to how a guard treats a missing one another way.
   A standalone clone among the worktrees stays where it is, and so does a path through a variable other than `$PLAYGROUND_REPO` or `$PWD`.
-  Each is judged in up to three states of `HEAD` (its own branch, `canary`, detached), and a listed line names the states it differs in (`[from a stand-in: canary]`).
+  Each call judged from the stand-in is judged in up to three states of `HEAD` (its own branch, `canary`, detached), and a listed line names the states it differs in (`[from a stand-in: canary]`).
   The last two are judged only when the first ran a program that may read the branch: any but git's reads of config, remotes and folders (`readsBranch`).
   Where `live.branch` names `canary`, that state is detached, since no second worktree can hold the branch.
   The hooks on `READS_HEAD_FILES` read a `HEAD` from a file, so theirs are judged in all three;
   a test fails on any other read of a `HEAD`, a ref or the index in a file they import, and holds each hook's programs to `Bun.spawn` and `Bun.spawnSync`, where the replay sees them.
   Calls that read the same once moved count once, and the rest of them as `merged`.
-  The stand-in holds nothing of a worktree's own: not its name, its changed and untracked files or its unpushed commits, so check a change to how a guard reads those with a test of its own.
+  The stand-in holds nothing of a worktree's own: not its name, its changed and untracked files, its installed packages or its unpushed commits.
+  Nor does it hold the repository's local branches, its tags, its remotes other than origin or the rest of its git config, so check a change to how a guard reads any of these with a test of its own.
   Guards that read them today: no-extensions-write (a file fed to a command on its input, the links in a folder), no-glm-heavy-path (a push's paths, staged and untracked files), no-headed-browser (a file of addresses),
-  no-linear-ticket (a query or body file), no-outside-pr-code (a script's first line), no-playground-leak and no-public-leak (a push's commit messages, a body file), no-raw-delete (a link a delete goes through), no-release-comment (a body file), and each guard that follows a script a call runs.
+  no-linear-ticket (a query or body file), no-outside-pr-code (a script's first line, whether packages are installed), no-playground-leak and no-public-leak (a push's commit messages, a body file; for no-playground-leak also the branches and tags a push takes),
+  no-raw-delete (a link a delete goes through), no-release-comment (a body file), no-unslotted-run (a commit's lint, which the worktree's installed packages run), and each guard that follows a script a call runs.
   A call that goes to a missing folder whose path is written out whole and reads the same on both sides, judged from the stand-in or in place, or that a hook throws on, counts as `not judged`; a replay prints the count of each cause, at 0 too, and each throw.
   A replay judges each difference a second time, since a live read of a remote can fail on one side alone:
   one that does not come out the same is printed under `differences that did not repeat when judged again:` and counted as `did not repeat`.
