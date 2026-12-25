@@ -65,6 +65,10 @@ export async function askGuards(
 export const whoFailed = (failed: { answer: "refused" | "slow"; name: string }[]) =>
   failed.map(({ answer, name }) => `${answer} ${name}`).join(", ")
 
+// The guard probe's line while the leak guard can read no skill name
+export const noSkillNameLine = (repo: string): string =>
+  `No skill name can be read from the skill folders of ${repo}, so no-playground-leak refuses each factory write to a guarded org. Restore the checkout, or fix the folders in packages/scripts/src/playground/orgs.ts.`
+
 // The guard probe's line: who does not get the plain call through, then what to do while every word still fits notify.sh's 400 characters, then the guards' own words
 export const guardsRefuseLine = (
   failed: { answer: "refused" | "slow"; name: string; words: string }[],

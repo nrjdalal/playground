@@ -1,11 +1,12 @@
 import { unlink } from "node:fs/promises"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 
 import {
   askGuards,
   firstWords,
   type GuardAnswer,
   guardsRefuseLine,
+  noSkillNameLine,
   RUNS_GUARD,
   whoFailed,
 } from "../guard-ask"
@@ -35,27 +36,52 @@ const SESSIONS = [
 // an hour, less a margin for a tick that lands a moment early
 const AGAIN_MS = 55 * 60_000
 
-// The plain call asked of the Bash guards for both sessions; ops and the dispatcher are told when one does not get it through, once a change of who does not and again each hour while it lasts, and the state is kept in tick/guard-ask.json.
+// Ops and the dispatcher are told a fault once a change of its key and again each hour while it lasts, and its state is kept in tick/<name>.json; no key ends it
+const tellBoth = async (ctx: Context, name: string, fault?: { key: string; text: string }) => {
+  const statePath = join(ctx.ops, "tick", `${name}.json`)
+  const told = (await Bun.file(statePath)
+    .json()
+    .catch(() => null)) as { at?: number; key?: string } | null
+  if (!fault) {
+    if (told) await unlink(statePath)
+    return
+  }
+  if (told?.key === fault.key && ctx.now.getTime() - (told.at ?? 0) < AGAIN_MS) return
+  const sent = [
+    await ctx.send("ops", fault.text, true),
+    await ctx.send("dispatcher", fault.text, true),
+  ]
+  if (sent.every(Boolean))
+    await writeAtomic(statePath, JSON.stringify({ at: ctx.now.getTime(), key: fault.key }))
+}
+
+// The leak guard refuses a skill's name only where it can read the names, so core's folders giving none is a fault
+const checkSkillNames = async (ctx: Context) => {
+  // Loaded as the beat runs, since hooks-bundle imports this file and needs no skill reader
+  const { ownSkillNames } = await import("../playground/orgs")
+  await tellBoth(
+    ctx,
+    "skill-names",
+    ownSkillNames(ctx.repo, dirname(ctx.ops), [])
+      ? undefined
+      : { key: "none", text: noSkillNameLine(ctx.repo) },
+  )
+}
+
+// The plain call asked of the Bash guards for both sessions; ops and the dispatcher are told when one does not get it through (tellBoth).
 const askPlainCall = async (ctx: Context) => {
-  const statePath = join(ctx.ops, "tick", "guard-ask.json")
   const failed: (Exclude<GuardAnswer, { answer: "passes" }> & { name: string })[] = []
   for (const { name, role } of SESSIONS) {
     const got = await askGuards(ctx.repo, role, ctx.run)
     if (got.answer !== "passes") failed.push({ ...got, name })
   }
-  const told = (await Bun.file(statePath)
-    .json()
-    .catch(() => null)) as { at?: number; key?: string } | null
-  if (!failed.length) {
-    if (told) await unlink(statePath)
-    return
-  }
-  const key = whoFailed(failed)
-  if (told?.key === key && ctx.now.getTime() - (told.at ?? 0) < AGAIN_MS) return
-  const text = guardsRefuseLine(failed, ctx.repo)
-  const sent = [await ctx.send("ops", text, true), await ctx.send("dispatcher", text, true)]
-  if (sent.every(Boolean))
-    await writeAtomic(statePath, JSON.stringify({ at: ctx.now.getTime(), key }))
+  await tellBoth(
+    ctx,
+    "guard-ask",
+    failed.length
+      ? { key: whoFailed(failed), text: guardsRefuseLine(failed, ctx.repo) }
+      : undefined,
+  )
 }
 
 // Each guard's own exit on an empty input, run as its wrapper runs it but without the wrapper's tail, which turns a crash into a refusal: 0 or 2 is a guard that starts, and any other exit, a missing script's included, is one whose wrapper refuses every factory call it guards; the dispatcher is told once a change of what is broken, and the state is kept in tick/guard-probe.json.
@@ -91,4 +117,5 @@ export const guardProbe = async (ctx: Context) => {
   await tellBroken(ctx, guards)
   // after the crash line, so a fault in the plain call loses none
   if (guards.includes("guards")) await askPlainCall(ctx)
+  if (guards.includes("no-playground-leak")) await checkSkillNames(ctx)
 }

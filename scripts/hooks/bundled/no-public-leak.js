@@ -7301,6 +7301,16 @@ async function loadList(guard, path, valid, empty, environment = process.env) {
 import { AsyncLocalStorage as AsyncLocalStorage3 } from "async_hooks";
 import { basename as basename2, join as join6 } from "path";
 
+// packages/scripts/src/playground/orgs.ts
+var SKIPPED = new Set(["deprecated", "in-progress", "node_modules"]);
+var ORGS_USAGE = [
+  "usage: playground orgs resolve [--repo <dir>]: write the merged skill plugin a session in <dir> loads (the home set with no --repo) and print its folder",
+  "       playground orgs home: write the home set and install it at user scope, for a session started by hand (link-skills.sh runs it)"
+].join(`
+`);
+if (false)
+  ;
+
 // scripts/hooks/github.ts
 function repoOf(text) {
   if (text.unknown || text.reads?.length)
@@ -12125,9 +12135,9 @@ var INNER = new Set(["curl", "gh", "git"]);
 var MAYBE = /curl|gh|git/i;
 var MAYBE_ANY = /alias|curl|gh|git|repo|send-pack|subtree/i;
 var WRITE_CALL = /\b(?:curl|gh|git)\b|github|linear|slack/i;
-var leakPolicy = (orgs, term = /(?!)/) => ({
-  find: (text) => {
-    const found = term.exec(visible(text))?.[0];
+var leakPolicy = (orgs, term = () => /(?!)/) => ({
+  find: (text, owners) => {
+    const found = term(owners).exec(visible(text))?.[0];
     return found ? { detail: `"${found}", a factory term`, fix: REPHRASE } : undefined;
   },
   git: true,
@@ -12161,7 +12171,7 @@ async function judge(what, target, texts, env, extras = []) {
     return refuseAny(what, target);
   const resolved = await Promise.all(texts.map((t) => resolveText(t, env)));
   const seen = (await Promise.all(extras.map((t) => resolveText(t, env)))).filter((t) => !t.unknown);
-  const hits = [...resolved, ...seen].map((t) => state().policy.find(t.value));
+  const hits = [...resolved, ...seen].map((t) => state().policy.find(t.value, target.owners));
   const at = hits.findIndex(Boolean);
   const hit = hits[at];
   const where = texts[at]?.where;
@@ -12182,9 +12192,13 @@ async function judge(what, target, texts, env, extras = []) {
   }
 }
 function decide(candidates) {
-  const ours = candidates.find((c) => c && state().policy.guarded(c));
-  if (ours)
-    return { label: `${ours.owner}/${ours.repo}`, where: "guarded" };
+  const ours = candidates.filter((c) => c !== undefined && state().policy.guarded(c));
+  if (ours[0])
+    return {
+      label: `${ours[0].owner}/${ours[0].repo}`,
+      owners: candidates.every(Boolean) ? ours.map((c) => c.owner) : undefined,
+      where: "guarded"
+    };
   if (candidates.length === 0 || candidates.some((c) => !c)) {
     return { label: "a repository the hook cannot resolve", where: "unknown" };
   }
@@ -13087,11 +13101,11 @@ function mcp(tool, input) {
     const repo = { owner, repo: typeof input.repo === "string" ? input.repo : "*" };
     if (!state().policy.guarded(repo))
       return;
-    target = { label: `${repo.owner}/${repo.repo}`, where: "guarded" };
+    target = { label: `${repo.owner}/${repo.repo}`, owners: [repo.owner], where: "guarded" };
     if (state().policy.anyWrite)
       return CONVERSATION_TOOL.test(name) ? undefined : refuseAny(what, target, "");
   }
-  const hit = strings(input).map(state().policy.find).find(Boolean);
+  const hit = strings(input).map((text) => state().policy.find(text, target.owners)).find(Boolean);
   if (hit)
     return refuse2(what, target, `its text holds ${hit.detail}`, hit.fix);
 }

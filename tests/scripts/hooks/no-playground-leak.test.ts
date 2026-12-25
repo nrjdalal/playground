@@ -4,14 +4,10 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { ownSkillNames, skillRoots, skillsIn } from "../../../packages/scripts/src/playground/orgs"
 import * as settings from "../../../packages/settings/src/rendered"
 import * as guardLists from "../../../scripts/hooks/lists"
-import {
-  check,
-  inspectAs,
-  type Policy,
-  skillNames,
-} from "../../../scripts/hooks/no-playground-leak"
+import { check, inspectAs, type Policy } from "../../../scripts/hooks/no-playground-leak"
 import { withDeadline } from "../../../scripts/hooks/shell"
 import { OLD } from "../../session-names"
 import { storeWith } from "./render-set"
@@ -513,46 +509,266 @@ describe("the roster's names are terms too, since sessions are renamed", () => {
   })
 })
 
-describe(`${OLD.dispatcher}'s skill names are terms too, read from the checkout's skills/`, () => {
+describe("our skills' names are terms too, read from each scope's skill folders", () => {
   const save = "mcp__linear-shared__save_issue"
+  const linear = (description: string, environment?: Parameters<typeof mcp>[2]) =>
+    mcp(save, { id: "ACME-1", description }, environment)
+  // A checkout holding just the skills a case names
+  const made = async (name: string, skills: string[]) => {
+    const folder = join(scratch, name)
+    await mkdir(folder, { recursive: true })
+    for (const skill of skills) await Bun.write(join(folder, skill, "SKILL.md"), "---\n")
+    return folder
+  }
+  // A data folder like the suite's own, its guarded orgs and installed extensions as given
+  const store = async (name: string, links: Record<string, string[]>, skills: string[]) => {
+    const data = join(scratch, name, "playground")
+    storeWith(
+      data,
+      {
+        "playground-terms.json": await Bun.file(join(lists, "playground-terms.json")).text(),
+        "slack-cleared.json": await Bun.file(join(lists, "slack-cleared.json")).text(),
+      },
+      { "ext.links": links },
+    )
+    for (const skill of skills)
+      await Bun.write(join(settings.extensionsDir(data), skill, "SKILL.md"), "---\n")
+    return { CLAUDE_CONFIG_DIR: config, PLAYGROUND_DATA_DIR: data }
+  }
+  const comment = (
+    repo: string,
+    body: string,
+    environment: Record<string, string>,
+    checkout?: string,
+  ) =>
+    check(
+      JSON.stringify({
+        cwd: dirs.lw,
+        hook_event_name: "PreToolUse",
+        tool_input: { command: `gh issue comment 1 -R ${repo} --body "${body}"` },
+        tool_name: "Bash",
+      }),
+      environment,
+      checkout,
+      lists,
+    )
 
-  test("a skill's name on a Linear write is refused", async () => {
+  test.each([
+    "code-review-loop",
+    "core-audit",
+    "plain-words",
+    "pr-board",
+    "shell-pane",
+    "to-inbox",
+  ])(
+    "%s, a skill of core's own, is refused on a write, which names the word and says to write it another way",
+    async (name) => {
+      const said = await linear(`Checked with ${name}`)
+      expect(said).toContain(`"${name}"`)
+      expect(said).toContain("Say it without the term")
+      expect(await bash(`gh pr comment 1 ${LW} --body "ran ${name}"`)).toContain(`"${name}"`)
+    },
+  )
+
+  test.each([
+    "yard",
+    "playbook",
+    "research",
+    "the PR body",
+    "code-review",
+    "writing-for-agents",
+    "design",
+    "gh-commit",
+    "agent-desktop",
+    "app-install",
+    "plain words",
+  ])("%s passes: one word, another's published skill, or an everyday name", async (text) => {
+    expect(await linear(`The ${text} fix`)).toBeUndefined()
+  })
+
+  // Both lists are held, so each change shows up here
+  test("our own skills' names, as they are refused and as they pass today", async () => {
+    const data = join(scratch, "no-data", "playground")
+    const { everyday } = await Bun.file(join(lists, "playground-terms.json")).json()
+    const own = ownSkillNames(root, data, everyday)!
+    const refused = [...own.core, ...[...own.extensions.values()].flat()].sort()
+    const passing = skillRoots(root, data)
+      .flatMap(([, folders]) => folders)
+      .filter((folder) => !folder.endsWith("skills/zerostarter"))
+      .flatMap((folder) => [...skillsIn(folder).keys()])
+      .filter((name) => !refused.includes(name))
+      .sort()
+    expect(refused).toEqual([
+      "code-review-loop",
+      "core-audit",
+      "plain-words",
+      "pr-board",
+      "shell-pane",
+      "to-inbox",
+    ])
+    expect(passing).toEqual([
+      "agent-desktop",
+      "app-install",
+      "code-review",
+      "codebase-design",
+      "diagnosing-bugs",
+      "domain-modeling",
+      "handoff",
+      "playbook",
+      "pr",
+      "research",
+      "setup",
+      "slack",
+      "tdd",
+      "to-spec",
+      "whatsapp",
+      "writing-for-agents",
+      "yard",
+    ])
+  })
+
+  test("every skill git tracks sits under a folder the guard lists", () => {
+    const data = join(config, "playground")
+    const roots = skillRoots(root, data).flatMap(([, folders]) => folders)
+    const tracked = Bun.spawnSync(["git", "-C", root, "ls-files", "*SKILL.md"])
+      .stdout.toString()
+      .split("\n")
+      .filter((path) => path && !path.startsWith("tests/"))
+    expect(tracked.length).toBeGreaterThan(0)
     expect(
-      await mcp(save, { id: "ACME-1", description: "Checked with playground-factory" }),
-    ).toContain('"playground-factory"')
+      tracked.filter((path) => !roots.some((folder) => join(root, path).startsWith(`${folder}/`))),
+    ).toEqual([])
+    expect(ownSkillNames(root, data, [])?.core).toContain("code-review-loop")
+    expect(ownSkillNames(root, data, ["Code-Review-Loop"])?.core).not.toContain("code-review-loop")
   })
 
-  test("Acme, the company's own name, passes", async () => {
-    expect(skillNames()).not.toContain("acme")
-    expect(await mcp(save, { id: "ACME-1", description: "Acme export fix" })).toBeUndefined()
+  test("a new skill is picked up with no edit, core's and an installed extension's", async () => {
+    const checkout = await made("checkout", [
+      "extensions/core/skills/quill-mark",
+      // core's own skill under a name ZeroStarter publishes is an ordinary word
+      "extensions/core/skills/ink-well",
+      "skills/zerostarter/ink-well",
+    ])
+    const environment = await store("added", { "made-up-org": ["acme-blue"] }, [
+      "own-login/skills/paper-trail",
+    ])
+    for (const name of ["quill-mark", "paper-trail"])
+      expect(await comment("acme-blue/app", `via ${name}`, environment, checkout)).toContain(
+        `"${name}"`,
+      )
+    expect(await comment("acme-blue/app", "via ink-well", environment, checkout)).toBeUndefined()
   })
 
-  test("the pr skill's name, the word for a pull request, passes", async () => {
-    expect(skillNames()).not.toContain("pr")
-    expect(
-      await mcp(save, { id: "ACME-1", description: "The PR body names the fix" }),
-    ).toBeUndefined()
+  test("an org's own extension names its skills in that org's words: they pass where only its orgs can read, and are refused elsewhere", async () => {
+    const skills = ["acme-ext/skills/release-train"]
+    const one = await store("one-org", { "acme-ext": ["acme-blue"] }, skills)
+    expect(await comment("acme-blue/app", "the release-train run", one)).toBeUndefined()
+    expect(await linear("the release-train run", one)).toBeUndefined()
+    const two = await store(
+      "two-orgs",
+      { "acme-ext": ["acme-blue"], "other-ext": ["globex"] },
+      skills,
+    )
+    expect(await comment("acme-blue/app", "the release-train run", two)).toBeUndefined()
+    expect(await comment("globex/app", "the release-train run", two)).toContain('"release-train"')
+    expect(await linear("the release-train run", two)).toContain('"release-train"')
   })
 
-  test("a new skill folder is picked up with no edit", async () => {
-    const checkout = join(scratch, "checkout")
-    await Bun.write(join(checkout, "skills", "playground", "quillmark", "SKILL.md"), "---\n")
-    await mkdir(join(checkout, "skills", "playground", "notes"), { recursive: true })
-    // ZeroStarter's skills are everyday words, so they add no term
-    await Bun.write(join(checkout, "skills", "zerostarter", "design", "SKILL.md"), "---\n")
-    expect(skillNames(checkout)).toEqual(["quillmark"])
-    const raw = JSON.stringify({
-      tool_input: { text: "via quillmark" },
-      tool_name: "mcp__slack-shared__chat_post_message",
+  test("with no guarded GitHub org, an extension linked everywhere still has its names refused on Linear", async () => {
+    const environment = await store("no-org", { "own-login": ["*"] }, [
+      "own-login/skills/paper-trail",
+    ])
+    expect(await linear("the paper-trail run", environment)).toContain('"paper-trail"')
+  })
+
+  test("an org's own names are judged by each repository a call writes to, in any letter case", async () => {
+    const environment = await store(
+      "by-target",
+      { "acme-ext": ["acme-blue"], "other-ext": ["globex"] },
+      ["acme-ext/skills/release-train"],
+    )
+    expect(await comment("Acme-Blue/app", "the release-train run", environment)).toBeUndefined()
+    const post = { body: "the release-train run", owner: "acme-blue", repo: "app" }
+    expect(await mcp("mcp__github__add_issue_comment", post, environment)).toBeUndefined()
+    const both = JSON.stringify({
+      cwd: dirs.lw,
+      tool_input: {
+        command: ["acme-blue", "globex"]
+          .map((org) => `gh issue comment 1 -R ${org}/app --body "the release-train run"`)
+          .join(" && "),
+      },
+      tool_name: "Bash",
     })
-    expect(
-      await check(
-        raw,
-        { CLAUDE_CONFIG_DIR: config, PLAYGROUND_DATA_DIR: join(config, "playground") },
-        checkout,
+    expect(await check(both, environment, undefined, lists)).toContain("globex/app")
+  })
+
+  test("an org's own names are refused on one write that reaches another guarded org too, whichever comes first", async () => {
+    const environment = await store(
+      "by-remotes",
+      { "acme-ext": ["acme-blue"], "other-ext": ["globex"] },
+      ["acme-ext/skills/release-train"],
+    )
+    const run = (cwd: string, command: string) =>
+      check(
+        JSON.stringify({ cwd, tool_input: { command }, tool_name: "Bash" }),
+        environment,
+        undefined,
         lists,
-      ),
-    ).toContain('"quillmark"')
+      )
+    const commit = (cwd: string) => run(cwd, 'git commit -m "the release-train run"')
+    const [blue, globex] = ["acme-blue", "globex"].map((org) => `https://github.com/${org}/app.git`)
+    for (const [name, first, second] of [
+      ["blue-first", blue!, globex!],
+      ["globex-first", globex!, blue!],
+    ]) {
+      const cwd = await checkout(name!, first!, "Fix")
+      git(cwd, "remote", "add", "other", second!)
+      expect(await commit(cwd)).toContain('"release-train"')
+      git(cwd, "remote", "set-url", first === globex ? "origin" : "other", blue!)
+      expect(await commit(cwd)).toBeUndefined()
+    }
+    // a repository the hook cannot read, beside the org's own, may be any guarded org's
+    const post = 'gh pr comment https://github.com/acme-blue/app/pull/1 -b "the release-train run"'
+    expect(await run(scratch, post)).toBeUndefined()
+    expect(await run(scratch, `${post} -R "$OTHER"`)).toContain('"release-train"')
+  })
+
+  test("a bundled extension and an installed one of the same name both have their names refused", async () => {
+    const checkout = await made("same-scope", [
+      "extensions/core/skills/quill-mark",
+      "extensions/acme-ext/skills/ink-well",
+    ])
+    const environment = await store("same-scope-data", { "made-up-org": ["acme-blue"] }, [
+      "acme-ext/skills/paper-trail",
+    ])
+    for (const name of ["ink-well", "paper-trail"])
+      expect(await comment("acme-blue/app", `via ${name}`, environment, checkout)).toContain(
+        `"${name}"`,
+      )
+  })
+
+  test("with no skill in core's folders, each write of text to a guarded org is refused, naming Ops, and nothing else is", async () => {
+    const checkout = await made("moved", [
+      "skills/zerostarter/design",
+      "extensions/slack/skills/slack",
+    ])
+    const environment = {
+      CLAUDE_CONFIG_DIR: config,
+      PLAYGROUND_DATA_DIR: join(config, "playground"),
+    }
+    const said = await comment("acme-blue/app", "Fixes the export button", environment, checkout)
+    expect(said).toContain("its text holds words that cannot be checked for a skill's name")
+    expect(said).toContain("no skill name can be read")
+    expect(said).toContain("Ops")
+    expect(
+      await comment("acme/archive", "Fixes the export button", environment, checkout),
+    ).toBeUndefined()
+    const status = JSON.stringify({
+      cwd: dirs.lw,
+      tool_input: { command: "git status && gh pr view 1 -R acme-blue/app" },
+      tool_name: "Bash",
+    })
+    expect(await check(status, environment, checkout, lists)).toBeUndefined()
   })
 })
 

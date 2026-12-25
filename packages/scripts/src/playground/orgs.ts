@@ -70,6 +70,9 @@ const SKIPPED = new Set(["deprecated", "in-progress", "node_modules"])
 
 export type Winner = { dir: string; from: string; name: string }
 
+// The folder whose skills ZeroStarter publishes, ordinary words to everyone who uses it
+const ZEROSTARTER = "skills/zerostarter"
+
 // Every skill under a root by its folder's name, a folder holding SKILL.md, nested as deep as the root keeps them.
 export const skillsIn = (root: string): Map<string, string> => {
   const found = new Map<string, string>()
@@ -84,6 +87,72 @@ export const skillsIn = (root: string): Map<string, string> => {
   }
   if (existsSync(root)) walk(root)
   return found
+}
+
+const folders = (dir: string): string[] =>
+  existsSync(dir)
+    ? readdirSync(dir, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory())
+        .map((entry) => entry.name)
+        .sort()
+    : []
+
+// Every folder a skill of ours or an org's lives in, by the scope that holds it: core's own, each bundled extension's and each installed one's
+export const skillRoots = (checkout: string, data: string): [scope: string, roots: string[]][] => [
+  [CORE, CORE_SKILLS.map((folder) => join(checkout, folder))],
+  ...folders(join(checkout, BUNDLED_ROOT))
+    .filter((name) => name !== CORE)
+    .map((name): [string, string[]] => [name, [join(checkout, BUNDLED_ROOT, name, "skills")]]),
+  ...folders(markerPath(data)).map((name): [string, string[]] => [
+    name,
+    [join(scopeDir(data, name), "skills")],
+  ]),
+]
+
+// The skills the upstream publishes among core's, by its manifest's rows
+const upstreamSkills = (checkout: string): string[] => {
+  const manifest = join(checkout, BUNDLED_ROOT, CORE, "upstream", "MANIFEST")
+  if (!existsSync(manifest)) return []
+  const rows = readFileSync(manifest, "utf8").matchAll(/ skills\/([^/\n]+)\/SKILL\.md$/gm)
+  return [...rows].map((row) => row[1]!)
+}
+
+export type OwnNames = { core: string[]; extensions: Map<string, string[]> }
+
+// The skill names that are clearly ours, core's apart from each extension's: hyphenated, published by neither ZeroStarter nor the upstream, and no everyday word; undefined when core's folders hold no skill or a folder cannot be opened, since then they cannot all be told
+export const ownSkillNames = (
+  checkout: string,
+  data: string,
+  everyday: readonly string[],
+): OwnNames | undefined => {
+  try {
+    return readOwnNames(checkout, data, everyday)
+  } catch {
+    return
+  }
+}
+
+const readOwnNames = (
+  checkout: string,
+  data: string,
+  everyday: readonly string[],
+): OwnNames | undefined => {
+  const namesIn = (roots: string[]) => roots.flatMap((folder) => [...skillsIn(folder).keys()])
+  const [core, ...rest] = skillRoots(checkout, data)
+  const zerostarter = join(checkout, ZEROSTARTER)
+  const held = namesIn(core![1].filter((folder) => folder !== zerostarter))
+  if (!held.length) return
+  const published = new Set([...namesIn([zerostarter]), ...upstreamSkills(checkout)])
+  // an everyday word takes any case, as it does for a roster name
+  const plain = new Set(everyday.map((word) => word.toLowerCase()))
+  const ours = (names: string[]) =>
+    [...new Set(names)].filter(
+      (name) => name.includes("-") && !published.has(name) && !plain.has(name.toLowerCase()),
+    )
+  const extensions = new Map<string, string[]>()
+  for (const [scope, roots] of rest)
+    extensions.set(scope, ours([...(extensions.get(scope) ?? []), ...namesIn(roots)]))
+  return { core: ours(held), extensions }
 }
 
 // The GitHub owner in a repo's origin URL, lowercase, or undefined for a repo GitHub does not hold.

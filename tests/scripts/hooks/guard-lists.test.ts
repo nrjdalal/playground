@@ -22,6 +22,7 @@ beforeAll(async () => {
   stranger = join(scratch, "stranger")
   config = join(scratch, "config")
   await mkdir(stranger, { recursive: true })
+  await Bun.write(join(scratch, "skills", "extensions/core/skills/made-up-skill/SKILL.md"), "---\n")
   await mkdir(config, { recursive: true })
   await mkdir(storeMarker({ PLAYGROUND_DATA_DIR: stored }), { recursive: true })
 })
@@ -100,7 +101,7 @@ describe("no-playground-leak fails closed on its lists", () => {
     tool_name: "Bash",
   })
   const run = (raw: string, dir: string, data: string) =>
-    leakCheck(raw, env(data), join(scratch, "no-checkout"), dir)
+    leakCheck(raw, env(data), join(scratch, "skills"), dir)
 
   const good = {
     "playground-terms.json": JSON.stringify(TERMS),

@@ -1,7 +1,7 @@
 // PreToolUse hook for the factory's sessions, loaded from the factory settings file and, for a session resumed without its settings, the project settings, acting only for a factory session (role.ts): refuses a write to a guarded org's surface (Linear, Slack, a repository of an org ext.links guards, through gh, git, curl or the GitHub MCP) whose text holds a factory term, since the factory is private and stays out of every company write in any shape; a Slack MCP chat posting tool's post to a conversation in slack-cleared.json passes, signed where its entry names a signature; on the servers of an org whose extension gates its Slack sends (slack.gatedSends), every Slack write but a post to that org's self-DM is refused, and so is a curl that writes to Slack's API.
 import "../../packages/env/src/aliases"
 import { AsyncLocalStorage } from "node:async_hooks"
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
+import { readFileSync, statSync } from "node:fs"
 import { basename, join } from "node:path"
 
 import { dataDir, dataDirOf } from "../../packages/env/src/data-dir"
@@ -12,8 +12,10 @@ import {
   UNREAD_READ,
   withLiveBudget,
 } from "../../packages/safe-delete/src/live-refs"
+import { ownSkillNames, type OwnNames } from "../../packages/scripts/src/playground/orgs"
 import { guardedOrgs } from "../../packages/settings/src/ext"
 import { coreDir, readPolicy, readPolicySync } from "../../packages/settings/src/rendered"
+import { extLinksSchema } from "../../packages/settings/src/settings"
 import { gatedSendsSchema } from "../../packages/settings/src/slack"
 import { implicitRepos, type Repo, remoteRepo, remotes, repoOf } from "./github"
 import { input } from "./input"
@@ -62,8 +64,13 @@ import {
 import { startingVariables } from "./steady"
 
 type Environment = Record<string, string | undefined>
-// Where a write lands: on a surface the guard guards, off it, or somewhere the hook cannot tell; `byText` marks one only the network or the run could place (a GraphQL node id, a URL the run computes), which anyWrite judges by its text alone.
-type Target = { byText?: true; label: string; where: "guarded" | "other" | "unknown" }
+// Where a write lands: on a surface the guard guards, off it, or somewhere the hook cannot tell; `owners` are the guarded orgs it reaches when each is known, and `byText` marks one only the network or the run could place (a GraphQL node id, a URL the run computes), which anyWrite judges by its text alone.
+type Target = {
+  byText?: true
+  label: string
+  owners?: string[]
+  where: "guarded" | "other" | "unknown"
+}
 // What a hit in a write's text is, and the plain-words fix its refusal names.
 export type Hit = { detail: string; fix: string }
 // A text a write publishes, with the place in the write it fills and that place's own fix, so a refusal names which text held the term.
@@ -76,7 +83,8 @@ const withPlace = (text: Text, name: string, fix?: string): Placed => ({
 export type Policy = {
   anyWrite?: true
   branchPush?: true
-  find: (text: string) => Hit | undefined
+  // `owners` are the guarded orgs the text goes to, left out when they are not known
+  find: (text: string, owners?: string[]) => Hit | undefined
   gates?: Gate[]
   git: boolean
   guard: string
@@ -192,7 +200,7 @@ function chipsSigned(blocks: unknown, signature: string): boolean {
 const escape = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 const HANDLE = /^[a-z\d][\w.-]{1,63}$/i
 const MAX_ROSTER_BYTES = 1_048_576
-// The checkout this hook runs from, whose skills/ holds the factory's skills.
+// The checkout this hook runs from, whose skill folders hold core's skills and the bundled extensions'.
 const CHECKOUT = join(import.meta.dir, "..", "..")
 
 // Every agent's name in the roster, since sessions are renamed and no list in the repo keeps up; a name that is an everyday word (`builder`) is left out so a guarded org's own words pass, and a roster that is missing or unreadable adds none.
@@ -214,23 +222,10 @@ export function rosterNames(environment: Environment): string[] {
 const notEveryday = (name: string): boolean =>
   HANDLE.test(name) && !terms.everyday.some((w) => w.toLowerCase() === name.toLowerCase())
 
-// Our own skills' names (`skills/playground/<name>/SKILL.md`), read each call so a new skill is covered with no edit; ZeroStarter's in `skills/zerostarter` are everyday words (dev, design, release), and so is the skill named for the company.
-export function skillNames(checkout = CHECKOUT): string[] {
-  const ours = join(checkout, "skills", "playground")
-  try {
-    return readdirSync(ours, { withFileTypes: true })
-      .filter((d) => d.isDirectory() && existsSync(join(ours, d.name, "SKILL.md")))
-      .map((d) => d.name)
-      .filter(notEveryday)
-  } catch {
-    return []
-  }
-}
-
 // A term stands alone: no letter or digit touches it, so `_` and `-` count as edges (`PLAYGROUND_ROLE` holds playground), and a name ending in `_` is a prefix (`PLAYGROUND_` holds `PLAYGROUND_ROLE`). A session pattern takes only the seven sins, so `worker-pool` and `probe-path` are not one; other probes are matched by their roster name.
-function pattern(environment: Environment, checkout = CHECKOUT): RegExp {
+function pattern(environment: Environment, skills: readonly string[]): RegExp {
   const sources = [
-    ...[...terms.names, ...terms.aliases, ...rosterNames(environment), ...skillNames(checkout)].map(
+    ...[...terms.names, ...terms.aliases, ...rosterNames(environment), ...skills].map(
       (n) => escape(n).replace(/ /g, "[\\s_-]+") + (n.endsWith("_") ? "[a-z\\d_]*" : ""),
     ),
     ...terms.paths.map(escape),
@@ -440,10 +435,13 @@ const MAYBE_ANY = /alias|curl|gh|git|repo|send-pack|subtree/i
 // What an internal error still refuses: a call to a guarded org's tool or a writing command.
 const WRITE_CALL = /\b(?:curl|gh|git)\b|github|linear|slack/i
 
-// term is the pattern check() builds each call, from the terms file, the roster and the skills as they stand; one matching nothing outside a check
-const leakPolicy = (orgs: Set<string>, term = /(?!)/): Policy => ({
-  find: (text) => {
-    const found = term.exec(visible(text))?.[0]
+// term gives the pattern check() builds each call, from the terms file, the roster and the skills as they stand; one matching nothing outside a check
+const leakPolicy = (
+  orgs: Set<string>,
+  term: (owners?: string[]) => RegExp = () => /(?!)/,
+): Policy => ({
+  find: (text, owners) => {
+    const found = term(owners).exec(visible(text))?.[0]
     return found ? { detail: `"${found}", a factory term`, fix: REPHRASE } : undefined
   },
   git: true,
@@ -504,7 +502,7 @@ async function judge(
   if (state().policy.anyWrite && !target.byText) return refuseAny(what, target)
   const resolved = await Promise.all(texts.map((t) => resolveText(t, env)))
   const seen = (await Promise.all(extras.map((t) => resolveText(t, env)))).filter((t) => !t.unknown)
-  const hits = [...resolved, ...seen].map((t) => state().policy.find(t.value))
+  const hits = [...resolved, ...seen].map((t) => state().policy.find(t.value, target.owners))
   const at = hits.findIndex(Boolean)
   const hit = hits[at]
   const where = texts[at]?.where
@@ -539,8 +537,13 @@ async function judge(
 
 // Guarded when any candidate is a repository the policy guards, unknown when one cannot be read or none is named, else not guarded.
 function decide(candidates: (Repo | undefined)[]): Target {
-  const ours = candidates.find((c) => c && state().policy.guarded(c))
-  if (ours) return { label: `${ours.owner}/${ours.repo}`, where: "guarded" }
+  const ours = candidates.filter((c) => c !== undefined && state().policy.guarded(c)) as Repo[]
+  if (ours[0])
+    return {
+      label: `${ours[0].owner}/${ours[0].repo}`,
+      owners: candidates.every(Boolean) ? ours.map((c) => c.owner) : undefined,
+      where: "guarded",
+    }
   if (candidates.length === 0 || candidates.some((c) => !c)) {
     return { label: "a repository the hook cannot resolve", where: "unknown" }
   }
@@ -1695,11 +1698,13 @@ function mcp(tool: string, input: Record<string, unknown> | undefined): string |
     }
     const repo = { owner, repo: typeof input.repo === "string" ? input.repo : "*" }
     if (!state().policy.guarded(repo)) return
-    target = { label: `${repo.owner}/${repo.repo}`, where: "guarded" }
+    target = { label: `${repo.owner}/${repo.repo}`, owners: [repo.owner], where: "guarded" }
     if (state().policy.anyWrite)
       return CONVERSATION_TOOL.test(name) ? undefined : refuseAny(what, target, "")
   }
-  const hit = strings(input).map(state().policy.find).find(Boolean)
+  const hit = strings(input)
+    .map((text) => state().policy.find(text, target.owners))
+    .find(Boolean)
   if (hit) return refuse(what, target, `its text holds ${hit.detail}`, hit.fix)
 }
 
@@ -1709,12 +1714,15 @@ function candidate(command: string): boolean {
   return command.includes("$'") || maybe.test(command.replace(/[\\'"]/g, ""))
 }
 
-// The factory-term pattern the hook reads a write with, for a check outside it (the public-draft check, public-draft.ts): the terms list read as the hook reads it, with the roster and the skills as they stand, or the list's refusal.
+// The factory-term pattern the hook reads a write with, for a check outside it (the public-draft check, public-draft.ts): the terms list read as the hook reads it, with the roster and the skills as they stand, or the list's refusal; `unnamed` is the fix where the list read and no skill name could be.
 export async function factoryTerms(
   environment: Environment = process.env,
   checkout = CHECKOUT,
   lists = join(coreDir(), "lists"),
-): Promise<{ pattern: RegExp; refusal?: undefined } | { pattern?: undefined; refusal: string }> {
+): Promise<
+  | { pattern: RegExp; refusal?: undefined; skills: OwnNames; unnamed?: undefined }
+  | { pattern?: undefined; refusal: string; skills?: undefined; unnamed?: string }
+> {
   const loaded = await guardList(
     "no-playground-leak",
     "playground-terms",
@@ -1725,7 +1733,42 @@ export async function factoryTerms(
   )
   if (loaded.refusal !== undefined) return { refusal: loaded.refusal }
   terms = loaded.list
-  return { pattern: pattern(environment, checkout) }
+  const skills = ownSkillNames(checkout, dataDirOf(environment), terms.everyday)
+  if (!skills) {
+    const unnamed = `Tell Ops, who restores the checkout or moves the folders' names in packages/scripts/src/playground/orgs.ts, since no skill name can be read from the skill folders of ${checkout}.`
+    return {
+      refusal: `no-playground-leak hook: no text can be checked for a skill's name. ${unnamed}`,
+      unnamed,
+    }
+  }
+  const all = [...skills.core, ...[...skills.extensions.values()].flat()]
+  return { pattern: pattern(environment, all), skills }
+}
+
+// Every text a write carries to a guarded org is a hit while no skill name can be read, since none can be checked
+const unnamedPolicy = (orgs: Set<string>, fix: string): Policy => ({
+  ...leakPolicy(orgs),
+  find: () => ({ detail: "words that cannot be checked for a skill's name", fix }),
+})
+
+// The pattern for a write to `owners`, every guarded org when they are not known: an org's own extension names its skills in that org's words, so they are left out where every org the write can reach is one ext.links links that extension to
+function termsFor(
+  environment: Environment,
+  skills: OwnNames,
+  links: Record<string, string[]>,
+  orgs: string[],
+): (owners?: string[]) => RegExp {
+  const built = new Map<string, RegExp>()
+  return (reach = orgs) => {
+    const own = (linked: string[] = []) =>
+      reach.length > 0 && reach.every((org) => linked.includes(org.toLowerCase()))
+    const names = [...skills.extensions].filter(([scope]) => !own(links[scope]))
+    const key = names.map(([scope]) => scope).join()
+    const found =
+      built.get(key) ?? pattern(environment, [...skills.core, ...names.flatMap(([, list]) => list)])
+    built.set(key, found)
+    return found
+  }
 }
 
 // The hook's verdict: fullCheck's, for every call but one unrefusable passes before any list is read.
@@ -1763,7 +1806,8 @@ export async function fullCheck(
   lists = join(coreDir(), "lists"),
 ): Promise<string | undefined> {
   const loadedTerms = await factoryTerms(environment, checkout, lists)
-  if (loadedTerms.refusal !== undefined) return refusedList(raw, loadedTerms.refusal)
+  if (loadedTerms.refusal !== undefined && !loadedTerms.unnamed)
+    return refusedList(raw, loadedTerms.refusal)
   const loadedCleared = await guardList(
     "no-playground-leak",
     "slack-cleared",
@@ -1783,12 +1827,11 @@ export async function fullCheck(
   const gates = orgs.flatMap((org) =>
     gateOf(org, readPolicySync(dataDir(environment), org).settings?.values ?? {}),
   )
-  return inspectAs(
-    { ...leakPolicy(new Set(orgs), loadedTerms.pattern), gates },
-    raw,
-    environment,
-    loadedCleared.list,
-  )
+  const links = extLinksSchema.safeParse(read.settings.values["ext.links"]).data ?? {}
+  const policy = loadedTerms.skills
+    ? leakPolicy(new Set(orgs), termsFor(environment, loadedTerms.skills, links, orgs))
+    : unnamedPolicy(new Set(orgs), loadedTerms.unnamed!)
+  return inspectAs({ ...policy, gates }, raw, environment, loadedCleared.list)
 }
 
 // An org's declared gate, none when it declares none, or why its declaration does not read.
