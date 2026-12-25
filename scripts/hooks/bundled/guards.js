@@ -341,6 +341,13 @@ function pastDeadline() {
   if (deadline !== undefined && performance.now() > deadline)
     throw new RangeError("past the hook's time");
 }
+var readingOf = new AsyncLocalStorage2;
+var withReading = (reading, body) => readingOf.run(reading, body);
+function noteUnread() {
+  const reading = readingOf.getStore();
+  if (reading)
+    reading.unread = true;
+}
 var steps = 0;
 function tick() {
   if (++steps % 1024 === 0)
@@ -1265,6 +1272,14 @@ function decode(raw, ansi = false) {
   });
 }
 function lex(src, known = {}) {
+  try {
+    return lexAll(src, known);
+  } catch (error) {
+    noteUnread();
+    throw error;
+  }
+}
+function lexAll(src, known) {
   const lx = { commands: [], i: 0, known, scope: 0, scopes: [-1], src, token: freshToken() };
   list(lx, 0, false);
   calledAgain(lx.commands, src);
@@ -2332,11 +2347,16 @@ function shellSlot(args, shell) {
   return args.slice(args.indexOf(operand));
 }
 async function run2(lexed, env, visit, builtins = false) {
-  if (running >= MAX_RUNS)
+  if (running >= MAX_RUNS) {
+    noteUnread();
     throw new RangeError("scripts nested too deep");
+  }
   running++;
   try {
     return await runAll(lexed, env, visit, builtins);
+  } catch (error) {
+    noteUnread();
+    throw error;
   } finally {
     running--;
   }
@@ -16432,7 +16452,11 @@ async function guarded(raw, environment = process.env, wait = 12000, url = new U
   try {
     return await Promise.race([
       new Promise((done) => {
-        worker.onmessage = (event) => done(event.data);
+        worker.onmessage = (event) => {
+          if (event.data.unread)
+            noteUnread();
+          done(event.data.reason);
+        };
         worker.onerror = () => done(NO_WORKER);
         worker.postMessage({ environment, raw });
       }),
@@ -24297,14 +24321,16 @@ var GUARDS = [
 ];
 var threw = (name, error) => `guards hook: ${name} threw (${error instanceof Error ? error.message : String(error)}), so the call is refused until it runs; report it to your lead.`;
 var late = (names) => `guards hook: ${names.join(", ")} did not answer by its deadline, about ${DEADLINE / 1000} s, inside the runner's 15 s timeout, so the call is refused; split it into smaller calls, or report it to your lead.`;
+var UNREAD3 = "guards hook: the guards could not read this line, so the call is refused. Run its parts as separate calls.";
 async function check32(raw, environment = process.env, guards = GUARDS, wait = DEADLINE) {
   let factory;
   const verdicts = [];
   const answered = new Set;
+  const reading = {};
   const all = withLiveBudget(() => Promise.all(guards.map(async ({ factory: gated, name, run }, i) => {
     try {
       if (!gated || await (factory ??= fromFactory(raw, environment)))
-        verdicts[i] = await run(raw, environment);
+        verdicts[i] = await withReading(reading, () => run(raw, environment));
     } catch (error) {
       verdicts[i] = threw(name, error);
     }
@@ -24317,6 +24343,8 @@ async function check32(raw, environment = process.env, guards = GUARDS, wait = D
       timer = setTimeout(() => done(guards.filter((_, i) => !answered.has(i)).map(({ name }) => name)), wait);
     })
   ]).finally(() => clearTimeout(timer));
+  if (reading.unread)
+    return UNREAD3;
   const reasons = [...verdicts, slow.length > 0 ? late(slow) : undefined];
   return reasons.filter(Boolean).join(`
 
@@ -24338,6 +24366,7 @@ if (import.meta.main)
   process.exit(await hook());
 export {
   GUARDS,
+  UNREAD3 as UNREAD,
   check32 as check,
   hook
 };

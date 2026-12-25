@@ -18,7 +18,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from "node:pat
 
 import fc from "fast-check"
 
-import { check as dispatch, GUARDS as DISPATCHED } from "../../../../scripts/hooks/guards"
+import { check as dispatch, GUARDS as DISPATCHED, UNREAD } from "../../../../scripts/hooks/guards"
 import { check as desktopOwnerApp } from "../../../../scripts/hooks/no-desktop-owner-app"
 import { check as envDump } from "../../../../scripts/hooks/no-env-dump"
 import { check as extensionRepoWrite } from "../../../../scripts/hooks/no-extension-repo-write"
@@ -735,12 +735,15 @@ export function refusedForms(part: number) {
 
   // A Bash row of a guard guards.ts runs reaches it through guards.ts's check(), gated as a factory session's call, with the guard set up as its own test sets it up.
   const dispatched = (guard: Guard) => DISPATCHED.find((g) => g.name === guard)
-  const verdict = (c: (typeof CASES)[number], cwd: string, home: string) => {
+  // Where guards.ts answers UNREAD, which names no guard, the row's own guard answers alone, so the row still holds that guard to its refusal.
+  const verdict = async (c: (typeof CASES)[number], cwd: string, home: string) => {
     const entry = dispatched(c.guard)
-    if (typeof c.call !== "string" || !entry) return GUARDS[c.guard].run(input(c.call, cwd), home)
-    return dispatch(input(c.call, cwd), { PLAYGROUND_ROLE: "worker" }, [
+    const own = () => GUARDS[c.guard].run(input(c.call, cwd), home)
+    if (typeof c.call !== "string" || !entry) return own()
+    const reason = await dispatch(input(c.call, cwd), { PLAYGROUND_ROLE: "worker" }, [
       { ...entry, run: (raw) => GUARDS[c.guard].run(raw, home) },
     ])
+    return reason === UNREAD ? own() : reason
   }
 
   describe("every refused form stays refused unless the allow list names it", () => {
