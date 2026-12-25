@@ -347,7 +347,7 @@ describe("sweep and replay", () => {
       main: at("stand-main"),
       others: { canary: at("oc"), detached: at("od"), "own branch": at("oo") },
       root: join(DIR, "states"),
-      second: at("second"),
+      seconds: { canary: at("s2c"), detached: at("s2d"), "own branch": at("s2o") },
       worktrees: { canary: at("wc"), detached: at("wd"), "own branch": at("wo") },
     }
     const judged = async (argv: string[], everyState = false) => {
@@ -1877,6 +1877,7 @@ export const check = (raw: string) => {
         ["git push", "@/.claude/worktrees/gone"],
         ["git push", "@/.claude/worktrees/other"],
         ["git -C @/.claude/worktrees/third push", "@"],
+        ["git -C @/.claude/worktrees/third push", "@/.claude/worktrees/other"],
         ["git push origin topic", "@/.claude/worktrees/live"],
         ["git push", "@"],
       ],
@@ -1884,12 +1885,12 @@ export const check = (raw: string) => {
     expect(counts).toEqual([
       {
         hook: "y",
-        calls: 4,
+        calls: 5,
         "did not repeat": 0,
-        "from a stand-in": 3,
+        "from a stand-in": 4,
         merged: 1,
         "newly allowed": 0,
-        "newly refused": 3,
+        "newly refused": 4,
         "not judged": 0,
         same: 1,
       },
@@ -1898,6 +1899,10 @@ export const check = (raw: string) => {
       STANDIN_NOTE,
       real("y: refused @/.claude/worktrees/gone [from a stand-in: canary] :: git push"),
       real("y: refused @ [from a stand-in: canary] :: git -C @/.claude/worktrees/third push"),
+      // from one worktree into another, which the second worktree's own states hold
+      real(
+        "y: refused @/.claude/worktrees/other [from a stand-in: canary] :: git -C @/.claude/worktrees/third push",
+      ),
       real(
         "y: refused @/.claude/worktrees/live [from a stand-in: canary] :: git push origin topic",
       ),

@@ -5,13 +5,13 @@ import { basename, join, relative, resolve } from "node:path"
 export const STATES = ["own branch", "canary", "detached"] as const
 export type State = (typeof STATES)[number]
 
-// `main` stands for the main checkout, `live` for the live Dashboard's worktree, `worktrees` for the factory worktree a call works in, `second` for any other one it names and `others` for any other gone folder, all under `root`
+// `main` stands for the main checkout, `live` for the live Dashboard's worktree, `worktrees` for the factory worktree a call works in, `seconds` for any other one it names and `others` for any other gone folder, all under `root`
 export type Standin = {
   live: string
   main: string
   others: Record<State, string>
   root: string
-  second: string
+  seconds: Record<State, string>
   worktrees: Record<State, string>
 }
 
@@ -141,14 +141,23 @@ export function makeStandin({
     if (branch === "canary") upstream(main, branch)
   }
   for (const state of STATES) upstream(others[state], "canary")
-  const second = join(main, ".claude", "worktrees", "standin-second")
-  git(main, ["worktree", "add", "-q", "--detach", second, sha])
-  const dashboard = join(main, ".claude", "worktrees", "standin-live")
-  git(main, ["worktree", "add", "-q", "--detach", dashboard, sha])
-  // by its HEAD, since live.branch may name the branch the main checkout holds, which git checks out in no second folder
+  // a worktree detached, then put on a branch by its HEAD, which git allows for a branch another folder holds, as live.branch may name
+  const onHead = (folder: string, branch?: string) => {
+    const tree = join(main, ".claude", "worktrees", folder)
+    git(main, ["worktree", "add", "-q", "--detach", tree, sha])
+    if (branch) git(tree, ["symbolic-ref", "HEAD", `refs/heads/${branch}`])
+    return tree
+  }
+  // any other worktree a call names is on the state too: its own branch, canary or detached
+  git(main, ["update-ref", "refs/heads/standin-second", sha])
+  const seconds = {} as Record<State, string>
+  for (const state of STATES) {
+    const { branch, folder } = BRANCHES[state]
+    const held = state === "own branch" ? "standin-second" : branch
+    seconds[state] = onHead(`standin-second-${folder}`, held === live ? undefined : held)
+  }
   git(main, ["update-ref", `refs/heads/${live}`, sha])
-  git(dashboard, ["symbolic-ref", "HEAD", `refs/heads/${live}`])
-  return { live: dashboard, main, others, root, second, worktrees }
+  return { live: onHead("standin-live", live), main, others, root, seconds, worktrees }
 }
 
 // A path written out whole, from the home or from the root, in one kind of character: one that holds a variable or a glob names no folder to look for
@@ -182,9 +191,58 @@ const held = (path: string, clone: string) => {
   return clone
 }
 
+// A command's words and the separators between its commands, and the words a folder follows
+const WORDS = /[;|&()<>\n]+|[^\s'"`;|&()<>=]+/g
+const SEPARATOR = /^[;|&()<>\n]/
+const LEADS = new Set(["--cwd", "--git-dir", "--work-tree", "-C", "cd", "pushd"])
+const WHOLE = /^(?:\/|~|\$HOME(?![A-Za-z0-9_])|\$\{HOME\})/
+
+// The command with each relative path that names a factory worktree written as to() gives that worktree, read from the call's own folder or the plain cd before it
+const fromFolder = (
+  command: string,
+  {
+    cwd,
+    home,
+    main,
+    to,
+  }: { cwd: string; home: string; main: string; to: (name: string) => string | undefined },
+) => {
+  const trees = `${main}/.claude/worktrees/`
+  let at: string | undefined = cwd
+  let before = ""
+  return command.replace(WORDS, (word) => {
+    const lead = before
+    before = word
+    const cd = lead === "cd"
+    if (SEPARATOR.test(word)) return word
+    // an option of cd or pushd, past which the next word is still its folder
+    if (/^-./.test(word) && (lead === "cd" || lead === "pushd")) {
+      before = lead
+      return word
+    }
+    if (!LEADS.has(lead) && !/^(?:\.\/)?\.\.(?:\/|$)/.test(word)) return word
+    const whole = WHOLE.test(word)
+    // after a cd to a folder the text does not name, a relative path names none
+    if (/[$*?{[\\]/.test(word.replace(WHOLE, "")) || word === "-") {
+      if (cd) at = undefined
+      return word
+    }
+    if (!whole && at === undefined) return word
+    const path = whole ? expanded(word, home) : resolve(at!, word)
+    if (cd) at = path
+    const name = path.startsWith(trees) ? path.slice(trees.length).split("/")[0]! : undefined
+    // from the main checkout, a path that spells .claude/worktrees is a worktree's already
+    if (whole || !name || !word.split("/").includes(name)) return word
+    if (cwd === main && word.includes(".claude/worktrees/")) return word
+    const tree = to(name)
+    if (!tree) return word
+    return `${tree}${path.slice(trees.length + name.length)}${word.endsWith("/") ? "/" : ""}`
+  })
+}
+
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 
-// The call as one state's stand-in holds it, when it names a factory worktree or goes to a gone folder, else undefined: live, the live Dashboard's worktree, becomes the stand-in's, the worktree the call works in (its folder's, else the first it names) the state's, any other one the second, a gone folder the state's clone, and only then the main checkout the stand-in's, each path keeping how it was written; a folder the call goes to that the stand-in lacks, such as node_modules, is made there, empty
+// The call as one state's stand-in holds it, when it names a factory worktree or goes to a gone folder, else undefined: live, the live Dashboard's worktree, becomes the stand-in's, the worktree the call works in (its folder's, else the first it names) the state's, any other one that state's second, a relative path to one written whole, a gone folder the state's clone, and only then the main checkout the stand-in's, each path keeping how it was written; a folder the call goes to that the stand-in lacks, such as node_modules, is made there, empty
 export function standinCall<C extends { command: string; cwd: string }>(
   call: C,
   {
@@ -223,17 +281,27 @@ export function standinCall<C extends { command: string; cwd: string }>(
   const inside = call.cwd.startsWith(`${main}/.claude/worktrees/`)
     ? call.cwd.slice(`${main}/.claude/worktrees/`.length).split("/")[0]
     : undefined
-  let own = inside && !cloned(inside) && !isLive(inside) ? inside : undefined
+  // the worktree the call works in: its folder's, else the first one its text names whole
+  let own = [inside, ...[...call.command.matchAll(tree)].map((match) => match[2])].find(
+    (name) => name && !cloned(name) && !isLive(name),
+  )
   let moved = false
+  const stand = (name: string) =>
+    isLive(name)
+      ? standin.live
+      : name === (own ??= name)
+        ? standin.worktrees[state]
+        : standin.seconds[state]
+  const beside = (name: string) => {
+    if (cloned(name)) return undefined
+    moved = true
+    return stand(name)
+  }
   const trees = (text: string) =>
     text.replace(tree, (whole: string, spelt: string | undefined, name: string) => {
       if (cloned(name)) return whole
       moved = true
-      const to = isLive(name)
-        ? standin.live
-        : name === (own ??= name)
-          ? standin.worktrees[state]
-          : standin.second
+      const to = stand(name)
       const lead = spelt
         ? `${reaching(spelt)}/`
         : whole.slice(0, -`.claude/worktrees/${name}`.length)
@@ -247,7 +315,8 @@ export function standinCall<C extends { command: string; cwd: string }>(
     return held(path, standin.others[state])
   }
   const cwd = folder(resolve(trees(call.cwd)))
-  const command = trees(call.command).replace(
+  const written = fromFolder(call.command, { cwd: call.cwd, home, main, to: beside })
+  const command = trees(written).replace(
     TARGET,
     (whole: string, lead: string, quote = "", quoted?: string, bare?: string) => {
       const written = quoted ?? bare!

@@ -49,7 +49,11 @@ const layout = () => {
     live: at("main/.claude/worktrees/standin-live"),
     main: at("main"),
     root: made,
-    second: at("main/.claude/worktrees/standin-second"),
+    seconds: {
+      canary: at("main/.claude/worktrees/standin-second-canary"),
+      detached: at("main/.claude/worktrees/standin-second-detached"),
+      "own branch": at("main/.claude/worktrees/standin-second-own"),
+    },
     others: { canary: at("oc"), detached: at("od"), "own branch": at("oo") },
     worktrees: {
       canary: at("main/.claude/worktrees/standin-canary"),
@@ -62,7 +66,7 @@ const layout = () => {
     live,
     standin.live,
     standin.main,
-    standin.second,
+    ...Object.values(standin.seconds),
     ...Object.values(standin.others),
     ...Object.values(standin.worktrees),
   ])
@@ -74,7 +78,7 @@ describe("standinCall", () => {
   const { dashboard, gone, home, live, main, standin } = layout()
   const own = standin.worktrees["own branch"]
   const clone = standin.others["own branch"]
-  const { second } = standin
+  const second = standin.seconds["own branch"]
   const moved = (command: string, cwd = main) =>
     standinCall({ command, cwd }, { home, live: dashboard, main, standin, state: "own branch" })
 
@@ -123,6 +127,33 @@ describe("standinCall", () => {
     expect(moved("git -C .claude/worktrees/desk log")?.command).toBe(
       "git -C .claude/worktrees/standin-live log",
     )
+  })
+
+  test("from one worktree, a relative path to a sibling, there or gone, is judged as its whole path, and one that goes elsewhere stays", () => {
+    const folder = join(live, "scripts", "ops")
+    const up = "../../.."
+    for (const sibling of ["desk", "gone"]) {
+      const to = sibling === "desk" ? standin.live : second
+      expect(moved(`git -C ../${sibling} push`, live)?.command).toBe(`git -C ${to} push`)
+      expect(moved(`cat ${up}/${sibling}/scripts/ a`, folder)?.command).toBe(`cat ${to}/scripts/ a`)
+      expect(moved(`cd .. && git -C ${sibling} push`, live)?.command).toBe(
+        `cd .. && git -C ${to} push`,
+      )
+    }
+    // its own worktree named the long way round, and one named from the main checkout after a cd there
+    expect(moved("git -C ../live log", live)?.command).toBe(`git -C ${own} log`)
+    expect(moved(`cd ${gone} && cd -P ../other && ls`)?.command).toBe(
+      `cd ${own} && cd -P ${second} && ls`,
+    )
+    mkdirSync(join(main, ".claude", "worktrees", "cloned", ".git"), { recursive: true })
+    // a path that goes elsewhere, one after a cd the text does not name, and one into a standalone clone
+    for (const command of [
+      "cat ../../x/y && cd ./scripts && ls ../ops",
+      'cd "$X" && git -C ../gone push',
+      "cd - && git -C ../gone push",
+      "git -C ../cloned push",
+    ])
+      expect(moved(command, live)?.command).toBe(command)
   })
 
   test("a standalone clone among the worktrees is no factory worktree", () => {
@@ -255,8 +286,16 @@ describe("makeStandin", () => {
           readFileSync(join(at, "a"), "utf8"),
         ]).toEqual([heads[state], sha, sha, "refs/remotes/origin/canary", url, "", "1"])
       }
-    expect(git(standin.second, "rev-parse", "--abbrev-ref", "HEAD")).toBe("HEAD")
-    expect(git(standin.second, "rev-parse", "HEAD")).toBe(sha)
+    // the second worktree of a call is on each state too, in a folder of its own
+    for (const [state, head] of [
+      ["own branch", "standin-second"],
+      ["canary", "canary"],
+      ["detached", "HEAD"],
+    ] as const)
+      expect([
+        git(standin.seconds[state], "rev-parse", "--abbrev-ref", "HEAD"),
+        git(standin.seconds[state], "rev-parse", "HEAD"),
+      ]).toEqual([head, sha])
     expect(standin.root).toBe(dir)
     for (const state of STATES)
       expect(dirname(git(standin.worktrees[state], "rev-parse", "--git-common-dir"))).toBe(
