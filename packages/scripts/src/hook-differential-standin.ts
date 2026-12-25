@@ -197,7 +197,7 @@ const SEPARATOR = /^[;|&()<>\n]/
 const LEADS = new Set(["--cwd", "--git-dir", "--work-tree", "-C", "cd", "pushd"])
 const WHOLE = /^(?:\/|~|\$HOME(?![A-Za-z0-9_])|\$\{HOME\})/
 
-// The command with each relative path that names a factory worktree written as to() gives that worktree, read from the call's own folder or the plain cd before it
+// The command with each relative path that names a factory worktree written as to() gives that worktree, read from the call's own folder or the plain cd before it; one the call does not go to counts only where the worktree is there, as an import's "../x" names none
 const fromFolder = (
   command: string,
   {
@@ -234,6 +234,7 @@ const fromFolder = (
     // from the main checkout, a path that spells .claude/worktrees is a worktree's already
     if (whole || !name || !word.split("/").includes(name)) return word
     if (cwd === main && word.includes(".claude/worktrees/")) return word
+    if (!LEADS.has(lead) && !existsSync(`${trees}${name}`)) return word
     const tree = to(name)
     if (!tree) return word
     return `${tree}${path.slice(trees.length + name.length)}${word.endsWith("/") ? "/" : ""}`
@@ -315,8 +316,8 @@ export function standinCall<C extends { command: string; cwd: string }>(
     return held(path, standin.others[state])
   }
   const cwd = folder(resolve(trees(call.cwd)))
-  const written = fromFolder(call.command, { cwd: call.cwd, home, main, to: beside })
-  const command = trees(written).replace(
+  const relatively = fromFolder(call.command, { cwd: call.cwd, home, main, to: beside })
+  const command = trees(relatively).replace(
     TARGET,
     (whole: string, lead: string, quote = "", quoted?: string, bare?: string) => {
       const written = quoted ?? bare!

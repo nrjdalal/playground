@@ -135,7 +135,10 @@ describe("standinCall", () => {
     for (const sibling of ["desk", "gone"]) {
       const to = sibling === "desk" ? standin.live : second
       expect(moved(`git -C ../${sibling} push`, live)?.command).toBe(`git -C ${to} push`)
-      expect(moved(`cat ${up}/${sibling}/scripts/ a`, folder)?.command).toBe(`cat ${to}/scripts/ a`)
+      // a path the call does not go to names a worktree only where one is there
+      expect(moved(`cat ${up}/${sibling}/scripts/ a`, folder)?.command).toBe(
+        sibling === "gone" ? `cat ${up}/gone/scripts/ a` : `cat ${to}/scripts/ a`,
+      )
       expect(moved(`cd .. && git -C ${sibling} push`, live)?.command).toBe(
         `cd .. && git -C ${to} push`,
       )
@@ -150,10 +153,38 @@ describe("standinCall", () => {
     for (const command of [
       "cat ../../x/y && cd ./scripts && ls ../ops",
       'cd "$X" && git -C ../gone push',
-      "cd - && git -C ../gone push",
+      'cd "$X" && git -C ../../gone push',
+      "cd - && git -C ../../gone push",
       "git -C ../cloned push",
     ])
       expect(moved(command, live)?.command).toBe(command)
+  })
+
+  test("a folder named after a cd there is read after each folder command and each spelling of the home, and no lead reaches past its command", () => {
+    for (const lead of [
+      "pushd",
+      "pushd -n",
+      "git -C",
+      "bun --cwd",
+      "git --git-dir",
+      "git --work-tree=",
+    ]) {
+      const gap = lead.endsWith("=") ? "" : " "
+      expect(moved(`cd .. && ${lead}${gap}gone`, live)?.command).toBe(
+        `cd .. && ${lead}${gap}${second}`,
+      )
+    }
+    for (const spelt of ["~", "$HOME", "${HOME}"])
+      expect(
+        moved(`cd ${spelt}/code/app/.claude/worktrees/desk && git -C ../gone push`)?.command,
+      ).toEndWith(`git -C ${own} push`)
+    expect(moved("echo cd; git -C ../gone push", live)?.command).toBe(
+      `echo cd; git -C ${second} push`,
+    )
+    // from a folder of the main checkout that is in no worktree
+    expect(moved("git -C ../.claude/worktrees/gone log", join(main, "scripts"))?.command).toBe(
+      `git -C ${own} log`,
+    )
   })
 
   test("a standalone clone among the worktrees is no factory worktree", () => {
