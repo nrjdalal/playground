@@ -5,8 +5,8 @@ export type GuardAnswer = { answer: "passes" } | { answer: "refused" | "slow"; w
 
 // The words a guard that ran out of time refuses with, which tell a busy machine from a fault
 const SLOW = /did not (answer|arrive) by its deadline|(past|inside) the hook's time/
-// Past the guards' own deadline and the runner's 15 s, so only a hung run meets it
-const TIMEOUT_MS = 20_000
+// The runner's 15 s in a real session, so an answer past it is slow, as no session would wait for it
+const TIMEOUT_MS = 15_000
 // what a run stopped at its timeout exits with
 const STOPPED = 143
 

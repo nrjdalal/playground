@@ -352,7 +352,7 @@ test("a refusal beside a late guard's line is a refusal, and a run stopped at it
   const hung = fakeRun({ "guard-ask": { code: 143 } })
   expect(await askGuards("/repo", "", hung.run)).toEqual({
     answer: "slow",
-    words: "no answer in 20 s",
+    words: "no answer in 15 s",
   })
   expect(hung.runs).toHaveLength(2)
 })
