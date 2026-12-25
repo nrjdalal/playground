@@ -127,7 +127,15 @@ export function makeStandin({
   for (const state of STATES) {
     const { branch, folder } = BRANCHES[state]
     worktrees[state] = join(main, ".claude", "worktrees", `standin-${folder}`)
-    git(main, ["worktree", "add", "-q", ...at(branch), worktrees[state], sha])
+    // no other worktree takes the live branch, as none can where the live checkout holds it
+    git(main, [
+      "worktree",
+      "add",
+      "-q",
+      ...at(branch === live ? undefined : branch),
+      worktrees[state],
+      sha,
+    ])
     others[state] = repository(`other-${folder}`)
     git(others[state], ["checkout", "-q", ...at(branch), sha])
     if (branch === "canary") upstream(main, branch)
@@ -136,7 +144,10 @@ export function makeStandin({
   const second = join(main, ".claude", "worktrees", "standin-second")
   git(main, ["worktree", "add", "-q", "--detach", second, sha])
   const dashboard = join(main, ".claude", "worktrees", "standin-live")
-  git(main, ["worktree", "add", "-q", "-f", "-B", live, dashboard, sha])
+  git(main, ["worktree", "add", "-q", "--detach", dashboard, sha])
+  // by its HEAD, since live.branch may name the branch the main checkout holds, which git checks out in no second folder
+  git(main, ["update-ref", `refs/heads/${live}`, sha])
+  git(dashboard, ["symbolic-ref", "HEAD", `refs/heads/${live}`])
   return { live: dashboard, main, others, root, second, worktrees }
 }
 
@@ -248,7 +259,7 @@ export function standinCall<C extends { command: string; cwd: string }>(
       try {
         mkdirSync(path, { recursive: true })
       } catch {
-        // a file stands in the way, so the call stays unjudged
+        // a file stands in the way, so the folder stays missing
       }
   return to
 }
