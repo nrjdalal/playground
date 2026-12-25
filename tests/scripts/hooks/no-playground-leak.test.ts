@@ -876,6 +876,16 @@ describe("our skills' names are terms too, read from each scope's skill folders"
       expect([command, await run("Bash", { command })]).toEqual([command, undefined])
     const merge = { owner: "acme-blue", pullNumber: 1, repo: "app" }
     expect(await run("mcp__github__merge_pull_request", merge)).toBeUndefined()
+    const at = { owner: "acme-blue", repo: "app" }
+    const body = { ...at, body: "Fixes it", issue_number: 1 }
+    expect(await run("mcp__github__add_issue_comment", body)).toContain("cannot be checked")
+    const squash = { ...at, draft: false, merge_method: "squash", pullNumber: 1 }
+    expect(await run("mcp__github__merge_pull_request", squash)).toBeUndefined()
+    const move = { id: "ACME-1", teamId: "T1" }
+    expect(await run("mcp__linear__save_issue", move)).toBeUndefined()
+    expect(await check("{ gh pr comment 1 -b Fix", environment, checkout, lists)).toContain(
+      "could not parse its input",
+    )
     // a value that is no text is still read for the terms
     expect(await run("Bash", { command: `curl ${api}?q=com.playground` })).toContain(
       '"com.playground"',
@@ -2076,6 +2086,19 @@ describe("each inspectAs call keeps its own policy (PG-1702)", () => {
   // reading files first gives the walk awaits, so the other check runs inside it
   const merge = "cat /etc/hosts /etc/shells > /dev/null; gh pr merge 1 -R acme/ext"
   const read = "gh pr list -R other/x"
+
+  test("a write the hook fails on is refused while its text cannot be checked", async () => {
+    const failing: Policy = {
+      ...none,
+      guarded: () => {
+        throw new Error("made up")
+      },
+    }
+    const write = "gh pr comment 1 -R acme/ext -b done"
+    expect(await judge(failing, write)).toBeUndefined()
+    const unchecked = { detail: "d", fix: "f" }
+    expect(await judge({ ...failing, unchecked }, write)).toContain("could not read this call")
+  })
 
   test("two overlapping checks under different policies in one Promise.all both keep their verdicts", async () => {
     const alone = [await judge(guards("acme/ext"), merge), await judge(none, merge)]

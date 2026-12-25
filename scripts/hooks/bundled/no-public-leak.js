@@ -13164,7 +13164,7 @@ async function inspectAs(given, raw, environment, cleared = {}) {
     } catch (error) {
       const subject = subjectOf(raw);
       const writes = WRITE_CALL.test(subject) || given.anyWrite && candidate(subject);
-      if (!writes || !given.anyWrite && !given.find(subject))
+      if (!writes || !given.anyWrite && !(given.unchecked ?? given.find(subject)))
         return;
       if (given.anyWrite)
         return `${given.guard} hook refused this call: it could not read it (${error}), so it cannot tell whether it is ${given.what}. Split it into plain commands and run them again.`;

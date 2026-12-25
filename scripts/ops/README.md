@@ -25,7 +25,7 @@ The factory's ops scripts, moving here from `~/.playground/ops`. The code lives 
   It also asks the Bash guards about one plain call, `true`, as a session with a role and as one with none (`askGuards`, `packages/scripts/src/guard-ask.ts`).
   A refusal goes to ops and the dispatcher, with the refusal's words and `playground update --to <version>`, again each hour while it lasts.
   A guard out of time is asked once more, and two slow answers are told as slow.
-  It tells ops and the dispatcher, again each hour while it lasts, when core's skill folders give no name or a skill folder cannot be opened, since no-playground-leak then refuses each factory write to a guarded org.
+  It tells ops and the dispatcher, again each hour while it lasts, when core's skill folders give no name or a skill folder cannot be opened, since no-playground-leak then refuses each factory write with text to a guarded org.
   It covers its own machine, so a machine whose ops-tick is off runs it by hand: `bun packages/scripts/src/ops-tick/cli.ts --once guard-probe`.
   The hand run prints only `ops-tick: guard-probe ran`: a line it sends is in the data folder's `ops/alerts.log`, and a second run inside the hour sends none.
   A repeat of either line reaches a session only while its alert wait runs.

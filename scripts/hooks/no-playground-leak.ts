@@ -1804,7 +1804,7 @@ export async function factoryTerms(
   const data = dataDirOf(environment)
   const skills = ownSkillNames(checkout, data, terms.everyday)
   if (!skills) {
-    const unnamed = `Tell Ops that no skill name can be read: core's skill folders in ${checkout} hold no skill, or one there or in ${data}/extensions cannot be opened. Ops restores it, or fixes the folders in packages/scripts/src/playground/orgs.ts.`
+    const unnamed = `Tell Ops that no skill name can be read: core's skill folders in ${checkout} hold no skill, or a skill folder in ${checkout} or ${data}/extensions cannot be opened. Ops restores it, or fixes the folders in packages/scripts/src/playground/orgs.ts.`
     return {
       refusal: `no-playground-leak hook: no text can be checked for a skill's name. ${unnamed}`,
       unnamed,
@@ -1941,7 +1941,7 @@ export async function inspectAs(
         const subject = subjectOf(raw)
         // Under anyWrite a call that may write is refused whatever it names, since an error it caused may hide where it writes.
         const writes = WRITE_CALL.test(subject) || (given.anyWrite && candidate(subject))
-        if (!writes || (!given.anyWrite && !given.find(subject))) return
+        if (!writes || (!given.anyWrite && !(given.unchecked ?? given.find(subject)))) return
         if (given.anyWrite)
           return `${given.guard} hook refused this call: it could not read it (${error}), so it cannot tell whether it is ${given.what}. Split it into plain commands and run them again.`
         return `${given.guard} hook could not read this call (${error}), which may carry ${given.what} to ${given.place}, so it refuses it. Split it into plain commands and run them again.`
