@@ -411,6 +411,10 @@ const CREATE_TAKES = [
   "-t",
   "--team",
 ]
+const PUSH_APART = `Create it without --push, then push in a call of its own. ${NOT_RUN}`
+const PLAIN_OWNER = `Write the owner and the name plainly (gh repo create <owner>/<name>, or gh repo fork --org <org>). ${NOT_RUN}`
+const CREATE_TEXTS = /^(?:-d|--description|--fork-name|-h|--homepage|-p|--template)$/
+const FORK_TAKES = ["--fork-name", "--org", "--remote-name"]
 const SUBTREE_TAKES = new Set(["-b", "--branch", "-m", "--message", "--onto", "-P", "--prefix"])
 const PLACE_FIX = `Run any setup (a git config or remote change, a clone, gh repo set-default) in a call of its own first, then name where the write goes by its literal value in a call of its own: a git push run plainly, with no -c, --config-env, --git-dir or GIT_ variable, to a remote or URL the hook can read (a remote whose URL is a local path cannot be placed, so push from a clone of its GitHub URL), gh -R <owner>/<repo>, or repos/<owner>/<name>/... for gh api. ${NOT_RUN}`
 // Under anyWrite: the gh verbs outside GH_WRITES that change git data, placed as pr merge is; a command that changes the git or gh state a later write is placed by; and whether one ran earlier in the call.
@@ -457,13 +461,14 @@ const leakPolicy = (
   why: "the factory is private, so nothing about it, its skills or its sessions goes into anything a guarded org sees, in any shape.",
 })
 // One inspectAs call's own state, held in its async context so checks that overlap in one process never read each other's: its policy, Slack's cleared conversations and the folder the call starts in.
-// Under anyWrite, `changed` and `moved` say whether the call has run a git or gh command or a program the hook cannot name, and `movedBefore` whether one ran before the command being read, which may have moved the branch a bare push reads its remote from; outside it only `changed` is set, by a command that repoints a remote.
+// Under anyWrite, `changed` and `moved` say whether the call has run a git or gh command or a program the hook cannot name, and `movedBefore` whether one ran before the command being read, which may have moved the branch a bare push reads its remote from; outside it `changed` is set by a command that repoints a remote, and `remoteAdded` by a gh command that adds one.
 type Call = {
   changed: boolean
   cleared: Cleared
   moved: boolean
   movedBefore: boolean
   policy: Policy
+  remoteAdded?: true
   startCwd?: string
 }
 const calls = new AsyncLocalStorage<Call>()
@@ -522,9 +527,11 @@ async function judge(
     // a bare number names no repository, and the folder gives none
     const group = /^gh (pr|issue) /.exec(what)?.[1]
     const ways =
-      group && extras.some((t) => /^\d+$/.test(t.value))
-        ? `Pass its full URL (https://github.com/<owner>/<repo>/${group === "pr" ? "pull" : "issues"}/<n>) or -R <owner>/<repo>, so the hook can read which repository it is`
-        : "Name where it goes by its literal value in a call of its own (gh -R <owner>/<repo>, the pull request number or URL, git -C /abs/checkout, the URL itself, or a REST endpoint naming the repository in place of a GraphQL node id)"
+      (state().changed || state().remoteAdded) && what === "git commit" && env.cwd
+        ? "Add or change the remote first, then run the commit in a call of its own, and push in another"
+        : group && extras.some((t) => /^\d+$/.test(t.value))
+          ? `Pass its full URL (https://github.com/<owner>/<repo>/${group === "pr" ? "pull" : "issues"}/<n>) or -R <owner>/<repo>, so the hook can read which repository it is`
+          : "Name where it goes by its literal value in a call of its own (gh -R <owner>/<repo>, the pull request number or URL, git -C /abs/checkout, the URL itself, or a REST endpoint naming the repository in place of a GraphQL node id)"
     return refuse(
       what,
       target,
@@ -694,6 +701,8 @@ async function gh(
     const takes = REPO_WRITES.get(key)
     if (takes) return repoWrite(key, rest, repos, env, local, xargs, takes)
   }
+  if (!state().policy.anyWrite && /^repo (?:create|fork|new)$/.test(key))
+    return orgWrite(key, rest, env, local, xargs)
   const found = GH_WRITES.get(key) ?? (state().policy.anyWrite ? ANY_GH_WRITES.get(key) : undefined)
   if (!found) return
   const { flags, positionals } = parseFlags(rest, found.takes)
@@ -810,6 +819,47 @@ function repoWrite(
     fromXargs(w, xargs) || marked(w.value) ? undefined : repoOf(w),
   )
   return judge(`gh ${key}`, decide(given.length > 0 ? given : implicit(env, local)), [], env)
+}
+
+// Outside anyWrite, creating or forking a repository writes its name and texts to its owner's org; with no owner named it goes to the signed-in account, never an org.
+function orgWrite(key: string, rest: Word[], env: Env, local: Map<string, Text>, xargs: Xargs) {
+  const create = key !== "repo fork"
+  const { flags, positionals } = parseFlags(rest, new Set(create ? CREATE_TAKES : FORK_TAKES))
+  const flag = (name: RegExp) => flags.findLast((f) => name.test(f.name))
+  const on = (f?: Flag) => f !== undefined && !/^(?:0|f|false)$/i.test(f.value?.value ?? "")
+  const known = env.cwd && !state().changed && !state().remoteAdded
+  // --source and a fork's --remote add a remote, as git remote add does
+  if (on(flag(create ? /^(?:-s|--source)$/ : /^--remote$/))) state().remoteAdded = true
+  const given = create ? positionals[0] : flag(/^--org$/)?.value
+  // [HOST/]OWNER/REPO or a URL: the name may be unreadable while the owner, which has no dot, is not
+  const parts = given?.value.split(/[?#].*|[/:]/).filter(Boolean)
+  const owner = create ? parts?.at(-2) : given?.value
+  const named = owner === undefined || owner.includes(".") ? given : { value: owner }
+  const what = `gh ${key}`
+  const appended = xargs && !xargs.replace
+  const orgOpen = appended && (create || flag(/^--org$/))
+  if (named ? unreadable(named) || fromXargs(named, xargs) : orgOpen)
+    return refuse(what, decide([]), "the hook cannot read which owner it goes to", PLAIN_OWNER)
+  if (!owner) return
+  const target = decide([{ owner, repo: "*" }])
+  if (target.where === "guarded" && on(flag(/^--push$/)))
+    return refuse(what, target, "it pushes a history the hook does not read", PUSH_APART)
+  const texts: Text[] = flags.flatMap((f) =>
+    CREATE_TEXTS.test(f.name) && f.value ? [f.value] : [],
+  )
+  // a fork with no source and no --fork-name takes the name of the checkout's repository
+  if (!create && !positionals[0] && !flag(/^--fork-name$/))
+    for (const r of implicit(env, local).concat(known ? [] : [undefined]))
+      texts.push(r ? { value: r.repo } : unknown("a repository the hook cannot read"))
+  if (appended || rest.some((a) => flagFromXargs(a, xargs)))
+    texts.push(unknown("the arguments xargs adds"))
+  texts.push(...positionals.slice(0, 1))
+  return judge(
+    what,
+    target,
+    texts.map((t) => viaXargs(t, xargs)),
+    env,
+  )
 }
 
 // A gh write whose repository comes from a value the hook cannot read (-R $R, GH_REPO=$R, repos/$R) or a directory it lost (a cd, popd or env -C it cannot follow) may write to a guarded org, so it is refused before its text is judged.
@@ -963,6 +1013,9 @@ async function api(
     for (const { key, text } of fields)
       if (/^(?:new_owner|organization|owner)$/.test(key) && !text.unknown && !marked(text.value))
         candidates.push({ owner: text.value, repo: "*" })
+  const into = /\/forks\/?\?(?:[^?]*&)?organization=([\w.-]+)/.exec(path)?.[1]
+  if (into && candidates.length > 0 && !state().policy.anyWrite)
+    candidates.push({ owner: into, repo: "*" })
   const target = settled(decide(candidates), value)
   const reached = elsewhere(endpoint.value) ? { ...target, places: [undefined] } : target
   return unplaced(what, candidates, env) ?? judge(what, reached, texts, env, extras)
@@ -1345,8 +1398,8 @@ async function git(
   if (sub !== "commit" && sub !== "push") return
   const checkout = dir ? remotes(dir) : []
   if (sub === "push") return push(rest, here, checkout)
-  // A checkout with no remote publishes nothing; one the hook cannot find may be a guarded org's.
-  if (dir && checkout.length === 0) {
+  // A checkout with no readable remote publishes nothing unless its push places, or a remote added or changed earlier in the call, say otherwise; one the hook cannot find may be a guarded org's.
+  if (dir && checkout.length === 0 && !state().changed && !state().remoteAdded) {
     const all = state().policy.anyWrite ? undefined : pushTarget(undefined, dir)
     if (all?.where !== "guarded" && !all?.unread) return
   }
@@ -1783,7 +1836,10 @@ function mcp(tool: string, input: Record<string, unknown> | undefined): string |
     )
   }
   if (surface === "GitHub") {
-    const owner = input.owner ?? input.organization
+    // a fork names the source's owner and the org it goes to, and a guarded org it goes to is the one written
+    const into = name === "fork_repository" && typeof input.owner === "string" && input.organization
+    const ours = typeof into === "string" && state().policy.guarded({ owner: into, repo: "*" })
+    const owner = ours && !state().policy.anyWrite ? into : (input.owner ?? input.organization)
     if (owner === undefined) return
     if (typeof owner !== "string") {
       return refuse(
@@ -1795,7 +1851,8 @@ function mcp(tool: string, input: Record<string, unknown> | undefined): string |
     }
     const repo = { owner, repo: typeof input.repo === "string" ? input.repo : "*" }
     if (!state().policy.guarded(repo)) return
-    target = { label: `${repo.owner}/${repo.repo}`, places: [repo], where: "guarded" }
+    const source = ours ? [{ owner: String(input.owner), repo: repo.repo }] : []
+    target = { label: `${repo.owner}/${repo.repo}`, places: [repo, ...source], where: "guarded" }
     if (state().policy.anyWrite)
       return CONVERSATION_TOOL.test(name) ? undefined : refuseAny(what, target, "")
   }

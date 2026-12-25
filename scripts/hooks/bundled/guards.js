@@ -14421,6 +14421,10 @@ var CREATE_TAKES = [
   "-t",
   "--team"
 ];
+var PUSH_APART = `Create it without --push, then push in a call of its own. ${NOT_RUN}`;
+var PLAIN_OWNER = `Write the owner and the name plainly (gh repo create <owner>/<name>, or gh repo fork --org <org>). ${NOT_RUN}`;
+var CREATE_TEXTS = /^(?:-d|--description|--fork-name|-h|--homepage|-p|--template)$/;
+var FORK_TAKES = ["--fork-name", "--org", "--remote-name"];
 var SUBTREE_TAKES = new Set(["-b", "--branch", "-m", "--message", "--onto", "-P", "--prefix"]);
 var PLACE_FIX = `Run any setup (a git config or remote change, a clone, gh repo set-default) in a call of its own first, then name where the write goes by its literal value in a call of its own: a git push run plainly, with no -c, --config-env, --git-dir or GIT_ variable, to a remote or URL the hook can read (a remote whose URL is a local path cannot be placed, so push from a clone of its GitHub URL), gh -R <owner>/<repo>, or repos/<owner>/<name>/... for gh api. ${NOT_RUN}`;
 var ANY_GH_WRITES = new Map([
@@ -14492,7 +14496,7 @@ async function judge3(what, target, texts, env, extras = []) {
     if (!hit)
       return;
     const group = /^gh (pr|issue) /.exec(what)?.[1];
-    const ways = group && extras.some((t) => /^\d+$/.test(t.value)) ? `Pass its full URL (https://github.com/<owner>/<repo>/${group === "pr" ? "pull" : "issues"}/<n>) or -R <owner>/<repo>, so the hook can read which repository it is` : "Name where it goes by its literal value in a call of its own (gh -R <owner>/<repo>, the pull request number or URL, git -C /abs/checkout, the URL itself, or a REST endpoint naming the repository in place of a GraphQL node id)";
+    const ways = (state().changed || state().remoteAdded) && what === "git commit" && env.cwd ? "Add or change the remote first, then run the commit in a call of its own, and push in another" : group && extras.some((t) => /^\d+$/.test(t.value)) ? `Pass its full URL (https://github.com/<owner>/<repo>/${group === "pr" ? "pull" : "issues"}/<n>) or -R <owner>/<repo>, so the hook can read which repository it is` : "Name where it goes by its literal value in a call of its own (gh -R <owner>/<repo>, the pull request number or URL, git -C /abs/checkout, the URL itself, or a REST endpoint naming the repository in place of a GraphQL node id)";
     return refuse5(what, target, `the hook cannot tell whether it writes to ${state().policy.place}, and its text holds ${holds}`, `${ways}, or ${lower(fix ?? "")} ${NOT_RUN}`);
   }
   if (hit)
@@ -14638,6 +14642,8 @@ async function gh(args, cmd, env, local, xargs) {
     if (takes)
       return repoWrite(key, rest, repos, env, local, xargs, takes);
   }
+  if (!state().policy.anyWrite && /^repo (?:create|fork|new)$/.test(key))
+    return orgWrite(key, rest, env, local, xargs);
   const found = GH_WRITES.get(key) ?? (state().policy.anyWrite ? ANY_GH_WRITES.get(key) : undefined);
   if (!found)
     return;
@@ -14734,6 +14740,37 @@ function repoWrite(key, rest, repos, env, local, xargs, takes) {
     return Promise.resolve(undefined);
   const given = (named.length > 0 ? named : repos).map((w) => fromXargs(w, xargs) || marked(w.value) ? undefined : repoOf(w));
   return judge3(`gh ${key}`, decide(given.length > 0 ? given : implicit(env, local)), [], env);
+}
+function orgWrite(key, rest, env, local, xargs) {
+  const create = key !== "repo fork";
+  const { flags, positionals } = parseFlags(rest, new Set(create ? CREATE_TAKES : FORK_TAKES));
+  const flag = (name) => flags.findLast((f) => name.test(f.name));
+  const on = (f) => f !== undefined && !/^(?:0|f|false)$/i.test(f.value?.value ?? "");
+  const known = env.cwd && !state().changed && !state().remoteAdded;
+  if (on(flag(create ? /^(?:-s|--source)$/ : /^--remote$/)))
+    state().remoteAdded = true;
+  const given = create ? positionals[0] : flag(/^--org$/)?.value;
+  const parts = given?.value.split(/[?#].*|[/:]/).filter(Boolean);
+  const owner = create ? parts?.at(-2) : given?.value;
+  const named = owner === undefined || owner.includes(".") ? given : { value: owner };
+  const what = `gh ${key}`;
+  const appended = xargs && !xargs.replace;
+  const orgOpen = appended && (create || flag(/^--org$/));
+  if (named ? unreadable(named) || fromXargs(named, xargs) : orgOpen)
+    return refuse5(what, decide([]), "the hook cannot read which owner it goes to", PLAIN_OWNER);
+  if (!owner)
+    return;
+  const target = decide([{ owner, repo: "*" }]);
+  if (target.where === "guarded" && on(flag(/^--push$/)))
+    return refuse5(what, target, "it pushes a history the hook does not read", PUSH_APART);
+  const texts = flags.flatMap((f) => CREATE_TEXTS.test(f.name) && f.value ? [f.value] : []);
+  if (!create && !positionals[0] && !flag(/^--fork-name$/))
+    for (const r of implicit(env, local).concat(known ? [] : [undefined]))
+      texts.push(r ? { value: r.repo } : unknown("a repository the hook cannot read"));
+  if (appended || rest.some((a) => flagFromXargs(a, xargs)))
+    texts.push(unknown("the arguments xargs adds"));
+  texts.push(...positionals.slice(0, 1));
+  return judge3(what, target, texts.map((t) => viaXargs(t, xargs)), env);
 }
 function unplaced(what, source, env) {
   const lost = source.length === 0 && !env.cwd;
@@ -14832,6 +14869,9 @@ async function api2(args, cmd, env, local, xargs) {
       if (/^(?:new_owner|organization|owner)$/.test(key) && !text.unknown && !marked(text.value))
         candidates.push({ owner: text.value, repo: "*" });
   }
+  const into = /\/forks\/?\?(?:[^?]*&)?organization=([\w.-]+)/.exec(path)?.[1];
+  if (into && candidates.length > 0 && !state().policy.anyWrite)
+    candidates.push({ owner: into, repo: "*" });
   const target = settled(decide(candidates), value);
   const reached = elsewhere(endpoint.value) ? { ...target, places: [undefined] } : target;
   return unplaced(what, candidates, env) ?? judge3(what, reached, texts, env, extras);
@@ -15139,7 +15179,7 @@ async function git3(args, cmd, env, local = new Map, depth = 0) {
   const checkout = dir ? remotes(dir) : [];
   if (sub === "push")
     return push(rest, here, checkout);
-  if (dir && checkout.length === 0) {
+  if (dir && checkout.length === 0 && !state().changed && !state().remoteAdded) {
     const all = state().policy.anyWrite ? undefined : pushTarget(undefined, dir);
     if (all?.where !== "guarded" && !all?.unread)
       return;
@@ -15473,7 +15513,9 @@ function mcp(tool, input) {
     return destination(what, typeof owner === "string" ? owner : undefined, typeof named === "string" ? named : undefined, "");
   }
   if (surface === "GitHub") {
-    const owner = input.owner ?? input.organization;
+    const into = name === "fork_repository" && typeof input.owner === "string" && input.organization;
+    const ours = typeof into === "string" && state().policy.guarded({ owner: into, repo: "*" });
+    const owner = ours && !state().policy.anyWrite ? into : input.owner ?? input.organization;
     if (owner === undefined)
       return;
     if (typeof owner !== "string") {
@@ -15482,7 +15524,8 @@ function mcp(tool, input) {
     const repo = { owner, repo: typeof input.repo === "string" ? input.repo : "*" };
     if (!state().policy.guarded(repo))
       return;
-    target = { label: `${repo.owner}/${repo.repo}`, places: [repo], where: "guarded" };
+    const source = ours ? [{ owner: String(input.owner), repo: repo.repo }] : [];
+    target = { label: `${repo.owner}/${repo.repo}`, places: [repo, ...source], where: "guarded" };
     if (state().policy.anyWrite)
       return CONVERSATION_TOOL.test(name) ? undefined : refuseAny(what, target, "");
   }
