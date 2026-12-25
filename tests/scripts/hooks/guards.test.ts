@@ -509,6 +509,31 @@ describe("a call the reader cannot finish", () => {
     expect(await check(input("x"), worker, guards)).toBe(UNREAD)
   })
 
+  test("a call at the limit of a command's length reaches the guards, and one byte more starts none", async () => {
+    let started = 0
+    const guards = [fake("counts", false, async () => void started++)]
+    const plain = (length: number) => input(`true #${"x".repeat(length - 6)}`)
+    expect(await check(plain(131_072), worker, guards)).toBe(undefined)
+    expect(started).toBe(1)
+    expect(await check(plain(131_073), worker, guards)).toBe(UNREAD)
+    expect(await check(plain(131_073), {}, guards)).toBe(UNREAD)
+    // the limit counts bytes, and a two-byte letter is one character
+    expect(await check(input(`true #${"\u00e9".repeat(65_534)}`), worker, guards)).toBe(UNREAD)
+    expect(started).toBe(1)
+    // the rest of the input is no part of the command
+    expect(await check(input("true", { note: "x".repeat(200_000) }), worker, guards)).toBe(
+      undefined,
+    )
+    expect(started).toBe(2)
+  })
+
+  test("an input that is no JSON reaches the guards", async () => {
+    let started = 0
+    const guards = [fake("counts", false, async () => void started++)]
+    expect(await check("{", worker, guards)).toBe(undefined)
+    expect(started).toBe(1)
+  })
+
   test("a guard for the factory's sessions decides nothing in another session", async () => {
     const guards = [fake("gated", true, async () => (noteUnread("made up"), undefined))]
     expect(await check(input("x"), worker, guards)).toBe(UNREAD)
@@ -692,6 +717,21 @@ describe("a call the reader cannot finish", () => {
     expect(await check(input("x"), { ...worker, PLAYGROUND_DATA_DIR: blocked }, guards)).toBe(
       UNREAD,
     )
+  })
+
+  test("a command past the limit leaves a row that names no guard, with its cause and length, never the command", async () => {
+    const { env, rows } = logged("long")
+    const raw = input(`true #${"x".repeat(131_067)}`, { session_id: "s-1" })
+    expect(await check(raw, env, [])).toBe(UNREAD)
+    expect(rows()).toEqual([
+      {
+        at: expect.stringMatching(/^\d{4}-\d\d-\d\dT/),
+        cause: "a command past 131,072 bytes",
+        guards: [],
+        length: 131_073,
+        session: "s-1",
+      },
+    ])
   })
 
   test("the log starts again once it is past its size", async () => {
