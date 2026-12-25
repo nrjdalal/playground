@@ -6465,6 +6465,12 @@ function pastDeadline() {
   if (deadline !== undefined && performance.now() > deadline)
     throw new RangeError("past the hook's time");
 }
+var readingOf = new AsyncLocalStorage2;
+function noteUnread() {
+  const reading = readingOf.getStore();
+  if (reading)
+    reading.unread = true;
+}
 var steps = 0;
 function tick() {
   if (++steps % 1024 === 0)
@@ -7377,6 +7383,14 @@ function decode2(raw, ansi = false) {
   });
 }
 function lex(src, known = {}) {
+  try {
+    return lexAll(src, known);
+  } catch (error) {
+    noteUnread();
+    throw error;
+  }
+}
+function lexAll(src, known) {
   const lx = { commands: [], i: 0, known, scope: 0, scopes: [-1], src, token: freshToken() };
   list(lx, 0, false);
   calledAgain(lx.commands, src);
@@ -8438,11 +8452,16 @@ function shellSlot(args, shell) {
   return args.slice(args.indexOf(operand));
 }
 async function run2(lexed, env, visit, builtins = false) {
-  if (running >= MAX_RUNS)
+  if (running >= MAX_RUNS) {
+    noteUnread();
     throw new RangeError("scripts nested too deep");
+  }
   running++;
   try {
     return await runAll(lexed, env, visit, builtins);
+  } catch (error) {
+    noteUnread();
+    throw error;
   } finally {
     running--;
   }

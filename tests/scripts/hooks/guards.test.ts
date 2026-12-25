@@ -1,12 +1,15 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { liveDefault } from "../../../packages/safe-delete/src/live-refs"
 import { GUARD_HOOKS } from "../../../packages/settings/src/guard-keys"
 import { check, type Guard, GUARDS } from "../../../scripts/hooks/guards"
+import { guarded } from "../../../scripts/hooks/no-extensions-write"
 import { inspectAs, type Policy } from "../../../scripts/hooks/no-playground-leak"
-import { pastDeadline, withDeadline } from "../../../scripts/hooks/shell"
+import { lex, noteUnread, pastDeadline, run, withDeadline } from "../../../scripts/hooks/shell"
+import { storeWith } from "./render-set"
 
 const ROOT = join(import.meta.dir, "..", "..", "..")
 const HOOKS = join(ROOT, "scripts", "hooks")
@@ -212,6 +215,54 @@ describe("check", () => {
     )
   })
 
+  test("the deadline's timer is cleared once every guard has answered", async () => {
+    const [set, clear] = [spyOn(globalThis, "setTimeout"), spyOn(globalThis, "clearTimeout")]
+    try {
+      await check(input("x"), worker, [fake("a", false, async () => undefined)], 4_321)
+      const at = set.mock.calls.findIndex(([, wait]) => wait === 4_321)
+      expect(at).toBeGreaterThan(-1)
+      expect(clear.mock.calls.some(([timer]) => timer === set.mock.results[at]!.value)).toBe(true)
+    } finally {
+      set.mockRestore()
+      clear.mockRestore()
+    }
+  })
+
+  test("the factory's gate is read once a call, however many guards take it", async () => {
+    const reads = async (names: string[]) => {
+      let count = 0
+      const environment = new Proxy<Record<string, string | undefined>>(worker, {
+        get: (target, key: string) => (count++, target[key]),
+      })
+      await check(
+        input("x"),
+        environment,
+        names.map((name) => fake(name, true, async () => undefined)),
+      )
+      return count
+    }
+    const one = await reads(["a"])
+    expect(one).toBeGreaterThan(0)
+    expect(await reads(["a", "b", "c"])).toBe(one)
+  })
+
+  test("the guards of one call share one live read of a remote", async () => {
+    const start = Bun.spawnSync
+    const reads: string[][] = []
+    const git = spyOn(Bun, "spawnSync").mockImplementation(((argv: string[], ...rest: []) => {
+      if (argv.includes("ls-remote")) reads.push(argv)
+      return start(argv, ...rest)
+    }) as typeof Bun.spawnSync)
+    const reader = (name: string) =>
+      fake(name, false, async () => (liveDefault(ROOT, "/dev/null"), undefined))
+    try {
+      await check(input("x"), worker, [reader("a"), reader("b")])
+    } finally {
+      git.mockRestore()
+    }
+    expect(reads.length).toBe(1)
+  })
+
   test("a fast guard's verdict is unchanged by the deadline", async () => {
     const fast = [fake("a", false, async () => "a hook refuses")]
     expect(await check(input("x"), worker, fast, 1_000)).toBe("a hook refuses")
@@ -287,6 +338,193 @@ describe("guards runs no-outside-pr-code", () => {
 
   test("a reviewer of the owner's own PR keeps running its tests", async () => {
     expect(await judge("bun test", "s-own")).toBe(undefined)
+  })
+})
+
+describe("a call the reader cannot finish", () => {
+  const UNREAD =
+    "guards hook: the guards could not read this line, so the call is refused. Run its parts as separate calls."
+  const worker = { ...process.env, PLAYGROUND_ROLE: "worker" }
+  const glm = { ...worker, ANTHROPIC_BASE_URL: "https://api.z.ai/api/anthropic" }
+  const scratch = mkdtempSync(join(tmpdir(), "guards-unread-"))
+  const reviewer = {
+    ...process.env,
+    CLAUDE_CONFIG_DIR: join(scratch, "claude"),
+    PLAYGROUND_DATA_DIR: join(scratch, "data"),
+    PLAYGROUND_ROLE: "reviewer",
+  }
+  // a data folder whose sync has a repo, without which no-extension-repo-write reads nothing
+  const synced = {
+    ...worker,
+    PLAYGROUND_DATA_DIR: storeWith(
+      join(scratch, "synced"),
+      {},
+      { "ext.repos": { acme: "quillco/acme-skills" } },
+    ),
+  }
+  // long enough for the reader to look at the clock, and a word of each guard that reads a line for its own words alone
+  const line = `${"true; ".repeat(400)}docker compose build web; echo agent-browser AGENTS.md alerts-wait bun claude cmux comment commit create curl docker env gh git grep headed herdr kill label merge ours playground pr push release rm rmdir roster.json sleep stash test ticket-approvals vercel whatsapp`
+  // it reads the call's text itself, with no reader
+  const OWN_TEXT = ["no-live-sign-in"]
+  const READERS = GUARDS.filter(({ name }) => !OWN_TEXT.includes(name))
+
+  // the clock jumps a minute at each look, so every reading ends on time, whatever the machine does
+  const late = async <T>(body: () => Promise<T>): Promise<T> => {
+    const real = performance.now.bind(performance)
+    let ahead = 0
+    const clock = spyOn(performance, "now").mockImplementation(() => real() + (ahead += 60_000))
+    try {
+      return await withDeadline(0, body)
+    } finally {
+      clock.mockRestore()
+    }
+  }
+  const environments: Record<string, NodeJS.ProcessEnv> = {
+    "no-extension-repo-write": synced,
+    "no-glm-heavy-path": glm,
+    "no-outside-pr-code": reviewer,
+  }
+  const environmentOf = (name: string) => environments[name] ?? worker
+  // the threaded guard's Worker keeps its own clock, so a stub Worker answers that its reader could not finish
+  const stub = new URL("./fixtures/unread-worker.ts", import.meta.url).href
+  const judged = (guard: Guard): Guard =>
+    guard.name === "no-extensions-write"
+      ? { ...guard, run: (raw, env) => guarded(raw, env, 5_000, stub) }
+      : guard
+
+  test.each(READERS.map((guard) => [guard.name, guard] as const))(
+    "%s: the call is refused with the one message",
+    async (name, guard) => {
+      expect(await late(() => check(input(line), environmentOf(name), [judged(guard)]))).toBe(
+        UNREAD,
+      )
+    },
+  )
+
+  test("no-extensions-write's Worker answers with its check's refusal and what its reader noted", async () => {
+    const sent: unknown[] = []
+    const thread = globalThis as unknown as {
+      onmessage: ((event: unknown) => Promise<void>) | null
+      postMessage: (message: unknown) => void
+    }
+    const [handler, post] = [thread.onmessage, thread.postMessage]
+    thread.postMessage = (message) => sent.push(message)
+    try {
+      await import("../../../scripts/hooks/no-extensions-write-worker")
+      const answer = (raw: string) => thread.onmessage!({ data: { environment: worker, raw } })
+      await answer(input("true"))
+      await late(() => answer(input(line)))
+    } finally {
+      thread.onmessage = handler
+      thread.postMessage = post
+    }
+    expect(sent).toEqual([
+      { reason: undefined, unread: undefined },
+      { reason: expect.stringContaining("no-extensions-write hook"), unread: true },
+    ])
+  })
+
+  test("each guard passes a plain line it can read", async () => {
+    for (const guard of READERS)
+      expect([guard.name, await check(input("true"), environmentOf(guard.name), [guard])]).toEqual([
+        guard.name,
+        undefined,
+      ])
+  })
+
+  test("the one message stands alone, whatever each guard answers", async () => {
+    const reads = async () => {
+      await late(async () => lex(line))
+      return undefined
+    }
+    const guards = [
+      fake("answers nothing", false, () => reads().catch(() => undefined)),
+      fake("throws", false, reads),
+      fake("refuses", false, async () => "refuses hook refuses"),
+    ]
+    expect(await check(input("x"), worker, guards)).toBe(UNREAD)
+  })
+
+  test("a reading that ends in the walk, past the lexer, gives the one message too", async () => {
+    const walk = async () => {
+      const env = { files: new Map(), known: {}, process: {}, vars: new Map() }
+      const visit = async () => {
+        throw new Error("made-up")
+      }
+      return run(lex("true"), env, visit).catch(() => undefined)
+    }
+    expect(await check(input("x"), worker, [fake("walks", false, walk)])).toBe(UNREAD)
+  })
+
+  test("scripts nested past the reader's limit give the one message", async () => {
+    const env = { files: new Map(), known: {}, process: {}, vars: new Map() }
+    const nested = (levels: number) => {
+      let left = levels
+      const visit = async (): Promise<undefined> => {
+        if (left-- > 0) await run(lex("true"), env, visit)
+      }
+      return fake("nests", false, () => run(lex("true"), env, visit).catch(() => undefined))
+    }
+    expect(await check(input("x"), worker, [nested(255)])).toBe(undefined)
+    expect(await check(input("x"), worker, [nested(256)])).toBe(UNREAD)
+  })
+
+  test("a guard whose first script starts past the limit, while another guard holds it, notes it too", async () => {
+    const env = { files: new Map(), known: {}, process: {}, vars: new Map() }
+    const [full, held] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+    let left = 255
+    const visit = async (): Promise<undefined> => {
+      if (left-- > 0) return void (await run(lex("true"), env, visit))
+      full.resolve()
+      await held.promise
+    }
+    const guards = [
+      fake("holds", false, () => run(lex("true"), env, visit)),
+      fake("starts late", false, async () => {
+        await full.promise
+        return run(lex("true"), env, async () => "starts late hook refuses")
+          .catch(() => undefined)
+          .finally(held.resolve)
+      }),
+    ]
+    expect(await check(input("x"), worker, guards)).toBe(UNREAD)
+  })
+
+  test("a guard for the factory's sessions decides nothing in another session", async () => {
+    const guards = [fake("gated", true, async () => (noteUnread(), undefined))]
+    expect(await check(input("x"), worker, guards)).toBe(UNREAD)
+    expect(await check(input("x"), {}, guards)).toBe(undefined)
+  })
+
+  test("a guard for every session decides in each", async () => {
+    const guards = [fake("open", false, async () => (noteUnread(), undefined))]
+    expect(await check(input("x"), worker, guards)).toBe(UNREAD)
+    expect(await check(input("x"), {}, guards)).toBe(UNREAD)
+  })
+
+  test("one call's note stays out of a call judged beside it and of the next one", async () => {
+    const guards = (wait: number, unread: boolean) => [
+      fake("a", false, async () => {
+        await Bun.sleep(wait)
+        if (unread) noteUnread()
+      }),
+    ]
+    expect(
+      await Promise.all([
+        check(input("x"), worker, guards(1, true)),
+        check(input("x"), worker, guards(20, false)),
+      ]),
+    ).toEqual([UNREAD, undefined])
+    expect(await check(input("x"), worker, guards(0, false))).toBe(undefined)
+  })
+
+  test("an error of a guard's own outside the reader still names that guard", async () => {
+    const guards = [
+      fake("thrower", false, async () => {
+        throw new Error("boom")
+      }),
+    ]
+    expect(await check(input("x"), worker, guards)).toContain("thrower threw (boom)")
   })
 })
 
