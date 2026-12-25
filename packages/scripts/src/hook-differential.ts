@@ -15,11 +15,22 @@ import { homedir, loadavg, tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 
 import { dataDirOf } from "@packages/env/data-dir"
+import { makeScratch, removeScratch } from "@packages/safe-delete"
 
 import { rosterRole } from "../../../scripts/hooks/role"
 import { LOADS, markOf, SKILL, TYPED } from "../../../scripts/hooks/writing-first"
+import {
+  makeStandin,
+  READS_HEAD_FILES,
+  standinCall,
+  STATES,
+  stillGone,
+  type Standin,
+  type State,
+  watched,
+} from "./hook-differential-standin"
 
-// Measures a head's hooks against a canary sha, each form or call reaching each hook's check() as data alone and never run, under --role's role and a scratch data folder, a hook canary lacks against an allow-all baseline: `sweep --forms <module>` passes the forms a module exports from the home, the data folder and a worktree, `replay` the last day's Bash calls from this machine's transcripts, `--role session` each under its own session's role and the writing-first marks its own transcript gives it, `--glm` every Bash call a GLM model made, from every transcript on disk, as a GLM session's; a clean head's result is stored under its key and printed again for a day without a run; started bare it queues itself through run-slot, as commit-slot.ts queues a commit's build.
+// Measures a head's hooks against a canary sha, each form or call reaching each hook's check() as data alone and never run, under --role's role and a scratch data folder, a hook canary lacks against an allow-all baseline: `sweep --forms <module>` passes the forms a module exports from the home, the data folder and a worktree, `replay` the last day's Bash calls from this machine's transcripts, `--role session` each under its own session's role and the writing-first marks its own transcript gives it, a call to a factory worktree or a gone folder from a stand-in in each state of its HEAD, `--glm` every Bash call a GLM model made, from every transcript on disk, as a GLM session's; a clean head's result is stored under its key and printed again for a day without a run; started bare it queues itself through run-slot, as commit-slot.ts queues a commit's build.
 
 export type Check = (
   raw: string,
@@ -352,7 +363,23 @@ export async function calls(
   return list
 }
 
-// Each call from its own folder through both hooks: the same, newly allowed and newly refused; the calls made before their transcript's load go first, then each loaded call's session is marked in its scratch data folder as writing-first marks a load, and its calls follow
+// Printed once by a replay that judged a call from the stand-in
+export const STANDIN_NOTE =
+  "hook-differential: each factory worktree call, and each call to a gone folder, is judged from a stand-in, so check a change to how a guard reads a worktree's own changed or untracked files or its commits another way"
+
+// How a replay judges a call that goes to a factory worktree or a gone folder: the two checks built with the stand-in's main checkout, the main argument a TAKES_MAIN hook gets, the real main checkout the call names, and whether every state is judged whatever the first one ran
+export type Gone = {
+  canary: Check
+  head: Check
+  main?: string
+  real: string
+  standin: Standin
+  everyState: boolean
+}
+
+type View = { call: Call; state?: State }
+
+// Each call from its own folder through both hooks: the same, newly allowed and newly refused; a call that goes to a factory worktree or a gone folder is judged from the stand-in's first state, and in the other states when that ran a program that reads the branch, equal ones once; a difference is judged a second time, and counts only when it comes out the same; the calls made before their transcript's load go first, then each loaded call's session is marked in its scratch data folder as writing-first marks a load, and its calls follow
 export async function replay(
   canary: Check,
   head: Check,
@@ -361,32 +388,104 @@ export async function replay(
   main?: string,
   repo?: string,
   env: (call: Call) => Env = bare(home),
+  gone?: Gone,
 ) {
-  const counts = { calls: list.length, "newly allowed": 0, "newly refused": 0, same: 0 }
-  const changed: string[] = []
-  const judge = async (call: Call) => {
-    const own = env(call)
-    const [was, now] = await underOneLoad(async () => [
-      await allows(canary, call, own, main, repo),
-      await allows(head, call, own, main, repo),
-    ])
-    if (was === now) counts.same++
-    else {
-      counts[now ? "newly allowed" : "newly refused"]++
-      changed.push(`${now ? "allowed" : "refused"} ${call.cwd} :: ${call.command.slice(0, 300)}`)
-    }
+  const counts = {
+    calls: 0,
+    "did not repeat": 0,
+    "from a stand-in": 0,
+    merged: 0,
+    "newly allowed": 0,
+    "newly refused": 0,
+    "not judged": 0,
+    same: 0,
   }
-  const loaded = list.filter((call) => call.loaded)
-  for (const call of list) if (!call.loaded) await judge(call)
-  for (const call of loaded) {
+  const changed: string[] = []
+  const unrepeated: string[] = []
+  const thrown: string[] = []
+  const causes = { "go to a missing folder": 0, threw: 0 }
+  const planned: { call: Call; views: View[] }[] = []
+  const equal = new Set<string>()
+  for (const call of list) {
+    const moved: View[] = []
+    for (const state of gone ? STATES : []) {
+      const to = standinCall(call, { home, main: gone!.real, standin: gone!.standin, state })
+      if (to) moved.push({ call: to, state })
+    }
+    if (moved.length > 0) {
+      const { command, cwd } = moved[0]!.call
+      const key = JSON.stringify([command, cwd, call.name ?? "", call.loaded ?? false])
+      if (equal.has(key)) {
+        counts.merged++
+        continue
+      }
+      equal.add(key)
+      counts["from a stand-in"]++
+    }
+    planned.push({ call, views: moved.length > 0 ? moved : [{ call }] })
+  }
+  counts.calls = planned.length
+  const verdicts = ({ call, state }: View) => {
+    const own = env(call)
+    const [was, now, at, under] = state
+      ? [gone!.canary, gone!.head, gone!.main, gone!.standin.main]
+      : [canary, head, main, repo]
+    return underOneLoad(async () => [
+      await allows(was, call, own, at, under),
+      await allows(now, call, own, at, under),
+    ])
+  }
+  const judge = async ({ call, views }: (typeof planned)[number]) => {
+    const found = { changed: new Map<string, State[]>(), unrepeated: new Map<string, State[]>() }
+    const line = (verdict: string, states: State[]) =>
+      `${verdict} ${call.cwd}${states.length > 0 ? ` [from a stand-in: ${states.join(", ")}]` : ""} :: ${call.command.slice(0, 300)}`
+    let unjudged: keyof typeof causes | undefined
+    // whether the other states can answer otherwise than the first, unknown until it is judged
+    let others = true
+    for (const [i, view] of views.entries()) {
+      if (i > 0 && !others) break
+      if (view.state && stillGone(view.call, home)) {
+        unjudged ??= "go to a missing folder"
+        continue
+      }
+      try {
+        const { read, value } = await watched(() => verdicts(view))
+        if (i === 0) others = gone?.everyState === true || read
+        const [was, now] = value
+        if (was === now) continue
+        // a state left unjudged answers as the first one did
+        const states = !view.state ? [] : others ? [view.state] : [...STATES]
+        const [wasAgain, nowAgain] = await verdicts(view)
+        const into = found[was === wasAgain && now === nowAgain ? "changed" : "unrepeated"]
+        const verdict = now ? "allowed" : "refused"
+        into.set(verdict, [...(into.get(verdict) ?? []), ...states])
+      } catch (error) {
+        unjudged = "threw"
+        const threw = error instanceof Error ? error.message.split("\n")[0] : String(error)
+        thrown.push(`${line("not judged", view.state ? [view.state] : [])} (threw: ${threw})`)
+      }
+    }
+    if (found.changed.has("allowed")) counts["newly allowed"]++
+    if (found.changed.has("refused")) counts["newly refused"]++
+    if (found.unrepeated.size > 0) counts["did not repeat"]++
+    if (unjudged) {
+      counts["not judged"]++
+      causes[unjudged]++
+    } else if (found.changed.size === 0) counts.same++
+    for (const [verdict, states] of found.changed) changed.push(line(verdict, states))
+    for (const [verdict, states] of found.unrepeated) unrepeated.push(line(verdict, states))
+  }
+  const loaded = planned.filter(({ call }) => call.loaded)
+  for (const one of planned) if (!one.call.loaded) await judge(one)
+  for (const { call } of loaded) {
     const data = env(call).PLAYGROUND_DATA_DIR
     const mark = data && markOf({ session_id: call.session }, { PLAYGROUND_DATA_DIR: data })
     if (!mark) continue
     mkdirSync(dirname(mark), { recursive: true })
     writeFileSync(mark, "")
   }
-  for (const call of loaded) await judge(call)
-  return { changed, counts }
+  for (const one of loaded) await judge(one)
+  return { causes, changed, counts, thrown, unrepeated }
 }
 
 const git = (cwd: string, args: string[]) => {
@@ -729,35 +828,76 @@ async function main(args: string[]): Promise<number> {
     git(before, ["config", "remote.origin.url", origin.stdout.toString().trim()])
   }
   const result = { changed: [] as string[], counts: [] as string[] }
-  for (const hook of hooks) {
-    const own = join(before, "scripts/hooks", `${hook}.ts`)
-    const absent = !existsSync(own)
-    // A hook canary lacks is measured against a baseline that allows every call, so each refusal it makes counts as newly refused
-    const canary: Check = absent ? () => undefined : await checkOf(own, hook, headMain)
-    const head: Check = await checkOf(join(root, "scripts/hooks", `${hook}.ts`), hook, headMain)
-    const main = TAKES_MAIN.includes(hook) ? headMain : undefined
-    // a scratch data folder per hook, so the marks one hook's replay writes never reach the next's
-    const env = envOf({ ...session, data: scratchData(real), glm, home, role })
-    const { changed, counts } =
-      mode === "sweep"
-        ? await sweep(canary, head, forms, home, main, headMain, env)
-        : await replay(canary, head, list, home, main, headMain, env)
-    const baseline = absent ? { baseline: "allow-all: canary has no such hook" } : {}
-    result.counts.push(
-      JSON.stringify({
-        hook,
-        ...baseline,
-        ...(glm ? { glm } : {}),
-        ...(role ? { role } : {}),
-        ...defaulted,
-        ...counts,
-      }),
-    )
-    console.log(result.counts.at(-1))
-    for (const line of linesOf(hook, changed, options.all)) {
-      result.changed.push(line)
-      console.error(line)
+  const scratch = mode === "replay" ? makeScratch("hook-differential-standin-") : undefined
+  try {
+    const url = origin.exitCode === 0 ? origin.stdout.toString().trim() : undefined
+    const standin = scratch ? makeStandin({ dir: scratch, sha, source: headMain, url }) : undefined
+    for (const hook of hooks) {
+      const own = join(before, "scripts/hooks", `${hook}.ts`)
+      const absent = !existsSync(own)
+      // A hook canary lacks is measured against a baseline that allows every call, so each refusal it makes counts as newly refused
+      const checks = async (main: string): Promise<[Check, Check]> => [
+        absent ? () => undefined : await checkOf(own, hook, main),
+        await checkOf(join(root, "scripts/hooks", `${hook}.ts`), hook, main),
+      ]
+      const mainOf = (at: string) => (TAKES_MAIN.includes(hook) ? at : undefined)
+      const [canary, head] = await checks(headMain)
+      // a scratch data folder per hook, so the marks one hook's replay writes never reach the next's
+      const env = envOf({ ...session, data: scratchData(real), glm, home, role })
+      let gone: Gone | undefined
+      if (standin) {
+        const [was, now] = await checks(standin.main)
+        gone = {
+          canary: was,
+          head: now,
+          main: mainOf(standin.main),
+          real: headMain,
+          standin,
+          everyState: READS_HEAD_FILES.includes(hook),
+        }
+      }
+      const { causes, changed, counts, thrown, unrepeated } =
+        mode === "sweep"
+          ? {
+              ...(await sweep(canary, head, forms, home, mainOf(headMain), headMain, env)),
+              causes: {},
+              thrown: [],
+              unrepeated: [],
+            }
+          : await replay(canary, head, list, home, mainOf(headMain), headMain, env, gone)
+      const unjudged = Object.entries(causes).flatMap(([cause, n]) => (n ? [`${n} ${cause}`] : []))
+      const noted =
+        "from a stand-in" in counts &&
+        counts["from a stand-in"] > 0 &&
+        !result.changed.includes(STANDIN_NOTE)
+      const baseline = absent ? { baseline: "allow-all: canary has no such hook" } : {}
+      result.counts.push(
+        JSON.stringify({
+          hook,
+          ...baseline,
+          ...(glm ? { glm } : {}),
+          ...(role ? { role } : {}),
+          ...defaulted,
+          ...counts,
+        }),
+      )
+      console.log(result.counts.at(-1))
+      for (const line of [
+        ...(noted ? [STANDIN_NOTE] : []),
+        ...linesOf(hook, changed, options.all),
+        ...(unrepeated.length > 0
+          ? [`${hook}: differences that did not repeat when judged again:`]
+          : []),
+        ...linesOf(hook, unrepeated, options.all),
+        ...(unjudged.length > 0 ? [`${hook}: not judged, by cause: ${unjudged.join(", ")}`] : []),
+        ...linesOf(hook, thrown, options.all),
+      ]) {
+        result.changed.push(line)
+        console.error(line)
+      }
     }
+  } finally {
+    if (scratch) removeScratch(scratch)
   }
   // a tree the temp cleaner emptied mid-run let canary's Worker allow each later call, so the run fails and stores nothing
   const lost = await unloaded(before, hooks)
