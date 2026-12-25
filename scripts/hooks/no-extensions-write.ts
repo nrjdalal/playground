@@ -4,6 +4,7 @@ import { homedir } from "node:os"
 import { dirname, isAbsolute, join, resolve, sep } from "node:path"
 
 import { dataDir } from "../../packages/env/src/data-dir"
+import { git as startGit, gitCount } from "../../packages/safe-delete/src/git"
 import { scopesIn } from "../../packages/settings/src/folder"
 // for its side effect: the job registry's settings, each job's default row and old names, which settingFields() then lists
 import "../../packages/settings/src/jobs"
@@ -2294,14 +2295,13 @@ function readHookFolder(dir: string): string | boolean {
     Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_") && key !== "LC_ALL"),
   )
   try {
-    const read = Bun.spawnSync(["git", "-C", at, "rev-parse", "--git-path", "hooks"], {
+    const read = startGit(["-C", at, "rev-parse", "--git-path", "hooks"], {
       env: { ...env, LC_ALL: "C" },
       stderr: "pipe",
-      stdout: "pipe",
       timeout: 2000,
     })
-    if (read.exitCode === 0) return real(resolve(at, read.stdout.toString().trim()))
-    return read.exitCode !== 128 || !read.stderr.toString().includes("not a git repository")
+    if (read.exitCode === 0) return real(resolve(at, read.stdout.trim()))
+    return read.exitCode !== 128 || !read.stderr.includes("not a git repository")
   } catch {
     return true
   }
@@ -4038,7 +4038,8 @@ export async function guarded(
           done(event.data.reason)
         }
         worker.onerror = () => done(NO_WORKER)
-        worker.postMessage({ environment, raw })
+        const { starts, until } = gitCount() ?? {}
+        worker.postMessage({ environment, raw, starts, until })
       }),
       new Promise<string>((done) => {
         timer = setTimeout(() => done(refuse(TOO_LONG)), wait)

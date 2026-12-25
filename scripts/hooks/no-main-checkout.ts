@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs"
 import { basename, dirname, isAbsolute, join, normalize, resolve, sep } from "node:path"
 
 import { dataDirOf } from "../../packages/env/src/data-dir"
+import { git as startGit } from "../../packages/safe-delete/src/git"
 import { liveSettings } from "../../packages/settings/src/live"
 import { readPolicySync } from "../../packages/settings/src/rendered"
 import { eachInput } from "./codex"
@@ -370,8 +371,8 @@ async function liveWriter(
 function keepReset(sub: string | undefined, rest: string[], cwd: string | undefined): boolean {
   if (sub !== "reset" || rest.join(" ") !== "--keep origin/main" || !cwd) return false
   const git = (...args: string[]) => {
-    const read = Bun.spawnSync(["git", "-C", cwd, ...args], { stderr: "ignore", stdout: "pipe" })
-    return read.exitCode === 0 ? read.stdout.toString() : undefined
+    const read = startGit(["-C", cwd, ...args], { stderr: "ignore" })
+    return read.exitCode === 0 ? read.stdout : undefined
   }
   if (git("symbolic-ref", "-q", "HEAD")?.trim() !== "refs/heads/main") return false
   if (git("status", "--porcelain") !== "") return false

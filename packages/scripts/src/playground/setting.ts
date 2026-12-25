@@ -17,6 +17,7 @@ import {
 
 import { setSessionNames } from "../../../config/src/kinds"
 import { dataDir } from "../../../env/src/data-dir"
+import { git } from "../../../safe-delete/src/git"
 
 const CHECKOUT = resolve(import.meta.dir, "../../../..")
 
@@ -29,10 +30,9 @@ export const loadSessionNames = (environment = process.env): void =>
 // A checkout's origin on GitHub as owner/name, lowercase, read once per process; empty when it has none.
 export const originRepo = (checkout = CHECKOUT): string => {
   if (!origins.has(checkout)) {
-    const run = Bun.spawnSync(["git", "-C", checkout, "remote", "get-url", "origin"], {
+    const url = git(["-C", checkout, "remote", "get-url", "origin"], {
       stderr: "ignore",
-    })
-    const url = run.stdout.toString().trim()
+    }).stdout.trim()
     const slug = /github\.com[:/]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(url)?.[1] ?? ""
     origins.set(checkout, slug.toLowerCase())
   }

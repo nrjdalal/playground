@@ -4,6 +4,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from "no
 import { basename, dirname, isAbsolute, join, resolve } from "node:path"
 
 import { dataDirOf } from "../../packages/env/src/data-dir"
+import { git as startGit, gitLater } from "../../packages/safe-delete/src/git"
 import { readPolicy } from "../../packages/settings/src/rendered"
 import { ruleSettings } from "../../packages/settings/src/rules"
 import { patchPaths } from "./codex"
@@ -593,7 +594,10 @@ async function output(
   timeoutMs = 5000,
   env?: Record<string, string | undefined>,
 ): Promise<{ error: string; text?: string }> {
-  const child = Bun.spawn(argv, { env, stderr: "pipe", stdout: "pipe" })
+  const { child, inTime } =
+    argv[0] === "git"
+      ? gitLater(argv.slice(1), env)
+      : { child: Bun.spawn(argv, { env, stderr: "pipe", stdout: "pipe" }), inTime: undefined }
   let timer: ReturnType<typeof setTimeout> | undefined
   const late = new Promise<{ error: string }>((done) => {
     timer = setTimeout(() => {
@@ -606,7 +610,9 @@ async function output(
       new Response(child.stdout).text(),
       new Response(child.stderr).text(),
     ])
-    return (await child.exited) === 0 ? { error, text: text.trim() } : { error }
+    const code = await child.exited
+    inTime?.()
+    return code === 0 ? { error, text: text.trim() } : { error }
   })()
   try {
     return await Promise.race([read, late])
@@ -689,7 +695,7 @@ export function trackedIn(main: string, script: string): boolean {
     Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")),
   )
   const git = (...args: string[]) =>
-    Bun.spawnSync(["git", "--literal-pathspecs", "-C", main, ...args], {
+    startGit(["--literal-pathspecs", "-C", main, ...args], {
       env,
       stderr: "ignore",
       stdout: "ignore",

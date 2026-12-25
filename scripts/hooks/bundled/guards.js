@@ -83,21 +83,62 @@ var dataDirOf = (env, home = env.HOME || homedir()) => {
 };
 var dataDir = (env = process.env) => dataDirOf(env);
 
-// packages/safe-delete/src/live-refs.ts
+// packages/safe-delete/src/git.ts
 import { AsyncLocalStorage } from "async_hooks";
-var budget = new AsyncLocalStorage;
+var MAX_STARTS = 1060;
+var counting = new AsyncLocalStorage;
+var noStarts = () => new Int32Array(new SharedArrayBuffer(4));
+var clock = () => performance.timeOrigin + performance.now();
+var withGitCount = (count, body) => counting.run(count, body);
+var gitCount = () => counting.getStore();
+var TOO_MANY = `more than ${MAX_STARTS} starts of git`;
+var TOO_LONG = "git past the guards' time";
+function stop({ note }, cause) {
+  note(cause);
+  throw new RangeError(cause);
+}
+function admit(own) {
+  const count = counting.getStore();
+  if (!count)
+    return own;
+  if (Atomics.add(count.starts, 0, 1) >= MAX_STARTS)
+    stop(count, TOO_MANY);
+  const left = Math.ceil(count.until - clock());
+  if (left <= 0)
+    stop(count, TOO_LONG);
+  return Math.min(own ?? left, left);
+}
+function inTime() {
+  const count = counting.getStore();
+  if (count && clock() >= count.until)
+    stop(count, TOO_LONG);
+}
+function git(args, options = {}) {
+  const timeout = admit(options.timeout);
+  const read = Bun.spawnSync(["git", ...args], { stdout: "pipe", ...options, timeout });
+  inTime();
+  return { exitCode: read.exitCode, stderr: `${read.stderr ?? ""}`, stdout: `${read.stdout ?? ""}` };
+}
+function gitLater(args, env) {
+  const timeout = admit();
+  const child = Bun.spawn(["git", ...args], { env, stderr: "pipe", stdout: "pipe", timeout });
+  return { child, inTime };
+}
+
+// packages/safe-delete/src/live-refs.ts
+import { AsyncLocalStorage as AsyncLocalStorage2 } from "async_hooks";
+var budget = new AsyncLocalStorage2;
 function withLiveBudget(body, ms = 6000) {
   return budget.getStore() ? body() : budget.run({ heads: new Map, reads: new Map, until: performance.now() + ms }, body);
 }
 var run = (at, args, env, timeout) => {
-  const proc = Bun.spawnSync(["git", "-C", at, ...args], {
+  const { exitCode, stdout } = git(["-C", at, ...args], {
     env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", ...env },
     stderr: "ignore",
     stdin: "ignore",
-    stdout: "pipe",
     timeout
   });
-  return { ok: proc.exitCode === 0, out: proc.stdout.toString() };
+  return { ok: exitCode === 0, out: stdout };
 };
 function liveHeads(at, remote, timeout) {
   const live = run(at, ["ls-remote", "--heads", "--", remote], quiet(at), timeout);
@@ -220,15 +261,8 @@ import { dirname, join as join2 } from "path";
 var mainCheckout = (from = join2(__CHECKOUT + "/packages/scripts/src", "..", "..", "..")) => {
   if (process.env.PLAYGROUND_REPO)
     return process.env.PLAYGROUND_REPO;
-  const git = Bun.spawnSync([
-    "git",
-    "-C",
-    from,
-    "rev-parse",
-    "--path-format=absolute",
-    "--git-common-dir"
-  ]);
-  const root = git.exitCode === 0 ? dirname(git.stdout.toString().trim()) : from;
+  const read = git(["-C", from, "rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  const root = read.exitCode === 0 ? dirname(read.stdout.trim()) : from;
   return existsSync(join2(root, "scripts", "spawn.sh")) ? root : join2(dirname(from), "playground");
 };
 
@@ -326,7 +360,7 @@ var isStrings = (value) => Array.isArray(value) && value.every((item) => typeof 
 var isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 
 // scripts/hooks/shell.ts
-import { AsyncLocalStorage as AsyncLocalStorage2 } from "async_hooks";
+import { AsyncLocalStorage as AsyncLocalStorage3 } from "async_hooks";
 import { lstatSync, readdirSync, readFileSync as readFileSync2, realpathSync, statSync } from "fs";
 import { homedir as homedir2 } from "os";
 import { basename, dirname as dirname2, isAbsolute as isAbsolute2, resolve as resolve2 } from "path";
@@ -339,7 +373,7 @@ var LARGE = "a text too large to read";
 var DEEP = "scripts nested too deep";
 var PAST = "past the hook's time";
 var SCRIPT_LARGE = "a script too large to read";
-var deadlines = new AsyncLocalStorage2;
+var deadlines = new AsyncLocalStorage3;
 async function withDeadline(budget, body) {
   return await deadlines.run(performance.now() + budget, body);
 }
@@ -348,7 +382,7 @@ function pastDeadline() {
   if (deadline !== undefined && performance.now() > deadline)
     throw new RangeError(PAST);
 }
-var readingOf = new AsyncLocalStorage2;
+var readingOf = new AsyncLocalStorage3;
 var withReading = (reading, body) => readingOf.run(reading, body);
 var OWN_WORDS = [
   SCRIPT_LARGE,
@@ -5638,12 +5672,12 @@ function remoteRepo(url) {
 function remotes(cwd) {
   if (!cwd)
     return [];
-  const git = Bun.spawnSync(["git", "-C", cwd, "config", "--get-regexp", "^remote\\..*\\.url$"], {
+  const read = git(["-C", cwd, "config", "--get-regexp", "^remote\\..*\\.url$"], {
     stderr: "ignore"
   });
-  if (git.exitCode !== 0)
+  if (read.exitCode !== 0)
     return [];
-  return git.stdout.toString().split(`
+  return read.stdout.split(`
 `).flatMap((line) => {
     const repo = remoteRepo(line.slice(line.indexOf(" ") + 1));
     return repo ? [repo] : [];
@@ -5651,7 +5685,7 @@ function remotes(cwd) {
 }
 
 // scripts/hooks/no-playground-leak.ts
-import { AsyncLocalStorage as AsyncLocalStorage3 } from "async_hooks";
+import { AsyncLocalStorage as AsyncLocalStorage4 } from "async_hooks";
 import { readFileSync as readFileSync6, statSync as statSync4 } from "fs";
 import { basename as basename4, join as join12 } from "path";
 
@@ -12915,10 +12949,9 @@ var CHECKOUT = resolve5(__CHECKOUT + "/packages/scripts/src/playground", "../../
 var origins = new Map;
 var originRepo = (checkout = CHECKOUT) => {
   if (!origins.has(checkout)) {
-    const run = Bun.spawnSync(["git", "-C", checkout, "remote", "get-url", "origin"], {
+    const url = git(["-C", checkout, "remote", "get-url", "origin"], {
       stderr: "ignore"
-    });
-    const url = run.stdout.toString().trim();
+    }).stdout.trim();
     const slug = /github\.com[:/]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(url)?.[1] ?? "";
     origins.set(checkout, slug.toLowerCase());
   }
@@ -13031,22 +13064,22 @@ var GIT_KEEPS_HEAD = new Set([
 var ROUTE = "canary takes a pull request only through bun run pr:merge <n> or merge-on-ready, and main moves only through the release skill's ship:merge.";
 var FIX = "Push your work branch as a call of its own, a bare git push from it or git push origin HEAD:<branch>, then land it through its pull request.";
 var GUARD_FIX = "main's and canary's names, their protection and the repository's rulesets are the owner's to change: send the change up the chain for an Inbox decision.";
-var git = (dir, args) => {
-  const out = Bun.spawnSync(["git", "-C", dir, ...args], {
+var git2 = (dir, args) => {
+  const out = git(["-C", dir, ...args], {
     env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
     stderr: "ignore"
   });
-  return out.exitCode === 0 ? out.stdout.toString() : undefined;
+  return out.exitCode === 0 ? out.stdout : undefined;
 };
 var lines = (text) => (text ?? "").split(`
 `).filter(Boolean);
 var builtins;
-var builtin = (sub) => (builtins ??= new Set(lines(Bun.spawnSync(["git", "--list-cmds=builtins"], { stderr: "ignore" }).stdout.toString()))).has(sub);
+var builtin = (sub) => (builtins ??= new Set(lines(git(["--list-cmds=builtins"], { stderr: "ignore" }).stdout))).has(sub);
 function branchOf(name) {
   const bare = name.replace(/^(?:refs\/)?heads\//, "");
   return bare.startsWith("refs/") ? undefined : bare.toLowerCase();
 }
-var checkedOut = (dir) => lines(git(dir, ["symbolic-ref", "--short", "-q", "HEAD"]))[0];
+var checkedOut = (dir) => lines(git2(dir, ["symbolic-ref", "--short", "-q", "HEAD"]))[0];
 function writes(rest, dir, settled) {
   const { flags, positionals } = parseFlags(rest, PUSH_TAKES);
   const odd = flags.find((f) => !PLAIN2.has(f.name) && !["--tags", "--delete", "-d"].includes(f.name));
@@ -13071,7 +13104,7 @@ function writes(rest, dir, settled) {
     const base = head();
     if (base.unread || !dir)
       return base;
-    const config = lines(git(dir, ["config", "--list"]));
+    const config = lines(git2(dir, ["config", "--list"]));
     if (config.some((l) => /^remote\..*\.push=/.test(l)))
       return {
         names: [],
@@ -13125,14 +13158,14 @@ function lands(remote, dir, factory, carried) {
   };
   if (!dir)
     return remote && /[:/]/.test(remote.value) && !remote.value.startsWith(".") ? named(remote.value) : "the folder it runs in does not read";
-  const listed = lines(git(dir, ["remote", "-v"])).filter((l) => l.endsWith(" (push)"));
+  const listed = lines(git2(dir, ["remote", "-v"])).filter((l) => l.endsWith(" (push)"));
   const configured = new Set(listed.map((l) => l.split("\t")[0]));
   if (!remote || configured.has(remote.value))
     return listed.some((l) => (!remote || l.startsWith(`${remote.value}	`)) && named(l.slice(l.indexOf("\t") + 1, -" (push)".length)));
-  const rules = lines(git(dir, ["config", "--get-regexp", "^url\\..*\\.pushinsteadof$"]));
+  const rules = lines(git2(dir, ["config", "--get-regexp", "^url\\..*\\.pushinsteadof$"]));
   if (rules.some((l) => remote.value.startsWith(l.slice(l.indexOf(" ") + 1))))
     return "a pushInsteadOf rule in the checkout's config rewrites its remote";
-  return named(lines(git(dir, ["ls-remote", "--get-url", remote.value]))[0] ?? remote.value);
+  return named(lines(git2(dir, ["ls-remote", "--get-url", remote.value]))[0] ?? remote.value);
 }
 function globals(args, env) {
   let dir = env.cwd;
@@ -13170,7 +13203,7 @@ function aliasOf(sub, args, dir) {
   if (builtin(sub))
     return false;
   const inline = gitCommand(args).aliases.findLast((a) => a.startsWith(`alias.${sub}=`));
-  const body = inline === undefined ? dir && git(dir, ["config", "--get", `alias.${sub}`]) : inline.slice(inline.indexOf("=") + 1);
+  const body = inline === undefined ? dir && git2(dir, ["config", "--get", `alias.${sub}`]) : inline.slice(inline.indexOf("=") + 1);
   if (body === undefined)
     return dir === undefined;
   return /push/i.test(body);
@@ -14421,7 +14454,7 @@ var leakPolicy = (orgs, term = () => /(?!)/) => ({
   what: "a factory term",
   why: "the factory is private, so nothing about it, its skills or its sessions goes into anything a guarded org sees, in any shape."
 });
-var calls = new AsyncLocalStorage3;
+var calls = new AsyncLocalStorage4;
 var IDLE = {
   changed: false,
   cleared: {},
@@ -14517,7 +14550,7 @@ var leak = async (cmd, parsed, env) => {
   }
   const pusher = state().policy.anyWrite && (head === "send-pack" || head === "subtree");
   if (name === "git" || first?.unknown && (head === "commit" || head === "push" || pusher))
-    return state().policy.git ? git2(args, cmd, env, parsed.local) : undefined;
+    return state().policy.git ? git3(args, cmd, env, parsed.local) : undefined;
   if (name === "curl")
     return curl(args, cmd, env, xargs);
   if (PRINTERS.has(name))
@@ -14992,13 +15025,13 @@ function commitTexts(dir, range, what, after = "", unread = false) {
 function gitText(dir, args, what) {
   if (!dir)
     return unknown(`${what}, in a checkout the hook cannot resolve`);
-  const proc = Bun.spawnSync(["git", "-C", dir, ...args], {
+  const proc = git(["-C", dir, ...args], {
     env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
     stderr: "ignore"
   });
-  return proc.exitCode === 0 ? { value: proc.stdout.toString() } : unknown(what);
+  return proc.exitCode === 0 ? { value: proc.stdout } : unknown(what);
 }
-async function git2(args, cmd, env, local = new Map, depth = 0) {
+async function git3(args, cmd, env, local = new Map, depth = 0) {
   let dir = env.cwd;
   let k = 0;
   let carried = [...local.keys(), ...env.vars.keys()].some((name) => name.startsWith("GIT_"));
@@ -15048,7 +15081,7 @@ async function git2(args, cmd, env, local = new Map, depth = 0) {
     const head = words?.[0]?.value;
     if (!words || !head || aliases.has(head.toLowerCase()) || depth > 8)
       return refuse5("git", decide([]), `its alias ${sub}, set with -c or --config-env, runs a command, holds a value the hook cannot read, or names another alias`, `Write the git command out in full in place of the alias, then run it again. ${NOT_RUN}`);
-    return git2([...args.slice(0, k), ...words, ...rest], cmd, env, local, depth + 1);
+    return git3([...args.slice(0, k), ...words, ...rest], cmd, env, local, depth + 1);
   }
   if (state().policy.anyWrite) {
     const cannot = (detail) => refuse5("git", decide([]), detail, PLACE_FIX);
@@ -15068,7 +15101,7 @@ async function git2(args, cmd, env, local = new Map, depth = 0) {
         const words = splitCmdline(alias.value);
         if (!words)
           return cannot(`its alias ${sub} has an unclosed quote or a trailing backslash`);
-        return git2([...args.slice(0, k), ...words, ...rest], cmd, env, local, depth + 1);
+        return git3([...args.slice(0, k), ...words, ...rest], cmd, env, local, depth + 1);
       }
     }
     const subtree = sub === "subtree" && rest[0]?.value === "push";
@@ -15111,7 +15144,7 @@ async function git2(args, cmd, env, local = new Map, depth = 0) {
   return judge3("git commit", target, texts, env, extras);
 }
 function builtin2(sub) {
-  builtins2 ??= new Set(Bun.spawnSync(["git", "--list-cmds=builtins"], { stderr: "ignore" }).stdout.toString().split(`
+  builtins2 ??= new Set(git(["--list-cmds=builtins"], { stderr: "ignore" }).stdout.split(`
 `).filter(Boolean));
   return builtins2.has(sub);
 }
@@ -15573,9 +15606,9 @@ function originUrl(config) {
   const known = origins2.get(config);
   if (known?.mtime === mtime)
     return known.url;
-  const url = Bun.spawnSync(["git", "config", "--file", config, "--get", "remote.origin.url"], {
+  const url = git(["config", "--file", config, "--get", "remote.origin.url"], {
     stderr: "ignore"
-  }).stdout.toString();
+  }).stdout;
   origins2.set(config, { mtime, url });
   return url;
 }
@@ -15954,16 +15987,16 @@ async function liveWriter(raw, environment) {
 function keepReset(sub, rest, cwd) {
   if (sub !== "reset" || rest.join(" ") !== "--keep origin/main" || !cwd)
     return false;
-  const git = (...args) => {
-    const read = Bun.spawnSync(["git", "-C", cwd, ...args], { stderr: "ignore", stdout: "pipe" });
-    return read.exitCode === 0 ? read.stdout.toString() : undefined;
+  const git2 = (...args) => {
+    const read = git(["-C", cwd, ...args], { stderr: "ignore" });
+    return read.exitCode === 0 ? read.stdout : undefined;
   };
-  if (git("symbolic-ref", "-q", "HEAD")?.trim() !== "refs/heads/main")
+  if (git2("symbolic-ref", "-q", "HEAD")?.trim() !== "refs/heads/main")
     return false;
-  if (git("status", "--porcelain") !== "")
+  if (git2("status", "--porcelain") !== "")
     return false;
-  const dropped = git("rev-list", "origin/main..main");
-  return dropped !== undefined && dropped === git("rev-list", "origin/main..main", "--not", "--remotes");
+  const dropped = git2("rev-list", "origin/main..main");
+  return dropped !== undefined && dropped === git2("rev-list", "origin/main..main", "--not", "--remotes");
 }
 function gitMoves(sub, rest) {
   if (GIT_MOVES.has(sub))
@@ -16442,7 +16475,7 @@ var ROUTES = [
   [UNREAD_WORD, UNREAD_WORD_ROUTE]
 ];
 var refuse7 = (what) => `no-extensions-write hook refuses ${what}: ${ROUTES.find(([ending]) => what.endsWith(ending))?.[1] ?? ROUTE2}`;
-var TOO_LONG = "a command too long or nested too deep to read inside the hook's time: split it into shorter calls";
+var TOO_LONG2 = "a command too long or nested too deep to read inside the hook's time: split it into shorter calls";
 var NO_WORKER = "no-extensions-write hook refuses this call: its check's Worker did not start or failed, so the hook has no verdict for it. Rebuild the bundles (bun run hooks:bundle) or tell your lead.";
 var READERS3 = new Set([
   "[",
@@ -16644,10 +16677,11 @@ async function guarded(raw, environment = process.env, wait = 12000, url = new U
           done(event.data.reason);
         };
         worker.onerror = () => done(NO_WORKER);
-        worker.postMessage({ environment, raw });
+        const { starts, until } = gitCount() ?? {};
+        worker.postMessage({ environment, raw, starts, until });
       }),
       new Promise((done) => {
-        timer = setTimeout(() => done(refuse7(TOO_LONG)), wait);
+        timer = setTimeout(() => done(refuse7(TOO_LONG2)), wait);
       })
     ]);
   } finally {
@@ -17066,13 +17100,13 @@ function installOrClone(name, args) {
 }
 function names3(dir, args, separator = `
 `) {
-  const proc = Bun.spawnSync(["git", "-C", dir, ...args], {
+  const proc = git(["-C", dir, ...args], {
     env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
     stderr: "ignore"
   });
   if (proc.exitCode !== 0)
     return null;
-  return proc.stdout.toString().split(separator).filter((line) => line !== "");
+  return proc.stdout.split(separator).filter((line) => line !== "");
 }
 var pathsOf2 = (dir, [sub, ...rest]) => names3(dir, [sub, "-z", ...rest], "\x00");
 var plain = (w) => !unreadable(w);
@@ -17081,13 +17115,13 @@ function changedBy(dir, ours, theirs) {
   return base ? pathsOf2(dir, ["diff", "--name-only", "--no-renames", base, theirs]) : null;
 }
 function mergedTree(dir, ours, theirs) {
-  const proc = Bun.spawnSync(["git", "-C", dir, "merge-tree", "--write-tree", ours, theirs], {
+  const proc = git(["-C", dir, "merge-tree", "--write-tree", ours, theirs], {
     env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
     stderr: "ignore"
   });
   if (proc.exitCode !== 0 && proc.exitCode !== 1)
     return null;
-  return proc.stdout.toString().split(`
+  return proc.stdout.split(`
 `)[0] || null;
 }
 function beyondMerge(files, ours, theirs, read, dir) {
@@ -17188,7 +17222,7 @@ function rebased(dir, named, source, dest, held) {
   const old = names3(dir, ["rev-parse", "-q", "--verify", `refs/remotes/${remote}/${branch}`])?.[0];
   if (!old)
     return;
-  const ancestor = Bun.spawnSync(["git", "-C", dir, "merge-base", "--is-ancestor", old, source], {
+  const ancestor = git(["-C", dir, "merge-base", "--is-ancestor", old, source], {
     env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
     stderr: "ignore"
   });
@@ -20168,13 +20202,9 @@ var GIT_TIMEOUT_MS = 2000;
 var ASK = /^#?i(\d+)$/;
 var REPO2 = /^[\w.-]+\/[\w.-]+$/;
 var exceptionPath = (environment, now) => join22(dataDirOf(environment), "ticket-approvals", `hooks-off-${now.toISOString().slice(0, 10)}.json`);
-var git3 = (folder, ...args) => {
-  const read = Bun.spawnSync(["git", "-C", folder, ...args], {
-    stderr: "ignore",
-    stdout: "pipe",
-    timeout: GIT_TIMEOUT_MS
-  });
-  return read.exitCode === 0 ? read.stdout.toString().trim() : undefined;
+var git4 = (folder, ...args) => {
+  const read = git(["-C", folder, ...args], { stderr: "ignore", timeout: GIT_TIMEOUT_MS });
+  return read.exitCode === 0 ? read.stdout.trim() : undefined;
 };
 var repoOf2 = (url) => /[:/]([^/:]+\/[^/]+?)(?:\.git)?\/?$/.exec(url)?.[1]?.toLowerCase();
 var branchMatches = (branch, prefix) => branch === prefix || branch.startsWith(`${prefix}-`) || branch.startsWith(`${prefix}/`);
@@ -20239,7 +20269,7 @@ async function output(command, cwd, ms) {
 function liveCheckout2(environment) {
   const read = readPolicySync(dataDirOf(environment));
   const branch = liveSettings.get(read.settings ?? { schemaVersion: 1, values: {} }, "live.branch");
-  const listed = git3(__CHECKOUT + "/scripts/hooks", "worktree", "list", "--porcelain") ?? "";
+  const listed = git4(__CHECKOUT + "/scripts/hooks", "worktree", "list", "--porcelain") ?? "";
   const block = listed.split(`
 
 `).find((b) => b.split(`
@@ -20269,9 +20299,9 @@ async function exceptionProblem(folder, environment, now, read, budget = BUDGET_
     return problem ?? "no exception is recorded for today";
   if (!folder)
     return "the hook cannot prove which folder the commit runs in";
-  const url = git3(folder, "remote", "get-url", "origin");
+  const url = git4(folder, "remote", "get-url", "origin");
   const repo = url && repoOf2(url);
-  const branch = git3(folder, "symbolic-ref", "--short", "-q", "HEAD");
+  const branch = git4(folder, "symbolic-ref", "--short", "-q", "HEAD");
   if (!repo || !branch)
     return "the hook cannot read the commit's origin repository and branch";
   const refs = [
@@ -21244,7 +21274,7 @@ async function check21(raw, environment = process.env, lookup = live2(environmen
   return `no-outside-pr-code hook keeps this reviewer or tester in read mode, which runs only reads, git's fetch, clone and detached checkout, gh, and a skill's scripts the main checkout tracks unchanged, and writes a file only into a folder already in its own scratch or scratchpad (make the folder in one call, then write in the next), outside any git folder: ${why}`;
 }
 async function output2(argv, timeoutMs = 5000, env) {
-  const child = Bun.spawn(argv, { env, stderr: "pipe", stdout: "pipe" });
+  const { child, inTime } = argv[0] === "git" ? gitLater(argv.slice(1), env) : { child: Bun.spawn(argv, { env, stderr: "pipe", stdout: "pipe" }), inTime: undefined };
   let timer;
   const late = new Promise((done) => {
     timer = setTimeout(() => {
@@ -21257,7 +21287,9 @@ async function output2(argv, timeoutMs = 5000, env) {
       new Response(child.stdout).text(),
       new Response(child.stderr).text()
     ]);
-    return await child.exited === 0 ? { error, text: text.trim() } : { error };
+    const code = await child.exited;
+    inTime?.();
+    return code === 0 ? { error, text: text.trim() } : { error };
   })();
   try {
     return await Promise.race([read, late]);
@@ -21315,12 +21347,12 @@ var runnerOf = (line) => {
 };
 function trackedIn(main, script) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
-  const git = (...args) => Bun.spawnSync(["git", "--literal-pathspecs", "-C", main, ...args], {
+  const git2 = (...args) => git(["--literal-pathspecs", "-C", main, ...args], {
     env,
     stderr: "ignore",
     stdout: "ignore"
   }).exitCode === 0;
-  return git("ls-files", "--error-unmatch", "--", script) && git("diff", "--quiet", "--no-ext-diff", "--no-textconv", "HEAD", "--", script);
+  return git2("ls-files", "--error-unmatch", "--", script) && git2("diff", "--quiet", "--no-ext-diff", "--no-textconv", "HEAD", "--", script);
 }
 function live2(environment) {
   const data = dataDirOf(environment);
@@ -24126,10 +24158,8 @@ async function commitLint(cmd, args, env, wrote) {
   const text = await message2(cmd, args.slice(k + 1), { ...env, cwd: dir }, wrote);
   if (text === undefined)
     return;
-  const top = Bun.spawnSync(["git", "-C", dir, "rev-parse", "--show-toplevel"], {
-    stderr: "ignore"
-  });
-  const root = top.success ? top.stdout.toString().trim() : "";
+  const top = git(["-C", dir, "rev-parse", "--show-toplevel"], { stderr: "ignore" });
+  const root = top.exitCode === 0 ? top.stdout.trim() : "";
   const lint = join27(root, "node_modules", ".bin", "commitlint");
   if (!root || !existsSync11(lint))
     return;
@@ -24507,7 +24537,7 @@ var GUARDS = [
 ];
 var threw = (name, error) => `guards hook: ${name} threw (${error instanceof Error ? error.message : String(error)}), so the call is refused until it runs; report it to your lead.`;
 var late = (names) => `guards hook: ${names.join(", ")} did not answer by its deadline, about ${DEADLINE / 1000} s, inside the runner's 15 s timeout, so the call is refused; split it into smaller calls, or report it to your lead.`;
-var UNREAD3 = "guards hook: the guards could not read this line, so the call is refused. Run its parts as separate calls.";
+var UNREAD3 = "guards hook: the guards could not read this line, so the call is refused. Run its parts as separate calls, or name fewer folders.";
 var UNREAD_LOG_MAX = 1 << 20;
 var logUnread = (raw, environment, guards, cause) => {
   try {
@@ -24549,7 +24579,12 @@ async function check32(raw, environment = process.env, guards = GUARDS, wait = D
   const verdicts = [];
   const answered = new Set;
   const readings = guards.map(() => ({}));
-  const all = withLiveBudget(() => Promise.all(guards.map(async ({ factory: gated, name, run }, i) => {
+  const count = {
+    note: noteUnread,
+    starts: gitCount()?.starts ?? noStarts(),
+    until: clock() + wait
+  };
+  const judged = () => Promise.all(guards.map(async ({ factory: gated, name, run }, i) => {
     try {
       if (!gated || await (factory ??= fromFactory(raw, environment)))
         verdicts[i] = await withReading(readings[i], () => run(raw, environment));
@@ -24557,7 +24592,8 @@ async function check32(raw, environment = process.env, guards = GUARDS, wait = D
       verdicts[i] = threw(name, error);
     }
     answered.add(i);
-  })));
+  }));
+  const all = withGitCount(count, () => withLiveBudget(judged));
   let timer;
   const slow = await Promise.race([
     all.then(() => []),
@@ -24565,11 +24601,14 @@ async function check32(raw, environment = process.env, guards = GUARDS, wait = D
       timer = setTimeout(() => done(guards.filter((_, i) => !answered.has(i)).map(({ name }) => name)), wait);
     })
   ]).finally(() => clearTimeout(timer));
-  const unread = readings.find((reading) => reading.unread)?.unread;
-  if (unread) {
+  const causes = readings.flatMap((reading) => reading.unread ?? []);
+  if (causes.length > 0) {
     const names = guards.filter((_, i) => readings[i].unread).map(({ name }) => name);
-    logUnread(raw, environment, names, unread);
-    return UNREAD3;
+    const cause = causes.find((c) => c !== TOO_LONG) ?? TOO_LONG;
+    logUnread(raw, environment, names, cause);
+    if (cause !== TOO_LONG)
+      return UNREAD3;
+    return late(guards.map(({ name }) => name).filter((n, i) => names.includes(n) || !answered.has(i)));
   }
   const reasons = [...verdicts, slow.length > 0 ? late(slow) : undefined];
   return reasons.filter(Boolean).join(`

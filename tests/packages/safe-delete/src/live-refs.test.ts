@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test"
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test"
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -87,6 +87,19 @@ describe("a hook call's live reads share one budget", () => {
     expect(asked("h1")).toBe(1)
     expect(asked("live")).toBe(0)
   }, 12_000)
+
+  test("a live read runs for its own time and never prompts", () => {
+    const spawn = spyOn(Bun, "spawnSync")
+    try {
+      liveDefault(repo, "fast", 4_321)
+      expect(spawn.mock.calls.at(-1)?.[1]).toMatchObject({
+        env: { GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" },
+        timeout: 4_321,
+      })
+    } finally {
+      spawn.mockRestore()
+    }
+  })
 
   test("a remote that names no HEAD is told apart from one that cannot be read", () => {
     git(dir, "init", "-q", "--bare", "-b", "main", "headless.git")
