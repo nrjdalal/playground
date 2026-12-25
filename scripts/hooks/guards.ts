@@ -103,7 +103,7 @@ export const UNREAD =
 // Past this size the log starts again, as once.py empties a job's stderr
 export const UNREAD_LOG_MAX = 1 << 20
 
-// One row a call the reader could not finish, in the data folder's ops/guards-unread.log, never the line itself; a log that cannot be written changes no answer
+// One row a call the reader could not finish, or one past MAX_COMMAND, in the data folder's ops/guards-unread.log, never the line itself; a log that cannot be written changes no answer
 const logUnread = (raw: string, environment: Environment, guards: string[], cause: string) => {
   try {
     const dir = join(dataDirOf(environment), "ops")
@@ -126,13 +126,31 @@ const logUnread = (raw: string, environment: Environment, guards: string[], caus
   } catch {}
 }
 
-// Every refusal the guards give, in GUARDS' order, one paragraph each, or undefined when none refuses; the factory's gate is read once, for the guards that take it. Past the wait, each guard that has not answered refuses the call, naming it, so no runner's timeout decides it; the timer fires only while no guard holds the event loop. A call the reader could not finish for a guard that judges this session is refused with UNREAD alone, since each guard judges its parts again.
+// The most bytes of a command the guards read, the longest argument Linux gives a program with its closing zero byte, so a longer line starts in no shell there.
+const MAX_COMMAND = 131_072
+
+// Whether the call's command is past that limit, told before any guard reads it; an input that is no JSON is the guards' own to judge.
+function pastLimit(raw: string): boolean {
+  try {
+    const command = (JSON.parse(raw) as { tool_input?: { command?: unknown } } | null)?.tool_input
+      ?.command
+    return typeof command === "string" && Buffer.byteLength(command) > MAX_COMMAND
+  } catch {
+    return false
+  }
+}
+
+// Every refusal the guards give, in GUARDS' order, one paragraph each, or undefined when none refuses; the factory's gate is read once, for the guards that take it. Past the wait, each guard that has not answered refuses the call, naming it, so no runner's timeout decides it; the timer fires only while no guard holds the event loop. A call the reader could not finish for a guard that judges this session is refused with UNREAD alone, since each guard judges its parts again; a call past MAX_COMMAND gets the same answer, with no guard started.
 export async function check(
   raw: string,
   environment: Environment = process.env,
   guards: readonly Guard[] = GUARDS,
   wait = DEADLINE,
 ): Promise<string | undefined> {
+  if (pastLimit(raw)) {
+    logUnread(raw, environment, [], "a command past 131,072 bytes")
+    return UNREAD
+  }
   let factory: Promise<boolean> | undefined
   const verdicts: (string | undefined)[] = []
   const answered = new Set<number>()

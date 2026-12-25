@@ -101,14 +101,13 @@ function quiet(at) {
 function liveDefault(at, remote, timeout = 5000) {
   const call = budget.getStore();
   const key = `${at}\x00${remote}`;
-  const had = call?.heads.get(key);
-  if (had !== undefined)
-    return had;
+  if (call?.heads.has(key))
+    return call.heads.get(key);
   if (call)
     call.headsUntil ??= Math.min(call.until, performance.now() + timeout);
   const left = call ? Math.floor(call.headsUntil - performance.now()) : timeout;
   const live = left > 0 ? run(at, ["ls-remote", "--symref", "--", remote, "HEAD"], quiet(at), left) : undefined;
-  const head = live?.ok && /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(live.out)?.[1] || null;
+  const head = live?.ok ? /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(live.out)?.[1] ?? null : undefined;
   call?.heads.set(key, head);
   return head;
 }
@@ -13945,16 +13944,18 @@ function branchOnly(flags, positionals, dir) {
   if (!remote || specs.length === 0 || flags.some((f) => !BRANCH_PUSH_FLAGS.has(f.name)))
     return false;
   const defaults = new Set(["main", "master"]);
+  let unread = false;
   if (!/[:/]/.test(remote.value)) {
     const config = gitText(dir, ["config", "--list"], "the checkout's git config");
     if (config.unknown || config.value.split(`
 `).some((line) => line.startsWith(`remote.${remote.value}.push=`)))
       return false;
-    const head = remoteDefault(dir, remote.value);
-    if (head)
-      defaults.add(head);
+    const head = defaultOf(dir, remote.value);
+    unread = head.unread === true;
+    if (head.name && !unread)
+      defaults.add(head.name);
   }
-  return specs.every((spec) => {
+  const others = specs.every((spec) => {
     if (unreadable(spec) || /[*?[\\\s]/.test(spec.value))
       return false;
     const [source, destination, more] = spec.value.replace(/^\+/, "").split(":");
@@ -13968,6 +13969,7 @@ function branchOnly(flags, positionals, dir) {
     const name = (destination ?? source).replace(/^(?:refs\/)?heads\//, "");
     return name !== "" && !/^(?:refs\/|@$|head$|tag$)/i.test(name) && !defaults.has(name.toLowerCase());
   });
+  return others && unread ? "unread" : others;
 }
 function branchHead(dir) {
   const head = gitText(dir, ["symbolic-ref", "--short", "-q", "HEAD"], "the checkout's branch");
@@ -13986,23 +13988,31 @@ function branchHead(dir) {
   }
   return !defaults.has(name);
 }
-function remoteDefault(dir, remote) {
+function defaultOf(dir, remote) {
   const local = gitText(dir, ["symbolic-ref", "--short", "-q", `refs/remotes/${remote}/HEAD`], "the remote's default branch");
   if (local.unknown)
-    return;
+    return {};
   const name = local.value.trim().slice(remote.length + 1).toLowerCase();
   if (name === "main" || name === "master")
-    return name;
+    return { name };
   const url = gitText(dir, ["config", "--get", `remote.${remote}.url`], "the remote's URL");
   const remoteHead = url.unknown ? null : liveDefault(dir, remote);
-  return remoteHead ? remoteHead.toLowerCase() : name;
+  if (remoteHead === undefined)
+    return { name, unread: true };
+  return { name: remoteHead?.toLowerCase() ?? name };
 }
+var remoteDefault = (dir, remote) => defaultOf(dir, remote).name;
+var UNREAD_DEFAULT = "the remote did not say which branch is its default, so the hook cannot tell whether the push writes it";
+var PUSH_AGAIN = "Run the same push again. If it is refused again, check that the remote answers.";
 async function push(rest, env, checkout, takes = PUSH_TAKES2, plain = false) {
   const { flags, positionals } = parseFlags(rest, takes);
   if (state().policy.anyWrite) {
     const remote = positionals[0] ?? flags.findLast((f) => f.name === "--repo")?.value;
     const target = pushTarget(remote, env.cwd);
-    if (plain && state().policy.branchPush && target.where === "guarded" && env.cwd && branchOnly(flags, positionals, env.cwd))
+    const passes = plain && state().policy.branchPush && target.where === "guarded" && env.cwd && branchOnly(flags, positionals, env.cwd);
+    if (passes === "unread")
+      return refuse4("git push", target, UNREAD_DEFAULT, PUSH_AGAIN);
+    if (passes)
       return;
     return judge2("git push", target, [], env);
   }

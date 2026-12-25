@@ -76,17 +76,28 @@ describe("a hook call's live reads share one budget", () => {
     expect(asked("live")).toBe(1)
   })
 
-  test("a HEAD read after the call's shared time is used up returns null and asks no remote", () => {
+  test("a HEAD read after the call's shared time is used up has no answer and asks no remote", () => {
     writeFileSync(log, "")
     // the call's own budget stays unspent, so only the HEAD reads' shared time can stop the second
     const heads = withLiveBudget(() => [
       liveDefault(repo, "h1", 1_500),
       liveDefault(repo, "live", 1_500),
     ])
-    expect(heads).toEqual([null, null])
+    expect(heads).toEqual([undefined, undefined])
     expect(asked("h1")).toBe(1)
     expect(asked("live")).toBe(0)
   }, 12_000)
+
+  test("a remote that names no HEAD is told apart from one that cannot be read", () => {
+    git(dir, "init", "-q", "--bare", "-b", "main", "headless.git")
+    git(repo, "remote", "add", "headless", join(dir, "headless.git"))
+    git(repo, "remote", "add", "missing", join(dir, "missing.git"))
+    const heads = withLiveBudget(() => [
+      liveDefault(repo, "headless"),
+      liveDefault(repo, "missing"),
+    ])
+    expect(heads).toEqual([null, undefined])
+  })
 
   test("a remote that cannot be read is told apart from one that holds no branch", () => {
     git(dir, "init", "-q", "--bare", "-b", "main", "empty.git")
