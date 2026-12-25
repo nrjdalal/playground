@@ -24,6 +24,7 @@ import {
   run,
   withDeadline,
 } from "../../../scripts/hooks/shell"
+import { scratchEnv } from "../../scratch-env"
 import { storeWith } from "./render-set"
 
 const ROOT = join(import.meta.dir, "..", "..", "..")
@@ -664,12 +665,11 @@ describe("a call the reader cannot finish", () => {
     const ran = Bun.spawnSync(
       ["bun", "--no-env-file", join(root, "scripts", "hooks", "guards.ts")],
       {
-        env: {
-          HOME: home,
+        env: scratchEnv(home, {
           PATH: join(home, "bin"),
           PLAYGROUND_DATA_DIR: data,
           PLAYGROUND_ROLE: "worker",
-        },
+        }),
         stderr: "pipe",
         stdin: Buffer.from(input("git push", { cwd: root, hook_event_name: "PreToolUse" })),
         stdout: "pipe",
