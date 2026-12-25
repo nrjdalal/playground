@@ -732,7 +732,7 @@ describe("our skills' names are terms too, read from each scope's skill folders"
     }
     const oneLinked = [
       [https("acme-blue")],
-      [https("acme-blue"), https("sam")],
+      [https("acme-blue"), https("quillco")],
       [https("acme-blue"), "git@github.com:acme-blue/app.git"],
       [https("acme-blue"), https("Acme-Blue", "docs")],
     ]
@@ -778,7 +778,7 @@ describe("our skills' names are terms too, read from each scope's skill folders"
     const curl = (...urls: string[]) => bash(`curl -d "${words}" ${urls.join(" ")}`)
     for (const urls of [
       [comment("acme-blue")],
-      [comment("acme-blue"), comment("sam")],
+      [comment("acme-blue"), comment("quillco")],
       [comment("acme-blue"), comment("acme-blue")],
     ])
       expect(await curl(...urls)).toBeUndefined()
@@ -864,6 +864,22 @@ describe("our skills' names are terms too, read from each scope's skill folders"
       tool_name: "Bash",
     })
     expect(await check(status, environment, checkout, lists)).toBeUndefined()
+
+    const run = (tool_name: string, tool_input: object) =>
+      check(JSON.stringify({ cwd: dirs.lw, tool_input, tool_name }), environment, checkout, lists)
+    const api = "https://api.github.com/repos/acme-blue/app/issues"
+    for (const command of [
+      `curl ${api}/1`,
+      "gh pr merge 1 -R acme-blue/app",
+      "gh issue close 1 -R acme-blue/app",
+    ])
+      expect([command, await run("Bash", { command })]).toEqual([command, undefined])
+    const merge = { owner: "acme-blue", pullNumber: 1, repo: "app" }
+    expect(await run("mcp__github__merge_pull_request", merge)).toBeUndefined()
+    // a value that is no text is still read for the terms
+    expect(await run("Bash", { command: `curl ${api}?q=com.playground` })).toContain(
+      '"com.playground"',
+    )
   })
 })
 

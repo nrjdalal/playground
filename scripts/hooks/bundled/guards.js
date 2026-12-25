@@ -14445,7 +14445,11 @@ async function judge3(what, target, texts, env, extras = []) {
   const resolved = await Promise.all(texts.map((t) => resolveText(t, env)));
   const seen = (await Promise.all(extras.map((t) => resolveText(t, env)))).filter((t) => !t.unknown);
   const org = soleOrg(target.places);
-  const hits = [...resolved, ...seen].map((t) => state().policy.find(t.value, org));
+  const { find, unchecked } = state().policy;
+  const hits = [
+    ...resolved.map((t) => unchecked ?? find(t.value, org)),
+    ...seen.map((t) => find(t.value, org))
+  ];
   const at = hits.findIndex(Boolean);
   const hit = hits[at];
   const where = texts[at]?.where;
@@ -14485,7 +14489,7 @@ function soleOrg(places = []) {
 }
 var elsewhere = (path) => /%2e|(?:^|\/)\.\.?(?:[/?#]|$)/i.test(path);
 function settled(target, path) {
-  if (!state().policy.hosts || target.where !== "other" || !elsewhere(path))
+  if (!state().policy.hosts || target.where !== "other" || !elsewhere(path.split(/[?#]/)[0]))
     return target;
   return { byText: true, label: "a URL the hook cannot place", where: "unknown" };
 }
@@ -15366,6 +15370,7 @@ function gatedCurl(urls) {
   const paths = gates.flatMap((g) => "path" in g ? [`${g.org}'s ${g.path}`] : []);
   return `no-playground-leak hook refused curl to Slack's API: an org gates its Slack sends (slack.gatedSends), so a Slack write goes through ${paths.join(" or ")}, and curl passes only a read method on /api/. Send it through that path.`;
 }
+var NAMING_KEY = /^(?:id|method|merge_method|organization|owner|repo|state)$|(?:_id|Id|_number|Number)$/;
 function strings(node) {
   if (typeof node === "string")
     return [node];
@@ -15413,7 +15418,9 @@ function mcp(tool, input) {
       return CONVERSATION_TOOL.test(name) ? undefined : refuseAny(what, target, "");
   }
   const org = soleOrg(target.places);
-  const hit = strings(input).map((text) => state().policy.find(text, org)).find(Boolean);
+  const { find, unchecked } = state().policy;
+  const worded = Object.entries(input).some(([k, v]) => !NAMING_KEY.test(k) && strings(v).length > 0);
+  const hit = (worded ? unchecked : undefined) ?? strings(input).map((text) => find(text, org)).find(Boolean);
   if (hit)
     return refuse5(what, target, `its text holds ${hit.detail}`, hit.fix);
 }
@@ -15438,9 +15445,9 @@ async function factoryTerms(environment = process.env, checkout = CHECKOUT2, lis
   const all = [...skills.core, ...[...skills.extensions.values()].flat()];
   return { pattern: pattern(environment, all), skills };
 }
-var unnamedPolicy = (orgs, fix) => ({
-  ...leakPolicy(orgs),
-  find: () => ({ detail: "words that cannot be checked for a skill's name", fix })
+var unnamedPolicy = (orgs, terms, fix) => ({
+  ...leakPolicy(orgs, () => terms),
+  unchecked: { detail: "words that cannot be checked for a skill's name", fix }
 });
 function termsFor(environment, skills, links, orgs) {
   const built = new Map;
@@ -15480,7 +15487,7 @@ async function fullCheck(raw, environment = process.env, checkout = CHECKOUT2, l
   const orgs = guardedOrgs(read.settings.values);
   const gates = orgs.flatMap((org) => gateOf(org, readPolicySync(dataDir(environment), org).settings?.values ?? {}));
   const links = extLinksSchema.safeParse(read.settings.values["ext.links"]).data ?? {};
-  const policy = loadedTerms.skills ? leakPolicy(new Set(orgs), termsFor(environment, loadedTerms.skills, links, orgs)) : unnamedPolicy(new Set(orgs), loadedTerms.unnamed);
+  const policy = loadedTerms.skills ? leakPolicy(new Set(orgs), termsFor(environment, loadedTerms.skills, links, orgs)) : unnamedPolicy(new Set(orgs), pattern(environment, []), loadedTerms.unnamed);
   return inspectAs({ ...policy, gates }, raw, environment, loadedCleared.list);
 }
 function gateOf(org, values) {
@@ -15530,7 +15537,7 @@ async function inspect4(raw, environment) {
     payload = undefined;
   }
   if (typeof payload !== "object" || payload === null) {
-    return WRITE_CALL.test(raw) && state().policy.find(raw) ? `${state().policy.guard} hook could not parse its input, which may carry ${state().policy.what} to ${state().policy.place}, so it refuses the call.` : undefined;
+    return WRITE_CALL.test(raw) && (state().policy.unchecked ?? state().policy.find(raw)) ? `${state().policy.guard} hook could not parse its input, which may carry ${state().policy.what} to ${state().policy.place}, so it refuses the call.` : undefined;
   }
   const { cwd, tool_input: toolInput, tool_name: tool } = payload;
   state().startCwd = typeof cwd === "string" ? cwd : undefined;

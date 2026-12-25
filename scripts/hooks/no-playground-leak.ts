@@ -86,6 +86,8 @@ export type Policy = {
   // `owner` is the one guarded org the text goes to, left out when the strict rule applies
   find: (text: string, owner?: string) => Hit | undefined
   gates?: Gate[]
+  // the hit every text a write carries is, while none can be checked for a skill's name
+  unchecked?: Hit
   git: boolean
   guard: string
   guarded: (repo: Repo) => boolean
@@ -503,7 +505,11 @@ async function judge(
   const resolved = await Promise.all(texts.map((t) => resolveText(t, env)))
   const seen = (await Promise.all(extras.map((t) => resolveText(t, env)))).filter((t) => !t.unknown)
   const org = soleOrg(target.places)
-  const hits = [...resolved, ...seen].map((t) => state().policy.find(t.value, org))
+  const { find, unchecked } = state().policy
+  const hits = [
+    ...resolved.map((t) => unchecked ?? find(t.value, org)),
+    ...seen.map((t) => find(t.value, org)),
+  ]
   const at = hits.findIndex(Boolean)
   const hit = hits[at]
   const where = texts[at]?.where
@@ -561,7 +567,8 @@ const elsewhere = (path: string): boolean => /%2e|(?:^|\/)\.\.?(?:[/?#]|$)/i.tes
 
 // A write whose place the hook cannot tell is judged by its text
 function settled(target: Target, path: string): Target {
-  if (!state().policy.hosts || target.where !== "other" || !elsewhere(path)) return target
+  if (!state().policy.hosts || target.where !== "other" || !elsewhere(path.split(/[?#]/)[0]!))
+    return target
   return { byText: true, label: "a URL the hook cannot place", where: "unknown" }
 }
 
@@ -1697,6 +1704,10 @@ function gatedCurl(urls: Word[]): string | undefined {
   return `no-playground-leak hook refused curl to Slack's API: an org gates its Slack sends (slack.gatedSends), so a Slack write goes through ${paths.join(" or ")}, and curl passes only a read method on /api/. Send it through that path.`
 }
 
+// An MCP input's key that only says where or how a write goes
+const NAMING_KEY =
+  /^(?:id|method|merge_method|organization|owner|repo|state)$|(?:_id|Id|_number|Number)$/
+
 function strings(node: unknown): string[] {
   if (typeof node === "string") return [node]
   if (Array.isArray(node)) return node.flatMap(strings)
@@ -1753,9 +1764,15 @@ function mcp(tool: string, input: Record<string, unknown> | undefined): string |
       return CONVERSATION_TOOL.test(name) ? undefined : refuseAny(what, target, "")
   }
   const org = soleOrg(target.places)
-  const hit = strings(input)
-    .map((text) => state().policy.find(text, org))
-    .find(Boolean)
+  const { find, unchecked } = state().policy
+  const worded = Object.entries(input).some(
+    ([k, v]) => !NAMING_KEY.test(k) && strings(v).length > 0,
+  )
+  const hit =
+    (worded ? unchecked : undefined) ??
+    strings(input)
+      .map((text) => find(text, org))
+      .find(Boolean)
   if (hit) return refuse(what, target, `its text holds ${hit.detail}`, hit.fix)
 }
 
@@ -1797,10 +1814,10 @@ export async function factoryTerms(
   return { pattern: pattern(environment, all), skills }
 }
 
-// Every text a write carries to a guarded org is a hit while no skill name can be read, since none can be checked
-const unnamedPolicy = (orgs: Set<string>, fix: string): Policy => ({
-  ...leakPolicy(orgs),
-  find: () => ({ detail: "words that cannot be checked for a skill's name", fix }),
+// While no skill name can be read, each text a write carries is a hit, and its other values are read for the terms alone
+const unnamedPolicy = (orgs: Set<string>, terms: RegExp, fix: string): Policy => ({
+  ...leakPolicy(orgs, () => terms),
+  unchecked: { detail: "words that cannot be checked for a skill's name", fix },
 })
 
 // The pattern for a write to `owner`, the one guarded org it reaches; every other write counts as going to every guarded org: an org's own extension names its skills in that org's words, so they are left out where ext.links links that extension to each org the write counts as going to
@@ -1883,7 +1900,7 @@ export async function fullCheck(
   const links = extLinksSchema.safeParse(read.settings.values["ext.links"]).data ?? {}
   const policy = loadedTerms.skills
     ? leakPolicy(new Set(orgs), termsFor(environment, loadedTerms.skills, links, orgs))
-    : unnamedPolicy(new Set(orgs), loadedTerms.unnamed!)
+    : unnamedPolicy(new Set(orgs), pattern(environment, []), loadedTerms.unnamed!)
   return inspectAs({ ...policy, gates }, raw, environment, loadedCleared.list)
 }
 
@@ -1955,7 +1972,7 @@ async function inspect(raw: string, environment: Environment): Promise<string | 
     payload = undefined
   }
   if (typeof payload !== "object" || payload === null) {
-    return WRITE_CALL.test(raw) && state().policy.find(raw)
+    return WRITE_CALL.test(raw) && (state().policy.unchecked ?? state().policy.find(raw))
       ? `${state().policy.guard} hook could not parse its input, which may carry ${state().policy.what} to ${state().policy.place}, so it refuses the call.`
       : undefined
   }
