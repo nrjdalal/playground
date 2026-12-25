@@ -101,6 +101,15 @@ describe("a GLM session's commit", () => {
     git(REPO, "reset", "-q", "HEAD", "docs/x.md")
   })
 
+  test("staging a doc alone passes through run-slot, and after a run-slot call with no command", async () => {
+    await write("docs/x.md")
+    git(REPO, "add", "docs/x.md")
+    expect(await bash(`${slot} git commit -m 'docs: x'`)).toBeUndefined()
+    expect(await bash(`${slot} git push origin HEAD`)).toBeUndefined()
+    expect(await bash(`${slot}; git commit -m 'docs: x'`)).toBeUndefined()
+    git(REPO, "reset", "-q", "HEAD", "docs/x.md")
+  })
+
   test("-a and a named path commit tracked changes that are not staged", async () => {
     await write("web/next/src/a.ts", "changed\n")
     expect(await bash("git commit -m x")).toBeUndefined()

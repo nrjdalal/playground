@@ -145,6 +145,7 @@ var LARGE = "a text too large to read";
 var DEEP = "scripts nested too deep";
 var PAST = "past the hook's time";
 var SCRIPT_LARGE = "a script too large to read";
+var SLOTS = "too many run-slot runs in one call, or inside one another";
 var deadlines = new AsyncLocalStorage;
 function pastDeadline() {
   const deadline = deadlines.getStore();
@@ -152,12 +153,14 @@ function pastDeadline() {
     throw new RangeError(PAST);
 }
 var readingOf = new AsyncLocalStorage;
+var withReading = (reading, body) => readingOf.run(reading, body);
 var OWN_WORDS = [
   SCRIPT_LARGE,
   LARGE,
   "Maximum call stack size exceeded.",
   PAST,
   DEEP,
+  SLOTS,
   'Executable not found in $PATH: "git"'
 ];
 var causeOf = (error) => {
@@ -172,6 +175,19 @@ function noteUnread(cause) {
   const reading = readingOf.getStore();
   if (reading)
     reading.unread ??= cause;
+}
+var MAX_SLOTS = 60;
+var MAX_SLOTS_DEEP = 3;
+function countSlot(deep) {
+  const reading = readingOf.getStore();
+  const slots = (reading?.slots ?? 0) + 1;
+  if (reading)
+    reading.slots = slots;
+  if (deep <= MAX_SLOTS_DEEP && slots <= MAX_SLOTS)
+    return;
+  const many = new RangeError(SLOTS);
+  noteUnread(causeOf(many));
+  throw many;
 }
 var steps = 0;
 function tick() {
@@ -2171,7 +2187,8 @@ async function run(lexed, env, visit, builtins = false) {
   }
   running++;
   try {
-    return await runAll(lexed, env, visit, builtins);
+    const read = () => runAll(lexed, env, visit, builtins);
+    return await (readingOf.getStore() ? read() : withReading({}, read));
   } catch (error) {
     noteUnread(causeOf(error));
     throw error;
@@ -2672,6 +2689,10 @@ async function examine(cmd, env, visit, builtins) {
     ...vanished,
     ...await xargsFilled(cmd, [primary, ...others].map((p) => p.xargs), env)
   ];
+  const slots = env.ownSlots ? [] : slotRuns([
+    [cmd, [primary, ...others]],
+    ...expanded.map((v) => [v, readings(parse(v))])
+  ], env.slotsDeep);
   const before = others.length > 0 || expanded.length > 0 ? apart(env) : env;
   const verdict = await examineReading(cmd, primary, env, visit, builtins);
   if (verdict)
@@ -2688,6 +2709,17 @@ async function examine(cmd, env, visit, builtins) {
     if (verdict)
       return verdict;
   }
+  const typed = cmd.words;
+  for (const { deep, words } of slots) {
+    cmd.words = words;
+    try {
+      const verdict = await examine(cmd, { ...apart(before), slotsDeep: deep }, visit, builtins);
+      if (verdict)
+        return verdict;
+    } finally {
+      cmd.words = typed;
+    }
+  }
   for (const variant of vanished) {
     const parsed = parse(variant);
     if (MOVES.has(parsed.name))
@@ -2702,6 +2734,30 @@ async function examine(cmd, env, visit, builtins) {
     if (verdict)
       return verdict;
   }
+}
+function slotRuns(read, around = 0) {
+  const runs = [];
+  const seen = [];
+  for (const [cmd, parses, outer = around] of read)
+    for (const parsed of parses) {
+      const words = slotWords(parsed);
+      if (!words?.length)
+        continue;
+      const at = parsed.first ? cmd.words.indexOf(parsed.first) : -1;
+      const found = [...cmd.words.slice(0, Math.max(at, 0)), ...words];
+      if (seen.some((r) => r.length === found.length && r.every((w, i) => w === found[i])))
+        continue;
+      seen.push(found);
+      const deep = outer + 1;
+      countSlot(deep);
+      const next = { ...cmd, words: found };
+      const inner = readings(parse(next));
+      if (slotWords(inner[0])?.length)
+        read.push([next, inner, deep]);
+      else
+        runs.push({ deep, words: found });
+    }
+  return runs;
 }
 function heldScripts(cmd, parsed, env) {
   const scripts = scriptWords(parsed).filter((w) => w.raw && marked(w.value));
@@ -4689,7 +4745,10 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
         return true;
       }
       const tail = tailOf(typed.source ?? typed.raw ?? "").toLowerCase();
-      return position && targets.some((t) => t.endsWith(tail)) && builtToward(typed, at);
+      if (!position || !targets.some((t) => t.endsWith(tail)) || !builtToward(typed, at))
+        return false;
+      fix = " Write the file's path out in full, with no variable in it.";
+      return true;
     }
     return paths.some(({ glob, path }) => isRoster(path, targets, glob));
   };

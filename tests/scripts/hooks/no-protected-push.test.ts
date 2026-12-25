@@ -253,6 +253,24 @@ describe("every other push runs", () => {
     ["tags alone", "git push --tags origin"],
     ["a tag named main", "git push origin work:refs/tags/main"],
     ["after a commit", "git add -A && git commit -m m && git push"],
+    ["a bare push through run-slot", "~/.playground/ops/run-slot.sh w -- git push"],
+    ["HEAD through run-slot", "~/.playground/ops/run-slot.sh w -- git push -u origin HEAD"],
+    [
+      "a bare push a shell in run-slot runs",
+      "~/.playground/ops/run-slot.sh w -- bash -c 'git push'",
+    ],
+    [
+      "a bare push a run-slot in run-slot runs",
+      "~/.playground/ops/run-slot.sh w -- ~/.playground/ops/run-slot.sh w -- git push",
+    ],
+    [
+      "after a commit in a run-slot shell",
+      "~/.playground/ops/run-slot.sh w -- bash -c 'git add -A && git commit -m m && git push origin HEAD'",
+    ],
+    [
+      "after a commit in a run-slot shell whose who a variable holds",
+      "W=w; ~/.playground/ops/run-slot.sh $W -- bash -c 'git commit -m m && git push'",
+    ],
     [
       "after a commit with a heredoc message",
       "git commit -m \"$(cat <<'EOF'\nfix\nEOF\n)\" && git push origin HEAD",

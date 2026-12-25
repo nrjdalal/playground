@@ -287,17 +287,23 @@ async function dashboardRuns(
 }
 
 // Judges each web build a command runs through `judge`, which gets the build's description and the command.
-const visitWith =
-  (judge: (what: string, cmd: Command, env: Env) => Promise<string | undefined>): Visit =>
-  async (cmd, parsed, env) => {
+const visitWith = (
+  judge: (what: string, cmd: Command, env: Env) => Promise<string | undefined>,
+): Visit => {
+  // the build each command was judged by, since examine reads a run-slot.sh call again as the command it runs
+  const judged = new WeakMap<Command, string>()
+  return async (cmd, parsed, env) => {
     // each folder the shell may be in, and none named after a cd the reader could not read, whose folder may be any
     const folders = [
       ...places(env).map((e) => e.cwd),
       ...(env.cwdUnread || env.cwdAnywhere ? [undefined] : []),
     ]
     const what = webBuildOf(parsed, folders)
-    return what ? judge(what, cmd, env) : undefined
+    if (!what || judged.get(cmd) === what) return
+    judged.set(cmd, what)
+    return judge(what, cmd, env)
   }
+}
 
 // The web build a command runs, if any: docker or docker-compose by name, a portless compose, a program word the hook cannot read, or docker named inside another program's words; a printer or ssh runs none.
 function webBuildOf(

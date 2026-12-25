@@ -140,6 +140,12 @@ describe("a write position whose unread folder ends in roster.json", () => {
     expect(reason).toContain("write the path literally, or set it in the same call")
   })
 
+  test("a file in its folder named by an unread variable names the full path as the fix", async () => {
+    expect(await bash("echo x > ~/.playground/$UNSET")).toContain(
+      "Write the file's path out in full, with no variable in it.",
+    )
+  })
+
   // the tail read as the shell makes it: sort's attached and = forms, dot segments, a backslash, a glob or brace, a variable the hook reads after the unread one, a backtick or $( substitution
   test.each([
     ['sort -o"$UNSET/roster.json" a', "the folder before it"],

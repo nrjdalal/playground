@@ -525,6 +525,7 @@ function inspect(raw: string, environment: Record<string, string | undefined>, m
     cwdSure: directory,
     files: new Map(),
     known: knownVariables(command, environment, directory),
+    ownSlots: true,
     process: environment,
     vars: new Map(),
   }

@@ -37,6 +37,7 @@ import {
   withReading,
 } from "../../../scripts/hooks/shell"
 import { scratchEnv } from "../../scratch-env"
+import { stepsOf } from "./pace"
 import { storeWith } from "./render-set"
 
 const ROOT = join(import.meta.dir, "..", "..", "..")
@@ -175,6 +176,35 @@ describe("check", () => {
     expect(await check(input("true"), worker, [fake("a", true, async () => undefined)])).toBe(
       undefined,
     )
+  })
+
+  const SLOT = "~/.playground/ops/run-slot.sh w -- "
+
+  test.each([
+    ["four hundred inside one another", `${SLOT.repeat(400)}probe`],
+    ["four hundred beside one another", `${SLOT}probe; `.repeat(400)],
+  ])("%s, run-slot runs are refused in the one line, in few steps", async (_, line) => {
+    const [reason, steps] = await stepsOf(() => check(input(line), worker))
+    expect(reason).toBe(UNREAD)
+    // 114,104 at most here
+    expect(steps).toBeLessThan(300_000)
+  })
+
+  test("a call past the run-slot limits gets the one line when a guard catches the reader's error", async () => {
+    const swallows = fake("open", false, async () => {
+      const env = { files: new Map(), known: {}, process: {}, vars: new Map() }
+      await run(lex(`${SLOT.repeat(18)}probe`), env, async () => undefined).catch(() => undefined)
+      return undefined
+    })
+    expect(await check(input("x"), worker, [swallows])).toBe(UNREAD)
+  })
+
+  test.each([
+    ["thirty plain slot runs", `${SLOT}true; `.repeat(30)],
+    ["fifteen with an unquoted variable", `C=/x; ${`${SLOT}ls $C; `.repeat(15)}`],
+    ["fifteen with one, that end in a kill", `C=/x; ${`${SLOT}ls $C; `.repeat(14)}${SLOT}kill $C`],
+  ])("%s fit in one line, since each guard counts its own", async (_, line) => {
+    expect(await check(input(line), worker)).not.toBe(UNREAD)
   })
 
   test("refuses with every refusal, one paragraph each, in the guards' order", async () => {

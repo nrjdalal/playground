@@ -459,7 +459,7 @@ const expanded = (args: Word[]): Word[] =>
     return words.map((value) => ({ ...w, unknown: undefined, value }))
   })
 
-// git itself, a name the hook cannot read with a merge, pull or commit after it, or git behind a wrapper the reader does not know (run-slot.sh <who> -- git merge ...); depth counts the aliases followed to reach it, and skip names a hook manager switch the call runs with.
+// git itself, a name the hook cannot read with a merge, pull or commit after it, or git behind a wrapper the reader does not know; depth counts the aliases followed to reach it, and skip names a hook manager switch the call runs with.
 const visitor =
   (depth: number, base: Context): Visit =>
   async (cmd, { args: typed, first, local, name }, env) => {

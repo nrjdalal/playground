@@ -1647,7 +1647,7 @@ const visitor = (load5: number, limit: number, orgs: Orgs, roots: Roots, held = 
   const visit: Visit = async (cmd, parsed, env) => {
     const slot = slotWords(parsed)
     if (slot)
-      return slot.length === 0
+      return slot.length === 0 || !env.ownSlots
         ? undefined
         : examine(
             { ...cmd, words: slot },
@@ -1838,7 +1838,20 @@ async function inspect(
   try {
     const unset = (key: string) =>
       !named.blind && !named.counts.has(key) && environment[key] === undefined
-    return await run(lexed, env, visitor(load5, limit, orgs, roots, { own, steadyAt, unset }))
+    let slotted = false
+    const read = (ownSlots: boolean) => {
+      const visit = visitor(load5, limit, orgs, roots, { own, steadyAt, unset })
+      return run(
+        lexed,
+        { ...env, files: new Map(), old: {}, ownSlots, vars: new Map() },
+        (cmd, parsed, here) => {
+          slotted ||= slotWords(parsed) !== undefined
+          return visit(cmd, parsed, here)
+        },
+      )
+    }
+    // a line's run-slot.sh call is read by the visitor, then by examine, each from the line's start, since a visitor holds what ran before
+    return (await read(true)) ?? (slotted ? await read(false) : undefined)
   } catch (error) {
     if (home) return checkoutRefusal("this call, which the hook could not read,", home)
     throw error

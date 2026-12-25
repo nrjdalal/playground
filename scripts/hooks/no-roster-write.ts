@@ -456,7 +456,7 @@ async function judgeBash(
       inOwnFolder(at)
     )
   }
-  // The fix a refusal of an unread folder before the guarded file's name carries, set by the writes call that refuses
+  // The fix a refusal of a word the hook cannot read carries, set by the writes call that refuses
   let fix = ""
   // Whether the path after a word's last unread part but those that end it, as the shell makes it, ends in the guarded file's own name, so the unread folder before it may hold the data folder at run time
   const endsInFile = (typed: Word) =>
@@ -476,7 +476,10 @@ async function judgeBash(
         return true
       }
       const tail = tailOf(typed.source ?? typed.raw ?? "").toLowerCase()
-      return position && targets.some((t) => t.endsWith(tail)) && builtToward(typed, at)
+      if (!position || !targets.some((t) => t.endsWith(tail)) || !builtToward(typed, at))
+        return false
+      fix = " Write the file's path out in full, with no variable in it."
+      return true
     }
     return paths.some(({ glob, path }) => isRoster(path, targets, glob))
   }

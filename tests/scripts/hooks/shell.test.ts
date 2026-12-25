@@ -5,6 +5,7 @@ import { join } from "node:path"
 
 import {
   type Env,
+  examine,
   GIT_TAKES,
   lex,
   outputOf,
@@ -12,14 +13,17 @@ import {
   type Parsed,
   pastDeadline,
   places,
+  type Reading,
   run,
   runsScript,
   stdinShell,
   type StdinKind,
   UNKNOWN,
   withDeadline,
+  withReading,
 } from "../../../scripts/hooks/shell"
 import { type Paths, REFUSED_FORMS } from "./fixtures/refused-forms"
+import { stepsOf } from "./pace"
 
 const HOOKS = join(import.meta.dir, "..", "..", "..", "scripts", "hooks")
 
@@ -88,6 +92,91 @@ describe("an alternate reading runs on its own copy of the env", () => {
 
   test("the primary reading still moves the folder and sets the variables", async () => {
     expect(await seen("cd /; export A=1; probe")).toEqual({ cwd: "/", vars: ["A"] })
+  })
+})
+
+describe("the limits on the run-slot.sh runs of one call", () => {
+  test("the line's own words are as typed after its slot is read", async () => {
+    const env: Env = { cwd: "/start", files: new Map(), known: {}, process: {}, vars: new Map() }
+    const lexed = lex("run-slot.sh w -- probe a")
+    const typed = lexed.commands.map((c) => c.words)
+    await run(lexed, env, async () => undefined)
+    expect(lexed.commands.map((c) => c.words)).toEqual(typed)
+  })
+
+  // reads one line and says how it ended, how many commands it visited, how many steps it took and what it added to the process's memory
+  const reading = async (line: string) => {
+    const env: Env = { cwd: "/start", files: new Map(), known: {}, process: {}, vars: new Map() }
+    const held = process.memoryUsage().rss
+    let visits = 0
+    const [end, steps] = await stepsOf(() =>
+      run(lex(line), env, async () => {
+        visits++
+        return undefined
+      }).then(
+        () => "read",
+        (error: unknown) => String(error),
+      ),
+    )
+    return {
+      end,
+      mb: (process.memoryUsage().rss - held) / 1e6,
+      steps,
+      visits,
+    }
+  }
+  const SLOT = "run-slot.sh w -- "
+  const TOO_MANY = "RangeError: too many run-slot runs in one call, or inside one another"
+
+  test.each([
+    ["one more inside another than a call may hold", `${SLOT.repeat(4)}probe`],
+    ["one more beside another than a call may hold", `${SLOT}probe; `.repeat(61)],
+    ["a deep chain", `${SLOT.repeat(400)}probe`],
+    ["a wide line", `${SLOT}probe; `.repeat(400)],
+    [
+      "a wide line of different runs",
+      Array.from({ length: 400 }, (_, i) => `run-slot.sh w${i} -- probe ${i}`).join("; "),
+    ],
+    ["a wide line of substitutions", `echo ${`$(${SLOT}probe) `.repeat(400)}`],
+  ])("%s is given up, fast and small", async (_, line) => {
+    const { end, mb, steps, visits } = await reading(line)
+    expect(end).toStartWith(TOO_MANY)
+    expect(visits).toBeLessThan(1000)
+    expect(steps).toBeLessThan(50_000)
+    // far above a run's own noise
+    expect(mb).toBeLessThan(500)
+  })
+
+  test.each([
+    ["as many inside one another as a call may hold", `${SLOT.repeat(3)}probe`, 2],
+    ["as many beside one another as a call may hold", `${SLOT}probe; `.repeat(60), 120],
+  ])("%s is read in few visits", async (_, line, most) => {
+    const { end, visits } = await reading(line)
+    expect(end).toBe("read")
+    expect(visits).toBeLessThanOrEqual(most)
+  })
+
+  test("the runs of every line one guard reads count together", async () => {
+    const env: Env = { cwd: "/start", files: new Map(), known: {}, process: {}, vars: new Map() }
+    const one: Reading = {}
+    const line = () => run(lex(`${SLOT}probe; `.repeat(31)), env, async () => undefined)
+    await withReading(one, line)
+    expect(one.unread).toBeUndefined()
+    await expect(withReading(one, line)).rejects.toThrow("too many run-slot runs")
+    expect(one.unread).toBe(TOO_MANY)
+  })
+
+  test("the note of a limit stays when a visit catches its error", async () => {
+    const env: Env = { cwd: "/start", files: new Map(), known: {}, process: {}, vars: new Map() }
+    const [deep] = lex(`${SLOT.repeat(4)}probe`).commands
+    const one: Reading = {}
+    await withReading(one, () =>
+      run(lex("probe"), env, async (_cmd, _parsed, here) => {
+        await examine(deep!, here, async () => undefined, false).catch(() => undefined)
+        return undefined
+      }),
+    )
+    expect(one.unread).toBe(TOO_MANY)
   })
 })
 
