@@ -437,6 +437,7 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
   A path keeps how it was written: a relative path and `$PLAYGROUND_REPO` stay, and `~` or `$HOME` reaches the stand-in in the temp folder by `..`, so a guard that compares such a path as text reads another one.
   A standalone clone among the worktrees stays where it is, and so does a path through a variable other than `$PLAYGROUND_REPO` or `$PWD`.
   Each is judged in up to three states of `HEAD` (its own branch, `canary`, detached), and a listed line names the states it differs in (`[from a stand-in: canary]`).
+  Where `live.branch` names `canary`, that state is detached, since no second worktree can hold the branch.
   The last two are judged only when the first ran a program that may read the branch: any but git's reads of config, remotes and folders (`readsBranch`).
   The hooks on `READS_HEAD_FILES` read a `HEAD` from a file, so theirs are judged in all three;
   a test fails on any other read of a `HEAD`, a ref or the index in a file they import, and holds each hook's programs to `Bun.spawn` and `Bun.spawnSync`, where the replay sees them.
