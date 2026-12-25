@@ -1105,6 +1105,12 @@ describe("a new or forked repository and an added remote are judged", () => {
     expect(await bash('cd "$D" && gh repo fork --org acme-blue')).toContain("cannot read its text")
   })
 
+  test("takes the name as unread for a fork after a create adds a remote", async () => {
+    const dir = await checkout("sourced", "https://github.com/acme/tool.git", "Init")
+    const call = "gh repo create mine --source . && gh repo fork --org acme-blue"
+    expect(await bash(call, dir)).toContain("cannot read its text")
+  })
+
   test("takes the name as unread for a fork after the call changes a remote", async () => {
     const dir = await checkout("renamed", "https://github.com/acme/tool.git", "Init")
     const move = `git remote set-url origin https://github.com/acme/${OLD.dispatcher}.git`
@@ -1179,6 +1185,262 @@ describe("a new or forked repository and an added remote are judged", () => {
       expect(await bash(`${by} && git commit -m "${OLD.dispatcher}"`, dir)).toContain(
         "then run the commit in a call of its own",
       )
+  })
+})
+
+describe("a push is judged by the messages made earlier in its call", () => {
+  const url = "https://github.com/acme-blue/app.git"
+  const push = `git push ${url} HEAD`
+  const made = "made earlier in this call"
+  let dir = ""
+  let other = ""
+
+  beforeAll(async () => {
+    const bare = join(scratch, "made-first.git")
+    git(scratch, "init", "-q", "--bare", "-b", "main", bare)
+    dir = join(scratch, "made-first")
+    other = join(scratch, "made-elsewhere")
+    for (const each of [dir, other]) {
+      await mkdir(each, { recursive: true })
+      git(each, "init", "-q", "-b", "fix")
+      git(each, "commit", "-q", "--allow-empty", "-m", "Fix")
+    }
+    git(dir, "config", `url.${bare}.insteadOf`, url)
+    git(dir, "checkout", "-q", "-b", "side")
+    git(dir, "commit", "-q", "--allow-empty", "-m", OLD.dispatcher)
+    git(dir, "branch", "held")
+    git(dir, "checkout", "-q", "fix")
+    git(dir, "worktree", "add", "-q", join(scratch, "made-tree"), "held")
+  })
+
+  test.each([
+    ["a message on the command line", (words: string) => `git commit -m "${words}" && ${push}`],
+    ["a message in a combined flag", (words: string) => `git commit -am "${words}" && ${push}`],
+    [
+      "a message that replaces the last one",
+      (words: string) => `git commit --amend -m "${words}" && ${push}`,
+    ],
+    ["a message from a heredoc", (words: string) => `git commit -F - <<'M'\n${words}\nM\n${push}`],
+    ["a trailer", (words: string) => `git commit -m ok --trailer "Note: ${words}" && ${push}`],
+    ["a message of a merge", (words: string) => `git merge --no-ff -m "${words}" side && ${push}`],
+    [
+      "a message of a tag",
+      (words: string) => `git tag -a v1 -m "${words}" && git push ${url} --tags`,
+    ],
+    [
+      "a trailer of a tag",
+      (words: string) => `git tag -a v1 -m ok --trailer "Note: ${words}" && git push ${url} --tags`,
+    ],
+    [
+      "a message of a tag from a heredoc",
+      (words: string) => `git tag -a v1 -F - <<'M'\n${words}\nM\ngit push ${url} --tags`,
+    ],
+    [
+      "a message of a merge from a heredoc",
+      (words: string) => `git merge --no-ff --file - side <<'M'\n${words}\nM\n${push}`,
+    ],
+    [
+      "a message of a tag in its long form",
+      (words: string) => `git tag v1 --message "${words}" && git push ${url} --tags`,
+    ],
+    [
+      "a remote that the call adds",
+      (words: string) =>
+        `git commit -m "${words}" && git remote add origin ${url} && git push -u origin HEAD`,
+    ],
+    [
+      "a message made in a folder it cannot tell",
+      (words: string) => `git -C "$D" merge --no-ff -m "${words}" side && ${push}`,
+    ],
+    [
+      "the first of two messages",
+      (words: string) => `git commit -m "${words}" && git commit -m ok && ${push}`,
+    ],
+    [
+      "a message that a pull request may carry",
+      (words: string) =>
+        `git commit -m "${words}" && gh pr create -R acme-blue/app --title Fix --body ok`,
+    ],
+  ])("%s is refused at a term and passes without one", async (_, command) => {
+    const said = await bash(command(OLD.dispatcher), dir)
+    expect(said).toContain(`"${OLD.dispatcher}"`)
+    expect(said).toContain("Reword that message first")
+    expect(await bash(command("Fix the export button"), dir)).toBeUndefined()
+  })
+
+  test("reads the message another commit lends", async () => {
+    expect(await bash(`git commit --allow-empty -C held && ${push}`, dir)).toContain(made)
+  })
+
+  test("leaves out a message made in another repository", async () => {
+    const elsewhere = `git -C ${other} commit -m "${OLD.dispatcher}"`
+    expect(await bash(`${elsewhere} && ${push}`, dir)).toBeUndefined()
+    const slot = `~/.playground/ops/run-slot.sh w -- env -C ${other} git commit -m`
+    expect(await bash(`${slot} "${OLD.dispatcher}" && ${push}`, dir)).toBeUndefined()
+    const commit = `git commit -m "${OLD.dispatcher}"`
+    const away = `~/.playground/ops/run-slot.sh w -- env -C ${other}`
+    for (const call of [push, "gh pr create -R acme-blue/app --title Fix --body ok"])
+      expect(await bash(`${commit} && ${away} ${call}`, dir)).toBeUndefined()
+    expect(await bash(`${commit} && ${away} env -C ${dir} ${push}`, dir)).toContain(made)
+  })
+
+  test("counts a message made through a program it does not know", async () => {
+    for (const through of ["tool run", '~/.playground/ops/run-slot.sh w "$S"']) {
+      const call = `${through} git commit -m "${OLD.dispatcher}" && ${push}`
+      expect(await bash(call, dir)).toContain(`"${OLD.dispatcher}"`)
+    }
+    const call = `git commit -m "${OLD.dispatcher}" && tool run ${push}`
+    expect(await bash(call, dir)).toContain(`"${OLD.dispatcher}"`)
+  })
+
+  test("counts a message of another folder for a push that names its repository", async () => {
+    const commit = `git -C ${other} commit -m "${OLD.dispatcher}"`
+    const named = `git --git-dir=${other}/.git push ${url} HEAD`
+    expect(await bash(`${commit} && ${named}`, dir)).toContain(made)
+    expect(await bash(`${commit} && git -c user.name=t push ${url} HEAD`, dir)).toBeUndefined()
+  })
+
+  test("counts a message for a push whose ref it cannot read, and not for a deletion", async () => {
+    const commit = `git commit -m "${OLD.dispatcher}"`
+    expect(await bash(`${commit} && git push "$R" "$B"`, dir)).toContain(`"${OLD.dispatcher}"`)
+    for (const deletion of ["--delete old", ":old", "+:old"])
+      expect(await bash(`${commit} && git push ${url} ${deletion}`, dir)).toBeUndefined()
+  })
+
+  test("leaves a push to a repository that is not guarded", async () => {
+    const own = "git push https://github.com/acme/app.git HEAD"
+    expect(await bash(`git commit -m "${OLD.dispatcher}" && ${own}`, dir)).toBeUndefined()
+  })
+
+  test("leaves a pull request from a named branch", async () => {
+    const pr = "gh pr create -R acme-blue/app --head fix --title Fix --body ok"
+    expect(await bash(`git commit -m "${OLD.dispatcher}" && ${pr}`, dir)).toBeUndefined()
+  })
+
+  test.each([
+    [
+      "a worktree that the call adds",
+      (words: string) =>
+        `git worktree add -q ../made-new -b new && git -C ../made-new commit -m "${words}" && ${push}`,
+    ],
+    [
+      "a worktree of the same repository",
+      (words: string) => `git -C ${join(scratch, "made-tree")} commit -m "${words}" && ${push}`,
+    ],
+    [
+      "a commit that names its repository",
+      (words: string) => `git -C ${other} --git-dir=${dir}/.git commit -m "${words}" && ${push}`,
+    ],
+    [
+      "a push that names its repository by another variable",
+      (words: string) =>
+        `git -C ${other} commit -m "${words}" && GIT_COMMON_DIR=${other}/.git git push ${url} HEAD`,
+    ],
+    ["a push that names no ref", (words: string) => `git commit -m "${words}" && git push ${url}`],
+    [
+      "a push after the call exports its repository",
+      (words: string) =>
+        `git -C ${other} commit -m "${words}" && export GIT_DIR=${other}/.git && git push ${url} HEAD`,
+    ],
+    [
+      "tags that go with a deletion",
+      (words: string) => `git tag -a v1 -m "${words}" && git push ${url} :old --tags`,
+    ],
+    [
+      "a pull request that names its repository by a variable",
+      (words: string) =>
+        `git -C ${other} commit -m "${words}" && GIT_DIR=${other}/.git gh pr create -R acme-blue/app --title Fix --body ok`,
+    ],
+    [
+      "a pull request after the call exports its repository",
+      (words: string) =>
+        `git -C ${other} commit -m "${words}" && export GIT_DIR=${other}/.git && gh pr create -R acme-blue/app --title Fix --body ok`,
+    ],
+  ])("counts a message for %s", async (_, command) => {
+    expect(await bash(command(OLD.dispatcher), dir)).toContain(`"${OLD.dispatcher}"`)
+    expect(await bash(command("Fix the export button"), dir)).toBeUndefined()
+  })
+
+  test("reads no message from the value of an option", async () => {
+    for (const call of [
+      `git merge -Xignore-space-change main && ${push}`,
+      `git merge -srecursive main && ${push}`,
+      `git tag -ucafe v1 && git push ${url} --tags`,
+      `git tag --sort -creatordate && ${push}`,
+      "git tag --sort -creatordate && gh pr create -R acme-blue/app --title Fix --body ok",
+      `git merge -Scafe main && ${push}`,
+      `git merge -sFancy main && ${push}`,
+      `git merge -XFancy main && ${push}`,
+      `git tag -uFACE v1 && git push ${url} --tags`,
+    ])
+      expect(await bash(call, dir)).toBeUndefined()
+  })
+
+  test("counts a message of another folder for a push from a folder it cannot tell", async () => {
+    const call = `git -C ${other} commit -m "${OLD.dispatcher}" && git -C "$D" push ${url} HEAD`
+    expect(await bash(call, dir)).toContain(`"${OLD.dispatcher}"`)
+  })
+
+  test("passes a message that nothing in the call publishes", async () => {
+    const quiet = await checkout("made-quiet", url, "Fix")
+    const merge = `git merge --no-ff -m "${OLD.dispatcher}" side`
+    expect(await bash(merge, quiet)).toBeUndefined()
+  })
+
+  test("refuses a push after a trailer or a file name it cannot read", async () => {
+    for (const make of [
+      'git commit -m ok --trailer "$NOTE"',
+      'echo Fix | git merge --no-ff -F "-$NOTE" side',
+    ])
+      expect(await bash(`${make} && ${push}`, dir)).toContain("cannot read its text")
+  })
+
+  test("counts other folders for the one push that names its repository", async () => {
+    const commit = `git -C ${other} commit -m "${OLD.dispatcher}"`
+    const named = `git --git-dir=${dir}/.git push "$R" :old`
+    expect(await bash(`${commit} && ${named} && ${push}`, dir)).toBeUndefined()
+  })
+
+  test("reads a message from a file as it was when the message was made", async () => {
+    await mkdir(join(dir, "sub"), { recursive: true })
+    await Bun.write(join(dir, "sub", "words"), OLD.dispatcher)
+    await Bun.write(join(dir, "words"), "Fix")
+    const merge = 'git merge --no-ff -m "$(cat words)" side'
+    for (const call of [
+      `cd sub && ${merge} && cd .. && ${push}`,
+      `cd sub && ${merge} && echo Fix > words && ${push}`,
+    ])
+      expect(await bash(call, dir)).toContain(`"${OLD.dispatcher}"`)
+    expect(await bash(`${merge} && cd sub && ${push}`, dir)).toBeUndefined()
+  })
+
+  test("counts a message when a folder change before it may not have run", async () => {
+    const commit = `git commit -m "${OLD.dispatcher}"`
+    for (const call of [
+      `cd ${other} || true; ${commit}; git -C ${dir} push ${url} HEAD`,
+      `cd ${other} || true; git -C . commit -m "${OLD.dispatcher}"; git -C ${dir} push ${url} HEAD`,
+      `${commit}; cd ${other} || true; ${push}`,
+      `${commit}; cd ${other} || true; gh pr create -R acme-blue/app --title Fix --body ok`,
+    ])
+      expect(await bash(call, dir)).toContain(`"${OLD.dispatcher}"`)
+    const back = `f() { cd ${dir}; }; cd ${other}; f`
+    const unread = `cd ${other}; f() { cd "$X"; }; f`
+    for (const move of [back, unread])
+      for (const call of [
+        `${move}; ${commit}; git -C ${dir} push ${url} HEAD`,
+        `${commit}; ${move}; ${push}`,
+        `${commit}; ${move}; gh pr create -R acme-blue/app --title Fix --body ok`,
+      ])
+        expect(await bash(call, dir)).toContain(`"${OLD.dispatcher}"`)
+    const known = `cd ${other} || true; git -C ${other} commit -m "${OLD.dispatcher}"`
+    expect(await bash(`${known}; git -C ${dir} push ${url} HEAD`, dir)).toBeUndefined()
+  })
+
+  test("names the way out of a message it cannot read", async () => {
+    const commit = await bash(`git commit -m "$(cat note)" && ${push}`, dir)
+    expect(commit).toContain("Run the commit in a call of its own")
+    const tag = await bash(`git tag -a v1 -m "$(cat note)" && git push ${url} --tags`, dir)
+    expect(tag).toContain("write the text to a file")
   })
 })
 
