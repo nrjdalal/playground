@@ -15,8 +15,10 @@ import { homedir, loadavg, tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 
 import { dataDirOf } from "@packages/env/data-dir"
-import { makeScratch, removeScratch } from "@packages/safe-delete"
+import { makeScratch, removeScratch, removeStale } from "@packages/safe-delete"
+import { liveSettings, readPolicySync } from "@packages/settings"
 
+import { liveCheckout } from "../../../scripts/hooks/no-main-checkout"
 import { rosterRole } from "../../../scripts/hooks/role"
 import { LOADS, markOf, SKILL, TYPED } from "../../../scripts/hooks/writing-first"
 import {
@@ -192,7 +194,7 @@ export const envOf =
   }
 
 // The roster the run reads roles from, copied into the scratch folder; every other entry is linked
-export const COPIED = ["roster.json"]
+export const COPIED = ["hook-outside-pr", "roster.json"]
 
 // writing-first's marks, started empty, since today's marks would decide a past call: a replay writes each session's mark as its transcript loads the skill (replay, below)
 export const EMPTY = ["writing-first"]
@@ -367,14 +369,15 @@ export async function calls(
 export const STANDIN_NOTE =
   "hook-differential: each factory worktree call, and each call to a gone folder, is judged from a stand-in, so check a change to how a guard reads a worktree's own changed or untracked files or its commits another way"
 
-// How a replay judges a call that goes to a factory worktree or a gone folder: the two checks built with the stand-in's main checkout, the main argument a TAKES_MAIN hook gets, the real main checkout the call names, and whether every state is judged whatever the first one ran
+// How a replay judges a call that names a factory worktree, there or gone, or goes to a gone folder: the two checks built with the stand-in's main checkout, whether every state is judged whatever the first one ran, the live Dashboard's real checkout when there is one, the main argument a TAKES_MAIN hook gets, and the real main checkout the call names
 export type Gone = {
   canary: Check
+  everyState: boolean
   head: Check
+  live?: string
   main?: string
   real: string
   standin: Standin
-  everyState: boolean
 }
 
 type View = { call: Call; state?: State }
@@ -409,7 +412,8 @@ export async function replay(
   for (const call of list) {
     const moved: View[] = []
     for (const state of gone ? STATES : []) {
-      const to = standinCall(call, { home, main: gone!.real, standin: gone!.standin, state })
+      const { live, real, standin } = gone!
+      const to = standinCall(call, { home, live, main: real, standin, state })
       if (to) moved.push({ call: to, state })
     }
     if (moved.length > 0) {
@@ -444,15 +448,16 @@ export async function replay(
     let others = true
     for (const [i, view] of views.entries()) {
       if (i > 0 && !others) break
-      if (view.state && stillGone(view.call, home)) {
-        unjudged ??= "go to a missing folder"
-        continue
-      }
+      // a guard reads nothing in a missing folder on either side, so equal verdicts there judge nothing
+      const missing = stillGone(view.call, home)
       try {
         const { read, value } = await watched(() => verdicts(view))
         if (i === 0) others = gone?.everyState === true || read
         const [was, now] = value
-        if (was === now) continue
+        if (was === now) {
+          if (missing) unjudged ??= "go to a missing folder"
+          continue
+        }
         // a state left unjudged answers as the first one did
         const states = !view.state ? [] : others ? [view.state] : [...STATES]
         const [wasAgain, nowAgain] = await verdicts(view)
@@ -614,11 +619,13 @@ type Options = {
 
 const SHOWN = 20
 
+const STANDIN_PREFIX = "hook-differential-standin-"
+
 // The changed lines a hook prints and stores, each led by the hook's name: the first 20, then one line naming how many more it cut, or every one with --all
 export const linesOf = (hook: string, changed: string[], all: boolean): string[] => [
   ...(all ? changed : changed.slice(0, SHOWN)).map((line) => `${hook}: ${line}`),
   ...(!all && changed.length > SHOWN
-    ? [`${hook}: ${changed.length - SHOWN} more changed lines not shown (--all prints them)`]
+    ? [`${hook}: ${changed.length - SHOWN} more lines not shown (--all prints them)`]
     : []),
 ]
 
@@ -828,10 +835,17 @@ async function main(args: string[]): Promise<number> {
     git(before, ["config", "remote.origin.url", origin.stdout.toString().trim()])
   }
   const result = { changed: [] as string[], counts: [] as string[] }
-  const scratch = mode === "replay" ? makeScratch("hook-differential-standin-") : undefined
+  // a run stopped by a signal leaves its stand-in behind, so the next one removes those past a day old
+  if (mode === "replay") removeStale(STANDIN_PREFIX, tmpdir(), 86_400_000, new Date())
+  const scratch = mode === "replay" ? makeScratch(STANDIN_PREFIX) : undefined
   try {
     const url = origin.exitCode === 0 ? origin.stdout.toString().trim() : undefined
-    const standin = scratch ? makeStandin({ dir: scratch, sha, source: headMain, url }) : undefined
+    const settings = readPolicySync(real).settings ?? { schemaVersion: 1, values: {} }
+    const branch = liveSettings.get(settings, "live.branch")
+    const dashboard = liveCheckout(headMain, { ...process.env, HOME: home })
+    const standin = scratch
+      ? makeStandin({ dir: scratch, live: branch, sha, source: headMain, url })
+      : undefined
     for (const hook of hooks) {
       const own = join(before, "scripts/hooks", `${hook}.ts`)
       const absent = !existsSync(own)
@@ -850,10 +864,11 @@ async function main(args: string[]): Promise<number> {
         gone = {
           canary: was,
           head: now,
+          everyState: READS_HEAD_FILES.includes(hook),
+          live: dashboard,
           main: mainOf(standin.main),
           real: headMain,
           standin,
-          everyState: READS_HEAD_FILES.includes(hook),
         }
       }
       const { causes, changed, counts, thrown, unrepeated } =
@@ -865,7 +880,7 @@ async function main(args: string[]): Promise<number> {
               unrepeated: [],
             }
           : await replay(canary, head, list, home, mainOf(headMain), headMain, env, gone)
-      const unjudged = Object.entries(causes).flatMap(([cause, n]) => (n ? [`${n} ${cause}`] : []))
+      const unjudged = Object.entries(causes).map(([cause, n]) => `${n} ${cause}`)
       const noted =
         "from a stand-in" in counts &&
         counts["from a stand-in"] > 0 &&

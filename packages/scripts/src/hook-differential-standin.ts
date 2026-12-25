@@ -1,12 +1,13 @@
 // The stand-in a replay judges a call from when it goes to a factory worktree, whose state at the call's time is gone even where the folder stays, or to any gone folder: a scratch clone of the run's own in three states of HEAD, each state in folders of its own, so nothing a hook keeps by folder crosses states.
 import { existsSync, mkdirSync, realpathSync, statSync, writeFileSync } from "node:fs"
-import { join, resolve } from "node:path"
+import { basename, join, relative, resolve } from "node:path"
 
 export const STATES = ["own branch", "canary", "detached"] as const
 export type State = (typeof STATES)[number]
 
-// `main` stands for the main checkout, `worktrees` for the factory worktree a call works in, `second` for any other one it names and `others` for any other gone folder, all under `root`
+// `main` stands for the main checkout, `live` for the live Dashboard's worktree, `worktrees` for the factory worktree a call works in, `second` for any other one it names and `others` for any other gone folder, all under `root`
 export type Standin = {
+  live: string
   main: string
   others: Record<State, string>
   root: string
@@ -78,14 +79,16 @@ const git = (cwd: string, args: string[], stdin?: string) => {
   return run.stdout.toString().trim()
 }
 
-// The stand-in's folders under dir, each at sha: source is read for its objects, through alternates, and its remote-tracking refs, and url is the origin each one pushes to
+// The stand-in's folders under dir, each at sha: source is read for its objects, through alternates, and its remote-tracking refs, live is the branch of the live Dashboard's worktree, and url is the origin each one pushes to
 export function makeStandin({
   dir,
+  live,
   sha,
   source,
   url,
 }: {
   dir: string
+  live: string
   sha: string
   source: string
   url?: string
@@ -132,7 +135,9 @@ export function makeStandin({
   for (const state of STATES) upstream(others[state], "canary")
   const second = join(main, ".claude", "worktrees", "standin-second")
   git(main, ["worktree", "add", "-q", "--detach", second, sha])
-  return { main, others, root, second, worktrees }
+  const dashboard = join(main, ".claude", "worktrees", "standin-live")
+  git(main, ["worktree", "add", "-q", "-f", "-B", live, dashboard, sha])
+  return { live: dashboard, main, others, root, second, worktrees }
 }
 
 // The folder a call goes to after cd, pushd or a folder option, written out whole: a path that holds a variable or a glob names no folder to look for
@@ -156,10 +161,16 @@ const held = (path: string, clone: string) => {
 
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 
-// The call as one state's stand-in holds it, when it names a factory worktree or goes to a gone folder, else undefined: the worktree the call works in (its folder's, else the first it names) becomes the state's, any other one the second, a gone folder the state's clone, and only then the main checkout the stand-in's; a folder the call goes to that the stand-in lacks, such as node_modules, is made there, empty
+// The call as one state's stand-in holds it, when it names a factory worktree or goes to a gone folder, else undefined: live, the live Dashboard's worktree, becomes the stand-in's, the worktree the call works in (its folder's, else the first it names) the state's, any other one the second, a gone folder the state's clone, and only then the main checkout the stand-in's, each path keeping how it was written; a folder the call goes to that the stand-in lacks, such as node_modules, is made there, empty
 export function standinCall<C extends { command: string; cwd: string }>(
   call: C,
-  { home, main, standin, state }: { home: string; main: string; standin: Standin; state: State },
+  {
+    home,
+    live,
+    main,
+    standin,
+    state,
+  }: { home: string; live?: string; main: string; standin: Standin; state: State },
 ): C | undefined {
   const spellings = [
     main,
@@ -171,25 +182,39 @@ export function standinCall<C extends { command: string; cwd: string }>(
   ]
   const checkout = `(?:${spellings.map(escaped).join("|")})`
   // from the main checkout a worktree is also named by a relative path
-  const relative = call.cwd === main ? `|(?<=^|[\\s"'=(])(?:\\./|\\$PWD/)?` : ""
+  const fromMain = call.cwd === main ? `|(?<=^|[\\s"'=(])(?:\\./|\\$PWD/)?` : ""
   const tree = new RegExp(
-    `(?:${checkout}/${relative})\\.claude/worktrees/([A-Za-z0-9._#+-]+)(?![A-Za-z0-9._#+$*?{[-])`,
+    `(?:(${checkout})/${fromMain})\\.claude/worktrees/([A-Za-z0-9._#+-]+)(?![A-Za-z0-9._#+$*?{[-])`,
     "g",
   )
   const rest = new RegExp(`${checkout}(?![A-Za-z0-9._#+$*{-])(?!/\\.claude/worktrees/)`, "g")
   // a clone that stands among the worktrees, as another repository's review clone does, is no factory worktree
   const cloned = (name: string) => isFolder(join(main, ".claude", "worktrees", name, ".git"))
+  const isLive = (name: string) => live === join(main, ".claude", "worktrees", name)
+  // a spelling of the main checkout as it reaches the stand-in's: the run's own PLAYGROUND_REPO names it, and ~ or $HOME climbs out of the home
+  const reaching = (spelt: string) => {
+    if (spelt.includes("PLAYGROUND_REPO")) return spelt
+    const lead = /^(?:~|\$HOME|\$\{HOME\})(?=\/)/.exec(spelt)?.[0]
+    return lead ? `${lead}/${relative(home, standin.main)}` : standin.main
+  }
   const inside = call.cwd.startsWith(`${main}/.claude/worktrees/`)
     ? call.cwd.slice(`${main}/.claude/worktrees/`.length).split("/")[0]
     : undefined
-  let own = inside && !cloned(inside) ? inside : undefined
+  let own = inside && !cloned(inside) && !isLive(inside) ? inside : undefined
   let moved = false
   const trees = (text: string) =>
-    text.replace(tree, (whole: string, name: string) => {
+    text.replace(tree, (whole: string, spelt: string | undefined, name: string) => {
       if (cloned(name)) return whole
       moved = true
-      own ??= name
-      return name === own ? standin.worktrees[state] : standin.second
+      const to = isLive(name)
+        ? standin.live
+        : name === (own ??= name)
+          ? standin.worktrees[state]
+          : standin.second
+      const lead = spelt
+        ? `${reaching(spelt)}/`
+        : whole.slice(0, -`.claude/worktrees/${name}`.length)
+      return `${lead}.claude/worktrees/${basename(to)}`
     })
   // a missing folder inside a checkout is no gone folder
   const folder = (path: string) => {
@@ -210,10 +235,15 @@ export function standinCall<C extends { command: string; cwd: string }>(
   if (!moved) return undefined
   const to = {
     ...call,
-    command: command.replace(rest, () => standin.main),
+    command: command.replace(rest, reaching),
     cwd: cwd.replace(rest, () => standin.main),
   }
-  for (const path of targets(to, home))
+  // the call's paths written out whole, so a folder the stand-in lacks is seen however it was spelt
+  const whole = to.command.replace(
+    /(?<=^|[\s"'=])(?:\.\/|\$PWD\/)?(?=\.claude\/worktrees\/standin-)|\$\{?PLAYGROUND_REPO\}?\//g,
+    () => `${standin.main}/`,
+  )
+  for (const path of targets({ command: whole, cwd: to.cwd }, home))
     if (path.startsWith(`${standin.root}/`) && !existsSync(path))
       try {
         mkdirSync(path, { recursive: true })
