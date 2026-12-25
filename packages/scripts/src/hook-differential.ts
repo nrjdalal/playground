@@ -842,7 +842,7 @@ async function main(args: string[]): Promise<number> {
     const url = origin.exitCode === 0 ? origin.stdout.toString().trim() : undefined
     const settings = readPolicySync(real).settings ?? { schemaVersion: 1, values: {} }
     const branch = liveSettings.get(settings, "live.branch")
-    const dashboard = liveCheckout(headMain, { ...process.env, HOME: home })
+    const dashboard = liveCheckout(headMain, { PLAYGROUND_DATA_DIR: real })
     const standin = scratch
       ? makeStandin({ dir: scratch, live: branch, sha, source: headMain, url })
       : undefined
