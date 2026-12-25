@@ -137,7 +137,12 @@ const readOwnNames = (
   data: string,
   everyday: readonly string[],
 ): OwnNames | undefined => {
-  const namesIn = (roots: string[]) => roots.flatMap((folder) => [...skillsIn(folder).keys()])
+  const namesIn = (roots: string[]) =>
+    roots.flatMap((folder) => {
+      // throws for a folder that cannot be opened, so no name then counts as read
+      statSync(folder, { throwIfNoEntry: false })
+      return [...skillsIn(folder).keys()]
+    })
   const [core, ...rest] = skillRoots(checkout, data)
   const zerostarter = join(checkout, ZEROSTARTER)
   const held = namesIn(core![1].filter((folder) => folder !== zerostarter))

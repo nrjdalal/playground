@@ -145,7 +145,11 @@ export const MUST_WAKE: Entry[] = [
     id: "guards refuse",
     test: /Guards on the plain call/,
   },
-  { example: noSkillNameLine("/repo"), id: "no skill name", test: /No skill name can be read/ },
+  {
+    example: noSkillNameLine("/repo", "/data"),
+    id: "no skill name",
+    test: /No skill name can be read/,
+  },
 ]
 
 const tag = (e: Entry): string => tagged(`ops-${e.job ?? "tick"}.jsonl`, e.example)

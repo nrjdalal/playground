@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test"
 import { chmodSync } from "node:fs"
 import { mkdir, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 
 import { ownSkillNames, skillRoots, skillsIn } from "../../../packages/scripts/src/playground/orgs"
 import * as settings from "../../../packages/settings/src/rendered"
@@ -629,15 +629,18 @@ describe("our skills' names are terms too, read from each scope's skill folders"
 
   test("every skill git tracks sits under a folder the guard lists", () => {
     const data = join(config, "playground")
-    const roots = skillRoots(root, data).flatMap(([, folders]) => folders)
+    // what the guard reads, not only where it looks, so a skill in a folder it skips shows up here
+    const read = new Set(
+      skillRoots(root, data)
+        .flatMap(([, folders]) => folders)
+        .flatMap((folder) => [...skillsIn(folder).values()]),
+    )
     const tracked = Bun.spawnSync(["git", "-C", root, "ls-files", "*SKILL.md"])
       .stdout.toString()
       .split("\n")
       .filter((path) => path && !path.startsWith("tests/"))
     expect(tracked.length).toBeGreaterThan(0)
-    expect(
-      tracked.filter((path) => !roots.some((folder) => join(root, path).startsWith(`${folder}/`))),
-    ).toEqual([])
+    expect(tracked.filter((path) => !read.has(dirname(join(root, path))))).toEqual([])
     expect(ownSkillNames(root, data, [])?.core).toContain("code-review-loop")
     expect(ownSkillNames(root, data, ["Code-Review-Loop"])?.core).not.toContain("code-review-loop")
   })

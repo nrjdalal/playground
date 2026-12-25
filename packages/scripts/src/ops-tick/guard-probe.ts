@@ -36,7 +36,7 @@ const SESSIONS = [
 // an hour, less a margin for a tick that lands a moment early
 const AGAIN_MS = 55 * 60_000
 
-// Ops and the dispatcher are told a fault once a change of its key and again each hour while it lasts, and its state is kept in tick/<name>.json; no key ends it
+// Ops and the dispatcher are told a fault once a change of its key and again each hour while it lasts, and its state is kept in tick/<name>.json; no fault clears the state
 const tellBoth = async (ctx: Context, name: string, fault?: { key: string; text: string }) => {
   const statePath = join(ctx.ops, "tick", `${name}.json`)
   const told = (await Bun.file(statePath)
@@ -55,16 +55,17 @@ const tellBoth = async (ctx: Context, name: string, fault?: { key: string; text:
     await writeAtomic(statePath, JSON.stringify({ at: ctx.now.getTime(), key: fault.key }))
 }
 
-// The leak guard refuses a skill's name only where it can read the names, so core's folders giving none is a fault
+// The leak guard refuses a skill's name only where it can read the names, so core's folders giving none, or a skill folder that cannot be opened, is a fault
 const checkSkillNames = async (ctx: Context) => {
   // Loaded as the beat runs, since hooks-bundle imports this file and needs no skill reader
   const { ownSkillNames } = await import("../playground/orgs")
+  const data = dirname(ctx.ops)
   await tellBoth(
     ctx,
     "skill-names",
-    ownSkillNames(ctx.repo, dirname(ctx.ops), [])
+    ownSkillNames(ctx.repo, data, [])
       ? undefined
-      : { key: "none", text: noSkillNameLine(ctx.repo) },
+      : { key: "none", text: noSkillNameLine(ctx.repo, data) },
   )
 }
 

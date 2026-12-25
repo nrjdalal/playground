@@ -170,15 +170,19 @@ describe("publicDraftHit", () => {
     expect(checked.refusal).toContain("Ops")
   })
 
-  test("refuses a draft while a skill folder cannot be opened", async () => {
-    const checkout = join(scratch, "shut")
+  test.each([
+    ["shut-skills", "extensions/acme-ext/skills"],
+    ["shut-extension", "extensions/acme-ext"],
+  ])("refuses a draft while a skill folder cannot be opened (%s)", async (name, folder) => {
+    const checkout = join(scratch, name)
     await skill(checkout)
-    const shut = join(checkout, "extensions", "acme-ext", "skills")
-    mkdirSync(shut, { recursive: true })
+    mkdirSync(join(checkout, "extensions", "acme-ext", "skills"), { recursive: true })
+    const shut = join(checkout, folder)
     chmodSync(shut, 0o000)
     try {
       const checked = await publicDraftHit(OWN_WORDS, { PLAYGROUND_DATA_DIR: data }, checkout)
       expect(checked.refusal).toContain("no skill name can be read")
+      expect(checked.refusal).toContain(`${data}/extensions cannot be opened`)
     } finally {
       chmodSync(shut, 0o700)
     }

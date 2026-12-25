@@ -450,7 +450,9 @@ test("a checkout whose core folders hold no skill is told to ops and the dispatc
   mkdirSync(shut, { recursive: true })
   chmodSync(shut, 0o000)
   try {
-    expect(await beat(start + 80 * 60_000)).toHaveLength(2)
+    const told = await beat(start + 80 * 60_000)
+    expect(told).toHaveLength(2)
+    expect(told[0]!.text).toContain(`${join(at, "data")}/extensions cannot be opened`)
   } finally {
     chmodSync(shut, 0o700)
   }

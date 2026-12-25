@@ -1733,9 +1733,10 @@ export async function factoryTerms(
   )
   if (loaded.refusal !== undefined) return { refusal: loaded.refusal }
   terms = loaded.list
-  const skills = ownSkillNames(checkout, dataDirOf(environment), terms.everyday)
+  const data = dataDirOf(environment)
+  const skills = ownSkillNames(checkout, data, terms.everyday)
   if (!skills) {
-    const unnamed = `Tell Ops, who restores the checkout or moves the folders' names in packages/scripts/src/playground/orgs.ts, since no skill name can be read from the skill folders of ${checkout}.`
+    const unnamed = `Tell Ops that no skill name can be read: core's skill folders in ${checkout} hold no skill, or one there or in ${data}/extensions cannot be opened. Ops restores it, or fixes the folders in packages/scripts/src/playground/orgs.ts.`
     return {
       refusal: `no-playground-leak hook: no text can be checked for a skill's name. ${unnamed}`,
       unnamed,
