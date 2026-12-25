@@ -169,6 +169,23 @@ describe("standinCall", () => {
     expect(stillGone({ command: 'cd "/gone/my repo" && ls', cwd: main }, home)).toBe(true)
   })
 
+  test("a bare path ends where its word does, one that holds a variable, a glob or a backslash is none, and each folder option is read", () => {
+    const at = (command: string) => moved(command)?.command
+    for (const end of ["", " x", "'x", '"x', "`x", ";x", "|x", "&x", "(x", ")x", "<x", ">x"])
+      expect(at(`cd /gone/repo${end}`)).toBe(`cd ${clone}${end}`)
+    for (const mark of ["$", "*", "?", "{", "}", "[", "]", "\\"])
+      expect(at(`cd /gone/re${mark} && ls`)).toBeUndefined()
+    for (const mark of ["`", "$", "*", "?", "{", "}", "[", "]", "\\"])
+      expect(at(`cd "/gone/re${mark}po" && ls`)).toBeUndefined()
+    for (const spelt of ["$HOME", "${HOME}"])
+      expect(at(`cd ${spelt}/gone && ls`)).toBe(`cd ${clone} && ls`)
+    expect(stillGone({ command: "cd ~ && ls", cwd: main }, "/gone/home")).toBe(true)
+    for (const option of ["--cwd ", "--cwd=", "--git-dir ", "--work-tree="])
+      expect(at(`git ${option}/gone/repo log`)).toBe(`git ${option}${clone} log`)
+    expect(at("abcd /gone/repo && tar-C /gone/repo")).toBeUndefined()
+    expect(at('cd "/gone/my repo" && echo "x y"')).toBe(`cd "${clone}" && echo "x y"`)
+  })
+
   test("in a call that goes to the stand-in, and in no other, the main checkout is the stand-in's, a ~ or $HOME spelling climbing out of the home to it", () => {
     const up = relative(home, standin.main)
     expect(resolve(home, up)).toBe(standin.main)
