@@ -437,6 +437,7 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
   A path keeps how it was written: a relative path and `$PLAYGROUND_REPO` stay, but a relative path that names a factory worktree, read from the call's folder or the plain `cd` before it, is written whole as that worktree's stand-in, where the call goes to it or the worktree is there.
   `~` or `$HOME` reaches the stand-in in the temp folder by `..`, and a guard that compares any moved path as text reads the stand-in's.
   A guard that asks whether a worktree or folder is there gets yes in the stand-in for one that is gone, so check a change to how a guard treats a missing one another way.
+  A guard that finds the main checkout by itself is judged against the real one, so a new refusal there may not show.
   A standalone clone among the worktrees stays where it is, and so does a path through a variable other than `$PLAYGROUND_REPO` or `$PWD`.
   Each call judged from the stand-in is judged in up to three states of `HEAD` (its own branch, `canary`, detached), and a listed line names the states it differs in (`[from a stand-in: canary]`).
   The last two are judged only when the first ran a program that may read the branch: any but git's reads of config, remotes and folders (`readsBranch`).
