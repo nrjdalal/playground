@@ -40,7 +40,10 @@ describe("the Suite job pulls every image a test starts before the shard runs", 
     const names = suite.steps.map((step) => step.name)
     const pull = suite.steps.find((step) => step.name === "Pull the test images")
     expect(pull).toBeDefined()
-    expect(names.indexOf("Pull the test images")).toBeLessThan(names.indexOf("Test this shard"))
+    // a background step's place in the list says when it starts, and the wait-all step ends it
+    const waited = suite.steps.findIndex((step) => "wait-all" in step)
+    expect(names.indexOf("Pull the test images")).toBeLessThan(waited)
+    expect(waited).toBeLessThan(names.indexOf("Test this shard"))
     expect(pull!.run).toContain("pulled in")
     expect(pull!.run).toContain(
       'docker pull -q "$image" || { sleep 5; docker pull -q "$image"; } || { sleep 15; docker pull -q "$image"; }',
