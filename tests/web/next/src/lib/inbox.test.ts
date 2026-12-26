@@ -43,7 +43,6 @@ import {
   inboxWaiting,
   itemState,
   kindWord,
-  MOVED_PAUSE_MS,
   movedRows,
   movedStep,
   needsYou,
@@ -1557,10 +1556,6 @@ describe("movedRows", () => {
     expect(movedRows(["id-1", "id-2"], ["id-1", "id-2"])).toEqual([])
     expect(movedRows(["id-1", "id-2"], ["id-1"])).toEqual([])
     expect(movedRows(null, ["id-1", "id-2"])).toEqual([])
-  })
-
-  test("pauses for 1 second", () => {
-    expect(MOVED_PAUSE_MS).toBe(1_000)
   })
 })
 

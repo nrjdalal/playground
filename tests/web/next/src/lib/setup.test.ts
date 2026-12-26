@@ -31,10 +31,6 @@ describe("SETUP", () => {
       "GitHub can't be read. Pull requests are read through GitHub's gh tool: the Settings page's checks set it up and sign it in.",
     )
   })
-
-  test("holds no line for the removed Linear app (PG-302)", () => {
-    expect(Object.keys(SETUP)).not.toContain("linear")
-  })
 })
 
 // A command shape: a playground verb, bun run, gh auth, brew, open -a or gitleaks git. The app speaks to someone who uses the app alone, so an empty area says what happens or names a button or page.

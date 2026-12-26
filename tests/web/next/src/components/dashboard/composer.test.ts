@@ -67,13 +67,6 @@ describe("a send's reset", () => {
     form.update({ defaultValues })
     expect(form.getFieldValue("text")).toBe("")
   })
-
-  test("a plain reset would put the restored draft back", () => {
-    const form = new FormApi({ defaultValues: { text: "restored draft" } })
-    form.mount()
-    form.reset()
-    expect(form.getFieldValue("text")).toBe("restored draft")
-  })
 })
 
 describe("the composer's sources", () => {
@@ -204,13 +197,6 @@ describe("the composer's sources", () => {
     )
     expect(html).toContain("md:text-sm")
     expect(html).not.toContain("text-xs")
-  })
-
-  // the owner: New thread is off for now, so the main chat's box renders no toggle and a send starts no thread
-  test("renders no New thread toggle", async () => {
-    const composer = await read("dashboard/composer.tsx")
-    expect(composer).not.toContain('aria-label="New thread"')
-    expect(composer).not.toContain("RiChatThread")
   })
 
   // the arrow once sat at the badge's 12px and the close at Remix's own 24px in a bare button

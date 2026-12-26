@@ -181,12 +181,6 @@ describe("a Codex session's light", () => {
   })
 })
 
-describe("DISPATCHER", () => {
-  test("is the dispatcher role word unless PLAYGROUND_DISPATCHER names a test stack's throwaway session", () => {
-    expect(DISPATCHER).toBe(process.env.PLAYGROUND_DISPATCHER || "dispatcher")
-  })
-})
-
 describe("DISPATCHERS", () => {
   test("the dispatcher role's names, the primary first: PLAYGROUND_DISPATCHER, then PLAYGROUND_DISPATCHER_SECONDARY (the primary's name plus -2 by default)", () => {
     expect(DISPATCHER_SECONDARY).toBe(

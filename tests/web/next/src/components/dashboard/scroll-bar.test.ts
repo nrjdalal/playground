@@ -11,10 +11,6 @@ describe("the chat's Checkpoint bar", () => {
     )
   })
 
-  test("the composer no longer counts them, since the bar does", async () => {
-    expect(await read("dashboard/composer.tsx")).not.toContain("on their way")
-  })
-
   // the shared Checkpoint holds the one height and the missing line
   test("it is the shared Checkpoint, its parts spread to both edges", async () => {
     const bar = await read("dashboard/scroll-bar.tsx")

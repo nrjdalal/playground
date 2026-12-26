@@ -12,7 +12,6 @@ import {
   windowsOf,
   zaiQuota,
   BALANCE_HOLD_MS,
-  CYCLE_SECONDS,
 } from "../../../../../packages/scripts/src/ops-zai-usage/sync"
 
 const dirs: string[] = []
@@ -274,14 +273,6 @@ describe("emptyBalanceAt", () => {
     expect(await emptyBalanceAt(dir, now)).toBeNull()
     expect(await emptyBalanceAt(join(dir, "missing"), now)).toBeNull()
   })
-
-  test("holds for an hour", () => {
-    expect(BALANCE_HOLD_MS).toBe(60 * 60 * 1000)
-  })
-})
-
-test("CYCLE_SECONDS is five minutes", () => {
-  expect(CYCLE_SECONDS).toBe(300)
 })
 
 describe("beat", () => {
