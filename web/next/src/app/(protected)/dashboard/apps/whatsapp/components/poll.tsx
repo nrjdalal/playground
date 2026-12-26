@@ -28,7 +28,7 @@ export function Poll({
     setTicks(picked.includes(value) ? picked.filter((tick) => tick !== value) : [...picked, value])
   }
   return (
-    <span className="flex min-w-56 flex-col gap-1.5">
+    <span className="flex min-w-[min(14rem,100cqw-6rem)] flex-col gap-1.5">
       <span className="font-medium">{name}</span>
       <span className="text-muted-foreground text-xs">
         {several ? "Select one or more" : "Select one"}
