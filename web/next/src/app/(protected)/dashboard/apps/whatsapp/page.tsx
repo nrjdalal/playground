@@ -3,7 +3,7 @@ import { PageShell } from "@/components/shell/page-shell"
 
 export default function Page() {
   return (
-    <PageShell>
+    <PageShell className="@container/whatsapp flex h-full flex-col">
       <WhatsappView />
     </PageShell>
   )

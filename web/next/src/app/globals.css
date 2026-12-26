@@ -8,6 +8,8 @@
 @source "../../node_modules/streamdown/dist/*.js";
 
 @custom-variant dark (&:is(.dark *));
+/* a window with room for the WhatsApp app's drawn phone, which a real phone has not, on its side included */
+@custom-variant framed (@media (width >= 48rem) and (height >= 32rem));
 
 @theme inline {
   --color-background: var(--background);

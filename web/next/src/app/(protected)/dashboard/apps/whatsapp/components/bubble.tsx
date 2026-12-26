@@ -73,7 +73,7 @@ export function Bubble({
   return (
     <div
       className={cn(
-        "relative max-w-xs rounded-lg border px-2.5 py-1.5 text-sm break-words",
+        "relative max-w-[min(20rem,100%)] rounded-lg border px-2.5 py-1.5 text-sm break-words",
         mine ? "self-end bg-primary/10" : "self-start bg-background",
         bubble.reactions.length > 0 && "mb-3",
         onQuote && !mine && "mr-7",
