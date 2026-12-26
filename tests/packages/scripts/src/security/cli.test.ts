@@ -136,6 +136,15 @@ describe("find-generic-password without -a", () => {
     expect(run(b, [...find, "-w"]).code).toBe(44)
   })
 
+  test("a service folder it cannot list is an error, never a missing item", () => {
+    const b = box()
+    mkdirSync(b.store, { recursive: true })
+    writeFileSync(join(b.store, SERVICE), "not a folder")
+    const found = run(b, [...find, "-w"])
+    expect(found.code).toBe(1)
+    expect(found.stderr).toContain("ENOTDIR")
+  })
+
   test("an empty -a is refused", () => {
     const b = box()
     expect(run(b, ["-i"], addLine(VALUE)).code).toBe(0)
