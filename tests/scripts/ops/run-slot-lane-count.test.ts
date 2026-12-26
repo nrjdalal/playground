@@ -87,11 +87,29 @@ describe("slots.lanes sets how many CPU lanes a machine opens", () => {
     expect(await run.ran()).toBe(true)
   })
 
-  test("a run a lowered number leaves in the sixth lane still counts, and the fifth stays shut", async () => {
+  test("a run a lowered number leaves in the sixth lane still counts, so no run starts past the number, and the fifth stays shut", async () => {
     const m = laned({})
     hold(m, ["run-slot", "run-slot-2", "run-slot-6"], 2, "medium")
-    expect(says(m, "room")).toBe("5 3 2 0\n")
+    expect(says(m, "room")).toBe("4 3 0 0\n")
     expect(await m.canTake("run-slot-5", "worker-s")).toBe(false)
+    expect(await m.waits("worker-m", MEDIUM)).toBe(true)
+  })
+
+  test("two runs a lowered number leaves in the fifth and sixth lanes leave room for one medium run beside them", async () => {
+    const m = laned({})
+    hold(m, ["run-slot-5", "run-slot-6"], 2, "medium")
+    expect(await m.waits("worker-m", MEDIUM)).toBe(false)
+    m.hold("run-slot", 2, "medium")
+    expect(await m.waits("worker-n", MEDIUM)).toBe(true)
+  })
+
+  test("small runs past a lowered number shut every lane until fewer than the number are held", async () => {
+    const m = laned({})
+    hold(m, ["run-slot", "run-slot-2", "run-slot-5", "run-slot-6"])
+    expect(await m.waits("worker-s", SMALL)).toBe(true)
+    expect(says(m, "room")).toBe("4 4 0 0\n")
+    m.release("run-slot-6")
+    expect(await m.waits("worker-t", SMALL)).toBe(false)
   })
 
   test("a run that started in the fifth lane in the last minute holds a medium one, as one in the fourth does", async () => {

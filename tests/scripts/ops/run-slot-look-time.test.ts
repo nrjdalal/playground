@@ -38,6 +38,12 @@ describe("slots.lookSeconds sets the seconds between a run's looks near the fron
     await q.end()
   })
 
+  test("a number of 15 keeps the second in line at 15 s past the backlog line", async () => {
+    const q = await queue({ [HOST]: 15 }, 2)
+    expect(q.first).toEqual([15, 15])
+    await q.end()
+  })
+
   for (const [label, seconds] of [
     ["no store", undefined],
     ["a number for another machine alone", { "another-box": 5 }],

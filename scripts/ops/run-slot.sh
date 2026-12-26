@@ -2726,9 +2726,11 @@ under_seen() {
 under_write() { echo "$1" > "$OPS/.run-slot.under.$$" && mv -f "$OPS/.run-slot.under.$$" "$UNDER"; }
 # whether the load rules open slot $1 to this run now
 slot_open() {
-  local s=$1
-  # a lane past this machine's number (slots.lanes) stays shut before any load is read, so a look on a machine with four starts no process for it
+  local s=$1 n=0 l
+  # a lane past this machine's number (slots.lanes) stays shut before any load is read, so a look on a machine with four starts no process for it, and so does each lane while that many are held, a run left past a lowered number among them
   case "$s" in run-slot-[56]) [ "${s#run-slot-}" -le "$LANE_COUNT" ] || return 1 ;; esac
+  for l in $LANE_SLOTS; do [ ! -d "$OPS/$l" ] || n=$((n + 1)); done
+  [ "$n" -lt "$LANE_COUNT" ] || return 1
   # run-slot.single (builder, 9 Oct: heavy suites one at a time) closes slots 2 and 3 to new holders while it exists
   # ...except for the dashboard's own build and the merge train (12 Oct: single-slot mode left both waiting an hour behind testers' runs), which shut lanes leave run-slot-2 open to as well (retro 22: two 5/5 PRs sat about 55 min while the train raced the queue for run-slot alone)
   # #i162: in single-slot mode run-slot-2 still opens for a second suite; since 13 Oct (dispatcher, so work runs while the
@@ -2898,6 +2900,8 @@ capacity() {
   for s in $LANE_SLOTS; do
     { [ -d "$OPS/$s" ] || slot_open "$s"; } && n=$((n + 1))
   done
+  # a run left in a lane past the machine's number holds its units and adds no lane
+  [ "$n" -le "$LANE_COUNT" ] || n=$LANE_COUNT
   echo $((2 * n))
 }
 # the one gate: whether a run of rank $1, $2 units and size $3, for $4, fits the load units free now, beside $6 held within capacity $5 when given (with $7 of the lanes' units left out); the wait loop, first_waiter, room and can-take all read it, so a lane room counts as free is one the queue's next run can take (issue 1216)
@@ -2929,7 +2933,7 @@ look_time() {
   local n
   [ -z "${RUN_SLOT_POLL:-}" ] || return 0
   n=$(setting slots.lookSeconds 2>/dev/null)
-  case "$n" in [3-9] | 1[0-4]) LOOK=$n ;; null | 15) LOOK= ;; esac
+  case "$n" in [3-9] | 1[0-5]) LOOK=$n ;; null) LOOK= ;; esac
 }
 # sets this waiter's sleeps from its place at its last look: $1 is near for one of the first NEAR
 pace() {
@@ -3400,6 +3404,7 @@ if [ -n "$ROOM_ONLY" ]; then
     elif [ "$waiters" = 0 ]; then
       unit_fits 22 2 medium "" "$c" && free=$((c / 2 - held))
     fi
+    [ "$free" -ge 0 ] || free=0
   else
     # stdout stays the four numbers spawn.sh's slots gate parses, so the hold names itself on stderr (issue 3189)
     read -r _ _ ends why 2>/dev/null < "$OPS/run-slot.focus"
