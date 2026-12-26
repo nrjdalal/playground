@@ -1,6 +1,6 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test"
 
-import { SCRIPT, WAITING, machine, runSlot, shim, starts, waiter } from "./run-slot-fake"
+import { SCRIPT, WAITING, machine, polls, runSlot, shim, starts, waiter } from "./run-slot-fake"
 
 // five waiters' first looks under xtrace and the shims, about 700 process starts each at a queue of 10 (issue 1612, measured), open the window, and this row took 42.7 s in CI and 53.9 to 57.2 s at load5 9.7 to 13.8 here (issue 1671, measured), so it has about 3 times its time
 setDefaultTimeout(180_000)
@@ -15,11 +15,11 @@ describe("waiters cost close to nothing while they wait", () => {
     m.hold("run-slot-2", 3, "big")
     const { count, path } = shim(m)
     const waiters = Array.from({ length: 5 }, (_, i) =>
-      waiter(m, path, `worker-${i}`, ["touch"], { RUN_SLOT_POLL: "1" }),
+      waiter(m, path, `worker-${i}`, ["touch"], { RUN_SLOT_POLL: "0.2" }),
     )
     // a read subcommand, run outside the shims, so only the waiters' own starts count
     const slots = async () => {
-      await Bun.sleep(5_000)
+      await polls(waiters, 5)
       await runSlot(["bash", SCRIPT, "slots"], {
         cwd: m.root,
         env: m.env(),
@@ -30,6 +30,6 @@ describe("waiters cost close to nothing while they wait", () => {
     }
     // five waiters keep the first looks short, since ten took this row to 74 s in CI against a file's 60 s (issue 1671, measured); the bound is the old 20 a poll for ten, per waiter
     const rate = await starts(count, waiters, new RegExp(WAITING.source, "m"), 25, slots)
-    expect(rate / waiters.length).toBeLessThan(2)
+    expect(rate).toBeLessThan(2)
   })
 })
