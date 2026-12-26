@@ -18,6 +18,7 @@ const dockerUp = (): boolean =>
 type Out = {
   images: (number | null)[]
   leftAfterSignOut: number
+  longWithoutRow: number
   noCookie: Record<string, number>
   pieces: number
   read: boolean
@@ -82,7 +83,7 @@ describe.skipIf(!dockerUp())("a change to an account reads the session from the 
         HONO_RATE_LIMIT: "1000",
         HONO_TRUSTED_ORIGINS: WEB,
         HONO_WEB_URL: WEB,
-        NODE_ENV: "test",
+        NODE_ENV: "development",
         PLAYGROUND_HOSTED: "1",
         POSTGRES_URL: url,
         REPO_ROOT: ROOT,
@@ -102,24 +103,25 @@ describe.skipIf(!dockerUp())("a change to an account reads the session from the 
       Bun.spawnSync(["docker", "rm", "-fv", container], { stderr: "ignore", stdout: "ignore" })
   })
 
-  test("each call follows the session's row", () => {
+  test("each call", () => {
     const calls = Object.keys(out.withRow)
     expect(calls).toHaveLength(9)
     expect(out.withRow).toEqual(Object.fromEntries(calls.map((call) => [call, 200])))
     expect(out.withoutRow).toEqual(Object.fromEntries(calls.map((call) => [call, 401])))
   })
 
-  test("/get-session answers from its cookie", () => {
+  test("a read", () => {
     expect(out.read).toBe(true)
   })
 
-  test("a call with no cookie is answered", () => {
+  test("a call with no cookie", () => {
     expect(out.noCookie).toEqual({ "GET /list-sessions": 401, "POST /sign-in/social": 200 })
   })
 
-  test("a session's cookie in several pieces follows a change and a sign-out", () => {
+  test("a long cookie", () => {
     expect(out.pieces).toBeGreaterThan(2)
     expect(out.images).toEqual([null, 3000])
     expect(out.leftAfterSignOut).toBe(0)
+    expect(out.longWithoutRow).toBe(401)
   })
 })

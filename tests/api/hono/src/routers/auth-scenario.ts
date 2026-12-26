@@ -18,8 +18,10 @@ const ask = async (jar: Jar, call: string, body?: object) => {
     ...(method === "POST" && { body: JSON.stringify(body ?? {}) }),
     headers: {
       "content-type": "application/json",
-      origin,
-      ...(jar.size && { cookie: [...jar].map(([name, value]) => `${name}=${value}`).join("; ") }),
+      ...(jar.size && {
+        cookie: [...jar].map(([name, value]) => `${name}=${value}`).join("; "),
+        origin,
+      }),
     },
     method,
   })
@@ -81,12 +83,16 @@ for (const image of [null, long]) {
   images.push(user.image)
 }
 await ask(pictured.jar, "POST /sign-out")
+const gone = await signIn(long)
+await pg`delete from session where user_id = ${gone.id}`
+const longWithoutRow = (await ask(gone.jar, "POST /update-user", { name: "Made up" })).status
 
 const social = { callbackURL: origin, provider: "github" }
 console.log(
   JSON.stringify({
     images: images.map((image) => image?.length ?? null),
     leftAfterSignOut: cookies(),
+    longWithoutRow,
     noCookie: {
       "GET /list-sessions": (await ask(new Map(), "GET /list-sessions")).status,
       "POST /sign-in/social": (await ask(new Map(), "POST /sign-in/social", social)).status,
