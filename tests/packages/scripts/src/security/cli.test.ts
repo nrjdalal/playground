@@ -96,6 +96,63 @@ describe("find-generic-password", () => {
   })
 })
 
+describe("find-generic-password without -a", () => {
+  const find = ["find-generic-password", "-s", SERVICE]
+
+  test("answers with the service's only item", () => {
+    const b = box()
+    expect(run(b, ["-i"], addLine(VALUE)).code).toBe(0)
+    expect(run(b, [...find, "-w"])).toEqual({ code: 0, stderr: "", stdout: `${VALUE}\n` })
+    expect(run(b, find)).toEqual({ code: 0, stderr: "", stdout: "" })
+  })
+
+  test("exits 44 for a service with no folder, and for one whose folder is empty", () => {
+    const b = box()
+    expect(run(b, [...find, "-w"]).code).toBe(44)
+    expect(run(b, ["-i"], addLine(VALUE)).code).toBe(0)
+    expect(run(b, ["delete-generic-password", "-s", SERVICE, "-a", ACCOUNT]).code).toBe(0)
+    expect(run(b, [...find, "-w"]).code).toBe(44)
+  })
+
+  test("refuses two items, says how many and names no account or value", () => {
+    const b = box()
+    expect(run(b, ["-i"], addLine(VALUE)).code).toBe(0)
+    expect(run(b, ["-i"], addLine(OTHER, SERVICE, "other@example.test")).code).toBe(0)
+    const found = run(b, [...find, "-w"])
+    expect(found.code).toBe(2)
+    expect(found.stdout).toBe("")
+    expect(found.stderr).toContain("2 items")
+    for (const hidden of ["seat", "other@", "example", VALUE, OTHER])
+      expect(found.stderr).not.toContain(hidden)
+  })
+
+  test("leaves a write's temporary file out of the count", () => {
+    const b = box()
+    expect(run(b, ["-i"], addLine(VALUE)).code).toBe(0)
+    const [service] = readdirSync(b.store)
+    writeFileSync(join(b.store, service!, ".left-behind.123.tmp"), OTHER)
+    expect(run(b, [...find, "-w"]).stdout).toBe(`${VALUE}\n`)
+    expect(run(b, ["delete-generic-password", "-s", SERVICE, "-a", ACCOUNT]).code).toBe(0)
+    expect(run(b, [...find, "-w"]).code).toBe(44)
+  })
+
+  test("an empty -a is refused", () => {
+    const b = box()
+    expect(run(b, ["-i"], addLine(VALUE)).code).toBe(0)
+    const found = run(b, [...find, "-a", "", "-w"])
+    expect(found.code).toBe(2)
+    expect(found.stdout).toBe("")
+  })
+
+  test("delete and add still need -a, and the item stays as it was", () => {
+    const b = box()
+    expect(run(b, ["-i"], addLine(VALUE)).code).toBe(0)
+    expect(run(b, ["delete-generic-password", "-s", SERVICE]).code).toBe(2)
+    expect(run(b, ["add-generic-password", "-U", "-s", SERVICE, "-w", OTHER]).code).toBe(2)
+    expect(run(b, [...find, "-w"]).stdout).toBe(`${VALUE}\n`)
+  })
+})
+
 describe("add-generic-password", () => {
   test("-i saves the line's value from stdin as a mode-600 file in 700 folders under the data folder's secrets/keychain", () => {
     const b = box()
@@ -216,6 +273,15 @@ describe("the Claude Code-credentials item", () => {
     expect(found.code).toBe(0)
     expect(JSON.parse(found.stdout)).toEqual(JSON.parse(CREDENTIALS))
     expect(existsSync(join(b.data, "secrets"))).toBe(false)
+  })
+
+  test("-w reads it with no -a, as before", () => {
+    const b = box()
+    mkdirSync(join(b.home, ".claude"))
+    writeFileSync(join(b.home, ".claude", ".credentials.json"), CREDENTIALS, { mode: 0o600 })
+    const found = run(b, ["find-generic-password", "-s", "Claude Code-credentials", "-w"])
+    expect(found.code).toBe(0)
+    expect(JSON.parse(found.stdout)).toEqual(JSON.parse(CREDENTIALS))
   })
 
   test("with no ~/.claude/.credentials.json it exits 44", () => {
