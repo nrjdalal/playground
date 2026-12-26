@@ -841,6 +841,7 @@ async function inspect(raw: string, environment: Record<string, string | undefin
       }
       return
     }
+    // the command run-slot.sh runs is read here, then by examine, so what either reading refuses is refused
     const slot = slotWords(parsed)
     if (slot)
       return slot.length === 0

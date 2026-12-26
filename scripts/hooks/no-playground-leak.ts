@@ -51,6 +51,7 @@ import {
   readPath,
   resolveText,
   run,
+  slotWords,
   stdinOf,
   type Text,
   UNKNOWN,
@@ -469,6 +470,7 @@ type Call = {
   movedBefore: boolean
   policy: Policy
   remoteAdded?: true
+  slotted?: { cmd: Command; words: number }
   startCwd?: string
 }
 const calls = new AsyncLocalStorage<Call>()
@@ -608,7 +610,9 @@ const leak: Visit = async (cmd, parsed, env) => {
   const repoints = parsed.args.some((a) => REPOINTS.test(a.value))
   if ((state().policy.anyWrite || repoints) && changesState(cmd, parsed)) state().changed = true
   if (state().policy.anyWrite) {
-    state().movedBefore = state().moved
+    // examine reads the command a run-slot.sh call runs, a shorter one, after this visit's look at it, which is no command before it
+    const { moved, slotted } = state()
+    state().movedBefore = moved && !(slotted?.cmd === cmd && cmd.words.length < slotted.words)
     if (MOVERS.has(name) || first?.unknown) state().moved = true
   }
   const head = args[0]?.value ?? ""
@@ -633,7 +637,9 @@ const leak: Visit = async (cmd, parsed, env) => {
     first: args[at],
     name: program(args[at].value),
   }
+  const { moved } = state()
   const verdict = await leak(cmd, inner, env)
+  if (!moved && slotWords(parsed)?.length) state().slotted = { cmd, words: cmd.words.length }
   // A path word read as the program may be a folder or file the program the hook does not know takes, so the refusal says what it read.
   if (!verdict || args[at].value === inner.name) return verdict
   const read = `It read a word whose path ends in /${inner.name} as ${inner.name} run by ${name}, a program it does not know: a folder or file passes under a path that does not end in /${inner.name}, and ${inner.name} run by ${name} is read the same when written by its own name, ${inner.name}.`
