@@ -24,13 +24,18 @@ Done when the setting names this machine or is empty, or the label is on that PR
 Every PR meant for this ship is squash-merged into `canary`.
 The ship's version `vX.Y.Z` is the last tag's patch plus one (`v0.0.98` is followed by `v0.0.99`); the root `package.json` version is not moved and does not decide it.
 Freeze `canary` at that version, so `pr:merge` and merge-on-ready hold every PR on every install, then pin the head you ship.
-The freeze sets the ship marker on GitHub naming this machine ([pr-merge's Holds and rulings](../../../packages/scripts/src/pr-merge/README.md#holds-and-rulings)), and refuses while another machine's marker stands, naming it, or when GitHub refuses the write; a refusal is the ship's stop:
+The freeze sets the ship marker on GitHub naming this machine ([pr-merge's Holds and rulings](../../../packages/scripts/src/pr-merge/README.md#holds-and-rulings)), and refuses while another machine's marker stands, naming it, or when GitHub refuses the write; a refusal is the ship's stop.
+It then starts the ship's full check run on `canary`'s tip, `auto-check-build` and `auto-test`, and prints that commit and each run's link:
 
 ```bash
 gh pr list --base canary --state open   # anything that should ship still open?
 bun run ship:freeze vX.Y.Z
 CANARY=$(gh api repos/{owner}/{repo}/branches/canary --jq .commit.sha)
 ```
+
+When the commit it printed is not `$CANARY`, or it exits 1 because a run did not start or did not read, run it again: it starts only what has no full run going or green at that commit.
+Then watch each run in a background task of its own while you go on, `gh run watch <run id> --exit-status --compact --interval 300` (the **github** rule's 5 minutes), which exits non-zero once its run has ended red: take a red to step 3's lines at once.
+The ship PR's page never shows these two runs, since GitHub leaves a run started by hand out of a pull request's checks; the links and `ship:merge` do.
 
 A ship still short of step 4 as the freeze nears its lapse ([pr-merge's Holds and rulings](../../../packages/scripts/src/pr-merge/README.md#holds-and-rulings)) runs `bun run ship:freeze vX.Y.Z` again, which restarts it.
 A ship that stops before its tag ends the freeze with `bun run ship:freeze --end`, which clears this machine's marker too, so the held PRs merge again on every install, and clears its rehearsal's scratch folder (the rehearsal's **Clear**).
@@ -50,7 +55,7 @@ Its last line, `New-user gate at <sha>: PASS`, `New-user gate at <sha>: FAIL` or
 A run that exits 3 met a load still over the gate's refuse line after its wait and made no box, so its INCONCLUSIVE says nothing of the code: run the gate again at the same `$CANARY` once the load it names falls, and write that run's last line instead.
 A ship the owner approves past a FAIL or INCONCLUSIVE line takes the dispatcher's Inbox decision whose title or text names `vX.Y.Z` and whose approved row reads `Ship everything now, skip the new-user check this once` verbatim (`WAIVER_LABEL`), the label the dispatcher offers for it: write `New-user gate at <sha>: waived by Inbox <id>` in place of that line, the lines that did not pass still named below it, since `ship:merge` refuses a FAIL or INCONCLUSIVE line beside a waiver too and reads the decision through `playground ask get` ([pr-merge's README, ship:merge](../../../packages/scripts/src/pr-merge/README.md#shipmerge)).
 
-Done when `ship:freeze` printed `the ship marker on GitHub names <this machine> shipping vX.Y.Z`, `bun run ship:freeze status` prints the `"*"` line naming `vX.Y.Z` (step 3's `ship:merge` refuses a line Ops wrote by hand, so ask Ops to lift one), `CANARY` holds the SHA you mean to ship and the gate's last line for it, or its waiver line, is in hand. When `canary` moves before step 3, read it again.
+Done when `ship:freeze` printed `the ship marker on GitHub names <this machine> shipping vX.Y.Z` and a run link for each of the two checks at `$CANARY`, `bun run ship:freeze status` prints the `"*"` line naming `vX.Y.Z` (step 3's `ship:merge` refuses a line Ops wrote by hand, so ask Ops to lift one), `CANARY` holds the SHA you mean to ship and the gate's last line for it, or its waiver line, is in hand. When `canary` moves before step 3, read it again.
 
 ## Rehearse an invitee's update
 
@@ -147,8 +152,9 @@ MERGE=$(gh pr view <n> --json mergeCommit --jq .mergeCommit.oid)
 Fix each reason it names, then run it again, at most every 5 minutes while a check still runs (the **github** rule):
 
 - A refusal naming a head other than `$CANARY` means `canary` moved: go back to step 1.
-- No `Audit, Lint, and Build` or `test` check at the head, with the pin's `auto-check-build` and `auto-test` runs reading `action_required` (`gh run list --commit "$CANARY" --event pull_request`), means the bot opened the draft there, so its runs are held runs ([GITHUB-BULK-READS.md, Reading canary's own checks](../../../extensions/core/skills/playbook/GITHUB-BULK-READS.md#reading-canarys-own-checks)). Run `bun run ship:approve-held <n>`, which approves the ship PR's held runs at its head alone and prints each run it approved, or `none held`.
-- A red check: rerun its run once, `gh run rerun <run id> --failed`, or a cancelled run whole with `gh run rerun <run id>`, its id from `gh run list --commit "$CANARY" --event pull_request --json databaseId,workflowName,conclusion`. A check whose failing test turns green on that rerun still gets one issue to root-cause its red, or to delete the test with the reason, as a `BATCH-RED` does in [code-review-loop's step 2](../../../extensions/core/skills/code-review-loop/SKILL.md).
+- `<check> has no full run at <sha>` means `ship:freeze` started none at that commit: go back to step 1.
+- `<check> is not known` means GitHub's answer did not read, which never counts as green: run it again.
+- A red check: rerun its run once, `gh run rerun <run id> --failed`, or a cancelled run whole with `gh run rerun <run id>`, its id in the link the refusal names. A check whose failing test turns green on that rerun still gets one issue to root-cause its red, or to delete the test with the reason, as a `BATCH-RED` does in [code-review-loop's step 2](../../../extensions/core/skills/code-review-loop/SKILL.md).
 - A second red, or a FAIL or INCONCLUSIVE gate line, holds the ship (a load's INCONCLUSIVE takes step 1's rerun first): name the failing test (`gh run view <run id> --log-failed`; `gh api --allow-escape-sequences repos/<owner>/<repo>/actions/jobs/<job id>/logs` reads a job's whole log, where `--log-failed` cuts it) or step in the ship PR and up the chain, and end the freeze by step 1's line for a ship that stops.
 
 Then clear the rehearsal's scratch folder (the rehearsal's **Clear**).

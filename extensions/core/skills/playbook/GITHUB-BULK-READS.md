@@ -101,24 +101,21 @@ Done when the reset has passed and the retried call answers.
 
 ## Reading canary's own checks
 
-The suite and the build run only on `pull_request` (`auto-test.yml`, `auto-check-build.yml`), so every such run `gh run list --branch canary` lists belongs to a canary-into-main PR; `clock-ahead.yml`'s daily run is `canary`'s own.
-The bot opens that PR, so its `opened` runs are **held runs**: zero jobs, waiting for the approval `bun run ship:approve-held <n>` gives, `action_required` while that PR is open and reported as `failure` once it merges.
-A held run is no failure: an audit of canary's runs over 25 hours on 31 Oct and 1 Nov found 21 red runs, 20 of them held runs, and one real break (measured).
-`gh run list --limit 100` reached back only 3 of those 25 hours, so a window's list pages the REST read below.
+The suite and the build run on a pull request into `canary` (`auto-test.yml`, `auto-check-build.yml`) and once a ship on `canary` itself, where `ship:freeze` starts both by hand (`workflow_dispatch`) at the commit that ships; `clock-ahead.yml`'s daily run is `canary`'s own.
+GitHub leaves a run started by hand out of a pull request's checks (`gh pr checks`, `statusCheckRollup`), so read the commit's check runs.
+`gh run list --limit 100` once reached back only 3 of 25 hours (measured), so a window's list pages the REST read below.
 
-- **Canary now**: read the check runs on the open canary-into-main PR's head, which hold no held run.
-  From a publish step until canary's next push no such PR is open, and canary's head is the newest merged one's, so read that PR's head instead.
-  A head that has only held runs shows its push checks alone (`Audit canary` and `Auto create PR to merge canary into main`); its suite and build have no reading at that head until the next push to canary.
+- **Canary now**: read the check runs on canary's head.
+  A head no ship has started on shows its push checks alone (`Audit canary` and `Auto create PR to merge canary into main`); the newest reading of its suite and build is the newest ship's run, which the second command prints with its commit.
   Done when every check on the head has a conclusion.
 
   ```bash
-  sha=$(gh api "repos/<owner>/<repo>/pulls?head=<owner>:canary&base=main&state=open" --jq '.[0].head.sha // empty')
-  [ -n "$sha" ] || sha=$(gh api "repos/<owner>/<repo>/pulls?head=<owner>:canary&base=main&state=closed&per_page=100" --jq 'map(select(.merged_at)) | max_by(.merged_at) | .head.sha')
-  gh api --paginate "repos/<owner>/<repo>/commits/$sha/check-runs?per_page=100" --jq '.check_runs[] | [.app.slug, .name, .conclusion] | @tsv'
+  gh api --paginate "repos/<owner>/<repo>/commits/canary/check-runs?per_page=100" --jq '.check_runs[] | [.app.slug, .name, .conclusion] | @tsv'
+  gh api "repos/<owner>/<repo>/actions/workflows/auto-check-build.yml/runs?branch=canary&event=workflow_dispatch&per_page=1" --jq '.workflow_runs[] | [.head_sha, .status, .conclusion, .html_url] | @tsv'
   ```
 
 - **A past window**: keep each red run with at least one job, then read its failing step with `gh run view <id> --log-failed`; `gh api --allow-escape-sequences repos/<owner>/<repo>/actions/jobs/<job id>/logs` reads a job's whole log, where `--log-failed` cuts it.
-  Done when every red run in the window is kept or set aside as a held run.
+  Done when every red run in the window with a job is kept.
 
   ```bash
   gh api --paginate "repos/<owner>/<repo>/actions/runs?branch=canary&created=>=<YYYY-MM-DDTHH:MM:SSZ>&per_page=100" \

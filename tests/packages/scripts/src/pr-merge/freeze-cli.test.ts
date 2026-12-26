@@ -7,7 +7,8 @@ import "./scratch-config"
 
 const CLI = join(import.meta.dir, "../../../../../packages/scripts/src/pr-merge/freeze-cli.ts")
 
-// A gh of the test's own, first on PATH, so the CLI makes no real GitHub call: it logs each call's words, one call a line, and answers the ship marker's read with a 404.
+// A gh of the test's own, first on PATH, so the CLI makes no real GitHub call: it logs each call's words, one call a line, and answers the ship marker's read with a 404, canary's tip with TIP and every run list with one going run there.
+const TIP = "a11fb8850c8304a91ab714b2ff46ad89fe7411a7"
 const fakeGh = (): { bin: string; log: string } => {
   const bin = mkdtempSync(join(tmpdir(), "freeze-gh-"))
   const log = join(bin, "calls.log")
@@ -18,7 +19,11 @@ const fakeGh = (): { bin: string; log: string } => {
 import { appendFileSync } from "node:fs"
 const args = process.argv.slice(2)
 appendFileSync(${JSON.stringify(log)}, args.join(" ") + "\\n")
-if (args[0] === "api" && args[1] !== "-X") {
+if (args[1]?.endsWith("/branches/canary")) console.log(${JSON.stringify(TIP)})
+else if (args[1]?.includes("/runs?")) {
+  const file = args[1].match(/workflows\\/([a-z-]+\\.yml)/)[1]
+  console.log(JSON.stringify({ workflow_runs: [{ conclusion: null, event: "workflow_dispatch", head_branch: "canary", head_sha: ${JSON.stringify(TIP)}, html_url: "https://github.com/run/" + file, id: 1, path: ".github/workflows/" + file, status: "queued" }] }))
+} else if (args[0] === "api" && args[1] !== "-X") {
   console.error("gh: Not Found (HTTP 404)")
   process.exit(1)
 }
@@ -60,6 +65,11 @@ test('ship:freeze <version> writes the "*" line beside the PRs\' own, and --end 
     out: expect.stringContaining("removed"),
   })
   expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ held: { "acme/archive#9": "own" } })
+  // it names the commit the checks run on and each run's link, and starts none where a full run is going (#4648)
+  expect(frozen.out).toContain(`the checks run on canary at ${TIP}`)
+  expect(frozen.out).toContain("https://github.com/run/auto-check-build.yml")
+  expect(frozen.out).toContain("https://github.com/run/auto-test.yml")
+  expect(readFileSync(GH.log, "utf8")).not.toContain("/dispatches")
   // the freeze sets the ship marker on GitHub, through the gh first on PATH, before it writes its line (#2765)
   expect(readFileSync(GH.log, "utf8")).toContain(
     "api -X POST repos/acme/factory/actions/variables -f name=SHIP_MARKER",

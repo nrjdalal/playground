@@ -1002,7 +1002,7 @@ const clockAheadRed = async (ctx: Context) => {
     await writeAtomic(path, JSON.stringify({ run: newest.id }))
 }
 
-// What makes the open ship PR due by the release rule, or undefined while it is not: its required checks green, no merge lock held, and release.merges user-facing merges or release.hours since the first merge after the last ship.
+// What makes the open ship PR due by the release rule, or undefined while it is not: no required check at its head ended red (they run once ship:freeze starts them, so most heads have none), no merge lock held, and release.merges user-facing merges or release.hours since the first merge after the last ship.
 const dueBy = async (
   ctx: Context,
   slug: string,
@@ -1018,7 +1018,7 @@ const dueBy = async (
     ).check_runs ?? []
   const newest = (name: string) =>
     runs.filter((r) => r.name === name).sort((a, b) => b.id - a.id)[0]
-  if (!REQUIRED_CHECKS.every((name) => newest(name)?.conclusion === "success")) return
+  if (REQUIRED_CHECKS.some((name) => (newest(name)?.conclusion ?? "success") !== "success")) return
   const shipped = (
     (await ghJson(
       ctx,
