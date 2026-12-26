@@ -429,7 +429,7 @@ describe("playground ci-wait (PG-2113)", () => {
     })
 
     test("a factory.repo that cannot be read stops the wait, never picking a rule by itself", async () => {
-      expect(wait([], undefined, new Error("factory.repo is unset"))).rejects.toThrow(
+      await expect(wait([], undefined, new Error("factory.repo is unset"))).rejects.toThrow(
         "factory.repo is unset",
       )
     })
