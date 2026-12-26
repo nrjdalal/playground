@@ -113,7 +113,11 @@ const fakeGh = (replies: Reply[]) => {
   }
 }
 
-const wait = async (replies: Reply[], words = ["7", "--repo", REPO], own = REPO) => {
+const wait = async (
+  replies: Reply[],
+  words = ["7", "--repo", REPO],
+  own: string | Error = REPO,
+) => {
   const sleeps: number[] = []
   const lines: string[] = []
   const code = await runCiWait(words, {
@@ -121,7 +125,10 @@ const wait = async (replies: Reply[], words = ["7", "--repo", REPO], own = REPO)
     gh: fakeGh(replies),
     now: () => NOW,
     out: (line) => lines.push(line),
-    repo: async () => own,
+    repo: async () => {
+      if (own instanceof Error) throw own
+      return own
+    },
     sleep: async (seconds) => void sleeps.push(seconds),
   })
   return { code, lines, sleeps }
@@ -285,13 +292,17 @@ describe("playground ci-wait (PG-2113)", () => {
       })),
       path: `repos/${REPO}/actions/runs?head_sha=${A}&per_page=100`,
     })
-    // each poll reads the runs at the head twice
-    const twice = (reply: Reply) => [reply, reply]
-    const there = (replies: Reply[]) => wait(replies, undefined, "acme/other")
-    const green = flowRuns(...FOUR.map((name): [string] => [name]))
+    // one look at the head: its checks, then its runs
+    const look = (flow: Reply, ...checks: Parameters<typeof runs>[1][]) => [
+      runs(A, ...checks),
+      flow,
+    ]
+    const there = (...replies: Reply[]) => wait(replies, undefined, "acme/other")
+    const all: [string][] = FOUR.map((name) => [name])
+    const green = flowRuns(...all)
 
     test("each workflow's run answers for it, whatever its jobs are named", async () => {
-      const { code, lines, sleeps } = await there([pr(A), ...twice(green)])
+      const { code, lines, sleeps } = await there(pr(A), ...look(green))
       expect(code).toBe(0)
       expect(sleeps).toEqual([])
       expect(lines.slice(1)).toEqual(FOUR.map((name) => `success ${name}`))
@@ -304,18 +315,16 @@ describe("playground ci-wait (PG-2113)", () => {
         ["auto-test"],
         ["cli-check"],
       )
-      const missing = flowRuns(["auto-check-build"], ["auto-e2e"], ["cli-check"])
-      const { code, sleeps } = await there([
+      const { code, sleeps } = await there(
         pr(A),
-        missing,
+        ...look(flowRuns(["auto-check-build"], ["auto-e2e"], ["cli-check"])),
         listed(...FOUR),
         atBase(...FOUR),
-        missing,
         pr(A),
-        going,
+        ...look(going),
         pr(A),
-        ...twice(green),
-      ])
+        ...look(green),
+      )
       expect(code).toBe(0)
       expect(sleeps).toEqual([POLL_SECONDS, POLL_SECONDS])
     })
@@ -327,34 +336,101 @@ describe("playground ci-wait (PG-2113)", () => {
         ["auto-test", { conclusion }],
         ["cli-check"],
       )
-      expect((await there([pr(A), ...twice(red)])).code).toBe(1)
+      expect((await there(pr(A), ...look(red))).code).toBe(1)
     })
+
+    // a repo can run its tests in a workflow with a name of its own, whose red the four workflows' green must not hide
+    test.each(["tests", "CI"])(
+      "a check named test in a workflow named %s still counts beside the four",
+      async (flow) => {
+        const beside = (over: FlowRun) => flowRuns(...all, [flow, { id: 9, ...over }])
+        const failed = await there(
+          pr(A),
+          ...look(beside({ conclusion: "failure" }), ["test", "completed", "failure", 50, 9]),
+        )
+        expect(failed.code).toBe(1)
+        expect(failed.lines.at(-1)).toBe("failure test")
+        const running = await there(
+          pr(A),
+          ...look(beside({ conclusion: null, status: "in_progress" }), [
+            "test",
+            "in_progress",
+            null,
+            50,
+            9,
+          ]),
+          pr(A),
+          ...look(beside({}), ["test", "completed", "success", 50, 9]),
+        )
+        expect(running.code).toBe(0)
+        expect(running.sleeps).toEqual([POLL_SECONDS])
+      },
+    )
 
     test("a skipped run never stands in for the one still going beside it", async () => {
       const beside = flowRuns(
-        ...FOUR.map((name): [string] => [name]),
+        ...all,
         ["auto-test", { conclusion: "skipped", id: 99, started: "2026-11-14T07:30:00Z" }],
         ["auto-test", { conclusion: null, id: 98, status: "in_progress" }],
       )
-      const { code, sleeps } = await there([pr(A), beside, pr(A), ...twice(green)])
+      const { code, sleeps } = await there(pr(A), ...look(beside), pr(A), ...look(green))
       expect(code).toBe(0)
       expect(sleeps).toEqual([POLL_SECONDS])
     })
 
+    test("a workflow whose every run was skipped is waited on, saying so at each poll", async () => {
+      const only = flowRuns(
+        ["auto-check-build"],
+        ["auto-e2e"],
+        ["auto-test", { conclusion: "skipped" }],
+        ["cli-check"],
+      )
+      const { code, lines, sleeps } = await there(
+        pr(A),
+        ...look(only),
+        listed(...FOUR),
+        atBase(...FOUR),
+        pr(A),
+        ...look(green),
+      )
+      expect(code).toBe(0)
+      expect(sleeps).toEqual([POLL_SECONDS])
+      expect(lines).toContain("still waiting on auto-test: each of its runs at aaaaaaa was skipped")
+    })
+
     test("a workflow the repo does not have is named and skipped", async () => {
       const two = flowRuns(["auto-check-build"], ["auto-test"])
-      const { code, lines } = await there([pr(A), two, listed(...BOTH), atBase(...BOTH), two])
+      const { code, lines } = await there(pr(A), ...look(two), listed(...BOTH), atBase(...BOTH))
       expect(code).toBe(0)
       expect(lines).toContain(`not waiting on auto-e2e: ${REPO} has no auto-e2e workflow`)
       expect(lines).toContain(`not waiting on cli-check: ${REPO} has no cli-check workflow`)
     })
 
     test("a repo with none of the workflows exits 1, naming each, though another workflow passed there", async () => {
-      const own = flowRuns(["their-ci"])
-      const { code, lines } = await there([pr(A), own, listed("their-ci")])
+      const { code, lines } = await there(
+        pr(A),
+        ...look(flowRuns(["their-ci"]), ["test", "completed", "success", 50, 1]),
+        listed("their-ci"),
+      )
       expect(code).toBe(1)
       expect(lines.slice(1)).toEqual(
         FOUR.map((name) => `not waiting on ${name}: ${REPO} has no ${name} workflow`),
+      )
+    })
+
+    test("a base that names its required checks is waited on by those checks alone", async () => {
+      const { code, lines } = await there(
+        pr(A),
+        rules("their-check"),
+        runs(A, ["their-check", "completed", "success", 3]),
+      )
+      expect(code).toBe(0)
+      expect(lines.slice(1)).toEqual(["success their-check"])
+    })
+
+    test("a factory.repo that cannot be read stops the wait, never picking a rule by itself", async () => {
+      expect(wait([], undefined, new Error("factory.repo is unset"))).rejects.toThrow(
+        "factory.repo is unset",
       )
     })
 

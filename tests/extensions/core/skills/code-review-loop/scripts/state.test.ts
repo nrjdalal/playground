@@ -2693,15 +2693,14 @@ test("12j merge: a red only beside the other files, green when it runs again alo
   expect(out.code).toBe(0)
 })
 
-test("12m merge: a red run with no report runs every touched test again, once, and says so (#2468)", async () => {
+test("12m merge: a red run whose report names no red file runs every touched test again, once, and says so (#2468)", async () => {
   const [repo, head] = mergeRepo(
     { "src/t1.ts": "1\n", "src/t2.ts": "2\n", [t(1)]: "g\n", [t(2)]: "g\n" },
     { "b.txt": "b, from canary\n" },
   )
   const canary = git(repo, "rev-parse", "--short=7", "canary")
-  const out = await runMerge(repo, head, onCanary(t(1)), undefined, () => undefined)
+  const out = await runMerge(repo, head, onCanary(t(1)), undefined, () => junit([t(1), t(2)], []))
   expect(out.lines).toEqual([
-    `NO-RUN on ${canary}: a run failed and wrote no report, as one that never started does, so none of its files is clean, and a red named below for one is unproven: ${t(1)} ${t(2)}`,
     `CANARY-RED on ${canary}: ${t(1)} ${t(2)}`,
     `NO-REPORT on ${canary}: a red run's report named no red file on the merge, so all 2 touched tests ran again; on the merge's second run; each such run counts every file it ran as red`,
   ])
@@ -3272,7 +3271,7 @@ test("12q merge: a test file the report leaves out that runs green alone and wri
   expect(out.calls.map((c) => c.slice(1))).toContainEqual([t(5)])
 })
 
-test("12r merge: a test file the report leaves out that is red alone, as one that throws as it loads is, stays red, and its lone run, which writes no report, prints no NO-REPORT", async () => {
+test("12r merge: a test file the report leaves out that is red alone, as one that throws as it loads is, stays red", async () => {
   const [repo, head] = mergeRepo(eight, { "b.txt": "b, from canary\n" })
   const canary = git(repo, "rev-parse", "--short=7", "canary")
   const out = await runMerge(
@@ -3282,7 +3281,7 @@ test("12r merge: a test file the report leaves out that is red alone, as one tha
     undefined,
     (files, red) =>
       files.length === 1
-        ? undefined
+        ? junit(files, red)
         : junit(
             files.filter((f) => f !== t(5)),
             red,
@@ -3965,6 +3964,43 @@ test("13zn with --parallel the report still names each file, so a red, a file th
   ])
 })
 
+const notRun = (canary: string, ...files: string[]): string =>
+  `NO-RUN on ${canary}: a run failed and wrote no report, as one that never started does, so its files read neither red nor clean: ${files.join(" ")}`
+
+// a lone run that run-slot refuses, after a chunk whose report left its file out, once read as red, then as BATCH-RED with exit 0
+test("13zr merge never reads a refused lone run as a red, at any stage (#4560)", async () => {
+  const [repo, head] = mergeRepo(eight, { "b.txt": "b, from canary\n" })
+  const canary = git(repo, "rev-parse", "--short=7", "canary")
+  const lone = await runMerge(
+    repo,
+    head,
+    () => [],
+    undefined,
+    (files) =>
+      files.length === 1
+        ? undefined
+        : junit(
+            files.filter((f) => f !== t(5)),
+            [],
+          ),
+    () => 1,
+  )
+  expect(lone.lines).toEqual([notRun(canary, t(5))])
+  expect(lone.code).toBe(1)
+  // red with its report on the merge, then every later run refused
+  let runs = 0
+  const later = await runMerge(
+    repo,
+    head,
+    (_c, files) => files.filter((f) => f === t(3)),
+    undefined,
+    (files, red) => (runs++ ? undefined : junit(files, red)),
+    () => 1,
+  )
+  expect(later.lines).toEqual([notRun(canary, t(3))])
+  expect(later.code).toBe(1)
+})
+
 // run-slot refused every run of a check, which then read CLEAN, though no test ran
 test.each([
   ["bun test", {}],
@@ -3975,10 +4011,7 @@ test.each([
     const files = ["tests/src/b.test.ts", "tests/src/c.test.ts"]
     for (const some of [files, files.slice(0, 1)]) {
       const out = realMerge(Object.fromEntries(some.map((f) => [f, GREEN])), base, "refuse")
-      expect(out.lines.join("\n")).not.toContain("CLEAN")
-      expect(out.lines[0]).toBe(
-        `NO-RUN on ${out.canary}: a run failed and wrote no report, as one that never started does, so none of its files is clean, and a red named below for one is unproven: ${some.join(" ")}`,
-      )
+      expect(out.lines).toEqual([notRun(out.canary, ...some)])
       expect(out.code).toBe(1)
     }
   },
@@ -4003,7 +4036,7 @@ jobs:
 test("13zo merge runs bun test with the NODE_ENV and SKIP_ENV_VALIDATION of the repo's own workflow step, and no other name of it (#4560)", () => {
   const reads = bunCase(
     "reads",
-    'const { NODE_ENV, POSTGRES_URL, SKIP_ENV_VALIDATION } = process.env\n  expect([NODE_ENV, POSTGRES_URL, SKIP_ENV_VALIDATION]).toEqual(["production", undefined, "true"])',
+    'const { NODE_ENV, POSTGRES_URL, SKIP_ENV_VALIDATION } = process.env\n  expect([NODE_ENV, SKIP_ENV_VALIDATION]).toEqual(["production", "true"])\n  expect(POSTGRES_URL).not.toBe("postgres://localhost:5432/live")',
   )
   const out = realMerge(
     { "tests/src/env.test.ts": reads },
@@ -4029,6 +4062,12 @@ test("13zp ownParallel and ciEnv read what the clone holds and invent nothing (#
   }
   expect(env(FLOW)).toEqual(["NODE_ENV=production", "SKIP_ENV_VALIDATION=true"])
   expect(env(FLOW.replace("NODE_ENV: production", "NODE_ENV: ${{ vars.MODE }}"))).toEqual([
+    "SKIP_ENV_VALIDATION=true",
+  ])
+  const above =
+    "jobs:\n  test:\n    env:\n      SKIP_ENV_VALIDATION: true\n    steps:\n      - run: bun test\n"
+  expect(env(`env:\n  NODE_ENV: production\n${above}`)).toEqual([
+    "NODE_ENV=production",
     "SKIP_ENV_VALIDATION=true",
   ])
   for (const flow of [FLOW.replace("bun test --parallel ./tests", "bun run lint"), "jobs: [", ""])

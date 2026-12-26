@@ -159,7 +159,7 @@ A workflow counts only when it is active and its file is on the PR's base branch
 When the PR conflicts with its base, it exits 1 at once with `#<n> conflicts with <base>: no CI runs until <base> is merged in`, since GitHub starts no CI on such a PR; while GitHub has not yet worked out whether an open PR merges, it waits, and a merged or closed PR, whose answer stays unknown, has its checks read as they stand.
 When GitHub does not know the PR or repo, or refuses your login, it exits 2 at once.
 `--repo <owner/name>` points it at another repo; it reads the factory's own by default.
-On another repo with no such list it waits on workflow runs in place of checks, since a job's name can change with its shards: the newest run of `auto-check-build`, `auto-e2e`, `auto-test` and `cli-check`, each that the repo has.
+On another repo with no such list it waits on workflow runs in place of checks, since a job's name can change with its shards: the newest run that was not skipped of `auto-check-build`, `auto-e2e`, `auto-test` and `cli-check`, each that the repo has, beside each check named `Audit, Lint, and Build` or `test` that stands at the head; there, only a repo with none of the four exits 1 for having no workflow.
 Run it as a background task, and read the head's checks once more yourself before you call it green.
 
 ## Find a worktree's stack: `playground hosts`
