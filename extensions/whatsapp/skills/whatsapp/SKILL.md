@@ -18,7 +18,8 @@ What goes over WhatsApp follows the policy line ops-wa adds to each message it h
 Run each `wa send` and `wa react` as a background task (Bash `run_in_background`), to the owner and to the guest alike, and go on with your work: ops-wa types a text for up to a minute a part, and a send in the foreground keeps the owner's next message from you for that time.
 Write each text to a new file, since the command may read it after you have gone on.
 Two sends whose order matters go in one task, joined by `&&`; in two tasks, start the second only after the first has ended.
-When a task ends, read its output and judge each send in it by its step's Done when, since a failed one has not arrived, or not whole.
+When a task ends, read its output and judge each send in it by that send's Done when: one that failed, or that has no line there, has not arrived, or not whole.
+After `ops-wa did not answer`, or a restart that cut the task off, the text may still arrive, so post it to the Inbox in place of a second send.
 
 1. Answer every owner message ops-wa hands you, even a one-word one: write the reply to a file and run `playground wa send <absolute path>`.
    When the reply will take a while, some thinking or a look at the factory first, react `playground wa react 👀 --id <the id on ops-wa's line>` (seen, a reply is coming) before you start; a quick reply goes alone.
