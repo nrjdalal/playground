@@ -48,6 +48,12 @@ describe("the checks on a pull request", () => {
     expect(calls.map((job) => job.with)).toEqual([{ "clock-only": true }])
   })
 
+  test("a run with no base branch checks the types and builds every package", async () => {
+    expect(await text("auto-check-build.yml")).toMatch(
+      /if \[ -n "\$BASE_REF" \]; then\n.*--filter=.*\n\s+else\n\s+bunx turbo run check-types build\n\s+fi\n/,
+    )
+  })
+
   test("Audit, Lint, and Build waits for the lint job and the suite", async () => {
     const { jobs } = Bun.YAML.parse(await text("auto-check-build.yml")) as Workflow
     const gate = Object.values(jobs).find((job) => job.name === "Audit, Lint, and Build")

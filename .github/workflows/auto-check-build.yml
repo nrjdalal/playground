@@ -77,7 +77,11 @@ jobs:
           # before the type check, which rewrites a drifted page and so hides it from the build's own strict read
           bun packages/scripts/src/docs.ts --strict
           # turbo's tasks for the packages this PR changes, their dependents and @packages/scripts (turbo.json's @packages/scripts#check-types says why), or every package's on the ship's run, which has no base, each from its cache when its inputs are unchanged
-          bunx turbo run check-types build ${BASE_REF:+"--filter=...[origin/$BASE_REF]" --filter=@packages/scripts}
+          if [ -n "$BASE_REF" ]; then
+            bunx turbo run check-types build --filter='...[origin/${{ github.base_ref }}]' --filter=@packages/scripts
+          else
+            bunx turbo run check-types build
+          fi
           # the root checks import packages/* and @api/hono through dist, and web/next's tests the generated data-table metrics, which a PR changing none of them leaves unmade on a clean checkout
           bunx turbo run build --filter='./packages/*' --filter=@api/hono
           bun packages/scripts/src/data-table-metrics.ts
