@@ -203,7 +203,32 @@ export const ghDown = (
   }
 }
 
+// What ahead() has read and run() has not yet handed on, by the call's words.
+const early = new Map<string, Ended>()
+type Ended = { code: number; late: boolean; stderr: string; stdout: string }
+
 export const io = {
+  // Starts gh calls that need nothing from each other together; the run() of the same words then answers from here once, so the reads keep their order, their errors and their count.
+  ahead: async (...calls: string[][]): Promise<void> => {
+    if (ghDown()) return
+    await Promise.all(
+      calls.map(async (args) => {
+        const run = Bun.spawn(args, { env: process.env, stderr: "pipe", stdout: "pipe" })
+        let late = false
+        const timer = setTimeout(() => {
+          late = true
+          run.kill()
+        }, ghCap(args))
+        const [stdout, stderr, code] = await Promise.all([
+          new Response(run.stdout).text(),
+          new Response(run.stderr).text(),
+          run.exited,
+        ])
+        clearTimeout(timer)
+        early.set(args.join("\0"), { code, late, stderr, stdout })
+      }),
+    )
+  },
   // gh's cap on one call, GH_TIMEOUT_MS in packages/scripts/src/gh-read.ts, which a test holds equal, since on a locked keyring gh waits forever.
   ghMs: 10_000,
   // The cap on a paginated gh read, one request a page.
@@ -212,21 +237,17 @@ export const io = {
     const gh = args[0] === "gh" || (args[0] === "env" && args.includes("gh"))
     const down = gh ? ghDown() : null
     if (down) throw new Called(args, "", `gh unreachable: ${down}`)
-    const timeout = args.includes("--paginate") ? io.ghPagedMs : io.ghMs
-    const out = Bun.spawnSync(args, {
-      env: process.env,
-      stderr: "pipe",
-      stdout: "pipe",
-      ...(gh ? { timeout } : {}),
-    })
-    const stdout = out.stdout.toString()
-    if (out.exitedDueToTimeout) {
+    const timeout = ghCap(args)
+    const words = args.join("\0")
+    const read = early.get(words)
+    early.delete(words)
+    const { code, late, stderr, stdout } = read ?? now(args, gh ? { timeout } : {})
+    if (late) {
       const beat = ghDown()
       const why = beat?.includes("keyring") ? beat : `gh timed out after ${timeout / 1000} s`
       throw new Called(args, stdout, `gh unreachable: ${why}`)
     }
-    const stderr = out.stderr.toString()
-    if (out.exitCode !== 0) throw new Called(args, stdout, stderr)
+    if (code !== 0) throw new Called(args, stdout, stderr)
     return stdout
   },
   sleep: (s: number): Promise<void> => Bun.sleep(s * 1000),
@@ -732,20 +753,40 @@ export const restScanPr = (view: Json, comments: Json[]): Json => ({
   title: view.title,
 })
 
+const ghCap = (args: string[]): number => (args.includes("--paginate") ? io.ghPagedMs : io.ghMs)
+
+const now = (args: string[], cap: { timeout?: number }): Ended => {
+  const out = Bun.spawnSync(args, { env: process.env, stderr: "pipe", stdout: "pipe", ...cap })
+  return {
+    code: out.exitCode ?? 1,
+    late: out.exitedDueToTimeout ?? false,
+    stderr: out.stderr.toString(),
+    stdout: out.stdout.toString(),
+  }
+}
+
 const spent = (error: Called): boolean => (error.stderr || "").toLowerCase().includes("rate limit")
 
+const graphqlArgs = (query: string, variables: Record<string, string | number>): string[] => [
+  ...["gh", "api", "graphql", "-f", `query=${query}`],
+  ...Object.entries(variables).flatMap(([k, v]) => [
+    typeof v === "number" ? "-F" : "-f",
+    `${k}=${v}`,
+  ]),
+]
+
 export const graphql = (query: string, variables: Record<string, string | number>): Json =>
-  (() => {
-    const args = ["gh", "api", "graphql", "-f", `query=${query}`]
-    for (const [k, v] of Object.entries(variables))
-      args.push(typeof v === "number" ? "-F" : "-f", `${k}=${v}`)
-    return JSON.parse(io.run(...args)).data.repository as Json
-  })()
+  JSON.parse(io.run(...graphqlArgs(query, variables))).data.repository as Json
+
+const restArgs = (path: string): string[] => ["gh", "api", "--paginate", "--slurp", path]
 
 export const rest = (path: string): Json[] =>
-  (JSON.parse(io.run("gh", "api", "--paginate", "--slurp", path)) as Json[][]).flat()
+  (JSON.parse(io.run(...restArgs(path))) as Json[][]).flat()
 
-export const login = (): string => io.run("gh", "api", "user", "--jq", ".login").trim()
+const LOGIN = ["gh", "api", "user", "--jq", ".login"]
+const MAIN_LOGIN = ["env", "-u", "GH_CONFIG_DIR", ...LOGIN]
+
+export const login = (): string => io.run(...LOGIN).trim()
 
 // packages/settings/src/reviewers.ts's countsOn, copied since a skill's script imports nothing outside its folder.
 export const countsOn = (listed: string[], me: string, repo: string): boolean => {
@@ -757,20 +798,27 @@ export const countsOn = (listed: string[], me: string, repo: string): boolean =>
 
 // The logins whose verdicts and threads count on a repo: the gh account's own, and where that account owns the repo or github.reviewerRepos lists it, the github.reviewers logins and the default config's login, which a reviewer session's GH_CONFIG_DIR hides. A read that fails leaves the gh account's alone.
 const mains = new WeakMap<typeof io.run, string>()
+const setting = (key: string): string[] =>
+  JSON.parse(io.run("playground", "settings", "get", key)).value
 export const trustedLogins = (repo: string, me: string): string[] => {
-  const setting = (key: string): string[] =>
-    JSON.parse(io.run("playground", "settings", "get", key)).value
   try {
     const reviewers = setting("github.reviewers")
     if (!reviewers.length) return [me]
-    const main =
-      mains.get(io.run) ??
-      io.run("env", "-u", "GH_CONFIG_DIR", "gh", "api", "user", "--jq", ".login").trim()
+    const main = mains.get(io.run) ?? io.run(...MAIN_LOGIN).trim()
     mains.set(io.run, main)
     if (!countsOn(setting("github.reviewerRepos"), main, repo)) return [me]
     return [...new Set([me, main, ...reviewers])]
   } catch {
     return [me]
+  }
+}
+
+// The main login's read, for ahead(): only where trustedLogins will ask for it, so no request is added.
+const mainAhead = (): string[][] => {
+  try {
+    return setting("github.reviewers").length ? [MAIN_LOGIN] : []
+  } catch {
+    return []
   }
 }
 
@@ -846,9 +894,12 @@ const exitWith = (message: string): never => {
 export const cmdPr = async (repo: string, n: string): Promise<void> => {
   const [owner, name] = splitRepo(repo)
   const readAt = isoSeconds(io.time())
+  const asked = { name, n: number(n), owner }
+  const filesPath = `repos/${repo}/pulls/${n}/files?per_page=100`
+  await io.ahead(graphqlArgs(PR_QUERY, asked), LOGIN, restArgs(filesPath), ...mainAhead())
   let pr: Json
   try {
-    pr = graphql(PR_QUERY, { name, n: number(n), owner }).pullRequest as Json
+    pr = graphql(PR_QUERY, asked).pullRequest as Json
   } catch (e) {
     if (!(e instanceof Called) || !spent(e)) throw e
     console.log("GraphQL spent: read over REST; thread resolution unknown")
@@ -912,7 +963,7 @@ export const cmdPr = async (repo: string, n: string): Promise<void> => {
   }
   let files: PrFile[] | null = null
   try {
-    files = rest(`repos/${repo}/pulls/${n}/files?per_page=100`) as PrFile[]
+    files = rest(filesPath) as PrFile[]
   } catch {
     console.log(
       "GUARD cannot tell: the PR's files did not read; check by eye whether it changes a hook source or a refused-forms fixture",
@@ -953,7 +1004,12 @@ export const bodyDigest = (body: string | null | undefined): string =>
     .slice(0, 12)
 
 // Exit 1 naming each change since pr's read line (the body, or a comment, thread reply or review posted or edited after it), else FRESH: chained before the verdict's post.
-export const cmdFresh = (repo: string, n: string, readAt: string, digest: string): void => {
+export const cmdFresh = async (
+  repo: string,
+  n: string,
+  readAt: string,
+  digest: string,
+): Promise<void> => {
   splitRepo(repo)
   number(n)
   if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(readAt) || Number.isNaN(Date.parse(readAt)))
@@ -961,20 +1017,24 @@ export const cmdFresh = (repo: string, n: string, readAt: string, digest: string
   if (!/^[0-9a-f]{12}$/.test(digest))
     exitWith(`not a body digest (state.ts pr's read line): ${digest}`)
   const base = `repos/${repo}`
-  const view = JSON.parse(io.run("gh", "api", `${base}/pulls/${n}`)) as Json
+  const posted = [
+    ["comment", `${base}/issues/${n}/comments?since=${readAt}&per_page=100`],
+    ["review comment", `${base}/pulls/${n}/comments?since=${readAt}&per_page=100`],
+  ] as const
+  const reviews = `${base}/pulls/${n}/reviews?per_page=100`
+  const pull = ["gh", "api", `${base}/pulls/${n}`]
+  await io.ahead(pull, ...posted.map(([, path]) => restArgs(path)), restArgs(reviews))
+  const view = JSON.parse(io.run(...pull)) as Json
   const changed: string[] = []
   const now = bodyDigest(view.body)
   if (now !== digest) changed.push(`CHANGED body: ${digest} at the read, ${now} now`)
   const after = (c: Json): boolean => Date.parse(c.updated_at) > Date.parse(readAt)
-  for (const [kind, path] of [
-    ["comment", `${base}/issues/${n}/comments`],
-    ["review comment", `${base}/pulls/${n}/comments`],
-  ] as const)
-    for (const c of rest(`${path}?since=${readAt}&per_page=100`).filter(after))
+  for (const [kind, path] of posted)
+    for (const c of rest(path).filter(after))
       changed.push(
         `CHANGED ${kind} ${c.html_url} by ${(c.user || {}).login} at ${c.updated_at}: ${firstLine(c.body)}`,
       )
-  for (const r of rest(`${base}/pulls/${n}/reviews?per_page=100`))
+  for (const r of rest(reviews))
     if (r.submitted_at && Date.parse(r.submitted_at) > Date.parse(readAt) && (r.body || "").trim())
       changed.push(
         `CHANGED review ${r.html_url} by ${(r.user || {}).login} at ${r.submitted_at}: ${firstLine(r.body)}`,
