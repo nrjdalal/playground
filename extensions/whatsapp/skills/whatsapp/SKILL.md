@@ -15,6 +15,11 @@ The owner sets both numbers in Settings, Extensions, on the WhatsApp card (**Dev
 
 What goes over WhatsApp follows the policy line ops-wa adds to each message it hands you, from `wa.replyPolicy` (`wa.guestPolicy` for the guest), a setting the owner keeps on this machine ([ADR 0030](../../../../.agents/adr/0030-the-second-whatsapp-number-is-a-guest-and-the-policy-lines-are-settings.md)); its default is factory status, and a secret, a token or customer personal data never goes, whatever the line says.
 
+Run each `wa send` and `wa react` as a background task (Bash `run_in_background`), to the owner and to the guest alike, and go on with your work: ops-wa types a text for up to a minute a part, and a send in the foreground keeps the owner's next message from you for that time.
+Write each text to a new file, since the command may read it after you have gone on.
+Two sends whose order matters go in one task, joined by `&&`; in two tasks, start the second only after the first has ended.
+When a task ends, read its output and judge each send in it by its step's Done when, since a failed one has not arrived, or not whole.
+
 1. Answer every owner message ops-wa hands you, even a one-word one: write the reply to a file and run `playground wa send <absolute path>`.
    When the reply will take a while, some thinking or a look at the factory first, react `playground wa react 👀 --id <the id on ops-wa's line>` (seen, a reply is coming) before you start; a quick reply goes alone.
    A message that needs no reply, a yes or a thanks, gets `playground wa react ✅ --id <the id on ops-wa's line>` in place of one, which replaces a 👀 (got it); with no `--id` a reaction lands on the owner's latest message, which may be a later one ([ADR 0038](../../../../.agents/adr/0038-the-dispatcher-sets-the-eyes-reaction.md)).
