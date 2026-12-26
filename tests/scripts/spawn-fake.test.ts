@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { mkdirSync, mkdtempSync } from "node:fs"
+import { mkdirSync, mkdtempSync, renameSync } from "node:fs"
 import { join } from "node:path"
 
 import { storeWith } from "./hooks/render-set"
@@ -51,6 +51,28 @@ describe("the settings answers the fake bun keeps between starts", () => {
     expect(list()).toBe(0)
     mkdirSync(join(data, "extensions"), { recursive: true })
     expect(list()).toBe(2)
+  })
+
+  test("a store moved away while a start runs is refused at that start's next ask", () => {
+    const { data, run, say, start } = world()
+    say("first")
+    const running = start()
+    const read = () => run(running, "setting.ts", "--text", "live.branch").stdout.toString().trim()
+    expect(read()).toBe("first")
+    renameSync(join(data, "extensions"), join(data, "moved"))
+    expect(read()).not.toBe("first")
+  })
+
+  test("a store written right after a start's mark is read, every time", () => {
+    const { ask, say, start } = world()
+    const read = Array.from({ length: 20 }, (_, i) => {
+      say("old")
+      ask(start())
+      const running = start()
+      say(`new-${i}`)
+      return ask(running)
+    })
+    expect(read).toEqual(Array.from({ length: 20 }, (_, i) => `new-${i}`))
   })
 
   test("a caller outside a start keeps nothing", () => {

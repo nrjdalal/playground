@@ -52,13 +52,13 @@ describe("waiters cost close to nothing while they wait", () => {
     const before = waiters.map((w) => looks(w))
     // the ask: a later ticket of a live process, one that never fits, so no verdict or next line moves
     m.ticket(6, "worker-late", "0 23 3 big", 0)
-    // each waiter's one look lands within a poll, whenever the box gets to it, and three more polls add no second look
+    // each waiter's one look lands within a poll, whenever the box gets to it, and three more polls over at least 6 s add no second look, by a count of polls or by the clock
     await within(
       () => waiters.every((w, i) => looks(w) - before[i]! >= 1),
       "each waiter to look once the ask landed",
       m,
     )
-    await polls(waiters, 3)
+    await Promise.all([polls(waiters, 3), Bun.sleep(6_000)])
     const woke = waiters.map((w, i) => looks(w) - before[i]!)
     expect(woke.every((n) => n === 1)).toBe(true)
     expect(waiters.every((w) => !existsSync(w.marker))).toBe(true)

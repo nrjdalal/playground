@@ -141,7 +141,7 @@ fake(
 [ -n "$FAKE_LOCAL_MODELS" ] && { echo "$FAKE_LOCAL_MODELS"; exit 0; }
 echo '{"object":"list","data":[{"id":"local","max_model_len":131072}]}'`,
 )
-// A start asks the readers of settings and guard lists about ten times and each ask starts bun, so an answer that exits 0 with nothing on stderr is kept for the file's next case whose store and login are the same: SETTINGS_KEY hashes them as the case starts, and a store written since SETTINGS_MARK is read afresh.
+// A start asks the readers of settings and guard lists about ten times and each ask starts bun, so an answer that exits 0 with nothing on stderr is kept for the file's next case whose store and login are the same: SETTINGS_KEY hashes them as the case starts, and a store written, made or moved away since SETTINGS_MARK, which holds whether it was there, is read afresh.
 const answers = join(scratch, "settings")
 mkdirSync(answers)
 export const keptAnswers = (data: string, login = "") => {
@@ -155,7 +155,9 @@ export const keptAnswers = (data: string, login = "") => {
     JSON.stringify([login, statSync(store, { throwIfNoEntry: false })?.mode, held.sort()]),
   ).toString(36)
   const SETTINGS_MARK = join(mkdtempSync(join(answers, "mark-")), "at")
-  writeFileSync(SETTINGS_MARK, "")
+  writeFileSync(SETTINGS_MARK, existsSync(store) ? "1" : "0")
+  // a write in the mark's own clock tick is no newer than it, so the case starts once that tick has passed
+  Bun.sleepSync(5)
   return { SETTINGS_KEY, SETTINGS_MARK }
 }
 // A leads worktree's install, bun install <args>: the args as one line to bun-install.log, failing as a frozen lockfile does under FAKE_INSTALL_FAIL. The roster write, bun <checkout>/scripts/roster.ts <args>: the script's path to roster.script, the args one a line to roster.args and as one line to roster.log, then under FAKE_ROSTER_REAL this checkout's roster.ts on the case's own roster. A read, roster.ts who, and the data folder's and a setting's reads (bun --no-env-file) run the real bun, but the skill resolver, orgs.ts, the settings reader, setting.ts, and playground's cli.ts run from this checkout, since a case's copy of spawn.sh sits in a scratch checkout without them.
@@ -163,12 +165,14 @@ fake(
   "bun",
   `ask() {
   # a folder a word, since some asks name more keys than one file name holds
-  local IFS=/ code
+  local IFS=/ code there=0
+  local reader=("${process.execPath}" --no-env-file "${join(root, "packages", "scripts", "src", "playground")}/$1" "\${@:2}")
   local kept="${answers}/$SETTINGS_KEY/$*" store="\${PLAYGROUND_DATA_DIR:-$HOME/.playground}/extensions"
-  [ -n "$SETTINGS_KEY" ] && [ -z "$(find "$store" -newer "$SETTINGS_MARK" -print -quit 2>/dev/null)" ] || exec "${process.execPath}" --no-env-file "${join(root, "packages", "scripts", "src", "playground")}/$1" "\${@:2}"
+  [ -d "$store" ] && there=1
+  [ -n "$SETTINGS_KEY" ] && [ "$there" = "$(<"$SETTINGS_MARK")" ] && [ -z "$(find "$store" -newer "$SETTINGS_MARK" -print -quit 2>/dev/null)" ] || exec "\${reader[@]}"
   [ -f "$kept/said" ] && exec cat "$kept/said"
   mkdir -p "$kept"
-  "${process.execPath}" --no-env-file "${join(root, "packages", "scripts", "src", "playground")}/$1" "\${@:2}" > "$kept/$$" 2> "$kept/$$.err"
+  "\${reader[@]}" > "$kept/$$" 2> "$kept/$$.err"
   code=$?
   cat "$kept/$$"
   cat "$kept/$$.err" >&2

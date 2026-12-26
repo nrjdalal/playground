@@ -751,10 +751,16 @@ export const polled = (trace: string) =>
   /^\+0 sleep \S+$[\s\S]*?^\+0 (?!sleep )[\s\S]*?^\+0 sleep \S+$/m.test(trace)
 // the times a trace shows its waiter going to sleep, one a poll
 const sleeps = (trace: string) => (trace.match(/^\+0 sleep \S+$/gm) ?? []).length
-// resolves once each waiter has polled `n` more times
+// resolves once each waiter has polled `n` more times, and names each one's count when one stops short, as a waiter that died does
 export const polls = async (waiters: Waiter[], n: number) => {
   const at = waiters.map((w) => w.err.length)
-  while (!waiters.every((w, i) => sleeps(w.err.slice(at[i])) >= n)) await Bun.sleep(20)
+  const more = () => waiters.map((w, i) => sleeps(w.err.slice(at[i])))
+  const end = Date.now() + 150_000
+  while (!more().every((count) => count >= n)) {
+    if (Date.now() > end)
+      throw new Error(`${n} more polls of each waiter within 150s; polled: ${more().join(", ")}`)
+    await Bun.sleep(20)
+  }
 }
 // the processes a waiter started each poll, over a window in which each waiter polled `window` times or more, counted in polls so a short RUN_SLOT_POLL reads the same as a long one, once each has printed its first wait line and then a round has passed that began with no look under way, in which each waiter ran a whole poll and none began a look, since a waiter whose first look ran before the others had joined looks once more at them; a fixed round of a poll and a second, 16 s at a 15 s poll, ended at load5 about 20 before a loaded Mac woke the waiters, so their look at the oldest's first run-slot.next landed in the window (issue 1612, measured)
 export const starts = async (

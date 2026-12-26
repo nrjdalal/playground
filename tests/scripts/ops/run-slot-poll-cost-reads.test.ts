@@ -14,8 +14,9 @@ describe("waiters cost close to nothing while they wait", () => {
     m.hold("run-slot", 3, "big")
     m.hold("run-slot-2", 3, "big")
     const { count, path } = shim(m)
+    // the poll stays 1 s here, so one row watches 25 real seconds of the wake code all the queue rows share, which wakes on seconds too (PEER_DUE and DUE in run-slot.sh)
     const waiters = Array.from({ length: 5 }, (_, i) =>
-      waiter(m, path, `worker-${i}`, ["touch"], { RUN_SLOT_POLL: "0.2" }),
+      waiter(m, path, `worker-${i}`, ["touch"], { RUN_SLOT_POLL: "1" }),
     )
     // a read subcommand, run outside the shims, so only the waiters' own starts count
     const slots = async () => {
