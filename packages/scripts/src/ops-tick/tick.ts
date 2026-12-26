@@ -273,7 +273,7 @@ const priorityLapse = async (ctx: Context) => {
   for (const line of await lapse(join(ctx.ops, ".."), ctx.now)) await ctx.send("ops", line)
 }
 
-const RUN_SLOTS = ["run-slot", "run-slot-2", "run-slot-3", "run-slot-4"]
+const RUN_SLOTS = ["run-slot", "run-slot-2", "run-slot-3", "run-slot-4", "run-slot-5", "run-slot-6"]
 const HOLD_AFTER_MS = 30 * 60_000
 
 const pidLive = (pid: number): boolean => {
@@ -285,7 +285,7 @@ const pidLive = (pid: number): boolean => {
   }
 }
 
-// A run-slot hold past 30 minutes while a waiter queues is told to ops once per hold: the four queue lanes' holder lines (`<who> <pid> <iso> <units> <size>`) give the holder and its start, runs.log's ask line for that who and pid the command (a hold can-take, a reread or the merge train's own mkdir made names none), a dead pid no alert, the queue's live waiter tickets counted by each ticket's pid as run-slot.sh's own queue read prunes the dead ones, and tick/run-slot-hold-told.json holds one `<slot>:<pid>` key per told hold, pruned to the live holds on every pass, a no-waiter one included.
+// A run-slot hold past 30 minutes while a waiter queues is told to ops once per hold: the queue lanes' holder lines (`<who> <pid> <iso> <units> <size>`) give the holder and its start, runs.log's ask line for that who and pid the command (a hold can-take, a reread or the merge train's own mkdir made names none), a dead pid no alert, the queue's live waiter tickets counted by each ticket's pid as run-slot.sh's own queue read prunes the dead ones, and tick/run-slot-hold-told.json holds one `<slot>:<pid>` key per told hold, pruned to the live holds on every pass, a no-waiter one included.
 export const runSlotHold = async (ctx: Context) => {
   const toldPath = join(ctx.ops, "tick", "run-slot-hold-told.json")
   const told = ((await readJson(toldPath).catch(() => null)) ?? {}) as Record<string, string>
