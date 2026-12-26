@@ -27,7 +27,9 @@ describe("the ship's merge step is ship:merge, which reads its gates at the head
   })
 
   test("step 1 watches the full run ship:freeze starts, and a check with no run at the head goes back there (#4648)", async () => {
-    expect(await step1()).toContain("`gh run watch <run id> --exit-status --compact --interval 60`")
+    expect(await step1()).toContain(
+      "`gh run watch <run id> --exit-status --compact --interval 300`",
+    )
     expect(await step3()).toMatch(/has no full run at <sha>`.*go back to step 1/)
   })
 

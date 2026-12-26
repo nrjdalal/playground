@@ -34,7 +34,7 @@ CANARY=$(gh api repos/{owner}/{repo}/branches/canary --jq .commit.sha)
 ```
 
 When the commit it printed is not `$CANARY`, or it exits 1 because a run did not start or did not read, run it again: it starts only what has no full run going or green at that commit.
-Then watch each run in a background task of its own while you go on, `gh run watch <run id> --exit-status --compact --interval 60`, which exits non-zero as its run goes red: take a red to step 3's lines at once.
+Then watch each run in a background task of its own while you go on, `gh run watch <run id> --exit-status --compact --interval 300` (the **github** rule's 5 minutes), which exits non-zero once its run has ended red: take a red to step 3's lines at once.
 The ship PR's page never shows these two runs, since GitHub leaves a run started by hand out of a pull request's checks; the links and `ship:merge` do.
 
 A ship still short of step 4 as the freeze nears its lapse ([pr-merge's Holds and rulings](../../../packages/scripts/src/pr-merge/README.md#holds-and-rulings)) runs `bun run ship:freeze vX.Y.Z` again, which restarts it.
