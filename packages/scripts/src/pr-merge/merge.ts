@@ -392,6 +392,7 @@ export async function factsOf(
     statusCheckRollup: Check[] | null
     title?: string
   }
+  const merging = mergeOf(git, n, view.headRefOid, view.headRefName)
   const [
     { added, files, removed, renamed },
     comments,
@@ -405,8 +406,9 @@ export async function factsOf(
     gh(run, ["api", `repos/${repo}/compare/${view.headRefOid}...${BASE}`, "--jq", ".ahead_by"]),
     holdOf(run, repo, n),
     reviewedOf(run, repo, n),
-    mergeOf(git, n, view.headRefOid, view.headRefName),
-  ])
+    merging,
+    // a failed read waits for the fetches to end, so none writes FETCH_HEAD under the next PR's
+  ]).finally(() => merging.catch(() => null))
   const owner = repo.split("/")[0] ?? ""
   const parents = await Promise.all(
     parentsOf(view.body ?? "").map(async (parent) => ({
