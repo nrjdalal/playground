@@ -1720,6 +1720,10 @@ async function push(
   for (const spec of refspecs) {
     texts.push(withPlace(spec, "a ref it pushes"))
     if (spec.unknown || spec.reads?.length || spec.value.includes(UNKNOWN)) continue
+    if (!deleting && /^\+?(?:[-^]|:(?:$|[\s\S]*:))/.test(spec.value)) {
+      const fix = `Push each branch by its full name (refs/heads/<name>), to a remote or URL written out in the call. ${NOT_RUN}`
+      return refuse("git push", target, "the hook cannot read a name it pushes", fix)
+    }
     const [source, destination] = spec.value.replace(/^\+/, "").split(":")
     // `git push origin HEAD` names the remote branch after the current one.
     if (destination === undefined && (source === "HEAD" || source === "@"))
