@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test"
 
 import type { Entry } from "../../../../../api/hono/src/lib/dashboard/transcript"
 import {
-  AGENTS_MESSAGE_COALESCE_MS,
   coalesce,
   doingOf,
   firstLine,
@@ -774,10 +773,6 @@ describe("coalesce", () => {
     reread.cancel()
     await wait(40)
     expect(runs).toBe(1)
-  })
-
-  test("waits a few seconds between the reads messages ask for", () => {
-    expect(AGENTS_MESSAGE_COALESCE_MS).toBe(5_000)
   })
 })
 

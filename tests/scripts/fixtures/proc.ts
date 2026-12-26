@@ -141,6 +141,8 @@ if [ -n "$PLAYGROUND_PROC" ]; then
     break
   done
 fi
+# the second between two reads of recorded text moves nothing, so it returns at once; a poll of 1 s waits as it is
+[ "$1" = 1 ] && [ -d "$PLAYGROUND_PROC" ] && [ "$RUN_SLOT_POLL" != 1 ] && exit 0
 exec /bin/sleep "$@"
 `
 

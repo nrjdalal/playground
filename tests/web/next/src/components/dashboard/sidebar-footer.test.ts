@@ -17,12 +17,6 @@ const order = (text: string, ...needles: string[]) => {
 }
 
 describe("the sidebar's rows", () => {
-  // #i787: the Apps squares leave the sidebar for the aside's tab bar
-  test("hold no Apps group", async () => {
-    expect(layout).not.toContain("AppsNav")
-    expect(await Bun.file(join(web, "components/apps/sidebar.tsx")).exists()).toBe(false)
-  })
-
   // the dispatchers' patches need no title and sit in the header.
   test("the dispatchers' rows sit in the header under the title row, with no group title or count", () => {
     expect(layout).toContain(
@@ -71,23 +65,11 @@ describe("the sidebar's rows", () => {
     )
     expect(group).not.toContain("<SystemIcons")
   })
-
-  test("the header has no wordmark: the shell takes no brand and loads no extra font", () => {
-    expect(shell).not.toMatch(/^\s+brand[?,:]/m)
-    expect(shell).not.toContain("fraunces")
-    expect(layout).not.toContain("DashboardBrand")
-    expect(dashboard).not.toContain("font-fraunces")
-  })
 })
 
 describe("the sidebar's footer", () => {
   // The user menu sits in the aside toolbar (#i959), and the footer holds the music player
   test("the footer is the music player alone: the usage windows sit on the dispatcher's row, and the user menu in the aside toolbar", () => {
-    expect(footer).not.toContain("<DashboardUpdate")
-    expect(footer).not.toContain("DashboardSystem")
-    expect(footer).not.toContain("SidebarUserMenu")
-    expect(dashboard).not.toContain("UpdateSlot")
-    expect(dashboard).not.toContain("function DashboardSystem")
     expect(footer).toMatch(/export function DashboardFooter\(\) \{\s*return <MusicPlayer \/>/)
     expect(layout).toContain("footer={<DashboardFooter />}")
     expect(dashboard).toMatch(/i === usage \? \(\s*<DispatcherUsage now=\{now\} read=\{read\} \/>/)

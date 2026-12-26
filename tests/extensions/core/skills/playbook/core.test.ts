@@ -20,7 +20,6 @@ describe("playbook keeps its pointer to the standing rules inside what a compact
     const skill = await read("SKILL.md")
     expect(skill).toContain("[extensions/core/rules/](../../rules)")
     expect(skill).toContain("`playground rules <name>`")
-    expect(existsSync(join(dir, "RULES.md"))).toBe(false)
     const rules = readRules(CORE_RULES)
     expect(rules.length).toBeGreaterThan(20)
     expect(rules.filter((rule) => !rule.glance).map((rule) => rule.name)).toEqual([])

@@ -749,7 +749,14 @@ export const settled = (trace: string) => {
 // whether a whole poll ran in this part of a trace: a sleep, the wake after it, and the next sleep
 export const polled = (trace: string) =>
   /^\+0 sleep \S+$[\s\S]*?^\+0 (?!sleep )[\s\S]*?^\+0 sleep \S+$/m.test(trace)
-// the processes the waiters started together each second over `window` seconds, once each has printed its first wait line and then a round has passed that began with no look under way, in which each waiter ran a whole poll and none began a look, since a waiter whose first look ran before the others had joined looks once more at them; a fixed round of a poll and a second, 16 s at a 15 s poll, ended at load5 about 20 before a loaded Mac woke the waiters, so their look at the oldest's first run-slot.next landed in the window (issue 1612, measured)
+// the times a trace shows its waiter going to sleep, one a poll
+const sleeps = (trace: string) => (trace.match(/^\+0 sleep \S+$/gm) ?? []).length
+// resolves once each waiter has polled `n` more times
+export const polls = async (waiters: Waiter[], n: number) => {
+  const at = waiters.map((w) => w.err.length)
+  while (!waiters.every((w, i) => sleeps(w.err.slice(at[i])) >= n)) await Bun.sleep(20)
+}
+// the processes a waiter started each poll, over a window in which each waiter polled `window` times or more, counted in polls so a short RUN_SLOT_POLL reads the same as a long one, once each has printed its first wait line and then a round has passed that began with no look under way, in which each waiter ran a whole poll and none began a look, since a waiter whose first look ran before the others had joined looks once more at them; a fixed round of a poll and a second, 16 s at a 15 s poll, ended at load5 about 20 before a loaded Mac woke the waiters, so their look at the oldest's first run-slot.next landed in the window (issue 1612, measured)
 export const starts = async (
   count: string,
   waiters: Waiter[],
@@ -766,13 +773,13 @@ export const starts = async (
   }
   const from = waiters.map((w) => w.err.length)
   const before = readFileSync(count, "utf8").split("\n").length
-  await Promise.all([Bun.sleep(window * 1000), during()])
+  await Promise.all([polls(waiters, window), during()])
   const lines = readFileSync(count, "utf8").split("\n")
   const execs = lines.length - before
   const forks = waiters.reduce((n, w, i) => n + subshells(w.err.slice(from[i])), 0)
-  const rate = (execs + forks) / window
-  // what the window counted, so a rate of 5 or more names its starts: each command by name, the forks, and each waiter's looks (a queue waiter's) and clone verdicts (a clone waiter's)
-  if (rate >= 5) {
+  const rate = (execs + forks) / waiters.reduce((n, w, i) => n + sleeps(w.err.slice(from[i])), 0)
+  // what the window counted, so a rate of 2 or more names its starts: each command by name, the forks, and each waiter's looks (a queue waiter's) and clone verdicts (a clone waiter's)
+  if (rate >= 2) {
     const named: Record<string, number> = {}
     for (const name of lines.slice(before - 1).filter(Boolean)) named[name] = (named[name] ?? 0) + 1
     const each = (marks: RegExp) =>

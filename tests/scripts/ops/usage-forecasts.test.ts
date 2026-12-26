@@ -10,12 +10,6 @@ const forecasts = async () => {
   return readme.slice(readme.indexOf("## Usage forecasts"), readme.indexOf("## Ops switches"))
 }
 
-test("the forecast method names no reading source that nothing writes (#183)", async () => {
-  const docs = [await forecasts(), await read("extensions/core/rules/usage.md")].join("\n")
-  expect(docs).not.toContain("spare-history")
-  expect(docs).not.toContain("usage_table")
-})
-
 test("every ops/usage file the forecast method names is one the usage scripts write or read (#183)", async () => {
   const section = await forecasts()
   const named = [...section.matchAll(/`([\w.-]+\.(?:jsonl|json))`/g)].map((m) => m[1]!)

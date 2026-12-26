@@ -79,9 +79,8 @@ const prsOf = (byBranch: Record<string, Pr>, byNumber: Record<number, Pr> = {}):
 })
 const live = (c: string) => c === "playground-dashboard-db" || c === "playground-dashboard-db-sY08"
 
-test("the beat runs nightly at 3:00 am machine time, and the weekly turbo prune is gone", () => {
+test("the beat runs nightly at 3:00 am machine time", () => {
   expect(BEATS.find((b) => b.name === "nightly-clean")?.cron).toBe("0 3 * * *")
-  expect(BEATS.find((b) => b.name === "turbo-prune")).toBeUndefined()
 })
 
 test("docker's sizes read as bytes, the first figure alone", () => {

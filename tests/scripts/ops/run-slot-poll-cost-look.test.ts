@@ -2,7 +2,7 @@ import { describe, expect, setDefaultTimeout, test } from "bun:test"
 import { existsSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
-import { COMMANDS, WAITING, machine, shim, stop, subshells, waiter } from "./run-slot-fake"
+import { COMMANDS, WAITING, machine, polls, shim, stop, subshells, waiter } from "./run-slot-fake"
 
 // each look of the two waits out its own quiet (asleep, its last start the sleep, no look over a whole poll), so the row has about 8 times its quiet time
 setDefaultTimeout(300_000)
@@ -16,12 +16,12 @@ const look = async (depth: number, line = "s2 21 1 small") => {
   m.hold("run-slot-2", 3, "big")
   const { path } = shim(m)
   const base = Date.now() * 1e6
-  const w = waiter(m, path, "worker-a", ["touch"], { RUN_SLOT_POLL: "2" })
+  const w = waiter(m, path, "worker-a", ["touch"], { RUN_SLOT_POLL: "0.4" })
   while (!new RegExp(WAITING.source, "m").test(w.err)) await Bun.sleep(50)
   for (let i = 0; i < depth; i++) m.ticket(base + 1e12 + i * 1e6, `worker-${i}`, line)
   for (;;) {
     const at = w.err.length
-    await Bun.sleep(3_000)
+    await polls([w], 2)
     if (
       !/^\++\d+ look_mark$/m.test(w.err.slice(at)) &&
       /^\+0 sleep \S+$/.test(w.err.slice(at).split("\n").filter(Boolean).at(-1) ?? "")

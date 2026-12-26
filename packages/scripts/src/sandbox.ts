@@ -24,6 +24,10 @@ export const TEST_DEADLINE_MS = 20 * 60_000
 export const loadScaled = (ms: number, load5: number, cores: number): number =>
   Math.round(ms * Math.max(1, load5 / cores))
 
+// How many test files run at once, at most 4: every core of a CI machine, which runs nothing else, and one core fewer anywhere else
+export const suiteWorkers = (cores: number, ci: boolean): number =>
+  Math.min(4, Math.max(1, ci ? cores : cores - 1))
+
 // The caller's variables a test or check still reads: the suite's own switches, Docker's socket and the URLs `test:e2e` passes; every other one, the live state an absolute path names included, stays out
 export const SANDBOX_KEYS: readonly string[] = [
   ...BOX_ENV_KEYS,

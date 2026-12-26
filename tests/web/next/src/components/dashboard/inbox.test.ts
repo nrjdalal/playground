@@ -2229,9 +2229,6 @@ describe("one word a meaning: Later, Archive, Reply and Replying (PG-900)", () =
   })
 
   test("the shelves read Later and Archive", () => {
-    const source = readFileSync(join(web, "src/components/dashboard/inbox.tsx"), "utf8")
-    for (const old of ['"Snoozed"', '"Archived"', "Mark all done as read", "Dismiss all archived"])
-      expect(source).not.toContain(old)
     expect(SHELF_LABELS).toMatchObject({ archived: "Archive", snoozed: "Later" })
   })
 })

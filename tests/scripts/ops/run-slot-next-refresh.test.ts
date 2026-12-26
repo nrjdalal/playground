@@ -2,7 +2,17 @@ import { describe, expect, setDefaultTimeout, test } from "bun:test"
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
-import { SCRIPT, WAITING, machine, runSlot, shim, starts, stop, waiter } from "./run-slot-fake"
+import {
+  SCRIPT,
+  WAITING,
+  machine,
+  polls,
+  runSlot,
+  shim,
+  starts,
+  stop,
+  waiter,
+} from "./run-slot-fake"
 
 // a check waits on its run's exit, so the timeout only catches a hang, and the drift row runs a cost window like the reads family's
 setDefaultTimeout(180_000)
@@ -81,7 +91,7 @@ describe("the oldest names the queue's fresh pick through a lanes flip", () => {
   })
 })
 
-// canary's reads row under readings that drift, as a real top's do: the idle share moves between 78 and 84 with the lanes open, and an outside reading lands at 3 s, so a watch that re-read the gauges on every moved line would cost like the unconditional read it replaced; the head re-baselines its compare after a same-verdict read instead
+// canary's reads row under readings that drift, as a real top's do: the idle share moves between 78 and 84 with the lanes open, and an outside reading lands after 3 polls, so a watch that re-read the gauges on every moved line would cost like the unconditional read it replaced; the head re-baselines its compare after a same-verdict read instead
 describe("the head's watch under drifting readings", () => {
   test("five queue waiters across 25 polls start fewer than 2 processes a poll each while the idle share drifts", async () => {
     const m = machine({ off: ["run-slot.3-off", "run-slot.4-off"] })
@@ -94,10 +104,10 @@ describe("the head's watch under drifting readings", () => {
     chmodSync(join(m.bin, "top"), 0o755)
     const { count, path } = shim(m)
     const waiters = Array.from({ length: 5 }, (_, i) =>
-      waiter(m, path, `worker-${i}`, ["touch"], { RUN_SLOT_POLL: "1" }),
+      waiter(m, path, `worker-${i}`, ["touch"], { RUN_SLOT_POLL: "0.2" }),
     )
     const outside = async () => {
-      await Bun.sleep(3_000)
+      await polls(waiters, 3)
       writeFileSync(join(m.ops, "run-slot.gauges"), "0 81 0 120 3.50\n")
       await runSlot(["bash", SCRIPT, "slots"], {
         cwd: m.root,
@@ -108,6 +118,6 @@ describe("the head's watch under drifting readings", () => {
       }).exited
     }
     const rate = await starts(count, waiters, new RegExp(WAITING.source, "m"), 25, outside)
-    expect(rate / waiters.length).toBeLessThan(2)
+    expect(rate).toBeLessThan(2)
   })
 })

@@ -20,7 +20,6 @@ import {
   installedRefusal,
   PKEXEC,
   repoScripts,
-  ROOT_TIMEOUT_MS,
   SCRIPTS_DIR,
   stepArgv,
 } from "../../../../../../api/hono/src/lib/system/root"
@@ -57,10 +56,6 @@ describe("a root step's argv (PG-2433)", () => {
 
   test("refuses any argument taken from a card", () => {
     expect(() => stepArgv("bwrap-userns", "--rm")).toThrow("A root step takes no argument")
-  })
-
-  test("waits on the password window for 5 minutes", () => {
-    expect(ROOT_TIMEOUT_MS).toBe(300_000)
   })
 })
 

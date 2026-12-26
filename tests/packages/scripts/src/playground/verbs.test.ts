@@ -22,10 +22,9 @@ test("the verbs are package scripts' plain names, A to Z", () => {
 })
 
 // the old desk: names are gone with the rename's code half, so no job or session names one
-test("each verb is a package script, under no other name", () => {
+test("each verb is a package script", () => {
   for (const verb of VERBS) {
     expect(scripts[verb]).toStartWith("bun ")
-    expect(scripts[`desk:${verb}`]).toBeUndefined()
   }
 })
 

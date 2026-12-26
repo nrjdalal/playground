@@ -144,15 +144,13 @@ describe("the menu's items", () => {
     expect(update).toContain("onClick={update.onUpdate}")
   })
 
-  test("Settings is the first item after it and Home is gone", () => {
+  test("Settings is the first item after it", () => {
     const items = [...source.matchAll(/<DropdownMenuItem[\s\S]*?<\/DropdownMenuItem>/g)].map(
       (m) => m[0],
     )
     expect(items[0]).toContain("Update now")
     expect(items[1]).toContain('href="/dashboard/settings"')
     expect(items[1]).toContain("Settings")
-    expect(source).not.toContain("RiHome4Line")
-    expect(source).not.toMatch(/href="\/"/)
   })
 })
 

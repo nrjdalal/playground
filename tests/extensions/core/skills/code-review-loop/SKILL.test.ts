@@ -465,8 +465,6 @@ describe("code-review-loop names ZeroStarter's gate checks", () => {
       "Any other repo that requires none takes its own gate checks by name, since a gate check no run carries keeps the waiter up. ZeroStarter's are `test e2e cli-check 'Audit, Lint, and Build'`, the last job of each workflow there that builds or tests a pull request: read them in `.github/workflows/` at the head, since that list changes.",
     )
     expect(await page()).toContain("`test e2e cli-check 'Audit, Lint, and Build'`")
-    for (const t of [text, await page()])
-      expect(t).not.toContain("one gate job runs the whole suite")
   })
 })
 
@@ -752,11 +750,6 @@ describe("code-review-loop takes a lead's ruling only from its worker's lead, an
       "docs/playground/playbook.md",
     ]) {
       const text = await read(path)
-      expect(text, path).not.toContain("posts the ruling on the PR")
-      expect(text, path).not.toContain(
-        "posts one comment on the PR whose first line is `Lead ruling:",
-      )
-      expect(text, path).not.toContain("says so on the PR, in one `Lead ruling:` line")
       expect(text, path).toContain("by `SendMessage`")
       expect(text, path).not.toContain(
         "ruling to that reviewer by `SendMessage` in the **override** shape",

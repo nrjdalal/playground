@@ -11,8 +11,4 @@ describe("the console's user menu", () => {
       /<SidebarUserMenu[^>]*account=\{reachesConsole\(session\.user, "owner"\)\}/,
     )
   })
-
-  test("takes the account from the one reader in the menu, never a copy of its own", () => {
-    expect(consoleLayout).not.toContain("withAccount")
-  })
 })

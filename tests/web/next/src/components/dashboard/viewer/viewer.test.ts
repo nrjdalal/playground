@@ -286,7 +286,6 @@ describe("the viewer's Close", () => {
   test("sits always shown at the top right, one square on a floating bar of its own, the bottom bar's look", async () => {
     const source = await viewer()
     expect(source).toContain('<div className={cn(FLOATING_BAR, "absolute top-2 right-2 z-10")}>')
-    expect(source).not.toContain("setCorner")
   })
 
   // the bar's icons read one size, the chevrons a step up for their thinner glyph

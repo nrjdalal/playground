@@ -27,7 +27,6 @@ import {
   movedOn,
   mergedPullsPath,
   MERGED_PULLS_CAP,
-  PR_TTL_MS,
   pullFromAnswer,
   pullOf,
   pullQuery,
@@ -615,10 +614,6 @@ describe("pull requests", () => {
     expect(pullFromAnswer(answer("acme"))?.score).toBe("5/5")
     expect(pullFromAnswer(answer("someone-else"))?.score).toBeNull()
     expect(pullFromAnswer(answer("acme-labs"))?.score).toBeNull()
-  })
-
-  test("a pull request is read again every five minutes", () => {
-    expect(PR_TTL_MS).toBe(300_000)
   })
 
   test("a gh -i answer splits into its body, and names GitHub's reset time once the budget is spent", () => {

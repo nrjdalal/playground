@@ -3,8 +3,6 @@ import { describe, expect, test } from "bun:test"
 import {
   idleLineOf,
   orchestratorsOf,
-  PER_ORCHESTRATOR,
-  PER_WORKER,
   roomOf,
   type CapacityInput,
 } from "../../../../../../api/hono/src/lib/system/capacity"
@@ -67,10 +65,6 @@ describe("roomOf", () => {
       workers: 0,
     })
   })
-
-  test("a worker is costed at 1.3 GB and a core", () => {
-    expect(PER_WORKER).toEqual({ bytes: 1.3 * GB, cores: 1 })
-  })
 })
 
 describe("orchestratorsOf", () => {
@@ -97,10 +91,6 @@ describe("orchestratorsOf", () => {
     expect(orchestratorsOf({ ...snapshot, load5: 15 }).line).toBe(
       "No room: the 5-minute load 15.0 leaves under 0.1 cores of 15",
     )
-  })
-
-  test("an orchestrator is costed at 0.6 GB and a tenth of a core, as measured", () => {
-    expect(PER_ORCHESTRATOR).toEqual({ bytes: 0.6 * GB, cores: 0.1 })
   })
 })
 

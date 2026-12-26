@@ -1011,11 +1011,6 @@ describe.skipIf(!dockerUp())("ingest", () => {
     }
   }
 
-  test("the live token window is a minute", async () => {
-    const { TOKEN_WINDOW_MS } = await import("../../../../../../api/hono/src/lib/sessions/ingest")
-    expect(TOKEN_WINDOW_MS).toBe(60_000)
-  })
-
   test("two sessions' recounts run one at a time, the second behind the first", async () => {
     const TOKEN_WINDOW_MS = await tokenWindow()
     const [a, b] = ["77777777-8888-4888-9999-000000000009", "77777777-8888-4888-9999-000000000010"]

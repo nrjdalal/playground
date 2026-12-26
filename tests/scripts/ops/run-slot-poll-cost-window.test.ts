@@ -2,7 +2,7 @@ import { describe, expect, setDefaultTimeout, test } from "bun:test"
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
-import { SCRIPT, WAITING, machine, runSlot, shim, starts, waiter } from "./run-slot-fake"
+import { SCRIPT, WAITING, machine, polls, runSlot, shim, starts, waiter } from "./run-slot-fake"
 
 // the reads row's shape (run-slot-poll-cost-reads.test.ts), which took 42.7 s in CI and up to 57.2 s at load5 13.8 here, so it has about 3 times its time
 setDefaultTimeout(180_000)
@@ -21,10 +21,10 @@ describe("waiters cost close to nothing while a priority window stands", () => {
     m.hold("run-slot-2", 3, "big")
     const { count, path } = shim(m)
     const waiters = Array.from({ length: 5 }, (_, i) =>
-      waiter(m, path, `worker-${i}`, ["touch"], { RUN_SLOT_POLL: "1" }),
+      waiter(m, path, `worker-${i}`, ["touch"], { RUN_SLOT_POLL: "0.2" }),
     )
     const slots = async () => {
-      await Bun.sleep(5_000)
+      await polls(waiters, 5)
       await runSlot(["bash", SCRIPT, "slots"], {
         cwd: m.root,
         env: m.env(),
@@ -34,6 +34,6 @@ describe("waiters cost close to nothing while a priority window stands", () => {
       }).exited
     }
     const rate = await starts(count, waiters, new RegExp(WAITING.source, "m"), 25, slots)
-    expect(rate / waiters.length).toBeLessThan(2)
+    expect(rate).toBeLessThan(2)
   })
 })

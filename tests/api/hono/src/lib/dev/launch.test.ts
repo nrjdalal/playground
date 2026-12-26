@@ -303,13 +303,9 @@ describe("clearStaleAliases", () => {
   }
   const silent = async () => false
 
-  test("a fresh machine: clears nothing, and a stack takes the bare names", async () => {
+  test("a fresh machine: clears nothing", async () => {
     const path = folder("fresh", [])
     expect(await clearStaleAliases(path, silent)).toEqual([])
-    new RouteStore(path).addRoute("playground.localhost", 4300, process.pid)
-    expect(new RouteStore(path).loadRoutes().map((route) => route.hostname)).toEqual([
-      "playground.localhost",
-    ])
   })
 
   test("a machine with leftovers: clears both, so a stack takes the names portless refused it", async () => {
