@@ -16,6 +16,7 @@ const GITHUB = join(import.meta.dir, "yard-github.ts")
 const BOT = join(import.meta.dir, "yard-bot-scenario.ts")
 const BOT_LOG = join(import.meta.dir, "yard-bot-log-scenario.ts")
 const INVITE = join(import.meta.dir, "yard-invite-scenario.ts")
+const SESSION = join(import.meta.dir, "yard-session-scenario.ts")
 const SWAP = join(import.meta.dir, "yard-swap-scenario.ts")
 // the made-up public key yard-relay-scenario.ts pairs, and sends again as its box key
 const PAIR_KEY = {
@@ -72,9 +73,8 @@ describe.skipIf(!dockerUp())("Yard's routes on the hosted build", () => {
   let url = ""
 
   // Mints a one-time token for a member's session, as GET /api/auth/one-time-token/generate would.
-  const ott = async (userId: string) => {
+  const ott = async (userId: string, session: string = crypto.randomUUID()) => {
     const token = crypto.randomUUID()
-    const session = crypto.randomUUID()
     const later = new Date(Date.now() + 600_000)
     await sql`insert into session (id, token, user_id, expires_at, updated_at) values (${session}, ${session}, ${userId}, ${later}, now())`
     await sql`insert into verification (id, identifier, value, expires_at) values (${crypto.randomUUID()}, ${`one-time-token:${ottHash(token)}`}, ${session}, ${later})`
@@ -170,6 +170,35 @@ describe.skipIf(!dockerUp())("Yard's routes on the hosted build", () => {
       },
     ])
   })
+
+  test("a member's connection follows the session it opened with", async () => {
+    const run = child(await Bun.file(SESSION).text(), {
+      DELETED: "session-deleted",
+      EXPIRED: "session-expired",
+      POSTGRES_URL: url,
+      TOKENS: JSON.stringify({
+        deleted: await ott("di", "session-deleted"),
+        expired: await ott("di", "session-expired"),
+        normal: await ott("di"),
+        other: await ott("bo"),
+      }),
+    })
+    const all = { deleted: true, expired: true, normal: true, other: true }
+    const { beats, reads, ...out } = JSON.parse(last(run.out))
+    expect(out).toEqual({
+      afterBeats: all,
+      afterChange: { ...all, deleted: false, expired: false },
+      beatsWithNoSocket: 0,
+      opened: all,
+      // the web stops opening again at a 401
+      tokens: { gone: 401, signedIn: 200 },
+      whileAway: all,
+      withinOneBeat: true,
+    })
+    // one read a beat, for any number of connections
+    expect(beats).toBeGreaterThanOrEqual(3)
+    expect(reads).toBe(beats)
+  }, 60_000)
 
   test("the relay carries the owner's reads, pair request and signed writes to a Mac holding it with a relay-on token the owner's browser mints, which reads and posts too, and refuses a member's relay-on token, a read-only token, a wrong Origin, an unsigned write and the first-run routes", async () => {
     await sql`insert into "user" (id, name, email, login, role) values ('ow', 'ow', ${["ow", "example.com"].join("@")}, 'ow', 'owner')`
