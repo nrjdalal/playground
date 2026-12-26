@@ -1201,9 +1201,10 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   A same-user session can still get past it, for example through a git alias set in a config file it does not read.
   The guarded GitHub orgs are the ones the `ext.links` setting links (`guardedOrgs` in `packages/settings/src/ext.ts`), read from the data folder's policy at each call, so a machine with no extensions guards Linear and Slack alone, and a policy it cannot read refuses a writing call with the fix.
   A write can go to more than one place, and it is guarded when any place the guards find in it is guarded.
-  When they find a place that they cannot read, the write's text decides, save for a `gh` write whose repository they cannot read, below.
+  When they find a place that they cannot read, the write's text decides, save for a `gh` write whose repository they cannot read and some pushes, both below.
   A `gh repo create` or `gh repo fork` into a guarded org is a write to that org: its name and text are judged, a create that also pushes is refused, and so is a create or fork whose name or `--org` may hold an owner the guard cannot read.
   When the guard reads a command as one that adds or changes a remote, and a commit follows in the same call, in a checkout with no readable remote, the commit's text decides.
+  It also refuses a `git push` to a guarded place when it finds a pushed name in the call that it cannot read, and, for a few such names, a push to a place that it cannot read.
   It also refuses a guarded org's write whose text it cannot read, refuses a write it cannot place (a pull request number in a variable, a GraphQL mutation) only when its text holds a term, and passes every other write, the factory's own repository's included.
   Unlike those, a `gh` write whose repository the hook cannot place is refused whatever its text, since that repository may be a guarded org's, and its refusal names `--repo <owner>/<name>` as the fix.
   It cannot place one naming its repository through a value it cannot read (`-R $R`, `GH_REPO=$R`, `gh api repos/$R/...`), or naming none (no `-R`, `GH_REPO`, pull request URL or literal `repos/<owner>/<name>` endpoint) from a directory the hook lost (after a `cd`, `popd` or `env -C` it cannot follow).
