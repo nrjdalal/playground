@@ -1953,6 +1953,7 @@ export const check = (raw: string) => {
         "y: refused @/.claude/worktrees/live [from a stand-in: canary] :: git push origin topic",
       ),
       "y: not judged, by cause: 0 go to a missing folder, 0 threw",
+      "hook-differential: at most 0 starts of git in one call, of 1060",
     ])
   })
 
@@ -2007,6 +2008,7 @@ export const check = (raw: string, env: Record<string, string | undefined>) => {
       "once: not judged, by cause: 0 go to a missing folder, 0 threw",
       "thrower: not judged, by cause: 0 go to a missing folder, 1 threw",
       real("thrower: not judged @ :: ls (threw: made up)"),
+      "hook-differential: at most 0 starts of git in one call, of 1060",
     ])
   })
 })
