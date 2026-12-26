@@ -145,7 +145,7 @@ export async function startShipChecks(
   }
   for (const name of waiting) {
     lines.push(
-      `${name} started, but no run of it reads at ${head}: canary may have moved, so read its tip and run ship:freeze again`,
+      `${name} started, but no run of it reads at ${head}: canary may have moved, or GitHub's list is late, so read canary's tip and run ship:freeze again`,
     )
     ok = false
   }

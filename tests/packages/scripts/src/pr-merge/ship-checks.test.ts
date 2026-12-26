@@ -141,10 +141,12 @@ describe("startShipChecks (#4648)", () => {
     }
   })
 
-  test("a run that started on another commit ends not ok, saying canary may have moved", async () => {
+  test("a run that started on another commit ends not ok, saying canary may have moved or the list is late", async () => {
     const { lines, ok } = await start({ next: [as({ head_sha: OTHER }, 9)], runs: [] })
     expect(ok).toBe(false)
-    expect(lines.at(-1)).toContain(`no run of it reads at ${HEAD}: canary may have moved`)
+    expect(lines.at(-1)).toContain(
+      `no run of it reads at ${HEAD}: canary may have moved, or GitHub's list is late`,
+    )
   })
 
   test("a start GitHub refuses, a failed read and a tip that does not read each end not ok", async () => {
