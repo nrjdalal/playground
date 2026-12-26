@@ -52,7 +52,7 @@ export class Called extends Error {
 
 // The seam the tests swap: run() is one gh or git call's stdout, gh skipped while ghDown names why, sleep() waits, time() reads the clock in seconds.
 // io.tests's command: RUN_SLOT_HERE=1 keeps the run on this machine, since run-slot sends a test:file run to the runner box by default, whose junit report never comes back, so every red would read as NO-REPORT.
-// A Python repo's runs take its own venv's pytest from the clone, the skill's form for one, its junit report in xunit1, whose testcases carry the file= that redIn and casesIn read. A Bun repo with no test:file runs bun test itself, with the per-test limit SKILL.md's by-hand form gives it, each file as a ./ path, since a bare one is a filter that skips a dot folder, and under perl's alarm, which ends the whole run at DEADLINE_SECONDS once it has its slot, since a loop that never yields holds bun's own timer and macOS has no timeout(1).
+// A Python repo's runs take its own venv's pytest from the clone, the skill's form for one, its junit report in xunit1, whose testcases carry the file= that redIn and casesIn read. A Bun repo with no test:file runs bun test itself, the way its own CI does (ownParallel, ciEnv), with the per-test limit SKILL.md's by-hand form gives it, each file as a ./ path, since a bare one is a filter that skips a dot folder, and under perl's alarm, which ends the whole run at DEADLINE_SECONDS once it has its slot, since a loop that never yields holds bun's own timer and macOS has no timeout(1).
 export type Runner = "bun" | "bun-test" | "pytest"
 export const testsArgv = (
   session: string,
@@ -81,12 +81,18 @@ export const testsArgv = (
       ]
     : [
         ...(runner === "bun-test"
-          ? ["perl", "-e", "alarm shift; exec @ARGV or die", String(DEADLINE_SECONDS)]
+          ? [
+              ...ciEnv(clone),
+              "perl",
+              "-e",
+              "alarm shift; exec @ARGV or die",
+              String(DEADLINE_SECONDS),
+            ]
           : []),
         "bun",
         `--cwd=${clone}`,
         ...(runner === "bun-test"
-          ? ["test", "--timeout", "30000", "--pass-with-no-tests"]
+          ? ["test", "--timeout", "30000", "--pass-with-no-tests", ...ownParallel(clone)]
           : ["run", "test:file"]),
         "--reporter=junit",
         `--reporter-outfile=${report}`,
@@ -94,15 +100,49 @@ export const testsArgv = (
   ...(runner === "pytest" ? files : files.map(runner === "bun-test" ? (f) => `./${f}` : runPath)),
 ]
 
+const scriptsOf = (clone: string): Record<string, string> => {
+  try {
+    return JSON.parse(readFileSync(join(clone, "package.json"), "utf8"))?.scripts ?? {}
+  } catch {
+    return {}
+  }
+}
+
+// The --parallel the clone's own test script passes to bun test, which gives each file a process of its own, since a file that passes there can fail beside the others in one process; none for a script without it.
+export const ownParallel = (clone: string): string[] =>
+  /\bbun test\b[^&|;]*?\s(--parallel(?:=\d+)?)(?=\s|$)/
+    .exec(scriptsOf(clone).test ?? "")
+    ?.slice(1) ?? []
+
+// NODE_ENV and SKIP_ENV_VALIDATION as the clone's own workflow sets them for the step that runs bun test; no other name is taken, since a CI database URL would point the run at this machine's own.
+export const ciEnv = (clone: string): string[] => {
+  const dir = join(clone, ".github", "workflows")
+  for (const file of existsSync(dir) ? readdirSync(dir).sort() : []) {
+    if (!/\.ya?ml$/.test(file)) continue
+    let flow: Json
+    try {
+      flow = Bun.YAML.parse(readFileSync(join(dir, file), "utf8")) as Json
+    } catch {
+      continue
+    }
+    for (const job of Object.values<Json>(flow?.jobs ?? {}))
+      for (const step of job?.steps ?? []) {
+        if (!/^(?!\s*#).*\bbun test\b/m.test(String(step?.run ?? ""))) continue
+        const env: Json = { ...flow.env, ...job.env, ...step.env }
+        return ["NODE_ENV", "SKIP_ENV_VALIDATION"]
+          .filter((name) => env[name] != null && !String(env[name]).includes("${{"))
+          .map((name) => `${name}=${env[name]}`)
+      }
+  }
+  return []
+}
+
 // A test's path as a run names it: bun test skips a dot folder when it scans, so a .tests/ file takes a leading ./, which makes it a path rather than a filter
 export const runPath = (file: string): string => (file.startsWith(".tests/") ? `./${file}` : file)
 
 // The clone's test runner: its test:file script, else a pyproject.toml's pytest in its .venv, else bun test for a package.json beside a bun.lock, else none, which the merge names rather than read every file red.
 export const runnerOf = (clone: string): Runner | undefined => {
-  try {
-    if (JSON.parse(readFileSync(join(clone, "package.json"), "utf8"))?.scripts?.["test:file"])
-      return "bun"
-  } catch {}
+  if (scriptsOf(clone)["test:file"]) return "bun"
   const holds = (...path: string[]): boolean => existsSync(join(clone, ...path))
   if (holds("pyproject.toml") && holds(".venv", "bin", "python")) return "pytest"
   return holds("package.json") && holds("bun.lock") ? "bun-test" : undefined
@@ -1702,10 +1742,10 @@ export const cmdMerge = async (...args: string[]): Promise<void> => {
     })
     return failed
   }
-  // bun test passes over a listed file it cannot match (a pytest file, one its bunfig ignores), exits 0 and leaves it out of a report that names every file it ran, one that throws as it loads or defines no test included, so each left out never ran: it goes in cut, and NO-RUNNER alone names it. A red run with no report is a crash, which NO-REPORT names.
+  // bun test passes over a listed file it cannot match (a pytest file, one its bunfig ignores), exits 0 and leaves it out of a report that names every file it ran, one that throws as it loads or defines no test included, so each left out never ran: it goes in cut, and NO-RUNNER alone names it.
   const neverRan = new Set<string>()
-  const ranOf = (files: string[], xml: string | undefined, code: number): string[] => {
-    if (runner !== "bun-test" || (code !== 0 && xml === undefined)) return files
+  const ranOf = (files: string[], xml: string | undefined): string[] => {
+    if (runner !== "bun-test") return files
     const reported = reportedIn(xml)
     for (const f of files.filter((f) => !reported.has(f))) {
       neverRan.add(f)
@@ -1713,13 +1753,22 @@ export const cmdMerge = async (...args: string[]): Promise<void> => {
     }
     return files.filter((f) => reported.has(f))
   }
+  // The files of a run that failed and wrote no report, as one run-slot refused does: they go in cut, and NO-RUN alone names them, so none reads red or clean.
+  const noRun = new Set<string>()
+  const notRun = (files: string[]): void => {
+    for (const f of files) {
+      noRun.add(f)
+      cut.add(f)
+    }
+  }
   const redAlone = async (f: string, label: string): Promise<boolean> => {
     rmSync(report, { force: true })
     const run = await io.tests(session, clone, [f], report, runner!, stop.signal)
     const by = cutOf(run, runner!)
     if (by) return timeout([f], readReport([f]), `${label}, a lone run of ${f}`, by).length > 0
-    if (run.code !== 0) return true
     const xml = readReport([f])
+    if (run.code !== 0 && xml === undefined) notRun([f])
+    if (run.code !== 0) return xml !== undefined
     return xml !== undefined && redIn(xml, [f]).leftOut.length === 0
   }
   const chunkRed = async (chunk: string[], stage: string, label: string): Promise<string[]> => {
@@ -1728,7 +1777,11 @@ export const cmdMerge = async (...args: string[]): Promise<void> => {
     const xml = readReport(chunk)
     const by = cutOf(run, runner!)
     if (by) return timeout(chunk, xml, `${stage}, ${label}`, by)
-    const files = ranOf(chunk, xml, run.code)
+    if (run.code !== 0 && xml === undefined) {
+      notRun(chunk)
+      return []
+    }
+    const files = ranOf(chunk, xml)
     if (run.code === 0) return []
     if (files.length <= 1) return files
     const { failed, leftOut } = redIn(xml, files)
@@ -1815,11 +1868,15 @@ export const cmdMerge = async (...args: string[]): Promise<void> => {
     console.log(
       `NO-RUNNER on ${c7}: bun test's report leaves out ${[...neverRan].join(" ")}, so each never ran there and reads neither red nor clean; run each by hand with the runner its own CI uses`,
     )
-  if (timedOut.length || neverRan.size) process.exitCode = 1
+  if (noRun.size)
+    console.log(
+      `NO-RUN on ${c7}: a run failed and wrote no report, as one that never started does, so its files read neither red nor clean: ${[...noRun].join(" ")}`,
+    )
+  if (timedOut.length || neverRan.size || noRun.size) process.exitCode = 1
   if (canaryOnly.length) {
     console.log(`CANARY-RED on ${c7}: ${canaryOnly.join(" ")}`)
     process.exitCode = 1
-  } else if (!together.length && !timedOut.length && !neverRan.size)
+  } else if (!together.length && !timedOut.length && !neverRan.size && !noRun.size)
     console.log(
       `CLEAN on ${c7}: ${whole ? `0 touched tests, so the whole suite ran: ${tests.length} tests` : `${tests.length} touched tests`}`,
     )
@@ -1965,7 +2022,7 @@ const USAGE = `A PR's review state, read from GitHub and git each time, with no 
   state.ts fresh <owner/repo> <n> <read-at> <digest>    exit 1 naming each body edit, comment, thread reply or review since pr's read line, else FRESH; chain it before the verdict's post
   state.ts wait <owner/repo> <n> <sha>                  block until the PR's head moves off <sha> or the PR closes (REST, every 5 minutes)
   state.ts checks <owner/repo> <n> <sha> [<check>...]  as wait, and also return once each gate check concludes at <sha>, one CHECK <conclusion> <name> line each; a red from before it started waits for its re-run. The gate checks are the names given after <sha>, else Audit, Lint, and Build and test
-  state.ts merge <clone> <head> <base> <session>        the head's merge with <base>: CONFLICT <files> (exit 1); CLEAN, no tests run, when <head> already holds <base>, since the merge is then the head's own tree, which the PR's CI tests; LOCK-CHANGED <files>, no tests run; NO-RUNNER (exit 1), no tests run, when the merge's tree holds test files outside its test root that the run would miss (every one when it would run none, else those whose top folder holds a changed file), naming them; else the touched tests, the whole suite when it touches none, on a local merge through run-slot as <session>, kept on this machine, the reds their junit report names run again on the merge, at the head and at <base>: CANARY-RED <tests> (exit 1), BATCH-RED <tests> for a red only beside the others, naming the issue to open or link for each in place of a second rerun, or CLEAN, then HEAD-RED (the PR's own), BASE-RED (canary's own, a red the head shares counted there when the head's failed cases are read and all fail at <base>) and NO-REPORT (a red run that named no file, all its files counted red); each run goes in chunks of at most 200 files, and a chunk the sandbox's deadline (exit 124) or pytest's session timeout (its session-timeout line) cut prints TIMEOUT <where>, chunk <i> of <n> (exit 1), its files reading red only for a failed case its report names; a clone with no test:file script runs pytest through <clone>/.venv/bin/python when it holds a pyproject.toml, its session timeout set to the sandbox's 1200 s deadline when that .venv holds pytest-timeout, else bun test --timeout 30000 when it holds a package.json and a bun.lock, each run ended at the same 1200 s (TIMEOUT) and each listed file its report leaves out, as bun passes over one it cannot match, named by NO-RUNNER (exit 1), else prints NO-RUNNER (exit 1) and runs none, and prints STALE-VENV (exit 1) and runs none when a .pth in that .venv names a folder outside the clone, as a moved clone's old .venv does, naming the fix, uv sync in the clone through run-slot (--frozen when it holds a uv.lock); the clone ends at <head>, also on a SIGHUP, SIGINT or SIGTERM
+  state.ts merge <clone> <head> <base> <session>        the head's merge with <base>: CONFLICT <files> (exit 1); CLEAN, no tests run, when <head> already holds <base>, since the merge is then the head's own tree, which the PR's CI tests; LOCK-CHANGED <files>, no tests run; NO-RUNNER (exit 1), no tests run, when the merge's tree holds test files outside its test root that the run would miss (every one when it would run none, else those whose top folder holds a changed file), naming them; else the touched tests, the whole suite when it touches none, on a local merge through run-slot as <session>, kept on this machine, the reds their junit report names run again on the merge, at the head and at <base>: CANARY-RED <tests> (exit 1), BATCH-RED <tests> for a red only beside the others, naming the issue to open or link for each in place of a second rerun, or CLEAN, then HEAD-RED (the PR's own), BASE-RED (canary's own, a red the head shares counted there when the head's failed cases are read and all fail at <base>), NO-REPORT (a red run that named no file, all its files counted red) and NO-RUN <files> (exit 1: a run that failed and wrote no report, as one run-slot refused does, so they read neither red nor clean); each run goes in chunks of at most 200 files, and a chunk the sandbox's deadline (exit 124) or pytest's session timeout (its session-timeout line) cut prints TIMEOUT <where>, chunk <i> of <n> (exit 1), its files reading red only for a failed case its report names; a clone with no test:file script runs pytest through <clone>/.venv/bin/python when it holds a pyproject.toml, its session timeout set to the sandbox's 1200 s deadline when that .venv holds pytest-timeout, else bun test --timeout 30000 when it holds a package.json and a bun.lock, with the --parallel its own test script passes and the NODE_ENV and SKIP_ENV_VALIDATION its own workflow sets for bun test, each run ended at the same 1200 s (TIMEOUT) and each listed file its report leaves out, as bun passes over one it cannot match, named by NO-RUNNER (exit 1), else prints NO-RUNNER (exit 1) and runs none, and prints STALE-VENV (exit 1) and runs none when a .pth in that .venv names a folder outside the clone, as a moved clone's old .venv does, naming the fix, uv sync in the clone through run-slot (--frozen when it holds a uv.lock); the clone ends at <head>, also on a SIGHUP, SIGINT or SIGTERM
   state.ts merge --conflict-only <clone> <head> <base>  the head's merge with <base> by merge-tree alone, running none of the PR's code (an outside author's PR): CONFLICT <files> (exit 1), else CLEAN
   state.ts touched-tests <clone> <base> <head>          the tests a change touches, one path per line, a .tests/ file as ./.tests/<file>, by SKILL.md's four rules; NO-RUNNER on stderr (exit 1) and no list when <head>'s tree holds test files outside its test root that the list would miss, by merge's rule
 
