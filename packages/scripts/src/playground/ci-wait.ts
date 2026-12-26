@@ -1,8 +1,11 @@
-// playground ci-wait <pr> [--repo <owner/name>]: one wait on a PR's CI for every session, so none writes its own loop, which once read a required check GitHub had not yet created as done. It waits until each check the base branch's required status checks rule or protection names has concluded, or, with no such list, each of pr:merge's REQUIRED_CHECKS whose workflow the repo has (active with its file on the PR's base, or a run at the head), naming each check it skips (1 when the repo has none of them); either way each check is the one its workflow's newest run at the head holds, and that run has finished. It then prints each conclusion and exits 0 when all passed, 1 when any did not, 1 at once on a PR GitHub reads as conflicting with its base (it starts no pull_request run on one), and 2 on a PR or repo GitHub does not know; it reads over REST every POLL_SECONDS (the github rule), waits out a rate limit's reset, and waits afresh on a head that moves.
+// playground ci-wait <pr> [--repo <owner/name>]: one wait on a PR's CI for every session, so none writes its own loop, which once read a required check GitHub had not yet created as done. It waits until each check the base branch's required status checks rule or protection names has concluded, or, with no such list, each of pr:merge's REQUIRED_CHECKS whose workflow the repo has (active with its file on the PR's base, or a run at the head), naming each check it skips (1 when the repo has none of them); on a repo other than the factory's own, whose jobs carry other names, it reads the runs of OTHER_WORKFLOWS there in place of those checks; either way each check is the one its workflow's newest run at the head holds, and that run has finished. It then prints each conclusion and exits 0 when all passed, 1 when any did not, 1 at once on a PR GitHub reads as conflicting with its base (it starts no pull_request run on one), and 2 on a PR or repo GitHub does not know; it reads over REST every POLL_SECONDS (the github rule), waits out a rate limit's reset, and waits afresh on a head that moves.
 import { GH_LONG_MS, ghCall } from "../gh-read"
 import { PASSED, REQUIRED_CHECKS, REQUIRED_WORKFLOWS } from "../pr-merge/gates"
 
 export const POLL_SECONDS = 300
+
+// The workflows that a pull request runs on a ZeroStarter project, waited on by their runs on any repo but the factory's own, since a job's name moves with its shards and a workflow's does not.
+export const OTHER_WORKFLOWS = ["auto-check-build", "auto-e2e", "auto-test", "cli-check"]
 
 const USAGE = "usage: playground ci-wait <pr> [--repo <owner/name>]"
 
@@ -24,6 +27,7 @@ export const machineGh: CiWaitDeps["gh"] = (args) => {
 type Run = { conclusion: string | null; id: number; name: string; status: string; suite?: number }
 type Workflow = { name: string; path: string; state: string }
 type WorkflowRun = {
+  conclusion?: string | null
   id: number
   name: string
   started: string
@@ -43,13 +47,11 @@ const newestStarted = (runs: WorkflowRun[]) =>
   )
 
 // The newest run of the check's own workflow, found by the check suite both share, else by the name a required check's workflow has, with that run's own check of this name, undefined when it holds none yet, or ever.
-const latestRun = (runs: WorkflowRun[], name: string, checks: Run[]) => {
+const latestRun = (runs: WorkflowRun[], name: string, checks: Run[], flow?: string) => {
   const [check] = newestRequired(checks, [name])
   const own = check && runs.find((run) => run.suite === check.suite)
   const run = newestStarted(
-    runs.filter((other) =>
-      own ? other.workflow === own.workflow : other.name === REQUIRED_WORKFLOWS[name],
-    ),
+    runs.filter((other) => (own ? other.workflow === own.workflow : other.name === flow)),
   )
   const held = own
     ? newestRequired(
@@ -113,7 +115,13 @@ export const newestRequired = (runs: Run[], checks = REQUIRED_CHECKS): (Run | un
 
 export async function ciWait(repo: string, n: string, deps: CiWaitDeps): Promise<number> {
   let head = ""
-  let required = REQUIRED_CHECKS
+  // on another repo each name waited on is a workflow's, and its run stands in for the check
+  let byRun = repo.toLowerCase() !== (await deps.repo().catch(() => "")).toLowerCase()
+  let required = byRun ? OTHER_WORKFLOWS : REQUIRED_CHECKS
+  // a pull request from canary skips each workflow that the push to canary already runs on the same head, so a skipped run there answers for nothing
+  const ran = <R extends { conclusion?: string | null }>(runs: R[] | null) =>
+    byRun && runs ? runs.filter((run) => run.conclusion !== "skipped") : runs
+  const flowOf = (name: string) => (byRun ? name : REQUIRED_WORKFLOWS[name])
   let listed = false
   let ruled = false
   for (;;) {
@@ -153,6 +161,7 @@ export async function ciWait(repo: string, n: string, deps: CiWaitDeps): Promise
       if (named.length || guarded.length) {
         required = [...new Set([...named, ...guarded])]
         listed = true
+        byRun = false
       }
     }
     if (pr.sha !== head) {
@@ -161,13 +170,19 @@ export async function ciWait(repo: string, n: string, deps: CiWaitDeps): Promise
       )
       head = pr.sha
     }
-    const runs = await read<Run[]>(
-      deps,
-      `repos/${repo}/commits/${head}/check-runs?per_page=100`,
-      "[.check_runs[] | {conclusion, id, name, status, suite: .check_suite.id}]",
+    const runs = ran(
+      await read<Run[]>(
+        deps,
+        byRun
+          ? `repos/${repo}/actions/runs?head_sha=${head}&per_page=100`
+          : `repos/${repo}/commits/${head}/check-runs?per_page=100`,
+        byRun
+          ? "[.workflow_runs[] | {conclusion, id, name, status, suite: .check_suite_id}]"
+          : "[.check_runs[] | {conclusion, id, name, status, suite: .check_suite.id}]",
+      ),
     )
     if (!runs) continue
-    // a required check whose workflow the repo cannot run never comes (ZeroStarter has no auto-test), so the first missing check reads the repo's workflows once, which lists disabled ones and every one any branch ran, then the base's workflow files, and drops each check with no run at the head and no active workflow there; a failed or partial read skips nothing
+    // a required check whose workflow the repo cannot run never comes, so the first missing check reads the repo's workflows once, which lists disabled ones and every one any branch ran, then the base's workflow files, and drops each check with no run at the head and no active workflow there; a failed or partial read skips nothing
     if (!listed && newestRequired(runs, required).some((run) => !run)) {
       const path = `repos/${repo}/actions/workflows?per_page=100`
       const pages = await read<{ total: number; workflows: Workflow[] }[]>(
@@ -187,7 +202,7 @@ export async function ciWait(repo: string, n: string, deps: CiWaitDeps): Promise
         continue
       }
       const active = (check: string) =>
-        flows.filter((flow) => flow.name === REQUIRED_WORKFLOWS[check] && flow.state === "active")
+        flows.filter((flow) => flow.name === flowOf(check) && flow.state === "active")
       // a 404 here, after the PR's own read, is a base with no workflows folder, so no workflow counts
       const files = required.some((check) => active(check).length)
         ? await read<string[]>(
@@ -204,7 +219,7 @@ export async function ciWait(repo: string, n: string, deps: CiWaitDeps): Promise
         !!newestRequired(runs, [check])[0] ||
         active(check).some((flow) => files.includes(flow.path))
       for (const name of required.filter((check) => !runnable(check))) {
-        const workflow = REQUIRED_WORKFLOWS[name]
+        const workflow = flowOf(name)
         const states = flows.filter((flow) => flow.name === workflow).map((flow) => flow.state)
         deps.out(
           `not waiting on ${name}: ${
@@ -221,15 +236,17 @@ export async function ciWait(repo: string, n: string, deps: CiWaitDeps): Promise
     }
     const newest = newestRequired(runs, required)
     const done = newest.every((run) => run?.status === "completed")
-    if (done || required.some((name, i) => !newest[i] && REQUIRED_WORKFLOWS[name])) {
+    if (done || required.some((name, i) => !newest[i] && flowOf(name))) {
       // after a close and a reopen the old run's checks stand at the head until the new run creates its own, so concluded checks are read beside the head's workflow runs
-      const workflows = await read<WorkflowRun[]>(
-        deps,
-        `repos/${repo}/actions/runs?head_sha=${head}&per_page=100`,
-        "[.workflow_runs[] | {id, name, started: .run_started_at, status, suite: .check_suite_id, workflow: .workflow_id}]",
+      const workflows = ran(
+        await read<WorkflowRun[]>(
+          deps,
+          `repos/${repo}/actions/runs?head_sha=${head}&per_page=100`,
+          "[.workflow_runs[] | {conclusion, id, name, started: .run_started_at, status, suite: .check_suite_id, workflow: .workflow_id}]",
+        ),
       )
       if (!workflows) continue
-      const latest = required.map((name) => latestRun(workflows, name, runs))
+      const latest = required.map((name) => latestRun(workflows, name, runs, flowOf(name)))
       for (const [i, { check, run }] of latest.entries()) {
         if (!check && run?.status === "completed") {
           deps.out(

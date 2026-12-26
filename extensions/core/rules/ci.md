@@ -1,5 +1,5 @@
 Every verdict is the reviewer's 5/5 and every GitHub check green at the head that merges, plus the tester's and the new-user gate's PASS there where **gate** names them.
-Which checks a pull request must pass depends on its repo, so `playground ci-wait <pr> --repo <owner/name>` reads that repo's required status checks rule or branch protection when it has one, and otherwise waits for each of Playground's required checks that the repo can run.
+Which checks a pull request must pass depends on its repo, so `playground ci-wait <pr> --repo <owner/name>` reads that repo's required status checks rule or branch protection when it has one, and otherwise waits for each of Playground's required checks, or on another repo for the newest run of each ZeroStarter pull request workflow that the repo has.
 GitHub runs them on every push to a pull request into `canary`, so a verdict needs no run of its own and no one's go.
 `GitGuardian` on `factory.repo` reads every commit in the PR, not only the head, so a fixed secret in an earlier commit keeps it red at a clean head. The way back is: open a new branch from `canary`, carry the clean change over, and close the old PR.
 `Audit, Lint, and Build` is the last job of `auto-check-build.yml` and runs after `Lint and Build` and the suite, so a green `Lint and Build` alone leaves the gate unfilled.

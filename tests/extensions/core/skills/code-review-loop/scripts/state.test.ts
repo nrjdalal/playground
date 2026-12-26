@@ -3928,6 +3928,93 @@ test("13zk merge with the real bun test names a red, a file that throws as it lo
   expect(out.code).toBe(1)
 })
 
+// PG-4560: ZeroStarter's test script gives each file a process of its own, so one process for all read red on files its CI passes
+const LEAKS = {
+  "tests/src/leaks.test.ts": bunCase("leaks", "expect(((globalThis as any).leak = 1)).toBe(1)"),
+  "tests/src/victim.test.ts": bunCase("victim", "expect((globalThis as any).leak).toBeUndefined()"),
+}
+const PARALLEL = {
+  "package.json": JSON.stringify({
+    scripts: { test: "turbo run build && bun test --timeout 30000 --parallel ./tests" },
+  }),
+}
+test("13zm merge gives each file a process of its own when the repo's test script passes --parallel, and keeps one process when it does not (#4560)", () => {
+  const own = realMerge(LEAKS, PARALLEL)
+  expect(own.lines).toEqual([`CLEAN on ${own.canary}: 2 touched tests`])
+  expect(own.code).toBe(0)
+  const one = realMerge(LEAKS)
+  expect(one.lines.join("\n")).toContain(`BATCH-RED on ${one.canary}: tests/src/victim.test.ts`)
+})
+
+test("13zn with --parallel the report still names each file, so a red, a file that throws and one never run read as their own (#4560)", () => {
+  const out = realMerge(
+    {
+      "tests/src/b.test.ts": GREEN,
+      "tests/src/red.test.ts": bunCase("red", "expect(1).toBe(2)"),
+      "tests/src/throws.test.ts": 'throw new Error("load")\n',
+      "tests/test_walk.py": WALKS,
+    },
+    PARALLEL,
+  )
+  expect(out.lines).toEqual([
+    passedOver(out.canary, "tests/test_walk.py"),
+    "HEAD-RED: tests/src/red.test.ts tests/src/throws.test.ts",
+  ])
+})
+
+const FLOW = `env:
+  NODE_ENV: test
+jobs:
+  test:
+    steps:
+      - run: bun install
+        env:
+          SKIP_ENV_VALIDATION: false
+      - run: |
+          # bun test exits 1 with no such folder
+          bun test --parallel ./tests
+        env:
+          NODE_ENV: production
+          POSTGRES_URL: postgres://localhost:5432/live
+          SKIP_ENV_VALIDATION: true
+`
+test("13zo merge runs bun test with the NODE_ENV and SKIP_ENV_VALIDATION of the repo's own workflow step, and no other name of it (#4560)", () => {
+  const reads = bunCase(
+    "reads",
+    'const { NODE_ENV, POSTGRES_URL, SKIP_ENV_VALIDATION } = process.env\n  expect([NODE_ENV, POSTGRES_URL, SKIP_ENV_VALIDATION]).toEqual(["production", undefined, "true"])',
+  )
+  const out = realMerge(
+    { "tests/src/env.test.ts": reads },
+    { ".github/workflows/auto-test.yml": FLOW },
+  )
+  expect(out.lines).toEqual([`CLEAN on ${out.canary}: 1 touched tests`])
+})
+
+test("13zp ownParallel and ciEnv read what the clone holds and invent nothing (#4560)", () => {
+  const parallel = (script: string) => {
+    const clone = scratch()
+    writeFiles(clone, { "package.json": JSON.stringify({ scripts: { test: script } }) })
+    return state.ownParallel(clone)
+  }
+  expect(parallel("bun test --parallel=4 ./tests")).toEqual(["--parallel=4"])
+  expect(parallel("bun test --parallel")).toEqual(["--parallel"])
+  for (const script of ["bun test", "bun test && turbo run lint --parallel", "vitest --parallel"])
+    expect(parallel(script)).toEqual([])
+  const env = (flow: string) => {
+    const clone = scratch()
+    writeFiles(clone, { ".github/workflows/ci.yml": flow })
+    return state.ciEnv(clone)
+  }
+  expect(env(FLOW)).toEqual(["NODE_ENV=production", "SKIP_ENV_VALIDATION=true"])
+  expect(env(FLOW.replace("NODE_ENV: production", "NODE_ENV: ${{ vars.MODE }}"))).toEqual([
+    "SKIP_ENV_VALIDATION=true",
+  ])
+  for (const flow of [FLOW.replace("bun test --parallel ./tests", "bun run lint"), "jobs: [", ""])
+    expect(env(flow)).toEqual([])
+  expect(state.ownParallel(scratch())).toEqual([])
+  expect(state.ciEnv(scratch())).toEqual([])
+})
+
 // A loop that never yields holds bun's own per-test timer, so only a limit from outside the process ends it
 test("13zl a bun test run that hangs is ended at its deadline, and merge reads it as TIMEOUT, neither red nor clean (#3351)", async () => {
   const clone = scratch()
