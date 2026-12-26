@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test"
+import { afterAll, describe, expect, mock, test } from "bun:test"
 import {
   chmodSync,
   existsSync,
@@ -13,9 +13,11 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs"
+import * as os from "node:os"
 import { tmpdir } from "node:os"
-import { dirname, join, relative, resolve } from "node:path"
+import { basename, dirname, join, relative, resolve } from "node:path"
 
+import { makeScratch } from "../../../../packages/safe-delete/src"
 import { git } from "../../../../packages/safe-delete/src/git"
 import {
   calls,
@@ -36,6 +38,7 @@ import {
   routed,
   scratchData,
   sessionRoles,
+  STANDIN_NOTE,
   store,
   stored,
   sweep,
@@ -51,6 +54,9 @@ const SETTING = join(import.meta.dir, "../../../../packages/scripts/src/playgrou
 const DIR = mkdtempSync(join(tmpdir(), "hook-differential-"))
 
 afterAll(() => rmSync(DIR, { force: true, recursive: true }))
+
+// a replay's counts for a run with no gone folder, no difference judged away and every call judged
+const PLAIN = { "did not repeat": 0, "from a stand-in": 0, merged: 0, "not judged": 0 }
 
 // a home whose run-slot.sh stand-in logs each ticket it is asked for and answers `room` with 7 waiters
 const home = (name: string) => {
@@ -240,7 +246,7 @@ describe("linesOf", () => {
     expect(linesOf("x", lines(20), false)).toEqual(lines(20).map((l) => `x: ${l}`))
     expect(linesOf("x", lines(21), false)).toEqual([
       ...lines(20).map((l) => `x: ${l}`),
-      "x: 1 more changed lines not shown (--all prints them)",
+      "x: 1 more lines not shown (--all prints them)",
     ])
     expect(linesOf("x", lines(21), true)).toEqual(lines(21).map((l) => `x: ${l}`))
   })
@@ -328,7 +334,124 @@ describe("sweep and replay", () => {
       { command: `touch ${ran} ALLOW`, cwd: "/h/w" },
     ])
     const { counts } = await replay(() => "refused", recorder([]), list, "/h")
-    expect(counts).toEqual({ calls: 2, "newly allowed": 2, "newly refused": 0, same: 0 })
+    expect(counts).toEqual({ ...PLAIN, calls: 2, "newly allowed": 2, "newly refused": 0, same: 0 })
+  })
+
+  test("a stand-in call is judged in the other states only when the first ran a program that reads the branch, or the hook reads a HEAD from a file", async () => {
+    const main = join(DIR, "states", "main")
+    const at = (name: string) => {
+      const folder = join(DIR, "states", name)
+      mkdirSync(folder, { recursive: true })
+      return folder
+    }
+    const standin = {
+      live: at("stand-live"),
+      main: at("stand-main"),
+      others: { canary: at("oc"), detached: at("od"), "own branch": at("oo") },
+      root: join(DIR, "states"),
+      seconds: { canary: at("s2c"), detached: at("s2d"), "own branch": at("s2o") },
+      worktrees: { canary: at("wc"), detached: at("wd"), "own branch": at("wo") },
+    }
+    const judged = async (argv: string[], everyState = false) => {
+      const seen: string[] = []
+      const check: Check = (raw) => {
+        seen.push(basename(JSON.parse(raw).cwd))
+        Bun.spawnSync(argv)
+        return undefined
+      }
+      const call = { command: "ls", cwd: join(main, ".claude", "worktrees", "gone") }
+      const gone = { canary: check, everyState, head: check, real: main, standin }
+      await replay(check, check, [call], "/h", undefined, undefined, undefined, gone)
+      return seen
+    }
+    // a difference found without a branch read holds in every state, and its line names all three
+    const refuses: Check = () => "refused"
+    const call = { command: "ls", cwd: join(main, ".claude", "worktrees", "gone") }
+    const gone = { canary: () => undefined, everyState: false, head: refuses, real: main, standin }
+    const { changed } = await replay(
+      refuses,
+      refuses,
+      [call],
+      "/h",
+      undefined,
+      undefined,
+      undefined,
+      gone,
+    )
+    expect(changed).toEqual([
+      `refused ${call.cwd} [from a stand-in: own branch, canary, detached] :: ls`,
+    ])
+    // a file stands where the call's folder should be, so nothing is judged there
+    const held = join(
+      standin.main,
+      ".claude",
+      "worktrees",
+      basename(standin.worktrees["own branch"]),
+    )
+    mkdirSync(held, { recursive: true })
+    writeFileSync(join(held, "f"), "")
+    const allow: Check = () => undefined
+    const blocked = await replay(
+      allow,
+      allow,
+      [{ command: `cd ${main}/.claude/worktrees/gone/f/sub && ls`, cwd: call.cwd }],
+      "/h",
+      undefined,
+      undefined,
+      undefined,
+      { ...gone, canary: allow, head: allow },
+    )
+    expect(blocked.counts).toMatchObject({ "not judged": 1, same: 0 })
+    // calls that read the same once moved count once, unless their session or its load differs
+    const calls = [call, { ...call }, { ...call, name: "x-worker" }, { ...call, loaded: true }]
+    const merged = await replay(
+      refuses,
+      refuses,
+      calls,
+      "/h",
+      undefined,
+      undefined,
+      undefined,
+      gone,
+    )
+    expect(merged.counts).toMatchObject({ calls: 3, "from a stand-in": 3, merged: 1 })
+    expect(await judged(["git", "version"])).toEqual(["wo", "wo"])
+    expect(await judged(["git", "version"], true)).toEqual(["wo", "wo", "wc", "wc", "wd", "wd"])
+    expect(await judged(["git", "-C", DIR, "branch", "--show-current"])).toEqual([
+      "wo",
+      "wo",
+      "wc",
+      "wc",
+      "wd",
+      "wd",
+    ])
+  })
+
+  test("a listed line holds the first 300 characters of its command", async () => {
+    const command = `ls ${"x".repeat(400)}`
+    const { changed } = await replay(
+      () => undefined,
+      () => "refused",
+      [{ command, cwd: DIR }],
+      "/h",
+    )
+    expect(changed).toEqual([`refused ${DIR} :: ${command.slice(0, 300)}`])
+  })
+
+  test("a call judged in place that goes to a missing folder lists a difference, and counts as not judged when both sides agree", async () => {
+    const cwd = join(DIR, "nowhere")
+    const found = await replay(
+      () => undefined,
+      (raw) => (raw.includes("REFUSE") ? "refused" : undefined),
+      [
+        { command: "ls", cwd },
+        { command: "ls REFUSE", cwd },
+      ],
+      "/h",
+    )
+    expect(found.counts).toMatchObject({ "newly refused": 1, "not judged": 1, same: 0 })
+    expect(found.causes).toEqual({ "go to a missing folder": 1, threw: 0 })
+    expect(found.changed).toEqual([`refused ${cwd} :: ls REFUSE`])
   })
 
   test("the most starts of git one call makes is kept, from the head's side", async () => {
@@ -399,17 +522,18 @@ describe("a run under a role", () => {
     const real = join(DIR, name)
     for (const dir of ["extensions", "ops/dashboard", "session-state", "ticket-approvals"])
       mkdirSync(join(real, dir), { recursive: true })
+    mkdirSync(join(real, "hook-outside-pr"), { recursive: true })
     mkdirSync(join(real, "writing-first"), { recursive: true })
     writeFileSync(join(real, "writing-first", "s1"), "")
     writeFileSync(join(real, "roster.json"), "{}")
     return real
   }
 
-  test("the scratch data folder copies the roster, starts writing-first's marks empty, and links every other entry of the real one", () => {
+  test("the scratch data folder copies the roster and no-outside-pr-code's folder, starts writing-first's marks empty, and links every other entry of the real one", () => {
     const real = realData("real-data")
     const data = scratchData(real, DIR)
     expect(data).not.toBe(real)
-    for (const own of ["roster.json", "writing-first"])
+    for (const own of ["hook-outside-pr", "roster.json", "writing-first"])
       expect(lstatSync(join(data, own)).isSymbolicLink()).toBe(false)
     expect(readFileSync(join(data, "roster.json"), "utf8")).toBe("{}")
     expect(readdirSync(join(data, "writing-first"))).toEqual([])
@@ -733,7 +857,13 @@ describe("a replay of a mark-reading hook", () => {
         undefined,
         env,
       )
-      expect(counts).toEqual({ calls: 3, "newly allowed": 0, "newly refused": 2, same: 1 })
+      expect(counts).toEqual({
+        ...PLAIN,
+        calls: 3,
+        "newly allowed": 0,
+        "newly refused": 2,
+        same: 1,
+      })
       expect(changed.map((line) => line.split(" :: ")[1]).toSorted()).toEqual([
         "echo a > AGENTS.md",
         "echo c > AGENTS.md",
@@ -808,7 +938,7 @@ describe("a hook that reads the live load", () => {
     )
     return hooks
   }
-  const push = [{ command: "git push origin x", cwd: "/h" }]
+  const push = [{ command: "git push origin x", cwd: DIR }]
   const same = { "newly allowed": 0, "newly refused": 0, same: 1 }
 
   test("a replay hands both sides of a call one load, so equal heads read the same", async () => {
@@ -827,6 +957,24 @@ describe("a hook that reads the live load", () => {
   test("guards runs each TAKES_LOAD guard's refusal() with that one load", async () => {
     const gated = await checkOf(join(tree("guards"), "guards.ts"), "guards", "/main")
     expect((await replay(gated, gated, push, "/h")).counts).toMatchObject(same)
+  })
+
+  test("a replay and a sweep read the load once for both sides, so a load that moves between two reads changes no verdict", async () => {
+    const real = os.loadavg
+    let reads = 0
+    mock.module("node:os", () => ({
+      ...os,
+      loadavg: () => (reads++ % 2 === 0 ? [10, 10, 10] : [20, 20, 20]),
+    }))
+    try {
+      const hook = join(tree("moving"), "no-glm-heavy-path.ts")
+      const gated = await checkOf(hook, "no-glm-heavy-path", "/main")
+      expect((await replay(gated, gated, push, "/h")).counts).toMatchObject(same)
+      const { counts } = await sweep(gated, gated, [{ command: "git push origin x" }], "/h")
+      expect(counts).toMatchObject({ cases: 3, same: 3 })
+    } finally {
+      mock.module("node:os", () => ({ ...os, loadavg: real }))
+    }
   })
 
   test("each TAKES_LOAD hook's check() and refusal() take the load third", async () => {
@@ -892,7 +1040,7 @@ describe("a hook that takes the main checkout", () => {
       same: 3,
     })
     expect(changed).toEqual([])
-    const call = { command: "echo x > /main/f", cwd: "/h" }
+    const call = { command: "echo x > /main/f", cwd: DIR }
     expect((await replay(canary, head, [call], "/h", "/main")).counts).toMatchObject({
       "newly refused": 0,
       same: 1,
@@ -978,12 +1126,21 @@ export const check = (raw) => {
       const replayed = await replay(
         canary,
         head,
-        [{ command, cwd: "/h" }],
+        [{ command, cwd: DIR }],
         "/h",
         undefined,
         headRoot,
       )
       expect(replayed.counts).toMatchObject({ "newly refused": 0, same: 1 })
+      // each side refuses the write against an allow-all side, so both read the head's main checkout and not the caller's
+      const call = [{ command, cwd: DIR }]
+      const allow = () => undefined
+      expect((await replay(allow, head, call, "/h", undefined, headRoot)).counts).toMatchObject({
+        "newly refused": 1,
+      })
+      expect((await replay(canary, allow, call, "/h", undefined, headRoot)).counts).toMatchObject({
+        "newly allowed": 1,
+      })
       expect(process.env.PLAYGROUND_REPO).toBe("/elsewhere")
     } finally {
       if (was === undefined) delete process.env.PLAYGROUND_REPO
@@ -1091,6 +1248,36 @@ describe("a stored result", () => {
   const keyAt = (root: string, argv: string[], canary: string, at = DIR) =>
     keyOf({ canary, options: parse(argv)!, projects: join(at, "projects"), root })?.key
 
+  test("a replay started with GIT_DIR set, as a git hook or alias starts it, leaves that repository as it was", () => {
+    const at = home("git-dir")
+    const { root } = repo("git-dir-repo")
+    git(root, "remote", "add", "origin", "https://example.invalid/o/r.git")
+    const other = repo("git-dir-other").root
+    mkdirSync(join(at, ".claude", "projects", "p"), { recursive: true })
+    writeFileSync(
+      join(at, ".claude", "projects", "p", "s.jsonl"),
+      JSON.stringify({
+        cwd: join(DIR, "git-dir-gone"),
+        message: { content: [{ input: { command: "git push" }, name: "Bash", type: "tool_use" }] },
+        timestamp: new Date().toISOString(),
+      }),
+    )
+    const held = () => [
+      readFileSync(join(other, ".git", "config"), "utf8"),
+      readFileSync(join(other, ".git", "index")).toString("base64"),
+      git(other, "for-each-ref"),
+      git(other, "worktree", "list"),
+    ]
+    const before = held()
+    const result = run(at, root, ["replay", "--canary", "HEAD", "--hook", "x"], {
+      GIT_DIR: join(other, ".git"),
+      RUN_SLOT_NICE: "10",
+    })
+    expect(held()).toEqual(before)
+    expect(result.exitCode).toBe(0)
+    expect(result.stdout.toString()).toContain(`"from a stand-in":1`)
+  })
+
   test("a second run at the same key prints the first run's counts under its reused: line and starts no run-slot job", () => {
     const at = home("reused")
     const { forms, root, sha, tree } = repo("reused-repo")
@@ -1196,13 +1383,16 @@ describe("a stored result", () => {
     expect(changedOf(cut.stderr.toString())).toHaveLength(21)
     expect(cut.stderr.toString()).toContain("at most 0 starts of git in one call, of 1060")
     expect(changedOf(cut.stderr.toString()).at(-1)).toBe(
-      "x: 7 more changed lines not shown (--all prints them)",
+      "x: 7 more lines not shown (--all prints them)",
     )
     const all = run(at, root, argv("--all"), { RUN_SLOT_NICE: "10" })
     expect(all.exitCode).toBe(0)
     expect(all.stdout.toString()).not.toContain("reused:")
     const lines = changedOf(all.stderr.toString())
-    expect([lines.length, lines.some((l) => l.includes("more changed lines"))]).toEqual([27, false])
+    expect([lines.length, lines.some((l) => l.includes("more lines not shown"))]).toEqual([
+      27,
+      false,
+    ])
     const key = keyOf({
       canary: sha,
       options: parse(argv("--all"))!,
@@ -1216,7 +1406,10 @@ describe("a stored result", () => {
     const at = home("uncut")
     const { argv, root } = flipped("uncut-repo", 6)
     const lines = changedOf(run(at, root, argv(), { RUN_SLOT_NICE: "10" }).stderr.toString())
-    expect([lines.length, lines.some((l) => l.includes("more changed lines"))]).toEqual([18, false])
+    expect([lines.length, lines.some((l) => l.includes("more lines not shown"))]).toEqual([
+      18,
+      false,
+    ])
   })
 
   test("--all moves the key, so a cut result is never reused for it", () => {
@@ -1271,6 +1464,7 @@ export const check = (raw: string, env: Record<string, string | undefined>) => {
     git(root, "add", "-A")
     git(root, "commit", "-qm", "head")
     mkdirSync(join(at, ".claude", "projects", "p"), { recursive: true })
+    mkdirSync(join(at, "w"))
     const now = new Date().toISOString()
     for (const [session, agent] of [
       ["s1", "abc-worker"],
@@ -1307,6 +1501,7 @@ export const check = (raw: string, env: Record<string, string | undefined>) => {
   test("a hook canary lacks replays against an allow-all baseline, its refusals count as newly refused, and its report says so", () => {
     const { counts } = gated("new-hook")
     expect(counts("y")).toEqual({
+      ...PLAIN,
       hook: "y",
       baseline: "allow-all: canary has no such hook",
       calls: 1,
@@ -1316,10 +1511,149 @@ export const check = (raw: string, env: Record<string, string | undefined>) => {
     })
   })
 
+  test("a replay judges a factory worktree's call with the stand-in's main checkout on both sides, the live Dashboard's in the stand-in's live worktree, and clears a stand-in left a day ago", () => {
+    const at = home("standin-mains")
+    const { root } = repo("standin-mains-repo")
+    const hooks = join(root, "scripts", "hooks")
+    writeFileSync(join(hooks, "no-main-checkout.ts"), `export const check = () => undefined\n`)
+    writeFileSync(
+      join(hooks, "guards.ts"),
+      `export const GUARDS = [{ name: "no-main-checkout", run: () => undefined }]
+export const check = async (raw: string, env: object, guards = GUARDS) => {
+  for (const guard of guards) await guard.run(raw, env)
+  return undefined
+}
+`,
+    )
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", "canary")
+    writeFileSync(
+      join(hooks, "no-main-checkout.ts"),
+      `import { appendFileSync, readFileSync } from "node:fs"
+export const check = (raw: string, env: Record<string, string | undefined>, main?: string) => {
+  const { cwd } = JSON.parse(raw)
+  appendFileSync(\`\${env.HOME}/branch\`, readFileSync(\`\${main}/.git/worktrees/standin-live/HEAD\`))
+  appendFileSync(\`\${env.HOME}/seen\`, \`\${JSON.stringify([cwd, main, process.env.PLAYGROUND_REPO])}\\n\`)
+  return undefined
+}
+`,
+    )
+    git(root, "commit", "-qam", "head")
+    const dashboard = join(root, ".claude", "worktrees", "desk")
+    git(root, "worktree", "add", "-q", "-b", "live/other", dashboard)
+    mkdirSync(join(at, ".playground", "extensions"), { recursive: true })
+    writeFileSync(
+      join(at, ".playground", "extensions", "policy.json"),
+      JSON.stringify({ values: { "live.branch": "live/other" } }),
+    )
+    mkdirSync(join(at, ".claude", "projects", "p"), { recursive: true })
+    writeFileSync(
+      join(at, ".claude", "projects", "p", "s.jsonl"),
+      [dashboard, join(root, ".claude", "worktrees", "gone")]
+        .map((cwd) =>
+          JSON.stringify({
+            cwd,
+            message: { content: [{ input: { command: "ls" }, name: "Bash", type: "tool_use" }] },
+            timestamp: new Date().toISOString(),
+          }),
+        )
+        .join("\n"),
+    )
+    const left = makeScratch("hook-differential-standin-", DIR)
+    utimesSync(left, new Date(0), new Date(0))
+    // the stand-in of a replay that runs beside this one
+    const running = makeScratch("hook-differential-standin-", DIR)
+    for (const hook of ["no-main-checkout", "guards"]) {
+      rmSync(join(at, "seen"), { force: true })
+      rmSync(join(at, "branch"), { force: true })
+      const done = run(at, root, ["replay", "--canary", "HEAD~1", "--hook", hook], {
+        RUN_SLOT_NICE: "10",
+      })
+      expect(done.exitCode).toBe(0)
+      expect(done.stderr.toString()).toContain(
+        `${hook}: not judged, by cause: 0 go to a missing folder, 0 threw`,
+      )
+      const seen = [...new Set(readFileSync(join(at, "seen"), "utf8").trim().split("\n"))].map(
+        (line) => JSON.parse(line) as [string, string, string],
+      )
+      expect([...new Set(readFileSync(join(at, "branch"), "utf8").trim().split("\n"))]).toEqual([
+        "ref: refs/heads/live/other",
+      ])
+      const mains = [...new Set(seen.flatMap(([, main, named]) => [main, named]))]
+      expect(mains).toHaveLength(1)
+      expect(mains[0]).not.toBe(root)
+      expect(seen.map(([cwd]) => relative(mains[0]!, cwd)).toSorted()).toEqual(
+        ["canary", "detached", "live", "own"].map((name) => `.claude/worktrees/standin-${name}`),
+      )
+    }
+    expect(
+      readdirSync(DIR).filter((name) => name.startsWith("hook-differential-standin-")),
+    ).toEqual([basename(running)])
+    rmSync(running, { force: true, recursive: true })
+  })
+
+  test("a call judged in place, and a sweep, read the head's main checkout on both sides, and only a hook that takes it gets it third", () => {
+    const at = home("in-place")
+    const made = repo("in-place-repo")
+    const root = realpathSync(made.root)
+    const hooks = join(root, "scripts", "hooks")
+    const recorder = (name: string) => `import { appendFileSync } from "node:fs"
+export const check = (_raw: string, env: Record<string, string | undefined>, main?: string) => {
+  const own = env.PLAYGROUND_DATA_DIR?.includes("hook-differential-data-") ?? false
+  appendFileSync(\`\${env.HOME}/seen-${name}\`, \`\${JSON.stringify([main ?? null, process.env.PLAYGROUND_REPO ?? null, env.PLAYGROUND_ROLE ?? null, own])}\\n\`)
+  return undefined
+}
+`
+    writeFileSync(join(hooks, "no-main-checkout.ts"), recorder("main"))
+    writeFileSync(join(hooks, "x.ts"), recorder("plain"))
+    writeFileSync(
+      join(hooks, "guards.ts"),
+      `export const GUARDS = [{ name: "no-main-checkout", run: () => undefined }]
+export const check = async (raw: string, env: object, guards = GUARDS) => {
+  for (const guard of guards) await guard.run(raw, env)
+  return undefined
+}
+`,
+    )
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", "recorders")
+    // a real run starts in a worktree, whose main checkout is another folder
+    const from = join(root, ".claude", "worktrees", "run")
+    git(root, "worktree", "add", "-q", "--detach", from)
+    mkdirSync(join(at, ".claude", "projects", "p"), { recursive: true })
+    mkdirSync(join(at, "w"))
+    writeFileSync(
+      join(at, ".claude", "projects", "p", "s.jsonl"),
+      JSON.stringify({
+        cwd: join(at, "w"),
+        message: { content: [{ input: { command: "ls" }, name: "Bash", type: "tool_use" }] },
+        timestamp: new Date().toISOString(),
+      }),
+    )
+    for (const [hook, file, main] of [
+      ["guards", "seen-main", root],
+      ["no-main-checkout", "seen-main", root],
+      ["x", "seen-plain", null],
+    ] as const)
+      for (const mode of [["replay"], ["sweep", "--forms", made.forms]]) {
+        rmSync(join(at, file), { force: true })
+        const argv = [...mode, "--canary", "HEAD", "--hook", hook, "--role", "worker"]
+        const done = run(at, from, argv, { RUN_SLOT_NICE: "10" })
+        expect(done.exitCode).toBe(0)
+        const seen = [...new Set(readFileSync(join(at, file), "utf8").trim().split("\n"))]
+        expect([hook, mode[0], seen]).toEqual([
+          hook,
+          mode[0],
+          [JSON.stringify([main, root, "worker", true])],
+        ])
+      }
+  })
+
   test("a role-gated hook finds its refusals under --role, and with --role session each call is judged as its own session, the default counted", () => {
     const { at, counts } = gated("role-gated")
     expect(counts("z")).toMatchObject({ calls: 1, "newly refused": 0, same: 1 })
     expect(counts("z", "--role", "worker")).toEqual({
+      ...PLAIN,
       hook: "z",
       role: "worker",
       calls: 1,
@@ -1328,6 +1662,7 @@ export const check = (raw: string, env: Record<string, string | undefined>) => {
       same: 0,
     })
     expect(counts("z", "--role", "session")).toEqual({
+      ...PLAIN,
       hook: "z",
       role: "session",
       "default role": 1,
@@ -1361,6 +1696,7 @@ export const check = (raw: string, env: Record<string, string | undefined>) =>
         bashLine("ls REFUSE", "s1", join(at, "w")),
       ].join("\n"),
     )
+    mkdirSync(join(at, "w"))
     // a mark the session holds today, which would let its call from before the load pass
     mkdirSync(join(at, ".playground", "writing-first"), { recursive: true })
     writeFileSync(join(at, ".playground", "writing-first", "s1"), "")
@@ -1378,6 +1714,7 @@ export const check = (raw: string, env: Record<string, string | undefined>) =>
       .map((line) => JSON.parse(line))
     expect(lines).toEqual(
       ["m1", "m2"].map((hook) => ({
+        ...PLAIN,
         hook,
         baseline: "allow-all: canary has no such hook",
         role: "session",
@@ -1421,6 +1758,7 @@ export const check = (raw: string, env: Record<string, string | undefined>) =>
       }),
     )
     utimesSync(transcript, 1_000, 1_000)
+    mkdirSync(join(at, "w"))
     const counts = (...more: string[]) => {
       const done = run(at, root, ["replay", "--canary", "HEAD~1", "--hook", "g", ...more], {
         RUN_SLOT_NICE: "10",
@@ -1430,6 +1768,7 @@ export const check = (raw: string, env: Record<string, string | undefined>) =>
     }
     expect(counts()).toMatchObject({ calls: 0 })
     expect(counts("--glm")).toEqual({
+      ...PLAIN,
       hook: "g",
       baseline: "allow-all: canary has no such hook",
       glm: true,
@@ -1507,16 +1846,169 @@ export const check = (raw: string) => {
         bashLine("gh pr merge 2 --repo other/elsewhere --squash", "s1", join(at, "w")),
       ].join("\n"),
     )
+    mkdirSync(join(at, "w"))
     const done = run(at, root, ["replay", "--canary", "HEAD", "--hook", "x", "--fresh"], {
       RUN_SLOT_NICE: "10",
     })
     expect(done.exitCode).toBe(0)
     expect(JSON.parse(done.stdout.toString().trim())).toEqual({
+      ...PLAIN,
       hook: "x",
       calls: 2,
       "newly allowed": 0,
       "newly refused": 0,
       same: 2,
     })
+  })
+
+  // a repo whose hooks are canary's at HEAD~1 and head's at HEAD, replayed over a transcript of the given calls, each a command and the folder it was made from, `@` standing for the repo
+  const replayed = (
+    name: string,
+    hooks: Record<string, { canary?: string; head: string }>,
+    made: [string, string][],
+  ) => {
+    const at = home(name)
+    const { root } = repo(`${name}-repo`)
+    const commit = (side: "canary" | "head") => {
+      for (const [hook, source] of Object.entries(hooks))
+        if (source[side]) writeFileSync(join(root, "scripts", "hooks", `${hook}.ts`), source[side]!)
+      git(root, "add", "-A")
+      git(root, "commit", "-qm", side, "--allow-empty")
+    }
+    commit("canary")
+    commit("head")
+    git(root, "worktree", "add", "-q", "-b", "topic", ".claude/worktrees/live")
+    mkdirSync(join(at, ".claude", "projects", "p"), { recursive: true })
+    const real = (text: string) => text.replaceAll("@", realpathSync(root))
+    writeFileSync(
+      join(at, ".claude", "projects", "p", "s1.jsonl"),
+      made.map(([command, cwd]) => bashLine(real(command), "s1", real(cwd))).join("\n"),
+    )
+    const refs = () => [git(root, "for-each-ref"), git(root, "worktree", "list")]
+    const before = refs()
+    const done = run(
+      at,
+      root,
+      ["replay", "--canary", "HEAD~1", ...Object.keys(hooks).flatMap((hook) => ["--hook", hook])],
+      { RUN_SLOT_NICE: "10" },
+    )
+    expect(done.exitCode).toBe(0)
+    expect(refs()).toEqual(before)
+    expect(readdirSync(DIR).filter((f) => f.startsWith("hook-differential-standin-"))).toEqual([])
+    return {
+      counts: done.stdout
+        .toString()
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line)),
+      lines: done.stderr.toString().trim().split("\n").filter(Boolean),
+      real,
+    }
+  }
+
+  // reads the branch of the folder a call goes to, and refuses none, or one on canary
+  const branchRead = (refused: string) => `export const check = (raw: string) => {
+  const { cwd, tool_input } = JSON.parse(raw)
+  const at = /git -C (\\S+)/.exec(tool_input.command)?.[1] ?? cwd
+  const read = Bun.spawnSync(["git", "-C", at, "rev-parse", "--abbrev-ref", "HEAD"])
+  return read.stdout.toString().trim() === ${JSON.stringify(refused)} ? "refused" : undefined
+}
+`
+
+  test("a head that differs from canary only on a branch read is listed for a call to a worktree, gone or not, in the state it differs in, equal calls once, and the run changes nothing real", () => {
+    const { counts, lines, real } = replayed(
+      "standin",
+      { y: { canary: branchRead("no branch"), head: branchRead("canary") } },
+      [
+        ["git push", "@/.claude/worktrees/gone"],
+        ["git push", "@/.claude/worktrees/other"],
+        ["git -C @/.claude/worktrees/third push", "@"],
+        ["git -C @/.claude/worktrees/third push", "@/.claude/worktrees/other"],
+        ["git push origin topic", "@/.claude/worktrees/live"],
+        ["git push", "@"],
+      ],
+    )
+    expect(counts).toEqual([
+      {
+        hook: "y",
+        calls: 5,
+        "did not repeat": 0,
+        "from a stand-in": 4,
+        merged: 1,
+        "newly allowed": 0,
+        "newly refused": 4,
+        "not judged": 0,
+        same: 1,
+      },
+    ])
+    expect(lines).toEqual([
+      STANDIN_NOTE,
+      real("y: refused @/.claude/worktrees/gone [from a stand-in: canary] :: git push"),
+      real("y: refused @ [from a stand-in: canary] :: git -C @/.claude/worktrees/third push"),
+      // from one worktree into another, which the second worktree's own states hold
+      real(
+        "y: refused @/.claude/worktrees/other [from a stand-in: canary] :: git -C @/.claude/worktrees/third push",
+      ),
+      real(
+        "y: refused @/.claude/worktrees/live [from a stand-in: canary] :: git push origin topic",
+      ),
+      "y: not judged, by cause: 0 go to a missing folder, 0 threw",
+      "hook-differential: at most 0 starts of git in one call, of 1060",
+    ])
+  })
+
+  test("a difference that does not repeat is printed under its own heading and counted apart, and a call a hook throws on counts as not judged", () => {
+    const { counts, lines, real } = replayed(
+      "unrepeated",
+      {
+        once: {
+          head: `import { existsSync, writeFileSync } from "node:fs"
+export const check = (raw: string, env: Record<string, string | undefined>) => {
+  const mark = \`\${env.PLAYGROUND_DATA_DIR}/judged\`
+  if (existsSync(mark)) return undefined
+  writeFileSync(mark, "")
+  return "refused"
+}
+`,
+        },
+        thrower: {
+          head: `export const check = () => {
+  throw new Error("made up")
+}
+`,
+        },
+      },
+      [["ls", "@"]],
+    )
+    expect(counts).toEqual([
+      {
+        ...PLAIN,
+        hook: "once",
+        baseline: "allow-all: canary has no such hook",
+        calls: 1,
+        "did not repeat": 1,
+        "newly allowed": 0,
+        "newly refused": 0,
+        same: 1,
+      },
+      {
+        ...PLAIN,
+        hook: "thrower",
+        baseline: "allow-all: canary has no such hook",
+        calls: 1,
+        "newly allowed": 0,
+        "newly refused": 0,
+        "not judged": 1,
+        same: 0,
+      },
+    ])
+    expect(lines).toEqual([
+      "once: differences that did not repeat when judged again:",
+      real("once: refused @ :: ls"),
+      "once: not judged, by cause: 0 go to a missing folder, 0 threw",
+      "thrower: not judged, by cause: 0 go to a missing folder, 1 threw",
+      real("thrower: not judged @ :: ls (threw: made up)"),
+      "hook-differential: at most 0 starts of git in one call, of 1060",
+    ])
   })
 })

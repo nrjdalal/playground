@@ -202,7 +202,7 @@ The reviewer leaves every other check on the head, `GitGuardian` on `factory.rep
   On a guard that reads a program a wrapper starts, the reviewer also probes each wrapper option that changes what runs, for xargs its replace-string options (`-I`, `-i`, `-J`, `--replace`) with the replace string spelled like the program's word,
   since macOS's xargs `-J` puts the input line in place of a matching utility word: `echo echo | xargs -J grep grep hi` runs echo and prints `hi` (measured).
   A replay takes at least one `--hook <name>` and exits 2 with its usage without one, so the reviewer checks that the command it copies names its hooks.
-  A replay of the reviewer's own reads the clone for about 40 minutes, so it finishes, or the reviewer stops it, before the next round checks out a new head.
+  A replay of the reviewer's own reads the clone for 40 minutes or more, so it finishes, or the reviewer stops it, before the next round checks out a new head.
   A hook the PR adds replays against a baseline that allows every call, and a hook that judges by role replays under `--role <role>`, or `--role session` for each call's own session, since with no role it allows every call.
 - A working bypass the review finds in a guard is explained on the PR by its mechanism alone, and its exact forms go to the worker in a message until the fix refuses them, so no working payload sits in a public comment.
 - On a guard PR, a probe that prints the guard's own state (`check()` input, in a scratch copy of `scripts/hooks`) settles a sub-agent's "reasoned sound" before the score.
