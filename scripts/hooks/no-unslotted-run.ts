@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, rmdirSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve, sep } from "node:path"
 
+import { git } from "../../packages/safe-delete/src/git"
 import { atOnce, buildName, DOCKERS, dockerBuild, portlessCompose } from "./docker-build"
 import { input } from "./input"
 import {
@@ -152,10 +153,8 @@ async function commitLint(
   if (args[k]?.value !== "commit" || !dir) return
   const text = await message(cmd, args.slice(k + 1), { ...env, cwd: dir }, wrote)
   if (text === undefined) return
-  const top = Bun.spawnSync(["git", "-C", dir, "rev-parse", "--show-toplevel"], {
-    stderr: "ignore",
-  })
-  const root = top.success ? top.stdout.toString().trim() : ""
+  const top = git(["-C", dir, "rev-parse", "--show-toplevel"], { stderr: "ignore" })
+  const root = top.exitCode === 0 ? top.stdout.trim() : ""
   const lint = join(root, "node_modules", ".bin", "commitlint")
   if (!root || !existsSync(lint)) return
   // commit-msg runs commitlint --edit on git's message file, which reads a # line as a comment, so the message is linted from a file the same way
@@ -526,6 +525,7 @@ function inspect(raw: string, environment: Record<string, string | undefined>, m
     cwdSure: directory,
     files: new Map(),
     known: knownVariables(command, environment, directory),
+    ownSlots: true,
     process: environment,
     vars: new Map(),
   }

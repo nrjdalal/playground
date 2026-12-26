@@ -3,6 +3,7 @@ import { join } from "node:path"
 
 import { rowOfAnswer } from "../../packages/config/src/inbox"
 import { dataDirOf } from "../../packages/env/src/data-dir"
+import { git as startGit } from "../../packages/safe-delete/src/git"
 import { liveSettings } from "../../packages/settings/src/live"
 import { readPolicySync } from "../../packages/settings/src/rendered"
 
@@ -34,12 +35,8 @@ export const exceptionPath = (environment: Environment, now: Date): string =>
   )
 
 const git = (folder: string, ...args: string[]): string | undefined => {
-  const read = Bun.spawnSync(["git", "-C", folder, ...args], {
-    stderr: "ignore",
-    stdout: "pipe",
-    timeout: GIT_TIMEOUT_MS,
-  })
-  return read.exitCode === 0 ? read.stdout.toString().trim() : undefined
+  const read = startGit(["-C", folder, ...args], { stderr: "ignore", timeout: GIT_TIMEOUT_MS })
+  return read.exitCode === 0 ? read.stdout.trim() : undefined
 }
 
 // owner/name from origin's https, ssh or scp-like URL, lowercased.

@@ -6172,20 +6172,55 @@ function roleOfName(name) {
 var SEATLESS = new Set(["ended", "parked"]);
 
 // packages/safe-delete/src/live-refs.ts
+import { AsyncLocalStorage as AsyncLocalStorage2 } from "async_hooks";
+
+// packages/safe-delete/src/git.ts
 import { AsyncLocalStorage } from "async_hooks";
-var budget = new AsyncLocalStorage;
+var MAX_STARTS = 1060;
+var counting = new AsyncLocalStorage;
+var clock = () => performance.timeOrigin + performance.now();
+var TOO_MANY = `more than ${MAX_STARTS} starts of git`;
+var TOO_LONG = "git past the guards' time";
+function stop({ note }, cause) {
+  note(cause);
+  throw new RangeError(cause);
+}
+function admit(own) {
+  const count = counting.getStore();
+  if (!count)
+    return own;
+  if (Atomics.add(count.starts, 0, 1) >= MAX_STARTS)
+    stop(count, TOO_MANY);
+  const left = Math.ceil(count.until - clock());
+  if (left <= 0)
+    stop(count, TOO_LONG);
+  return Math.min(own ?? left, left);
+}
+function inTime() {
+  const count = counting.getStore();
+  if (count && clock() >= count.until)
+    stop(count, TOO_LONG);
+}
+function git(args, options = {}) {
+  const timeout = admit(options.timeout);
+  const read = Bun.spawnSync(["git", ...args], { stdout: "pipe", ...options, timeout });
+  inTime();
+  return { exitCode: read.exitCode, stderr: `${read.stderr ?? ""}`, stdout: `${read.stdout ?? ""}` };
+}
+
+// packages/safe-delete/src/live-refs.ts
+var budget = new AsyncLocalStorage2;
 function withLiveBudget(body, ms = 6000) {
   return budget.getStore() ? body() : budget.run({ heads: new Map, reads: new Map, until: performance.now() + ms }, body);
 }
 var run = (at, args, env, timeout) => {
-  const proc = Bun.spawnSync(["git", "-C", at, ...args], {
+  const { exitCode, stdout } = git(["-C", at, ...args], {
     env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", ...env },
     stderr: "ignore",
     stdin: "ignore",
-    stdout: "pipe",
     timeout
   });
-  return { ok: proc.exitCode === 0, out: proc.stdout.toString() };
+  return { ok: exitCode === 0, out: stdout };
 };
 function liveHeads(at, remote, timeout) {
   const live = run(at, ["ls-remote", "--heads", "--", remote], quiet(at), timeout);
@@ -7172,10 +7207,9 @@ var CHECKOUT = resolve2(__CHECKOUT + "/packages/scripts/src/playground", "../../
 var origins = new Map;
 var originRepo = (checkout = CHECKOUT) => {
   if (!origins.has(checkout)) {
-    const run = Bun.spawnSync(["git", "-C", checkout, "remote", "get-url", "origin"], {
+    const url = git(["-C", checkout, "remote", "get-url", "origin"], {
       stderr: "ignore"
-    });
-    const url = run.stdout.toString().trim();
+    }).stdout.trim();
     const slug = /github\.com[:/]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(url)?.[1] ?? "";
     origins.set(checkout, slug.toLowerCase());
   }
@@ -7298,8 +7332,18 @@ async function loadList(guard, path, valid, empty, environment = process.env) {
 }
 
 // scripts/hooks/no-playground-leak.ts
-import { AsyncLocalStorage as AsyncLocalStorage3 } from "async_hooks";
+import { AsyncLocalStorage as AsyncLocalStorage4 } from "async_hooks";
 import { basename as basename2, join as join6 } from "path";
+
+// packages/scripts/src/playground/orgs.ts
+var SKIPPED = new Set(["deprecated", "in-progress", "node_modules"]);
+var ORGS_USAGE = [
+  "usage: playground orgs resolve [--repo <dir>]: write the merged skill plugin a session in <dir> loads (the home set with no --repo) and print its folder",
+  "       playground orgs home: write the home set and install it at user scope, for a session started by hand (link-skills.sh runs it)"
+].join(`
+`);
+if (false)
+  ;
 
 // scripts/hooks/github.ts
 function repoOf(text) {
@@ -7324,12 +7368,12 @@ function remoteRepo(url) {
 function remotes(cwd) {
   if (!cwd)
     return [];
-  const git = Bun.spawnSync(["git", "-C", cwd, "config", "--get-regexp", "^remote\\..*\\.url$"], {
+  const read = git(["-C", cwd, "config", "--get-regexp", "^remote\\..*\\.url$"], {
     stderr: "ignore"
   });
-  if (git.exitCode !== 0)
+  if (read.exitCode !== 0)
     return [];
-  return git.stdout.toString().split(`
+  return read.stdout.split(`
 `).flatMap((line) => {
     const repo = remoteRepo(line.slice(line.indexOf(" ") + 1));
     return repo ? [repo] : [];
@@ -7431,7 +7475,7 @@ function sessionOf(raw) {
 }
 
 // scripts/hooks/shell.ts
-import { AsyncLocalStorage as AsyncLocalStorage2 } from "async_hooks";
+import { AsyncLocalStorage as AsyncLocalStorage3 } from "async_hooks";
 import { lstatSync, readdirSync, readFileSync as readFileSync3, realpathSync, statSync } from "fs";
 import { homedir as homedir3 } from "os";
 import { basename, dirname, isAbsolute as isAbsolute2, resolve as resolve3 } from "path";
@@ -7444,19 +7488,22 @@ var LARGE = "a text too large to read";
 var DEEP = "scripts nested too deep";
 var PAST = "past the hook's time";
 var SCRIPT_LARGE = "a script too large to read";
-var deadlines = new AsyncLocalStorage2;
+var SLOTS = "too many run-slot runs in one call, or inside one another";
+var deadlines = new AsyncLocalStorage3;
 function pastDeadline() {
   const deadline = deadlines.getStore();
   if (deadline !== undefined && performance.now() > deadline)
     throw new RangeError(PAST);
 }
-var readingOf = new AsyncLocalStorage2;
+var readingOf = new AsyncLocalStorage3;
+var withReading = (reading, body) => readingOf.run(reading, body);
 var OWN_WORDS = [
   SCRIPT_LARGE,
   LARGE,
   "Maximum call stack size exceeded.",
   PAST,
   DEEP,
+  SLOTS,
   'Executable not found in $PATH: "git"'
 ];
 var causeOf = (error) => {
@@ -7471,6 +7518,19 @@ function noteUnread(cause) {
   const reading = readingOf.getStore();
   if (reading)
     reading.unread ??= cause;
+}
+var MAX_SLOTS = 60;
+var MAX_SLOTS_DEEP = 3;
+function countSlot(deep) {
+  const reading = readingOf.getStore();
+  const slots = (reading?.slots ?? 0) + 1;
+  if (reading)
+    reading.slots = slots;
+  if (deep <= MAX_SLOTS_DEEP && slots <= MAX_SLOTS)
+    return;
+  const many = new RangeError(SLOTS);
+  noteUnread(causeOf(many));
+  throw many;
 }
 var steps = 0;
 function tick2() {
@@ -9446,6 +9506,12 @@ function packageScripts(path) {
     return {};
   }
 }
+function slotWords({ args, name }) {
+  if (name !== "run-slot.sh")
+    return;
+  const at = args.findIndex((a, i) => i > 0 && a.value === "--");
+  return at === -1 ? [] : args.slice(at + 1);
+}
 function shellSlot(args, shell) {
   const { inline, operand } = shellOperand(args, shell);
   if (inline || !operand || program(operand.value) !== "run-slot.sh")
@@ -9460,7 +9526,8 @@ async function run2(lexed, env, visit, builtins = false) {
   }
   running++;
   try {
-    return await runAll(lexed, env, visit, builtins);
+    const read = () => runAll(lexed, env, visit, builtins);
+    return await (readingOf.getStore() ? read() : withReading({}, read));
   } catch (error) {
     noteUnread(causeOf(error));
     throw error;
@@ -9960,6 +10027,10 @@ async function examine(cmd, env, visit, builtins) {
     ...vanished,
     ...await xargsFilled(cmd, [primary, ...others].map((p) => p.xargs), env)
   ];
+  const slots = env.ownSlots ? [] : slotRuns([
+    [cmd, [primary, ...others]],
+    ...expanded.map((v) => [v, readings(parse3(v))])
+  ], env.slotsDeep);
   const before = others.length > 0 || expanded.length > 0 ? apart(env) : env;
   const verdict = await examineReading(cmd, primary, env, visit, builtins);
   if (verdict)
@@ -9976,6 +10047,17 @@ async function examine(cmd, env, visit, builtins) {
     if (verdict)
       return verdict;
   }
+  const typed = cmd.words;
+  for (const { deep, words } of slots) {
+    cmd.words = words;
+    try {
+      const verdict = await examine(cmd, { ...apart(before), slotsDeep: deep }, visit, builtins);
+      if (verdict)
+        return verdict;
+    } finally {
+      cmd.words = typed;
+    }
+  }
   for (const variant of vanished) {
     const parsed = parse3(variant);
     if (MOVES.has(parsed.name))
@@ -9990,6 +10072,30 @@ async function examine(cmd, env, visit, builtins) {
     if (verdict)
       return verdict;
   }
+}
+function slotRuns(read, around = 0) {
+  const runs = [];
+  const seen = [];
+  for (const [cmd, parses, outer = around] of read)
+    for (const parsed of parses) {
+      const words = slotWords(parsed);
+      if (!words?.length)
+        continue;
+      const at = parsed.first ? cmd.words.indexOf(parsed.first) : -1;
+      const found = [...cmd.words.slice(0, Math.max(at, 0)), ...words];
+      if (seen.some((r) => r.length === found.length && r.every((w, i) => w === found[i])))
+        continue;
+      seen.push(found);
+      const deep = outer + 1;
+      countSlot(deep);
+      const next = { ...cmd, words: found };
+      const inner = readings(parse3(next));
+      if (slotWords(inner[0])?.length)
+        read.push([next, inner, deep]);
+      else
+        runs.push({ deep, words: found });
+    }
+  return runs;
 }
 function heldScripts(cmd, parsed, env) {
   const scripts = scriptWords(parsed).filter((w) => w.raw && marked(w.value));
@@ -12105,6 +12211,10 @@ var CREATE_TAKES = [
   "-t",
   "--team"
 ];
+var PUSH_APART = `Create it without --push, then push in a call of its own. ${NOT_RUN}`;
+var PLAIN_OWNER = `Write the owner and the name plainly (gh repo create <owner>/<name>, or gh repo fork --org <org>). ${NOT_RUN}`;
+var CREATE_TEXTS = /^(?:-d|--description|--fork-name|-h|--homepage|-p|--template)$/;
+var FORK_TAKES = ["--fork-name", "--org", "--remote-name"];
 var SUBTREE_TAKES = new Set(["-b", "--branch", "-m", "--message", "--onto", "-P", "--prefix"]);
 var PLACE_FIX = `Run any setup (a git config or remote change, a clone, gh repo set-default) in a call of its own first, then name where the write goes by its literal value in a call of its own: a git push run plainly, with no -c, --config-env, --git-dir or GIT_ variable, to a remote or URL the hook can read (a remote whose URL is a local path cannot be placed, so push from a clone of its GitHub URL), gh -R <owner>/<repo>, or repos/<owner>/<name>/... for gh api. ${NOT_RUN}`;
 var ANY_GH_WRITES = new Map([
@@ -12125,9 +12235,9 @@ var INNER = new Set(["curl", "gh", "git"]);
 var MAYBE = /curl|gh|git/i;
 var MAYBE_ANY = /alias|curl|gh|git|repo|send-pack|subtree/i;
 var WRITE_CALL = /\b(?:curl|gh|git)\b|github|linear|slack/i;
-var leakPolicy = (orgs, term = /(?!)/) => ({
-  find: (text) => {
-    const found = term.exec(visible(text))?.[0];
+var leakPolicy = (orgs, term = () => /(?!)/) => ({
+  find: (text, owner) => {
+    const found = term(owner).exec(visible(text))?.[0];
     return found ? { detail: `"${found}", a factory term`, fix: REPHRASE } : undefined;
   },
   git: true,
@@ -12138,7 +12248,7 @@ var leakPolicy = (orgs, term = /(?!)/) => ({
   what: "a factory term",
   why: "the factory is private, so nothing about it, its skills or its sessions goes into anything a guarded org sees, in any shape."
 });
-var calls = new AsyncLocalStorage3;
+var calls = new AsyncLocalStorage4;
 var IDLE = {
   changed: false,
   cleared: {},
@@ -12161,7 +12271,12 @@ async function judge(what, target, texts, env, extras = []) {
     return refuseAny(what, target);
   const resolved = await Promise.all(texts.map((t) => resolveText(t, env)));
   const seen = (await Promise.all(extras.map((t) => resolveText(t, env)))).filter((t) => !t.unknown);
-  const hits = [...resolved, ...seen].map((t) => state().policy.find(t.value));
+  const org = soleOrg(target.places);
+  const { find, unchecked } = state().policy;
+  const hits = [
+    ...resolved.map((t) => unchecked ?? find(t.value, org)),
+    ...seen.map((t) => find(t.value, org))
+  ];
   const at = hits.findIndex(Boolean);
   const hit = hits[at];
   const where = texts[at]?.where;
@@ -12171,7 +12286,7 @@ async function judge(what, target, texts, env, extras = []) {
     if (!hit)
       return;
     const group = /^gh (pr|issue) /.exec(what)?.[1];
-    const ways = group && extras.some((t) => /^\d+$/.test(t.value)) ? `Pass its full URL (https://github.com/<owner>/<repo>/${group === "pr" ? "pull" : "issues"}/<n>) or -R <owner>/<repo>, so the hook can read which repository it is` : "Name where it goes by its literal value in a call of its own (gh -R <owner>/<repo>, the pull request number or URL, git -C /abs/checkout, the URL itself, or a REST endpoint naming the repository in place of a GraphQL node id)";
+    const ways = (state().changed || state().remoteAdded) && what === "git commit" && env.cwd ? "Add or change the remote first, then run the commit in a call of its own, and push in another" : group && extras.some((t) => /^\d+$/.test(t.value)) ? `Pass its full URL (https://github.com/<owner>/<repo>/${group === "pr" ? "pull" : "issues"}/<n>) or -R <owner>/<repo>, so the hook can read which repository it is` : "Name where it goes by its literal value in a call of its own (gh -R <owner>/<repo>, the pull request number or URL, git -C /abs/checkout, the URL itself, or a REST endpoint naming the repository in place of a GraphQL node id)";
     return refuse2(what, target, `the hook cannot tell whether it writes to ${state().policy.place}, and its text holds ${holds}`, `${ways}, or ${lower(fix ?? "")} ${NOT_RUN}`);
   }
   if (hit)
@@ -12182,13 +12297,43 @@ async function judge(what, target, texts, env, extras = []) {
   }
 }
 function decide(candidates) {
-  const ours = candidates.find((c) => c && state().policy.guarded(c));
-  if (ours)
-    return { label: `${ours.owner}/${ours.repo}`, where: "guarded" };
+  const ours = candidates.filter((c) => c !== undefined && state().policy.guarded(c));
+  if (ours[0])
+    return { label: `${ours[0].owner}/${ours[0].repo}`, places: candidates, where: "guarded" };
   if (candidates.length === 0 || candidates.some((c) => !c)) {
     return { label: "a repository the hook cannot resolve", where: "unknown" };
   }
-  return { label: "", where: "other" };
+  return { label: "", places: candidates, where: "other" };
+}
+function soleOrg(places = []) {
+  const known = places.flatMap((place) => place ?? []);
+  if (known.length < places.length)
+    return;
+  const guarded = known.filter((place) => state().policy.guarded(place));
+  const orgs = new Set(guarded.map((place) => place.owner.toLowerCase()));
+  if (orgs.size === 1)
+    return [...orgs][0];
+}
+var elsewhere = (path) => /%2e|(?:^|\/)\.\.?(?:[/?#]|$)/i.test(path);
+var MOVES_REPO = /^repos\/[^/]+\/[^/]+\/(?:forks|generate|transfer)(?:[/?#]|$)/;
+var REPOINTS = /^(?:add|set-url|rename)$|^(?:branch|remote|url)\./i;
+var FOREIGN = /^[a-z]+:\/\/(?!(?:[^/]*\.)?github\.com\.*[:/?#])[a-z\d.-]+(?::\d+)?(?:[/?#]|$)/i;
+var foreign = (url) => FOREIGN.test(url);
+var pathElsewhere = (url) => !foreign(url) && elsewhere(url.split(/[?#]/)[0]);
+function settled(target, url, hidden = pathElsewhere(url)) {
+  if (!hidden || target.where !== "other" || state().policy.anyWrite)
+    return target;
+  return { byText: true, label: "a place the hook cannot tell", where: "unknown" };
+}
+function reaching(target, remote, dir) {
+  const all = pushTarget(remote, dir);
+  if (target.where === "unknown")
+    return all.where === "guarded" ? { ...all, places: undefined } : target;
+  if (target.where === "guarded")
+    return { ...target, places: all.places };
+  if (all.where === "guarded" || state().changed)
+    return all;
+  return settled(target, "", !!all.unread);
 }
 var XARGS_INPUT = { quoted: false, unknown: "xargs's input", value: UNKNOWN };
 var leak = async (cmd, parsed, env) => {
@@ -12197,10 +12342,12 @@ var leak = async (cmd, parsed, env) => {
     pastDeadline();
   const appended = state().policy.anyWrite && xargs && xargs.replace === undefined;
   const args = appended && parsed.args.at(-1) !== XARGS_INPUT ? [...parsed.args, XARGS_INPUT] : parsed.args;
-  if (state().policy.anyWrite && changesState(cmd, parsed))
+  const repoints = parsed.args.some((a) => REPOINTS.test(a.value));
+  if ((state().policy.anyWrite || repoints) && changesState(cmd, parsed))
     state().changed = true;
   if (state().policy.anyWrite) {
-    state().movedBefore = state().moved;
+    const { moved, slotted } = state();
+    state().movedBefore = moved && !(slotted?.cmd === cmd && cmd.words.length < slotted.words);
     if (MOVERS.has(name) || first?.unknown)
       state().moved = true;
   }
@@ -12213,7 +12360,7 @@ var leak = async (cmd, parsed, env) => {
   }
   const pusher = state().policy.anyWrite && (head === "send-pack" || head === "subtree");
   if (name === "git" || first?.unknown && (head === "commit" || head === "push" || pusher))
-    return state().policy.git ? git(args, cmd, env, parsed.local) : undefined;
+    return state().policy.git ? git2(args, cmd, env, parsed.local) : undefined;
   if (name === "curl")
     return curl(args, cmd, env, xargs);
   if (PRINTERS.has(name))
@@ -12227,7 +12374,10 @@ var leak = async (cmd, parsed, env) => {
     first: args[at],
     name: program(args[at].value)
   };
+  const { moved } = state();
   const verdict = await leak(cmd, inner, env);
+  if (!moved && slotWords(parsed)?.length)
+    state().slotted = { cmd, words: cmd.words.length };
   if (!verdict || args[at].value === inner.name)
     return verdict;
   const read = `It read a word whose path ends in /${inner.name} as ${inner.name} run by ${name}, a program it does not know: a folder or file passes under a path that does not end in /${inner.name}, and ${inner.name} run by ${name} is read the same when written by its own name, ${inner.name}.`;
@@ -12286,6 +12436,8 @@ async function gh(args, cmd, env, local, xargs) {
     if (takes)
       return repoWrite(key, rest, repos, env, local, xargs, takes);
   }
+  if (!state().policy.anyWrite && /^repo (?:create|fork|new)$/.test(key))
+    return orgWrite(key, rest, env, local, xargs);
   const found = GH_WRITES.get(key) ?? (state().policy.anyWrite ? ANY_GH_WRITES.get(key) : undefined);
   if (!found)
     return;
@@ -12327,9 +12479,18 @@ async function gh(args, cmd, env, local, xargs) {
     if (refused)
       return refused;
   }
-  const target = decide(named.length > 0 ? named : fallback);
-  if (key === "pr create" && target.where !== "other")
+  let target = decide(named.length > 0 ? named : fallback);
+  if (key === "pr create" && target.where !== "other") {
     texts.push(...prCreate(rest, flags, env));
+    if (mayPush(flags))
+      target = {
+        ...target,
+        places: [
+          ...target.places ?? [undefined],
+          ...pushTarget(undefined, env.cwd).places ?? [undefined]
+        ]
+      };
+  }
   return judge(`gh ${key}`, target, texts.map((t) => viaXargs(t, xargs)), env, positionals);
 }
 function destination(what, owner, name, fix) {
@@ -12374,6 +12535,37 @@ function repoWrite(key, rest, repos, env, local, xargs, takes) {
   const given = (named.length > 0 ? named : repos).map((w) => fromXargs(w, xargs) || marked(w.value) ? undefined : repoOf(w));
   return judge(`gh ${key}`, decide(given.length > 0 ? given : implicit(env, local)), [], env);
 }
+function orgWrite(key, rest, env, local, xargs) {
+  const create = key !== "repo fork";
+  const { flags, positionals } = parseFlags(rest, new Set(create ? CREATE_TAKES : FORK_TAKES));
+  const flag = (name) => flags.findLast((f) => name.test(f.name));
+  const on = (f) => f !== undefined && !/^(?:0|f|false)$/i.test(f.value?.value ?? "");
+  const known = env.cwd && !state().changed && !state().remoteAdded;
+  if (on(flag(create ? /^(?:-s|--source)$/ : /^--remote$/)))
+    state().remoteAdded = true;
+  const given = create ? positionals[0] : flag(/^--org$/)?.value;
+  const parts = given?.value.split(/[?#].*|[/:]/).filter(Boolean);
+  const owner = create ? parts?.at(-2) : given?.value;
+  const named = owner === undefined || owner.includes(".") ? given : { value: owner };
+  const what = `gh ${key}`;
+  const appended = xargs && !xargs.replace;
+  const orgOpen = appended && (create || flag(/^--org$/));
+  if (named ? unreadable(named) || fromXargs(named, xargs) : orgOpen)
+    return refuse2(what, decide([]), "the hook cannot read which owner it goes to", PLAIN_OWNER);
+  if (!owner)
+    return;
+  const target = decide([{ owner, repo: "*" }]);
+  if (target.where === "guarded" && on(flag(/^--push$/)))
+    return refuse2(what, target, "it pushes a history the hook does not read", PUSH_APART);
+  const texts = flags.flatMap((f) => CREATE_TEXTS.test(f.name) && f.value ? [f.value] : []);
+  if (!create && !positionals[0] && !flag(/^--fork-name$/))
+    for (const r of implicit(env, local).concat(known ? [] : [undefined]))
+      texts.push(r ? { value: r.repo } : unknown2("a repository the hook cannot read"));
+  if (appended || rest.some((a) => flagFromXargs(a, xargs)))
+    texts.push(unknown2("the arguments xargs adds"));
+  texts.push(...positionals.slice(0, 1));
+  return judge(what, target, texts.map((t) => viaXargs(t, xargs)), env);
+}
 function unplaced(what, source, env) {
   const lost = source.length === 0 && !env.cwd;
   if (!lost && source.every(Boolean))
@@ -12382,11 +12574,14 @@ function unplaced(what, source, env) {
     return refuse2(what, decide([]), "an earlier command in the call changes the git or gh state it is placed by", PLACE_FIX);
   return refuse2(what, decide([]), lost ? "the hook cannot tell which repository it writes to, since it names none and runs in a directory the hook lost (after a cd, popd or env -C it cannot follow)" : "the hook cannot tell which repository it writes to, since it names it through a value the hook cannot read", `Name the repository by its literal value (--repo <owner>/<name>, or repos/<owner>/<name>/... for gh api), or cd to a literal path, in a call of its own. ${NOT_RUN}`);
 }
+function mayPush(flags) {
+  const head = flags.findLast((f) => f.name === "-H" || f.name === "--head")?.value;
+  return !head || unreadable(head) || !head.value.trim() || /[$`*?[\]'"]/.test(head.value);
+}
 function prCreate(rest, flags, env) {
   const values = rest.map((w) => w.value);
   const texts = [];
-  const head = flags.findLast((f) => f.name === "-H" || f.name === "--head")?.value;
-  if (!head || unreadable(head) || !head.value.trim() || /[$`*?[\]'"]/.test(head.value)) {
+  if (mayPush(flags)) {
     const read = env.cwd ? readHeld(env.cwd, pushRemote(env.cwd)) : undefined;
     texts.push(...commitTexts(env.cwd, ["HEAD", "--not", ...read?.held ?? []], "the commits it may push", ", which it may push", read?.unread), withPlace(branch(env.cwd), "the branch it opens from"));
   }
@@ -12411,7 +12606,7 @@ async function api2(args, cmd, env, local, xargs) {
   if (request.method === "DELETE" && !state().policy.anyWrite)
     return;
   const { endpoint, fields, inputs } = request;
-  const posted = (f) => endpoint.value === "graphql" || f.key.includes(UNKNOWN) || TEXT_FIELD.test(f.key);
+  const posted = ({ key, text }) => endpoint.value === "graphql" || key.includes(UNKNOWN) || TEXT_FIELD.test(key) || state().policy.unchecked && !NAMING_KEY.test(key) && !/^(?:\d+|true|false|null)$/.test(text.value);
   const texts = [...fields.filter(posted).map((f) => f.text), ...inputs];
   const extras = [endpoint, ...fields.filter((f) => !posted(f)).map((f) => f.text)];
   if (endpoint.value === "graphql") {
@@ -12462,8 +12657,18 @@ async function api2(args, cmd, env, local, xargs) {
   else if (marked(value))
     return judge(what, decide([undefined]), texts, env, extras);
   else
-    return;
-  return unplaced(what, candidates, env) ?? judge(what, decide(candidates), texts, env, extras);
+    return judge(what, settled({ label: "", where: "other" }, value), texts, env, extras);
+  if (candidates.length > 0 && !state().policy.anyWrite && MOVES_REPO.test(path)) {
+    for (const { key, text } of fields)
+      if (/^(?:new_owner|organization|owner)$/.test(key) && !text.unknown && !marked(text.value))
+        candidates.push({ owner: text.value, repo: "*" });
+  }
+  const into = /\/forks\/?\?(?:[^?]*&)?organization=([\w.-]+)/.exec(path)?.[1];
+  if (into && candidates.length > 0 && !state().policy.anyWrite)
+    candidates.push({ owner: into, repo: "*" });
+  const target = settled(decide(candidates), value);
+  const reached = elsewhere(endpoint.value) ? { ...target, places: [undefined] } : target;
+  return unplaced(what, candidates, env) ?? judge(what, reached, texts, env, extras);
 }
 async function apiDestination(what, request, path, env) {
   const { fields, inputs, method } = request;
@@ -12539,11 +12744,14 @@ async function curl(args, cmd, env, xargs) {
   const { flags, positionals } = parseFlags(args, CURL_TAKES);
   const urls = curlUrls(flags, positionals);
   const globs = state().policy.anyWrite === true && !flags.some((f) => f.name === "-g" || f.name === "--globoff");
+  const redirect = args.some((a, i) => /^--(?:connect-to|request-target|resolve)(?:=|$)/.test(a.value) || (a.value === "-H" || a.value === "--header") && /^\s*host\s*:/i.test(args[i + 1]?.value ?? "") || /^(?:-H|--header=)\s*host\s*:/i.test(a.value));
   if (state().policy.anyWrite) {
-    const redirect = args.some((a, i) => /^--(?:connect-to|request-target|resolve)(?:=|$)/.test(a.value) || (a.value === "-H" || a.value === "--header") && /^\s*host\s*:/i.test(args[i + 1]?.value ?? "") || /^(?:-H|--header=)\s*host\s*:/i.test(a.value));
     if (redirect && args.some((a) => /github/i.test(a.value)))
       return judge("curl", { label: "a host the call redirects to", where: "unknown" }, [], env);
   }
+  const literal = flags.some((f) => f.name === "-g" || f.name === "--globoff");
+  const globbed = (url) => !literal && /[[{]/.test(url.replace(/\[[\da-f.]*:[\da-f:.]*\]/i, ""));
+  const config = flags.some((f) => f.name === "-K" || f.name === "--config");
   const targets = urls.map((u) => {
     if (u.unknown === XARGS_INPUT.unknown || state().policy.anyWrite && fromXargs(u, xargs))
       return u.unknown || curlWrites(flags) ? { label: "a URL xargs supplies from its input", where: "unknown" } : { label: "", where: "other" };
@@ -12563,7 +12771,9 @@ async function curl(args, cmd, env, xargs) {
         where: "unknown"
       };
     const repo = /api\.github\.com\/repos\/([^/\s]+)\/([^/\s?#]+)/i.exec(value);
-    return repo ? decide([{ owner: repo[1], repo: repo[2] }]) : { label: "", where: "other" };
+    const named = repo ? decide([{ owner: repo[1], repo: repo[2] }]) : { label: "", where: "other" };
+    const hidden = config || (redirect || globbed(value) && !foreign(url)) && curlWrites(flags);
+    return settled(named, url, hidden || pathElsewhere(url));
   });
   const target = targets.find((t) => t.where === "guarded") ?? targets.find((t) => t.where === "unknown");
   if (!target)
@@ -12585,7 +12795,10 @@ async function curl(args, cmd, env, xargs) {
   }
   if (xargs && !xargs.replace)
     data.push(unknown2("the arguments xargs appends"));
-  return judge("curl", target, data.map((t) => viaXargs(t, xargs)), env, urls);
+  const places = targets.flatMap((t, i) => globbed(urls[i].value) || elsewhere(urls[i].value) ? [undefined] : t.places ?? [undefined]);
+  if (redirect || config)
+    places.push(undefined);
+  return judge("curl", { ...target, places }, data.map((t) => viaXargs(t, xargs)), env, urls);
 }
 function curlWrites(flags) {
   const method = flags.find((f) => f.name === "-X" || f.name === "--request")?.value;
@@ -12669,13 +12882,13 @@ function commitTexts(dir, range, what, after = "", unread = false) {
 function gitText(dir, args, what) {
   if (!dir)
     return unknown2(`${what}, in a checkout the hook cannot resolve`);
-  const proc = Bun.spawnSync(["git", "-C", dir, ...args], {
+  const proc = git(["-C", dir, ...args], {
     env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
     stderr: "ignore"
   });
-  return proc.exitCode === 0 ? { value: proc.stdout.toString() } : unknown2(what);
+  return proc.exitCode === 0 ? { value: proc.stdout } : unknown2(what);
 }
-async function git(args, cmd, env, local = new Map, depth = 0) {
+async function git2(args, cmd, env, local = new Map, depth = 0) {
   let dir = env.cwd;
   let k = 0;
   let carried = [...local.keys(), ...env.vars.keys()].some((name) => name.startsWith("GIT_"));
@@ -12725,7 +12938,7 @@ async function git(args, cmd, env, local = new Map, depth = 0) {
     const head = words?.[0]?.value;
     if (!words || !head || aliases.has(head.toLowerCase()) || depth > 8)
       return refuse2("git", decide([]), `its alias ${sub}, set with -c or --config-env, runs a command, holds a value the hook cannot read, or names another alias`, `Write the git command out in full in place of the alias, then run it again. ${NOT_RUN}`);
-    return git([...args.slice(0, k), ...words, ...rest], cmd, env, local, depth + 1);
+    return git2([...args.slice(0, k), ...words, ...rest], cmd, env, local, depth + 1);
   }
   if (state().policy.anyWrite) {
     const cannot = (detail) => refuse2("git", decide([]), detail, PLACE_FIX);
@@ -12745,7 +12958,7 @@ async function git(args, cmd, env, local = new Map, depth = 0) {
         const words = splitCmdline(alias.value);
         if (!words)
           return cannot(`its alias ${sub} has an unclosed quote or a trailing backslash`);
-        return git([...args.slice(0, k), ...words, ...rest], cmd, env, local, depth + 1);
+        return git2([...args.slice(0, k), ...words, ...rest], cmd, env, local, depth + 1);
       }
     }
     const subtree = sub === "subtree" && rest[0]?.value === "push";
@@ -12760,8 +12973,11 @@ async function git(args, cmd, env, local = new Map, depth = 0) {
   const checkout = dir ? remotes(dir) : [];
   if (sub === "push")
     return push(rest, here, checkout);
-  if (dir && checkout.length === 0)
-    return;
+  if (dir && checkout.length === 0 && !state().changed && !state().remoteAdded) {
+    const all = state().policy.anyWrite ? undefined : pushTarget(undefined, dir);
+    if (all?.where !== "guarded" && !all?.unread)
+      return;
+  }
   if (state().policy.anyWrite) {
     const target = decide(dir ? checkout : [undefined]);
     if (target.where !== "guarded")
@@ -12784,10 +13000,11 @@ async function git(args, cmd, env, local = new Map, depth = 0) {
     } else
       extras.push(value);
   }
-  return judge("git commit", decide(dir ? checkout : [undefined]), texts, env, extras);
+  const target = reaching(decide(dir ? checkout : [undefined]), undefined, dir);
+  return judge("git commit", target, texts, env, extras);
 }
 function builtin(sub) {
-  builtins ??= new Set(Bun.spawnSync(["git", "--list-cmds=builtins"], { stderr: "ignore" }).stdout.toString().split(`
+  builtins ??= new Set(git(["--list-cmds=builtins"], { stderr: "ignore" }).stdout.split(`
 `).filter(Boolean));
   return builtins.has(sub);
 }
@@ -12823,10 +13040,9 @@ function splitCmdline(body) {
     words.push({ quoted: false, value: word });
   return words;
 }
+var onDisk = (url) => /^file:/i.test(url) || !/^(?:[a-z][a-z\d+.-]*:\/\/|[^/:]+:)/i.test(url);
 function placeUrl(url) {
-  if (url.includes("::") || /^file:/i.test(url))
-    return;
-  if (/^[a-z][a-z\d+.-]*:\/\//i.test(url) || /^[^/:]+:/.test(url))
+  if (!url.includes("::") && !onDisk(url))
     return remoteRepo(url);
 }
 function pushTarget(remote, dir) {
@@ -12837,14 +13053,21 @@ function pushTarget(remote, dir) {
     return text.unknown ? undefined : text.value.split(`
 `).filter(Boolean);
   };
-  const urls = (name) => lines(["remote", "get-url", "--push", "--all", name])?.map(placeUrl);
+  let unread = false;
+  const place = (url) => {
+    const repo = placeUrl(url);
+    unread ||= !repo && !onDisk(url);
+    return repo;
+  };
+  const urls = (name) => lines(["remote", "get-url", "--push", "--all", name])?.map(place);
   const rules = () => lines(["config", "--get-regexp", "^url\\..*\\.(push)?insteadof$"]) ?? [];
   const literal = (url) => {
     const rewritten = rules().some((line) => {
       const prefix = line.slice(line.indexOf(" ") + 1);
       return line.includes(" ") && prefix !== "" && url.startsWith(prefix);
     });
-    return rewritten ? undefined : placeUrl(url);
+    unread ||= rewritten;
+    return rewritten ? undefined : place(url);
   };
   if (!remote) {
     const names = lines(["remote"]);
@@ -12853,12 +13076,13 @@ function pushTarget(remote, dir) {
     const current = name ? `|branch\\.${name}\\.(pushremote|remote)` : "";
     const keys = lines(["config", "--get-regexp", `^(remote\\.pushdefault${current})$`]);
     const picked = (keys ?? []).map((line) => line.slice(line.indexOf(" ") + 1)).filter((value) => value !== "" && value !== "." && !names?.includes(value));
-    return decide([
+    const all = decide([
       ...names ? names.flatMap((name) => urls(name) ?? [undefined]) : [undefined],
       ...picked.map(literal)
     ]);
+    return { ...all, unread };
   }
-  return decide(urls(remote.value) ?? [literal(remote.value)]);
+  return { ...decide(urls(remote.value) ?? [literal(remote.value)]), unread };
 }
 var BRANCH_PUSH_FLAGS = new Set([
   "--dry-run",
@@ -12969,6 +13193,10 @@ async function push(rest, env, checkout, takes = PUSH_TAKES2, plain = false) {
     const url = gitText(env.cwd, ["remote", "get-url", remote.value], `the URL of remote ${remote.value}`);
     target = decide([url.unknown ? undefined : remoteRepo(url.value)]);
   }
+  const repo = flags.findLast((f) => f.name === "--repo")?.value;
+  if (target.where === "other" && !remote && repo)
+    pushTo = repo.value;
+  target = reaching(target, remote ?? repo, env.cwd);
   if (target.where === "other")
     return;
   const texts = flags.flatMap((f) => f.value && (f.name === "-o" || f.name === "--push-option") ? [withPlace(f.value, "a push option")] : []);
@@ -13045,6 +13273,7 @@ function gatedCurl(urls) {
   const paths = gates.flatMap((g) => "path" in g ? [`${g.org}'s ${g.path}`] : []);
   return `no-playground-leak hook refused curl to Slack's API: an org gates its Slack sends (slack.gatedSends), so a Slack write goes through ${paths.join(" or ")}, and curl passes only a read method on /api/. Send it through that path.`;
 }
+var NAMING_KEY = /^(?:id|method|merge_method|organization|owner|repo|state)$|(?:_id|Id|_number|Number)$/;
 function strings(node) {
   if (typeof node === "string")
     return [node];
@@ -13078,7 +13307,9 @@ function mcp(tool, input) {
     return destination(what, typeof owner === "string" ? owner : undefined, typeof named === "string" ? named : undefined, "");
   }
   if (surface === "GitHub") {
-    const owner = input.owner ?? input.organization;
+    const into = name === "fork_repository" && typeof input.owner === "string" && input.organization;
+    const ours = typeof into === "string" && state().policy.guarded({ owner: into, repo: "*" });
+    const owner = ours && !state().policy.anyWrite ? into : input.owner ?? input.organization;
     if (owner === undefined)
       return;
     if (typeof owner !== "string") {
@@ -13087,11 +13318,15 @@ function mcp(tool, input) {
     const repo = { owner, repo: typeof input.repo === "string" ? input.repo : "*" };
     if (!state().policy.guarded(repo))
       return;
-    target = { label: `${repo.owner}/${repo.repo}`, where: "guarded" };
+    const source = ours ? [{ owner: String(input.owner), repo: repo.repo }] : [];
+    target = { label: `${repo.owner}/${repo.repo}`, places: [repo, ...source], where: "guarded" };
     if (state().policy.anyWrite)
       return CONVERSATION_TOOL.test(name) ? undefined : refuseAny(what, target, "");
   }
-  const hit = strings(input).map(state().policy.find).find(Boolean);
+  const org = soleOrg(target.places);
+  const { find, unchecked } = state().policy;
+  const worded = Object.entries(input).some(([k, v]) => !NAMING_KEY.test(k) && strings(v).length > 0);
+  const hit = (worded ? unchecked : undefined) ?? strings(input).map((text) => find(text, org)).find(Boolean);
   if (hit)
     return refuse2(what, target, `its text holds ${hit.detail}`, hit.fix);
 }
@@ -13108,7 +13343,7 @@ async function inspectAs(given, raw, environment, cleared = {}) {
     } catch (error) {
       const subject = subjectOf(raw);
       const writes = WRITE_CALL.test(subject) || given.anyWrite && candidate(subject);
-      if (!writes || !given.anyWrite && !given.find(subject))
+      if (!writes || !given.anyWrite && !(given.unchecked ?? given.find(subject)))
         return;
       if (given.anyWrite)
         return `${given.guard} hook refused this call: it could not read it (${error}), so it cannot tell whether it is ${given.what}. Split it into plain commands and run them again.`;
@@ -13134,7 +13369,7 @@ async function inspect(raw, environment) {
     payload = undefined;
   }
   if (typeof payload !== "object" || payload === null) {
-    return WRITE_CALL.test(raw) && state().policy.find(raw) ? `${state().policy.guard} hook could not parse its input, which may carry ${state().policy.what} to ${state().policy.place}, so it refuses the call.` : undefined;
+    return WRITE_CALL.test(raw) && (state().policy.unchecked ?? state().policy.find(raw)) ? `${state().policy.guard} hook could not parse its input, which may carry ${state().policy.what} to ${state().policy.place}, so it refuses the call.` : undefined;
   }
   const { cwd, tool_input: toolInput, tool_name: tool } = payload;
   state().startCwd = typeof cwd === "string" ? cwd : undefined;

@@ -59,6 +59,45 @@ var dataDirOf = (env, home = env.HOME || homedir()) => {
   return resolve(named);
 };
 
+// packages/safe-delete/src/git.ts
+import { AsyncLocalStorage } from "async_hooks";
+var MAX_STARTS = 1060;
+var counting = new AsyncLocalStorage;
+var clock = () => performance.timeOrigin + performance.now();
+var TOO_MANY = `more than ${MAX_STARTS} starts of git`;
+var TOO_LONG = "git past the guards' time";
+function stop({ note }, cause) {
+  note(cause);
+  throw new RangeError(cause);
+}
+function admit(own) {
+  const count = counting.getStore();
+  if (!count)
+    return own;
+  if (Atomics.add(count.starts, 0, 1) >= MAX_STARTS)
+    stop(count, TOO_MANY);
+  const left = Math.ceil(count.until - clock());
+  if (left <= 0)
+    stop(count, TOO_LONG);
+  return Math.min(own ?? left, left);
+}
+function inTime() {
+  const count = counting.getStore();
+  if (count && clock() >= count.until)
+    stop(count, TOO_LONG);
+}
+function git(args, options = {}) {
+  const timeout = admit(options.timeout);
+  const read = Bun.spawnSync(["git", ...args], { stdout: "pipe", ...options, timeout });
+  inTime();
+  return { exitCode: read.exitCode, stderr: `${read.stderr ?? ""}`, stdout: `${read.stdout ?? ""}` };
+}
+function gitLater(args, env) {
+  const timeout = admit();
+  const child = Bun.spawn(["git", ...args], { env, stderr: "pipe", stdout: "pipe", timeout });
+  return { child, inTime };
+}
+
 // packages/settings/src/rendered.ts
 import { existsSync, readFileSync } from "fs";
 import { join as join2 } from "path";
@@ -5322,7 +5361,7 @@ async function sessionRole(environment, sessionId) {
 }
 
 // scripts/hooks/shell.ts
-import { AsyncLocalStorage } from "async_hooks";
+import { AsyncLocalStorage as AsyncLocalStorage2 } from "async_hooks";
 import { lstatSync, readdirSync, readFileSync as readFileSync3, realpathSync, statSync } from "fs";
 import { homedir as homedir3 } from "os";
 import { basename, dirname, isAbsolute as isAbsolute2, resolve as resolve2 } from "path";
@@ -5334,19 +5373,22 @@ var LARGE = "a text too large to read";
 var DEEP = "scripts nested too deep";
 var PAST = "past the hook's time";
 var SCRIPT_LARGE = "a script too large to read";
-var deadlines = new AsyncLocalStorage;
+var SLOTS = "too many run-slot runs in one call, or inside one another";
+var deadlines = new AsyncLocalStorage2;
 function pastDeadline() {
   const deadline = deadlines.getStore();
   if (deadline !== undefined && performance.now() > deadline)
     throw new RangeError(PAST);
 }
-var readingOf = new AsyncLocalStorage;
+var readingOf = new AsyncLocalStorage2;
+var withReading = (reading, body) => readingOf.run(reading, body);
 var OWN_WORDS = [
   SCRIPT_LARGE,
   LARGE,
   "Maximum call stack size exceeded.",
   PAST,
   DEEP,
+  SLOTS,
   'Executable not found in $PATH: "git"'
 ];
 var causeOf = (error) => {
@@ -5361,6 +5403,19 @@ function noteUnread(cause) {
   const reading = readingOf.getStore();
   if (reading)
     reading.unread ??= cause;
+}
+var MAX_SLOTS = 60;
+var MAX_SLOTS_DEEP = 3;
+function countSlot(deep) {
+  const reading = readingOf.getStore();
+  const slots = (reading?.slots ?? 0) + 1;
+  if (reading)
+    reading.slots = slots;
+  if (deep <= MAX_SLOTS_DEEP && slots <= MAX_SLOTS)
+    return;
+  const many = new RangeError(SLOTS);
+  noteUnread(causeOf(many));
+  throw many;
 }
 var steps = 0;
 function tick() {
@@ -7335,6 +7390,12 @@ function packageScripts(path) {
     return {};
   }
 }
+function slotWords({ args, name }) {
+  if (name !== "run-slot.sh")
+    return;
+  const at = args.findIndex((a, i) => i > 0 && a.value === "--");
+  return at === -1 ? [] : args.slice(at + 1);
+}
 function shellSlot(args, shell) {
   const { inline, operand } = shellOperand(args, shell);
   if (inline || !operand || program(operand.value) !== "run-slot.sh")
@@ -7349,7 +7410,8 @@ async function run(lexed, env, visit, builtins = false) {
   }
   running++;
   try {
-    return await runAll(lexed, env, visit, builtins);
+    const read = () => runAll(lexed, env, visit, builtins);
+    return await (readingOf.getStore() ? read() : withReading({}, read));
   } catch (error) {
     noteUnread(causeOf(error));
     throw error;
@@ -7849,6 +7911,10 @@ async function examine(cmd, env, visit, builtins) {
     ...vanished,
     ...await xargsFilled(cmd, [primary, ...others].map((p) => p.xargs), env)
   ];
+  const slots = env.ownSlots ? [] : slotRuns([
+    [cmd, [primary, ...others]],
+    ...expanded.map((v) => [v, readings(parse3(v))])
+  ], env.slotsDeep);
   const before = others.length > 0 || expanded.length > 0 ? apart(env) : env;
   const verdict = await examineReading(cmd, primary, env, visit, builtins);
   if (verdict)
@@ -7865,6 +7931,17 @@ async function examine(cmd, env, visit, builtins) {
     if (verdict)
       return verdict;
   }
+  const typed = cmd.words;
+  for (const { deep, words } of slots) {
+    cmd.words = words;
+    try {
+      const verdict = await examine(cmd, { ...apart(before), slotsDeep: deep }, visit, builtins);
+      if (verdict)
+        return verdict;
+    } finally {
+      cmd.words = typed;
+    }
+  }
   for (const variant of vanished) {
     const parsed = parse3(variant);
     if (MOVES.has(parsed.name))
@@ -7879,6 +7956,30 @@ async function examine(cmd, env, visit, builtins) {
     if (verdict)
       return verdict;
   }
+}
+function slotRuns(read, around = 0) {
+  const runs = [];
+  const seen = [];
+  for (const [cmd, parses, outer = around] of read)
+    for (const parsed of parses) {
+      const words = slotWords(parsed);
+      if (!words?.length)
+        continue;
+      const at = parsed.first ? cmd.words.indexOf(parsed.first) : -1;
+      const found = [...cmd.words.slice(0, Math.max(at, 0)), ...words];
+      if (seen.some((r) => r.length === found.length && r.every((w, i) => w === found[i])))
+        continue;
+      seen.push(found);
+      const deep = outer + 1;
+      countSlot(deep);
+      const next = { ...cmd, words: found };
+      const inner = readings(parse3(next));
+      if (slotWords(inner[0])?.length)
+        read.push([next, inner, deep]);
+      else
+        runs.push({ deep, words: found });
+    }
+  return runs;
 }
 function heldScripts(cmd, parsed, env) {
   const scripts = scriptWords(parsed).filter((w) => w.raw && marked(w.value));
@@ -9719,7 +9820,7 @@ async function check(raw, environment = process.env, lookup = live(environment))
   return `no-outside-pr-code hook keeps this reviewer or tester in read mode, which runs only reads, git's fetch, clone and detached checkout, gh, and a skill's scripts the main checkout tracks unchanged, and writes a file only into a folder already in its own scratch or scratchpad (make the folder in one call, then write in the next), outside any git folder: ${why}`;
 }
 async function output(argv, timeoutMs = 5000, env) {
-  const child = Bun.spawn(argv, { env, stderr: "pipe", stdout: "pipe" });
+  const { child, inTime } = argv[0] === "git" ? gitLater(argv.slice(1), env) : { child: Bun.spawn(argv, { env, stderr: "pipe", stdout: "pipe" }), inTime: undefined };
   let timer;
   const late = new Promise((done) => {
     timer = setTimeout(() => {
@@ -9732,7 +9833,9 @@ async function output(argv, timeoutMs = 5000, env) {
       new Response(child.stdout).text(),
       new Response(child.stderr).text()
     ]);
-    return await child.exited === 0 ? { error, text: text.trim() } : { error };
+    const code = await child.exited;
+    inTime?.();
+    return code === 0 ? { error, text: text.trim() } : { error };
   })();
   try {
     return await Promise.race([read, late]);
@@ -9790,12 +9893,12 @@ var runnerOf = (line) => {
 };
 function trackedIn(main, script) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
-  const git = (...args) => Bun.spawnSync(["git", "--literal-pathspecs", "-C", main, ...args], {
+  const git2 = (...args) => git(["--literal-pathspecs", "-C", main, ...args], {
     env,
     stderr: "ignore",
     stdout: "ignore"
   }).exitCode === 0;
-  return git("ls-files", "--error-unmatch", "--", script) && git("diff", "--quiet", "--no-ext-diff", "--no-textconv", "HEAD", "--", script);
+  return git2("ls-files", "--error-unmatch", "--", script) && git2("diff", "--quiet", "--no-ext-diff", "--no-textconv", "HEAD", "--", script);
 }
 function live(environment) {
   const data = dataDirOf(environment);

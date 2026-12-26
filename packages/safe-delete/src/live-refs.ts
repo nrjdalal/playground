@@ -1,6 +1,8 @@
 // The live read of a remote's branches that unpushed (index.ts) and the push scans share: commit-trailer's pre-push step and the push-scan guards, which import this file by its relative source path, since index.ts imports @packages/config by its package name and a guard imports no workspace package (scripts/hooks/role.ts).
 import { AsyncLocalStorage } from "node:async_hooks"
 
+import { git } from "./git"
+
 export type Tip = { ref: string; sha: string }
 
 // A hook call's budget: the time every live read inside it may take in all, and each remote's read, so several scans in one call read a remote once and a hung remote holds the call for the budget alone.
@@ -20,14 +22,13 @@ export function withLiveBudget<T>(body: () => T, ms = 6_000): T {
 }
 
 const run = (at: string, args: string[], env?: Record<string, string>, timeout?: number) => {
-  const proc = Bun.spawnSync(["git", "-C", at, ...args], {
+  const { exitCode, stdout } = git(["-C", at, ...args], {
     env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", ...env },
     stderr: "ignore",
     stdin: "ignore",
-    stdout: "pipe",
     timeout,
   })
-  return { ok: proc.exitCode === 0, out: proc.stdout.toString() }
+  return { ok: exitCode === 0, out: stdout }
 }
 
 // Each branch tip git ls-remote reads from remote (a configured name or a URL) itself, as <remote>/<branch> at its sha, since a remote-tracking ref is only the remote's last fetch; null when it cannot read the remote in timeout ms, with ssh and credentials never prompting.

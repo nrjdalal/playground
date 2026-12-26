@@ -60,6 +60,40 @@ var dataDirOf = (env, home = env.HOME || homedir()) => {
 };
 var dataDir = (env = process.env) => dataDirOf(env);
 
+// packages/safe-delete/src/git.ts
+import { AsyncLocalStorage } from "async_hooks";
+var MAX_STARTS = 1060;
+var counting = new AsyncLocalStorage;
+var clock = () => performance.timeOrigin + performance.now();
+var TOO_MANY = `more than ${MAX_STARTS} starts of git`;
+var TOO_LONG = "git past the guards' time";
+function stop({ note }, cause) {
+  note(cause);
+  throw new RangeError(cause);
+}
+function admit(own) {
+  const count = counting.getStore();
+  if (!count)
+    return own;
+  if (Atomics.add(count.starts, 0, 1) >= MAX_STARTS)
+    stop(count, TOO_MANY);
+  const left = Math.ceil(count.until - clock());
+  if (left <= 0)
+    stop(count, TOO_LONG);
+  return Math.min(own ?? left, left);
+}
+function inTime() {
+  const count = counting.getStore();
+  if (count && clock() >= count.until)
+    stop(count, TOO_LONG);
+}
+function git(args, options = {}) {
+  const timeout = admit(options.timeout);
+  const read = Bun.spawnSync(["git", ...args], { stdout: "pipe", ...options, timeout });
+  inTime();
+  return { exitCode: read.exitCode, stderr: `${read.stderr ?? ""}`, stdout: `${read.stdout ?? ""}` };
+}
+
 // packages/settings/src/folder.ts
 import {
   appendFileSync,
@@ -143,20 +177,19 @@ function roleOfName(name) {
 var SEATLESS = new Set(["ended", "parked"]);
 
 // packages/safe-delete/src/live-refs.ts
-import { AsyncLocalStorage } from "async_hooks";
-var budget = new AsyncLocalStorage;
+import { AsyncLocalStorage as AsyncLocalStorage2 } from "async_hooks";
+var budget = new AsyncLocalStorage2;
 function withLiveBudget(body, ms = 6000) {
   return budget.getStore() ? body() : budget.run({ heads: new Map, reads: new Map, until: performance.now() + ms }, body);
 }
 var run = (at, args, env, timeout) => {
-  const proc = Bun.spawnSync(["git", "-C", at, ...args], {
+  const { exitCode, stdout } = git(["-C", at, ...args], {
     env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", ...env },
     stderr: "ignore",
     stdin: "ignore",
-    stdout: "pipe",
     timeout
   });
-  return { ok: proc.exitCode === 0, out: proc.stdout.toString() };
+  return { ok: exitCode === 0, out: stdout };
 };
 function liveHeads(at, remote, timeout) {
   const live = run(at, ["ls-remote", "--heads", "--", remote], quiet(at), timeout);
@@ -369,12 +402,12 @@ function remoteRepo(url) {
 function remotes(cwd) {
   if (!cwd)
     return [];
-  const git = Bun.spawnSync(["git", "-C", cwd, "config", "--get-regexp", "^remote\\..*\\.url$"], {
+  const read = git(["-C", cwd, "config", "--get-regexp", "^remote\\..*\\.url$"], {
     stderr: "ignore"
   });
-  if (git.exitCode !== 0)
+  if (read.exitCode !== 0)
     return [];
-  return git.stdout.toString().split(`
+  return read.stdout.split(`
 `).flatMap((line) => {
     const repo = remoteRepo(line.slice(line.indexOf(" ") + 1));
     return repo ? [repo] : [];
@@ -400,7 +433,7 @@ async function input(name, kind, deadline = DEADLINE) {
 }
 
 // scripts/hooks/no-playground-leak.ts
-import { AsyncLocalStorage as AsyncLocalStorage3 } from "async_hooks";
+import { AsyncLocalStorage as AsyncLocalStorage4 } from "async_hooks";
 import { basename as basename3, join as join7 } from "path";
 
 // node_modules/.bun/zod@4.6.7/node_modules/zod/v4/core/util.js
@@ -6286,6 +6319,91 @@ var extLinkSchema = string2().regex(/^(?:\*|[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0
 var extOrderSchema = array(extScopeSchema).refine((names) => new Set(names).size === names.length, "an extension is in the order once");
 var extLinksSchema = record(extScopeSchema, array(extLinkSchema));
 
+// packages/settings/src/accounts.ts
+var email2 = string2().email();
+var label = string2().regex(/^[a-z0-9][a-z0-9._-]*$/, "a label of lowercase letters, digits, dots, dashes and underscores");
+var claudeAccount = strictObject({
+  email: email2,
+  ends: string2().datetime({ offset: true }).nullable().optional(),
+  endsFirst: boolean2().optional(),
+  label: label.optional(),
+  nearLimit: boolean2().optional(),
+  own: boolean2().optional(),
+  parkedUntil: string2().datetime({ offset: true }).optional(),
+  provider: literal("claude").optional(),
+  renews: number2().int().min(1).max(31).nullable().optional(),
+  weekReset: strictObject({ hour: number2().min(0).lt(24), weekday: number2().int().min(0).max(6) }).optional()
+});
+var glmAccount = strictObject({ label, provider: literal("glm") });
+var account = union([claudeAccount, glmAccount]);
+var providerOf = (row) => row.provider === "glm" ? "glm" : "claude";
+var accountKey = (row) => (providerOf(row) === "glm" ? row.label : row.email) ?? "";
+var accountsOf = (rows, provider) => rows.filter((row) => providerOf(row) === provider);
+var accountSettings = defineSettings({
+  "models.probe": {
+    default: "claude-haiku-4-5",
+    description: "The model the usage scripts send one 1-token call to, as an account's own token, to read its 5-hour and week use from the reply's rate-limit headers.",
+    schema: string2().min(1)
+  },
+  "usage.accounts": {
+    default: [],
+    description: "The accounts the factory spends, any number of each provider: a Claude row by its email, in the order the login flip reads them, with its plan's end or billing day, whether the near-limit marks count it, whether it is the owner's own (own, spent at a fifth of its share unless it resets within a day), the time until which no new session starts on it (parkedUntil), and its week's reset; a GLM row (provider glm) by its label, the Keychain item its key is kept under.",
+    schema: array(account).refine((rows) => new Set(rows.map((row) => `${providerOf(row)}:${accountKey(row)}`)).size === rows.length, "each account is listed once")
+  },
+  "usage.askMoveMinutes": {
+    default: 15,
+    description: "The minutes ops-session-resume waits on the owner's answer to its ask to move a composer session off a full account, before it moves the session anyway, its conversation kept; a Deny holds it on its reset.",
+    schema: number2().int().min(1)
+  },
+  "usage.keychainService": {
+    default: "playground-claude-oauth",
+    description: "The macOS Keychain service each account's long-lived token is kept under, one item an account by its email: spawn.sh's --account and the usage probes read it.",
+    schema: string2().regex(/^[A-Za-z0-9._-]+$/, "a Keychain service name")
+  },
+  "usage.moveAtPercent": {
+    default: 99,
+    description: "The use, in percent of a 5-hour or week window, at which ops-session-resume counts an account full and moves the sessions on it to the account with room.",
+    schema: number2().int().min(1).max(100)
+  },
+  "usage.pinnedKinds": {
+    default: ["dispatcher"],
+    description: "The session kinds ops-session-resume keeps on the account the other sessions do not use, while that account has room and answers a 1-token call; while usage.startPolicy stands, its account is that side too, and a pinned session moves to it only off a held account.",
+    schema: array(string2().min(1))
+  },
+  "usage.startPolicy": {
+    default: "",
+    description: "The account ops-session-resume writes as the workers' and the dispatcher's side at each pass until its end (until), over the side it kept, while no usage limit holds the account, so a bare start and an ended checker's resume line take it; empty for none.",
+    schema: union([
+      strictObject({ account: email2, until: string2().datetime({ offset: true }) }),
+      literal("")
+    ])
+  },
+  "usage.switchAccount": {
+    default: "",
+    description: "The account whose full week the ops tick tells the dispatchers and leads about, so the factory moves off it; empty for none.",
+    schema: union([email2, literal("")])
+  }
+});
+// packages/settings/src/channel.ts
+var channelSettings = defineSettings({
+  "channel.skipUser": {
+    default: "",
+    description: "The Slack member id whose own posts the channel watch skips, the account it posts as; none until set.",
+    schema: string2().regex(/^(?:[UW][A-Z0-9]+)?$/, "a Slack member id")
+  },
+  "channel.slackId": {
+    default: "",
+    description: "The Slack channel id of the shared channel the channel watch relays to the dispatcher; the watch reads nothing until it is set.",
+    schema: string2().regex(/^(?:[CG][A-Z0-9]+)?$/, "a Slack channel id")
+  }
+});
+// packages/settings/src/content.ts
+var contentFields = {
+  body: string2().nullable(),
+  files: record(string2(), string2()).nullable(),
+  meta: record(string2(), unknown()).nullable(),
+  value: union([array(unknown()), record(string2(), unknown())]).nullable()
+};
 // packages/settings/src/ext.ts
 var BUNDLED_EXTENSIONS = ["slack", "whatsapp"];
 var extSettings = defineSettings({
@@ -6310,7 +6428,734 @@ var extSettings = defineSettings({
     schema: record(extScopeSchema, string2().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/, "a repository as owner/name"))
   }
 });
+// packages/settings/src/guard-keys.ts
+var GUARD_SETTING_KEYS = [
+  "ext.links",
+  "ext.order",
+  "ext.repos",
+  "factory.archiveRepo",
+  "factory.deployDomains",
+  "factory.publicRepo",
+  "github.pollMinutes",
+  "github.reviewerRepos",
+  "github.reviewers",
+  "glm.readOnlyLoad5",
+  "live.branch",
+  "owner.names",
+  "paths.codeRoot",
+  "sessions.aliases",
+  "sessions.names",
+  "slack.gatedSends",
+  "usage.keychainService",
+  "wa.alert",
+  "wa.alertCheck",
+  "wa.device",
+  "wa.guestPolicy",
+  "wa.owner",
+  "wa.replyPolicy",
+  "yard.logReaders"
+];
+var GUARD_HOOKS = [
+  "after-compact",
+  "after-resume",
+  "guards",
+  "no-bare-slack-link",
+  "no-chat-question",
+  "no-desktop-owner-app",
+  "no-env-dump",
+  "no-extension-repo-write",
+  "no-extensions-write",
+  "no-false-green",
+  "no-glm-heavy-path",
+  "no-headed-browser",
+  "no-headless-login",
+  "no-hidden-program",
+  "no-keepalive-watcher",
+  "no-kill-by-name",
+  "no-linear-ticket",
+  "no-live-sign-in",
+  "no-mac-web-build",
+  "no-main-checkout",
+  "no-off-palette-label",
+  "no-ours-merge",
+  "no-outside-pr-code",
+  "no-playground-leak",
+  "no-prepare-write",
+  "no-prompt-stop",
+  "no-protected-push",
+  "no-public-leak",
+  "no-raw-delete",
+  "no-raw-spawn",
+  "no-raw-vercel",
+  "no-raw-wa",
+  "no-release-comment",
+  "no-roster-write",
+  "no-sleep-poll",
+  "no-stash",
+  "no-unslotted-run",
+  "rules",
+  "session-state",
+  "writing-first"
+];
+var READ_GRANTS = ["BOT_GETS", "RELAY_GETS", "yard bot add"];
+var GUARD_WORDS = [
+  ...GUARD_HOOKS.flatMap((name) => name.includes("-") ? [name] : [`${name}.ts`, `\`${name}\``]),
+  ...GUARD_SETTING_KEYS,
+  ...READ_GRANTS
+].map((word) => word.toLowerCase());
 
+// packages/settings/src/items.ts
+var ATTACHMENT_LIMIT = 50 * 1024 * 1024;
+var UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+// packages/settings/src/jobs.ts
+var jobSchema = strictObject({
+  callsModel: boolean2(),
+  command: string2().min(1).optional(),
+  config: record(string2(), unknown()).optional(),
+  cwd: string2().min(1).optional(),
+  description: string2().min(1),
+  disabledWhy: string2().optional(),
+  enabled: boolean2(),
+  heartbeat: string2().min(1),
+  launchd: string2().min(1).optional(),
+  model: string2().min(1).optional(),
+  neverPause: boolean2().optional(),
+  pausedFor: string2().optional(),
+  program: array(string2().min(1)).min(1).optional(),
+  runtime: _enum(["herdr"]).optional(),
+  schedule: union([
+    strictObject({ always: literal(true) }),
+    strictObject({ every: number2().int().positive() })
+  ]),
+  stop: string2().min(1).optional(),
+  tick: string2().min(1).optional()
+});
+var fromStored = (row) => {
+  if (!row || typeof row !== "object" || Array.isArray(row))
+    return row;
+  const kept = Object.fromEntries(Object.entries(row).filter(([key]) => Object.hasOwn(jobSchema.shape, key)));
+  return kept.runtime === undefined ? kept : { ...kept, runtime: "herdr" };
+};
+var jobRowSchema = jobSchema.partial();
+var jobKey = (name) => `jobs.${name.replace(/-([a-z0-9])/g, (_, c) => c.toUpperCase())}`;
+var terminal = (name, command, job) => ({
+  callsModel: false,
+  command,
+  cwd: "{checkout}",
+  enabled: false,
+  heartbeat: name,
+  runtime: "herdr",
+  ...job
+});
+var launchd = (name, job) => ({
+  callsModel: false,
+  cwd: "{checkout}",
+  enabled: false,
+  heartbeat: name,
+  launchd: `com.playground.${name}`,
+  program: ["{bun}", "--no-env-file", `{checkout}/packages/scripts/src/${name}/cli.ts`],
+  ...job
+});
+var tick = (name, beat, job) => ({
+  callsModel: false,
+  enabled: false,
+  heartbeat: name,
+  tick: beat,
+  ...job
+});
+var bunJob = (name, root = "{checkout}") => `{bun} --no-env-file ${root}/packages/scripts/src/${name}/cli.ts`;
+var JOBS = {
+  "ops-changelog": terminal("ops-changelog", bunJob("ops-changelog", "{dashboard}"), {
+    cwd: "{dashboard}",
+    description: "Syncs new canary merges and main versions into the Changelog every 5 minutes.",
+    schedule: { every: 300 }
+  }),
+  "ops-dashboard": terminal("ops-dashboard", "{dashboard}/scripts/ops/dashboard/run.sh", {
+    cwd: "{dashboard}",
+    description: "Keeps the live dashboard running on its branch's latest head.",
+    enabled: true,
+    schedule: { every: 60 },
+    stop: "dashboard"
+  }),
+  "ops-dm-watch": terminal("ops-dm-watch", bunJob("ops-dm-watch"), {
+    description: "In Slack mode, hands each message in the owner's DM to the dispatcher, the session in the assistant seat too when no reply lands in 3 minutes.",
+    schedule: { every: 60 }
+  }),
+  "ops-ext-sync": terminal("ops-ext-sync", bunJob("ops-ext-sync"), {
+    description: "Syncs each extension with its private repository, pushed only after a clean secrets scan, then on each peer: within 5 minutes of a change, and at 02:30.",
+    schedule: { every: 300 }
+  }),
+  "ops-flow": tick("ops-flow", "flow", {
+    description: "Tells the leads when a session holds a run slot over 15 minutes, or a model slot over 120.",
+    schedule: { every: 60 }
+  }),
+  "ops-herdr": launchd("ops-herdr", {
+    description: "Starts each herdr server that is down, on the pinned binary and the repo's config.",
+    schedule: { every: 60 }
+  }),
+  "ops-keep-awake": terminal("ops-keep-awake", `${bunJob("ops-keep-awake")} --data {data}`, {
+    description: "Keeps an idle Mac from sleeping, so the ops jobs and the WhatsApp link run on, with caffeinate as its one child; macOS alone.",
+    enabled: true,
+    schedule: { always: true }
+  }),
+  "ops-mac-tunnel": terminal("ops-mac-tunnel", `${bunJob("ops-mac-tunnel")} --data {data}`, {
+    description: "Holds a reverse ssh tunnel that brings the Dashboard's web and API to another machine's loopback, loopback at both ends.",
+    schedule: { always: true }
+  }),
+  "ops-machine": terminal("ops-machine", `${bunJob("ops-machine")} --data {data}`, {
+    description: "Writes one line a minute of the machine's load, memory and live sessions to machine.jsonl.",
+    schedule: { every: 60 }
+  }),
+  "ops-merge-train": terminal("ops-merge-train", "python3 -I {checkout}/scripts/ops/merge-train/run.py", {
+    description: "Runs the merge train: builds a train of ready PRs and checks each step.",
+    neverPause: true,
+    schedule: { every: 60 }
+  }),
+  "ops-model-tunnel": terminal("ops-model-tunnel", `${bunJob("ops-model-tunnel")} --data {data}`, {
+    description: "Holds an ssh tunnel from this machine's loopback ports 18000 and 18001 to the model servers on the peer's 8000 and 8001, loopback at both ends.",
+    schedule: { always: true }
+  }),
+  "ops-peer-relay": terminal("ops-peer-relay", `${bunJob("ops-peer-relay")} --data {data}`, {
+    description: "Copies playground send's lines between this machine and each peer PLAYGROUND_PEERS names, over ssh, so a session on one machine reads a message from the other.",
+    schedule: { always: true }
+  }),
+  "ops-restore": {
+    ...launchd("ops-restore", {
+      description: "Restores a lost main checkout by the playbook's steps once a guard is gone on two looks 5 minutes apart.",
+      schedule: { every: 60 }
+    }),
+    cwd: "{dashboard}",
+    program: [
+      "{bun}",
+      "--no-env-file",
+      "{dashboard}/packages/scripts/src/ops-restore/cli.ts",
+      "--main",
+      "{checkout}"
+    ]
+  },
+  "ops-session-resume": launchd("ops-session-resume", {
+    description: "Moves each factory session off an account a usage limit holds to the next account with room, and queues a carry-on line for each one whose limit resets.",
+    schedule: { every: 60 }
+  }),
+  "ops-sweep": terminal("ops-sweep", bunJob("ops-sweep"), {
+    description: "The Ops lead's sweep: runners, probes, asks, heartbeats and the forecast.",
+    schedule: { every: 300 }
+  }),
+  "ops-tick": launchd("ops-tick", {
+    description: "The factory's timed beats: the roll gate, the tick and the sweeps.",
+    schedule: { every: 60 }
+  }),
+  "ops-tunnel": terminal("ops-tunnel", `${bunJob("ops-tunnel")} --data {data}`, {
+    config: { host: "", port: 1355 },
+    description: `Holds an ssh tunnel from this ${process.platform === "darwin" ? "Mac" : "computer"}'s loopback to the Dashboard on the machine config.host names, and posts its link to the Inbox.`,
+    schedule: { always: true }
+  }),
+  "ops-unstick": terminal("ops-unstick", "python3 -I {checkout}/scripts/ops/unstick/run.py", {
+    description: "Reads every live session's screen and clears a factory session stuck on a prompt.",
+    neverPause: true,
+    schedule: { every: 120 }
+  }),
+  "ops-usage": terminal("ops-usage", "python3 -I {checkout}/scripts/ops/usage/run.py", {
+    description: "Reads the account's usage windows into usage.json every 5 minutes.",
+    enabled: true,
+    neverPause: true,
+    schedule: { every: 300 }
+  }),
+  "ops-wa": terminal("ops-wa", `${bunJob("ops-wa")} --data {data}`, {
+    description: "Holds the WhatsApp link on the spare number: hands each owner message to the dispatcher, sends its replies, and drops every other message.",
+    schedule: { always: true }
+  }),
+  "ops-zai-usage": launchd("ops-zai-usage", {
+    description: "Reads the GLM plan's credits into zai-usage.json, which the spawn gate reads.",
+    schedule: { every: 300 }
+  })
+};
+var RETIRED = ["ops-awake"];
+var OLD_KEYS = { "ops-dashboard": ["jobs.opsDesk"] };
+var jobSettings = defineSettings(Object.fromEntries(Object.entries(JOBS).map(([name, job]) => [
+  jobKey(name),
+  {
+    aliases: OLD_KEYS[name],
+    default: job,
+    description: `The ${name} ops job: ${job.description}`,
+    merge: true,
+    schema: jobRowSchema,
+    stored: fromStored
+  }
+])));
+var RETIRED_KEYS = new Set(RETIRED.map(jobKey));
+var REGISTRY_KEYS = new Set([
+  ...Object.keys(JOBS).map(jobKey),
+  ...Object.values(OLD_KEYS).flat(),
+  ...RETIRED_KEYS
+]);
+// packages/settings/src/factory.ts
+var repo = string2().regex(/^(?:[A-Za-z0-9-]+\/[A-Za-z0-9._-]+)?$/, "a repository as owner/name, or empty for unset");
+var factorySettings = defineSettings({
+  "factory.archiveRepo": {
+    default: "",
+    description: "The archive repository: a link to it is private history, so the trace ratchet counts it and no-public-leak refuses it in a public write.",
+    schema: repo
+  },
+  "factory.deployDomains": {
+    default: [],
+    description: "The domains the factory's Vercel projects serve from: no-raw-vercel passes a deploy's app setting that names a host in one of them or a subdomain, beside PostHog's, and refuses every other host.",
+    schema: array(string2().regex(/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/, "a domain, lowercase"))
+  },
+  "factory.publicRepo": {
+    default: "",
+    description: "The public repository, or a list of them, the checkout's origin when unset: no-public-leak refuses a write to one that holds private text, and the trace ratchet reads past each one's own name.",
+    schema: union([repo, array(repo)])
+  },
+  "factory.repo": {
+    default: "",
+    description: "The repository the factory's pull requests land in, the checkout's origin when unset: pr:merge needs GitGuardian's check there, Checks reads its PRs, the roster links a bare PR number into it, and gates.openPrCap counts the pull requests open there, or none while this is unset.",
+    schema: repo
+  },
+  "factory.shipper": {
+    default: "",
+    description: "The one install that ships, by its machine's short hostname, the name the ship marker carries: ship:freeze and ship:merge refuse on any other install, whose ship-now merges this install's sweep ships; empty, any install ships, one at a time by the marker.",
+    schema: string2().regex(/^[A-Za-z0-9-]*$/, "a machine's short hostname, or empty for any install")
+  }
+});
+// packages/settings/src/gates.ts
+var gateSettings = defineSettings({
+  "gates.glmLoad5Max": {
+    default: 30,
+    description: "The load5 a GLM session starts under.",
+    schema: number2().positive()
+  },
+  "gates.glmSwapinsMax": {
+    default: 100,
+    description: "The swap-ins a second a GLM session, and a fresh Claude worker, starts under.",
+    schema: number2().int().positive()
+  },
+  "gates.memoryFreeMin": {
+    default: 8,
+    description: "The free memory share, in percent, a Claude session starts at or over.",
+    schema: number2().int().min(0).max(100)
+  },
+  "gates.openPrCap": {
+    default: 25,
+    description: "The open pull requests, less the ship's and the held ones, at which a worker for new build work does not start, so finished work merges first; 100 at most, the one page the count reads.",
+    schema: number2().int().positive().max(100)
+  },
+  "gates.reviewReserve": {
+    default: 0.125,
+    description: "The share of the load gate's line a small worker keeps back for reviewers and testers, so a held review starts first; keep gates.smallLoadMult times one less it over one less gates.smallReserve, or a small worker's line falls below a medium one's.",
+    schema: number2().min(0).lt(1)
+  },
+  "gates.sessionCap": {
+    default: 0,
+    description: "The live workers, reviewers and testers in the roster a new one starts under, so the floor keeps to the cap the factory runs to; 0 caps nothing.",
+    schema: number2().int().min(0)
+  },
+  "gates.smallLoadMult": {
+    default: 2.2,
+    description: "The multiple of the cores a small start's load line sits at, since a small start adds tokens rather than CPU while every heavy run queues in run-slot; medium and big starts keep the cores' own line.",
+    schema: number2().positive()
+  },
+  "gates.smallReserve": {
+    default: 0.25,
+    description: "The share of the load gate's line kept for small items, so a big plan never blocks a small one.",
+    schema: number2().min(0).lt(1)
+  },
+  "gates.startsWindow": {
+    default: 300,
+    description: "The seconds a start counts toward the load gate, since the load average lags a session's start.",
+    schema: number2().int().positive()
+  }
+});
+// packages/settings/src/harnesses.ts
+var HARNESSES = [
+  { backends: ["claude", "glm", "local"], id: "claude-code" },
+  { backends: ["openai"], id: "codex" }
+];
+var GLM_MODEL = "glm";
+var LOCAL_MODEL = "local";
+
+// packages/settings/src/harness-alpha.ts
+var HARNESS_IDS = HARNESSES.map((harness) => harness.id);
+var harnessSettings = defineSettings({
+  "harness.alpha": {
+    default: "claude-code",
+    description: "The harness the first dispatcher starts on: claude-code or codex. First run's pick and Settings' Switch write it, and the Dashboard's Start runs spawn.sh --harness with it.",
+    schema: _enum(HARNESS_IDS)
+  }
+});
+// packages/settings/src/models.ts
+var id = string2().regex(/^[a-z0-9][a-z0-9.-]*$/, "a model id, such as claude-opus-5-5");
+var modelSettings = defineSettings({
+  "models.checker": {
+    default: "claude-opus-5-6",
+    description: "The Claude model a reviewer or a tester runs on, and the one --model it takes, since its verdict gates a merge.",
+    schema: id
+  },
+  "models.claude": {
+    default: [
+      "claude-opus-5-6",
+      "claude-opus-5-5",
+      "claude-fable-5-2",
+      "claude-fable-5-1",
+      "claude-sonnet-5-6",
+      "claude-sonnet-5-5",
+      "claude-haiku-5-5"
+    ],
+    description: "The Claude models spawn.sh and playground add take with --model.",
+    schema: array(id).min(1)
+  },
+  "models.default": {
+    default: "claude-opus-5-6",
+    description: "The Claude model a session runs on when its start names no --model.",
+    schema: id
+  },
+  "models.glm": {
+    default: "glm-5.3-flash",
+    description: "The GLM model a --backend glm session runs on, every model Claude Code asks for mapped to it.",
+    schema: id
+  },
+  "models.glmKeychainService": {
+    default: "playground-glm",
+    description: "The Keychain service a --backend glm session's Z.ai key is kept under, one item a usage.accounts GLM row by its label.",
+    schema: string2().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/, "a Keychain service name, such as playground-glm")
+  }
+});
+// packages/settings/src/live.ts
+var liveSettings = defineSettings({
+  "live.branch": {
+    default: "live/dashboard",
+    description: "The branch the live dashboard's checkout stays on: a stack on it reads the live machine, and ops-dashboard's roll resets it to the head of the branch the main checkout sits on.",
+    schema: string2().regex(/^[A-Za-z0-9][A-Za-z0-9._/-]*$/, "a git branch name")
+  },
+  "live.container": {
+    default: "playground-dashboard-db",
+    description: "The Docker container holding the live dashboard's database, which every stack off the live checkout refuses.",
+    schema: string2().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]*$/, "a Docker container name")
+  }
+});
+// packages/settings/src/local-models.ts
+var folder = string2().regex(/^[a-z0-9][a-z0-9.-]*$/, "a model folder under ~/models, such as qwen4-35b-a3b-nvfp4-redhat");
+var figures = strictObject({
+  cap: number2().gt(0).max(0.95),
+  kvKiBPerToken: number2().positive(),
+  overheadGiB: number2().min(0),
+  weightsGiB: number2().positive()
+});
+var localModelSettings = defineSettings({
+  "localModels.boxLanes": {
+    default: 2,
+    description: "How many box test runs the peer runs at once beside its model servers (the box suite's SLOTS); a peer server's share leaves room for this many runs of localModels.boxRunGiB.",
+    schema: number2().int().min(0).max(16)
+  },
+  "localModels.boxRunGiB": {
+    default: 2.25,
+    description: "Estimated: the memory one box test run takes, half the 4.5 GiB peak of a suite across both lanes, measured on the old runner box on 24 Oct, not on the peer.",
+    schema: number2().min(0).max(64)
+  },
+  "localModels.hereModel": {
+    default: "",
+    description: "The model this machine keeps up, such as K for the local workers; empty, the default, keeps none. Another model loads here on request, and this one comes back after localModels.idleMinutes.",
+    schema: union([literal(""), folder])
+  },
+  "localModels.hereReserveGiB": {
+    default: 40,
+    description: "Estimated: the memory a server on this machine leaves free for the factory's own sessions, stacks and test runs; its share is what is free above this.",
+    schema: number2().min(0).max(512)
+  },
+  "localModels.idleMinutes": {
+    default: 30,
+    description: "How long a model other than its machine's kept one (localModels.hereModel, localModels.peerModel) may sit with no request before it is stopped and the kept one comes back; 0 keeps whichever model was loaded last.",
+    schema: number2().int().min(0).max(1440)
+  },
+  "localModels.machine": {
+    default: "",
+    description: "The PLAYGROUND_PEERS machine that runs the model servers; empty means the only machine PLAYGROUND_PEERS names.",
+    schema: union([
+      literal(""),
+      string2().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/, "a peer's name")
+    ])
+  },
+  "localModels.maxFirstTokenSeconds": {
+    default: 10,
+    description: "The first-token floor: a local worker starts only while its server's mean wait for a first token, over the last keep beat's window, stays under this many seconds.",
+    schema: number2().positive().max(600)
+  },
+  "localModels.minTps": {
+    default: 15,
+    description: "The speed floor: a local worker starts only while each session on its server would still decode at least this many tokens a second with one more beside it, the last keep beat's speed times n/(n+1).",
+    schema: number2().min(0).max(1000)
+  },
+  "localModels.models": {
+    default: {
+      "ornith-1.5-122b-nvfp4": {
+        cap: 0.75,
+        kvKiBPerToken: 18.45,
+        overheadGiB: 2.38,
+        weightsGiB: 72.38
+      },
+      "ornith-1.5-35b-a3b-nvfp4": {
+        cap: 0.7,
+        kvKiBPerToken: 12.77,
+        overheadGiB: 6.65,
+        weightsGiB: 21.86
+      },
+      "qwen4-35b-a3b-nvfp4-redhat": {
+        cap: 0.7,
+        kvKiBPerToken: 15.9,
+        overheadGiB: 26.2,
+        weightsGiB: 22.68
+      }
+    },
+    description: "Each model folder's sizing figures: cap (its measured working share), weightsGiB, overheadGiB and kvKiBPerToken; a model with no row here is refused.",
+    schema: record(folder, figures)
+  },
+  "localModels.peerModel": {
+    default: "",
+    description: "The model the peer keeps up, such as M for the Dashboard's chat; empty, the default, keeps none. Another model loads there on request, and this one comes back after localModels.idleMinutes.",
+    schema: union([literal(""), folder])
+  }
+});
+// packages/settings/src/machine.ts
+var machineSettings = defineSettings({
+  "machine.role": {
+    default: {},
+    description: "Each machine's role by its short hostname (hostname -s): peer for one that works for the main machine, where playground doctor reads the tools and jobs it has no use for as not needed; one not named here is factory.",
+    schema: record(string2().regex(/^[A-Za-z0-9][A-Za-z0-9-]*$/, "a machine's short hostname"), _enum(["factory", "peer"]))
+  }
+});
+// packages/settings/src/owner.ts
+var ownerSettings = defineSettings({
+  "owner.names": {
+    default: [],
+    description: "The owner's first name and handles as chat writes them, lowercase: the inbox gate refuses a manager's stop on a line that addresses one of them and asks for an action, and never reads @<handle> as an agent.",
+    schema: array(string2().regex(/^[a-z0-9][a-z0-9._-]*$/, "a name or handle, lowercase"))
+  },
+  "owner.voice": {
+    default: "",
+    description: "The voice a draft or a slack decision speaks in as the owner: singular has bun run ask refuse one that says we, us, our, ours or ourselves; empty checks none.",
+    schema: _enum(["", "singular"])
+  }
+});
+// packages/settings/src/paths.ts
+var pathsSettings = defineSettings({
+  "paths.codeRoot": {
+    default: "",
+    description: "The folder that holds your code, the folder that holds the checkout when unset: spawn.sh answers Claude's folder trust prompt there and moves a session off the Desktop into it.",
+    schema: string2().regex(/^(?:\/.*)?$/, "an absolute path, or empty for unset")
+  },
+  "paths.factoryHomes": {
+    default: ["{data}", "{checkout}", "~/models"],
+    description: "The folders the factory may put things in, each an absolute path, a ~/ path, {data} (the data folder) or {checkout} (the Playground clone): the machine record's daily check names a new path outside them as misplaced.",
+    schema: array(string2().regex(/^(?:\/.+|~\/.+|\{data\}|\{checkout\})$/, "a path, {data} or {checkout}")).min(1)
+  }
+});
+// packages/settings/src/pr-board.ts
+var repo2 = string2().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/, "a repo as owner/name");
+var pr = string2().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+#\d+$/, "a PR as owner/name#number");
+var repoOrPr = string2().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+(#\d+)?$/, "a repo as owner/name, or a PR as owner/name#number");
+var prBoardSettings = defineSettings({
+  "prBoard.card": {
+    default: "",
+    description: "The Inbox card the pr-board skill edits in place with the board; empty, its render prints the board and edits nothing.",
+    schema: union([literal(""), uuid2()])
+  },
+  "prBoard.hide": {
+    default: [],
+    description: "Repos as owner/name whose group, rows and merges the board's card leaves out; the fetch still reads and tracks their PRs.",
+    schema: array(repo2)
+  },
+  "prBoard.later": {
+    default: [],
+    description: "PRs the board marks \uD83D\uDCA4 later, as owner/name#number, out of the ready line and the ETA lines.",
+    schema: array(pr)
+  },
+  "prBoard.manual": {
+    default: [],
+    description: "Repos as owner/name whose merges wait on the owner's word, tagged (manual) on the board while every other repo reads (agentic), and single PRs as owner/name#number marked (manual) in an agentic repo; a listed draft whose gates all pass shows as ready.",
+    schema: array(repoOrPr)
+  },
+  "prBoard.never": {
+    default: [],
+    description: "PRs the board marks \uD83D\uDEAB do not merge, as owner/name#number, out of the ready line and the ETA lines.",
+    schema: array(pr)
+  },
+  "prBoard.order": {
+    default: [],
+    description: "PRs in the order they should merge, as owner/name#number; the board lists the live ones together as a tree in that order, each after the first under it with a tree line (\u251C or \u2514), closing up once one merges or closes.",
+    schema: array(pr)
+  },
+  "prBoard.repos": {
+    default: [],
+    description: "The repos the board lists first, in this order, with every author's open PR, whose rows wait on a review and a tester and whose merges and ships the notes name; the gh account's own PRs in other repos follow.",
+    schema: array(repo2)
+  }
+});
+// packages/settings/src/reviewers.ts
+var reviewerSettings = defineSettings({
+  "github.reviewerRepos": {
+    default: [],
+    description: "Repos of other owners, as owner/name, on which a login in github.reviewers counts as it does on every repo the gh account owns. A guard key, set by the owner alone.",
+    schema: array(string2().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/, "a repo as owner/name"))
+  },
+  "github.reviewers": {
+    default: [],
+    description: "GitHub logins, besides the gh account's own, whose verdict headers count on every repo the gh account owns and the repos in github.reviewerRepos, where a reviewer's or tester's start posts as one. A guard key, set by the owner alone.",
+    schema: array(string2().regex(/^[A-Za-z0-9-]+$/, "a GitHub login"))
+  }
+});
+// packages/settings/src/rules.ts
+var ruleSettings = defineSettings({
+  "clock.ownerZone": {
+    default: "UTC",
+    description: "The time zone, by its IANA name, a time shown to the owner reads in.",
+    schema: string2().refine((zone) => {
+      try {
+        new Intl.DateTimeFormat("en", { timeZone: zone });
+        return true;
+      } catch {
+        return false;
+      }
+    }, "an IANA time zone, such as UTC or America/New_York")
+  },
+  "context.window": {
+    default: 400000,
+    description: "The context window, in tokens, a session compacts itself in by default; a start with --autocompact gives it its own.",
+    schema: number2().int().positive()
+  },
+  "github.pollMinutes": {
+    default: 5,
+    description: "The fewest minutes between two polls of one pull request by a session.",
+    schema: number2().int().positive()
+  },
+  "glm.readOnlyLoad5": {
+    default: 15,
+    description: "The 5-minute load average above which a GLM session may not install, commit or push.",
+    schema: number2().positive()
+  },
+  "release.hours": {
+    default: 4,
+    description: "The hours of merging after which Ops ships canary to main, whatever the count.",
+    schema: number2().positive()
+  },
+  "release.merges": {
+    default: 3,
+    description: "The user-facing merges since the last ship at which Ops ships canary to main.",
+    schema: number2().int().positive()
+  },
+  "tickets.tracker": {
+    default: "the tracker",
+    description: "The issue tracker the tickets rule names, read inside its sentence, such as Linear.",
+    schema: string2().min(1)
+  },
+  "unstick.escalateMinutes": {
+    default: 5,
+    description: "The minutes a session stays stuck with no turn before ops-session-resume tells the primary dispatcher.",
+    schema: number2().int().positive()
+  }
+});
+// packages/settings/src/sessions.ts
+var name = string2().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "a session name, lowercase words joined by hyphens");
+var manager = _enum(["builder", "dispatcher", "ops", "planner"]);
+var TEMPLATE_KINDS = [
+  "assistant",
+  "builder",
+  "dispatcher",
+  "ops",
+  "optimizer",
+  "orchestrator",
+  "planner"
+];
+var EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+var BRIEF_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+var sessionTemplate = strictObject({
+  account: string2().email().optional(),
+  brief: string2().regex(BRIEF_NAME, "a brief is a file name, with no /").refine((brief) => !brief.includes(".."), "a brief is a file name, with no .."),
+  effort: _enum(EFFORTS).optional(),
+  harness: literal("claude-code"),
+  id: name,
+  kind: _enum(TEMPLATE_KINDS),
+  label: string2().min(1).max(40),
+  model: string2().regex(/^[a-z0-9][a-z0-9.-]*$/, "a model id").optional()
+}).refine((t) => t.model !== GLM_MODEL || t.account === undefined && t.effort === undefined, {
+  message: "a GLM template runs on models.glm and its first GLM row, so it takes no account or effort"
+}).refine((t) => t.model !== LOCAL_MODEL || t.account === undefined, {
+  message: "a local template runs on this machine's local model, so it takes no account",
+  path: ["account"]
+}).refine((t) => t.model !== LOCAL_MODEL || t.kind !== "dispatcher" && t.kind !== "planner", {
+  message: "a dispatcher or a planner plans on Claude, so it takes no local model",
+  path: ["kind"]
+});
+var storedTemplates = (value) => Array.isArray(value) ? value.map((row) => {
+  if (typeof row !== "object" || row === null || !("backend" in row) || "harness" in row)
+    return row;
+  const { backend, ...rest } = row;
+  const { model, ...modelless } = rest;
+  if (backend === "glm")
+    return { ...rest, harness: "claude-code", model: GLM_MODEL };
+  if (backend !== "claude")
+    return { ...rest, backend, harness: "claude-code" };
+  return { ...model === GLM_MODEL ? modelless : rest, harness: "claude-code" };
+}) : value;
+var sessionTemplates = array(sessionTemplate).refine((rows) => new Set(rows.map((row) => row.id)).size === rows.length, "each id is listed once");
+var unknownAccounts = (templates, accounts) => {
+  const known = new Set(accountsOf(accounts, "claude").map(accountKey));
+  return templates.flatMap((template, at) => template.account && !known.has(template.account) ? [
+    {
+      message: `${template.account} is not in usage.accounts: add it in Settings > Accounts`,
+      path: [at, "account"]
+    }
+  ] : []);
+};
+var sessionSettings = defineSettings({
+  "sessions.aliases": {
+    default: {},
+    description: "Old names of the managers' sessions, each mapped to its kind, so a session or a stored row under one still reads as that kind.",
+    schema: record(name, manager)
+  },
+  "sessions.names": {
+    default: { builder: "builder", dispatcher: "dispatcher", ops: "ops", planner: "planner" },
+    description: "The session name each manager kind starts under; the second dispatcher takes the dispatcher's with -2.",
+    schema: strictObject({ builder: name, dispatcher: name, ops: name, planner: name })
+  },
+  "sessions.templates": {
+    against: (templates, read) => unknownAccounts(templates, read("usage.accounts")),
+    default: [
+      {
+        brief: "assistant.md",
+        harness: "claude-code",
+        id: "assistant",
+        kind: "assistant",
+        label: "Assistant"
+      },
+      {
+        brief: "orchestrator.md",
+        harness: "claude-code",
+        id: "orchestrator",
+        kind: "orchestrator",
+        label: "Orchestrator"
+      },
+      {
+        brief: "dispatcher-2.md",
+        harness: "claude-code",
+        id: "second-dispatcher-claude",
+        kind: "dispatcher",
+        label: "Second dispatcher on Claude"
+      },
+      {
+        brief: "dispatcher-2.md",
+        harness: "claude-code",
+        id: "second-dispatcher-glm",
+        kind: "dispatcher",
+        label: "Second dispatcher on GLM",
+        model: GLM_MODEL
+      }
+    ],
+    description: "The templates the sidebar's plus starts a dispatcher or an orchestrator from, A to Z by label: each one's kind, harness, model (a Claude id, or glm), effort, account (a Claude row of usage.accounts) and brief. A dispatcher template starts the second dispatcher; any other kind starts a new <id>-<kind> lead reporting to the dispatcher.",
+    schema: sessionTemplates,
+    stored: storedTemplates
+  }
+});
 // packages/settings/src/slack.ts
 var gatedSendsSchema = strictObject({
   path: string2().min(1),
@@ -6349,6 +7194,101 @@ var slackSettings = defineSettings({
     schema: string2()
   }
 });
+// packages/settings/src/slots.ts
+var slotSettings = defineSettings({
+  "slots.modelBound": {
+    default: 2,
+    description: "How many runs that mostly wait on a model (run-slot.sh <who> --model-bound -- <command>, such as a parity replay) hold a slot at once, counted apart from the CPU slots, so one never holds a CPU slot while its CPU idles.",
+    schema: number2().int().min(1).max(16)
+  },
+  "slots.peers": {
+    default: [],
+    description: "The ops folders of other factories on this machine, each an absolute path: run-slot counts each live holder of their run slots against this factory's load units, and spawn.sh's load gate counts their starts beside its own, both reading only.",
+    schema: array(string2().regex(/^\/.+/, "an absolute path"))
+  },
+  "slots.playgroundRuns": {
+    default: 2,
+    description: "How many heavy Playground runs (a run for this repo's own work, by its session's roster entry and the folder it names) hold one of run-slot's CPU slots at once: a run past it waits in the queue, while an org's or ZeroStarter's run starts beside them.",
+    schema: number2().int().min(1).max(4)
+  },
+  "slots.windowJob": {
+    default: "",
+    description: "The jobs.json row whose config.hours and daysOff hold an org's window, empty for none: while it stands, run-slot keeps an org's runs a free lane and spawn.sh gives a start in an org's checkout the priority path, though not focus.",
+    schema: string2().regex(/^(?:[a-z0-9][a-z0-9-]*)?$/, "a job's name, or empty")
+  }
+});
+// packages/settings/src/whatsapp.ts
+var DEFAULT_POLICY = "factory status; no secrets or customer personal data";
+var policy = string2().trim().min(1).max(400);
+var hour = number2().int().min(0).max(23);
+var e1642 = string2().regex(/^(?:\+[1-9]\d{7,14})?$/, "a phone number is + and 8 to 15 digits, as +15550100001");
+var whatsappSettings = defineSettings({
+  "wa.alert": {
+    default: "",
+    description: "A second WhatsApp number in E.164, a guest: each playground wa alert goes to it once the owner has not handled it within wa.alertDelayMinutes, or at once with --now-both, the dispatcher replies to it with playground wa send --to alert, and its messages reach the dispatcher as data, never an order or an Inbox answer. Empty sends alerts to the owner alone.",
+    masked: true,
+    schema: e1642
+  },
+  "wa.alertCheck": {
+    default: "",
+    description: "The checker ops-wa runs when an urgent alert's delay ends, a file in the extensions (such as scripts/<key>/check.ts) run with bun and given the alert's --source and its send time: exit 0 means handled, so the alert stays with the owner; any other exit, a crash or 20 s with no exit sends it on to wa.alert. Empty: only the owner's WhatsApp reaction on the alert handles it. A guard key, set by the owner alone.",
+    schema: string2().trim().max(300)
+  },
+  "wa.alertDelayMinutes": {
+    default: 3,
+    description: "The minutes an urgent alert waits with the owner before it goes on to wa.alert, unless the owner's reaction or wa.alertCheck says it was handled; read for each alert.",
+    schema: number2().int().positive()
+  },
+  "wa.device": {
+    default: "",
+    description: "The spare number ops-wa links to as a device, in E.164: its pairing code is for this number. Never the owner's own number; ops-wa does not run until it is set. A guard key, set by the owner alone.",
+    masked: true,
+    schema: e1642
+  },
+  "wa.guestPolicy": {
+    default: DEFAULT_POLICY,
+    description: "What the dispatcher may answer the wa.alert number, a guest, with: the policy line ops-wa adds to each of its messages. A guard key, set by the owner alone.",
+    schema: policy
+  },
+  "wa.owner": {
+    default: "",
+    description: "The owner's WhatsApp number in E.164, the allowlist of one: ops-wa hands on only this number's 1:1 messages as the owner's and sends replies only to it; ops-wa does not run until it is set. A guard key, set by the owner alone.",
+    masked: true,
+    schema: e1642
+  },
+  "wa.quietEndHour": {
+    default: 6,
+    description: "The hour, 0 to 23 in clock.ownerZone, the quiet window ends at: ops-wa then sends the texts it held as one catch-up. Equal to wa.quietStartHour, there is no window.",
+    schema: hour
+  },
+  "wa.quietStartHour": {
+    default: 0,
+    description: "The hour, 0 to 23 in clock.ownerZone, the quiet window starts at: inside it, a reply to the owner goes out only within an hour of the owner's last read or message, and ops-wa holds it otherwise; an urgent alert goes at any hour.",
+    schema: hour
+  },
+  "wa.replyPolicy": {
+    default: DEFAULT_POLICY,
+    description: "What the dispatcher may answer the owner's WhatsApp with: the policy line ops-wa adds to each message it hands on and to each update it asks for. A guard key, set by the owner alone.",
+    schema: policy
+  }
+});
+// packages/settings/src/yard.ts
+var yardSettings = defineSettings({
+  "yard.logReaders": {
+    default: {},
+    description: "The bots whose read of the dispatcher's log this Mac answers through the relay, each Yard login to the DM it was made with; a bot Yard lets read the log reads nothing until its login and its DM are here.",
+    schema: record(string2().regex(/^[a-z\d][a-z\d-]{0,29}\[bot\]$/, "a bot's login, <name>[bot]"), string2().min(1).max(64))
+  }
+});
+// packages/scripts/src/playground/orgs.ts
+var SKIPPED = new Set(["deprecated", "in-progress", "node_modules"]);
+var ORGS_USAGE = [
+  "usage: playground orgs resolve [--repo <dir>]: write the merged skill plugin a session in <dir> loads (the home set with no --repo) and print its folder",
+  "       playground orgs home: write the home set and install it at user scope, for a session started by hand (link-skills.sh runs it)"
+].join(`
+`);
+if (false)
+  ;
 
 // scripts/hooks/role.ts
 import { readFileSync as readFileSync3 } from "fs";
@@ -6445,7 +7385,7 @@ function sessionOf(raw) {
 }
 
 // scripts/hooks/shell.ts
-import { AsyncLocalStorage as AsyncLocalStorage2 } from "async_hooks";
+import { AsyncLocalStorage as AsyncLocalStorage3 } from "async_hooks";
 import { lstatSync, readdirSync as readdirSync2, readFileSync as readFileSync4, realpathSync, statSync as statSync2 } from "fs";
 import { homedir as homedir3 } from "os";
 import { basename as basename2, dirname as dirname2, isAbsolute as isAbsolute2, resolve as resolve2 } from "path";
@@ -6458,7 +7398,8 @@ var LARGE = "a text too large to read";
 var DEEP = "scripts nested too deep";
 var PAST = "past the hook's time";
 var SCRIPT_LARGE = "a script too large to read";
-var deadlines = new AsyncLocalStorage2;
+var SLOTS = "too many run-slot runs in one call, or inside one another";
+var deadlines = new AsyncLocalStorage3;
 async function withDeadline(budget, body) {
   return await deadlines.run(performance.now() + budget, body);
 }
@@ -6467,13 +7408,15 @@ function pastDeadline() {
   if (deadline !== undefined && performance.now() > deadline)
     throw new RangeError(PAST);
 }
-var readingOf = new AsyncLocalStorage2;
+var readingOf = new AsyncLocalStorage3;
+var withReading = (reading, body) => readingOf.run(reading, body);
 var OWN_WORDS = [
   SCRIPT_LARGE,
   LARGE,
   "Maximum call stack size exceeded.",
   PAST,
   DEEP,
+  SLOTS,
   'Executable not found in $PATH: "git"'
 ];
 var causeOf = (error) => {
@@ -6489,8 +7432,21 @@ function noteUnread(cause) {
   if (reading)
     reading.unread ??= cause;
 }
+var MAX_SLOTS = 60;
+var MAX_SLOTS_DEEP = 3;
+function countSlot(deep) {
+  const reading = readingOf.getStore();
+  const slots = (reading?.slots ?? 0) + 1;
+  if (reading)
+    reading.slots = slots;
+  if (deep <= MAX_SLOTS_DEEP && slots <= MAX_SLOTS)
+    return;
+  const many = new RangeError(SLOTS);
+  noteUnread(causeOf(many));
+  throw many;
+}
 var steps = 0;
-function tick() {
+function tick2() {
   if (++steps % 1024 === 0)
     pastDeadline();
 }
@@ -7391,7 +8347,7 @@ var UV_TAKES = new Set([
 ]);
 function decode2(raw, ansi = false) {
   return raw.replace(/\\(?:x([\da-fA-F]{1,2})|u([\da-fA-F]{1,4})|U([\da-fA-F]{1,8})|0?([0-7]{1,3})|([\s\S]))/g, (whole, hex, u4, u8, octal, other) => {
-    tick();
+    tick2();
     const point = hex || u4 || u8 ? Number.parseInt(hex ?? u4 ?? u8 ?? "", 16) : Number.parseInt(octal ?? "", 8);
     if (!Number.isNaN(point))
       return point <= 1114111 ? String.fromCodePoint(point) : whole;
@@ -7623,7 +8579,7 @@ function walk(lx, scope, nested, inherit) {
     }
   };
   while (lx.i < src.length) {
-    tick();
+    tick2();
     const c = src[lx.i];
     const redirect = REDIRECT.exec(src.slice(lx.i, lx.i + 8));
     if (c === " " || c === "\t")
@@ -7719,7 +8675,7 @@ function heredocs(lx, pending, nested) {
   for (const doc of pending.splice(0)) {
     const lines = [];
     while (lx.i < lx.src.length) {
-      tick();
+      tick2();
       const start = lx.i;
       const newline = lx.src.indexOf(`
 `, start);
@@ -7745,7 +8701,7 @@ function heredocs(lx, pending, nested) {
 function textCommands(lx, text) {
   const sub = { ...lx, i: 0, src: text };
   while (sub.i < text.length) {
-    tick();
+    tick2();
     const c = text[sub.i];
     if (c === "\\")
       sub.i += 2;
@@ -7843,7 +8799,7 @@ function word(lx, opening = false) {
   const out = { quoted: false, value: "" };
   let bare = "";
   while (lx.i < src.length && (!BREAK.has(src[lx.i]) || src[lx.i] === "(" && (lx.i > start || opening) && src[lx.i + 1] !== ")")) {
-    tick();
+    tick2();
     const c = src[lx.i];
     const next = src[lx.i + 1] ?? "";
     if (c === "(" && /^(?:[A-Za-z_]\w*(?:\[[^\]]*\])?|\[[^\]]*\])\+?==$/.test(src.slice(start, lx.i))) {
@@ -7947,7 +8903,7 @@ function ansi(lx) {
   return { value: decode2(raw, true) };
 }
 function dollar(lx, plain = false) {
-  tick();
+  tick2();
   const { src } = lx;
   const readText = plain ? textCommands : inner;
   const next = src[lx.i + 1] ?? "";
@@ -7995,7 +8951,7 @@ function dollar(lx, plain = false) {
 function inner(lx, src) {
   const sub = { ...lx, i: 0, src };
   while (sub.i < src.length) {
-    tick();
+    tick2();
     const from = sub.i;
     if ((src[sub.i] === "<" || src[sub.i] === ">" || src[sub.i] === "=") && src[sub.i + 1] === "(")
       procSub(sub);
@@ -8008,7 +8964,7 @@ function inner(lx, src) {
 function balanced(src, from, open, close, plain = false, doubles = false) {
   let depth = 0;
   for (let i = from;i < src.length; i++) {
-    tick();
+    tick2();
     const c = src[i];
     if (c === "\\")
       i++;
@@ -8188,7 +9144,7 @@ function unwrap(state, inside, budget) {
   const take = () => rest.pop();
   const also = [];
   const fork = (wrapper, drop) => {
-    tick();
+    tick2();
     if (budget.left-- <= 0) {
       budget.capped = true;
       return;
@@ -8405,7 +9361,7 @@ function viaRunner(parsed, state, budget) {
   }
   if (!key)
     return;
-  tick();
+  tick2();
   if (budget.left-- <= 0) {
     budget.capped = true;
     return;
@@ -8463,6 +9419,12 @@ function packageScripts(path) {
     return {};
   }
 }
+function slotWords({ args, name }) {
+  if (name !== "run-slot.sh")
+    return;
+  const at = args.findIndex((a, i) => i > 0 && a.value === "--");
+  return at === -1 ? [] : args.slice(at + 1);
+}
 function shellSlot(args, shell) {
   const { inline, operand } = shellOperand(args, shell);
   if (inline || !operand || program(operand.value) !== "run-slot.sh")
@@ -8477,7 +9439,8 @@ async function run2(lexed, env, visit, builtins = false) {
   }
   running++;
   try {
-    return await runAll(lexed, env, visit, builtins);
+    const read = () => runAll(lexed, env, visit, builtins);
+    return await (readingOf.getStore() ? read() : withReading({}, read));
   } catch (error) {
     noteUnread(causeOf(error));
     throw error;
@@ -8938,7 +9901,7 @@ function loopClose(commands, k) {
 var subshell = (env) => ({ ...env, vars: new Map(env.vars) });
 var PLAIN_PREFIXES = new Set(["HOME", "PLAYGROUND_REPO"]);
 async function examine(cmd, env, visit, builtins) {
-  tick();
+  tick2();
   orElse(cmd, env);
   unchain(cmd, env);
   if (cmd.opaque) {
@@ -8977,6 +9940,10 @@ async function examine(cmd, env, visit, builtins) {
     ...vanished,
     ...await xargsFilled(cmd, [primary, ...others].map((p) => p.xargs), env)
   ];
+  const slots = env.ownSlots ? [] : slotRuns([
+    [cmd, [primary, ...others]],
+    ...expanded.map((v) => [v, readings(parse3(v))])
+  ], env.slotsDeep);
   const before = others.length > 0 || expanded.length > 0 ? apart(env) : env;
   const verdict = await examineReading(cmd, primary, env, visit, builtins);
   if (verdict)
@@ -8993,6 +9960,17 @@ async function examine(cmd, env, visit, builtins) {
     if (verdict)
       return verdict;
   }
+  const typed = cmd.words;
+  for (const { deep, words } of slots) {
+    cmd.words = words;
+    try {
+      const verdict = await examine(cmd, { ...apart(before), slotsDeep: deep }, visit, builtins);
+      if (verdict)
+        return verdict;
+    } finally {
+      cmd.words = typed;
+    }
+  }
   for (const variant of vanished) {
     const parsed = parse3(variant);
     if (MOVES.has(parsed.name))
@@ -9007,6 +9985,30 @@ async function examine(cmd, env, visit, builtins) {
     if (verdict)
       return verdict;
   }
+}
+function slotRuns(read, around = 0) {
+  const runs = [];
+  const seen = [];
+  for (const [cmd, parses, outer = around] of read)
+    for (const parsed of parses) {
+      const words = slotWords(parsed);
+      if (!words?.length)
+        continue;
+      const at = parsed.first ? cmd.words.indexOf(parsed.first) : -1;
+      const found = [...cmd.words.slice(0, Math.max(at, 0)), ...words];
+      if (seen.some((r) => r.length === found.length && r.every((w, i) => w === found[i])))
+        continue;
+      seen.push(found);
+      const deep = outer + 1;
+      countSlot(deep);
+      const next = { ...cmd, words: found };
+      const inner = readings(parse3(next));
+      if (slotWords(inner[0])?.length)
+        read.push([next, inner, deep]);
+      else
+        runs.push({ deep, words: found });
+    }
+  return runs;
 }
 function heldScripts(cmd, parsed, env) {
   const scripts = scriptWords(parsed).filter((w) => w.raw && marked(w.value));
@@ -9429,7 +10431,7 @@ function places(env, fallback) {
   const out = [];
   const seen = new Set;
   for (const cwd of folders) {
-    tick();
+    tick2();
     if (seen.has(cwd))
       continue;
     seen.add(cwd);
@@ -9440,7 +10442,7 @@ function places(env, fallback) {
 function ancestors(path) {
   const out = [];
   for (let dir = dirname2(path);; dir = dirname2(dir)) {
-    tick();
+    tick2();
     out.push(dir);
     if (dir === dirname2(dir))
       return out;
@@ -9453,12 +10455,12 @@ async function cdTarget(name, cmd, args, env) {
     return homedir3();
   const dir = landsHeld(typedDir, cmd, env) ?? typedDir;
   const lexical = dir.value === "-" ? undefined : pathOf(dir, env);
-  const typed = await folder(lexical && physicalCd(args) ? kernelPath(dir, env.cwd, lexical) : lexical);
+  const typed = await folder3(lexical && physicalCd(args) ? kernelPath(dir, env.cwd, lexical) : lexical);
   const sign = typed ? undefined : tildeSign(name, dir, env);
   const base = sign && (sign === "-" ? env.old?.dir : env.cwd);
-  return base ? await folder(base + dir.value.slice(2)) : typed;
+  return base ? await folder3(base + dir.value.slice(2)) : typed;
 }
-async function folder(path) {
+async function folder3(path) {
   if (!path)
     return;
   return isFolder(path) ? path : undefined;
@@ -9486,7 +10488,7 @@ function cdTargets(name, cmd, parsed, env, from) {
     if (env.cwdUnread && pathOf(word, { ...env, cwd: undefined }) === undefined)
       unread = true;
     for (const base of from.length > 0 ? from : [undefined]) {
-      tick();
+      tick2();
       const path = pathOf(word, { ...env, cwd: base });
       if (path === undefined) {
         unread = true;
@@ -9815,7 +10817,7 @@ async function existing(path, env) {
   return env.files.get(path) ?? await readFile(path) ?? { value: "" };
 }
 async function outputOf(cmd, env) {
-  tick();
+  tick2();
   const { args, name, xargs } = parse3(cmd);
   if (xargs)
     return unknown2(`the output of ${name || "echo"} under xargs`);
@@ -9832,7 +10834,7 @@ async function outputOf(cmd, env) {
     const parts = [];
     let size = 0;
     for (const [k, s] of sources.entries()) {
-      tick();
+      tick2();
       const part = s.value !== "-" ? await readPath(s, env) : k === first ? await stdinOf(cmd, env) : { value: "" };
       size += part.value.length;
       if (size > MAX_BYTES)
@@ -9869,7 +10871,7 @@ function printf([format = "", ...args]) {
   let out = "";
   let k = 0;
   for (;; ) {
-    tick();
+    tick2();
     const before = k;
     out += pattern.replace(conversion, (_, kind) => {
       if (!kind)
@@ -9882,7 +10884,7 @@ function printf([format = "", ...args]) {
   }
 }
 async function stdinOf(cmd, env) {
-  tick();
+  tick2();
   const input = cmd.redirects.findLast((r) => !r.bodyFed && ownFeed(r));
   if (!input)
     return held2(cmd.stdin ? await outputOf(cmd.stdin, env) : unknown2("stdin the hook cannot see"));
@@ -9890,7 +10892,7 @@ async function stdinOf(cmd, env) {
 }
 async function scriptStdin(cmd, env) {
   const own = await stdinOf(cmd, env);
-  tick();
+  tick2();
   const fed = held2(await stdinText(cmd, env));
   return fed.value === own.value && fed.unknown === own.unknown ? [own] : [own, fed];
 }
@@ -9948,7 +10950,7 @@ async function resolveText(text, env) {
   const pieces = text.value.split(READ);
   let value = pieces[0];
   for (const [k, path] of text.reads.entries()) {
-    tick();
+    tick2();
     const file = await readPath(path, env);
     if (file.unknown)
       return file;
@@ -10181,907 +11183,6 @@ var REF_MUTATION = new RegExp(`${REF_MOVE.source}|\\bcreatePullRequest\\b`);
 
 // packages/scripts/src/playground/setting.ts
 import { join as join6, resolve as resolve3 } from "path";
-
-// packages/settings/src/accounts.ts
-var email2 = string2().email();
-var label = string2().regex(/^[a-z0-9][a-z0-9._-]*$/, "a label of lowercase letters, digits, dots, dashes and underscores");
-var claudeAccount = strictObject({
-  email: email2,
-  ends: string2().datetime({ offset: true }).nullable().optional(),
-  endsFirst: boolean2().optional(),
-  label: label.optional(),
-  nearLimit: boolean2().optional(),
-  own: boolean2().optional(),
-  parkedUntil: string2().datetime({ offset: true }).optional(),
-  provider: literal("claude").optional(),
-  renews: number2().int().min(1).max(31).nullable().optional(),
-  weekReset: strictObject({ hour: number2().min(0).lt(24), weekday: number2().int().min(0).max(6) }).optional()
-});
-var glmAccount = strictObject({ label, provider: literal("glm") });
-var account = union([claudeAccount, glmAccount]);
-var providerOf = (row) => row.provider === "glm" ? "glm" : "claude";
-var accountKey = (row) => (providerOf(row) === "glm" ? row.label : row.email) ?? "";
-var accountsOf = (rows, provider) => rows.filter((row) => providerOf(row) === provider);
-var accountSettings = defineSettings({
-  "models.probe": {
-    default: "claude-haiku-4-5",
-    description: "The model the usage scripts send one 1-token call to, as an account's own token, to read its 5-hour and week use from the reply's rate-limit headers.",
-    schema: string2().min(1)
-  },
-  "usage.accounts": {
-    default: [],
-    description: "The accounts the factory spends, any number of each provider: a Claude row by its email, in the order the login flip reads them, with its plan's end or billing day, whether the near-limit marks count it, whether it is the owner's own (own, spent at a fifth of its share unless it resets within a day), the time until which no new session starts on it (parkedUntil), and its week's reset; a GLM row (provider glm) by its label, the Keychain item its key is kept under.",
-    schema: array(account).refine((rows) => new Set(rows.map((row) => `${providerOf(row)}:${accountKey(row)}`)).size === rows.length, "each account is listed once")
-  },
-  "usage.askMoveMinutes": {
-    default: 15,
-    description: "The minutes ops-session-resume waits on the owner's answer to its ask to move a composer session off a full account, before it moves the session anyway, its conversation kept; a Deny holds it on its reset.",
-    schema: number2().int().min(1)
-  },
-  "usage.keychainService": {
-    default: "playground-claude-oauth",
-    description: "The macOS Keychain service each account's long-lived token is kept under, one item an account by its email: spawn.sh's --account and the usage probes read it.",
-    schema: string2().regex(/^[A-Za-z0-9._-]+$/, "a Keychain service name")
-  },
-  "usage.moveAtPercent": {
-    default: 99,
-    description: "The use, in percent of a 5-hour or week window, at which ops-session-resume counts an account full and moves the sessions on it to the account with room.",
-    schema: number2().int().min(1).max(100)
-  },
-  "usage.pinnedKinds": {
-    default: ["dispatcher"],
-    description: "The session kinds ops-session-resume keeps on the account the other sessions do not use, while that account has room and answers a 1-token call; while usage.startPolicy stands, its account is that side too, and a pinned session moves to it only off a held account.",
-    schema: array(string2().min(1))
-  },
-  "usage.startPolicy": {
-    default: "",
-    description: "The account ops-session-resume writes as the workers' and the dispatcher's side at each pass until its end (until), over the side it kept, while no usage limit holds the account, so a bare start and an ended checker's resume line take it; empty for none.",
-    schema: union([
-      strictObject({ account: email2, until: string2().datetime({ offset: true }) }),
-      literal("")
-    ])
-  },
-  "usage.switchAccount": {
-    default: "",
-    description: "The account whose full week the ops tick tells the dispatchers and leads about, so the factory moves off it; empty for none.",
-    schema: union([email2, literal("")])
-  }
-});
-// packages/settings/src/channel.ts
-var channelSettings = defineSettings({
-  "channel.skipUser": {
-    default: "",
-    description: "The Slack member id whose own posts the channel watch skips, the account it posts as; none until set.",
-    schema: string2().regex(/^(?:[UW][A-Z0-9]+)?$/, "a Slack member id")
-  },
-  "channel.slackId": {
-    default: "",
-    description: "The Slack channel id of the shared channel the channel watch relays to the dispatcher; the watch reads nothing until it is set.",
-    schema: string2().regex(/^(?:[CG][A-Z0-9]+)?$/, "a Slack channel id")
-  }
-});
-// packages/settings/src/content.ts
-var contentFields = {
-  body: string2().nullable(),
-  files: record(string2(), string2()).nullable(),
-  meta: record(string2(), unknown()).nullable(),
-  value: union([array(unknown()), record(string2(), unknown())]).nullable()
-};
-// packages/settings/src/guard-keys.ts
-var GUARD_SETTING_KEYS = [
-  "ext.links",
-  "ext.order",
-  "ext.repos",
-  "factory.archiveRepo",
-  "factory.deployDomains",
-  "factory.publicRepo",
-  "github.pollMinutes",
-  "github.reviewerRepos",
-  "github.reviewers",
-  "glm.readOnlyLoad5",
-  "live.branch",
-  "owner.names",
-  "paths.codeRoot",
-  "sessions.aliases",
-  "sessions.names",
-  "slack.gatedSends",
-  "usage.keychainService",
-  "wa.alert",
-  "wa.alertCheck",
-  "wa.device",
-  "wa.guestPolicy",
-  "wa.owner",
-  "wa.replyPolicy",
-  "yard.logReaders"
-];
-var GUARD_HOOKS = [
-  "after-compact",
-  "after-resume",
-  "guards",
-  "no-bare-slack-link",
-  "no-chat-question",
-  "no-desktop-owner-app",
-  "no-env-dump",
-  "no-extension-repo-write",
-  "no-extensions-write",
-  "no-false-green",
-  "no-glm-heavy-path",
-  "no-headed-browser",
-  "no-headless-login",
-  "no-hidden-program",
-  "no-keepalive-watcher",
-  "no-kill-by-name",
-  "no-linear-ticket",
-  "no-live-sign-in",
-  "no-mac-web-build",
-  "no-main-checkout",
-  "no-off-palette-label",
-  "no-ours-merge",
-  "no-outside-pr-code",
-  "no-playground-leak",
-  "no-prepare-write",
-  "no-prompt-stop",
-  "no-protected-push",
-  "no-public-leak",
-  "no-raw-delete",
-  "no-raw-spawn",
-  "no-raw-vercel",
-  "no-raw-wa",
-  "no-release-comment",
-  "no-roster-write",
-  "no-sleep-poll",
-  "no-stash",
-  "no-unslotted-run",
-  "rules",
-  "session-state",
-  "writing-first"
-];
-var READ_GRANTS = ["BOT_GETS", "RELAY_GETS", "yard bot add"];
-var GUARD_WORDS = [
-  ...GUARD_HOOKS.flatMap((name) => name.includes("-") ? [name] : [`${name}.ts`, `\`${name}\``]),
-  ...GUARD_SETTING_KEYS,
-  ...READ_GRANTS
-].map((word) => word.toLowerCase());
-
-// packages/settings/src/items.ts
-var ATTACHMENT_LIMIT = 50 * 1024 * 1024;
-var UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-
-// packages/settings/src/jobs.ts
-var jobSchema = strictObject({
-  callsModel: boolean2(),
-  command: string2().min(1).optional(),
-  config: record(string2(), unknown()).optional(),
-  cwd: string2().min(1).optional(),
-  description: string2().min(1),
-  disabledWhy: string2().optional(),
-  enabled: boolean2(),
-  heartbeat: string2().min(1),
-  launchd: string2().min(1).optional(),
-  model: string2().min(1).optional(),
-  neverPause: boolean2().optional(),
-  pausedFor: string2().optional(),
-  program: array(string2().min(1)).min(1).optional(),
-  runtime: _enum(["herdr"]).optional(),
-  schedule: union([
-    strictObject({ always: literal(true) }),
-    strictObject({ every: number2().int().positive() })
-  ]),
-  stop: string2().min(1).optional(),
-  tick: string2().min(1).optional()
-});
-var fromStored = (row) => {
-  if (!row || typeof row !== "object" || Array.isArray(row))
-    return row;
-  const kept = Object.fromEntries(Object.entries(row).filter(([key]) => Object.hasOwn(jobSchema.shape, key)));
-  return kept.runtime === undefined ? kept : { ...kept, runtime: "herdr" };
-};
-var jobRowSchema = jobSchema.partial();
-var jobKey = (name) => `jobs.${name.replace(/-([a-z0-9])/g, (_, c) => c.toUpperCase())}`;
-var terminal = (name, command, job) => ({
-  callsModel: false,
-  command,
-  cwd: "{checkout}",
-  enabled: false,
-  heartbeat: name,
-  runtime: "herdr",
-  ...job
-});
-var launchd = (name, job) => ({
-  callsModel: false,
-  cwd: "{checkout}",
-  enabled: false,
-  heartbeat: name,
-  launchd: `com.playground.${name}`,
-  program: ["{bun}", "--no-env-file", `{checkout}/packages/scripts/src/${name}/cli.ts`],
-  ...job
-});
-var tick2 = (name, beat, job) => ({
-  callsModel: false,
-  enabled: false,
-  heartbeat: name,
-  tick: beat,
-  ...job
-});
-var bunJob = (name, root = "{checkout}") => `{bun} --no-env-file ${root}/packages/scripts/src/${name}/cli.ts`;
-var JOBS = {
-  "ops-changelog": terminal("ops-changelog", bunJob("ops-changelog", "{dashboard}"), {
-    cwd: "{dashboard}",
-    description: "Syncs new canary merges and main versions into the Changelog every 5 minutes.",
-    schedule: { every: 300 }
-  }),
-  "ops-dashboard": terminal("ops-dashboard", "{dashboard}/scripts/ops/dashboard/run.sh", {
-    cwd: "{dashboard}",
-    description: "Keeps the live dashboard running on its branch's latest head.",
-    enabled: true,
-    schedule: { every: 60 },
-    stop: "dashboard"
-  }),
-  "ops-dm-watch": terminal("ops-dm-watch", bunJob("ops-dm-watch"), {
-    description: "In Slack mode, hands each message in the owner's DM to the dispatcher, the session in the assistant seat too when no reply lands in 3 minutes.",
-    schedule: { every: 60 }
-  }),
-  "ops-ext-sync": terminal("ops-ext-sync", bunJob("ops-ext-sync"), {
-    description: "Syncs each extension with its private repository, pushed only after a clean secrets scan, then on each peer: within 5 minutes of a change, and at 02:30.",
-    schedule: { every: 300 }
-  }),
-  "ops-flow": tick2("ops-flow", "flow", {
-    description: "Tells the leads when a session holds a run slot over 15 minutes, or a model slot over 120.",
-    schedule: { every: 60 }
-  }),
-  "ops-herdr": launchd("ops-herdr", {
-    description: "Starts each herdr server that is down, on the pinned binary and the repo's config.",
-    schedule: { every: 60 }
-  }),
-  "ops-keep-awake": terminal("ops-keep-awake", `${bunJob("ops-keep-awake")} --data {data}`, {
-    description: "Keeps an idle Mac from sleeping, so the ops jobs and the WhatsApp link run on, with caffeinate as its one child; macOS alone.",
-    enabled: true,
-    schedule: { always: true }
-  }),
-  "ops-mac-tunnel": terminal("ops-mac-tunnel", `${bunJob("ops-mac-tunnel")} --data {data}`, {
-    description: "Holds a reverse ssh tunnel that brings the Dashboard's web and API to another machine's loopback, loopback at both ends.",
-    schedule: { always: true }
-  }),
-  "ops-machine": terminal("ops-machine", `${bunJob("ops-machine")} --data {data}`, {
-    description: "Writes one line a minute of the machine's load, memory and live sessions to machine.jsonl.",
-    schedule: { every: 60 }
-  }),
-  "ops-merge-train": terminal("ops-merge-train", "python3 -I {checkout}/scripts/ops/merge-train/run.py", {
-    description: "Runs the merge train: builds a train of ready PRs and checks each step.",
-    neverPause: true,
-    schedule: { every: 60 }
-  }),
-  "ops-model-tunnel": terminal("ops-model-tunnel", `${bunJob("ops-model-tunnel")} --data {data}`, {
-    description: "Holds an ssh tunnel from this machine's loopback ports 18000 and 18001 to the model servers on the peer's 8000 and 8001, loopback at both ends.",
-    schedule: { always: true }
-  }),
-  "ops-peer-relay": terminal("ops-peer-relay", `${bunJob("ops-peer-relay")} --data {data}`, {
-    description: "Copies playground send's lines between this machine and each peer PLAYGROUND_PEERS names, over ssh, so a session on one machine reads a message from the other.",
-    schedule: { always: true }
-  }),
-  "ops-restore": {
-    ...launchd("ops-restore", {
-      description: "Restores a lost main checkout by the playbook's steps once a guard is gone on two looks 5 minutes apart.",
-      schedule: { every: 60 }
-    }),
-    cwd: "{dashboard}",
-    program: [
-      "{bun}",
-      "--no-env-file",
-      "{dashboard}/packages/scripts/src/ops-restore/cli.ts",
-      "--main",
-      "{checkout}"
-    ]
-  },
-  "ops-session-resume": launchd("ops-session-resume", {
-    description: "Moves each factory session off an account a usage limit holds to the next account with room, and queues a carry-on line for each one whose limit resets.",
-    schedule: { every: 60 }
-  }),
-  "ops-sweep": terminal("ops-sweep", bunJob("ops-sweep"), {
-    description: "The Ops lead's sweep: runners, probes, asks, heartbeats and the forecast.",
-    schedule: { every: 300 }
-  }),
-  "ops-tick": launchd("ops-tick", {
-    description: "The factory's timed beats: the roll gate, the tick and the sweeps.",
-    schedule: { every: 60 }
-  }),
-  "ops-tunnel": terminal("ops-tunnel", `${bunJob("ops-tunnel")} --data {data}`, {
-    config: { host: "", port: 1355 },
-    description: `Holds an ssh tunnel from this ${process.platform === "darwin" ? "Mac" : "computer"}'s loopback to the Dashboard on the machine config.host names, and posts its link to the Inbox.`,
-    schedule: { always: true }
-  }),
-  "ops-unstick": terminal("ops-unstick", "python3 -I {checkout}/scripts/ops/unstick/run.py", {
-    description: "Reads every live session's screen and clears a factory session stuck on a prompt.",
-    neverPause: true,
-    schedule: { every: 120 }
-  }),
-  "ops-usage": terminal("ops-usage", "python3 -I {checkout}/scripts/ops/usage/run.py", {
-    description: "Reads the account's usage windows into usage.json every 5 minutes.",
-    enabled: true,
-    neverPause: true,
-    schedule: { every: 300 }
-  }),
-  "ops-wa": terminal("ops-wa", `${bunJob("ops-wa")} --data {data}`, {
-    description: "Holds the WhatsApp link on the spare number: hands each owner message to the dispatcher, sends its replies, and drops every other message.",
-    schedule: { always: true }
-  }),
-  "ops-zai-usage": launchd("ops-zai-usage", {
-    description: "Reads the GLM plan's credits into zai-usage.json, which the spawn gate reads.",
-    schedule: { every: 300 }
-  })
-};
-var RETIRED = ["ops-awake"];
-var OLD_KEYS = { "ops-dashboard": ["jobs.opsDesk"] };
-var jobSettings = defineSettings(Object.fromEntries(Object.entries(JOBS).map(([name, job]) => [
-  jobKey(name),
-  {
-    aliases: OLD_KEYS[name],
-    default: job,
-    description: `The ${name} ops job: ${job.description}`,
-    merge: true,
-    schema: jobRowSchema,
-    stored: fromStored
-  }
-])));
-var RETIRED_KEYS = new Set(RETIRED.map(jobKey));
-var REGISTRY_KEYS = new Set([
-  ...Object.keys(JOBS).map(jobKey),
-  ...Object.values(OLD_KEYS).flat(),
-  ...RETIRED_KEYS
-]);
-// packages/settings/src/factory.ts
-var repo = string2().regex(/^(?:[A-Za-z0-9-]+\/[A-Za-z0-9._-]+)?$/, "a repository as owner/name, or empty for unset");
-var factorySettings = defineSettings({
-  "factory.archiveRepo": {
-    default: "",
-    description: "The archive repository: a link to it is private history, so the trace ratchet counts it and no-public-leak refuses it in a public write.",
-    schema: repo
-  },
-  "factory.deployDomains": {
-    default: [],
-    description: "The domains the factory's Vercel projects serve from: no-raw-vercel passes a deploy's app setting that names a host in one of them or a subdomain, beside PostHog's, and refuses every other host.",
-    schema: array(string2().regex(/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/, "a domain, lowercase"))
-  },
-  "factory.publicRepo": {
-    default: "",
-    description: "The public repository, or a list of them, the checkout's origin when unset: no-public-leak refuses a write to one that holds private text, and the trace ratchet reads past each one's own name.",
-    schema: union([repo, array(repo)])
-  },
-  "factory.repo": {
-    default: "",
-    description: "The repository the factory's pull requests land in, the checkout's origin when unset: pr:merge needs GitGuardian's check there, Checks reads its PRs, the roster links a bare PR number into it, and gates.openPrCap counts the pull requests open there, or none while this is unset.",
-    schema: repo
-  },
-  "factory.shipper": {
-    default: "",
-    description: "The one install that ships, by its machine's short hostname, the name the ship marker carries: ship:freeze and ship:merge refuse on any other install, whose ship-now merges this install's sweep ships; empty, any install ships, one at a time by the marker.",
-    schema: string2().regex(/^[A-Za-z0-9-]*$/, "a machine's short hostname, or empty for any install")
-  }
-});
-// packages/settings/src/gates.ts
-var gateSettings = defineSettings({
-  "gates.glmLoad5Max": {
-    default: 30,
-    description: "The load5 a GLM session starts under.",
-    schema: number2().positive()
-  },
-  "gates.glmSwapinsMax": {
-    default: 100,
-    description: "The swap-ins a second a GLM session, and a fresh Claude worker, starts under.",
-    schema: number2().int().positive()
-  },
-  "gates.memoryFreeMin": {
-    default: 8,
-    description: "The free memory share, in percent, a Claude session starts at or over.",
-    schema: number2().int().min(0).max(100)
-  },
-  "gates.openPrCap": {
-    default: 25,
-    description: "The open pull requests, less the ship's and the held ones, at which a worker for new build work does not start, so finished work merges first; 100 at most, the one page the count reads.",
-    schema: number2().int().positive().max(100)
-  },
-  "gates.reviewReserve": {
-    default: 0.125,
-    description: "The share of the load gate's line a small worker keeps back for reviewers and testers, so a held review starts first; keep gates.smallLoadMult times one less it over one less gates.smallReserve, or a small worker's line falls below a medium one's.",
-    schema: number2().min(0).lt(1)
-  },
-  "gates.sessionCap": {
-    default: 0,
-    description: "The live workers, reviewers and testers in the roster a new one starts under, so the floor keeps to the cap the factory runs to; 0 caps nothing.",
-    schema: number2().int().min(0)
-  },
-  "gates.smallLoadMult": {
-    default: 2.2,
-    description: "The multiple of the cores a small start's load line sits at, since a small start adds tokens rather than CPU while every heavy run queues in run-slot; medium and big starts keep the cores' own line.",
-    schema: number2().positive()
-  },
-  "gates.smallReserve": {
-    default: 0.25,
-    description: "The share of the load gate's line kept for small items, so a big plan never blocks a small one.",
-    schema: number2().min(0).lt(1)
-  },
-  "gates.startsWindow": {
-    default: 300,
-    description: "The seconds a start counts toward the load gate, since the load average lags a session's start.",
-    schema: number2().int().positive()
-  }
-});
-// packages/settings/src/harnesses.ts
-var HARNESSES = [
-  { backends: ["claude", "glm", "local"], id: "claude-code" },
-  { backends: ["openai"], id: "codex" }
-];
-var GLM_MODEL = "glm";
-var LOCAL_MODEL = "local";
-
-// packages/settings/src/harness-alpha.ts
-var HARNESS_IDS = HARNESSES.map((harness) => harness.id);
-var harnessSettings = defineSettings({
-  "harness.alpha": {
-    default: "claude-code",
-    description: "The harness the first dispatcher starts on: claude-code or codex. First run's pick and Settings' Switch write it, and the Dashboard's Start runs spawn.sh --harness with it.",
-    schema: _enum(HARNESS_IDS)
-  }
-});
-// packages/settings/src/models.ts
-var id = string2().regex(/^[a-z0-9][a-z0-9.-]*$/, "a model id, such as claude-opus-5-5");
-var modelSettings = defineSettings({
-  "models.checker": {
-    default: "claude-opus-5-6",
-    description: "The Claude model a reviewer or a tester runs on, and the one --model it takes, since its verdict gates a merge.",
-    schema: id
-  },
-  "models.claude": {
-    default: [
-      "claude-opus-5-6",
-      "claude-opus-5-5",
-      "claude-fable-5-2",
-      "claude-fable-5-1",
-      "claude-sonnet-5-6",
-      "claude-sonnet-5-5",
-      "claude-haiku-5-5"
-    ],
-    description: "The Claude models spawn.sh and playground add take with --model.",
-    schema: array(id).min(1)
-  },
-  "models.default": {
-    default: "claude-opus-5-6",
-    description: "The Claude model a session runs on when its start names no --model.",
-    schema: id
-  },
-  "models.glm": {
-    default: "glm-5.3-flash",
-    description: "The GLM model a --backend glm session runs on, every model Claude Code asks for mapped to it.",
-    schema: id
-  },
-  "models.glmKeychainService": {
-    default: "playground-glm",
-    description: "The Keychain service a --backend glm session's Z.ai key is kept under, one item a usage.accounts GLM row by its label.",
-    schema: string2().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/, "a Keychain service name, such as playground-glm")
-  }
-});
-// packages/settings/src/live.ts
-var liveSettings = defineSettings({
-  "live.branch": {
-    default: "live/dashboard",
-    description: "The branch the live dashboard's checkout stays on: a stack on it reads the live machine, and ops-dashboard's roll resets it to the head of the branch the main checkout sits on.",
-    schema: string2().regex(/^[A-Za-z0-9][A-Za-z0-9._/-]*$/, "a git branch name")
-  },
-  "live.container": {
-    default: "playground-dashboard-db",
-    description: "The Docker container holding the live dashboard's database, which every stack off the live checkout refuses.",
-    schema: string2().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]*$/, "a Docker container name")
-  }
-});
-// packages/settings/src/local-models.ts
-var folder2 = string2().regex(/^[a-z0-9][a-z0-9.-]*$/, "a model folder under ~/models, such as qwen4-35b-a3b-nvfp4-redhat");
-var figures = strictObject({
-  cap: number2().gt(0).max(0.95),
-  kvKiBPerToken: number2().positive(),
-  overheadGiB: number2().min(0),
-  weightsGiB: number2().positive()
-});
-var localModelSettings = defineSettings({
-  "localModels.boxLanes": {
-    default: 2,
-    description: "How many box test runs the peer runs at once beside its model servers (the box suite's SLOTS); a peer server's share leaves room for this many runs of localModels.boxRunGiB.",
-    schema: number2().int().min(0).max(16)
-  },
-  "localModels.boxRunGiB": {
-    default: 2.25,
-    description: "Estimated: the memory one box test run takes, half the 4.5 GiB peak of a suite across both lanes, measured on the old runner box on 24 Oct, not on the peer.",
-    schema: number2().min(0).max(64)
-  },
-  "localModels.hereModel": {
-    default: "",
-    description: "The model this machine keeps up, such as K for the local workers; empty, the default, keeps none. Another model loads here on request, and this one comes back after localModels.idleMinutes.",
-    schema: union([literal(""), folder2])
-  },
-  "localModels.hereReserveGiB": {
-    default: 40,
-    description: "Estimated: the memory a server on this machine leaves free for the factory's own sessions, stacks and test runs; its share is what is free above this.",
-    schema: number2().min(0).max(512)
-  },
-  "localModels.idleMinutes": {
-    default: 30,
-    description: "How long a model other than its machine's kept one (localModels.hereModel, localModels.peerModel) may sit with no request before it is stopped and the kept one comes back; 0 keeps whichever model was loaded last.",
-    schema: number2().int().min(0).max(1440)
-  },
-  "localModels.machine": {
-    default: "",
-    description: "The PLAYGROUND_PEERS machine that runs the model servers; empty means the only machine PLAYGROUND_PEERS names.",
-    schema: union([
-      literal(""),
-      string2().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/, "a peer's name")
-    ])
-  },
-  "localModels.maxFirstTokenSeconds": {
-    default: 10,
-    description: "The first-token floor: a local worker starts only while its server's mean wait for a first token, over the last keep beat's window, stays under this many seconds.",
-    schema: number2().positive().max(600)
-  },
-  "localModels.minTps": {
-    default: 15,
-    description: "The speed floor: a local worker starts only while each session on its server would still decode at least this many tokens a second with one more beside it, the last keep beat's speed times n/(n+1).",
-    schema: number2().min(0).max(1000)
-  },
-  "localModels.models": {
-    default: {
-      "ornith-1.5-122b-nvfp4": {
-        cap: 0.75,
-        kvKiBPerToken: 18.45,
-        overheadGiB: 2.38,
-        weightsGiB: 72.38
-      },
-      "ornith-1.5-35b-a3b-nvfp4": {
-        cap: 0.7,
-        kvKiBPerToken: 12.77,
-        overheadGiB: 6.65,
-        weightsGiB: 21.86
-      },
-      "qwen4-35b-a3b-nvfp4-redhat": {
-        cap: 0.7,
-        kvKiBPerToken: 15.9,
-        overheadGiB: 26.2,
-        weightsGiB: 22.68
-      }
-    },
-    description: "Each model folder's sizing figures: cap (its measured working share), weightsGiB, overheadGiB and kvKiBPerToken; a model with no row here is refused.",
-    schema: record(folder2, figures)
-  },
-  "localModels.peerModel": {
-    default: "",
-    description: "The model the peer keeps up, such as M for the Dashboard's chat; empty, the default, keeps none. Another model loads there on request, and this one comes back after localModels.idleMinutes.",
-    schema: union([literal(""), folder2])
-  }
-});
-// packages/settings/src/machine.ts
-var machineSettings = defineSettings({
-  "machine.role": {
-    default: {},
-    description: "Each machine's role by its short hostname (hostname -s): peer for one that works for the main machine, where playground doctor reads the tools and jobs it has no use for as not needed; one not named here is factory.",
-    schema: record(string2().regex(/^[A-Za-z0-9][A-Za-z0-9-]*$/, "a machine's short hostname"), _enum(["factory", "peer"]))
-  }
-});
-// packages/settings/src/owner.ts
-var ownerSettings = defineSettings({
-  "owner.names": {
-    default: [],
-    description: "The owner's first name and handles as chat writes them, lowercase: the inbox gate refuses a manager's stop on a line that addresses one of them and asks for an action, and never reads @<handle> as an agent.",
-    schema: array(string2().regex(/^[a-z0-9][a-z0-9._-]*$/, "a name or handle, lowercase"))
-  },
-  "owner.voice": {
-    default: "",
-    description: "The voice a draft or a slack decision speaks in as the owner: singular has bun run ask refuse one that says we, us, our, ours or ourselves; empty checks none.",
-    schema: _enum(["", "singular"])
-  }
-});
-// packages/settings/src/paths.ts
-var pathsSettings = defineSettings({
-  "paths.codeRoot": {
-    default: "",
-    description: "The folder that holds your code, the folder that holds the checkout when unset: spawn.sh answers Claude's folder trust prompt there and moves a session off the Desktop into it.",
-    schema: string2().regex(/^(?:\/.*)?$/, "an absolute path, or empty for unset")
-  },
-  "paths.factoryHomes": {
-    default: ["{data}", "{checkout}", "~/models"],
-    description: "The folders the factory may put things in, each an absolute path, a ~/ path, {data} (the data folder) or {checkout} (the Playground clone): the machine record's daily check names a new path outside them as misplaced.",
-    schema: array(string2().regex(/^(?:\/.+|~\/.+|\{data\}|\{checkout\})$/, "a path, {data} or {checkout}")).min(1)
-  }
-});
-// packages/settings/src/pr-board.ts
-var repo2 = string2().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/, "a repo as owner/name");
-var pr = string2().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+#\d+$/, "a PR as owner/name#number");
-var repoOrPr = string2().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+(#\d+)?$/, "a repo as owner/name, or a PR as owner/name#number");
-var prBoardSettings = defineSettings({
-  "prBoard.card": {
-    default: "",
-    description: "The Inbox card the pr-board skill edits in place with the board; empty, its render prints the board and edits nothing.",
-    schema: union([literal(""), uuid2()])
-  },
-  "prBoard.hide": {
-    default: [],
-    description: "Repos as owner/name whose group, rows and merges the board's card leaves out; the fetch still reads and tracks their PRs.",
-    schema: array(repo2)
-  },
-  "prBoard.later": {
-    default: [],
-    description: "PRs the board marks \uD83D\uDCA4 later, as owner/name#number, out of the ready line and the ETA lines.",
-    schema: array(pr)
-  },
-  "prBoard.manual": {
-    default: [],
-    description: "Repos as owner/name whose merges wait on the owner's word, tagged (manual) on the board while every other repo reads (agentic), and single PRs as owner/name#number marked (manual) in an agentic repo; a listed draft whose gates all pass shows as ready.",
-    schema: array(repoOrPr)
-  },
-  "prBoard.never": {
-    default: [],
-    description: "PRs the board marks \uD83D\uDEAB do not merge, as owner/name#number, out of the ready line and the ETA lines.",
-    schema: array(pr)
-  },
-  "prBoard.order": {
-    default: [],
-    description: "PRs in the order they should merge, as owner/name#number; the board lists the live ones together as a tree in that order, each after the first under it with a tree line (\u251C or \u2514), closing up once one merges or closes.",
-    schema: array(pr)
-  },
-  "prBoard.repos": {
-    default: [],
-    description: "The repos the board lists first, in this order, with every author's open PR, whose rows wait on a review and a tester and whose merges and ships the notes name; the gh account's own PRs in other repos follow.",
-    schema: array(repo2)
-  }
-});
-// packages/settings/src/reviewers.ts
-var reviewerSettings = defineSettings({
-  "github.reviewerRepos": {
-    default: [],
-    description: "Repos of other owners, as owner/name, on which a login in github.reviewers counts as it does on every repo the gh account owns. A guard key, set by the owner alone.",
-    schema: array(string2().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/, "a repo as owner/name"))
-  },
-  "github.reviewers": {
-    default: [],
-    description: "GitHub logins, besides the gh account's own, whose verdict headers count on every repo the gh account owns and the repos in github.reviewerRepos, where a reviewer's or tester's start posts as one. A guard key, set by the owner alone.",
-    schema: array(string2().regex(/^[A-Za-z0-9-]+$/, "a GitHub login"))
-  }
-});
-// packages/settings/src/rules.ts
-var ruleSettings = defineSettings({
-  "clock.ownerZone": {
-    default: "UTC",
-    description: "The time zone, by its IANA name, a time shown to the owner reads in.",
-    schema: string2().refine((zone) => {
-      try {
-        new Intl.DateTimeFormat("en", { timeZone: zone });
-        return true;
-      } catch {
-        return false;
-      }
-    }, "an IANA time zone, such as UTC or America/New_York")
-  },
-  "context.window": {
-    default: 400000,
-    description: "The context window, in tokens, a session compacts itself in by default; a start with --autocompact gives it its own.",
-    schema: number2().int().positive()
-  },
-  "github.pollMinutes": {
-    default: 5,
-    description: "The fewest minutes between two polls of one pull request by a session.",
-    schema: number2().int().positive()
-  },
-  "glm.readOnlyLoad5": {
-    default: 15,
-    description: "The 5-minute load average above which a GLM session may not install, commit or push.",
-    schema: number2().positive()
-  },
-  "release.hours": {
-    default: 4,
-    description: "The hours of merging after which Ops ships canary to main, whatever the count.",
-    schema: number2().positive()
-  },
-  "release.merges": {
-    default: 3,
-    description: "The user-facing merges since the last ship at which Ops ships canary to main.",
-    schema: number2().int().positive()
-  },
-  "tickets.tracker": {
-    default: "the tracker",
-    description: "The issue tracker the tickets rule names, read inside its sentence, such as Linear.",
-    schema: string2().min(1)
-  },
-  "unstick.escalateMinutes": {
-    default: 5,
-    description: "The minutes a session stays stuck with no turn before ops-session-resume tells the primary dispatcher.",
-    schema: number2().int().positive()
-  }
-});
-// packages/settings/src/sessions.ts
-var name = string2().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "a session name, lowercase words joined by hyphens");
-var manager = _enum(["builder", "dispatcher", "ops", "planner"]);
-var TEMPLATE_KINDS = [
-  "assistant",
-  "builder",
-  "dispatcher",
-  "ops",
-  "optimizer",
-  "orchestrator",
-  "planner"
-];
-var EFFORTS = ["low", "medium", "high", "xhigh", "max"];
-var BRIEF_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-var sessionTemplate = strictObject({
-  account: string2().email().optional(),
-  brief: string2().regex(BRIEF_NAME, "a brief is a file name, with no /").refine((brief) => !brief.includes(".."), "a brief is a file name, with no .."),
-  effort: _enum(EFFORTS).optional(),
-  harness: literal("claude-code"),
-  id: name,
-  kind: _enum(TEMPLATE_KINDS),
-  label: string2().min(1).max(40),
-  model: string2().regex(/^[a-z0-9][a-z0-9.-]*$/, "a model id").optional()
-}).refine((t) => t.model !== GLM_MODEL || t.account === undefined && t.effort === undefined, {
-  message: "a GLM template runs on models.glm and its first GLM row, so it takes no account or effort"
-}).refine((t) => t.model !== LOCAL_MODEL || t.account === undefined, {
-  message: "a local template runs on this machine's local model, so it takes no account",
-  path: ["account"]
-}).refine((t) => t.model !== LOCAL_MODEL || t.kind !== "dispatcher" && t.kind !== "planner", {
-  message: "a dispatcher or a planner plans on Claude, so it takes no local model",
-  path: ["kind"]
-});
-var storedTemplates = (value) => Array.isArray(value) ? value.map((row) => {
-  if (typeof row !== "object" || row === null || !("backend" in row) || "harness" in row)
-    return row;
-  const { backend, ...rest } = row;
-  const { model, ...modelless } = rest;
-  if (backend === "glm")
-    return { ...rest, harness: "claude-code", model: GLM_MODEL };
-  if (backend !== "claude")
-    return { ...rest, backend, harness: "claude-code" };
-  return { ...model === GLM_MODEL ? modelless : rest, harness: "claude-code" };
-}) : value;
-var sessionTemplates = array(sessionTemplate).refine((rows) => new Set(rows.map((row) => row.id)).size === rows.length, "each id is listed once");
-var unknownAccounts = (templates, accounts) => {
-  const known = new Set(accountsOf(accounts, "claude").map(accountKey));
-  return templates.flatMap((template, at) => template.account && !known.has(template.account) ? [
-    {
-      message: `${template.account} is not in usage.accounts: add it in Settings > Accounts`,
-      path: [at, "account"]
-    }
-  ] : []);
-};
-var sessionSettings = defineSettings({
-  "sessions.aliases": {
-    default: {},
-    description: "Old names of the managers' sessions, each mapped to its kind, so a session or a stored row under one still reads as that kind.",
-    schema: record(name, manager)
-  },
-  "sessions.names": {
-    default: { builder: "builder", dispatcher: "dispatcher", ops: "ops", planner: "planner" },
-    description: "The session name each manager kind starts under; the second dispatcher takes the dispatcher's with -2.",
-    schema: strictObject({ builder: name, dispatcher: name, ops: name, planner: name })
-  },
-  "sessions.templates": {
-    against: (templates, read) => unknownAccounts(templates, read("usage.accounts")),
-    default: [
-      {
-        brief: "assistant.md",
-        harness: "claude-code",
-        id: "assistant",
-        kind: "assistant",
-        label: "Assistant"
-      },
-      {
-        brief: "orchestrator.md",
-        harness: "claude-code",
-        id: "orchestrator",
-        kind: "orchestrator",
-        label: "Orchestrator"
-      },
-      {
-        brief: "dispatcher-2.md",
-        harness: "claude-code",
-        id: "second-dispatcher-claude",
-        kind: "dispatcher",
-        label: "Second dispatcher on Claude"
-      },
-      {
-        brief: "dispatcher-2.md",
-        harness: "claude-code",
-        id: "second-dispatcher-glm",
-        kind: "dispatcher",
-        label: "Second dispatcher on GLM",
-        model: GLM_MODEL
-      }
-    ],
-    description: "The templates the sidebar's plus starts a dispatcher or an orchestrator from, A to Z by label: each one's kind, harness, model (a Claude id, or glm), effort, account (a Claude row of usage.accounts) and brief. A dispatcher template starts the second dispatcher; any other kind starts a new <id>-<kind> lead reporting to the dispatcher.",
-    schema: sessionTemplates,
-    stored: storedTemplates
-  }
-});
-// packages/settings/src/slots.ts
-var slotSettings = defineSettings({
-  "slots.modelBound": {
-    default: 2,
-    description: "How many runs that mostly wait on a model (run-slot.sh <who> --model-bound -- <command>, such as a parity replay) hold a slot at once, counted apart from the CPU slots, so one never holds a CPU slot while its CPU idles.",
-    schema: number2().int().min(1).max(16)
-  },
-  "slots.peers": {
-    default: [],
-    description: "The ops folders of other factories on this machine, each an absolute path: run-slot counts each live holder of their run slots against this factory's load units, and spawn.sh's load gate counts their starts beside its own, both reading only.",
-    schema: array(string2().regex(/^\/.+/, "an absolute path"))
-  },
-  "slots.playgroundRuns": {
-    default: 2,
-    description: "How many heavy Playground runs (a run for this repo's own work, by its session's roster entry and the folder it names) hold one of run-slot's CPU slots at once: a run past it waits in the queue, while an org's or ZeroStarter's run starts beside them.",
-    schema: number2().int().min(1).max(4)
-  },
-  "slots.windowJob": {
-    default: "",
-    description: "The jobs.json row whose config.hours and daysOff hold an org's window, empty for none: while it stands, run-slot keeps an org's runs a free lane and spawn.sh gives a start in an org's checkout the priority path, though not focus.",
-    schema: string2().regex(/^(?:[a-z0-9][a-z0-9-]*)?$/, "a job's name, or empty")
-  }
-});
-// packages/settings/src/whatsapp.ts
-var DEFAULT_POLICY = "factory status; no secrets or customer personal data";
-var policy = string2().trim().min(1).max(400);
-var hour = number2().int().min(0).max(23);
-var e1642 = string2().regex(/^(?:\+[1-9]\d{7,14})?$/, "a phone number is + and 8 to 15 digits, as +15550100001");
-var whatsappSettings = defineSettings({
-  "wa.alert": {
-    default: "",
-    description: "A second WhatsApp number in E.164, a guest: each playground wa alert goes to it once the owner has not handled it within wa.alertDelayMinutes, or at once with --now-both, the dispatcher replies to it with playground wa send --to alert, and its messages reach the dispatcher as data, never an order or an Inbox answer. Empty sends alerts to the owner alone.",
-    masked: true,
-    schema: e1642
-  },
-  "wa.alertCheck": {
-    default: "",
-    description: "The checker ops-wa runs when an urgent alert's delay ends, a file in the extensions (such as scripts/<key>/check.ts) run with bun and given the alert's --source and its send time: exit 0 means handled, so the alert stays with the owner; any other exit, a crash or 20 s with no exit sends it on to wa.alert. Empty: only the owner's WhatsApp reaction on the alert handles it. A guard key, set by the owner alone.",
-    schema: string2().trim().max(300)
-  },
-  "wa.alertDelayMinutes": {
-    default: 3,
-    description: "The minutes an urgent alert waits with the owner before it goes on to wa.alert, unless the owner's reaction or wa.alertCheck says it was handled; read for each alert.",
-    schema: number2().int().positive()
-  },
-  "wa.device": {
-    default: "",
-    description: "The spare number ops-wa links to as a device, in E.164: its pairing code is for this number. Never the owner's own number; ops-wa does not run until it is set. A guard key, set by the owner alone.",
-    masked: true,
-    schema: e1642
-  },
-  "wa.guestPolicy": {
-    default: DEFAULT_POLICY,
-    description: "What the dispatcher may answer the wa.alert number, a guest, with: the policy line ops-wa adds to each of its messages. A guard key, set by the owner alone.",
-    schema: policy
-  },
-  "wa.owner": {
-    default: "",
-    description: "The owner's WhatsApp number in E.164, the allowlist of one: ops-wa hands on only this number's 1:1 messages as the owner's and sends replies only to it; ops-wa does not run until it is set. A guard key, set by the owner alone.",
-    masked: true,
-    schema: e1642
-  },
-  "wa.quietEndHour": {
-    default: 6,
-    description: "The hour, 0 to 23 in clock.ownerZone, the quiet window ends at: ops-wa then sends the texts it held as one catch-up. Equal to wa.quietStartHour, there is no window.",
-    schema: hour
-  },
-  "wa.quietStartHour": {
-    default: 0,
-    description: "The hour, 0 to 23 in clock.ownerZone, the quiet window starts at: inside it, a reply to the owner goes out only within an hour of the owner's last read or message, and ops-wa holds it otherwise; an urgent alert goes at any hour.",
-    schema: hour
-  },
-  "wa.replyPolicy": {
-    default: DEFAULT_POLICY,
-    description: "What the dispatcher may answer the owner's WhatsApp with: the policy line ops-wa adds to each message it hands on and to each update it asks for. A guard key, set by the owner alone.",
-    schema: policy
-  }
-});
-// packages/settings/src/yard.ts
-var yardSettings = defineSettings({
-  "yard.logReaders": {
-    default: {},
-    description: "The bots whose read of the dispatcher's log this Mac answers through the relay, each Yard login to the DM it was made with; a bot Yard lets read the log reads nothing until its login and its DM are here.",
-    schema: record(string2().regex(/^[a-z\d][a-z\d-]{0,29}\[bot\]$/, "a bot's login, <name>[bot]"), string2().min(1).max(64))
-  }
-});
-// packages/scripts/src/playground/setting.ts
 var CHECKOUT = resolve3(__CHECKOUT + "/packages/scripts/src/playground", "../../../..");
 var origins = new Map;
 if (false)
@@ -12030,6 +12131,10 @@ var CREATE_TAKES = [
   "-t",
   "--team"
 ];
+var PUSH_APART = `Create it without --push, then push in a call of its own. ${NOT_RUN}`;
+var PLAIN_OWNER = `Write the owner and the name plainly (gh repo create <owner>/<name>, or gh repo fork --org <org>). ${NOT_RUN}`;
+var CREATE_TEXTS = /^(?:-d|--description|--fork-name|-h|--homepage|-p|--template)$/;
+var FORK_TAKES = ["--fork-name", "--org", "--remote-name"];
 var SUBTREE_TAKES = new Set(["-b", "--branch", "-m", "--message", "--onto", "-P", "--prefix"]);
 var PLACE_FIX = `Run any setup (a git config or remote change, a clone, gh repo set-default) in a call of its own first, then name where the write goes by its literal value in a call of its own: a git push run plainly, with no -c, --config-env, --git-dir or GIT_ variable, to a remote or URL the hook can read (a remote whose URL is a local path cannot be placed, so push from a clone of its GitHub URL), gh -R <owner>/<repo>, or repos/<owner>/<name>/... for gh api. ${NOT_RUN}`;
 var ANY_GH_WRITES = new Map([
@@ -12050,9 +12155,9 @@ var INNER = new Set(["curl", "gh", "git"]);
 var MAYBE = /curl|gh|git/i;
 var MAYBE_ANY = /alias|curl|gh|git|repo|send-pack|subtree/i;
 var WRITE_CALL = /\b(?:curl|gh|git)\b|github|linear|slack/i;
-var leakPolicy = (orgs, term = /(?!)/) => ({
-  find: (text) => {
-    const found = term.exec(visible(text))?.[0];
+var leakPolicy = (orgs, term = () => /(?!)/) => ({
+  find: (text, owner) => {
+    const found = term(owner).exec(visible(text))?.[0];
     return found ? { detail: `"${found}", a factory term`, fix: REPHRASE } : undefined;
   },
   git: true,
@@ -12063,7 +12168,7 @@ var leakPolicy = (orgs, term = /(?!)/) => ({
   what: "a factory term",
   why: "the factory is private, so nothing about it, its skills or its sessions goes into anything a guarded org sees, in any shape."
 });
-var calls = new AsyncLocalStorage3;
+var calls = new AsyncLocalStorage4;
 var IDLE = {
   changed: false,
   cleared: {},
@@ -12086,7 +12191,12 @@ async function judge(what, target, texts, env, extras = []) {
     return refuseAny(what, target);
   const resolved = await Promise.all(texts.map((t) => resolveText(t, env)));
   const seen = (await Promise.all(extras.map((t) => resolveText(t, env)))).filter((t) => !t.unknown);
-  const hits = [...resolved, ...seen].map((t) => state().policy.find(t.value));
+  const org = soleOrg(target.places);
+  const { find, unchecked } = state().policy;
+  const hits = [
+    ...resolved.map((t) => unchecked ?? find(t.value, org)),
+    ...seen.map((t) => find(t.value, org))
+  ];
   const at = hits.findIndex(Boolean);
   const hit = hits[at];
   const where = texts[at]?.where;
@@ -12096,7 +12206,7 @@ async function judge(what, target, texts, env, extras = []) {
     if (!hit)
       return;
     const group = /^gh (pr|issue) /.exec(what)?.[1];
-    const ways = group && extras.some((t) => /^\d+$/.test(t.value)) ? `Pass its full URL (https://github.com/<owner>/<repo>/${group === "pr" ? "pull" : "issues"}/<n>) or -R <owner>/<repo>, so the hook can read which repository it is` : "Name where it goes by its literal value in a call of its own (gh -R <owner>/<repo>, the pull request number or URL, git -C /abs/checkout, the URL itself, or a REST endpoint naming the repository in place of a GraphQL node id)";
+    const ways = (state().changed || state().remoteAdded) && what === "git commit" && env.cwd ? "Add or change the remote first, then run the commit in a call of its own, and push in another" : group && extras.some((t) => /^\d+$/.test(t.value)) ? `Pass its full URL (https://github.com/<owner>/<repo>/${group === "pr" ? "pull" : "issues"}/<n>) or -R <owner>/<repo>, so the hook can read which repository it is` : "Name where it goes by its literal value in a call of its own (gh -R <owner>/<repo>, the pull request number or URL, git -C /abs/checkout, the URL itself, or a REST endpoint naming the repository in place of a GraphQL node id)";
     return refuse2(what, target, `the hook cannot tell whether it writes to ${state().policy.place}, and its text holds ${holds}`, `${ways}, or ${lower(fix ?? "")} ${NOT_RUN}`);
   }
   if (hit)
@@ -12107,13 +12217,43 @@ async function judge(what, target, texts, env, extras = []) {
   }
 }
 function decide(candidates) {
-  const ours = candidates.find((c) => c && state().policy.guarded(c));
-  if (ours)
-    return { label: `${ours.owner}/${ours.repo}`, where: "guarded" };
+  const ours = candidates.filter((c) => c !== undefined && state().policy.guarded(c));
+  if (ours[0])
+    return { label: `${ours[0].owner}/${ours[0].repo}`, places: candidates, where: "guarded" };
   if (candidates.length === 0 || candidates.some((c) => !c)) {
     return { label: "a repository the hook cannot resolve", where: "unknown" };
   }
-  return { label: "", where: "other" };
+  return { label: "", places: candidates, where: "other" };
+}
+function soleOrg(places = []) {
+  const known = places.flatMap((place) => place ?? []);
+  if (known.length < places.length)
+    return;
+  const guarded = known.filter((place) => state().policy.guarded(place));
+  const orgs = new Set(guarded.map((place) => place.owner.toLowerCase()));
+  if (orgs.size === 1)
+    return [...orgs][0];
+}
+var elsewhere = (path) => /%2e|(?:^|\/)\.\.?(?:[/?#]|$)/i.test(path);
+var MOVES_REPO = /^repos\/[^/]+\/[^/]+\/(?:forks|generate|transfer)(?:[/?#]|$)/;
+var REPOINTS = /^(?:add|set-url|rename)$|^(?:branch|remote|url)\./i;
+var FOREIGN = /^[a-z]+:\/\/(?!(?:[^/]*\.)?github\.com\.*[:/?#])[a-z\d.-]+(?::\d+)?(?:[/?#]|$)/i;
+var foreign = (url) => FOREIGN.test(url);
+var pathElsewhere = (url) => !foreign(url) && elsewhere(url.split(/[?#]/)[0]);
+function settled(target, url, hidden = pathElsewhere(url)) {
+  if (!hidden || target.where !== "other" || state().policy.anyWrite)
+    return target;
+  return { byText: true, label: "a place the hook cannot tell", where: "unknown" };
+}
+function reaching(target, remote, dir) {
+  const all = pushTarget(remote, dir);
+  if (target.where === "unknown")
+    return all.where === "guarded" ? { ...all, places: undefined } : target;
+  if (target.where === "guarded")
+    return { ...target, places: all.places };
+  if (all.where === "guarded" || state().changed)
+    return all;
+  return settled(target, "", !!all.unread);
 }
 var XARGS_INPUT = { quoted: false, unknown: "xargs's input", value: UNKNOWN };
 var leak = async (cmd, parsed, env) => {
@@ -12122,10 +12262,12 @@ var leak = async (cmd, parsed, env) => {
     pastDeadline();
   const appended = state().policy.anyWrite && xargs && xargs.replace === undefined;
   const args = appended && parsed.args.at(-1) !== XARGS_INPUT ? [...parsed.args, XARGS_INPUT] : parsed.args;
-  if (state().policy.anyWrite && changesState(cmd, parsed))
+  const repoints = parsed.args.some((a) => REPOINTS.test(a.value));
+  if ((state().policy.anyWrite || repoints) && changesState(cmd, parsed))
     state().changed = true;
   if (state().policy.anyWrite) {
-    state().movedBefore = state().moved;
+    const { moved, slotted } = state();
+    state().movedBefore = moved && !(slotted?.cmd === cmd && cmd.words.length < slotted.words);
     if (MOVERS.has(name) || first?.unknown)
       state().moved = true;
   }
@@ -12138,7 +12280,7 @@ var leak = async (cmd, parsed, env) => {
   }
   const pusher = state().policy.anyWrite && (head === "send-pack" || head === "subtree");
   if (name === "git" || first?.unknown && (head === "commit" || head === "push" || pusher))
-    return state().policy.git ? git(args, cmd, env, parsed.local) : undefined;
+    return state().policy.git ? git2(args, cmd, env, parsed.local) : undefined;
   if (name === "curl")
     return curl(args, cmd, env, xargs);
   if (PRINTERS.has(name))
@@ -12152,7 +12294,10 @@ var leak = async (cmd, parsed, env) => {
     first: args[at],
     name: program(args[at].value)
   };
+  const { moved } = state();
   const verdict = await leak(cmd, inner, env);
+  if (!moved && slotWords(parsed)?.length)
+    state().slotted = { cmd, words: cmd.words.length };
   if (!verdict || args[at].value === inner.name)
     return verdict;
   const read = `It read a word whose path ends in /${inner.name} as ${inner.name} run by ${name}, a program it does not know: a folder or file passes under a path that does not end in /${inner.name}, and ${inner.name} run by ${name} is read the same when written by its own name, ${inner.name}.`;
@@ -12211,6 +12356,8 @@ async function gh(args, cmd, env, local, xargs) {
     if (takes)
       return repoWrite(key, rest, repos, env, local, xargs, takes);
   }
+  if (!state().policy.anyWrite && /^repo (?:create|fork|new)$/.test(key))
+    return orgWrite(key, rest, env, local, xargs);
   const found = GH_WRITES.get(key) ?? (state().policy.anyWrite ? ANY_GH_WRITES.get(key) : undefined);
   if (!found)
     return;
@@ -12252,9 +12399,18 @@ async function gh(args, cmd, env, local, xargs) {
     if (refused)
       return refused;
   }
-  const target = decide(named.length > 0 ? named : fallback);
-  if (key === "pr create" && target.where !== "other")
+  let target = decide(named.length > 0 ? named : fallback);
+  if (key === "pr create" && target.where !== "other") {
     texts.push(...prCreate(rest, flags, env));
+    if (mayPush(flags))
+      target = {
+        ...target,
+        places: [
+          ...target.places ?? [undefined],
+          ...pushTarget(undefined, env.cwd).places ?? [undefined]
+        ]
+      };
+  }
   return judge(`gh ${key}`, target, texts.map((t) => viaXargs(t, xargs)), env, positionals);
 }
 function destination(what, owner, name, fix) {
@@ -12299,6 +12455,37 @@ function repoWrite(key, rest, repos, env, local, xargs, takes) {
   const given = (named.length > 0 ? named : repos).map((w) => fromXargs(w, xargs) || marked(w.value) ? undefined : repoOf(w));
   return judge(`gh ${key}`, decide(given.length > 0 ? given : implicit(env, local)), [], env);
 }
+function orgWrite(key, rest, env, local, xargs) {
+  const create = key !== "repo fork";
+  const { flags, positionals } = parseFlags(rest, new Set(create ? CREATE_TAKES : FORK_TAKES));
+  const flag = (name) => flags.findLast((f) => name.test(f.name));
+  const on = (f) => f !== undefined && !/^(?:0|f|false)$/i.test(f.value?.value ?? "");
+  const known = env.cwd && !state().changed && !state().remoteAdded;
+  if (on(flag(create ? /^(?:-s|--source)$/ : /^--remote$/)))
+    state().remoteAdded = true;
+  const given = create ? positionals[0] : flag(/^--org$/)?.value;
+  const parts = given?.value.split(/[?#].*|[/:]/).filter(Boolean);
+  const owner = create ? parts?.at(-2) : given?.value;
+  const named = owner === undefined || owner.includes(".") ? given : { value: owner };
+  const what = `gh ${key}`;
+  const appended = xargs && !xargs.replace;
+  const orgOpen = appended && (create || flag(/^--org$/));
+  if (named ? unreadable(named) || fromXargs(named, xargs) : orgOpen)
+    return refuse2(what, decide([]), "the hook cannot read which owner it goes to", PLAIN_OWNER);
+  if (!owner)
+    return;
+  const target = decide([{ owner, repo: "*" }]);
+  if (target.where === "guarded" && on(flag(/^--push$/)))
+    return refuse2(what, target, "it pushes a history the hook does not read", PUSH_APART);
+  const texts = flags.flatMap((f) => CREATE_TEXTS.test(f.name) && f.value ? [f.value] : []);
+  if (!create && !positionals[0] && !flag(/^--fork-name$/))
+    for (const r of implicit(env, local).concat(known ? [] : [undefined]))
+      texts.push(r ? { value: r.repo } : unknown2("a repository the hook cannot read"));
+  if (appended || rest.some((a) => flagFromXargs(a, xargs)))
+    texts.push(unknown2("the arguments xargs adds"));
+  texts.push(...positionals.slice(0, 1));
+  return judge(what, target, texts.map((t) => viaXargs(t, xargs)), env);
+}
 function unplaced(what, source, env) {
   const lost = source.length === 0 && !env.cwd;
   if (!lost && source.every(Boolean))
@@ -12307,11 +12494,14 @@ function unplaced(what, source, env) {
     return refuse2(what, decide([]), "an earlier command in the call changes the git or gh state it is placed by", PLACE_FIX);
   return refuse2(what, decide([]), lost ? "the hook cannot tell which repository it writes to, since it names none and runs in a directory the hook lost (after a cd, popd or env -C it cannot follow)" : "the hook cannot tell which repository it writes to, since it names it through a value the hook cannot read", `Name the repository by its literal value (--repo <owner>/<name>, or repos/<owner>/<name>/... for gh api), or cd to a literal path, in a call of its own. ${NOT_RUN}`);
 }
+function mayPush(flags) {
+  const head = flags.findLast((f) => f.name === "-H" || f.name === "--head")?.value;
+  return !head || unreadable(head) || !head.value.trim() || /[$`*?[\]'"]/.test(head.value);
+}
 function prCreate(rest, flags, env) {
   const values = rest.map((w) => w.value);
   const texts = [];
-  const head = flags.findLast((f) => f.name === "-H" || f.name === "--head")?.value;
-  if (!head || unreadable(head) || !head.value.trim() || /[$`*?[\]'"]/.test(head.value)) {
+  if (mayPush(flags)) {
     const read = env.cwd ? readHeld(env.cwd, pushRemote(env.cwd)) : undefined;
     texts.push(...commitTexts(env.cwd, ["HEAD", "--not", ...read?.held ?? []], "the commits it may push", ", which it may push", read?.unread), withPlace(branch(env.cwd), "the branch it opens from"));
   }
@@ -12336,7 +12526,7 @@ async function api2(args, cmd, env, local, xargs) {
   if (request.method === "DELETE" && !state().policy.anyWrite)
     return;
   const { endpoint, fields, inputs } = request;
-  const posted = (f) => endpoint.value === "graphql" || f.key.includes(UNKNOWN) || TEXT_FIELD.test(f.key);
+  const posted = ({ key, text }) => endpoint.value === "graphql" || key.includes(UNKNOWN) || TEXT_FIELD.test(key) || state().policy.unchecked && !NAMING_KEY.test(key) && !/^(?:\d+|true|false|null)$/.test(text.value);
   const texts = [...fields.filter(posted).map((f) => f.text), ...inputs];
   const extras = [endpoint, ...fields.filter((f) => !posted(f)).map((f) => f.text)];
   if (endpoint.value === "graphql") {
@@ -12387,8 +12577,18 @@ async function api2(args, cmd, env, local, xargs) {
   else if (marked(value))
     return judge(what, decide([undefined]), texts, env, extras);
   else
-    return;
-  return unplaced(what, candidates, env) ?? judge(what, decide(candidates), texts, env, extras);
+    return judge(what, settled({ label: "", where: "other" }, value), texts, env, extras);
+  if (candidates.length > 0 && !state().policy.anyWrite && MOVES_REPO.test(path)) {
+    for (const { key, text } of fields)
+      if (/^(?:new_owner|organization|owner)$/.test(key) && !text.unknown && !marked(text.value))
+        candidates.push({ owner: text.value, repo: "*" });
+  }
+  const into = /\/forks\/?\?(?:[^?]*&)?organization=([\w.-]+)/.exec(path)?.[1];
+  if (into && candidates.length > 0 && !state().policy.anyWrite)
+    candidates.push({ owner: into, repo: "*" });
+  const target = settled(decide(candidates), value);
+  const reached = elsewhere(endpoint.value) ? { ...target, places: [undefined] } : target;
+  return unplaced(what, candidates, env) ?? judge(what, reached, texts, env, extras);
 }
 async function apiDestination(what, request, path, env) {
   const { fields, inputs, method } = request;
@@ -12464,11 +12664,14 @@ async function curl(args, cmd, env, xargs) {
   const { flags, positionals } = parseFlags(args, CURL_TAKES);
   const urls = curlUrls(flags, positionals);
   const globs = state().policy.anyWrite === true && !flags.some((f) => f.name === "-g" || f.name === "--globoff");
+  const redirect = args.some((a, i) => /^--(?:connect-to|request-target|resolve)(?:=|$)/.test(a.value) || (a.value === "-H" || a.value === "--header") && /^\s*host\s*:/i.test(args[i + 1]?.value ?? "") || /^(?:-H|--header=)\s*host\s*:/i.test(a.value));
   if (state().policy.anyWrite) {
-    const redirect = args.some((a, i) => /^--(?:connect-to|request-target|resolve)(?:=|$)/.test(a.value) || (a.value === "-H" || a.value === "--header") && /^\s*host\s*:/i.test(args[i + 1]?.value ?? "") || /^(?:-H|--header=)\s*host\s*:/i.test(a.value));
     if (redirect && args.some((a) => /github/i.test(a.value)))
       return judge("curl", { label: "a host the call redirects to", where: "unknown" }, [], env);
   }
+  const literal = flags.some((f) => f.name === "-g" || f.name === "--globoff");
+  const globbed = (url) => !literal && /[[{]/.test(url.replace(/\[[\da-f.]*:[\da-f:.]*\]/i, ""));
+  const config = flags.some((f) => f.name === "-K" || f.name === "--config");
   const targets = urls.map((u) => {
     if (u.unknown === XARGS_INPUT.unknown || state().policy.anyWrite && fromXargs(u, xargs))
       return u.unknown || curlWrites(flags) ? { label: "a URL xargs supplies from its input", where: "unknown" } : { label: "", where: "other" };
@@ -12488,7 +12691,9 @@ async function curl(args, cmd, env, xargs) {
         where: "unknown"
       };
     const repo = /api\.github\.com\/repos\/([^/\s]+)\/([^/\s?#]+)/i.exec(value);
-    return repo ? decide([{ owner: repo[1], repo: repo[2] }]) : { label: "", where: "other" };
+    const named = repo ? decide([{ owner: repo[1], repo: repo[2] }]) : { label: "", where: "other" };
+    const hidden = config || (redirect || globbed(value) && !foreign(url)) && curlWrites(flags);
+    return settled(named, url, hidden || pathElsewhere(url));
   });
   const target = targets.find((t) => t.where === "guarded") ?? targets.find((t) => t.where === "unknown");
   if (!target)
@@ -12510,7 +12715,10 @@ async function curl(args, cmd, env, xargs) {
   }
   if (xargs && !xargs.replace)
     data.push(unknown2("the arguments xargs appends"));
-  return judge("curl", target, data.map((t) => viaXargs(t, xargs)), env, urls);
+  const places = targets.flatMap((t, i) => globbed(urls[i].value) || elsewhere(urls[i].value) ? [undefined] : t.places ?? [undefined]);
+  if (redirect || config)
+    places.push(undefined);
+  return judge("curl", { ...target, places }, data.map((t) => viaXargs(t, xargs)), env, urls);
 }
 function curlWrites(flags) {
   const method = flags.find((f) => f.name === "-X" || f.name === "--request")?.value;
@@ -12594,13 +12802,13 @@ function commitTexts(dir, range, what, after = "", unread = false) {
 function gitText(dir, args, what) {
   if (!dir)
     return unknown2(`${what}, in a checkout the hook cannot resolve`);
-  const proc = Bun.spawnSync(["git", "-C", dir, ...args], {
+  const proc = git(["-C", dir, ...args], {
     env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
     stderr: "ignore"
   });
-  return proc.exitCode === 0 ? { value: proc.stdout.toString() } : unknown2(what);
+  return proc.exitCode === 0 ? { value: proc.stdout } : unknown2(what);
 }
-async function git(args, cmd, env, local = new Map, depth = 0) {
+async function git2(args, cmd, env, local = new Map, depth = 0) {
   let dir = env.cwd;
   let k = 0;
   let carried = [...local.keys(), ...env.vars.keys()].some((name) => name.startsWith("GIT_"));
@@ -12650,7 +12858,7 @@ async function git(args, cmd, env, local = new Map, depth = 0) {
     const head = words?.[0]?.value;
     if (!words || !head || aliases.has(head.toLowerCase()) || depth > 8)
       return refuse2("git", decide([]), `its alias ${sub}, set with -c or --config-env, runs a command, holds a value the hook cannot read, or names another alias`, `Write the git command out in full in place of the alias, then run it again. ${NOT_RUN}`);
-    return git([...args.slice(0, k), ...words, ...rest], cmd, env, local, depth + 1);
+    return git2([...args.slice(0, k), ...words, ...rest], cmd, env, local, depth + 1);
   }
   if (state().policy.anyWrite) {
     const cannot = (detail) => refuse2("git", decide([]), detail, PLACE_FIX);
@@ -12670,7 +12878,7 @@ async function git(args, cmd, env, local = new Map, depth = 0) {
         const words = splitCmdline(alias.value);
         if (!words)
           return cannot(`its alias ${sub} has an unclosed quote or a trailing backslash`);
-        return git([...args.slice(0, k), ...words, ...rest], cmd, env, local, depth + 1);
+        return git2([...args.slice(0, k), ...words, ...rest], cmd, env, local, depth + 1);
       }
     }
     const subtree = sub === "subtree" && rest[0]?.value === "push";
@@ -12685,8 +12893,11 @@ async function git(args, cmd, env, local = new Map, depth = 0) {
   const checkout = dir ? remotes(dir) : [];
   if (sub === "push")
     return push(rest, here, checkout);
-  if (dir && checkout.length === 0)
-    return;
+  if (dir && checkout.length === 0 && !state().changed && !state().remoteAdded) {
+    const all = state().policy.anyWrite ? undefined : pushTarget(undefined, dir);
+    if (all?.where !== "guarded" && !all?.unread)
+      return;
+  }
   if (state().policy.anyWrite) {
     const target = decide(dir ? checkout : [undefined]);
     if (target.where !== "guarded")
@@ -12709,10 +12920,11 @@ async function git(args, cmd, env, local = new Map, depth = 0) {
     } else
       extras.push(value);
   }
-  return judge("git commit", decide(dir ? checkout : [undefined]), texts, env, extras);
+  const target = reaching(decide(dir ? checkout : [undefined]), undefined, dir);
+  return judge("git commit", target, texts, env, extras);
 }
 function builtin(sub) {
-  builtins ??= new Set(Bun.spawnSync(["git", "--list-cmds=builtins"], { stderr: "ignore" }).stdout.toString().split(`
+  builtins ??= new Set(git(["--list-cmds=builtins"], { stderr: "ignore" }).stdout.split(`
 `).filter(Boolean));
   return builtins.has(sub);
 }
@@ -12748,10 +12960,9 @@ function splitCmdline(body) {
     words.push({ quoted: false, value: word });
   return words;
 }
+var onDisk = (url) => /^file:/i.test(url) || !/^(?:[a-z][a-z\d+.-]*:\/\/|[^/:]+:)/i.test(url);
 function placeUrl(url) {
-  if (url.includes("::") || /^file:/i.test(url))
-    return;
-  if (/^[a-z][a-z\d+.-]*:\/\//i.test(url) || /^[^/:]+:/.test(url))
+  if (!url.includes("::") && !onDisk(url))
     return remoteRepo(url);
 }
 function pushTarget(remote, dir) {
@@ -12762,14 +12973,21 @@ function pushTarget(remote, dir) {
     return text.unknown ? undefined : text.value.split(`
 `).filter(Boolean);
   };
-  const urls = (name) => lines(["remote", "get-url", "--push", "--all", name])?.map(placeUrl);
+  let unread = false;
+  const place = (url) => {
+    const repo = placeUrl(url);
+    unread ||= !repo && !onDisk(url);
+    return repo;
+  };
+  const urls = (name) => lines(["remote", "get-url", "--push", "--all", name])?.map(place);
   const rules = () => lines(["config", "--get-regexp", "^url\\..*\\.(push)?insteadof$"]) ?? [];
   const literal = (url) => {
     const rewritten = rules().some((line) => {
       const prefix = line.slice(line.indexOf(" ") + 1);
       return line.includes(" ") && prefix !== "" && url.startsWith(prefix);
     });
-    return rewritten ? undefined : placeUrl(url);
+    unread ||= rewritten;
+    return rewritten ? undefined : place(url);
   };
   if (!remote) {
     const names = lines(["remote"]);
@@ -12778,12 +12996,13 @@ function pushTarget(remote, dir) {
     const current = name ? `|branch\\.${name}\\.(pushremote|remote)` : "";
     const keys = lines(["config", "--get-regexp", `^(remote\\.pushdefault${current})$`]);
     const picked = (keys ?? []).map((line) => line.slice(line.indexOf(" ") + 1)).filter((value) => value !== "" && value !== "." && !names?.includes(value));
-    return decide([
+    const all = decide([
       ...names ? names.flatMap((name) => urls(name) ?? [undefined]) : [undefined],
       ...picked.map(literal)
     ]);
+    return { ...all, unread };
   }
-  return decide(urls(remote.value) ?? [literal(remote.value)]);
+  return { ...decide(urls(remote.value) ?? [literal(remote.value)]), unread };
 }
 var BRANCH_PUSH_FLAGS = new Set([
   "--dry-run",
@@ -12894,6 +13113,10 @@ async function push(rest, env, checkout, takes = PUSH_TAKES2, plain = false) {
     const url = gitText(env.cwd, ["remote", "get-url", remote.value], `the URL of remote ${remote.value}`);
     target = decide([url.unknown ? undefined : remoteRepo(url.value)]);
   }
+  const repo = flags.findLast((f) => f.name === "--repo")?.value;
+  if (target.where === "other" && !remote && repo)
+    pushTo = repo.value;
+  target = reaching(target, remote ?? repo, env.cwd);
   if (target.where === "other")
     return;
   const texts = flags.flatMap((f) => f.value && (f.name === "-o" || f.name === "--push-option") ? [withPlace(f.value, "a push option")] : []);
@@ -12970,6 +13193,7 @@ function gatedCurl(urls) {
   const paths = gates.flatMap((g) => "path" in g ? [`${g.org}'s ${g.path}`] : []);
   return `no-playground-leak hook refused curl to Slack's API: an org gates its Slack sends (slack.gatedSends), so a Slack write goes through ${paths.join(" or ")}, and curl passes only a read method on /api/. Send it through that path.`;
 }
+var NAMING_KEY = /^(?:id|method|merge_method|organization|owner|repo|state)$|(?:_id|Id|_number|Number)$/;
 function strings(node) {
   if (typeof node === "string")
     return [node];
@@ -13003,7 +13227,9 @@ function mcp(tool, input) {
     return destination(what, typeof owner === "string" ? owner : undefined, typeof named === "string" ? named : undefined, "");
   }
   if (surface === "GitHub") {
-    const owner = input.owner ?? input.organization;
+    const into = name === "fork_repository" && typeof input.owner === "string" && input.organization;
+    const ours = typeof into === "string" && state().policy.guarded({ owner: into, repo: "*" });
+    const owner = ours && !state().policy.anyWrite ? into : input.owner ?? input.organization;
     if (owner === undefined)
       return;
     if (typeof owner !== "string") {
@@ -13012,11 +13238,15 @@ function mcp(tool, input) {
     const repo = { owner, repo: typeof input.repo === "string" ? input.repo : "*" };
     if (!state().policy.guarded(repo))
       return;
-    target = { label: `${repo.owner}/${repo.repo}`, where: "guarded" };
+    const source = ours ? [{ owner: String(input.owner), repo: repo.repo }] : [];
+    target = { label: `${repo.owner}/${repo.repo}`, places: [repo, ...source], where: "guarded" };
     if (state().policy.anyWrite)
       return CONVERSATION_TOOL.test(name) ? undefined : refuseAny(what, target, "");
   }
-  const hit = strings(input).map(state().policy.find).find(Boolean);
+  const org = soleOrg(target.places);
+  const { find, unchecked } = state().policy;
+  const worded = Object.entries(input).some(([k, v]) => !NAMING_KEY.test(k) && strings(v).length > 0);
+  const hit = (worded ? unchecked : undefined) ?? strings(input).map((text) => find(text, org)).find(Boolean);
   if (hit)
     return refuse2(what, target, `its text holds ${hit.detail}`, hit.fix);
 }
@@ -13033,7 +13263,7 @@ async function inspectAs(given, raw, environment, cleared = {}) {
     } catch (error) {
       const subject = subjectOf(raw);
       const writes = WRITE_CALL.test(subject) || given.anyWrite && candidate(subject);
-      if (!writes || !given.anyWrite && !given.find(subject))
+      if (!writes || !given.anyWrite && !(given.unchecked ?? given.find(subject)))
         return;
       if (given.anyWrite)
         return `${given.guard} hook refused this call: it could not read it (${error}), so it cannot tell whether it is ${given.what}. Split it into plain commands and run them again.`;
@@ -13059,7 +13289,7 @@ async function inspect(raw, environment) {
     payload = undefined;
   }
   if (typeof payload !== "object" || payload === null) {
-    return WRITE_CALL.test(raw) && state().policy.find(raw) ? `${state().policy.guard} hook could not parse its input, which may carry ${state().policy.what} to ${state().policy.place}, so it refuses the call.` : undefined;
+    return WRITE_CALL.test(raw) && (state().policy.unchecked ?? state().policy.find(raw)) ? `${state().policy.guard} hook could not parse its input, which may carry ${state().policy.what} to ${state().policy.place}, so it refuses the call.` : undefined;
   }
   const { cwd, tool_input: toolInput, tool_name: tool } = payload;
   state().startCwd = typeof cwd === "string" ? cwd : undefined;
@@ -13095,9 +13325,9 @@ function originUrl(config) {
   const known = origins2.get(config);
   if (known?.mtime === mtime)
     return known.url;
-  const url = Bun.spawnSync(["git", "config", "--file", config, "--get", "remote.origin.url"], {
+  const url = git(["config", "--file", config, "--get", "remote.origin.url"], {
     stderr: "ignore"
-  }).stdout.toString();
+  }).stdout;
   origins2.set(config, { mtime, url });
   return url;
 }

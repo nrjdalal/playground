@@ -2,16 +2,12 @@ import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test"
 import { chmodSync } from "node:fs"
 import { mkdir, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 
+import { ownSkillNames, skillRoots, skillsIn } from "../../../packages/scripts/src/playground/orgs"
 import * as settings from "../../../packages/settings/src/rendered"
 import * as guardLists from "../../../scripts/hooks/lists"
-import {
-  check,
-  inspectAs,
-  type Policy,
-  skillNames,
-} from "../../../scripts/hooks/no-playground-leak"
+import { check, inspectAs, type Policy } from "../../../scripts/hooks/no-playground-leak"
 import { withDeadline } from "../../../scripts/hooks/shell"
 import { OLD } from "../../session-names"
 import { storeWith } from "./render-set"
@@ -513,46 +509,389 @@ describe("the roster's names are terms too, since sessions are renamed", () => {
   })
 })
 
-describe(`${OLD.dispatcher}'s skill names are terms too, read from the checkout's skills/`, () => {
+describe("our skills' names are terms too, read from each scope's skill folders", () => {
   const save = "mcp__linear-shared__save_issue"
+  const linear = (description: string, environment?: Parameters<typeof mcp>[2]) =>
+    mcp(save, { id: "ACME-1", description }, environment)
+  // A checkout holding just the skills a case names
+  const made = async (name: string, skills: string[]) => {
+    const folder = join(scratch, name)
+    await mkdir(folder, { recursive: true })
+    for (const skill of skills) await Bun.write(join(folder, skill, "SKILL.md"), "---\n")
+    return folder
+  }
+  // A data folder like the suite's own, its guarded orgs and installed extensions as given
+  const store = async (name: string, links: Record<string, string[]>, skills: string[]) => {
+    const data = join(scratch, name, "playground")
+    storeWith(
+      data,
+      {
+        "playground-terms.json": await Bun.file(join(lists, "playground-terms.json")).text(),
+        "slack-cleared.json": await Bun.file(join(lists, "slack-cleared.json")).text(),
+      },
+      { "ext.links": links },
+    )
+    for (const skill of skills)
+      await Bun.write(join(settings.extensionsDir(data), skill, "SKILL.md"), "---\n")
+    return { CLAUDE_CONFIG_DIR: config, PLAYGROUND_DATA_DIR: data }
+  }
+  const comment = (
+    repo: string,
+    body: string,
+    environment: Record<string, string>,
+    checkout?: string,
+  ) =>
+    check(
+      JSON.stringify({
+        cwd: dirs.lw,
+        hook_event_name: "PreToolUse",
+        tool_input: { command: `gh issue comment 1 -R ${repo} --body "${body}"` },
+        tool_name: "Bash",
+      }),
+      environment,
+      checkout,
+      lists,
+    )
 
-  test("a skill's name on a Linear write is refused", async () => {
-    expect(
-      await mcp(save, { id: "ACME-1", description: "Checked with playground-factory" }),
-    ).toContain('"playground-factory"')
+  test.each([
+    "code-review-loop",
+    "core-audit",
+    "plain-words",
+    "pr-board",
+    "shell-pane",
+    "to-inbox",
+  ])(
+    "%s, a skill of core's own, is refused on a write, which names the word and says to write it another way",
+    async (name) => {
+      const said = await linear(`Checked with ${name}`)
+      expect(said).toContain(`"${name}"`)
+      expect(said).toContain("Say it without the term")
+      expect(await bash(`gh pr comment 1 ${LW} --body "ran ${name}"`)).toContain(`"${name}"`)
+    },
+  )
+
+  test.each([
+    "yard",
+    "playbook",
+    "research",
+    "the PR body",
+    "code-review",
+    "writing-for-agents",
+    "design",
+    "gh-commit",
+    "agent-desktop",
+    "app-install",
+    "plain words",
+  ])("%s passes: one word, another's published skill, or an everyday name", async (text) => {
+    expect(await linear(`The ${text} fix`)).toBeUndefined()
   })
 
-  test("Acme, the company's own name, passes", async () => {
-    expect(skillNames()).not.toContain("acme")
-    expect(await mcp(save, { id: "ACME-1", description: "Acme export fix" })).toBeUndefined()
+  // Both lists are held, so each change shows up here
+  test("our own skills' names, as they are refused and as they pass today", async () => {
+    const data = join(scratch, "no-data", "playground")
+    const { everyday } = await Bun.file(join(lists, "playground-terms.json")).json()
+    const own = ownSkillNames(root, data, everyday)!
+    const refused = [...own.core, ...[...own.extensions.values()].flat()].sort()
+    const passing = skillRoots(root, data)
+      .flatMap(([, folders]) => folders)
+      .filter((folder) => !folder.endsWith("skills/zerostarter"))
+      .flatMap((folder) => [...skillsIn(folder).keys()])
+      .filter((name) => !refused.includes(name))
+      .sort()
+    expect(refused).toEqual([
+      "code-review-loop",
+      "core-audit",
+      "plain-words",
+      "pr-board",
+      "shell-pane",
+      "to-inbox",
+    ])
+    expect(passing).toEqual([
+      "agent-desktop",
+      "app-install",
+      "code-review",
+      "codebase-design",
+      "diagnosing-bugs",
+      "domain-modeling",
+      "handoff",
+      "playbook",
+      "pr",
+      "research",
+      "setup",
+      "slack",
+      "tdd",
+      "to-spec",
+      "whatsapp",
+      "writing-for-agents",
+      "yard",
+    ])
   })
 
-  test("the pr skill's name, the word for a pull request, passes", async () => {
-    expect(skillNames()).not.toContain("pr")
-    expect(
-      await mcp(save, { id: "ACME-1", description: "The PR body names the fix" }),
-    ).toBeUndefined()
+  test("every skill git tracks sits under a folder the guard lists", () => {
+    const data = join(config, "playground")
+    // what the guard reads, not only where it looks, so a skill in a folder it skips shows up here
+    const read = new Set(
+      skillRoots(root, data)
+        .flatMap(([, folders]) => folders)
+        .flatMap((folder) => [...skillsIn(folder).values()]),
+    )
+    const tracked = Bun.spawnSync(["git", "-C", root, "ls-files", "*SKILL.md"])
+      .stdout.toString()
+      .split("\n")
+      .filter((path) => path && !path.startsWith("tests/"))
+    expect(tracked.length).toBeGreaterThan(0)
+    expect(tracked.filter((path) => !read.has(dirname(join(root, path))))).toEqual([])
+    expect(ownSkillNames(root, data, [])?.core).toContain("code-review-loop")
+    expect(ownSkillNames(root, data, ["Code-Review-Loop"])?.core).not.toContain("code-review-loop")
   })
 
-  test("a new skill folder is picked up with no edit", async () => {
-    const checkout = join(scratch, "checkout")
-    await Bun.write(join(checkout, "skills", "playground", "quillmark", "SKILL.md"), "---\n")
-    await mkdir(join(checkout, "skills", "playground", "notes"), { recursive: true })
-    // ZeroStarter's skills are everyday words, so they add no term
-    await Bun.write(join(checkout, "skills", "zerostarter", "design", "SKILL.md"), "---\n")
-    expect(skillNames(checkout)).toEqual(["quillmark"])
-    const raw = JSON.stringify({
-      tool_input: { text: "via quillmark" },
-      tool_name: "mcp__slack-shared__chat_post_message",
+  test("a new skill is picked up with no edit, core's and an installed extension's", async () => {
+    const checkout = await made("checkout", [
+      "extensions/core/skills/quill-mark",
+      // core's own skill under a name ZeroStarter publishes is an ordinary word
+      "extensions/core/skills/ink-well",
+      "skills/zerostarter/ink-well",
+    ])
+    const environment = await store("added", { "made-up-org": ["acme-blue"] }, [
+      "own-login/skills/paper-trail",
+    ])
+    for (const name of ["quill-mark", "paper-trail"])
+      expect(await comment("acme-blue/app", `via ${name}`, environment, checkout)).toContain(
+        `"${name}"`,
+      )
+    expect(await comment("acme-blue/app", "via ink-well", environment, checkout)).toBeUndefined()
+  })
+
+  test("an org's own extension names its skills in that org's words: they pass where only its orgs can read, and are refused elsewhere", async () => {
+    const skills = ["acme-ext/skills/release-train"]
+    const one = await store("one-org", { "acme-ext": ["acme-blue"] }, skills)
+    expect(await comment("acme-blue/app", "the release-train run", one)).toBeUndefined()
+    expect(await linear("the release-train run", one)).toBeUndefined()
+    const two = await store(
+      "two-orgs",
+      { "acme-ext": ["acme-blue"], "other-ext": ["globex"] },
+      skills,
+    )
+    expect(await comment("acme-blue/app", "the release-train run", two)).toBeUndefined()
+    expect(await comment("globex/app", "the release-train run", two)).toContain('"release-train"')
+    expect(await linear("the release-train run", two)).toContain('"release-train"')
+    const fork = { organization: "acme-blue", owner: "globex", repo: "release-train" }
+    expect(await mcp("mcp__github__fork_repository", fork, two)).toContain('"release-train"')
+  })
+
+  test("with no guarded GitHub org, an extension linked everywhere still has its names refused on Linear", async () => {
+    const environment = await store("no-org", { "own-login": ["*"] }, [
+      "own-login/skills/paper-trail",
+    ])
+    expect(await linear("the paper-trail run", environment)).toContain('"paper-trail"')
+  })
+
+  test("an org's own names are judged by each repository a call writes to, in any letter case", async () => {
+    const environment = await store(
+      "by-target",
+      { "acme-ext": ["acme-blue"], "other-ext": ["globex"] },
+      ["acme-ext/skills/release-train"],
+    )
+    expect(await comment("Acme-Blue/app", "the release-train run", environment)).toBeUndefined()
+    const post = { body: "the release-train run", owner: "acme-blue", repo: "app" }
+    expect(await mcp("mcp__github__add_issue_comment", post, environment)).toBeUndefined()
+    const both = JSON.stringify({
+      cwd: dirs.lw,
+      tool_input: {
+        command: ["acme-blue", "globex"]
+          .map((org) => `gh issue comment 1 -R ${org}/app --body "the release-train run"`)
+          .join(" && "),
+      },
+      tool_name: "Bash",
     })
+    expect(await check(both, environment, undefined, lists)).toContain("globex/app")
+  })
+
+  test("an org's own names pass where the one guarded org a write reaches is linked, and every other write counts as going to every guarded org, on each path", async () => {
+    const environment = await store(
+      "by-places",
+      { "acme-ext": ["acme-blue"], "other-ext": ["globex"] },
+      ["acme-ext/skills/release-train"],
+    )
+    const run = (cwd: string, tool_name: string, tool_input: object) =>
+      check(JSON.stringify({ cwd, tool_input, tool_name }), environment, undefined, lists)
+    const bash = (command: string, cwd = scratch) => run(cwd, "Bash", { command })
+    const https = (org: string, repo = "app") => `https://github.com/${org}/${repo}.git`
+    let made = 0
+    const clone = async (remotes: string[]) => {
+      const cwd = await checkout(`places-${made++}`, remotes[0]!, "the release-train run", "fix")
+      remotes.slice(1).forEach((url, at) => git(cwd, "remote", "add", `r${at}`, url))
+      return cwd
+    }
+    const words = "the release-train run"
+    const fromCheckout = {
+      commit: async (remotes: string[]) => bash(`git commit -m "${words}"`, await clone(remotes)),
+      "bare push": async (remotes: string[]) => bash("git push", await clone(remotes)),
+      "pr create": async (remotes: string[]) =>
+        bash(`gh pr create -R acme-blue/app --title Fix --body "${words}"`, await clone(remotes)),
+      "comment in the checkout": async (remotes: string[]) =>
+        bash(`gh pr comment 1 -b "${words}"`, await clone(remotes)),
+    }
+    const oneLinked = [
+      [https("acme-blue")],
+      [https("acme-blue"), https("quillco")],
+      [https("acme-blue"), "git@github.com:acme-blue/app.git"],
+      [https("acme-blue"), https("Acme-Blue", "docs")],
+    ]
+    const beside = [https("globex"), "/srv/mirror.git"]
+    for (const [name, write] of Object.entries(fromCheckout)) {
+      for (const remotes of oneLinked)
+        expect([name, await write(remotes)]).toEqual([name, undefined])
+      // gh posts to a GitHub remote alone, so a local path beside one is no place for its comment
+      for (const other of name === "comment in the checkout" ? [beside[0]!] : beside)
+        for (const remotes of [
+          [https("acme-blue"), other],
+          [other, https("acme-blue")],
+        ])
+          expect([name, remotes, await write(remotes)]).toEqual([
+            name,
+            remotes,
+            expect.stringContaining('"release-train"'),
+          ])
+    }
+
+    // a push goes to the remote it names alone, and gh pr create pushes unless --head names the branch
+    const besideOther = await clone([https("acme-blue"), https("globex")])
+    const create = `gh pr create -R acme-blue/app --title Fix --body "${words}"`
+    for (const command of [
+      "git push origin HEAD",
+      "git push --repo origin",
+      `${create} --head fix`,
+    ])
+      expect([command, await bash(command, besideOther)]).toEqual([command, undefined])
+    for (const [command, cwd] of [
+      [create, scratch],
+      ...['""', '" "', '"$BRANCH"', "'fix*'"].map((head) => [
+        `${create} --head ${head}`,
+        besideOther,
+      ]),
+    ])
+      expect([command, await bash(command!, cwd)]).toEqual([
+        command,
+        expect.stringContaining('"release-train"'),
+      ])
+
+    const comment = (org: string) => `https://api.github.com/repos/${org}/app/issues/1/comments`
+    const curl = (...urls: string[]) => bash(`curl -d "${words}" ${urls.join(" ")}`)
+    for (const urls of [
+      [comment("acme-blue")],
+      [comment("acme-blue"), comment("quillco")],
+      [comment("acme-blue"), comment("acme-blue")],
+    ])
+      expect(await curl(...urls)).toBeUndefined()
+    for (const other of [
+      comment("globex"),
+      "https://api.linear.app/graphql",
+      "https://example.com/in",
+      '"$OTHER"',
+    ])
+      for (const urls of [
+        [comment("acme-blue"), other],
+        [other, comment("acme-blue")],
+      ])
+        expect([urls, await curl(...urls)]).toEqual([
+          urls,
+          expect.stringContaining('"release-train"'),
+        ])
+    const post = `gh pr comment https://github.com/acme-blue/app/pull/1 -b "${words}"`
+    expect(await bash(post)).toBeUndefined()
+    expect(await bash(`${post} -R acme-blue/app`)).toBeUndefined()
+    for (const other of ["globex/app", '"$OTHER"'])
+      expect(await bash(`${post} -R ${other}`)).toContain('"release-train"')
+
+    const api = (org: string) =>
+      bash(`gh api repos/${org}/app/issues/1/comments -f body="${words}"`)
+    const mcp = (owner: string) =>
+      run(scratch, "mcp__github__add_issue_comment", { body: words, owner, repo: "app" })
+    for (const write of [api, mcp]) {
+      expect(await write("acme-blue")).toBeUndefined()
+      expect(await write("globex")).toContain('"release-train"')
+    }
+    expect(await run(scratch, "mcp__linear__save_comment", { body: words })).toContain(
+      '"release-train"',
+    )
+
+    // with one org guarded, or an extension linked to each guarded org, a write that counts as going to all of them is still the org's own
+    const linear = JSON.stringify({
+      tool_input: { body: words },
+      tool_name: "mcp__linear__save_comment",
+    })
+    for (const [name, linked] of [
+      ["one-guarded", ["acme-blue"]],
+      ["all-linked", ["acme-blue", "globex"]],
+    ] as const) {
+      const only = await store(name, { "acme-ext": [...linked] }, ["acme-ext/skills/release-train"])
+      expect(await check(linear, only, undefined, lists)).toBeUndefined()
+    }
+  }, 30_000)
+
+  test("a bundled extension and an installed one of the same name both have their names refused", async () => {
+    const checkout = await made("same-scope", [
+      "extensions/core/skills/quill-mark",
+      "extensions/acme-ext/skills/ink-well",
+    ])
+    const environment = await store("same-scope-data", { "made-up-org": ["acme-blue"] }, [
+      "acme-ext/skills/paper-trail",
+    ])
+    for (const name of ["ink-well", "paper-trail"])
+      expect(await comment("acme-blue/app", `via ${name}`, environment, checkout)).toContain(
+        `"${name}"`,
+      )
+  })
+
+  test("with no skill in core's folders, each write of text to a guarded org is refused, naming Ops, and nothing else is", async () => {
+    const checkout = await made("moved", [
+      "skills/zerostarter/design",
+      "extensions/slack/skills/slack",
+    ])
+    const environment = {
+      CLAUDE_CONFIG_DIR: config,
+      PLAYGROUND_DATA_DIR: join(config, "playground"),
+    }
+    const said = await comment("acme-blue/app", "Fixes the export button", environment, checkout)
+    expect(said).toContain("its text holds words that cannot be checked for a skill's name")
+    expect(said).toContain("no skill name can be read")
+    expect(said).toContain("Ops")
     expect(
-      await check(
-        raw,
-        { CLAUDE_CONFIG_DIR: config, PLAYGROUND_DATA_DIR: join(config, "playground") },
-        checkout,
-        lists,
-      ),
-    ).toContain('"quillmark"')
+      await comment("acme/archive", "Fixes the export button", environment, checkout),
+    ).toBeUndefined()
+    const status = JSON.stringify({
+      cwd: dirs.lw,
+      tool_input: { command: "git status && gh pr view 1 -R acme-blue/app" },
+      tool_name: "Bash",
+    })
+    expect(await check(status, environment, checkout, lists)).toBeUndefined()
+
+    const run = (tool_name: string, tool_input: object) =>
+      check(JSON.stringify({ cwd: dirs.lw, tool_input, tool_name }), environment, checkout, lists)
+    const api = "https://api.github.com/repos/acme-blue/app/issues"
+    for (const command of [
+      `curl ${api}/1`,
+      "gh pr merge 1 -R acme-blue/app",
+      "gh issue close 1 -R acme-blue/app",
+    ])
+      expect([command, await run("Bash", { command })]).toEqual([command, undefined])
+    const merge = { owner: "acme-blue", pullNumber: 1, repo: "app" }
+    expect(await run("mcp__github__merge_pull_request", merge)).toBeUndefined()
+    const at = { owner: "acme-blue", repo: "app" }
+    const body = { ...at, body: "Fixes it", issue_number: 1 }
+    expect(await run("mcp__github__add_issue_comment", body)).toContain("cannot be checked")
+    const squash = { ...at, draft: false, merge_method: "squash", pullNumber: 1 }
+    expect(await run("mcp__github__merge_pull_request", squash)).toBeUndefined()
+    const move = { id: "ACME-1", teamId: "T1" }
+    expect(await run("mcp__linear__save_issue", move)).toBeUndefined()
+    expect(await check("{ gh pr comment 1 -b Fix", environment, checkout, lists)).toContain(
+      "could not parse its input",
+    )
+    // a value that is no text is still read for the terms
+    expect(await run("Bash", { command: `curl ${api}?q=com.playground` })).toContain(
+      '"com.playground"',
+    )
   })
 })
 
@@ -652,6 +991,11 @@ describe("writes elsewhere pass, terms and all", () => {
       `gh api repos/acme/archive/issues/9/comments -f body="${OLD.dispatcher}"`,
     ],
     ["curl to another API", `curl -d text="${OLD.dispatcher}" https://example.com/hook`],
+    [
+      "curl on acme/archive",
+      `curl -d body="${OLD.dispatcher}" https://api.github.com/repos/acme/archive/issues/9/comments`,
+    ],
+    ["a push to acme/archive", `git push https://github.com/acme/archive.git HEAD:worker-envy/fix`],
   ])("%s", async (_, command) => {
     expect(await bash(command)).toBeUndefined()
   })
@@ -703,6 +1047,138 @@ describe("writes elsewhere pass, terms and all", () => {
       await bash(`gh api graphql -f query='{ search(query: "${OLD.dispatcher}") { issueCount } }'`),
     ).toBeUndefined()
     expect(await bash(`gh pr view 1 ${LW}`)).toBeUndefined()
+  })
+})
+
+describe("a new or forked repository and an added remote are judged", () => {
+  test.each([
+    ["a description", `gh repo create acme-blue/x --private -d "${OLD.dispatcher}"`],
+    ["a name", `gh repo new acme-blue/${OLD.dispatcher}`],
+    ["a name in a URL", `gh repo create git@github.com:acme-blue/${OLD.dispatcher}`],
+    ["a fork's name", `gh repo fork acme/tool --org acme-blue --fork-name ${OLD.dispatcher}`],
+    [
+      "a fork by gh api",
+      `gh api repos/acme/tool/forks -f organization=acme-blue -f name=${OLD.dispatcher}`,
+    ],
+    [
+      "a fork by gh api's query",
+      `gh api "repos/acme/tool/forks?organization=acme-blue" -f name=${OLD.dispatcher}`,
+    ],
+  ])("is refused at a term in %s", async (_, command) => {
+    expect(await bash(command)).toContain(`"${OLD.dispatcher}"`)
+  })
+
+  test("is refused at a term by the GitHub MCP's fork", async () => {
+    const input = { organization: "acme-blue", owner: "acme", repo: OLD.dispatcher }
+    expect(await mcp("mcp__github__fork_repository", input)).toContain(`"${OLD.dispatcher}"`)
+    const unread = { organization: "acme-blue", owner: 1 }
+    expect(await mcp("mcp__github__fork_repository", unread)).toContain("its owner is not text")
+  })
+
+  test("passes with no owner named, which is the signed-in account", async () => {
+    expect(await bash(`gh repo create ${OLD.dispatcher} --private`)).toBeUndefined()
+    expect(await bash(`gh repo fork acme/tool --fork-name ${OLD.dispatcher}`)).toBeUndefined()
+  })
+
+  test("passes in an account that is not guarded, whatever its name and text", async () => {
+    for (const command of [
+      `gh repo create acme/${OLD.dispatcher} -d "${OLD.dispatcher}"`,
+      'gh repo create "acme/$NAME" --source . --push',
+      `gh repo fork acme/tool --org acme --fork-name ${OLD.dispatcher}`,
+    ])
+      expect(await bash(command)).toBeUndefined()
+  })
+
+  test("is refused at a create whose arguments xargs adds", async () => {
+    const call = "echo a | xargs -I{} gh repo create acme-blue/x --private --source . {}"
+    expect(await bash(call)).toContain("cannot read its text")
+  })
+
+  test("passes a create whose --push is off", async () => {
+    expect(await bash("gh repo create acme-blue/x --source . --push=false")).toBeUndefined()
+  })
+
+  test("counts the checkout's name for a fork that names none", async () => {
+    const dir = await checkout("forked", `https://github.com/acme/${OLD.dispatcher}.git`, "Init")
+    expect(await bash("gh repo fork --org acme-blue", dir)).toContain(`"${OLD.dispatcher}"`)
+    expect(await bash("gh repo fork --org acme-blue --fork-name tool", dir)).toBeUndefined()
+    expect(await bash('cd "$D" && gh repo fork --org acme-blue')).toContain("cannot read its text")
+  })
+
+  test("takes the name as unread for a fork after the call changes a remote", async () => {
+    const dir = await checkout("renamed", "https://github.com/acme/tool.git", "Init")
+    const move = `git remote set-url origin https://github.com/acme/${OLD.dispatcher}.git`
+    expect(await bash(`${move} && gh repo fork --org acme-blue`, dir)).toContain(
+      "cannot read its text",
+    )
+  })
+
+  test.each([
+    [
+      "an owner it cannot read",
+      'gh repo create "$NAME" --private',
+      "Write the owner and the name plainly",
+    ],
+    [
+      "an owner it cannot read after a host",
+      "gh repo create github.com/$SLUG --private",
+      "Write the owner and the name plainly",
+    ],
+    [
+      "an owner xargs supplies",
+      "echo acme-blue/x | xargs gh repo create --private",
+      "Write the owner and the name plainly",
+    ],
+    [
+      "a create that also pushes",
+      "gh repo create acme-blue/x --source . --push",
+      "Create it without --push, then push in a call of its own",
+    ],
+  ])("%s is refused with its way out", async (_, command, way) => {
+    expect(await bash(command)).toContain(way)
+  })
+
+  test("keeps a guarded push address for a commit after gh adds a remote", async () => {
+    const dir = await checkout("pushed", "https://github.com/acme/tool.git", "Init")
+    const adds = ["gh repo fork --remote", "gh repo create mine --source ."]
+    const commit = 'git commit --allow-empty -m "$M"'
+    for (const add of adds) expect(await bash(`${add} && ${commit}`, dir)).toBeUndefined()
+    git(dir, "remote", "set-url", "--push", "origin", "https://github.com/acme-blue/tool.git")
+    for (const add of adds)
+      expect(await bash(`${add} && ${commit}`, dir)).toContain("cannot read its text")
+  })
+
+  test("tells a push after a repointed remote to name its place", async () => {
+    const dir = await checkout("repointed", "https://github.com/acme/tool.git", OLD.dispatcher)
+    const said = await bash(
+      "git remote set-url origin https://github.com/acme/x.git && git push",
+      dir,
+    )
+    expect(said).toContain("by its literal value")
+    expect(said).not.toContain("run the commit")
+  })
+
+  test("leaves a commit beside a readable open remote as it was", async () => {
+    const dir = await checkout("beside", "https://github.com/acme/tool.git", "Init")
+    const call = `gh repo create mine --source . && git commit -m "${OLD.dispatcher}"`
+    expect(await bash(call, dir)).toBeUndefined()
+  })
+
+  test("a commit after the call adds a remote is judged, and names its way out", async () => {
+    const dir = join(scratch, "new")
+    await mkdir(dir, { recursive: true })
+    git(dir, "init", "-q")
+    const add = "git remote add origin https://github.com/acme/archive.git"
+    expect(await bash(`${add} && git commit -m "${OLD.dispatcher}"`, dir)).toContain(
+      "then run the commit in a call of its own",
+    )
+    expect(await bash(`${add} && git commit -m "Fix the export button"`, dir)).toBeUndefined()
+    const lost = `cd "$D" && ${add} && git commit -m "${OLD.dispatcher}"`
+    expect(await bash(lost, dir)).toContain("by its literal value")
+    for (const by of ["gh repo create acme/archive --source .", "gh repo fork --remote"])
+      expect(await bash(`${by} && git commit -m "${OLD.dispatcher}"`, dir)).toContain(
+        "then run the commit in a call of its own",
+      )
   })
 })
 
@@ -1749,6 +2225,19 @@ describe("each inspectAs call keeps its own policy (PG-1702)", () => {
   // reading files first gives the walk awaits, so the other check runs inside it
   const merge = "cat /etc/hosts /etc/shells > /dev/null; gh pr merge 1 -R acme/ext"
   const read = "gh pr list -R other/x"
+
+  test("a write the hook fails on is refused while its text cannot be checked", async () => {
+    const failing: Policy = {
+      ...none,
+      guarded: () => {
+        throw new Error("made up")
+      },
+    }
+    const write = "gh pr comment 1 -R acme/ext -b done"
+    expect(await judge(failing, write)).toBeUndefined()
+    const unchecked = { detail: "d", fix: "f" }
+    expect(await judge({ ...failing, unchecked }, write)).toContain("could not read this call")
+  })
 
   test("two overlapping checks under different policies in one Promise.all both keep their verdicts", async () => {
     const alone = [await judge(guards("acme/ext"), merge), await judge(none, merge)]

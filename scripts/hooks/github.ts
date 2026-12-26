@@ -1,4 +1,5 @@
 // The GitHub repositories a command acts on, which the PreToolUse hooks share: a repository a word names, and the ones gh falls back to (GH_REPO, then the checkout's remotes).
+import { git } from "../../packages/safe-delete/src/git"
 import type { Env, Text } from "./shell"
 
 export type Repo = { owner: string; repo: string }
@@ -33,15 +34,12 @@ export function remoteRepo(url: string): Repo | undefined {
 
 export function remotes(cwd: string | undefined): Repo[] {
   if (!cwd) return []
-  const git = Bun.spawnSync(["git", "-C", cwd, "config", "--get-regexp", "^remote\\..*\\.url$"], {
+  const read = git(["-C", cwd, "config", "--get-regexp", "^remote\\..*\\.url$"], {
     stderr: "ignore",
   })
-  if (git.exitCode !== 0) return []
-  return git.stdout
-    .toString()
-    .split("\n")
-    .flatMap((line) => {
-      const repo = remoteRepo(line.slice(line.indexOf(" ") + 1))
-      return repo ? [repo] : []
-    })
+  if (read.exitCode !== 0) return []
+  return read.stdout.split("\n").flatMap((line) => {
+    const repo = remoteRepo(line.slice(line.indexOf(" ") + 1))
+    return repo ? [repo] : []
+  })
 }

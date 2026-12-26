@@ -783,6 +783,11 @@ describe("a commit on a branch other than the default passes, and every other co
     rows([
       ["a commit on a branch", "git commit -m x", "feature"],
       ["a commit -a on a branch", "git commit -a -m x", "feature"],
+      [
+        "a commit on a branch through run-slot",
+        "~/.playground/ops/run-slot.sh w -- git commit -m x",
+        "feature",
+      ],
       ["an amend on a branch", "git commit --amend --no-edit", "feature"],
     ]),
   )("%s", async (_, command, dir) => {

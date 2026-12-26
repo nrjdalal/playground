@@ -24,8 +24,8 @@ __export(exports_iso, {
 });
 
 // scripts/hooks/guards.ts
-import { appendFileSync as appendFileSync3, existsSync as existsSync12, mkdirSync as mkdirSync5, statSync as statSync7, writeFileSync as writeFileSync3 } from "fs";
-import { join as join27 } from "path";
+import { appendFileSync as appendFileSync3, existsSync as existsSync12, mkdirSync as mkdirSync6, statSync as statSync8, writeFileSync as writeFileSync4 } from "fs";
+import { join as join28 } from "path";
 
 // packages/env/src/aliases.ts
 var DESK_ENV = new Set([
@@ -83,21 +83,62 @@ var dataDirOf = (env, home = env.HOME || homedir()) => {
 };
 var dataDir = (env = process.env) => dataDirOf(env);
 
-// packages/safe-delete/src/live-refs.ts
+// packages/safe-delete/src/git.ts
 import { AsyncLocalStorage } from "async_hooks";
-var budget = new AsyncLocalStorage;
+var MAX_STARTS = 1060;
+var counting = new AsyncLocalStorage;
+var noStarts = () => new Int32Array(new SharedArrayBuffer(4));
+var clock = () => performance.timeOrigin + performance.now();
+var withGitCount = (count, body) => counting.run(count, body);
+var gitCount = () => counting.getStore();
+var TOO_MANY = `more than ${MAX_STARTS} starts of git`;
+var TOO_LONG = "git past the guards' time";
+function stop({ note }, cause) {
+  note(cause);
+  throw new RangeError(cause);
+}
+function admit(own) {
+  const count = counting.getStore();
+  if (!count)
+    return own;
+  if (Atomics.add(count.starts, 0, 1) >= MAX_STARTS)
+    stop(count, TOO_MANY);
+  const left = Math.ceil(count.until - clock());
+  if (left <= 0)
+    stop(count, TOO_LONG);
+  return Math.min(own ?? left, left);
+}
+function inTime() {
+  const count = counting.getStore();
+  if (count && clock() >= count.until)
+    stop(count, TOO_LONG);
+}
+function git(args, options = {}) {
+  const timeout = admit(options.timeout);
+  const read = Bun.spawnSync(["git", ...args], { stdout: "pipe", ...options, timeout });
+  inTime();
+  return { exitCode: read.exitCode, stderr: `${read.stderr ?? ""}`, stdout: `${read.stdout ?? ""}` };
+}
+function gitLater(args, env) {
+  const timeout = admit();
+  const child = Bun.spawn(["git", ...args], { env, stderr: "pipe", stdout: "pipe", timeout });
+  return { child, inTime };
+}
+
+// packages/safe-delete/src/live-refs.ts
+import { AsyncLocalStorage as AsyncLocalStorage2 } from "async_hooks";
+var budget = new AsyncLocalStorage2;
 function withLiveBudget(body, ms = 6000) {
   return budget.getStore() ? body() : budget.run({ heads: new Map, reads: new Map, until: performance.now() + ms }, body);
 }
 var run = (at, args, env, timeout) => {
-  const proc = Bun.spawnSync(["git", "-C", at, ...args], {
+  const { exitCode, stdout } = git(["-C", at, ...args], {
     env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", ...env },
     stderr: "ignore",
     stdin: "ignore",
-    stdout: "pipe",
     timeout
   });
-  return { ok: proc.exitCode === 0, out: proc.stdout.toString() };
+  return { ok: exitCode === 0, out: stdout };
 };
 function liveHeads(at, remote, timeout) {
   const live = run(at, ["ls-remote", "--heads", "--", remote], quiet(at), timeout);
@@ -220,15 +261,8 @@ import { dirname, join as join2 } from "path";
 var mainCheckout = (from = join2(__CHECKOUT + "/packages/scripts/src", "..", "..", "..")) => {
   if (process.env.PLAYGROUND_REPO)
     return process.env.PLAYGROUND_REPO;
-  const git = Bun.spawnSync([
-    "git",
-    "-C",
-    from,
-    "rev-parse",
-    "--path-format=absolute",
-    "--git-common-dir"
-  ]);
-  const root = git.exitCode === 0 ? dirname(git.stdout.toString().trim()) : from;
+  const read = git(["-C", from, "rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  const root = read.exitCode === 0 ? dirname(read.stdout.trim()) : from;
   return existsSync(join2(root, "scripts", "spawn.sh")) ? root : join2(dirname(from), "playground");
 };
 
@@ -242,6 +276,7 @@ import { fileURLToPath } from "url";
 var CORE = "core";
 var coreDir = () => fileURLToPath(new URL("../../../extensions/core", import.meta.url));
 var extensionsDir = (data) => join3(data, "extensions");
+var scopeDir = (data, scope) => scope === CORE ? coreDir() : join3(data, "extensions", scope);
 var markerPath = extensionsDir;
 var loginPath = (data) => join3(data, "extensions", "login");
 var loginOf = (data, env = process.env) => {
@@ -325,7 +360,7 @@ var isStrings = (value) => Array.isArray(value) && value.every((item) => typeof 
 var isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 
 // scripts/hooks/shell.ts
-import { AsyncLocalStorage as AsyncLocalStorage2 } from "async_hooks";
+import { AsyncLocalStorage as AsyncLocalStorage3 } from "async_hooks";
 import { lstatSync, readdirSync, readFileSync as readFileSync2, realpathSync, statSync } from "fs";
 import { homedir as homedir2 } from "os";
 import { basename, dirname as dirname2, isAbsolute as isAbsolute2, resolve as resolve2 } from "path";
@@ -338,7 +373,8 @@ var LARGE = "a text too large to read";
 var DEEP = "scripts nested too deep";
 var PAST = "past the hook's time";
 var SCRIPT_LARGE = "a script too large to read";
-var deadlines = new AsyncLocalStorage2;
+var SLOTS = "too many run-slot runs in one call, or inside one another";
+var deadlines = new AsyncLocalStorage3;
 async function withDeadline(budget, body) {
   return await deadlines.run(performance.now() + budget, body);
 }
@@ -347,7 +383,7 @@ function pastDeadline() {
   if (deadline !== undefined && performance.now() > deadline)
     throw new RangeError(PAST);
 }
-var readingOf = new AsyncLocalStorage2;
+var readingOf = new AsyncLocalStorage3;
 var withReading = (reading, body) => readingOf.run(reading, body);
 var OWN_WORDS = [
   SCRIPT_LARGE,
@@ -355,6 +391,7 @@ var OWN_WORDS = [
   "Maximum call stack size exceeded.",
   PAST,
   DEEP,
+  SLOTS,
   'Executable not found in $PATH: "git"'
 ];
 var causeOf = (error) => {
@@ -369,6 +406,19 @@ function noteUnread(cause) {
   const reading = readingOf.getStore();
   if (reading)
     reading.unread ??= cause;
+}
+var MAX_SLOTS = 60;
+var MAX_SLOTS_DEEP = 3;
+function countSlot(deep) {
+  const reading = readingOf.getStore();
+  const slots = (reading?.slots ?? 0) + 1;
+  if (reading)
+    reading.slots = slots;
+  if (deep <= MAX_SLOTS_DEEP && slots <= MAX_SLOTS)
+    return;
+  const many = new RangeError(SLOTS);
+  noteUnread(causeOf(many));
+  throw many;
 }
 var steps = 0;
 function tick() {
@@ -2376,7 +2426,8 @@ async function run2(lexed, env, visit, builtins = false) {
   }
   running++;
   try {
-    return await runAll(lexed, env, visit, builtins);
+    const read = () => runAll(lexed, env, visit, builtins);
+    return await (readingOf.getStore() ? read() : withReading({}, read));
   } catch (error) {
     noteUnread(causeOf(error));
     throw error;
@@ -2963,6 +3014,10 @@ async function examine(cmd, env, visit, builtins) {
     ...vanished,
     ...await xargsFilled(cmd, [primary, ...others].map((p) => p.xargs), env)
   ];
+  const slots = env.ownSlots ? [] : slotRuns([
+    [cmd, [primary, ...others]],
+    ...expanded.map((v) => [v, readings(parse(v))])
+  ], env.slotsDeep);
   const before = others.length > 0 || expanded.length > 0 ? apart(env) : env;
   const verdict = await examineReading(cmd, primary, env, visit, builtins);
   if (verdict)
@@ -2979,6 +3034,17 @@ async function examine(cmd, env, visit, builtins) {
     if (verdict)
       return verdict;
   }
+  const typed = cmd.words;
+  for (const { deep, words } of slots) {
+    cmd.words = words;
+    try {
+      const verdict = await examine(cmd, { ...apart(before), slotsDeep: deep }, visit, builtins);
+      if (verdict)
+        return verdict;
+    } finally {
+      cmd.words = typed;
+    }
+  }
   for (const variant of vanished) {
     const parsed = parse(variant);
     if (MOVES.has(parsed.name))
@@ -2993,6 +3059,30 @@ async function examine(cmd, env, visit, builtins) {
     if (verdict)
       return verdict;
   }
+}
+function slotRuns(read, around = 0) {
+  const runs = [];
+  const seen = [];
+  for (const [cmd, parses, outer = around] of read)
+    for (const parsed of parses) {
+      const words = slotWords(parsed);
+      if (!words?.length)
+        continue;
+      const at = parsed.first ? cmd.words.indexOf(parsed.first) : -1;
+      const found = [...cmd.words.slice(0, Math.max(at, 0)), ...words];
+      if (seen.some((r) => r.length === found.length && r.every((w, i) => w === found[i])))
+        continue;
+      seen.push(found);
+      const deep = outer + 1;
+      countSlot(deep);
+      const next = { ...cmd, words: found };
+      const inner = readings(parse(next));
+      if (slotWords(inner[0])?.length)
+        read.push([next, inner, deep]);
+      else
+        runs.push({ deep, words: found });
+    }
+  return runs;
 }
 function heldScripts(cmd, parsed, env) {
   const scripts = scriptWords(parsed).filter((w) => w.raw && marked(w.value));
@@ -5545,8 +5635,8 @@ async function check2(raw) {
 if (false) {}
 
 // scripts/hooks/no-extension-repo-write.ts
-import { existsSync as existsSync6, statSync as statSync4 } from "fs";
-import { join as join12 } from "path";
+import { existsSync as existsSync6, statSync as statSync5 } from "fs";
+import { join as join13 } from "path";
 
 // packages/settings/src/folder.ts
 import {
@@ -5637,12 +5727,12 @@ function remoteRepo(url) {
 function remotes(cwd) {
   if (!cwd)
     return [];
-  const git = Bun.spawnSync(["git", "-C", cwd, "config", "--get-regexp", "^remote\\..*\\.url$"], {
+  const read = git(["-C", cwd, "config", "--get-regexp", "^remote\\..*\\.url$"], {
     stderr: "ignore"
   });
-  if (git.exitCode !== 0)
+  if (read.exitCode !== 0)
     return [];
-  return git.stdout.toString().split(`
+  return read.stdout.split(`
 `).flatMap((line) => {
     const repo = remoteRepo(line.slice(line.indexOf(" ") + 1));
     return repo ? [repo] : [];
@@ -5650,9 +5740,27 @@ function remotes(cwd) {
 }
 
 // scripts/hooks/no-playground-leak.ts
-import { AsyncLocalStorage as AsyncLocalStorage3 } from "async_hooks";
-import { existsSync as existsSync5, readdirSync as readdirSync3, readFileSync as readFileSync5, statSync as statSync3 } from "fs";
-import { basename as basename4, join as join11 } from "path";
+import { AsyncLocalStorage as AsyncLocalStorage4 } from "async_hooks";
+import { readFileSync as readFileSync6, statSync as statSync4 } from "fs";
+import { basename as basename4, join as join12 } from "path";
+
+// packages/scripts/src/playground/orgs.ts
+import {
+  cpSync,
+  existsSync as existsSync5,
+  lstatSync as lstatSync2,
+  mkdirSync as mkdirSync2,
+  readdirSync as readdirSync3,
+  readFileSync as readFileSync5,
+  readlinkSync,
+  renameSync as renameSync2,
+  rmSync as rmSync2,
+  statSync as statSync3,
+  unlinkSync,
+  utimesSync as utimesSync2,
+  writeFileSync as writeFileSync2
+} from "fs";
+import { dirname as dirname4, join as join8, relative as relative2, resolve as resolve4 } from "path";
 
 // node_modules/.bun/zod@4.6.7/node_modules/zod/v4/core/util.js
 function getEnumValues(entries) {
@@ -11550,368 +11658,6 @@ var extLinkSchema = string2().regex(/^(?:\*|[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0
 var extOrderSchema = array(extScopeSchema).refine((names) => new Set(names).size === names.length, "an extension is in the order once");
 var extLinksSchema = record2(extScopeSchema, array(extLinkSchema));
 
-// packages/settings/src/ext.ts
-var BUNDLED_EXTENSIONS = ["slack", "whatsapp"];
-var extSettings = defineSettings({
-  "ext.bundled": {
-    default: [],
-    description: "The extensions Playground ships under extensions/ that you have turned on, each read as a scope after your installed extensions and before core; one not named here loads no skill.",
-    schema: array(_enum(BUNDLED_EXTENSIONS)).refine((names) => new Set(names).size === names.length, "a bundled extension is on once")
-  },
-  "ext.links": {
-    default: {},
-    description: "Each extension to the GitHub orgs whose repos read it, lowercase, or * for every repo; your login's is read by every repo, and an extension it does not name by none.",
-    schema: extLinksSchema
-  },
-  "ext.order": {
-    default: [],
-    description: "The extensions in priority order, first wins when two hold the same name; your login's comes first unless named here, and core always comes last.",
-    schema: extOrderSchema
-  },
-  "ext.repos": {
-    default: {},
-    description: "The private GitHub repository each extension syncs with, as name to owner/name; one it does not name syncs with <login>/playground-<name>.",
-    schema: record2(extScopeSchema, string2().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/, "a repository as owner/name"))
-  }
-});
-var guardedOrgs = (values) => {
-  const links = extLinksSchema.parse(values["ext.links"] ?? {});
-  return [...new Set(Object.values(links).flat())].filter((link) => link !== "*").sort();
-};
-
-// packages/settings/src/slack.ts
-var gatedSendsSchema = strictObject({
-  path: string2().min(1),
-  selfDm: string2().regex(/^D[A-Z0-9]+$/, "a Slack DM id"),
-  servers: array(string2().min(1)).min(1)
-});
-var slackSettings = defineSettings({
-  "slack.dmChannel": {
-    default: "",
-    description: "The Slack id of the owner's own DM, which the DM watch reads and playground dm send posts to; neither runs until it is set.",
-    schema: string2().regex(/^(?:D[A-Z0-9]+)?$/, "a Slack DM id")
-  },
-  "slack.dmOwner": {
-    default: "",
-    description: "The owner's Slack member id: the DM watch hands on only this member's messages, and dm send posts as this member; neither runs until it is set.",
-    schema: string2().regex(/^(?:[UW][A-Z0-9]+)?$/, "a Slack member id")
-  },
-  "slack.gatedSends": {
-    default: "",
-    description: "An org's Slack gate, set in that org's extension: the MCP servers its workspace posts through, its self-DM and the send path every other post takes, as {path, selfDm, servers}; no-playground-leak then refuses every Slack MCP write on those servers but a post to the self-DM, and any curl to a Slack URL but an /api/ read. None when empty.",
-    schema: union([literal2(""), gatedSendsSchema])
-  },
-  "slack.linkConverter": {
-    default: "",
-    description: "The command an agent pipes a Slack archives link through to get its app form, which the Inbox's link refusal and a draft's instructions name; none when empty.",
-    schema: string2()
-  },
-  "slack.mode": {
-    default: false,
-    description: "Slack mode: the owner is away and the DM is the owner's remote access, so the DM watch hands each owner message to the dispatcher, nudges it for an update every 15 minutes and fails over to the session in the assistant seat; off until the owner turns it on, on until the owner turns it off.",
-    schema: boolean2()
-  },
-  "slack.sendServer": {
-    default: "",
-    description: "The MCP server a sent Slack message goes through, which the Inbox names when the dispatcher carries out an ended poster's send; your Slack tool when empty.",
-    schema: string2()
-  }
-});
-
-// scripts/hooks/no-prepare-write.ts
-import { appendFileSync as appendFileSync2, mkdirSync as mkdirSync2 } from "fs";
-import { join as join8 } from "path";
-
-// scripts/hooks/no-stash.ts
-var FULL_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-var READS = new Set(["list", "show"]);
-var WRITES = new Set(["create", "store"]);
-var INSTEAD = `Every worktree shares one stash list, so a stash taken by position or without a name can be another session's work. Commit a WIP commit on your own branch instead (git commit -m 'chore: wip <what>'), or take before-shots from a separate worktree on origin/canary, made by absolute path under the main checkout so it nests in no other worktree (git worktree add --detach "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/.claude/worktrees/<name>" origin/canary). git stash list, git stash show, git stash push -m <message> and git stash apply <full sha> stay allowed.`;
-var refuse2 = (what, why) => `no-stash hook refuses ${what}: ${why}. ${INSTEAD}`;
-var UNREAD = refuse2("a command built from a value it cannot read, in a call that names git stash", "it may be a stash by position. One of these: write the program and its words out in the call; use Edit or Write for a file of your own; run the script as a call of its own; or report the refusal to your lead");
-var BROWSER_CLOSE = new Set(["close", "exit", "quit"]);
-var BROWSER_INSTEAD = "Close only the browser you opened; pass --session <name>: agent-browser --session <name> close.";
-function judgeBrowser(args, session, named) {
-  const batch = args.findIndex((a) => a.value === "batch");
-  const words = args.flatMap((a, k) => batch !== -1 && k > batch ? a.value.split(/\s+/) : [a.value]).filter(Boolean);
-  if (words.some((w) => w === "-h" || w === "--help"))
-    return;
-  const closes = words.some((w, k) => BROWSER_CLOSE.has(w) && words[k - 1] !== "tab");
-  const all = words.some((w) => w === "--all" || w.startsWith("--all="));
-  const hidden = words.find((w) => marked(w));
-  if (all && (closes || named && hidden))
-    return `no-stash hook refuses agent-browser ${hidden && !closes ? "with an action it cannot read and" : "close"} --all: it closes every session's browser, other sessions' included. ${BROWSER_INSTEAD}`;
-  const hasSession = session || words.some((w) => w === "--session" || w.startsWith("--session="));
-  if (named && closes && !hasSession)
-    return `no-stash hook refuses a bare agent-browser close: with no --session it closes the shared default session, which another session may be using. ${BROWSER_INSTEAD}`;
-}
-var sessionIn = (local, env) => ["AGENT_BROWSER_SESSION", "AGENT_BROWSER_SESSION_NAME"].some((key) => local.has(key) || env.vars.has(key) || Boolean(env.process[key]));
-function message(args) {
-  for (let k = 0;k < args.length; k++) {
-    const v = args[k].value;
-    if (v === "--")
-      break;
-    if (v === "-m" || v === "--message")
-      return args[k + 1]?.value || undefined;
-    const attached = /^(?:-m|--message=)(.+)$/.exec(v)?.[1];
-    if (attached)
-      return attached;
-  }
-}
-function judgeStash(args, xargs) {
-  if (xargs)
-    return refuse2("git stash under xargs", "the hook cannot read the arguments xargs adds");
-  const action = args[0];
-  if (!action)
-    return refuse2("a bare git stash", "it saves your changes with no name to find them by");
-  if (marked(action.value))
-    return refuse2("this git stash", `the hook cannot read its action (${visible(action.value)})`);
-  const name = action.value;
-  if (args.some((a) => a.value === "-h" || a.value === "--help"))
-    return;
-  if (READS.has(name) || WRITES.has(name))
-    return;
-  if (name === "push" || name === "save" || name.startsWith("-")) {
-    const implied = name.startsWith("-");
-    if (message(implied ? args : args.slice(1)))
-      return;
-    return refuse2(`${implied ? "git stash" : `git stash ${name}`} without -m <message>`, "an unnamed stash is found again only by its position, which another session's stash moves");
-  }
-  if (name === "apply") {
-    const target = args.slice(1).find((a) => !a.value.startsWith("-"));
-    if (target && !marked(target.value) && FULL_SHA.test(target.value))
-      return;
-    return refuse2("git stash apply without a full commit SHA", "stash@{n} and the default name whatever entry is newest, which can be another session's");
-  }
-  if (name === "pop" || name === "drop" || name === "clear" || name === "branch")
-    return refuse2(`git stash ${name}`, "it removes an entry by position from the list every worktree shares");
-  return refuse2(`git stash ${name}`, "it is not a stash action the hook knows to be safe");
-}
-function gitCommand(args) {
-  const aliases = [];
-  let k = 0;
-  while (k < args.length && args[k].value.startsWith("-")) {
-    const v = args[k].value;
-    if (v === "-c")
-      aliases.push(args[k + 1]?.value ?? "");
-    else if (v.startsWith("-c"))
-      aliases.push(v.slice(2));
-    k += GIT_TAKES.has(v) ? 2 : 1;
-  }
-  return { aliases, rest: args.slice(k + 1), sub: args[k] };
-}
-var stashes = (args) => gitCommand(args).sub?.value === "stash";
-var visit2 = async (_cmd, { args, first, local, name, xargs }, env) => {
-  const session = sessionIn(local, env);
-  if (name === "agent-browser")
-    return judgeBrowser(args, session, true);
-  if (name === "git")
-    return judgeGit(args, xargs);
-  if (first && (first.unknown || marked(first.value))) {
-    if (stashes(args))
-      return judgeGit(args, xargs);
-    const verdict = judgeBrowser(args, session, false);
-    if (verdict)
-      return verdict;
-  }
-  if (PRINTERS.has(name))
-    return;
-  const browser = args.findIndex((a) => program(a.value) === "agent-browser");
-  if (browser !== -1) {
-    const verdict = judgeBrowser(args.slice(browser + 1), session, true);
-    if (verdict)
-      return verdict;
-  }
-  const nested = args.findIndex((a, j) => program(a.value) === "git" && stashes(args.slice(j + 1)));
-  if (nested !== -1)
-    return judgeGit(args.slice(nested + 1), xargs);
-};
-function judgeGit(args, xargs) {
-  const { aliases, rest, sub } = gitCommand(args);
-  if (!sub)
-    return;
-  if (marked(sub.value))
-    return refuse2("this git call", `the hook cannot read which git command it runs (${visible(sub.value)})`);
-  if (sub.value === "stash")
-    return judgeStash(rest, xargs !== undefined);
-  const alias = aliases.find((a) => a.startsWith(`alias.${sub.value}=`));
-  if (alias && /\bstash\b/.test(alias))
-    return refuse2(`git ${sub.value}`, "it is an alias for git stash");
-}
-var BARE = (command) => command.replace(/[\\'"]/g, "");
-var teardown = (command) => /agent-browser/i.test(BARE(command)) && /\b(?:close|exit|quit)\b/.test(BARE(command));
-var candidate = (command) => command.includes("$'") || /stash|--all\b/.test(BARE(command)) || teardown(command);
-var stashCall = (command) => /\bgit\b/i.test(BARE(command)) && /\bstash\b/.test(BARE(command)) || teardown(command);
-function commandOf(raw) {
-  try {
-    const { tool_input: toolInput, tool_name: tool } = JSON.parse(raw);
-    return tool === "Bash" && typeof toolInput?.command === "string" ? toolInput.command : undefined;
-  } catch {
-    return;
-  }
-}
-async function inspect2(raw, environment) {
-  let payload;
-  try {
-    payload = JSON.parse(raw);
-  } catch {
-    payload = undefined;
-  }
-  if (typeof payload !== "object" || payload === null)
-    return stashCall(raw) ? "no-stash hook could not parse its input, which reads as a git stash, so it refuses the call." : undefined;
-  const { cwd, tool_input: toolInput, tool_name: tool } = payload;
-  if (tool !== "Bash")
-    return;
-  const command = toolInput?.command;
-  if (typeof command !== "string" || !candidate(command))
-    return;
-  const directory = typeof cwd === "string" ? cwd : undefined;
-  const env = {
-    cwd: directory,
-    files: new Map,
-    known: knownVariables(command, environment, directory),
-    process: environment,
-    vars: new Map
-  };
-  const text = BARE(spelledText(decodedText(command)));
-  const named = /\bstash\b/.test(text) && (/\bgit\b/i.test(text) || globSpells(text, ["git"]));
-  return run2(lex(command, env.known), env, (cmd, parsed, at) => named && unreadRun(parsed) ? Promise.resolve(UNREAD) : visit2(cmd, parsed, at));
-}
-async function check3(raw, environment = process.env) {
-  try {
-    return await inspect2(raw, environment);
-  } catch (error) {
-    if (!stashCall(commandOf(raw) ?? raw))
-      return;
-    return `no-stash hook could not read this call (${error}), which reads as a git stash, so it refuses it. Split it into plain commands and run them again.`;
-  }
-}
-if (false) {}
-
-// scripts/hooks/no-prepare-write.ts
-var MCP_TOOL = /^mcp__(.+?)__(.+)$/;
-var WRITES2 = [
-  [
-    /github/i,
-    new Set([
-      "create_branch",
-      "create_or_update_file",
-      "create_pull_request",
-      "delete_file",
-      "merge_pull_request",
-      "push_files",
-      "update_pull_request_branch"
-    ])
-  ],
-  [/linear/i, new Set(["save_comment", "save_issue"])],
-  [/slack/i, new Set(["chat_post_message"])]
-];
-var refuse3 = (what) => `no-prepare-write hook refused ${what}: this session is preparing a ticket it has not claimed (its roster row reads mode=prepare), so nothing reaches the org yet: no tracker write, no chat post, no push, no file write, no pull request and no merge. Work on the local branch alone. Its waiter clears the mode the moment it prints its Claim line, and this call then runs.`;
-var log = (environment, entry) => {
-  try {
-    const dir = join8(dataDirOf(environment), "ops");
-    mkdirSync2(dir, { recursive: true });
-    appendFileSync2(join8(dir, "no-prepare-write.log"), `${JSON.stringify({ at: new Date().toISOString(), ...entry })}
-`);
-  } catch {}
-};
-var mcpWrite = (tool) => {
-  const [, server, name] = MCP_TOOL.exec(tool) ?? [];
-  return !!server && !!name && WRITES2.some(([word, tools]) => word.test(server) && tools.has(name));
-};
-var prCreate = (args) => {
-  const { head } = ghCommand(args);
-  return head[0] === "pr" && head[1] === "create";
-};
-var pushes = (args) => gitCommand(args).sub?.value === "push";
-var REF_MOVE = /\b(?:createCommitOnBranch|createRef|deleteRef|mergeBranch|mergePullRequest|updatePullRequestBranch|updateRef|updateRefs)\b/;
-var REF_MUTATION = new RegExp(`${REF_MOVE.source}|\\bcreatePullRequest\\b`);
-var REF_ENDPOINT = /^repos\/[^/]+\/[^/]+\/(?:contents\/.+|git\/refs(?:\/.+)?|merges|pulls|pulls\/\d+\/(?:merge|update-branch))$/;
-async function apiWrite(rest, cmd, env, xargs) {
-  const request = await ghApi(rest, cmd, env, xargs);
-  if (!request)
-    return false;
-  const { endpoint, fields, inputs, method } = request;
-  const path = endpoint.value.replace(/^https?:\/\/[^/]+/i, "").replace(/^\/+/, "").replace(/^api\/v3\//, "").split("?")[0];
-  if (path === "graphql" || path === "api/graphql")
-    return [...fields.filter((f) => f.key === "query").map((f) => f.text), ...inputs].some((d) => unreadable(d) || REF_MUTATION.test(d.value));
-  if (method === "GET" || method === "HEAD")
-    return false;
-  if (unreadable(endpoint))
-    return true;
-  return REF_ENDPOINT.test(path);
-}
-var ghWrite = async (args, cmd, env, xargs) => {
-  if (prCreate(args))
-    return "gh pr create";
-  const { head, rest } = ghCommand(args);
-  return head[0] === "api" && await apiWrite(rest, cmd, env, xargs) ? "gh api" : undefined;
-};
-var visit3 = async (cmd, { args, name, xargs }, env) => {
-  if (name === "gh")
-    return ghWrite(args, cmd, env, xargs);
-  if (name === "git")
-    return pushes(args) ? "git push" : undefined;
-  if (PRINTERS.has(name) || name === "man")
-    return;
-  const nested = args.findIndex((a) => program(a.value) === "gh" || program(a.value) === "git");
-  if (nested === -1)
-    return;
-  const rest = args.slice(nested + 1);
-  if (program(args[nested].value) === "git")
-    return pushes(rest) ? "git push" : undefined;
-  return ghWrite(rest, cmd, env, xargs);
-};
-async function writeOf(tool, input, cwd, environment) {
-  if (mcpWrite(tool))
-    return `the tool ${tool}`;
-  const command = input?.command;
-  if (tool !== "Bash" || typeof command !== "string" || !/gh|git/.test(command))
-    return;
-  const directory = typeof cwd === "string" ? cwd : undefined;
-  const env = {
-    cwd: directory,
-    files: new Map,
-    known: knownVariables(command, environment, directory),
-    process: environment,
-    vars: new Map
-  };
-  return run2(lex(command, env.known), env, visit3);
-}
-async function marked2(sessionId, environment) {
-  if (typeof sessionId !== "string")
-    return false;
-  const name = await registryName(sessionId, environment);
-  if (!name)
-    return false;
-  const roster = await Bun.file(join8(dataDirOf(environment), "roster.json")).json();
-  return roster.agents?.find((agent) => agent?.name === name)?.mode === "prepare";
-}
-async function check4(raw, environment = process.env) {
-  let input;
-  try {
-    input = JSON.parse(raw);
-  } catch {
-    return;
-  }
-  const { cwd, session_id: session, tool_input: toolInput, tool_name: tool } = input;
-  if (typeof tool !== "string")
-    return;
-  let write;
-  try {
-    write = await writeOf(tool, toolInput, cwd, environment);
-    if (!write)
-      return;
-    return await marked2(session, environment) ? refuse3(write) : undefined;
-  } catch (error) {
-    log(environment, { error: String(error), session, tool, write });
-    return;
-  }
-}
-
-// packages/scripts/src/playground/setting.ts
-import { join as join9, resolve as resolve4 } from "path";
-
 // packages/settings/src/accounts.ts
 var email2 = string2().email();
 var label = string2().regex(/^[a-z0-9][a-z0-9._-]*$/, "a label of lowercase letters, digits, dots, dashes and underscores");
@@ -11996,6 +11742,34 @@ var contentFields = {
   files: record2(string2(), string2()).nullable(),
   meta: record2(string2(), unknown2()).nullable(),
   value: union([array(unknown2()), record2(string2(), unknown2())]).nullable()
+};
+// packages/settings/src/ext.ts
+var BUNDLED_EXTENSIONS = ["slack", "whatsapp"];
+var extSettings = defineSettings({
+  "ext.bundled": {
+    default: [],
+    description: "The extensions Playground ships under extensions/ that you have turned on, each read as a scope after your installed extensions and before core; one not named here loads no skill.",
+    schema: array(_enum(BUNDLED_EXTENSIONS)).refine((names) => new Set(names).size === names.length, "a bundled extension is on once")
+  },
+  "ext.links": {
+    default: {},
+    description: "Each extension to the GitHub orgs whose repos read it, lowercase, or * for every repo; your login's is read by every repo, and an extension it does not name by none.",
+    schema: extLinksSchema
+  },
+  "ext.order": {
+    default: [],
+    description: "The extensions in priority order, first wins when two hold the same name; your login's comes first unless named here, and core always comes last.",
+    schema: extOrderSchema
+  },
+  "ext.repos": {
+    default: {},
+    description: "The private GitHub repository each extension syncs with, as name to owner/name; one it does not name syncs with <login>/playground-<name>.",
+    schema: record2(extScopeSchema, string2().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/, "a repository as owner/name"))
+  }
+});
+var guardedOrgs = (values) => {
+  const links = extLinksSchema.parse(values["ext.links"] ?? {});
+  return [...new Set(Object.values(links).flat())].filter((link) => link !== "*").sort();
 };
 // packages/settings/src/guard-keys.ts
 var GUARD_SETTING_KEYS = [
@@ -12738,6 +12512,44 @@ var sessionSettings = defineSettings({
     stored: storedTemplates
   }
 });
+// packages/settings/src/slack.ts
+var gatedSendsSchema = strictObject({
+  path: string2().min(1),
+  selfDm: string2().regex(/^D[A-Z0-9]+$/, "a Slack DM id"),
+  servers: array(string2().min(1)).min(1)
+});
+var slackSettings = defineSettings({
+  "slack.dmChannel": {
+    default: "",
+    description: "The Slack id of the owner's own DM, which the DM watch reads and playground dm send posts to; neither runs until it is set.",
+    schema: string2().regex(/^(?:D[A-Z0-9]+)?$/, "a Slack DM id")
+  },
+  "slack.dmOwner": {
+    default: "",
+    description: "The owner's Slack member id: the DM watch hands on only this member's messages, and dm send posts as this member; neither runs until it is set.",
+    schema: string2().regex(/^(?:[UW][A-Z0-9]+)?$/, "a Slack member id")
+  },
+  "slack.gatedSends": {
+    default: "",
+    description: "An org's Slack gate, set in that org's extension: the MCP servers its workspace posts through, its self-DM and the send path every other post takes, as {path, selfDm, servers}; no-playground-leak then refuses every Slack MCP write on those servers but a post to the self-DM, and any curl to a Slack URL but an /api/ read. None when empty.",
+    schema: union([literal2(""), gatedSendsSchema])
+  },
+  "slack.linkConverter": {
+    default: "",
+    description: "The command an agent pipes a Slack archives link through to get its app form, which the Inbox's link refusal and a draft's instructions name; none when empty.",
+    schema: string2()
+  },
+  "slack.mode": {
+    default: false,
+    description: "Slack mode: the owner is away and the DM is the owner's remote access, so the DM watch hands each owner message to the dispatcher, nudges it for an update every 15 minutes and fails over to the session in the assistant seat; off until the owner turns it on, on until the owner turns it off.",
+    schema: boolean2()
+  },
+  "slack.sendServer": {
+    default: "",
+    description: "The MCP server a sent Slack message goes through, which the Inbox names when the dispatcher carries out an ended poster's send; your Slack tool when empty.",
+    schema: string2()
+  }
+});
 // packages/settings/src/slots.ts
 var slotSettings = defineSettings({
   "slots.modelBound": {
@@ -12824,15 +12636,377 @@ var yardSettings = defineSettings({
     schema: record2(string2().regex(/^[a-z\d][a-z\d-]{0,29}\[bot\]$/, "a bot's login, <name>[bot]"), string2().min(1).max(64))
   }
 });
+// packages/scripts/src/playground/orgs.ts
+var CORE_SKILLS = ["skills/playground", "skills/zerostarter", "extensions/core/skills"];
+var BUNDLED_ROOT = "extensions";
+var SKIPPED = new Set(["deprecated", "in-progress", "node_modules"]);
+var ZEROSTARTER = "skills/zerostarter";
+var skillsIn = (root) => {
+  const found = new Map;
+  const walk = (dir) => {
+    if (existsSync5(join8(dir, "SKILL.md"))) {
+      const name = dir.split("/").pop();
+      if (!found.has(name))
+        found.set(name, dir);
+      return;
+    }
+    for (const entry of readdirSync3(dir, { withFileTypes: true }))
+      if (entry.isDirectory() && !SKIPPED.has(entry.name))
+        walk(join8(dir, entry.name));
+  };
+  if (existsSync5(root))
+    walk(root);
+  return found;
+};
+var folders = (dir) => existsSync5(dir) ? readdirSync3(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort() : [];
+var skillRoots = (checkout, data) => [
+  [CORE, CORE_SKILLS.map((folder) => join8(checkout, folder))],
+  ...folders(join8(checkout, BUNDLED_ROOT)).filter((name) => name !== CORE).map((name) => [name, [join8(checkout, BUNDLED_ROOT, name, "skills")]]),
+  ...folders(markerPath(data)).map((name) => [
+    name,
+    [join8(scopeDir(data, name), "skills")]
+  ])
+];
+var upstreamSkills = (checkout) => {
+  const manifest = join8(checkout, BUNDLED_ROOT, CORE, "upstream", "MANIFEST");
+  if (!existsSync5(manifest))
+    return [];
+  const rows = readFileSync5(manifest, "utf8").matchAll(/ skills\/([^/\n]+)\/SKILL\.md$/gm);
+  return [...rows].map((row) => row[1]);
+};
+var ownSkillNames = (checkout, data, everyday) => {
+  try {
+    return readOwnNames(checkout, data, everyday);
+  } catch {
+    return;
+  }
+};
+var readOwnNames = (checkout, data, everyday) => {
+  const namesIn = (roots) => roots.flatMap((folder) => {
+    statSync3(folder, { throwIfNoEntry: false });
+    return [...skillsIn(folder).keys()];
+  });
+  const [core, ...rest] = skillRoots(checkout, data);
+  const zerostarter = join8(checkout, ZEROSTARTER);
+  const held = namesIn(core[1].filter((folder) => folder !== zerostarter));
+  if (!held.length)
+    return;
+  const published = new Set([...namesIn([zerostarter]), ...upstreamSkills(checkout)]);
+  const plain = new Set(everyday.map((word) => word.toLowerCase()));
+  const ours = (names) => [...new Set(names)].filter((name) => name.includes("-") && !published.has(name) && !plain.has(name.toLowerCase()));
+  const extensions = new Map;
+  for (const [scope, roots] of rest)
+    extensions.set(scope, ours([...extensions.get(scope) ?? [], ...namesIn(roots)]));
+  return { core: ours(held), extensions };
+};
+var ORGS_USAGE = [
+  "usage: playground orgs resolve [--repo <dir>]: write the merged skill plugin a session in <dir> loads (the home set with no --repo) and print its folder",
+  "       playground orgs home: write the home set and install it at user scope, for a session started by hand (link-skills.sh runs it)"
+].join(`
+`);
+if (false)
+  ;
+
+// scripts/hooks/no-prepare-write.ts
+import { appendFileSync as appendFileSync2, mkdirSync as mkdirSync3 } from "fs";
+import { join as join9 } from "path";
+
+// scripts/hooks/no-stash.ts
+var FULL_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+var READS = new Set(["list", "show"]);
+var WRITES = new Set(["create", "store"]);
+var INSTEAD = `Every worktree shares one stash list, so a stash taken by position or without a name can be another session's work. Commit a WIP commit on your own branch instead (git commit -m 'chore: wip <what>'), or take before-shots from a separate worktree on origin/canary, made by absolute path under the main checkout so it nests in no other worktree (git worktree add --detach "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/.claude/worktrees/<name>" origin/canary). git stash list, git stash show, git stash push -m <message> and git stash apply <full sha> stay allowed.`;
+var refuse2 = (what, why) => `no-stash hook refuses ${what}: ${why}. ${INSTEAD}`;
+var UNREAD = refuse2("a command built from a value it cannot read, in a call that names git stash", "it may be a stash by position. One of these: write the program and its words out in the call; use Edit or Write for a file of your own; run the script as a call of its own; or report the refusal to your lead");
+var BROWSER_CLOSE = new Set(["close", "exit", "quit"]);
+var BROWSER_INSTEAD = "Close only the browser you opened; pass --session <name>: agent-browser --session <name> close.";
+function judgeBrowser(args, session, named) {
+  const batch = args.findIndex((a) => a.value === "batch");
+  const words = args.flatMap((a, k) => batch !== -1 && k > batch ? a.value.split(/\s+/) : [a.value]).filter(Boolean);
+  if (words.some((w) => w === "-h" || w === "--help"))
+    return;
+  const closes = words.some((w, k) => BROWSER_CLOSE.has(w) && words[k - 1] !== "tab");
+  const all = words.some((w) => w === "--all" || w.startsWith("--all="));
+  const hidden = words.find((w) => marked(w));
+  if (all && (closes || named && hidden))
+    return `no-stash hook refuses agent-browser ${hidden && !closes ? "with an action it cannot read and" : "close"} --all: it closes every session's browser, other sessions' included. ${BROWSER_INSTEAD}`;
+  const hasSession = session || words.some((w) => w === "--session" || w.startsWith("--session="));
+  if (named && closes && !hasSession)
+    return `no-stash hook refuses a bare agent-browser close: with no --session it closes the shared default session, which another session may be using. ${BROWSER_INSTEAD}`;
+}
+var sessionIn = (local, env) => ["AGENT_BROWSER_SESSION", "AGENT_BROWSER_SESSION_NAME"].some((key) => local.has(key) || env.vars.has(key) || Boolean(env.process[key]));
+function message(args) {
+  for (let k = 0;k < args.length; k++) {
+    const v = args[k].value;
+    if (v === "--")
+      break;
+    if (v === "-m" || v === "--message")
+      return args[k + 1]?.value || undefined;
+    const attached = /^(?:-m|--message=)(.+)$/.exec(v)?.[1];
+    if (attached)
+      return attached;
+  }
+}
+function judgeStash(args, xargs) {
+  if (xargs)
+    return refuse2("git stash under xargs", "the hook cannot read the arguments xargs adds");
+  const action = args[0];
+  if (!action)
+    return refuse2("a bare git stash", "it saves your changes with no name to find them by");
+  if (marked(action.value))
+    return refuse2("this git stash", `the hook cannot read its action (${visible(action.value)})`);
+  const name = action.value;
+  if (args.some((a) => a.value === "-h" || a.value === "--help"))
+    return;
+  if (READS.has(name) || WRITES.has(name))
+    return;
+  if (name === "push" || name === "save" || name.startsWith("-")) {
+    const implied = name.startsWith("-");
+    if (message(implied ? args : args.slice(1)))
+      return;
+    return refuse2(`${implied ? "git stash" : `git stash ${name}`} without -m <message>`, "an unnamed stash is found again only by its position, which another session's stash moves");
+  }
+  if (name === "apply") {
+    const target = args.slice(1).find((a) => !a.value.startsWith("-"));
+    if (target && !marked(target.value) && FULL_SHA.test(target.value))
+      return;
+    return refuse2("git stash apply without a full commit SHA", "stash@{n} and the default name whatever entry is newest, which can be another session's");
+  }
+  if (name === "pop" || name === "drop" || name === "clear" || name === "branch")
+    return refuse2(`git stash ${name}`, "it removes an entry by position from the list every worktree shares");
+  return refuse2(`git stash ${name}`, "it is not a stash action the hook knows to be safe");
+}
+function gitCommand(args) {
+  const aliases = [];
+  let k = 0;
+  while (k < args.length && args[k].value.startsWith("-")) {
+    const v = args[k].value;
+    if (v === "-c")
+      aliases.push(args[k + 1]?.value ?? "");
+    else if (v.startsWith("-c"))
+      aliases.push(v.slice(2));
+    k += GIT_TAKES.has(v) ? 2 : 1;
+  }
+  return { aliases, rest: args.slice(k + 1), sub: args[k] };
+}
+var stashes = (args) => gitCommand(args).sub?.value === "stash";
+var visit2 = async (_cmd, { args, first, local, name, xargs }, env) => {
+  const session = sessionIn(local, env);
+  if (name === "agent-browser")
+    return judgeBrowser(args, session, true);
+  if (name === "git")
+    return judgeGit(args, xargs);
+  if (first && (first.unknown || marked(first.value))) {
+    if (stashes(args))
+      return judgeGit(args, xargs);
+    const verdict = judgeBrowser(args, session, false);
+    if (verdict)
+      return verdict;
+  }
+  if (PRINTERS.has(name))
+    return;
+  const browser = args.findIndex((a) => program(a.value) === "agent-browser");
+  if (browser !== -1) {
+    const verdict = judgeBrowser(args.slice(browser + 1), session, true);
+    if (verdict)
+      return verdict;
+  }
+  const nested = args.findIndex((a, j) => program(a.value) === "git" && stashes(args.slice(j + 1)));
+  if (nested !== -1)
+    return judgeGit(args.slice(nested + 1), xargs);
+};
+function judgeGit(args, xargs) {
+  const { aliases, rest, sub } = gitCommand(args);
+  if (!sub)
+    return;
+  if (marked(sub.value))
+    return refuse2("this git call", `the hook cannot read which git command it runs (${visible(sub.value)})`);
+  if (sub.value === "stash")
+    return judgeStash(rest, xargs !== undefined);
+  const alias = aliases.find((a) => a.startsWith(`alias.${sub.value}=`));
+  if (alias && /\bstash\b/.test(alias))
+    return refuse2(`git ${sub.value}`, "it is an alias for git stash");
+}
+var BARE = (command) => command.replace(/[\\'"]/g, "");
+var teardown = (command) => /agent-browser/i.test(BARE(command)) && /\b(?:close|exit|quit)\b/.test(BARE(command));
+var candidate = (command) => command.includes("$'") || /stash|--all\b/.test(BARE(command)) || teardown(command);
+var stashCall = (command) => /\bgit\b/i.test(BARE(command)) && /\bstash\b/.test(BARE(command)) || teardown(command);
+function commandOf(raw) {
+  try {
+    const { tool_input: toolInput, tool_name: tool } = JSON.parse(raw);
+    return tool === "Bash" && typeof toolInput?.command === "string" ? toolInput.command : undefined;
+  } catch {
+    return;
+  }
+}
+async function inspect2(raw, environment) {
+  let payload;
+  try {
+    payload = JSON.parse(raw);
+  } catch {
+    payload = undefined;
+  }
+  if (typeof payload !== "object" || payload === null)
+    return stashCall(raw) ? "no-stash hook could not parse its input, which reads as a git stash, so it refuses the call." : undefined;
+  const { cwd, tool_input: toolInput, tool_name: tool } = payload;
+  if (tool !== "Bash")
+    return;
+  const command = toolInput?.command;
+  if (typeof command !== "string" || !candidate(command))
+    return;
+  const directory = typeof cwd === "string" ? cwd : undefined;
+  const env = {
+    cwd: directory,
+    files: new Map,
+    known: knownVariables(command, environment, directory),
+    process: environment,
+    vars: new Map
+  };
+  const text = BARE(spelledText(decodedText(command)));
+  const named = /\bstash\b/.test(text) && (/\bgit\b/i.test(text) || globSpells(text, ["git"]));
+  return run2(lex(command, env.known), env, (cmd, parsed, at) => named && unreadRun(parsed) ? Promise.resolve(UNREAD) : visit2(cmd, parsed, at));
+}
+async function check3(raw, environment = process.env) {
+  try {
+    return await inspect2(raw, environment);
+  } catch (error) {
+    if (!stashCall(commandOf(raw) ?? raw))
+      return;
+    return `no-stash hook could not read this call (${error}), which reads as a git stash, so it refuses it. Split it into plain commands and run them again.`;
+  }
+}
+if (false) {}
+
+// scripts/hooks/no-prepare-write.ts
+var MCP_TOOL = /^mcp__(.+?)__(.+)$/;
+var WRITES2 = [
+  [
+    /github/i,
+    new Set([
+      "create_branch",
+      "create_or_update_file",
+      "create_pull_request",
+      "delete_file",
+      "merge_pull_request",
+      "push_files",
+      "update_pull_request_branch"
+    ])
+  ],
+  [/linear/i, new Set(["save_comment", "save_issue"])],
+  [/slack/i, new Set(["chat_post_message"])]
+];
+var refuse3 = (what) => `no-prepare-write hook refused ${what}: this session is preparing a ticket it has not claimed (its roster row reads mode=prepare), so nothing reaches the org yet: no tracker write, no chat post, no push, no file write, no pull request and no merge. Work on the local branch alone. Its waiter clears the mode the moment it prints its Claim line, and this call then runs.`;
+var log = (environment, entry) => {
+  try {
+    const dir = join9(dataDirOf(environment), "ops");
+    mkdirSync3(dir, { recursive: true });
+    appendFileSync2(join9(dir, "no-prepare-write.log"), `${JSON.stringify({ at: new Date().toISOString(), ...entry })}
+`);
+  } catch {}
+};
+var mcpWrite = (tool) => {
+  const [, server, name] = MCP_TOOL.exec(tool) ?? [];
+  return !!server && !!name && WRITES2.some(([word, tools]) => word.test(server) && tools.has(name));
+};
+var prCreate = (args) => {
+  const { head } = ghCommand(args);
+  return head[0] === "pr" && head[1] === "create";
+};
+var pushes = (args) => gitCommand(args).sub?.value === "push";
+var REF_MOVE = /\b(?:createCommitOnBranch|createRef|deleteRef|mergeBranch|mergePullRequest|updatePullRequestBranch|updateRef|updateRefs)\b/;
+var REF_MUTATION = new RegExp(`${REF_MOVE.source}|\\bcreatePullRequest\\b`);
+var REF_ENDPOINT = /^repos\/[^/]+\/[^/]+\/(?:contents\/.+|git\/refs(?:\/.+)?|merges|pulls|pulls\/\d+\/(?:merge|update-branch))$/;
+async function apiWrite(rest, cmd, env, xargs) {
+  const request = await ghApi(rest, cmd, env, xargs);
+  if (!request)
+    return false;
+  const { endpoint, fields, inputs, method } = request;
+  const path = endpoint.value.replace(/^https?:\/\/[^/]+/i, "").replace(/^\/+/, "").replace(/^api\/v3\//, "").split("?")[0];
+  if (path === "graphql" || path === "api/graphql")
+    return [...fields.filter((f) => f.key === "query").map((f) => f.text), ...inputs].some((d) => unreadable(d) || REF_MUTATION.test(d.value));
+  if (method === "GET" || method === "HEAD")
+    return false;
+  if (unreadable(endpoint))
+    return true;
+  return REF_ENDPOINT.test(path);
+}
+var ghWrite = async (args, cmd, env, xargs) => {
+  if (prCreate(args))
+    return "gh pr create";
+  const { head, rest } = ghCommand(args);
+  return head[0] === "api" && await apiWrite(rest, cmd, env, xargs) ? "gh api" : undefined;
+};
+var visit3 = async (cmd, { args, name, xargs }, env) => {
+  if (name === "gh")
+    return ghWrite(args, cmd, env, xargs);
+  if (name === "git")
+    return pushes(args) ? "git push" : undefined;
+  if (PRINTERS.has(name) || name === "man")
+    return;
+  const nested = args.findIndex((a) => program(a.value) === "gh" || program(a.value) === "git");
+  if (nested === -1)
+    return;
+  const rest = args.slice(nested + 1);
+  if (program(args[nested].value) === "git")
+    return pushes(rest) ? "git push" : undefined;
+  return ghWrite(rest, cmd, env, xargs);
+};
+async function writeOf(tool, input, cwd, environment) {
+  if (mcpWrite(tool))
+    return `the tool ${tool}`;
+  const command = input?.command;
+  if (tool !== "Bash" || typeof command !== "string" || !/gh|git/.test(command))
+    return;
+  const directory = typeof cwd === "string" ? cwd : undefined;
+  const env = {
+    cwd: directory,
+    files: new Map,
+    known: knownVariables(command, environment, directory),
+    process: environment,
+    vars: new Map
+  };
+  return run2(lex(command, env.known), env, visit3);
+}
+async function marked2(sessionId, environment) {
+  if (typeof sessionId !== "string")
+    return false;
+  const name = await registryName(sessionId, environment);
+  if (!name)
+    return false;
+  const roster = await Bun.file(join9(dataDirOf(environment), "roster.json")).json();
+  return roster.agents?.find((agent) => agent?.name === name)?.mode === "prepare";
+}
+async function check4(raw, environment = process.env) {
+  let input;
+  try {
+    input = JSON.parse(raw);
+  } catch {
+    return;
+  }
+  const { cwd, session_id: session, tool_input: toolInput, tool_name: tool } = input;
+  if (typeof tool !== "string")
+    return;
+  let write;
+  try {
+    write = await writeOf(tool, toolInput, cwd, environment);
+    if (!write)
+      return;
+    return await marked2(session, environment) ? refuse3(write) : undefined;
+  } catch (error) {
+    log(environment, { error: String(error), session, tool, write });
+    return;
+  }
+}
+
 // packages/scripts/src/playground/setting.ts
-var CHECKOUT = resolve4(__CHECKOUT + "/packages/scripts/src/playground", "../../../..");
+import { join as join10, resolve as resolve5 } from "path";
+var CHECKOUT = resolve5(__CHECKOUT + "/packages/scripts/src/playground", "../../../..");
 var origins = new Map;
 var originRepo = (checkout = CHECKOUT) => {
   if (!origins.has(checkout)) {
-    const run = Bun.spawnSync(["git", "-C", checkout, "remote", "get-url", "origin"], {
+    const url = git(["-C", checkout, "remote", "get-url", "origin"], {
       stderr: "ignore"
-    });
-    const url = run.stdout.toString().trim();
+    }).stdout.trim();
     const slug = /github\.com[:/]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(url)?.[1] ?? "";
     origins.set(checkout, slug.toLowerCase());
   }
@@ -12844,22 +13018,22 @@ if (false)
 
 // packages/scripts/src/stuck-alert.ts
 import { appendFile, mkdir, readdir } from "fs/promises";
-import { join as join10 } from "path";
+import { join as join11 } from "path";
 var HEAD_BYTES = 64 * 1024;
 var TAIL_BYTES = 256 * 1024;
 var META = new Set(["description", "run_in_background", "timeout"]);
 var rosterAgents = async (environment) => {
-  const roster = await Bun.file(join10(dataDir(environment), "roster.json")).json().catch(() => null);
+  const roster = await Bun.file(join11(dataDir(environment), "roster.json")).json().catch(() => null);
   return Array.isArray(roster?.agents) ? roster.agents : [];
 };
 async function liveNames(environment) {
-  const dir = join10(configDirOf(environment), "sessions");
+  const dir = join11(configDirOf(environment), "sessions");
   const live = new Map;
   for (const file of await readdir(dir).catch(() => [])) {
     if (!file.endsWith(".json"))
       continue;
     try {
-      const entry = await Bun.file(join10(dir, file)).json();
+      const entry = await Bun.file(join11(dir, file)).json();
       if (typeof entry.name !== "string" || typeof entry.sessionId !== "string")
         continue;
       if (typeof entry.pid !== "number")
@@ -12871,10 +13045,10 @@ async function liveNames(environment) {
   return live;
 }
 async function queueLine(environment, job, to, text, now = new Date) {
-  const outbox = join10(dataDir(environment), "ops", "outbox");
+  const outbox = join11(dataDir(environment), "ops", "outbox");
   await mkdir(outbox, { recursive: true });
   const at = now.toISOString().replace(/\.\d{3}Z$/, "Z");
-  await appendFile(join10(outbox, `ops-${job}.jsonl`), `${JSON.stringify({ at, job, text, to })}
+  await appendFile(join11(outbox, `ops-${job}.jsonl`), `${JSON.stringify({ at, job, text, to })}
 `);
 }
 var WAITER_GRACE_MS = 5 * 60000;
@@ -12945,22 +13119,22 @@ var GIT_KEEPS_HEAD = new Set([
 var ROUTE = "canary takes a pull request only through bun run pr:merge <n> or merge-on-ready, and main moves only through the release skill's ship:merge.";
 var FIX = "Push your work branch as a call of its own, a bare git push from it or git push origin HEAD:<branch>, then land it through its pull request.";
 var GUARD_FIX = "main's and canary's names, their protection and the repository's rulesets are the owner's to change: send the change up the chain for an Inbox decision.";
-var git = (dir, args) => {
-  const out = Bun.spawnSync(["git", "-C", dir, ...args], {
+var git2 = (dir, args) => {
+  const out = git(["-C", dir, ...args], {
     env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
     stderr: "ignore"
   });
-  return out.exitCode === 0 ? out.stdout.toString() : undefined;
+  return out.exitCode === 0 ? out.stdout : undefined;
 };
 var lines = (text) => (text ?? "").split(`
 `).filter(Boolean);
 var builtins;
-var builtin = (sub) => (builtins ??= new Set(lines(Bun.spawnSync(["git", "--list-cmds=builtins"], { stderr: "ignore" }).stdout.toString()))).has(sub);
+var builtin = (sub) => (builtins ??= new Set(lines(git(["--list-cmds=builtins"], { stderr: "ignore" }).stdout))).has(sub);
 function branchOf(name) {
   const bare = name.replace(/^(?:refs\/)?heads\//, "");
   return bare.startsWith("refs/") ? undefined : bare.toLowerCase();
 }
-var checkedOut = (dir) => lines(git(dir, ["symbolic-ref", "--short", "-q", "HEAD"]))[0];
+var checkedOut = (dir) => lines(git2(dir, ["symbolic-ref", "--short", "-q", "HEAD"]))[0];
 function writes(rest, dir, settled) {
   const { flags, positionals } = parseFlags(rest, PUSH_TAKES);
   const odd = flags.find((f) => !PLAIN2.has(f.name) && !["--tags", "--delete", "-d"].includes(f.name));
@@ -12985,7 +13159,7 @@ function writes(rest, dir, settled) {
     const base = head();
     if (base.unread || !dir)
       return base;
-    const config = lines(git(dir, ["config", "--list"]));
+    const config = lines(git2(dir, ["config", "--list"]));
     if (config.some((l) => /^remote\..*\.push=/.test(l)))
       return {
         names: [],
@@ -13039,14 +13213,14 @@ function lands(remote, dir, factory, carried) {
   };
   if (!dir)
     return remote && /[:/]/.test(remote.value) && !remote.value.startsWith(".") ? named(remote.value) : "the folder it runs in does not read";
-  const listed = lines(git(dir, ["remote", "-v"])).filter((l) => l.endsWith(" (push)"));
+  const listed = lines(git2(dir, ["remote", "-v"])).filter((l) => l.endsWith(" (push)"));
   const configured = new Set(listed.map((l) => l.split("\t")[0]));
   if (!remote || configured.has(remote.value))
     return listed.some((l) => (!remote || l.startsWith(`${remote.value}	`)) && named(l.slice(l.indexOf("\t") + 1, -" (push)".length)));
-  const rules = lines(git(dir, ["config", "--get-regexp", "^url\\..*\\.pushinsteadof$"]));
+  const rules = lines(git2(dir, ["config", "--get-regexp", "^url\\..*\\.pushinsteadof$"]));
   if (rules.some((l) => remote.value.startsWith(l.slice(l.indexOf(" ") + 1))))
     return "a pushInsteadOf rule in the checkout's config rewrites its remote";
-  return named(lines(git(dir, ["ls-remote", "--get-url", remote.value]))[0] ?? remote.value);
+  return named(lines(git2(dir, ["ls-remote", "--get-url", remote.value]))[0] ?? remote.value);
 }
 function globals(args, env) {
   let dir = env.cwd;
@@ -13084,7 +13258,7 @@ function aliasOf(sub, args, dir) {
   if (builtin(sub))
     return false;
   const inline = gitCommand(args).aliases.findLast((a) => a.startsWith(`alias.${sub}=`));
-  const body = inline === undefined ? dir && git(dir, ["config", "--get", `alias.${sub}`]) : inline.slice(inline.indexOf("=") + 1);
+  const body = inline === undefined ? dir && git2(dir, ["config", "--get", `alias.${sub}`]) : inline.slice(inline.indexOf("=") + 1);
   if (body === undefined)
     return dir === undefined;
   return /push/i.test(body);
@@ -13766,9 +13940,16 @@ async function inspect3(raw, environment, checkout) {
     process: environment,
     vars: new Map
   };
-  let settled = true;
+  const settledAt = Array(MAX_SLOTS_DEEP + 1).fill(true);
+  const slots = new Set;
   const visit = async (cmd, parsed, at) => {
     const { args, first, name } = parsed;
+    const deep = at.slotsDeep ?? 0;
+    const settled = settledAt[deep];
+    if (slotWords(parsed)?.length && !slots.has(cmd)) {
+      slots.add(cmd);
+      settledAt.fill(settled, deep + 1);
+    }
     const ghCalls = [];
     if (name === "gh")
       ghCalls.push({ args, runs: true });
@@ -13840,7 +14021,7 @@ async function inspect3(raw, environment, checkout) {
     }
     const sub = gitArgs && gitCommand(gitArgs).sub?.value;
     if (!(name === "git" && sub && GIT_KEEPS_HEAD.has(sub)) && !KEEPS_HEAD.has(name))
-      settled = false;
+      settledAt[deep] = false;
     return verdict;
   };
   return run2(lex(command, env.known), env, visit);
@@ -14121,13 +14302,13 @@ function chipsSigned(blocks, signature) {
 var escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 var HANDLE = /^[a-z\d][\w.-]{1,63}$/i;
 var MAX_ROSTER_BYTES = 1048576;
-var CHECKOUT2 = join11(__CHECKOUT + "/scripts/hooks", "..", "..");
+var CHECKOUT2 = join12(__CHECKOUT + "/scripts/hooks", "..", "..");
 function rosterNames(environment) {
-  const path = join11(dataDirOf(environment), "roster.json");
+  const path = join12(dataDirOf(environment), "roster.json");
   try {
-    if (statSync3(path).size > MAX_ROSTER_BYTES)
+    if (statSync4(path).size > MAX_ROSTER_BYTES)
       return [];
-    const agents = JSON.parse(readFileSync5(path, "utf8"))?.agents;
+    const agents = JSON.parse(readFileSync6(path, "utf8"))?.agents;
     if (!Array.isArray(agents))
       return [];
     return agents.flatMap((a) => {
@@ -14139,17 +14320,9 @@ function rosterNames(environment) {
   }
 }
 var notEveryday = (name) => HANDLE.test(name) && !terms.everyday.some((w) => w.toLowerCase() === name.toLowerCase());
-function skillNames(checkout = CHECKOUT2) {
-  const ours = join11(checkout, "skills", "playground");
-  try {
-    return readdirSync3(ours, { withFileTypes: true }).filter((d) => d.isDirectory() && existsSync5(join11(ours, d.name, "SKILL.md"))).map((d) => d.name).filter(notEveryday);
-  } catch {
-    return [];
-  }
-}
-function pattern(environment, checkout = CHECKOUT2) {
+function pattern(environment, skills) {
   const sources = [
-    ...[...terms.names, ...terms.aliases, ...rosterNames(environment), ...skillNames(checkout)].map((n) => escape(n).replace(/ /g, "[\\s_-]+") + (n.endsWith("_") ? "[a-z\\d_]*" : "")),
+    ...[...terms.names, ...terms.aliases, ...rosterNames(environment), ...skills].map((n) => escape(n).replace(/ /g, "[\\s_-]+") + (n.endsWith("_") ? "[a-z\\d_]*" : "")),
     ...terms.paths.map(escape),
     ...terms.sessions.sins.length ? [
       `${escape(terms.probe)}-(?:(?:${terms.sessions.roles.join("|")})-)?(?:${terms.sessions.sins.join("|")})`,
@@ -14310,6 +14483,10 @@ var CREATE_TAKES = [
   "-t",
   "--team"
 ];
+var PUSH_APART = `Create it without --push, then push in a call of its own. ${NOT_RUN}`;
+var PLAIN_OWNER = `Write the owner and the name plainly (gh repo create <owner>/<name>, or gh repo fork --org <org>). ${NOT_RUN}`;
+var CREATE_TEXTS = /^(?:-d|--description|--fork-name|-h|--homepage|-p|--template)$/;
+var FORK_TAKES = ["--fork-name", "--org", "--remote-name"];
 var SUBTREE_TAKES = new Set(["-b", "--branch", "-m", "--message", "--onto", "-P", "--prefix"]);
 var PLACE_FIX = `Run any setup (a git config or remote change, a clone, gh repo set-default) in a call of its own first, then name where the write goes by its literal value in a call of its own: a git push run plainly, with no -c, --config-env, --git-dir or GIT_ variable, to a remote or URL the hook can read (a remote whose URL is a local path cannot be placed, so push from a clone of its GitHub URL), gh -R <owner>/<repo>, or repos/<owner>/<name>/... for gh api. ${NOT_RUN}`;
 var ANY_GH_WRITES = new Map([
@@ -14330,9 +14507,9 @@ var INNER = new Set(["curl", "gh", "git"]);
 var MAYBE = /curl|gh|git/i;
 var MAYBE_ANY = /alias|curl|gh|git|repo|send-pack|subtree/i;
 var WRITE_CALL = /\b(?:curl|gh|git)\b|github|linear|slack/i;
-var leakPolicy = (orgs, term = /(?!)/) => ({
-  find: (text) => {
-    const found = term.exec(visible(text))?.[0];
+var leakPolicy = (orgs, term = () => /(?!)/) => ({
+  find: (text, owner) => {
+    const found = term(owner).exec(visible(text))?.[0];
     return found ? { detail: `"${found}", a factory term`, fix: REPHRASE } : undefined;
   },
   git: true,
@@ -14343,7 +14520,7 @@ var leakPolicy = (orgs, term = /(?!)/) => ({
   what: "a factory term",
   why: "the factory is private, so nothing about it, its skills or its sessions goes into anything a guarded org sees, in any shape."
 });
-var calls = new AsyncLocalStorage3;
+var calls = new AsyncLocalStorage4;
 var IDLE = {
   changed: false,
   cleared: {},
@@ -14366,7 +14543,12 @@ async function judge3(what, target, texts, env, extras = []) {
     return refuseAny(what, target);
   const resolved = await Promise.all(texts.map((t) => resolveText(t, env)));
   const seen = (await Promise.all(extras.map((t) => resolveText(t, env)))).filter((t) => !t.unknown);
-  const hits = [...resolved, ...seen].map((t) => state().policy.find(t.value));
+  const org = soleOrg(target.places);
+  const { find, unchecked } = state().policy;
+  const hits = [
+    ...resolved.map((t) => unchecked ?? find(t.value, org)),
+    ...seen.map((t) => find(t.value, org))
+  ];
   const at = hits.findIndex(Boolean);
   const hit = hits[at];
   const where = texts[at]?.where;
@@ -14376,7 +14558,7 @@ async function judge3(what, target, texts, env, extras = []) {
     if (!hit)
       return;
     const group = /^gh (pr|issue) /.exec(what)?.[1];
-    const ways = group && extras.some((t) => /^\d+$/.test(t.value)) ? `Pass its full URL (https://github.com/<owner>/<repo>/${group === "pr" ? "pull" : "issues"}/<n>) or -R <owner>/<repo>, so the hook can read which repository it is` : "Name where it goes by its literal value in a call of its own (gh -R <owner>/<repo>, the pull request number or URL, git -C /abs/checkout, the URL itself, or a REST endpoint naming the repository in place of a GraphQL node id)";
+    const ways = (state().changed || state().remoteAdded) && what === "git commit" && env.cwd ? "Add or change the remote first, then run the commit in a call of its own, and push in another" : group && extras.some((t) => /^\d+$/.test(t.value)) ? `Pass its full URL (https://github.com/<owner>/<repo>/${group === "pr" ? "pull" : "issues"}/<n>) or -R <owner>/<repo>, so the hook can read which repository it is` : "Name where it goes by its literal value in a call of its own (gh -R <owner>/<repo>, the pull request number or URL, git -C /abs/checkout, the URL itself, or a REST endpoint naming the repository in place of a GraphQL node id)";
     return refuse5(what, target, `the hook cannot tell whether it writes to ${state().policy.place}, and its text holds ${holds}`, `${ways}, or ${lower(fix ?? "")} ${NOT_RUN}`);
   }
   if (hit)
@@ -14387,13 +14569,43 @@ async function judge3(what, target, texts, env, extras = []) {
   }
 }
 function decide(candidates) {
-  const ours = candidates.find((c) => c && state().policy.guarded(c));
-  if (ours)
-    return { label: `${ours.owner}/${ours.repo}`, where: "guarded" };
+  const ours = candidates.filter((c) => c !== undefined && state().policy.guarded(c));
+  if (ours[0])
+    return { label: `${ours[0].owner}/${ours[0].repo}`, places: candidates, where: "guarded" };
   if (candidates.length === 0 || candidates.some((c) => !c)) {
     return { label: "a repository the hook cannot resolve", where: "unknown" };
   }
-  return { label: "", where: "other" };
+  return { label: "", places: candidates, where: "other" };
+}
+function soleOrg(places = []) {
+  const known = places.flatMap((place) => place ?? []);
+  if (known.length < places.length)
+    return;
+  const guarded = known.filter((place) => state().policy.guarded(place));
+  const orgs = new Set(guarded.map((place) => place.owner.toLowerCase()));
+  if (orgs.size === 1)
+    return [...orgs][0];
+}
+var elsewhere = (path) => /%2e|(?:^|\/)\.\.?(?:[/?#]|$)/i.test(path);
+var MOVES_REPO = /^repos\/[^/]+\/[^/]+\/(?:forks|generate|transfer)(?:[/?#]|$)/;
+var REPOINTS = /^(?:add|set-url|rename)$|^(?:branch|remote|url)\./i;
+var FOREIGN = /^[a-z]+:\/\/(?!(?:[^/]*\.)?github\.com\.*[:/?#])[a-z\d.-]+(?::\d+)?(?:[/?#]|$)/i;
+var foreign = (url) => FOREIGN.test(url);
+var pathElsewhere = (url) => !foreign(url) && elsewhere(url.split(/[?#]/)[0]);
+function settled(target, url, hidden = pathElsewhere(url)) {
+  if (!hidden || target.where !== "other" || state().policy.anyWrite)
+    return target;
+  return { byText: true, label: "a place the hook cannot tell", where: "unknown" };
+}
+function reaching(target, remote, dir) {
+  const all = pushTarget(remote, dir);
+  if (target.where === "unknown")
+    return all.where === "guarded" ? { ...all, places: undefined } : target;
+  if (target.where === "guarded")
+    return { ...target, places: all.places };
+  if (all.where === "guarded" || state().changed)
+    return all;
+  return settled(target, "", !!all.unread);
 }
 var XARGS_INPUT = { quoted: false, unknown: "xargs's input", value: UNKNOWN };
 var leak = async (cmd, parsed, env) => {
@@ -14402,10 +14614,12 @@ var leak = async (cmd, parsed, env) => {
     pastDeadline();
   const appended = state().policy.anyWrite && xargs && xargs.replace === undefined;
   const args = appended && parsed.args.at(-1) !== XARGS_INPUT ? [...parsed.args, XARGS_INPUT] : parsed.args;
-  if (state().policy.anyWrite && changesState(cmd, parsed))
+  const repoints = parsed.args.some((a) => REPOINTS.test(a.value));
+  if ((state().policy.anyWrite || repoints) && changesState(cmd, parsed))
     state().changed = true;
   if (state().policy.anyWrite) {
-    state().movedBefore = state().moved;
+    const { moved, slotted } = state();
+    state().movedBefore = moved && !(slotted?.cmd === cmd && cmd.words.length < slotted.words);
     if (MOVERS.has(name) || first?.unknown)
       state().moved = true;
   }
@@ -14418,7 +14632,7 @@ var leak = async (cmd, parsed, env) => {
   }
   const pusher = state().policy.anyWrite && (head === "send-pack" || head === "subtree");
   if (name === "git" || first?.unknown && (head === "commit" || head === "push" || pusher))
-    return state().policy.git ? git2(args, cmd, env, parsed.local) : undefined;
+    return state().policy.git ? git3(args, cmd, env, parsed.local) : undefined;
   if (name === "curl")
     return curl(args, cmd, env, xargs);
   if (PRINTERS.has(name))
@@ -14432,7 +14646,10 @@ var leak = async (cmd, parsed, env) => {
     first: args[at],
     name: program(args[at].value)
   };
+  const { moved } = state();
   const verdict = await leak(cmd, inner, env);
+  if (!moved && slotWords(parsed)?.length)
+    state().slotted = { cmd, words: cmd.words.length };
   if (!verdict || args[at].value === inner.name)
     return verdict;
   const read = `It read a word whose path ends in /${inner.name} as ${inner.name} run by ${name}, a program it does not know: a folder or file passes under a path that does not end in /${inner.name}, and ${inner.name} run by ${name} is read the same when written by its own name, ${inner.name}.`;
@@ -14491,6 +14708,8 @@ async function gh(args, cmd, env, local, xargs) {
     if (takes)
       return repoWrite(key, rest, repos, env, local, xargs, takes);
   }
+  if (!state().policy.anyWrite && /^repo (?:create|fork|new)$/.test(key))
+    return orgWrite(key, rest, env, local, xargs);
   const found = GH_WRITES.get(key) ?? (state().policy.anyWrite ? ANY_GH_WRITES.get(key) : undefined);
   if (!found)
     return;
@@ -14532,9 +14751,18 @@ async function gh(args, cmd, env, local, xargs) {
     if (refused)
       return refused;
   }
-  const target = decide(named.length > 0 ? named : fallback);
-  if (key === "pr create" && target.where !== "other")
+  let target = decide(named.length > 0 ? named : fallback);
+  if (key === "pr create" && target.where !== "other") {
     texts.push(...prCreate2(rest, flags, env));
+    if (mayPush(flags))
+      target = {
+        ...target,
+        places: [
+          ...target.places ?? [undefined],
+          ...pushTarget(undefined, env.cwd).places ?? [undefined]
+        ]
+      };
+  }
   return judge3(`gh ${key}`, target, texts.map((t) => viaXargs(t, xargs)), env, positionals);
 }
 function destination(what, owner, name, fix) {
@@ -14579,6 +14807,37 @@ function repoWrite(key, rest, repos, env, local, xargs, takes) {
   const given = (named.length > 0 ? named : repos).map((w) => fromXargs(w, xargs) || marked(w.value) ? undefined : repoOf(w));
   return judge3(`gh ${key}`, decide(given.length > 0 ? given : implicit(env, local)), [], env);
 }
+function orgWrite(key, rest, env, local, xargs) {
+  const create = key !== "repo fork";
+  const { flags, positionals } = parseFlags(rest, new Set(create ? CREATE_TAKES : FORK_TAKES));
+  const flag = (name) => flags.findLast((f) => name.test(f.name));
+  const on = (f) => f !== undefined && !/^(?:0|f|false)$/i.test(f.value?.value ?? "");
+  const known = env.cwd && !state().changed && !state().remoteAdded;
+  if (on(flag(create ? /^(?:-s|--source)$/ : /^--remote$/)))
+    state().remoteAdded = true;
+  const given = create ? positionals[0] : flag(/^--org$/)?.value;
+  const parts = given?.value.split(/[?#].*|[/:]/).filter(Boolean);
+  const owner = create ? parts?.at(-2) : given?.value;
+  const named = owner === undefined || owner.includes(".") ? given : { value: owner };
+  const what = `gh ${key}`;
+  const appended = xargs && !xargs.replace;
+  const orgOpen = appended && (create || flag(/^--org$/));
+  if (named ? unreadable(named) || fromXargs(named, xargs) : orgOpen)
+    return refuse5(what, decide([]), "the hook cannot read which owner it goes to", PLAIN_OWNER);
+  if (!owner)
+    return;
+  const target = decide([{ owner, repo: "*" }]);
+  if (target.where === "guarded" && on(flag(/^--push$/)))
+    return refuse5(what, target, "it pushes a history the hook does not read", PUSH_APART);
+  const texts = flags.flatMap((f) => CREATE_TEXTS.test(f.name) && f.value ? [f.value] : []);
+  if (!create && !positionals[0] && !flag(/^--fork-name$/))
+    for (const r of implicit(env, local).concat(known ? [] : [undefined]))
+      texts.push(r ? { value: r.repo } : unknown("a repository the hook cannot read"));
+  if (appended || rest.some((a) => flagFromXargs(a, xargs)))
+    texts.push(unknown("the arguments xargs adds"));
+  texts.push(...positionals.slice(0, 1));
+  return judge3(what, target, texts.map((t) => viaXargs(t, xargs)), env);
+}
 function unplaced(what, source, env) {
   const lost = source.length === 0 && !env.cwd;
   if (!lost && source.every(Boolean))
@@ -14587,11 +14846,14 @@ function unplaced(what, source, env) {
     return refuse5(what, decide([]), "an earlier command in the call changes the git or gh state it is placed by", PLACE_FIX);
   return refuse5(what, decide([]), lost ? "the hook cannot tell which repository it writes to, since it names none and runs in a directory the hook lost (after a cd, popd or env -C it cannot follow)" : "the hook cannot tell which repository it writes to, since it names it through a value the hook cannot read", `Name the repository by its literal value (--repo <owner>/<name>, or repos/<owner>/<name>/... for gh api), or cd to a literal path, in a call of its own. ${NOT_RUN}`);
 }
+function mayPush(flags) {
+  const head = flags.findLast((f) => f.name === "-H" || f.name === "--head")?.value;
+  return !head || unreadable(head) || !head.value.trim() || /[$`*?[\]'"]/.test(head.value);
+}
 function prCreate2(rest, flags, env) {
   const values = rest.map((w) => w.value);
   const texts = [];
-  const head = flags.findLast((f) => f.name === "-H" || f.name === "--head")?.value;
-  if (!head || unreadable(head) || !head.value.trim() || /[$`*?[\]'"]/.test(head.value)) {
+  if (mayPush(flags)) {
     const read = env.cwd ? readHeld(env.cwd, pushRemote(env.cwd)) : undefined;
     texts.push(...commitTexts(env.cwd, ["HEAD", "--not", ...read?.held ?? []], "the commits it may push", ", which it may push", read?.unread), withPlace(branch(env.cwd), "the branch it opens from"));
   }
@@ -14616,7 +14878,7 @@ async function api2(args, cmd, env, local, xargs) {
   if (request.method === "DELETE" && !state().policy.anyWrite)
     return;
   const { endpoint, fields, inputs } = request;
-  const posted = (f) => endpoint.value === "graphql" || f.key.includes(UNKNOWN) || TEXT_FIELD.test(f.key);
+  const posted = ({ key, text }) => endpoint.value === "graphql" || key.includes(UNKNOWN) || TEXT_FIELD.test(key) || state().policy.unchecked && !NAMING_KEY.test(key) && !/^(?:\d+|true|false|null)$/.test(text.value);
   const texts = [...fields.filter(posted).map((f) => f.text), ...inputs];
   const extras = [endpoint, ...fields.filter((f) => !posted(f)).map((f) => f.text)];
   if (endpoint.value === "graphql") {
@@ -14667,8 +14929,18 @@ async function api2(args, cmd, env, local, xargs) {
   else if (marked(value))
     return judge3(what, decide([undefined]), texts, env, extras);
   else
-    return;
-  return unplaced(what, candidates, env) ?? judge3(what, decide(candidates), texts, env, extras);
+    return judge3(what, settled({ label: "", where: "other" }, value), texts, env, extras);
+  if (candidates.length > 0 && !state().policy.anyWrite && MOVES_REPO.test(path)) {
+    for (const { key, text } of fields)
+      if (/^(?:new_owner|organization|owner)$/.test(key) && !text.unknown && !marked(text.value))
+        candidates.push({ owner: text.value, repo: "*" });
+  }
+  const into = /\/forks\/?\?(?:[^?]*&)?organization=([\w.-]+)/.exec(path)?.[1];
+  if (into && candidates.length > 0 && !state().policy.anyWrite)
+    candidates.push({ owner: into, repo: "*" });
+  const target = settled(decide(candidates), value);
+  const reached = elsewhere(endpoint.value) ? { ...target, places: [undefined] } : target;
+  return unplaced(what, candidates, env) ?? judge3(what, reached, texts, env, extras);
 }
 async function apiDestination(what, request, path, env) {
   const { fields, inputs, method } = request;
@@ -14744,11 +15016,14 @@ async function curl(args, cmd, env, xargs) {
   const { flags, positionals } = parseFlags(args, CURL_TAKES);
   const urls = curlUrls(flags, positionals);
   const globs = state().policy.anyWrite === true && !flags.some((f) => f.name === "-g" || f.name === "--globoff");
+  const redirect = args.some((a, i) => /^--(?:connect-to|request-target|resolve)(?:=|$)/.test(a.value) || (a.value === "-H" || a.value === "--header") && /^\s*host\s*:/i.test(args[i + 1]?.value ?? "") || /^(?:-H|--header=)\s*host\s*:/i.test(a.value));
   if (state().policy.anyWrite) {
-    const redirect = args.some((a, i) => /^--(?:connect-to|request-target|resolve)(?:=|$)/.test(a.value) || (a.value === "-H" || a.value === "--header") && /^\s*host\s*:/i.test(args[i + 1]?.value ?? "") || /^(?:-H|--header=)\s*host\s*:/i.test(a.value));
     if (redirect && args.some((a) => /github/i.test(a.value)))
       return judge3("curl", { label: "a host the call redirects to", where: "unknown" }, [], env);
   }
+  const literal = flags.some((f) => f.name === "-g" || f.name === "--globoff");
+  const globbed = (url) => !literal && /[[{]/.test(url.replace(/\[[\da-f.]*:[\da-f:.]*\]/i, ""));
+  const config = flags.some((f) => f.name === "-K" || f.name === "--config");
   const targets = urls.map((u) => {
     if (u.unknown === XARGS_INPUT.unknown || state().policy.anyWrite && fromXargs(u, xargs))
       return u.unknown || curlWrites(flags) ? { label: "a URL xargs supplies from its input", where: "unknown" } : { label: "", where: "other" };
@@ -14768,7 +15043,9 @@ async function curl(args, cmd, env, xargs) {
         where: "unknown"
       };
     const repo = /api\.github\.com\/repos\/([^/\s]+)\/([^/\s?#]+)/i.exec(value);
-    return repo ? decide([{ owner: repo[1], repo: repo[2] }]) : { label: "", where: "other" };
+    const named = repo ? decide([{ owner: repo[1], repo: repo[2] }]) : { label: "", where: "other" };
+    const hidden = config || (redirect || globbed(value) && !foreign(url)) && curlWrites(flags);
+    return settled(named, url, hidden || pathElsewhere(url));
   });
   const target = targets.find((t) => t.where === "guarded") ?? targets.find((t) => t.where === "unknown");
   if (!target)
@@ -14790,7 +15067,10 @@ async function curl(args, cmd, env, xargs) {
   }
   if (xargs && !xargs.replace)
     data.push(unknown("the arguments xargs appends"));
-  return judge3("curl", target, data.map((t) => viaXargs(t, xargs)), env, urls);
+  const places = targets.flatMap((t, i) => globbed(urls[i].value) || elsewhere(urls[i].value) ? [undefined] : t.places ?? [undefined]);
+  if (redirect || config)
+    places.push(undefined);
+  return judge3("curl", { ...target, places }, data.map((t) => viaXargs(t, xargs)), env, urls);
 }
 function curlWrites(flags) {
   const method = flags.find((f) => f.name === "-X" || f.name === "--request")?.value;
@@ -14874,13 +15154,13 @@ function commitTexts(dir, range, what, after = "", unread = false) {
 function gitText(dir, args, what) {
   if (!dir)
     return unknown(`${what}, in a checkout the hook cannot resolve`);
-  const proc = Bun.spawnSync(["git", "-C", dir, ...args], {
+  const proc = git(["-C", dir, ...args], {
     env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
     stderr: "ignore"
   });
-  return proc.exitCode === 0 ? { value: proc.stdout.toString() } : unknown(what);
+  return proc.exitCode === 0 ? { value: proc.stdout } : unknown(what);
 }
-async function git2(args, cmd, env, local = new Map, depth = 0) {
+async function git3(args, cmd, env, local = new Map, depth = 0) {
   let dir = env.cwd;
   let k = 0;
   let carried = [...local.keys(), ...env.vars.keys()].some((name) => name.startsWith("GIT_"));
@@ -14930,7 +15210,7 @@ async function git2(args, cmd, env, local = new Map, depth = 0) {
     const head = words?.[0]?.value;
     if (!words || !head || aliases.has(head.toLowerCase()) || depth > 8)
       return refuse5("git", decide([]), `its alias ${sub}, set with -c or --config-env, runs a command, holds a value the hook cannot read, or names another alias`, `Write the git command out in full in place of the alias, then run it again. ${NOT_RUN}`);
-    return git2([...args.slice(0, k), ...words, ...rest], cmd, env, local, depth + 1);
+    return git3([...args.slice(0, k), ...words, ...rest], cmd, env, local, depth + 1);
   }
   if (state().policy.anyWrite) {
     const cannot = (detail) => refuse5("git", decide([]), detail, PLACE_FIX);
@@ -14950,7 +15230,7 @@ async function git2(args, cmd, env, local = new Map, depth = 0) {
         const words = splitCmdline(alias.value);
         if (!words)
           return cannot(`its alias ${sub} has an unclosed quote or a trailing backslash`);
-        return git2([...args.slice(0, k), ...words, ...rest], cmd, env, local, depth + 1);
+        return git3([...args.slice(0, k), ...words, ...rest], cmd, env, local, depth + 1);
       }
     }
     const subtree = sub === "subtree" && rest[0]?.value === "push";
@@ -14965,8 +15245,11 @@ async function git2(args, cmd, env, local = new Map, depth = 0) {
   const checkout = dir ? remotes(dir) : [];
   if (sub === "push")
     return push(rest, here, checkout);
-  if (dir && checkout.length === 0)
-    return;
+  if (dir && checkout.length === 0 && !state().changed && !state().remoteAdded) {
+    const all = state().policy.anyWrite ? undefined : pushTarget(undefined, dir);
+    if (all?.where !== "guarded" && !all?.unread)
+      return;
+  }
   if (state().policy.anyWrite) {
     const target = decide(dir ? checkout : [undefined]);
     if (target.where !== "guarded")
@@ -14989,10 +15272,11 @@ async function git2(args, cmd, env, local = new Map, depth = 0) {
     } else
       extras.push(value);
   }
-  return judge3("git commit", decide(dir ? checkout : [undefined]), texts, env, extras);
+  const target = reaching(decide(dir ? checkout : [undefined]), undefined, dir);
+  return judge3("git commit", target, texts, env, extras);
 }
 function builtin2(sub) {
-  builtins2 ??= new Set(Bun.spawnSync(["git", "--list-cmds=builtins"], { stderr: "ignore" }).stdout.toString().split(`
+  builtins2 ??= new Set(git(["--list-cmds=builtins"], { stderr: "ignore" }).stdout.split(`
 `).filter(Boolean));
   return builtins2.has(sub);
 }
@@ -15028,10 +15312,9 @@ function splitCmdline(body) {
     words.push({ quoted: false, value: word });
   return words;
 }
+var onDisk = (url) => /^file:/i.test(url) || !/^(?:[a-z][a-z\d+.-]*:\/\/|[^/:]+:)/i.test(url);
 function placeUrl(url) {
-  if (url.includes("::") || /^file:/i.test(url))
-    return;
-  if (/^[a-z][a-z\d+.-]*:\/\//i.test(url) || /^[^/:]+:/.test(url))
+  if (!url.includes("::") && !onDisk(url))
     return remoteRepo(url);
 }
 function pushTarget(remote, dir) {
@@ -15042,14 +15325,21 @@ function pushTarget(remote, dir) {
     return text.unknown ? undefined : text.value.split(`
 `).filter(Boolean);
   };
-  const urls = (name) => lines(["remote", "get-url", "--push", "--all", name])?.map(placeUrl);
+  let unread = false;
+  const place = (url) => {
+    const repo = placeUrl(url);
+    unread ||= !repo && !onDisk(url);
+    return repo;
+  };
+  const urls = (name) => lines(["remote", "get-url", "--push", "--all", name])?.map(place);
   const rules = () => lines(["config", "--get-regexp", "^url\\..*\\.(push)?insteadof$"]) ?? [];
   const literal = (url) => {
     const rewritten = rules().some((line) => {
       const prefix = line.slice(line.indexOf(" ") + 1);
       return line.includes(" ") && prefix !== "" && url.startsWith(prefix);
     });
-    return rewritten ? undefined : placeUrl(url);
+    unread ||= rewritten;
+    return rewritten ? undefined : place(url);
   };
   if (!remote) {
     const names = lines(["remote"]);
@@ -15058,12 +15348,13 @@ function pushTarget(remote, dir) {
     const current = name ? `|branch\\.${name}\\.(pushremote|remote)` : "";
     const keys = lines(["config", "--get-regexp", `^(remote\\.pushdefault${current})$`]);
     const picked = (keys ?? []).map((line) => line.slice(line.indexOf(" ") + 1)).filter((value) => value !== "" && value !== "." && !names?.includes(value));
-    return decide([
+    const all = decide([
       ...names ? names.flatMap((name) => urls(name) ?? [undefined]) : [undefined],
       ...picked.map(literal)
     ]);
+    return { ...all, unread };
   }
-  return decide(urls(remote.value) ?? [literal(remote.value)]);
+  return { ...decide(urls(remote.value) ?? [literal(remote.value)]), unread };
 }
 var BRANCH_PUSH_FLAGS = new Set([
   "--dry-run",
@@ -15174,6 +15465,10 @@ async function push(rest, env, checkout, takes = PUSH_TAKES2, plain = false) {
     const url = gitText(env.cwd, ["remote", "get-url", remote.value], `the URL of remote ${remote.value}`);
     target = decide([url.unknown ? undefined : remoteRepo(url.value)]);
   }
+  const repo = flags.findLast((f) => f.name === "--repo")?.value;
+  if (target.where === "other" && !remote && repo)
+    pushTo = repo.value;
+  target = reaching(target, remote ?? repo, env.cwd);
   if (target.where === "other")
     return;
   const texts = flags.flatMap((f) => f.value && (f.name === "-o" || f.name === "--push-option") ? [withPlace(f.value, "a push option")] : []);
@@ -15250,6 +15545,7 @@ function gatedCurl(urls) {
   const paths = gates.flatMap((g) => "path" in g ? [`${g.org}'s ${g.path}`] : []);
   return `no-playground-leak hook refused curl to Slack's API: an org gates its Slack sends (slack.gatedSends), so a Slack write goes through ${paths.join(" or ")}, and curl passes only a read method on /api/. Send it through that path.`;
 }
+var NAMING_KEY = /^(?:id|method|merge_method|organization|owner|repo|state)$|(?:_id|Id|_number|Number)$/;
 function strings(node) {
   if (typeof node === "string")
     return [node];
@@ -15283,7 +15579,9 @@ function mcp(tool, input) {
     return destination(what, typeof owner === "string" ? owner : undefined, typeof named === "string" ? named : undefined, "");
   }
   if (surface === "GitHub") {
-    const owner = input.owner ?? input.organization;
+    const into = name === "fork_repository" && typeof input.owner === "string" && input.organization;
+    const ours = typeof into === "string" && state().policy.guarded({ owner: into, repo: "*" });
+    const owner = ours && !state().policy.anyWrite ? into : input.owner ?? input.organization;
     if (owner === undefined)
       return;
     if (typeof owner !== "string") {
@@ -15292,11 +15590,15 @@ function mcp(tool, input) {
     const repo = { owner, repo: typeof input.repo === "string" ? input.repo : "*" };
     if (!state().policy.guarded(repo))
       return;
-    target = { label: `${repo.owner}/${repo.repo}`, where: "guarded" };
+    const source = ours ? [{ owner: String(input.owner), repo: repo.repo }] : [];
+    target = { label: `${repo.owner}/${repo.repo}`, places: [repo, ...source], where: "guarded" };
     if (state().policy.anyWrite)
       return CONVERSATION_TOOL.test(name) ? undefined : refuseAny(what, target, "");
   }
-  const hit = strings(input).map(state().policy.find).find(Boolean);
+  const org = soleOrg(target.places);
+  const { find, unchecked } = state().policy;
+  const worded = Object.entries(input).some(([k, v]) => !NAMING_KEY.test(k) && strings(v).length > 0);
+  const hit = (worded ? unchecked : undefined) ?? strings(input).map((text) => find(text, org)).find(Boolean);
   if (hit)
     return refuse5(what, target, `its text holds ${hit.detail}`, hit.fix);
 }
@@ -15304,14 +15606,40 @@ function candidate2(command) {
   const maybe = state().policy.anyWrite ? MAYBE_ANY : MAYBE;
   return command.includes("$'") || maybe.test(command.replace(/[\\'"]/g, ""));
 }
-async function factoryTerms(environment = process.env, checkout = CHECKOUT2, lists = join11(coreDir(), "lists")) {
-  const loaded = await guardList("no-playground-leak", "playground-terms", isTerms, EMPTY_TERMS, environment, join11(lists, "playground-terms.json"));
+async function factoryTerms(environment = process.env, checkout = CHECKOUT2, lists = join12(coreDir(), "lists")) {
+  const loaded = await guardList("no-playground-leak", "playground-terms", isTerms, EMPTY_TERMS, environment, join12(lists, "playground-terms.json"));
   if (loaded.refusal !== undefined)
     return { refusal: loaded.refusal };
   terms = loaded.list;
-  return { pattern: pattern(environment, checkout) };
+  const data = dataDirOf(environment);
+  const skills = ownSkillNames(checkout, data, terms.everyday);
+  if (!skills) {
+    const unnamed = `Tell Ops that no skill name can be read: core's skill folders in ${checkout} hold no skill, or a skill folder in ${checkout} or ${data}/extensions cannot be opened. Ops restores it, or fixes the folders in packages/scripts/src/playground/orgs.ts.`;
+    return {
+      refusal: `no-playground-leak hook: no text can be checked for a skill's name. ${unnamed}`,
+      unnamed
+    };
+  }
+  const all = [...skills.core, ...[...skills.extensions.values()].flat()];
+  return { pattern: pattern(environment, all), skills };
 }
-async function check6(raw, environment = process.env, checkout = CHECKOUT2, lists = join11(coreDir(), "lists")) {
+var unnamedPolicy = (orgs, terms, fix) => ({
+  ...leakPolicy(orgs, () => terms),
+  unchecked: { detail: "words that cannot be checked for a skill's name", fix }
+});
+function termsFor(environment, skills, links, orgs) {
+  const built = new Map;
+  return (owner) => {
+    const reach = owner ? [owner] : orgs;
+    const own = (linked = []) => reach.length > 0 && reach.every((org) => linked.includes(org.toLowerCase()));
+    const names = [...skills.extensions].filter(([scope]) => !own(links[scope]));
+    const key = names.map(([scope]) => scope).join();
+    const found = built.get(key) ?? pattern(environment, [...skills.core, ...names.flatMap(([, list]) => list)]);
+    built.set(key, found);
+    return found;
+  };
+}
+async function check6(raw, environment = process.env, checkout = CHECKOUT2, lists = join12(coreDir(), "lists")) {
   return unrefusable(raw) ? undefined : await fullCheck(raw, environment, checkout, lists);
 }
 function unrefusable(raw) {
@@ -15324,11 +15652,11 @@ function unrefusable(raw) {
   const command = payload?.tool_name === "Bash" ? payload.tool_input?.command : undefined;
   return typeof command === "string" && !command.includes("$'") && !MAYBE_ANY.test(command.replace(/[\\'"]/g, "")) && !WRITE_CALL.test(command);
 }
-async function fullCheck(raw, environment = process.env, checkout = CHECKOUT2, lists = join11(coreDir(), "lists")) {
+async function fullCheck(raw, environment = process.env, checkout = CHECKOUT2, lists = join12(coreDir(), "lists")) {
   const loadedTerms = await factoryTerms(environment, checkout, lists);
-  if (loadedTerms.refusal !== undefined)
+  if (loadedTerms.refusal !== undefined && !loadedTerms.unnamed)
     return refusedList(raw, loadedTerms.refusal);
-  const loadedCleared = await guardList("no-playground-leak", "slack-cleared", isCleared, {}, environment, join11(lists, "slack-cleared.json"));
+  const loadedCleared = await guardList("no-playground-leak", "slack-cleared", isCleared, {}, environment, join12(lists, "slack-cleared.json"));
   if (loadedCleared.refusal !== undefined)
     return refusedList(raw, loadedCleared.refusal);
   const read = await readPolicy(dataDir(environment));
@@ -15336,7 +15664,9 @@ async function fullCheck(raw, environment = process.env, checkout = CHECKOUT2, l
     return refusedList(raw, `no-playground-leak hook refused this call: ${read.refusal}, then run the call again.`);
   const orgs = guardedOrgs(read.settings.values);
   const gates = orgs.flatMap((org) => gateOf(org, readPolicySync(dataDir(environment), org).settings?.values ?? {}));
-  return inspectAs({ ...leakPolicy(new Set(orgs), loadedTerms.pattern), gates }, raw, environment, loadedCleared.list);
+  const links = extLinksSchema.safeParse(read.settings.values["ext.links"]).data ?? {};
+  const policy = loadedTerms.skills ? leakPolicy(new Set(orgs), termsFor(environment, loadedTerms.skills, links, orgs)) : unnamedPolicy(new Set(orgs), pattern(environment, []), loadedTerms.unnamed);
+  return inspectAs({ ...policy, gates }, raw, environment, loadedCleared.list);
 }
 function gateOf(org, values) {
   const value = values["slack.gatedSends"];
@@ -15359,7 +15689,7 @@ async function inspectAs(given, raw, environment, cleared = {}) {
     } catch (error) {
       const subject = subjectOf(raw);
       const writes = WRITE_CALL.test(subject) || given.anyWrite && candidate2(subject);
-      if (!writes || !given.anyWrite && !given.find(subject))
+      if (!writes || !given.anyWrite && !(given.unchecked ?? given.find(subject)))
         return;
       if (given.anyWrite)
         return `${given.guard} hook refused this call: it could not read it (${error}), so it cannot tell whether it is ${given.what}. Split it into plain commands and run them again.`;
@@ -15385,7 +15715,7 @@ async function inspect4(raw, environment) {
     payload = undefined;
   }
   if (typeof payload !== "object" || payload === null) {
-    return WRITE_CALL.test(raw) && state().policy.find(raw) ? `${state().policy.guard} hook could not parse its input, which may carry ${state().policy.what} to ${state().policy.place}, so it refuses the call.` : undefined;
+    return WRITE_CALL.test(raw) && (state().policy.unchecked ?? state().policy.find(raw)) ? `${state().policy.guard} hook could not parse its input, which may carry ${state().policy.what} to ${state().policy.place}, so it refuses the call.` : undefined;
   }
   const { cwd, tool_input: toolInput, tool_name: tool } = payload;
   state().startCwd = typeof cwd === "string" ? cwd : undefined;
@@ -15417,13 +15747,13 @@ var REPO = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/;
 var decoded2 = (text) => text.replace(/%([0-9a-f]{2})/gi, (_, hex) => String.fromCharCode(Number.parseInt(hex, 16)));
 var origins2 = new Map;
 function originUrl(config) {
-  const mtime = existsSync6(config) ? statSync4(config).mtimeMs : -1;
+  const mtime = existsSync6(config) ? statSync5(config).mtimeMs : -1;
   const known = origins2.get(config);
   if (known?.mtime === mtime)
     return known.url;
-  const url = Bun.spawnSync(["git", "config", "--file", config, "--get", "remote.origin.url"], {
+  const url = git(["config", "--file", config, "--get", "remote.origin.url"], {
     stderr: "ignore"
-  }).stdout.toString();
+  }).stdout;
   origins2.set(config, { mtime, url });
   return url;
 }
@@ -15438,7 +15768,7 @@ function guardedRepos(data, values, environment) {
   const repos = new Set(named.values());
   const scopes = scopesIn(data);
   for (const scope of scopes) {
-    const repo = remoteRepo(originUrl(join12(extensionsDir(data), scope, ".git", "config")));
+    const repo = remoteRepo(originUrl(join13(extensionsDir(data), scope, ".git", "config")));
     if (repo)
       repos.add(`${repo.owner}/${repo.repo}`.toLowerCase());
   }
@@ -15502,10 +15832,10 @@ async function check7(raw, environment = process.env, budget = 8000) {
 if (false) {}
 
 // scripts/hooks/no-extensions-write.ts
-import { dirname as dirname5, isAbsolute as isAbsolute6, join as join14, resolve as resolve7, sep as sep2 } from "path";
+import { dirname as dirname6, isAbsolute as isAbsolute6, join as join15, resolve as resolve8, sep as sep2 } from "path";
 
 // scripts/hooks/codex.ts
-import { isAbsolute as isAbsolute4, resolve as resolve5 } from "path";
+import { isAbsolute as isAbsolute4, resolve as resolve6 } from "path";
 var HEADERS2 = ["*** Add File: ", "*** Delete File: ", "*** Update File: ", "*** Move to: "];
 var SHELL_PATCH = /(?:^|[\n;&|(`]|\$\()\s*(?:[A-Za-z_]\w*=\S*\s+)*(?:\S*\/)?(?:apply_patch|applypatch)(?=$|[\s;&|)<>'"`])/;
 var patchPaths = (text) => text.split(`
@@ -15518,7 +15848,7 @@ var writeOf2 = (input, path, patch) => {
   const cwd = typeof input.cwd === "string" ? input.cwd : "/";
   return JSON.stringify({
     ...input,
-    tool_input: { content: patch, file_path: isAbsolute4(path) ? path : resolve5(cwd, path) },
+    tool_input: { content: patch, file_path: isAbsolute4(path) ? path : resolve6(cwd, path) },
     tool_name: "Write"
   });
 };
@@ -15554,12 +15884,12 @@ async function eachInput(raw, guard, judge) {
 }
 
 // scripts/hooks/no-main-checkout.ts
-import { existsSync as existsSync7, readdirSync as readdirSync4, readFileSync as readFileSync6, realpathSync as realpathSync3 } from "fs";
-import { basename as basename5, dirname as dirname4, isAbsolute as isAbsolute5, join as join13, normalize, resolve as resolve6, sep } from "path";
+import { existsSync as existsSync7, readdirSync as readdirSync4, readFileSync as readFileSync7, realpathSync as realpathSync3 } from "fs";
+import { basename as basename5, dirname as dirname5, isAbsolute as isAbsolute5, join as join14, normalize, resolve as resolve7, sep } from "path";
 function mainCheckout2(dir) {
   try {
-    const gitdir = /^gitdir: (.+)$/m.exec(readFileSync6(join13(dir, ".git"), "utf8"))?.[1];
-    const main = gitdir && /^(.+)\/\.git\/worktrees\/[^/]+$/.exec(resolve6(dir, gitdir.trim()))?.[1];
+    const gitdir = /^gitdir: (.+)$/m.exec(readFileSync7(join14(dir, ".git"), "utf8"))?.[1];
+    const main = gitdir && /^(.+)\/\.git\/worktrees\/[^/]+$/.exec(resolve7(dir, gitdir.trim()))?.[1];
     if (main)
       return main;
   } catch {}
@@ -15571,7 +15901,7 @@ function liveCheckout(main, environment) {
     values: {}
   };
   const head = `ref: refs/heads/${liveSettings.get(settings, "live.branch")}`;
-  const worktrees = join13(main, ".git", "worktrees");
+  const worktrees = join14(main, ".git", "worktrees");
   let names;
   try {
     names = readdirSync4(worktrees);
@@ -15580,17 +15910,17 @@ function liveCheckout(main, environment) {
   }
   for (const name of names) {
     try {
-      if (readFileSync6(join13(worktrees, name, "HEAD"), "utf8").trim() !== head)
+      if (readFileSync7(join14(worktrees, name, "HEAD"), "utf8").trim() !== head)
         continue;
-      return dirname4(resolve6(join13(worktrees, name), readFileSync6(join13(worktrees, name, "gitdir"), "utf8").trim()));
+      return dirname5(resolve7(join14(worktrees, name), readFileSync7(join14(worktrees, name, "gitdir"), "utf8").trim()));
     } catch {}
   }
 }
 function inWorktree(path, worktrees) {
   if (!path.startsWith(worktrees))
     return false;
-  const tree = join13(worktrees, path.slice(worktrees.length).split(sep)[0]);
-  return existsSync7(join13(tree, ".git")) || !isFolder(tree);
+  const tree = join14(worktrees, path.slice(worktrees.length).split(sep)[0]);
+  return existsSync7(join14(tree, ".git")) || !isFolder(tree);
 }
 function real(path) {
   const found = resolved(path);
@@ -15606,7 +15936,7 @@ function real(path) {
     else
       low = mid;
   }
-  return join13(resolved(sep + parts.slice(0, low).join(sep)) ?? sep, ...parts.slice(low));
+  return join14(resolved(sep + parts.slice(0, low).join(sep)) ?? sep, ...parts.slice(low));
 }
 var resolved = (path) => {
   try {
@@ -15617,11 +15947,11 @@ var resolved = (path) => {
 };
 function nearest(path) {
   const rest = [];
-  for (let dir = path;; dir = dirname4(dir)) {
+  for (let dir = path;; dir = dirname5(dir)) {
     const found = resolved(dir);
     if (found !== undefined)
-      return join13(found, ...rest.reverse());
-    if (dir === dirname4(dir))
+      return join14(found, ...rest.reverse());
+    if (dir === dirname5(dir))
       return path;
     rest.push(basename5(dir));
   }
@@ -15716,7 +16046,7 @@ function bunCall(args, env) {
 var landing = (word, env, from) => {
   if (!word || pathOf(word, { ...env, cwd: from }) === undefined)
     return;
-  return kernelPath(word, from, real(resolve6(from ?? "", word.value)));
+  return kernelPath(word, from, real(resolve7(from ?? "", word.value)));
 };
 function gitCall(args, env, local) {
   let cwd = env.cwd;
@@ -15743,7 +16073,7 @@ function gitCall(args, env, local) {
   }
   const checkout = (dir) => {
     const repo = dir?.replace(/\/+$/, "");
-    return repo?.endsWith(`${sep}.git`) ? dirname4(repo) : undefined;
+    return repo?.endsWith(`${sep}.git`) ? dirname5(repo) : undefined;
   };
   const also = [];
   for (const key of ["GIT_DIR", "GIT_WORK_TREE"]) {
@@ -15802,16 +16132,16 @@ async function liveWriter(raw, environment) {
 function keepReset(sub, rest, cwd) {
   if (sub !== "reset" || rest.join(" ") !== "--keep origin/main" || !cwd)
     return false;
-  const git = (...args) => {
-    const read = Bun.spawnSync(["git", "-C", cwd, ...args], { stderr: "ignore", stdout: "pipe" });
-    return read.exitCode === 0 ? read.stdout.toString() : undefined;
+  const git2 = (...args) => {
+    const read = git(["-C", cwd, ...args], { stderr: "ignore" });
+    return read.exitCode === 0 ? read.stdout : undefined;
   };
-  if (git("symbolic-ref", "-q", "HEAD")?.trim() !== "refs/heads/main")
+  if (git2("symbolic-ref", "-q", "HEAD")?.trim() !== "refs/heads/main")
     return false;
-  if (git("status", "--porcelain") !== "")
+  if (git2("status", "--porcelain") !== "")
     return false;
-  const dropped = git("rev-list", "origin/main..main");
-  return dropped !== undefined && dropped === git("rev-list", "origin/main..main", "--not", "--remotes");
+  const dropped = git2("rev-list", "origin/main..main");
+  return dropped !== undefined && dropped === git2("rev-list", "origin/main..main", "--not", "--remotes");
 }
 function gitMoves(sub, rest) {
   if (GIT_MOVES.has(sub))
@@ -16145,14 +16475,14 @@ async function inspect5(raw, environment, main) {
   const input = toolInput ?? {};
   const directory = typeof cwd === "string" ? cwd : undefined;
   const checkout = real(main);
-  const worktrees = join13(checkout, ".claude", "worktrees") + sep;
+  const worktrees = join14(checkout, ".claude", "worktrees") + sep;
   const inMain = (raw) => {
-    const path = raw === undefined ? undefined : real(resolve6(directory ?? "", raw));
+    const path = raw === undefined ? undefined : real(resolve7(directory ?? "", raw));
     return path !== undefined && (path === checkout || path.startsWith(checkout + sep)) && !inWorktree(path, worktrees);
   };
   let live;
   const inLive = (raw) => {
-    const path = raw === undefined ? undefined : real(resolve6(directory ?? "", raw));
+    const path = raw === undefined ? undefined : real(resolve7(directory ?? "", raw));
     return live !== undefined && path !== undefined && (path === live || path.startsWith(live + sep));
   };
   let writer;
@@ -16255,7 +16585,7 @@ async function inspect5(raw, environment, main) {
   };
   return run2(lexed, env, visit, true);
 }
-async function check8(raw, environment = process.env, main = mainCheckout2(resolve6(__CHECKOUT + "/scripts/hooks", "..", ".."))) {
+async function check8(raw, environment = process.env, main = mainCheckout2(resolve7(__CHECKOUT + "/scripts/hooks", "..", ".."))) {
   try {
     return await eachInput(raw, "no-main-checkout", (one) => inspect5(one, environment, main));
   } catch {
@@ -16290,7 +16620,7 @@ var ROUTES = [
   [UNREAD_WORD, UNREAD_WORD_ROUTE]
 ];
 var refuse7 = (what) => `no-extensions-write hook refuses ${what}: ${ROUTES.find(([ending]) => what.endsWith(ending))?.[1] ?? ROUTE2}`;
-var TOO_LONG = "a command too long or nested too deep to read inside the hook's time: split it into shorter calls";
+var TOO_LONG2 = "a command too long or nested too deep to read inside the hook's time: split it into shorter calls";
 var NO_WORKER = "no-extensions-write hook refuses this call: its check's Worker did not start or failed, so the hook has no verdict for it. Rebuild the bundles (bun run hooks:bundle) or tell your lead.";
 var READERS3 = new Set([
   "[",
@@ -16346,7 +16676,7 @@ var HOOK_REMOVERS = new Set([
 ]);
 var RUNS = /^(?:EDITOR|GIT_[A-Z0-9_]+|HOME|LESSOPEN|PAGER|VISUAL|XDG_CONFIG_HOME)$/;
 var TEXT_RUNS = new RegExp(`${RUNS.source}|^(?:AGENT_BROWSER_[A-Z0-9_]+|BROWSER|GH_[A-Z0-9_]+)$`);
-var CLI = join14("packages", "scripts", "src", "playground", "cli.ts");
+var CLI = join15("packages", "scripts", "src", "playground", "cli.ts");
 var varsRun = new WeakMap;
 var GH_READS = new Set([
   "api",
@@ -16492,10 +16822,11 @@ async function guarded(raw, environment = process.env, wait = 12000, url = new U
           done(event.data.reason);
         };
         worker.onerror = () => done(NO_WORKER);
-        worker.postMessage({ environment, raw });
+        const { starts, until } = gitCount() ?? {};
+        worker.postMessage({ environment, raw, starts, until });
       }),
       new Promise((done) => {
-        timer = setTimeout(() => done(refuse7(TOO_LONG)), wait);
+        timer = setTimeout(() => done(refuse7(TOO_LONG2)), wait);
       })
     ]);
   } finally {
@@ -16676,13 +17007,13 @@ if (false) {}
 import {
   existsSync as existsSync8,
   readdirSync as readdirSync5,
-  readFileSync as readFileSync7,
-  readlinkSync,
+  readFileSync as readFileSync8,
+  readlinkSync as readlinkSync2,
   realpathSync as realpathSync4,
-  statSync as statSync5
+  statSync as statSync6
 } from "fs";
 import { loadavg } from "os";
-import { basename as basename7, dirname as dirname6, isAbsolute as isAbsolute7, join as join16, relative as relative2, resolve as resolve8 } from "path";
+import { basename as basename7, dirname as dirname7, isAbsolute as isAbsolute7, join as join17, relative as relative3, resolve as resolve9 } from "path";
 
 // packages/scripts/src/local-model/state.ts
 var PORTS = [8000, 8001];
@@ -16690,7 +17021,7 @@ var TUNNEL_OFFSET = 1e4;
 var TUNNEL_PORTS = PORTS.map((port) => port + TUNNEL_OFFSET);
 
 // scripts/hooks/no-headless-login.ts
-import { basename as basename6, join as join15 } from "path";
+import { basename as basename6, join as join16 } from "path";
 var TOKEN = "CLAUDE_CODE_OAUTH_TOKEN";
 var ROLE = "PLAYGROUND_ROLE";
 var KEYCHAIN_SERVICE = "playground-claude-oauth";
@@ -16706,7 +17037,7 @@ async function recordOf(id, environment) {
     const name = await registryName(id, environment);
     if (!name)
       return;
-    const record = await Bun.file(join15(dataDir(environment), "resume", `${name}.sh`)).text();
+    const record = await Bun.file(join16(dataDir(environment), "resume", `${name}.sh`)).text();
     const account = /^# account: (\S+)/m.exec(record)?.[1] ?? /--account (\S+)/.exec(record)?.[1];
     return { account };
   } catch {
@@ -16719,7 +17050,7 @@ async function onStoredLogin(id, environment) {
     return !!record;
   try {
     const folder = environment.CLAUDE_CONFIG_DIR || environment.HOME || "";
-    const { oauthAccount } = await Bun.file(join15(folder, ".claude.json")).json();
+    const { oauthAccount } = await Bun.file(join16(folder, ".claude.json")).json();
     return oauthAccount.emailAddress.toLowerCase() === record.account.toLowerCase();
   } catch {
     return false;
@@ -16874,7 +17205,7 @@ async function onGlm(raw, environment = process.env) {
     const name = await registryName(id, environment);
     if (!name || name.includes("/"))
       return false;
-    const pin = join16(dataDir(environment), "backends", name);
+    const pin = join17(dataDir(environment), "backends", name);
     const backend = readPin(await Bun.file(pin).text())?.backend;
     return backend === "glm" || backend === "local";
   } catch {
@@ -16914,28 +17245,28 @@ function installOrClone(name, args) {
 }
 function names3(dir, args, separator = `
 `) {
-  const proc = Bun.spawnSync(["git", "-C", dir, ...args], {
+  const proc = git(["-C", dir, ...args], {
     env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
     stderr: "ignore"
   });
   if (proc.exitCode !== 0)
     return null;
-  return proc.stdout.toString().split(separator).filter((line) => line !== "");
+  return proc.stdout.split(separator).filter((line) => line !== "");
 }
-var pathsOf = (dir, [sub, ...rest]) => names3(dir, [sub, "-z", ...rest], "\x00");
+var pathsOf2 = (dir, [sub, ...rest]) => names3(dir, [sub, "-z", ...rest], "\x00");
 var plain = (w) => !unreadable(w);
 function changedBy(dir, ours, theirs) {
   const base = names3(dir, ["merge-base", ours, theirs])?.[0];
-  return base ? pathsOf(dir, ["diff", "--name-only", "--no-renames", base, theirs]) : null;
+  return base ? pathsOf2(dir, ["diff", "--name-only", "--no-renames", base, theirs]) : null;
 }
 function mergedTree(dir, ours, theirs) {
-  const proc = Bun.spawnSync(["git", "-C", dir, "merge-tree", "--write-tree", ours, theirs], {
+  const proc = git(["-C", dir, "merge-tree", "--write-tree", ours, theirs], {
     env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
     stderr: "ignore"
   });
   if (proc.exitCode !== 0 && proc.exitCode !== 1)
     return null;
-  return proc.stdout.toString().split(`
+  return proc.stdout.split(`
 `)[0] || null;
 }
 function beyondMerge(files, ours, theirs, read, dir) {
@@ -16952,7 +17283,7 @@ async function mergeHeads(dir) {
   const path = names3(dir, ["rev-parse", "--git-path", "MERGE_HEAD"])?.[0];
   if (!path)
     return null;
-  const file = Bun.file(resolve8(dir, path));
+  const file = Bun.file(resolve9(dir, path));
   if (!await file.exists())
     return [];
   return (await file.text()).split(`
@@ -16973,7 +17304,7 @@ async function commit(rest, dir, chained, forced) {
   const all = flags.some((f) => f.name === "-a" || f.name === "--all");
   const paths = positionals.map((w) => w.value);
   const worktree = all || paths.length > 0 || chained;
-  const untracked = chained ? pathsOf(dir, [
+  const untracked = chained ? pathsOf2(dir, [
     "ls-files",
     "--others",
     "--exclude-standard",
@@ -16981,7 +17312,7 @@ async function commit(rest, dir, chained, forced) {
     "--",
     ...paths.length > 0 ? paths : [":(top)"]
   ]) : [];
-  const ignored = chained && forced.length > 0 ? pathsOf(dir, [
+  const ignored = chained && forced.length > 0 ? pathsOf2(dir, [
     "ls-files",
     "--others",
     "--ignored",
@@ -16994,8 +17325,8 @@ async function commit(rest, dir, chained, forced) {
     return unread2("git commit", "the files it commits");
   untracked.push(...ignored);
   const against = (base) => [
-    pathsOf(dir, ["diff", "--cached", "--name-only", "--no-renames", base]),
-    ...worktree ? [pathsOf(dir, ["diff", base, "--name-only", "--no-renames", "--", ...paths])] : [],
+    pathsOf2(dir, ["diff", "--cached", "--name-only", "--no-renames", base]),
+    ...worktree ? [pathsOf2(dir, ["diff", base, "--name-only", "--no-renames", "--", ...paths])] : [],
     untracked
   ];
   const born = names3(dir, ["rev-parse", "-q", "--verify", "HEAD"]) !== null;
@@ -17036,7 +17367,7 @@ function rebased(dir, named, source, dest, held) {
   const old = names3(dir, ["rev-parse", "-q", "--verify", `refs/remotes/${remote}/${branch}`])?.[0];
   if (!old)
     return;
-  const ancestor = Bun.spawnSync(["git", "-C", dir, "merge-base", "--is-ancestor", old, source], {
+  const ancestor = git(["-C", dir, "merge-base", "--is-ancestor", old, source], {
     env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
     stderr: "ignore"
   });
@@ -17083,7 +17414,7 @@ function push2(rest, dir, branchReads) {
     return;
   const name = remote && !/[:/]/.test(remote.value) ? remote.value : undefined;
   const { held, unread: remoteUnread } = readHeld(dir, remote?.value ?? pushRemote(dir));
-  const listed = pathsOf(dir, [
+  const listed = pathsOf2(dir, [
     "log",
     "--name-only",
     "--no-renames",
@@ -17101,7 +17432,7 @@ function push2(rest, dir, branchReads) {
     const [first, ...others] = names3(dir, ["rev-parse", `${merge}^@`]) ?? [];
     if (!first)
       return unread2("git push", "the parents of a merge it pushes");
-    const own = pathsOf(dir, [
+    const own = pathsOf2(dir, [
       "show",
       "--name-only",
       "--no-renames",
@@ -17114,7 +17445,7 @@ function push2(rest, dir, branchReads) {
     const made = new Set(own);
     for (const other of others) {
       const changed = changedBy(dir, first, other);
-      const differs = pathsOf(dir, ["diff", "--name-only", "--no-renames", other, merge]);
+      const differs = pathsOf2(dir, ["diff", "--name-only", "--no-renames", other, merge]);
       if (changed === null || differs === null)
         return unread2("git push", "the files of the commits it pushes");
       for (const file of changed)
@@ -17122,13 +17453,13 @@ function push2(rest, dir, branchReads) {
           made.add(file);
     }
     if (others.length === 1)
-      beyondMerge(made, first, others[0], (tree) => [pathsOf(dir, ["diff", "--name-only", "--no-renames", tree, merge])], dir);
+      beyondMerge(made, first, others[0], (tree) => [pathsOf2(dir, ["diff", "--name-only", "--no-renames", tree, merge])], dir);
     for (const file of made)
       files.add(file);
   }
   const bases = sources.length === 1 && dests.length === 1 && (!remote || name) ? rebased(dir, name, sources[0], dests[0], held) : undefined;
   if (bases)
-    beyondMerge(files, bases[0], bases[1], (tree) => [pathsOf(dir, ["diff", "--name-only", "--no-renames", tree, sources[0]])], dir);
+    beyondMerge(files, bases[0], bases[1], (tree) => [pathsOf2(dir, ["diff", "--name-only", "--no-renames", tree, sources[0]])], dir);
   const heavyFiles = [...files].filter(heavy).sort();
   if (heavyFiles.length === 0)
     return;
@@ -17141,7 +17472,7 @@ function forcedPaths(rest, dir) {
   const named = !dir || flags.some((f) => f.name === "--pathspec-from-file") ? [] : positionals;
   if (named.length === 0 || named.some((w) => !plain(w) || w.value.startsWith(":")))
     return [":(top)"];
-  return named.map((w) => resolve8(dir, w.value));
+  return named.map((w) => resolve9(dir, w.value));
 }
 var guardedOf = async (environment) => {
   try {
@@ -17207,14 +17538,14 @@ var RUNNER_DIR = /^(?:--cwd|--dir|--prefix|-C)(?:=|$)/;
 var scriptDir = (path) => path === undefined ? undefined : ORG_SCRIPT_DIRS.find(([at]) => at.test(path))?.[1];
 function packageScripts2(dir) {
   const found = new Map;
-  for (let at = dir;; at = dirname6(at)) {
+  for (let at = dir;; at = dirname7(at)) {
     try {
-      const { scripts } = JSON.parse(readFileSync7(join16(at, "package.json"), "utf8"));
+      const { scripts } = JSON.parse(readFileSync8(join17(at, "package.json"), "utf8"));
       for (const [name, command] of Object.entries(scripts ?? {}))
         if (!found.has(name) && typeof command === "string")
           found.set(name, { at, command });
     } catch {}
-    if (dirname6(at) === at)
+    if (dirname7(at) === at)
       return found;
   }
 }
@@ -17256,7 +17587,7 @@ function orgScript(parsed, env) {
     if (a.value.startsWith("-") || unreadValue(a))
       continue;
     const script = scripts.get(a.value);
-    const hit = scriptDir(pathOf(a, { ...env, cwd: at })) ?? script?.command.split(/\s+/).map((word) => scriptDir(resolve8(script.at, word))).find(Boolean);
+    const hit = scriptDir(pathOf(a, { ...env, cwd: at })) ?? script?.command.split(/\s+/).map((word) => scriptDir(resolve9(script.at, word))).find(Boolean);
     if (hit)
       return { why: `it runs ${hit}` };
   }
@@ -17376,27 +17707,27 @@ var realOf2 = (path, depth = 0) => {
   if (depth > 40)
     return path;
   try {
-    return realOf2(resolve8(dirname6(path), readlinkSync(path)), depth + 1);
+    return realOf2(resolve9(dirname7(path), readlinkSync2(path)), depth + 1);
   } catch {}
-  const parent = dirname6(path);
-  return parent === path ? path : join16(realOf2(parent, depth + 1), basename7(path));
+  const parent = dirname7(path);
+  return parent === path ? path : join17(realOf2(parent, depth + 1), basename7(path));
 };
 function checkoutOf(path, orgs, roots) {
   if (!path)
     return;
   const walked = [];
   let found;
-  for (let at = realOf2(resolve8(path));; at = dirname6(at)) {
+  for (let at = realOf2(resolve9(path));; at = dirname7(at)) {
     if (roots.has(at)) {
       found = roots.get(at);
       break;
     }
     walked.push(at);
-    if (existsSync8(join16(at, ".git"))) {
+    if (existsSync8(join17(at, ".git"))) {
       found = remotes(at).find((r) => isGuarded(orgs, r.owner));
       break;
     }
-    if (dirname6(at) === at)
+    if (dirname7(at) === at)
       break;
   }
   for (const at of walked)
@@ -17408,7 +17739,7 @@ var BELOW_DEPTH = 4;
 var BELOW_FOLDERS = 5000;
 var UNWALKED = new Set([".git", "node_modules"]);
 function checkoutBelow(path, orgs, roots) {
-  let level = [realOf2(resolve8(path))];
+  let level = [realOf2(resolve9(path))];
   let walked = 0;
   for (let depth = 0;depth < BELOW_DEPTH && level.length > 0; depth++) {
     const next = [];
@@ -17416,10 +17747,10 @@ function checkoutBelow(path, orgs, roots) {
       for (const entry of folderEntries(at)) {
         if (UNWALKED.has(entry.name))
           continue;
-        const child = join16(at, entry.name);
+        const child = join17(at, entry.name);
         if (++walked > BELOW_FOLDERS)
           return "too many";
-        if (entry.isSymbolicLink() || existsSync8(join16(child, ".git"))) {
+        if (entry.isSymbolicLink() || existsSync8(join17(child, ".git"))) {
           const repo = checkoutOf(child, orgs, roots);
           if (repo)
             return repo;
@@ -17556,13 +17887,13 @@ function searchRoots(name, args, env) {
 }
 var isFolder2 = (path) => {
   try {
-    return statSync5(path).isDirectory();
+    return statSync6(path).isDirectory();
   } catch {
     return false;
   }
 };
 function globRoot(pattern, base) {
-  const full = isAbsolute7(pattern) ? pattern : base && join16(base, pattern);
+  const full = isAbsolute7(pattern) ? pattern : base && join17(base, pattern);
   if (!full)
     return;
   const segments = full.split("/");
@@ -17582,20 +17913,20 @@ var EDIT_TOOLS = {
   Write: "file_path"
 };
 function checkoutRoot(file) {
-  for (let at = dirname6(file);; at = dirname6(at)) {
-    if (existsSync8(join16(at, ".git")))
+  for (let at = dirname7(file);; at = dirname7(at)) {
+    if (existsSync8(join17(at, ".git")))
       return at;
-    if (dirname6(at) === at)
+    if (dirname7(at) === at)
       return;
   }
 }
 function bundledRefusal(what, root, path) {
-  const folder = join16(root, "scripts/hooks/bundled");
+  const folder = join17(root, "scripts/hooks/bundled");
   if (!existsSync8(folder))
     return;
   let carriers;
   try {
-    carriers = readdirSync5(folder).filter((name) => readFileSync7(join16(folder, name), "utf8").includes(`
+    carriers = readdirSync5(folder).filter((name) => readFileSync8(join17(folder, name), "utf8").includes(`
 // ${path}
 `)).sort();
   } catch {
@@ -17753,7 +18084,7 @@ function globbed(value, cwd, deep = []) {
     let candidates = [root];
     for (const segment of pattern.split("/").filter((part) => part !== "")) {
       if (!GLOB_CHARS2.test(segment)) {
-        candidates = candidates.map((at) => join16(at, segment));
+        candidates = candidates.map((at) => join17(at, segment));
         continue;
       }
       if (segment.includes("**"))
@@ -17770,7 +18101,7 @@ function globbed(value, cwd, deep = []) {
         }
         for (const entry of entries)
           if ((hidden || !entry.startsWith(".")) && re.test(entry))
-            next.push(join16(at, entry));
+            next.push(join17(at, entry));
         if (next.length >= 200)
           break;
       }
@@ -17792,14 +18123,14 @@ function pureFilled(raw, cwd) {
     out = out.replace(GIT_FOLDER, (m, at, flags) => {
       if (!cwd)
         return m;
-      const dir = resolve8(cwd, at ? at.replace(/^["']|["']$/g, "") : ".");
+      const dir = resolve9(cwd, at ? at.replace(/^["']|["']$/g, "") : ".");
       const answer = names3(dir, ["rev-parse", ...flags.trim().split(/\s+/)])?.[0];
-      return answer && QUIET_PATH.test(answer) ? resolve8(dir, answer) : m;
+      return answer && QUIET_PATH.test(answer) ? resolve9(dir, answer) : m;
     }).replace(PATH_NAME, (m, program, word) => {
       const path = word.replace(/^["']|["']$/g, "");
       if (!QUIET_PATH.test(path))
         return m;
-      return program === "dirname" ? dirname6(path) : basename7(path);
+      return program === "dirname" ? dirname7(path) : basename7(path);
     });
     if (out === before)
       break;
@@ -18139,7 +18470,7 @@ var visitor = (load5, limit, orgs, roots, held = UNHELD) => {
   const visit = async (cmd, parsed, env) => {
     const slot = slotWords(parsed);
     if (slot)
-      return slot.length === 0 ? undefined : examine({ ...cmd, words: slot }, { ...env, files: new Map(env.files), vars: new Map(env.vars) }, visit, false);
+      return slot.length === 0 || !env.ownSlots ? undefined : examine({ ...cmd, words: slot }, { ...env, files: new Map(env.files), vars: new Map(env.vars) }, visit, false);
     const { args, name } = parsed;
     let blind;
     if (Array.isArray(orgs) && orgs.length > 0) {
@@ -18214,11 +18545,11 @@ async function inspect7(raw, environment, load5, limit) {
   const directory = typeof cwd === "string" ? cwd : undefined;
   if (typeof tool === "string" && tool in EDIT_TOOLS) {
     const given = toolInput?.[EDIT_TOOLS[tool]];
-    const file = typeof given !== "string" || given === "" ? undefined : isAbsolute7(given) ? given : directory && resolve8(directory, given);
+    const file = typeof given !== "string" || given === "" ? undefined : isAbsolute7(given) ? given : directory && resolve9(directory, given);
     const top = file && checkoutRoot(file);
     if (!top)
       return;
-    const path = relative2(top, file);
+    const path = relative3(top, file);
     const what = `${tool} call`;
     return heavy(path) ? refuse8(what, [path]) : bundledRefusal(what, top, path);
   }
@@ -18227,7 +18558,7 @@ async function inspect7(raw, environment, load5, limit) {
     if (!Array.isArray(orgs))
       return;
     const given = toolInput?.[READ_TOOLS[tool]];
-    const path = typeof given !== "string" || given === "" ? directory : given.startsWith("~/") && environment.HOME ? join16(environment.HOME, given.slice(2)) : isAbsolute7(given) ? given : directory && resolve8(directory, given);
+    const path = typeof given !== "string" || given === "" ? directory : given.startsWith("~/") && environment.HOME ? join17(environment.HOME, given.slice(2)) : isAbsolute7(given) ? given : directory && resolve9(directory, given);
     if (orgs.length === 0)
       return;
     const roots = new Map;
@@ -18281,7 +18612,15 @@ async function inspect7(raw, environment, load5, limit) {
   const home = guarding ? checkoutOf(directory, orgs, roots) : undefined;
   try {
     const unset = (key) => !named.blind && !named.counts.has(key) && environment[key] === undefined;
-    return await run2(lexed, env, visitor(load5, limit, orgs, roots, { own, steadyAt, unset }));
+    let slotted = false;
+    const read = (ownSlots) => {
+      const visit = visitor(load5, limit, orgs, roots, { own, steadyAt, unset });
+      return run2(lexed, { ...env, files: new Map, old: {}, ownSlots, vars: new Map }, (cmd, parsed, here) => {
+        slotted ||= slotWords(parsed) !== undefined;
+        return visit(cmd, parsed, here);
+      });
+    };
+    return await read(true) ?? (slotted ? await read(false) : undefined);
   } catch (error) {
     if (home)
       return checkoutRefusal("this call, which the hook could not read,", home);
@@ -18306,7 +18645,7 @@ async function refusal(raw, environment = process.env, load5 = currentLoad5()) {
 if (false) {}
 
 // scripts/hooks/no-headed-browser.ts
-import { realpathSync as realpathSync5, statSync as statSync6 } from "fs";
+import { realpathSync as realpathSync5, statSync as statSync7 } from "fs";
 var GUARD3 = "no-headed-browser";
 var TOOLS2 = /^(agent-browser|playwright)(?:@.*)?$/;
 var MENTION2 = /agent-browser|playwright/i;
@@ -18322,7 +18661,7 @@ function ordinary(path) {
     const real = realpathSync5(path);
     if (real !== path && real !== `/private${path}`)
       return false;
-    return !/^\/(?:dev|proc)\//.test(real) && statSync6(real).isFile();
+    return !/^\/(?:dev|proc)\//.test(real) && statSync7(real).isFile();
   } catch {
     return false;
   }
@@ -18468,6 +18807,7 @@ async function inspect8(raw, environment) {
     cwd: directory,
     files: new Map,
     known: knownVariables(command, environment, directory),
+    ownSlots: true,
     process: environment,
     vars: new Map
   };
@@ -18839,7 +19179,7 @@ if (false) {}
 
 // scripts/hooks/no-linear-ticket.ts
 import { realpath } from "fs/promises";
-import { basename as basename9, dirname as dirname7, isAbsolute as isAbsolute8, join as join17, resolve as resolve9, sep as sep3 } from "path";
+import { basename as basename9, dirname as dirname8, isAbsolute as isAbsolute8, join as join18, resolve as resolve10, sep as sep3 } from "path";
 var CREATE = /\bissue(?:batch)?create\b/i;
 var LINEAR = /linear\.app/i;
 var GITHUB = /^https?:\/\/(?:[\w-]+\.)*github\.com(?:[/:?#]|$)/i;
@@ -18864,7 +19204,7 @@ var MAYBE2 = /issue(?:batch)?create|linear|ticket-approvals|curl|\bgh\b|bun|deno
 var MAX_APPROVAL_BYTES = 65536;
 var interpreter = (name) => /^python[\d.]*$/.test(name) ? "python" : name;
 var isDispatcher = (environment) => environment.PLAYGROUND_ROLE === "dispatcher";
-var approvalsDir = (environment) => join17(dataDirOf(environment), "ticket-approvals");
+var approvalsDir = (environment) => join18(dataDirOf(environment), "ticket-approvals");
 var slug = (team) => team.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
 var day = (now) => now.toISOString().slice(0, 10);
 var RULE = "A new Linear ticket needs the owner's yes first, and the factory's own work never goes in Linear.";
@@ -18879,13 +19219,13 @@ async function real2(path) {
     return path;
   }
 }
-var within = (path, dir) => path === dir || path.startsWith(`${dir}${sep3}`);
+var within2 = (path, dir) => path === dir || path.startsWith(`${dir}${sep3}`);
 async function inApprovals(path, environment) {
   const dir = approvalsDir(environment);
   const dirs = [dir, await real2(dir)];
-  const target = resolve9(path);
-  const targets = [target, join17(await real2(dirname7(target)), basename9(target))];
-  return targets.some((t) => dirs.some((d) => within(t, d)));
+  const target = resolve10(path);
+  const targets = [target, join18(await real2(dirname8(target)), basename9(target))];
+  return targets.some((t) => dirs.some((d) => within2(t, d)));
 }
 function refuseApprovals(what, environment) {
   return `no-linear-ticket hook refused ${what}: it reaches into ${approvalsDir(environment)}, which the dispatcher alone writes, to record the owner's yes to a new Linear ticket. ${ASK_UP}`;
@@ -19029,7 +19369,7 @@ async function mcp2(tool, input, environment, now) {
   if (slug(team) === "" || title === "") {
     return refuse10(what, "it files a new Linear ticket, and the hook cannot read its team and title to match an approval", "Name the team and the title as the owner approved them.");
   }
-  const path = join17(approvalsDir(environment), `${slug(team)}-${day(now)}.json`);
+  const path = join18(approvalsDir(environment), `${slug(team)}-${day(now)}.json`);
   const approval = await readApproval(path);
   if (approval.titles?.includes(title))
     return;
@@ -19066,7 +19406,7 @@ async function readApproval(path) {
 async function fileTool(tool, path, cwd, environment) {
   if (isDispatcher(environment) || typeof path !== "string" || path === "")
     return;
-  const absolute = isAbsolute8(path) ? path : resolve9(typeof cwd === "string" ? cwd : "/", path);
+  const absolute = isAbsolute8(path) ? path : resolve10(typeof cwd === "string" ? cwd : "/", path);
   if (await inApprovals(absolute, environment))
     return refuseApprovals(tool, environment);
 }
@@ -19134,15 +19474,15 @@ async function inspect10(raw, environment, now) {
 if (false) {}
 
 // scripts/hooks/no-live-sign-in.ts
-import { join as join19 } from "path";
+import { join as join20 } from "path";
 
 // api/hono/src/lib/dev/proxy.ts
-import { existsSync as existsSync9, mkdirSync as mkdirSync3, readFileSync as readFileSync8, rmSync as rmSync2, writeFileSync as writeFileSync2 } from "fs";
+import { existsSync as existsSync9, mkdirSync as mkdirSync4, readFileSync as readFileSync9, rmSync as rmSync3, writeFileSync as writeFileSync3 } from "fs";
 import { homedir as homedir4 } from "os";
-import { basename as basename10, dirname as dirname8, join as join18 } from "path";
+import { basename as basename10, dirname as dirname9, join as join19 } from "path";
 var serving = (dir) => {
   try {
-    const pid = Number(readFileSync8(join18(dir, "proxy.pid"), "utf8").trim());
+    const pid = Number(readFileSync9(join19(dir, "proxy.pid"), "utf8").trim());
     if (!(pid > 0))
       return false;
     process.kill(pid, 0);
@@ -19154,11 +19494,11 @@ var serving = (dir) => {
 var portlessDir = (env = process.env) => {
   if (env.PORTLESS_STATE_DIR)
     return env.PORTLESS_STATE_DIR;
-  const dir = join18(env.HOME || homedir4(), ".portless");
+  const dir = join19(env.HOME || homedir4(), ".portless");
   return !serving(dir) && serving(fallbackDir(dir)) ? fallbackDir(dir) : dir;
 };
 var UNPREFIXED = new Set(["main", "master"]);
-var fallbackDir = (dir) => join18(dir, "fallback");
+var fallbackDir = (dir) => join19(dir, "fallback");
 
 // scripts/hooks/no-live-sign-in.ts
 var SIGN_IN = /\/api\/(?:v1\/(?:onboard\/(?:sign-in|finish)|tunnel\/sign-in)|agents\/sign-in-as)\b/;
@@ -19168,7 +19508,7 @@ async function liveOf(environment) {
   const hosts = new Set(BARE2);
   const ports = new Set;
   try {
-    const routes = await Bun.file(join19(portlessDir(environment), "routes.json")).json();
+    const routes = await Bun.file(join20(portlessDir(environment), "routes.json")).json();
     for (const { hostname, port } of routes)
       if (typeof port === "number" && BARE2.includes(String(hostname)))
         ports.add(port);
@@ -19200,7 +19540,7 @@ async function check17(raw, environment = process.env) {
 if (false) {}
 
 // scripts/hooks/no-mac-web-build.ts
-import { join as join20, posix } from "path";
+import { join as join21, posix } from "path";
 
 // scripts/hooks/docker-build.ts
 var DOCKERS = new Set(["docker", "docker-compose"]);
@@ -19419,7 +19759,7 @@ var API_HERE = "The api image still builds here (docker compose build api).";
 var BOX_ROUTE = `Build the web image on the box instead: commit, then from the checkout run bash ~/.playground/ops/runner-host/ci.sh web HEAD, which builds HEAD's tree there and never on the Mac. ${API_HERE}`;
 var NO_HOST_ROUTE = `No runner host is set (RUNNER_HOST, or the data folder's ops/runner-host/ip), so there is no box to build it on, and the live dashboard's Postgres stays up: set one up (a peer machine of your own user, by scripts/ops/README.md's runner-host section, then write its address to that ip file), or build the web image on a machine with no live dashboard running. ${API_HERE}`;
 async function hasRunnerHost(environment) {
-  const ip = environment.RUNNER_HOST || (await Bun.file(join20(dataDirOf(environment), "ops", "runner-host", "ip")).text().catch(() => "")).replace(/\n+$/, "");
+  const ip = environment.RUNNER_HOST || (await Bun.file(join21(dataDirOf(environment), "ops", "runner-host", "ip")).text().catch(() => "")).replace(/\n+$/, "");
   return /^[0-9]{1,3}(\.[0-9]{1,3}){3}$/.test(ip);
 }
 function composeBuild2({ rest, sub }) {
@@ -19536,7 +19876,7 @@ async function dashboardRuns(what, environment, many) {
   const cannot = async (why) => `no-mac-web-build hook refuses ${what}: ${why}, so it cannot tell whether the live dashboard's Postgres runs in this Mac's Docker VM, where a web image build's memory takes the VM's out-of-memory killer to the dashboard's database. ${await route()}`;
   let name;
   try {
-    name = (await Bun.file(join20(dataDirOf(environment), "ops", "dashboard", "dashboard-db")).text()).trim();
+    name = (await Bun.file(join21(dataDirOf(environment), "ops", "dashboard", "dashboard-db")).text()).trim();
   } catch (error) {
     if (error.code === "ENOENT")
       return cannot("there is no dashboard-db in the dashboard supervisor's state folder");
@@ -19562,13 +19902,19 @@ async function dashboardRuns(what, environment, many) {
     return lacksRoom(what, name, docker, environment, INSPECT_TIMEOUT_MS - (Date.now() - start), route);
   return cannot(`docker inspect ${name} answered ${(err || out).trim().slice(0, 200) || `exit ${code}`}`);
 }
-var visitWith = (judge) => async (cmd, parsed, env) => {
-  const folders = [
-    ...places(env).map((e) => e.cwd),
-    ...env.cwdUnread || env.cwdAnywhere ? [undefined] : []
-  ];
-  const what = webBuildOf(parsed, folders);
-  return what ? judge(what, cmd, env) : undefined;
+var visitWith = (judge) => {
+  const judged = new WeakMap;
+  return async (cmd, parsed, env) => {
+    const folders = [
+      ...places(env).map((e) => e.cwd),
+      ...env.cwdUnread || env.cwdAnywhere ? [undefined] : []
+    ];
+    const what = webBuildOf(parsed, folders);
+    if (!what || judged.get(cmd) === what)
+      return;
+    judged.set(cmd, what);
+    return judge(what, cmd, env);
+  };
 };
 function webBuildOf({ args, first, name }, folders) {
   if (DOCKERS.has(name))
@@ -19770,7 +20116,7 @@ async function check19(raw) {
 if (false) {}
 
 // scripts/hooks/hooks-off.ts
-import { join as join21 } from "path";
+import { join as join22 } from "path";
 
 // packages/config/src/inbox.ts
 var ANSWER_VERBS = [
@@ -20015,14 +20361,10 @@ var BUDGET_MS = 1e4;
 var GIT_TIMEOUT_MS = 2000;
 var ASK = /^#?i(\d+)$/;
 var REPO2 = /^[\w.-]+\/[\w.-]+$/;
-var exceptionPath = (environment, now) => join21(dataDirOf(environment), "ticket-approvals", `hooks-off-${now.toISOString().slice(0, 10)}.json`);
-var git3 = (folder, ...args) => {
-  const read = Bun.spawnSync(["git", "-C", folder, ...args], {
-    stderr: "ignore",
-    stdout: "pipe",
-    timeout: GIT_TIMEOUT_MS
-  });
-  return read.exitCode === 0 ? read.stdout.toString().trim() : undefined;
+var exceptionPath = (environment, now) => join22(dataDirOf(environment), "ticket-approvals", `hooks-off-${now.toISOString().slice(0, 10)}.json`);
+var git4 = (folder, ...args) => {
+  const read = git(["-C", folder, ...args], { stderr: "ignore", timeout: GIT_TIMEOUT_MS });
+  return read.exitCode === 0 ? read.stdout.trim() : undefined;
 };
 var repoOf2 = (url) => /[:/]([^/:]+\/[^/]+?)(?:\.git)?\/?$/.exec(url)?.[1]?.toLowerCase();
 var branchMatches = (branch, prefix) => branch === prefix || branch.startsWith(`${prefix}-`) || branch.startsWith(`${prefix}/`);
@@ -20087,7 +20429,7 @@ async function output(command, cwd, ms) {
 function liveCheckout2(environment) {
   const read = readPolicySync(dataDirOf(environment));
   const branch = liveSettings.get(read.settings ?? { schemaVersion: 1, values: {} }, "live.branch");
-  const listed = git3(__CHECKOUT + "/scripts/hooks", "worktree", "list", "--porcelain") ?? "";
+  const listed = git4(__CHECKOUT + "/scripts/hooks", "worktree", "list", "--porcelain") ?? "";
   const block = listed.split(`
 
 `).find((b) => b.split(`
@@ -20102,11 +20444,11 @@ var liveDecision = (environment) => {
   return async (ref, ms) => {
     const start = Date.now();
     checkout ??= liveCheckout2(environment);
-    const out = await output(["bun", join21(checkout, "api/hono/src/bin/dashboard-ask.ts"), "get", ref], checkout, Math.max(ms - (Date.now() - start), 1));
+    const out = await output(["bun", join22(checkout, "api/hono/src/bin/dashboard-ask.ts"), "get", ref], checkout, Math.max(ms - (Date.now() - start), 1));
     return JSON.parse(out);
   };
 };
-var within2 = (read, ms) => Promise.race([
+var within3 = (read, ms) => Promise.race([
   read,
   new Promise((_, reject) => setTimeout(() => reject(new Error(`timed out after ${Math.ceil(ms / 1000)}s`)), Math.max(ms, 0)).unref())
 ]);
@@ -20117,9 +20459,9 @@ async function exceptionProblem(folder, environment, now, read, budget = BUDGET_
     return problem ?? "no exception is recorded for today";
   if (!folder)
     return "the hook cannot prove which folder the commit runs in";
-  const url = git3(folder, "remote", "get-url", "origin");
+  const url = git4(folder, "remote", "get-url", "origin");
   const repo = url && repoOf2(url);
-  const branch = git3(folder, "symbolic-ref", "--short", "-q", "HEAD");
+  const branch = git4(folder, "symbolic-ref", "--short", "-q", "HEAD");
   if (!repo || !branch)
     return "the hook cannot read the commit's origin repository and branch";
   const refs = [
@@ -20130,7 +20472,7 @@ async function exceptionProblem(folder, environment, now, read, budget = BUDGET_
   const left = deadline - Date.now();
   const verdicts = await Promise.all(refs.map(async (ref) => {
     try {
-      const decision = await within2(Promise.resolve().then(() => read(ref, deadline - Date.now())), left);
+      const decision = await within3(Promise.resolve().then(() => read(ref, deadline - Date.now())), left);
       return isGo(decision) ? undefined : `#${ref} is not answered with a go (status ${String(decision.status)})`;
     } catch (error) {
       return `#${ref} cannot be read (${error instanceof Error ? error.message : error})`;
@@ -20648,8 +20990,8 @@ async function check20(raw, environment = process.env, now = new Date, read = li
 if (false) {}
 
 // scripts/hooks/no-outside-pr-code.ts
-import { existsSync as existsSync10, lstatSync as lstatSync2, mkdirSync as mkdirSync4, readFileSync as readFileSync9, realpathSync as realpathSync6 } from "fs";
-import { basename as basename11, dirname as dirname9, isAbsolute as isAbsolute9, join as join22, resolve as resolve10 } from "path";
+import { existsSync as existsSync10, lstatSync as lstatSync3, mkdirSync as mkdirSync5, readFileSync as readFileSync10, realpathSync as realpathSync6 } from "fs";
+import { basename as basename11, dirname as dirname10, isAbsolute as isAbsolute9, join as join23, resolve as resolve11 } from "path";
 var CHECKERS = new Set(["reviewer", "tester"]);
 var TOOLS3 = new Set(["Bash", "Monitor"]);
 var FILE_TOOLS4 = new Map([
@@ -20781,24 +21123,24 @@ function real3(path) {
   try {
     return realpathSync6.native(path);
   } catch {
-    return resolve10(path);
+    return resolve11(path);
   }
 }
 function bareAt(folder, lookup) {
-  for (let at = folder;; at = dirname9(at)) {
+  for (let at = folder;; at = dirname10(at)) {
     if (basename11(at) === ".git" || lookup.holds(at, ".git"))
       return false;
     if (lookup.holds(at, "HEAD") && lookup.holds(at, "objects") && lookup.holds(at, "refs"))
       return true;
-    if (dirname9(at) === at)
+    if (dirname10(at) === at)
       return false;
   }
 }
 function installedAt(folder, lookup) {
-  for (let at = folder;; at = dirname9(at)) {
+  for (let at = folder;; at = dirname10(at)) {
     if (lookup.holds(at, "node_modules"))
       return true;
-    if (lookup.holds(at, ".git") || dirname9(at) === at)
+    if (lookup.holds(at, ".git") || dirname10(at) === at)
       return false;
   }
 }
@@ -20806,21 +21148,21 @@ var under = (path, folder) => (path + "/").toLowerCase().startsWith(folder.toLow
 function placed(written) {
   if (written === undefined || written.split("/").includes(".."))
     return;
-  const path = resolve10(written);
-  for (let at = path;; at = dirname9(at)) {
+  const path = resolve11(written);
+  for (let at = path;; at = dirname10(at)) {
     if (existsSync10(at))
-      return join22(real3(at), path.slice(at.length));
-    if (dirname9(at) === at)
+      return join23(real3(at), path.slice(at.length));
+    if (dirname10(at) === at)
       return path;
   }
 }
 function gitFolder(path, lookup) {
   if (path === undefined || path.split("/").some((part) => part.toLowerCase() === ".git"))
     return true;
-  for (let at = path;; at = dirname9(at)) {
+  for (let at = path;; at = dirname10(at)) {
     if (lookup.holds(at, "HEAD") && lookup.holds(at, "objects") && lookup.holds(at, "refs"))
       return true;
-    if (dirname9(at) === at)
+    if (dirname10(at) === at)
       return false;
   }
 }
@@ -20862,8 +21204,8 @@ function gitAllows(words, folder, lookup, environment) {
 }
 async function inspect14(command, directory, environment, lookup, own = []) {
   const data = dataDirOf(environment);
-  const extensions = join22(lookup.main, "extensions");
-  const slot = join22(data, "ops", "run-slot.sh");
+  const extensions = join23(lookup.main, "extensions");
+  const slot = join23(data, "ops", "run-slot.sh");
   let allowed = true;
   let ownWrites = false;
   let reshapes = false;
@@ -20878,10 +21220,10 @@ async function inspect14(command, directory, environment, lookup, own = []) {
     if (folder === undefined)
       return false;
     const main = real3(lookup.main);
-    for (let at = real3(folder);; at = dirname9(at)) {
+    for (let at = real3(folder);; at = dirname10(at)) {
       if (lookup.holds(at, ".git"))
         return at === main;
-      if (dirname9(at) === at)
+      if (dirname10(at) === at)
         return false;
     }
   };
@@ -20894,12 +21236,12 @@ async function inspect14(command, directory, environment, lookup, own = []) {
   };
   const ownTarget = (text, here) => {
     const path = text && !text.glob ? pathOf(text, here) : undefined;
-    if (path === undefined || !existsSync10(dirname9(resolve10(path))) || !ownPath(text, here))
+    if (path === undefined || !existsSync10(dirname10(resolve11(path))) || !ownPath(text, here))
       return false;
     if (gitFolder(placed(path), lookup))
       return false;
     try {
-      const stat = lstatSync2(path);
+      const stat = lstatSync3(path);
       if (stat.isSymbolicLink() || !stat.isDirectory() && stat.nlink > 1)
         return false;
     } catch {}
@@ -21068,7 +21410,7 @@ async function check21(raw, environment = process.env, lookup = live2(environmen
       git ||= named.some((path) => {
         if (typeof path !== "string")
           return true;
-        const at = isAbsolute9(path) ? path : patch && directory ? resolve10(directory, path) : undefined;
+        const at = isAbsolute9(path) ? path : patch && directory ? resolve11(directory, path) : undefined;
         return gitFolder(at === undefined ? undefined : placed(at), lookup);
       });
     } catch {
@@ -21084,7 +21426,7 @@ async function check21(raw, environment = process.env, lookup = live2(environmen
   try {
     const name = await lookup.name(sessionId);
     const data = dataDirOf(environment);
-    const own = name ? [join22(data, "scratch", name), join22(data, "scratchpad", name)] : [];
+    const own = name ? [join23(data, "scratch", name), join23(data, "scratchpad", name)] : [];
     allowed = await inspect14(command, directory, environment, lookup, own);
   } catch {}
   if (allowed)
@@ -21092,7 +21434,7 @@ async function check21(raw, environment = process.env, lookup = live2(environmen
   return `no-outside-pr-code hook keeps this reviewer or tester in read mode, which runs only reads, git's fetch, clone and detached checkout, gh, and a skill's scripts the main checkout tracks unchanged, and writes a file only into a folder already in its own scratch or scratchpad (make the folder in one call, then write in the next), outside any git folder: ${why}`;
 }
 async function output2(argv, timeoutMs = 5000, env) {
-  const child = Bun.spawn(argv, { env, stderr: "pipe", stdout: "pipe" });
+  const { child, inTime } = argv[0] === "git" ? gitLater(argv.slice(1), env) : { child: Bun.spawn(argv, { env, stderr: "pipe", stdout: "pipe" }), inTime: undefined };
   let timer;
   const late = new Promise((done) => {
     timer = setTimeout(() => {
@@ -21105,7 +21447,9 @@ async function output2(argv, timeoutMs = 5000, env) {
       new Response(child.stdout).text(),
       new Response(child.stderr).text()
     ]);
-    return await child.exited === 0 ? { error, text: text.trim() } : { error };
+    const code = await child.exited;
+    inTime?.();
+    return code === 0 ? { error, text: text.trim() } : { error };
   })();
   try {
     return await Promise.race([read, late]);
@@ -21128,7 +21472,7 @@ var areCommits = (read) => Array.isArray(read) && read.every((row) => typeof row
 var isAccount = (read) => typeof read === "object" && read !== null && typeof read.login === "string" && typeof read.push === "boolean";
 var firstLine = (script) => {
   try {
-    return readFileSync9(script, "utf8").split(`
+    return readFileSync10(script, "utf8").split(`
 `, 1)[0];
   } catch {
     return;
@@ -21163,16 +21507,16 @@ var runnerOf = (line) => {
 };
 function trackedIn(main, script) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
-  const git = (...args) => Bun.spawnSync(["git", "--literal-pathspecs", "-C", main, ...args], {
+  const git2 = (...args) => git(["--literal-pathspecs", "-C", main, ...args], {
     env,
     stderr: "ignore",
     stdout: "ignore"
   }).exitCode === 0;
-  return git("ls-files", "--error-unmatch", "--", script) && git("diff", "--quiet", "--no-ext-diff", "--no-textconv", "HEAD", "--", script);
+  return git2("ls-files", "--error-unmatch", "--", script) && git2("diff", "--quiet", "--no-ext-diff", "--no-textconv", "HEAD", "--", script);
 }
 function live2(environment) {
   const data = dataDirOf(environment);
-  const cache = join22(data, "hook-outside-pr");
+  const cache = join23(data, "hook-outside-pr");
   const pollMs = async () => {
     const read = await readPolicy(data).catch(() => {
       return;
@@ -21193,19 +21537,19 @@ function live2(environment) {
       value = await read();
     } catch {}
     try {
-      mkdirSync4(cache, { recursive: true });
+      mkdirSync5(cache, { recursive: true });
       await Bun.write(file, JSON.stringify(value === undefined ? { failedAt: Date.now(), stamp } : { readAt: Date.now(), stamp, value }));
     } catch {}
     return value;
   };
   return {
-    account: (repo) => keptFor(join22(cache, `${repo.replace("/", "__")}__account.json`), isAccount, async () => {
+    account: (repo) => keptFor(join23(cache, `${repo.replace("/", "__")}__account.json`), isAccount, async () => {
       const login = await ghText(["gh", "api", "user", "--jq", ".login"]);
       const push = await ghText(["gh", "api", `repos/${repo}`, "--jq", ".permissions.push"]);
       return login && (push === "true" || push === "false") ? { login, push: push === "true" } : undefined;
     }),
     author: async (repo, pr) => {
-      const file = join22(cache, `${repo.replace("/", "__")}__${pr}.json`);
+      const file = join23(cache, `${repo.replace("/", "__")}__${pr}.json`);
       try {
         const kept = await Bun.file(file).json();
         if (isPr(kept))
@@ -21220,12 +21564,12 @@ function live2(environment) {
         read = text ? JSON.parse(text) : undefined;
       } catch {}
       try {
-        mkdirSync4(cache, { recursive: true });
+        mkdirSync5(cache, { recursive: true });
         await Bun.write(file, JSON.stringify(isPr(read) ? read : { failedAt: Date.now() }));
       } catch {}
       return isPr(read) ? read : undefined;
     },
-    commits: (repo, pr, head) => keptFor(join22(cache, `${repo.replace("/", "__")}__${pr}__commits.json`), areCommits, async () => {
+    commits: (repo, pr, head) => keptFor(join23(cache, `${repo.replace("/", "__")}__${pr}__commits.json`), areCommits, async () => {
       const jq = ".[] | {author: .author.login, committer: .committer.login, sha: .sha}";
       const url = `repos/${repo}/pulls/${pr}/commits?per_page=100`;
       const text = await ghText(["gh", "api", "--paginate", url, "--jq", jq]);
@@ -21247,7 +21591,7 @@ function live2(environment) {
       const sha = text?.split(/\s/)[0];
       return sha && /^[0-9a-f]{40}$/.test(sha) ? sha : undefined;
     },
-    holds: (folder, entry) => existsSync10(join22(folder, entry)),
+    holds: (folder, entry) => existsSync10(join23(folder, entry)),
     main: mainCheckout2(process.cwd()),
     name: async (sessionId) => {
       if (typeof sessionId !== "string")
@@ -21263,7 +21607,7 @@ function live2(environment) {
         const name = await registryName(sessionId, environment);
         if (!name)
           return [];
-        const roster = await Bun.file(join22(data, "roster.json")).json();
+        const roster = await Bun.file(join23(data, "roster.json")).json();
         const row = roster.agents?.find((agent) => agent?.name === name);
         const listed = Array.isArray(row?.prs) ? row.prs : [];
         return [...new Set([row?.pr, ...listed])].filter((url) => typeof url === "string");
@@ -21498,7 +21842,7 @@ if (false) {}
 
 // scripts/hooks/no-raw-delete.ts
 import { realpathSync as realpathSync7 } from "fs";
-import { basename as basename12, dirname as dirname10, join as join23, resolve as resolve11, sep as sep4 } from "path";
+import { basename as basename12, dirname as dirname11, join as join24, resolve as resolve12, sep as sep4 } from "path";
 var INSTEAD4 = "Move it to the 7-day trash with playground rm <path> (a worktree: playground rm --worktree <path>), which takes up to 5,000 files or 2 GB; leave a bigger tree or a scratch folder in place for your lead's cleanup, and let bun install rebuild a node_modules in place. A plain rm of a file inside your own worktree or Claude Code's session scratchpad under /tmp/claude-<uid>/, with no -r, still runs.";
 var UNREAD2 = `${INSTEAD4} If the call deletes nothing, write the program's path out in place of the variable; for playground rm, put the path in double quotes.`;
 var OWN_PAD = "It sits in your own scratchpad folder, where playground rm <path> moves it whole to the 7-day trash up to 2 GB, with no file limit and its node_modules not counted: run it yourself, since your lead cannot move a live session's scratchpad. A plain rm of a file inside your own worktree or Claude Code's session scratchpad under /tmp/claude-<uid>/, with no -r, still runs.";
@@ -21600,8 +21944,8 @@ function real4(path) {
   try {
     return realpathSync7(path);
   } catch {
-    const parent = dirname10(path);
-    return parent === path ? path : resolve11(real4(parent), basename12(path));
+    const parent = dirname11(path);
+    return parent === path ? path : resolve12(real4(parent), basename12(path));
   }
 }
 async function rootsOf(cwd, session, command, environment) {
@@ -21609,7 +21953,7 @@ async function rootsOf(cwd, session, command, environment) {
   const worktree = /^(.*\/\.claude\/worktrees\/[^/]+)(?:\/|$)/.exec(at)?.[1];
   const id = typeof session === "string" && /^[\w-]+$/.test(session) ? session : undefined;
   const scratch = id ? new RegExp(`^(?:/private)?/tmp/claude-\\d+/[^/]+/${id}/scratchpad/`) : undefined;
-  const pad = id && /-[A-Za-z]*[rR]|--rec/.test(command) ? await registryName(id, environment).then((name) => name && SESSION.test(name) ? real4(join23(dataDirOf(environment), "scratchpad", name)) : undefined).catch(() => {
+  const pad = id && /-[A-Za-z]*[rR]|--rec/.test(command) ? await registryName(id, environment).then((name) => name && SESSION.test(name) ? real4(join24(dataDirOf(environment), "scratchpad", name)) : undefined).catch(() => {
     return;
   }) : undefined;
   return { pad, scratch, worktree };
@@ -21838,8 +22182,8 @@ async function check24(raw, environment = process.env) {
 if (false) {}
 
 // scripts/hooks/no-raw-spawn.ts
-import { join as join24, resolve as resolve12, sep as sep5 } from "path";
-var SPAWN = join24(__CHECKOUT + "/scripts/hooks", "..", "spawn.sh");
+import { join as join25, resolve as resolve13, sep as sep5 } from "path";
+var SPAWN = join25(__CHECKOUT + "/scripts/hooks", "..", "spawn.sh");
 var HEADS = new Set([
   "agent",
   "agent-hibernation",
@@ -21981,7 +22325,7 @@ function scratchWorld(args, local, env) {
     return;
   const tmp = env.process.TMPDIR;
   const path = socket.value;
-  if (!tmp?.startsWith("/") || unreadable(socket) || !path.startsWith("/") || !resolve12(path).startsWith(resolve12(tmp) + sep5))
+  if (!tmp?.startsWith("/") || unreadable(socket) || !path.startsWith("/") || !resolve13(path).startsWith(resolve13(tmp) + sep5))
     return `a scratch herdr call whose HERDR_SOCKET_PATH is not a literal path under your TMPDIR (${tmp ?? "unset"}), where a scratch server's socket goes`;
   const servers = (env.process.PLAYGROUND_HERDR_SESSIONS ?? "").split(",");
   if (unreadable(session) || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(session.value) || ["default", "factory", "playground", "playground-probes", "probes", ...servers].includes(session.value))
@@ -22128,7 +22472,7 @@ async function check25(raw, environment = process.env) {
 if (false) {}
 
 // scripts/hooks/no-raw-vercel.ts
-import { basename as basename13, isAbsolute as isAbsolute10, resolve as resolve13 } from "path";
+import { basename as basename13, isAbsolute as isAbsolute10, resolve as resolve14 } from "path";
 var NAMES2 = ["vc", "vercel"];
 var words = (text) => new Set(text.split(" "));
 var GLOBAL = {
@@ -22421,7 +22765,7 @@ function yardStep(name, args, shell) {
   const file = words[0] === "run" ? words[1] : words[0];
   if (file === undefined)
     return false;
-  const path = isAbsolute10(file) ? file : chained ? resolve13(chained, file) : undefined;
+  const path = isAbsolute10(file) ? file : chained ? resolve14(chained, file) : undefined;
   const step = file === "ship:yard" || (path ? STEP_FILE.test(path) : basename13(file) === "yard.ts");
   const end = args.findIndex((a, k) => k > at && a.value === "--");
   return step && !args.slice(at + 1, end === -1 ? undefined : end).some((a) => STEP_HELP.has(a.value));
@@ -22575,12 +22919,12 @@ async function check26(raw, environment = process.env) {
 // scripts/hooks/no-raw-wa.ts
 import { realpathSync as realpathSync9 } from "fs";
 import { homedir as homedir6 } from "os";
-import { resolve as resolve15 } from "path";
+import { resolve as resolve16 } from "path";
 
 // scripts/hooks/no-roster-write.ts
 import { realpathSync as realpathSync8 } from "fs";
 import { homedir as homedir5 } from "os";
-import { basename as basename14, dirname as dirname11, posix as posix2, resolve as resolve14 } from "path";
+import { basename as basename14, dirname as dirname12, posix as posix2, resolve as resolve15 } from "path";
 var GUARDED2 = [
   {
     file: "roster.json",
@@ -22745,9 +23089,9 @@ var targetsOf = (environment, file) => {
   try {
     real = realpathSync8(data);
   } catch {}
-  return [...new Set([data, real].map((d) => resolve14(d, file).toLowerCase()))];
+  return [...new Set([data, real].map((d) => resolve15(d, file).toLowerCase()))];
 };
-var segments = (path) => lowerGlob(resolve14(path)).split("/").filter(Boolean);
+var segments = (path) => lowerGlob(resolve15(path)).split("/").filter(Boolean);
 var isRoster = (path, targets, glob = false) => targets.some((target) => {
   const p = segments(path);
   const t = segments(target);
@@ -22772,7 +23116,7 @@ var namesApart = (text, targets, file) => {
     return targets.some((t) => {
       let folder = t;
       for (let n = 0;n < up; n++)
-        folder = dirname11(folder);
+        folder = dirname12(folder);
       return new RegExp(`${escape3(folder)}(?![\\w.-]|/[\\w.-])`).test(plain);
     }) || /\.playground(?![\w.-]|\/[\w.-])|playground_data_dir/.test(plain);
   });
@@ -22905,7 +23249,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
     for (const place of places(at))
       for (const raw of [word.value, word.value.slice(word.value.indexOf("=") + 1)]) {
         const value = /^~(?:\/|$)/.test(raw) ? `${environment.HOME || homedir5()}${raw.slice(1)}` : raw;
-        const path = value.startsWith("/") ? value : place.cwd && resolve14(place.cwd, value);
+        const path = value.startsWith("/") ? value : place.cwd && resolve15(place.cwd, value);
         if (path)
           out.push({ glob: !!word.glob, path });
       }
@@ -22936,7 +23280,10 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
         return true;
       }
       const tail = tailOf(typed.source ?? typed.raw ?? "").toLowerCase();
-      return position && targets.some((t) => t.endsWith(tail)) && builtToward(typed, at);
+      if (!position || !targets.some((t) => t.endsWith(tail)) || !builtToward(typed, at))
+        return false;
+      fix = " Write the file's path out in full, with no variable in it.";
+      return true;
     }
     return paths.some(({ glob, path }) => isRoster(path, targets, glob));
   };
@@ -22967,7 +23314,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
       has: (key) => steady.has(key) || !!steady.exported?.(key)
     });
   };
-  const inOwnFolder = (at) => places(at).some(({ cwd }) => !!cwd && targets.some((t) => resolve14(cwd).toLowerCase() === dirname11(t)));
+  const inOwnFolder = (at) => places(at).some(({ cwd }) => !!cwd && targets.some((t) => resolve15(cwd).toLowerCase() === dirname12(t)));
   const near = named || lexed.commands.some((c) => c.words.some((w) => holdsWord(w, env)));
   const unseenHolds = (at) => near || places(at).some(({ cwd }) => !!cwd && holds(cwd, false));
   const startsOf = (args) => {
@@ -23067,7 +23414,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
       w,
       ...w.value.split(/\s+/).filter(Boolean).map((value) => ({ glob: /[*?[]/.test(value), quoted: false, value }))
     ];
-    return namesRoster(w.value, targets, file) || /^~[^/]/.test(w.value) && basename14(w.value) === base || marked(w.value) && builtToward(w, at) || reads.some((r) => holdsWord(r, at) || writes(r, at) || r.value.includes("/") && ownFolder({ ...r, glob: false, value: dirname11(r.value) }, at) || !!pathsOf(r, at)?.some(({ path }) => targets.some((t) => t.startsWith(resolve14(path).toLowerCase()))));
+    return namesRoster(w.value, targets, file) || /^~[^/]/.test(w.value) && basename14(w.value) === base || marked(w.value) && builtToward(w, at) || reads.some((r) => holdsWord(r, at) || writes(r, at) || r.value.includes("/") && ownFolder({ ...r, glob: false, value: dirname12(r.value) }, at) || !!pathsOf(r, at)?.some(({ path }) => targets.some((t) => t.startsWith(resolve15(path).toLowerCase()))));
   };
   const mayWrite = async ({ scripts, words }, at) => {
     if (scripts.some((s) => /\$\{?[~=^+#]*~/.test(s)) && words.some((w) => w.value.includes("(")))
@@ -23161,7 +23508,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
         return refuse(`${tool} onto ${shown4(dest)}`, fix);
       const into = dest ? pathsOf(dest, at) ?? [] : [];
       const sources = args.filter((a) => a !== dest && !a.value.startsWith("-"));
-      if (sources.some((s) => basename14(s.value).toLowerCase() === base) && into.some(({ path }) => isRoster(resolve14(path, base), targets)))
+      if (sources.some((s) => basename14(s.value).toLowerCase() === base) && into.some(({ path }) => isRoster(resolve15(path, base), targets)))
         return refuse(`${tool} of a ${base} into ${dest && shown4(dest)}`);
       if (COPIERS2.has(tool))
         return;
@@ -23209,7 +23556,7 @@ async function inspect18(raw, environment) {
     }
     if (typeof tool === "string" && FILE_TOOLS5.has(tool)) {
       const path = input?.file_path ?? input?.notebook_path;
-      if (typeof path === "string" && isRoster(resolve14(folder ?? "/", path), targetsOf(environment, guarded.file)))
+      if (typeof path === "string" && isRoster(resolve15(folder ?? "/", path), targetsOf(environment, guarded.file)))
         return guarded.refuse(`a ${tool} of ${path}`);
     }
   }
@@ -23237,10 +23584,10 @@ var RECURSIVE_WITH = {
   zip: /^-[A-Za-z]*r/
 };
 var targetsOf2 = (environment) => {
-  const typed = resolve15(dataDirOf(environment), "whatsapp");
+  const typed = resolve16(dataDirOf(environment), "whatsapp");
   let real = typed;
   try {
-    real = resolve15(realpathSync9(dataDirOf(environment)), "whatsapp");
+    real = resolve16(realpathSync9(dataDirOf(environment)), "whatsapp");
   } catch {}
   return [...new Set([typed, real].map((p) => p.toLowerCase()))];
 };
@@ -23251,10 +23598,10 @@ var queuesOf = (environment) => {
     real = realpathSync9(data);
   } catch {}
   return [
-    ...new Set([data, real].flatMap((d) => [...OWNER_JOBS].map((job) => resolve15(d, "ops", "outbox", `ops-${job}.jsonl`).toLowerCase())))
+    ...new Set([data, real].flatMap((d) => [...OWNER_JOBS].map((job) => resolve16(d, "ops", "outbox", `ops-${job}.jsonl`).toLowerCase())))
   ];
 };
-var segments2 = (path) => resolve15(path).toLowerCase().split("/").filter(Boolean);
+var segments2 = (path) => resolve16(path).toLowerCase().split("/").filter(Boolean);
 function reach(path, target, glob = false) {
   const p = segments2(path);
   const t = segments2(target);
@@ -23341,7 +23688,7 @@ async function judgeBash2(command, cwd, environment) {
           continue;
         for (const raw of [word.value, word.value.slice(word.value.indexOf("=") + 1)]) {
           const value = /^~(?:\/|$)/.test(raw) ? `${homedir6()}${raw.slice(1)}` : raw;
-          const path = value.startsWith("/") ? value : place.cwd && resolve15(place.cwd, value);
+          const path = value.startsWith("/") ? value : place.cwd && resolve16(place.cwd, value);
           if (!path)
             continue;
           const stands = worst(path, targets, !!word.glob);
@@ -23384,7 +23731,7 @@ async function inspect19(raw, environment) {
     if (at === "inside" || tool === "Grep" && at === "above")
       return refuse16(`a ${tool} through ${path}, which reads whatsapp/ in the data folder`);
     const pattern = input?.pattern;
-    if (tool === "Glob" && typeof pattern === "string" && worst(resolve15(path, pattern), targets, true) === "inside")
+    if (tool === "Glob" && typeof pattern === "string" && worst(resolve16(path, pattern), targets, true) === "inside")
       return refuse16(`a Glob of ${pattern}, which reaches whatsapp/ in the data folder`);
   }
 }
@@ -23398,7 +23745,7 @@ async function check28(raw, environment = process.env) {
 if (false) {}
 
 // scripts/hooks/no-release-comment.ts
-import { join as join25 } from "path";
+import { join as join26 } from "path";
 
 // packages/scripts/src/pr-merge/body.ts
 function fencedLines(lines) {
@@ -23775,8 +24122,8 @@ function candidate7(command) {
   const bare = command.replace(/[\\'"]/g, "");
   return command.includes("$'") || GH3.test(bare) && MAYBE_COMMENT.test(bare);
 }
-async function check29(raw, environment = process.env, lists = join25(coreDir(), "lists")) {
-  const owners = await guardList("no-release-comment", "release-owners", isStrings, [], environment, join25(lists, "release-owners.json"));
+async function check29(raw, environment = process.env, lists = join26(coreDir(), "lists")) {
+  const owners = await guardList("no-release-comment", "release-owners", isStrings, [], environment, join26(lists, "release-owners.json"));
   if (owners.refusal)
     return commentCall(subjectOf3(raw)) ? owners.refusal : undefined;
   guardedOwners = new Set((owners.list ?? []).map((owner) => owner.toLowerCase()));
@@ -23898,9 +24245,9 @@ async function check30(raw, environment = process.env) {
 }
 
 // scripts/hooks/no-unslotted-run.ts
-import { existsSync as existsSync11, mkdtempSync, rmdirSync as rmdirSync2, rmSync as rmSync3 } from "fs";
+import { existsSync as existsSync11, mkdtempSync, rmdirSync as rmdirSync2, rmSync as rmSync4 } from "fs";
 import { tmpdir } from "os";
-import { join as join26, resolve as resolve16, sep as sep6 } from "path";
+import { join as join27, resolve as resolve17, sep as sep6 } from "path";
 var refuse19 = (what, cd, command) => `no-unslotted-run hook refuses ${what} in a worktree outside run-slot: every heavy run goes through it (playbook's **slots**), so the machine runs a few at a time. Run it as ${cd}~/.playground/ops/run-slot.sh <your name> -- ${command}`;
 var refuseDocker = (what, cd, command, fix) => fix ? `no-unslotted-run hook refuses ${what} from any folder, which run-slot refuses too: ${fix}` : `no-unslotted-run hook refuses ${what} outside run-slot, from any folder: a build fills the Docker VM the live dashboard's Postgres shares (6 Nov: a parallel compose build got it killed), so run-slot runs one docker build at a time, a compose build one service at a time. Run it as ${cd}~/.playground/ops/run-slot.sh <your name> -- ${command}`;
 var COMMIT_TAKES3 = new Set([
@@ -23974,15 +24321,13 @@ async function commitLint(cmd, args, env, wrote) {
   const text = await message2(cmd, args.slice(k + 1), { ...env, cwd: dir }, wrote);
   if (text === undefined)
     return;
-  const top = Bun.spawnSync(["git", "-C", dir, "rev-parse", "--show-toplevel"], {
-    stderr: "ignore"
-  });
-  const root = top.success ? top.stdout.toString().trim() : "";
-  const lint = join26(root, "node_modules", ".bin", "commitlint");
+  const top = git(["-C", dir, "rev-parse", "--show-toplevel"], { stderr: "ignore" });
+  const root = top.exitCode === 0 ? top.stdout.trim() : "";
+  const lint = join27(root, "node_modules", ".bin", "commitlint");
   if (!root || !existsSync11(lint))
     return;
-  const folder = mkdtempSync(join26(tmpdir(), "commit-msg-"));
-  const file = join26(folder, "COMMIT_EDITMSG");
+  const folder = mkdtempSync(join27(tmpdir(), "commit-msg-"));
+  const file = join27(folder, "COMMIT_EDITMSG");
   let out = "";
   let err = "";
   let code;
@@ -24004,7 +24349,7 @@ async function commitLint(cmd, args, env, wrote) {
     ]);
     signal = proc.signalCode;
   } finally {
-    rmSync3(file, { force: true });
+    rmSync4(file, { force: true });
     rmdirSync2(folder);
   }
   if (code === 0 || signal)
@@ -24197,10 +24542,10 @@ function inspect22(raw, environment, main) {
   if (typeof command !== "string")
     return;
   const worktrees = [
-    join26(main, ".claude", "worktrees"),
-    real(join26(main, ".claude", "worktrees"))
+    join27(main, ".claude", "worktrees"),
+    real(join27(main, ".claude", "worktrees"))
   ].map((w) => w + sep6);
-  const inWorktree = (dir) => dir !== undefined && [resolve16(dir), real(resolve16(dir))].some((d) => worktrees.some((w) => d.startsWith(w)));
+  const inWorktree = (dir) => dir !== undefined && [resolve17(dir), real(resolve17(dir))].some((d) => worktrees.some((w) => d.startsWith(w)));
   const directory = typeof cwd === "string" ? cwd : undefined;
   let line = [];
   let wrote = false;
@@ -24251,7 +24596,7 @@ function inspect22(raw, environment, main) {
       const line = words();
       if (line === undefined)
         return;
-      const moved = here.cwd !== undefined && (directory === undefined || resolve16(here.cwd) !== resolve16(directory));
+      const moved = here.cwd !== undefined && (directory === undefined || resolve17(here.cwd) !== resolve17(directory));
       const cd = moved ? `cd ${quotedDir(here.cwd)} && ` : "";
       return found.anywhere ? refuseDocker(found.what, cd, line, found.fix) : refuse19(found.what, cd, line);
     }
@@ -24261,6 +24606,7 @@ function inspect22(raw, environment, main) {
     cwdSure: directory,
     files: new Map,
     known: knownVariables(command, environment, directory),
+    ownSlots: true,
     process: environment,
     vars: new Map
   };
@@ -24268,7 +24614,7 @@ function inspect22(raw, environment, main) {
   line = lexed.commands;
   return run2(lexed, env, visit);
 }
-async function check31(raw, environment = process.env, main = mainCheckout2(resolve16(__CHECKOUT + "/scripts/hooks", "..", ".."))) {
+async function check31(raw, environment = process.env, main = mainCheckout2(resolve17(__CHECKOUT + "/scripts/hooks", "..", ".."))) {
   try {
     return await inspect22(raw, environment, main);
   } catch {
@@ -24355,12 +24701,12 @@ var GUARDS = [
 ];
 var threw = (name, error) => `guards hook: ${name} threw (${error instanceof Error ? error.message : String(error)}), so the call is refused until it runs; report it to your lead.`;
 var late = (names) => `guards hook: ${names.join(", ")} did not answer by its deadline, about ${DEADLINE / 1000} s, inside the runner's 15 s timeout, so the call is refused; split it into smaller calls, or report it to your lead.`;
-var UNREAD3 = "guards hook: the guards could not read this line, so the call is refused. Run its parts as separate calls.";
+var UNREAD3 = "guards hook: the guards could not read this line, so the call is refused. Run its parts as separate calls, or name fewer folders.";
 var UNREAD_LOG_MAX = 1 << 20;
 var logUnread = (raw, environment, guards, cause) => {
   try {
-    const dir = join27(dataDirOf(environment), "ops");
-    const path = join27(dir, "guards-unread.log");
+    const dir = join28(dataDirOf(environment), "ops");
+    const path = join28(dir, "guards-unread.log");
     let command;
     try {
       command = JSON.parse(raw).tool_input?.command;
@@ -24372,9 +24718,9 @@ var logUnread = (raw, environment, guards, cause) => {
       cause,
       length: typeof command === "string" ? command.length : raw.length
     };
-    mkdirSync5(dir, { recursive: true });
-    const full = existsSync12(path) && statSync7(path).size > UNREAD_LOG_MAX;
-    const write = full ? writeFileSync3 : appendFileSync3;
+    mkdirSync6(dir, { recursive: true });
+    const full = existsSync12(path) && statSync8(path).size > UNREAD_LOG_MAX;
+    const write = full ? writeFileSync4 : appendFileSync3;
     write(path, `${JSON.stringify(row)}
 `, { mode: 384 });
   } catch {}
@@ -24397,7 +24743,12 @@ async function check32(raw, environment = process.env, guards = GUARDS, wait = D
   const verdicts = [];
   const answered = new Set;
   const readings = guards.map(() => ({}));
-  const all = withLiveBudget(() => Promise.all(guards.map(async ({ factory: gated, name, run }, i) => {
+  const count = {
+    note: noteUnread,
+    starts: gitCount()?.starts ?? noStarts(),
+    until: clock() + wait
+  };
+  const judged = () => Promise.all(guards.map(async ({ factory: gated, name, run }, i) => {
     try {
       if (!gated || await (factory ??= fromFactory(raw, environment)))
         verdicts[i] = await withReading(readings[i], () => run(raw, environment));
@@ -24405,7 +24756,8 @@ async function check32(raw, environment = process.env, guards = GUARDS, wait = D
       verdicts[i] = threw(name, error);
     }
     answered.add(i);
-  })));
+  }));
+  const all = withGitCount(count, () => withLiveBudget(judged));
   let timer;
   const slow = await Promise.race([
     all.then(() => []),
@@ -24413,11 +24765,14 @@ async function check32(raw, environment = process.env, guards = GUARDS, wait = D
       timer = setTimeout(() => done(guards.filter((_, i) => !answered.has(i)).map(({ name }) => name)), wait);
     })
   ]).finally(() => clearTimeout(timer));
-  const unread = readings.find((reading) => reading.unread)?.unread;
-  if (unread) {
+  const causes = readings.flatMap((reading) => reading.unread ?? []);
+  if (causes.length > 0) {
     const names = guards.filter((_, i) => readings[i].unread).map(({ name }) => name);
-    logUnread(raw, environment, names, unread);
-    return UNREAD3;
+    const cause = causes.find((c) => c !== TOO_LONG) ?? TOO_LONG;
+    logUnread(raw, environment, names, cause);
+    if (cause !== TOO_LONG)
+      return UNREAD3;
+    return late(guards.map(({ name }) => name).filter((n, i) => names.includes(n) || !answered.has(i)));
   }
   const reasons = [...verdicts, slow.length > 0 ? late(slow) : undefined];
   return reasons.filter(Boolean).join(`

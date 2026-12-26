@@ -1,6 +1,41 @@
 // @bun
 const __CHECKOUT = import.meta.dir.slice(0, import.meta.dir.lastIndexOf("/scripts/hooks/bundled"));
 
+// packages/safe-delete/src/git.ts
+import { AsyncLocalStorage } from "async_hooks";
+var MAX_STARTS = 1060;
+var counting = new AsyncLocalStorage;
+var clock = () => performance.timeOrigin + performance.now();
+var withGitCount = (count, body) => counting.run(count, body);
+var TOO_MANY = `more than ${MAX_STARTS} starts of git`;
+var TOO_LONG = "git past the guards' time";
+function stop({ note }, cause) {
+  note(cause);
+  throw new RangeError(cause);
+}
+function admit(own) {
+  const count = counting.getStore();
+  if (!count)
+    return own;
+  if (Atomics.add(count.starts, 0, 1) >= MAX_STARTS)
+    stop(count, TOO_MANY);
+  const left = Math.ceil(count.until - clock());
+  if (left <= 0)
+    stop(count, TOO_LONG);
+  return Math.min(own ?? left, left);
+}
+function inTime() {
+  const count = counting.getStore();
+  if (count && clock() >= count.until)
+    stop(count, TOO_LONG);
+}
+function git(args, options = {}) {
+  const timeout = admit(options.timeout);
+  const read = Bun.spawnSync(["git", ...args], { stdout: "pipe", ...options, timeout });
+  inTime();
+  return { exitCode: read.exitCode, stderr: `${read.stderr ?? ""}`, stdout: `${read.stdout ?? ""}` };
+}
+
 // scripts/hooks/no-extensions-write.ts
 import { existsSync as existsSync4, lstatSync as lstatSync2, readdirSync as readdirSync4, readFileSync as readFileSync6, statSync as statSync3 } from "fs";
 import { homedir as homedir4 } from "os";
@@ -144,8 +179,8 @@ function roleOfName(name) {
 var SEATLESS = new Set(["ended", "parked"]);
 
 // packages/safe-delete/src/live-refs.ts
-import { AsyncLocalStorage } from "async_hooks";
-var budget = new AsyncLocalStorage;
+import { AsyncLocalStorage as AsyncLocalStorage2 } from "async_hooks";
+var budget = new AsyncLocalStorage2;
 var UNREAD_READ = "The guard could not read the remote's branches, so it cannot tell which commits the push adds.";
 var UNREAD_REMOTE = `${UNREAD_READ} Run the same push again, and if it is refused again, report to your lead.`;
 
@@ -6563,7 +6598,7 @@ function sessionOf(raw) {
 }
 
 // scripts/hooks/shell.ts
-import { AsyncLocalStorage as AsyncLocalStorage2 } from "async_hooks";
+import { AsyncLocalStorage as AsyncLocalStorage3 } from "async_hooks";
 import { lstatSync, readdirSync as readdirSync2, readFileSync as readFileSync4, realpathSync, statSync as statSync2 } from "fs";
 import { homedir as homedir3 } from "os";
 import { basename as basename2, dirname as dirname2, isAbsolute as isAbsolute3, resolve as resolve3 } from "path";
@@ -6575,7 +6610,8 @@ var LARGE = "a text too large to read";
 var DEEP = "scripts nested too deep";
 var PAST = "past the hook's time";
 var SCRIPT_LARGE = "a script too large to read";
-var deadlines = new AsyncLocalStorage2;
+var SLOTS = "too many run-slot runs in one call, or inside one another";
+var deadlines = new AsyncLocalStorage3;
 async function withDeadline(budget, body) {
   return await deadlines.run(performance.now() + budget, body);
 }
@@ -6584,7 +6620,7 @@ function pastDeadline() {
   if (deadline !== undefined && performance.now() > deadline)
     throw new RangeError(PAST);
 }
-var readingOf = new AsyncLocalStorage2;
+var readingOf = new AsyncLocalStorage3;
 var withReading = (reading, body) => readingOf.run(reading, body);
 var OWN_WORDS = [
   SCRIPT_LARGE,
@@ -6592,6 +6628,7 @@ var OWN_WORDS = [
   "Maximum call stack size exceeded.",
   PAST,
   DEEP,
+  SLOTS,
   'Executable not found in $PATH: "git"'
 ];
 var causeOf = (error) => {
@@ -6606,6 +6643,19 @@ function noteUnread(cause) {
   const reading = readingOf.getStore();
   if (reading)
     reading.unread ??= cause;
+}
+var MAX_SLOTS = 60;
+var MAX_SLOTS_DEEP = 3;
+function countSlot(deep) {
+  const reading = readingOf.getStore();
+  const slots = (reading?.slots ?? 0) + 1;
+  if (reading)
+    reading.slots = slots;
+  if (deep <= MAX_SLOTS_DEEP && slots <= MAX_SLOTS)
+    return;
+  const many = new RangeError(SLOTS);
+  noteUnread(causeOf(many));
+  throw many;
 }
 var steps = 0;
 function tick2() {
@@ -8605,7 +8655,8 @@ async function run(lexed, env, visit, builtins = false) {
   }
   running++;
   try {
-    return await runAll(lexed, env, visit, builtins);
+    const read = () => runAll(lexed, env, visit, builtins);
+    return await (readingOf.getStore() ? read() : withReading({}, read));
   } catch (error) {
     noteUnread(causeOf(error));
     throw error;
@@ -9158,6 +9209,10 @@ async function examine(cmd, env, visit, builtins) {
     ...vanished,
     ...await xargsFilled(cmd, [primary, ...others].map((p) => p.xargs), env)
   ];
+  const slots = env.ownSlots ? [] : slotRuns([
+    [cmd, [primary, ...others]],
+    ...expanded.map((v) => [v, readings(parse3(v))])
+  ], env.slotsDeep);
   const before = others.length > 0 || expanded.length > 0 ? apart(env) : env;
   const verdict = await examineReading(cmd, primary, env, visit, builtins);
   if (verdict)
@@ -9174,6 +9229,17 @@ async function examine(cmd, env, visit, builtins) {
     if (verdict)
       return verdict;
   }
+  const typed = cmd.words;
+  for (const { deep, words } of slots) {
+    cmd.words = words;
+    try {
+      const verdict = await examine(cmd, { ...apart(before), slotsDeep: deep }, visit, builtins);
+      if (verdict)
+        return verdict;
+    } finally {
+      cmd.words = typed;
+    }
+  }
   for (const variant of vanished) {
     const parsed = parse3(variant);
     if (MOVES.has(parsed.name))
@@ -9188,6 +9254,30 @@ async function examine(cmd, env, visit, builtins) {
     if (verdict)
       return verdict;
   }
+}
+function slotRuns(read, around = 0) {
+  const runs = [];
+  const seen = [];
+  for (const [cmd, parses, outer = around] of read)
+    for (const parsed of parses) {
+      const words = slotWords(parsed);
+      if (!words?.length)
+        continue;
+      const at = parsed.first ? cmd.words.indexOf(parsed.first) : -1;
+      const found = [...cmd.words.slice(0, Math.max(at, 0)), ...words];
+      if (seen.some((r) => r.length === found.length && r.every((w, i) => w === found[i])))
+        continue;
+      seen.push(found);
+      const deep = outer + 1;
+      countSlot(deep);
+      const next = { ...cmd, words: found };
+      const inner = readings(parse3(next));
+      if (slotWords(inner[0])?.length)
+        read.push([next, inner, deep]);
+      else
+        runs.push({ deep, words: found });
+    }
+  return runs;
 }
 function heldScripts(cmd, parsed, env) {
   const scripts = scriptWords(parsed).filter((w) => w.raw && marked(w.value));
@@ -11131,7 +11221,7 @@ var refuseUnwritten = (what) => `no-extensions-write hook refuses ${what}: ${WHY
 var refuseNearEval = (program) => (what) => `no-extensions-write hook refuses ${what}: ${WHY_ROOT} Code ${program} -e runs from this folder may write there by a relative path; run ${program} -e from a worktree, with absolute paths built from process.env.HOME.`;
 var EVALUATES_ROOT = "text the shell runs as code (a glob qualifier, a parameter flag, a zsh =(\u2026) or a prompt expansion) that names the guarded folder; run its commands as calls of their own, with no expansion that evaluates";
 var GLOB_SWITCH = (found) => `no-extensions-write hook refuses a glob-option switch (${found.slice(0, 80)}) on a line a remote shell runs, which the hook refuses rather than reads, wider than the risk on purpose, since a switch can let a glob in the remote home match the data folder: drop the option, or run the line locally; a shell's options run there only as a cluster with no O or 4, and a -o or a long option (--login) naming ${[...NO_GLOB].join(", ")}, as in set -euo pipefail`;
-var TOO_LONG = "a command too long or nested too deep to read inside the hook's time: split it into shorter calls";
+var TOO_LONG2 = "a command too long or nested too deep to read inside the hook's time: split it into shorter calls";
 var READERS = new Set([
   "[",
   "cat",
@@ -12917,15 +13007,14 @@ function readHookFolder(dir) {
     at = dirname4(at);
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_") && key !== "LC_ALL"));
   try {
-    const read = Bun.spawnSync(["git", "-C", at, "rev-parse", "--git-path", "hooks"], {
+    const read = git(["-C", at, "rev-parse", "--git-path", "hooks"], {
       env: { ...env, LC_ALL: "C" },
       stderr: "pipe",
-      stdout: "pipe",
       timeout: 2000
     });
     if (read.exitCode === 0)
-      return real(resolve5(at, read.stdout.toString().trim()));
-    return read.exitCode !== 128 || !read.stderr.toString().includes("not a git repository");
+      return real(resolve5(at, read.stdout.trim()));
+    return read.exitCode !== 128 || !read.stderr.includes("not a git repository");
   } catch {
     return true;
   }
@@ -13350,7 +13439,7 @@ async function inspect(raw, environment, rootNames, unknown = false) {
     return;
   let tuning = await opsLead(raw, environment) ? tuningOf(environment) : NO_TUNING;
   if (command.length > 131072)
-    return refuse(TOO_LONG);
+    return refuse(TOO_LONG2);
   const relative = (env) => env.cwd && above(env.cwd, false) ? root.slice(real(env.cwd).length + 1) : undefined;
   const holds = (value, env) => {
     const near = relative(env);
@@ -14090,14 +14179,16 @@ async function check(raw, environment = process.env, budget = 1e4, rootNames = (
     return await withDeadline(budget, async () => eachInput(raw, "no-extensions-write", (one) => inspect(one, environment, rootNames)));
   } catch (error) {
     if (error instanceof RangeError)
-      return refuse(TOO_LONG);
+      return refuse(TOO_LONG2);
   }
 }
 if (false) {}
 
 // scripts/hooks/no-extensions-write-worker.ts
 self.onmessage = async (event) => {
+  const { starts, until } = event.data;
   const reading = {};
-  const reason = await withReading(reading, () => check(event.data.raw, event.data.environment));
+  const judge = () => withReading(reading, () => check(event.data.raw, event.data.environment));
+  const reason = await (starts && until !== undefined ? withGitCount({ note: noteUnread, starts, until }, judge) : judge());
   self.postMessage({ reason, unread: reading.unread });
 };

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 import {
   chmodSync,
   existsSync,
@@ -12,6 +12,7 @@ import {
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { clock, noStarts, TOO_LONG, withGitCount } from "../../../packages/safe-delete/src/git"
 import { writeRoot } from "../../../packages/settings/src/folder"
 import { extensionsDir } from "../../../packages/settings/src/rendered"
 import {
@@ -23,6 +24,7 @@ import {
   runnerOf,
   trackedIn,
 } from "../../../scripts/hooks/no-outside-pr-code"
+import { stepsOf } from "./pace"
 
 // A made-up machine: every repo, login, session and folder here is invented, and only the live lookup's rows touch a scratch folder.
 // HOME is this machine's own, since the shell reader expands a ~ by it
@@ -157,6 +159,12 @@ const call = (
 const as = (role: string) => ({ HOME, PATH: "/usr/bin:/bin", PLAYGROUND_ROLE: role })
 
 const judge = (raw: string, role = "reviewer") => check(raw, as(role), lookup)
+
+test("a chain of run-slot calls is judged in few steps", async () => {
+  const chain = call(`${`bash ${SLOT} m4k7pq-reviewer -- `.repeat(20)}cat x`)
+  const [, steps] = await stepsOf(() => judge(chain))
+  expect(steps).toBeLessThan(10_000)
+}, 0)
 
 describe("no-outside-pr-code keeps a checker of an outside author's PR in read mode", () => {
   test.each([
@@ -1409,6 +1417,38 @@ describe("no-outside-pr-code's live lookup", () => {
     expect(slow.ms).toBeLessThan(9000)
   })
 
+  // a made-up clock moves past the call's time once git has started, and the head's own timer fires at once in the second row
+  test.each([
+    ["the call's time ends before git answers", false],
+    ["the read's own timer ends it before the call's time does", true],
+  ])("a PR's head is unread, and the call is noted, when %s", async (_, ownTimer) => {
+    const bin = mkdtempSync(join(scratch, "late-"))
+    const answer = ownTimer ? "exec sleep 10" : `echo ${"c".repeat(40)}`
+    await Bun.write(join(bin, "git"), `#!/bin/sh\n${answer}\n`)
+    chmodSync(join(bin, "git"), 0o755)
+    const lookup = live({ ...environment, PATH: `${bin}:/usr/bin:/bin` })
+    const noted = Promise.withResolvers<string>()
+    const count = { note: noted.resolve, starts: noStarts(), until: clock() + 60_000 }
+    const [now, wait] = [performance.now.bind(performance), globalThis.setTimeout]
+    let ahead = 0
+    const spies = [
+      spyOn(performance, "now").mockImplementation(() => now() + ahead),
+      spyOn(globalThis, "setTimeout").mockImplementation(((done: () => void, ms: number) =>
+        wait(done, ownTimer && ms === HEAD_TIMEOUT_MS ? 0 : ms)) as never),
+    ]
+    const spawn = spyOn(Bun, "spawn")
+    try {
+      const head = withGitCount(count, () => lookup.head("acme-owner/widgets", 503))
+      ahead = 120_000
+      expect(await head).toBe(undefined)
+      expect(await noted.promise).toBe(TOO_LONG)
+      expect(count.starts[0]).toBe(1)
+      expect(spawn.mock.calls[0]?.[1]).toMatchObject({ env: { GIT_TERMINAL_PROMPT: "0" } })
+    } finally {
+      for (const spy of [...spies, spawn]) spy.mockRestore()
+    }
+  })
+
   test("a failure younger than github.pollMinutes is kept, read from the policy", async () => {
     expect((await readAfter(512, 10, 15)).read).toBe("none")
     expect(await readAfter(513, 10, 8)).toMatchObject({ kept: OWN, read: JSON.stringify(OWN) })
@@ -1434,6 +1474,18 @@ describe("no-outside-pr-code's live lookup", () => {
     expect(trackedIn(main, join(main, "skills", "edited.ts"))).toBe(false)
     expect(trackedIn(main, join(main, "skills", "untracked.ts"))).toBe(false)
     expect(trackedIn(main, join(main, "skills", "nested", "x.sh"))).toBe(false)
+    const before = process.env.GIT_DIR
+    process.env.GIT_DIR = join(main, "skills", "nested", ".git")
+    const spawn = spyOn(Bun, "spawnSync")
+    try {
+      expect(trackedIn(main, join(main, "skills", "state.ts"))).toBe(true)
+      const given = spawn.mock.calls.map(([, options]) => Object.keys(options?.env ?? process.env))
+      expect(given.filter((keys) => keys.includes("GIT_DIR"))).toEqual([])
+    } finally {
+      spawn.mockRestore()
+      if (before === undefined) delete process.env.GIT_DIR
+      else process.env.GIT_DIR = before
+    }
   })
 
   // a folder named as a glob that matches a tracked skill's folder holds no tracked file, so a clone or a worktree there runs nothing

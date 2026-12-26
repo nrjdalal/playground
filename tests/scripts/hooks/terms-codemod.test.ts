@@ -19,6 +19,7 @@ let scratch = ""
 
 beforeAll(async () => {
   scratch = await mkdtemp(join(tmpdir(), "terms-codemod-"))
+  await Bun.write(join(scratch, "skills", "extensions/core/skills/made-up-skill/SKILL.md"), "---\n")
 })
 
 afterAll(async () => {
@@ -35,7 +36,7 @@ const refuses = async (text: string) =>
       tool_name: "mcp__linear-shared__save_comment",
     }),
     { CLAUDE_CONFIG_DIR: scratch, PLAYGROUND_DATA_DIR: join(scratch, "data") },
-    join(scratch, "no-checkout"),
+    join(scratch, "skills"),
     dirname(list),
   )) !== undefined
 

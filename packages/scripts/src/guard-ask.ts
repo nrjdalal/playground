@@ -4,7 +4,7 @@ import type { Context } from "./ops-tick/tick"
 export type GuardAnswer = { answer: "passes" } | { answer: "refused" | "slow"; words: string }
 
 // The words a guard that ran out of time refuses with, which tell a busy machine from a fault
-const SLOW = /did not (answer|arrive) by its deadline|(past|inside) the hook's time/
+export const SLOW = /did not (answer|arrive) by its deadline|(past|inside) the hook's time/
 // The runner's 15 s in a real session, so an answer past it is slow, as no session would wait for it
 const TIMEOUT_MS = 15_000
 // what a run stopped at its timeout exits with
@@ -64,6 +64,10 @@ export async function askGuards(
 // who did not get the plain call through, and how, as the line says it and the job keys it
 export const whoFailed = (failed: { answer: "refused" | "slow"; name: string }[]) =>
   failed.map(({ answer, name }) => `${answer} ${name}`).join(", ")
+
+// The guard probe's line while the leak guard can read no skill name
+export const noSkillNameLine = (repo: string, data: string): string =>
+  `No skill name can be read, so no-playground-leak refuses each factory write with text to a guarded org. Core's skill folders in ${repo} hold no skill, or a skill folder in ${repo} or ${data}/extensions cannot be opened: restore it, or fix the folders in packages/scripts/src/playground/orgs.ts.`
 
 // The guard probe's line: who does not get the plain call through, then what to do while every word still fits notify.sh's 400 characters, then the guards' own words
 export const guardsRefuseLine = (

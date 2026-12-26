@@ -4,6 +4,7 @@ import { existsSync, statSync } from "node:fs"
 import { join } from "node:path"
 
 import { dataDir } from "../../packages/env/src/data-dir"
+import { git } from "../../packages/safe-delete/src/git"
 import { scopesIn } from "../../packages/settings/src/folder"
 import { extensionsDir, loginOf, readPolicy } from "../../packages/settings/src/rendered"
 import { remoteRepo } from "./github"
@@ -30,9 +31,9 @@ export function originUrl(config: string): string {
   const mtime = existsSync(config) ? statSync(config).mtimeMs : -1
   const known = origins.get(config)
   if (known?.mtime === mtime) return known.url
-  const url = Bun.spawnSync(["git", "config", "--file", config, "--get", "remote.origin.url"], {
+  const url = git(["config", "--file", config, "--get", "remote.origin.url"], {
     stderr: "ignore",
-  }).stdout.toString()
+  }).stdout
   origins.set(config, { mtime, url })
   return url
 }

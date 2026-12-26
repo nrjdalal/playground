@@ -2,6 +2,7 @@
 import "../../packages/env/src/aliases"
 import { dispatcherOf } from "../../packages/config/src/kinds"
 import { dataDir } from "../../packages/env/src/data-dir"
+import { git as startGit } from "../../packages/safe-delete/src/git"
 import { factoryRepo } from "../../packages/scripts/src/playground/setting"
 import { liveNames, queueLine, rosterAgents } from "../../packages/scripts/src/stuck-alert"
 import { readPolicyOrDefaults } from "../../packages/settings/src/rendered"
@@ -21,6 +22,7 @@ import {
   knownVariables,
   lex,
   marked,
+  MAX_SLOTS_DEEP,
   parse,
   type Parsed,
   parseFlags,
@@ -114,18 +116,18 @@ const GUARD_FIX =
   "main's and canary's names, their protection and the repository's rulesets are the owner's to change: send the change up the chain for an Inbox decision."
 
 const git = (dir: string, args: string[]): string | undefined => {
-  const out = Bun.spawnSync(["git", "-C", dir, ...args], {
+  const out = startGit(["-C", dir, ...args], {
     env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
     stderr: "ignore",
   })
-  return out.exitCode === 0 ? out.stdout.toString() : undefined
+  return out.exitCode === 0 ? out.stdout : undefined
 }
 const lines = (text: string | undefined) => (text ?? "").split("\n").filter(Boolean)
 
 let builtins: Set<string> | undefined
 const builtin = (sub: string): boolean =>
   (builtins ??= new Set(
-    lines(Bun.spawnSync(["git", "--list-cmds=builtins"], { stderr: "ignore" }).stdout.toString()),
+    lines(startGit(["--list-cmds=builtins"], { stderr: "ignore" }).stdout),
   )).has(sub)
 
 // A branch a refspec's destination names, lowercase: a name under refs/heads/ or bare, undefined for any other ref.
@@ -1158,10 +1160,18 @@ async function inspect(
     process: environment,
     vars: new Map(),
   }
-  // Whether every command before this one leaves the checked-out branch as it was.
-  let settled = true
+  // Whether every command before this one leaves the checked-out branch as it was, for the line and then for each depth of run-slot.sh calls: a command inside one is judged by what ran before the call, never by this visit's own look at the call
+  const settledAt: boolean[] = Array(MAX_SLOTS_DEEP + 1).fill(true)
+  const slots = new Set<Command>()
   const visit: Visit = async (cmd, parsed, at) => {
     const { args, first, name } = parsed
+    const deep = at.slotsDeep ?? 0
+    const settled = settledAt[deep]!
+    // the first reading of a call alone, since each later one comes after it
+    if (slotWords(parsed)?.length && !slots.has(cmd)) {
+      slots.add(cmd)
+      settledAt.fill(settled, deep + 1)
+    }
     // gh's words: as the program itself, as each reading of the command run-slot.sh runs after its -- whose program is gh past its wrappers (`-- env -u gh gh`), and after the first word naming gh behind a wrapper the reader does not know; only the first two run gh, rather than name it as another program's word (`grep gh`, `grep -- gh`), a wrapper's value or run-slot's <who>
     const ghCalls: { args: Word[]; runs: boolean }[] = []
     if (name === "gh") ghCalls.push({ args, runs: true })
@@ -1246,7 +1256,7 @@ async function inspect(
     if (name === "git") gitArgs = args
     else if (first && (first.unknown || marked(first.value)) && isPush(args)) gitArgs = args
     else if (!PRINTERS.has(name)) {
-      // git behind a wrapper the reader does not know (run-slot.sh <who> -- git push ...)
+      // git behind a wrapper the reader does not know
       const nested = args.findIndex(
         (a, j) => program(a.value) === "git" && isPush(args.slice(j + 1)),
       )
@@ -1262,7 +1272,7 @@ async function inspect(
     }
     const sub = gitArgs && gitCommand(gitArgs).sub?.value
     if (!(name === "git" && sub && GIT_KEEPS_HEAD.has(sub)) && !KEEPS_HEAD.has(name))
-      settled = false
+      settledAt[deep] = false
     return verdict
   }
   return run(lex(command, env.known), env, visit)

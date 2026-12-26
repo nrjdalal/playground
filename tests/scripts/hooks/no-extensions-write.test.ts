@@ -4046,6 +4046,18 @@ describe("an echo into the folder core.hooksPath names is judged as one into a g
     ).toBeUndefined()
   })
 
+  test("the hook folder's read ends within 2 s and answers in the C locale", async () => {
+    const at = repo("hooked-read", "h3")
+    const spawn = spyOn(Bun, "spawnSync")
+    try {
+      await bash(`echo 'touch ~/.playground/extensions/x' > ${at}/h3/pre-commit`)
+      const read = spawn.mock.calls.find(([argv]) => `${argv}`.includes("--git-path"))
+      expect(read?.[1]).toMatchObject({ env: { LC_ALL: "C" }, timeout: 2_000 })
+    } finally {
+      spawn.mockRestore()
+    }
+  })
+
   test("a GIT_DIR in the hook's environment leaves the repo's own hook folder read", async () => {
     const before = process.env.GIT_DIR
     process.env.GIT_DIR = join(REPO, ".git")
