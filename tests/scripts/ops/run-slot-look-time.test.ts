@@ -4,7 +4,7 @@ import { join } from "node:path"
 
 import { HOST, machine, shim, stop, waiter, within } from "./run-slot-fake"
 
-// a row waits out one 15 s sleep at the most, so the timeout only catches a hang
+// a row waits out one 30 s sleep at the most, so the timeout only catches a hang
 setDefaultTimeout(180_000)
 
 type Machine = ReturnType<typeof machine>
@@ -118,7 +118,7 @@ describe("slots.lookSeconds sets the seconds between a run's looks near the fron
     await Promise.all([oldest, ...line].map((w) => stop(w.p)))
   })
 
-  test("of a priority session's runs, only the first and the oldest in line take the machine's number", async () => {
+  test("each run of a priority session takes its own place in line, so its third, the fourth there, keeps 30 s", async () => {
     const q = await queue({ [HOST]: 5 }, 1)
     writeFileSync(join(q.m.ops, "run-slot.priority"), "worker-p\n")
     const { path } = q
@@ -126,8 +126,10 @@ describe("slots.lookSeconds sets the seconds between a run's looks near the fron
     const first = waiter(q.m, path, "worker-p", ["touch"], env)
     expect(await sleeps(q.m, first)).toBe(5)
     const second = waiter(q.m, path, "worker-p", ["touch"], env)
-    expect(await sleeps(q.m, second)).toBe(30)
-    await Promise.all([first, second].map((w) => stop(w.p)))
+    expect(await sleeps(q.m, second)).toBe(5)
+    const third = waiter(q.m, path, "worker-p", ["touch"], env)
+    expect(await sleeps(q.m, third)).toBe(30)
+    await Promise.all([first, second, third].map((w) => stop(w.p)))
     await q.end()
   })
 

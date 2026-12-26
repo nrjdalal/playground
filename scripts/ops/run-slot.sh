@@ -2900,7 +2900,7 @@ capacity() {
   for s in $LANE_SLOTS; do
     { [ -d "$OPS/$s" ] || slot_open "$s"; } && n=$((n + 1))
   done
-  # a run left in a lane past the machine's number holds its units and adds no lane
+  # a run left in a lane past the machine's number holds its units and never takes the count past that number
   [ "$n" -le "$LANE_COUNT" ] || n=$LANE_COUNT
   echo $((2 * n))
 }
@@ -3467,7 +3467,7 @@ while :; do
   # HEAD: first in the queue (any slot); S2: first among waiters that can take run-slot-2, so an older copy at the head cannot idle it
   HEAD=1; S2=1; fw= fw2= place=near
   if [ -n "$TICKET" ] && prio_for "$WHO"; then
-    [ "$(prio_first)" = "${TICKET##*/}" ] || { HEAD=0; S2=0; place=far; }
+    [ "$(prio_first)" = "${TICKET##*/}" ] || { HEAD=0; S2=0; place=$(in_near "$(ordered_waiters)"); }
     oldest_is_me && { fw=$(first_waiter); fw2=$(first_waiter s2); }
   elif [ -n "$TICKET" ]; then
     { read -r place; read -r fw; } <<< "$(first_waiter near)"; fw2=$(first_waiter s2)

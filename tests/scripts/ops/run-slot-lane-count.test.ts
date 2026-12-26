@@ -112,6 +112,14 @@ describe("slots.lanes sets how many CPU lanes a machine opens", () => {
     expect(await m.waits("worker-t", SMALL)).toBe(false)
   })
 
+  test("room names no lane free, and never fewer than none, while more lanes are held than a lowered number", async () => {
+    const m = laned({})
+    hold(m, ["run-slot", "run-slot-2", "run-slot-3", "run-slot-5", "run-slot-6"])
+    const run = m.start("worker-s", SMALL)
+    expect(await run.saw(WAITING)).toBe(true)
+    expect(says(m, "room")).toBe("4 5 0 1\n")
+  })
+
   test("a run that started in the fifth lane in the last minute holds a medium one, as one in the fourth does", async () => {
     const m = laned({ [HOST]: 6 }, { now: NOW })
     ran(m.ops, 101, "run-slot-5", 10)
