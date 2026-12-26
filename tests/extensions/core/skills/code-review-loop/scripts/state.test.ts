@@ -2701,6 +2701,7 @@ test("12m merge: a red run with no report runs every touched test again, once, a
   const canary = git(repo, "rev-parse", "--short=7", "canary")
   const out = await runMerge(repo, head, onCanary(t(1)), undefined, () => undefined)
   expect(out.lines).toEqual([
+    `NO-RUN on ${canary}: a run failed and wrote no report, as one that never started does, so none of its files is clean, and a red named below for one is unproven: ${t(1)} ${t(2)}`,
     `CANARY-RED on ${canary}: ${t(1)} ${t(2)}`,
     `NO-REPORT on ${canary}: a red run's report named no red file on the merge, so all 2 touched tests ran again; on the merge's second run; each such run counts every file it ran as red`,
   ])
@@ -3260,7 +3261,7 @@ test("12q merge: a test file the report leaves out that runs green alone and wri
     (_c, files) => files.filter((f) => f === t(3)),
     undefined,
     (files, red) =>
-      files.length === 1
+      files.length === 1 && !red.length
         ? undefined
         : junit(
             files.filter((f) => f !== t(5)),
@@ -3833,13 +3834,14 @@ test("PG-2575 pr sends the round-4 line to the PR's lead at round 4 below 5/5 al
   )
 })
 
-// A fake run-slot.sh in a scratch HOME, where testsArgv looks for it: "wait" marks it reached and waits as a queued run would; "pass" ends green with no report; "run" runs the command itself
-const slotHome = (mode: "wait" | "pass" | "run"): string => {
+// A fake run-slot.sh in a scratch HOME, where testsArgv looks for it: "wait" marks it reached and waits as a queued run would; "pass" ends green with no report; "refuse" ends 2 and runs nothing, as on a session name it does not take; "run" runs the command itself
+const slotHome = (mode: "wait" | "pass" | "refuse" | "run"): string => {
   const home = scratch()
   mkdirSync(join(home, ".playground", "ops"), { recursive: true })
   const slot = join(home, ".playground", "ops", "run-slot.sh")
   const body = {
     pass: "exit 0",
+    refuse: "exit 2",
     run: 'shift 2\n"$@"',
     wait: `: > "${home}/waiting"\nexec sleep 30`,
   }
@@ -3863,10 +3865,11 @@ const BUN_TEST_BASE = {
 const realMerge = (
   pr: Record<string, string>,
   base: Record<string, string> = {},
+  slot: "refuse" | "run" = "run",
 ): { canary: string; code: number; lines: string[] } => {
   const [repo, head] = mergeRepo(pr, { "b.txt": "b, from canary\n" }, { ...BUN_TEST_BASE, ...base })
   const out = Bun.spawnSync([process.execPath, STATE_TS, "merge", repo, head, "canary", "probe"], {
-    env: boxEnv(slotHome("run")),
+    env: boxEnv(slotHome(slot)),
     stderr: "pipe",
     stdout: "pipe",
   })
@@ -3961,6 +3964,25 @@ test("13zn with --parallel the report still names each file, so a red, a file th
     "HEAD-RED: tests/src/red.test.ts tests/src/throws.test.ts",
   ])
 })
+
+// run-slot refused every run of a check, which then read CLEAN, though no test ran
+test.each([
+  ["bun test", {}],
+  ["test:file", { "package.json": '{"scripts":{"test:file":"bun test"}}' }],
+] as [string, Record<string, string>][])(
+  "13zq merge by %s never reads clean when no run started: it names the files and exits 1 (#4560)",
+  (_name, base) => {
+    const files = ["tests/src/b.test.ts", "tests/src/c.test.ts"]
+    for (const some of [files, files.slice(0, 1)]) {
+      const out = realMerge(Object.fromEntries(some.map((f) => [f, GREEN])), base, "refuse")
+      expect(out.lines.join("\n")).not.toContain("CLEAN")
+      expect(out.lines[0]).toBe(
+        `NO-RUN on ${out.canary}: a run failed and wrote no report, as one that never started does, so none of its files is clean, and a red named below for one is unproven: ${some.join(" ")}`,
+      )
+      expect(out.code).toBe(1)
+    }
+  },
+)
 
 const FLOW = `env:
   NODE_ENV: test
