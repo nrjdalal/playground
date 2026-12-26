@@ -742,7 +742,7 @@ describe("code-review-loop takes a lead's ruling only from its worker's lead, an
     )
   })
 
-  test("a lead sends its ruling to the reviewer, not as a PR comment", async () => {
+  test("a lead sends its ruling to the reviewer by SendMessage", async () => {
     const read = (path: string) => Bun.file(join(root, path)).text()
     for (const path of [
       "extensions/core/rules/gate.md",

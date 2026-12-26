@@ -132,7 +132,7 @@ export const procDir = (proc: Proc = {}, omit: string[] = [], later: string[][] 
   return dir
 }
 
-// A fake sleep for the bin folder a test puts first on PATH: it moves the next later/<n> folder's files over the /proc text, then sleeps as the real one does, so a two-read reading sees the second text.
+// A fake sleep for the bin folder a test puts first on PATH: it moves the next later/<n> folder's files over the /proc text, then sleeps as the real one does, but for the 1 s between two reads of recorded text, so a two-read reading sees the second text at once.
 export const FAKE_SLEEP = `#!/bin/bash
 if [ -n "$PLAYGROUND_PROC" ]; then
   for d in "$PLAYGROUND_PROC"/later/*/; do

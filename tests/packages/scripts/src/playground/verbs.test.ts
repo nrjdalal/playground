@@ -21,7 +21,6 @@ test("the verbs are package scripts' plain names, A to Z", () => {
   expect(VERBS).toEqual(["ask", "changelog", "dm", "ingest", "queues", "thread", "wa"])
 })
 
-// the old desk: names are gone with the rename's code half, so no job or session names one
 test("each verb is a package script", () => {
   for (const verb of VERBS) {
     expect(scripts[verb]).toStartWith("bun ")

@@ -9,13 +9,14 @@ setDefaultTimeout(120_000)
 
 // issue 1338, 7 Nov: sixteen waiters started about 60 processes a second between them, which held load5 between 30 and 42 on 15 cores with the CPU half idle, so the slots they waited for stayed shut
 describe("waiters cost close to nothing while they wait", () => {
+  // the poll stays 5 s here, since a waiter works out the shared verdict on a clock of 15 to 24 s, which a window of short polls would end before
   test("ten clone waiters behind the load brake start fewer than 2.5 processes a poll each", async () => {
     const m = machine({ cores: 8, load1: 2, load5: 20 })
     mkdirSync(join(m.root, "node_modules"))
     const { count, path } = shim(m)
     const waiters = Array.from({ length: 10 }, (_, i) =>
-      waiter(m, path, `worker-${i}`, ["cp", "-R", "node_modules"], { RUN_SLOT_POLL: "0.5" }),
+      waiter(m, path, `worker-${i}`, ["cp", "-R", "node_modules"], { RUN_SLOT_POLL: "5" }),
     )
-    expect(await starts(count, waiters, /^run-slot\.sh: this clone waits /m, 5)).toBeLessThan(2.5)
+    expect(await starts(count, waiters, /^run-slot\.sh: this clone waits /m, 2)).toBeLessThan(2.5)
   })
 })

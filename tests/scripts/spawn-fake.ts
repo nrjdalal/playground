@@ -151,7 +151,9 @@ export const keptAnswers = (data: string, login = "") => {
     const stat = statSync(path, { throwIfNoEntry: false })
     return [name, stat?.mode, stat?.isFile() && stat.mode & 0o400 ? readFileSync(path, "utf8") : ""]
   })
-  const SETTINGS_KEY = Bun.hash(JSON.stringify([login, held.sort()])).toString(36)
+  const SETTINGS_KEY = Bun.hash(
+    JSON.stringify([login, statSync(store, { throwIfNoEntry: false })?.mode, held.sort()]),
+  ).toString(36)
   const SETTINGS_MARK = join(mkdtempSync(join(answers, "mark-")), "at")
   writeFileSync(SETTINGS_MARK, "")
   return { SETTINGS_KEY, SETTINGS_MARK }
