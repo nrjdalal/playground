@@ -445,6 +445,11 @@ test("PG-4666 a manual row at its gates waits on you with no card, and keeps its
   expect(rowLine(asked([ask({})], { manual }), 3)).toMatch(/^🔔 .*  #i12$/)
   const aside = asked([], { later: ["acme/app#3"], manual, never: ["acme/app#4"] })
   expect([3, 4].map((n) => rowLine(aside, n).slice(0, 2))).toEqual(["💤", "🚫"])
+  const cards = [ask({ preview: { text: "#3 #39 outside/lib#5" } })]
+  const named = asked(cards, { later: ["acme/app#3"], manual })
+  expect([3, 39, 4, 5].map((n) => rowLine(named, n).slice(0, 2))).toEqual(["💤", "🔔", "🔔", "🔔"])
+  const ready = named.text.split("\n").find((l) => l.includes("Ready on your word"))!
+  expect(ready.match(/\[#\d+\]/g)).toEqual(["[#4]"])
 })
 
 test("PG-4666 the ready notes split by the row's mark, each in the merge order, and a row at its gates takes no ETA line", () => {

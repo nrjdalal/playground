@@ -33,7 +33,7 @@ Each line of the table fits in 72 columns, an emoji counted as two, so the table
 Right under the table, a second code block lists the tasks in the data folder's `pr-board/tasks.txt`, one `what | % | note | eta | state` row per line.
 Each row shows what, progress, ETA in your zone, state and note, the active ones first, held to 72 columns by cutting the note.
 With no file or no rows there is no block.
-The notes keep to one line each: what is ready on your word (🔔), what is ready and merges at its gates (🟢), the merge order's PRs first in each, the roster's ETA for each live PR not yet ready, the last ship of a repo you have not hidden, today's merges as links, and the legend.
+The notes keep to one line each: what is ready on your word (🔔, a ready PR that one of your cards names included), what is ready and merges at its gates (🟢), the merge order's PRs first in each, the roster's ETA for each live PR not yet ready, the last ship of a repo you have not hidden, today's merges as links, and the legend.
 
 ## The fresh head check
 

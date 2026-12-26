@@ -125,7 +125,7 @@ const taskLines = (tasks: string, now: Date, zone: string): string[] => {
 const isManual = (r: Row, manual: string[]): boolean =>
   manual.includes(r.repo) || manual.includes(keyOf(r))
 
-// A row is ready only on a CLEAN merge state, or an UNSTABLE one that CodeRabbit alone holds, so an UNKNOWN one, which GitHub reads while it recomputes, waits; a configured repo's row, and a manual one, also needs its 5/5 at its head, its tester's PASS there where it needs one, no open thread, CodeRabbit's included, and green checks. A draft reads 📝, but a manual one that passes all of that, a draft or not, reads 🔔, since the owner merges it.
+// A row is ready only on a CLEAN merge state, or an UNSTABLE one that CodeRabbit alone holds, so an UNKNOWN one, which GitHub reads while it recomputes, waits; a configured repo's row, and a manual one, also needs its 5/5 at its head, its tester's PASS there where it needs one, no open thread, CodeRabbit's included, and green checks. A draft reads 📝, but a manual row that passes all of that, a draft or not, reads 🔔, since the owner merges it.
 const state = (r: Row, { manual, repos }: Config): string => {
   const own = isManual(r, manual)
   const held = r.draft ? "📝" : "🟠"
@@ -329,8 +329,11 @@ export const build = (
     .sort((a, b) => rank(a) - rank(b))
   // A ready note takes the rows that read its mark, so the notes and the table agree.
   const readyNote = (st: string, words: string) => {
-    const own = ready.filter((r) => mark(r) === st)
-    return own.length && `- ${st} ${words}: ${own.map((r) => `${link(r)} ${short(r)}`).join(" · ")}`
+    const marked = ready.filter((r) => mark(r) === st)
+    return (
+      marked.length &&
+      `- ${st} ${words}: ${marked.map((r) => `${link(r)} ${short(r)}`).join(" · ")}`
+    )
   }
   const today = board.merged
     .filter((m) => !hide.includes(m.repo) && day(m.mergedAt, zone) === day(now, zone))
