@@ -56,6 +56,7 @@ async function inspect(raw: string, environment: Record<string, string | undefin
     cwd: directory,
     files: new Map(),
     known: knownVariables(command, environment, directory),
+    ownSlots: true,
     process: environment,
     vars: new Map(),
   }

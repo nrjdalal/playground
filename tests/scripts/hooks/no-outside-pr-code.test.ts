@@ -24,6 +24,7 @@ import {
   runnerOf,
   trackedIn,
 } from "../../../scripts/hooks/no-outside-pr-code"
+import { stepsOf } from "./pace"
 
 // A made-up machine: every repo, login, session and folder here is invented, and only the live lookup's rows touch a scratch folder.
 // HOME is this machine's own, since the shell reader expands a ~ by it
@@ -158,6 +159,12 @@ const call = (
 const as = (role: string) => ({ HOME, PATH: "/usr/bin:/bin", PLAYGROUND_ROLE: role })
 
 const judge = (raw: string, role = "reviewer") => check(raw, as(role), lookup)
+
+test("a chain of run-slot calls is judged in few steps", async () => {
+  const chain = call(`${`bash ${SLOT} m4k7pq-reviewer -- `.repeat(20)}cat x`)
+  const [, steps] = await stepsOf(() => judge(chain))
+  expect(steps).toBeLessThan(10_000)
+}, 0)
 
 describe("no-outside-pr-code keeps a checker of an outside author's PR in read mode", () => {
   test.each([

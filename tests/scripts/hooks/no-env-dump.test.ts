@@ -61,6 +61,8 @@ describe("a command that prints the environment is refused, with the fix", () =>
 describe("a command that runs with the environment, or names it, runs", () => {
   test.each([
     "env VAR=x bun run test",
+    "env VAR=x ~/.playground/ops/run-slot.sh me",
+    "env VAR=x ~/.playground/ops/run-slot.sh me -- bun run test",
     "env -u FOO node x.js",
     "env PLAYGROUND_ROLE=worker claude -n worker-x",
     "set -e",

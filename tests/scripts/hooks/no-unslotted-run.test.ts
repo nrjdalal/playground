@@ -173,6 +173,11 @@ describe("a run through run-slot, a light run, or one outside the worktrees runs
       `NODE_ENV=production ${SLOT} env SKIP_ENV_VALIDATION=true bun run check-types`,
     ],
     ["a script through run-slot", `${SLOT} bash /tmp/bisect.sh`],
+    ["heavy runs in a shell run-slot starts", `${SLOT} bash -c 'bun install && bun run build'`],
+    [
+      "the suite in a login shell run-slot starts",
+      `${SLOT} bash -lc "cd ${WORKTREE} && bun run test"`,
+    ],
     ["run-slot by env", `env NODE_ENV=production ${SLOT} bun run build`],
     ["bun test on a file", "bun test tests/scripts/hooks/no-stash.test.ts"],
     ["bun test on a folder", "bun test tests/scripts/hooks"],

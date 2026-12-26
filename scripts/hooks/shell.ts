@@ -118,6 +118,8 @@ export type Env = {
   old?: { dir?: string }
   // In a hook that follows ~-, each folder the shell may have left at its last cd, which a word's ~- names; `pathOf` reads ~- only when this holds one folder, and before any cd it is `old.dir` alone
   oldFrom?: string[]
+  // Set by a hook whose own visit alone decides on a run-slot.sh call
+  ownSlots?: boolean
   process: Record<string, string | undefined>
   // Set on the line ssh runs on the remote side, read from the login's home (`remoteEnv`), where a hook may read a glob by the names it can match there rather than as any code it fails closed on
   remote?: boolean
@@ -125,6 +127,8 @@ export type Env = {
   remoteDots?: boolean
   // The glob-option switch a remote line or the script a remote shell reads holds (globSwitch), which no-extensions-write refuses rather than reads
   remoteSwitch?: string
+  // How many run-slot.sh calls the command is inside, which examine holds to MAX_SLOTS_DEEP
+  slotsDeep?: number
   vars: Map<string, Text>
   // Set by a hook that judges a shell the line starts as a program too, so its visit sees the shell's own words and assignments before the walk follows its script; a script file the walk cannot read is otherwise followed as an empty one
   visitShells?: boolean
@@ -147,6 +151,7 @@ const LARGE = "a text too large to read"
 const DEEP = "scripts nested too deep"
 const PAST = "past the hook's time"
 const SCRIPT_LARGE = "a script too large to read"
+const SLOTS = "too many run-slot runs in one call, or inside one another"
 
 // The performance.now() past which every lex, expansion and walk step throws a RangeError, set by a hook that must answer inside its timeout; each withDeadline call holds its own in its async context, so overlapping checks in one process never share one.
 const deadlines = new AsyncLocalStorage<number>()
@@ -162,8 +167,8 @@ export function pastDeadline(): void {
   if (deadline !== undefined && performance.now() > deadline) throw new RangeError(PAST)
 }
 
-// What the reader notes of one hook call: that a reading in it ended early, for which guards.ts gives the call one answer.
-export type Reading = { unread?: string }
+// What the reader notes of one guard's reading of a call: the run-slot runs it has followed, and that a reading in it ended early, for which guards.ts gives the call one answer.
+export type Reading = { slots?: number; unread?: string }
 const readingOf = new AsyncLocalStorage<Reading>()
 
 // Runs body with every reading inside it noting on `reading` an error that ends it.
@@ -176,6 +181,7 @@ const OWN_WORDS = [
   "Maximum call stack size exceeded.",
   PAST,
   DEEP,
+  SLOTS,
   'Executable not found in $PATH: "git"',
 ]
 
@@ -194,6 +200,21 @@ export const causeOf = (error: unknown): string => {
 export function noteUnread(cause: string): void {
   const reading = readingOf.getStore()
   if (reading) reading.unread ??= cause
+}
+
+// The most readings of run-slot runs one guard makes in a call, and the most runs inside one another, since a run with more than one reading doubles the work at each level. The real calls of the 30 days to 2026-12-24 held at most 15 runs, 30 readings and 2 levels; a guard that walks the line twice reads each run twice, and a run with an unquoted variable among its words once more in each walk, so 60 fits 15 such runs.
+const MAX_SLOTS = 60
+export const MAX_SLOTS_DEEP = 3
+
+// Counts one run-slot run that sits `deep` levels in, itself included, and gives the call up past either limit
+function countSlot(deep: number): void {
+  const reading = readingOf.getStore()
+  const slots = (reading?.slots ?? 0) + 1
+  if (reading) reading.slots = slots
+  if (deep <= MAX_SLOTS_DEEP && slots <= MAX_SLOTS) return
+  const many = new RangeError(SLOTS)
+  noteUnread(causeOf(many))
+  throw many
 }
 
 let steps = 0
@@ -2562,7 +2583,8 @@ export async function run(
   }
   running++
   try {
-    return await runAll(lexed, env, visit, builtins)
+    const read = () => runAll(lexed, env, visit, builtins)
+    return await (readingOf.getStore() ? read() : withReading({}, read))
   } catch (error) {
     noteUnread(causeOf(error))
     throw error
@@ -3340,6 +3362,15 @@ export async function examine(
       env,
     )),
   ]
+  const slots = env.ownSlots
+    ? []
+    : slotRuns(
+        [
+          [cmd, [primary, ...others]],
+          ...expanded.map((v): [Command, Parsed[]] => [v, readings(parse(v))]),
+        ],
+        env.slotsDeep,
+      )
   // only the primary reading moves the folder, sets variables and records files, as canary's one reading did; each other runs on a copy of the env before the command
   const before = others.length > 0 || expanded.length > 0 ? apart(env) : env
   const verdict = await examineReading(cmd, primary, env, visit, builtins)
@@ -3352,6 +3383,17 @@ export async function examine(
   for (const variant of expanded) {
     const verdict = await examineExpanded(cmd, variant, before, visit, builtins)
     if (verdict) return verdict
+  }
+  // in place, as examineExpanded reads a variant, since a hook may know the command by its object
+  const typed = cmd.words
+  for (const { deep, words } of slots) {
+    cmd.words = words
+    try {
+      const verdict = await examine(cmd, { ...apart(before), slotsDeep: deep }, visit, builtins)
+      if (verdict) return verdict
+    } finally {
+      cmd.words = typed
+    }
   }
   // a cd behind words that may expand to none may run or not, so the folder it names joins those the shell may be in, as an `||`'s cd does
   for (const variant of vanished) {
@@ -3370,6 +3412,31 @@ export async function examine(
     )
     if (verdict) return verdict
   }
+}
+
+// The command run-slot.sh runs in a process of its own: the words after its --, behind the assignments and wrappers before it, which that command runs under too (an xargs' input among them); where that command is a run-slot.sh call, the one it runs in turn, so a chain is examined once, at its end
+function slotRuns(
+  read: [cmd: Command, parses: Parsed[], deep?: number][],
+  around = 0,
+): { deep: number; words: Word[] }[] {
+  const runs: { deep: number; words: Word[] }[] = []
+  const seen: Word[][] = []
+  for (const [cmd, parses, outer = around] of read)
+    for (const parsed of parses) {
+      const words = slotWords(parsed)
+      if (!words?.length) continue
+      const at = parsed.first ? cmd.words.indexOf(parsed.first) : -1
+      const found = [...cmd.words.slice(0, Math.max(at, 0)), ...words]
+      if (seen.some((r) => r.length === found.length && r.every((w, i) => w === found[i]))) continue
+      seen.push(found)
+      const deep = outer + 1
+      countSlot(deep)
+      const next = { ...cmd, words: found }
+      const inner = readings(parse(next))
+      if (slotWords(inner[0]!)?.length) read.push([next, inner, deep])
+      else runs.push({ deep, words: found })
+    }
+  return runs
 }
 
 // The words of an eval, and a shell's -c script, that hold an expansion the lexer could not read, each re-lexed with the variables the line set (`S='git push'; eval "$S"`, `sh -c "$S"`), so the script is read as the shell builds it; none when no such word resolves to more than it was

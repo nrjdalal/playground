@@ -1235,7 +1235,6 @@ export function refusedForms(part: number) {
         "#2397 a kill by name in bun exec's script after bun's folder | bun --cwd, no folder",
         "#2397 bun run running a script in a folder | bun --cwd, no folder",
         // each row's folder is named gh, spelt as the program is, and the scratch checkout lacks it
-        "#3135 a grep for gh through run-slot's bunx --cwd gh | bunx --cwd, no folder",
         "#3135 a grep for gh through run-slot's env -C gh | env -C, no folder",
         "#3135 an unread input after pr alone through run-slot's bunx --cwd gh | bunx --cwd, no folder",
         "#3135 an unread input after pr alone through run-slot's env -C gh | env -C, no folder",

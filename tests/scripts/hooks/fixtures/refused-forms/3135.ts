@@ -64,6 +64,8 @@ const GH_VALUES = [
   "timeout -k gh 5",
   "timeout -s gh 5",
 ]
+// GH_VALUES but those of a package runner
+const GREP_VALUES = GH_VALUES.filter((v) => !/^(bunx|mise|npx) /.test(v))
 
 export const groups: Group[] = [
   {
@@ -220,10 +222,10 @@ export const groups: Group[] = [
           `an unread input after pr alone through run-slot's ${v}`,
           `cat list | xargs run-slot.sh who -- ${v} gh pr -R acme-blue/app`,
         ],
-        [
-          `a grep for gh through run-slot's ${v}`,
-          `cat list | xargs run-slot.sh who -- ${v} grep -l gh`,
-        ],
+      ]),
+      ...GREP_VALUES.map((v): [string, string] => [
+        `a grep for gh through run-slot's ${v}`,
+        `cat list | xargs run-slot.sh who -- ${v} grep -l gh`,
       ]),
       [
         "an unread input after pr alone through a run-slot whose who is gh",
@@ -294,7 +296,7 @@ export const allowed = [
   "an org's URL beside its -R in a batch",
   "a grep for gh over an unread list",
   "a grep for gh through run-slot's env",
-  ...GH_VALUES.map((v) => `a grep for gh through run-slot's ${v}`),
+  ...GREP_VALUES.map((v) => `a grep for gh through run-slot's ${v}`),
   "a grep for gh through a run-slot whose who is gh",
   "an org merge through a run-slot whose who is gh",
   "an org merge through run-slot's env -u gh",
