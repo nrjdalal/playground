@@ -107,6 +107,7 @@ const RESOLVED: Record<
   (settings: Settings, data: string, environment: Record<string, string | undefined>) => unknown
 > = {
   "factory.repo": (settings) => factoryRepo(settings),
+  "slots.lanes": ofThisMachine("slots.lanes"),
   "slots.lookSeconds": ofThisMachine("slots.lookSeconds"),
   "slots.windowJob": windowJob,
 }

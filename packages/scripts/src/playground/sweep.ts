@@ -42,7 +42,7 @@ type SweepState = {
   switchesAt?: number
 }
 
-// The single-slot flag: off, on and holding slots 2 to 4, or on and lifted by the load (issue 1737)
+// The single-slot flag: off, on and holding slots 2 to 6, or on and lifted by the load (issue 1737)
 type Single = "held" | "lifted" | "off"
 
 type Switch = { by: string; name: string; reason: string; set: number; until: number }

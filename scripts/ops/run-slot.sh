@@ -1,7 +1,7 @@
 #!/bin/bash
 # run-slot.sh <who> [--model-bound] [--after <pid>] -- <command> [args...]: run one heavy run (a suite, a type check, Checks, a build) holding one of the machine's run slots.
 # A --model-bound run (one that mostly waits on a model, such as a parity replay) takes run-slot-model-<n> instead, at most slots.modelBound at once (model_cap, below), counted apart from the CPU slots and their queue.
-# It takes ops/run-slot, run-slot-2, run-slot-3 or run-slot-4 by mkdir, as the load rules (lanes_open) open them and its size's load units fit, waiting and
+# It takes ops/run-slot or one of run-slot-2 to run-slot-6 by mkdir, as the load rules (lanes_open) open them and its size's load units fit, waiting and
 # retrying while none does; writes "<who> <its own pid> <iso> <units> <size>" to the slot's .holder file beside it, then a touched set's file count when the run names one (RUN_SLOT_FILES)
 # (a quick lane writes "<who> <pid> <iso>", the clone lane adding its two checkouts, clone_ends); runs the command as its
 # child, in a new session and process group, on Linux under a memory limit (RUN_SLOT_LAUNCH), which RUN_SLOT_HELD tells "<slot> <pid>" so it can give the slot back early (giveBackSlot) and a run-slot call inside it runs in that slot at once (nested_pass);
@@ -48,6 +48,8 @@ clock() { NOW=$((T0 + SECONDS)); }
 iso_clock() { [ "$ISO_AT" = "$NOW" ] || { NOW_ISO=$(date -u +%FT%TZ); ISO_AT=$NOW; }; }
 stamp() { stat -L "${SF[@]}" "$1" 2>/dev/null; }
 STAMP=$(stamp "$SELF")
+# every CPU lane a machine can have, so a holder in one counts whatever the machine's number is now; slot_open opens the ones within it (LANE_COUNT)
+LANE_SLOTS="run-slot run-slot-2 run-slot-3 run-slot-4 run-slot-5 run-slot-6"
 # A hand-set runner-host/slot-off kept the runner box idle for two days, so each ops switch carries "<who> <iso set> <iso expiry> <reason>"
 # (run-slot.sh set, below) and drops itself past its expiry; a file with no such line counts as set at its mtime with the default 4 hours, and as off while that mtime reads back empty
 SWITCHES="run-slot.3-off run-slot.4-off run-slot.clone-off run-slot.focus run-slot.idle-min run-slot.load1-max run-slot.load5-cap run-slot.single runner-host/off runner-host/slot-off"
@@ -223,9 +225,10 @@ reclaim() {
 }
 # a setting's value as JSON, as the settings reader in this script's checkout prints it, its default on a machine with no extensions; a reader that cannot answer says why on stderr
 setting() {
-  "$BUN" "$(checkout_root)/packages/scripts/src/playground/setting.ts" "$1" </dev/null
+  "$BUN" "${CHECKOUT:-$(checkout_root)}/packages/scripts/src/playground/setting.ts" "$1" </dev/null
 }
 BUN=$(command -v bun || echo "$HOME/.bun/bin/bun")
+CHECKOUT=
 # the checkout this script sits in, past the state folder's link to it
 checkout_root() { python3 -I -c 'import os, sys; print(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(sys.argv[1])))))' "$SELF"; }
 # The item size a session's runs and starts count, and its load units (load is split by item so a big plan never
@@ -374,7 +377,7 @@ fi
 # and each slot directory with no holder line that is 2 hours old, a folder only through reclaim's claim and drop and a line with no folder only by one mv, so a take between a check and a removal keeps its folder and holder line (issue 3052).
 # Sessions call this instead of a bare rm under ~/.claude, which raises Claude Code's delete prompt even in bypass mode (dispatcher, 12 Oct).
 if [ "${1:-}" = clear-stale ]; then
-  for s in run-slot run-slot-2 run-slot-3 run-slot-4 run-slot-commit run-slot-clone run-slot-quick $(ls "$OPS" 2>/dev/null | sed -n 's/^\(run-slot-model-[0-9]*\)\(\.holder\)\{0,1\}$/\1/p' | sort -u); do
+  for s in $LANE_SLOTS run-slot-commit run-slot-clone run-slot-quick $(ls "$OPS" 2>/dev/null | sed -n 's/^\(run-slot-model-[0-9]*\)\(\.holder\)\{0,1\}$/\1/p' | sort -u); do
     p="$OPS/$s"
     line=$(cat "$p.holder" 2>/dev/null)
     if [ -d "$p" ]; then
@@ -413,7 +416,7 @@ fi
 if [ "${1:-}" = preempt ]; then
   [ $# -eq 1 ] || { echo "usage: run-slot.sh preempt" >&2; exit 2; }
   h=$(focus_holder) || { echo "run-slot.sh: no focus stands (run-slot.focus) for a live session, so preempt stops nothing" >&2; exit 2; }
-  for s in run-slot run-slot-2 run-slot-3 run-slot-4 run-slot-commit run-slot-clone run-slot-quick $(ls "$OPS" 2>/dev/null | sed -n 's/^\(run-slot-model-[0-9]*\)\.holder$/\1/p' | sort -u); do
+  for s in $LANE_SLOTS run-slot-commit run-slot-clone run-slot-quick $(ls "$OPS" 2>/dev/null | sed -n 's/^\(run-slot-model-[0-9]*\)\.holder$/\1/p' | sort -u); do
     [ -f "$OPS/$s.holder" ] && read -r who pid _ < "$OPS/$s.holder" || continue
     child=$(cat "$OPS/$s.child" 2>/dev/null)
     printf '%s' "$pid$child" | grep -Eq '^[0-9]+$' || continue
@@ -479,7 +482,7 @@ if [ "${1:-}" = head ]; then
   HEAD_ONLY=1 CAN_TAKE=run-slot
   set -- ops-unstick -- true
 fi
-# run-slot.sh slots: prints how many of run-slot to run-slot-4 are held or open now by the load rules and off-switches, the heavy-job cap ops-unstick reads
+# run-slot.sh slots: prints how many of run-slot to run-slot-6 are held or open now by the load rules and off-switches, the heavy-job cap ops-unstick reads
 SLOTS_ONLY=
 if [ "${1:-}" = slots ]; then
   [ $# -eq 1 ] || { echo "usage: run-slot.sh slots" >&2; exit 2; }
@@ -503,7 +506,7 @@ fi
 CAN_TICKET=
 if [ "${1:-}" = can-take ]; then
   [ $# -eq 3 ] || { echo "usage: run-slot.sh can-take <slot> <who>" >&2; exit 2; }
-  case "$2" in run-slot|run-slot-2|run-slot-3|run-slot-4) CAN_TAKE=$2 ;; *) echo "run-slot.sh: no slot $2" >&2; exit 2 ;; esac
+  case "$2" in run-slot|run-slot-[2-6]) CAN_TAKE=$2 ;; *) echo "run-slot.sh: no slot $2" >&2; exit 2 ;; esac
   w=$3
   # a ticket-shaped name whose file is gone (its waiter just started) is no one's run to answer for, so it cannot take the slot (review round 1)
   if [[ "$3" =~ ^[0-9]+-[0-9]+-. ]]; then [ -f "$OPS/run-slot.waiters/$3" ] || exit 1; CAN_TICKET=$3; w=${3#*-*-}; fi
@@ -1715,7 +1718,7 @@ LOAD_WAIT=${RUN_SLOT_LOAD_WAIT:-300}
 LIFT_HOLD=300
 LIFT_GAP=90
 UNDER="$OPS/run-slot.under"
-# the hard stop (issue 3675, 12 Dec 23:51Z: a slot a hand stop freed went to the next waiter 3 s later): load5 at HARD_OVER or more for HARD_HOLD s writes HARD, which holds run-slot to run-slot-4 until load5 reads under HARD_UNDER for HARD_LIFT s; each count is a "<first> <last>" mark of readings LIFT_GAP s apart at most, as UNDER is, and Ops lifts it early by removing HARD
+# the hard stop (issue 3675, 12 Dec 23:51Z: a slot a hand stop freed went to the next waiter 3 s later): load5 at HARD_OVER or more for HARD_HOLD s writes HARD, which holds run-slot to run-slot-6 until load5 reads under HARD_UNDER for HARD_LIFT s; each count is a "<first> <last>" mark of readings LIFT_GAP s apart at most, as UNDER is, and Ops lifts it early by removing HARD
 HARD_OVER= HARD_HOLD=180 HARD_UNDER= HARD_LIFT=600
 # HARD_OVER and HARD_UNDER scale with the cores (clone_brake's) at the 15-core Mac's 20 and 12, over cores x 4/3 and under cores x 4/5 rounded, read once a run (issue 4057, 19 Dec: 20 and 12 held a 20-core machine at its resting load for 46 minutes)
 hard_lines() { [ -n "$HARD_OVER" ] && return; local c; c=$(clone_brake); HARD_OVER=$(((8 * c + 3) / 6)) HARD_UNDER=$(((8 * c + 5) / 10)); }
@@ -1966,7 +1969,7 @@ due_at() {
     e=$((mt + m))
     [ "$e" -gt "$now" ] && { [ -z "$d" ] || [ "$e" -lt "$d" ]; } && d=$e
   done < <(stat "${ST[0]}" "${ST[1]}" "$QUEUE"/* "$OPS/run-slot.priority" "$OPS"/run-slot*.holder 2>/dev/null)
-  # the load5 hold's ceiling for slots 2 to 4 (load5_held)
+  # the load5 hold's ceiling for slots 2 to 6 (load5_held)
   oldest_asked; e=$((OLDEST + LOAD_WAIT))
   [ "$e" -gt "$now" ] && { [ -z "$d" ] || [ "$e" -lt "$d" ]; } && d=$e
   # an org job's window opening or closing (org_window)
@@ -2548,7 +2551,7 @@ oldest_asked() {
   done
   [ -n "$OLDEST" ] || OLDEST=$(date +%s)
 }
-# whether load5 holds slots 2 to 4 shut: at or over load_line's cap, until the queue's oldest waiter has waited LOAD_WAIT s (issue 1403, 7 Nov 11:07Z: two checker suites in run-slot and run-slot-2 took load5 to 17.96 on their own); one verdict for a count or a look (HELD5, as LANES), the clock first
+# whether load5 holds slots 2 to 6 shut: at or over load_line's cap, until the queue's oldest waiter has waited LOAD_WAIT s (issue 1403, 7 Nov 11:07Z: two checker suites in run-slot and run-slot-2 took load5 to 17.96 on their own); one verdict for a count or a look (HELD5, as LANES), the clock first
 load5_held() {
   case "${HELD5-}" in 1) return 0 ;; 0) return 1 ;; esac
   local h=0
@@ -2566,7 +2569,7 @@ hard_mark() {
   echo "$mf $t" > "$OPS/.${f##*/}.$$" && mv -f "$OPS/.${f##*/}.$$" "$f"
   printf -v "$2" %s "$mf"
 }
-# whether the hard stop holds run-slot to run-slot-4 (HARD), counting this reading of load5 into its marks: 3 minutes at HARD_OVER or more turn it on, and 10 under HARD_UNDER take it off; one verdict for a look, as HELD5 is, and a load that does not read leaves HARD as it stands
+# whether the hard stop holds run-slot to run-slot-6 (HARD), counting this reading of load5 into its marks: 3 minutes at HARD_OVER or more turn it on, and 10 under HARD_UNDER take it off; one verdict for a look, as HELD5 is, and a load that does not read leaves HARD as it stands
 hard_held() {
   case "${HARD5-}" in 1) return 0 ;; 0) return 1 ;; esac
   hard_lines
@@ -2724,6 +2727,8 @@ under_write() { echo "$1" > "$OPS/.run-slot.under.$$" && mv -f "$OPS/.run-slot.u
 # whether the load rules open slot $1 to this run now
 slot_open() {
   local s=$1
+  # a lane past this machine's number (slots.lanes) stays shut before any load is read, so a look on a machine with four starts no process for it
+  case "$s" in run-slot-[56]) [ "${s#run-slot-}" -le "$LANE_COUNT" ] || return 1 ;; esac
   # run-slot.single (builder, 9 Oct: heavy suites one at a time) closes slots 2 and 3 to new holders while it exists
   # ...except for the dashboard's own build and the merge train (12 Oct: single-slot mode left both waiting an hour behind testers' runs), which shut lanes leave run-slot-2 open to as well (retro 22: two 5/5 PRs sat about 55 min while the train raced the queue for run-slot alone)
   # #i162: in single-slot mode run-slot-2 still opens for a second suite; since 13 Oct (dispatcher, so work runs while the
@@ -2742,24 +2747,23 @@ slot_open() {
   # a fourth slot, dispatcher's factory call (18 Oct, a two-way door: 14 waiters at 12:40Z, 5/5 PRs to merge within 30 minutes): it opens
   # only while lanes_open does and run-slot.4-off is absent; Ops creates run-slot.4-off when load5 holds over 25 for
   # 10 minutes or the owner's dictation shows a delay
-  if [ "$s" = run-slot-4 ] && { { switch_on run-slot.4-off && ! lifted; } || ! lanes_now; }; then
-    return 1
-  fi
+  # the fifth and sixth open under the same rules
+  case "$s" in run-slot-[456]) if { switch_on run-slot.4-off && ! lifted; } || ! lanes_now; then return 1; fi ;; esac
   return 0
 }
-# the CPU idle share slots 2 to 4 open at under the load1 stop: 40, or run-slot.idle-min's bar while it stands, a whole number from 0 to 100 on the file's last line as load_line reads its cap (issue 1431: a constant bar left Ops no way to put more of a machine's cores to use short of a code change); any other value keeps 40
+# the CPU idle share slots 2 to 6 open at under the load1 stop: 40, or run-slot.idle-min's bar while it stands, a whole number from 0 to 100 on the file's last line as load_line reads its cap (issue 1431: a constant bar left Ops no way to put more of a machine's cores to use short of a code change); any other value keeps 40
 idle_min() {
   local bar
   bar=$(switch_on run-slot.idle-min && tail -n 1 "$OPS/run-slot.idle-min" | grep -xE '[0-9]{1,3}'); [ -n "$bar" ] && [ "$bar" -le 100 ] || bar=40
   echo "$bar"
 }
-# the load1 value slots 2 to 4 open under: 45, or run-slot.load1-max's stop while it stands, a whole number from 1 to 999 on the file's last line as idle_min reads its bar (issue 1442: a fixed stop flipped the lanes between why=load1 and why=cpu while the CPU read 55 to 57% idle and 15 runs waited on one lane, with no lever on the stop short of a code change); any other value keeps 45
+# the load1 value slots 2 to 6 open under: 45, or run-slot.load1-max's stop while it stands, a whole number from 1 to 999 on the file's last line as idle_min reads its bar (issue 1442: a fixed stop flipped the lanes between why=load1 and why=cpu while the CPU read 55 to 57% idle and 15 runs waited on one lane, with no lever on the stop short of a code change); any other value keeps 45
 load1_max() {
   local stop
   stop=$(switch_on run-slot.load1-max && tail -n 1 "$OPS/run-slot.load1-max" | grep -xE '[0-9]{1,3}'); [ -n "$stop" ] && [ "$stop" -ge 1 ] || stop=45
   echo "$stop"
 }
-# whether the gauges open slots 2 to 4: mem_ok passing and the CPU idle at idle_min's bar or more, 40% unless run-slot.idle-min says, under the load1 stop, 45 unless run-slot.load1-max says (issue 1442) (5 Nov, 06:19 to 07:45Z: a 50% bar from load1 30
+# whether the gauges open slots 2 to 6: mem_ok passing and the CPU idle at idle_min's bar or more, 40% unless run-slot.idle-min says, under the load1 stop, 45 unless run-slot.load1-max says (issue 1442) (5 Nov, 06:19 to 07:45Z: a 50% bar from load1 30
 # to 45 left the CPU at a median 48% idle, and 14 of its 30 CPU shuts read 40 to 49% idle) (dispatcher, 3 Nov: the resting sessions held load1 at 14 to 20 on 15 cores while the CPU sat 53 to 67% idle, so the old load1 lines of 12
 # and the cores left one lane open with 24 to 33 runs waiting; retro 36, 4 Nov: at a load1 30 stop the lanes were shut 109 of 120 minutes
 # with the CPU about half idle, and heavy runs waited up to 122 minutes); the load1 stop stays a hard stop for the spikes, load1 64 after a burst
@@ -2820,7 +2824,7 @@ iso_ago() {
 
 # A burst of starts outruns the reading the slots open on, since load1 shows a run's load about a minute after it starts (issue 610, 2 Nov:
 # five medium suites and two clones started in 70 s at load1 16, and load1 reached 64): while run-slot.runs.log shows more runs started on
-# run-slot to run-slot-4 or the clone slot in the last minute than ended there, so the held runs grew, a medium or big run waits for the
+# run-slot to run-slot-6 or the clone slot in the last minute than ended there, so the held runs grew, a medium or big run waits for the
 # reading to show them and the slots fill one a minute; a run that takes a slot a run freed adds nothing and goes on, a small run goes on
 # until its waiter has waited past BACKLOG_WAIT, and the dashboard's and the merge train's runs go on too, as they skip slot 2's
 # lanes_open; prints how many runs the last minute added when it holds
@@ -2829,21 +2833,21 @@ burst_held() {
   { [ "$SIZE" != small ] || [ "${waited:-0}" -ge "$BACKLOG_WAIT" ]; } && [ "$WHO" != ops-dashboard ] && [ "$WHO" != ops-merge-train ] || return 1
   cutoff=$(iso_ago 60) || return 1
   tail -n 3000 "$OPS/run-slot.runs.log" 2>/dev/null | CUTOFF=$cutoff awk '
-    $2 == "start" && $5 ~ /^run-slot(-[234]|-clone)?$/ { run[$3 " " $4] = 1; if ($1 > ENVIRON["CUTOFF"]) n++ }
+    $2 == "start" && $5 ~ /^run-slot(-[2-6]|-clone)?$/ { run[$3 " " $4] = 1; if ($1 > ENVIRON["CUTOFF"]) n++ }
     $2 == "end" && run[$3 " " $4] { delete run[$3 " " $4]; if ($1 > ENVIRON["CUTOFF"]) n-- }
     END { if (n > 0) print n; exit !(n > 0) }'
 }
 
-# Load units: each held CPU slot's run counts the units on its holder line (2, a medium, for a line with none), and the slots the load rules open now, or a holder already has, give 2 units each. A quarter of them, at least 1, stays for small runs and the runs that gate a merge, so a big run never blocks a small one
+# Load units: each held CPU slot's run counts the units on its holder line (2, a medium, for a line with none), and the slots the load rules open now, or a holder already has, give 2 units each. A quarter of them, 1 to 2, stays for small runs and the runs that gate a merge, so a big run never blocks a small one
 held_units() { holders | awk '$1 == "slot" { t += $3 } END { print t + 0 }'; }
 # a held commit or clone lane's 2 units, which count only against a run that leaves the reserve, so a medium or big run waits beside a commit's build and a clone while a small run and one that gates a merge start beside them as before (3 Nov, 06:41Z: a next build ran on the commit lane beside a clone with no units held, and load1 reached 56)
 lane_units() { holders | awk '$1 == "lane" { t += $3 } END { print t + 0 }'; }
-# every holder the load units count, one "<slot|lane> <start> <units>" line each: run-slot to run-slot-4 (its holder line's units, 2 for none), each
+# every holder the load units count, one "<slot|lane> <start> <units>" line each: run-slot to run-slot-6 (its holder line's units, 2 for none), each
 # live holder of another factory's run slots (slots.peers), read only, since that folder is theirs (ops, 31 Oct: the two pools took load1 to 77),
 # and a held commit or clone lane (2); a start that cannot be read is "-", which no ticket's time sorts before
 holders() {
   local d s line at u
-  for s in run-slot run-slot-2 run-slot-3 run-slot-4; do
+  for s in $LANE_SLOTS; do
     reclaim "$OPS/$s"
     [ -d "$OPS/$s" ] || continue
     at="" u=""
@@ -2860,7 +2864,7 @@ holders() {
   done
   while IFS= read -r d; do
     [ -n "$d" ] || continue
-    for s in run-slot run-slot-2 run-slot-3 run-slot-4; do
+    for s in $LANE_SLOTS; do
       [ -d "$d/$s" ] || continue
       line=$(cat "$d/$s.holder" 2>/dev/null)
       stale "$d/$s" "$line" && continue
@@ -2891,7 +2895,7 @@ lanes_now() {
 }
 capacity() {
   local s n=0 LANES=${LANES:-unread} HELD5=${HELD5:-unread}
-  for s in run-slot run-slot-2 run-slot-3 run-slot-4; do
+  for s in $LANE_SLOTS; do
     { [ -d "$OPS/$s" ] || slot_open "$s"; } && n=$((n + 1))
   done
   echo $((2 * n))
@@ -2899,7 +2903,7 @@ capacity() {
 # the one gate: whether a run of rank $1, $2 units and size $3, for $4, fits the load units free now, beside $6 held within capacity $5 when given (with $7 of the lanes' units left out); the wait loop, first_waiter, room and can-take all read it, so a lane room counts as free is one the queue's next run can take (issue 1216)
 unit_fits() {
   local c=${5:-$(capacity)} m h r
-  r=$(($c / 4)); [ "$r" -ge 1 ] || r=1
+  r=$(($c / 4)); [ "$r" -ge 1 ] || r=1; [ "$r" -le 2 ] || r=2
   may_reserve "$1" "$3" "$4" "$r" m ${9+"$9"}
   # the walk's lane units pass through empty, so held_for reads its own only when it needs one, and a call that names none keeps its old cost (issue 1818)
   held_for "$m" "${6:-}" "${7:-0}" h "${8:-}"
@@ -2911,6 +2915,13 @@ pg_cap() {
   [ -n "$CAN_TAKE" ] || : > "$CAP_REF" 2>/dev/null
   n=$(setting slots.playgroundRuns 2>/dev/null)
   case "$n" in [1-4]) PG_CAP=$n ;; *) case "${PG_CAP-}" in [1-4]) ;; *) PG_CAP=2 ;; esac ;; esac
+}
+# sets LANE_COUNT, how many CPU lanes this machine opens, to its number in slots.lanes, 4 to 6, else 4; a reader that cannot answer keeps what stands (issue 4668: one lane's units stay for small runs and almost every run counts medium, so four lanes ran three at once with 109 GB free)
+LANE_COUNT=4
+lane_count() {
+  local n
+  n=$(setting slots.lanes 2>/dev/null)
+  case "$n" in [456]) LANE_COUNT=$n ;; null) LANE_COUNT=4 ;; esac
 }
 # LOOK, this machine's number in slots.lookSeconds, the seconds between two looks of the first NEAR runs in the queue's order and of the oldest, empty for none, which keeps every waiter's 15 and 30; a reader that cannot answer keeps what stands, and RUN_SLOT_POLL wins (issue 4668: a freed lane stood open a median 4 s, so the runs that had just asked took it and older ones waited 10 minutes beside free lanes, while 14 waiters looking every 5 s cost 0.79 cores)
 LOOK= NEAR=3
@@ -2925,7 +2936,7 @@ pace() {
   [ -z "${RUN_SLOT_POLL:-}" ] || return 0
   if [ -n "$LOOK" ] && { [ "$1" = near ] || [ "$LOOKER" = 1 ]; }; then POLL=$LOOK SLOW_POLL=$LOOK; else POLL=15 SLOW_POLL=30; fi
 }
-# whether a run for $1 stays within the Playground cap, slots.playgroundRuns (PG_CAP): a run outside it (OUTSIDE, a waiter's from its ticket), room's count, which spawn.sh's slots gate reads for any session's start, and the dashboard's build and the merge train pass, and a Playground run only while fewer than PG_CAP Playground runs hold run-slot to run-slot-4 (issue 3621: checkers' runs outside their lead's turn took load5 to 13.4)
+# whether a run for $1 stays within the Playground cap, slots.playgroundRuns (PG_CAP): a run outside it (OUTSIDE, a waiter's from its ticket), room's count, which spawn.sh's slots gate reads for any session's start, and the dashboard's build and the merge train pass, and a Playground run only while fewer than PG_CAP Playground runs hold run-slot to run-slot-6 (issue 3621: checkers' runs outside their lead's turn took load5 to 13.4)
 pg_lane() {
   [ -z "$OUTSIDE$ROOM_ONLY" ] || return 0
   case "$1" in ops-dashboard | ops-merge-train) return 0 ;; esac
@@ -2933,10 +2944,10 @@ pg_lane() {
   [ -n "$n" ] || pg_held n
   [ "$n" -lt "${PG_CAP:-2}" ]
 }
-# sets $1 to how many of run-slot to run-slot-4 a Playground run holds, with builtins alone, after unit_fits's held count has reclaimed the dead holders: each held one but those whose <slot>.outside names its holder line's pid, which an outside run writes as it takes the slot, so a marker an ended run left counts for nothing
+# sets $1 to how many of run-slot to run-slot-6 a Playground run holds, with builtins alone, after unit_fits's held count has reclaimed the dead holders: each held one but those whose <slot>.outside names its holder line's pid, which an outside run writes as it takes the slot, so a marker an ended run left counts for nothing
 pg_held() {
   local s c=0 pid o
-  for s in run-slot run-slot-2 run-slot-3 run-slot-4; do
+  for s in $LANE_SLOTS; do
     [ -d "$OPS/$s" ] || continue
     pid= o=
     read -r _ pid _ 2>/dev/null < "$OPS/$s.holder"
@@ -2950,7 +2961,7 @@ org_lane() {
   local s n=0
   case "$1" in 1?) return 0 ;; esac
   org_window || return 0
-  for s in run-slot run-slot-2 run-slot-3 run-slot-4; do [ -d "$OPS/$s" ] && n=$((n + 1)); done
+  for s in $LANE_SLOTS; do [ -d "$OPS/$s" ] && n=$((n + 1)); done
   [ $(($2 / 2 - n)) -ge 2 ] && return 0
   [ "$3" = small ] && [ $(($2 / 2 - n)) -ge 1 ] && ! org_waits
 }
@@ -2970,7 +2981,7 @@ org_waits() {
 # whether a live holder of a CPU slot names a big set while load5 reads over the cores
 big_held() {
   local s pid f
-  for s in run-slot run-slot-2 run-slot-3 run-slot-4; do
+  for s in $LANE_SLOTS; do
     [ -d "$OPS/$s" ] || continue
     pid= f=; read -r _ pid _ _ _ f _ 2>/dev/null < "$OPS/$s.holder"
     case "$pid:$f" in *[!0-9:]* | :* | *:) continue ;; esac
@@ -2983,7 +2994,7 @@ big_held() {
 big_set_held() { big_set "${1:-}" && big_held; }
 # whether a run of $2 units fits beside $1 held within a limit of $3; any run fits while no slot is held, so a big run still starts on a quiet machine
 fits() { [ "$1" -eq 0 ] || [ $(($1 + $2)) -le "$3" ]; }
-reserve() { local r=$(($1 / 4)); [ "$r" -ge 1 ] && echo "$r" || echo 1; }
+reserve() { local r=$(($1 / 4)); [ "$r" -ge 1 ] || r=1; [ "$r" -le 2 ] || r=2; echo "$r"; }
 # the units a run must leave free: none for a small run, one that gates a merge (rank 0x), an org's run (1x) or the priority pick (prio_holder), else the reserve; with $5 given it is set instead of echoed, and $6 given names the holder the walk read once, empty when none stands, so a walk pays no read a ticket; callers without $6 read their own (issue 1654), and the two no-holder shapes differ: empty says the walk found none and skips prio_for, unset says none was passed and prio_for reads its own, so the match needs a non-empty holder
 may_reserve() {
   local rr
@@ -3065,7 +3076,7 @@ proc_disk_rate() {
 # the swap-ins a second at which memory has no room for another heavy run: spawn.sh's line for a GLM start, the gates.glmSwapinsMax setting's default (packages/settings/src/gates.ts): change both together
 SWAPINS_MAX=100
 # what a look says once a run while another takes the first reading of the gauges
-BUSY_TOLD="run-slot.sh: another look is reading the CPU's idle share and the swap-ins, so slots 2 to 4 stay shut until it lands"
+BUSY_TOLD="run-slot.sh: another look is reading the CPU's idle share and the swap-ins, so slots 2 to 6 stay shut until it lands"
 # `<idle> <swapins> <disk0 transfers/s> <disk0 MB/s> <the last reading's swapins> <the last reading's idle>`: the CPU's idle share in top's second sample (top -l 2 -n 0), the swap-ins a second in
 # vm_stat -c 2 1's last row (one second, where spawn.sh's swapins() takes the median of 3) and disk_rate's two figures (on Linux proc_idle's, proc_swapins' and proc_disk_rate's over proc_swapins' second; a disk read with no swap-in read stays unread), which lanes lines log and no verdict reads (a bound on disk load waits on a day of them), each - when unread; every look shares one reading through run-slot.gauges
 # (`<epoch> <idle> <swapins> <tps> <MB/s> <last swapins> <last idle>`, a cache written before the last idle field reading it as -) for 10 s, since a top takes a second and about 0.7 s of system CPU, and the head waiter of a queue reads them every poll while they shut a slot, and, while they open one, whenever a fresh reading of them moves the readings past their stamp;
@@ -3228,7 +3239,7 @@ if [ -n "$KIND" ]; then
     [ "$line" -lt $(((brake + 1) / 2)) ] && line=$(((brake + 1) / 2))
     l=$(load5)
     [ -n "$l" ] && [ "$l" -ge "$line" ] && { echo "for load5 under $line, the brake's $brake less $CLONE_MARGIN and never under half of it"; return; }
-    clone_passes_big || for s in run-slot run-slot-2 run-slot-3 run-slot-4; do
+    clone_passes_big || for s in $LANE_SLOTS; do
       reclaim "$OPS/$s"
       [ -d "$OPS/$s" ] && [ "$(cut -d' ' -f5 "$OPS/$s.holder" 2>/dev/null)" = big ] && { echo "while a big run holds $s"; return; }
     done
@@ -3299,7 +3310,7 @@ if [ -n "$KIND" ]; then
   # the clone's spacing is shared, so one waiter works it out about every 15 to 24 s for all of them (issue 1338): run-slot.clone-verdict holds the CPU slots' and
   # the clone lane's holder lines it was worked out under, then its verdict, and a waiter takes one written no earlier than its own last tick under the same lines, so a verdict serves up to 48 s
   CLONE_VERDICT="$OPS/run-slot.clone-verdict"
-  clone_holders() { local s l; HL=; for s in run-slot run-slot-2 run-slot-3 run-slot-4 run-slot-clone; do l=; [ -d "$OPS/$s" ] && { read -r l 2>/dev/null < "$OPS/$s.holder"; l="held $l"; }; HL="$HL|$l"; done; }
+  clone_holders() { local s l; HL=; for s in $LANE_SLOTS run-slot-clone; do l=; [ -d "$OPS/$s" ] && { read -r l 2>/dev/null < "$OPS/$s.holder"; l="held $l"; }; HL="$HL|$l"; done; }
   clone_verdict() {
     local h v f=$CLONE_VERDICT
     # a clone that passes the big-run hold shares a verdict file of its own, on the same tick, and a waiter crossing CLONE_WAIT_MAX works it out at once
@@ -3360,17 +3371,20 @@ if [ -n "$KIND" ]; then
   run_command "$@"
 fi
 
+# the checkout, read once for the settings below and a waiter's later reads of them, each a process less
+CHECKOUT=$(checkout_root)
 # slots.peers, one folder a line, read once here since held_units runs in a subshell; a reader that cannot answer counts no peer
 PEERS=$(setting slots.peers 2>/dev/null | python3 -I -c 'import json, sys; [print(p) for p in json.load(sys.stdin) if isinstance(p, str)]' 2>/dev/null)
-# slots.playgroundRuns, read here as PEERS is, and again on a waiter's look once policy.json changes
+# slots.playgroundRuns and slots.lanes, read here as PEERS is, and again on a waiter's look once policy.json changes
 pg_cap
+lane_count
 # read here, in the main shell, so every walk's subshell inherits the window and reads it again only at its turn
 org_window || :
 [ -n "$HEAD_ONLY" ] && { first_waiter; exit 0; }
 [ -n "$SLOTS_ONLY" ] && { echo $(($(capacity) / 2)); exit 0; }
 if [ -n "$ROOM_ONLY" ]; then
   held=0
-  for s in run-slot run-slot-2 run-slot-3 run-slot-4; do
+  for s in $LANE_SLOTS; do
     reclaim "$OPS/$s"
     [ -d "$OPS/$s" ] && held=$((held + 1))
   done
@@ -3426,7 +3440,7 @@ if [ -n "$CAN_TAKE" ]; then
   unit_fits "$CLASS$UNITS" "$UNITS" "$SIZE" "$WHO" && exit 0
   rc=$?
   # the Playground cap names itself for slot_stuck, as the focus and big-set holds do, read after unit_fits has reclaimed the dead holders
-  pg_lane "$WHO" || echo "run-slot.sh: held by the Playground cap: $PG_CAP Playground runs hold run-slot to run-slot-4 (slots.playgroundRuns)" >&2
+  pg_lane "$WHO" || echo "run-slot.sh: held by the Playground cap: $PG_CAP Playground runs hold run-slot to run-slot-$LANE_COUNT (slots.playgroundRuns)" >&2
   exit "$rc"
 fi
 
@@ -3444,7 +3458,7 @@ while :; do
   look_mark
   # the script's stamp is read after the mark, so a copy put in place once it is read is no older than the mark, and the next poll finds it (issue 1414)
   reread
-  ! policy_changed || { pg_cap; look_time; }
+  ! policy_changed || { pg_cap; lane_count; look_time; }
   # HEAD: first in the queue (any slot); S2: first among waiters that can take run-slot-2, so an older copy at the head cannot idle it
   HEAD=1; S2=1; fw= fw2= place=near
   if [ -n "$TICKET" ] && prio_for "$WHO"; then
@@ -3493,7 +3507,7 @@ while :; do
     if [ "$waited" -ge "$QAT" ]; then
       pos=$(ordered_waiters | cut -d' ' -f2 | grep -nxF "${TICKET##*/}" | cut -d: -f1)
       # the queue's walk passes over a Playground run the cap holds, so its line names the cap rather than the waiters ahead
-      if pg_lane "$WHO"; then echo "run-slot.sh: queued behind $(( ${pos:-1} - 1 )) waiter(s) ahead of it in the queue's order" >&2; else echo "run-slot.sh: waiting for one of the $PG_CAP Playground runs that hold run-slot to run-slot-4 (slots.playgroundRuns) to end" >&2; fi
+      if pg_lane "$WHO"; then echo "run-slot.sh: queued behind $(( ${pos:-1} - 1 )) waiter(s) ahead of it in the queue's order" >&2; else echo "run-slot.sh: waiting for one of the $PG_CAP Playground runs that hold run-slot to run-slot-$LANE_COUNT (slots.playgroundRuns) to end" >&2; fi
       QAT=$(((waited / 300 + 1) * 300))
     fi
     nap
@@ -3509,7 +3523,7 @@ while :; do
   if ! unit_fits "$CLASS$UNITS" "$UNITS" "$SIZE" "$WHO" "$c"; then
     m=$(may_reserve "$CLASS$UNITS" "$SIZE" "$WHO" "$(reserve "$c")")
     if [ "$waited" -ge "$UAT" ]; then
-      if pg_lane "$WHO"; then echo "run-slot.sh: waiting for $UNITS free load units ($SIZE; $(held_for "$m") of $c held)" >&2; else echo "run-slot.sh: waiting for one of the $PG_CAP Playground runs that hold run-slot to run-slot-4 (slots.playgroundRuns) to end" >&2; fi
+      if pg_lane "$WHO"; then echo "run-slot.sh: waiting for $UNITS free load units ($SIZE; $(held_for "$m") of $c held)" >&2; else echo "run-slot.sh: waiting for one of the $PG_CAP Playground runs that hold run-slot to run-slot-$LANE_COUNT (slots.playgroundRuns) to end" >&2; fi
       UAT=$(((waited / 300 + 1) * 300))
     fi
     sleep "$POLL"
@@ -3526,7 +3540,7 @@ while :; do
     sleep "$POLL"
     continue
   fi
-  for s in run-slot run-slot-2 run-slot-3 run-slot-4; do
+  for s in $LANE_SLOTS; do
     # a waiter that is not the queue's head may take run-slot-2 alone
     if [ "$HEAD" = 0 ] && [ "$s" != run-slot-2 ]; then
       continue

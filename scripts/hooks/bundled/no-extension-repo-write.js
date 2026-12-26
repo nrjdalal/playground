@@ -7213,6 +7213,11 @@ var slackSettings = defineSettings({
 });
 // packages/settings/src/slots.ts
 var slotSettings = defineSettings({
+  "slots.lanes": {
+    default: {},
+    description: "How many CPU lanes run-slot opens, 4 to 6, by the machine's short hostname (hostname -s): a machine with no entry has 4. The lanes past the first open while the load, the CPU and the memory allow, and one lane's 2 units stay for small runs, so 4 lanes hold 3 medium runs and 6 hold 5.",
+    schema: record(string2().regex(/^[A-Za-z0-9][A-Za-z0-9-]*$/, "a machine's short hostname"), number2().int().min(4).max(6))
+  },
   "slots.lookSeconds": {
     default: {},
     description: "The seconds between two looks of the first 3 runs in run-slot's queue and of the oldest, 3 to 15, by the machine's short hostname (hostname -s), so a busy machine with cores to spare fills a freed lane within seconds. Every other run, and each one on a machine with no entry, looks every 15 s, or every 30 s behind the first once it has waited 5 minutes. Each look costs CPU, more with a longer queue.",
@@ -11252,6 +11257,7 @@ var windowJob = (settings, data, environment = process.env) => {
 var ofThisMachine = (key) => (settings) => settingValue(settings, key).value[hostname().split(".")[0]] ?? null;
 var RESOLVED = {
   "factory.repo": (settings) => factoryRepo(settings),
+  "slots.lanes": ofThisMachine("slots.lanes"),
   "slots.lookSeconds": ofThisMachine("slots.lookSeconds"),
   "slots.windowJob": windowJob
 };
