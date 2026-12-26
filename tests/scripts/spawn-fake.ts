@@ -9,13 +9,14 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 
-import { GUARD_LISTS, loginPath } from "../../packages/settings/src/rendered"
+import { extensionsDir, GUARD_LISTS, loginPath } from "../../packages/settings/src/rendered"
 import { OLD_NAMES } from "../session-names"
 import { FAKE_SLEEP } from "./fixtures/proc"
 import { storeWith } from "./hooks/render-set"
@@ -140,14 +141,44 @@ fake(
 [ -n "$FAKE_LOCAL_MODELS" ] && { echo "$FAKE_LOCAL_MODELS"; exit 0; }
 echo '{"object":"list","data":[{"id":"local","max_model_len":131072}]}'`,
 )
+// A start asks the readers of settings and guard lists about ten times and each ask starts bun, so an answer that exits 0 with nothing on stderr is kept for the file's next case whose store and login are the same: SETTINGS_KEY hashes them as the case starts, and a store written since SETTINGS_MARK is read afresh.
+const answers = join(scratch, "settings")
+mkdirSync(answers)
+export const keptAnswers = (data: string, login = "") => {
+  const store = extensionsDir(data)
+  const held = (existsSync(store) ? readdirSync(store, { recursive: true }) : []).map((name) => {
+    const path = join(store, String(name))
+    const stat = statSync(path, { throwIfNoEntry: false })
+    return [name, stat?.mode, stat?.isFile() && stat.mode & 0o400 ? readFileSync(path, "utf8") : ""]
+  })
+  const SETTINGS_KEY = Bun.hash(JSON.stringify([login, held.sort()])).toString(36)
+  const SETTINGS_MARK = join(mkdtempSync(join(answers, "mark-")), "at")
+  writeFileSync(SETTINGS_MARK, "")
+  return { SETTINGS_KEY, SETTINGS_MARK }
+}
 // A leads worktree's install, bun install <args>: the args as one line to bun-install.log, failing as a frozen lockfile does under FAKE_INSTALL_FAIL. The roster write, bun <checkout>/scripts/roster.ts <args>: the script's path to roster.script, the args one a line to roster.args and as one line to roster.log, then under FAKE_ROSTER_REAL this checkout's roster.ts on the case's own roster. A read, roster.ts who, and the data folder's and a setting's reads (bun --no-env-file) run the real bun, but the skill resolver, orgs.ts, the settings reader, setting.ts, and playground's cli.ts run from this checkout, since a case's copy of spawn.sh sits in a scratch checkout without them.
 fake(
   "bun",
-  `[ "$1" = install ] && { printf '%s\\n' "$*" >> "$HOME/bun-install.log"; [ -z "$FAKE_INSTALL_FAIL" ] || { echo "error: lockfile had changes, but lockfile is frozen"; exit 1; }; exit 0; }
+  `ask() {
+  # a folder a word, since some asks name more keys than one file name holds
+  local IFS=/ code
+  local kept="${answers}/$SETTINGS_KEY/$*" store="\${PLAYGROUND_DATA_DIR:-$HOME/.playground}/extensions"
+  [ -n "$SETTINGS_KEY" ] && [ -z "$(find "$store" -newer "$SETTINGS_MARK" -print -quit 2>/dev/null)" ] || exec "${process.execPath}" --no-env-file "${join(root, "packages", "scripts", "src", "playground")}/$1" "\${@:2}"
+  [ -f "$kept/said" ] && exec cat "$kept/said"
+  mkdir -p "$kept"
+  "${process.execPath}" --no-env-file "${join(root, "packages", "scripts", "src", "playground")}/$1" "\${@:2}" > "$kept/$$" 2> "$kept/$$.err"
+  code=$?
+  cat "$kept/$$"
+  cat "$kept/$$.err" >&2
+  [ $code = 0 ] && [ ! -s "$kept/$$.err" ] && ! grep -qF "$HOME" "$kept/$$" && mv "$kept/$$" "$kept/said"
+  exit $code
+}
+[ "$1" = install ] && { printf '%s\\n' "$*" >> "$HOME/bun-install.log"; [ -z "$FAKE_INSTALL_FAIL" ] || { echo "error: lockfile had changes, but lockfile is frozen"; exit 1; }; exit 0; }
 case "$2" in */playground/orgs.ts) exec "${process.execPath}" "$1" "${join(root, "packages", "scripts", "src", "playground", "orgs.ts")}" "\${@:3}" ;; esac
-case "$2" in */playground/setting.ts) exec "${process.execPath}" "$1" "${join(root, "packages", "scripts", "src", "playground", "setting.ts")}" "\${@:3}" ;; esac
+case "$2" in */playground/setting.ts) ask setting.ts "\${@:3}" ;; esac
+[ "$2" = "${join(root, "packages", "scripts", "src", "playground", "guard-list.ts")}" ] && ask guard-list.ts "\${@:3}"
 case "$2" in */playground/cli.ts) exec "${process.execPath}" "$1" "${join(root, "packages", "scripts", "src", "playground", "cli.ts")}" "\${@:3}" ;; esac
-case "$1" in */setting.ts) shift; exec "${process.execPath}" "${join(root, "packages", "scripts", "src", "playground", "setting.ts")}" "$@" ;; esac
+case "$1" in */setting.ts) ask setting.ts "\${@:2}" ;; esac
 [ "$2" = who ] || [ "$1" = --no-env-file ] && exec "${process.execPath}" "$@"
 printf '%s' "$1" > "$HOME/roster.script"
 shift
@@ -435,6 +466,7 @@ export async function spawn(
       PLAYGROUND_PROC: join(home, "no-proc"),
       PLAYGROUND_REPO: join(home, "code", "factory"),
       PATH: `${bin}:${process.env.PATH}`,
+      ...keptAnswers(env.PLAYGROUND_DATA_DIR ?? join(home, ".playground"), env.PLAYGROUND_LOGIN),
       TEST_SANDBOX_HOME: scratch,
       ...env,
     },
