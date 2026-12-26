@@ -1235,6 +1235,34 @@ describe("the merge lock", () => {
     ).rejects.toThrow("its first markdown fence holds none")
   })
 
+  test("fetches the head while GitHub's reads run, and only once the PR is read (#4652)", async () => {
+    const world = local()
+    const { run } = stub()
+    const order: string[] = []
+    await prMerge(
+      112,
+      { explain: true, repo: REPO },
+      async (args) => {
+        const result = await run(args)
+        if (args.some((a) => a.includes("/issues/112/comments"))) {
+          await Bun.sleep(50)
+          order.push("comments read")
+        }
+        if (args.includes("statusCheckRollup") || args.some((a) => a.includes("headRefOid")))
+          order.push("PR read")
+        return result
+      },
+      {
+        ...world,
+        git: async (args) => {
+          if (args[0] === "fetch") order.push("fetch")
+          return world.git(args)
+        },
+      },
+    )
+    expect(order).toEqual(["PR read", "fetch", "fetch", "comments read"])
+  })
+
   // origin as GitHub left #2367 at 15:00Z: no refs/pull/<n>/head yet, and the PR's branch at tip
   const noPullRef = (tip: string) => {
     const at = local()
