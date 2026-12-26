@@ -309,16 +309,18 @@ describe("boot-check", () => {
     const before = boot - 9 * 60_000
     const cut = laneAt(s.ops, "run-slot-commit", before, "")
     const full = laneAt(s.ops, "run-slot-2", before, `w ${process.pid} 2026-12-16T10:00:00Z\n`)
+    const sixth = laneAt(s.ops, "run-slot-6", before, "")
     const bare = laneAt(s.ops, "run-slot-model-1", before)
     const c = context(s, boot, now)
     await bootCheck(s.data, noWait)(c.ctx)
-    for (const lane of [cut, full, bare]) {
+    for (const lane of [cut, full, sixth, bare]) {
       expect(existsSync(lane)).toBe(false)
       expect(existsSync(`${lane}.holder`)).toBe(false)
     }
     expect(readdirSync(s.ops).filter((name) => name.includes(".gone-"))).toEqual([])
     expect(c.told()).toEqual([
       expect.stringContaining("cleared run-slot lane run-slot-2,"),
+      expect.stringContaining("cleared run-slot lane run-slot-6,"),
       expect.stringContaining("cleared run-slot lane run-slot-commit,"),
       expect.stringContaining("cleared run-slot lane run-slot-model-1,"),
     ])

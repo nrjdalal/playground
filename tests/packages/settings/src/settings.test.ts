@@ -114,6 +114,8 @@ describe("defineSettings", () => {
       "slack.linkConverter",
       "slack.mode",
       "slack.sendServer",
+      "slots.lanes",
+      "slots.lookSeconds",
       "slots.modelBound",
       "slots.peers",
       "slots.playgroundRuns",

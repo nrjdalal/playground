@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test"
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { hostname, tmpdir } from "node:os"
 import { join } from "node:path"
 
 import {
@@ -163,6 +163,17 @@ test("--guarded-orgs prints every org ext.links links, none with no store, and e
   )
   expect(refused.code).toBe(2)
   expect(refused.err).toContain("ext.links cannot be read")
+})
+
+test("slots.lookSeconds prints this machine's own number, and null while the store names other machines alone", async () => {
+  const look = async (name: string, seconds: Record<string, number>) =>
+    await exit(["slots.lookSeconds"], render(name, { "slots.lookSeconds": seconds }))
+  expect(await look("look-here", { [hostname().split(".")[0]!]: 5, "another-box": 9 })).toEqual({
+    code: 0,
+    err: "",
+    out: "5",
+  })
+  expect((await look("look-away", { "another-box": 9 })).out).toBe("null")
 })
 
 describe("slots.windowJob, which run-slot and spawn.sh read an org's window by", () => {
