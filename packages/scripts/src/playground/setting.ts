@@ -98,7 +98,7 @@ export const windowJob = (
 }
 
 // A setting keyed by machine reads as this machine's own value, null for one with no entry, so a script names no machine.
-const ofThisMachine = (key: string) => (settings: Settings) =>
+const ofThisMachine = (settings: Settings, key: string) =>
   (settingValue(settings, key)!.value as Record<string, unknown>)[hostname().split(".")[0]!] ?? null
 
 // A key a reader resolves past its stored value.
@@ -107,8 +107,8 @@ const RESOLVED: Record<
   (settings: Settings, data: string, environment: Record<string, string | undefined>) => unknown
 > = {
   "factory.repo": (settings) => factoryRepo(settings),
-  "slots.lanes": ofThisMachine("slots.lanes"),
-  "slots.lookSeconds": ofThisMachine("slots.lookSeconds"),
+  "slots.lanes": (settings) => ofThisMachine(settings, "slots.lanes"),
+  "slots.lookSeconds": (settings) => ofThisMachine(settings, "slots.lookSeconds"),
   "slots.windowJob": windowJob,
 }
 

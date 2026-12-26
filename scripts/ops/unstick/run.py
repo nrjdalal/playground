@@ -574,7 +574,7 @@ def heavy_jobs(rows=None):
     return jobs
 
 
-# the cap is one per CPU slot held or open now, which run-slot.sh's `slots` counts by its own load rules and off-switches; a read that fails allows the 4 a machine has unless slots.lanes gives it more, so the pass's outside-slot alerts still go
+# the cap is one per CPU slot held or open now, which run-slot.sh's `slots` counts by its own load rules and off-switches; a read that fails allows 4, whatever slots.lanes gives, so the pass's outside-slot alerts still go
 def heavy_cap():
     try:
         out = subprocess.run(["bash", os.path.join(CODE, "run-slot.sh"), "slots"], env=os.environ | {"RUN_SLOT_OPS": OPS}, capture_output=True, text=True, timeout=30).stdout.strip()

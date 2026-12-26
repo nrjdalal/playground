@@ -322,7 +322,6 @@ import { fileURLToPath } from "url";
 var CORE = "core";
 var coreDir = () => fileURLToPath(new URL("../../../extensions/core", import.meta.url));
 var extensionsDir = (data) => join2(data, "extensions");
-var scopeDir = (data, scope) => scope === CORE ? coreDir() : join2(data, "extensions", scope);
 var loginPath = (data) => join2(data, "extensions", "login");
 var loginOf = (data, env = process.env) => {
   if (env.PLAYGROUND_LOGIN)
@@ -371,10 +370,6 @@ var readPolicySync = (data, org) => {
       values: { ...policy.values, ...org ? policy.orgs?.[org.toLowerCase()] : undefined }
     }
   };
-};
-var readPolicyOrDefaults = (data, org) => {
-  const read = readPolicySync(data, org);
-  return read.refusal !== undefined && !existsSync(join2(extensionsDir(data), "policy.json")) ? { settings: { schemaVersion: 1, values: {} } } : read;
 };
 
 // packages/settings/src/folder.ts
@@ -6320,14 +6315,6 @@ var defineSettings = (defined) => {
     get: (settings, key) => key in settings.values ? settings.values[key] : defined[key].default
   };
 };
-var resolveKey = (key) => fields.has(key) ? key : aliases.get(key);
-var settingValue = (settings, key) => {
-  const name = resolveKey(key);
-  if (!name)
-    return;
-  return { value: name in settings.values ? settings.values[name] : fields.get(name).default };
-};
-var settingFields = () => [...fields.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([key, field]) => ({ field, key }));
 var extLinkSchema = string2().regex(/^(?:\*|[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38})$/, "a link is a GitHub org, lowercase, or * for every repo");
 var extOrderSchema = array(extScopeSchema).refine((names) => new Set(names).size === names.length, "an extension is in the order once");
 var extLinksSchema = record(extScopeSchema, array(extLinkSchema));
@@ -6441,10 +6428,6 @@ var extSettings = defineSettings({
     schema: record(extScopeSchema, string2().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/, "a repository as owner/name"))
   }
 });
-var guardedOrgs = (values) => {
-  const links = extLinksSchema.parse(values["ext.links"] ?? {});
-  return [...new Set(Object.values(links).flat())].filter((link) => link !== "*").sort();
-};
 // packages/settings/src/guard-keys.ts
 var GUARD_SETTING_KEYS = [
   "ext.links",
@@ -7220,7 +7203,7 @@ var slotSettings = defineSettings({
   },
   "slots.lookSeconds": {
     default: {},
-    description: "The seconds between two looks of the first 3 runs in run-slot's queue and of the oldest, 3 to 15, by the machine's short hostname (hostname -s), so a busy machine with cores to spare fills a freed lane within seconds. Every other run, and each one on a machine with no entry, looks every 15 s, or every 30 s behind the first once it has waited 5 minutes. Each look costs CPU, more with a longer queue.",
+    description: "The seconds between two looks of the first 3 runs in run-slot's queue, the next to start and the oldest, 3 to 15, by the machine's short hostname (hostname -s), so a busy machine with cores to spare fills a freed lane within seconds. Every other run, and each one on a machine with no entry, looks every 15 s, or every 30 s behind the first once it has waited 5 minutes. Each look costs CPU, more with a longer queue.",
     schema: record(string2().regex(/^[A-Za-z0-9][A-Za-z0-9-]*$/, "a machine's short hostname"), number2().int().min(3).max(15))
   },
   "slots.modelBound": {
@@ -11209,58 +11192,9 @@ var REF_MOVE = /\b(?:createCommitOnBranch|createRef|deleteRef|mergeBranch|mergeP
 var REF_MUTATION = new RegExp(`${REF_MOVE.source}|\\bcreatePullRequest\\b`);
 
 // packages/scripts/src/playground/setting.ts
-import { readFileSync as readFileSync5 } from "fs";
-import { hostname } from "os";
 import { join as join6, resolve as resolve3 } from "path";
 var CHECKOUT = resolve3(__CHECKOUT + "/packages/scripts/src/playground", "../../../..");
 var origins = new Map;
-var originRepo = (checkout = CHECKOUT) => {
-  if (!origins.has(checkout)) {
-    const url = git(["-C", checkout, "remote", "get-url", "origin"], {
-      stderr: "ignore"
-    }).stdout.trim();
-    const slug = /github\.com[:/]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(url)?.[1] ?? "";
-    origins.set(checkout, slug.toLowerCase());
-  }
-  return origins.get(checkout);
-};
-var factoryRepo = (settings, checkout = CHECKOUT) => factorySettings.get(settings, "factory.repo").toLowerCase() || originRepo(checkout);
-var windowJob = (settings, data, environment = process.env) => {
-  const own = settingValue(settings, "slots.windowJob").value;
-  if (own)
-    return own;
-  const schema = settingFields().find(({ key }) => key === "slots.windowJob").field.schema;
-  const valid = (value) => typeof value === "string" && schema.safeParse(value).success ? value : "";
-  const tried = (read, none) => {
-    try {
-      return read();
-    } catch {
-      return none;
-    }
-  };
-  for (const org of tried(() => guardedOrgs(settings.values), [])) {
-    const value = valid(tried(() => readPolicyOrDefaults(data, org).settings?.values["slots.windowJob"], ""));
-    if (value)
-      return value;
-  }
-  const login = tried(() => loginOf(data, environment), "");
-  for (const scope of tried(() => scopesIn(data), [])) {
-    if (scope === login || scope === CORE)
-      continue;
-    const file = join6(scopeDir(data, scope), "settings.json");
-    const value = valid(tried(() => JSON.parse(readFileSync5(file, "utf8"))?.["slots.windowJob"], ""));
-    if (value)
-      return value;
-  }
-  return "";
-};
-var ofThisMachine = (key) => (settings) => settingValue(settings, key).value[hostname().split(".")[0]] ?? null;
-var RESOLVED = {
-  "factory.repo": (settings) => factoryRepo(settings),
-  "slots.lanes": ofThisMachine("slots.lanes"),
-  "slots.lookSeconds": ofThisMachine("slots.lookSeconds"),
-  "slots.windowJob": windowJob
-};
 if (false)
   ;
 

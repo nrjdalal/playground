@@ -1,4 +1,6 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test"
+import { writeFileSync } from "node:fs"
+import { join } from "node:path"
 
 import { HOST, machine, shim, stop, waiter, within } from "./run-slot-fake"
 
@@ -27,7 +29,7 @@ const queue = async (seconds: Record<string, number> | undefined, n: number) => 
     line.push(waiter(m, path, `worker-${"abcd"[i]}`, ["touch"], env))
     first.push(await sleeps(m, line[i]!))
   }
-  return { end: () => Promise.all(line.map((w) => stop(w.p))), first, line, m }
+  return { end: () => Promise.all(line.map((w) => stop(w.p))), first, line, m, path }
 }
 
 // issue 4668: a freed lane stood open a median 4 s while the runs that waited looked every 15 or 30 s, so a run that had just asked took it and older ones waited 10 minutes beside free lanes
@@ -69,6 +71,63 @@ describe("slots.lookSeconds sets the seconds between a run's looks near the fron
     q.m.release("run-slot")
     await within(() => first.p.exitCode !== null, "the first run's end", q.m)
     expect(slept(first).length - before).toBeLessThanOrEqual(1)
+    await q.end()
+  })
+
+  test("a settings store that cannot be read keeps the number and the lanes a waiting run has", async () => {
+    const m = machine()
+    m.set({
+      "slots.lanes": { [HOST]: 6 },
+      "slots.lookSeconds": { [HOST]: 3 },
+      "slots.playgroundRuns": 4,
+    })
+    const lanes = ["run-slot", "run-slot-2", "run-slot-3", "run-slot-4", "run-slot-5", "run-slot-6"]
+    for (const lane of lanes) m.hold(lane, 1, "small")
+    const env = { RUN_SLOT_BACKLOG_WAIT: "0", RUN_SLOT_POLL: "", RUN_SLOT_SIZE: "small" }
+    const run = waiter(m, shim(m).path, "worker-a", ["touch"], env)
+    expect(await sleeps(m, run)).toBe(3)
+    const from = run.err.length
+    writeFileSync(join(m.root, "claude", "playground", "extensions", "policy.json"), "{")
+    await within(
+      () => /^\+0 look_time$[\s\S]*^\+0 sleep \d+$/m.test(run.err.slice(from)),
+      "a look",
+      m,
+    )
+    m.release("run-slot-6")
+    await within(() => run.p.exitCode !== null, "the run's end in the sixth lane", m)
+    expect(run.err).toContain("worker-a holds run-slot-6")
+    expect(new Set(slept(run))).toEqual(new Set([3]))
+  })
+
+  test("the oldest run keeps the machine's number behind three that go first", async () => {
+    const q = await queue({ [HOST]: 3 }, 0)
+    const env = { RUN_SLOT_BACKLOG_WAIT: "0", RUN_SLOT_POLL: "" }
+    const { path } = q
+    const oldest = waiter(q.m, path, "worker-o", ["touch"], { ...env, RUN_SLOT_SIZE: "medium" })
+    expect(await sleeps(q.m, oldest)).toBe(3)
+    const line = ["a", "b", "c"].map((id) =>
+      waiter(q.m, path, `worker-${id}`, ["touch"], { ...env, RUN_SLOT_SIZE: "small" }),
+    )
+    await within(
+      () => /^\+0 pace far$[\s\S]*^\+0 sleep \d+$/m.test(oldest.err),
+      "a look from the fourth place",
+      q.m,
+      { end: Date.now() + 60_000 },
+    )
+    expect(new Set(slept(oldest))).toEqual(new Set([3]))
+    await Promise.all([oldest, ...line].map((w) => stop(w.p)))
+  })
+
+  test("of a priority session's runs, only the first and the oldest in line take the machine's number", async () => {
+    const q = await queue({ [HOST]: 5 }, 1)
+    writeFileSync(join(q.m.ops, "run-slot.priority"), "worker-p\n")
+    const { path } = q
+    const env = { RUN_SLOT_BACKLOG_WAIT: "0", RUN_SLOT_POLL: "", RUN_SLOT_SIZE: "small" }
+    const first = waiter(q.m, path, "worker-p", ["touch"], env)
+    expect(await sleeps(q.m, first)).toBe(5)
+    const second = waiter(q.m, path, "worker-p", ["touch"], env)
+    expect(await sleeps(q.m, second)).toBe(30)
+    await Promise.all([first, second].map((w) => stop(w.p)))
     await q.end()
   })
 

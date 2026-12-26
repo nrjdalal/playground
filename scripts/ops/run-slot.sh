@@ -2927,7 +2927,7 @@ lane_count() {
   n=$(setting slots.lanes 2>/dev/null)
   case "$n" in [456]) LANE_COUNT=$n ;; null) LANE_COUNT=4 ;; esac
 }
-# LOOK, this machine's number in slots.lookSeconds, the seconds between two looks of the first NEAR runs in the queue's order and of the oldest, empty for none, which keeps every waiter's 15 and 30; a reader that cannot answer keeps what stands, and RUN_SLOT_POLL wins (issue 4668: a freed lane stood open a median 4 s, so the runs that had just asked took it and older ones waited 10 minutes beside free lanes, while 14 waiters looking every 5 s cost 0.79 cores)
+# LOOK, this machine's number in slots.lookSeconds, the seconds between two looks of the first NEAR runs in the queue's order, the next run to start and the oldest, empty for none, which keeps every waiter's 15 and 30; a reader that cannot answer keeps what stands, and RUN_SLOT_POLL wins (issue 4668: a freed lane stood open a median 4 s, so the runs that had just asked took it and older ones waited 10 minutes beside free lanes, while 14 waiters looking every 5 s cost 0.79 cores)
 LOOK= NEAR=3
 look_time() {
   local n
@@ -3450,7 +3450,7 @@ if [ -n "$CAN_TAKE" ]; then
 fi
 
 WAIT_FROM=$SECONDS FAT=0 HAT=0 KAT=0 QAT=0 UAT=0 BAT=0 SAT=0
-# a waiter that is not at the head and has waited past the backlog line polls at twice POLL (issue 1338), but where pace gives it the machine's own number
+# a waiter that is not at the head and has waited past the backlog line polls at twice POLL (issue 1338), except where pace gives it the machine's own number
 case "$POLL" in *[!0-9]*) SLOW_POLL=$POLL ;; *) SLOW_POLL=$((2 * POLL)) ;; esac
 look_time
 nap() { if [ "$LOOKER" = 0 ] && [ "$waited" -ge "$BACKLOG_WAIT" ]; then sleep "$SLOW_POLL"; else sleep "$POLL"; fi; }
@@ -3467,7 +3467,7 @@ while :; do
   # HEAD: first in the queue (any slot); S2: first among waiters that can take run-slot-2, so an older copy at the head cannot idle it
   HEAD=1; S2=1; fw= fw2= place=near
   if [ -n "$TICKET" ] && prio_for "$WHO"; then
-    [ "$(prio_first)" = "${TICKET##*/}" ] || { HEAD=0; S2=0; }
+    [ "$(prio_first)" = "${TICKET##*/}" ] || { HEAD=0; S2=0; place=far; }
     oldest_is_me && { fw=$(first_waiter); fw2=$(first_waiter s2); }
   elif [ -n "$TICKET" ]; then
     { read -r place; read -r fw; } <<< "$(first_waiter near)"; fw2=$(first_waiter s2)

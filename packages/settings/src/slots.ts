@@ -17,7 +17,7 @@ export const slotSettings = defineSettings({
   "slots.lookSeconds": {
     default: {},
     description:
-      "The seconds between two looks of the first 3 runs in run-slot's queue and of the oldest, 3 to 15, by the machine's short hostname (hostname -s), so a busy machine with cores to spare fills a freed lane within seconds. Every other run, and each one on a machine with no entry, looks every 15 s, or every 30 s behind the first once it has waited 5 minutes. Each look costs CPU, more with a longer queue.",
+      "The seconds between two looks of the first 3 runs in run-slot's queue, the next to start and the oldest, 3 to 15, by the machine's short hostname (hostname -s), so a busy machine with cores to spare fills a freed lane within seconds. Every other run, and each one on a machine with no entry, looks every 15 s, or every 30 s behind the first once it has waited 5 minutes. Each look costs CPU, more with a longer queue.",
     schema: z.record(
       z.string().regex(/^[A-Za-z0-9][A-Za-z0-9-]*$/, "a machine's short hostname"),
       z.number().int().min(3).max(15),
