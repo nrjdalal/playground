@@ -5928,7 +5928,19 @@ import { fileURLToPath } from "url";
 var CORE = "core";
 var coreDir = () => fileURLToPath(new URL("../../../extensions/core", import.meta.url));
 var extensionsDir = (data) => join2(data, "extensions");
+var scopeDir = (data, scope) => scope === CORE ? coreDir() : join2(data, "extensions", scope);
 var markerPath = extensionsDir;
+var loginPath = (data) => join2(data, "extensions", "login");
+var loginOf = (data, env = process.env) => {
+  if (env.PLAYGROUND_LOGIN)
+    return env.PLAYGROUND_LOGIN;
+  try {
+    const login = readFileSync(loginPath(data), "utf8").trim();
+    if (login)
+      return login;
+  } catch {}
+  throw new Error(`no login for the extensions in ${loginPath(data)}: run playground ext init`);
+};
 var fixFor = (file) => {
   const list = /^hooks\/(.+)\.json$/.exec(file)?.[1];
   if (list && !existsSync(join2(coreDir(), "lists", `${list}.json`)))
@@ -5968,6 +5980,10 @@ var readPolicySync = (data, org) => {
     }
   };
 };
+var readPolicyOrDefaults = (data, org) => {
+  const read = readPolicySync(data, org);
+  return read.refusal !== undefined && !existsSync(join2(extensionsDir(data), "policy.json")) ? { settings: { schemaVersion: 1, values: {} } } : read;
+};
 
 // packages/settings/src/settings.ts
 var KINDS = ["doc", "learning", "list", "rule", "script", "skill", "template"];
@@ -5995,6 +6011,14 @@ var defineSettings = (defined) => {
     get: (settings, key) => key in settings.values ? settings.values[key] : defined[key].default
   };
 };
+var resolveKey = (key) => fields.has(key) ? key : aliases.get(key);
+var settingValue = (settings, key) => {
+  const name = resolveKey(key);
+  if (!name)
+    return;
+  return { value: name in settings.values ? settings.values[name] : fields.get(name).default };
+};
+var settingFields = () => [...fields.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([key, field]) => ({ field, key }));
 var extLinkSchema = string2().regex(/^(?:\*|[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38})$/, "a link is a GitHub org, lowercase, or * for every repo");
 var extOrderSchema = array(extScopeSchema).refine((names) => new Set(names).size === names.length, "an extension is in the order once");
 var extLinksSchema = record(extScopeSchema, array(extLinkSchema));
@@ -6108,6 +6132,29 @@ var extSettings = defineSettings({
     schema: record(extScopeSchema, string2().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/, "a repository as owner/name"))
   }
 });
+var guardedOrgs = (values) => {
+  const links = extLinksSchema.parse(values["ext.links"] ?? {});
+  return [...new Set(Object.values(links).flat())].filter((link) => link !== "*").sort();
+};
+// packages/settings/src/folder.ts
+import {
+  appendFileSync,
+  chmodSync,
+  closeSync,
+  existsSync as existsSync2,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync as readFileSync2,
+  renameSync,
+  rmdirSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync
+} from "fs";
+import { basename, dirname, join as join3, relative } from "path";
+
 // packages/config/src/kinds.ts
 var ROSTER_KINDS = [
   "assistant",
@@ -6348,6 +6395,10 @@ var CARVE_OUTS = {
 
 // packages/settings/src/folder.ts
 var STALE_MS = 5 * 60000;
+var scopesIn = (data) => {
+  const root = extensionsDir(data);
+  return existsSync2(root) ? readdirSync(root, { withFileTypes: true }).filter((entry) => entry.isDirectory() && existsSync2(join3(root, entry.name, ".git"))).map((entry) => entry.name).sort() : [];
+};
 
 // packages/settings/src/guard-keys.ts
 var GUARD_SETTING_KEYS = [
@@ -7117,6 +7168,11 @@ var slackSettings = defineSettings({
 });
 // packages/settings/src/slots.ts
 var slotSettings = defineSettings({
+  "slots.lookSeconds": {
+    default: {},
+    description: "The seconds between two looks of the first 3 runs in run-slot's queue and of the oldest, 3 to 15, by the machine's short hostname (hostname -s), so a busy machine with cores to spare fills a freed lane within seconds. Every other run, and each one on a machine with no entry, looks every 15 s, or every 30 s behind the first once it has waited 5 minutes. Each look costs CPU, more with a longer queue.",
+    schema: record(string2().regex(/^[A-Za-z0-9][A-Za-z0-9-]*$/, "a machine's short hostname"), number2().int().min(3).max(15))
+  },
   "slots.modelBound": {
     default: 2,
     description: "How many runs that mostly wait on a model (run-slot.sh <who> --model-bound -- <command>, such as a parity replay) hold a slot at once, counted apart from the CPU slots, so one never holds a CPU slot while its CPU idles.",
@@ -7202,7 +7258,9 @@ var yardSettings = defineSettings({
   }
 });
 // packages/scripts/src/playground/setting.ts
-import { join as join3, resolve as resolve2 } from "path";
+import { readFileSync as readFileSync3 } from "fs";
+import { hostname } from "os";
+import { join as join4, resolve as resolve2 } from "path";
 var CHECKOUT = resolve2(__CHECKOUT + "/packages/scripts/src/playground", "../../../..");
 var origins = new Map;
 var originRepo = (checkout = CHECKOUT) => {
@@ -7214,6 +7272,42 @@ var originRepo = (checkout = CHECKOUT) => {
     origins.set(checkout, slug.toLowerCase());
   }
   return origins.get(checkout);
+};
+var factoryRepo = (settings, checkout = CHECKOUT) => factorySettings.get(settings, "factory.repo").toLowerCase() || originRepo(checkout);
+var windowJob = (settings, data, environment = process.env) => {
+  const own = settingValue(settings, "slots.windowJob").value;
+  if (own)
+    return own;
+  const schema = settingFields().find(({ key }) => key === "slots.windowJob").field.schema;
+  const valid = (value) => typeof value === "string" && schema.safeParse(value).success ? value : "";
+  const tried = (read, none) => {
+    try {
+      return read();
+    } catch {
+      return none;
+    }
+  };
+  for (const org of tried(() => guardedOrgs(settings.values), [])) {
+    const value = valid(tried(() => readPolicyOrDefaults(data, org).settings?.values["slots.windowJob"], ""));
+    if (value)
+      return value;
+  }
+  const login = tried(() => loginOf(data, environment), "");
+  for (const scope of tried(() => scopesIn(data), [])) {
+    if (scope === login || scope === CORE)
+      continue;
+    const file = join4(scopeDir(data, scope), "settings.json");
+    const value = valid(tried(() => JSON.parse(readFileSync3(file, "utf8"))?.["slots.windowJob"], ""));
+    if (value)
+      return value;
+  }
+  return "";
+};
+var ofThisMachine = (key) => (settings) => settingValue(settings, key).value[hostname().split(".")[0]] ?? null;
+var RESOLVED = {
+  "factory.repo": (settings) => factoryRepo(settings),
+  "slots.lookSeconds": ofThisMachine("slots.lookSeconds"),
+  "slots.windowJob": windowJob
 };
 if (false)
   ;
@@ -7307,7 +7401,7 @@ async function input(name, kind, deadline = DEADLINE) {
 }
 
 // scripts/hooks/lists.ts
-import { existsSync as existsSync2 } from "fs";
+import { existsSync as existsSync3 } from "fs";
 var storeMarker = (environment = process.env) => markerPath(dataDir(environment));
 async function guardList(guard, name, valid, empty, environment = process.env, file) {
   const read = await readRendered(dataDir(environment), `hooks/${name}.json`);
@@ -7320,8 +7414,8 @@ async function loadList(guard, path, valid, empty, environment = process.env) {
   const refuse = (what) => ({
     refusal: `${guard} hook refused this call: its list ${path} ${what}, so it cannot check the call. Restore the file (git checkout -- it, in the checkout that holds it) or fix it, then run the call again.`
   });
-  if (!existsSync2(path))
-    return existsSync2(storeMarker(environment)) ? refuse(`is missing on a machine with a store (${storeMarker(environment)})`) : { list: empty };
+  if (!existsSync3(path))
+    return existsSync3(storeMarker(environment)) ? refuse(`is missing on a machine with a store (${storeMarker(environment)})`) : { list: empty };
   let value;
   try {
     value = JSON.parse(await Bun.file(path).text());
@@ -7333,7 +7427,7 @@ async function loadList(guard, path, valid, empty, environment = process.env) {
 
 // scripts/hooks/no-playground-leak.ts
 import { AsyncLocalStorage as AsyncLocalStorage4 } from "async_hooks";
-import { basename as basename2, join as join6 } from "path";
+import { basename as basename3, join as join7 } from "path";
 
 // packages/scripts/src/playground/orgs.ts
 var SKIPPED = new Set(["deprecated", "in-progress", "node_modules"]);
@@ -7381,15 +7475,15 @@ function remotes(cwd) {
 }
 
 // scripts/hooks/role.ts
-import { readFileSync as readFileSync2 } from "fs";
+import { readFileSync as readFileSync4 } from "fs";
 import { homedir as homedir2 } from "os";
-import { join as join4 } from "path";
+import { join as join5 } from "path";
 var MANAGER_ROLES = new Set(["dispatcher", "lead", "manager"]);
 var names;
 function loadNames(environment = process.env) {
   names ??= (async () => {
     try {
-      const setting = join4(__CHECKOUT + "/scripts/hooks", "../../packages/scripts/src/playground/setting.ts");
+      const setting = join5(__CHECKOUT + "/scripts/hooks", "../../packages/scripts/src/playground/setting.ts");
       const read = Bun.spawn(["bun", setting, "sessions.names", "sessions.aliases"], {
         env: { ...process.env, ...environment },
         stderr: "ignore",
@@ -7404,10 +7498,10 @@ function loadNames(environment = process.env) {
   return names;
 }
 async function registryName(sessionId, environment = process.env) {
-  const dir = join4(environment.CLAUDE_CONFIG_DIR || join4(homedir2(), ".claude"), "sessions");
+  const dir = join5(environment.CLAUDE_CONFIG_DIR || join5(homedir2(), ".claude"), "sessions");
   for (const file of new Bun.Glob("*.json").scanSync(dir)) {
     try {
-      const text = readFileSync2(join4(dir, file), "utf8");
+      const text = readFileSync4(join5(dir, file), "utf8");
       if (!text.includes(sessionId) && !text.includes("\\"))
         continue;
       const entry = JSON.parse(text.replace(/^\uFEFF/, ""));
@@ -7421,7 +7515,7 @@ async function codexName(sessionId, environment = process.env) {
     return;
   let name;
   try {
-    const index = await Bun.file(join4(environment.CODEX_HOME, "session_index.jsonl")).text();
+    const index = await Bun.file(join5(environment.CODEX_HOME, "session_index.jsonl")).text();
     for (const line of index.split(`
 `)) {
       try {
@@ -7434,7 +7528,7 @@ async function codexName(sessionId, environment = process.env) {
   return name;
 }
 async function rosterKind(name, environment = process.env) {
-  const path = join4(dataDirOf(environment), "roster.json");
+  const path = join5(dataDirOf(environment), "roster.json");
   try {
     const roster = await Bun.file(path).json();
     const kind = roster.agents?.find((agent) => agent?.name === name)?.kind;
@@ -7476,9 +7570,9 @@ function sessionOf(raw) {
 
 // scripts/hooks/shell.ts
 import { AsyncLocalStorage as AsyncLocalStorage3 } from "async_hooks";
-import { lstatSync, readdirSync, readFileSync as readFileSync3, realpathSync, statSync } from "fs";
+import { lstatSync, readdirSync as readdirSync2, readFileSync as readFileSync5, realpathSync, statSync as statSync2 } from "fs";
 import { homedir as homedir3 } from "os";
-import { basename, dirname, isAbsolute as isAbsolute2, resolve as resolve3 } from "path";
+import { basename as basename2, dirname as dirname2, isAbsolute as isAbsolute2, resolve as resolve3 } from "path";
 var UNKNOWN = "\x00";
 var READ = "\x01";
 var NOT_RUN = "The refusal stopped this whole Bash call, so none of its commands ran: once it is fixed, run again each one you still need.";
@@ -7903,7 +7997,7 @@ function staticLine(line) {
   if (marked(joined) || /[$`]/.test(joined))
     return false;
   const words = (cmds) => cmds.flatMap((c) => [...c.words, ...c.inner ? words(c.inner()) : []]);
-  return !words(lex(joined).commands).some((w) => marked(w.value) || DYNAMIC.test(basename(w.value).toLowerCase()));
+  return !words(lex(joined).commands).some((w) => marked(w.value) || DYNAMIC.test(basename2(w.value).toLowerCase()));
 }
 var GLOB_SWITCHES = [
   /\b(?:emulate|setopt|shopt|unsetopt)\b|\boptions\[/i,
@@ -8330,7 +8424,7 @@ var merge2 = (out, part) => {
   if (part.reads?.length)
     (out.reads ??= []).push(...part.reads);
 };
-var join5 = (parts, separator = "") => {
+var join6 = (parts, separator = "") => {
   const out = { value: "" };
   parts.forEach((part, k) => {
     if (k > 0)
@@ -8407,7 +8501,7 @@ var G_WRAPPERS = new Map([
   ["gxargs", "xargs"]
 ]);
 var program = (value) => {
-  const base = basename(value.replace(/^=/, ""));
+  const base = basename2(value.replace(/^=/, ""));
   const lower = base.toLowerCase();
   if (SHELL_OWN.has(lower) && value !== lower)
     return value;
@@ -9484,18 +9578,18 @@ function runsScript({ first, via }, env) {
   const start = env.cwdSure ?? (unsure ? undefined : env.cwd);
   if (!name || marked(name) || !start)
     return false;
-  for (let dir = start;; dir = dirname(dir)) {
+  for (let dir = start;; dir = dirname2(dir)) {
     const scripts = packageScripts(`${dir}/package.json`);
     if (scripts)
       return Object.hasOwn(scripts, name);
-    if (dirname(dir) === dir)
+    if (dirname2(dir) === dir)
       return false;
   }
 }
 function packageScripts(path) {
   let text;
   try {
-    text = readFileSync3(path, "utf8");
+    text = readFileSync5(path, "utf8");
   } catch {
     return;
   }
@@ -9792,7 +9886,7 @@ function globMatches(pattern, env) {
     for (const path of paths) {
       let names;
       try {
-        names = readdirSync(resolve3(base, path || "."));
+        names = readdirSync2(resolve3(base, path || "."));
       } catch (error) {
         if (/^(?:ENOENT|ENOTDIR)$/.test(error.code ?? ""))
           continue;
@@ -10528,10 +10622,10 @@ function places(env, fallback) {
 }
 function ancestors(path) {
   const out = [];
-  for (let dir = dirname(path);; dir = dirname(dir)) {
+  for (let dir = dirname2(path);; dir = dirname2(dir)) {
     tick2();
     out.push(dir);
-    if (dir === dirname(dir))
+    if (dir === dirname2(dir))
       return out;
   }
 }
@@ -10721,7 +10815,7 @@ function keep(folders, env) {
 }
 function isFolder(path) {
   try {
-    return statSync(path).isDirectory();
+    return statSync2(path).isDirectory();
   } catch {
     return false;
   }
@@ -10877,7 +10971,7 @@ async function scriptOf(operand, cmd, env) {
   return scripts;
 }
 async function outputs(cmds, env) {
-  return join5(await Promise.all(cmds.map((c) => outputOf(c, env))));
+  return join6(await Promise.all(cmds.map((c) => outputOf(c, env))));
 }
 async function record2(cmd, name, args, env) {
   for (const r of cmd.redirects) {
@@ -10888,7 +10982,7 @@ async function record2(cmd, name, args, env) {
       continue;
     const stdout = r.fd === "" || r.fd === "1" || r.fd === "&";
     const out = stdout ? await outputOf(cmd, env) : unknown2(`what ${name || "a command"} writes to stderr`);
-    env.files.set(path, held2(r.op === ">>" ? join5([await existing(path, env), out]) : out));
+    env.files.set(path, held2(r.op === ">>" ? join6([await existing(path, env), out]) : out));
   }
   if (name !== "tee")
     return;
@@ -10897,7 +10991,7 @@ async function record2(cmd, name, args, env) {
   for (const a of args) {
     const path = a.value.startsWith("-") ? undefined : pathOf(env.hold?.(a, cmd, env) ?? a, env);
     if (path)
-      env.files.set(path, held2(append ? join5([await existing(path, env), input]) : input));
+      env.files.set(path, held2(append ? join6([await existing(path, env), input]) : input));
   }
 }
 async function existing(path, env) {
@@ -10928,7 +11022,7 @@ async function outputOf(cmd, env) {
         return unknown2(LARGE);
       parts.push(part);
     }
-    return join5(parts);
+    return join6(parts);
   }
   if (name === "tee")
     return stdinOf(cmd, env);
@@ -12060,7 +12154,7 @@ function chipsSigned(blocks, signature) {
   return opensLine && text.split(`
 `).at(-1)?.trim() === signature.replace(/^_(.*)_$/, "$1");
 }
-var CHECKOUT2 = join6(__CHECKOUT + "/scripts/hooks", "..", "..");
+var CHECKOUT2 = join7(__CHECKOUT + "/scripts/hooks", "..", "..");
 var REPHRASE = "Say it without the term: name the work, not who did it or how it is run.";
 var READABLE = `Put the text in the command itself, or write the text to a file with the Write tool first, then run the command again in a call of its own that names that file by its literal absolute path (--body-file /abs/body.md, or -F /abs/msg.md for a commit). ${NOT_RUN}`;
 var MCP_READABLE = "Pass the input as an object whose fields are strings.";
@@ -12528,7 +12622,7 @@ function created(key, rest, env, xargs) {
   }
   const source = flag("-s", "--source")?.value;
   const path = source && read(source) !== undefined ? pathOf(source, env) : undefined;
-  return destination(what, "*", path && basename2(path));
+  return destination(what, "*", path && basename3(path));
 }
 function repoWrite(key, rest, repos, env, local, xargs, takes) {
   const { flags, positionals } = parseFlags(rest, new Set([...takes, "-R", "--repo"]));

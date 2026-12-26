@@ -1707,7 +1707,7 @@ export PYTEST_XDIST_AUTO_NUM_WORKERS=4
 SLOT=""
 DOCKER_SLOT=""
 CHILD=""
-# seconds between a waiter's looks, and a held clone's (the tests shorten both)
+# seconds between a waiter's looks (pace sets a queued one's), and a held clone's (the tests shorten both)
 POLL=${RUN_SLOT_POLL:-15}
 # the longest a commit or quick start waits on load5 (issue 1385)
 LOAD_WAIT=${RUN_SLOT_LOAD_WAIT:-300}
@@ -1841,12 +1841,21 @@ ordered_waiters() {
     if [ "$aged" = 0 ]; then echo "$seg $k $sub $rank $pin $t"; else echo "$seg $k $((sub + 1)) 00 1 $t"; subs[$k]=$((sub + 2)); fi
   done < <(awk -v q="$QUEUE/" 'FILENAME == ARGV[1] { i = index($0, " "); mt[substr($0, i + 1 + length(q))] = substr($0, 1, i - 1); next } { print $0, mt[$0] }' <(stat "${ST[0]}" "${ST[1]}" "$QUEUE"/* 2>/dev/null) <(ls "$QUEUE" 2>/dev/null | sort -t- -k1,1n)) | sort -s -k1,1n -k2,2n -k3,3n -k4,4 | cut -d' ' -f5,6
 }
+# prints near when this waiter is one of the first NEAR of the order $1, else far
+in_near() {
+  local n=0 t
+  while [ "$n" -lt "$NEAR" ] && read -r _ t; do
+    [ "$t" != "${TICKET##*/}" ] || { echo near; return; }
+    n=$((n + 1))
+  done <<< "$1"
+  echo far
+}
 first_waiter() {
   # the first waiter in that order whose run fits the units free now (unit_fits), so a run too big for them never holds back a smaller one behind it;
   # a pinned one that does not fit holds its place while it is a wall (no rank) or the runs that passed it are all that keep it out, and is named
   # when no run behind it fits, so it starts once its lanes open and is never starved (issue 1216: a pinned 3-unit head kept 11 smaller waiters
   # behind it for 25 minutes with 2 lanes free); with s2, only among the waiters that can take run-slot-2 (builder, 12 Oct: older copies at
-  # the head left slot 2 idle)
+  # the head left slot 2 idle); with near, a first line says whether this waiter is one of the first NEAR (in_near)
   local p t f c held list pc pl mode=${1:-} blocked="" lu holder bh hb OUTSIDE PG_HELD
   # the walk's lane units, priority holder and big-set hold read once, so it pays no read a ticket (issue 1654)
   c=$(capacity); held=$(held_units)
@@ -1854,6 +1863,7 @@ first_waiter() {
   pg_held PG_HELD
   bh=; big_held && bh=1
   list=$(ordered_waiters)
+  [ "$mode" != near ] || in_near "$list"
   while read -r p t; do
     [ -n "$t" ] || continue
     f=; read -r f 2>/dev/null < "$QUEUE/$t" || :
@@ -2902,6 +2912,19 @@ pg_cap() {
   n=$(setting slots.playgroundRuns 2>/dev/null)
   case "$n" in [1-4]) PG_CAP=$n ;; *) case "${PG_CAP-}" in [1-4]) ;; *) PG_CAP=2 ;; esac ;; esac
 }
+# LOOK, this machine's number in slots.lookSeconds, the seconds between two looks of the first NEAR runs in the queue's order and of the oldest, empty for none, which keeps every waiter's 15 and 30; a reader that cannot answer keeps what stands, and RUN_SLOT_POLL wins (issue 4668: a freed lane stood open a median 4 s, so the runs that had just asked took it and older ones waited 10 minutes beside free lanes, while 14 waiters looking every 5 s cost 0.79 cores)
+LOOK= NEAR=3
+look_time() {
+  local n
+  [ -z "${RUN_SLOT_POLL:-}" ] || return 0
+  n=$(setting slots.lookSeconds 2>/dev/null)
+  case "$n" in [3-9] | 1[0-4]) LOOK=$n ;; null | 15) LOOK= ;; esac
+}
+# sets this waiter's sleeps from its place at its last look: $1 is near for one of the first NEAR
+pace() {
+  [ -z "${RUN_SLOT_POLL:-}" ] || return 0
+  if [ -n "$LOOK" ] && { [ "$1" = near ] || [ "$LOOKER" = 1 ]; }; then POLL=$LOOK SLOW_POLL=$LOOK; else POLL=15 SLOW_POLL=30; fi
+}
 # whether a run for $1 stays within the Playground cap, slots.playgroundRuns (PG_CAP): a run outside it (OUTSIDE, a waiter's from its ticket), room's count, which spawn.sh's slots gate reads for any session's start, and the dashboard's build and the merge train pass, and a Playground run only while fewer than PG_CAP Playground runs hold run-slot to run-slot-4 (issue 3621: checkers' runs outside their lead's turn took load5 to 13.4)
 pg_lane() {
   [ -z "$OUTSIDE$ROOM_ONLY" ] || return 0
@@ -3408,8 +3431,9 @@ if [ -n "$CAN_TAKE" ]; then
 fi
 
 WAIT_FROM=$SECONDS FAT=0 HAT=0 KAT=0 QAT=0 UAT=0 BAT=0 SAT=0
-# a waiter that is not at the head and has waited past the backlog line polls at twice POLL (issue 1338)
+# a waiter that is not at the head and has waited past the backlog line polls at twice POLL (issue 1338), but where pace gives it the machine's own number
 case "$POLL" in *[!0-9]*) SLOW_POLL=$POLL ;; *) SLOW_POLL=$((2 * POLL)) ;; esac
+look_time
 nap() { if [ "$LOOKER" = 0 ] && [ "$waited" -ge "$BACKLOG_WAIT" ]; then sleep "$SLOW_POLL"; else sleep "$POLL"; fi; }
 while :; do
   waited=$((SECONDS - WAIT_FROM))
@@ -3420,14 +3444,14 @@ while :; do
   look_mark
   # the script's stamp is read after the mark, so a copy put in place once it is read is no older than the mark, and the next poll finds it (issue 1414)
   reread
-  ! policy_changed || pg_cap
+  ! policy_changed || { pg_cap; look_time; }
   # HEAD: first in the queue (any slot); S2: first among waiters that can take run-slot-2, so an older copy at the head cannot idle it
-  HEAD=1; S2=1; fw= fw2=
+  HEAD=1; S2=1; fw= fw2= place=near
   if [ -n "$TICKET" ] && prio_for "$WHO"; then
     [ "$(prio_first)" = "${TICKET##*/}" ] || { HEAD=0; S2=0; }
     oldest_is_me && { fw=$(first_waiter); fw2=$(first_waiter s2); }
   elif [ -n "$TICKET" ]; then
-    fw=$(first_waiter); fw2=$(first_waiter s2)
+    { read -r place; read -r fw; } <<< "$(first_waiter near)"; fw2=$(first_waiter s2)
     [ "$fw" = "${TICKET##*/}" ] || HEAD=0
     [ "$fw2" = "${TICKET##*/}" ] || S2=0
   fi
@@ -3444,6 +3468,7 @@ while :; do
   # a waiter that comes to the head keeps its look's marks, which look_mark took before the look's reads
   LOOKER=0
   { [ -z "$TICKET" ] || [ "$HEAD" = 1 ] || [ "$S2" = 1 ] || oldest_is_me; } && LOOKER=1
+  pace "$place"
   # a run the box takes leaves the queue while the box has room (queue_peer), and takes its place back when the box could not take it, which also ends the tries for this run (255)
   if ! hard_holds && queue_peer "$@" && mv "$TICKET" "$OPS/.run-slot.peer.$$" 2>/dev/null; then
     # its mark goes before it does, so a run killed on the host leaves none

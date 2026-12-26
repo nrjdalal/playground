@@ -5741,7 +5741,7 @@ function remotes(cwd) {
 
 // scripts/hooks/no-playground-leak.ts
 import { AsyncLocalStorage as AsyncLocalStorage4 } from "async_hooks";
-import { readFileSync as readFileSync6, statSync as statSync4 } from "fs";
+import { readFileSync as readFileSync7, statSync as statSync4 } from "fs";
 import { basename as basename4, join as join12 } from "path";
 
 // packages/scripts/src/playground/orgs.ts
@@ -11654,6 +11654,14 @@ var defineSettings = (defined) => {
     get: (settings, key) => key in settings.values ? settings.values[key] : defined[key].default
   };
 };
+var resolveKey = (key) => fields.has(key) ? key : aliases.get(key);
+var settingValue = (settings, key) => {
+  const name = resolveKey(key);
+  if (!name)
+    return;
+  return { value: name in settings.values ? settings.values[name] : fields.get(name).default };
+};
+var settingFields = () => [...fields.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([key, field]) => ({ field, key }));
 var extLinkSchema = string2().regex(/^(?:\*|[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38})$/, "a link is a GitHub org, lowercase, or * for every repo");
 var extOrderSchema = array(extScopeSchema).refine((names) => new Set(names).size === names.length, "an extension is in the order once");
 var extLinksSchema = record2(extScopeSchema, array(extLinkSchema));
@@ -12552,6 +12560,11 @@ var slackSettings = defineSettings({
 });
 // packages/settings/src/slots.ts
 var slotSettings = defineSettings({
+  "slots.lookSeconds": {
+    default: {},
+    description: "The seconds between two looks of the first 3 runs in run-slot's queue and of the oldest, 3 to 15, by the machine's short hostname (hostname -s), so a busy machine with cores to spare fills a freed lane within seconds. Every other run, and each one on a machine with no entry, looks every 15 s, or every 30 s behind the first once it has waited 5 minutes. Each look costs CPU, more with a longer queue.",
+    schema: record2(string2().regex(/^[A-Za-z0-9][A-Za-z0-9-]*$/, "a machine's short hostname"), number2().int().min(3).max(15))
+  },
   "slots.modelBound": {
     default: 2,
     description: "How many runs that mostly wait on a model (run-slot.sh <who> --model-bound -- <command>, such as a parity replay) hold a slot at once, counted apart from the CPU slots, so one never holds a CPU slot while its CPU idles.",
@@ -12999,6 +13012,8 @@ async function check4(raw, environment = process.env) {
 }
 
 // packages/scripts/src/playground/setting.ts
+import { readFileSync as readFileSync6 } from "fs";
+import { hostname } from "os";
 import { join as join10, resolve as resolve5 } from "path";
 var CHECKOUT = resolve5(__CHECKOUT + "/packages/scripts/src/playground", "../../../..");
 var origins = new Map;
@@ -13013,6 +13028,41 @@ var originRepo = (checkout = CHECKOUT) => {
   return origins.get(checkout);
 };
 var factoryRepo = (settings, checkout = CHECKOUT) => factorySettings.get(settings, "factory.repo").toLowerCase() || originRepo(checkout);
+var windowJob = (settings, data, environment = process.env) => {
+  const own = settingValue(settings, "slots.windowJob").value;
+  if (own)
+    return own;
+  const schema = settingFields().find(({ key }) => key === "slots.windowJob").field.schema;
+  const valid = (value) => typeof value === "string" && schema.safeParse(value).success ? value : "";
+  const tried = (read, none) => {
+    try {
+      return read();
+    } catch {
+      return none;
+    }
+  };
+  for (const org of tried(() => guardedOrgs(settings.values), [])) {
+    const value = valid(tried(() => readPolicyOrDefaults(data, org).settings?.values["slots.windowJob"], ""));
+    if (value)
+      return value;
+  }
+  const login = tried(() => loginOf(data, environment), "");
+  for (const scope of tried(() => scopesIn(data), [])) {
+    if (scope === login || scope === CORE)
+      continue;
+    const file = join10(scopeDir(data, scope), "settings.json");
+    const value = valid(tried(() => JSON.parse(readFileSync6(file, "utf8"))?.["slots.windowJob"], ""));
+    if (value)
+      return value;
+  }
+  return "";
+};
+var ofThisMachine = (key) => (settings) => settingValue(settings, key).value[hostname().split(".")[0]] ?? null;
+var RESOLVED = {
+  "factory.repo": (settings) => factoryRepo(settings),
+  "slots.lookSeconds": ofThisMachine("slots.lookSeconds"),
+  "slots.windowJob": windowJob
+};
 if (false)
   ;
 
@@ -14308,7 +14358,7 @@ function rosterNames(environment) {
   try {
     if (statSync4(path).size > MAX_ROSTER_BYTES)
       return [];
-    const agents = JSON.parse(readFileSync6(path, "utf8"))?.agents;
+    const agents = JSON.parse(readFileSync7(path, "utf8"))?.agents;
     if (!Array.isArray(agents))
       return [];
     return agents.flatMap((a) => {
@@ -15944,11 +15994,11 @@ async function eachInput(raw, guard, judge) {
 }
 
 // scripts/hooks/no-main-checkout.ts
-import { existsSync as existsSync7, readdirSync as readdirSync4, readFileSync as readFileSync7, realpathSync as realpathSync3 } from "fs";
+import { existsSync as existsSync7, readdirSync as readdirSync4, readFileSync as readFileSync8, realpathSync as realpathSync3 } from "fs";
 import { basename as basename5, dirname as dirname5, isAbsolute as isAbsolute5, join as join14, normalize, resolve as resolve7, sep } from "path";
 function mainCheckout2(dir) {
   try {
-    const gitdir = /^gitdir: (.+)$/m.exec(readFileSync7(join14(dir, ".git"), "utf8"))?.[1];
+    const gitdir = /^gitdir: (.+)$/m.exec(readFileSync8(join14(dir, ".git"), "utf8"))?.[1];
     const main = gitdir && /^(.+)\/\.git\/worktrees\/[^/]+$/.exec(resolve7(dir, gitdir.trim()))?.[1];
     if (main)
       return main;
@@ -15970,9 +16020,9 @@ function liveCheckout(main, environment) {
   }
   for (const name of names) {
     try {
-      if (readFileSync7(join14(worktrees, name, "HEAD"), "utf8").trim() !== head)
+      if (readFileSync8(join14(worktrees, name, "HEAD"), "utf8").trim() !== head)
         continue;
-      return dirname5(resolve7(join14(worktrees, name), readFileSync7(join14(worktrees, name, "gitdir"), "utf8").trim()));
+      return dirname5(resolve7(join14(worktrees, name), readFileSync8(join14(worktrees, name, "gitdir"), "utf8").trim()));
     } catch {}
   }
 }
@@ -17067,7 +17117,7 @@ if (false) {}
 import {
   existsSync as existsSync8,
   readdirSync as readdirSync5,
-  readFileSync as readFileSync8,
+  readFileSync as readFileSync9,
   readlinkSync as readlinkSync2,
   realpathSync as realpathSync4,
   statSync as statSync6
@@ -17600,7 +17650,7 @@ function packageScripts2(dir) {
   const found = new Map;
   for (let at = dir;; at = dirname7(at)) {
     try {
-      const { scripts } = JSON.parse(readFileSync8(join17(at, "package.json"), "utf8"));
+      const { scripts } = JSON.parse(readFileSync9(join17(at, "package.json"), "utf8"));
       for (const [name, command] of Object.entries(scripts ?? {}))
         if (!found.has(name) && typeof command === "string")
           found.set(name, { at, command });
@@ -17986,7 +18036,7 @@ function bundledRefusal(what, root, path) {
     return;
   let carriers;
   try {
-    carriers = readdirSync5(folder).filter((name) => readFileSync8(join17(folder, name), "utf8").includes(`
+    carriers = readdirSync5(folder).filter((name) => readFileSync9(join17(folder, name), "utf8").includes(`
 // ${path}
 `)).sort();
   } catch {
@@ -19537,12 +19587,12 @@ if (false) {}
 import { join as join20 } from "path";
 
 // api/hono/src/lib/dev/proxy.ts
-import { existsSync as existsSync9, mkdirSync as mkdirSync4, readFileSync as readFileSync9, rmSync as rmSync3, writeFileSync as writeFileSync3 } from "fs";
+import { existsSync as existsSync9, mkdirSync as mkdirSync4, readFileSync as readFileSync10, rmSync as rmSync3, writeFileSync as writeFileSync3 } from "fs";
 import { homedir as homedir4 } from "os";
 import { basename as basename10, dirname as dirname9, join as join19 } from "path";
 var serving = (dir) => {
   try {
-    const pid = Number(readFileSync9(join19(dir, "proxy.pid"), "utf8").trim());
+    const pid = Number(readFileSync10(join19(dir, "proxy.pid"), "utf8").trim());
     if (!(pid > 0))
       return false;
     process.kill(pid, 0);
@@ -21050,7 +21100,7 @@ async function check20(raw, environment = process.env, now = new Date, read = li
 if (false) {}
 
 // scripts/hooks/no-outside-pr-code.ts
-import { existsSync as existsSync10, lstatSync as lstatSync3, mkdirSync as mkdirSync5, readFileSync as readFileSync10, realpathSync as realpathSync6 } from "fs";
+import { existsSync as existsSync10, lstatSync as lstatSync3, mkdirSync as mkdirSync5, readFileSync as readFileSync11, realpathSync as realpathSync6 } from "fs";
 import { basename as basename11, dirname as dirname10, isAbsolute as isAbsolute9, join as join23, resolve as resolve11 } from "path";
 var CHECKERS = new Set(["reviewer", "tester"]);
 var TOOLS3 = new Set(["Bash", "Monitor"]);
@@ -21532,7 +21582,7 @@ var areCommits = (read) => Array.isArray(read) && read.every((row) => typeof row
 var isAccount = (read) => typeof read === "object" && read !== null && typeof read.login === "string" && typeof read.push === "boolean";
 var firstLine = (script) => {
   try {
-    return readFileSync10(script, "utf8").split(`
+    return readFileSync11(script, "utf8").split(`
 `, 1)[0];
   } catch {
     return;

@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs"
+import { hostname } from "node:os"
 import { join, resolve } from "node:path"
 
 import {
@@ -96,12 +97,17 @@ export const windowJob = (
   return ""
 }
 
+// A setting keyed by machine reads as this machine's own value, null for one with no entry, so a script names no machine.
+const ofThisMachine = (key: string) => (settings: Settings) =>
+  (settingValue(settings, key)!.value as Record<string, unknown>)[hostname().split(".")[0]!] ?? null
+
 // A key a reader resolves past its stored value.
 const RESOLVED: Record<
   string,
   (settings: Settings, data: string, environment: Record<string, string | undefined>) => unknown
 > = {
   "factory.repo": (settings) => factoryRepo(settings),
+  "slots.lookSeconds": ofThisMachine("slots.lookSeconds"),
   "slots.windowJob": windowJob,
 }
 

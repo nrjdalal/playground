@@ -45,8 +45,8 @@ applyEnvAliases();
 
 // scripts/hooks/no-playground-leak.ts
 import { AsyncLocalStorage as AsyncLocalStorage4 } from "async_hooks";
-import { readFileSync as readFileSync5, statSync as statSync3 } from "fs";
-import { basename as basename2, join as join9 } from "path";
+import { readFileSync as readFileSync7, statSync as statSync4 } from "fs";
+import { basename as basename3, join as join10 } from "path";
 
 // packages/env/src/data-dir.ts
 import { homedir } from "os";
@@ -199,20 +199,20 @@ function readHeld(at, remote, timeout = 5000) {
 // packages/scripts/src/playground/orgs.ts
 import {
   cpSync,
-  existsSync as existsSync2,
+  existsSync as existsSync3,
   lstatSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync as readFileSync2,
+  mkdirSync as mkdirSync2,
+  readdirSync as readdirSync2,
+  readFileSync as readFileSync3,
   readlinkSync,
-  renameSync,
-  rmSync,
-  statSync,
+  renameSync as renameSync2,
+  rmSync as rmSync2,
+  statSync as statSync2,
   unlinkSync,
-  utimesSync,
-  writeFileSync
+  utimesSync as utimesSync2,
+  writeFileSync as writeFileSync2
 } from "fs";
-import { dirname, join as join3, relative, resolve as resolve2 } from "path";
+import { dirname as dirname2, join as join4, relative as relative2, resolve as resolve2 } from "path";
 
 // packages/config/src/kinds.ts
 var ROSTER_KINDS = [
@@ -6200,6 +6200,17 @@ var coreDir = () => fileURLToPath(new URL("../../../extensions/core", import.met
 var extensionsDir = (data) => join2(data, "extensions");
 var scopeDir = (data, scope) => scope === CORE ? coreDir() : join2(data, "extensions", scope);
 var markerPath = extensionsDir;
+var loginPath = (data) => join2(data, "extensions", "login");
+var loginOf = (data, env = process.env) => {
+  if (env.PLAYGROUND_LOGIN)
+    return env.PLAYGROUND_LOGIN;
+  try {
+    const login = readFileSync(loginPath(data), "utf8").trim();
+    if (login)
+      return login;
+  } catch {}
+  throw new Error(`no login for the extensions in ${loginPath(data)}: run playground ext init`);
+};
 var fixFor = (file) => {
   const list = /^hooks\/(.+)\.json$/.exec(file)?.[1];
   if (list && !existsSync(join2(coreDir(), "lists", `${list}.json`)))
@@ -6270,6 +6281,14 @@ var defineSettings = (defined) => {
     get: (settings, key) => key in settings.values ? settings.values[key] : defined[key].default
   };
 };
+var resolveKey = (key) => fields.has(key) ? key : aliases.get(key);
+var settingValue = (settings, key) => {
+  const name = resolveKey(key);
+  if (!name)
+    return;
+  return { value: name in settings.values ? settings.values[name] : fields.get(name).default };
+};
+var settingFields = () => [...fields.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([key, field]) => ({ field, key }));
 var extLinkSchema = string2().regex(/^(?:\*|[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38})$/, "a link is a GitHub org, lowercase, or * for every repo");
 var extOrderSchema = array(extScopeSchema).refine((names) => new Set(names).size === names.length, "an extension is in the order once");
 var extLinksSchema = record(extScopeSchema, array(extLinkSchema));
@@ -6388,7 +6407,28 @@ var guardedOrgs = (values) => {
   return [...new Set(Object.values(links).flat())].filter((link) => link !== "*").sort();
 };
 // packages/settings/src/folder.ts
+import {
+  appendFileSync,
+  chmodSync,
+  closeSync,
+  existsSync as existsSync2,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync as readFileSync2,
+  renameSync,
+  rmdirSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync
+} from "fs";
+import { basename, dirname, join as join3, relative } from "path";
 var STALE_MS = 5 * 60000;
+var scopesIn = (data) => {
+  const root = extensionsDir(data);
+  return existsSync2(root) ? readdirSync(root, { withFileTypes: true }).filter((entry) => entry.isDirectory() && existsSync2(join3(root, entry.name, ".git"))).map((entry) => entry.name).sort() : [];
+};
 
 // packages/settings/src/guard-keys.ts
 var GUARD_SETTING_KEYS = [
@@ -7158,6 +7198,11 @@ var slackSettings = defineSettings({
 });
 // packages/settings/src/slots.ts
 var slotSettings = defineSettings({
+  "slots.lookSeconds": {
+    default: {},
+    description: "The seconds between two looks of the first 3 runs in run-slot's queue and of the oldest, 3 to 15, by the machine's short hostname (hostname -s), so a busy machine with cores to spare fills a freed lane within seconds. Every other run, and each one on a machine with no entry, looks every 15 s, or every 30 s behind the first once it has waited 5 minutes. Each look costs CPU, more with a longer queue.",
+    schema: record(string2().regex(/^[A-Za-z0-9][A-Za-z0-9-]*$/, "a machine's short hostname"), number2().int().min(3).max(15))
+  },
   "slots.modelBound": {
     default: 2,
     description: "How many runs that mostly wait on a model (run-slot.sh <who> --model-bound -- <command>, such as a parity replay) hold a slot at once, counted apart from the CPU slots, so one never holds a CPU slot while its CPU idles.",
@@ -7250,34 +7295,34 @@ var ZEROSTARTER = "skills/zerostarter";
 var skillsIn = (root) => {
   const found = new Map;
   const walk = (dir) => {
-    if (existsSync2(join3(dir, "SKILL.md"))) {
+    if (existsSync3(join4(dir, "SKILL.md"))) {
       const name = dir.split("/").pop();
       if (!found.has(name))
         found.set(name, dir);
       return;
     }
-    for (const entry of readdirSync(dir, { withFileTypes: true }))
+    for (const entry of readdirSync2(dir, { withFileTypes: true }))
       if (entry.isDirectory() && !SKIPPED.has(entry.name))
-        walk(join3(dir, entry.name));
+        walk(join4(dir, entry.name));
   };
-  if (existsSync2(root))
+  if (existsSync3(root))
     walk(root);
   return found;
 };
-var folders = (dir) => existsSync2(dir) ? readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort() : [];
+var folders = (dir) => existsSync3(dir) ? readdirSync2(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort() : [];
 var skillRoots = (checkout, data) => [
-  [CORE, CORE_SKILLS.map((folder) => join3(checkout, folder))],
-  ...folders(join3(checkout, BUNDLED_ROOT)).filter((name) => name !== CORE).map((name) => [name, [join3(checkout, BUNDLED_ROOT, name, "skills")]]),
+  [CORE, CORE_SKILLS.map((folder) => join4(checkout, folder))],
+  ...folders(join4(checkout, BUNDLED_ROOT)).filter((name) => name !== CORE).map((name) => [name, [join4(checkout, BUNDLED_ROOT, name, "skills")]]),
   ...folders(markerPath(data)).map((name) => [
     name,
-    [join3(scopeDir(data, name), "skills")]
+    [join4(scopeDir(data, name), "skills")]
   ])
 ];
 var upstreamSkills = (checkout) => {
-  const manifest = join3(checkout, BUNDLED_ROOT, CORE, "upstream", "MANIFEST");
-  if (!existsSync2(manifest))
+  const manifest = join4(checkout, BUNDLED_ROOT, CORE, "upstream", "MANIFEST");
+  if (!existsSync3(manifest))
     return [];
-  const rows = readFileSync2(manifest, "utf8").matchAll(/ skills\/([^/\n]+)\/SKILL\.md$/gm);
+  const rows = readFileSync3(manifest, "utf8").matchAll(/ skills\/([^/\n]+)\/SKILL\.md$/gm);
   return [...rows].map((row) => row[1]);
 };
 var ownSkillNames = (checkout, data, everyday) => {
@@ -7289,11 +7334,11 @@ var ownSkillNames = (checkout, data, everyday) => {
 };
 var readOwnNames = (checkout, data, everyday) => {
   const namesIn = (roots) => roots.flatMap((folder) => {
-    statSync(folder, { throwIfNoEntry: false });
+    statSync2(folder, { throwIfNoEntry: false });
     return [...skillsIn(folder).keys()];
   });
   const [core, ...rest] = skillRoots(checkout, data);
-  const zerostarter = join3(checkout, ZEROSTARTER);
+  const zerostarter = join4(checkout, ZEROSTARTER);
   const held = namesIn(core[1].filter((folder) => folder !== zerostarter));
   if (!held.length)
     return;
@@ -7367,7 +7412,7 @@ async function input(name, kind, deadline = DEADLINE) {
 }
 
 // scripts/hooks/lists.ts
-import { existsSync as existsSync3 } from "fs";
+import { existsSync as existsSync4 } from "fs";
 var storeMarker = (environment = process.env) => markerPath(dataDir(environment));
 async function guardList(guard, name, valid, empty, environment = process.env, file) {
   const read = await readRendered(dataDir(environment), `hooks/${name}.json`);
@@ -7380,8 +7425,8 @@ async function loadList(guard, path, valid, empty, environment = process.env) {
   const refuse = (what) => ({
     refusal: `${guard} hook refused this call: its list ${path} ${what}, so it cannot check the call. Restore the file (git checkout -- it, in the checkout that holds it) or fix it, then run the call again.`
   });
-  if (!existsSync3(path))
-    return existsSync3(storeMarker(environment)) ? refuse(`is missing on a machine with a store (${storeMarker(environment)})`) : { list: empty };
+  if (!existsSync4(path))
+    return existsSync4(storeMarker(environment)) ? refuse(`is missing on a machine with a store (${storeMarker(environment)})`) : { list: empty };
   let value;
   try {
     value = JSON.parse(await Bun.file(path).text());
@@ -7394,19 +7439,19 @@ var isStrings = (value) => Array.isArray(value) && value.every((item) => typeof 
 var isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 
 // scripts/hooks/no-prepare-write.ts
-import { appendFileSync, mkdirSync as mkdirSync2 } from "fs";
-import { join as join6 } from "path";
+import { appendFileSync as appendFileSync2, mkdirSync as mkdirSync3 } from "fs";
+import { join as join7 } from "path";
 
 // scripts/hooks/role.ts
-import { readFileSync as readFileSync3 } from "fs";
+import { readFileSync as readFileSync4 } from "fs";
 import { homedir as homedir2 } from "os";
-import { join as join4 } from "path";
+import { join as join5 } from "path";
 var MANAGER_ROLES = new Set(["dispatcher", "lead", "manager"]);
 var names;
 function loadNames(environment = process.env) {
   names ??= (async () => {
     try {
-      const setting = join4(__CHECKOUT + "/scripts/hooks", "../../packages/scripts/src/playground/setting.ts");
+      const setting = join5(__CHECKOUT + "/scripts/hooks", "../../packages/scripts/src/playground/setting.ts");
       const read = Bun.spawn(["bun", setting, "sessions.names", "sessions.aliases"], {
         env: { ...process.env, ...environment },
         stderr: "ignore",
@@ -7421,10 +7466,10 @@ function loadNames(environment = process.env) {
   return names;
 }
 async function registryName(sessionId, environment = process.env) {
-  const dir = join4(environment.CLAUDE_CONFIG_DIR || join4(homedir2(), ".claude"), "sessions");
+  const dir = join5(environment.CLAUDE_CONFIG_DIR || join5(homedir2(), ".claude"), "sessions");
   for (const file of new Bun.Glob("*.json").scanSync(dir)) {
     try {
-      const text = readFileSync3(join4(dir, file), "utf8");
+      const text = readFileSync4(join5(dir, file), "utf8");
       if (!text.includes(sessionId) && !text.includes("\\"))
         continue;
       const entry = JSON.parse(text.replace(/^\uFEFF/, ""));
@@ -7451,7 +7496,7 @@ async function codexName(sessionId, environment = process.env) {
     return;
   let name;
   try {
-    const index = await Bun.file(join4(environment.CODEX_HOME, "session_index.jsonl")).text();
+    const index = await Bun.file(join5(environment.CODEX_HOME, "session_index.jsonl")).text();
     for (const line of index.split(`
 `)) {
       try {
@@ -7464,7 +7509,7 @@ async function codexName(sessionId, environment = process.env) {
   return name;
 }
 async function rosterKind(name, environment = process.env) {
-  const path = join4(dataDirOf(environment), "roster.json");
+  const path = join5(dataDirOf(environment), "roster.json");
   try {
     const roster = await Bun.file(path).json();
     const kind = roster.agents?.find((agent) => agent?.name === name)?.kind;
@@ -7506,9 +7551,9 @@ function sessionOf(raw) {
 
 // scripts/hooks/shell.ts
 import { AsyncLocalStorage as AsyncLocalStorage3 } from "async_hooks";
-import { lstatSync as lstatSync2, readdirSync as readdirSync2, readFileSync as readFileSync4, realpathSync, statSync as statSync2 } from "fs";
+import { lstatSync as lstatSync2, readdirSync as readdirSync3, readFileSync as readFileSync5, realpathSync, statSync as statSync3 } from "fs";
 import { homedir as homedir3 } from "os";
-import { basename, dirname as dirname2, isAbsolute as isAbsolute2, resolve as resolve3 } from "path";
+import { basename as basename2, dirname as dirname3, isAbsolute as isAbsolute2, resolve as resolve3 } from "path";
 var UNKNOWN = "\x00";
 var READ = "\x01";
 var NOT_RUN = "The refusal stopped this whole Bash call, so none of its commands ran: once it is fixed, run again each one you still need.";
@@ -7933,7 +7978,7 @@ function staticLine(line) {
   if (marked(joined) || /[$`]/.test(joined))
     return false;
   const words = (cmds) => cmds.flatMap((c) => [...c.words, ...c.inner ? words(c.inner()) : []]);
-  return !words(lex(joined).commands).some((w) => marked(w.value) || DYNAMIC.test(basename(w.value).toLowerCase()));
+  return !words(lex(joined).commands).some((w) => marked(w.value) || DYNAMIC.test(basename2(w.value).toLowerCase()));
 }
 var GLOB_SWITCHES = [
   /\b(?:emulate|setopt|shopt|unsetopt)\b|\boptions\[/i,
@@ -8360,7 +8405,7 @@ var merge2 = (out, part) => {
   if (part.reads?.length)
     (out.reads ??= []).push(...part.reads);
 };
-var join5 = (parts, separator = "") => {
+var join6 = (parts, separator = "") => {
   const out = { value: "" };
   parts.forEach((part, k) => {
     if (k > 0)
@@ -8437,7 +8482,7 @@ var G_WRAPPERS = new Map([
   ["gxargs", "xargs"]
 ]);
 var program = (value) => {
-  const base = basename(value.replace(/^=/, ""));
+  const base = basename2(value.replace(/^=/, ""));
   const lower = base.toLowerCase();
   if (SHELL_OWN.has(lower) && value !== lower)
     return value;
@@ -9514,18 +9559,18 @@ function runsScript({ first, via }, env) {
   const start = env.cwdSure ?? (unsure ? undefined : env.cwd);
   if (!name || marked(name) || !start)
     return false;
-  for (let dir = start;; dir = dirname2(dir)) {
+  for (let dir = start;; dir = dirname3(dir)) {
     const scripts = packageScripts(`${dir}/package.json`);
     if (scripts)
       return Object.hasOwn(scripts, name);
-    if (dirname2(dir) === dir)
+    if (dirname3(dir) === dir)
       return false;
   }
 }
 function packageScripts(path) {
   let text;
   try {
-    text = readFileSync4(path, "utf8");
+    text = readFileSync5(path, "utf8");
   } catch {
     return;
   }
@@ -9822,7 +9867,7 @@ function globMatches(pattern, env) {
     for (const path of paths) {
       let names;
       try {
-        names = readdirSync2(resolve3(base, path || "."));
+        names = readdirSync3(resolve3(base, path || "."));
       } catch (error) {
         if (/^(?:ENOENT|ENOTDIR)$/.test(error.code ?? ""))
           continue;
@@ -10558,10 +10603,10 @@ function places(env, fallback) {
 }
 function ancestors(path) {
   const out = [];
-  for (let dir = dirname2(path);; dir = dirname2(dir)) {
+  for (let dir = dirname3(path);; dir = dirname3(dir)) {
     tick2();
     out.push(dir);
-    if (dir === dirname2(dir))
+    if (dir === dirname3(dir))
       return out;
   }
 }
@@ -10751,7 +10796,7 @@ function keep(folders, env) {
 }
 function isFolder(path) {
   try {
-    return statSync2(path).isDirectory();
+    return statSync3(path).isDirectory();
   } catch {
     return false;
   }
@@ -10907,7 +10952,7 @@ async function scriptOf(operand, cmd, env) {
   return scripts;
 }
 async function outputs(cmds, env) {
-  return join5(await Promise.all(cmds.map((c) => outputOf(c, env))));
+  return join6(await Promise.all(cmds.map((c) => outputOf(c, env))));
 }
 async function record2(cmd, name, args, env) {
   for (const r of cmd.redirects) {
@@ -10918,7 +10963,7 @@ async function record2(cmd, name, args, env) {
       continue;
     const stdout = r.fd === "" || r.fd === "1" || r.fd === "&";
     const out = stdout ? await outputOf(cmd, env) : unknown2(`what ${name || "a command"} writes to stderr`);
-    env.files.set(path, held2(r.op === ">>" ? join5([await existing(path, env), out]) : out));
+    env.files.set(path, held2(r.op === ">>" ? join6([await existing(path, env), out]) : out));
   }
   if (name !== "tee")
     return;
@@ -10927,7 +10972,7 @@ async function record2(cmd, name, args, env) {
   for (const a of args) {
     const path = a.value.startsWith("-") ? undefined : pathOf(env.hold?.(a, cmd, env) ?? a, env);
     if (path)
-      env.files.set(path, held2(append ? join5([await existing(path, env), input]) : input));
+      env.files.set(path, held2(append ? join6([await existing(path, env), input]) : input));
   }
 }
 async function existing(path, env) {
@@ -10958,7 +11003,7 @@ async function outputOf(cmd, env) {
         return unknown2(LARGE);
       parts.push(part);
     }
-    return join5(parts);
+    return join6(parts);
   }
   if (name === "tee")
     return stdinOf(cmd, env);
@@ -11312,9 +11357,9 @@ var WRITES2 = [
 var refuse2 = (what) => `no-prepare-write hook refused ${what}: this session is preparing a ticket it has not claimed (its roster row reads mode=prepare), so nothing reaches the org yet: no tracker write, no chat post, no push, no file write, no pull request and no merge. Work on the local branch alone. Its waiter clears the mode the moment it prints its Claim line, and this call then runs.`;
 var log = (environment, entry) => {
   try {
-    const dir = join6(dataDirOf(environment), "ops");
-    mkdirSync2(dir, { recursive: true });
-    appendFileSync(join6(dir, "no-prepare-write.log"), `${JSON.stringify({ at: new Date().toISOString(), ...entry })}
+    const dir = join7(dataDirOf(environment), "ops");
+    mkdirSync3(dir, { recursive: true });
+    appendFileSync2(join7(dir, "no-prepare-write.log"), `${JSON.stringify({ at: new Date().toISOString(), ...entry })}
 `);
   } catch {}
 };
@@ -11387,7 +11432,7 @@ async function marked2(sessionId, environment) {
   const name = await registryName(sessionId, environment);
   if (!name)
     return false;
-  const roster = await Bun.file(join6(dataDirOf(environment), "roster.json")).json();
+  const roster = await Bun.file(join7(dataDirOf(environment), "roster.json")).json();
   return roster.agents?.find((agent) => agent?.name === name)?.mode === "prepare";
 }
 async function check(raw, environment = process.env) {
@@ -11413,7 +11458,9 @@ async function check(raw, environment = process.env) {
 }
 
 // packages/scripts/src/playground/setting.ts
-import { join as join7, resolve as resolve4 } from "path";
+import { readFileSync as readFileSync6 } from "fs";
+import { hostname } from "os";
+import { join as join8, resolve as resolve4 } from "path";
 var CHECKOUT = resolve4(__CHECKOUT + "/packages/scripts/src/playground", "../../../..");
 var origins = new Map;
 var originRepo = (checkout = CHECKOUT) => {
@@ -11427,27 +11474,62 @@ var originRepo = (checkout = CHECKOUT) => {
   return origins.get(checkout);
 };
 var factoryRepo = (settings, checkout = CHECKOUT) => factorySettings.get(settings, "factory.repo").toLowerCase() || originRepo(checkout);
+var windowJob = (settings, data, environment = process.env) => {
+  const own = settingValue(settings, "slots.windowJob").value;
+  if (own)
+    return own;
+  const schema = settingFields().find(({ key }) => key === "slots.windowJob").field.schema;
+  const valid = (value) => typeof value === "string" && schema.safeParse(value).success ? value : "";
+  const tried = (read, none) => {
+    try {
+      return read();
+    } catch {
+      return none;
+    }
+  };
+  for (const org of tried(() => guardedOrgs(settings.values), [])) {
+    const value = valid(tried(() => readPolicyOrDefaults(data, org).settings?.values["slots.windowJob"], ""));
+    if (value)
+      return value;
+  }
+  const login = tried(() => loginOf(data, environment), "");
+  for (const scope of tried(() => scopesIn(data), [])) {
+    if (scope === login || scope === CORE)
+      continue;
+    const file = join8(scopeDir(data, scope), "settings.json");
+    const value = valid(tried(() => JSON.parse(readFileSync6(file, "utf8"))?.["slots.windowJob"], ""));
+    if (value)
+      return value;
+  }
+  return "";
+};
+var ofThisMachine = (key) => (settings) => settingValue(settings, key).value[hostname().split(".")[0]] ?? null;
+var RESOLVED = {
+  "factory.repo": (settings) => factoryRepo(settings),
+  "slots.lookSeconds": ofThisMachine("slots.lookSeconds"),
+  "slots.windowJob": windowJob
+};
 if (false)
   ;
 
 // packages/scripts/src/stuck-alert.ts
 import { appendFile, mkdir, readdir } from "fs/promises";
-import { join as join8 } from "path";
+import { join as join9 } from "path";
 var HEAD_BYTES = 64 * 1024;
 var TAIL_BYTES = 256 * 1024;
 var META = new Set(["description", "run_in_background", "timeout"]);
 var rosterAgents = async (environment) => {
-  const roster = await Bun.file(join8(dataDir(environment), "roster.json")).json().catch(() => null);
+  const roster = await Bun.file(join9(dataDir(environment), "roster.json")).json().catch(() => null);
   return Array.isArray(roster?.agents) ? roster.agents : [];
 };
 async function liveNames(environment) {
-  const dir = join8(configDirOf(environment), "sessions");
+  const dir = join9(configDirOf(environment), "sessions");
   const live = new Map;
   for (const file of await readdir(dir).catch(() => [])) {
     if (!file.endsWith(".json"))
       continue;
     try {
-      const entry = await Bun.file(join8(dir, file)).json();
+      const entry = await Bun.file(join9(dir, file)).json();
       if (typeof entry.name !== "string" || typeof entry.sessionId !== "string")
         continue;
       if (typeof entry.pid !== "number")
@@ -11459,10 +11541,10 @@ async function liveNames(environment) {
   return live;
 }
 async function queueLine(environment, job, to, text, now = new Date) {
-  const outbox = join8(dataDir(environment), "ops", "outbox");
+  const outbox = join9(dataDir(environment), "ops", "outbox");
   await mkdir(outbox, { recursive: true });
   const at = now.toISOString().replace(/\.\d{3}Z$/, "Z");
-  await appendFile(join8(outbox, `ops-${job}.jsonl`), `${JSON.stringify({ at, job, text, to })}
+  await appendFile(join9(outbox, `ops-${job}.jsonl`), `${JSON.stringify({ at, job, text, to })}
 `);
 }
 var WAITER_GRACE_MS = 5 * 60000;
@@ -13159,13 +13241,13 @@ function chipsSigned(blocks, signature) {
 var escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 var HANDLE = /^[a-z\d][\w.-]{1,63}$/i;
 var MAX_ROSTER_BYTES = 1048576;
-var CHECKOUT2 = join9(__CHECKOUT + "/scripts/hooks", "..", "..");
+var CHECKOUT2 = join10(__CHECKOUT + "/scripts/hooks", "..", "..");
 function rosterNames(environment) {
-  const path = join9(dataDirOf(environment), "roster.json");
+  const path = join10(dataDirOf(environment), "roster.json");
   try {
-    if (statSync3(path).size > MAX_ROSTER_BYTES)
+    if (statSync4(path).size > MAX_ROSTER_BYTES)
       return [];
-    const agents = JSON.parse(readFileSync5(path, "utf8"))?.agents;
+    const agents = JSON.parse(readFileSync7(path, "utf8"))?.agents;
     if (!Array.isArray(agents))
       return [];
     return agents.flatMap((a) => {
@@ -13657,7 +13739,7 @@ function created(key, rest, env, xargs) {
   }
   const source = flag("-s", "--source")?.value;
   const path = source && read(source) !== undefined ? pathOf(source, env) : undefined;
-  return destination(what, "*", path && basename2(path));
+  return destination(what, "*", path && basename3(path));
 }
 function repoWrite(key, rest, repos, env, local, xargs, takes) {
   const { flags, positionals } = parseFlags(rest, new Set([...takes, "-R", "--repo"]));
@@ -14522,8 +14604,8 @@ function candidate(command) {
   const maybe = state().policy.anyWrite ? MAYBE_ANY : MAYBE;
   return command.includes("$'") || maybe.test(command.replace(/[\\'"]/g, ""));
 }
-async function factoryTerms(environment = process.env, checkout = CHECKOUT2, lists = join9(coreDir(), "lists")) {
-  const loaded = await guardList("no-playground-leak", "playground-terms", isTerms, EMPTY_TERMS, environment, join9(lists, "playground-terms.json"));
+async function factoryTerms(environment = process.env, checkout = CHECKOUT2, lists = join10(coreDir(), "lists")) {
+  const loaded = await guardList("no-playground-leak", "playground-terms", isTerms, EMPTY_TERMS, environment, join10(lists, "playground-terms.json"));
   if (loaded.refusal !== undefined)
     return { refusal: loaded.refusal };
   terms = loaded.list;
@@ -14555,7 +14637,7 @@ function termsFor(environment, skills, links, orgs) {
     return found;
   };
 }
-async function check3(raw, environment = process.env, checkout = CHECKOUT2, lists = join9(coreDir(), "lists")) {
+async function check3(raw, environment = process.env, checkout = CHECKOUT2, lists = join10(coreDir(), "lists")) {
   return unrefusable(raw) ? undefined : await fullCheck(raw, environment, checkout, lists);
 }
 function unrefusable(raw) {
@@ -14568,11 +14650,11 @@ function unrefusable(raw) {
   const command = payload?.tool_name === "Bash" ? payload.tool_input?.command : undefined;
   return typeof command === "string" && !command.includes("$'") && !MAYBE_ANY.test(command.replace(/[\\'"]/g, "")) && !WRITE_CALL.test(command);
 }
-async function fullCheck(raw, environment = process.env, checkout = CHECKOUT2, lists = join9(coreDir(), "lists")) {
+async function fullCheck(raw, environment = process.env, checkout = CHECKOUT2, lists = join10(coreDir(), "lists")) {
   const loadedTerms = await factoryTerms(environment, checkout, lists);
   if (loadedTerms.refusal !== undefined && !loadedTerms.unnamed)
     return refusedList(raw, loadedTerms.refusal);
-  const loadedCleared = await guardList("no-playground-leak", "slack-cleared", isCleared, {}, environment, join9(lists, "slack-cleared.json"));
+  const loadedCleared = await guardList("no-playground-leak", "slack-cleared", isCleared, {}, environment, join10(lists, "slack-cleared.json"));
   if (loadedCleared.refusal !== undefined)
     return refusedList(raw, loadedCleared.refusal);
   const read = await readPolicy(dataDir(environment));
