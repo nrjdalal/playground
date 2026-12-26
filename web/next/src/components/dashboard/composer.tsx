@@ -25,7 +25,7 @@ import {
 import { toast } from "@/components/ui/toast"
 import { useYardWrites } from "@/hooks/use-yard-writes"
 import { chatLabel } from "@/lib/agent-label"
-import { apiClient, unwrap } from "@/lib/api/client"
+import { apiClient, readError, unwrap } from "@/lib/api/client"
 import { caretPoint } from "@/lib/caret"
 import { config } from "@/lib/config"
 import { isPrimary } from "@/lib/dashboard"
@@ -78,14 +78,14 @@ const subscribeToPointer = (onChange: () => void) => {
 }
 
 // The skills a session may run, the list its message's leading / is checked against; they change only when a skill is added or removed.
-const useSkills = (sessionId: string | null) =>
+export const useSkills = (sessionId: string | null) =>
   useQuery({
     enabled: sessionId !== null,
     queryFn: async () => {
       const { data, error } = await unwrap(
         apiClient.v1.workers[":sessionId"].skills.$get({ param: { sessionId: sessionId ?? "" } }),
       )
-      if (error) throw new Error(error.message)
+      if (error) throw readError(error)
       return data
     },
     queryKey: ["skills", sessionId],

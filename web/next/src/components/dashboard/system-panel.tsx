@@ -387,7 +387,7 @@ function Footprints({ now, report }: { now: Date; report: SystemReport }) {
 
 // The machine's room for more workers, for the owner and for the leads before they spawn: the capacity line, what stopping idle stacks would free, the usage windows, the totals with their last hour, and each agent's footprint. Read from GET /api/v1/system, sampled every 30s.
 export function SystemPanel() {
-  const { data: report, error, isPending, refetch } = useSystem()
+  const { data: report, error, isLoadingError, isPending, refetch } = useSystem()
   const nowMs = useNow()
   const now = new Date(nowMs)
   return (
@@ -400,7 +400,7 @@ export function SystemPanel() {
           )}
         </h2>
       </div>
-      {error && (
+      {isLoadingError && (
         <Alert variant="destructive">
           <AlertTitle>The system could not be read</AlertTitle>
           <AlertDescription>

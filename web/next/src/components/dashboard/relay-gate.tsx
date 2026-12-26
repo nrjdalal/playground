@@ -6,7 +6,7 @@ import { useQuery } from "@tanstack/react-query"
 import Link from "next/link"
 import { useEffect, useState } from "react"
 
-import { unwrap } from "@/lib/api/client"
+import { readError, unwrap } from "@/lib/api/client"
 import { config } from "@/lib/config"
 import {
   confirmedStatus,
@@ -24,7 +24,7 @@ async function readRelayStatus(): Promise<RelayStatus> {
       json: () => Promise<{ data: RelayStatus }>
     }>,
   )
-  if (error) throw new Error(error.message)
+  if (error) throw readError(error)
   return data
 }
 

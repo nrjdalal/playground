@@ -22,7 +22,7 @@ import { UNREACHED_ATTEMPTS } from "../../../../../web/next/src/lib/outbox"
 const files = (n: number) => Array.from({ length: n }, (_, i) => new File(["x"], `f${i}.txt`))
 
 describe("byteLabel", () => {
-  test("KB under a megabyte, never 0, and MB with one decimal above", () => {
+  test("KB under a megabyte, and MB with one decimal above", () => {
     expect(byteLabel(10)).toBe("0.01 KB")
     expect(byteLabel(70)).toBe("0.07 KB")
     expect(byteLabel(1013)).toBe("0.99 KB")

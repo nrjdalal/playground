@@ -13,7 +13,10 @@ import { needsYouPlaces, targetNeedsYou } from "@/lib/needs-you"
 // What waits on the owner, which is the dispatchers alone: each one's prompts, named as its chat names it, and what needs you in the first one's Inbox, from the same reads as its Inbox tab's count, linked to the first card (the newest Inbox item, else the oldest prompt); then the first stopped on a prompt the cards do not hold yet, linked to its view. Every other session waits on a dispatcher and shows so in the table above.
 export function NeedsYou({ agents }: { agents: Agent[] }) {
   const { allowed, dispatcher: primary, workers } = useDashboard()
-  const places = needsYouPlaces(inboxWaiting(useInbox(allowed).data?.items ?? []), workers, primary)
+  const inbox = useInbox(allowed)
+  // the count stays up while a failed first read runs again, as error does not
+  const unread = !inbox.data && inbox.errorUpdateCount > 0
+  const places = needsYouPlaces(inboxWaiting(inbox.data?.items ?? []), workers, primary)
   const covered = new Set(places.map((place) => place.sessionId))
   const dispatcher = dispatcherOf(workers, primary)
   const dispatcherId = dispatcher?.sessionId ?? null
@@ -32,8 +35,9 @@ export function NeedsYou({ agents }: { agents: Agent[] }) {
       <h2 id="needs-you" className="text-muted-foreground text-sm font-medium">
         Needs you{total > 0 && <span className="font-normal"> · {total} waiting</span>}
       </h2>
+      {unread && <p className="text-destructive text-xs">The Inbox could not be read.</p>}
       {total === 0 ? (
-        <p className="text-muted-foreground text-xs">Nothing waits on you.</p>
+        !unread && <p className="text-muted-foreground text-xs">Nothing waits on you.</p>
       ) : (
         <ul className="flex flex-col gap-1 text-xs">
           {places.map((place) => (

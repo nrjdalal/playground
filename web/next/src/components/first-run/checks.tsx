@@ -28,6 +28,7 @@ import {
   markOf,
   needOf,
   refusalOf,
+  refusedBy,
   runnable,
   settled,
 } from "@/lib/onboard"
@@ -44,7 +45,7 @@ const fetchChecks = async (live: boolean): Promise<ChecksRead> => {
   )
   if (!response) throw new Error(NO_API)
   const body = await response.json().catch(() => null)
-  if (!response.ok) throw new Error(refusalOf(body, response.status))
+  if (!response.ok) throw refusedBy(body, response.status)
   const read = checksOf(body)
   if (!read) throw new Error("The checks did not read as a list")
   return read

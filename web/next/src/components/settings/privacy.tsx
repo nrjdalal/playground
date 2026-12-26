@@ -5,7 +5,7 @@ import { useForm } from "@tanstack/react-form"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 
-import { LastReadLine } from "@/components/dashboard/last-read-line"
+import { HEADER_GAP, LastReadLine } from "@/components/dashboard/last-read-line"
 import { SetUpSettings } from "@/components/settings/set-up-settings"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
@@ -25,6 +25,7 @@ import {
   readPrivacySetting,
   savePrivacySetting,
 } from "@/lib/privacy"
+import { failedOf } from "@/lib/query"
 
 const text = (value: unknown) => (typeof value === "string" ? value : "")
 const list = (value: unknown) =>
@@ -41,19 +42,14 @@ export function Privacy() {
     queryKey: privacyQueryKey(PRIVACY_KEYS.names),
     queryFn: () => readPrivacySetting(PRIVACY_KEYS.names),
   })
-  const reads = [login, archive, names]
-  const error = reads.find((read) => read.isLoadingError)?.error
+  const { error, stale } = failedOf([login, archive, names])
   const scope = login.data?.scope
   return (
-    <section aria-labelledby="settings-privacy" className="flex flex-col gap-2">
-      <div className="flex min-w-0 items-baseline gap-2">
-        <h2 id="settings-privacy" className="text-muted-foreground text-sm font-medium">
-          Privacy
-        </h2>
-        {!error && reads.some((read) => read.isRefetchError) && (
-          <LastReadLine className="truncate" />
-        )}
-      </div>
+    <section aria-labelledby="settings-privacy" className="relative flex flex-col gap-2">
+      {stale && <LastReadLine className={HEADER_GAP} />}
+      <h2 id="settings-privacy" className="text-muted-foreground text-sm font-medium">
+        Privacy
+      </h2>
       {login.data?.login === false ? (
         <SetUpSettings />
       ) : error ? (

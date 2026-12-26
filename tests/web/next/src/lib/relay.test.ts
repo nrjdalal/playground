@@ -65,6 +65,10 @@ describe("the hosted dashboard's offline gate", () => {
     expect(gateView({ data: undefined, error: new Error("x"), readAt: 5, visibleAt: 0 })).toEqual({
       line: "Your computer cannot be reached",
     })
+    const refused = Object.assign(new Error("Unauthorized"), { code: "UNAUTHORIZED" })
+    expect(gateView({ data: undefined, error: refused, readAt: 5, visibleAt: 0 })).toEqual({
+      line: "Unauthorized",
+    })
   })
 
   test("a tab that becomes visible calls back at once, and a hidden one does not", () => {
