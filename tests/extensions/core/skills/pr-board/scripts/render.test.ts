@@ -181,7 +181,7 @@ test("PG-4091 a row is 🟢 exactly when the go check's rule clears it", () => {
       {},
       NOW,
     )
-    const ready = card.text.includes("Ready on your word")
+    const ready = card.text.includes("🟢 Ready:")
     expect(ready).toBe(mergeClear(merge, red))
   }
 })
@@ -197,7 +197,7 @@ test("a row is ready only on CLEAN, or on UNSTABLE with CodeRabbit the only chec
     row({ merge: "BLOCKED", n: 6 }),
   ]
   const card = build({ merged: [], rows, ships: [] }, CONFIG, {}, NOW)
-  const ready = card.text.split("\n").find((l) => l.includes("Ready on your word"))!
+  const ready = card.text.split("\n").find((l) => l.includes("🟢 Ready:"))!
   expect([...ready.matchAll(/\[#(\d+)\]/g)].map((m) => m[1])).toEqual(["2", "3"])
   const state = (n: number) =>
     table(card)
@@ -437,6 +437,49 @@ test("💤, 🚫 and 📝 win over 🔔", () => {
   expect([3, 39, 4].map((n) => rowLine(card, n).slice(0, 2))).toEqual(["💤", "🚫", "📝"])
 })
 
+test("PG-4666 a manual row at its gates waits on you with no card, and keeps its own last event until a card names it", () => {
+  const manual = ["acme/app"]
+  const card = asked([], { manual })
+  expect([3, 39, 4, 5].map((n) => rowLine(card, n).slice(0, 2))).toEqual(["🔔", "🟠", "🔔", "🟢"])
+  expect(rowLine(card, 3)).toEndWith("  review 5/5")
+  expect(rowLine(asked([ask({})], { manual }), 3)).toMatch(/^🔔 .*  #i12$/)
+  const aside = asked([], { later: ["acme/app#3"], manual, never: ["acme/app#4"] })
+  expect([3, 4].map((n) => rowLine(aside, n).slice(0, 2))).toEqual(["💤", "🚫"])
+})
+
+test("PG-4666 the ready notes split by the row's mark, each in the merge order, and a row at its gates takes no ETA line", () => {
+  const notes = (cards: Ask[]) => {
+    const card = build(
+      {
+        merged: [],
+        rows: [1, 2, 3, 4].map((n) => row({ n, repo: n > 2 ? "acme/site" : "acme/app" })),
+        ships: [],
+      },
+      {
+        ...CONFIG,
+        manual: ["acme/app"],
+        order: ["acme/app#2", "acme/app#1"],
+        repos: ["acme/app", "acme/site"],
+      },
+      { "acme/app#1": "2026-12-12T02:00:00Z", "acme/site#3": "2026-12-12T02:00:00Z" },
+      NOW,
+      "",
+      cards,
+      "acme/app",
+    )
+    const lines = card.text.split("\n").filter((l) => l.startsWith("- "))
+    return lines.map((l) => [l.split(":")[0], ...(l.match(/\[#\d+\]/g) ?? [])])
+  }
+  expect(notes([])).toEqual([
+    ["- 🔔 Ready on your word", "[#2]", "[#1]"],
+    ["- 🟢 Ready", "[#3]", "[#4]"],
+  ])
+  expect(notes([ask({ preview: { text: "acme/site#4" } })])).toEqual([
+    ["- 🔔 Ready on your word", "[#2]", "[#1]", "[#4]"],
+    ["- 🟢 Ready", "[#3]"],
+  ])
+})
+
 test("a card names a row by its whole number on the factory repo, or by its repo or link", () => {
   const states = (text: string) =>
     [3, 39, 5].map((n) => rowLine(asked([ask({ preview: { text } })]), n).slice(0, 2))
@@ -506,9 +549,7 @@ test("the notes hold the ready line, each ETA, the last ship, today's merges and
   )
   const notes = card.text.split("```")[2]!
   expect(notes).toContain("**Notes** (checked at {now})")
-  expect(notes).toContain(
-    "- 🟢 Ready on your word: [#1](https://github.com/acme/app/pull/1) ready one",
-  )
+  expect(notes).toContain("- 🟢 Ready: [#1](https://github.com/acme/app/pull/1) ready one")
   expect(notes).toContain("- 📝 [#2](https://github.com/acme/app/pull/2) draft: about 7:30 am")
   expect(notes).toContain(
     "- 🚀 Last ship: [v1.2.3](https://github.com/acme/app/releases/tag/v1.2.3), 3:15 am",
@@ -698,7 +739,7 @@ test("prBoard.order's live rows sit together as a tree in that order, closing up
   for (const line of table(card)) expect(width(line)).toBeLessThanOrEqual(72)
   expect(card.text).not.toMatch(/1️⃣|2️⃣/)
   expect(card.text).toContain(
-    "- 🟢 Ready on your word: [#1163](https://github.com/acme/app/pull/1163) a title long enough to fill… · [#1130](https://github.com/acme/app/pull/1130) a title long enough to fill… · [#5](https://github.com/acme/app/pull/5) plain",
+    "- 🟢 Ready: [#1163](https://github.com/acme/app/pull/1163) a title long enough to fill… · [#1130](https://github.com/acme/app/pull/1130) a title long enough to fill… · [#5](https://github.com/acme/app/pull/5) plain",
   )
 })
 
@@ -897,7 +938,7 @@ test("an ETA is a time only as ISO with a zone, and another day's keeps its time
   expect(rows[3]).toMatch(/30 Nov 10:30 am +active/)
 })
 
-test("each repo header reads (manual) or (agentic), and a manual repo's draft that passes every gate is ready", () => {
+test("each repo header reads (manual) or (agentic), and a manual repo's draft that passes every gate waits on you", () => {
   const draft = (over: Partial<Row>) => row({ draft: true, ...over })
   const card = build(
     {
@@ -921,14 +962,14 @@ test("each repo header reads (manual) or (agentic), and a manual repo's draft th
   expect(card.text).toContain("acme/site (agentic)")
   const lines = table(card)
   const state = (n: number) => lines.find((line) => line.includes(`#${n} `))!.slice(0, 2)
-  expect([1, 2, 3, 4, 5, 6, 7].map(state)).toEqual(["🟢", "📝", "📝", "📝", "📝", "📝", "📝"])
+  expect([1, 2, 3, 4, 5, 6, 7].map(state)).toEqual(["🔔", "📝", "📝", "📝", "📝", "📝", "📝"])
   expect(lines.filter((l) => l.includes("(manual)"))).toHaveLength(1)
   const ready = card.text.split("\n").find((l) => l.includes("Ready on your word"))!
   expect([...ready.matchAll(/\[#(\d+)\]/g)].map((m) => m[1])).toEqual(["1"])
   for (const line of lines) expect(width(line)).toBeLessThanOrEqual(72)
 })
 
-test("a PR listed alone is marked on its row and ready at its gates, its repo still (agentic)", () => {
+test("a PR listed alone is marked on its row and waits on you at its gates, its repo still (agentic)", () => {
   const long = "feat: a title long enough to fill the what column and then some more"
   const card = build(
     {
@@ -947,11 +988,13 @@ test("a PR listed alone is marked on its row and ready at its gates, its repo st
   expect(card.text).toContain("outside/lib (agentic)")
   const lines = table(card)
   const line = (n: number) => lines.find((l) => l.includes(`#${n} `))!
-  expect(line(1)).toMatch(/^🟢 .*… \(manual\) +🟥/)
+  expect(line(1)).toMatch(/^🔔 .*… \(manual\) +🟥/)
   expect(line(2)).toMatch(/^📝 /)
   expect(line(2)).not.toContain("(manual)")
   expect(line(3)).toMatch(/^🟠 .*a change \(manual\)/)
-  expect(card.text).toContain("Ready on your word: [#1](https://github.com/outside/lib/pull/1)")
+  expect(card.text).toContain(
+    "- 🔔 Ready on your word: [#1](https://github.com/outside/lib/pull/1)",
+  )
   for (const l of lines) expect(width(l)).toBeLessThanOrEqual(72)
 })
 
@@ -983,6 +1026,6 @@ test("a reviewer login's 5/5 and PASS at the head on an owned repo render ready"
       {},
       NOW,
     ).text
-  expect(card(logins)).toContain("Ready on your word")
-  expect(card([])).not.toContain("Ready on your word")
+  expect(card(logins)).toContain("🟢 Ready:")
+  expect(card([])).not.toContain("🟢 Ready:")
 })

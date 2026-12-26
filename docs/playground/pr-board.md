@@ -20,11 +20,11 @@ A session loads the skill to make the first card, to check the board by hand, an
 Each row is one PR: its state, its number, what it does, a square for its size with its code lines, when it was last updated in your zone, and its last event, such as `review 5/5`, `tester PASS` or `pushed`.
 A stacked PR, one built on another open PR's branch, sits right under that PR, unless your merge order places it, with a tree line (`├` or `└`), a level deeper for each PR in the chain, and keeps its own state, size, time and last event.
 The states are 🟢 ready, 🔔 waits on you, 📝 draft, 🟠 in work, 💤 later and 🚫 do not merge.
-A PR that one of your open decision or draft cards names reads 🔔 in place of 🟢 or 🟠, with that card's number as its last event.
+A manual PR that passes every gate, a draft included, reads 🔔, since its merge waits on your word, and no card has to name it.
+A PR that one of your open decision or draft cards names also reads 🔔 in place of 🟢 or 🟠, with that card's number as its last event.
 Each repo lists its live rows first, then the later ones, then the do-not-merge ones, under one header.
 Each repo's header reads (manual), when its merges wait on your word, or (agentic), when they merge at their gates; `prBoard.manual` lists the manual repos, and single PRs, whose rows carry (manual).
-A manual PR that passes every gate reads 🟢 and joins the ready line, a draft included.
-A row is 🟢 only when GitHub reads its merge state as clean, or as unstable with CodeRabbit the only check not green, so one GitHub is still working out waits.
+A row passes its gates only when GitHub reads its merge state as clean, or as unstable with CodeRabbit the only check not green, so one GitHub is still working out waits.
 The PRs in the merge order you set sit together in that order, each after the first under it with a tree line, as a stacked PR is, and the chain closes up as each one merges or closes.
 Each repo draws its own chain, and a PR in the merge order sits in the chain, not under the PR it is stacked on.
 The squares are 🟩 to 125 code lines, 🟨 to 250, 🟧 to 500 and 🟥 over 500, leaving out tests, docs, lockfiles, `registry.json`, `*.snap` and each file the repo's `.gitattributes` marks `linguist-generated`.
@@ -33,14 +33,14 @@ Each line of the table fits in 72 columns, an emoji counted as two, so the table
 Right under the table, a second code block lists the tasks in the data folder's `pr-board/tasks.txt`, one `what | % | note | eta | state` row per line.
 Each row shows what, progress, ETA in your zone, state and note, the active ones first, held to 72 columns by cutting the note.
 With no file or no rows there is no block.
-The notes keep to one line each: what is ready on your word, the merge order's PRs first in that order, the roster's ETA for each live PR not yet ready, the last ship of a repo you have not hidden, today's merges as links, and the legend.
+The notes keep to one line each: what is ready on your word (🔔), what is ready and merges at its gates (🟢), the merge order's PRs first in each, the roster's ETA for each live PR not yet ready, the last ship of a repo you have not hidden, today's merges as links, and the legend.
 
 ## The fresh head check
 
 Before a merge on your word, the session reads the PR fresh rather than from the board: its head, draft state, merge state, checks, unresolved threads and the review and tester lines at that head.
 It writes them as one line of literal values, and merges only at that head, so a push after your yes never lands unseen.
 A CodeRabbit review still pending, which is optional, does not stop it, and any other check that is not green does, but for a manual draft's second read, where the labeler may still be pending too.
-A draft passes it only where the repo or the PR is in your manual list, the same rule the board uses for its green mark, and then it is marked ready after your word and read once more before it merges.
+A draft passes it only where the repo or the PR is in your manual list, the same rule the board uses for its bell, and then it is marked ready after your word and read once more before it merges.
 
 ## It's working if
 
