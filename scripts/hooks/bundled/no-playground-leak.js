@@ -13449,7 +13449,7 @@ var MOVES_REPO = /^repos\/[^/]+\/[^/]+\/(?:forks|generate|transfer)(?:[/?#]|$)/;
 var REPOINTS = /^(?:add|set-url|rename)$|^(?:branch|remote|url)\./i;
 var FOREIGN = /^[a-z]+:\/\/(?!(?:[^/]*\.)?github\.com\.*[:/?#])[a-z\d.-]+(?::\d+)?(?:[/?#]|$)/i;
 var foreign = (url) => FOREIGN.test(url);
-var pathElsewhere = (url) => !foreign(url) && elsewhere(url.split(/[?#]/)[0]);
+var pathElsewhere = (url) => (state().policy.hosts || !foreign(url)) && elsewhere(url.split(/[?#]/)[0]);
 function settled(target, url, hidden = pathElsewhere(url)) {
   if (!hidden || target.where !== "other" || state().policy.anyWrite)
     return target;

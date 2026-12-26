@@ -582,7 +582,8 @@ const MOVES_REPO = /^repos\/[^/]+\/[^/]+\/(?:forks|generate|transfer)(?:[/?#]|$)
 const REPOINTS = /^(?:add|set-url|rename)$|^(?:branch|remote|url)\./i
 const FOREIGN = /^[a-z]+:\/\/(?!(?:[^/]*\.)?github\.com\.*[:/?#])[a-z\d.-]+(?::\d+)?(?:[/?#]|$)/i
 const foreign = (url: string) => FOREIGN.test(url)
-const pathElsewhere = (url: string) => !foreign(url) && elsewhere(url.split(/[?#]/)[0]!)
+const pathElsewhere = (url: string) =>
+  (state().policy.hosts || !foreign(url)) && elsewhere(url.split(/[?#]/)[0]!)
 
 // A write whose place the hook cannot tell is judged by its text
 function settled(target: Target, url: string, hidden = pathElsewhere(url)): Target {
