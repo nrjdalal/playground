@@ -4131,6 +4131,16 @@ test("PG-4083 a changed line of code in an existing hook flags a body with no fo
   expect(state.loosensGuard([added])).toBe(false)
 })
 
+test("PG-4593 the finding for a missing count says where a private gap's count goes", () => {
+  const text = state.guardLines([hookRow], "Closed list: a", []).join("\n")
+  expect(text).toContain(
+    "On a private guard gap, the count of forms swept goes to the lead and the reviewer, who checks it in the private file, and the body leaves it out.",
+  )
+  expect(text).toContain(
+    "A body with neither the line nor the lead's word that the gap is private is still a blocking finding",
+  )
+})
+
 test("PG-4083 a file with no patch is a loosening it cannot tell, so it flags", () => {
   const big = { additions: 3, deletions: 0, filename: HOOK }
   expect(state.loosensGuard([big])).toBe(true)
