@@ -356,6 +356,32 @@ describe("a refusal names the text that held the term", () => {
     expect(await at(command, dirs.clean)).toBeUndefined()
   })
 
+  test("a message made earlier in the call is named, since the pull request may push it", async () => {
+    const mail = "Reported-by: quilla@madeup.test"
+    const call = `git commit -m "${mail}" && gh pr create --title "Fix the import" --body ok`
+    expect(await at(call, dirs.clean)).toContain(
+      "the message of a commit made earlier in this call",
+    )
+  })
+
+  test.each([
+    [
+      "a worktree that the call adds",
+      (words: string) =>
+        `git worktree add -q ../public-new -b new && git -C ../public-new commit -m "${words}" && gh pr create --title "Fix the import" --body ok`,
+    ],
+    [
+      "a pull request that names its repository by a variable",
+      (words: string) =>
+        `git -C ${dirs.mailed} commit -m "${words}" && GIT_DIR=${dirs.mailed}/.git gh pr create --title "Fix the import" --body ok`,
+    ],
+  ])("counts a message for %s", async (_, command) => {
+    expect(await at(command("Reported-by: quilla@madeup.test"), dirs.clean)).toContain(
+      "made earlier in this call",
+    )
+    expect(await at(command("Fix the import"), dirs.clean)).toBeUndefined()
+  })
+
   test("leaves git push alone, since its policy reads no git push", async () => {
     expect(await at("git push origin HEAD:fix", dirs.mailed)).toBeUndefined()
   })
