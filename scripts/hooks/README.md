@@ -1201,10 +1201,13 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   A same-user session can still get past it, for example through a git alias set in a config file it does not read.
   The guarded GitHub orgs are the ones the `ext.links` setting links (`guardedOrgs` in `packages/settings/src/ext.ts`), read from the data folder's policy at each call, so a machine with no extensions guards Linear and Slack alone, and a policy it cannot read refuses a writing call with the fix.
   A write can go to more than one place, and it is guarded when any place the guards find in it is guarded.
-  When they find a place that they cannot read, the write's text decides, save for a `gh` write whose repository they cannot read and some pushes, both below.
+  When they find a place that they cannot read, the write's text decides, save for a `gh` write whose repository they cannot read and some pushes and commits, all below.
   A `gh repo create` or `gh repo fork` into a guarded org is a write to that org: its name and text are judged, a create that also pushes is refused, and so is a create or fork whose name or `--org` may hold an owner the guard cannot read.
   When the guard reads a command as one that adds or changes a remote, and a commit follows in the same call, in a checkout with no readable remote, the commit's text decides.
+  A `git push` that sends commits or tags, and a `gh pr create` with no `--head` that the guard can read, are also judged by each message made earlier in the same call that the guard reads.
+  A message is left out when the guard reads its folder as another repository's; one in a folder the guard cannot place counts.
   It also refuses a `git push` to a guarded place when it finds a pushed name in the call that it cannot read, and, for a few such names, a push to a place that it cannot read.
+  It also refuses a few commits whose message it cannot read, in a checkout whose place it cannot read.
   It also refuses a guarded org's write whose text it cannot read, refuses a write it cannot place (a pull request number in a variable, a GraphQL mutation) only when its text holds a term, and passes every other write, the factory's own repository's included.
   Unlike those, a `gh` write whose repository the hook cannot place is refused whatever its text, since that repository may be a guarded org's, and its refusal names `--repo <owner>/<name>` as the fix.
   It cannot place one naming its repository through a value it cannot read (`-R $R`, `GH_REPO=$R`, `gh api repos/$R/...`), or naming none (no `-R`, `GH_REPO`, pull request URL or literal `repos/<owner>/<name>` endpoint) from a directory the hook lost (after a `cd`, `popd` or `env -C` it cannot follow).
@@ -1243,6 +1246,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   Its reason names the kind, which text held it, as [no-playground-leak](#no-playground-leak)'s refusal does, and the plain-words fix, never the text.
   It reads every write through no-playground-leak's engine (`inspectAs` with its own `Policy`), so the shapes it reads are that guard's gh, `gh api`, curl and GitHub MCP writes; git commits and pushes, Linear and Slack are outside it.
   `gh pr create` with no `--head` still reads the messages of the commits it may push, those its branch's push remote holds no live branch of ([The push scans' live read](#the-push-scans-live-read)), before a push the same call runs first, so a commit message holding a term refuses it, and its refusal names that commit by its short sha.
+  It judges that `gh pr create` also by each message made earlier in the same call that it reads.
   Each public repository's own name, which holds its owner's handle, is read past.
   So is the owner's own line in a ship's notes, as `bun run release:notes` writes it: in a plain `gh release create` or `edit` (one command, with no substitution, chain, pipe or redirect), a line that reads `- <names> @<login>` or `- @<login>` with the login and every name in `owner.names` (`ownerWords` in `notes.ts`, the renderer's own rule), inside the renderer's Contributors section.
   That section opens at the exact `### ❤️ Contributors` line and ends at the first line that is neither blank nor a contributor's, so a heading of any shape, a fence or prose closes it.

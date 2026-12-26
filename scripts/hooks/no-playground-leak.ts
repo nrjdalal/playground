@@ -77,7 +77,7 @@ type Target = {
 // What a hit in a write's text is, and the plain-words fix its refusal names.
 export type Hit = { detail: string; fix: string }
 // A text a write publishes, with the place in the write it fills and that place's own fix, so a refusal names which text held the term.
-type Placed = Text & { where?: { fix?: string; name: string } }
+type Placed = Text & { where?: { fix?: string; name: string; unread?: string } }
 const withPlace = (text: Text, name: string, fix?: string): Placed => ({
   ...text,
   where: { fix, name },
@@ -343,6 +343,7 @@ const GH_WRITES = new Map<string, Spec>([
 ])
 const GH_GROUPS = new Set(["api", "issue", "label", "pr", "release"])
 const PR_URL = /^https?:\/\/[^/]+\/[^/]+\/[^/]+\/(?:issues|pull)\/\d+/i
+const NAMES_GIT_DIR = /^(?:GIT_(?:COMMON_)?DIR$|--git-dir)/
 const COMMIT_TAKES = new Set([
   "--author",
   "-c",
@@ -466,6 +467,7 @@ const leakPolicy = (
 type Call = {
   changed: boolean
   cleared: Cleared
+  made?: { home: Text; texts: Placed[] }[]
   moved: boolean
   movedBefore: boolean
   policy: Policy
@@ -542,13 +544,13 @@ async function judge(
     )
   }
   if (hit) return refuse(what, target, `its text holds ${holds}`, fix ?? hit.fix)
-  const hidden = resolved.find((t) => t.unknown)
-  if (hidden) {
+  const blind = resolved.findIndex((t) => t.unknown)
+  if (blind !== -1) {
     return refuse(
       what,
       target,
-      `the hook cannot read its text before it runs (it comes from ${hidden.unknown}), so it may hold ${state().policy.what}`,
-      READABLE,
+      `the hook cannot read its text before it runs (it comes from ${resolved[blind].unknown}), so it may hold ${state().policy.what}`,
+      texts[blind].where?.unread ?? READABLE,
     )
   }
 }
@@ -625,7 +627,7 @@ const leak: Visit = async (cmd, parsed, env) => {
   }
   const pusher = state().policy.anyWrite && (head === "send-pack" || head === "subtree")
   if (name === "git" || (first?.unknown && (head === "commit" || head === "push" || pusher)))
-    return state().policy.git ? git(args, cmd, env, parsed.local) : undefined
+    return git(args, cmd, env, parsed.local)
   if (name === "curl") return curl(args, cmd, env, xargs)
   if (PRINTERS.has(name)) return
   // A wrapper the reader does not know (`vault run -- gh ...`, `uv run git ...`) runs the command after it.
@@ -637,8 +639,11 @@ const leak: Visit = async (cmd, parsed, env) => {
     first: args[at],
     name: program(args[at].value),
   }
-  const { moved } = state()
+  const { made, moved } = state()
+  // The messages of a run-slot call wait for examine, which reads its command in the folder it runs in.
+  if (slotWords(parsed)?.length) state().made = []
   const verdict = await leak(cmd, inner, env)
+  if (slotWords(parsed)?.length) state().made = made
   if (!moved && slotWords(parsed)?.length) state().slotted = { cmd, words: cmd.words.length }
   // A path word read as the program may be a folder or file the program the hook does not know takes, so the refusal says what it read.
   if (!verdict || args[at].value === inner.name) return verdict
@@ -747,7 +752,8 @@ async function gh(
   }
   let target = decide(named.length > 0 ? named : fallback)
   if (key === "pr create" && target.where !== "other") {
-    texts.push(...prCreate(rest, flags, env))
+    const moved = [...local.keys(), ...env.vars.keys()].some((name) => NAMES_GIT_DIR.test(name))
+    texts.push(...prCreate(rest, flags, env, cmd.kept || moved))
     if (mayPush(flags))
       target = {
         ...target,
@@ -889,6 +895,9 @@ function unplaced(what: string, source: (Repo | undefined)[], env: Env): string 
   )
 }
 
+// The folder the shell is surely in: none once a function's body on the line holds a cd, which may run at any point.
+const proven = (env: Env) => (env.cwdUnread || env.cwdHeld?.length ? undefined : env.cwdSure)
+
 // gh pr create pushes the branch itself unless --head names one it can read
 function mayPush(flags: Flag[]): boolean {
   const head = flags.findLast((f) => f.name === "-H" || f.name === "--head")?.value
@@ -896,7 +905,7 @@ function mayPush(flags: Flag[]): boolean {
 }
 
 // What `gh pr create` publishes beyond its flags: with no --head, the branch it opens from and the commits it may push, those its branch's push remote holds no live branch of (readHeld) (with --head it opens from that branch, already pushed, and pushes nothing; gh keeps the last --head, and only a non-empty literal counts, so one empty, only whitespace, unreadable, or holding $, a backtick, a glob character or a quote reads as none), and with --fill the messages it reads.
-function prCreate(rest: Word[], flags: Flag[], env: Env): Placed[] {
+function prCreate(rest: Word[], flags: Flag[], env: Env, moved: boolean): Placed[] {
   const values = rest.map((w) => w.value)
   const texts: Placed[] = []
   if (mayPush(flags)) {
@@ -909,6 +918,7 @@ function prCreate(rest: Word[], flags: Flag[], env: Env): Placed[] {
         ", which it may push",
         read?.unread,
       ),
+      ...madeBefore(moved ? undefined : proven(env)),
       withPlace(branch(env.cwd), "the branch it opens from"),
     )
   }
@@ -1284,6 +1294,37 @@ function commitTexts(
   return texts
 }
 
+const LENDS = new Set(["-C", "-c", "--reedit-message", "--reuse-message"])
+const asOption = (name: Word) => /^-[^\0]*$/.test(name.value)
+
+// The message of the commit a flag names.
+function lent(name: Word, dir: string | undefined): Text {
+  if (asOption(name) || name.unknown || name.reads?.length)
+    return unknown("the message of a commit the hook cannot name")
+  return gitText(dir, ["log", "-1", "--format=%B", name.value], `the message of ${name.value}`)
+}
+
+function keep(what: string, home: Text, texts: Text[]) {
+  const unread =
+    what === "tag"
+      ? READABLE
+      : `Run the ${what} in a call of its own, then the push or pull request in the next, which reads the commit made. ${NOT_RUN}`
+  const name = `the message of a ${what} made earlier in this call`
+  const where = { fix: "Reword that message first, then run it again.", name, unread }
+  state().made = [...(state().made ?? []), { home, texts: texts.map((t) => ({ ...t, where })) }]
+}
+
+// The kept messages for the repository in dir: one is left out only when its folder and dir are both in repositories, and those differ.
+function madeBefore(dir: string | undefined): Placed[] {
+  const here = homeOf(dir)
+  return (state().made ?? []).flatMap(({ home, texts }) =>
+    !here.unknown && !home.unknown && here.value !== home.value ? [] : texts,
+  )
+}
+
+const homeOf = (dir: string | undefined) =>
+  gitText(dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"], "its repository")
+
 // The text of a git read in a checkout, or an unknown naming what it stood for when the read fails.
 function gitText(dir: string | undefined, args: string[], what: string): Text {
   if (!dir) return unknown(`${what}, in a checkout the hook cannot resolve`)
@@ -1302,6 +1343,7 @@ async function git(
   depth = 0,
 ): Promise<string | undefined> {
   let dir = env.cwd
+  let sure = cmd.kept ? undefined : proven(env)
   let k = 0
   // -c, --config-env, --git-dir or a GIT_ variable can move where a push goes, or define an alias.
   let carried = [...local.keys(), ...env.vars.keys()].some((name) => name.startsWith("GIT_"))
@@ -1314,6 +1356,7 @@ async function git(
     if (v === "-C") {
       const next = args[++k]
       dir = next ? pathOf(next, { ...env, cwd: dir }) : undefined
+      sure = next ? pathOf(next, { ...env, cwd: sure }) : undefined
     } else if (GIT_TAKES.has(v)) {
       if (v === "-c" || v === "--config-env" || v === "--git-dir") carried = true
       const next = args[k + 1]?.value ?? ""
@@ -1341,10 +1384,11 @@ async function git(
   }
   const sub = args[k]?.value
   const rest = args.slice(k + 1)
-  const here = { ...env, cwd: dir }
+  const here = { ...env, cwd: dir, cwdSure: sure }
   // Outside anyWrite, an alias -c sets is followed when its value is literal git words, and refused when it runs a command, cannot be read or names another alias, or when the alias's name or the subcommand cannot be read.
   const maybeAlias = anyAlias || (aliasSet && !!sub && marked(sub))
   if (
+    state().policy.git &&
     !state().policy.anyWrite &&
     sub &&
     (maybeAlias || aliases.has(sub.toLowerCase())) &&
@@ -1401,9 +1445,29 @@ async function git(
         : push(rest, here, [], PUSH_TAKES, sub === "push")
     }
   }
-  if (sub !== "commit" && sub !== "push") return
+  if (sub !== "commit" && sub !== "merge" && sub !== "push" && sub !== "tag") return
+  const named = [...local.keys(), ...env.vars.keys(), ...args.slice(0, k).map((w) => w.value)]
+  const moved = named.some((word) => NAMES_GIT_DIR.test(word))
+  if (sub !== "push") {
+    const own = { commit: COMMIT_TAKES, merge: ["-s", "-X"], tag: ["--trailer", "-u"] }[sub]
+    const { flags } = parseFlags(rest, new Set(["-F", "--file", "-m", "--message", ...own]))
+    // Reads each message as it is made, since a later step can change its file or the folder.
+    const read = (text: () => Text | Promise<Text>) =>
+      (async () => resolveText(await text(), env))().catch(() => unknown("a failed read"))
+    const texts: Text[] = []
+    for (const { name, value } of flags) {
+      if (!value) continue
+      const stdin = value.value === "-"
+      if (["-m", "--message", "--trailer"].includes(name)) texts.push(await read(() => value))
+      else if (LENDS.has(name)) texts.push(await read(() => lent(value, dir)))
+      else if (name === "-F" || name === "--file")
+        texts.push(await read(() => (stdin ? stdinOf(cmd, env) : readPath(value, here))))
+    }
+    keep(sub, await read(() => homeOf(moved ? undefined : sure)), texts)
+  }
+  if (!state().policy.git || sub === "merge" || sub === "tag") return
   const checkout = dir ? remotes(dir) : []
-  if (sub === "push") return push(rest, here, checkout)
+  if (sub === "push") return push(rest, here, checkout, PUSH_TAKES, false, moved)
   // A checkout with no readable remote publishes nothing unless its push places, or a remote added or changed earlier in the call, say otherwise; one the hook cannot find may be a guarded org's.
   if (dir && checkout.length === 0 && !state().changed && !state().remoteAdded) {
     const all = state().policy.anyWrite ? undefined : pushTarget(undefined, dir)
@@ -1429,19 +1493,14 @@ async function git(
           ? await stdinOf(cmd, here)
           : await readPath(value, here),
       )
-    } else if (["-C", "-c", "--reedit-message", "--reuse-message"].includes(name)) {
-      texts.push(
-        value.unknown || value.reads?.length
-          ? unknown("the message of a commit the hook cannot name")
-          : gitText(
-              dir,
-              ["log", "-1", "--format=%B", value.value],
-              `the message of ${value.value}`,
-            ),
-      )
+    } else if (LENDS.has(name)) {
+      texts.push(lent(value, dir))
     } else extras.push(value)
   }
   const target = reaching(decide(dir ? checkout : [undefined]), undefined, dir)
+  const odd = flags.some(({ name, value }) => LENDS.has(name) && value && asOption(value))
+  if (odd && target.where === "unknown")
+    return refuse("git commit", target, "the hook cannot read the commit it takes", READABLE)
   return judge("git commit", target, texts, env, extras)
 }
 
@@ -1645,6 +1704,7 @@ async function push(
   checkout: Repo[],
   takes = PUSH_TAKES,
   plain = false,
+  moved = false,
 ): Promise<string | undefined> {
   const { flags, positionals } = parseFlags(rest, takes)
   if (state().policy.anyWrite) {
@@ -1746,6 +1806,10 @@ async function push(
       ),
     )
   }
+  // Tags, and a ref the hook cannot read, may send too, unless it deletes.
+  const more = names.has("--tags") || refspecs.some((s) => !/^\+?:/.test(s.value))
+  if (sources.length > 0 || (!deleting && more))
+    texts.push(...madeBefore(moved ? undefined : env.cwdSure))
   return judge("git push", target, texts, env)
 }
 
@@ -2092,6 +2156,7 @@ async function inspect(raw: string, environment: Environment): Promise<string | 
     const own = knownVariables(command, environment, directory)
     const env: Env = {
       cwd: directory,
+      cwdSure: directory,
       files: new Map(),
       // a variable of the session's starting environment is read as its value, so `git -C "$PLAYGROUND_REPO" push` is placed by the clone it names
       known: { ...own, ...startingVariables(command, environment, own) },
