@@ -160,7 +160,7 @@ test("PG-4284 the board and the go check agree on a draft: ready only where prBo
       {},
       NOW,
     )
-    expect(card.text.includes("Ready on your word")).toBe(draftClear(true, manual.length > 0))
+    expect(/^- (🔔|🟢) Ready/mu.test(card.text)).toBe(draftClear(true, manual.length > 0))
   }
 })
 
