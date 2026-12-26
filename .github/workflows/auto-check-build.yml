@@ -135,7 +135,7 @@ jobs:
     strategy:
       fail-fast: false
       # the shards of each clock this run takes, the clock-ahead pass (CLOCK_AHEAD_DAYS, test-sandbox.ts) split on its own, since it leaves out clock-exempt.ts's files
-      matrix: ${{ fromJSON(needs.shards.outputs.matrix) }}
+      matrix: { include: [{ clock: "", shard: 1 }, { clock: "", shard: 2 }] }
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -167,14 +167,35 @@ jobs:
       - name: Pull the test images
         background: true
         run: |
+          if [ "${{ matrix.shard }}" = 1 ]; then echo "TRIAL: the image pull fails on purpose" >&2; exit 1; fi
           for image in postgres:18-alpine redis:alpine; do
             start=$(date +%s)
             docker pull -q "$image" || { sleep 5; docker pull -q "$image"; } || { sleep 15; docker pull -q "$image"; }
             echo "$image pulled in $(( $(date +%s) - start ))s"
           done
 
+      - name: Trial, a slow background step
+        if: matrix.shard == 2
+        background: true
+        run: sleep 40; echo "TRIAL, the slow background step ended"
+
+      - name: Trial, a plain step fails first
+        if: matrix.shard == 2
+        run: echo "TRIAL, a plain step fails while a background step still runs" >&2; exit 1
+
       - name: Wait for the set-up
         wait-all:
+
+      - name: Trial, a plain step after the wait
+        run: echo "TRIAL, this must not run"
+
+      - name: Trial, always
+        if: always()
+        run: echo "TRIAL, always ran"
+
+      - name: Trial, failure
+        if: failure()
+        run: echo "TRIAL, failure ran"
 
       - name: Take the split's timings
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
