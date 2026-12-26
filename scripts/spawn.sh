@@ -513,14 +513,15 @@ def cpu_idle5():
         pass
     return share
 
-# every row carries the CPU's idle share now (cpu_idle) and over about 5 minutes (cpu_idle5), the free share and reads_only, read here when its gates did not read them, for the Planner's read of the load gate; no gate reads these, and an --ssh probe's row takes its target's free share and no CPU reading
+# every row carries the CPU's idle share now (cpu_idle) and over about 5 minutes (cpu_idle5), the free share and reads_only, read here when its gates did not read them, for the Planner's read of the load gate; an --ssh probe's row takes its target's free share and no CPU reading
 def row_fields():
     if host:
         readings.setdefault("free", target.get("free") if isinstance(target.get("free"), int) else None)
     else:
         if "cpu_idle" not in readings:
             readings["cpu_idle"] = cpu_idle()
-        readings["cpu_idle5"] = cpu_idle5()
+        if "cpu_idle5" not in readings:
+            readings["cpu_idle5"] = cpu_idle5()
         if "free" not in readings:
             readings["free"] = free_share()
     readings.setdefault("reads_only", bool(reads_only))
@@ -576,15 +577,30 @@ def pct(part, whole):
 def fmt(x):
     return f"{x:g}"
 
-# a manager (spawn.sh's dispatcher and lead roles) over the load line passes while the CPU reads MANAGER_IDLE_MIN% idle or more, run-slot's default bar for slots 2 to 4 (after a reboot load5 still carries the boot's spike and every settled start still counts, so the line held the managers' restore at 63% idle)
+# a manager (spawn.sh's dispatcher and lead roles) over the load line passes while the CPU reads IDLE_MIN% idle or more, run-slot's default bar for slots 2 to 4 (after a reboot load5 still carries the boot's spike and every settled start still counts, so the line held the managers' restore at 63% idle)
 MANAGER_ROLES = ("dispatcher", "lead")
-MANAGER_IDLE_MIN = 40
+IDLE_MIN = 40
 
 def manager_room():
     if role not in MANAGER_ROLES:
         return False
     readings["cpu_idle"] = cpu_idle()
-    return readings["cpu_idle"] is not None and readings["cpu_idle"] >= MANAGER_IDLE_MIN
+    return readings["cpu_idle"] is not None and readings["cpu_idle"] >= IDLE_MIN
+
+# what keeps any other start over the load line from passing on the idle share, [] when it passes: IDLE_MIN% idle now, IDLE_MIN% idle over the last 5 minutes, and load5 under the cores; a reading that is missing counts as not idle, and an --ssh start has none, since its target's peer read holds no idle share
+def idle_misses(load5, cores):
+    if host:
+        return [f"no idle share of {host} reads"]
+    readings["cpu_idle"], readings["cpu_idle5"] = cpu_idle(), cpu_idle5()
+    misses = []
+    for key, when in (("cpu_idle", "now"), ("cpu_idle5", "over the last 5 minutes")):
+        if readings[key] is None:
+            misses.append(f"the CPU's idle share {when} does not read")
+        elif readings[key] < IDLE_MIN:
+            misses.append(f"the CPU reads {readings[key]:g}% idle {when}, under {IDLE_MIN}%")
+    if load5 >= cores:
+        misses.append(f"load5 {load5:.2f} is not under the {cores} cores")
+    return misses
 
 if backend in ("glm", "local") and not host:
     starts = "a GLM session" if backend == "glm" else "a local session"
@@ -672,12 +688,22 @@ else:
         share = (gates["reviewReserve"] if role == "worker" else 0) if size == "small" else gates["smallReserve"]
         keep = cap * share
         readings["reserve"] = keep
-        # the owner's rule keeps the load under its line, so a worker or two can be closed to make room: a load at or over the line refuses whatever the CPU's idle share, but a --priority start passes while a priority file passes it (PRIORITY_FILE), since priority work comes first, a resume of a row spawn.sh closed live in the last 15 minutes passes (JUST_CLOSED), since that session already counts in the load, and a manager passes while the CPU reads idle (manager_room); the memory gate still reads all three
+        # a load at or over the line refuses unless the CPU reads idle now and over 5 minutes with load5 under the cores (idle_misses), but a --priority start passes while a priority file passes it (PRIORITY_FILE), since priority work comes first, a resume of a row spawn.sh closed live in the last 15 minutes passes (JUST_CLOSED), since that session already counts in the load, and a manager passes while the CPU reads idle now (manager_room); load_pass names the way a start passed, and the memory gate still reads them all
         if priority:
             readings["priority"] = priority
         elif just_closed:
             readings["just_closed"] = just_closed
-        elif readings["load_gate"] + starts >= cap - keep and not manager_room():
+        if readings["load_gate"] + starts < cap - keep:
+            readings["load_pass"] = "under the line"
+        elif priority:
+            readings["load_pass"] = "priority"
+        elif just_closed:
+            readings["load_pass"] = "just closed"
+        elif manager_room():
+            readings["load_pass"] = "manager"
+        elif role not in MANAGER_ROLES and not (misses := idle_misses(load5, cores)):
+            readings["load_pass"] = "idle share"
+        else:
             at = (
                 f"{cap:g}, the {cores} cores at {mult_name} {mult:g}"
                 if mult != 1
@@ -685,7 +711,7 @@ else:
             )
             at = f"{at} on {host}" if host else at
             at = f"at or over {at}" if not keep else f"at or over {cap - keep:g}: {at}, less the {keep:g} kept for {'checkers (gates.reviewReserve; this start is a small worker)' if size == 'small' else f'small items (this start is {size})'}"
-            idle = "" if role not in MANAGER_ROLES else f", and the CPU's idle share, which passes a manager at {MANAGER_IDLE_MIN}% or more, does not read (top -l 2 -n 0), nor Linux's /proc/stat" if readings["cpu_idle"] is None else f", and the CPU reads {readings['cpu_idle']:g}% idle ({source['cpu_idle']}), under the {MANAGER_IDLE_MIN}% a manager needs to pass it"
+            idle = f"; an idle CPU does not pass it, since {' and '.join(misses)}" if role not in MANAGER_ROLES else f", and the CPU's idle share, which passes a manager at {IDLE_MIN}% or more, does not read (top -l 2 -n 0), nor Linux's /proc/stat" if readings["cpu_idle"] is None else f", and the CPU reads {readings['cpu_idle']:g}% idle ({source['cpu_idle']}), under the {IDLE_MIN}% a manager needs to pass it"
             refuse("load", f"max(load1, load5) is {readings['load_gate']:.2f} (load1 {load1:.2f}, load5 {load5:.2f}) and {starts:g} started in the last {fmt(gates['startsWindow'] / 60)} minutes, {at}{idle}. Wait for it to fall, or close a session that is done, and run it again.")
     except Skip:
         pass
