@@ -4,7 +4,7 @@ import { useForm } from "@tanstack/react-form"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { cn } from "cn"
 
-import { LastReadLine } from "@/components/dashboard/last-read-line"
+import { HEADER_GAP, LastReadLine } from "@/components/dashboard/last-read-line"
 import { SetUpSettings } from "@/components/settings/set-up-settings"
 import { Button } from "@/components/ui/button"
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
@@ -33,6 +33,7 @@ import {
   saveJobToggle,
 } from "@/lib/jobs"
 import { useOps, whenWords } from "@/lib/ops"
+import { failedOf } from "@/lib/query"
 
 // Settings > Jobs: each ops job Playground ships and each org's own job, what it does, when it runs and whether it is on, and a switch that turns it on or off at its scope (your login's, or an org's for its own job), its enabled field alone, for a job with a config that config with the job's last refusal of it and an edit that saves it at once, and on ops-restore's row Restore now. Before the settings are set up it shows Set up settings, as Privacy does.
 export function Jobs() {
@@ -43,18 +44,13 @@ export function Jobs() {
     queryFn: () => readJobs(scope!),
     queryKey: JOBS_QUERY_KEY,
   })
-  const reads = [login, jobs]
-  const error = reads.find((read) => read.isLoadingError)?.error
+  const { error, stale } = failedOf([login, jobs])
   return (
-    <section aria-labelledby="settings-jobs" className="flex flex-col gap-2">
-      <div className="flex min-w-0 items-baseline gap-2">
-        <h2 id="settings-jobs" className="text-muted-foreground text-sm font-medium">
-          Jobs
-        </h2>
-        {!error && reads.some((read) => read.isRefetchError) && (
-          <LastReadLine className="truncate" />
-        )}
-      </div>
+    <section aria-labelledby="settings-jobs" className="relative flex flex-col gap-2">
+      {stale && <LastReadLine className={HEADER_GAP} />}
+      <h2 id="settings-jobs" className="text-muted-foreground text-sm font-medium">
+        Jobs
+      </h2>
       {login.data?.login === false ? (
         <SetUpSettings />
       ) : error ? (

@@ -29,10 +29,11 @@ import * as React from "react"
 
 import { useComputer } from "@/components/common/computer"
 import { ConfirmDialog } from "@/components/common/confirm-dialog"
-import { LastReadLine } from "@/components/dashboard/last-read-line"
+import { HEADER_GAP, LastReadLine } from "@/components/dashboard/last-read-line"
 import { Hint } from "@/components/hint"
-import { BundledExtensions } from "@/components/settings/bundled-extensions"
+import { BundledExtensions, useBundled } from "@/components/settings/bundled-extensions"
 import { SetUpSettings } from "@/components/settings/set-up-settings"
+import { useWhatsappNumbers } from "@/components/settings/whatsapp-numbers"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -108,6 +109,11 @@ export function Extensions() {
     queryKey: EXTENSIONS_QUERY_KEY,
     queryFn: readExtensions,
   })
+  // one line for the section, whichever of its reads failed
+  const bundled = useBundled()
+  const numbers = useWhatsappNumbers(Boolean(bundled.data?.bundled))
+  const stale =
+    isRefetchError || [bundled, ...Object.values(numbers)].some((read) => read.isRefetchError)
   const [why, setWhy] = React.useState<ExtensionRow | null>(null)
   const [removing, setRemoving] = React.useState<ExtensionRow | null>(null)
   const shown = React.useRef<ExtensionRow | null>(null)
@@ -138,14 +144,12 @@ export function Extensions() {
   const movable = rows?.filter((row) => row.name !== "core") ?? []
   const core = rows?.find((row) => row.name === "core")
   return (
-    <section aria-labelledby="settings-extensions" className="flex flex-col gap-2">
+    <section aria-labelledby="settings-extensions" className="relative flex flex-col gap-2">
+      {rows !== undefined && stale && <LastReadLine className={HEADER_GAP} />}
       <div className="flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-baseline gap-2">
-          <h2 id="settings-extensions" className="text-muted-foreground text-sm font-medium">
-            Extensions
-          </h2>
-          {isRefetchError && <LastReadLine className="truncate" />}
-        </div>
+        <h2 id="settings-extensions" className="text-muted-foreground text-sm font-medium">
+          Extensions
+        </h2>
         {rows && <AddExtensionDialog />}
       </div>
       {isPending ? (

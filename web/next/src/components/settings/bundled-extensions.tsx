@@ -21,10 +21,12 @@ type Bundled = { bundled: BundledRow[] | null }
 const readBundled = async (): Promise<Bundled> =>
   answer(unwrap(apiClient.v1.extensions.bundled.$get()))
 
+export const useBundled = () => useQuery({ queryFn: readBundled, queryKey: BUNDLED_QUERY_KEY })
+
 // Settings > Extensions' bundled group: each extension Playground ships under extensions/, off until its switch turns it on, read after your own extensions and before core; WhatsApp's card also holds its two numbers. Nothing shows before ext init names a login, since the switch is a setting at the login's scope.
 export function BundledExtensions() {
   const queryClient = useQueryClient()
-  const { data } = useQuery({ queryFn: readBundled, queryKey: BUNDLED_QUERY_KEY })
+  const { data, error, isLoadingError } = useBundled()
   const toggle = useMutation({
     mutationFn: ({ name, on }: { name: BundledRow["name"]; on: boolean }) =>
       answer(
@@ -39,6 +41,12 @@ export function BundledExtensions() {
       })
     },
   })
+  if (isLoadingError)
+    return (
+      <p className="text-destructive text-xs">
+        The bundled extensions could not be read: {error.message}
+      </p>
+    )
   if (!data?.bundled) return null
   return (
     <div className="flex flex-col gap-2">

@@ -21,7 +21,7 @@ export const THREADS_REFRESH_MS = 5_000
 
 export async function fetchThreads(page: number): Promise<ThreadsPage> {
   const { data, error } = await unwrap(apiClient.v1.threads.$get({ query: { page: String(page) } }))
-  if (error) throw new Error(error.message)
+  if (error) throw readError(error)
   return data
 }
 

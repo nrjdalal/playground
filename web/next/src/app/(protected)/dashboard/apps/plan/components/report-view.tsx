@@ -245,6 +245,7 @@ export function ReportPanel({ now }: { now: Date }) {
     refetchInterval: 60_000,
   })
   const plan = useQuery({ queryKey: PLAN_QUERY_KEY, queryFn: fetchPlan })
+  const board = useAgentsBoard()
   if (isPending) return <Spinner />
   if (isLoadingError) {
     return (
@@ -264,7 +265,9 @@ export function ReportPanel({ now }: { now: Date }) {
   const { report } = data
   return (
     <div className="relative flex flex-col gap-6">
-      {(isRefetchError || plan.isRefetchError) && <LastReadLine className={HEADER_GAP} />}
+      {(isRefetchError || plan.isRefetchError || board.isRefetchError) && (
+        <LastReadLine className={HEADER_GAP} />
+      )}
       {data.problems.length > 0 && (
         <Problems
           problems={data.problems}

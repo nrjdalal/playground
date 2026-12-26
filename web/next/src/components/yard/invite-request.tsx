@@ -4,6 +4,7 @@ import { roleAtLeast } from "@packages/auth/access"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 
+import { HEADER_GAP, LastReadLine } from "@/components/dashboard/last-read-line"
 import { PageHeader } from "@/components/shell/page-header"
 import { PageShell } from "@/components/shell/page-shell"
 import { Button } from "@/components/ui/button"
@@ -16,7 +17,9 @@ export function InviteRequest({ id, role }: { id: string; role: string | null | 
   const {
     data: invite,
     error,
+    isLoadingError,
     isPending,
+    isRefetchError,
   } = useQuery({
     enabled: owner,
     queryFn: async () => (await yardApi.invites()).invites.find((row) => row.id === id) ?? null,
@@ -40,10 +43,11 @@ export function InviteRequest({ id, role }: { id: string; role: string | null | 
         title="Approve an invite request"
         description="Let a GitHub login into Yard, or turn it away."
       />
-      <div className="flex flex-col gap-4">
+      <div className="relative flex flex-col gap-4">
+        {isRefetchError && <LastReadLine className={HEADER_GAP} />}
         <RequestState
           decide={decide}
-          error={error}
+          error={isLoadingError ? error : null}
           isPending={isPending}
           owner={owner}
           shown={shown}

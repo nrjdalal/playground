@@ -1,6 +1,7 @@
 import type { RelayStatus } from "@api/hono"
 import { type AnswerCard, answerKind, RELAY_ANSWER_KINDS, RELAY_PREFIX } from "@packages/message"
 
+import { isRefused } from "@/lib/query"
 import { fullTime } from "@/lib/time"
 
 export const RELAY_STATUS_KEY = ["relay", "status"] as const
@@ -55,7 +56,7 @@ export async function confirmedStatus(
 
 export type GateView = "dashboard" | "wait" | { line: string }
 
-// Pure: what the hosted dashboard's gate draws: the dashboard while the Mac is online, nothing while the first read or a read since the tab came back is on its way, so an offline answer from before the tab was hidden never shows, and otherwise the offline line.
+// Pure: what the hosted dashboard's gate draws: the dashboard while the Mac is online, nothing while the first read or a read since the tab came back is on its way, so an offline answer from before the tab was hidden never shows, and otherwise the offline line, or a refused read's own words.
 export function gateView({
   data,
   error,
@@ -69,7 +70,8 @@ export function gateView({
 }): GateView {
   if (data?.online) return "dashboard"
   if ((!data && !error) || readAt < visibleAt) return "wait"
-  return { line: data ? offlineLine(data.since) : "Your computer cannot be reached" }
+  if (data) return { line: offlineLine(data.since) }
+  return { line: isRefused(error) ? (error as Error).message : "Your computer cannot be reached" }
 }
 
 type VisibleDocument = Pick<

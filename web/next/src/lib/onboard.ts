@@ -128,3 +128,9 @@ export const needOf = (check: Check): string | undefined => {
 // Pure: the error message in an API envelope, else the status in words.
 export const refusalOf = (body: unknown, status: number): string =>
   (body as { error?: { message?: string } } | null)?.error?.message ?? `The API answered ${status}`
+
+// What a read by hand throws on an API envelope's error: its words and its code, as readError's.
+export const refusedBy = (body: unknown, status: number) =>
+  Object.assign(new Error(refusalOf(body, status)), {
+    code: (body as { error?: { code?: string } } | null)?.error?.code,
+  })

@@ -1,16 +1,23 @@
 import { describe, expect, test } from "bun:test"
 import { join } from "node:path"
 
+import { DashboardContext } from "../../../../../../web/next/src/components/dashboard/dashboard"
 import {
   ReadingRows,
   statusRows,
 } from "../../../../../../web/next/src/components/dashboard/status-table"
+import { SystemHome } from "../../../../../../web/next/src/components/dashboard/system-home"
 import {
   AGENT_ROWS_COOKIE,
   rowsCookie,
   storedRows,
   systemLoading,
 } from "../../../../../../web/next/src/components/dashboard/system-loading"
+import { INBOX_QUERY_KEY } from "../../../../../../web/next/src/lib/inbox"
+import { OPS_QUERY_KEY } from "../../../../../../web/next/src/lib/ops"
+import { makeQueryClient } from "../../../../../../web/next/src/lib/query"
+import { SYSTEM_QUERY_KEY } from "../../../../../../web/next/src/lib/system"
+import { calm } from "../../lib/system.test"
 
 // React resolves from the web app's own packages, which this directory cannot see; the two calls the test makes are typed here rather than through a path into node_modules.
 type Node = unknown
@@ -21,6 +28,12 @@ const { createElement } = (await import(Bun.resolveSync("react", web))) as {
 }
 const { renderToStaticMarkup } = (await import(Bun.resolveSync("react-dom/server", web))) as {
   renderToStaticMarkup: (node: Node) => string
+}
+const { QueryClientProvider } = (await import(Bun.resolveSync("@tanstack/react-query", web))) as {
+  QueryClientProvider: unknown
+}
+const { NuqsTestingAdapter } = (await import(Bun.resolveSync("nuqs/adapters/testing", web))) as {
+  NuqsTestingAdapter: unknown
 }
 
 describe("systemLoading", () => {
@@ -125,6 +138,97 @@ describe("systemLoading", () => {
         stored: 4,
       }),
     ).toEqual({ agents: "table", below: true })
+  })
+})
+
+describe("Next up and Needs you, which draw from the agents' read", () => {
+  const page = (
+    board: { data?: object; error?: Error; isPending?: boolean },
+    client = makeQueryClient(),
+  ) =>
+    renderToStaticMarkup(
+      createElement(
+        QueryClientProvider,
+        { client },
+        createElement(
+          NuqsTestingAdapter,
+          { searchParams: "" },
+          createElement(
+            DashboardContext,
+            {
+              value: {
+                allowed: true,
+                board: {
+                  agents: board.data ? [] : null,
+                  error: null,
+                  isPending: false,
+                  refetch: () => {},
+                  ...board,
+                },
+                dispatcher: "dispatcher",
+                outbox: { messages: [] },
+                problem: null,
+                workers: [],
+              },
+            },
+            createElement(SystemHome),
+          ),
+        ),
+      ),
+    )
+  const read = { roster: { backlog: ["Fix: the export"], updatedAt: "2026-10-06T12:00:00.000Z" } }
+  const error = new Error("the API is away")
+  const NOTE = "Could not refresh. This is the last list that loaded."
+
+  test("stay out while no agents' read is held, under the page's one message", () => {
+    const html = page({ error })
+    expect(html).toContain("the API is away")
+    expect(html).not.toContain("Next up")
+    expect(html).not.toContain("Needs you")
+    expect(html).toContain('id="system"')
+  })
+
+  test("keep what they hold when a read fails after a good one", () => {
+    const html = page({ data: read, error })
+    expect(html.split(NOTE)).toHaveLength(2)
+    expect(html).not.toContain("the API is away")
+    expect(html).toContain("Fix: the export")
+    expect(html).toContain("Needs you")
+  })
+
+  test.each([
+    ["the Inbox", INBOX_QUERY_KEY, { archived: [], done: [], items: [], snoozed: [] }],
+    ["the ops jobs", OPS_QUERY_KEY, []],
+    ["the System panel", SYSTEM_QUERY_KEY, calm()],
+  ])("show the page's one line when %s's read fails after a good one", (_, queryKey, data) => {
+    const client = makeQueryClient()
+    client.setDefaultOptions({ queries: { retryOnMount: false } })
+    client
+      .getQueryCache()
+      .build(client, { queryKey })
+      .setState({ data, dataUpdatedAt: Date.now(), error, status: "error" })
+    const html = page({ data: read }, client)
+    expect(html.split(NOTE)).toHaveLength(2)
+    expect(html).not.toContain("the API is away")
+  })
+
+  test.each([
+    ["has failed", { error, errorUpdateCount: 1, status: "error" as const }],
+    ["runs again after a failed one", { errorUpdateCount: 1, fetchStatus: "fetching" as const }],
+  ])("Needs you says that the Inbox could not be read while its first read %s", (_, state) => {
+    const client = makeQueryClient()
+    client.getQueryCache().build(client, { queryKey: INBOX_QUERY_KEY }).setState(state)
+    const html = page({ data: read }, client)
+    expect(html).toContain("Fix: the export")
+    expect(html).toContain("Needs you")
+    expect(html).toContain("The Inbox could not be read.")
+    expect(html).not.toContain("Nothing waits on you")
+  })
+
+  test("hold their space, hidden, while the first read is out", () => {
+    const html = page({ isPending: true })
+    expect(html).toMatch(/class="contents invisible"[^>]*><section aria-labelledby="next-up"/)
+    expect(html).toContain('id="needs-you"')
   })
 })
 

@@ -39,7 +39,7 @@ import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/c
 import { Input } from "@/components/ui/input"
 import { toast } from "@/components/ui/toast"
 import { runBatched, toastBulk } from "@/lib/api/bulk"
-import { apiClient, unwrap } from "@/lib/api/client"
+import { apiClient, readError, unwrap } from "@/lib/api/client"
 import { acceptedFacet, facetOptions, resolveSort } from "@/lib/data-table-layout"
 
 const DEFAULT_SORT = { desc: true, id: "createdAt" }
@@ -93,7 +93,7 @@ async function fetchRules({
       },
     }),
   )
-  if (error) throw new Error(error.message)
+  if (error) throw readError(error)
   return { rows: data.rules, hasNextPage: data.hasNextPage, page: data.page, total: data.total }
 }
 

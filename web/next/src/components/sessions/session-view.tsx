@@ -312,15 +312,13 @@ function Log({ label, session }: { label: string; session: SessionDetail }) {
     <section
       aria-busy={log.isPending || undefined}
       aria-labelledby="log-heading"
-      className="flex min-w-0 flex-col gap-3"
+      className="relative flex min-w-0 flex-col gap-3"
     >
+      {log.isRefetchError && <LastReadLine className={HEADER_GAP} />}
       <div className="flex items-center justify-between gap-4">
-        <div className="flex min-w-0 items-baseline gap-2">
-          <h2 id="log-heading" className="text-sm font-medium">
-            Log
-          </h2>
-          {log.isRefetchError && <LastReadLine className="truncate" />}
-        </div>
+        <h2 id="log-heading" className="text-sm font-medium">
+          Log
+        </h2>
         <div className="flex items-center gap-2">
           <Switch id="every-line" checked={everything} onCheckedChange={setEverything} />
           <Label htmlFor="every-line">Every line</Label>

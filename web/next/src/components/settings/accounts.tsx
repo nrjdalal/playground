@@ -6,7 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import * as React from "react"
 
 import { ConfirmDialog } from "@/components/common/confirm-dialog"
-import { LastReadLine } from "@/components/dashboard/last-read-line"
+import { HEADER_GAP, LastReadLine } from "@/components/dashboard/last-read-line"
 import { Hint } from "@/components/hint"
 import { AddAccountDialog } from "@/components/settings/add-account-dialog"
 import { SetUpSettings } from "@/components/settings/set-up-settings"
@@ -104,14 +104,12 @@ export function Accounts() {
 
   const title = shown.current ? accountWords(shown.current).title : ""
   return (
-    <section aria-labelledby="settings-accounts" className="flex flex-col gap-2">
+    <section aria-labelledby="settings-accounts" className="relative flex flex-col gap-2">
+      {isRefetchError && <LastReadLine className={HEADER_GAP} />}
       <div className="flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-baseline gap-2">
-          <h2 id="settings-accounts" className="text-muted-foreground text-sm font-medium">
-            Accounts
-          </h2>
-          {isRefetchError && <LastReadLine className="truncate" />}
-        </div>
+        <h2 id="settings-accounts" className="text-muted-foreground text-sm font-medium">
+          Accounts
+        </h2>
         <AddAccountDialog disabled={!setUp} onAdded={refresh} />
       </div>
       {isPending ? (

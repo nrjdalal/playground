@@ -1307,12 +1307,19 @@ export function InboxCard({
       setPending(false)
     }
   }
-  const onProvide = async () => {
-    const value = secret
-    setSecret("")
-    const sent = await settle(() => provideSecret(item, value))
+  // a write that moves the card says that it is in while the list does not load: at once when the list had failed already, else once its next read fails
+  const send = async (write: () => Promise<unknown>) => {
+    const sent = await settle(async () => {
+      await write()
+      land()
+    })
     if (sent) land()
     return sent
+  }
+  const onProvide = () => {
+    const value = secret
+    setSecret("")
+    return send(() => provideSecret(item, value))
   }
   // Schedule's picked time, drawn as its own footer line, since the card's right group never wraps
   const [picking, setPicking] = useState(false)
@@ -1320,7 +1327,7 @@ export function InboxCard({
   const [time, setTime] = useState(PICKED_TIME)
   const [calendarOpen, setCalendarOpen] = useState(false)
   const when = pickedAt(day, time, new Date())
-  const onSchedule = (at: string) => void settle(() => scheduleItem(item.id, at))
+  const onSchedule = (at: string) => void send(() => scheduleItem(item.id, at))
   const closePicking = () => {
     setPicking(false)
     setDay(undefined)
@@ -1384,7 +1391,7 @@ export function InboxCard({
   // an answer takes his comment as its note, and a multi-question ask's comment on each question with it, so the boxes empty once it is in; Archive and Move back, and any verb on a card that takes no answer, carry none, so his words stay
   const onAnswer: Answer = async (action, text, option, options) => {
     const carries = noted && action !== "archive" && action !== "unarchive"
-    const sent = await settle(() =>
+    const sent = await send(() =>
       answerItem(
         item,
         action,
@@ -1398,7 +1405,6 @@ export function InboxCard({
           : undefined,
       ),
     )
-    if (sent) land()
     if (sent && carries) {
       setNote("")
       setComments(questions.map(() => ""))
@@ -1427,7 +1433,7 @@ export function InboxCard({
     }
     const refused = secretAsk ? commentRefused(note, secret) : null
     if (refused) return setError(refused)
-    void settle(() => replyItem(item.id, text)).then((sent) => sent && setNote(""))
+    void send(() => replyItem(item.id, text)).then((sent) => sent && setNote(""))
   }
 
   const title =
@@ -1717,7 +1723,7 @@ export function InboxCard({
           "Done",
           "it goes to Done",
           <RiCheckDoubleLine />,
-          () => void settle(() => dismissItems([item.id], true)),
+          () => void send(() => dismissItems([item.id], true)),
         )}
       {buttons.includes("later") && (
         <Schedule
@@ -1735,7 +1741,7 @@ export function InboxCard({
           "Plan",
           "onto the Planned shelf, held for a later start; its poster is told nothing, and it waits as before",
           <RiCalendarTodoLine />,
-          () => void settle(() => planItem(item.id, true)),
+          () => void send(() => planItem(item.id, true)),
         )}
       {buttons.includes("archive") &&
         verb(
@@ -1755,7 +1761,7 @@ export function InboxCard({
           () => {
             onBack?.()
             void (shelf === "planned"
-              ? settle(() => planItem(item.id, false))
+              ? send(() => planItem(item.id, false))
               : onAnswer("unarchive"))
           },
         )}

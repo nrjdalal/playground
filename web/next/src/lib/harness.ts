@@ -1,6 +1,6 @@
-import { apiClient, unwrap } from "@/lib/api/client"
+import { apiClient, readError, unwrap } from "@/lib/api/client"
 import { config } from "@/lib/config"
-import { type Check, checksOf, refusalOf } from "@/lib/onboard"
+import { type Check, checksOf, refusedBy } from "@/lib/onboard"
 
 // The harness Alpha starts on (packages/settings' harness.alpha): first run's cards pick it, Settings' Switch Alpha moves it, and each card reads GET /api/v1/onboard/harnesses.
 
@@ -69,7 +69,7 @@ export const readHarnesses = async (): Promise<HarnessCard[]> => {
   )
   if (!response) throw new Error("The app's server did not answer; it may be restarting")
   const body = await response.json().catch(() => null)
-  if (!response.ok) throw new Error(refusalOf(body, response.status))
+  if (!response.ok) throw refusedBy(body, response.status)
   const cards = harnessesOf(body)
   if (!cards) throw new Error("The harnesses did not read as cards")
   return cards
@@ -80,7 +80,7 @@ export const readAlpha = async (): Promise<HarnessId> => {
   const { data, error } = await unwrap(
     apiClient.v1.settings[":key"].$get({ param: { key: ALPHA_KEY }, query: {} }),
   )
-  if (error) throw new Error(error.message)
+  if (error) throw readError(error)
   return isId(data.value) ? data.value : "claude-code"
 }
 
@@ -105,7 +105,7 @@ const switchCall = async (method: "GET" | "POST", harness?: HarnessId): Promise<
   }).catch(() => undefined)
   if (!response) throw new Error("The app's server did not answer; it may be restarting")
   const body = (await response.json().catch(() => null)) as { data?: SwitchRead } | null
-  if (!response.ok || !body?.data) throw new Error(refusalOf(body, response.status))
+  if (!response.ok || !body?.data) throw refusedBy(body, response.status)
   return body.data
 }
 

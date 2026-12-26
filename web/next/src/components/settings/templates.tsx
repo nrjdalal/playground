@@ -7,7 +7,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import * as React from "react"
 
 import { ConfirmDialog } from "@/components/common/confirm-dialog"
-import { LastReadLine } from "@/components/dashboard/last-read-line"
+import { HEADER_GAP, LastReadLine } from "@/components/dashboard/last-read-line"
 import { readLiveChecks } from "@/components/first-run/checks"
 import { Hint } from "@/components/hint"
 import { Button } from "@/components/ui/button"
@@ -42,6 +42,7 @@ import { toast } from "@/components/ui/toast"
 import { ACCOUNTS_QUERY_KEY, readAccounts } from "@/lib/accounts"
 import { config } from "@/lib/config"
 import { LIVE_CHECKS_QUERY_KEY } from "@/lib/onboard"
+import { failedOf } from "@/lib/query"
 import { EFFORT_LABELS, MODEL_LABELS } from "@/lib/session-setting"
 import {
   kindWord,
@@ -176,34 +177,33 @@ export function Templates() {
       ].sort((a, b) => a.template.label.localeCompare(b.template.label))
     : []
   const writable = Boolean(scope && setting.data)
+  const { error, stale } = failedOf([setting, accounts])
   const confirm = shown.current
   return (
     <section
       ref={section}
       id="templates"
       aria-labelledby="settings-templates"
-      className="flex scroll-mt-4 flex-col gap-2"
+      className="relative flex scroll-mt-4 flex-col gap-2"
     >
+      {stale && <LastReadLine className={HEADER_GAP} />}
       <div className="flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-baseline gap-2">
-          <h2 id="settings-templates" className="text-muted-foreground text-sm font-medium">
-            Templates
-          </h2>
-          {setting.isRefetchError && <LastReadLine className="truncate" />}
-        </div>
+        <h2 id="settings-templates" className="text-muted-foreground text-sm font-medium">
+          Templates
+        </h2>
         <Button variant="outline" size="sm" disabled={!writable} onClick={() => setEditing({})}>
           Add template
         </Button>
       </div>
-      {setting.isPending ? (
-        <div aria-busy="true" className="h-14" />
-      ) : setting.isLoadingError ? (
+      {error ? (
         <Empty>
           <EmptyHeader>
             <EmptyTitle>Templates could not be read</EmptyTitle>
-            <EmptyDescription>{setting.error.message}</EmptyDescription>
+            <EmptyDescription>{error.message}</EmptyDescription>
           </EmptyHeader>
         </Empty>
+      ) : setting.isPending ? (
+        <div aria-busy="true" className="h-14" />
       ) : entries.length ? (
         <ItemGroup className="gap-2">
           {entries.map(({ state, template }) => (
