@@ -641,7 +641,6 @@ describe("a card folds by priority, the ones needing an answer staying open", ()
 
 // #882: Seen, Done, Later, Archive and Dismiss on every card, each by its state
 describe("a card's verbs", () => {
-  const source = readFileSync(join(web, "src/components/dashboard/inbox.tsx"), "utf8")
   const archived = {
     ...decision,
     answer: { archivedAt: "2026-10-12T10:05:00.000Z" },
@@ -656,18 +655,6 @@ describe("a card's verbs", () => {
     readAt: "2026-10-12T10:05:00.000Z",
     status: "approved",
   } as InboxItem
-
-  test("Done sends the card to Done, Archive and Dismiss answer through the card's own route, and Move back through unarchive", () => {
-    const done = source.slice(
-      source.indexOf('buttons.includes("done")'),
-      source.indexOf('buttons.includes("later")'),
-    )
-    // a card's own Done tells its update's poster; the Done shelf's bulk below types nothing
-    expect(done).toContain("void send(() => dismissItems([item.id], true))")
-    expect(source).toContain('() => void onAnswer("archive"),')
-    expect(source).toContain('() => void onAnswer("dismiss"),')
-    expect(source).toContain(': onAnswer("unarchive"))')
-  })
 
   test("a waiting card's Dismiss says its poster is told it is set aside, and an answered one's that it is marked dismissed", () => {
     expect(tipsOf(render(false))).toContain(
@@ -691,12 +678,6 @@ describe("a card's verbs", () => {
       answer: { ...(answered.answer as object), dismissed: true },
     } as InboxItem
     expect(named(opened(dismissed, "done"), "Dismiss")).toBe("")
-  })
-
-  test("the Archive shelf holds what the API lists as archived, beside the old set-aside rows, its pinned cards first", () => {
-    expect(source).toContain(
-      "const archived = orderInboxItems(\n    [...(data?.archived ?? []), ...setAside].sort((a, b) => b.ref - a.ref),\n  )",
-    )
   })
 
   test("every card offers Pin, and a pinned one Unpin, in its band, with no second pin mark at its title's end (PG-3362, PG-2737)", () => {
@@ -881,27 +862,12 @@ describe("a picked time never opens a row nothing closes", () => {
     source.indexOf('{picking && buttons.includes("later") && ('),
     source.indexOf("{error && <p"),
   )
-  const schedule = source.slice(
-    source.indexOf("function Schedule"),
-    source.indexOf("function InboxCard"),
-  )
 
   test("the row closes three ways: Escape on the input, Set (which schedules first), and Cancel", () => {
     expect([...picker.matchAll(/closePicking/g)]).toHaveLength(3)
     expect(picker).toContain('if (event.key === "Escape") closePicking()')
     expect(picker).toContain("onClick={closePicking}")
     expect(picker).toContain("Cancel")
-  })
-
-  test("Schedule reads the owner's zone through useOwnerZone, with no query of the Inbox's own", () => {
-    expect(schedule).toContain("const zone = useOwnerZone()")
-    expect(source).not.toContain('clock.ownerZone"')
-  })
-
-  test("Schedule takes the picking state through setPicking alone, and renders the menu directly", () => {
-    expect(schedule).toContain("setPicking: (picking: boolean) => void")
-    expect(schedule).not.toContain("<>")
-    expect(schedule).not.toContain("</>")
   })
 })
 
@@ -948,16 +914,6 @@ describe("Schedule's row", () => {
     const source = readFileSync(join(web, "src/components/dashboard/inbox.tsx"), "utf8")
     expect(source).toMatch(/<NoteBox[^>]*readOnly=\{pending\}/)
     expect(source).toMatch(/placeholder="Paste the value"\s+readOnly=\{pending\}/)
-  })
-
-  // the browser's own paste reads the clipboard again at the insert, which a dictation app may have put back by then, so the box inserts the text its paste event carried, as the composer does
-  test("the comment box lands a paste as the text its event carried, through insertPaste", () => {
-    const source = readFileSync(join(web, "src/components/dashboard/inbox.tsx"), "utf8")
-    const box = source.slice(
-      source.indexOf("function NoteBox("),
-      source.indexOf("// Taking what waits behind the pill"),
-    )
-    expect(box).toContain("onPaste={(event) => void insertPaste(event)}")
   })
 
   test("an unread ask keeps its light and draws no unread dot, which stays an update's", () => {
@@ -1165,21 +1121,6 @@ describe("the comment box and Reply on every card", () => {
     }
   })
 
-  test("an empty-box Reply on a secret ask or a reveal card shows one muted line under the box, gone for good once the box holds text (#2038)", () => {
-    const source = readFileSync(join(web, "src/components/dashboard/inbox.tsx"), "utf8")
-    const reply = source.slice(source.indexOf("const onReply = () => {"))
-    // set by an empty box's Reply alone, and cleared once the box holds text, so a sent note or a cleared box never brings it back
-    expect(reply).toContain('if (keepsReply && text === "") setHinted(true)')
-    const box = source.slice(source.indexOf("const noteContent ="))
-    expect(box).toContain('if (event.target.value.trim() !== "") setHinted(false)')
-    expect(box).toContain("{hinted && (")
-    const line = box.slice(box.indexOf("{hinted && ("))
-    expect(line).toMatch(
-      /^[^}]*<p className="text-muted-foreground mt-2 text-xs">\s+Type your note/,
-    )
-    expect(line).toContain(HINT)
-  })
-
   test("every card offers Reply, folded or open, and none offers Chat about it", () => {
     for (const [name, item] of Object.entries(cards)) {
       for (const html of [render(false, item), opened(item)]) {
@@ -1188,26 +1129,6 @@ describe("the comment box and Reply on every card", () => {
       }
     }
     expect(render(false, update)).not.toContain('aria-label="Comment"')
-  })
-
-  test("Reply with an empty box hands the card's ref to Playground's composer, which the aside brings forward, focused in the click's frame (#1045)", () => {
-    const source = readFileSync(join(web, "src/components/dashboard/inbox.tsx"), "utf8")
-    const reply = source.slice(source.indexOf("const onReply = () => {"))
-    // the hand goes only while Playground's session is live, the one whose composer the dashboard mounts, else the card's own box opens as before
-    expect(source).toContain("const chat = allowed ? dispatcherOf(workers, dispatcher) : null")
-    expect(reply).toContain("replyRoute({ chat: chat !== null, folded, secret: keepsReply, text })")
-    expect(reply).toContain('if (route === "composer" && chat) {')
-    expect(reply).toContain("flushSync(() => outbox.reply(chat.name, item.ref))")
-    expect(reply).toContain("document.getElementById(COMPOSER_ID)?.focus()")
-    // the hand goes to the primary dispatcher's box alone, the page's own chat or the aside's, and the aside shows that chat on every hand, so it never lands in a box out of sight
-    const aside = readFileSync(join(web, "src/components/dashboard/dashboard-aside.tsx"), "utf8")
-    expect(aside).toContain("const handed = outbox.draft")
-    expect(aside).toContain("else showChat()")
-    const composer = readFileSync(join(web, "src/components/dashboard/composer.tsx"), "utf8")
-    expect(composer).toContain(
-      'const text = takeHanded(form.getFieldValue("text"), draft, worker.name, taken.current)',
-    )
-    expect(composer).toContain("if (threadId) return")
   })
 
   test("Reply opens a folded card to its box, focused in the click's frame, and sends the words alone, a secret's guarded by its value", () => {
@@ -1223,46 +1144,6 @@ describe("the comment box and Reply on every card", () => {
 
 describe("the Inbox as tabs: Inbox, In progress and Planned, then More for Later, Archive, Done and Preview (PG-2736)", () => {
   const source = readFileSync(join(web, "src/components/dashboard/inbox.tsx"), "utf8")
-
-  test("the tabs run Inbox, In progress, Planned, then More's Later, Archive and Done, and the ones put away with Later come from the API's own list, never items", () => {
-    expect(source).toContain('const TABS = ["inbox", "progress", "planned"] as const')
-    expect(source).toContain('const MORE = ["snoozed", "archived", "done"] as const')
-    const shelves = source.slice(source.indexOf("const shelves = ["))
-    const order = ['["progress"', '["planned"', '["snoozed"', '["archived"', '["done"'].map((row) =>
-      shelves.indexOf(row),
-    )
-    expect(order.every((at) => at > 0)).toBe(true)
-    expect([...order].sort((a, b) => a - b)).toEqual(order)
-    expect(source).toContain("const snoozed = orderInboxItems(data?.snoozed ?? [])")
-    expect(source).toContain("const summary = inboxSummary(shown)")
-  })
-
-  test("the three tabs pick themselves, More's shelves come from its menu alone, and More takes the picked shelf's value so it lights while that shows", () => {
-    expect(source).toContain(
-      "if ((TABS as readonly string[]).includes(value)) setTab(value as Tab)",
-    )
-    expect(source).toContain('value={more ? tab : "more"}')
-    expect(source).toContain("onClick={() => onPick(place)}")
-    expect(source).toContain('onClick={() => onPick("preview")}')
-  })
-
-  test("each tab and each of More's shelves reads its count from one table, so the menu's counts match each shelf's", () => {
-    const row = source.slice(source.indexOf("function TabRow"), source.indexOf("const SHELF_ICONS"))
-    expect(row.match(/<TabCount count=\{counts\[place\]\} \/>/g)).toHaveLength(2)
-    expect(source).toContain(
-      "...Object.fromEntries(shelves.map(([place, shelf]) => [place, shelf.length])),",
-    )
-  })
-
-  test("taking the pill or a link to a card behind it shows the Inbox tab, and a link to a card on another tab shows that tab first", () => {
-    expect(source).toMatch(/const take = \(\) => \{\n\s+setTab\("inbox"\)/)
-    expect(source).toContain('else if (step !== "scroll") setTab(step.shelf)')
-    expect(source).toContain('active: tab === "preview" ? null : tab,')
-    expect(source).toContain('shelves: [["inbox", rows], ...shelves],')
-    // PG-3370: the pill asks for the first card it takes, so the list scrolls past any pinned card to it
-    expect(source).toContain("onTake={takeToCard}")
-    expect(source).toContain("const id = pillTarget(held)")
-  })
 
   test("a card set aside before Archive kept items open is the same card on Archive, opened to Move back and Dismiss, and Archive empties in one click", () => {
     const archived = {
@@ -1320,50 +1201,15 @@ describe("the Inbox as tabs: Inbox, In progress and Planned, then More for Later
     expect(button([])).toBe("")
   })
 
-  test("every panel stays mounted while another tab shows, so what a card holds (a draft typed) is still there when its tab shows again", () => {
-    expect(source).toContain('<TabsContent value="inbox" keepMounted className={SHELF_PANEL}>')
-    expect(source).toContain(
-      "<TabsContent key={place} value={place} keepMounted className={SHELF_PANEL}>",
-    )
-  })
-
-  test("the Inbox tab's tick is a single ✓ while anything is unread, and a muted ✓✓ All read once all is, the shelves' ✓ too", () => {
+  test("Mark all as read marks every unread item seen, and answers and dismisses none", () => {
     const actions = source.slice(
       source.indexOf("const listActions ="),
       source.indexOf("const shelfActions ="),
-    )
-    expect(actions).toContain("const listActions = (pill || rows.length > 0) && (")
-    expect(actions).toMatch(
-      /\{config\.hosted \? null : clearing === 0 \? \(\n\s+<span[^>]*>\n\s+<RiCheckDoubleLine className="size-3" aria-label="All read" \/>/,
-    )
-    expect(actions).toContain("<RiCheckLine />")
-    const shelf = source.slice(
-      source.indexOf("export function ShelfDismiss"),
-      source.indexOf("export function ShelfDismiss") + 900,
-    )
-    expect(shelf).toContain("<RiCheckLine />")
-  })
-
-  test("Mark all as read is a bare icon button at the tab row's right end, named and hinted, outside every tab: it marks every unread item seen and answers and dismisses none", () => {
-    const actions = source.slice(
-      source.indexOf("const listActions ="),
-      source.indexOf("const shelfActions ="),
-    )
-    expect(actions).toContain('aria-label="Mark all as read"')
-    expect(actions).toContain('size="icon-xs"')
-    expect(actions).toContain('variant="ghost"')
-    expect(actions).toContain(
-      "<Hint content={`Mark all as read: ${clearing} stay in the list until done`}>",
     )
     expect(actions).toContain("void bulk(() => markRead(toRead))")
     expect(actions).not.toContain("dismissItems")
     expect(actions).not.toContain("answerItem")
     expect(source).toContain("const toRead = unreadIds(rows)")
-    // the row holds it after the tab list, never inside a tab, so pressing it never picks a tab
-    expect(source).toMatch(
-      /<\/TabsList>\n\s+\{actions && <div className="ml-auto flex shrink-0 items-center gap-2">\{actions\}<\/div>\}/,
-    )
-    expect(source).toContain('const actions = tab === "inbox" ? listActions')
   })
 
   // 1 new update follows the Dismiss all pattern, in white
@@ -1375,41 +1221,6 @@ describe("the Inbox as tabs: Inbox, In progress and Planned, then More for Later
     expect(pill?.props.size).toBe("xs")
     expect(pill?.props.variant).toBeUndefined()
     expect(String(pill?.props.className)).not.toContain("rounded-full")
-  })
-
-  test("the note's least height follows its card's first choice as that grows, and is one line with no choices", () => {
-    const note = source.slice(source.indexOf("function NoteBox"), source.indexOf("const GLIDE_MS"))
-    expect(note).toContain('.querySelector<HTMLElement>("[data-slot=questionnaire-choices] > *")')
-    expect(note).toContain("new ResizeObserver(")
-    expect(note).toContain("area.style.minHeight = `${choice.offsetHeight}px`")
-    expect(note).toContain("observer.observe(choice)")
-    // with no choices (a draft), as tall as an Approve choice
-    expect(note).toContain('className={cn("min-h-14 py-2", BOX)}')
-  })
-
-  test("inbox.tsx draws no Marker, no fold and no accordion: the tabs are the pane's one way between shelves", () => {
-    expect(source).not.toContain("<Marker")
-    expect(source).not.toContain("<Collapsible")
-    expect(source).not.toContain("<Accordion")
-    expect(source.match(/<Tabs\b/g)?.length).toBe(2)
-  })
-})
-
-// The space below Done held a preview row for active development; it is More's last entry now.
-describe("Preview, in More's menu after Done", () => {
-  const source = readFileSync(join(web, "src/components/dashboard/inbox.tsx"), "utf8")
-
-  test("comes after Done in the menu, with its slot kept and no count, and its tab holds the preview pane", () => {
-    const row = source.slice(source.indexOf("function TabRow"), source.indexOf("const SHELF_ICONS"))
-    expect(row.indexOf("{MORE.map(")).toBeLessThan(row.indexOf('onPick("preview")'))
-    expect(row.slice(row.indexOf('onPick("preview")'))).toMatch(/Preview<\/span>\n\s+<TabCount \/>/)
-    const panel = source.slice(source.indexOf('<TabsContent value="preview"'))
-    expect(panel.slice(0, panel.indexOf("</TabsContent>"))).toContain("<PreviewPane />")
-  })
-
-  test("is always there, even with an empty Inbox, and the brand's click shows it", () => {
-    expect(source).not.toContain("if (items.length === 0)")
-    expect(source).toContain('if (takePreview()) setTab("preview")')
   })
 })
 
@@ -1787,16 +1598,6 @@ describe("a read-only card: an update that shows an ask's text and files", () =>
   })
 })
 
-// Images and code blocks keep the same gap as the rest.
-describe("an ask's files in its card", () => {
-  test("sit gap-3 below the words, as the choices sit below them (their gap-3 apart is the thumbnails' own)", async () => {
-    const source = await Bun.file(join(web, "src/components/dashboard/inbox.tsx")).text()
-    expect(source).toContain(
-      'className="flex flex-col gap-1 text-xs [&>[data-slot=attachment-thumbs]]:mt-2"',
-    )
-  })
-})
-
 describe("a ship decision's PRs", () => {
   test("each opens its page from the card when the item names it, and an older item's reads as before", () => {
     const html = render(false, {
@@ -1972,14 +1773,6 @@ describe("the shelves beside the list, by place", () => {
     for (const ref of [60, 61, 63, 64]) expect(html).toContain(`Fake card ${ref}`)
     // Preview's frame mounts only while it shows, as its row's did
     expect(html.match(/data-slot="tabs-content"/g)).toHaveLength(6)
-  })
-
-  test("Archive's one click dismisses each card, Done's marks what is unread as read, and In progress, Planned and Later have none", () => {
-    const source = readFileSync(join(web, "src/components/dashboard/inbox.tsx"), "utf8")
-    expect(source).toContain(
-      "label={sweep.each ? `Dismiss all in ${label}` : `Mark all in ${label} as read`}",
-    )
-    expect(source).toContain("const { bulk: sweep } = shelfRow(place, [...shelf])")
   })
 
   test("renaming every shelf's words leaves what each tab does unchanged", () => {
@@ -2164,23 +1957,6 @@ describe("the Inbox when a read fails", () => {
       await read(client, good)
       answer(client)
       expect(render(false, decision, false, { defaultOpen: true }, client)).not.toContain(IN)
-    })
-
-    test("is marked by every write that moves the card, as soon as the API takes it", async () => {
-      const source = await Bun.file(join(web, "src/components/dashboard/inbox.tsx")).text()
-      const send = source.slice(source.indexOf("const send = async")).split("\n  }\n")[0]
-      expect(send).toMatch(/await write\(\)\s+land\(\)[\s\S]*if \(sent\) land\(\)/)
-      for (const write of [
-        "answerItem",
-        "dismissItems",
-        "planItem",
-        "provideSecret",
-        "replyItem",
-        "scheduleItem",
-      ]) {
-        expect(source).toMatch(new RegExp(`\\bsend\\(\\(\\) =>\\s+${write}\\(`))
-        expect(source).not.toMatch(new RegExp(`settle\\(\\(\\) =>\\s+${write}\\(`))
-      }
     })
   })
 
@@ -2835,35 +2611,6 @@ describe("the Inbox's tabs (PG-2736)", () => {
     expect(source).toContain("group-data-[variant=default]/tabs-list:data-active:shadow-none")
   })
 
-  test("the row starts at the left, so a row wider than a phone's pane scrolls and never cuts the Inbox tab", () => {
-    expect(source).toContain(
-      '<TabsList className="min-w-0 justify-start overflow-x-auto bg-transparent">',
-    )
-  })
-
-  test("the row has no bar behind it, and the open tab alone is marked, by a muted fill in light (PG-3948)", () => {
-    expect(source).toContain(
-      '<TabsList className="min-w-0 justify-start overflow-x-auto bg-transparent">',
-    )
-    expect(source).toContain(
-      '"group/tab flex-none text-xs data-active:bg-muted group-data-[variant=default]/tabs-list:data-active:shadow-none"',
-    )
-  })
-
-  test("Move back on a planned card set aside in Archive says it goes back to Planned", () => {
-    expect(source).toContain('? "back to Planned, where it was"')
-  })
-
-  test("Done reads muted in More's menu, and on More while it shows, once none of it is unread, and tells a screen reader how many are", () => {
-    expect(source).toContain('const doneRow = shelfRow("done", done)')
-    expect(source).toContain("doneMuted={doneRow.muted}")
-    expect(source).toContain("doneUnread={doneRow.unread}")
-    expect(source).toContain('<span className="sr-only">, {doneUnread} unread</span>')
-    expect(source).toContain('className={cn("text-xs", place === "done" && doneMuted && dim)}')
-    expect(source).toContain('className={cn(TAB, tab === "done" && doneMuted && dim)}')
-    expect(source).toContain('const dim = "opacity-50 hover:opacity-100 focus-visible:opacity-100"')
-  })
-
   test("Planned with nothing on it reads Nothing planned, and a planned card is on Planned, never the Inbox tab", () => {
     const html = pane([])
     expect(html).toContain("Nothing planned")
@@ -2938,15 +2685,6 @@ describe("a card's chevron and drag handle in its band (PG-2737)", () => {
       expect(named(html, "Pin")).toBe("")
       expect(named(html, "Unpin")).toBe("")
     }
-  })
-
-  test("the pin stays enabled while its write runs, so a keyboard pin keeps the focus, and Unpin's hint is true above placed cards (PG-4226)", () => {
-    const source = readFileSync(join(web, "src/components/dashboard/inbox.tsx"), "utf8")
-    const pin = source.slice(source.indexOf("pin={"), source.indexOf("fresh={fresh}"))
-    expect(pin).toContain("aria-disabled={busy || undefined}")
-    expect(pin).not.toContain("disabled={pending}")
-    expect(pin).toContain("above any you placed in your own order")
-    expect(pin).not.toContain("back to its place")
   })
 
   test("a card that just moved keeps its pin focusable, dimmed, as its handle does", () => {

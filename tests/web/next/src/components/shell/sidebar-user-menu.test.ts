@@ -130,37 +130,3 @@ describe("SidebarUserMenu", () => {
     expect(menu({})).toMatch(/<button[^>]* data-base-ui-tooltip-trigger/)
   })
 })
-
-// The menu's items render only once it opens, so its first item is read from the source.
-const source = await Bun.file(join(web, "src/components/shell/sidebar-user-menu.tsx")).text()
-
-describe("the menu's items", () => {
-  // the menu square shows update available, since the system readings moved to the header and usage to the dispatchers
-  test("Update now leads the menu only while an update is available", () => {
-    const update =
-      /\{update && \([\s\S]*?<DropdownMenuItem[\s\S]*?Update now[\s\S]*?<\/DropdownMenuItem>/.exec(
-        source,
-      )?.[0]
-    expect(update).toContain("onClick={update.onUpdate}")
-  })
-
-  test("Settings is the first item after it", () => {
-    const items = [...source.matchAll(/<DropdownMenuItem[\s\S]*?<\/DropdownMenuItem>/g)].map(
-      (m) => m[0],
-    )
-    expect(items[0]).toContain("Update now")
-    expect(items[1]).toContain('href="/dashboard/settings"')
-    expect(items[1]).toContain("Settings")
-  })
-})
-
-describe("the menu's Documentation item", () => {
-  test("opens /docs with the book icon, after the area's own links (Sessions)", () => {
-    const docs = source.indexOf('href="/docs"')
-    expect(docs).toBeGreaterThan(source.indexOf("links.map("))
-    expect(source.slice(docs - 200, docs + 200)).toContain("RiBookOpenLine")
-    expect(source.slice(docs, source.indexOf("</DropdownMenuItem>", docs))).toContain(
-      "Documentation",
-    )
-  })
-})

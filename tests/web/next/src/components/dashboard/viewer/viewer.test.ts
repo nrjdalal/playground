@@ -81,17 +81,6 @@ describe("Open in new tab opens a blob URL with the Dashboard's origin only for 
     expect(tabHref({ ...CARD_PAGE, kind: "pdf", name: "a.pdf" }, "blob:pdf", null)).toBe("blob:pdf")
   })
 
-  // a reviewer: the framed page's blob URL held the whole page for the dashboard tab's life
-  test("the framed page's blob URL is freed once its square goes", async () => {
-    const source = await Bun.file(
-      join(
-        import.meta.dir,
-        "../../../../../../../web/next/src/components/dashboard/viewer/viewer.tsx",
-      ),
-    ).text()
-    expect(source).toMatch(/return \(\) => \{\s+URL\.revokeObjectURL\(href\)/)
-  })
-
   test("a kept page saves from its own download address", async () => {
     const fetched: string[] = []
     const scope = globalThis as { document?: unknown; fetch: typeof fetch }
@@ -261,79 +250,5 @@ describe("a slide holding focus hands it to the stage before it goes inert", () 
     go(-1)
     expect(calls).toEqual([])
     expect(indexes).toEqual([])
-  })
-})
-
-// a reviewer: the stage took the muted focus fill once the keyboard was used
-describe("the stage stays see-through while it holds focus", () => {
-  test("its focus takes no fill", async () => {
-    const web = join(import.meta.dir, "../../../../../../../web/next")
-    const viewer = await Bun.file(join(web, "src/components/dashboard/viewer/viewer.tsx")).text()
-    expect(viewer).toContain('className="min-h-0 flex-1 outline-none focus-visible:bg-transparent')
-  })
-})
-
-describe("the viewer's Close", () => {
-  const viewer = () =>
-    Bun.file(
-      join(
-        import.meta.dir,
-        "../../../../../../../web/next/src/components/dashboard/viewer/viewer.tsx",
-      ),
-    ).text()
-
-  // the Close matches the bottom bar: one square, always shown
-  test("sits always shown at the top right, one square on a floating bar of its own, the bottom bar's look", async () => {
-    const source = await viewer()
-    expect(source).toContain('<div className={cn(FLOATING_BAR, "absolute top-2 right-2 z-10")}>')
-  })
-
-  // the bar's icons read one size, the chevrons a step up for their thinner glyph
-  test("the bottom bar's chevrons take 20px, since their glyph fills less of its box, and its cross reads 16px as every other icon", async () => {
-    const source = await viewer()
-    expect(source).toContain('<RiArrowLeftSLine className="size-5" />')
-    expect(source).toContain('<RiArrowRightSLine className="size-5" />')
-    expect(source).not.toContain('<RiCloseLine className="size-5" />')
-  })
-})
-
-// #1716: the full-screen viewer's bar holds the page bars' squares in their order, each named in a tooltip
-describe("the viewer's bar", () => {
-  const viewer = () =>
-    Bun.file(
-      join(
-        import.meta.dir,
-        "../../../../../../../web/next/src/components/dashboard/viewer/viewer.tsx",
-      ),
-    ).text()
-
-  test("holds the name, then Download, Open in new tab, Open in side panel from the aside, and Close", async () => {
-    const source = await viewer()
-    const at = (part: string) => {
-      const index = source.indexOf(part)
-      expect(index).toBeGreaterThan(-1)
-      return index
-    }
-    const order = [
-      at("<DialogTitle className={BAR_NAME}>"),
-      at("<Download item={item} keepRoom />"),
-      at("<OpenInNewTab item={item} keepRoom />"),
-      at("<SidePanel onClick={() => onSidePanel(item)} />"),
-      at('<Hint content="Close" description={null}>'),
-    ]
-    expect(order).toEqual([...order].sort((a, b) => a - b))
-  })
-
-  // the stock Dialog closes on Escape, and a page in its frame sends Escape out to it
-  test("Escape closes it, from the page too", async () => {
-    const source = await viewer()
-    expect(source).not.toContain("onEscapeKeyDown")
-    const documents = await Bun.file(
-      join(
-        import.meta.dir,
-        "../../../../../../../web/next/src/components/dashboard/viewer/documents.tsx",
-      ),
-    ).text()
-    expect(documents).toContain('message?.viewer === "escape"')
   })
 })

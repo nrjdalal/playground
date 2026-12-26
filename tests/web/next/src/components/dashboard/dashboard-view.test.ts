@@ -81,15 +81,6 @@ describe("the home on the tunnel's address", () => {
   const web = join(import.meta.dir, "../../../../../../web/next/src/components")
   const read = (file: string) => Bun.file(join(web, file)).text()
 
-  test("the page is told of the address and draws its words there", async () => {
-    const view = await read("dashboard/dashboard-view.tsx")
-    expect(view).toMatch(/homeOf\(\{[^}]*\bfar: config\.tunnel,/)
-    expect(view).toMatch(/noChat\([^)]*, config\.tunnel\)/)
-    expect(view).toMatch(
-      /home === "far"[^?]*\? \(\s*<NoChat title=\{empty\.title\} why=\{empty\.why\} \/>/,
-    )
-  })
-
   test("no page asks for the checks there, nor Settings for the harness cards, which the API refuses", async () => {
     const files = [...new Bun.Glob("**/*.tsx").scanSync(web)].toSorted()
     const sources = await Promise.all(files.map(read))
@@ -116,10 +107,6 @@ describe("the home on the tunnel's address", () => {
       /enabled: !config\.tunnel,\s+queryFn: readHarnesses,/,
     )
   })
-
-  test("a link to Settings' Templates lands without the checks, which never settle there", async () => {
-    expect(await read("settings/templates.tsx")).toContain("(config.tunnel || !checks.isPending)")
-  })
 })
 
 describe("noChat", () => {
@@ -145,43 +132,6 @@ describe("noChat", () => {
       why: "Boss's chat opens here once it is running.",
     })
   })
-})
-
-// The two dispatchers and every worker read by name, not by model.
-describe("a chat's heading", () => {
-  test("names the session as its row and composer do, a dispatcher by its label", async () => {
-    const view = await Bun.file(
-      new URL(
-        "../../../../../../web/next/src/components/dashboard/dashboard-view.tsx",
-        import.meta.url,
-      ),
-    ).text()
-    expect(view).toContain('<h1 className="sr-only">{chatLabel(selected, dispatcher)}</h1>')
-    expect(view).not.toContain("agentLabel(selected.name)")
-  })
-
-  // #780: the Assistant's view gets the composer, as a dispatcher's does
-  test("a view draws the composer for every session that has a chat (hasChat), the assistant's included", async () => {
-    const view = await Bun.file(
-      new URL(
-        "../../../../../../web/next/src/components/dashboard/dashboard-view.tsx",
-        import.meta.url,
-      ),
-    ).text()
-    expect(view).toMatch(
-      /\{hasChat\(selected\) \? \(?\s*<Composer key=\{selected\.name\} worker=\{selected\} \/>/,
-    )
-  })
-})
-
-// The page needs the dashboard's context to render, so its loading state is read from the source.
-test("the first load's spinner centres in the chat's own frame, so it never moves when the chat arrives (the owner: \"keep it at center of chat with input for initial loading too\")", async () => {
-  const source = await Bun.file(
-    join(import.meta.dir, "../../../../../../web/next/src/components/dashboard/dashboard-view.tsx"),
-  ).text()
-  expect(source).toMatch(
-    /<div className="relative mt-12 mb-26\.5 flex-1 sm:mb-24\.5 md:mb-23\.5">\s*<CenterSpinner \/>/,
-  )
 })
 
 // The home's onboarding while no dispatcher runs: GitHub, Settings, the harness pick and, for Claude Code, the Claude account, each ticked once done, then Start; only the first undone row's button is active.

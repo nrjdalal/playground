@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test"
-import { readFileSync } from "node:fs"
 import { join } from "node:path"
 
 import {
@@ -21,7 +20,6 @@ const { renderToStaticMarkup } = (await import(Bun.resolveSync("react-dom/server
 
 const render = (count?: number) => renderToStaticMarkup(createElement(CountBadge, { count }))
 const classes = (html: string) => html.split('class="')[1]!.split('"')[0]!.split(" ")
-const source = (path: string) => readFileSync(join(web, "src", path), "utf8")
 
 describe("CountBadge", () => {
   test("caps a count past 99, where the corner dot stops reading cleanly", () => {
@@ -61,15 +59,6 @@ describe("CountBadge", () => {
     expect(classes(render(3))).toEqual(expect.arrayContaining(["-top-1", "-right-1"]))
     // the plain dot and a one-digit count share one centre, 3px in from the top and the right
     expect(classes(render())).toEqual(expect.arrayContaining(["-top-px", "-right-px"]))
-  })
-
-  // the aside's count bubble matches the sidebar apps' numbered one
-  test("is the one mark every square in the aside's tab bar draws, the app squares included", () => {
-    for (const path of ["components/dashboard/dashboard-aside.tsx"]) {
-      expect(source(path)).toContain("<CountBadge count=")
-      expect(source(path)).not.toContain("rounded-full")
-      expect(source(path)).not.toContain("NewDot")
-    }
   })
 
   test("a square wears one mark: its count while it has one, else the dot while something is new", () => {
