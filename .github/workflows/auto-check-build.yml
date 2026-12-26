@@ -20,7 +20,7 @@ permissions:
 jobs:
   auto-check-build:
     name: Lint and Build
-    if: github.event_name == 'pull_request'
+    if: false
     timeout-minutes: 20
     runs-on: ubuntu-latest
     steps:
@@ -88,6 +88,7 @@ jobs:
   # the suite's shards and, on a ship PR, a PR that changes the pass's set-up and the daily run, the clock-ahead pass's jobs (clocksFor), by tests/timings.json with the last passing run's shard timings merged over it: test-shards.ts legs gives each as many as its budget needs
   shards:
     name: Shards
+    if: false
     timeout-minutes: 20
     runs-on: ubuntu-latest
     permissions:
@@ -135,7 +136,7 @@ jobs:
     strategy:
       fail-fast: false
       # the shards of each clock this run takes, the clock-ahead pass (CLOCK_AHEAD_DAYS, test-sandbox.ts) split on its own, since it leaves out clock-exempt.ts's files
-      matrix: { include: [{ clock: "", shard: 1 }, { clock: "", shard: 2 }] }
+      matrix: ${{ fromJSON(needs.shards.outputs.matrix) }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -167,35 +168,14 @@ jobs:
       - name: Pull the test images
         background: true
         run: |
-          if [ "${{ matrix.shard }}" = 1 ]; then echo "TRIAL: the image pull fails on purpose" >&2; exit 1; fi
           for image in postgres:18-alpine redis:alpine; do
             start=$(date +%s)
             docker pull -q "$image" || { sleep 5; docker pull -q "$image"; } || { sleep 15; docker pull -q "$image"; }
             echo "$image pulled in $(( $(date +%s) - start ))s"
           done
 
-      - name: Trial, a slow background step
-        if: matrix.shard == 2
-        background: true
-        run: sleep 40; echo "TRIAL, the slow background step ended"
-
-      - name: Trial, a plain step fails first
-        if: matrix.shard == 2
-        run: echo "TRIAL, a plain step fails while a background step still runs" >&2; exit 1
-
       - name: Wait for the set-up
         wait-all:
-
-      - name: Trial, a plain step after the wait
-        run: echo "TRIAL, this must not run"
-
-      - name: Trial, always
-        if: always()
-        run: echo "TRIAL, always ran"
-
-      - name: Trial, failure
-        if: failure()
-        run: echo "TRIAL, failure ran"
 
       - name: Take the split's timings
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -235,10 +215,58 @@ jobs:
   audit-lint-build:
     name: Audit, Lint, and Build
     needs: [auto-check-build, suite]
-    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+    if: false
     timeout-minutes: 20
     runs-on: ubuntu-latest
     steps:
       - run: |
           echo "lint and build: ${{ needs.auto-check-build.result }}, suite: ${{ needs.suite.result }}"
           [ "${{ needs.auto-check-build.result }}" = success ] && [ "${{ needs.suite.result }}" = success ]
+
+  # trial: ways to set a test machine up, each twice, with no test in them; the next commit takes it out
+  trial:
+    name: Trial (${{ matrix.way }}, ${{ matrix.n }})
+    timeout-minutes: 20
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        way: [today, beside, beside-unsafe-io, zsh-first, zsh-first-unsafe-io, beside-tar]
+        n: [1, 2]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: package.json
+
+      - id: zsh-key
+        run: echo "key=zsh-debs-$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/zsh-debs/*.deb
+          key: ${{ steps.zsh-key.outputs.key }}
+
+      - name: Set up
+        env:
+          WAY: ${{ matrix.way }}
+        run: |
+          t0=$(date +%s%N)
+          timed() { local a=$(date +%s%N); "${@:2}" > "$RUNNER_TEMP/$1.log" 2>&1; local c=$?; echo "TRIAL $WAY $1 from $(( (a - t0) / 1000000 )) took $(( ($(date +%s%N) - a) / 1000000 )) ms exit $c"; }
+          debs() { sudo dpkg "$@" -i ~/.cache/zsh-debs/*.deb; }
+          untar() { for d in ~/.cache/zsh-debs/*.deb; do dpkg-deb --fsys-tarfile "$d" | sudo tar -x -C / --keep-directory-symlink || return 1; done; }
+          packages() { bun install --frozen-lockfile --ignore-scripts; }
+          images() { for i in postgres:18-alpine redis:alpine; do docker pull -q "$i" || return 1; done; }
+          case "$WAY" in
+            today) timed zsh debs; timed packages packages; timed images images ;;
+            beside) timed zsh debs & timed packages packages & timed images images & wait ;;
+            beside-unsafe-io) timed zsh debs --force-unsafe-io & timed packages packages & timed images images & wait ;;
+            zsh-first) timed zsh debs; timed packages packages & timed images images & wait ;;
+            zsh-first-unsafe-io) timed zsh debs --force-unsafe-io; timed packages packages & timed images images & wait ;;
+            beside-tar) timed zsh untar & timed packages packages & timed images images & wait ;;
+          esac
+          echo "TRIAL $WAY total $(( ($(date +%s%N) - t0) / 1000000 )) ms, zsh says $(zsh -fc 'autoload -Uz colors; colors; print $ZSH_VERSION $fg[red]ok' | tr -d '\033')"
+          ls -ld /bin /lib /etc/zsh
