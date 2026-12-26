@@ -18,13 +18,10 @@ export const CLOCK_SETUP = [
   "tests/clock-ahead.ts",
 ]
 
-// Pure: the clocks a GitHub event runs: a pull request runs the real one, and the clock-ahead pass too when it goes into main (a ship) or changes the pass's set-up; the daily run is the pass alone, and no event, a run by hand, is both.
-export const clocksFor = (event: string | undefined, base: string, changed: string[]) => ({
-  ahead:
-    event !== "pull_request" ||
-    base === "main" ||
-    changed.some((path) => CLOCK_SETUP.includes(path)),
-  real: !event || event === "pull_request",
+// Pure: the clocks a GitHub event runs: a pull request runs the real one, and the clock-ahead pass too when it changes the pass's set-up; the ship's run and no event, a run by hand, are both; the daily run (clockOnly) is the pass alone.
+export const clocksFor = (event: string | undefined, clockOnly: boolean, changed: string[]) => ({
+  ahead: event !== "pull_request" || changed.some((path) => CLOCK_SETUP.includes(path)),
+  real: !clockOnly,
 })
 
 // Pure: files longest first, each to the lightest shard (the first on a tie), as many shards as the total over budget needs; a file with no timing weighs the known files' mean, so new files spread, and it goes after them.
@@ -77,7 +74,7 @@ if (import.meta.main) {
       event === "pull_request"
         ? (await Bun.$`git diff --name-only --no-renames HEAD^1 HEAD`.text()).split("\n")
         : []
-    const clocks = clocksFor(event, process.env.GITHUB_BASE_REF ?? "", changed)
+    const clocks = clocksFor(event, process.env.CLOCK_ONLY === "true", changed)
     console.log(
       JSON.stringify({
         include: [

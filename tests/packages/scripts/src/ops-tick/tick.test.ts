@@ -1500,6 +1500,7 @@ describe("a due ship PR, in the tick", () => {
       subjects = ["feat(PG-1): a", "fix(PG-2): b", "fix(PG-3): c"] as readonly string[],
       firstHoursAgo = 1,
       test = "success" as string | null,
+      checked = true,
       clock = { conclusion: "success", html_url: "https://github.com/run/1", id: 1 },
     } = {},
   ) => ({
@@ -1511,11 +1512,13 @@ describe("a due ship PR, in the tick", () => {
       { head: { ref: "canary", sha: "c0ffee" }, number: pr },
     ]),
     "commits/c0ffee/check-runs": JSON.stringify({
-      check_runs: [
-        { conclusion: "failure", id: 1, name: "test" },
-        { conclusion: "success", id: 2, name: "Audit, Lint, and Build" },
-        { conclusion: test, id: 3, name: "test" },
-      ],
+      check_runs: checked
+        ? [
+            { conclusion: "failure", id: 1, name: "test" },
+            { conclusion: "success", id: 2, name: "Audit, Lint, and Build" },
+            { conclusion: test, id: 3, name: "test" },
+          ]
+        : [{ conclusion: "success", id: 1, name: "Audit canary" }],
     }),
     "state=closed": JSON.stringify([
       { merged_at: null, number: 3120 },
@@ -1534,16 +1537,27 @@ describe("a due ship PR, in the tick", () => {
   const ops3 = (pr = 3131) =>
     `#${pr} is due to ship: 3 user-facing merges have landed since the last ship (#3100); ship it by the release skill`
 
-  test("a green ship PR with release.merges user-facing merges since the last ship tells Ops once", async () => {
-    const ops = scratch()
-    const now = at(13, 18)
-    const first = fake(ops, now, github(now))
-    await beat("tick").run(first.ctx)
-    expect(first.sent).toEqual([{ text: ops3(), to: "ops" }])
-    const second = fake(ops, new Date(now.getTime() + 15 * 60_000), github(now))
-    await beat("tick").run(second.ctx)
-    expect(second.sent).toEqual([])
-  })
+  // the required checks run once the ship starts them, so a head waiting for its ship has none (#4648)
+  test.each([
+    ["no required check yet", { checked: false }],
+    ["both required checks green", {}],
+    ["a required check still running", { test: null }],
+  ] as const)(
+    "a ship PR with %s and release.merges user-facing merges since the last ship tells Ops once, and not again once its run goes red",
+    async (_case, options) => {
+      const ops = scratch()
+      const now = at(13, 18)
+      const first = fake(ops, now, github(now, options))
+      await beat("tick").run(first.ctx)
+      expect(first.sent).toEqual([{ text: ops3(), to: "ops" }])
+      const later = new Date(now.getTime() + 15 * 60_000)
+      for (const test of ["failure", "success"]) {
+        const second = fake(ops, later, github(now, { test }))
+        await beat("tick").run(second.ctx)
+        expect(second.sent).toEqual([])
+      }
+    },
+  )
 
   test("a green ship PR with release.hours of merging since the first merge after the last ship tells Ops", async () => {
     const ops = scratch()
@@ -1561,7 +1575,6 @@ describe("a due ship PR, in the tick", () => {
 
   test.each([
     ["a red required check", { test: "failure" }],
-    ["a required check still running", { test: null }],
     [
       "two user-facing merges and a revert of a third in under release.hours",
       { subjects: ["feat(PG-1): a", "fix(PG-2): b", 'revert: "feat(PG-3): c"'] },

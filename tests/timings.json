@@ -472,7 +472,6 @@
     "tests/web/next/src/components/dashboard/composer.test.ts": 35,
     "tests/api/hono/src/plugins/changelog/commands.test.ts": 34,
     "tests/packages/scripts/src/playground/priority.test.ts": 34,
-    "tests/packages/scripts/src/ship/approve-held.test.ts": 34,
     "tests/web/next/src/components/settings/add-account-dialog.test.ts": 34,
     "tests/web/next/src/lib/local-pages.test.ts": 34,
     "tests/manager-names.test.ts": 33,

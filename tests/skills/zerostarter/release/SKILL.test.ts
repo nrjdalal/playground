@@ -26,11 +26,9 @@ describe("the ship's merge step is ship:merge, which reads its gates at the head
     )
   })
 
-  test("a pin with held runs under the bot's draft approves them with ship:approve-held", async () => {
-    const text = await step3()
-    expect(text).toContain("`action_required`")
-    expect(text).toContain("`bun run ship:approve-held <n>`")
-    expect(text).not.toContain("`gh pr close <n>`")
+  test("step 1 watches the full run ship:freeze starts, and a check with no run at the head goes back there (#4648)", async () => {
+    expect(await step1()).toContain("`gh run watch <run id> --exit-status --compact --interval 60`")
+    expect(await step3()).toMatch(/has no full run at <sha>`.*go back to step 1/)
   })
 
   test("a red reruns once, a cancelled run whole, and a second red or a FAIL or INCONCLUSIVE gate line holds the ship by step 1", async () => {
