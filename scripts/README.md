@@ -65,7 +65,7 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
   `--model local`, `ENABLE_TOOL_SEARCH=true`,
   `CLAUDE_CODE_MAX_CONTEXT_TOKENS` at the `local` card's `max_model_len` less 8192 (120000 for a card with no number above 16384), since Claude Code assumes 1M for a name it does not know,
   `CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS=8000`, one Read's limit unless it sets `allow_large` ([Claude Code's variables](https://code.claude.com/docs/en/env-vars.md); 25,000 by default),
-  and `factory-settings-local-120k.json`, GLM's file with the telemetry off in a 120k window, capped at that declared one.
+  and `factory-settings-local-120k.json`, GLM's file with the telemetry off in a 120k window, capped at that declared one, and without the Vercel plugin, whose tools do not fit it.
   The model's chat template reads no effort, so each `--effort` sets Claude Code's thinking, named in the launch line's no-op label (`: effort low, thinking off;`):
   `low` off (`CLAUDE_CODE_EXTRA_BODY='{"thinking":{"type":"disabled"}}'`, since Claude Code sends no `thinking` field at `MAX_THINKING_TOKENS=0` off Anthropic's API), `medium` capped at 8192 tokens (`MAX_THINKING_TOKENS=8192` with `CLAUDE_CODE_MODEL_CAPABILITIES=local=-adaptive_thinking`, since adaptive thinking ignores the cap), and `high` and above uncapped.
   `packages/scripts/src/local-thinking-check.ts` prints what each level sends to a loopback stub.

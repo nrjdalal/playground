@@ -2573,6 +2573,9 @@ if manager:
     settings["permissions"] = {**permissions, "deny": sorted({*permissions.get("deny", []), "Agent", "Workflow"})}
 # The home skill set link-skills.sh turns on at user scope stays off here, since the session loads its own set (below) and two plugins that ship one name refuse it at call time.
 settings["enabledPlugins"] = {**settings.get("enabledPlugins", {}), "ws-home@ws": False}
+# The Vercel plugin's MCP tools do not fit the local model's window once a session loads one tool through ToolSearch.
+if backend == "local":
+    settings["enabledPlugins"]["vercel@claude-plugins-official"] = False
 if backend in ("glm", "local"):
     settings["env"] = {**settings.get("env", {}), "CLAUDE_CODE_ENABLE_TELEMETRY": "0", "OTEL_METRICS_EXPORTER": "none"}
 if sandbox:
