@@ -60,18 +60,39 @@ describe("a manager plans and routes, so it starts on Claude alone (the glm rule
     },
   )
 
-  test("the second dispatcher keeps its --backend glm start", async () => {
-    const r = await spawn(["manager", "dispatcher-2", "b.md", "--backend", "glm"], others(3))
+  // What each backend's launch line holds: its endpoint, and the manager settings that deny the Agent and Workflow tools.
+  const SECOND = [
+    ["glm", "https://api.z.ai/api/anthropic", "factory-settings-glm-manager-400k.json"],
+    ["local", "http://127.0.0.1:8000", "factory-settings-local-manager-120k.json"],
+  ] as const
+
+  test.each(SECOND)(
+    "the second dispatcher starts on --backend %s",
+    async (backend, url, settings) => {
+      const r = await spawn(["manager", "dispatcher-2", "b.md", "--backend", backend], others(3))
+      expect(r.code, r.err).toBe(0)
+      expect(launchAfterRm(r)).toContain(`ANTHROPIC_BASE_URL=${url} `)
+      expect(launchAfterRm(r)).toContain(`/${settings} `)
+    },
+  )
+
+  test("an <id>-dispatcher starts on --backend local and records slot 2", async () => {
+    const r = await spawn(["manager", "k7m2qd-dispatcher", "b.md", "--backend", "local"], [])
     expect(r.code, r.err).toBe(0)
-    expect(launchAfterRm(r)).toContain("api.z.ai")
+    expect(launchAfterRm(r)).toContain("ANTHROPIC_BASE_URL=http://127.0.0.1:8000 ")
+    expect(r.roster).toContain("slot=2")
   })
 
-  test("the second dispatcher's resume pinned on glm passes", async () => {
-    const r = await spawn(["resume", "dispatcher-2", root], [], {}, undefined, {
-      name: "dispatcher-2",
-      backend: "claude-code glm",
-    })
-    expect(r.code, r.err).toBe(0)
-    expect(launchAfterRm(r)).toContain("api.z.ai")
-  })
+  test.each(SECOND)(
+    "the second dispatcher's resume pinned on %s passes",
+    async (backend, url, settings) => {
+      const r = await spawn(["resume", "dispatcher-2", root], [], {}, undefined, {
+        name: "dispatcher-2",
+        backend: `claude-code ${backend}`,
+      })
+      expect(r.code, r.err).toBe(0)
+      expect(launchAfterRm(r)).toContain(`ANTHROPIC_BASE_URL=${url} `)
+      expect(launchAfterRm(r)).toContain(`/${settings} `)
+    },
+  )
 })
