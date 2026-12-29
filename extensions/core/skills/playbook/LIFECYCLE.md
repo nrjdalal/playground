@@ -5,7 +5,7 @@ The commands for each start and end are in [SESSIONS.md](SESSIONS.md), and every
 
 ## Roles on the Dashboard
 
-The dashboard lists the dispatcher, and dispatcher-2 while one is started, in the sidebar's header, above the session groups, lists the Planner, both leads, the Optimizer and any other orchestrator, such as the Assistant, under Orchestrators, A to Z by roster title or in the order the owner dragged them into,
+The dashboard lists the dispatcher, and dispatcher-2 and dispatcher-3 while each is started, in the sidebar's header, above the session groups, lists the Planner, both leads, the Optimizer and any other orchestrator, such as the Assistant, under Orchestrators, A to Z by roster title or in the order the owner dragged them into,
 nests each checker under the worker whose PR it checks (by the `worker` key on the checker's roster entry, set at spawn, else its `pr`, else its name: `reviewer-sloth-2-sendtop` under `worker-sloth-2`),
 and puts probes in Other, where they never wait on the owner.
 Each row reads by a plain name with no @: a manager by its role word alone (Builder, Ops, Planner, Optimizer, Assistant, and an orchestrator's with its id, Orchestrator C8m3nr), a worker by its ticket and pull request with no role word (`AB-1591#1598`), else its title, and a reviewer,
@@ -407,7 +407,7 @@ Ops runs an update when the owner asks for one:
    A reviewer or tester resumes by running its record's `exec` line by hand (the record forwards no arguments) with `--pr <its PRs, comma-separated>` appended: its roster row's `pr` first, then the rest of its `prs`, read before the close, since spawn.sh sets the ended row's `pr` to the first named ([SPAWN.md](SPAWN.md#modes) holds the `--pr` rule).
    Run each resume right after its close: a just-closed resume passes the gates [SPAWN.md](SPAWN.md#capacity-gate) names for it, and one later meets the gate as a new start does.
    The managers go in [Starts and ends](#starts-and-ends)'s order, Ops first: Ops sends the dispatcher the list's path and asks for its own resume, and once Ops runs again the dispatcher tells it to carry on at step 3.
-   Ops also does dispatcher-2, when one runs, and optimizer; the Builder does its workers, Ops its runners, each worker its checkers, each spawner its probes, and the owner his own; Ops sends `$LIST`'s path to each session that resumes others.
+   Ops also does dispatcher-2 and dispatcher-3, when they run, and optimizer; the Builder does its workers, Ops its runners, each worker its checkers, each spawner its probes, and the owner his own; Ops sends `$LIST`'s path to each session that resumes others.
    A session that ended on its own since step 1, its roster row `ended` with a report saying why, stays ended.
    **Done when** every other named session on the list runs again under its name.
 4. Run step 1's loop again, into a second file.
