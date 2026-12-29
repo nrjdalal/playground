@@ -277,7 +277,7 @@ const forecastLevel = (
   return forecast > FORECAST_LEVELS.warn ? "amber" : "green"
 }
 
-// One account's row in a combined window's tooltip: its share as a 10-cell bar in its forecast's colour, its next reset, and its status, exhausted or its pace; none marks a 5-hour row for an account that has no 5-hour window.
+// One account's row in a combined window's tooltip: its share as a 10-cell bar in its forecast's colour, its next reset, and its status, exhausted or its pace.
 export type UsageRow = {
   account: string
   cells: number
@@ -285,7 +285,6 @@ export type UsageRow = {
   exhausted: boolean
   level: Health
   name: string
-  none?: true
   reset: string
   stale: boolean
   status: string
@@ -571,6 +570,15 @@ function clusterReadings(machines: Machine[], pressure: Pressure | null, now: Da
   return readings
 }
 
+// Pure: whether no account the usage readings cover has a 5-hour window, so nothing shows one, as distinct from a window not read yet.
+export const noFiveHour = ({
+  accounts,
+  usage,
+}: Pick<SystemReport, "accounts" | "usage">): boolean =>
+  accounts.length < 2
+    ? usage?.fiveHourNone === true
+    : accounts.every((a) => a.usage.fiveHourNone === true)
+
 // Pure: the week and the 5-hour window from usage.json alone, as the readings read with one account or none.
 const singleUsage = (usage: Usage | null, now: number): Reading[] => {
   const readings: Reading[] = []
@@ -631,18 +639,6 @@ const singleUsage = (usage: Usage | null, now: number): Reading[] => {
         fiveHour.seenAt,
       ),
     )
-  } else if (usage?.fiveHourNone) {
-    const state = `no 5-hour window on this account${readWords}`
-    readings.push({
-      key: "fiveHour",
-      level: "green",
-      measure: "none",
-      name: NAME_OF.fiveHour,
-      reasons: [],
-      state,
-      title: `${NAME_OF.fiveHour} none, ${state}`,
-      value: "none",
-    })
   } else if (fiveHour) {
     const used = Math.round(fiveHour.usedPercent)
     const phrase = `5-hour window ${used}% used`
@@ -754,12 +750,13 @@ const perHour = (n: number) => `${n.toFixed(1)}%/h`
 const poolOf = (report: Pick<SystemReport, "usage">): Map<string, Rotation["pool"][number]> =>
   new Map((report.usage?.rotation?.pool ?? []).map((e) => [e.account.toLowerCase(), e]))
 
-// Pure: every account's row for one window, soonest next week reset first in both windows, named by its address's local part, the account the factory is on marked; exhausted once the window reads 100%, or, for an account whose plan ends, from 2 hours before its end, as login-flip.py drops it; else its pace to the window's reset, the week's to its plan's end when that is sooner, the current account's week adding its burn now.
+// Pure: every account's row for one window, an account with no 5-hour window left out of that one's, soonest next week reset first in both windows, named by its address's local part, the account the factory is on marked; exhausted once the window reads 100%, or, for an account whose plan ends, from 2 hours before its end, as login-flip.py drops it; else its pace to the window's reset, the week's to its plan's end when that is sooner, the current account's week adding its burn now.
 export function usageRows(key: "fiveHour" | "week", report: UsageReport, now: number): UsageRow[] {
   const current = report.account?.email.toLowerCase()
   const pool = poolOf(report)
   const burn = current && key === "week" ? burnOf(report.history ?? [], current) : null
   return report.accounts
+    .filter(({ usage }) => key === "week" || !usage.fiveHourNone)
     .map(({ account, usage }) => {
       const week = windowNow("week", usage.sevenDay, now)
       const own = key === "week" ? week : windowNow("fiveHour", usage.fiveHour, now)
@@ -791,7 +788,6 @@ export function usageRows(key: "fiveHour" | "week", report: UsageReport, now: nu
               ? (levelOf(key, own.used, `${account} ${own.used}%`).hit?.level ?? "green")
               : forecastLevel(own.used, until, length, own.resetsAt, now),
         name: account.split("@")[0]!,
-        ...(key === "fiveHour" && usage.fiveHourNone && { none: true as const }),
         reset: own.resetsAt === null ? "-" : slotLabel(own.resetsAt),
         stale: usage.stale,
         status,
@@ -835,7 +831,7 @@ const BLOCK_NAME = { fiveHour: "5-hour", week: "Week" } as const
 
 const rowWords = (r: UsageRow) =>
   [
-    `${r.name}${r.current ? " (current)" : ""} ${r.none ? "none" : r.used === null ? "not read" : `${r.used}%`}`,
+    `${r.name}${r.current ? " (current)" : ""} ${r.used === null ? "not read" : `${r.used}%`}`,
     r.reset !== "-" && `resets ${r.reset}`,
     r.status,
     r.stale && "stale",
@@ -843,22 +839,18 @@ const rowWords = (r: UsageRow) =>
     .filter(Boolean)
     .join(", ")
 
-// Pure: one window combined across every account: its figure and colour the fresh accounts' mean share, judged against READING_LEVELS, a stale account and one with no such window left out of both and dimmed in the hover; with none fresh, the last shares' mean, gray, judging nothing, "none" when no fresh account has the window, and - when no account reads it. Its hover is one row an account (usageRows) under how much room the pool has left, the week's adding when each plan ends or renews.
+// Pure: one window combined across every account: its figure and colour the fresh accounts' mean share, judged against READING_LEVELS, a stale account left out of both and dimmed in the hover; with none fresh, the last shares' mean, gray, judging nothing, and - when no account reads it. Its hover is one row an account (usageRows) under how much room the pool has left, the week's adding when each plan ends or renews.
 const joinedUsage = (key: "fiveHour" | "week", report: UsageReport, now: number): Reading => {
   const name = NAME_OF[key]
   const rows = usageRows(key, report, now)
   const fresh = rows.flatMap((r) => (r.stale || r.used === null ? [] : [r.used]))
   const read = rows.flatMap((r) => (r.used === null ? [] : [r.used]))
   const judged = fresh.length ? judgedMean(key, name, fresh) : null
-  const current = rows.filter((r) => !r.stale)
-  const none = !judged && current.length > 0 && current.every((r) => r.none)
   const state =
     judged?.state ??
-    (none
-      ? "no fresh account has one"
-      : report.accounts.every((a) => a.usage.stale)
-        ? "every account stale"
-        : "no fresh account reads it")
+    (report.accounts.every((a) => a.usage.stale)
+      ? "every account stale"
+      : "no fresh account reads it")
   const measure = `${BLOCK_NAME[key]} · room left ${roomLeft(rows)}`
   const renews = key === "week" ? renewRows(rows, report, now) : undefined
   return {
@@ -869,7 +861,7 @@ const joinedUsage = (key: "fiveHour" | "week", report: UsageReport, now: number)
     reasons: judged?.hit ? [judged.hit.reason] : [],
     ...(renews && { renews }),
     rows,
-    ...(judged || none ? {} : { stale: true as const }),
+    ...(judged ? {} : { stale: true as const }),
     state,
     title: [
       `${name} ${state}`,
@@ -879,14 +871,15 @@ const joinedUsage = (key: "fiveHour" | "week", report: UsageReport, now: number)
         ? [`Renews: ${renews.map((r) => `${r.name} ${r.words}`).join(", ")}`]
         : []),
     ].join("; "),
-    value: none ? "none" : read.length ? String(meanOf(fresh.length ? fresh : read)) : "-",
+    value: read.length ? String(meanOf(fresh.length ? fresh : read)) : "-",
   }
 }
 
-// Pure: the week and the 5-hour window, combined across every account's usage file when there are two or more, else today's readings from usage.json.
+// Pure: the week and the 5-hour window, combined across every account's usage file when there are two or more, else today's readings from usage.json; no 5-hour one when no account has that window.
 export function combinedUsage(report: UsageReport, now: number): Reading[] {
   if (report.accounts.length < 2) return singleUsage(report.usage, now)
-  return [joinedUsage("week", report, now), joinedUsage("fiveHour", report, now)]
+  const week = joinedUsage("week", report, now)
+  return noFiveHour(report) ? [week] : [week, joinedUsage("fiveHour", report, now)]
 }
 
 // Pure: the GLM plan's week and 5-hour window as the Claude windows read, each its credits' share judged by the same levels and pace, its name and words saying GLM; a file the job stopped writing shows each window's last share stale, gray, judging nothing.
