@@ -63,7 +63,9 @@ describe("the hosted dashboard writes only what a paired key signs", () => {
     expect(source).toContain(
       "{!config.hosted && (\n                    <>\n                      <input {...attachments.pickerProps} />",
     )
-    expect(source).toContain("{!config.hosted && <SettingPicker label={label} worker={worker} />}")
+    expect(source).toMatch(
+      /\{!config\.hosted && hasSettings\(worker\) && \(\s*<SettingPicker label=\{label\} worker=\{worker\} \/>\s*\)\}/,
+    )
     expect(READ_ONLY_LINE).toBe("Read-only on Yard: send from your computer")
   })
 
@@ -134,7 +136,7 @@ describe("the hosted dashboard writes only what a paired key signs", () => {
       ["preview-pane.tsx", "{!config.hosted && ("],
       ["preview-pane.tsx", "{config.hosted ? (\n                <ReadOnlyLine />"],
       ["worker-stream.tsx", "onAnswer={config.hosted ? null : item.need.onAnswer}"],
-      ["worker-stream.tsx", "{failed && !config.hosted ? ("],
+      ["worker-stream.tsx", "{failed && !config.hosted && !noBox ? ("],
     ]
     for (const [file, line] of writes) expect(await read(file)).toContain(line)
   })

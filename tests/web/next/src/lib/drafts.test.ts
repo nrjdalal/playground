@@ -9,6 +9,7 @@ import {
   DRAFTS_KEY,
   draftSaver,
   keptAttachments,
+  keptLine,
   parseDrafts,
   posterEdit,
   putDraft,
@@ -30,6 +31,23 @@ const ref = (id: string, kind: OutboxAttachment["kind"]): OutboxAttachment => ({
   name: `${kind}.file`,
   previewUrl: kind === "image" ? attachmentUrl(id) : null,
   size: 10,
+})
+
+describe("keptLine", () => {
+  const files = [ref(PNG, "image"), ref(PDF, "pdf")]
+
+  test("says what a session with no box still keeps: words, files, both or neither", () => {
+    expect(keptLine({ attachments: [], text: "half a thought" })).toBe("Your words are kept:")
+    expect(keptLine({ attachments: files.slice(0, 1), text: "look" })).toBe(
+      "Your words and your file are kept:",
+    )
+    expect(keptLine({ attachments: files, text: "look" })).toBe(
+      "Your words and your 2 files are kept:",
+    )
+    expect(keptLine({ attachments: files.slice(0, 1), text: " " })).toBe("Your file is kept.")
+    expect(keptLine({ attachments: files, text: "" })).toBe("Your 2 files are kept.")
+    expect(keptLine(null)).toBe("")
+  })
 })
 
 describe("parseDrafts", () => {

@@ -4,7 +4,7 @@ import { site } from "../../../../../packages/config/src/site"
 import {
   agentLabel,
   chatLabel,
-  hasChat,
+  hasSettings,
   homeTitle,
   labelOf,
   type LabelFacts,
@@ -235,12 +235,13 @@ describe("agentLabel", () => {
     expect(labelOf(facts("errands", { kind: "assistant" }), () => undefined)).toBe("Assistant")
   })
 
-  test("a chat opens on a dispatcher, the hosted session and the assistant, and on no other session", () => {
-    expect(hasChat({ role: "dispatcher" })).toBe(true)
-    expect(hasChat({ hosted: true, role: "other" })).toBe(true)
-    expect(hasChat({ assistant: true, role: "manager" })).toBe(true)
-    expect(hasChat({ role: "manager" })).toBe(false)
-    expect(hasChat({ role: "worker" })).toBe(false)
+  // #4686: the message box shows on every live session's view, while the menu stays where it was
+  test("the model and effort menu shows for a dispatcher, the hosted session and the assistant, and for no other session", () => {
+    expect(hasSettings({ role: "dispatcher" })).toBe(true)
+    expect(hasSettings({ hosted: true, role: "other" })).toBe(true)
+    expect(hasSettings({ assistant: true, role: "manager" })).toBe(true)
+    expect(hasSettings({ role: "manager" })).toBe(false)
+    expect(hasSettings({ role: "worker" })).toBe(false)
   })
 
   // The Assistant ran as r4qmq4-worker, and its chat heading, composer and Inbox sender read its id where its sidebar row read Assistant (#818).

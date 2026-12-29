@@ -15,6 +15,7 @@ import {
   fetchAsked,
   groupState,
   heldCount,
+  heldRow,
   historyOf,
   isProbe,
   keepSettled,
@@ -27,24 +28,30 @@ import {
   dispatchersOf,
   nestCheckers,
   nestState,
+  NONE_SHOWN,
+  noBoxWhy,
   oneLine,
+  openHistory,
   OTHER_IDLE_MS,
   otherRows,
-  pickWorker,
+  pickView,
   reconnectDelay,
   remarkLineBreaks,
   rowTitle,
   sessionGroups,
   settleLights,
+  shownAfter,
   shownEta,
   sinName,
   TASK_LABELS,
   toolLabel,
+  viewAfter,
   withOlder,
   withSteps,
   type Misses,
 } from "../../../../../web/next/src/lib/dashboard"
 import { modelName } from "../../../../../web/next/src/lib/model-label"
+import { lostPrompt } from "../../../../../web/next/src/lib/needs-you"
 import { inFixture, onLiveDashboard } from "../../../../dashboard-fixture"
 import { OLD } from "../../../../session-names"
 
@@ -1134,33 +1141,278 @@ describe("dispatchersOf", () => {
   test("the primary is the first name's, also while the second leads the board or is the only one live", () => {
     expect(dispatcherOf([glm, opus] as Workers, OLD.dispatcher)?.sessionId).toBe("s-opus")
     expect(dispatcherOf([glm] as Workers, OLD.dispatcher)).toBeNull()
-    expect(pickWorker(null, [glm, opus] as Workers, OLD.dispatcher)).toBe("s-opus")
-    expect(pickWorker(null, [glm] as Workers, OLD.dispatcher)).toBeNull()
-    expect(pickWorker("s-glm", [glm, opus] as Workers, OLD.dispatcher)).toBe("s-glm")
   })
 })
 
-describe("pickWorker", () => {
-  const live = [{ sessionId: "s-1" }, { sessionId: "s-2" }] as Parameters<typeof pickWorker>[1]
+describe("viewAfter", () => {
+  const ops = {
+    feed: [{ id: "f-1" }],
+    light: "working",
+    name: "ops",
+    role: "manager",
+    sessionId: "s-ops",
+    tasks: [{ id: "t-1" }],
+  } as unknown as Worker
+  const alpha = {
+    light: "idle",
+    name: "dispatcher",
+    role: "dispatcher",
+    sessionId: "s-d",
+  } as Worker
+  const board = (workers: Worker[] | null, partial = false) => [workers, partial] as const
+  const seen = viewAfter(null, "s-ops", ...board([alpha, ops]))
 
-  test("the session ?worker= names while it is live", () => {
-    expect(pickWorker("s-2", live)).toBe("s-2")
+  test("a live session's view is its row, the same object while nothing moves", () => {
+    expect(seen).toEqual({ ended: false, worker: ops })
+    expect(viewAfter(seen, "s-ops", ...board([alpha, ops]))).toBe(seen)
+    const moved = { ...ops, light: "idle" } as Worker
+    expect(viewAfter(seen, "s-ops", ...board([alpha, moved]))?.worker).toBe(moved)
   })
 
-  test("the dispatcher, by its role, when nothing is asked for or the session has ended", () => {
-    const withDispatcher = [
-      { role: "manager", sessionId: "s-1" },
-      { role: "dispatcher", sessionId: "s-d" },
-    ] as Parameters<typeof pickWorker>[1]
-    expect(pickWorker(null, withDispatcher)).toBe("s-d")
-    expect(pickWorker("s-9", withDispatcher)).toBe("s-d")
-    expect(pickWorker("s-1", withDispatcher)).toBe("s-1")
+  test("a session that ends keeps its view, says it ended, and leaves no prompt, task or light of a live one", () => {
+    const limits = { loginExpired: true, usageLimit: { at: "soon" } } as unknown as Partial<Worker>
+    const limited = viewAfter(null, "s-ops", ...board([{ ...ops, ...limits }]))
+    const ended = viewAfter(limited, "s-ops", ...board([alpha]))
+    expect(ended).toStrictEqual({
+      ended: true,
+      worker: {
+        ...ops,
+        feed: [],
+        lifecycle: "unknown",
+        light: "unknown",
+        loginExpired: undefined,
+        tasks: [],
+        usageLimit: undefined,
+      } as Worker,
+    })
+    expect(viewAfter(ended, "s-ops", ...board([alpha]))).toBe(ended)
   })
 
-  test("none when no dispatcher is live, or the list has not come", () => {
-    expect(pickWorker(null, live)).toBeNull()
-    expect(pickWorker("s-9", live)).toBeNull()
-    expect(pickWorker("s-1", null)).toBeNull()
+  test("one that ends at a prompt shows no Stuck alert, which its live row at a lost prompt does", () => {
+    const asking = { ...ops, lifecycle: "needsInput" } as Worker
+    const at = viewAfter(null, "s-ops", ...board([asking]))
+    expect(lostPrompt({ ...asking, feed: [] })).not.toBeNull()
+    expect(lostPrompt(viewAfter(at, "s-ops", ...board([alpha]))!.worker)).toBeNull()
+  })
+
+  test("a read cut short never ends a view: it holds what it showed until a whole read misses the session", () => {
+    expect(viewAfter(seen, "s-ops", ...board([alpha], true))).toBe(seen)
+    // the dispatcher hangs and is missing too
+    expect(viewAfter(seen, "s-ops", ...board([], true))).toBe(seen)
+    const ended = viewAfter(seen, "s-ops", ...board([]))
+    expect(ended?.ended).toBe(true)
+    // one that had ended stays so through a later cut-short read
+    expect(viewAfter(ended, "s-ops", ...board([], true))).toBe(ended)
+  })
+
+  test("a session that returns gets its live view back", () => {
+    const ended = viewAfter(seen, "s-ops", ...board([alpha]))
+    expect(viewAfter(ended, "s-ops", ...board([alpha, ops]))).toEqual({ ended: false, worker: ops })
+  })
+
+  test("a session this page never saw live has no view, nor does one while no board has come", () => {
+    expect(viewAfter(null, "s-old", ...board([alpha]))).toBeNull()
+    expect(viewAfter(null, "s-old", ...board([alpha], true))).toBeNull()
+    expect(viewAfter(null, "s-ops", ...board(null))).toBeNull()
+    expect(viewAfter(seen, "s-old", ...board([alpha, ops]))).toBeNull()
+  })
+})
+
+// Each step is what the page reads at one moment: the link's session and the board.
+describe("shownAfter", () => {
+  const row = (name: string, role: Worker["role"] = "worker") =>
+    ({
+      feed: [],
+      light: "idle",
+      name,
+      role,
+      sessionId: `s-${name}`,
+      tasks: [],
+    }) as unknown as Worker
+  const [alpha, a, b] = [row("dispatcher", "dispatcher"), row("a"), row("b")]
+  type Step = [requested: string | null, workers: Worker[] | null, partial?: boolean]
+  const after = (...steps: Step[]) =>
+    steps.reduce(
+      (shown, [requested, workers, partial = false]) =>
+        shownAfter(shown, { dispatcher: "dispatcher", partial, requested, workers }),
+      NONE_SHOWN,
+    )
+  const viewOf = (steps: Step[]) => {
+    const shown = after(...steps)
+    const view = pickView(shown.views.get("s-a") ?? null, shown.primary, "dispatcher")
+    return [view.worker?.name, view.ended]
+  }
+  const all = [alpha, a, b]
+
+  test("Back to a session that ended shows it, whatever opened in between and whenever it ended", () => {
+    expect(
+      viewOf([
+        ["s-a", all],
+        [null, all],
+        [null, [alpha, b]],
+        ["s-a", [alpha, b]],
+      ]),
+    ).toEqual(["a", true])
+    expect(
+      viewOf([
+        ["s-a", all],
+        ["s-a", [alpha, b]],
+        ["s-b", [alpha, b]],
+        ["s-a", [alpha, b]],
+      ]),
+    ).toEqual(["a", true])
+    expect(
+      viewOf([
+        ["s-a", all],
+        ["s-b", all],
+        ["s-b", [alpha, b]],
+        ["s-a", [alpha, b]],
+      ]),
+    ).toEqual(["a", true])
+  })
+
+  test("Back during a read cut short holds the live view, and the next whole read decides", () => {
+    const back: Step[] = [
+      ["s-a", all],
+      ["s-b", all],
+      ["s-a", [alpha, b], true],
+    ]
+    expect(viewOf(back)).toEqual(["a", false])
+    expect(viewOf([...back, ["s-a", all]])).toEqual(["a", false])
+    expect(viewOf([...back, ["s-a", [alpha, b]]])).toEqual(["a", true])
+  })
+
+  test("a session this page never showed goes home, though its board held it", () => {
+    expect(
+      viewOf([
+        ["s-b", all],
+        ["s-a", [alpha, b]],
+      ]),
+    ).toEqual(["dispatcher", false])
+  })
+
+  test("the primary stays through a read cut short that misses it, and goes on a whole one", () => {
+    expect(after([null, all], [null, [a], true]).primary).toBe(alpha)
+    expect(after([null, all], [null, [a], true], [null, [a]]).primary).toBeNull()
+  })
+
+  test("the same object while nothing moves, so the page renders once a change", () => {
+    const shown = after(["s-a", all])
+    expect(
+      shownAfter(shown, {
+        dispatcher: "dispatcher",
+        partial: false,
+        requested: "s-a",
+        workers: all,
+      }),
+    ).toBe(shown)
+    expect(
+      shownAfter(shown, {
+        dispatcher: "dispatcher",
+        partial: false,
+        requested: null,
+        workers: all,
+      }),
+    ).toBe(shown)
+  })
+})
+
+describe("openHistory", () => {
+  const at = (id: string) => entry(id, "2026-10-06T12:00:00.000Z")
+  const kept = withSteps(historyOf("s-a"), [at("1"), at("2")])
+  const other = withSteps(historyOf("s-b"), [at("9")])
+
+  test("a live session's steps start afresh and its transcript is asked for, its own view's kept", () => {
+    expect(openHistory(other, kept, "s-a", true)).toEqual(fetchAsked(historyOf("s-a")))
+    expect(openHistory(kept, undefined, "s-a", true)).toEqual(fetchAsked(kept))
+  })
+
+  test("one that ended has the steps kept of it, whatever showed since: another session, the home or a read that failed", () => {
+    expect(openHistory(other, kept, "s-a", false).list).toEqual(kept.list)
+    // the home shows no session, so the view's own steps are the older ones
+    const before = withSteps(historyOf("s-a"), [at("1")])
+    expect(openHistory(before, kept, "s-a", false).list).toEqual(kept.list)
+    expect(openHistory(fetchAsked(historyOf("s-a")), kept, "s-a", false).list).toEqual(kept.list)
+    expect(openHistory(other, undefined, "s-a", false)).toEqual(historyOf("s-a"))
+  })
+
+  test("a page of older steps left half loaded can be asked for again", () => {
+    expect(openHistory(other, { ...kept, older: "loading" }, "s-a", false).older).toBe("idle")
+    expect(openHistory(other, { ...kept, older: "done" }, "s-a", false).older).toBe("done")
+  })
+})
+
+describe("pickView", () => {
+  const alpha = { name: "dispatcher", role: "dispatcher", sessionId: "s-d" } as Worker
+  const next = { ...alpha, sessionId: "s-d2" }
+  const ops = { name: "ops", role: "manager", sessionId: "s-ops" } as Worker
+
+  test("the session the URL names, ended or not, never the dispatcher in its place", () => {
+    expect(pickView({ ended: false, worker: ops }, alpha, "dispatcher").worker).toBe(ops)
+    expect(pickView({ ended: true, worker: ops }, alpha, "dispatcher")).toEqual({
+      ended: true,
+      worker: ops,
+    })
+    expect(pickView({ ended: true, worker: ops }, null, "dispatcher").worker).toBe(ops)
+  })
+
+  test("the dashboard's home for no session, and for the primary dispatcher that ended", () => {
+    expect(pickView(null, alpha, "dispatcher")).toEqual({ ended: false, worker: alpha })
+    expect(pickView(null, null, "dispatcher")).toEqual({ ended: false, worker: null })
+    expect(pickView({ ended: true, worker: alpha }, null, "dispatcher").worker).toBeNull()
+    expect(pickView({ ended: true, worker: alpha }, next, "dispatcher").worker).toBe(next)
+  })
+})
+
+describe("heldRow", () => {
+  const alpha = { name: "dispatcher", role: "dispatcher", sessionId: "s-d" } as Worker
+
+  test("the dispatcher's chat stays through a read cut short that misses it, and goes on a whole one", () => {
+    expect(heldRow(null, alpha, false)).toBe(alpha)
+    expect(heldRow(alpha, null, true)).toBe(alpha)
+    expect(heldRow(alpha, null, false)).toBeNull()
+    expect(heldRow(null, null, true)).toBeNull()
+  })
+})
+
+describe("noBoxWhy", () => {
+  const at = (over: object = {}) =>
+    ({ name: "k3m9px-worker", role: "worker", sessionId: "s-1", ...over }) as Worker
+
+  test("every live session on this machine has its message box, whatever its role", () => {
+    for (const role of [
+      "dispatcher",
+      "manager",
+      "other",
+      "reviewer",
+      "runner",
+      "tester",
+      "worker",
+    ]) {
+      const worker = at({ role })
+      expect(noBoxWhy(worker, [worker], false)).toBeNull()
+    }
+    const hosted = at({ hosted: true, role: "other" })
+    expect(noBoxWhy(hosted, [hosted], false)).toBeNull()
+  })
+
+  test("one that ended and one on another machine say so in the box's place", () => {
+    expect(noBoxWhy(at(), [], true)).toBe("This session ended, so it takes no message.")
+    const remote = at({ remote: true })
+    expect(noBoxWhy(remote, [remote], false)).toBe(
+      "This session runs on another machine, so it takes no message from here.",
+    )
+  })
+
+  // deliver() finds a session by its name: of two by a dispatcher's name the one holding the role takes the message, and of two by any other name neither does
+  test("a second live session of the same name says so, so its words never reach the other one", () => {
+    const why = "Another live session has this name, so a message could reach the wrong one."
+    const twins = [at(), at({ sessionId: "s-2" })]
+    expect(noBoxWhy(twins[0]!, twins, false)).toBe(why)
+    const holder = at({ name: "dispatcher", role: "dispatcher" })
+    const demoted = at({ name: "dispatcher", role: "other", sessionId: "s-2" })
+    expect(noBoxWhy(holder, [holder, demoted], false)).toBeNull()
+    expect(noBoxWhy(demoted, [holder, demoted], false)).toBe(why)
   })
 })
 
