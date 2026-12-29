@@ -540,7 +540,7 @@ export const switchAccount = async (ops: string): Promise<string> => {
   return read.refusal === undefined ? accountSettings.get(read.settings, "usage.switchAccount") : ""
 }
 
-// While usage.json reads that account: its week at 98% told to ops, and at 100% ops-unstick's move file written for 4 hours with its text sent to both dispatchers and both leads, each once a week, marked in usage/switch-watch.json once sent (told100 once all are); with no second dispatcher seated, which the move file hands the factory to, no move file is written and the first and both leads are told that ops-session-resume moves each session (its account move), so a failed send goes again on the next tick.
+// While usage.json reads that account: its week at 98% told to ops, and at 100% ops-unstick's move file written for 4 hours with its text sent to the first and second dispatchers and both leads, each once a week, marked in usage/switch-watch.json once sent (told100 once all are); with no second dispatcher seated, which the move file hands the factory to, no move file is written and the first and both leads are told that ops-session-resume moves each session (its account move), so a failed send goes again on the next tick.
 const switchWatch = async (ctx: Context) => {
   const usage = (await readJson(join(ctx.ops, "..", "usage.json")).catch(() => null)) as {
     account?: string

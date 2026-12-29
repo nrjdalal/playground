@@ -1020,16 +1020,18 @@ describe("dispatchersOf", () => {
   // #i520: "Each row keeps its slot while its session is down, reading Not running"
   test("the primary keeps its slot while its session is down, with no session in it", () => {
     expect(dispatchersOf([glm] as Workers, [OLD.dispatcher, `${OLD.dispatcher}-2`])).toEqual([
-      { name: OLD.dispatcher, worker: null },
-      { name: `${OLD.dispatcher}-2`, worker: glm as never },
+      { name: OLD.dispatcher, slot: 1, worker: null },
+      { name: `${OLD.dispatcher}-2`, slot: 2, worker: glm as never },
     ])
-    expect(dispatchersOf(null, [OLD.dispatcher])).toEqual([{ name: OLD.dispatcher, worker: null }])
+    expect(dispatchersOf(null, [OLD.dispatcher])).toEqual([
+      { name: OLD.dispatcher, slot: 1, worker: null },
+    ])
   })
 
   // Not every machine runs a second dispatcher, so its slot follows what is live.
   test("no second dispatcher live or in the roster: no second slot", () => {
     expect(dispatchersOf([opus, kid] as Workers, [OLD.dispatcher, `${OLD.dispatcher}-2`])).toEqual([
-      { name: OLD.dispatcher, worker: opus as never },
+      { name: OLD.dispatcher, slot: 1, worker: opus as never },
     ])
     expect(
       dispatchersOf(
@@ -1050,8 +1052,8 @@ describe("dispatchersOf", () => {
           [{ name: `${OLD.dispatcher}-2`, status }],
         ),
       ).toEqual([
-        { name: OLD.dispatcher, worker: opus as never },
-        { name: `${OLD.dispatcher}-2`, worker: null },
+        { name: OLD.dispatcher, slot: 1, worker: opus as never },
+        { name: `${OLD.dispatcher}-2`, slot: 2, worker: null },
       ])
     },
   )
@@ -1066,7 +1068,7 @@ describe("dispatchersOf", () => {
           [OLD.dispatcher, `${OLD.dispatcher}-2`],
           [{ name: `${OLD.dispatcher}-2`, status }],
         ),
-      ).toEqual([{ name: OLD.dispatcher, worker: opus as never }])
+      ).toEqual([{ name: OLD.dispatcher, slot: 1, worker: opus as never }])
     },
   )
 
@@ -1086,6 +1088,42 @@ describe("dispatchersOf", () => {
         (s) => s.worker,
       ),
     ).toEqual([opus as never, glm as never])
+  })
+
+  test("a third dispatcher sits after the second, by the second's own rule, and keeps its slot with no second", () => {
+    const names = [OLD.dispatcher, `${OLD.dispatcher}-2`, `${OLD.dispatcher}-3`]
+    const third = { name: names[2]!, role: "dispatcher", sessionId: "s-third" }
+    const slots = (live: unknown[], rostered: { name: string; status: string | null }[] = []) =>
+      dispatchersOf(live as Workers, names, rostered).map(({ slot, worker }) => [
+        slot,
+        worker?.sessionId ?? null,
+      ])
+    expect(slots([third, glm, opus])).toEqual([
+      [1, "s-opus"],
+      [2, "s-glm"],
+      [3, "s-third"],
+    ])
+    expect(slots([third, opus])).toEqual([
+      [1, "s-opus"],
+      [3, "s-third"],
+    ])
+    expect(slots([opus], [{ name: names[2]!, status: "parked" }])).toEqual([
+      [1, "s-opus"],
+      [3, null],
+    ])
+    expect(slots([opus], [{ name: names[2]!, status: "ended" }])).toEqual([[1, "s-opus"]])
+  })
+
+  // before a board names the dispatchers, a stored sidebar knows its own live ones alone
+  test("a third dispatcher reads its slot by its name while the list names no second, a probe's by its place", () => {
+    const third = { name: "dispatcher-3", role: "dispatcher", sessionId: "s-third" }
+    expect(
+      dispatchersOf([third] as Workers, ["dispatcher", "dispatcher-3"]).map((s) => s.slot),
+    ).toEqual([1, 3])
+    const probe = { name: "probe-x-3", role: "dispatcher", sessionId: "s-probe" }
+    expect(
+      dispatchersOf([probe] as Workers, ["probe-x", "probe-x-2", "probe-x-3"]).map((s) => s.slot),
+    ).toEqual([1, 3])
   })
 
   test("a session of a dispatcher's name that does not hold the role takes no slot", () => {

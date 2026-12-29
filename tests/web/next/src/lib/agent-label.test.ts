@@ -217,6 +217,10 @@ describe("agentLabel", () => {
     expect(chatLabel({ ...opus, name: "dashboard" }, "dashboard")).toBe("Opus 5.5 High")
     expect(chatLabel({ ...glm, name: "dashboard-2" }, "dashboard")).toBe("GLM 5.3 Flash High")
     expect(chatLabel({ ...glm, model: null, name: "dashboard-2" }, "dashboard")).toBe("Bravo")
+    expect(chatLabel({ ...opus, name: "dispatcher-3" }, "dispatcher")).toBe("Charlie")
+    setDispatcherOrder(["dashboard", "dashboard-2", "dashboard-3"])
+    expect(chatLabel({ ...opus, model: null, name: "dashboard-3" }, "dashboard")).toBe("Charlie")
+    setDispatcherOrder([])
     expect(chatLabel({ ...opus, model: null, name: "dashboard" }, "dashboard")).toBe("Alpha")
     for (const label of [chatLabel(opus, "dispatcher"), chatLabel(glm, "dispatcher")])
       expect(label.toLowerCase()).not.toContain("dispatcher")
@@ -283,6 +287,9 @@ describe("agentLabel", () => {
     setDispatcherOrder(["m4n7vw-dispatcher", "q8r2tx-dispatcher"])
     expect(agentLabel("q8r2tx-dispatcher")).toBe("Bravo")
     expect(agentLabel("m4n7vw-dispatcher")).toBe("Alpha")
+    // a second that repeats the first's name leaves the third in the second's place, and it still reads by its name
+    setDispatcherOrder(["dispatcher", "dispatcher-3"])
+    expect(agentLabel("dispatcher-3")).toBe("Charlie")
     setDispatcherOrder([])
   })
 

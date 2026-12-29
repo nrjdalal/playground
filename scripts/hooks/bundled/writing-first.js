@@ -107,11 +107,13 @@ var setSessionNames = (next) => {
   held[NAMES] = next;
 };
 var getSessionNames = () => held[NAMES] ?? DEFAULT_SESSION_NAMES;
+var DISPATCHER_SLOT_LABELS = ["Alpha", "Bravo", "Charlie"];
+var dispatcherNameOf = (first, slot) => slot === 1 ? first : `${first}-${slot}`;
 var namedKinds = () => {
   const { aliases, names } = getSessionNames();
   return new Map([
     ...Object.entries(names).map(([kind, name]) => [name, kind]),
-    [`${names.dispatcher}-2`, "dispatcher"],
+    ...DISPATCHER_SLOT_LABELS.map((_, i) => [dispatcherNameOf(names.dispatcher, i + 1), "dispatcher"]),
     ...Object.entries(aliases),
     ["optimizer", "optimizer"]
   ]);

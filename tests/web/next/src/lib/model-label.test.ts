@@ -37,20 +37,19 @@ describe("modelName", () => {
 // #i520: "two dispatcher rows, each named by the model it runs ... 'Opus 5.5 High' and 'GLM 5.3 Flash High'"
 describe("dispatcherLabel", () => {
   test("its newest reply's model and effort, each word capitalised", () => {
-    expect(dispatcherLabel({ effort: "high", model: "claude-opus-5-5" }, true)).toBe(
-      "Opus 5.5 High",
-    )
-    expect(dispatcherLabel({ effort: "high", model: "glm-5.3-flash" }, false)).toBe(
+    expect(dispatcherLabel({ effort: "high", model: "claude-opus-5-5" }, 1)).toBe("Opus 5.5 High")
+    expect(dispatcherLabel({ effort: "high", model: "glm-5.3-flash" }, 2)).toBe(
       "GLM 5.3 Flash High",
     )
-    expect(dispatcherLabel({ effort: null, model: "claude-opus-5-5" }, true)).toBe("Opus 5.5")
+    expect(dispatcherLabel({ effort: null, model: "claude-opus-5-5" }, 1)).toBe("Opus 5.5")
   })
 
   // The dispatcher slots show model names, never a worker's name.
   test("with no reply read yet, or its session down, its role in the slot alone, never a session's name", () => {
-    expect(dispatcherLabel(null, true)).toBe("Alpha")
-    expect(dispatcherLabel(null, false)).toBe("Bravo")
-    expect(dispatcherLabel({ effort: "high", model: null }, false)).toBe("Bravo")
+    expect(dispatcherLabel(null, 1)).toBe("Alpha")
+    expect(dispatcherLabel(null, 2)).toBe("Bravo")
+    expect(dispatcherLabel(null, 3)).toBe("Charlie")
+    expect(dispatcherLabel({ effort: "high", model: null }, 2)).toBe("Bravo")
   })
 })
 
