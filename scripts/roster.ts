@@ -5,6 +5,7 @@ import { open, readFile, rename, rm, stat } from "node:fs/promises"
 import { join } from "node:path"
 
 import {
+  DISPATCHER_SLOT_LABELS,
   dispatcherOf,
   isManagerKind,
   isRosterKind,
@@ -32,7 +33,7 @@ export const USAGE = `Usage:
   roster.ts backlog-done <index> <issue>            (marks the 0-based entry filed: "[#<issue>] <text>")
   roster.ts backfill                                (gives each entry with no kind the one its name's prefix gives)
   roster.ts who <kind>                              (prints the name holding a manager kind's seat; writes nothing)
-  roster.ts who dispatcher [1|2]                    (prints the dispatcher in slot 1, Alpha, by default, or 2, Bravo; writes nothing)
+  roster.ts who dispatcher [1|2|3]                  (prints the dispatcher in slot 1, Alpha, by default, 2, Bravo, or 3, Charlie; writes nothing)
   roster.ts who assistant                           (prints the live session the roster gives the assistant kind, else exits 1; writes nothing)
   roster.ts holders <pr>                            (prints each live row naming the PR in pr or prs, else exits 1, and exits 2 on a roster that does not read; writes nothing; a URL names one repo's PR, a bare number or #<n> that PR number on every repo)
 A checker's prs list holds every PR it serves, so auto-end keeps it while one is open and unscored: prs=<pr>,<pr> sets it, prs+=<pr> adds one, prs-=<pr> removes one, and a prs-= of the row's own pr clears pr too, so holders stops naming it and an assign has nothing to re-add; a PR not yet opened goes in as its issue's URL, and an extension item as <scope>/<kind>/<key>, which assign's item= sets as the row's item and adds to prs (pr= adds it to prs alone); a checker whose row holds a pr or item takes worker= and pr= (or item=) together on assign, pr= naming an open pull request, and a checker whose worker is unset or ended takes a new PR only through that assign with a live worker=.
@@ -713,12 +714,13 @@ async function main(argv: string[]): Promise<void> {
   if (!cmd || !known.includes(cmd) || (cmd !== "backfill" && !name)) throw new Refusal(USAGE, 2)
   if (cmd === "set" || cmd === "report" || cmd === "assign") checkName(cmd, name!)
   if (cmd === "who") {
-    // the dispatcher takes a slot number, 1 (Alpha, the default) or 2 (Bravo), never a label, since labels can be renamed
-    const slot = name === "dispatcher" && rest.length <= 1 ? (rest[0] ?? "1") : null
+    // the dispatcher takes a slot number, 1 (Alpha, the default), 2 (Bravo) or 3 (Charlie), never a label, since labels can be renamed
+    const slots = DISPATCHER_SLOT_LABELS.map((_, i) => String(i + 1))
+    const slot = name === "dispatcher" && rest.length <= 1 ? (rest[0] ?? "1") : ""
     const assistant = name === "assistant" && rest.length === 0
-    if (!(isManagerKind(name) && rest.length === 0) && !assistant && slot !== "1" && slot !== "2")
+    if (!(isManagerKind(name) && rest.length === 0) && !assistant && !slots.includes(slot))
       throw new Refusal(
-        `roster.ts: who takes one of ${[...MANAGER_KINDS, "dispatcher [1|2]", "assistant"].join(", ")}`,
+        `roster.ts: who takes one of ${[...MANAGER_KINDS, `dispatcher [${slots.join("|")}]`, "assistant"].join(", ")}`,
         2,
       )
     // A roster that does not read leaves today's name, so a spawn still has someone to report to.
@@ -730,9 +732,7 @@ async function main(argv: string[]): Promise<void> {
       console.log(held)
       return
     }
-    console.log(
-      isManagerKind(name) ? managerOf(agents, name) : dispatcherOf(agents, slot === "2" ? 2 : 1),
-    )
+    console.log(isManagerKind(name) ? managerOf(agents, name) : dispatcherOf(agents, Number(slot)))
     return
   }
   // The write takes the lock before its load, so two overlapping writes never read the same version.

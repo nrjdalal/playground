@@ -11,6 +11,7 @@ import {
   roleOfName,
   type RosterKind,
   setSessionNames,
+  slotOfName,
 } from "../../packages/config/src/kinds"
 import { dataDirOf } from "../../packages/env/src/data-dir"
 
@@ -132,6 +133,19 @@ export async function rosterRole(
 ): Promise<string> {
   const kind = await rosterKind(name, environment)
   return kind ? FACTORY_ROLE_OF_KIND[kind] : ""
+}
+
+// Whether a dispatcher's session holds the third place, by its name's -3 or its roster row's slot; false when neither can be read.
+export async function thirdDispatcher(env: Environment, sessionId: unknown): Promise<boolean> {
+  try {
+    const name = (await registryName(String(sessionId), env)) ?? ""
+    if (name.endsWith("-3")) await loadNames(env)
+    if (slotOfName(name) === 3) return true
+    const roster = await Bun.file(join(dataDirOf(env), "roster.json")).json()
+    return Number(roster.agents.find((a: { name?: unknown }) => a?.name === name)?.slot) === 3
+  } catch {
+    return false
+  }
 }
 
 // The names of the roster's live rows (`live` in scripts/roster-statuses.json, read here rather than imported, so role.ts loads from a bare checkout), or none when either cannot be read; an ended row's name (probe-dashboard) is an everyday word again.

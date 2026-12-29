@@ -16,7 +16,7 @@ set -euo pipefail
 #                      a column right of a herdr pane id (w1:p2), its spawner's own being $HERDR_PANE_ID
 #   spawn.sh column    <manager> <pane> <brief>        a manager's column names it once: a lead (sessions.names' builder, ops or planner, an <id>-builder, -ops or -planner, or a name the roster kinds) reports to the first dispatcher, and the first dispatcher (sessions.names' dispatcher or an <id>-dispatcher) is briefed by the session running spawn.sh
 #   spawn.sh probe     <name> <reports-to> <brief>     in herdr alone: its own workspace, this checkout, for a server with no pane to split beside
-#   spawn.sh manager   <dispatcher|second dispatcher|optimizer|builder|ops|planner|orchestrator> <brief>   its own workspace in the main checkout's .claude/worktrees/leads: the first dispatcher (sessions.names' dispatcher), which works with the owner and reports to no session; the second dispatcher (Inbox #i520), sessions.names' dispatcher with -2 or an <id>-dispatcher it records as slot=2, on --backend glm, --backend local or --account <a second account>; the optimizer (optimizer, an <id>-optimizer, or a session the roster gives the optimizer kind) and the builder, ops and planner (playground <manager> starts each), leads; these report to the first dispatcher; an orchestrator, a session whose roster row holds a manager kind of kinds.ts (ROSTER_ROLE_OF_KIND) and reportsTo, set first with roster.ts set <name> kind=<kind> reportsTo=<session>, a lead reporting to that session
+#   spawn.sh manager   <dispatcher|second dispatcher|optimizer|builder|ops|planner|orchestrator> <brief>   its own workspace in the main checkout's .claude/worktrees/leads: the first dispatcher (sessions.names' dispatcher), which works with the owner and reports to no session; the second dispatcher (Inbox #i520), sessions.names' dispatcher with -2 or an <id>-dispatcher it records as slot=2, on --backend glm, --backend local or --account <a second account>; the third, sessions.names' dispatcher with -3 or a dispatcher whose roster row reads slot=3, on Claude alone, --account or not; the optimizer (optimizer, an <id>-optimizer, or a session the roster gives the optimizer kind) and the builder, ops and planner (playground <manager> starts each), leads; these report to the first dispatcher; an orchestrator, a session whose roster row holds a manager kind of kinds.ts (ROSTER_ROLE_OF_KIND) and reportsTo, set first with roster.ts set <name> kind=<kind> reportsTo=<session>, a lead reporting to that session
 #   spawn.sh resume    <name> <dir> [session-id]        reopens a closed session: in herdr in the pane herdr kept under its label while that pane holds no agent, else in a workspace of its own; with no session id, the one its resume record holds, else that of the one transcript naming it in <dir>'s project folder, refusing when neither gives one; a <dir> in the Desktop folder resumes in the same tree under the code root, its transcript copied there when it has a session id; with no code root it resumes in the Desktop folder itself
 #   spawn.sh restore                                    resumes every herdr session whose resume record (~/.playground/resume) names it on the server PLAYGROUND_HERDR_SESSION names (playground by default) and whose roster row is not done, ended, parked or paused, read again once its resume finds the session gone so a session closed mid-run stays down, each through `spawn.sh resume` and its gate with the --account its start was given (none for an account usage.accounts no longer lists while it lists a Claude row, so the resume picks a held login), the --model it started with (a reviewer or tester takes models.checker), for a reviewer or tester --pr with the PRs its roster row serves, else the --pr its record names, and an --effort other than high; a live one is skipped, each record it passes over and each resume that fails is named with its reason, and one restore runs at a time; the first dispatcher's record runs first, then every other manager's, then the rest, a resume a gate's falling reading or focus holds prints as waiting (restore_waits), and a restore whose only misses wait exits 0, since a later restore brings them back
 #   spawn.sh close     <name> [session-id]              closes the herdr pane spawn.sh opened for <name>, by the label it set, on the server its resume record names; a session whose start stopped before its runtime pin closes too while its record stands and one pane carries its label, the pin written first; it refuses any other pane and your own, and ends its roster row just before the pane closes, putting its status back when herdr refuses the close, but leaves a parked row parked with its hold; with a session id, it closes the one labelled pane whose claude runs that session, so one of two panes under the name closes, the row and its close time left to the other while it stands
@@ -205,13 +205,15 @@ kind_of() {
 manager_of() { env $UNSET "$BUN" "$ROSTER" who "$1" 2>/dev/null || session_name "$1"; }
 # The dispatcher holding slot $1 (1 Alpha, 2 Bravo), its sessions.names name when the roster cannot answer, with -2 for the second.
 dispatcher_of() { env $UNSET "$BUN" "$ROSTER" who dispatcher "$1" 2>/dev/null || { [ "$1" = 2 ] && echo "$(session_name dispatcher)-2" || session_name dispatcher; }; }
-# A manager's name and kind, one `<name> <kind>` line each, from sessions.names (the second dispatcher's `<dispatcher>-2` beside them), then sessions.aliases: read once SESSION_KINDS is set, below.
+# A manager's name and kind, one `<name> <kind>` line each, from sessions.names (the second and third dispatchers' `<dispatcher>-2` and `-3` beside them), then sessions.aliases: read once SESSION_KINDS is set, below.
 session_kind() { local n k; while read -r n k; do [ "$n" != "$1" ] || { echo "$k"; return; }; done <<<"$SESSION_KINDS"; }
 session_name() { local n k; while read -r n k; do [ "$k" != "$1" ] || { echo "$n"; return; }; done <<<"$SESSION_KINDS"; }
 # The second dispatcher's own name is a dispatcher's name, from sessions.names or sessions.aliases, with -2.
 second_dispatcher() { [ "${1%-2}" != "$1" ] && [ "$(session_kind "${1%-2}")" = dispatcher ]; }
-# The first dispatcher, a dispatcher (its caller reads KIND) that holds slot 1 or is sessions.names' own and not the second, starts past every gate, by manager and by resume alike, so a restore brings the owner's dispatcher back at once.
-first_dispatcher() { [ "$1" = "$(dispatcher_of 1)" ] || { [ "$(session_kind "$1")" = dispatcher ] && ! second_dispatcher "$1"; }; }
+# The third dispatcher, a dispatcher (its caller reads KIND) whose roster row names slot 3 or whose name is a dispatcher's with -3.
+third_dispatcher() { [ "$(roster_field "$1" slot)" = 3 ] || { [ "${1%-3}" != "$1" ] && [ "$(session_kind "${1%-3}")" = dispatcher ]; }; }
+# The first dispatcher, a dispatcher (its caller reads KIND) that holds slot 1 or is sessions.names' own and neither the second nor the third, starts past every gate, by manager and by resume alike, so a restore brings the owner's dispatcher back at once.
+first_dispatcher() { [ "$1" = "$(dispatcher_of 1)" ] || { [ "$(session_kind "$1")" = dispatcher ] && ! second_dispatcher "$1" && ! third_dispatcher "$1"; }; }
 # A resume's refusal that a later restore clears with no change: a gate holding it over a reading that falls, or focus standing for another session. A gate that cannot read its input or reads a bad setting is a fault, which waiting never ends. Focus's refusal ends in its free-text reason, so both patterns read the line before it.
 restore_waits() {
   local wait_re='the [a-z]+ gate holds it:|focus stands for' fault_re='cannot read|PLAYGROUND_LOAD_MULT is|holds no' line=${1%%, its reason \"*}
@@ -1208,7 +1210,7 @@ MODEL_SETTINGS=$(env $UNSET "$BUN" "$REPO/packages/scripts/src/playground/settin
   read -r GLM_LOAD5_MAX; read -r GLM_SWAPINS_MAX; read -r MEMORY_FREE_MIN; read -r REVIEW_RESERVE; read -r SESSION_CAP; read -r SMALL_LOAD_MULT; read -r SMALL_RESERVE; read -r STARTS_WINDOW
   read -r USAGE_ACCOUNTS; read -r PINNED_KINDS; read -r SESSION_NAMES; read -r SESSION_ALIASES; read -r WINDOW
 } <<<"$MODEL_SETTINGS"
-SESSION_KINDS=$(python3 -I -c 'import json, sys; n, a = map(json.loads, sys.argv[1:3]); [print(*row) for row in [(v, k) for k, v in n.items()] + [(n["dispatcher"] + "-2", "dispatcher")] + list(a.items())]' "$SESSION_NAMES" "$SESSION_ALIASES")
+SESSION_KINDS=$(python3 -I -c 'import json, sys; n, a = map(json.loads, sys.argv[1:3]); [print(*row) for row in [(v, k) for k, v in n.items()] + [(n["dispatcher"] + slot, "dispatcher") for slot in ("-2", "-3")] + list(a.items())]' "$SESSION_NAMES" "$SESSION_ALIASES")
 # slots.peers, the ops folders of the other factories on this machine, whose starts the load gate counts beside this one's; none when unread
 PEERS=$(setting slots.peers) || PEERS=; [ -n "$PEERS" ] || PEERS="[]"
 GATES="{\"accounts\": ${USAGE_ACCOUNTS:-[]}, \"glmLoad5Max\": $GLM_LOAD5_MAX, \"glmSwapinsMax\": $GLM_SWAPINS_MAX, \"memoryFreeMin\": $MEMORY_FREE_MIN, \"peers\": $PEERS, \"reviewReserve\": $REVIEW_RESERVE, \"sessionCap\": $SESSION_CAP, \"smallLoadMult\": $SMALL_LOAD_MULT, \"smallReserve\": $SMALL_RESERVE, \"startsWindow\": $STARTS_WINDOW}"
@@ -1739,7 +1741,7 @@ except Exception:
 # A manager's column names it once, read as the long form: a lead reports to the first dispatcher, and the first dispatcher is briefed by the session running spawn.sh, its name read from Claude's registry entry for CLAUDE_PID.
 if [ "$MODE" = column ] && [ $# -eq 3 ]; then
   NAME=$1
-  if [ "$(kind_of "$NAME")" = dispatcher ] && [ "$NAME" != "$(dispatcher_of 2)" ] && ! second_dispatcher "$NAME"; then
+  if [ "$(kind_of "$NAME")" = dispatcher ] && [ "$NAME" != "$(dispatcher_of 2)" ] && ! second_dispatcher "$NAME" && ! third_dispatcher "$NAME"; then
     by=$(spawner)
     word "$by" || refuse "it reads no session running spawn.sh (CLAUDE_PID's entry in $REGISTRY) to brief $NAME: name it, column dispatcher $NAME <the lead that briefs it> <pane> <brief>"
     set -- dispatcher "$NAME" "$by" "$2" "$3"
@@ -1802,6 +1804,7 @@ case "$MODE" in
         ROLE=dispatcher
         [ "$(kind_of "$NAME")" = dispatcher ] || refuse "the dispatcher is an <id>-dispatcher, or sessions.names' dispatcher"
         { [ "$NAME" != "$(dispatcher_of 2)" ] && ! second_dispatcher "$NAME"; } || refuse "$NAME holds the second dispatcher's slot, so it opens in a workspace of its own: spawn.sh manager $NAME <brief>"
+        ! third_dispatcher "$NAME" || refuse "$NAME holds the third dispatcher's slot, so it opens in a workspace of its own: spawn.sh manager $NAME <brief>"
         ;;
       *) refuse "a column is a reviewer, tester, probe, lead or dispatcher, not $ROLE" ;;
     esac
@@ -1819,7 +1822,7 @@ case "$MODE" in
   manager)
     [ $# -eq 2 ] || usage
     NAME=$1 BRIEF=$2
-    # the first dispatcher works with the owner, the second answers to the first (Alpha), and the optimizer reports to it as a lead does
+    # the first dispatcher works with the owner, the second and the third answer to the first (Alpha), and the optimizer reports to it as a lead does
     case "$(kind_of "$NAME")" in
       dispatcher) ROLE=dispatcher KIND=dispatcher TO=$(dispatcher_of 1) ;;
       optimizer) ROLE=lead KIND=optimizer TO=$(dispatcher_of 1) ;;
@@ -1827,7 +1830,7 @@ case "$MODE" in
       *)
         # An orchestrator: any other manager kind the roster gives the name, reporting to the session its row names.
         KIND=$(kind_of "$NAME") TO=$(roster_field "$NAME" reportsTo) ROLE=lead
-        [ "$(role_of_kind "$KIND")" = lead ] || refuse "a manager in a workspace of its own is the first dispatcher (sessions.names' dispatcher), the second (an <id>-dispatcher, or sessions.names' dispatcher with -2), the optimizer, the builder, ops or the planner, or an orchestrator, a name the roster gives a manager kind ($MANAGER_KINDS) and a session to report to; give a new name both first: roster.ts set <name> kind=<kind> reportsTo=<session> task=<what it does>"
+        [ "$(role_of_kind "$KIND")" = lead ] || refuse "a manager in a workspace of its own is the first dispatcher (sessions.names' dispatcher), the second (an <id>-dispatcher, or sessions.names' dispatcher with -2), the third (sessions.names' dispatcher with -3), the optimizer, the builder, ops or the planner, or an orchestrator, a name the roster gives a manager kind ($MANAGER_KINDS) and a session to report to; give a new name both first: roster.ts set <name> kind=<kind> reportsTo=<session> task=<what it does>"
         word "$TO" || refuse "$NAME is an orchestrator of the $KIND kind, and its roster row names no session it reports to: roster.ts set $NAME reportsTo=<session>"
         ;;
     esac
@@ -2163,9 +2166,9 @@ if [ -n "$BACKEND" ]; then
   # A checker's verdict gates a merge, so it stays on Claude.
   case "$ROLE" in reviewer | tester) [ "$BACKEND" != claude ] && refuse "a $ROLE runs on Claude, so it takes no --backend $BACKEND" ;; esac
 fi
-# The second dispatcher: a dispatcher's manager start that is not the first, a dispatcher's name with -2, or a roster slot of 2.
+# The second dispatcher: a dispatcher's manager start that is neither the first nor the third, a dispatcher's name with -2, or a roster slot of 2; the third runs on Claude as every manager does, on the login a bare start takes, so no rule of the second's reaches it.
 SECOND=
-if [ "$KIND" = dispatcher ] && { { [ "$MODE" = manager ] && [ -z "$FIRST" ]; } || second_dispatcher "$NAME" || [ "$(roster_field "$NAME" slot)" = 2 ]; }; then SECOND=1; fi
+if [ "$KIND" = dispatcher ] && ! third_dispatcher "$NAME" && { { [ "$MODE" = manager ] && [ -z "$FIRST" ]; } || second_dispatcher "$NAME" || [ "$(roster_field "$NAME" slot)" = 2 ]; }; then SECOND=1; fi
 # Claude plans and researches (the glm rule), and spawn.sh holds that by kind: a manager plans and routes, so every manager kind runs on Claude, but the second dispatcher on GLM or the local model (Inbox #i520).
 if [[ $BACKEND =~ ^(glm|local)$ ]] && [ -z "$SECOND" ]; then
   kind=$(kind_of "$NAME")
@@ -2963,8 +2966,8 @@ write_row() {
       [ -n "$(roster_field "$NAME" pr)" ] || set -- "$@" "pr=$first_pull"
     fi
   fi
-  # A second dispatcher started under an <id>-dispatcher name records its slot, which roster.ts who dispatcher 2 reads; a dispatcher's name with -2 holds slot 2 by its name.
-  [ "$MODE" = manager ] && [ "$KIND" = dispatcher ] && [ -z "$FIRST" ] && ! second_dispatcher "$NAME" && set -- "$@" "slot=2"
+  # A second dispatcher started under an <id>-dispatcher name records its slot, which roster.ts who dispatcher 2 reads; a dispatcher's name with -2 holds slot 2 by its name, and the third's name or row names its own already.
+  [ "$MODE" = manager ] && [ "$KIND" = dispatcher ] && [ -z "$FIRST" ] && ! third_dispatcher "$NAME" && ! second_dispatcher "$NAME" && set -- "$@" "slot=2"
   if [ "$MODE" = column ]; then
     [[ $ROLE =~ ^(reviewer|tester)$ ]] && { [ "$(kind_of_name "$TO")" = worker ] || [ "$(roster_kind "$TO")" = worker ]; } && set -- "$@" "worker=$TO"
   else

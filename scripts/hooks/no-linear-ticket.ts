@@ -6,7 +6,7 @@ import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path"
 import { dataDirOf } from "../../packages/env/src/data-dir"
 import { eachInput } from "./codex"
 import { input } from "./input"
-import { sessionOf, sessionRole } from "./role"
+import { sessionOf, sessionRole, thirdDispatcher } from "./role"
 import {
   type Command,
   CURL_TAKES,
@@ -383,8 +383,10 @@ export async function check(
   environment: Environment = process.env,
   now: Date = new Date(),
 ): Promise<string | undefined> {
-  const role = await sessionRole(environment, sessionOf(raw))
+  let role = await sessionRole(environment, sessionOf(raw))
   if (!role) return
+  // the third dispatcher records no yes, so it is judged as an orchestrator is
+  if (role === "dispatcher" && (await thirdDispatcher(environment, sessionOf(raw)))) role = "lead"
   try {
     return await eachInput(raw, "no-linear-ticket", (one) =>
       inspect(one, { ...environment, PLAYGROUND_ROLE: role }, now),

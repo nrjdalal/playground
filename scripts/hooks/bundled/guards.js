@@ -4827,11 +4827,13 @@ var setSessionNames = (next) => {
   held2[NAMES] = next;
 };
 var getSessionNames = () => held2[NAMES] ?? DEFAULT_SESSION_NAMES;
+var DISPATCHER_SLOT_LABELS = ["Alpha", "Bravo", "Charlie"];
+var dispatcherNameOf = (first, slot) => slot === 1 ? first : `${first}-${slot}`;
 var namedKinds = () => {
   const { aliases, names } = getSessionNames();
   return new Map([
     ...Object.entries(names).map(([kind, name]) => [name, kind]),
-    [`${names.dispatcher}-2`, "dispatcher"],
+    ...DISPATCHER_SLOT_LABELS.map((_, i) => [dispatcherNameOf(names.dispatcher, i + 1), "dispatcher"]),
     ...Object.entries(aliases),
     ["optimizer", "optimizer"]
   ]);
@@ -4839,8 +4841,9 @@ var namedKinds = () => {
 var placedKindOfName = (name) => kindOfName(name) ?? namedKinds().get(name) ?? null;
 var slotOfName = (name) => {
   const kinds = namedKinds();
-  if (name.endsWith("-2") && kinds.get(name.slice(0, -2)) === "dispatcher")
-    return 2;
+  const later = DISPATCHER_SLOT_LABELS.findIndex((_, i) => name.endsWith(`-${i + 1}`) && kinds.get(name.slice(0, -2)) === "dispatcher");
+  if (later > 0)
+    return later + 1;
   return kinds.get(name) === "dispatcher" ? 1 : null;
 };
 function roleOfName(name) {
@@ -4863,7 +4866,7 @@ var seatedOf = (agents, kind) => (Array.isArray(agents) ? agents : []).flatMap((
 });
 var newestOf = (held) => held.findLast((entry) => !entry.starting)?.name ?? held.at(-1)?.name;
 var dispatcherSeatOf = (agents, slot) => newestOf(seatedOf(agents, "dispatcher").filter((entry) => Number(entry.slot ?? slotOfName(entry.name) ?? 1) === slot));
-var dispatcherOf = (agents, slot) => dispatcherSeatOf(agents, slot) ?? `${getSessionNames().names.dispatcher}${slot === 1 ? "" : "-2"}`;
+var dispatcherOf = (agents, slot) => dispatcherSeatOf(agents, slot) ?? dispatcherNameOf(getSessionNames().names.dispatcher, slot);
 
 // scripts/hooks/role.ts
 var MANAGER_ROLES = new Set(["dispatcher", "lead", "manager"]);
@@ -4942,6 +4945,19 @@ async function rosterKind(name, environment = process.env) {
 async function rosterRole(name, environment = process.env) {
   const kind = await rosterKind(name, environment);
   return kind ? FACTORY_ROLE_OF_KIND[kind] : "";
+}
+async function thirdDispatcher(env, sessionId) {
+  try {
+    const name = await registryName(String(sessionId), env) ?? "";
+    if (name.endsWith("-3"))
+      await loadNames(env);
+    if (slotOfName(name) === 3)
+      return true;
+    const roster = await Bun.file(join6(dataDirOf(env), "roster.json")).json();
+    return Number(roster.agents.find((a) => a?.name === name)?.slot) === 3;
+  } catch {
+    return false;
+  }
 }
 async function sessionRole(environment, sessionId) {
   if (environment.PLAYGROUND_ROLE)
@@ -11719,7 +11735,7 @@ var accountSettings = defineSettings({
   },
   "usage.switchAccount": {
     default: "",
-    description: "The account whose full week the ops tick tells the dispatchers and leads about, so the factory moves off it; empty for none.",
+    description: "The account whose full week the ops tick tells the first and second dispatchers and both leads about, so the factory moves off it; empty for none.",
     schema: union([email2, literal2("")])
   }
 });
@@ -12471,7 +12487,7 @@ var sessionSettings = defineSettings({
   },
   "sessions.names": {
     default: { builder: "builder", dispatcher: "dispatcher", ops: "ops", planner: "planner" },
-    description: "The session name each manager kind starts under; the second dispatcher takes the dispatcher's with -2.",
+    description: "The session name each manager kind starts under; the second dispatcher takes the dispatcher's with -2, the third with -3.",
     schema: strictObject({ builder: name, dispatcher: name, ops: name, planner: name })
   },
   "sessions.templates": {
@@ -19487,9 +19503,11 @@ function createCall(subject) {
   return CREATE.test(subject) || /save_issue|create_?issue|issues?_?create/i.test(subject);
 }
 async function check16(raw, environment = process.env, now = new Date) {
-  const role = await sessionRole(environment, sessionOf(raw));
+  let role = await sessionRole(environment, sessionOf(raw));
   if (!role)
     return;
+  if (role === "dispatcher" && await thirdDispatcher(environment, sessionOf(raw)))
+    role = "lead";
   try {
     return await eachInput(raw, "no-linear-ticket", (one) => inspect10(one, { ...environment, PLAYGROUND_ROLE: role }, now));
   } catch (error) {

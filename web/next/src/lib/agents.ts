@@ -364,7 +364,7 @@ export function timeLeft(agent: Agent, now: number, live: LiveFacts = {}): strin
   return shownEta({ ...agent, state: state === "stuck" ? "needs-you" : "working" }, now)
 }
 
-// Pure: a live session's row: its one state (statusParts) once the board has read its agent, else what its own light says. light is its held light; checkers says a reviewer or tester nested under it is at work, and waitsOn an inbox item it posted. label, a dispatcher's Alpha or Bravo (dispatcherRowLabel), names the row in place of its title, over its state alone, with no model after it. lead is the agent a checker's work belongs to, whose ticket and pull request its label takes.
+// Pure: a live session's row: its one state (statusParts) once the board has read its agent, else what its own light says. light is its held light; checkers says a reviewer or tester nested under it is at work, and waitsOn an inbox item it posted. label, a dispatcher's Alpha, Bravo or Charlie (dispatcherRowLabel), names the row in place of its title, over its state alone, with no model after it. lead is the agent a checker's work belongs to, whose ticket and pull request its label takes.
 export function rowLines(
   worker: Worker,
   agent: Agent | null,

@@ -418,10 +418,11 @@ describe("a card's change and colour: its updated time, and colour for its kind 
     expect(source.split("<Place item={item} onOpen={read} />")).toHaveLength(3)
   })
 
-  test("each dispatcher's name takes its own tone in the band, blue for Alpha and purple for Bravo", () => {
+  test("each dispatcher's name takes its own tone in the band, blue for Alpha, purple for Bravo and green for Charlie", () => {
     const from = (who: string) => render(false, { ...decision, from: who } as InboxItem)
     expect(from("dispatcher")).toMatch(/class="text-info"[^>]*>Alpha</)
     expect(from("dispatcher-2")).toMatch(/class="text-bravo"[^>]*>Bravo</)
+    expect(from("dispatcher-3")).toMatch(/class="text-success"[^>]*>Charlie</)
     expect(from("alpha")).not.toContain('text-info"')
   })
 

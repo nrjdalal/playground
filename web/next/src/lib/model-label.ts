@@ -96,9 +96,9 @@ export const initialsOf = (name: string | null): string => {
   return `${letters.charAt(0).toUpperCase()}${letters.slice(1)}`
 }
 
-// Pure: a dispatcher no label names (chatLabel's fallback), from its newest reply alone: that reply's model and effort, each word capitalised (Opus 5.5 High, GLM 5.3 Flash High). With no reply read yet, or its session down, the slot's label: Alpha for the primary, Bravo for the other.
-export const dispatcherLabel = (facts: ModelFacts | null, primary: boolean): string => {
+// Pure: a dispatcher no label names (chatLabel's fallback), from its newest reply alone: that reply's model and effort, each word capitalised (Opus 5.5 High, GLM 5.3 Flash High). With no reply read yet, or its session down, the slot's label: Alpha for 1, Bravo for 2, Charlie for 3.
+export const dispatcherLabel = (facts: ModelFacts | null, slot: number): string => {
   const name = facts ? modelName(facts.model) : null
-  if (!name) return DISPATCHER_SLOT_LABELS[primary ? 0 : 1]
+  if (!name) return DISPATCHER_SLOT_LABELS[slot - 1] ?? DISPATCHER_SLOT_LABELS[0]
   return facts?.effort ? `${name} ${capitalise(facts.effort)}` : name
 }

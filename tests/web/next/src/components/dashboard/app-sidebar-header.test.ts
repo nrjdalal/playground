@@ -443,31 +443,45 @@ describe("DispatcherUsage for GLM", () => {
 })
 
 describe("glmSlot", () => {
-  const slot = (model: string | null) => ({ worker: { model } })
+  const slot = (model: string | null, place = 1) => ({ slot: place, worker: { model } })
+  const down = (place: number) => ({ slot: place, worker: null })
   test("the GLM windows sit on the first live GLM dispatcher, read or not", () => {
-    expect(glmSlot([slot("claude-opus-5-5"), slot("glm-5.3-flash")], false)).toBe(1)
+    expect(glmSlot([slot("claude-opus-5-5"), slot("glm-5.3-flash", 2)], false)).toBe(1)
     expect(glmSlot([slot("glm-5.3-flash[1m]")], true)).toBe(0)
   })
 
   // tester review round 1: beside Claude's on one 239px row, the row's name was cut to one letter
   test("with no GLM dispatcher live, on the second dispatcher's row while a GLM reading is there, never beside Claude's nor on the primary's", () => {
-    expect(glmSlot([slot("claude-opus-5-5"), { worker: null }], true)).toBe(1)
-    expect(glmSlot([slot("claude-opus-5-5"), { worker: null }], false)).toBe(-1)
-    expect(glmSlot([{ worker: null }, { worker: null }], true)).toBe(1)
-    expect(glmSlot([{ worker: null }, slot("claude-opus-5-5")], true)).toBe(-1)
-    expect(glmSlot([{ worker: null }], true)).toBe(-1)
+    expect(glmSlot([slot("claude-opus-5-5"), down(2)], true)).toBe(1)
+    expect(glmSlot([slot("claude-opus-5-5"), down(2)], false)).toBe(-1)
+    expect(glmSlot([down(1), down(2)], true)).toBe(1)
+    expect(glmSlot([down(1), slot("claude-opus-5-5", 2)], true)).toBe(-1)
+    expect(glmSlot([down(1)], true)).toBe(-1)
     expect(glmSlot([slot("claude-opus-5-5")], true)).toBe(-1)
+  })
+
+  test("the third dispatcher's row never carries them, with the second there or not", () => {
+    const third = slot("claude-opus-5-5", 3)
+    expect(glmSlot([slot("claude-opus-5-5"), third], true)).toBe(-1)
+    expect(glmSlot([slot("claude-opus-5-5"), down(2), third], true)).toBe(1)
+    expect(glmSlot([down(1), slot("claude-opus-5-5", 2), third], true)).toBe(-1)
   })
 
   // a lead's ruling: a second dispatcher live on Claude carries no Claude windows, which sit on the first's row
   test("a second dispatcher live on Claude carries them, its row not the one with Claude's", () => {
-    expect(glmSlot([slot("claude-opus-5-5"), slot("claude-opus-5-5")], true)).toBe(1)
-    expect(usageSlot([slot("claude-opus-5-5"), slot("claude-opus-5-5")])).toBe(0)
+    expect(glmSlot([slot("claude-opus-5-5"), slot("claude-opus-5-5", 2)], true)).toBe(1)
+    expect(usageSlot([slot("claude-opus-5-5"), slot("claude-opus-5-5", 2)])).toBe(0)
   })
 })
 
 describe("usageSlot", () => {
   const slot = (model: string | null) => ({ worker: { model } })
+  test("with three dispatchers live, the Claude windows sit once, on the first Claude one", () => {
+    const [claude, glm] = [slot("claude-opus-5-5"), slot("glm-5.3-flash")]
+    expect(usageSlot([claude, glm, claude])).toBe(0)
+    expect(usageSlot([{ worker: null }, glm, claude])).toBe(2)
+  })
+
   test("the first live dispatcher not on GLM carries the Claude windows, a reply not read yet counting as Claude's", () => {
     expect(usageSlot([slot("claude-opus-5-5"), slot("glm-5.3-flash")])).toBe(0)
     expect(usageSlot([slot(null), slot("glm-5.3-flash")])).toBe(0)
@@ -575,6 +589,10 @@ describe("the dispatcher's row with none live", () => {
     expect(group).toContain("dispatchersOf(")
     expect(group).toMatch(/slots\.map\(/)
     expect(group).toContain("dispatcherRowLabel(")
+    // a live third dispatcher leaves the plus's second-dispatcher templates free to start
+    expect(group).toContain(
+      "secondRunning={shown.slots.some(({ slot, worker }) => slot === 2 && worker !== null)}",
+    )
   })
 
   // verify cls: a stored sidebar holds as many rows as the API says the header will draw, so the second dispatcher's row arriving moves nothing below it
