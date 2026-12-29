@@ -2166,12 +2166,9 @@ if [ -n "$BACKEND" ]; then
   # A checker's verdict gates a merge, so it stays on Claude.
   case "$ROLE" in reviewer | tester) [ "$BACKEND" != claude ] && refuse "a $ROLE runs on Claude, so it takes no --backend $BACKEND" ;; esac
 fi
-# The third dispatcher runs on Claude as every manager does, on the login a bare start takes, so no rule of the second's reaches it.
-THIRD=
-if [ "$KIND" = dispatcher ] && third_dispatcher "$NAME"; then THIRD=1; fi
-# The second dispatcher: a dispatcher's manager start that is neither the first nor the third, a dispatcher's name with -2, or a roster slot of 2.
+# The second dispatcher: a dispatcher's manager start that is neither the first nor the third, a dispatcher's name with -2, or a roster slot of 2; the third runs on Claude as every manager does, on the login a bare start takes, so no rule of the second's reaches it.
 SECOND=
-if [ "$KIND" = dispatcher ] && [ -z "$THIRD" ] && { { [ "$MODE" = manager ] && [ -z "$FIRST" ]; } || second_dispatcher "$NAME" || [ "$(roster_field "$NAME" slot)" = 2 ]; }; then SECOND=1; fi
+if [ "$KIND" = dispatcher ] && ! third_dispatcher "$NAME" && { { [ "$MODE" = manager ] && [ -z "$FIRST" ]; } || second_dispatcher "$NAME" || [ "$(roster_field "$NAME" slot)" = 2 ]; }; then SECOND=1; fi
 # Claude plans and researches (the glm rule), and spawn.sh holds that by kind: a manager plans and routes, so every manager kind runs on Claude, but the second dispatcher on GLM or the local model (Inbox #i520).
 if [[ $BACKEND =~ ^(glm|local)$ ]] && [ -z "$SECOND" ]; then
   kind=$(kind_of "$NAME")
@@ -2970,7 +2967,7 @@ write_row() {
     fi
   fi
   # A second dispatcher started under an <id>-dispatcher name records its slot, which roster.ts who dispatcher 2 reads; a dispatcher's name with -2 holds slot 2 by its name, and the third's name or row names its own already.
-  [ "$MODE" = manager ] && [ "$KIND" = dispatcher ] && [ -z "$FIRST" ] && [ -z "$THIRD" ] && ! second_dispatcher "$NAME" && set -- "$@" "slot=2"
+  [ "$MODE" = manager ] && [ "$KIND" = dispatcher ] && [ -z "$FIRST" ] && ! third_dispatcher "$NAME" && ! second_dispatcher "$NAME" && set -- "$@" "slot=2"
   if [ "$MODE" = column ]; then
     [[ $ROLE =~ ^(reviewer|tester)$ ]] && { [ "$(kind_of_name "$TO")" = worker ] || [ "$(roster_kind "$TO")" = worker ]; } && set -- "$@" "worker=$TO"
   else

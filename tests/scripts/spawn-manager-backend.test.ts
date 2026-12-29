@@ -131,6 +131,13 @@ describe("a manager plans and routes, so it starts on Claude alone (the glm rule
     },
   )
 
+  test("a dispatcher whose name ends in -3 after no dispatcher's name is the second, not the third", async () => {
+    const env = row("relay-3")
+    const r = await spawn(["manager", "relay-3", "b.md", "--backend", "local"], [], env)
+    expect(r.code, r.err).toBe(0)
+    expect(r.roster).toContain("slot=2")
+  })
+
   test.each(["dispatcher-2", "dispatcher-3"])(
     "a column of %s is refused, since it opens in a workspace of its own",
     async (name) => {

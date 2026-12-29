@@ -171,7 +171,7 @@ export const managerKindOfName = (name: string): ManagerKind | null => {
 export const slotOfName = (name: string): number | null => {
   const kinds = namedKinds()
   const later = DISPATCHER_SLOT_LABELS.findIndex(
-    (_, i) => i > 0 && name.endsWith(`-${i + 1}`) && kinds.get(name.slice(0, -2)) === "dispatcher",
+    (_, i) => name.endsWith(`-${i + 1}`) && kinds.get(name.slice(0, -2)) === "dispatcher",
   )
   if (later > 0) return later + 1
   return kinds.get(name) === "dispatcher" ? 1 : null

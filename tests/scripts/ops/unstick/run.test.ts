@@ -1121,6 +1121,9 @@ describe("managers by kind", () => {
     )
     expect(await call(config, "lead_of", "q8r2tx-dispatcher")).toBe("dispatcher")
     expect(await call(config, "lead_of", "v5k9zc-dispatcher")).toBe("dispatcher")
+    // A set name answers to the first by its suffix, though another session holds its seat.
+    expect(await call(config, "lead_of", "dispatcher-2")).toBe("dispatcher")
+    expect(await call(config, "lead_of", "dispatcher-3")).toBe("dispatcher")
     expect(await call(config, "lead_of", "m4n7vw-dispatcher")).toBe("builder")
   })
 })
