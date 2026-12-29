@@ -350,6 +350,11 @@ describe("sendMessage", () => {
     expect(reached).toEqual([])
     for (const to of [...DISPATCHERS, SDK_PROBE]) await message(to)
     expect(reached).toEqual([...DISPATCHERS, SDK_PROBE])
+    // the route passes no such mark, so the default is what holds the boundary on a real stack
+    const source = new URL("../../../../../api/hono/src/routers/dashboard.ts", import.meta.url)
+    expect(await Bun.file(source).text()).toContain(
+      "redirected = Boolean(env.PLAYGROUND_DISPATCHER),",
+    )
   })
 
   test("a message to the session the dashboard hosts goes on its input, never typed into a terminal", async () => {

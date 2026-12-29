@@ -604,9 +604,11 @@ export const shownAfter = (
 export const pickView = (
   view: SessionView | null,
   home: Worker | null,
-  primary: string | null,
+  dispatcher: string | null,
 ): { ended: boolean; worker: Worker | null } =>
-  view && !(view.ended && isPrimary(view.worker, primary)) ? view : { ended: false, worker: home }
+  view && !(view.ended && isPrimary(view.worker, dispatcher))
+    ? view
+    : { ended: false, worker: home }
 
 // Pure: why a session's view shows a line in place of its message box, or null while the session takes a message. A message finds its session by name, so one of two sharing a name has no box, but the one of them holding a dispatcher's role, which deliver() picks.
 export const noBoxWhy = (
