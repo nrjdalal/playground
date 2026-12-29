@@ -287,6 +287,9 @@ describe("agentLabel", () => {
     setDispatcherOrder(["m4n7vw-dispatcher", "q8r2tx-dispatcher"])
     expect(agentLabel("q8r2tx-dispatcher")).toBe("Bravo")
     expect(agentLabel("m4n7vw-dispatcher")).toBe("Alpha")
+    // a second that repeats the first's name leaves the third in the second's place, and it still reads by its name
+    setDispatcherOrder(["dispatcher", "dispatcher-3"])
+    expect(agentLabel("dispatcher-3")).toBe("Charlie")
     setDispatcherOrder([])
   })
 

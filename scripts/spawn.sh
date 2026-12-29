@@ -203,8 +203,8 @@ kind_of() {
 }
 # The session holding a manager kind's seat, by roster.ts who; the kind's sessions.names name when roster.ts cannot run.
 manager_of() { env $UNSET "$BUN" "$ROSTER" who "$1" 2>/dev/null || session_name "$1"; }
-# The dispatcher holding slot $1 (1 Alpha, 2 Bravo, 3 Charlie), its sessions.names name when the roster cannot answer, with -2 for the second and -3 for the third.
-dispatcher_of() { env $UNSET "$BUN" "$ROSTER" who dispatcher "$1" 2>/dev/null || { [ "$1" = 1 ] && session_name dispatcher || echo "$(session_name dispatcher)-$1"; }; }
+# The dispatcher holding slot $1 (1 Alpha, 2 Bravo), its sessions.names name when the roster cannot answer, with -2 for the second.
+dispatcher_of() { env $UNSET "$BUN" "$ROSTER" who dispatcher "$1" 2>/dev/null || { [ "$1" = 2 ] && echo "$(session_name dispatcher)-2" || session_name dispatcher; }; }
 # A manager's name and kind, one `<name> <kind>` line each, from sessions.names (the second and third dispatchers' `<dispatcher>-2` and `-3` beside them), then sessions.aliases: read once SESSION_KINDS is set, below.
 session_kind() { local n k; while read -r n k; do [ "$n" != "$1" ] || { echo "$k"; return; }; done <<<"$SESSION_KINDS"; }
 session_name() { local n k; while read -r n k; do [ "$k" != "$1" ] || { echo "$n"; return; }; done <<<"$SESSION_KINDS"; }

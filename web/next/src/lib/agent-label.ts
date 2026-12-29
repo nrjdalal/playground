@@ -51,10 +51,10 @@ export const setRosterKinds = (
   rosterKinds = new Map(agents.flatMap(({ kind, name }) => (kind ? [[name, kind] as const] : [])))
 }
 
-// A dispatcher's label: its slot's in the dashboard's order, else its set name's (dispatcherLabelOfName), else the first slot's, which an `<id>-dispatcher` holds by default.
+// A dispatcher's label: its set name's (dispatcherLabelOfName), else its slot's in the dashboard's order, else the first slot's, which an `<id>-dispatcher` holds by default.
 const dispatcherRole = (name: string): string => {
   const slot = dispatcherOrder.indexOf(name)
-  return DISPATCHER_SLOT_LABELS[slot] ?? dispatcherLabelOfName(name) ?? DISPATCHER_SLOT_LABELS[0]
+  return dispatcherLabelOfName(name) ?? DISPATCHER_SLOT_LABELS[slot] ?? DISPATCHER_SLOT_LABELS[0]
 }
 
 // A manager's role word, by its kind or else its name, so a builder under any name reads Builder, and an orchestrator of any other manager kind its kind's word (Assistant), and one of the orchestrator kind that word with its id (Orchestrator C8m3nr); a dispatcher's, a set name or an `<id>-dispatcher`, Alpha, Bravo or Charlie by its slot; null for any other session, a dispatcher under another name (PLAYGROUND_DISPATCHER) included, which its chat names by its model.
