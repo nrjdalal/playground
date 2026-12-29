@@ -464,7 +464,7 @@ export type Live = {
 
 // What the roster says about each agent, by its full session name (worker-greed, runner-pride, the dispatcher's): its ETA, its kind and role, and its triaged title.
 export type RosterFacts = {
-  // The session in the assistant seat (seatOf), the one manager the composer writes to; unset while none holds it.
+  // The session in the assistant seat (seatOf); unset while none holds it.
   assistant?: string
   etas: Map<string, string>
   roles: Map<string, RosterPlace>
@@ -478,10 +478,6 @@ export const assistantOf = (
   agents: unknown,
   redirected = Boolean(env.PLAYGROUND_DISPATCHER),
 ): string | undefined => (redirected ? undefined : seatOf(agents, "assistant"))
-
-// The session in the assistant seat as the roster reads now, for a send to check its name against; undefined while none holds it or the roster cannot be read.
-export const assistantSeat = async (): Promise<string | undefined> =>
-  assistantOf((await readRoster().catch(() => null))?.roster?.agents)
 
 export const rosterFacts = (
   roster: Roster | null,

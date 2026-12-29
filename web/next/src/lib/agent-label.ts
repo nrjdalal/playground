@@ -163,8 +163,8 @@ export const labelOf = (
 export const homeTitle = (dispatcher: string | null): string | null =>
   dispatcher === null ? null : dispatcherLabel(null, 1)
 
-// Pure: whether a session's view has a chat, a composer under its stream: a dispatcher's, the hosted session's and the assistant's.
-export const hasChat = (worker: { assistant?: true; hosted?: true; role: string }): boolean =>
+// Pure: whether a session's composer has the model and effort menu: a dispatcher's, the hosted session's and the assistant's, the ones the setting route takes.
+export const hasSettings = (worker: { assistant?: true; hosted?: true; role: string }): boolean =>
   worker.role === "dispatcher" || Boolean(worker.hosted) || Boolean(worker.assistant)
 
 // A session as its chat names it, in its heading and its composer: the assistant as Assistant, a dispatcher by its label, Alpha, Bravo or Charlie, else by its model (dispatcherLabel), with none read its slot's in the dashboard's order, the primary's name the one the API gives; any other session by its label.

@@ -160,8 +160,8 @@ describe("a chat's heading", () => {
     expect(view).not.toContain("agentLabel(selected.name)")
   })
 
-  // #780: the Assistant's view gets the composer, as a dispatcher's does
-  test("a view draws the composer for every session that has a chat (hasChat), the assistant's included", async () => {
+  // #4686: every live session's view gets the composer, keyed by its name, as its draft is
+  test("a view draws the composer, or why it has none (noBoxWhy) with the words typed there", async () => {
     const view = await Bun.file(
       new URL(
         "../../../../../../web/next/src/components/dashboard/dashboard-view.tsx",
@@ -169,7 +169,7 @@ describe("a chat's heading", () => {
       ),
     ).text()
     expect(view).toMatch(
-      /\{hasChat\(selected\) \? \(?\s*<Composer key=\{selected\.name\} worker=\{selected\} \/>/,
+      /\{noBox === null \? \(\s*<Composer key=\{selected\.name\} worker=\{selected\} \/>\s*\) : \(\s*<NoBox name=\{selected\.name\} why=\{noBox\} \/>/,
     )
   })
 })

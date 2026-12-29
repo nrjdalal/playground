@@ -20,14 +20,17 @@ import { useBuildReload } from "@/lib/build-reload"
 import { useDashboardChats, type DashboardChats, type Outbox } from "@/lib/chat"
 import {
   dispatcherOf,
-  pickWorker,
+  heldRow,
+  pickView,
   useHeldLights,
   useDashboardSocket,
   useEntries,
+  viewAfter,
   type DashboardProblem,
   type EntriesListener,
   type Older,
   type OtherView,
+  type SessionView,
 } from "@/lib/dashboard"
 import { inboxPosters, useInbox } from "@/lib/inbox"
 import type { Activity } from "@/lib/live-activity"
@@ -57,6 +60,8 @@ export type DashboardContext = {
   dispatcher: string | null
   // Every name the dispatcher role goes to, the primary first, as the API gives them; null until the socket's first board.
   dispatchers: readonly string[] | null
+  // Whether the selected session has ended since this page showed it live: its view stays, with no message box.
+  ended: boolean
   // The socket's own problem, the read's error frame, which the System item's light shows as lost; problem adds the selected stream's.
   feedProblem: DashboardProblem | null
   // Each live session's light once it has held (useHeldLights), which its icon shows; a session not yet settled shows its own.
@@ -170,6 +175,7 @@ export function DashboardProvider({
     dispatcher,
     dispatchers,
     generation,
+    partial,
     problem,
     restoring,
     subscribe,
@@ -234,10 +240,19 @@ export function DashboardProvider({
   )
   const [requested] = useQueryState("worker")
   const onDashboard = usePathname() === "/dashboard"
-  const selectedId = onDashboard ? pickWorker(requested, workers, dispatcher) : null
-  const selected = workers?.find((w) => w.sessionId === selectedId) ?? null
+  const live = allowed ? dispatcherOf(workers, dispatcher) : null
+  const [heldPrimary, setHeldPrimary] = useState(live)
+  const primary = heldRow(heldPrimary, live, partial)
+  if (primary !== heldPrimary) setHeldPrimary(primary)
+  // the last session this page showed by its own link, kept as it moves on to another view, so Back to one that ended still shows it
+  const [lastView, setLastView] = useState<SessionView | null>(null)
+  const view = onDashboard ? viewAfter(lastView, requested, workers, partial) : null
+  if (view && view !== lastView) setLastView(view)
+  const { ended, worker: selected } = onDashboard
+    ? pickView(view, primary, dispatcher)
+    : { ended: false, worker: null }
+  const selectedId = selected?.sessionId ?? null
   // Playground's transcript is read on every page, as your chat or beside the page, so moving between pages never reads it again; another session's only while it is selected
-  const primary = allowed ? dispatcherOf(workers, dispatcher) : null
   const primaryId = primary?.sessionId ?? null
   const otherId = selectedId === primaryId ? null : selectedId
   const own = useEntries(primaryId, subscribe, generation)
@@ -337,6 +352,7 @@ export function DashboardProvider({
       connected,
       dispatcher,
       dispatchers,
+      ended,
       feedProblem: problem,
       held,
       managers,
@@ -361,6 +377,7 @@ export function DashboardProvider({
       connected,
       dispatcher,
       dispatchers,
+      ended,
       held,
       managers,
       open,

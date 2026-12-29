@@ -146,6 +146,14 @@ export const useDrafted = (to: string): boolean =>
     () => false,
   )
 
+// The words one session's draft holds, for the line that stands in its box's place: none on the server's first paint.
+export const useDraftWords = (to: string): string =>
+  useSyncExternalStore(
+    subscribe,
+    () => readDrafts()[to]?.text ?? "",
+    () => "",
+  )
+
 // Pure: what the composer's box holds once it takes words handed to it (a failed message's Edit), after anything already typed, or null when it takes none: words for another session, or the very hand-off it took already, since React's development run of a new composer's effects twice would take one twice before it clears. A message of files alone hands back no words, so what is typed stays as it is. A card's Reply hands its ref alone, which goes before what is typed (withRef).
 export function takeHanded<Handed extends { ref?: number; text: string; to: string }>(
   typed: string,
