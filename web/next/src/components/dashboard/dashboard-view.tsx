@@ -31,9 +31,10 @@ import {
 } from "@/components/ui/empty"
 import { CenterSpinner, Spinner } from "@/components/ui/spinner"
 import { ACCOUNTS_QUERY_KEY, readAccounts } from "@/lib/accounts"
-import { chatLabel, hasChat, homeTitle } from "@/lib/agent-label"
+import { chatLabel, homeTitle } from "@/lib/agent-label"
 import { config } from "@/lib/config"
-import { liveState, type LiveState } from "@/lib/dashboard"
+import { liveState, noBoxWhy, type LiveState } from "@/lib/dashboard"
+import { keptLine, useDraft } from "@/lib/drafts"
 import { firstRunView, type FirstRunView } from "@/lib/first-run"
 import {
   ALPHA_QUERY_KEY,
@@ -294,7 +295,22 @@ function NoChat({
   )
 }
 
-// /dashboard: your chat with the dispatcher, the dashboard's home, since the owner talks to the dispatcher alone, or with ?worker= that session's own view: its steps as they happen with its Feed prompts under the latest step, and for a dispatcher, the assistant or a session the dashboard hosts a composer under them (hasChat). The aside window beside it (DashboardAside) holds the Inbox, Playground's chat on another session's view, and the session's Pages. A session the URL names that has ended shows your chat; every agent's status is on the System page.
+// What stands in the message box's place while a session takes no message: why, that its files are kept, and the words typed there and not sent, whole and selectable, since the box that held them is gone.
+function NoBox({ name, why }: { name: string; why: string }) {
+  const draft = useDraft(name)
+  return (
+    <div role="status" className="mb-2 flex flex-col gap-1 py-2">
+      <ReadOnlyLine line={`${why} ${keptLine(draft)}`.trim()} />
+      {draft?.text.trim() && (
+        <p className="max-h-[40vh] overflow-y-auto text-sm break-words whitespace-pre-wrap select-text">
+          {draft.text}
+        </p>
+      )}
+    </div>
+  )
+}
+
+// /dashboard: your chat with the dispatcher, the dashboard's home, or with ?worker= that session's own view: its steps as they happen with its Feed prompts under the latest step, and a composer under them, or why it takes no message (noBoxWhy). The aside window beside it (DashboardAside) holds the Inbox, Playground's chat on another session's view, and the session's Pages. A session that ends keeps the view this page opened, Back to it included, and one the URL names that this page never showed live shows your chat; every agent's status is on the System page.
 export function DashboardView() {
   const computer = useComputer()
   const {
@@ -302,6 +318,7 @@ export function DashboardView() {
     approvals,
     connected,
     dispatcher,
+    ended,
     feedProblem,
     problem,
     restoring,
@@ -395,6 +412,7 @@ export function DashboardView() {
     )
   }
 
+  const noBox = noBoxWhy(selected, workers, ended)
   // No header: the stream starts at the top, and the heading stays for screen readers alone. No top padding, so steps scroll off the very top edge, and no bottom padding, the composer keeping its own 12px; a phone's tab bar sits under it. From md up 28px each side, so a focus ring's 3px is never cut. The stream meets the composer with no gap, so a reply's last line ends langsdk's 36px above the box.
   return (
     <PageShell size="full" className="flex h-full flex-col py-0 sm:py-0 md:px-7">
@@ -403,10 +421,15 @@ export function DashboardView() {
         <WorkerStream
           key={selected.sessionId}
           needs={feedNeeds(selected, approvals)}
+          noBox={noBox !== null}
           now={new Date(inbox.dataUpdatedAt)}
           worker={selected}
         />
-        {hasChat(selected) ? <Composer key={selected.name} worker={selected} /> : null}
+        {noBox === null ? (
+          <Composer key={selected.name} worker={selected} />
+        ) : (
+          <NoBox name={selected.name} why={noBox} />
+        )}
       </div>
     </PageShell>
   )
