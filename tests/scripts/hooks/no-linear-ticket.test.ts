@@ -633,11 +633,23 @@ describe("a dispatcher's name or slot that is no place in the factory is judged 
   const call = (sessionId: string, tool_name: string, tool_input: unknown, role?: string) =>
     check(
       JSON.stringify({ cwd: work, session_id: sessionId, tool_input, tool_name }),
-      { ...factory(), PLAYGROUND_ROLE: role },
+      { ...factory(), CODEX_HOME: join(config, "codex"), PLAYGROUND_ROLE: role },
       NOW,
     )
 
   beforeAll(async () => {
+    await Bun.write(
+      join(config, "codex", "session_index.jsonl"),
+      [
+        ["c-first", "dispatcher"],
+        ["c-name", "dispatcher-3"],
+        ["c-one", "dispatcher-1"],
+        ["c-row", "v5k9zc-dispatcher"],
+        ["c-everyday", "notes-3"],
+      ]
+        .map(([id, thread_name]) => JSON.stringify({ id, thread_name }))
+        .join("\n"),
+    )
     for (const [pid, sessionId, name] of [
       ["201", "s-first", "dispatcher"],
       ["202", "s-second", "dispatcher-2"],
@@ -668,7 +680,7 @@ describe("a dispatcher's name or slot that is no place in the factory is judged 
   })
 
   test.each(
-    ["s-name", "s-long-name", "s-one", "s-row"].flatMap((id) =>
+    ["s-name", "s-long-name", "s-one", "s-row", "c-name", "c-one", "c-row"].flatMap((id) =>
       ["dispatcher", undefined, "lead", "worker"].map((role) => [id, role] as const),
     ),
   )("%s with the role %p is refused the approvals folder", async (id, role) => {
@@ -752,7 +764,7 @@ describe("a dispatcher's name or slot that is no place in the factory is judged 
     expect((await fresh("relay-3-3", "dispatcher", dir)).code).toBe(2)
   })
 
-  test.each(["s-first", "s-second", "s-first-row", "s-second-row", "s-unknown"])(
+  test.each(["s-first", "s-second", "s-first-row", "s-second-row", "s-unknown", "c-first"])(
     "%s keeps the dispatcher's pass",
     async (id) => {
       const as = (name: string, input: unknown) => call(id, name, input, "dispatcher")
@@ -762,8 +774,11 @@ describe("a dispatcher's name or slot that is no place in the factory is judged 
     },
   )
 
-  test.each(["s-everyday", "s-unknown"])("%s with no role keeps its answer", async (id) => {
-    expect(await call(id, "Write", { content: "{}", file_path: into() })).toBeUndefined()
-    expect(await call(id, save, { team: "Data", title: "New title" })).toBeUndefined()
-  })
+  test.each(["s-everyday", "s-unknown", "c-everyday"])(
+    "%s with no role keeps its answer",
+    async (id) => {
+      expect(await call(id, "Write", { content: "{}", file_path: into() })).toBeUndefined()
+      expect(await call(id, save, { team: "Data", title: "New title" })).toBeUndefined()
+    },
+  )
 })

@@ -4930,6 +4930,7 @@ async function codexName(sessionId, environment = process.env) {
   } catch {}
   return name;
 }
+var nameOf = async (sessionId, environment) => await registryName(sessionId, environment) ?? await codexName(sessionId, environment) ?? "";
 async function rosterKind(name, environment = process.env) {
   const path = join6(dataDirOf(environment), "roster.json");
   try {
@@ -4946,7 +4947,7 @@ async function rosterRole(name, environment = process.env) {
 }
 async function strayDispatcher(env, sessionId) {
   try {
-    const name = await registryName(String(sessionId), env) ?? "";
+    const name = await nameOf(String(sessionId), env);
     const first = /^(.+)-\d+$/.exec(name)?.[1];
     if (first && !name.endsWith("-2")) {
       await loadNames(env);
@@ -4966,7 +4967,7 @@ async function sessionRole(environment, sessionId) {
   if (typeof sessionId !== "string")
     return "";
   try {
-    const name = await registryName(sessionId, environment) ?? await codexName(sessionId, environment) ?? "";
+    const name = await nameOf(sessionId, environment);
     const role = name && await rosterRole(name, environment);
     if (role)
       return role;

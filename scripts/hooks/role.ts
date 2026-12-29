@@ -110,6 +110,9 @@ export async function codexName(
   return name
 }
 
+const nameOf = async (sessionId: string, environment: Environment): Promise<string> =>
+  (await registryName(sessionId, environment)) ?? (await codexName(sessionId, environment)) ?? ""
+
 // The roster's kind for a name, or undefined when the roster has no entry of that name with a kind on the list, or cannot be read.
 export async function rosterKind(
   name: string,
@@ -139,7 +142,7 @@ export async function rosterRole(
 // Whether a session's name is a dispatcher's with a number that is no place in the factory, or its roster row holds a slot that is none.
 export async function strayDispatcher(env: Environment, sessionId: unknown): Promise<boolean> {
   try {
-    const name = (await registryName(String(sessionId), env)) ?? ""
+    const name = await nameOf(String(sessionId), env)
     const first = /^(.+)-\d+$/.exec(name)?.[1]
     // -2 is always a place, so the second dispatcher's calls never wait for the set names
     if (first && !name.endsWith("-2")) {
@@ -179,10 +182,7 @@ export async function sessionRole(environment: Environment, sessionId: unknown):
   if (environment.PLAYGROUND_ROLE) return environment.PLAYGROUND_ROLE
   if (typeof sessionId !== "string") return ""
   try {
-    const name =
-      (await registryName(sessionId, environment)) ??
-      (await codexName(sessionId, environment)) ??
-      ""
+    const name = await nameOf(sessionId, environment)
     const role = name && (await rosterRole(name, environment))
     if (role) return role
     await loadNames(environment)

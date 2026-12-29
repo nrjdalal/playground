@@ -1,4 +1,4 @@
-// PreToolUse hook for the factory's sessions (PLAYGROUND_ROLE set, else a factory name in Claude Code's registry, role.ts): refuses creating a Linear ticket unless the dispatcher has written today's approval naming its team and title, since no ticket is created without the owner's yes, and refuses any other role a write into the approvals folder.
+// PreToolUse hook for the factory's sessions (PLAYGROUND_ROLE set, else a factory name, or a dispatcher's name or slot that is no place in the factory, role.ts): refuses creating a Linear ticket unless the dispatcher has written today's approval naming its team and title, since no ticket is created without the owner's yes, and refuses any other role a write into the approvals folder.
 import "../../packages/env/src/aliases"
 import { realpath } from "node:fs/promises"
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path"
