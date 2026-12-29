@@ -4946,6 +4946,19 @@ async function rosterRole(name, environment = process.env) {
   const kind = await rosterKind(name, environment);
   return kind ? FACTORY_ROLE_OF_KIND[kind] : "";
 }
+async function thirdDispatcher(env, sessionId) {
+  try {
+    const name = await registryName(String(sessionId), env) ?? "";
+    if (name.endsWith("-3"))
+      await loadNames(env);
+    if (slotOfName(name) === 3)
+      return true;
+    const roster = await Bun.file(join6(dataDirOf(env), "roster.json")).json();
+    return Number(roster.agents.find((a) => a?.name === name)?.slot) === 3;
+  } catch {
+    return false;
+  }
+}
 async function sessionRole(environment, sessionId) {
   if (environment.PLAYGROUND_ROLE)
     return environment.PLAYGROUND_ROLE;
@@ -19490,9 +19503,11 @@ function createCall(subject) {
   return CREATE.test(subject) || /save_issue|create_?issue|issues?_?create/i.test(subject);
 }
 async function check16(raw, environment = process.env, now = new Date) {
-  const role = await sessionRole(environment, sessionOf(raw));
+  let role = await sessionRole(environment, sessionOf(raw));
   if (!role)
     return;
+  if (role === "dispatcher" && await thirdDispatcher(environment, sessionOf(raw)))
+    role = "lead";
   try {
     return await eachInput(raw, "no-linear-ticket", (one) => inspect10(one, { ...environment, PLAYGROUND_ROLE: role }, now));
   } catch (error) {

@@ -1305,6 +1305,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   Only the dispatcher's refusal names that path and the approval's shape, `{"ask": "<the Inbox decision's id>", "titles": ["<title>"]}` adding each title approved for that team that day, so the dispatcher writes the approval from its refusal.
   Its `<team>` is the team as `save_issue` names it, lowercased with each run of other characters one hyphen (`AI Platform` is `ai-platform`).
   The same folder holds the owner's dated hooks-off exceptions, `hooks-off-<UTC date>.json`, which [no-ours-merge](#no-ours-merge) reads.
+  The third dispatcher, by its name's `-3` or its roster row's `slot` of 3 (`thirdDispatcher()` in `scripts/hooks/role.ts`), is judged as an orchestrator is, while a dispatcher whose name or row cannot be read keeps the dispatcher's pass.
   Any other role is refused a Write, Edit, MultiEdit or NotebookEdit into that folder, or a Bash command with a word that names a path in it; an interpreter's code that builds the path itself is not read.
   It fails closed on any call that reads as filing a ticket, a Linear API call whose body it cannot read included; when it cannot start it refuses, and a timeout acts as [Registered in both settings files](#registered-in-both-settings-files) says.
   The refusal of a body it cannot read names the fix, the query written with the Write tool first and named by its literal absolute path in a call of its own (`curl -d @/abs/query.json`, `gh api --input /abs/query.json`), and says none of the call's commands ran.
