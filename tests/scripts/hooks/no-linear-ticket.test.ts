@@ -468,7 +468,7 @@ describe("the third dispatcher records no ticket's yes, as an orchestrator recor
     )
   })
 
-  test.each(["s-third", "s-third-alias", "s-third-row"])(
+  test.each(["s-third", "s-third-row"])(
     "%s is refused the approvals folder, and told to ask up the chain",
     async (id) => {
       for (const reason of [
@@ -483,6 +483,24 @@ describe("the third dispatcher records no ticket's yes, as an orchestrator recor
         expect(reason).toContain("Ask up the chain")
     },
   )
+
+  // a process of its own, since this one's other tests load the set names
+  test("a renamed dispatcher's -3 is the third too, in a fresh hook process", async () => {
+    const run = Bun.spawn(["bun", "--no-env-file", script], {
+      env: { ...process.env, ...factory("dispatcher") },
+      stderr: "pipe",
+      stdin: new Blob([
+        JSON.stringify({
+          cwd: work,
+          session_id: "s-third-alias",
+          tool_input: { content: "{}", file_path: into() },
+          tool_name: "Write",
+        }),
+      ]),
+    })
+    expect(await new Response(run.stderr).text()).toContain("which the dispatcher alone writes")
+    expect(await run.exited).toBe(2)
+  })
 
   test.each(["s-first", "s-second", "s-first-row", "s-second-row", "s-unknown"])(
     "%s keeps the dispatcher's pass",
