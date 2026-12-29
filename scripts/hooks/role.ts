@@ -143,11 +143,14 @@ export async function rosterRole(
 export async function strayDispatcher(env: Environment, sessionId: unknown): Promise<boolean> {
   try {
     const name = await nameOf(String(sessionId), env)
-    const first = /^(.+)-\d+$/.exec(name)?.[1]
-    // -2 is always a place, so the second dispatcher's calls never wait for the set names
-    if (first && !name.endsWith("-2")) {
+    const numbers = /(?:-\d+)+$/.exec(name)?.[0] ?? ""
+    // a single -2 is always a place, so the second dispatcher's calls never wait for the set names
+    if (numbers && numbers !== "-2") {
       await loadNames(env)
-      if (slotOfName(first) && !slotOfName(name)) return true
+      const bases = [...numbers.matchAll(/-/g)].map((dash) =>
+        name.slice(0, dash.index - numbers.length),
+      )
+      if (!slotOfName(name) && bases.some(slotOfName)) return true
     }
     const roster = await Bun.file(join(dataDirOf(env), "roster.json")).json()
     const slot = roster.agents.find((a: { name?: unknown }) => a?.name === name)?.slot

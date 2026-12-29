@@ -656,6 +656,7 @@ describe("a dispatcher's name or slot that is no place in the factory is judged 
       ["203", "s-name", "dispatcher-3"],
       ["204", "s-long-name", "dispatcher-12"],
       ["210", "s-one", "dispatcher-1"],
+      ["211", "s-two-numbers", "dispatcher-3-3"],
       ["205", "s-first-row", "m4n7vw-dispatcher"],
       ["206", "s-second-row", "q8r2tx-dispatcher"],
       ["207", "s-row", "v5k9zc-dispatcher"],
@@ -680,7 +681,16 @@ describe("a dispatcher's name or slot that is no place in the factory is judged 
   })
 
   test.each(
-    ["s-name", "s-long-name", "s-one", "s-row", "c-name", "c-one", "c-row"].flatMap((id) =>
+    [
+      "s-name",
+      "s-long-name",
+      "s-one",
+      "s-two-numbers",
+      "s-row",
+      "c-name",
+      "c-one",
+      "c-row",
+    ].flatMap((id) =>
       ["dispatcher", undefined, "lead", "worker"].map((role) => [id, role] as const),
     ),
   )("%s with the role %p is refused the approvals folder", async (id, role) => {

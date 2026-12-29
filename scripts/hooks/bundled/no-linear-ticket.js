@@ -269,10 +269,11 @@ async function rosterRole(name, environment = process.env) {
 async function strayDispatcher(env, sessionId) {
   try {
     const name = await nameOf(String(sessionId), env);
-    const first = /^(.+)-\d+$/.exec(name)?.[1];
-    if (first && !name.endsWith("-2")) {
+    const numbers = /(?:-\d+)+$/.exec(name)?.[0] ?? "";
+    if (numbers && numbers !== "-2") {
       await loadNames(env);
-      if (slotOfName(first) && !slotOfName(name))
+      const bases = [...numbers.matchAll(/-/g)].map((dash) => name.slice(0, dash.index - numbers.length));
+      if (!slotOfName(name) && bases.some(slotOfName))
         return true;
     }
     const roster = await Bun.file(join2(dataDirOf(env), "roster.json")).json();
