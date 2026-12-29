@@ -314,11 +314,10 @@ const ALERT_TONE = "text-destructive"
 const kindTone = (item: InboxItem): string =>
   item.kind === "update" && item.preview.outcome === "alert" ? ALERT_TONE : KIND_TONES[item.kind]
 
-// Each dispatcher's own colour on its name, so they read apart at a glance.
+// Each dispatcher's own colour on its name, so the two read apart at a glance.
 const POSTER_TONES: Record<(typeof DISPATCHER_SLOT_LABELS)[number], string> = {
   Alpha: "text-info",
   Bravo: "text-bravo",
-  Charlie: "text-success",
 }
 
 // A dispatcher's tone by its role, never by a name that merely reads Alpha, so a worker named alpha keeps the text's colour.

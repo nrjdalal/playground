@@ -540,12 +540,12 @@ type Slot = { worker: { model: string | null } | null }
 export const usageSlot = (slots: Slot[]): number =>
   slots.findIndex(({ worker }) => worker !== null && !isGlmModel(worker.model))
 
-// Pure: which dispatcher slot carries the GLM usage windows: the first live one on GLM, else, while a GLM reading is there, the second dispatcher's row when it does not carry Claude's (Not running, or live on Claude), else none, the third's never, since it runs on Claude alone. Never beside Claude's: in the 239px row the two sets cut its name to one letter (tester).
-export const glmSlot = (slots: (Slot & { slot: number })[], reading: boolean): number => {
+// Pure: which dispatcher slot carries the GLM usage windows: the first live one on GLM, else, while a GLM reading is there, the second dispatcher's row when it does not carry Claude's (Not running, or live on Claude), else none. Never beside Claude's: in the 239px row the two sets cut its name to one letter (tester).
+export const glmSlot = (slots: Slot[], reading: boolean): number => {
   const own = slots.findIndex(({ worker }) => worker !== null && isGlmModel(worker.model))
   if (own !== -1 || !reading) return own
   const claude = usageSlot(slots)
-  return slots.findIndex(({ slot }, i) => slot === 2 && i !== claude)
+  return slots.findIndex((_, i) => i > 0 && i !== claude)
 }
 
 // The machine read live through the System page's own query, so the header's readings, the dispatcher's usage and the page show one sample, with the live feed's state from the dashboard's socket.
@@ -620,7 +620,7 @@ export function useDashboardUpdate(): MenuUpdate | null {
   }
 }
 
-// The dispatcher rows, in the sidebar's header under its title row, with no group title or count: a row for each dispatcher, drawn as every agent's, in the order the API names them (#i520): each one's session row, found by role, named as agentLabel gives it, Alpha, Bravo and Charlie, and by its slot's label while down (dispatcherLabel), with no dropdown. The primary's opens /dashboard, your chat, and each later one's its own chat. A stored sidebar draws the slots the API counts (rows, from /api/health through the layout), placeholders for those it lacks (PendingRow), so the live board's arrival moves nothing below it, and the primary's slot, with its session down, NoDispatcherRow, so the rows under it never move; a later one's slot shows only while its session is live or the roster lists it in a status other than done or ended (dispatchersOf), Not running while it is down. Before the sidebar is read, as many empty rows as the API counts, so the header never grows under the nav. A bare menu, so its rows line up with the groups' rows below.
+// The dispatcher rows, in the sidebar's header under its title row, with no group title or count: a row for each dispatcher, drawn as every agent's, in the order the API names them (#i520): each one's session row, found by role, named as agentLabel gives it, Alpha and Bravo, and by its slot's label while down (dispatcherLabel), with no dropdown. The primary's opens /dashboard, your chat, and the second's its own chat. A stored sidebar draws the slots the API counts (rows, from /api/health through the layout), placeholders for those it lacks (PendingRow), so the live board's arrival moves nothing below it, and the primary's slot, with its session down, NoDispatcherRow, so the rows under it never move; the second's slot shows only while its session is live or the roster lists it in a status other than done or ended (dispatchersOf), Not running while it is down. Before the sidebar is read, as many empty rows as the API counts, so the header never grows under the nav. A bare menu, so its rows line up with the groups' rows below.
 export function DashboardDispatchers({ rows = 1 }: { rows?: number }) {
   const { allowed, board, dispatchers, restoring } = useDashboard()
   const source = useSidebarSource(allowed)
@@ -655,8 +655,8 @@ export function DashboardDispatchers({ rows = 1 }: { rows?: number }) {
       data-agents={muted || (source.kind === "live" && board.agents === null) ? "loading" : "ready"}
       data-source={source.kind}
     >
-      {shown.slots.map(({ name, slot, worker }, i) => {
-        const label = dispatcherRowLabel(worker, slot)
+      {shown.slots.map(({ name, worker }, i) => {
+        const label = dispatcherRowLabel(worker, i === 0)
         const view = i === 0 ? "/dashboard" : undefined
         const trailing =
           i === usage ? (
@@ -674,7 +674,7 @@ export function DashboardDispatchers({ rows = 1 }: { rows?: number }) {
           i === 0 && !muted && !config.hosted ? (
             <TemplatePicker
               className={cn("right-1.5", PLUS_SHOWN)}
-              secondRunning={shown.slots.some(({ slot, worker }) => slot === 2 && worker !== null)}
+              secondRunning={shown.slots.slice(1).some((slot) => slot.worker)}
             />
           ) : undefined
         return worker ? (
@@ -698,9 +698,9 @@ export function DashboardDispatchers({ rows = 1 }: { rows?: number }) {
   )
 }
 
-// Pure: a dispatcher's row names its session, Alpha, Bravo or Charlie (roleLabel), its model in its logo's tooltip; with no session, the slot's label (dispatcherLabel).
-export const dispatcherRowLabel = (worker: { name: string } | null, slot: number): string =>
-  worker ? agentLabel(worker.name) : dispatcherLabel(null, slot)
+// Pure: a dispatcher's row names its session, Alpha for the primary and Bravo for the second (roleLabel), its model in its logo's tooltip; with no session, the slot's label (dispatcherLabel).
+export const dispatcherRowLabel = (worker: { name: string } | null, primary: boolean): string =>
+  worker ? agentLabel(worker.name) : dispatcherLabel(null, primary)
 
 // Pure: the dispatcher slots the header draws and how many placeholder rows follow them. A stored sidebar keeps no down dispatcher's agent, so it draws the count the server read for this load (rows, from /api/health), cut or padded with placeholders, and the live board's arrival moves nothing below it (verify cls); the live board draws its own slots.
 export const dispatcherSlotsShown = <T,>(
@@ -712,10 +712,10 @@ export const dispatcherSlotsShown = <T,>(
     ? { held: Math.max(0, rows - slots.length), slots: slots.slice(0, rows) }
     : { held: 0, slots }
 
-// A dispatcher's row while its session is down, by its slot's label (dispatcherLabel's Alpha, Bravo or Charlie, never a session's name): the slot keeps a row the placeholder's height, so the sidebar below it never moves when the board says no one holds the role (verify cls). A feed lost before any board says so rather than Not running, as the groups show no None running then, a restore that can still bring the primary back reads Coming back (its spinner stopped and the row dimmed while the feed is lost, as every row's is), and a stored sidebar is muted as its rows are. The primary's opens /dashboard, whose empty state links to the System page; a later one's opens nothing (href null), since no chat of its own is there to open.
+// A dispatcher's row while its session is down, by its slot's label (dispatcherLabel's Alpha or Bravo, never a session's name): the slot keeps a row the placeholder's height, so the sidebar below it never moves when the board says no one holds the role (verify cls). A feed lost before any board says so rather than Not running, as the groups show no None running then, a restore that can still bring the primary back reads Coming back (its spinner stopped and the row dimmed while the feed is lost, as every row's is), and a stored sidebar is muted as its rows are. The primary's opens /dashboard, whose empty state links to the System page; the second's opens nothing (href null), since no chat of its own is there to open.
 export function NoDispatcherRow({
   href = "/dashboard",
-  label = dispatcherLabel(null, 1),
+  label = dispatcherLabel(null, true),
   lost = false,
   muted = false,
   onNavigate,

@@ -1029,21 +1029,6 @@ describe("switch watch, in the tick", () => {
     expect(again.sent).toEqual([])
   })
 
-  // the third dispatcher runs on the first's login, so it runs out with it
-  test("at 100% with a third dispatcher seated and no second, writes no move file and never hands it the factory", async () => {
-    const ops = scratch()
-    usage(ops, "switch@example.test", 100, false)
-    const path = join(ops, "..", "roster.json")
-    const { agents } = JSON.parse(readFileSync(path, "utf8"))
-    agents.push({ kind: "dispatcher", name: `${OLD.dispatcher}-3`, status: "working" })
-    agents.push({ kind: "dispatcher", name: "v5k9zc-dispatcher", slot: "3", status: "working" })
-    writeFileSync(path, JSON.stringify({ agents }))
-    const { ctx, sent } = fake(ops, at(13, 18), QUIET_LOAD)
-    await beat("tick").run(ctx)
-    expect(existsSync(join(ops, "unstick", "move.json"))).toBe(false)
-    expect(sent.slice(1).map((m) => m.to)).toEqual([OLD.dispatcher, "builder", "ops"])
-  })
-
   test("at 100%, the move and its text go to the dispatchers the roster seats by slot (PG-1644)", async () => {
     const ops = scratch()
     usage(ops, "switch@example.test", 100)

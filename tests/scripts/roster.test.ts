@@ -1711,31 +1711,9 @@ describe("who", () => {
     expect([none.code, none.out]).toEqual([0, "dispatcher-2\n"])
   })
 
-  test("set takes slot=3, and who dispatcher 3 prints the session that holds it, else the dispatcher's name with -3", async () => {
-    const config = configWith([
-      { kind: "dispatcher", name: "dispatcher", role: "manager", status: "working", task: "t" },
-      {
-        kind: "dispatcher",
-        name: "v5k9zc-dispatcher",
-        role: "manager",
-        status: "working",
-        task: "t",
-      },
-    ])
-    expect((await run(config, ["set", "v5k9zc-dispatcher", "slot=3"])).code).toBe(0)
-    const charlie = await run(config, ["who", "dispatcher", "3"])
-    expect([charlie.code, charlie.out]).toEqual([0, "v5k9zc-dispatcher\n"])
-    const alpha = await run(config, ["who", "dispatcher"])
-    expect(alpha.out).toBe("dispatcher\n")
-    const none = await run(configWith(null), ["who", "dispatcher", "3"])
-    expect([none.code, none.out]).toEqual([0, "dispatcher-3\n"])
-  })
-
-  test("who takes a slot for the dispatcher alone, and only 1, 2 or 3", async () => {
+  test("who takes a slot for the dispatcher alone, and only 1 or 2", async () => {
     for (const argv of [
-      ["who", "dispatcher", "0"],
-      ["who", "dispatcher", "4"],
-      ["who", "dispatcher", "03"],
+      ["who", "dispatcher", "3"],
       ["who", "dispatcher", "Bravo"],
       ["who", "builder", "2"],
     ]) {

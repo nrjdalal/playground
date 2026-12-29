@@ -1103,10 +1103,9 @@ describe("managers by kind", () => {
     expect(await call(config, "lead_of", "m4n7vw-dispatcher")).toBe("builder")
     expect(await call(config, "lead_of", "dispatcher")).toBe("builder")
     expect(await call(config, "lead_of", "dispatcher-2")).toBe("dispatcher")
-    expect(await call(config, "lead_of", "dispatcher-3")).toBe("dispatcher")
   })
 
-  test("the second and the third dispatcher's lead is the first dispatcher, never the builder (PG-1644)", async () => {
+  test("the second dispatcher's lead is the first dispatcher, never the builder (PG-1644)", async () => {
     const config = scratch()
     mkdirSync(join(config, "playground"), { recursive: true })
     writeFileSync(
@@ -1115,15 +1114,10 @@ describe("managers by kind", () => {
         agents: [
           { kind: "dispatcher", name: "m4n7vw-dispatcher", status: "working", task: "t" },
           { kind: "dispatcher", name: "q8r2tx-dispatcher", slot: 2, status: "working", task: "t" },
-          { kind: "dispatcher", name: "v5k9zc-dispatcher", slot: 3, status: "working", task: "t" },
         ],
       }),
     )
     expect(await call(config, "lead_of", "q8r2tx-dispatcher")).toBe("dispatcher")
-    expect(await call(config, "lead_of", "v5k9zc-dispatcher")).toBe("dispatcher")
-    // A set name answers to the first by its suffix, though another session holds its seat.
-    expect(await call(config, "lead_of", "dispatcher-2")).toBe("dispatcher")
-    expect(await call(config, "lead_of", "dispatcher-3")).toBe("dispatcher")
     expect(await call(config, "lead_of", "m4n7vw-dispatcher")).toBe("builder")
   })
 })

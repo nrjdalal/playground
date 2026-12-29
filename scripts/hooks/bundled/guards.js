@@ -4827,23 +4827,21 @@ var setSessionNames = (next) => {
   held2[NAMES] = next;
 };
 var getSessionNames = () => held2[NAMES] ?? DEFAULT_SESSION_NAMES;
-var DISPATCHER_SLOT_LABELS = ["Alpha", "Bravo", "Charlie"];
-var dispatcherNameOf = (first, slot) => slot === 1 ? first : `${first}-${slot}`;
 var namedKinds = () => {
   const { aliases, names } = getSessionNames();
   return new Map([
     ...Object.entries(names).map(([kind, name]) => [name, kind]),
-    ...DISPATCHER_SLOT_LABELS.map((_, i) => [dispatcherNameOf(names.dispatcher, i + 1), "dispatcher"]),
+    [`${names.dispatcher}-2`, "dispatcher"],
     ...Object.entries(aliases),
     ["optimizer", "optimizer"]
   ]);
 };
 var placedKindOfName = (name) => kindOfName(name) ?? namedKinds().get(name) ?? null;
+var DISPATCHER_SLOT_LABELS = ["Alpha", "Bravo"];
 var slotOfName = (name) => {
   const kinds = namedKinds();
-  const later = DISPATCHER_SLOT_LABELS.findIndex((_, i) => name.endsWith(`-${i + 1}`) && kinds.get(name.slice(0, -2)) === "dispatcher");
-  if (later > 0)
-    return later + 1;
+  if (name.endsWith("-2") && kinds.get(name.slice(0, -2)) === "dispatcher")
+    return 2;
   return kinds.get(name) === "dispatcher" ? 1 : null;
 };
 function roleOfName(name) {
@@ -4866,7 +4864,7 @@ var seatedOf = (agents, kind) => (Array.isArray(agents) ? agents : []).flatMap((
 });
 var newestOf = (held) => held.findLast((entry) => !entry.starting)?.name ?? held.at(-1)?.name;
 var dispatcherSeatOf = (agents, slot) => newestOf(seatedOf(agents, "dispatcher").filter((entry) => Number(entry.slot ?? slotOfName(entry.name) ?? 1) === slot));
-var dispatcherOf = (agents, slot) => dispatcherSeatOf(agents, slot) ?? dispatcherNameOf(getSessionNames().names.dispatcher, slot);
+var dispatcherOf = (agents, slot) => dispatcherSeatOf(agents, slot) ?? `${getSessionNames().names.dispatcher}${slot === 1 ? "" : "-2"}`;
 
 // scripts/hooks/role.ts
 var MANAGER_ROLES = new Set(["dispatcher", "lead", "manager"]);
@@ -4932,6 +4930,7 @@ async function codexName(sessionId, environment = process.env) {
   } catch {}
   return name;
 }
+var nameOf = async (sessionId, environment) => await registryName(sessionId, environment) ?? await codexName(sessionId, environment) ?? "";
 async function rosterKind(name, environment = process.env) {
   const path = join6(dataDirOf(environment), "roster.json");
   try {
@@ -4946,15 +4945,19 @@ async function rosterRole(name, environment = process.env) {
   const kind = await rosterKind(name, environment);
   return kind ? FACTORY_ROLE_OF_KIND[kind] : "";
 }
-async function thirdDispatcher(env, sessionId) {
+async function strayDispatcher(env, sessionId) {
   try {
-    const name = await registryName(String(sessionId), env) ?? "";
-    if (name.endsWith("-3"))
+    const name = await nameOf(String(sessionId), env);
+    const numbers = /(?:-\d+)+$/.exec(name)?.[0] ?? "";
+    if (numbers && numbers !== "-2") {
       await loadNames(env);
-    if (slotOfName(name) === 3)
-      return true;
+      const bases = [...numbers.matchAll(/-/g)].map((dash) => name.slice(0, dash.index - numbers.length));
+      if (!slotOfName(name) && bases.some(slotOfName))
+        return true;
+    }
     const roster = await Bun.file(join6(dataDirOf(env), "roster.json")).json();
-    return Number(roster.agents.find((a) => a?.name === name)?.slot) === 3;
+    const slot = roster.agents.find((a) => a?.name === name)?.slot;
+    return Boolean(slot) && !DISPATCHER_SLOT_LABELS[Number(slot) - 1];
   } catch {
     return false;
   }
@@ -4965,7 +4968,7 @@ async function sessionRole(environment, sessionId) {
   if (typeof sessionId !== "string")
     return "";
   try {
-    const name = await registryName(sessionId, environment) ?? await codexName(sessionId, environment) ?? "";
+    const name = await nameOf(sessionId, environment);
     const role = name && await rosterRole(name, environment);
     if (role)
       return role;
@@ -11735,7 +11738,7 @@ var accountSettings = defineSettings({
   },
   "usage.switchAccount": {
     default: "",
-    description: "The account whose full week the ops tick tells the first and second dispatchers and both leads about, so the factory moves off it; empty for none.",
+    description: "The account whose full week the ops tick tells the dispatchers and leads about, so the factory moves off it; empty for none.",
     schema: union([email2, literal2("")])
   }
 });
@@ -12487,7 +12490,7 @@ var sessionSettings = defineSettings({
   },
   "sessions.names": {
     default: { builder: "builder", dispatcher: "dispatcher", ops: "ops", planner: "planner" },
-    description: "The session name each manager kind starts under; the second dispatcher takes the dispatcher's with -2, the third with -3.",
+    description: "The session name each manager kind starts under; the second dispatcher takes the dispatcher's with -2.",
     schema: strictObject({ builder: name, dispatcher: name, ops: name, planner: name })
   },
   "sessions.templates": {
@@ -19504,10 +19507,10 @@ function createCall(subject) {
 }
 async function check16(raw, environment = process.env, now = new Date) {
   let role = await sessionRole(environment, sessionOf(raw));
+  if ((!role || role === "dispatcher") && await strayDispatcher(environment, sessionOf(raw)))
+    role = "lead";
   if (!role)
     return;
-  if (role === "dispatcher" && await thirdDispatcher(environment, sessionOf(raw)))
-    role = "lead";
   try {
     return await eachInput(raw, "no-linear-ticket", (one) => inspect10(one, { ...environment, PLAYGROUND_ROLE: role }, now));
   } catch (error) {

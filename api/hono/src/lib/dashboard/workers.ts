@@ -2,7 +2,6 @@ import { stat } from "node:fs/promises"
 
 import { folderName, LOCAL_SERVED } from "@packages/config/console"
 import {
-  dispatcherNameOf,
   getSessionNames,
   isEndedStatus,
   kindOfName,
@@ -116,10 +115,8 @@ export const secondaryOf = (primary: string, set?: string): string => set || `${
 // The second dispatcher, which, when started, runs beside the first on another model, with its own chat (#i520); PLAYGROUND_DISPATCHER_SECONDARY renames it.
 export const DISPATCHER_SECONDARY = secondaryOf(DISPATCHER, env.PLAYGROUND_DISPATCHER_SECONDARY)
 
-// Every name the dispatcher role goes to, the primary first, whose chat is the Dashboard's home and holds the Inbox, then the second and the third, the primary's name with -3; a secondary that repeats the primary adds none.
-export const DISPATCHERS: readonly string[] = [
-  ...new Set([DISPATCHER, DISPATCHER_SECONDARY, dispatcherNameOf(DISPATCHER, 3)]),
-]
+// Every name the dispatcher role goes to, the primary first, whose chat is the Dashboard's home and holds the Inbox; a secondary that repeats the primary adds none.
+export const DISPATCHERS: readonly string[] = [...new Set([DISPATCHER, DISPATCHER_SECONDARY])]
 
 // Pure: how many dispatcher rows the sidebar's header draws, by the web's dispatchersOf rule: the primary's always, each other one's while a session of its name is shown (registered, or on the roster in a status that has not ended). /api/health carries it, so a stored sidebar's header holds that many rows and the board's arrival moves nothing below it (verify cls).
 export const dispatcherSlots = (names: readonly string[], shown: ReadonlySet<string>): number =>

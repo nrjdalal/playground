@@ -130,21 +130,12 @@ export const setSessionNames = (next: SessionNames): void => {
 
 export const getSessionNames = (): SessionNames => held[NAMES] ?? DEFAULT_SESSION_NAMES
 
-// Each dispatcher slot's label, the first's then each later one's: this list is every slot there is.
-export const DISPATCHER_SLOT_LABELS = ["Alpha", "Bravo", "Charlie"] as const
-
-// Pure: the name a slot's dispatcher takes, the first's own, with -2 for the second and -3 for the third.
-export const dispatcherNameOf = (first: string, slot: number): string =>
-  slot === 1 ? first : `${first}-${slot}`
-
-// The kind each set name places as: sessions.names, each later dispatcher's (dispatcherNameOf), sessions.aliases, then the optimizer's own; the first a kind lists is its fallback name.
+// The kind each set name places as: sessions.names, the second dispatcher's (the dispatcher's with -2), sessions.aliases, then the optimizer's own; the first a kind lists is its fallback name.
 const namedKinds = (): ReadonlyMap<string, RosterKind> => {
   const { aliases, names } = getSessionNames()
   return new Map<string, RosterKind>([
     ...Object.entries(names).map(([kind, name]) => [name, kind as RosterKind] as const),
-    ...DISPATCHER_SLOT_LABELS.map(
-      (_, i) => [dispatcherNameOf(names.dispatcher, i + 1), "dispatcher"] as const,
-    ),
+    [`${names.dispatcher}-2`, "dispatcher"],
     ...Object.entries(aliases),
     ["optimizer", "optimizer"],
   ])
@@ -167,13 +158,13 @@ export const managerKindOfName = (name: string): ManagerKind | null => {
   return isManagerKind(kind) ? kind : null
 }
 
-// Pure: the slot a set dispatcher name holds, a later one's for a dispatcher's name with its suffix (dispatcherNameOf), else 1; null for any other name, an `<id>-dispatcher` included, whose roster entry names its slot.
-export const slotOfName = (name: string): number | null => {
+// Each dispatcher slot's label, the primary's then the second's.
+export const DISPATCHER_SLOT_LABELS = ["Alpha", "Bravo"] as const
+
+// Pure: the slot a set dispatcher name holds, 2 for a dispatcher's name with -2, else 1; null for any other name, an `<id>-dispatcher` included, whose roster entry names its slot.
+export const slotOfName = (name: string): 1 | 2 | null => {
   const kinds = namedKinds()
-  const later = DISPATCHER_SLOT_LABELS.findIndex(
-    (_, i) => name.endsWith(`-${i + 1}`) && kinds.get(name.slice(0, -2)) === "dispatcher",
-  )
-  if (later > 0) return later + 1
+  if (name.endsWith("-2") && kinds.get(name.slice(0, -2)) === "dispatcher") return 2
   return kinds.get(name) === "dispatcher" ? 1 : null
 }
 
@@ -224,8 +215,8 @@ export const seatOf = (agents: unknown, kind: RosterKind): string | undefined =>
 export const managerOf = (agents: unknown, kind: ManagerKind): string =>
   seatOf(agents, kind) ?? aliasOf(kind)
 
-// Pure: the dispatcher seated in a slot (1 the primary, Alpha; 2 the second, Bravo; 3 the third, Charlie): the newest live dispatcher whose entry's `slot`, else its name's (slotOfName), else the first, is that one; none while no live entry holds it.
-export const dispatcherSeatOf = (agents: unknown, slot: number): string | undefined =>
+// Pure: the dispatcher seated in a slot (1 the primary, Alpha; 2 the second, Bravo): the newest live dispatcher whose entry's `slot`, else its name's (slotOfName), else the first, is that one; none while no live entry holds it.
+export const dispatcherSeatOf = (agents: unknown, slot: 1 | 2): string | undefined =>
   newestOf(
     seatedOf(agents, "dispatcher").filter(
       (entry) => Number(entry.slot ?? slotOfName(entry.name) ?? 1) === slot,
@@ -233,5 +224,5 @@ export const dispatcherSeatOf = (agents: unknown, slot: number): string | undefi
   )
 
 // Pure: the dispatcher holding a slot (dispatcherSeatOf), else the slot's sessions.names name.
-export const dispatcherOf = (agents: unknown, slot: number): string =>
-  dispatcherSeatOf(agents, slot) ?? dispatcherNameOf(getSessionNames().names.dispatcher, slot)
+export const dispatcherOf = (agents: unknown, slot: 1 | 2): string =>
+  dispatcherSeatOf(agents, slot) ?? `${getSessionNames().names.dispatcher}${slot === 1 ? "" : "-2"}`

@@ -432,88 +432,6 @@ describe("a session cmux restored without PLAYGROUND_ROLE is placed by its regis
   })
 })
 
-describe("the third dispatcher records no ticket's yes, as an orchestrator records none (PG-4678)", () => {
-  const into = () => join(approvals(), "data-2026-10-06.json")
-  const call = (sessionId: string, tool_name: string, tool_input: unknown) =>
-    check(
-      JSON.stringify({ cwd: work, session_id: sessionId, tool_input, tool_name }),
-      factory("dispatcher"),
-      NOW,
-    )
-
-  beforeAll(async () => {
-    for (const [pid, sessionId, name] of [
-      ["201", "s-first", "dispatcher"],
-      ["202", "s-second", "dispatcher-2"],
-      ["203", "s-third", "dispatcher-3"],
-      ["204", "s-first-row", "m4n7vw-dispatcher"],
-      ["205", "s-second-row", "q8r2tx-dispatcher"],
-      ["206", "s-third-row", "v5k9zc-dispatcher"],
-      ["207", "s-third-alias", `${OLD.dispatcher}-3`],
-    ])
-      await Bun.write(
-        join(config, "sessions", `${pid}.json`),
-        JSON.stringify({ name, pid: Number(pid), sessionId }),
-      )
-    const row = (name: string, slot?: string) => ({ kind: "dispatcher", name, slot, task: "t" })
-    await Bun.write(
-      join(config, "playground", "roster.json"),
-      JSON.stringify({
-        agents: [
-          row("m4n7vw-dispatcher"),
-          row("q8r2tx-dispatcher", "2"),
-          row("v5k9zc-dispatcher", "3"),
-        ],
-      }),
-    )
-  })
-
-  test.each(["s-third", "s-third-row"])(
-    "%s is refused the approvals folder, and told to ask up the chain",
-    async (id) => {
-      for (const reason of [
-        await call(id, "Bash", { command: `echo x > ${into()}` }),
-        await call(id, "Write", { content: "{}", file_path: into() }),
-      ])
-        expect(reason).toContain("which the dispatcher alone writes")
-      for (const reason of [
-        await call(id, save, { team: "Data", title: "New title" }),
-        await call(id, "Bash", { command: "curl -d issueCreate https://api.linear.app/graphql" }),
-      ])
-        expect(reason).toContain("Ask up the chain")
-    },
-  )
-
-  // a process of its own, since this one's other tests load the set names
-  test("a renamed dispatcher's -3 is the third too, in a fresh hook process", async () => {
-    const run = Bun.spawn(["bun", "--no-env-file", script], {
-      env: { ...process.env, ...factory("dispatcher") },
-      stderr: "pipe",
-      stdin: new Blob([
-        JSON.stringify({
-          cwd: work,
-          session_id: "s-third-alias",
-          tool_input: { content: "{}", file_path: into() },
-          tool_name: "Write",
-        }),
-      ]),
-    })
-    expect(await new Response(run.stderr).text()).toContain("which the dispatcher alone writes")
-    expect(await run.exited).toBe(2)
-  })
-
-  test.each(["s-first", "s-second", "s-first-row", "s-second-row", "s-unknown"])(
-    "%s keeps the dispatcher's pass",
-    async (id) => {
-      expect(await call(id, "Bash", { command: `echo x > ${into()}` })).toBeUndefined()
-      expect(await call(id, "Write", { content: "{}", file_path: into() })).toBeUndefined()
-      expect(await call(id, save, { team: "Data", title: "New title" })).toContain(
-        "data-2026-10-06.json",
-      )
-    },
-  )
-})
-
 describe("its input", () => {
   test("refuses input it cannot parse that reads as a create", async () => {
     expect(await check("{ not json: save_issue", factory(), NOW)).toContain("could not parse")
@@ -708,4 +626,169 @@ describe("as Claude Code runs it", () => {
     })
     expect(await proc.exited).toBe(2)
   })
+})
+
+describe("a dispatcher's name or slot that is no place in the factory is judged as an orchestrator is (PG-4688)", () => {
+  const into = () => join(approvals(), "data-2026-10-06.json")
+  const call = (sessionId: string, tool_name: string, tool_input: unknown, role?: string) =>
+    check(
+      JSON.stringify({ cwd: work, session_id: sessionId, tool_input, tool_name }),
+      { ...factory(), CODEX_HOME: join(config, "codex"), PLAYGROUND_ROLE: role },
+      NOW,
+    )
+
+  beforeAll(async () => {
+    await Bun.write(
+      join(config, "codex", "session_index.jsonl"),
+      [
+        ["c-first", "dispatcher"],
+        ["c-name", "dispatcher-3"],
+        ["c-one", "dispatcher-1"],
+        ["c-row", "v5k9zc-dispatcher"],
+        ["c-everyday", "notes-3"],
+      ]
+        .map(([id, thread_name]) => JSON.stringify({ id, thread_name }))
+        .join("\n"),
+    )
+    for (const [pid, sessionId, name] of [
+      ["201", "s-first", "dispatcher"],
+      ["202", "s-second", "dispatcher-2"],
+      ["203", "s-name", "dispatcher-3"],
+      ["204", "s-long-name", "dispatcher-12"],
+      ["210", "s-one", "dispatcher-1"],
+      ["211", "s-two-numbers", "dispatcher-3-3"],
+      ["205", "s-first-row", "m4n7vw-dispatcher"],
+      ["206", "s-second-row", "q8r2tx-dispatcher"],
+      ["207", "s-row", "v5k9zc-dispatcher"],
+      ["208", "s-alias", `${OLD.dispatcher}-3`],
+      ["209", "s-everyday", "notes-3"],
+    ])
+      await Bun.write(
+        join(config, "sessions", `${pid}.json`),
+        JSON.stringify({ name, pid: Number(pid), sessionId }),
+      )
+    const row = (name: string, slot?: string) => ({ kind: "dispatcher", name, slot, task: "t" })
+    await Bun.write(
+      join(config, "playground", "roster.json"),
+      JSON.stringify({
+        agents: [
+          row("m4n7vw-dispatcher"),
+          row("q8r2tx-dispatcher", "2"),
+          row("v5k9zc-dispatcher", "3"),
+        ],
+      }),
+    )
+  })
+
+  test.each(
+    [
+      "s-name",
+      "s-long-name",
+      "s-one",
+      "s-two-numbers",
+      "s-row",
+      "c-name",
+      "c-one",
+      "c-row",
+    ].flatMap((id) =>
+      ["dispatcher", undefined, "lead", "worker"].map((role) => [id, role] as const),
+    ),
+  )("%s with the role %p is refused the approvals folder", async (id, role) => {
+    for (const reason of [
+      await call(id, "Bash", { command: `echo x > ${into()}` }, role),
+      await call(id, "Write", { content: "{}", file_path: into() }, role),
+    ])
+      expect(reason).toContain("which the dispatcher alone writes")
+    for (const reason of [
+      await call(id, save, { team: "Data", title: "New title" }, role),
+      await call(
+        id,
+        "Bash",
+        { command: "curl -d issueCreate https://api.linear.app/graphql" },
+        role,
+      ),
+    ])
+      expect(reason).toContain("Ask up the chain")
+  })
+
+  // a process of its own, since this one's other tests load the set names
+  const fresh = async (sessionId: string, role: string | undefined, dir = config) => {
+    const run = Bun.spawn(["bun", "--no-env-file", script], {
+      env: {
+        ...process.env,
+        CLAUDE_CONFIG_DIR: dir,
+        PLAYGROUND_DATA_DIR: join(dir, "playground"),
+        PLAYGROUND_ROLE: role,
+      },
+      stderr: "pipe",
+      stdin: new Blob([
+        JSON.stringify({
+          cwd: work,
+          session_id: sessionId,
+          tool_input: {
+            content: "{}",
+            file_path: join(dir, "playground", "ticket-approvals", "data-2026-10-06.json"),
+          },
+          tool_name: "Write",
+        }),
+      ]),
+    })
+    const reason = await new Response(run.stderr).text()
+    return { code: await run.exited, reason }
+  }
+
+  test.each(["dispatcher", undefined])(
+    "a renamed dispatcher's name with the role %p is judged the same, in a fresh hook process",
+    async (role) => {
+      const { code, reason } = await fresh("s-alias", role)
+      expect(reason).toContain("which the dispatcher alone writes")
+      expect(code).toBe(2)
+    },
+  )
+
+  test("a first dispatcher whose set name ends in a number keeps its pass, and so does its second", async () => {
+    const dir = join(scratch, "numbered")
+    storeWith(
+      join(dir, "playground"),
+      {},
+      {
+        "sessions.names": {
+          builder: "builder",
+          dispatcher: "relay-3",
+          ops: "ops",
+          planner: "planner",
+        },
+      },
+    )
+    for (const [pid, name] of [
+      ["301", "relay-3"],
+      ["302", "relay-3-2"],
+      ["303", "relay-3-3"],
+    ])
+      await Bun.write(
+        join(dir, "sessions", `${pid}.json`),
+        JSON.stringify({ name, pid: Number(pid), sessionId: name }),
+      )
+    for (const name of ["relay-3", "relay-3-2"])
+      expect(await fresh(name, "dispatcher", dir)).toEqual({ code: 0, reason: "" })
+    expect((await fresh("relay-3-3", "dispatcher", dir)).code).toBe(2)
+  })
+
+  test.each(["s-first", "s-second", "s-first-row", "s-second-row", "s-unknown", "c-first"])(
+    "%s keeps the dispatcher's pass",
+    async (id) => {
+      const as = (name: string, input: unknown) => call(id, name, input, "dispatcher")
+      expect(await as("Bash", { command: `echo x > ${into()}` })).toBeUndefined()
+      expect(await as("Write", { content: "{}", file_path: into() })).toBeUndefined()
+      expect(await as(save, { team: "Data", title: "New title" })).toContain("data-2026-10-06.json")
+    },
+  )
+
+  test.each(["s-everyday", "s-unknown", "c-everyday"])(
+    "%s with no role keeps its answer",
+    async (id) => {
+      expect(await call(id, "Write", { content: "{}", file_path: into() })).toBeUndefined()
+      expect(await call(id, save, { team: "Data", title: "New title" })).toBeUndefined()
+    },
+  )
 })
