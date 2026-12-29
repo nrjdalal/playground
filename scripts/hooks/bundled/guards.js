@@ -4827,11 +4827,13 @@ var setSessionNames = (next) => {
   held2[NAMES] = next;
 };
 var getSessionNames = () => held2[NAMES] ?? DEFAULT_SESSION_NAMES;
+var DISPATCHER_SLOT_LABELS = ["Alpha", "Bravo", "Charlie"];
+var dispatcherNameOf = (first, slot) => slot === 1 ? first : `${first}-${slot}`;
 var namedKinds = () => {
   const { aliases, names } = getSessionNames();
   return new Map([
     ...Object.entries(names).map(([kind, name]) => [name, kind]),
-    [`${names.dispatcher}-2`, "dispatcher"],
+    ...DISPATCHER_SLOT_LABELS.map((_, i) => [dispatcherNameOf(names.dispatcher, i + 1), "dispatcher"]),
     ...Object.entries(aliases),
     ["optimizer", "optimizer"]
   ]);
@@ -4839,8 +4841,9 @@ var namedKinds = () => {
 var placedKindOfName = (name) => kindOfName(name) ?? namedKinds().get(name) ?? null;
 var slotOfName = (name) => {
   const kinds = namedKinds();
-  if (name.endsWith("-2") && kinds.get(name.slice(0, -2)) === "dispatcher")
-    return 2;
+  const later = DISPATCHER_SLOT_LABELS.findIndex((_, i) => i > 0 && name.endsWith(`-${i + 1}`) && kinds.get(name.slice(0, -2)) === "dispatcher");
+  if (later > 0)
+    return later + 1;
   return kinds.get(name) === "dispatcher" ? 1 : null;
 };
 function roleOfName(name) {
@@ -4863,7 +4866,7 @@ var seatedOf = (agents, kind) => (Array.isArray(agents) ? agents : []).flatMap((
 });
 var newestOf = (held) => held.findLast((entry) => !entry.starting)?.name ?? held.at(-1)?.name;
 var dispatcherSeatOf = (agents, slot) => newestOf(seatedOf(agents, "dispatcher").filter((entry) => Number(entry.slot ?? slotOfName(entry.name) ?? 1) === slot));
-var dispatcherOf = (agents, slot) => dispatcherSeatOf(agents, slot) ?? `${getSessionNames().names.dispatcher}${slot === 1 ? "" : "-2"}`;
+var dispatcherOf = (agents, slot) => dispatcherSeatOf(agents, slot) ?? dispatcherNameOf(getSessionNames().names.dispatcher, slot);
 
 // scripts/hooks/role.ts
 var MANAGER_ROLES = new Set(["dispatcher", "lead", "manager"]);
@@ -12471,7 +12474,7 @@ var sessionSettings = defineSettings({
   },
   "sessions.names": {
     default: { builder: "builder", dispatcher: "dispatcher", ops: "ops", planner: "planner" },
-    description: "The session name each manager kind starts under; the second dispatcher takes the dispatcher's with -2.",
+    description: "The session name each manager kind starts under; the second dispatcher takes the dispatcher's with -2, the third with -3.",
     schema: strictObject({ builder: name, dispatcher: name, ops: name, planner: name })
   },
   "sessions.templates": {

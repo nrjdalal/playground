@@ -57,7 +57,7 @@ type StatusRow = {
   checkers: boolean
   dispatcher: boolean
   group: GroupLabel
-  // what people read for it (labelOf, a dispatcher's Alpha or Bravo as its cell shows it), which the search matches beside its name
+  // what people read for it (labelOf, a dispatcher's Alpha, Bravo or Charlie as its cell shows it), which the search matches beside its name
   label: string
   member: boolean
 }
@@ -211,7 +211,7 @@ export function statusRows(
   agents: Agent[],
   view: {
     activeAt: (agent: Agent) => string | null
-    // every live session holding the dispatcher role, the second's included (#i520), with the label its chat names it by (chatLabel)
+    // every live session holding the dispatcher role, each later one's included (#i520), with the label its chat names it by (chatLabel)
     dispatchers: ReadonlyMap<string, string>
     isWaiting: (agent: Agent) => boolean
     // the usage limit alone holds its session, so it ranks below the working rows as the sidebar's does
