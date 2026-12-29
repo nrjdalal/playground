@@ -1170,8 +1170,10 @@ describe("viewAfter", () => {
   })
 
   test("a session that ends keeps its view, says it ended, and leaves no prompt, task or light of a live one", () => {
-    const ended = viewAfter(seen, "s-ops", ...board([alpha]))
-    expect(ended).toEqual({
+    const limits = { loginExpired: true, usageLimit: { at: "soon" } } as unknown as Partial<Worker>
+    const limited = viewAfter(null, "s-ops", ...board([{ ...ops, ...limits }]))
+    const ended = viewAfter(limited, "s-ops", ...board([alpha]))
+    expect(ended).toStrictEqual({
       ended: true,
       worker: {
         ...ops,
@@ -1325,9 +1327,11 @@ describe("openHistory", () => {
     expect(openHistory(kept, undefined, "s-a", true)).toEqual(fetchAsked(kept))
   })
 
-  test("one that ended has the steps it last showed, after another session's and after a read that failed", () => {
+  test("one that ended has the steps kept of it, whatever showed since: another session, the home or a read that failed", () => {
     expect(openHistory(other, kept, "s-a", false).list).toEqual(kept.list)
-    expect(openHistory(kept, undefined, "s-a", false).list).toEqual(kept.list)
+    // the home shows no session, so the view's own steps are the older ones
+    const before = withSteps(historyOf("s-a"), [at("1")])
+    expect(openHistory(before, kept, "s-a", false).list).toEqual(kept.list)
     expect(openHistory(fetchAsked(historyOf("s-a")), kept, "s-a", false).list).toEqual(kept.list)
     expect(openHistory(other, undefined, "s-a", false)).toEqual(historyOf("s-a"))
   })

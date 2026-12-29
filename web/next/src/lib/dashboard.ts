@@ -123,9 +123,8 @@ export const openHistory = (
   sessionId: string,
   live: boolean,
 ): History => {
-  const own = current.sessionId === sessionId
-  if (live) return fetchAsked(own ? current : historyOf(sessionId))
-  const last = own && current.list.length ? current : (kept ?? historyOf(sessionId))
+  if (live) return fetchAsked(current.sessionId === sessionId ? current : historyOf(sessionId))
+  const last = kept ?? historyOf(sessionId)
   return { ...last, framed: null, older: last.older === "loading" ? "idle" : last.older }
 }
 
@@ -797,14 +796,17 @@ export function useEntries(
   live: boolean,
 ) {
   const [history, setHistory] = useState<History>(() => historyOf(null))
-  // each session's steps as last shown here, the ones that land while another shows included, since the API answers a transcript for a live session alone
+  // each session's steps as last shown here, the ones that land while another or none shows included, since the API answers a transcript for a live session alone
   const kept = useRef(new Map<string, History>())
   if (history.sessionId && history.list.length) kept.current.set(history.sessionId, history)
   useEffect(
     () =>
       subscribe((id, entries) => {
+        if (id === sessionId) return
         const last = kept.current.get(id)
-        if (last && id !== sessionId) kept.current.set(id, withSteps(last, entries))
+        if (last) kept.current.set(id, withSteps(last, entries))
+        // the home shows no session, so the last one shown is still held here and would be kept again without these
+        setHistory((current) => (current.sessionId === id ? withSteps(current, entries) : current))
       }),
     [sessionId, subscribe],
   )

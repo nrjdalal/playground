@@ -194,6 +194,9 @@ describe("a chat's heading", () => {
     expect(page).toContain(
       "pickView((requested && shown.views.get(requested)) || null, primary, dispatcher)",
     )
+    expect(page).toContain(
+      "const isLive = (id: string | null) => workers?.some((w) => w.sessionId === id) ?? false",
+    )
     expect(page).toContain("useEntries(primaryId, subscribe, generation, isLive(primaryId))")
     expect(page).toContain("useEntries(otherId, subscribe, generation, isLive(otherId))")
     expect(page).toContain("useBuildReload(outbox.messages, ended)")
@@ -205,8 +208,9 @@ describe("a chat's heading", () => {
     expect(lib).toContain(
       "if (history.sessionId && history.list.length) kept.current.set(history.sessionId, history)",
     )
+    expect(lib).toContain("if (last) kept.current.set(id, withSteps(last, entries))")
     expect(lib).toContain(
-      "if (last && id !== sessionId) kept.current.set(id, withSteps(last, entries))",
+      "setHistory((current) => (current.sessionId === id ? withSteps(current, entries) : current))",
     )
     expect(drafts).toContain("() => readDrafts()[to] ?? null,")
     // Edit hands a failed message's words to a box, so a view with none leaves them in the message
