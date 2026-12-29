@@ -6,7 +6,7 @@ import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path"
 import { dataDirOf } from "../../packages/env/src/data-dir"
 import { eachInput } from "./codex"
 import { input } from "./input"
-import { sessionOf, sessionRole, thirdDispatcher } from "./role"
+import { sessionOf, sessionRole, strayDispatcher } from "./role"
 import {
   type Command,
   CURL_TAKES,
@@ -384,9 +384,10 @@ export async function check(
   now: Date = new Date(),
 ): Promise<string | undefined> {
   let role = await sessionRole(environment, sessionOf(raw))
+  // a dispatcher's name or slot that is no place in the factory is judged as an orchestrator is
+  if ((!role || role === "dispatcher") && (await strayDispatcher(environment, sessionOf(raw))))
+    role = "lead"
   if (!role) return
-  // the third dispatcher records no yes, so it is judged as an orchestrator is
-  if (role === "dispatcher" && (await thirdDispatcher(environment, sessionOf(raw)))) role = "lead"
   try {
     return await eachInput(raw, "no-linear-ticket", (one) =>
       inspect(one, { ...environment, PLAYGROUND_ROLE: role }, now),

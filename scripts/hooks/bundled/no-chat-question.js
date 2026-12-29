@@ -6148,19 +6148,18 @@ var setSessionNames = (next) => {
   held[NAMES] = next;
 };
 var getSessionNames = () => held[NAMES] ?? DEFAULT_SESSION_NAMES;
-var DISPATCHER_SLOT_LABELS = ["Alpha", "Bravo", "Charlie"];
-var dispatcherNameOf = (first, slot) => slot === 1 ? first : `${first}-${slot}`;
 var namedKinds = () => {
   const { aliases, names } = getSessionNames();
   return new Map([
     ...Object.entries(names).map(([kind, name]) => [name, kind]),
-    ...DISPATCHER_SLOT_LABELS.map((_, i) => [dispatcherNameOf(names.dispatcher, i + 1), "dispatcher"]),
+    [`${names.dispatcher}-2`, "dispatcher"],
     ...Object.entries(aliases),
     ["optimizer", "optimizer"]
   ]);
 };
 var placedKindOfName = (name) => kindOfName(name) ?? namedKinds().get(name) ?? null;
 var placedKindOf = (name, kind) => isRosterKind(kind) ? kind : placedKindOfName(name);
+var DISPATCHER_SLOT_LABELS = ["Alpha", "Bravo"];
 function roleOfName(name) {
   const kind = placedKindOfName(name);
   return kind ? FACTORY_ROLE_OF_KIND[kind] : "";

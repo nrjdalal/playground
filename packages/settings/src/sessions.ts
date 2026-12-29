@@ -114,7 +114,7 @@ export const sessionSettings = defineSettings({
   "sessions.names": {
     default: { builder: "builder", dispatcher: "dispatcher", ops: "ops", planner: "planner" },
     description:
-      "The session name each manager kind starts under; the second dispatcher takes the dispatcher's with -2, the third with -3.",
+      "The session name each manager kind starts under; the second dispatcher takes the dispatcher's with -2.",
     schema: z.strictObject({ builder: name, dispatcher: name, ops: name, planner: name }),
   },
   "sessions.templates": {

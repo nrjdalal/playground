@@ -4,7 +4,6 @@ import {
   DEFAULT_SESSION_NAMES,
   dispatcherLabelOfName,
   dispatcherOf,
-  dispatcherSeatOf,
   factoryRoleOf,
   hasManagerRole,
   kindOf,
@@ -206,7 +205,6 @@ describe("dispatcherOf: the dispatcher holding a slot", () => {
   test("sessions.names' dispatcher holds the first slot, with -2 the second, while the roster has none", () => {
     expect(dispatcherOf([], 1)).toBe("dispatcher")
     expect(dispatcherOf(undefined, 2)).toBe("dispatcher-2")
-    expect(dispatcherOf(undefined, 3)).toBe("dispatcher-3")
   })
 
   test("a dispatcher's set name or alias holds its slot by name, with -2 the second", () => {
@@ -215,17 +213,11 @@ describe("dispatcherOf: the dispatcher holding a slot", () => {
       ["dispatcher-2", 2],
       [OLD.dispatcher, 1],
       [`${OLD.dispatcher}-2`, 2],
-      ["dispatcher-3", 3],
-      [`${OLD.dispatcher}-3`, 3],
-      ["dispatcher-1", null],
-      ["dispatcher-4", null],
       ["q8r2tx-dispatcher", null],
       ["builder-2", null],
-      ["builder-3", null],
     ] as const)
       expect(slotOfName(name)).toBe(slot)
     expect(dispatcherLabelOfName(`${OLD.dispatcher}-2`)).toBe("Bravo")
-    expect(dispatcherLabelOfName("dispatcher-3")).toBe("Charlie")
     expect(dispatcherLabelOfName("dispatcher")).toBe("Alpha")
     expect(dispatcherLabelOfName(OLD.builder)).toBeUndefined()
   })
@@ -234,22 +226,10 @@ describe("dispatcherOf: the dispatcher holding a slot", () => {
     const agents = [
       agent(OLD.dispatcher, "working", "dispatcher"),
       { ...agent("q8r2tx-dispatcher", "working", "dispatcher"), slot: 2 },
-      { ...agent("v5k9zc-dispatcher", "working", "dispatcher"), slot: "3" },
     ]
     expect(dispatcherOf(agents, 1)).toBe(OLD.dispatcher)
     expect(dispatcherOf(agents, 2)).toBe("q8r2tx-dispatcher")
-    expect(dispatcherOf(agents, 3)).toBe("v5k9zc-dispatcher")
     expect(dispatcherOf([agent("m4n7vw-dispatcher", "working")], 1)).toBe("m4n7vw-dispatcher")
     expect(dispatcherOf([agent("m4n7vw-dispatcher", "ended")], 1)).toBe("dispatcher")
-  })
-
-  test("the third dispatcher, by its name, never holds the first's or the second's seat", () => {
-    const agents = [agent("dispatcher-3", "working", "dispatcher")]
-    expect([1, 2, 3].map((slot) => dispatcherSeatOf(agents, slot))).toEqual([
-      undefined,
-      undefined,
-      "dispatcher-3",
-    ])
-    expect(roleOfName("dispatcher-3")).toBe("dispatcher")
   })
 })

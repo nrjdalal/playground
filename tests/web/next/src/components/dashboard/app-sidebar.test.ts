@@ -672,14 +672,12 @@ describe("SessionRow", () => {
     expect(tipsOf(header)).toEqual(["Alpha\nWorking", "Opus 5.5", "high"])
   })
 
-  test("a dispatcher's row reads Alpha for dispatcher, Bravo for dispatcher-2 and Charlie for dispatcher-3, and its slot's role while no session holds it", () => {
-    expect(dispatcherRowLabel({ name: "dispatcher" }, 1)).toBe("Alpha")
-    expect(dispatcherRowLabel({ name: "dispatcher-2" }, 2)).toBe("Bravo")
-    expect(dispatcherRowLabel({ name: "dispatcher-3" }, 3)).toBe("Charlie")
-    expect(dispatcherRowLabel({ name: "glm-dispatcher" }, 2)).toBe("GlmDispatcher")
-    expect(dispatcherRowLabel(null, 1)).toBe("Alpha")
-    expect(dispatcherRowLabel(null, 2)).toBe("Bravo")
-    expect(dispatcherRowLabel(null, 3)).toBe("Charlie")
+  test("a dispatcher's row reads Alpha for dispatcher and Bravo for dispatcher-2, and its slot's role while no session holds it", () => {
+    expect(dispatcherRowLabel({ name: "dispatcher" }, true)).toBe("Alpha")
+    expect(dispatcherRowLabel({ name: "dispatcher-2" }, false)).toBe("Bravo")
+    expect(dispatcherRowLabel({ name: "glm-dispatcher" }, false)).toBe("GlmDispatcher")
+    expect(dispatcherRowLabel(null, true)).toBe("Alpha")
+    expect(dispatcherRowLabel(null, false)).toBe("Bravo")
   })
 })
 

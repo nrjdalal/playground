@@ -6,6 +6,7 @@ import { join } from "node:path"
 
 // By relative source path, never through @packages/config: every guard imports this file from the main checkout, so it reads the source whatever that checkout's node_modules and dist hold, and no failed build or missing link makes a PreToolUse guard refuse every call it guards.
 import {
+  DISPATCHER_SLOT_LABELS,
   FACTORY_ROLE_OF_KIND,
   isRosterKind,
   roleOfName,
@@ -135,14 +136,19 @@ export async function rosterRole(
   return kind ? FACTORY_ROLE_OF_KIND[kind] : ""
 }
 
-// Whether a dispatcher's session holds the third place, by its name's -3 or its roster row's slot; false when neither can be read.
-export async function thirdDispatcher(env: Environment, sessionId: unknown): Promise<boolean> {
+// Whether a session's name is a dispatcher's with a number that is no place in the factory, or its roster row holds a slot that is none.
+export async function strayDispatcher(env: Environment, sessionId: unknown): Promise<boolean> {
   try {
     const name = (await registryName(String(sessionId), env)) ?? ""
-    if (name.endsWith("-3")) await loadNames(env)
-    if (slotOfName(name) === 3) return true
+    const first = /^(.+)-\d+$/.exec(name)?.[1]
+    // -2 is always a place, so the second dispatcher's calls never wait for the set names
+    if (first && !name.endsWith("-2")) {
+      await loadNames(env)
+      if (slotOfName(first) && !slotOfName(name)) return true
+    }
     const roster = await Bun.file(join(dataDirOf(env), "roster.json")).json()
-    return Number(roster.agents.find((a: { name?: unknown }) => a?.name === name)?.slot) === 3
+    const slot = roster.agents.find((a: { name?: unknown }) => a?.name === name)?.slot
+    return Boolean(slot) && !DISPATCHER_SLOT_LABELS[Number(slot) - 1]
   } catch {
     return false
   }

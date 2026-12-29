@@ -160,13 +160,11 @@ var setSessionNames = (next) => {
   held[NAMES] = next;
 };
 var getSessionNames = () => held[NAMES] ?? DEFAULT_SESSION_NAMES;
-var DISPATCHER_SLOT_LABELS = ["Alpha", "Bravo", "Charlie"];
-var dispatcherNameOf = (first, slot) => slot === 1 ? first : `${first}-${slot}`;
 var namedKinds = () => {
   const { aliases, names } = getSessionNames();
   return new Map([
     ...Object.entries(names).map(([kind, name]) => [name, kind]),
-    ...DISPATCHER_SLOT_LABELS.map((_, i) => [dispatcherNameOf(names.dispatcher, i + 1), "dispatcher"]),
+    [`${names.dispatcher}-2`, "dispatcher"],
     ...Object.entries(aliases),
     ["optimizer", "optimizer"]
   ]);
@@ -6382,7 +6380,7 @@ var accountSettings = defineSettings({
   },
   "usage.switchAccount": {
     default: "",
-    description: "The account whose full week the ops tick tells the first and second dispatchers and both leads about, so the factory moves off it; empty for none.",
+    description: "The account whose full week the ops tick tells the dispatchers and leads about, so the factory moves off it; empty for none.",
     schema: union([email2, literal("")])
   }
 });
@@ -7117,7 +7115,7 @@ var sessionSettings = defineSettings({
   },
   "sessions.names": {
     default: { builder: "builder", dispatcher: "dispatcher", ops: "ops", planner: "planner" },
-    description: "The session name each manager kind starts under; the second dispatcher takes the dispatcher's with -2, the third with -3.",
+    description: "The session name each manager kind starts under; the second dispatcher takes the dispatcher's with -2.",
     schema: strictObject({ builder: name, dispatcher: name, ops: name, planner: name })
   },
   "sessions.templates": {

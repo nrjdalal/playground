@@ -193,7 +193,7 @@ describe("DISPATCHERS", () => {
       process.env.PLAYGROUND_DISPATCHER_SECONDARY ||
         `${process.env.PLAYGROUND_DISPATCHER || "dispatcher"}-2`,
     )
-    expect(DISPATCHERS).toEqual([DISPATCHER, DISPATCHER_SECONDARY, `${DISPATCHER}-3`])
+    expect(DISPATCHERS).toEqual([DISPATCHER, DISPATCHER_SECONDARY])
   })
 
   // A live-reads test stack that sets only PLAYGROUND_DISPATCHER=probe-x must never give the real OLD.dispatcher-2 the role, or its composer types into it (reviewer-tidy-relay).
@@ -213,9 +213,6 @@ describe("DISPATCHERS", () => {
       dispatcherSlots([OLD.dispatcher, `${OLD.dispatcher}-2`], new Set([OLD.dispatcher])),
     ).toBe(1)
     expect(dispatcherSlots([OLD.dispatcher], new Set([`${OLD.dispatcher}-2`]))).toBe(1)
-    const three = [OLD.dispatcher, `${OLD.dispatcher}-2`, `${OLD.dispatcher}-3`]
-    expect(dispatcherSlots(three, new Set([`${OLD.dispatcher}-3`]))).toBe(2)
-    expect(dispatcherSlots(three, new Set(three))).toBe(3)
   })
 
   // A second dispatcher the roster marks done or ended counts no row, while a parked or working one still does (#850).

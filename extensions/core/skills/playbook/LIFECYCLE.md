@@ -5,7 +5,7 @@ The commands for each start and end are in [SESSIONS.md](SESSIONS.md), and every
 
 ## Roles on the Dashboard
 
-The dashboard lists the dispatcher, and dispatcher-2 and dispatcher-3 while each is started, in the sidebar's header, above the session groups, lists the Planner, both leads, the Optimizer and any other orchestrator, such as the Assistant, under Orchestrators, A to Z by roster title or in the order the owner dragged them into,
+The dashboard lists the dispatcher, and dispatcher-2 while one is started, in the sidebar's header, above the session groups, lists the Planner, both leads, the Optimizer and any other orchestrator, such as the Assistant, under Orchestrators, A to Z by roster title or in the order the owner dragged them into,
 nests each checker under the worker whose PR it checks (by the `worker` key on the checker's roster entry, set at spawn, else its `pr`, else its name: `reviewer-sloth-2-sendtop` under `worker-sloth-2`),
 and puts probes in Other, where they never wait on the owner.
 Each row reads by a plain name with no @: a manager by its role word alone (Builder, Ops, Planner, Optimizer, Assistant, and an orchestrator's with its id, Orchestrator C8m3nr), a worker by its ticket and pull request with no role word (`AB-1591#1598`), else its title, and a reviewer,
@@ -144,7 +144,7 @@ Sessions that work together share a workspace as full-height columns ([SPAWN.md]
   and a daily beat whose minute passed while the job was down or the Mac slept runs once at its next tick ([scripts/ops/README.md](../../../../scripts/ops/README.md#a-missed-daily-beat)):
   the roll gate, the tick (the hourly usage line, sent when the week rose 10 points, fell or is another account's or week's, a room line when load5 has stayed under 8 and the load gate has room, usage marks, whose week line at 97% or 98% goes to the dispatcher beside the Builder with no Inbox card,
   while a card an earlier tick kept in `tick/week-alerts.json` still resolves once `usage.json` reads that account's week under the mark, a `switch due`, load, the train's slot wait, near-limit marks, and the switch watch,
-  which at a full week writes ops-unstick's move file while a second dispatcher is seated and tells the first and second dispatchers and both leads, naming the account move with none seated,
+  which at a full week writes ops-unstick's move file while a second dispatcher is seated and tells the dispatchers and both leads, naming the account move with none seated,
   and a live lead's sweep cursor untouched past 45 minutes, told to that lead and 30 minutes later to the dispatcher, a lead's not while its own sweep hold stands, a stop by a ruling included (`sweep-hold-until` for Ops, `sweep-hold-until-builder` for the Builder)),
   the auto-end beat every 5 minutes (`scripts/ops/optimizer/auto_end.ts` over `idle_sessions.ts`'s flags, [SESSIONS.md](SESSIONS.md#end)), each end, `Kept` or `Not ended` line to the session that section names, a `Kept` line once until its words change, a `Not ended` line twice for one reason and then once as a fault,
   ops-up every 5 minutes (`scripts/ops/up.py`, each line it prints told to ops once until it changes, so a reboot or a herdr server that went down brings every job back with no hand step, and a reboot plan holds no step that stops the jobs first, since the reboot ends them and this beat starts them again),
@@ -407,7 +407,7 @@ Ops runs an update when the owner asks for one:
    A reviewer or tester resumes by running its record's `exec` line by hand (the record forwards no arguments) with `--pr <its PRs, comma-separated>` appended: its roster row's `pr` first, then the rest of its `prs`, read before the close, since spawn.sh sets the ended row's `pr` to the first named ([SPAWN.md](SPAWN.md#modes) holds the `--pr` rule).
    Run each resume right after its close: a just-closed resume passes the gates [SPAWN.md](SPAWN.md#capacity-gate) names for it, and one later meets the gate as a new start does.
    The managers go in [Starts and ends](#starts-and-ends)'s order, Ops first: Ops sends the dispatcher the list's path and asks for its own resume, and once Ops runs again the dispatcher tells it to carry on at step 3.
-   Ops also does dispatcher-2 and dispatcher-3, when they run, and optimizer; the Builder does its workers, Ops its runners, each worker its checkers, each spawner its probes, and the owner his own; Ops sends `$LIST`'s path to each session that resumes others.
+   Ops also does dispatcher-2, when one runs, and optimizer; the Builder does its workers, Ops its runners, each worker its checkers, each spawner its probes, and the owner his own; Ops sends `$LIST`'s path to each session that resumes others.
    A session that ended on its own since step 1, its roster row `ended` with a report saying why, stays ended.
    **Done when** every other named session on the list runs again under its name.
 4. Run step 1's loop again, into a second file.
