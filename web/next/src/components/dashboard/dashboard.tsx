@@ -19,18 +19,16 @@ import {
 import { useBuildReload } from "@/lib/build-reload"
 import { useDashboardChats, type DashboardChats, type Outbox } from "@/lib/chat"
 import {
-  dispatcherOf,
-  heldRow,
+  NONE_SHOWN,
   pickView,
+  shownAfter,
   useHeldLights,
   useDashboardSocket,
   useEntries,
-  viewAfter,
   type DashboardProblem,
   type EntriesListener,
   type Older,
   type OtherView,
-  type SessionView,
 } from "@/lib/dashboard"
 import { inboxPosters, useInbox } from "@/lib/inbox"
 import type { Activity } from "@/lib/live-activity"
@@ -240,23 +238,25 @@ export function DashboardProvider({
   )
   const [requested] = useQueryState("worker")
   const onDashboard = usePathname() === "/dashboard"
-  const live = allowed ? dispatcherOf(workers, dispatcher) : null
-  const [heldPrimary, setHeldPrimary] = useState(live)
-  const primary = heldRow(heldPrimary, live, partial)
-  if (primary !== heldPrimary) setHeldPrimary(primary)
-  // the last session this page showed by its own link, kept as it moves on to another view, so Back to one that ended still shows it
-  const [lastView, setLastView] = useState<SessionView | null>(null)
-  const view = onDashboard ? viewAfter(lastView, requested, workers, partial) : null
-  if (view && view !== lastView) setLastView(view)
+  const [lastShown, setLastShown] = useState(NONE_SHOWN)
+  const shown = shownAfter(lastShown, {
+    dispatcher,
+    partial,
+    requested: onDashboard ? requested : null,
+    workers: allowed ? workers : null,
+  })
+  if (shown !== lastShown) setLastShown(shown)
+  const { primary } = shown
   const { ended, worker: selected } = onDashboard
-    ? pickView(view, primary, dispatcher)
+    ? pickView((requested && shown.views.get(requested)) || null, primary, dispatcher)
     : { ended: false, worker: null }
   const selectedId = selected?.sessionId ?? null
   // Playground's transcript is read on every page, as your chat or beside the page, so moving between pages never reads it again; another session's only while it is selected
   const primaryId = primary?.sessionId ?? null
   const otherId = selectedId === primaryId ? null : selectedId
-  const own = useEntries(primaryId, subscribe, generation)
-  const picked = useEntries(otherId, subscribe, generation)
+  const isLive = (id: string | null) => workers?.some((w) => w.sessionId === id) ?? false
+  const own = useEntries(primaryId, subscribe, generation, isLive(primaryId))
+  const picked = useEntries(otherId, subscribe, generation, isLive(otherId))
   const asideChat = selectedId !== primaryId ? primary : null
   // the socket sends one chat's spinner line: the page's, else the aside's
   const watched = selectedId ?? primaryId
@@ -274,7 +274,7 @@ export function DashboardProvider({
     agentLabel,
   )
   // after a roll serves a new build, an open tab reloads onto it once (the production build has no dev socket)
-  useBuildReload(outbox.messages)
+  useBuildReload(outbox.messages, ended)
   // The Other group's two toggles, here for the same reason as the inbox: the group leaves the sidebar with its last session, and the sidebar unmounts on a narrow screen, so state kept there would reset. The sidebar and the dashboard's table share them, as they show the one group. Other and Scripts open or close as every sidebar group does, kept across reloads.
   const [otherOpen, setOtherOpen] = useGroupOpen("Other", false)
   const [otherShowIdle, setOtherShowIdle] = useState(false)

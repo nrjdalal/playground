@@ -34,7 +34,7 @@ import { ACCOUNTS_QUERY_KEY, readAccounts } from "@/lib/accounts"
 import { chatLabel, homeTitle } from "@/lib/agent-label"
 import { config } from "@/lib/config"
 import { liveState, noBoxWhy, type LiveState } from "@/lib/dashboard"
-import { useDraftWords } from "@/lib/drafts"
+import { keptLine, useDraft } from "@/lib/drafts"
 import { firstRunView, type FirstRunView } from "@/lib/first-run"
 import {
   ALPHA_QUERY_KEY,
@@ -295,22 +295,22 @@ function NoChat({
   )
 }
 
-// What stands in the message box's place while a session takes no message: why, and the words typed there and not sent, whole and selectable, since the box that held them is gone.
+// What stands in the message box's place while a session takes no message: why, that its files are kept, and the words typed there and not sent, whole and selectable, since the box that held them is gone.
 function NoBox({ name, why }: { name: string; why: string }) {
-  const words = useDraftWords(name)
+  const draft = useDraft(name)
   return (
     <div role="status" className="mb-2 flex flex-col gap-1 py-2">
-      <ReadOnlyLine line={words ? `${why} Your words are kept:` : why} />
-      {words && (
+      <ReadOnlyLine line={`${why} ${keptLine(draft)}`.trim()} />
+      {draft?.text.trim() && (
         <p className="max-h-[40vh] overflow-y-auto text-sm break-words whitespace-pre-wrap select-text">
-          {words}
+          {draft.text}
         </p>
       )}
     </div>
   )
 }
 
-// /dashboard: your chat with the dispatcher, the dashboard's home, or with ?worker= that session's own view: its steps as they happen with its Feed prompts under the latest step, and a composer under them, or why it takes no message (noBoxWhy). The aside window beside it (DashboardAside) holds the Inbox, Playground's chat on another session's view, and the session's Pages. A session that ends while its view is open keeps it, and one the URL names that this page never saw live shows your chat; every agent's status is on the System page.
+// /dashboard: your chat with the dispatcher, the dashboard's home, or with ?worker= that session's own view: its steps as they happen with its Feed prompts under the latest step, and a composer under them, or why it takes no message (noBoxWhy). The aside window beside it (DashboardAside) holds the Inbox, Playground's chat on another session's view, and the session's Pages. A session that ends keeps the view this page opened, Back to it included, and one the URL names that this page never showed live shows your chat; every agent's status is on the System page.
 export function DashboardView() {
   const computer = useComputer()
   const {
@@ -421,6 +421,7 @@ export function DashboardView() {
         <WorkerStream
           key={selected.sessionId}
           needs={feedNeeds(selected, approvals)}
+          noBox={noBox !== null}
           now={new Date(inbox.dataUpdatedAt)}
           worker={selected}
         />

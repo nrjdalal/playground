@@ -136,7 +136,7 @@ describe("the hosted dashboard writes only what a paired key signs", () => {
       ["preview-pane.tsx", "{!config.hosted && ("],
       ["preview-pane.tsx", "{config.hosted ? (\n                <ReadOnlyLine />"],
       ["worker-stream.tsx", "onAnswer={config.hosted ? null : item.need.onAnswer}"],
-      ["worker-stream.tsx", "{failed && !config.hosted ? ("],
+      ["worker-stream.tsx", "{failed && !config.hosted && !noBox ? ("],
     ]
     for (const [file, line] of writes) expect(await read(file)).toContain(line)
   })

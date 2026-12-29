@@ -116,6 +116,19 @@ export function withSteps(
 // The transcript fetch is out: frames from now on are newer than it.
 export const fetchAsked = (history: History): History => ({ ...history, framed: [] })
 
+// Pure: a session's steps as its view opens: its transcript is asked for while it is live, and one that ended, or that a read cut short missed, has the steps it last showed (kept), a page of older ones left half loaded asked for again.
+export const openHistory = (
+  current: History,
+  kept: History | undefined,
+  sessionId: string,
+  live: boolean,
+): History => {
+  const own = current.sessionId === sessionId
+  if (live) return fetchAsked(own ? current : historyOf(sessionId))
+  const last = own && current.list.length ? current : (kept ?? historyOf(sessionId))
+  return { ...last, framed: null, older: last.older === "loading" ? "idle" : last.older }
+}
+
 export type OlderPage =
   | { kind: "error" }
   | { kind: "missing" }
@@ -528,7 +541,7 @@ export const dispatchersOf = (
 // A session's view: its newest row, and whether the session has ended since.
 export type SessionView = { ended: boolean; worker: Worker }
 
-// Pure: the view of the session the URL names after one more board, from the last view this page showed: its live row, else, for a session this page saw live, what it showed, ended once a whole read misses it (a read cut short may miss a live one) and holding none of a live row's prompts, tasks or light; none for a session this page never saw.
+// Pure: the view of the session the URL names after one more board, from the last view this page showed: its live row, else, for a session this page showed live, what it showed, ended once a whole read misses it (a read cut short may miss a live one) and holding none of a live row's prompts, tasks, light, limit or expired login; none for a session this page never showed.
 export const viewAfter = (
   last: SessionView | null,
   requested: string | null,
@@ -539,7 +552,18 @@ export const viewAfter = (
   if (live) return last?.worker === live ? last : { ended: false, worker: live }
   if (last?.worker.sessionId !== requested) return null
   if (last.ended || partial || !workers) return last
-  return { ended: true, worker: { ...last.worker, feed: [], light: "unknown", tasks: [] } }
+  return {
+    ended: true,
+    worker: {
+      ...last.worker,
+      feed: [],
+      lifecycle: "unknown",
+      light: "unknown",
+      loginExpired: undefined,
+      tasks: [],
+      usageLimit: undefined,
+    },
+  }
 }
 
 // Pure: a session's row as the board now reads it, or the last one while a read cut short misses it.
@@ -548,6 +572,34 @@ export const heldRow = (
   live: Worker | null,
   partial: boolean,
 ): Worker | null => live ?? (partial ? last : null)
+
+// What /dashboard has shown so far: the primary's row, and the view of each session a link opened, by session id, so Back to one that ended since shows it and never the dispatcher's box.
+export type Shown = { primary: Worker | null; views: ReadonlyMap<string, SessionView> }
+export const NONE_SHOWN: Shown = { primary: null, views: new Map() }
+
+// Pure: Shown after one more board or link, the same object while nothing in it moves.
+export const shownAfter = (
+  shown: Shown,
+  {
+    dispatcher,
+    partial,
+    requested,
+    workers,
+  }: {
+    dispatcher: string | null
+    partial: boolean
+    requested: string | null
+    workers: Worker[] | null
+  },
+): Shown => {
+  const primary = heldRow(shown.primary, dispatcherOf(workers, dispatcher), partial)
+  const last = (requested && shown.views.get(requested)) || null
+  const view = viewAfter(last, requested, workers, partial)
+  if (primary === shown.primary && view === last) return shown
+  const views =
+    requested && view && view !== last ? new Map(shown.views).set(requested, view) : shown.views
+  return { primary, views }
+}
 
 // Pure: what /dashboard shows: the view of the session the URL names, ended or not, so words typed there never land in another session's box, else the primary dispatcher's chat (home), the dashboard's home, which also takes the place of a primary that ended.
 export const pickView = (
@@ -742,8 +794,20 @@ export function useEntries(
   sessionId: string | null,
   subscribe: (listener: EntriesListener) => () => void,
   generation: number,
+  live: boolean,
 ) {
   const [history, setHistory] = useState<History>(() => historyOf(null))
+  // each session's steps as last shown here, the ones that land while another shows included, since the API answers a transcript for a live session alone
+  const kept = useRef(new Map<string, History>())
+  if (history.sessionId && history.list.length) kept.current.set(history.sessionId, history)
+  useEffect(
+    () =>
+      subscribe((id, entries) => {
+        const last = kept.current.get(id)
+        if (last && id !== sessionId) kept.current.set(id, withSteps(last, entries))
+      }),
+    [sessionId, subscribe],
+  )
   const [loading, setLoading] = useState(false)
   const [problem, setProblem] = useState<DashboardProblem | null>(null)
   const requests = useRef(0)
@@ -751,10 +815,9 @@ export function useEntries(
   useEffect(() => {
     if (!sessionId) return
     let cancelled = false
-    setHistory((current) =>
-      fetchAsked(current.sessionId === sessionId ? current : historyOf(sessionId)),
-    )
-    setLoading(true)
+    const last = kept.current.get(sessionId)
+    setHistory((current) => openHistory(current, last, sessionId, live))
+    setLoading(live)
     setProblem(null)
     const unsubscribe = subscribe((id, entries) => {
       if (id !== sessionId) return
@@ -762,6 +825,7 @@ export function useEntries(
         current.sessionId === sessionId ? withSteps(current, entries) : current,
       )
     })
+    if (!live) return unsubscribe
     void unwrap(
       apiClient.v1.workers[":sessionId"].transcript.$get({
         param: { sessionId },
@@ -784,7 +848,7 @@ export function useEntries(
       cancelled = true
       unsubscribe()
     }
-  }, [generation, sessionId, subscribe])
+  }, [generation, live, sessionId, subscribe])
 
   const mine = history.sessionId === sessionId
   const oldestId = mine ? (history.list[0]?.id ?? null) : null

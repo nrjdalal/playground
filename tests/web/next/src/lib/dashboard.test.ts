@@ -28,8 +28,10 @@ import {
   dispatchersOf,
   nestCheckers,
   nestState,
+  NONE_SHOWN,
   noBoxWhy,
   oneLine,
+  openHistory,
   OTHER_IDLE_MS,
   otherRows,
   pickView,
@@ -38,6 +40,7 @@ import {
   rowTitle,
   sessionGroups,
   settleLights,
+  shownAfter,
   shownEta,
   sinName,
   TASK_LABELS,
@@ -48,6 +51,7 @@ import {
   type Misses,
 } from "../../../../../web/next/src/lib/dashboard"
 import { modelName } from "../../../../../web/next/src/lib/model-label"
+import { lostPrompt } from "../../../../../web/next/src/lib/needs-you"
 import { inFixture, onLiveDashboard } from "../../../../dashboard-fixture"
 import { OLD } from "../../../../session-names"
 
@@ -1169,9 +1173,24 @@ describe("viewAfter", () => {
     const ended = viewAfter(seen, "s-ops", ...board([alpha]))
     expect(ended).toEqual({
       ended: true,
-      worker: { ...ops, feed: [], light: "unknown", tasks: [] } as Worker,
+      worker: {
+        ...ops,
+        feed: [],
+        lifecycle: "unknown",
+        light: "unknown",
+        loginExpired: undefined,
+        tasks: [],
+        usageLimit: undefined,
+      } as Worker,
     })
     expect(viewAfter(ended, "s-ops", ...board([alpha]))).toBe(ended)
+  })
+
+  test("one that ends at a prompt shows no Stuck alert, which its live row at a lost prompt does", () => {
+    const asking = { ...ops, lifecycle: "needsInput" } as Worker
+    const at = viewAfter(null, "s-ops", ...board([asking]))
+    expect(lostPrompt({ ...asking, feed: [] })).not.toBeNull()
+    expect(lostPrompt(viewAfter(at, "s-ops", ...board([alpha]))!.worker)).toBeNull()
   })
 
   test("a read cut short never ends a view: it holds what it showed until a whole read misses the session", () => {
@@ -1194,6 +1213,128 @@ describe("viewAfter", () => {
     expect(viewAfter(null, "s-old", ...board([alpha], true))).toBeNull()
     expect(viewAfter(null, "s-ops", ...board(null))).toBeNull()
     expect(viewAfter(seen, "s-old", ...board([alpha, ops]))).toBeNull()
+  })
+})
+
+// Each step is what the page reads at one moment: the link's session and the board.
+describe("shownAfter", () => {
+  const row = (name: string, role: Worker["role"] = "worker") =>
+    ({
+      feed: [],
+      light: "idle",
+      name,
+      role,
+      sessionId: `s-${name}`,
+      tasks: [],
+    }) as unknown as Worker
+  const [alpha, a, b] = [row("dispatcher", "dispatcher"), row("a"), row("b")]
+  type Step = [requested: string | null, workers: Worker[] | null, partial?: boolean]
+  const after = (...steps: Step[]) =>
+    steps.reduce(
+      (shown, [requested, workers, partial = false]) =>
+        shownAfter(shown, { dispatcher: "dispatcher", partial, requested, workers }),
+      NONE_SHOWN,
+    )
+  const viewOf = (steps: Step[]) => {
+    const shown = after(...steps)
+    const view = pickView(shown.views.get("s-a") ?? null, shown.primary, "dispatcher")
+    return [view.worker?.name, view.ended]
+  }
+  const all = [alpha, a, b]
+
+  test("Back to a session that ended shows it, whatever opened in between and whenever it ended", () => {
+    expect(
+      viewOf([
+        ["s-a", all],
+        [null, all],
+        [null, [alpha, b]],
+        ["s-a", [alpha, b]],
+      ]),
+    ).toEqual(["a", true])
+    expect(
+      viewOf([
+        ["s-a", all],
+        ["s-a", [alpha, b]],
+        ["s-b", [alpha, b]],
+        ["s-a", [alpha, b]],
+      ]),
+    ).toEqual(["a", true])
+    expect(
+      viewOf([
+        ["s-a", all],
+        ["s-b", all],
+        ["s-b", [alpha, b]],
+        ["s-a", [alpha, b]],
+      ]),
+    ).toEqual(["a", true])
+  })
+
+  test("Back during a read cut short holds the live view, and the next whole read decides", () => {
+    const back: Step[] = [
+      ["s-a", all],
+      ["s-b", all],
+      ["s-a", [alpha, b], true],
+    ]
+    expect(viewOf(back)).toEqual(["a", false])
+    expect(viewOf([...back, ["s-a", all]])).toEqual(["a", false])
+    expect(viewOf([...back, ["s-a", [alpha, b]]])).toEqual(["a", true])
+  })
+
+  test("a session this page never showed goes home, though its board held it", () => {
+    expect(
+      viewOf([
+        ["s-b", all],
+        ["s-a", [alpha, b]],
+      ]),
+    ).toEqual(["dispatcher", false])
+  })
+
+  test("the primary stays through a read cut short that misses it, and goes on a whole one", () => {
+    expect(after([null, all], [null, [a], true]).primary).toBe(alpha)
+    expect(after([null, all], [null, [a], true], [null, [a]]).primary).toBeNull()
+  })
+
+  test("the same object while nothing moves, so the page renders once a change", () => {
+    const shown = after(["s-a", all])
+    expect(
+      shownAfter(shown, {
+        dispatcher: "dispatcher",
+        partial: false,
+        requested: "s-a",
+        workers: all,
+      }),
+    ).toBe(shown)
+    expect(
+      shownAfter(shown, {
+        dispatcher: "dispatcher",
+        partial: false,
+        requested: null,
+        workers: all,
+      }),
+    ).toBe(shown)
+  })
+})
+
+describe("openHistory", () => {
+  const at = (id: string) => entry(id, "2026-10-06T12:00:00.000Z")
+  const kept = withSteps(historyOf("s-a"), [at("1"), at("2")])
+  const other = withSteps(historyOf("s-b"), [at("9")])
+
+  test("a live session's steps start afresh and its transcript is asked for, its own view's kept", () => {
+    expect(openHistory(other, kept, "s-a", true)).toEqual(fetchAsked(historyOf("s-a")))
+    expect(openHistory(kept, undefined, "s-a", true)).toEqual(fetchAsked(kept))
+  })
+
+  test("one that ended has the steps it last showed, after another session's and after a read that failed", () => {
+    expect(openHistory(other, kept, "s-a", false).list).toEqual(kept.list)
+    expect(openHistory(kept, undefined, "s-a", false).list).toEqual(kept.list)
+    expect(openHistory(fetchAsked(historyOf("s-a")), kept, "s-a", false).list).toEqual(kept.list)
+    expect(openHistory(other, undefined, "s-a", false)).toEqual(historyOf("s-a"))
+  })
+
+  test("a page of older steps left half loaded can be asked for again", () => {
+    expect(openHistory(other, { ...kept, older: "loading" }, "s-a", false).older).toBe("idle")
+    expect(openHistory(other, { ...kept, older: "done" }, "s-a", false).older).toBe("done")
   })
 })
 

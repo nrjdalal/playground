@@ -207,7 +207,7 @@ const rankOf = (worker: { name: string; role: Role }): number => {
 export type LocalLoad = { label: string; reason?: string; state: "failed" | "loading" }
 
 export type Worker = {
-  // Set on the session the roster seats as the assistant (rosterFacts), whose view gets a chat as a dispatcher's does.
+  // Set on the session the roster seats as the assistant (rosterFacts), whose view is labelled Assistant and whose box has the model and effort menu.
   assistant?: true
   cwd: string
   // The reasoning effort its newest reply ran with, as its transcript records it (low, medium, high, xhigh, max); null when none is known.

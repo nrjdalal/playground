@@ -45,7 +45,8 @@ On a phone the same bar sits at the bottom of the page, with the page itself as 
 A link to `/dashboard` that names another session (`?worker=`) opens that session's own view, with a box to message it, so you can write to Ops or any other agent while your dispatcher is stuck.
 What you type goes into that session's own terminal as if you typed it there; a session waiting on a prompt takes it once the prompt is answered.
 A session that takes no message says why in the box's place: it ended, it runs on another machine, or another live session has the same name.
-When a session ends while you have its view open, the view stays, with the words you had typed; a link to a session that ended before you opened it opens your chat.
+With `PLAYGROUND_DISPATCHER` set, only the dispatchers and the hosted session take a message, and one to any other agent fails and says so.
+When a session ends, a view you opened stays, with the words you had typed; a link to a session that ended before you opened it opens your chat.
 A link to something waiting on you (`#needs-you-<id>`) opens the view that holds it.
 
 ### Send a message

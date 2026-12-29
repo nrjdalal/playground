@@ -171,6 +171,49 @@ describe("a chat's heading", () => {
     expect(view).toMatch(
       /\{noBox === null \? \(\s*<Composer key=\{selected\.name\} worker=\{selected\} \/>\s*\) : \(\s*<NoBox name=\{selected\.name\} why=\{noBox\} \/>/,
     )
+    expect(view).toContain("const noBox = noBoxWhy(selected, workers, ended)")
+    expect(view).toContain("noBox={noBox !== null}")
+    expect(view).toContain("const draft = useDraft(name)")
+    expect(view).toContain("line={`${why} ${keptLine(draft)}`.trim()}")
+    expect(view).toMatch(/\{draft\?\.text\.trim\(\) && \([\s\S]*?\{draft\.text\}/)
+  })
+
+  // The hooks need a browser and the dashboard's context, so their wiring is read from the source.
+  test("the page hands each board, its cut-short mark and the ended view to what decides on them", async () => {
+    const read = (file: string) =>
+      Bun.file(new URL(`../../../../../../web/next/src/${file}`, import.meta.url)).text()
+    const [page, lib, drafts, stream] = await Promise.all([
+      read("components/dashboard/dashboard.tsx"),
+      read("lib/dashboard.ts"),
+      read("lib/drafts.ts"),
+      read("components/dashboard/worker-stream.tsx"),
+    ])
+    expect(page).toMatch(
+      /shownAfter\(lastShown, \{\s*dispatcher,\s*partial,\s*requested: onDashboard \? requested : null,\s*workers: allowed \? workers : null,\s*\}\)\s*if \(shown !== lastShown\) setLastShown\(shown\)/,
+    )
+    expect(page).toContain(
+      "pickView((requested && shown.views.get(requested)) || null, primary, dispatcher)",
+    )
+    expect(page).toContain("useEntries(primaryId, subscribe, generation, isLive(primaryId))")
+    expect(page).toContain("useEntries(otherId, subscribe, generation, isLive(otherId))")
+    expect(page).toContain("useBuildReload(outbox.messages, ended)")
+    expect(page.match(/^ {6}ended,$/gm)).toHaveLength(2)
+    expect(lib).toContain("setPartial(frame.partial)")
+    expect(lib).toMatch(/generation,\s*partial,\s*problem,/)
+    expect(lib).toContain("setHistory((current) => openHistory(current, last, sessionId, live))")
+    expect(lib).toContain("if (!live) return unsubscribe")
+    expect(lib).toContain(
+      "if (history.sessionId && history.list.length) kept.current.set(history.sessionId, history)",
+    )
+    expect(lib).toContain(
+      "if (last && id !== sessionId) kept.current.set(id, withSteps(last, entries))",
+    )
+    expect(drafts).toContain("() => readDrafts()[to] ?? null,")
+    // Edit hands a failed message's words to a box, so a view with none leaves them in the message
+    expect(stream).toMatch(
+      /\{failed && !config\.hosted && !noBox \? \(\s*<FooterAction\s*Icon=\{RiEditLine\}/,
+    )
+    expect(stream).toMatch(/message=\{message\}\s*noBox=\{noBox\}/)
   })
 })
 

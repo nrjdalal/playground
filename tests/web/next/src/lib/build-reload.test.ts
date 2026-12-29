@@ -33,9 +33,15 @@ describe("buildReload", () => {
 
 describe("holdsText", () => {
   test("holds a failed message, whose bubble alone keeps its words, and nothing a reload resends", () => {
-    expect(holdsText([{ state: "queued" }, { state: "failed" }])).toBe(true)
-    expect(holdsText([{ state: "queued" }, { state: "sending" }, { state: "typed" }])).toBe(false)
-    expect(holdsText([])).toBe(false)
+    expect(holdsText([{ state: "queued" }, { state: "failed" }], false)).toBe(true)
+    expect(holdsText([{ state: "queued" }, { state: "sending" }, { state: "typed" }], false)).toBe(
+      false,
+    )
+    expect(holdsText([], false)).toBe(false)
+  })
+
+  test("holds the view of a session that ended, which no fresh page opens", () => {
+    expect(holdsText([], true)).toBe(true)
   })
 })
 
