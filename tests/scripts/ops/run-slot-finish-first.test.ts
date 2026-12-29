@@ -36,6 +36,8 @@ const order = async (
   sizes = ["medium", "small"],
 ) => {
   const m = machine({ idle: 30, roster: { agents } })
+  // the CI read takes the factory's repo from this store, since the runner host's checkout has no origin to take it from (issue 4681)
+  m.set({ "factory.repo": "acme/app", "slots.playgroundRuns": 4 })
   writeFileSync(join(m.bin, "gh"), `#!/bin/bash\n${gh}\n`)
   chmodSync(join(m.bin, "gh"), 0o755)
   for (const slot of ["run-slot", "run-slot-2", "run-slot-3", "run-slot-4"])
