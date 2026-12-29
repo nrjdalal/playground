@@ -467,7 +467,7 @@ describe("a manager starts in a workspace of its own, in the leads worktree", ()
     expect(r.code).toBe(1)
     expect(placing(r)).toEqual([])
     expect(r.err).toContain(
-      "a manager in a workspace of its own is the first dispatcher (sessions.names' dispatcher), the second (an <id>-dispatcher, or sessions.names' dispatcher with -2), the third (sessions.names' dispatcher with -3), the optimizer, the builder, ops or the planner",
+      "a manager in a workspace of its own is the first dispatcher (sessions.names' dispatcher), the second (an <id>-dispatcher, or sessions.names' dispatcher with -2), the optimizer, the builder, ops or the planner",
     )
     expect(r.err).toContain("roster.ts set <name> kind=<kind>")
   })

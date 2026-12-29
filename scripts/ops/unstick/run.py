@@ -59,12 +59,10 @@ TOKEN_RE = re.compile(r"↓\s*([0-9]+(?:\.[0-9]+)?[kmb]?)", re.I)
 FACTORY = re.compile(r"^(?:(worker|reviewer|tester|runner|probe)-.|[23456789bcdfghjkmnpqrstvwxyz]{6}-(worker|reviewer|tester|runner|probe)$)")
 FACTORY_KINDS = {"worker", "reviewer", "tester", "runner", "probe"}
 _NAMES = None
-# the dispatchers after the first, as DISPATCHER_SLOT_LABELS in packages/config/src/kinds.ts lists them
-LATER_SLOTS = ("2", "3")
 
 
 def session_kinds():
-    """Each manager's set name and its kind: sessions.names, the dispatcher's with -2 and -3, then sessions.aliases, read once through setting.ts as
+    """Each manager's set name and its kind: sessions.names, the dispatcher's with -2, then sessions.aliases, read once through setting.ts as
     spawn.sh reads them; a read that fails places none, as a fresh install's role words still do by name."""
     global _NAMES
     if _NAMES is None:
@@ -78,7 +76,7 @@ def session_kinds():
         except (OSError, ValueError, subprocess.SubprocessError):
             pass
         names = names or {k: k for k in ("builder", "dispatcher", "ops", "planner")}
-        _NAMES = {**{v: k for k, v in names.items()}, **{f"{names['dispatcher']}-{slot}": "dispatcher" for slot in LATER_SLOTS}, **aliases}
+        _NAMES = {**{v: k for k, v in names.items()}, f"{names['dispatcher']}-2": "dispatcher", **aliases}
     return _NAMES
 
 
@@ -776,20 +774,20 @@ def lead_of(name):
     if kind == "runner":
         return "ops"
     if "dispatcher" in (named_kind(name), manager_kind_of_name(name)):
-        later = any(name == dispatcher_in(slot) or (name.endswith(f"-{slot}") and named_kind(name[:-2]) == "dispatcher") for slot in LATER_SLOTS)
-        return "dispatcher" if later else "builder"
+        second = name == second_dispatcher() or (name.endswith("-2") and named_kind(name[:-2]) == "dispatcher")
+        return "dispatcher" if second else "builder"
     return "dispatcher"
 
 
-def dispatcher_in(slot):
-    """The dispatcher the roster seats in a later slot, by roster.ts who (dispatcherOf in packages/config/src/kinds.ts), else the dispatcher's name with the slot;
+def second_dispatcher():
+    """The dispatcher the roster seats in the second slot, by roster.ts who (dispatcherOf in packages/config/src/kinds.ts), else the dispatcher's name with -2;
     it answers to the first dispatcher, while the first answers to the builder."""
     bun = shutil.which("bun") or os.path.expanduser("~/.bun/bin/bun")
     try:
-        r = subprocess.run([bun, os.path.join(os.path.dirname(CODE), "roster.ts"), "who", "dispatcher", slot], capture_output=True, text=True, timeout=30)
-        return r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else f"{dispatcher_name()}-{slot}"
+        r = subprocess.run([bun, os.path.join(os.path.dirname(CODE), "roster.ts"), "who", "dispatcher", "2"], capture_output=True, text=True, timeout=30)
+        return r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else f"{dispatcher_name()}-2"
     except (OSError, subprocess.SubprocessError):
-        return f"{dispatcher_name()}-{slot}"
+        return f"{dispatcher_name()}-2"
 
 
 def resume_owned(sid, error_at):

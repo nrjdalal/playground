@@ -147,8 +147,8 @@ def test_unguarded(scratch):
         want = sorted([("ops", procs[3].pid, os.path.join(fresh, "web")), ("builder", procs[1].pid, old), ("worker-outside", procs[0].pid, outside),
                        ("x7mh4d-builder", procs[8].pid, old)])
         check(found == want, "up: --sessions names a factory session whose own folder's project settings lack the hooks (outside dispatcher, an older checkout, a subfolder), and only those, not a stale file whose pid runs another command", found)
-        check(up.in_factory(["dispatcher", "dispatcher-2", "dispatcher-3", "dispatcher-4", "ops", "optimizer", "tester-x", "worker-", "k3m9px-worker", "kemapx-worker"]) == ["dispatcher", "dispatcher-2", "dispatcher-3", "ops", "optimizer", "tester-x", "k3m9px-worker"],
-              "up: in_factory places the names factoryRoleOf (kinds.ts) does, dispatcher-2 and -3, the optimizer and an <id>-<kind> name included")
+        check(up.in_factory(["dispatcher", "dispatcher-2", "dispatcher-3", "ops", "optimizer", "tester-x", "worker-", "k3m9px-worker", "kemapx-worker"]) == ["dispatcher", "dispatcher-2", "ops", "optimizer", "tester-x", "k3m9px-worker"],
+              "up: in_factory places the names factoryRoleOf (kinds.ts) does, dispatcher-2, the optimizer and an <id>-<kind> name included")
     finally:
         for proc in procs:
             proc.kill()

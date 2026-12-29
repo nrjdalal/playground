@@ -6,7 +6,6 @@ import {
   kindOfName,
   managerKindOfName,
   setSessionNames,
-  slotOfName,
 } from "@packages/config/kinds"
 import { replaceEqualDeep } from "@tanstack/react-query"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
@@ -525,16 +524,16 @@ export const opsOf = (workers: Worker[] | null): Worker | null => {
   return live.length === 1 ? live[0]! : null
 }
 
-// Pure: the header's dispatcher slots, a list by role in the order the API names them (PLAYGROUND_DISPATCHER, then PLAYGROUND_DISPATCHER_SECONDARY, then the third), each the live session holding the role under that name, or none while it is down, with its slot by its name (slotOfName), else by its place in that order. The primary's slot is always kept; a later one's only while its session is live or the roster lists it in a status that has not ended (rostered, the board's agents), so a machine that runs no such dispatcher, or ended it, shows no row for it.
+// Pure: the header's dispatcher slots, a list by role in the order the API names them (PLAYGROUND_DISPATCHER, then PLAYGROUND_DISPATCHER_SECONDARY), each the live session holding the role under that name, or none while it is down. The primary's slot is always kept; the second's only while its session is live or the roster lists it in a status that has not ended (rostered, the board's agents), so a machine that runs no second dispatcher, or ended it, shows no row for it.
 export const dispatchersOf = (
   workers: Worker[] | null,
   names: readonly string[],
   rostered: readonly { name: string; status: string | null }[] = [],
-): { name: string; slot: number; worker: Worker | null }[] =>
+): { name: string; worker: Worker | null }[] =>
   names.flatMap((name, i) => {
     const worker = workers?.find((w) => w.role === "dispatcher" && w.name === name) ?? null
     const listed = rostered.some((agent) => agent.name === name && !isEndedStatus(agent.status))
-    return worker || i === 0 || listed ? [{ name, slot: slotOfName(name) ?? i + 1, worker }] : []
+    return worker || i === 0 || listed ? [{ name, worker }] : []
   })
 
 // A session's view: its newest row, and whether the session has ended since.

@@ -67,7 +67,7 @@ Run each row as `bun <main checkout>/scripts/roster.ts <row>` (`$PLAYGROUND_REPO
 - `lead` names the lead above a session, set with `set <name> lead=<lead>`: ops-tick's auto-end sends a session's end line there, else to its worker's lead (`leadOf` in `scripts/ops/optimizer/auto_end.ts`).
   An idle checker's goes to its worker while that worker is live.
   A resume reads `lead` by [spawn.sh's order](../../../../scripts/README.md#spawnsh).
-- `kind` says what a session is, whatever its name: `worker`, `researcher`, `reviewer`, `tester`, `runner` or `probe`, or a manager's `builder` (`builder`), `ops` (`ops`), `planner` (`planner`), `optimizer` or `dispatcher` (the dispatcher, dispatcher-2, dispatcher-3), or the Assistant's `assistant`.
+- `kind` says what a session is, whatever its name: `worker`, `researcher`, `reviewer`, `tester`, `runner` or `probe`, or a manager's `builder` (`builder`), `ops` (`ops`), `planner` (`planner`), `optimizer` or `dispatcher` (the dispatcher, dispatcher-2), or the Assistant's `assistant`.
   `spawn.sh manager` starts an `assistant`, as any orchestrator, once `set <name> kind=assistant reportsTo=<session>` gives it its kind and whom it reports to ([SPAWN.md](SPAWN.md#modes)).
   spawn.sh writes it at every start and reads it on a resume, and the dashboard, the hooks, the optimizer and the Usage app read it before the name's prefix, so a name such as `k3v9q2-reviewer` places as its kind says.
   An off-list kind is refused.
@@ -75,7 +75,7 @@ Run each row as `bun <main checkout>/scripts/roster.ts <row>` (`$PLAYGROUND_REPO
   and a name with no kind is `manager` for a set dispatcher name and refused for any other (below).
   `backfill` gives each entry with no kind the one its name's prefix gives, once.
 - `who <kind>` prints the session holding a manager kind's seat (`builder`, `ops`, `planner`, `optimizer`), writing nothing: of the entries of that kind (its `kind`, else its name's, an `<id>-<kind>` suffix or today's name), the newest whose status is not `ended`, `parked` or `starting`, else the newest `starting` one, else today's name (`builder`, `ops`, `planner`, `optimizer`).
-- `who dispatcher [1|2|3]` prints the dispatcher holding a slot the same way, 1 the primary (Alpha, the default), 2 the second (Bravo) and 3 the third (Charlie), by the entry's `slot` (spawn.sh writes `slot=2` for a second dispatcher it opens), else today's name's slot, else the first; else the dispatcher, dispatcher-2 or dispatcher-3.
+- `who dispatcher [1|2]` prints the dispatcher holding a slot the same way, 1 the primary (Alpha, the default) and 2 the second (Bravo), by the entry's `slot` (spawn.sh writes `slot=2` for a second dispatcher it opens), else today's name's slot, else the first; else the dispatcher or dispatcher-2.
   It takes the slot's number, never its label.
   Each reader of a manager goes through it or its rule (`managerOf` in `packages/config/src/kinds.ts`): spawn.sh's reports-to, notify.sh's default and kind words, and the backlog marks below.
   Write "your builder" in a brief and resolve it with `who builder` when you send it.

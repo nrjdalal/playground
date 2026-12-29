@@ -106,7 +106,7 @@ export const accountSettings = defineSettings({
   "usage.switchAccount": {
     default: "",
     description:
-      "The account whose full week the ops tick tells the first and second dispatchers and both leads about, so the factory moves off it; empty for none.",
+      "The account whose full week the ops tick tells the dispatchers and leads about, so the factory moves off it; empty for none.",
     schema: z.union([email, z.literal("")]),
   },
 })

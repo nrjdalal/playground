@@ -5087,13 +5087,11 @@ var setSessionNames = (next) => {
   held2[NAMES] = next;
 };
 var getSessionNames = () => held2[NAMES] ?? DEFAULT_SESSION_NAMES;
-var DISPATCHER_SLOT_LABELS = ["Alpha", "Bravo", "Charlie"];
-var dispatcherNameOf = (first, slot) => slot === 1 ? first : `${first}-${slot}`;
 var namedKinds = () => {
   const { aliases, names } = getSessionNames();
   return new Map([
     ...Object.entries(names).map(([kind, name]) => [name, kind]),
-    ...DISPATCHER_SLOT_LABELS.map((_, i) => [dispatcherNameOf(names.dispatcher, i + 1), "dispatcher"]),
+    [`${names.dispatcher}-2`, "dispatcher"],
     ...Object.entries(aliases),
     ["optimizer", "optimizer"]
   ]);
@@ -5155,6 +5153,7 @@ async function codexName(sessionId, environment = process.env) {
   } catch {}
   return name;
 }
+var nameOf = async (sessionId, environment) => await registryName(sessionId, environment) ?? await codexName(sessionId, environment) ?? "";
 async function rosterKind(name, environment = process.env) {
   const path = join3(dataDirOf(environment), "roster.json");
   try {
@@ -5175,7 +5174,7 @@ async function sessionRole(environment, sessionId) {
   if (typeof sessionId !== "string")
     return "";
   try {
-    const name = await registryName(sessionId, environment) ?? await codexName(sessionId, environment) ?? "";
+    const name = await nameOf(sessionId, environment);
     const role = name && await rosterRole(name, environment);
     if (role)
       return role;
