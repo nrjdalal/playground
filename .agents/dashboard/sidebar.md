@@ -3,6 +3,7 @@
   the ordinary session row (`SessionRow`) of each live session holding the dispatcher role, in the order the socket's board frames name them (`dispatchers`: `PLAYGROUND_DISPATCHER`, then `PLAYGROUND_DISPATCHER_SECONDARY`, then the first's name with `-3`; `dispatchersOf` in `web/next/src/lib/dashboard.ts`, by role, never by a name written in the web),
   with no count on the row and no dropdown (Worker Lights: "Every count on every row, Playground's included, and Playground's dropdown" go).
   Each row reads its dispatcher's label as `agentLabel` gives it (`roleLabel` in `web/next/src/lib/agent-label.ts`), Alpha for the dispatcher's `sessions.names` name or an alias of it, Bravo for that name with `-2` and Charlie with `-3` (`dispatcherLabelOfName`), and an `<id>-dispatcher` by its slot in the dashboard's frame (`setDispatcherOrder`).
+  The Dashboard knows the third place by its name, `dispatcher-3`; `slot=3` on a roster row counts for the roster command, the start script and the ticket guard.
   So an id never shows, its model in its logo's tooltip and its state in its title's.
   The primary's opens `/dashboard`, your chat, and each later one's `/dashboard?worker=<sessionId>`, its own chat.
   The live Alpha row holds a plus in its effort's place, shown only while the pointer is over that place, on keyboard focus, while its picker is open and always on a phone (`PLUS_SHOWN`), the effort hiding only while the plus shows (`PLUS_EFFORT_HIDDEN`).

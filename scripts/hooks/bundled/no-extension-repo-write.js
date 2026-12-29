@@ -6382,7 +6382,7 @@ var accountSettings = defineSettings({
   },
   "usage.switchAccount": {
     default: "",
-    description: "The account whose full week the ops tick tells the dispatchers and leads about, so the factory moves off it; empty for none.",
+    description: "The account whose full week the ops tick tells the first and second dispatchers and both leads about, so the factory moves off it; empty for none.",
     schema: union([email2, literal("")])
   }
 });
