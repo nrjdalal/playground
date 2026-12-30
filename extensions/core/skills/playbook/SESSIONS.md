@@ -21,6 +21,7 @@ Sessions run in bypass-permissions mode, yet some commands still prompt (`rm`, a
    Done when the name is one `bun run name <kind>` printed, or one of the names above that the session keeps or takes, and no live session holds it.
 2. Spawn a new session only for a chore that needs its own context; a short job (a probe-sized check, a one-off script) runs as a background task in the session that wants it.
    Run spawn.sh by its absolute path, `"${PLAYGROUND_REPO:?}/scripts/spawn.sh"` (every launch exports `PLAYGROUND_REPO`, the main checkout), from your own folder, so your shell stays out of the main checkout, where `no-main-checkout` refuses git moves.
+   A worktree's own copy that differs from the main checkout's can lack a fix, so spawn.sh runs only `close` and `read` from it and refuses the rest, naming the path to run.
    A pane started by hand has no `PLAYGROUND_REPO`, so the `:?` stops the call with its name; set it there to the main checkout as the factory's hooks find it: `export PLAYGROUND_REPO="$(dirname "$(git -C <any playground worktree> rev-parse --path-format=absolute --git-common-dir)")"`.
    Start it in the background that way, the one way a factory session starts another:
    the factory's `no-raw-spawn` hook refuses every cmux call but its help or version, a `claude --resume` or `--continue`, and every herdr call but its reads (`get`, `list`, `read`, `agent wait`, `pane wait-output` and the like)

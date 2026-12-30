@@ -43,6 +43,13 @@ describe("startDispatcher on a stack reading its own machine", () => {
     expect(calls).toEqual([dispatcherArgv("/fixture/playground")])
   })
 
+  test("from a worktree, runs the main checkout's CLI, since spawn.sh refuses a worktree's copy that differs", async () => {
+    const { calls, run } = cli({ code: 0 })
+    const root = "/fixture/playground/.claude/worktrees/desk"
+    await startDispatcher({ live: true, name: "dispatcher", root, run })
+    expect(calls).toEqual([dispatcherArgv("/fixture/playground")])
+  })
+
   test("reads exit 3 as already running, 1 as refused with the CLI's own words, and anything else as failed", async () => {
     expect(await live(cli({ code: 3 }).run)).toEqual({ name: "dispatcher", status: "running" })
     const reason = `spawn.sh refuses dispatcher: no herdr server ${"x".repeat(400)}`
