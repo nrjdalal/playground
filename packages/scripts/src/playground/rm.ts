@@ -218,13 +218,14 @@ const namesByPid = (out: string): Map<number, string[]> => {
   return names
 }
 
-// Each process lsof gives a working folder, with its parent and command line from ps and its unix socket paths from a second lsof.
+// Each process lsof gives a working folder, with its parent and command line from ps and its unix socket paths from a second lsof, or none when ps gives no row.
 export const processesOf = (cwds: string, ps: string, sockets: string): Proc[] => {
   const rows = new Map<number, { command: string; ppid: number }>()
   for (const line of ps.split("\n")) {
     const row = /^\s*(\d+)\s+(\d+) (.*)$/.exec(line)
     if (row) rows.set(Number(row[1]), { command: row[3]!, ppid: Number(row[2]) })
   }
+  if (!rows.size) return []
   const paths = namesByPid(sockets)
   return [...namesByPid(cwds)].flatMap(([pid, [cwd]]) =>
     cwd?.startsWith("/")
@@ -272,7 +273,7 @@ const clones = (data: string) => (): Clone[] => {
 const output = (argv: string[]): string =>
   Bun.spawnSync(argv, { stderr: "ignore", stdout: "pipe" }).stdout.toString()
 
-// Every process with a working folder, as lsof and ps list them, an agent-browser one with its sockets, or null when lsof lists none.
+// Every process with a working folder, as lsof and ps list them, an agent-browser one with its sockets, or null when either lists none.
 export const processes = (): Proc[] | null => {
   const cwds = output(["lsof", "-d", "cwd", "-Fpn"])
   const ps = output(["ps", "-axo", "pid=,ppid=,args="])

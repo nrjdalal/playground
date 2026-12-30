@@ -2500,6 +2500,29 @@ test("processesOf joins lsof's working folders with ps's command lines and each 
   ])
 })
 
+test("a process list with no command lines from ps cannot be read", () => {
+  const bin = mkdtempSync(join(tmpdir(), "rm-ps-"))
+  const stub = (name: string, body: string) =>
+    writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 })
+  const reader = join(import.meta.dir, "../../../../../packages/scripts/src/playground/rm")
+  const listed = () =>
+    Bun.spawnSync(
+      [
+        process.execPath,
+        "-e",
+        `import { processes } from "${reader}"; console.log(processes()?.length ?? "null")`,
+      ],
+      { env: { ...process.env, PATH: `${bin}:/bin:/usr/bin` } },
+    )
+      .stdout.toString()
+      .trim()
+  stub("lsof", "printf 'p41\\nfcwd\\nn/wt\\n'")
+  stub("ps", "echo '41 1 bun run dev'")
+  expect(listed()).toBe("1")
+  stub("ps", "exit 1")
+  expect(listed()).toBe("null")
+})
+
 test("--pr naming a live reviewer's open PR lifts no hold under --discard, and its merged PR at that head frees the clone", async () => {
   const { deps, main } = machine()
   git(main, "init", "-q", "-b", "canary")
