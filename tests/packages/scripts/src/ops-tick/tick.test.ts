@@ -378,14 +378,18 @@ describe("run-slot hold", () => {
       `1760000000-${process.pid}-y8wqk2-worker`,
     ])
     hold(ops, "run-slot-2", "k3v9q2-worker", process.pid, now.getTime() - 10 * 60_000, [])
+    hold(ops, "run-slot-6", "m5rtv8-worker", process.pid, since, [])
     const { ctx, sent } = fake(ops, now)
     await runSlotHold(ctx)
-    expect(sent).toEqual([
-      {
-        text: `run-slot: g7wkr2-worker's run has held run-slot for 40 min while 1 waiter queues: bun run test:file tests/scripts/long.test.ts (pid ${process.pid}, since ${iso(since)})`,
+    expect(sent).toEqual(
+      [
+        ["g7wkr2-worker", "run-slot"],
+        ["m5rtv8-worker", "run-slot-6"],
+      ].map(([who, slot]) => ({
+        text: `run-slot: ${who}'s run has held ${slot} for 40 min while 1 waiter queues: bun run test:file tests/scripts/long.test.ts (pid ${process.pid}, since ${iso(since)})`,
         to: "ops",
-      },
-    ])
+      })),
+    )
   })
 
   test("a hold past 30 minutes with no live waiter queued tells ops nothing", async () => {

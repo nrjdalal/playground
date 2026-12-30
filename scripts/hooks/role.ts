@@ -6,11 +6,13 @@ import { join } from "node:path"
 
 // By relative source path, never through @packages/config: every guard imports this file from the main checkout, so it reads the source whatever that checkout's node_modules and dist hold, and no failed build or missing link makes a PreToolUse guard refuse every call it guards.
 import {
+  DISPATCHER_SLOT_LABELS,
   FACTORY_ROLE_OF_KIND,
   isRosterKind,
   roleOfName,
   type RosterKind,
   setSessionNames,
+  slotOfName,
 } from "../../packages/config/src/kinds"
 import { dataDirOf } from "../../packages/env/src/data-dir"
 
@@ -108,6 +110,9 @@ export async function codexName(
   return name
 }
 
+const nameOf = async (sessionId: string, environment: Environment): Promise<string> =>
+  (await registryName(sessionId, environment)) ?? (await codexName(sessionId, environment)) ?? ""
+
 // The roster's kind for a name, or undefined when the roster has no entry of that name with a kind on the list, or cannot be read.
 export async function rosterKind(
   name: string,
@@ -132,6 +137,27 @@ export async function rosterRole(
 ): Promise<string> {
   const kind = await rosterKind(name, environment)
   return kind ? FACTORY_ROLE_OF_KIND[kind] : ""
+}
+
+// Whether a session's name is a dispatcher's with a number that is no place in the factory, or its roster row holds a slot that is none.
+export async function strayDispatcher(env: Environment, sessionId: unknown): Promise<boolean> {
+  try {
+    const name = await nameOf(String(sessionId), env)
+    const numbers = /(?:-\d+)+$/.exec(name)?.[0] ?? ""
+    // a single -2 is always a place, so the second dispatcher's calls never wait for the set names
+    if (numbers && numbers !== "-2") {
+      await loadNames(env)
+      const bases = [...numbers.matchAll(/-/g)].map((dash) =>
+        name.slice(0, dash.index - numbers.length),
+      )
+      if (!slotOfName(name) && bases.some(slotOfName)) return true
+    }
+    const roster = await Bun.file(join(dataDirOf(env), "roster.json")).json()
+    const slot = roster.agents.find((a: { name?: unknown }) => a?.name === name)?.slot
+    return Boolean(slot) && !DISPATCHER_SLOT_LABELS[Number(slot) - 1]
+  } catch {
+    return false
+  }
 }
 
 // The names of the roster's live rows (`live` in scripts/roster-statuses.json, read here rather than imported, so role.ts loads from a bare checkout), or none when either cannot be read; an ended row's name (probe-dashboard) is an everyday word again.
@@ -159,10 +185,7 @@ export async function sessionRole(environment: Environment, sessionId: unknown):
   if (environment.PLAYGROUND_ROLE) return environment.PLAYGROUND_ROLE
   if (typeof sessionId !== "string") return ""
   try {
-    const name =
-      (await registryName(sessionId, environment)) ??
-      (await codexName(sessionId, environment)) ??
-      ""
+    const name = await nameOf(sessionId, environment)
     const role = name && (await rosterRole(name, environment))
     if (role) return role
     await loadNames(environment)

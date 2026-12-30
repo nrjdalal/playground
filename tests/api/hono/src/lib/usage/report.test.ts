@@ -24,6 +24,7 @@ import {
   type SessionRow,
   summarize,
   usageProblem,
+  windowsOf,
 } from "../../../../../../api/hono/src/lib/usage/report"
 import { readUsage } from "../../../../../../api/hono/src/lib/usage/window"
 import { setSessionNames } from "../../../../../../packages/config/src/kinds"
@@ -464,6 +465,20 @@ describe("usageProblem (#1534)", () => {
     expect(await lineFor(written("2026-10-06T12:00:00Z", window))).toBe(
       "The usage windows are stale: last written 2026-10-06T12:00:00.000Z",
     )
+  })
+})
+
+describe("windowsOf", () => {
+  const read = {
+    fiveHour: null,
+    sevenDay: null,
+    stale: false,
+    writtenAt: "2026-10-06T12:25:00.000Z",
+  }
+
+  test("says when the account has no 5-hour window, and not when it only did not read", () => {
+    expect(windowsOf({ ...read, fiveHourNone: true }, NOW)).toEqual({ ...read, fiveHourNone: true })
+    expect(windowsOf(read, NOW)).toEqual(read)
   })
 })
 

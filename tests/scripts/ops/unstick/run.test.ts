@@ -1987,11 +1987,14 @@ describe("ops-unstick's slot alerts", () => {
       ])
     })
 
+  // run-slot.sh's text with its CPU lanes written out where a loop names the list
+  const slotScript = () => {
+    const text = readFileSync(join(import.meta.dir, "../../../../scripts/ops/run-slot.sh"), "utf8")
+    return text.replaceAll("$LANE_SLOTS", /^LANE_SLOTS="(.+)"$/m.exec(text)![1]!)
+  }
+
   test("the slots read are run-slot.sh's own, each model slot by its name", async () => {
-    const script = readFileSync(
-      join(import.meta.dir, "../../../../scripts/ops/run-slot.sh"),
-      "utf8",
-    )
+    const script = slotScript()
     const fixed = script
       .match(/^\s*for s in ((?:run-slot\S* )+)\$\(ls "\$OPS"/m)?.[1]
       ?.trim()
@@ -2007,10 +2010,7 @@ describe("ops-unstick's slot alerts", () => {
   })
 
   test("an idle holder raises slot-idle on each of run-slot.sh's CPU slots alone", async () => {
-    const script = readFileSync(
-      join(import.meta.dir, "../../../../scripts/ops/run-slot.sh"),
-      "utf8",
-    )
+    const script = slotScript()
     const cpu = script.match(/^holders\(\) \{\n[^\n]*\n\s*for s in ([^;]+);/m)?.[1]?.split(" ")
     expect(cpu?.length).toBeGreaterThan(0)
     const config = scratch()

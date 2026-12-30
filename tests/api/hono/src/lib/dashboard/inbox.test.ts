@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test"
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test"
 import {
   existsSync,
   mkdirSync,
@@ -4718,7 +4718,7 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
     expect(ids.filter((id) => after.includes(id))).toEqual([])
   })
 
-  // The rest side caps at 200 rows, newest first; a replied item since the clocks stopped waits on its poster's verb, so the cap never pushes it out.
+  // The rest side caps at 200 rows; a replied item since the clocks stopped waits on its poster's verb, so the cap never pushes it out.
   test("a replied item since the clocks stopped stays in the list once the rest side's 200 rows are full", async () => {
     const posted = await post(decision(PREVIEWS.ticket))
     await store.recordReply(db, posted.ref, new Date(Date.parse(CLOCKS_STOPPED_AT) + 60_000))
@@ -6088,6 +6088,100 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
     await store.markRead(db, pile.map((i) => i.id).slice(0, 200))
     await store.markRead(db, pile.map((i) => i.id).slice(200))
   }, 60_000)
+
+  describe("the 200 a read keeps, with 201 newer cards", () => {
+    let mine: string[] = []
+    const update = async (title: string, pinned = false) => {
+      const item = await post(input(title, pinned))
+      mine.push(item.id)
+      return item
+    }
+    const input = (title: string, pinned = false) => ({
+      from: "builder",
+      kind: "update",
+      preview: { outcome: "finding", ...(pinned && { pinned }) },
+      title,
+    })
+    const pile = async () => {
+      const newer: InboxItem[] = []
+      for (let i = 0; i < 201; i++) newer.push(await update(`Finding ${i}`))
+      return newer
+    }
+    const archive = async (id: string) => {
+      const archived = await store.answerItem(db, id, { action: "archive" }, { actor })
+      if (!archived.ok) throw new Error(archived.message)
+    }
+    const ids = (items: InboxItem[]) => items.map((item) => item.id)
+
+    afterEach(async () => {
+      const sql = new SQL(url)
+      await sql`delete from inbox_item where id in ${sql(mine)}`
+      await sql.close()
+      mine = []
+    })
+
+    test("an old card stays while it is pinned, either way, or was edited just now, unread or read, and an old one left alone is cut", async () => {
+      const byPerson = await update("Pinned by a person")
+      await store.pinItem(db, byPerson.id, true, { by: "owner" })
+      const byPoster = await update("Pinned by its poster", true)
+      const unread = await update("Edited, unread")
+      const read = await update("Edited, read")
+      const alone = await update("Left alone")
+      const unpinned = await update("Unpinned by a person")
+      await store.pinItem(db, unpinned.id, false, { by: "owner" })
+      await pile()
+      for (const item of [unread, read]) {
+        const edited = await store.editItem(db, item.id, input(`${item.title}, again`))
+        if (!edited.ok) throw new Error(edited.message)
+      }
+      await store.markRead(db, [read.id])
+      const listed = ids((await store.listItems(db)).items)
+      const old = { alone, byPerson, byPoster, read, unpinned, unread }
+      expect(
+        Object.entries(old)
+          .filter(([, item]) => listed.includes(item.id))
+          .map(([name]) => name),
+      ).toEqual(["byPerson", "byPoster", "read", "unread"])
+    }, 60_000)
+
+    test("an old unread update stays when 201 newer cards go to Done after it, and the newest of those stay", async () => {
+      const unread = await update("Unread")
+      const done = ids(await pile())
+      expect(await store.dismissItems(db, done)).toBe(201)
+      const listed = ids((await store.listItems(db)).items)
+      expect(listed).toContain(unread.id)
+      const kept = done.filter((id) => listed.includes(id))
+      expect(kept.length).toBeLessThan(200)
+      expect(kept).toEqual(done.slice(-kept.length))
+    }, 60_000)
+
+    test("an old card put away just now, or pinned, stays on its shelf, each shelf newest first by when it was posted", async () => {
+      const pinned = await update("Archived, pinned by its poster", true)
+      await archive(pinned.id)
+      const archived = await update("Archived just now")
+      const first = await update("Later, posted first")
+      const second = await update("Later, posted second")
+      const third = await update("Later, posted third")
+      const newer = await pile()
+      for (const item of newer) await archive(item.id)
+      await archive(archived.id)
+      for (const item of [second, third, first]) {
+        const put = await store.scheduleItem(
+          db,
+          item.id,
+          new Date(Date.now() + 3_600_000).toISOString(),
+        )
+        if (!put.ok) throw new Error(put.message)
+      }
+      const list = await store.listItems(db)
+      expect(ids(list.archived)).toContain(pinned.id)
+      expect(ids(list.archived)).toContain(archived.id)
+      expect(ids(list.archived)).not.toContain(newer[0]!.id)
+      expect(ids(list.snoozed).filter((id) => mine.includes(id))).toEqual(
+        ids([third, second, first]),
+      )
+    }, 60_000)
+  })
 
   test("the list counts what needs him and keeps answered items a week, but for each card that waits on a verb since the clocks stopped", async () => {
     const list = await store.listItems(db)

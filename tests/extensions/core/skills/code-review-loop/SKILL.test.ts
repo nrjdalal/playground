@@ -459,12 +459,14 @@ describe("code-review-loop names ZeroStarter's gate checks", () => {
   test("the waiter and the docs page name them, and the last 5/5 asks for each", async () => {
     const text = await skill()
     expect(text).toContain(
-      "On ZeroStarter the gate checks step 8 names stand for those two, wherever this section says both or either: each must read `CHECK success`, the run base comes from a `test-shard` job's Checkout line, and the verdict links the `test` run, which holds the repo's own unit suite, in place of the `Audit, Lint, and Build` one.",
+      "On ZeroStarter the gate checks step 8 names stand for those two, wherever this section says both or either: each must read `CHECK success`, the run base comes from an `auto-test-result` job's Checkout line, and the verdict links the `auto-test` run, which holds the repo's own unit suite, in place of the `Audit, Lint, and Build` one.",
     )
     expect(text).toContain(
-      "Any other repo that requires none takes its own gate checks by name, since a gate check no run carries keeps the waiter up. ZeroStarter's are `test e2e cli-check 'Audit, Lint, and Build'`, the last job of each workflow there that builds or tests a pull request: read them in `.github/workflows/` at the head, since that list changes.",
+      "Any other repo that requires none takes its own gate checks by name, since a gate check no run carries keeps the waiter up. ZeroStarter's are `auto-test-result auto-e2e-result cli-check 'Audit, Lint, and Build'`, the last job of each workflow there that builds or tests a pull request, one name for each shard where a project sets shards (`'auto-test-result (1/2)'`): read them in `.github/workflows/` at the head, since that list changes.",
     )
-    expect(await page()).toContain("`test e2e cli-check 'Audit, Lint, and Build'`")
+    expect(await page()).toContain(
+      "`auto-test-result auto-e2e-result cli-check 'Audit, Lint, and Build'`",
+    )
     for (const t of [text, await page()])
       expect(t).not.toContain("one gate job runs the whole suite")
   })

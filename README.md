@@ -7,7 +7,7 @@
 Run a team of Claude agents.
 
 Playground runs the Claude Code sessions on your computer as a team, with a Dashboard to watch and steer it.
-You talk to one session, the dispatcher. It hands each ask to the managers and workers that own it, and each worker builds in a git worktree of its own.
+You talk to the dispatcher, and to any other session when you want to. The dispatcher hands each ask to the managers and workers that own it, and each worker builds in a git worktree of its own.
 The Dashboard shows what every session is doing, what waits on you, and what they made.
 
 Playground runs on your own computer, a Mac, or Linux on arm64. It is not yet checked on Linux x64.
@@ -47,7 +47,7 @@ When something does not start, run `playground doctor`, or see [Troubleshooting]
 
 ## What you get
 
-- **Chat**: talk to your dispatcher, send it files, and run its skills from the `/` menu.
+- **Chat**: talk to your dispatcher, or any live agent, send it files, and run its skills from the `/` menu.
 - **Threads**: keep a conversation with your dispatcher to one topic; pin, rename or archive it.
 - **Inbox**: answer the decisions and drafts your sessions post, see the pages and pictures they attach, and read their updates.
 - **Agents**: each session's light at a glance: blue while it works, orange while it waits on something, red when it needs you, green once its work has merged. Each has a view of its own, whose Pages tab holds the pages it made.

@@ -125,7 +125,7 @@ const taskLines = (tasks: string, now: Date, zone: string): string[] => {
 const isManual = (r: Row, manual: string[]): boolean =>
   manual.includes(r.repo) || manual.includes(keyOf(r))
 
-// A row is ready only on a CLEAN merge state, or an UNSTABLE one that CodeRabbit alone holds, so an UNKNOWN one, which GitHub reads while it recomputes, waits; a configured repo's row, and a manual one, also needs its 5/5 at its head, its tester's PASS there where it needs one, no open thread, CodeRabbit's included, and green checks. A draft reads 📝, but a manual one that passes all of that reads 🟢, since the owner merges it.
+// A row is ready only on a CLEAN merge state, or an UNSTABLE one that CodeRabbit alone holds, so an UNKNOWN one, which GitHub reads while it recomputes, waits; a configured repo's row, and a manual one, also needs its 5/5 at its head, its tester's PASS there where it needs one, no open thread, CodeRabbit's included, and green checks. A draft reads 📝, but a manual row that passes all of that, a draft or not, reads 🔔, since the owner merges it.
 const state = (r: Row, { manual, repos }: Config): string => {
   const own = isManual(r, manual)
   const held = r.draft ? "📝" : "🟠"
@@ -133,7 +133,8 @@ const state = (r: Row, { manual, repos }: Config): string => {
   if (!mergeClear(r.merge, r.red)) return held
   if (!own && !repos.includes(r.repo)) return "🟢"
   if (!r.scored || !r.tested || r.threads) return held
-  return r.merge === "CLEAN" && r.rollup && r.rollup !== "SUCCESS" ? held : "🟢"
+  if (r.merge === "CLEAN" && r.rollup && r.rollup !== "SUCCESS") return held
+  return own ? "🔔" : "🟢"
 }
 
 // An Inbox item as `ask open --json` prints it, one a line.
@@ -320,14 +321,20 @@ export const build = (
   let table = render(whatWidth)
   while (whatWidth > 8 && Math.max(...table.lines.map(width)) > MAX) table = render(--whatWidth)
 
+  const atGates = (r: Row) => ["🔔", "🟢"].includes(state(r, config))
   const ready = listed
     .filter(
-      (r) =>
-        live(r) &&
-        (config.repos.includes(r.repo) || isManual(r, config.manual)) &&
-        state(r, config) === "🟢",
+      (r) => live(r) && (config.repos.includes(r.repo) || isManual(r, config.manual)) && atGates(r),
     )
     .sort((a, b) => rank(a) - rank(b))
+  // A ready note takes the rows that read its mark, so the notes and the table agree.
+  const readyNote = (st: string, words: string) => {
+    const marked = ready.filter((r) => mark(r) === st)
+    return (
+      marked.length &&
+      `- ${st} ${words}: ${marked.map((r) => `${link(r)} ${short(r)}`).join(" · ")}`
+    )
+  }
   const today = board.merged
     .filter((m) => !hide.includes(m.repo) && day(m.mergedAt, zone) === day(now, zone))
     .sort((a, b) => b.mergedAt.localeCompare(a.mergedAt))
@@ -335,10 +342,10 @@ export const build = (
     .filter((s) => !hide.includes(s.repo))
     .sort((a, b) => b.at.localeCompare(a.at))[0]
   const notes = [
-    ready.length &&
-      `- 🟢 Ready on your word: ${ready.map((r) => `${link(r)} ${short(r)}`).join(" · ")}`,
+    readyNote("🔔", "Ready on your word"),
+    readyNote("🟢", "Ready"),
     ...listed
-      .filter((r) => live(r) && etas[keyOf(r)] && state(r, config) !== "🟢")
+      .filter((r) => live(r) && etas[keyOf(r)] && !atGates(r))
       .map((r) => `- ${mark(r)} ${link(r)} ${short(r)}: about ${when(etas[keyOf(r)]!, now, zone)}`),
     ship && `- 🚀 Last ship: [${ship.name}](${ship.url}), ${when(ship.at, now, zone)}`,
     today.length &&

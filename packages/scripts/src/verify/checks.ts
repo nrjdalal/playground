@@ -632,8 +632,8 @@ export const cls = async (
   return clsResult(route, load, shifts, { dispatcherLive })
 }
 
-// A chat view with no composer: a live session that is neither a dispatcher, the assistant nor hosted, whose view is read-only, so its Checkpoint bar stands under the stream alone. Null when the board has none. Read from a page of the dashboard's own origin.
-export const readOnlyChat = (browser: Browser, { api }: Target): Promise<string | null> =>
+// A chat view other than a dispatcher's: a live session that is neither a dispatcher, the assistant nor hosted, whose composer has no model menu. Null when the board has none. Read from a page of the dashboard's own origin.
+export const sessionChat = (browser: Browser, { api }: Target): Promise<string | null> =>
   browser.eval<string | null>(
     `fetch(${JSON.stringify(`${api}/api/v1/workers`)}, { credentials: "include" }).then((response) => response.ok ? response.json() : null).then((body) => { const worker = Array.isArray(body?.data) ? body.data.find((worker) => worker.role !== "dispatcher" && !worker.hosted && !worker.assistant) : null; return worker ? "/dashboard?worker=" + encodeURIComponent(worker.sessionId) : null }).catch(() => null)`,
   )
