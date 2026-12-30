@@ -1226,7 +1226,6 @@ export function InboxCard({
   defaultOpen?: boolean
   // it came in while focus stands, so it waits uncounted until focus ends
   focusHeld?: boolean
-  toChat: ToChat
   item: InboxItem
   marked: boolean
   now: number
@@ -1234,6 +1233,7 @@ export function InboxCard({
   onBack?: (id: string) => void
   paused: boolean
   shelf?: Shelf
+  toChat: ToChat
   // the card a link, a sidebar row, the Inbox square or the pill asked for, which opens unfolded
   unfold?: boolean
   updated: boolean
@@ -2766,7 +2766,10 @@ export function Inbox({ viewing }: { viewing: boolean }) {
     setBack(null)
     setOrder([back, ...kept])
   }
-  const paused = useMovedPause(data ? [...rowIds, ...done.map((item) => item.id)].join(" ") : null)
+  // one pause a list, since a card that leaves this one moves no card on Done
+  const pausedRows = useMovedPause(data ? rowIds.join(" ") : null)
+  const pausedDone = useMovedPause(data ? done.map((item) => item.id).join(" ") : null)
+  const paused = new Set([...pausedRows, ...pausedDone])
   const list = useRef<HTMLDivElement>(null)
   const [tab, setTab] = useState<Tab>("inbox")
   const opened = useOpened(tab)

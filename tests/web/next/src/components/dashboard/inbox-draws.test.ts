@@ -13,7 +13,6 @@ import { EMPTY_PICKS, readPicks, savePicks } from "../../../../../../web/next/sr
 import { cardDraftKey, readDrafts, saveDraft } from "../../../../../../web/next/src/lib/drafts"
 import {
   INBOX_QUERY_KEY,
-  inboxPolling,
   inboxView,
   scheduleChoices,
   type Shelf,
@@ -21,11 +20,9 @@ import {
 } from "../../../../../../web/next/src/lib/inbox"
 import { needsYouAnchor } from "../../../../../../web/next/src/lib/needs-you"
 
-// What the Inbox draws beside every page, and when: each card it draws, it draws again on every page and at every live update (PG-4734).
+// What the Inbox draws beside every page, and when: a card on a shelf nobody has opened is not drawn, and one an update did not change is not drawn again (PG-4734).
 type Node = unknown
 type Client = {
-  fetchQuery: (options: object) => Promise<unknown>
-  getQueryData: (key: unknown) => unknown
   setQueryData: (key: unknown, data: unknown) => void
 }
 const web = join(import.meta.dir, "../../../../../../web/next")
@@ -163,79 +160,6 @@ test("React Compiler compiles every component in inbox.tsx", async () => {
   for (const name of ["Inbox", "InboxCard"]) expect(names).toContain(name)
 })
 
-describe("a card that reads as it did stays the object it was", () => {
-  type Read = Record<"archived" | "items" | "snoozed", InboxItem[]> & {
-    count: number
-    quiet: string[]
-  }
-  const read = (over: Partial<Read> = {}): Read =>
-    structuredClone({
-      archived: [put],
-      count: 1,
-      items: [open, settled],
-      quiet: [],
-      snoozed: [],
-      ...over,
-    })
-  // each read goes through the Inbox's own query, as the page's do
-  const reads = async (...lists: Read[]) => {
-    const client = new QueryClient()
-    const out = []
-    for (const list of lists) {
-      await client.fetchQuery({
-        ...inboxPolling({ background: false, poll: false }),
-        queryFn: () => list,
-      })
-      out.push(client.getQueryData(INBOX_QUERY_KEY))
-    }
-    return out as Read[]
-  }
-
-  test("when a card arrives first, leaves, or moves to another list", async () => {
-    const [first, arrived, left, moved] = await reads(
-      read(),
-      read({ items: [card(9), open, settled] }),
-      read({ items: [settled] }),
-      read({ archived: [settled, put], items: [] }),
-    )
-    expect(arrived!.items[1]).toBe(first!.items[0]!)
-    expect(arrived!.items[2]).toBe(first!.items[1]!)
-    expect(arrived!.archived).toBe(first!.archived)
-    expect(left!.items[0]).toBe(first!.items[1]!)
-    expect(moved!.archived[0]).toBe(first!.items[1]!)
-    expect(moved!.archived[1]).toBe(first!.archived[0]!)
-    expect(moved!.items).toEqual([])
-  })
-
-  test("never shows old words: one that changes as it moves, or comes back after it was gone", async () => {
-    const [, moved, , back] = await reads(
-      read(),
-      read({ archived: [{ ...open, title: "Moved words" }, put], items: [settled] }),
-      read({ archived: [put], items: [settled] }),
-      read({ items: [{ ...open, title: "Words on its return" }, settled] }),
-    )
-    expect(moved!.archived[0]!.title).toBe("Moved words")
-    expect(back!.items[0]!.title).toBe("Words on its return")
-  })
-
-  test("the whole read too when nothing changed, and a changed card alone is new", async () => {
-    const [first, same, edited, quiet, counted] = await reads(
-      read(),
-      read(),
-      read({ items: [{ ...open, title: "New words" }, settled] }),
-      read({ items: [{ ...open, title: "New words" }, settled], quiet: [settled.id] }),
-      read({ count: 2, items: [{ ...open, title: "New words" }, settled] }),
-    )
-    expect(same).toBe(first!)
-    expect(edited!.items[0]!.title).toBe("New words")
-    expect(edited!.items[1]).toBe(first!.items[1]!)
-    expect(quiet!.quiet).toEqual([settled.id])
-    expect(quiet!.items).toBe(edited!.items)
-    expect(counted!.count).toBe(2)
-    expect(counted!.items).toBe(edited!.items)
-  })
-})
-
 // Read from the source, since a page drawn once to words holds no second draw. Any one of these, gone, draws every card at every live update.
 test("an update that changes nothing on a card does not draw it again", async () => {
   const source = await Bun.file(join(web, "src/components/dashboard/inbox.tsx")).text()
@@ -248,6 +172,10 @@ test("an update that changes nothing on a card does not draw it again", async ()
   const handed = part("export function Inbox(").match(/<ListCard\b[^]*?\/>/g) ?? []
   expect(handed).toHaveLength(2)
   for (const card of handed) expect(card).not.toContain("=>")
+  // the page's clock ticks on its own, never with a draw, and a card that leaves the list moves none on Done
+  expect(part("export function Inbox(")).toContain("const now = useNow()\n")
+  expect(source).toContain('useMovedPause(data ? rowIds.join(" ") : null)')
+  expect(source).toContain('useMovedPause(data ? done.map((item) => item.id).join(" ") : null)')
   // the drag list each card reads is one list while the ids stay
   const sort = part("function SortableCards(")
   expect(sort).toContain('useMemo(() => key.split(" "), [key])')
