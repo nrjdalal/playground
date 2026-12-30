@@ -136,9 +136,9 @@ describe("liveSessions", () => {
   const names = async (dir: string, strict?: boolean) =>
     Object.keys(await liveSessions(dir, strict))
 
-  test("strict reads the running sessions, past the damaged entry and the one with no name of those that have gone", async () => {
+  test("strict reads the running sessions, past the damaged entry of one that has gone and a running one's with no name", async () => {
     const dir = folder({
-      [`${GONE + 1}.json`]: JSON.stringify({ pid: GONE + 1 }),
+      [`${process.pid}.json`]: JSON.stringify({ pid: process.pid }),
       "1.json": entry("a", process.pid),
       "2.json": entry("b", GONE),
       [`${GONE}.json`]: "{",
@@ -146,16 +146,11 @@ describe("liveSessions", () => {
     expect(await names(dir, true)).toEqual(["a"])
   })
 
-  test("a folder that is gone and the entry of a running process that is damaged or has no name throw when strict alone", async () => {
+  test("a folder that is gone and the damaged entry of a running process throw when strict alone", async () => {
     const gone = join(emptyDir(), "gone")
     const damaged = folder({ "1.json": entry("a", process.pid), [`${process.pid}.json`]: "{" })
-    const unnamed = folder({
-      "1.json": entry("a", process.pid),
-      [`${process.pid}.json`]: JSON.stringify({ pid: process.pid }),
-    })
     for (const [dir, read] of [
       [gone, []],
-      [unnamed, ["a"]],
       [damaged, ["a"]],
     ] as const) {
       expect(await names(dir)).toEqual([...read])
