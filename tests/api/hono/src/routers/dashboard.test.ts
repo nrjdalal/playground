@@ -34,6 +34,7 @@ const {
   uploadForm,
 } = await import("../../../../../api/hono/src/routers/dashboard")
 const { errorHandler } = await import("../../../../../api/hono/src/lib/error")
+const { dashboardHub } = await import("../../../../../api/hono/src/lib/dashboard/hub")
 const { MAX_ATTACHMENT_BYTES, storeAttachment, readAttachment } =
   await import("../../../../../api/hono/src/lib/dashboard/attachments")
 const { mkdtempSync, rmSync } = await import("node:fs")
@@ -113,6 +114,25 @@ describe("the session a chat opens", () => {
       const { read, reads } = reader(fresh)
       expect((await liveSession("s-2", held, read)).live).toBe(fresh)
       expect(reads()).toBe(1)
+    }
+  })
+
+  test("asks the dashboard's own hub when no list is handed in, and reads afresh when that one was cut short", async () => {
+    const before = dashboardHub.snapshot
+    const held = list("s-1")
+    const fresh = list("s-1")
+    try {
+      for (const { live, found, times } of [
+        { found: held, live: held, times: 0 },
+        { found: fresh, live: { ...held, partial: true }, times: 1 },
+      ]) {
+        Object.assign(dashboardHub, { live })
+        const { read, reads } = reader(fresh)
+        expect((await liveSession("s-1", undefined, read)).live).toBe(found)
+        expect(reads()).toBe(times)
+      }
+    } finally {
+      Object.assign(dashboardHub, { live: before })
     }
   })
 

@@ -910,6 +910,14 @@ const frame = await new Promise((resolve) => {
   off = dashboardHub.subscribe((f) => f.type === "workers" && resolve(f))
 })
 off()
+const shown = dashboardHub.snapshot
+const cut = { ...live, partial: true }
+Object.assign(dashboardHub, { live })
+const wholeKept = (await deliverDeps.board()) === live
+Object.assign(dashboardHub, { live: cut })
+const afterCut = await deliverDeps.board()
+const cutRead = afterCut !== cut && afterCut.workers.length === live.workers.length
+Object.assign(dashboardHub, { live: shown })
 const board = await agentsBoard()
 const named = (name) => live.workers.find((w) => w.name === name)
 const sloth = named("worker-sloth")
@@ -954,6 +962,7 @@ console.log(JSON.stringify({
   account: readings.account,
   answered,
   board: board.agents.map((a) => [a.name, a.state]),
+  deliverBoard: { cutRead, wholeKept },
   gates: board.agents.filter((a) => ["p4r7ya-worker", "t2g6hb-worker", "w9n3kc-worker"].includes(a.name)).map((a) => [a.name, a.pr?.gates ?? null]),
   rosterPath: board.roster.path,
   delivered,
@@ -1074,6 +1083,8 @@ describe.skipIf(onLiveDashboard())("a fixture stack", () => {
     expect((out.remote as { delivered: { reason: string } }).delivered.reason).toContain(
       "runs on another machine over ssh",
     )
+    // a delivery takes the hub's list when its read was whole, and reads afresh when it was cut short
+    expect(out.deliverBoard).toEqual({ cutRead: true, wholeKept: true })
     // the stale record, whose pid another process holds now, is no session
     expect(out.names).not.toContain("gluttony")
     expect(out.frame).toBe(out.workers)
