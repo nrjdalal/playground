@@ -200,7 +200,7 @@ const runs = (out: string, now: Date) => {
 }
 
 // Pure: whether docker itself answered commands.inspect that no container has the name; any other failure, ssh's or a docker that does not answer, says nothing of the container.
-const isGone = ({ code, out }: Ran) => code !== 0 && /no such (?:container|object)/i.test(out)
+const isGone = ({ out }: Ran) => /no such (?:container|object)/i.test(out)
 
 // Pure: whether a server's start is recent enough that it may still be loading.
 const isLoading = (server: ModelServer, now: Date) =>
@@ -296,7 +296,7 @@ export async function useModel(name: string, deps: ModelDeps): Promise<Result> {
   )
     return { code: 0, line: `${name} already serves on ${machine} at 127.0.0.1:${mine.port}` }
   if (mine) {
-    // started by this command and since stopped: its name is freed before the new start
+    // its server no longer runs: a container this command started is removed to free its name, and one recorded by hand has none to remove
     if (!byHand(mine) && !(await stopOwn(container))) return unstopped(container)
     await save({ ...state, servers: without(name) })
   }
@@ -330,18 +330,20 @@ export async function useModel(name: string, deps: ModelDeps): Promise<Result> {
             const busy = busyOf((await run(commands.metrics(server.port))).out)
             if (busy === 0) break
             let doing = `has ${busy} requests running or waiting`
+            let left = "keeps serving"
             // a /metrics that does not read is waited on until docker says that the container is gone or does not run, since it can be a server too busy to answer
             if (busy === null) {
               const look = await run(commands.inspect(server.container))
               if (isGone(look) || (look.code === 0 && !runs(look.out, now()))) break
-              doing =
-                look.code === 0
-                  ? "does not answer /metrics while it runs"
-                  : "answers neither /metrics nor docker inspect"
+              doing = "does not answer /metrics while it runs"
+              if (look.code !== 0) {
+                doing = "answers neither /metrics nor docker inspect"
+                left = "is left as it is"
+              }
             }
             if (now().getTime() >= drainBy)
               return refuse(
-                `${model} still ${doing} after ${config.drainMinutes} minutes, so it keeps serving`,
+                `${model} still ${doing} after ${config.drainMinutes} minutes, so it ${left}`,
               )
             say(`${model} ${doing}; ${name} waits for it`)
             await sleep(POLL_MS)
@@ -396,7 +398,7 @@ export async function useModel(name: string, deps: ModelDeps): Promise<Result> {
         const low = `free memory on ${machine} fell to ${gib(reading.available)} while ${name} loaded, under ${config.minFreeGiB} GiB`
         if (!(await stopOwn(container)))
           return refuse(
-            `${low}, but docker rm -fv ${container} failed, so it still runs: stop it by hand`,
+            `${low}, but docker rm -fv ${container} failed, so it may still run: check it, or stop it by hand`,
           )
         await save({ ...state, servers: without(name) })
         return refuse(`${low}, so playground model use stopped ${container}`)
@@ -575,7 +577,7 @@ export async function keepUp(deps: ModelDeps): Promise<string | null> {
     servers[model] = read
     if (byHand(server) || model === config.keep || config.idleMinutes === 0) continue
     const busy = busyOf(text)
-    // a /metrics that does not read is no idle time while the container runs, as a swap's drain reads it, since it can be a server too busy to answer
+    // a /metrics that does not read is no idle time while the container runs, since it can be a server too busy to answer
     if (
       busy ||
       (busy === null && runs((await run(commands.inspect(server.container))).out, now()))

@@ -482,13 +482,13 @@ describe("playground model use (PG-2543)", () => {
     ["docker still shows it", undefined],
     ["docker does not answer", SILENT[0]],
   ])(
-    "PG-4508 a server whose stop fails when memory runs low keeps its row and is said to run: %s",
+    "PG-4508 a server whose stop fails when memory runs low keeps its row and may still run: %s",
     async (_, look) => {
       const data = scratch()
       const peer = box({ health: ["000"], memory: [117.1, 14] })
       expect(await useModel("m-model", unstoppable(stub(peer, data), look))).toEqual({
         code: 1,
-        line: "free memory on spark-test fell to 14 GiB while m-model loaded, under 15 GiB, but docker rm -fv local-vllm-m-model failed, so it still runs: stop it by hand",
+        line: "free memory on spark-test fell to 14 GiB while m-model loaded, under 15 GiB, but docker rm -fv local-vllm-m-model failed, so it may still run: check it, or stop it by hand",
       })
       expect((await modelServers(data, PEER.name))["m-model"]?.container).toBe("local-vllm-m-model")
     },
@@ -562,7 +562,7 @@ describe("playground model use (PG-2543)", () => {
         /^docker inspect .* local-vllm-k-model$/.test(argv.at(-1)!) ? look : run(argv, timeoutMs)
       expect(await useModel("m-model", deps)).toEqual({
         code: 1,
-        line: "k-model still answers neither /metrics nor docker inspect after 30 minutes, so it keeps serving",
+        line: "k-model still answers neither /metrics nor docker inspect after 30 minutes, so it is left as it is",
       })
       expect(steps.some((step) => step.startsWith("stop "))).toBe(false)
       expect(await modelServers(data, PEER.name)).toEqual({ "k-model": kServer })
