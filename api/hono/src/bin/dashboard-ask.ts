@@ -41,6 +41,7 @@ import {
   startItem,
 } from "@/lib/dashboard/inbox"
 import { keepAttachments } from "@/lib/dashboard/inbox-attachments"
+import { previewCardRefusal } from "@/lib/dashboard/preview-card"
 import { publicDraftRefusal } from "@/lib/dashboard/public-draft"
 import { linkShipPrs, repoOfRemote } from "@/lib/dashboard/ship-links"
 import { whatsappAnswer } from "@/lib/dashboard/whatsapp-answer"
@@ -85,6 +86,9 @@ const USAGE = `usage: bun run ask new [--thread <id>] < item.json
                                                 they post at; a "measured" or "now" time ahead of the clock is refused
                                                 a draft with no link is a public post's: one whose text holds a work
                                                 figure or an internal name is refused (playground rules public)
+                                                an ask with a "Merge #<n> as shown" row is refused until each
+                                                PR it names holds its 5/5, and the tester's PASS where
+                                                pr:merge asks for one, at the sha beside its link in text
                                                 a \`\`\`progress block draws bars at the card's width, one
                                                 name | percent | what's going on | ETA | state a line, the state
                                                 optional: active, done, held or waiting (active draws in colour,
@@ -396,6 +400,9 @@ if (command === "new" || command === "edit" || command === "row") {
   // the files an ask names are copied in first, so the item keeps their ids, never a path on this Mac
   const kept = command === "row" ? { input, ok: true as const } : await keepAttachments(input)
   if (!kept.ok) fail(kept.message)
+  // a preview card asks for the owner's yes once its review and its test have passed (.agents/shipping.md), so a fault found later does not cost a second look; last, since it reads GitHub
+  const early = await previewCardRefusal(kept.ok ? kept.input : input)
+  if (early) fail(early)
   const result =
     command === "new"
       ? await postOrEdit(db, kept.ok ? kept.input : input, flags?.thread, undefined, dataDir())
