@@ -768,9 +768,13 @@ describe("a spawn the gate cannot start (#3049)", () => {
   test("a child that exits before the limit is never signalled", async () => {
     const sent: number[] = []
     const child = { exited: Promise.resolve(0), pid: 4242 }
+    const stops = process.listenerCount("SIGTERM")
     groupLimit(child, 20, (pid) => void sent.push(pid))
+    expect(process.listenerCount("SIGTERM")).toBe(stops + 1)
     await Bun.sleep(60)
     expect(sent).toEqual([])
+    // nor by a later stop of the run, when its pid can be another's
+    expect(process.listenerCount("SIGTERM")).toBe(stops)
   })
 })
 

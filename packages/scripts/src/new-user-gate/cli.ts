@@ -288,11 +288,8 @@ export const plantLogin = (box: string, home: string, reading: ReturnType<typeof
   writeFileSync(join(home, ".claude", ".credentials.json"), reading.credentials, { mode: 0o600 })
 }
 
-// Lets a stop that came in while blocking steps ran end the run, before the next one blocks it again; a wait of 0 returns before Bun reads the signal (measured on 1.5.0, after a connect).
-const stopLands = () => Bun.sleep(5)
-
 // A box at sha: the HOME, the stand-ins first on PATH, a bare source.git holding sha as pinned and as main, as a ship leaves it, beside origin's canary (HEAD main, as GitHub's), its clone at HOME/playground where install.sh finds it, and the box's own portless proxy on a high port with no TLS, so the box's stack never routes through this Mac's proxy.
-const prep = async (box: string, sha: string) => {
+const prep = (box: string, sha: string) => {
   const home = join(box, "h")
   mkdirSync(join(box, "stubs"), { recursive: true })
   mkdirSync(join(box, "shots"), { recursive: true })
@@ -345,7 +342,6 @@ const prep = async (box: string, sha: string) => {
     writeFileSync(join(box, "usage-api", "profile"), JSON.stringify(reading.profile))
     writeFileSync(join(box, "usage-api", "usage"), JSON.stringify(reading.usage))
   }
-  await stopLands()
   const proxy = run([PORTLESS, "proxy", "start", "-p", PROXY_PORT, "--no-tls"], {
     env: boxEnv(home, { PORTLESS_SYNC_HOSTS: "0" }),
   })
@@ -1102,7 +1098,8 @@ export const startBox = async <T>(
   onStop(async () => cleanApart(box, keep))
   try {
     const got = await ready(box)
-    await stopLands()
+    // ready blocks, so a stop that came in while it ran ends the run here; a wait of 0 returns before Bun reads the signal (measured on 1.5.0, after a connect)
+    await Bun.sleep(5)
     return { box, ...got }
   } catch (error) {
     clean(box, join(box, "h"))
@@ -1114,14 +1111,10 @@ const main = async (args: string[]) => {
   if (args[0] === "--clean" && args[1]) {
     const box = resolve(args[1])
     const end = args.includes("--keep") ? stopBox : clean
-    return withGateLock(
-      dataDir(),
-      async () => {
-        end(box, join(box, "h"))
-        return 0
-      },
-      { everyMs: 250 },
-    )
+    return withGateLock(dataDir(), async () => {
+      end(box, join(box, "h"))
+      return 0
+    })
   }
   const sha = args.find((a) => !a.startsWith("--"))
   const pr = args.includes("--pr") ? (args[args.indexOf("--pr") + 1] ?? "") : null
@@ -1189,7 +1182,7 @@ const runBox = async (full: string, parent: string, pr: string | null, keep: boo
   const steps: Step[] = []
   const started = await startBox(
     () => makeBox(full, parent),
-    (box) => prep(box, full),
+    async (box) => prep(box, full),
     keep,
   )
   if (!started) return 2
