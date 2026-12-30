@@ -163,6 +163,9 @@ const byHand = (server: { container: unknown; port: unknown }) =>
 // curl's exit when nothing listens on the port
 const CURL_REFUSED = 7
 
+// curl's own exit codes end below this one, so from it on curl did not judge the server: ssh failed (255), the call was ended (143) or there is no curl (127)
+const NOT_CURL = 126
+
 // The fixed commands, each built from names MODEL_NAME passed, a port from PORTS and numbers.
 const commands = {
   // every container whose name holds this one, a stopped one's included
@@ -202,6 +205,9 @@ const runs = (out: string, now: Date) => {
 // Pure: whether docker itself answered commands.inspect that no container has the name; any other failure, ssh's or a docker that does not answer, says nothing of the container.
 const isGone = ({ out }: Ran) => /no such (?:container|object)/i.test(out)
 
+// Pure: whether commands.health's answer is 200, by its start alone, since curl ends it with no newline and the runner puts stderr after it.
+const answers = ({ out }: Ran) => out.startsWith("200")
+
 // Pure: whether a server's start is recent enough that it may still be loading.
 const isLoading = (server: ModelServer, now: Date) =>
   now.getTime() - Date.parse(server.startedAt) < LOAD_MS
@@ -224,7 +230,7 @@ export async function useModel(name: string, deps: ModelDeps): Promise<Result> {
   // a recorded server has no container to inspect, so its port says whether it is up
   if (recorded && byHand(recorded)) {
     const health = await run(commands.health(recorded.port))
-    if (health.out.trim() === "200")
+    if (answers(health))
       return { code: 0, line: `${name} already serves on ${machine} at 127.0.0.1:${recorded.port}` }
     if (health.code !== CURL_REFUSED)
       return refuse(
@@ -287,14 +293,17 @@ export async function useModel(name: string, deps: ModelDeps): Promise<Result> {
     return refuse(
       `${container} on ${machine} ${mine ? "is already there and does not answer" : "was not started by playground model use"}, so it is left as it is: check it, or remove it by hand and run playground model use ${name} again`,
     )
-  // one that crashed and answers again is left to serve
-  if (
-    mine &&
-    inspected.code === 0 &&
-    (runs(inspected.out, now()) ||
-      (sendable(mine) && (await run(commands.health(mine.port))).out.startsWith("200")))
-  )
-    return { code: 0, line: `${name} already serves on ${machine} at 127.0.0.1:${mine.port}` }
+  if (mine && inspected.code === 0) {
+    const up = runs(inspected.out, now())
+    const health = !up && sendable(mine) ? await run(commands.health(mine.port)) : null
+    // one that crashed and answers again is left to serve
+    if (up || (health && answers(health)))
+      return { code: 0, line: `${name} already serves on ${machine} at 127.0.0.1:${mine.port}` }
+    if (health && health.code >= NOT_CURL)
+      return refuse(
+        `the /health call to ${name} on ${machine} failed (exit ${health.code}: ${lastLine(health.out)}), so nothing changed`,
+      )
+  }
   if (mine) {
     // its server no longer runs: a container this command started is removed to free its name, and one recorded by hand has none to remove
     if (!byHand(mine) && !(await stopOwn(container))) return unstopped(container)
@@ -403,7 +412,7 @@ export async function useModel(name: string, deps: ModelDeps): Promise<Result> {
         await save({ ...state, servers: without(name) })
         return refuse(`${low}, so playground model use stopped ${container}`)
       }
-      if ((await run(commands.health(port))).out.trim() === "200")
+      if (answers(await run(commands.health(port))))
         return {
           code: 0,
           line: `${name} serves on ${machine} at 127.0.0.1:${port}, share ${size.share}, up to ${size.maxSessions} sessions${beside && others.length ? `, beside ${others.map(([model]) => model).join(" and ")}` : ""}${reading ? `, with ${gib(reading.available)} free` : ""}${policy}`,
@@ -526,7 +535,7 @@ export async function watchServer(deps: ModelDeps): Promise<string | null> {
     )
   const port = herePort((await machineState(data, machine)).servers ?? {})
   const url = `http://127.0.0.1:${port}`
-  const up = containers.length > 0 && (await run(commands.health(port))).out.trim() === "200"
+  const up = containers.length > 0 && answers(await run(commands.health(port)))
   const { down, ...rest } = await machineState(data, machine)
   if (up || !containers.length) {
     if (down) await writeMachineState(data, machine, rest)
@@ -623,7 +632,7 @@ export async function keepUp(deps: ModelDeps): Promise<string | null> {
       sendable(row) &&
       kept.code === 0 &&
       !kept.started &&
-      (await run(commands.health(row.port))).out.trim() !== "200"
+      !answers(await run(commands.health(row.port)))
         ? row
         : null
     if (kept.code === 0 && !silent) {

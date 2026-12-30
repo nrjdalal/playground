@@ -206,6 +206,7 @@ A beat during a swap, or in a start's first 15 minutes, does not count.
 A `/metrics` that answers nothing counts as no idle time while `docker inspect` reads the container as running, so a server too busy to answer is not stopped mid-request.
 While Docker does not answer either, the beat leaves the server and its last busy time as they are.
 A container Docker brought back after a crash counts as running there only once its current run has lasted 15 minutes: before that, a kept model that does not answer `/health` is sized again and started anew.
+When that `/health` call itself fails, as when ssh does not answer, `playground model use` refuses and changes nothing.
 On each beat it also reads every server's `/metrics` and keeps the snapshot beside the server in the state file, with the speed since the beat before: `decodeTps`, generated tokens over decode seconds, `ttftMean`, the mean wait for a first token, and `waiting`, the requests queued.
 A window with no generation or no first token, a `/metrics` that answers nothing, and a speed older than 15 minutes hold no samples.
 `spawn.sh --backend local` reads that speed against two floors, `localModels.minTps` and `localModels.maxFirstTokenSeconds` ([The keys](/docs/extensions#the-keys)): it refuses a start while a request waits, while each live local session's speed times n/(n+1) falls under the speed floor, with n the live local sessions, or while the first-token wait reaches its floor.
