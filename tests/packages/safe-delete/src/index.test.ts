@@ -134,6 +134,24 @@ describe("scratchHolder", () => {
     expect(scratchHolder(folder, at, () => [row(process.pid, 20), row(20, process.pid)])).toBeNull()
   })
 
+  test.each(["scratch", "scratchpad"])(
+    "a data folder whose %s is a link is checked where the link leads",
+    (dir) => {
+      const [at, other] = [data(), data()]
+      rmSync(join(at, dir), { recursive: true })
+      symlinkSync(join(other, dir), join(at, dir))
+      const folder = join(at, dir, "a1b2c3-worker")
+      const led = join(other, dir, "a1b2c3-worker")
+      const by = (command: string, cwd = "/") =>
+        scratchHolder(folder, at, () => [proc(7, command, cwd)])
+      expect(by("bun run dev", led)).toContain(`${led} is held by pid 7`)
+      for (const named of [folder, led, `~/.playground/${dir}/a1b2c3-worker/run-1.log`])
+        expect(by(`tail -f ${named}`)).toContain("is held by pid 7")
+      expect(by(`tail -f ${folder}-2/run-1.log`)).toBeNull()
+      expect(scratchHolder(folder, at, () => null)).toContain("cannot be listed")
+    },
+  )
+
   test("a list that cannot be read holds it", () => {
     const at = data()
     expect(scratchHolder(join(at, "scratch", "a1b2c3-worker"), at, () => null)).toContain(

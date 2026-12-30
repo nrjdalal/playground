@@ -1227,7 +1227,8 @@ export function scratchHolder(
   list: () => Proc[] | null,
 ): string | null {
   const at = join(real(dirname(resolve(path))), basename(path))
-  if (!SCRATCH_DIRS.some((dir) => inside(at, join(real(data), dir)))) return null
+  const dir = SCRATCH_DIRS.find((name) => inside(at, real(join(data, name))))
+  if (!dir) return null
   const procs = list()
   const own = new Set<number>()
   let pid: number | undefined = process.pid
@@ -1235,7 +1236,7 @@ export function scratchHolder(
     own.add(pid)
     pid = procs?.find((p) => p.pid === pid)?.ppid
   }
-  const tail = new RegExp(`${RegExp.escape(at.slice(real(data).length + 1))}(?![\\w.-])`)
+  const tail = RegExp(`${RegExp.escape(dir + at.slice(real(join(data, dir)).length))}(?![\\w.-])`)
   const named = ({ command, cwd }: Proc) =>
     tail.test(command) || command.split(/\s+/).some((word) => inside(resolve(cwd, word), at))
   return procHolder(at, procs && procs.filter((p) => !own.has(p.pid)), named)
