@@ -235,6 +235,12 @@ describe("a call its transcript does not hold yet (#4587)", () => {
     const log = alerted({ command: SHORT })
     expect(refusalOf(NAME, screen, ran(SHORT, "2026-12-24T16:26:43Z"), key, log)).toBe(LATE)
     expect(refusalOf(NAME, screen, ran(SHORT, "2026-12-24T16:20:00Z"), key, log)).toBe("")
+    // a result with no time ends it too
+    const undated = ran(SHORT, "2026-12-24T16:20:00Z").replace(
+      ',"timestamp":"2026-12-24T16:20:00Z"',
+      "",
+    )
+    expect(refusalOf(NAME, screen, undated, key, log)).toBe(LATE)
   })
 
   test("another waiting call the screen cannot judge stops the press", () => {
