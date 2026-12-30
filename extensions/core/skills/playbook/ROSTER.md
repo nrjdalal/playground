@@ -5,7 +5,7 @@ The dashboard reads it through `api/hono/src/lib/dashboard/roster.ts`: the sideb
 and the backlog entries still waiting (from `backlogNext` on, less those `backlogTaken` lists) as its Next up list, `Fix: ` entries first, then `<owner>: ` entries, then the rest, each oldest first.
 `scripts/roster.ts` in the main checkout is its only writer: atomic writes, `updatedAt` and `lastReportAt` stamped from the UTC clock, titles cut to 40 characters with any trailing `(#N)` dropped, since the PR is linked on its own.
 
-The dispatcher or the lead that starts a session, dispatches to it, hears its report or ends it writes that change, at that moment; workers and runners report and leave the writing to their lead, except a worker's or a checker's own progress line (`report <name> "<one line>"`) and a worker's own branch, PR and ETA:
+The dispatcher or the lead that starts a session, dispatches to it, hears its report or ends it writes that change, at that moment; workers and runners report and leave the writing to their lead, except a worker's or a checker's own progress line (`report <name> "<one line>"`), a checker's own ETA for a run after its verdict, and a worker's own branch, PR and ETA:
 the worker writes `branch=` at its first push (It pushes its branch, below), since no report carries it before its PR opens, then `pr=<url>` as the PR opens and `eta=<iso>` when it starts and each time it moves.
 `scripts/spawn.sh` writes what it knows as it starts a session, whoever runs it: its `kind`, a worker's or checker's `title`, a checker's `worker=` and, for an entry that holds neither a task nor a pr, a `task`: its brief's path in the data folder (`~/.playground/<brief>`), else its role and name (`probe probe-api`).
 spawn.sh writes a checker start's `--pr <url>` ([SPAWN.md](SPAWN.md#modes)), the PR it serves now, to the row before the pane opens.
@@ -60,7 +60,7 @@ Run each row as `bun <main checkout>/scripts/roster.ts <row>` (`$PLAYGROUND_REPO
   A bare number in `pr=`, `prs=` or `prs+=` beside a `worker=` whose PR is in another repo, with no `repo=`, is refused, naming the full URL.
 - `item` is the extension item `assign`'s `item=` last gave a checker, `<scope>/<kind>/<key>` as `playground ext` names it, set on a reviewer or tester alone, refusing any other shape with the one it takes; spawn.sh's restart and a `prs-=` keep it as it stands, so `prs` holds what the checker still serves.
 - `prs` lists every PR a checker serves, its `pr` among them: each a PR URL, a bare number expanded as `pr`'s is, an issue's URL for a PR not yet opened, or an extension item as `<scope>/<kind>/<key>`; `prs=<url>,<url>` sets it, and the last `prs-=` drops the key, and a `prs-=` of the row's own `pr` clears `pr` too, so holders stops naming it and an assign has nothing to re-add.
-- `eta` is the UTC time a worker last set for its chore to be done (the **eta** rule).
+- `eta` is the UTC time a worker last set for its chore to be done, or a checker for the end of a run after its verdict (the **eta** rule).
   `set`, `report` and `assign` refuse any `eta=` that is not a future `YYYY-MM-DDTHH:MM:SSZ` time, naming the recipe (`date -u` plus the estimate), and an empty `eta=` clears it.
   The worker writes its own time, and the lead clears it at the merge, since the dashboard counts down to it and shows nothing once it passes; a worker that has set none has none.
   A runner carries none.

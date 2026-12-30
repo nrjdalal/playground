@@ -26,10 +26,10 @@ import {
   map,
   problems,
   readCheck,
-  readOnlyChat,
   resolveExpectation,
   type Result,
   screenshot,
+  sessionChat,
   SHOT_VIEWPORTS,
   signIn,
   signOut,
@@ -128,7 +128,7 @@ Checks (default: all)
                 shows live sessions
   cls           each route loads cold (storage, page cookies and HTTP cache cleared) then warm
                 with no layout shift over 0.001 that input did not cause, naming each element
-                that moved; with /dashboard, a chat view with no composer loads too, and the
+                that moved; with /dashboard, another session's view loads too, and the
                 chat's Checkpoint bar moves nothing as it turns Reading, shows and hides Scroll
                 to end, jumps up and turns Watching; /dashboard/system loads again as a stack
                 with no roster file shows it, and each route again with the second dispatcher
@@ -442,13 +442,13 @@ const shiftsIn = async (
             }
           }
           for (const route of list) await loads(route)
-          // the chat's Checkpoint bar: under a view with no composer, and as it changes
+          // the chat's Checkpoint bar: under another session's view, and as it changes
           if (chat && list.includes("/dashboard")) {
-            const view = await readOnlyChat(browser, at)
+            const view = await sessionChat(browser, at)
             if (view) await loads(view)
             else
               results.push({
-                check: `cls read-only chat${suffix}`,
+                check: `cls session chat${suffix}`,
                 detail: "the board holds no session but a dispatcher",
                 ok: false,
               })

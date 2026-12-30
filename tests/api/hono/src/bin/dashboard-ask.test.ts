@@ -7,7 +7,7 @@ import {
   setDefaultTimeout,
   test,
 } from "bun:test"
-import { mkdtempSync, readdirSync, rmdirSync, rmSync } from "node:fs"
+import { chmodSync, mkdtempSync, readdirSync, rmdirSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, relative } from "node:path"
 
@@ -18,6 +18,7 @@ import { ASK_CODE_COLUMNS } from "../../../../../packages/config/src/inbox"
 import { testContainerName } from "../../../../container"
 import { onLiveDashboard } from "../../../../dashboard-fixture"
 import { liveReadsEnv } from "../../../../live-reads"
+import { storeWith } from "../../../../scripts/hooks/render-set"
 import { slowChild } from "../../../../slow-child"
 
 // The CLI driven as a poster runs it, as its own process, against a throwaway Postgres in Docker published on 127.0.0.1 only and migrated as the dashboard's is, so it proves the database local as it does on the dashboard. Skipped where Docker is not running.
@@ -305,6 +306,84 @@ describe.skipIf(!dockerUp())("the bun run ask CLI", () => {
     const { id } = await post(launch("The board is live: every session on one page. Try it today."))
     const got = await cli(["get", id])
     expect(JSON.parse(got.stdout)).toMatchObject({ kind: "draft", status: "open" })
+  })
+
+  test("new and edit refuse a preview card until its PR's 5/5 and PASS stand at the card's sha, and no other card calls GitHub (PG-4689)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ask-preview-"))
+    try {
+      const ready = "a".repeat(40)
+      const early = "b".repeat(40)
+      const comment = (body: string, author = "acme") =>
+        JSON.stringify({ author, body, createdAt: "2026-12-22T19:00:00Z" })
+      await Bun.write(
+        join(dir, "comments"),
+        [
+          comment(`## ReviewBot · round 1: 5/5 at ${ready.slice(0, 7)}`, "acme-reviews"),
+          comment(`## TesterBot · PASS at ${ready.slice(0, 7)}`),
+        ].join("\n"),
+      )
+      // a made-up GitHub: it records each call, then prints its account, the PR's comments or its one changed page
+      await Bun.write(
+        join(dir, "gh"),
+        [
+          "#!/bin/sh",
+          `echo "$2" >> "${dir}/calls"`,
+          'case "$2" in',
+          `*/comments) cat "${dir}/comments" ;;`,
+          "*/files) printf 'web/next/src/app/page.tsx\\t\\t0\\tmodified\\n' ;;",
+          "user) echo acme ;;",
+          "*) exit 1 ;;",
+          "esac",
+        ].join("\n"),
+      )
+      chmodSync(join(dir, "gh"), 0o755)
+      const env = liveReadsEnv({
+        ...process.env,
+        PATH: `${dir}:${process.env.PATH}`,
+        PLAYGROUND_DATA_DIR: storeWith(
+          join(dir, "data"),
+          {},
+          { "factory.repo": "acme/factory", "github.reviewers": ["acme-reviews"] },
+        ),
+        POSTGRES_URL: url,
+      })
+      const ask = (args: string[], card: object) => cli(args, JSON.stringify(card), env)
+      const card = (label: string, sha: string) => ({
+        from: "worker-envy",
+        preview: {
+          options: [{ label }],
+          text: `- https://github.com/acme/factory/pull/12 at ${sha}`,
+          type: "ask",
+        },
+        title: "Merge the new page?",
+      })
+      const calls = Bun.file(join(dir, "calls"))
+      const plain = await ask(["new"], card("Merge #12, then #13 when it is green", early))
+      expect(plain.stderr).toContain("posted #i")
+      const shown = card("Merge #12 as shown", early)
+      const shapeless = { ...shown, preview: { ...shown.preview, colour: "red" } }
+      expect((await ask(["new"], shapeless)).code).toBe(1)
+      expect(await calls.exists()).toBe(false)
+
+      const refused = await ask(["new"], shown)
+      expect(refused).toMatchObject({ code: 1, stdout: "" })
+      expect(refused.stderr).toContain(`#12 at ${early.slice(0, 7)}: missing 5/5 review`)
+      expect(refused.stderr).toContain("waits for its tester's drive")
+
+      // an edit that adds the row, or moves the card to a sha with no verdict, is held as a new card is
+      const id = plain.stdout.trim()
+      const good = card("Merge #12 as shown", ready)
+      expect((await ask(["edit", id], shown)).stderr).toContain("missing 5/5 review")
+      expect((await ask(["edit", id], good)).code).toBe(0)
+      expect((await ask(["edit", id], shown)).stderr).toContain("missing 5/5 review")
+      // one that leaves the row and the text passes, on an approved card too
+      const retitled = { ...good, title: "Merge the new page now?" }
+      expect((await ask(["edit", id], retitled)).code).toBe(0)
+      await answer(id)
+      expect((await ask(["edit", id], retitled)).code).toBe(0)
+    } finally {
+      rmSync(dir, { force: true, recursive: true })
+    }
   })
 
   test("new and edit refuse a progress block line that does not read, naming it, and post one that does with no width hint (PG-2617)", async () => {

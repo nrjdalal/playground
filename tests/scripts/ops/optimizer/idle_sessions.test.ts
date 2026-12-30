@@ -705,6 +705,119 @@ describe("collect: live sessions with nothing to do", () => {
     expect(await checking("k1-reviewer", moved)).toEqual([])
   })
 
+  // PG-4704: auto-end closed a tester whose row held an ETA 27 minutes ahead, in the middle of a count it ran after its verdict
+  describe("a checker's ETA on its row", () => {
+    const iso = (minutes: number) => new Date((NOW + minutes * 60) * 1000).toISOString()
+    const mine = "https://github.com/o/r/pull/1"
+    const ends = async (name: string, own: PrState, eta?: string, live = true, quiet = 45) =>
+      whys(
+        await collect(
+          deps({
+            prState: async () => own,
+            roster: {
+              [name]: { eta, kind: name.slice(3), name, prs: [mine], worker: "m5pp68-worker" },
+            },
+            sessions: {
+              [name]: entry({
+                name,
+                sessionId: "sess-e",
+                statusUpdatedAt: (NOW - quiet * 60) * 1000,
+              }),
+              ...(live ? { "m5pp68-worker": entry({ name: "m5pp68-worker" }) } : {}),
+            },
+          }),
+        ),
+      )
+    // none, cleared, passed, now, and no time at all
+    const over = [undefined, "", iso(-1), iso(0), "<ETA>"]
+
+    for (const [name, gate] of [
+      ["k1-reviewer", "review"],
+      ["k1-tester", "tester"],
+    ] as const) {
+      test(`${name}: an ETA ahead keeps it on a scored head, and any other ends it`, async () => {
+        expect(await ends(name, open(gate), iso(1))).toEqual([])
+        for (const eta of over)
+          expect(await ends(name, open(gate), eta)).toEqual([["checker-nothing (head scored)"]])
+      })
+
+      test(`${name}: an ETA ahead keeps it once its worker is gone, and any other ends it`, async () => {
+        expect(await ends(name, open(), iso(1), false)).toEqual([])
+        for (const eta of over)
+          expect(await ends(name, open(), eta, false)).toEqual([
+            ["checker-worker-gone (m5pp68-worker)"],
+          ])
+      })
+
+      test(`${name}: an ETA keeps it 2 hours past its verdict at the most`, async () => {
+        const said = (minutes: number): PrState => ({
+          ...open(gate),
+          verdicts: [{ ...open(gate).verdicts[0]!, posted: iso(-minutes) }],
+        })
+        const day = iso(24 * 60)
+        for (const live of [true, false]) {
+          expect(await ends(name, said(119), day, live)).toEqual([])
+          expect(await ends(name, said(120), day, live)).toHaveLength(1)
+        }
+        // quiet for longer than its verdict is old, as when a run waits on the comment
+        expect(await ends(name, said(119), day, true, 180)).toEqual([])
+      })
+
+      test(`${name}: with no verdict of its own at the head, the 2 hours run from when it went quiet`, async () => {
+        const day = iso(24 * 60)
+        const old = { ...open(gate).verdicts[0]!, posted: iso(-180) }
+        const other = gate === "review" ? ("tester" as const) : ("review" as const)
+        for (const verdicts of [[], [{ ...old, at: "fff9999" }], [{ ...old, gate: other }]]) {
+          const own = { ...open(), verdicts }
+          expect(await ends(name, own, day, false, 119)).toEqual([])
+          expect(await ends(name, own, day, false, 120)).toHaveLength(1)
+        }
+      })
+
+      test(`${name}: its PRs all merged or closed end it, an ETA ahead or not`, async () => {
+        for (const state of ["merged", "closed"])
+          expect(await ends(name, { ...open(), state }, iso(1))).toEqual([
+            [`checker-pr-done (${state})`],
+          ])
+      })
+    }
+  })
+
+  test("a checker's 2 hours run from its newest verdict, over its own PRs alone", async () => {
+    const iso = (minutes: number) => new Date((NOW + minutes * 60) * 1000).toISOString()
+    const pr = (n: number) => `https://github.com/o/r/pull/${n}`
+    const kept = async (own: number[]) => {
+      const rows = await collect(
+        deps({
+          // #1 was scored 3 hours ago and #2 an hour ago
+          prState: async (url) => ({
+            head: "abc1234567890",
+            state: "open",
+            verdicts: [{ at: "abc1234", gate: "review", posted: iso(url === pr(1) ? -180 : -60) }],
+          }),
+          roster: {
+            "k1-reviewer": {
+              eta: iso(60),
+              kind: "reviewer",
+              name: "k1-reviewer",
+              prs: own.map(pr),
+              worker: "m5pp68-worker",
+            },
+          },
+          sessions: {
+            "k1-reviewer": entry({ name: "k1-reviewer", sessionId: "sess-n" }),
+            "m5pp68-worker": entry({ name: "m5pp68-worker" }),
+          },
+          workerPrs: async (w) => (w === "m5pp68-worker" ? [pr(1), pr(2)] : []),
+        }),
+      )
+      return !rows.some((row) => row.name === "k1-reviewer")
+    }
+    expect(await kept([1, 2])).toBe(true)
+    expect(await kept([2, 1])).toBe(true)
+    expect(await kept([1])).toBe(false)
+  })
+
   test("two PRs, one scored and one unscored, keep the checker off the list (Merritt's case)", async () => {
     const rows = await collect(
       deps({
@@ -724,6 +837,27 @@ describe("collect: live sessions with nothing to do", () => {
       }),
     )
     expect(rows).toEqual([])
+  })
+
+  test("a verdict read from GitHub keeps its comment's time, which the 2 hours run from", async () => {
+    const at = "2026-10-01T00:00:00Z"
+    const read = await prStateLive(
+      "https://github.com/o/r/pull/7",
+      NOW,
+      join(emptyDir(), "prs.json"),
+      async (path) =>
+        path.includes("/comments")
+          ? [
+              {
+                body: "## TesterBot · PASS at 100e4d8 · drove the login",
+                created_at: at,
+                user: { login: "o" },
+              },
+            ]
+          : { comments: 1, head: { ref: "pg-1-x", sha: "100e4d8a3332d2bb" }, state: "open" },
+      () => ["o"],
+    )
+    expect(read?.verdicts.map((v) => v.posted)).toEqual([at])
   })
 
   test("checker-nothing reads each checker's own verdict alone: a tester's PASS keeps the reviewer (#3156)", async () => {

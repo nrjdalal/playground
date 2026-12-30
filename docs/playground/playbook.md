@@ -40,7 +40,7 @@ A rule that belongs to one login alone lives in that login extension's own `rule
 The lifecycle, dispatch and sweep are in `LIFECYCLE.md`, `DISPATCH.md` and `SWEEP.md`, each read when its moment comes.
 `LIFECYCLE.md` also holds the main checkout's restore, which the ops-restore job runs with no hook, since with the checkout gone every guard refuses a factory session's Bash.
 With the job stopped or off, Restore now on its row in Settings > Jobs runs the same steps from the Dashboard's server, the owner's one GUI action.
-The same job puts back a tracked file modified in place in the main checkout, which no session may restore, once two looks in a row find it changed: the changed copy goes to the trash, HEAD's copy comes back, and one line in its log names both.
+The same job puts back a tracked file modified, or of another type (a file turned into a link or a link into a file), in the main checkout, which no session may restore, once two looks in a row find it changed: the changed copy goes to the trash, HEAD's copy comes back, and one line in its log names both.
 At every session start, resume and compaction the `rules` hook puts each rule file's glance in front of the session, its slots filled with this machine's settings (`playground rules <name>` prints one whole), and after a compaction a second hook tells it to load the skill again, so the rules arrive even when the skill was dropped.
 A test holds `SKILL.md` under 14,000 characters and its pointer to the rules folder; another holds the rule list above to the files in `extensions/core/rules/`.
 
@@ -229,7 +229,8 @@ Like the ticket guard, a hook that cannot start refuses the call, and one that t
 - A manager starts no hidden helper: its settings deny it the Agent and Workflow tools, so every build, read or research it hands off shows as a worker in the sidebar.
 - A heavy run in a worktree (an install, a `node_modules` copy, a build, a type check or the whole test suite) waits for a free run slot, so the machine runs a few at a time: the `no-unslotted-run` hook refuses one typed without `run-slot.sh`, naming the form to use.
   A docker image build waits too, from any folder, one at a time in a builder capped at half the Docker VM's memory, so a build that grows too big fails alone and the live dashboard's database keeps running.
-- No factory session starts unless the machine has room: `scripts/spawn.sh` refuses while the load is at or over the core count (2.2 times it for a small start, `gates.smallLoadMult`), while memory pressure is critical or free memory is under 8%, for a new worker (a `--reads-only` one aside) while no run slot can take a run and other runs wait for one,
+- No factory session starts unless the machine has room: `scripts/spawn.sh` refuses while the load is at or over the core count (2.2 times it for a small start, `gates.smallLoadMult`) and the CPU has no room either, as `SPAWN.md`'s load gate says,
+  while memory pressure is critical or free memory is under 8%, for a new worker (a `--reads-only` one aside) while no run slot can take a run and other runs wait for one,
   or while the model's usage window is near its cap, naming what it read,
   and when a live session already holds the name, so a respawned session starts only once the old one has closed,
   and the `no-raw-spawn` hook refuses a session not started through it.

@@ -37,7 +37,7 @@ const { MAX_ATTACHMENT_BYTES, storeAttachment, readAttachment } =
 const { mkdtempSync, rmSync } = await import("node:fs")
 const { tmpdir } = await import("node:os")
 const { join } = await import("node:path")
-const { DISPATCHER, DISPATCHER_SECONDARY } =
+const { DISPATCHER, DISPATCHER_SECONDARY, DISPATCHERS } =
   await import("../../../../../api/hono/src/lib/dashboard/workers")
 const { changeHostedMode, SDK_PROBE, SdkHost } =
   await import("../../../../../api/hono/src/lib/dashboard/sdk")
@@ -291,17 +291,70 @@ describe("answerPrompt", () => {
 describe("sendMessage", () => {
   const actor = { email: "owner@local.host", id: "u-1" }
 
-  test("phase 2a sends to the dispatcher and the hosted session only, before anything is delivered", async () => {
-    let called = false
-    const send = async () => {
-      called = true
+  // #4686: the owner reaches every live session while the dispatcher is stuck, so any name goes to deliver(), whose own checks decide
+  test("a message to any session's name goes through deliver(), never onto the hosted session's input", async () => {
+    const typed: Delivery[] = []
+    const hosted: Delivery[] = []
+    const send = async (delivery: Delivery) => {
+      typed.push(delivery)
+      return { at: "now", ok: true as const, sessionId: `s-${delivery.to}` }
+    }
+    const sendHosted = async (delivery: Delivery) => {
+      hosted.push(delivery)
+      return { at: "now", ok: true as const, sessionId: "s-hosted" }
+    }
+    const names = [
+      "assistant",
+      "builder",
+      "ops",
+      "optimizer",
+      "planner",
+      "k3m9px-probe",
+      "k3m9px-reviewer",
+      "k3m9px-runner",
+      "k3m9px-tester",
+      "k3m9px-worker",
+    ]
+    for (const to of names) {
+      expect(
+        await sendMessage({ text: "hi", to }, actor, send, async () => null, sendHosted),
+      ).toEqual({ at: "now", sessionId: `s-${to}` })
+    }
+    expect(typed).toEqual(names.map((to) => ({ actor, text: "hi", to })))
+    expect(hosted).toEqual([])
+  })
+
+  test("a stack redirected to a throwaway probe (PLAYGROUND_DISPATCHER) sends to its dispatchers and the hosted session alone, so a test never types into a real session", async () => {
+    const reached: string[] = []
+    const send = async ({ to }: Delivery) => {
+      reached.push(to)
       return { at: "now", ok: true as const, sessionId: "s" }
     }
-    const refused = await sendMessage({ text: "hi", to: "worker-envy" }, actor, send).catch(
-      (error: { status: number }) => error,
+    const message = (to: string) =>
+      sendMessage(
+        { text: "hi", to },
+        actor,
+        send,
+        async () => null,
+        send,
+        undefined,
+        undefined,
+        true,
+      )
+    for (const to of ["assistant", "ops", "k3m9px-worker"]) {
+      expect(await message(to).catch((error: unknown) => error)).toMatchObject({
+        code: "FORBIDDEN",
+        status: 403,
+      })
+    }
+    expect(reached).toEqual([])
+    for (const to of [...DISPATCHERS, SDK_PROBE]) await message(to)
+    expect(reached).toEqual([...DISPATCHERS, SDK_PROBE])
+    // the route passes no such mark, so the default is what holds the boundary on a real stack
+    const source = new URL("../../../../../api/hono/src/routers/dashboard.ts", import.meta.url)
+    expect(await Bun.file(source).text()).toContain(
+      "redirected = Boolean(env.PLAYGROUND_DISPATCHER),",
     )
-    expect(refused).toMatchObject({ code: "FORBIDDEN", status: 403 })
-    expect(called).toBe(false)
   })
 
   test("a message to the session the dashboard hosts goes on its input, never typed into a terminal", async () => {
@@ -360,49 +413,12 @@ describe("sendMessage", () => {
     })
   })
 
-  // #780: the Assistant's own chat sends through deliver() too, to the session the roster seats as the assistant and to no other manager
-  test("a message to the session in the assistant seat goes through deliver(), and one to another manager is FORBIDDEN before anything is sent", async () => {
-    const sent: Delivery[] = []
-    const send = async (delivery: Delivery) => {
-      sent.push(delivery)
-      return { at: "2026-11-03T21:00:00.000Z", ok: true as const, sessionId: "s-a" }
-    }
-    const seat = async () => "errands"
-    const message = (to: string) =>
-      sendMessage({ text: "hi", to }, actor, send, undefined, undefined, undefined, undefined, seat)
-    expect(await message("errands")).toEqual({ at: "2026-11-03T21:00:00.000Z", sessionId: "s-a" })
-    expect(sent).toEqual([expect.objectContaining({ actor, text: "hi", to: "errands" })])
-    for (const to of ["builder", "ops"]) {
-      expect(await message(to).catch((error: unknown) => error)).toMatchObject({
-        code: "FORBIDDEN",
-        status: 403,
-      })
-    }
-    const none = await sendMessage(
-      { text: "hi", to: "errands" },
-      actor,
-      send,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      async () => undefined,
-    ).catch((error: unknown) => error)
-    expect(none).toMatchObject({ code: "FORBIDDEN", status: 403 })
-    expect(sent).toHaveLength(1)
-  })
-
   test("a thread is the dispatcher's alone, so the assistant's chat opens none", async () => {
     const send = async () => ({ at: "now", ok: true as const, sessionId: "s-a" })
     const refused = await sendMessage(
       { newThread: true, text: "hi", to: "errands" },
       actor,
       send,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      async () => "errands",
     ).catch((error: unknown) => error)
     expect(refused).toMatchObject({ code: "VALIDATION_ERROR", status: 400 })
   })

@@ -21,6 +21,7 @@ Sessions run in bypass-permissions mode, yet some commands still prompt (`rm`, a
    Done when the name is one `bun run name <kind>` printed, or one of the names above that the session keeps or takes, and no live session holds it.
 2. Spawn a new session only for a chore that needs its own context; a short job (a probe-sized check, a one-off script) runs as a background task in the session that wants it.
    Run spawn.sh by its absolute path, `"${PLAYGROUND_REPO:?}/scripts/spawn.sh"` (every launch exports `PLAYGROUND_REPO`, the main checkout), from your own folder, so your shell stays out of the main checkout, where `no-main-checkout` refuses git moves.
+   A worktree's own copy that differs from the main checkout's can lack a fix, so spawn.sh runs only `close` and `read` from it and refuses the rest, naming the path to run.
    A pane started by hand has no `PLAYGROUND_REPO`, so the `:?` stops the call with its name; set it there to the main checkout as the factory's hooks find it: `export PLAYGROUND_REPO="$(dirname "$(git -C <any playground worktree> rev-parse --path-format=absolute --git-common-dir)")"`.
    Start it in the background that way, the one way a factory session starts another:
    the factory's `no-raw-spawn` hook refuses every cmux call but its help or version, a `claude --resume` or `--continue`, and every herdr call but its reads (`get`, `list`, `read`, `agent wait`, `pane wait-output` and the like)
@@ -274,10 +275,13 @@ Allow presses Yes once in the session's herdr pane while its prompt shows that c
 In a main session a deny ends the turn, so send the reason with `SendMessage` right after it, since the relay can take 5 minutes.
 A subagent goes on by itself.
 A hook's confirmation prompt is a permission prompt too, and so is one whose long command Claude Code clips at the pane's top: picker then matches the rows still showing to the end of the call's command.
+A call can reach the session's transcript after its prompt is up, so picker then reads a Bash command from the call's alert, and presses only when the prompt shows that command whole; a file edit or a web address stays refused until the transcript holds its call.
 Each answer is a line in `ops/picker.log`: the time, the manager, the answer, the session, the command's first 120 characters and, with `--rule`, `under **<name>**`, which a deny's message to the session names too.
-Done when it prints that line; it refuses any caller but the session's manager or the primary dispatcher, a deny with no reason, a dispatcher's session, a session in no herdr pane, and a key no waiting call or shown prompt matches, which means the prompt changed: wait for its next alert.
+Done when it prints that line; it refuses any caller but the session's manager or the primary dispatcher, a deny with no reason, a dispatcher's session, a session in no herdr pane, and a key no waiting call or shown prompt matches.
+When it finds no call waiting with the key, try again in a few seconds; when it says so again, or the prompt is not for the call, wait for its next alert.
 An ops-unstick alert that says picker cannot answer the prompt found no waiting call surely its own, and names the close and resume below.
-Picker also refuses a prompt that may be another waiting call's, as a subagent's file or URL prompt always is while its parent waits.
+Picker also refuses a prompt that may be another waiting call's, as a subagent's file or URL prompt always is while its parent waits, and as another alerted command of the session can be.
+It reads the sessions, transcripts and alerts of its own machine alone, so it refuses a session whose Claude runs on another one.
 A herdr pane takes no key from your hand, since `no-raw-spawn` refuses every herdr call but a read, so end that prompt by a close and a resume under the session's name:
 
 ```bash
@@ -331,9 +335,9 @@ Run each measurement as its own background task, since a chained task signals on
 A wait on an owner step starts with two checks: the step's card is open in the Inbox as an ask the owner can answer, and its precondition can come true (whatever writes the file or state it waits on is running).
 When either check fails, report it to your lead at once, since a dead waiter, one whose condition can never come true, waits for good: one sat about 3 hours on a file only a job that was off could write.
 Wait on CI with `playground ci-wait <pr>` as a background task (`--repo <owner/name>` for a PR on another repo, such as a ZeroStarter PR, since it reads this repo by default), which polls the PR's head over REST every 5 minutes (the **github** rule's cap) until each check the base branch's required status checks rule or protection names,
-or with no such list each check pr:merge needs whose workflow the repo has, exists there and has concluded, then exits 0 when all passed and 1 when any failed,
+or with no such list, on the factory's own repo, each check pr:merge needs whose workflow it has, exists there and has concluded, then exits 0 when all passed and 1 when any failed,
 waiting too while a check's workflow run that started last is still going, and afresh on a head that moves, since a hand-written loop once read a check GitHub had not yet created as done.
-With no such list, a repo with no `auto-test` workflow waits on `Audit, Lint, and Build` alone, and one with neither exits 1.
+With no such list, on another repo it waits on the newest run that was not skipped of `auto-check-build`, `auto-e2e`, `auto-test` and `cli-check`, each that the repo has, whatever their jobs are named, beside each check named `Audit, Lint, and Build` or `test` at the head, and a repo with none of the four exits 1.
 A workflow counts only while its state is `active` and its file is on the PR's base branch, so a disabled one, or one only another branch ran, is skipped too, unless its check already has a run at the head; a read of the list or the base that fails skips nothing, and ci-wait waits on, naming the read.
 It exits 1 at once on a PR that conflicts with its base, naming the merge it needs, since GitHub starts no CI run on one and a reopen starts none either; merge the base into the branch and push.
 Before you report CI green, read the check-runs at the head sha once in the foreground (`gh api --paginate 'repos/<repo>/commits/<head sha>/check-runs?per_page=100'`, matched by `.app.slug`, since a head with the full suite has more than the 30 runs one page holds).
@@ -363,6 +367,7 @@ A finished worker, reviewer or tester ends automatically (`scripts/ops/optimizer
   while one whose last closed unmerged is kept as `worker-pr-closed` and its lead asked to reassign or end it,
   as is one whose last merged while the data folder's `ops/capacity.jsonl` holds a worker start spawn.sh refused in the last 15 minutes, for 30 minutes after that merge at most, so the next lane finds it live,
   and a reviewer or tester not busy for 10+ minutes whose verdict stands at the head of each of its own open PRs.
+  A reviewer or tester whose row holds an `eta` ahead of now stays until that time, its head scored or its worker gone, for 2 hours at most past its newest verdict at the head, or, with none, since it went quiet, while one whose own PRs are all merged or closed ends whatever its `eta`.
   A session's PRs are its roster `pr` and `prs` list, its open branch PRs, its worker's, and every PR its own or its worker's transcript links, so one still open keeps it; both of a checker's ends, merged-or-closed and verdict at the head, read its own alone, never its worker's.
 - On both paths a worker whose status reads `shell` (a background task of its chore still running, such as a tidy after its merge) stays until that task ends, while a checker in `shell` ends by the rules above.
 - Each end runs `spawn.sh close <name>`, then `roster.ts report <name> "ended automatically: <why>" endReason=<the check that ended it> status=ended`, the merged sha in the why (`endReason=merged` at a merge), so `spawn.sh resume` brings the session back only with `--force`,

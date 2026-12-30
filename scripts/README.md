@@ -18,6 +18,9 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
   Tests: `bun run test:file tests/packages/scripts/src/playground/priority.test.ts`.
 - A factory session starts another only through `scripts/spawn.sh`, whose capacity gate refuses a start, failing closed, unless its gates pass in order: playbook's [SPAWN.md](../extensions/core/skills/playbook/SPAWN.md#capacity-gate), Capacity gate, holds each gate and its rule.
   It also refuses while a live session already holds the name, naming its pid (Claude Code would give the new one a generated name); a `claude -p` run, whose registry file reads `entrypoint` `sdk-cli`, holds no name, and a Mac with no `~/.claude/sessions` folder (Claude Code makes it with its first session) holds none.
+  It first compares the copy that runs with the main checkout's (`cmp`), since a worktree's old copy can lack a fix: every start, resume, `restore` and `--check` from a copy that differs, or with no main checkout's copy to read, is refused before anything is written, while `close` and `read`, which start nothing, run from any copy.
+  It compares spawn.sh alone, so a helper it calls (`run-slot.sh`, `setting.ts`) can still be old in a worktree whose spawn.sh is the same; a test's changed copy passes because its data folder sits inside the test sandbox (`TEST_SANDBOX_HOME`), as no session's does.
+  Tests: `bun run test:file tests/scripts/spawn-own-copy.test.ts`.
   It launches every session with `--dangerously-skip-permissions`, beside `scripts/factory-settings.json`'s `skipDangerousModePermissionPrompt`, and, where inscope exports its own `CLAUDE_CONFIG_DIR`, with `env -u CLAUDE_CONFIG_DIR -u INSCOPE_CCD`.
   That file also sets `syncClaudeAiPlugins` and `syncClaudeAiSkills` to `false`, so a session spawn.sh starts lists none of the claude.ai account's plugins or skills, while a session started by hand keeps them.
   Each start and resume with no `--autocompact` (below) compacts in one window for every kind, GLM's included (a local session's is 120,000 tokens, inside K's 131,072), the `context.window` setting's (400,000 tokens by default), set in the one `--settings` file it rebuilds on every launch from `scripts/factory-settings.json`,
@@ -65,11 +68,11 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
   `--model local`, `ENABLE_TOOL_SEARCH=true`,
   `CLAUDE_CODE_MAX_CONTEXT_TOKENS` at the `local` card's `max_model_len` less 8192 (120000 for a card with no number above 16384), since Claude Code assumes 1M for a name it does not know,
   `CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS=8000`, one Read's limit unless it sets `allow_large` ([Claude Code's variables](https://code.claude.com/docs/en/env-vars.md); 25,000 by default),
-  and `factory-settings-local-120k.json`, GLM's file with the telemetry off in a 120k window, capped at that declared one.
+  and `factory-settings-local-120k.json`, GLM's file with the telemetry off in a 120k window, capped at that declared one, and without the Vercel plugin, whose tools do not fit it.
   The model's chat template reads no effort, so each `--effort` sets Claude Code's thinking, named in the launch line's no-op label (`: effort low, thinking off;`):
   `low` off (`CLAUDE_CODE_EXTRA_BODY='{"thinking":{"type":"disabled"}}'`, since Claude Code sends no `thinking` field at `MAX_THINKING_TOKENS=0` off Anthropic's API), `medium` capped at 8192 tokens (`MAX_THINKING_TOKENS=8192` with `CLAUDE_CODE_MODEL_CAPABILITIES=local=-adaptive_thinking`, since adaptive thinking ignores the cap), and `high` and above uncapped.
   `packages/scripts/src/local-thinking-check.ts` prints what each level sends to a loopback stub.
-  It is refused where GLM is (a reviewer or tester, an org's checkout, a brief naming a `glm-refused-sources` word), for a manager (the second dispatcher included) or a researcher, and beside `--account`, `--model` or `--ssh`; it is refused too when a GET of `/v1/models` on that port, 5 s at most, lists no `local`.
+  It is refused where GLM is (a reviewer or tester, every manager but the second dispatcher, an org's checkout, a brief naming a `glm-refused-sources` word), for a researcher, and beside `--account`, `--model` or `--ssh`; it is refused too when a GET of `/v1/models` on that port, 5 s at most, lists no `local`.
   With no `--server` it runs on this machine's own server, on the port this machine's `models/state.json` names (`herePort`, `packages/scripts/src/local-model/state.ts`): 8001 when the state names a server there alone, else 8000; the GET and the launch take that port.
   `playground model record <name> --port <port> --max-sessions <n>` writes that row for a server started by hand, its container left blank so the keep beat and a swap never stop it.
   `--server <port>` runs it on the peer's model through `ops-model-tunnel`'s loopback port, 18000 or 18001 (`TUNNEL_PORTS`, `packages/scripts/src/local-model/state.ts`), refusing any other port and `--server` without `--backend local`; the GET and the launch then take that port.
@@ -116,7 +119,8 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
   Without either, each start takes the auto-memory trial's arm by its role ([ADR 0022](../.agents/adr/0022-auto-memory-runs-as-a-reviewed-trial.md)): on for the dispatcher and the builder, ops and planner leads in the data folder's `memory/<kind>/`, on for every second fresh worker start in `memory/worker-b/`, and off for every other session.
   A resume keeps its roster row's `memory=on` or `memory=off`, which every start records.
   `spawn.sh column` opens a split right of the herdr pane it names and names a manager once;
-  `spawn.sh manager` opens the first dispatcher, `sessions.names`' dispatcher, on this machine's own login, reporting to no session (`playground dispatcher` runs it), the second dispatcher, a dispatcher's name with `-2` (from `sessions.names` or `sessions.aliases`) or an `<id>-dispatcher` it records as `slot=2` (on `--backend glm`, or on Claude with a second account's `--account`),
+  `spawn.sh manager` opens the first dispatcher, `sessions.names`' dispatcher, on this machine's own login, reporting to no session (`playground dispatcher` runs it),
+  the second dispatcher, a dispatcher's name with `-2` (from `sessions.names` or `sessions.aliases`) or an `<id>-dispatcher` it records as `slot=2` (on `--backend glm`, on `--backend local`, or on Claude with a second account's `--account`),
   the optimizer, `optimizer` (`playground optimizer` runs it) or an `<id>-optimizer` (or a session the roster gives the optimizer kind), or the builder, ops or the planner by `sessions.names` (`playground builder`, `playground ops` and `playground planner` run it),
   or an orchestrator, a name whose roster row holds any other manager kind of `kinds.ts`' `ROSTER_ROLE_OF_KIND` and a `reportsTo`, as a lead reporting to that session (refused, naming `roster.ts set <name> kind=<kind> reportsTo=<session>`, until the row holds both), each in a workspace of its own, in the leads worktree,
   which the first such start cuts and installs when the checkout has none: branch leads, tracking origin's copy of the checkout's branch (canary for a checkout on canary, else main), which ops-tick's canary pull keeps current, and installed again at each start until one install exits 0 and leaves `node_modules/.playground-installed`;
@@ -187,7 +191,7 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
   A row that names none leaves the manager the prompt its start recorded in `~/.playground/resume/<name>.prompt` names.
   A brief for a role with a template in `scripts/briefs/` (`new-reviewer.md`, `new-tester.md`, `new-worker.md`) is refused, before any gate or launch, while it still holds a slot that template holds, the refusal naming each slot left and the brief, so a checker never starts on a bare slot; a slot another role's template holds, or one spelled in words, passes.
   A resume of a reviewer or tester whose roster row's `worker=` names a session the roster has ended refuses before any pane opens, naming `bun scripts/roster.ts assign <checker> "<title>" review worker=<live worker> pr=<url>`,
-  or, when it serves no live worker, `bun scripts/roster.ts set <checker> status=ended`, since the checker reaper (`checker-worker-gone` in `scripts/ops/optimizer/idle_sessions.ts`) ends it again on its next pass unless a live worker serves one of its open PRs,
+  or, when it serves no live worker, `bun scripts/roster.ts set <checker> status=ended`, since the checker reaper (`checker-worker-gone` in `scripts/ops/optimizer/idle_sessions.ts`) ends it again on its next pass, or once an ETA ahead on its row has passed, unless a live worker serves one of its open PRs,
   and an ended worker never reads as coming back, which takes a live row with a resume record or a `waiting` line in the latest restore (the rule: [ops/README.md](ops/README.md)'s `optimizer/` entry).
   Every reviewer's or tester's start, a resume or a column, names the pull request it serves now with `--pr <pull url>` (its number alone, and a comma list for more than one, where an issue's URL may stand beside a pull request for a PR not yet opened), or the extension item it scores as `<scope>/<kind>/<key>`, whose kind is one of `packages/settings`' `KINDS`.
   A start naming neither refuses before any pane opens, naming `--pr`; an item alone leaves the row with no `pr`, which holds the checker in no-outside-pr-code's read mode, as reading an item needs.
@@ -213,6 +217,17 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
   A shared workspace comes from `spawn.sh column` or the owner's own arranging.
   Tests: `bun run test:file tests/scripts/spawn*.test.ts tests/scripts/hooks`.
   Leave `scripts/spawn.sh` as it stands while a spawn test run goes, since bash reads the script as it runs, so an edit mid-run breaks it (seen as `ARM: unbound variable`).
+
+## run-whole.sh
+
+`scripts/run-whole.sh <session name> <script.ts> [args]` runs a script that starts servers or browsers as a systemd user unit, so all it started ends with it, after a normal end, a crash or a kill.
+It takes a `.ts` file from the session's own `~/.playground/scratchpad/<name>/` or `scratch/<name>/`, links resolved, and refuses anything else before it starts anything.
+The script sees the folder, variables, priority, output and exit code of a direct `bun <script.ts>`, but for the desktop bus, which is off, since Chrome moves itself out of the unit through it.
+The unit is named after the session and holds 12 GB at most, with no swap beside it.
+The end of the caller (`TaskStop`, an interrupt), or of the session's Claude process (a crash, a closed pane), which `CLAUDE_PID` names in a session's shells, ends that unit and no other: the script has 5 seconds to clean up, and what is left is killed.
+On a machine with no systemd, such as a Mac, it says so and runs nothing, and in a sandboxed session, a probe's included, which cannot reach the user bus, systemd's own error ends it with nothing run.
+A heavy script goes behind run-slot, by the **slots** rule.
+`bun tests/scripts/run-whole-proof.ts`, run bare on Linux, proves it on real units, which the test sandbox cannot, having no user bus.
 
 ## The herdr servers
 
@@ -276,6 +291,8 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
 
 - Linux has no Keychain, so there `packages/scripts/src/security/cli.ts` answers as `security`, linked to `~/.bun/bin/security` by link-skills.sh, and every factory caller of `security` runs unchanged.
 - It serves the forms the factory runs: `find-generic-password -s <service> -a <account>`, with `-w` to print the value; `delete-generic-password -s -a`; `add-generic-password -s -a [-U] -w <value>`, a bare last `-w` reading the value from stdin; and `-i`, its `add-generic-password` lines read from stdin, so no argv holds a value.
+  A find also takes `-s <service>` alone, and answers when exactly one item is stored under that service; with two or more it says how many, names no account, and exits 2.
+  A delete or an add still needs `-a`.
   It exits 44 for an item that is not there and 45 for an add without `-U` over one that is, as macOS's `security` does, and 1 for any other form (`verify-cert` among them), naming the forms it serves.
   Since it serves `find-generic-password`, trace-count's `macOnly` count leaves that call out (`packages/scripts/src/trace-count/mac-only.ts`).
 - Each item is a file `secrets/keychain/<service>/<account>` in the data folder (`dataDir()`, so `PLAYGROUND_DATA_DIR` moves it), each name percent-encoded with its dots, in folders at mode 700; a write makes a mode-600 file beside the item and renames it into place.

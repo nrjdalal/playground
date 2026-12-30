@@ -198,6 +198,26 @@ describe("DashboardHub", () => {
     leave()
   })
 
+  // #4686: a session missing from a read cut short may still be live, so the page is told which reads those are.
+  test("the workers frame says whether its read was cut short", async () => {
+    for (const partial of [true, undefined]) {
+      const hub = new DashboardHub({
+        events: false,
+        listLive: async () => ({
+          ...(partial && { partial }),
+          surfaces: new Map(),
+          transcripts: new Map(),
+          workers: [worker("one")],
+        }),
+      })
+      const frames: DashboardFrame[] = []
+      const leave = hub.subscribe((frame) => frames.push(frame))
+      await until("the workers frame", () => frames.length > 0)
+      expect(frames[0]).toMatchObject({ partial: partial === true, type: "workers" })
+      leave()
+    }
+  })
+
   // herdr's stream (herdr.ts) moves the board, and it ends with the last viewer
   test("a herdr event refreshes the board, and the stream is killed when the last viewer leaves", async () => {
     let push: (line: string) => void = () => {}

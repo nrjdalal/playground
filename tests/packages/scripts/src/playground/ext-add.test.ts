@@ -42,7 +42,10 @@ const fixture = async ({ visibility = "PRIVATE" } = {}) => {
     if (verb === "view")
       return repos.has(slug)
         ? { code: 0, out: `${slug.endsWith(ME) ? "PRIVATE" : visibility} ${repos.get(slug)}\n` }
-        : { code: 1, out: "" }
+        : {
+            code: 1,
+            out: `GraphQL: Could not resolve to a Repository with the name '${slug}'. (repository)\n`,
+          }
     if (verb === "create")
       return repos.has(slug) ? { code: 1, out: "exists" } : (bare(slug), { code: 0, out: "" })
     return { code: 0, out: "" }

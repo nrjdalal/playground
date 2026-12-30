@@ -86,7 +86,7 @@ describe("shapeHints", () => {
     expect(asked({ deny: "Hold it (Recommended)", options: rows("Port it") })).toEqual([])
     // an owner's-act card's labels report what the owner did, so none is a pick
     expect(asked({ options: rows("I turned it off", "I left it on") })).toEqual([])
-    // a row a gate reads word for word takes no mark, each label read from its gate
+    // a row a gate reads draws no hint without the mark, each label read from its gate
     for (const [label, prs] of [
       ["Merge #12 as shown", [12]],
       ["Merge #12, #13 as shown", [12, 13]],

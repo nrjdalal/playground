@@ -583,6 +583,30 @@ describe("deliver", () => {
     })
   })
 
+  // #4686: the owner writes to Ops when the dispatcher is stuck, so nothing of the dispatcher's may stand in the way
+  test("Ops takes a message while the dispatcher works, waits on a prompt, did not answer the read, or is down", async () => {
+    const OPS = "herdr:factory:w5:p1"
+    const ops = worker({ name: "ops", role: "manager", sessionId: "s-ops" })
+    const both = { "s-dispatcher": SURFACE, "s-ops": OPS }
+    const boards: Live[] = [
+      live([worker({ lifecycle: "running", light: "working" }), ops], both),
+      live([worker({ lifecycle: "needsInput", light: "needs-you" }), ops], both),
+      { ...live([ops], { "s-ops": OPS }), partial: true },
+      live([ops], { "s-ops": OPS }),
+    ]
+    for (const state of boards) {
+      const { deps, typed } = fakes(state)
+      let reads = 0
+      deps.board = async () => (reads++, state)
+      expect(await deliver({ actor, text: "hi", to: "ops" }, deps)).toMatchObject({
+        ok: true,
+        sessionId: "s-ops",
+      })
+      expect(typed).toEqual([{ surface: OPS, text: "hi" }])
+      expect(reads).toBe(1)
+    }
+  })
+
   test("refuses to type into an input that already holds something, which the message would join", async () => {
     for (const box of ["❯\u00a0a draft", "!", "❯\u00a0/"]) {
       const { deps, recorded, typed } = fakes(board())

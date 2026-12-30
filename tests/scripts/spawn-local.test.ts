@@ -90,12 +90,13 @@ describe("--backend local runs the session on the local model through Claude Cod
       const sandbox = /PLAYGROUND_ROLE=probe /.test(command(r)) ? "sandbox-" : ""
       const built = join(r.home, ".playground", `factory-settings-local-${sandbox}120k.json`)
       expect(command(r)).toContain(` --settings ${built} --dangerously-skip-permissions`)
+      expect(command(r)).toContain(" --plugin-dir ")
       const settings = JSON.parse(readFileSync(built, "utf8"))
       if (sandbox) delete settings.sandbox
       expect(settings).toEqual({
         ...FACTORY_SETTINGS,
         autoCompactWindow: 120000,
-        enabledPlugins: { "ws-home@ws": false },
+        enabledPlugins: { "vercel@claude-plugins-official": false, "ws-home@ws": false },
         env: {
           ...FACTORY_SETTINGS.env,
           CLAUDE_CODE_ENABLE_TELEMETRY: "0",

@@ -36,7 +36,7 @@ const LEFTOVER = /invalid reflog entry ([0-9a-f]{40,64})/
 // A whole reflog line, whose message git may leave out.
 const REFLOG = /^[0-9a-f]{40,64} [0-9a-f]{40,64} .*<.*> \d+ [+-]\d{4}(\t|$)/
 // Every folder run-slot.sh takes as a lane, beside its queue's own folders.
-const LANE = /^run-slot(-[2-4]|-(clone|commit|docker|quick)|-model-\d+)?$/
+const LANE = /^run-slot(-[2-6]|-(clone|commit|docker|quick)|-model-\d+)?$/
 
 const git = (ctx: Context, cwd: string, ...args: string[]) =>
   ctx.run(["git", "-C", cwd, ...args], 120_000)

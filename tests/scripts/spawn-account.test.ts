@@ -115,7 +115,7 @@ describe("--account logs the session in as another Claude account", () => {
     expect(placing(r)).toEqual([])
     expect(r.roster).toBeUndefined()
     expect(r.err).toContain(
-      "the second dispatcher, runs on --backend glm, or on Claude with --account <email>, a second account",
+      "the second dispatcher, runs on --backend glm, on --backend local, or on Claude with --account <email>, a second account",
     )
   })
 

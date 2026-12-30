@@ -5,6 +5,7 @@ import {
   deriveRoot,
   extGit,
   extRepoOf,
+  hideSecrets,
   loginOf,
   scopeDir,
   scopesIn,
@@ -15,9 +16,9 @@ import {
 import type { Run } from "../ops-tick/tick"
 import { installOrgScripts } from "../playground/jobs"
 
-// ext sync: each scope's clone in the extensions folder pulled with rebase from, then pushed to, its private repository, <login>/playground-<scope> unless ext.repos names another, once its files and its history pass the secrets scan (secretIn on every file, and gitleaks when installed). The root's derived files are rebuilt after, so what the pulls brought reaches sessions. It never creates a repository; playground ext init does.
+// ext sync: each scope's clone in the extensions folder pulled with rebase from, then pushed to, its private repository, <login>/playground-<scope> unless ext.repos names another, once its files on disk and every commit the push sends pass the secrets scan (secretIn on each, and gitleaks over the history when installed). The root's derived files are rebuilt after, so what the pulls brought reaches sessions. It never creates a repository; playground ext init does.
 
-// The repository a scope syncs with and the URL gh gives for it, or why it stays local; a public one is refused, since a scope holds private prose.
+// The repository a scope syncs with and the URL gh gives for it, or why it stays local, when GitHub itself says it finds none; any other failed look-up (no login, no network, a timeout) is thrown with the first line gh gives. A public one is refused, since a scope holds private prose.
 export const remoteOf = async (
   run: Run,
   slug: string,
@@ -26,7 +27,12 @@ export const remoteOf = async (
     ["gh", "repo", "view", slug, "--json", "visibility,url", "--jq", '.visibility + " " + .url'],
     120_000,
   )
-  if (viewed.code !== 0) return { local: `there is no ${slug}; playground ext init creates it` }
+  if (viewed.code !== 0) {
+    if (viewed.out.includes("Could not resolve to a Repository"))
+      return { local: `there is no ${slug}; playground ext init creates it` }
+    const why = viewed.out.trim().split("\n", 1)[0] || `gh exited ${viewed.code}`
+    throw new Error(`gh could not look up ${slug}: ${why}`)
+  }
   const [visibility = "", url = ""] = viewed.out.trim().split(" ")
   if (visibility !== "PRIVATE")
     return {
@@ -35,19 +41,68 @@ export const remoteOf = async (
   return { url }
 }
 
-// Which of a scope's files hold something secret-shaped, by path and kind, never the text.
+// Which of a scope's files on disk hold something secret-shaped or cannot be read, by path and kind or reason, never the text.
 export const secretsIn = (dir: string): string[] =>
   extGit(dir, ["ls-files", "-z"])
     .out.split("\0")
     .filter(Boolean)
-    .map((path) => [path, secretIn(readFileSync(join(dir, path), "utf8"))] as const)
-    .filter(([, kind]) => kind)
-    .map(([path, kind]) => `${path} holds ${kind}`)
+    .flatMap((path) => {
+      try {
+        const kind = secretIn(readFileSync(join(dir, path), "utf8"))
+        return kind ? [`${hideSecrets(path)} holds ${kind}`] : []
+      } catch (error) {
+        return [`${hideSecrets(path)} could not be read (${(error as NodeJS.ErrnoException).code})`]
+      }
+    })
 
-// One scope synced, as its line, or why not, thrown.
-const syncScope = async (data: string, scope: string, slug: string, run: Run): Promise<string> => {
-  const where = await remoteOf(run, slug)
-  if ("refused" in where) throw new Error(`${scope}: refused: ${where.refused}`)
+type Tell = (line: string) => void
+const MAIN = "refs/remotes/origin/main"
+
+// What sha holds and base does not that looks like a secret, by place, kind and commit, never the text: each commit, file list and file, read one by one. A read that fails is thrown.
+const secretsSince = (dir: string, sha: string, base: string): string[] => {
+  const read = (...args: string[]) => {
+    const { code, err, out } = extGit(dir, ["--no-replace-objects", ...args])
+    if (code !== 0) throw new Error(`its history could not be checked: ${err.replace(/\s+/g, " ")}`)
+    return out
+  }
+  const range = extGit(dir, ["rev-parse", "-q", "--verify", base]).code ? sha : `${base}..${sha}`
+  const state = base === MAIN ? ", not pushed yet" : ""
+  // oldest first, and each file list and file after the first commit that holds it
+  const order = ["--reverse", "--topo-order", "--in-commit-order"]
+  const objects = read("rev-list", "--objects", ...order, range)
+    .split("\n")
+    .filter(Boolean)
+  const found = new Map<string, string>()
+  let commit = ""
+  for (const line of objects) {
+    const object = line.split(" ", 1)[0]!
+    const type = read("cat-file", "-t", object)
+    if (type === "commit") commit = object.slice(0, 7)
+    // by its type and not -p, which escapes some names in a file list
+    const kind = secretIn(read("cat-file", type, object))
+    if (!kind) continue
+    const path = hideSecrets(line.slice(object.length + 1))
+    if (type === "commit") found.set(object, `the message of commit ${commit} holds ${kind}`)
+    else {
+      const place = type === "tree" ? `a file name in ${path || "its top folder"}` : path
+      const what = `${place} holds ${kind}`
+      if (!found.has(what)) found.set(what, `${what}, in commit ${commit}${state}`)
+    }
+  }
+  return [...found.values()]
+}
+
+// The same, a read that fails as its one line, so a push sends only what was read.
+const heldSince = (dir: string, sha: string, base: string): string[] => {
+  try {
+    return secretsSince(dir, sha, base)
+  } catch (error) {
+    return [(error as Error).message]
+  }
+}
+
+// One scope synced, as its line, or why not, thrown; what it found in the commits it brought in goes to tell.
+const syncScope = async (data: string, scope: string, slug: string, run: Run, tell: Tell) => {
   const dir = scopeDir(data, scope)
   const found = secretsIn(dir)
   if (Bun.which("gitleaks", { PATH: process.env.PATH ?? "" })) {
@@ -56,7 +111,18 @@ const syncScope = async (data: string, scope: string, slug: string, run: Run): P
       found.push("gitleaks found a leak in its history (gitleaks git <folder> --redact names it)")
   }
   if (found.length) throw new Error(`${scope}: refused, nothing pushed: ${found.join("; ")}`)
-  if ("local" in where) return `${scope} stays on this machine: ${where.local}`
+  const where = await remoteOf(run, slug).catch((error: Error) => {
+    throw new Error(`${scope}: ${error.message}`)
+  })
+  if ("refused" in where) throw new Error(`${scope}: refused: ${where.refused}`)
+  if ("local" in where) {
+    // origin is set once a look-up has found the repository, and stays when a fetch prunes its main
+    if (extGit(dir, ["remote", "get-url", "origin"]).code === 0)
+      throw new Error(
+        `${scope}: gh finds no ${slug}, and this extension had a repository before: its login may have lost access`,
+      )
+    return `${scope} stays on this machine: ${where.local}`
+  }
   if (extGit(dir, ["rev-parse", "-q", "--verify", "HEAD"]).code !== 0)
     return `${scope} has no commit yet, so nothing is pushed`
   const git = (...args: string[]) => {
@@ -64,14 +130,28 @@ const syncScope = async (data: string, scope: string, slug: string, run: Run): P
     if (done.code !== 0) throw new Error(`${scope}: git ${args[0]} failed: ${done.err}`)
     return done.out
   }
+  // as git resolves it for a push; a line never names one, since an address can hold a login
+  const pushedTo = () => extGit(dir, ["remote", "get-url", "--push", "--all", "origin"]).out.trim()
   // every git write here, the fetch and the push included, runs under the one lock, which lifts this scope's folder of a locked root for it
   withLock(
     data,
     () => {
+      if (pushedTo().includes("\n"))
+        throw new Error(
+          `${scope}: refused, nothing pushed: git gave more than one push address for ${slug}`,
+        )
       if (extGit(dir, ["remote", "set-url", "origin", where.url]).code !== 0)
         git("remote", "add", "origin", where.url)
-      git("fetch", "-q", "origin")
+      if (extGit(dir, ["remote", "get-url", "origin"]).out.trim() !== where.url)
+        throw new Error(
+          `${scope}: refused, nothing pushed: git gave a different fetch address than GitHub's for ${slug}`,
+        )
+      git("fetch", "-q", "--prune", "origin")
       if (extGit(dir, ["rev-parse", "-q", "--verify", "origin/main"]).code !== 0) return
+      // these commits are on GitHub already, so a find here stops nothing itself, while the checks before the push still can; when the rebase below fails, the next run names it again
+      const came = heldSince(dir, MAIN, "HEAD")
+      if (came.length)
+        tell(`${scope}: found in what came from ${slug}, on GitHub already: ${came.join("; ")}`)
       // a rebase commits again, so a machine with no git identity (a fresh runner) takes writeFiles' committer, and one with its own keeps it
       const committer = Object.fromEntries(
         [
@@ -89,29 +169,43 @@ const syncScope = async (data: string, scope: string, slug: string, run: Run): P
     },
     { scopes: [scope] },
   )
-  withLock(data, () => git("push", "-q", "origin", "HEAD:main"), { scopes: [scope] })
-  return `${scope} synced with ${slug} at ${git("rev-parse", "--short", "HEAD")}`
+  const sent = withLock(
+    data,
+    () => {
+      const sha = git("rev-parse", "HEAD")
+      const held = heldSince(dir, sha, MAIN)
+      if (pushedTo() !== where.url)
+        held.push(`git gave a different push address than GitHub's for ${slug}`)
+      if (held.length) throw new Error(`${scope}: refused, nothing pushed: ${held.join("; ")}`)
+      git("push", "-q", "--no-follow-tags", "origin", `${sha}:refs/heads/main`)
+      return sha
+    },
+    { scopes: [scope] },
+  )
+  return `${scope} synced with ${slug} at ${git("rev-parse", "--short", sent)}`
 }
 
-// What a sync throws when a scope was refused or failed: each line of the run in its message, and lines, those of the scopes that did sync.
+// What a sync throws when a scope was refused or failed: each line of the run in its message, the problems first, and lines, those of the scopes that did sync.
 export class SyncError extends Error {
   constructor(
     readonly lines: string[],
     problems: string[],
   ) {
-    super(`ext sync: ${[...lines, ...problems].join("; ")}`)
+    super(`ext sync: ${[...problems, ...lines].join("; ")}`)
   }
 }
 
-// Every scope's clone synced, or the one named; the lines it reports, and it throws naming each scope that was refused or failed, after syncing the rest, so the beat sends it to ops.
+// Every scope's clone synced, or the one named; the lines it reports, and it throws naming each scope that was refused or failed, after syncing the rest, so the beat sends it to ops. What a scope's incoming commits hold goes to tell, or is one of the lines.
 export async function syncExtensions({
   data,
   only,
   run,
+  tell,
 }: {
   data: string
   only?: string
   run: Run
+  tell?: Tell
 }): Promise<string[]> {
   const scopes = scopesIn(data).filter((scope) => !only || scope === only)
   if (!scopes.length) return [only ? `no ${only} scope to sync` : "no scope to sync yet"]
@@ -120,7 +214,8 @@ export async function syncExtensions({
   const problems: string[] = []
   for (const scope of scopes)
     try {
-      lines.push(await syncScope(data, scope, extRepoOf(data, login, scope), run))
+      const to: Tell = tell ?? ((line) => void lines.push(line))
+      lines.push(await syncScope(data, scope, extRepoOf(data, login, scope), run, to))
     } catch (error) {
       problems.push((error as Error).message)
     }

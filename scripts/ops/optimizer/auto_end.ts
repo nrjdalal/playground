@@ -116,7 +116,7 @@ export async function endOne(target: Target, why: string, deps: EndDeps): Promis
       : ` (its resume record${where} names no folder, so fill in its folder and session id)`
   const { dir = "<dir>", sessionId = "<session id>" } = record ?? {}
   const account = (await deps.side?.()) ?? record?.account
-  const text = `Ended ${target.name}: ${why}${after}; resume it on the next push${missing}: scripts/spawn.sh resume ${target.name} ${dir} ${sessionId} --force --pr ${target.pr ?? "<PR url>"}${account ? ` --account ${account}` : ""}`
+  const text = `Ended ${target.name}: ${why}${after}; resume it on the next push${missing}: "\${PLAYGROUND_REPO:?}/scripts/spawn.sh" resume ${target.name} ${dir} ${sessionId} --force --pr ${target.pr ?? "<PR url>"}${account ? ` --account ${account}` : ""}`
   return [{ text, to: target.worker && target.workerLive ? target.worker : to }]
 }
 
