@@ -130,3 +130,17 @@ describe("SidebarUserMenu", () => {
     expect(menu({})).toMatch(/<button[^>]* data-base-ui-tooltip-trigger/)
   })
 })
+
+// The menu's items render only once it opens, so its first item is read from the source.
+const source = await Bun.file(join(web, "src/components/shell/sidebar-user-menu.tsx")).text()
+
+describe("the menu's items", () => {
+  // the menu square shows update available, since the system readings moved to the header and usage to the dispatchers
+  test("Update now leads the menu only while an update is available", () => {
+    const update =
+      /\{update && \([\s\S]*?<DropdownMenuItem[\s\S]*?Update now[\s\S]*?<\/DropdownMenuItem>/.exec(
+        source,
+      )?.[0]
+    expect(update).toContain("onClick={update.onUpdate}")
+  })
+})

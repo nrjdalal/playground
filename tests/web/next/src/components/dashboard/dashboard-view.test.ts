@@ -81,6 +81,15 @@ describe("the home on the tunnel's address", () => {
   const web = join(import.meta.dir, "../../../../../../web/next/src/components")
   const read = (file: string) => Bun.file(join(web, file)).text()
 
+  test("the page is told of the address and draws its words there", async () => {
+    const view = await read("dashboard/dashboard-view.tsx")
+    expect(view).toMatch(/homeOf\(\{[^}]*\bfar: config\.tunnel,/)
+    expect(view).toMatch(/noChat\([^)]*, config\.tunnel\)/)
+    expect(view).toMatch(
+      /home === "far"[^?]*\? \(\s*<NoChat title=\{empty\.title\} why=\{empty\.why\} \/>/,
+    )
+  })
+
   test("no page asks for the checks there, nor Settings for the harness cards, which the API refuses", async () => {
     const files = [...new Bun.Glob("**/*.tsx").scanSync(web)].toSorted()
     const sources = await Promise.all(files.map(read))

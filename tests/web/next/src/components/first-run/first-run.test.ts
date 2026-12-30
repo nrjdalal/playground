@@ -60,6 +60,16 @@ describe("first run on the tunnel's address, where the API refuses it", () => {
       for (const refusal of [NO_API, LINK_ONLY]) expect(saysInstead(refusal, far)).toBe(refusal)
     expect(saysInstead("Two owners", false)).toBeUndefined()
   })
+  // A static render runs no effect, so the wiring is read from the source
+  test("the pane shows them with no database and after a refused sign-in", async () => {
+    const pane = await Bun.file(join(web, "src/components/first-run/first-run.tsx")).text()
+    expect(pane).toContain(
+      'if (gate === "setup") return setRefused(config.tunnel ? FINISH_THERE : undefined)',
+    )
+    expect(pane).toMatch(/const FINISH_THERE =\s+"Finish the setup on the computer/)
+    expect(pane).toContain("return refusedAs(body, response.status, config.tunnel)")
+    expect(pane).toContain("setRefused(saysInstead(refusal, config.tunnel))")
+  })
 })
 
 // A signed-out first visit draws the frame while the sign-in and the checks read are in flight; it shows a visible loader, never a blank page that reads as a broken stack.

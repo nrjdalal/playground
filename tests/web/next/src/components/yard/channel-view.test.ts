@@ -52,4 +52,22 @@ describe("A channel's layout", () => {
     expect(await flat("dashboard/composer.tsx")).toContain('<FieldGroup className="mb-2">')
     expect(await flat("yard/channel-view.tsx")).toContain('cn("mb-2", shell === "yard"')
   })
+  test("puts your own post on the right in the chat's bubble and every other member's on the left", async () => {
+    const yard = await flat("yard/channel-view.tsx")
+    expect(yard).toContain("mine={isMine(message, me)}")
+    expect(yard).toContain('variant={mine ? "default" : "muted"}')
+  })
+})
+
+// #1527: a channel opened at its oldest message, so the newest sat below the screen on both shells
+describe("A channel's messages", () => {
+  // whitespace collapsed, so a reformat that wraps a line keeps the match
+  const list = async () => (await read("yard/channel-view.tsx")).replace(/\s+/g, " ")
+
+  test("open at the newest, and follow a new one only while the reader is at the end", async () => {
+    const source = await list()
+    expect(source).toContain('<MessageScrollerProvider autoScroll defaultScrollPosition="end">')
+    expect(source).toContain("<MessageScrollerViewport")
+    expect(source).not.toContain("overflow-y-auto px-4 py-3")
+  })
 })

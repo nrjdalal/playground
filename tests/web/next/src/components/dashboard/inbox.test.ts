@@ -641,6 +641,7 @@ describe("a card folds by priority, the ones needing an answer staying open", ()
 
 // #882: Seen, Done, Later, Archive and Dismiss on every card, each by its state
 describe("a card's verbs", () => {
+  const source = readFileSync(join(web, "src/components/dashboard/inbox.tsx"), "utf8")
   const archived = {
     ...decision,
     answer: { archivedAt: "2026-10-12T10:05:00.000Z" },
@@ -655,6 +656,18 @@ describe("a card's verbs", () => {
     readAt: "2026-10-12T10:05:00.000Z",
     status: "approved",
   } as InboxItem
+
+  test("Done sends the card to Done, Archive and Dismiss answer through the card's own route, and Move back through unarchive", () => {
+    const done = source.slice(
+      source.indexOf('buttons.includes("done")'),
+      source.indexOf('buttons.includes("later")'),
+    )
+    // a card's own Done tells its update's poster; the Done shelf's bulk below types nothing
+    expect(done).toContain("void send(() => dismissItems([item.id], true))")
+    expect(source).toContain('() => void onAnswer("archive"),')
+    expect(source).toContain('() => void onAnswer("dismiss"),')
+    expect(source).toContain(': onAnswer("unarchive"))')
+  })
 
   test("a waiting card's Dismiss says its poster is told it is set aside, and an answered one's that it is marked dismissed", () => {
     expect(tipsOf(render(false))).toContain(
@@ -862,12 +875,20 @@ describe("a picked time never opens a row nothing closes", () => {
     source.indexOf('{picking && buttons.includes("later") && ('),
     source.indexOf("{error && <p"),
   )
+  const schedule = source.slice(
+    source.indexOf("function Schedule"),
+    source.indexOf("function InboxCard"),
+  )
 
   test("the row closes three ways: Escape on the input, Set (which schedules first), and Cancel", () => {
     expect([...picker.matchAll(/closePicking/g)]).toHaveLength(3)
     expect(picker).toContain('if (event.key === "Escape") closePicking()')
     expect(picker).toContain("onClick={closePicking}")
     expect(picker).toContain("Cancel")
+  })
+  test("Schedule reads the owner's zone through useOwnerZone, with no query of the Inbox's own", () => {
+    expect(schedule).toContain("const zone = useOwnerZone()")
+    expect(source).not.toContain('clock.ownerZone"')
   })
 })
 
@@ -1247,6 +1268,23 @@ describe("the Inbox as tabs: Inbox, In progress and Planned, then More for Later
     expect(actions).not.toContain("dismissItems")
     expect(actions).not.toContain("answerItem")
     expect(source).toContain("const toRead = unreadIds(rows)")
+  })
+
+  test("the Inbox tab's tick is a single ✓ while anything is unread, and a muted ✓✓ All read once all is, the shelves' ✓ too", () => {
+    const actions = source.slice(
+      source.indexOf("const listActions ="),
+      source.indexOf("const shelfActions ="),
+    )
+    expect(actions).toContain("const listActions = (pill || rows.length > 0) && (")
+    expect(actions).toMatch(
+      /\{config\.hosted \? null : clearing === 0 \? \(\n\s+<span[^>]*>\n\s+<RiCheckDoubleLine className="size-3" aria-label="All read" \/>/,
+    )
+    expect(actions).toContain("<RiCheckLine />")
+    const shelf = source.slice(
+      source.indexOf("export function ShelfDismiss"),
+      source.indexOf("export function ShelfDismiss") + 900,
+    )
+    expect(shelf).toContain("<RiCheckLine />")
   })
 
   // 1 new update follows the Dismiss all pattern, in white
@@ -1812,6 +1850,14 @@ describe("the shelves beside the list, by place", () => {
     expect(html.match(/data-slot="tabs-content"/g)).toHaveLength(6)
   })
 
+  test("Archive's one click dismisses each card, Done's marks what is unread as read, and In progress, Planned and Later have none", () => {
+    const source = readFileSync(join(web, "src/components/dashboard/inbox.tsx"), "utf8")
+    expect(source).toContain(
+      "label={sweep.each ? `Dismiss all in ${label}` : `Mark all in ${label} as read`}",
+    )
+    expect(source).toContain("const { bulk: sweep } = shelfRow(place, [...shelf])")
+  })
+
   test("renaming every shelf's words leaves what each tab does unchanged", () => {
     for (const done of [[settled], [read]]) {
       const kept = inbox(done)
@@ -1994,6 +2040,22 @@ describe("the Inbox when a read fails", () => {
       await read(client, good)
       answer(client)
       expect(render(false, decision, false, { defaultOpen: true }, client)).not.toContain(IN)
+    })
+    test("is marked by every write that moves the card, as soon as the API takes it", async () => {
+      const source = await Bun.file(join(web, "src/components/dashboard/inbox.tsx")).text()
+      const send = source.slice(source.indexOf("const send = async")).split("\n  }\n")[0]
+      expect(send).toMatch(/await write\(\)\s+land\(\)[\s\S]*if \(sent\) land\(\)/)
+      for (const write of [
+        "answerItem",
+        "dismissItems",
+        "planItem",
+        "provideSecret",
+        "replyItem",
+        "scheduleItem",
+      ]) {
+        expect(source).toMatch(new RegExp(`\\bsend\\(\\(\\) =>\\s+${write}\\(`))
+        expect(source).not.toMatch(new RegExp(`settle\\(\\(\\) =>\\s+${write}\\(`))
+      }
     })
   })
 
@@ -2648,6 +2710,20 @@ describe("the Inbox's tabs (PG-2736)", () => {
     expect(source).toContain("group-data-[variant=default]/tabs-list:data-active:shadow-none")
   })
 
+  test("Move back on a planned card set aside in Archive says it goes back to Planned", () => {
+    expect(source).toContain('? "back to Planned, where it was"')
+  })
+
+  test("Done reads muted in More's menu, and on More while it shows, once none of it is unread, and tells a screen reader how many are", () => {
+    expect(source).toContain('const doneRow = shelfRow("done", done)')
+    expect(source).toContain("doneMuted={doneRow.muted}")
+    expect(source).toContain("doneUnread={doneRow.unread}")
+    expect(source).toContain('<span className="sr-only">, {doneUnread} unread</span>')
+    expect(source).toContain('className={cn("text-xs", place === "done" && doneMuted && dim)}')
+    expect(source).toContain('className={cn(TAB, tab === "done" && doneMuted && dim)}')
+    expect(source).toContain('const dim = "opacity-50 hover:opacity-100 focus-visible:opacity-100"')
+  })
+
   test("Planned with nothing on it reads Nothing planned, and a planned card is on Planned, never the Inbox tab", () => {
     const html = pane([])
     expect(html).toContain("Nothing planned")
@@ -2722,6 +2798,15 @@ describe("a card's chevron and drag handle in its band (PG-2737)", () => {
       expect(named(html, "Pin")).toBe("")
       expect(named(html, "Unpin")).toBe("")
     }
+  })
+
+  test("the pin stays enabled while its write runs, so a keyboard pin keeps the focus, and Unpin's hint is true above placed cards (PG-4226)", () => {
+    const source = readFileSync(join(web, "src/components/dashboard/inbox.tsx"), "utf8")
+    const pin = source.slice(source.indexOf("pin={"), source.indexOf("fresh={fresh}"))
+    expect(pin).toContain("aria-disabled={busy || undefined}")
+    expect(pin).not.toContain("disabled={pending}")
+    expect(pin).toContain("above any you placed in your own order")
+    expect(pin).not.toContain("back to its place")
   })
 
   test("a card that just moved keeps its pin focusable, dimmed, as its handle does", () => {

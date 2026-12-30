@@ -88,4 +88,10 @@ describe("the hosted dashboard's offline gate", () => {
     stop()
     expect(listeners).toEqual([])
   })
+  test("the gate reads the status again when the tab comes back, through the confirmed read alone", async () => {
+    const source = await Bun.file("web/next/src/components/dashboard/relay-gate.tsx").text()
+    expect(source).toContain("whenVisible(document")
+    expect(source).toContain("confirmedStatus(readRelayStatus)")
+    expect(source).toContain("refetchOnWindowFocus: false")
+  })
 })

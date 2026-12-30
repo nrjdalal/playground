@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { readFileSync } from "node:fs"
 import { join } from "node:path"
 
 import {
@@ -394,6 +395,20 @@ describe("SessionRow", () => {
         /<li[^>]*data-sidebar="menu-item"[^>]*>/,
       )
     expect(classesOf(ops(true)).has("opacity-60")).toBe(true)
+  })
+
+  // #i547: a stuck checker leaves its roster row collapsed too, whose icon reads Stuck while it hides the checker
+  test("a roster row stays collapsed while a checker under it is stuck, and its icon draws the alarm", () => {
+    const source = readFileSync(
+      join(import.meta.dir, "../../../../../../web/next/src/components/dashboard/app-sidebar.tsx"),
+      "utf8",
+    )
+    const roster = source.slice(
+      source.indexOf("function RosterRow"),
+      source.indexOf("function useSessionRows"),
+    )
+    expect(roster).not.toContain("isOpen || memberStuck")
+    expect(roster).toContain('state={memberStuck && !membersShown ? "stuck" : status.state}')
   })
 
   test("a row with nothing waiting has no bubble and links to the session alone", () => {

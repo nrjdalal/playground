@@ -18,6 +18,9 @@ import {
 import { APP_SQUARE, dashboardApps, shownApps } from "../../../../../../web/next/src/lib/apps"
 import { BAR_ITEM, FLOATING_BAR, GLASS } from "../../../../../../web/next/src/lib/floating-bar"
 
+const source = (path: string) =>
+  Bun.file(new URL(`../../../../../../web/next/src/${path}`, import.meta.url)).text()
+
 const dispatcher = { name: "dispatcher", role: "dispatcher" as const }
 const worker = { name: "k3m9px-worker", role: "worker" as const }
 const APPS = ["changelog", "plan", "previews", "usage"] as const
@@ -90,6 +93,27 @@ describe("the aside window on every dashboard page", () => {
     expect(asideTabs("home", [], docs)[0]).toBe("inbox")
   })
 
+  // #i787: "Changelog keeps its unread count on its square, and a phone shows the same squares in its bottom bar."
+  test("puts each app's count of what is new on its square, the Changelog's unread changes", async () => {
+    const aside = await source("components/dashboard/dashboard-aside.tsx")
+    expect(aside).toContain("useAppUnread(allowed)")
+    expect(aside).toContain("const unread = unreadOf(app.id)")
+    expect(aside).toContain("{ count: unread }")
+  })
+
+  // a click made only to clear the bar's dot
+  test("counts on the Inbox square what needs you and came since your last look, so a look clears it", async () => {
+    const aside = await source("components/dashboard/dashboard-aside.tsx")
+    expect(aside).toContain('const inboxSeenAt = useMark("inbox")')
+    expect(aside).toContain("const loud = inbox.data ? inboxView(loudItems(inbox.data)).shown : []")
+    expect(aside).toContain("const count = newInInboxCount(loud, inboxSeenAt)")
+    expect(aside).toContain('count > 0 ? `${count} new` : fresh.inbox && "new"')
+    expect(aside).not.toContain("inbox.data?.count")
+    // PG-3370: its click opens the first new card, past any pinned one
+    expect(aside).toContain("const opensFirst = firstNew(loud, inboxSeenAt)")
+    expect(aside).toContain("onClick: opensFirst ? () => targetNeedsYou(opensFirst) : undefined")
+  })
+
   test("names a phone's page tab for its page", () => {
     expect(pageName("/dashboard/apps/plan")).toBe("Apps")
     expect(pageName("/dashboard/system")).toBe("System")
@@ -106,6 +130,38 @@ describe("the aside window on every dashboard page", () => {
     )) as Record<"RiChatThreadLine" | "RiWindowLine", ReturnType<typeof pageIcon>>
     expect(pageIcon("/dashboard/threads/mws9")).toBe(icons.RiChatThreadLine)
     expect(pageIcon("/dashboard/system")).toBe(icons.RiWindowLine)
+  })
+})
+
+// a send from outside the chat, such as the Preview pane's hand-back, must bring a phone's Chat tab forward
+describe("a message sent from outside the chat", () => {
+  test("brings the phone's Chat tab forward once it joins the outbox", async () => {
+    expect(await source("components/dashboard/dashboard-aside.tsx")).toContain(
+      'if (seen.current && sentSince(seen.current, his)) setTab(home ? "page" : "chat")',
+    )
+  })
+})
+
+describe("a row's ticket link", () => {
+  test("is a sibling of the row's own link, opening the issue in a new tab", async () => {
+    const sidebar = await source("components/dashboard/app-sidebar.tsx")
+    const link = sidebar.slice(sidebar.indexOf("function TicketLink("))
+    expect(link.slice(0, link.indexOf("\n}\n"))).toContain('target="_blank"')
+    const row = sidebar.slice(sidebar.indexOf("const issue = ticketHref(lines.ticket"))
+    const use = row.indexOf("<TicketLink href={issue}")
+    expect(use).toBeGreaterThan(row.indexOf("</SidebarMenuButton>"))
+    expect(row.indexOf("{action}")).toBeLessThan(use)
+  })
+})
+
+describe("Update now", () => {
+  test("posts the click to its own route, which writes the words, and says where they went", async () => {
+    const hook = (await source("components/dashboard/app-sidebar.tsx")).match(
+      /export function useDashboardUpdate[\s\S]*?\n}\n/,
+    )![0]
+    expect(hook).toContain('apiClient.v1["update-now"].$post()')
+    expect(hook).not.toContain("outbox")
+    expect(hook).toContain("toast.add")
   })
 })
 
@@ -155,6 +211,12 @@ describe("the aside's tabs", () => {
     expect(TAB_BAR.split(" ")).toContain("group-data-horizontal/tabs:h-auto")
   })
 
+  test("below the owner rung, where no bar draws, keep the floating Menu on a phone", async () => {
+    expect(await source("components/dashboard/dashboard-aside.tsx")).toMatch(
+      /if \(!allowed\)\s*return \(\s*<div data-dashboard-page="" className="h-svh overflow-y-auto">\s*\{children\}\s*<SidebarFloatingTrigger always \/>\s*<\/div>/,
+    )
+  })
+
   test("keep Menu in view while the rest of the bar waits for the socket's first frame, so a dashboard that never connects still opens the sidebar", () => {
     expect(MENU_TAB.split(" ")).toEqual(expect.arrayContaining(["visible", ...ICON_TAB.split(" ")]))
   })
@@ -168,6 +230,44 @@ describe("the aside's tabs", () => {
 
   test("count 96px from the bottom as near", () => {
     expect(BAR_NEAR_PX).toBe(96)
+  })
+
+  test("leave a handle while hidden that brings the bar back on hover or a click, with a dot while something is new", async () => {
+    const aside = await source("components/dashboard/dashboard-aside.tsx")
+    const handle = aside.slice(
+      aside.indexOf('aria-label="Show tabs"'),
+      aside.indexOf("</button>", aside.indexOf('aria-label="Show tabs"')),
+    )
+    expect(aside).toMatch(/\{hidden && \(\n\s+<button\n\s+type="button"\n\s+aria-label="Show tabs"/)
+    expect(handle).toContain("onClick={() => setBarHidden(false)}")
+    expect(handle).toContain("onPointerEnter={() => setBarHidden(false)}")
+    // its dot is the squares' own red mark, so the bar draws one kind of dot (count-badge.test.ts)
+    expect(handle).toContain("{(count > 0 || fresh.inbox) && <CountBadge />}")
+  })
+
+  // the tab bar can stay shown, by a choice kept in this browser
+  test("stay shown when Auto-hide tab bar is unticked in the user menu, kept for this browser", async () => {
+    const aside = await source("components/dashboard/dashboard-aside.tsx")
+    const menu = await source("components/dashboard/owner-menu.tsx")
+    expect(aside).toContain('const AUTO_HIDE_KEY = "playground:aside:autoHide"')
+    expect(aside).toContain("const hidden = autoHide && barHidden")
+    expect(aside).toContain('localStorage.setItem(AUTO_HIDE_KEY, on ? "1" : "0")')
+    expect(aside).toContain("<AsideUserMenu autoHide={autoHide} onAutoHide={setAutoHideKept} />")
+    expect(menu).toContain(
+      "<DropdownMenuCheckboxItem checked={autoHide} onCheckedChange={onAutoHide}>",
+    )
+    expect(menu).toContain("Auto-hide tab bar")
+  })
+
+  // a reviewer: a phone's bar never hides, so its menu offers no Auto-hide
+  test("offer Auto-hide on a wide screen alone, since a phone's bar is always shown", async () => {
+    const aside = await source("components/dashboard/dashboard-aside.tsx")
+    const menu = await source("components/dashboard/owner-menu.tsx")
+    expect(aside).toMatch(/<AsideUserMenu \/>\s*\{\/\*[^*]*\*\/\}\s*<SidebarTrigger/)
+    expect(
+      aside.match(/<AsideUserMenu autoHide=\{autoHide\} onAutoHide=\{setAutoHideKept\} \/>/g),
+    ).toHaveLength(1)
+    expect(menu).toContain("{onAutoHide && (")
   })
 
   test("leave each pane room under its last line for the bar (a 32px square, p-1 and a border) and a 12px gap", () => {

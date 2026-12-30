@@ -9,6 +9,9 @@ import {
   storedSplit,
 } from "../../../../../../web/next/src/components/dashboard/aside-split"
 
+const source = (path: string) =>
+  Bun.file(new URL(`../../../../../../web/next/src/${path}`, import.meta.url)).text()
+
 // the value a cookie string sets, as the browser would send it back
 const valueOf = (cookie: string) => cookie.split(";")[0]!.slice(`${SPLIT_COOKIE}=`.length)
 
@@ -53,5 +56,22 @@ describe("the split between a dashboard page and its aside", () => {
     expect(cookie).toContain("Path=/dashboard")
     expect(cookie).toContain("SameSite=Lax")
     expect(storedSplit(valueOf(cookie))).toEqual({ aside: 34.57, page: 65.43 })
+  })
+  test("is read by the dashboard's layout on the server and handed to the aside, which opens its halves at it", async () => {
+    const layout = await source("app/(protected)/dashboard/layout.tsx")
+    expect(layout).toMatch(/cookies\(\)/)
+    expect(layout).toMatch(/storedSplit\(/)
+    expect(layout).toMatch(/<DashboardAside split=\{/)
+    const aside = await source("components/dashboard/dashboard-aside.tsx")
+    expect(aside).toMatch(/defaultLayout=\{split \?\? undefined\}/)
+    expect(aside).toMatch(/minSize=\{`\$\{SPLIT_MIN\}%`\}/)
+    expect(aside).not.toMatch(/minSize="30%"/)
+  })
+
+  test("is written on each let-go of the divider, after the snap, and never by a resize the owner did not make", async () => {
+    const aside = await source("components/dashboard/dashboard-aside.tsx")
+    expect(aside).toMatch(/if \(!isUserInteraction\) return/)
+    expect(aside).toMatch(/const kept = letGo\(/)
+    expect(aside).toMatch(/document\.cookie = splitCookie\(kept\)/)
   })
 })

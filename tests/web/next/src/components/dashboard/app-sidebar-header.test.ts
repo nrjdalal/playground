@@ -529,6 +529,14 @@ describe("the dispatcher's row with none live", () => {
     expect(svg(render(createElement(NoDispatcherRow, { lost: true })))).toContain("text-inactive")
   })
 
+  // #1682: the restore state is Alpha's alone, so Bravo's down row reads Not running as sidebar.md says
+  test("the header passes the restore state to the primary's slot alone", async () => {
+    const source = await Bun.file(
+      join(import.meta.dir, "../../../../../../web/next/src/components/dashboard/app-sidebar.tsx"),
+    ).text()
+    expect(source).toContain("restoring={i === 0 && restoring}")
+  })
+
   // #1682: a restart should not look broken, so a dispatcher a restore still owes reads as coming back, in gray, never the red Not running
   test("while a restore is owed it reads Coming back with a gray spinner, never the red Down mark", () => {
     const html = render(createElement(NoDispatcherRow, { restoring: true }))
@@ -558,6 +566,17 @@ describe("the dispatcher's row with none live", () => {
     expect(html).toContain('data-sidebar="menu-button"')
   })
 
+  test("the header's dispatcher rows draw a slot for each dispatcher the API names, a down one's kept by NoDispatcherRow", async () => {
+    const source = await Bun.file(join(web, "src/components/dashboard/app-sidebar.tsx")).text()
+    const group = source.slice(
+      source.indexOf("export function DashboardDispatchers"),
+      source.indexOf("\n}\n", source.indexOf("export function DashboardDispatchers")),
+    )
+    expect(group).toContain("dispatchersOf(")
+    expect(group).toMatch(/slots\.map\(/)
+    expect(group).toContain("dispatcherRowLabel(")
+  })
+
   // the dispatcher rows, and the placeholders after them, keep the groups' 2px gap
   test("the dispatcher rows keep the groups' gap, placeholders included", async () => {
     const source = await Bun.file(join(web, "src/components/dashboard/app-sidebar.tsx")).text()
@@ -578,6 +597,17 @@ describe("the dispatcher's row with none live", () => {
     expect(dispatcherSlotsShown(["a", "b"], 2, true)).toEqual({ held: 0, slots: ["a", "b"] })
     expect(dispatcherSlotsShown(["a"], 2, false)).toEqual({ held: 0, slots: ["a"] })
     expect(dispatcherSlotsShown(["a", "b"], 1, false)).toEqual({ held: 0, slots: ["a", "b"] })
+  })
+  test("the dispatcher rows never empty once read: no dispatcher draws that row, not nothing", async () => {
+    const source = await Bun.file(join(web, "src/components/dashboard/app-sidebar.tsx")).text()
+    const group = source.slice(
+      source.indexOf("export function DashboardDispatchers"),
+      source.indexOf("\n}\n", source.indexOf("export function DashboardDispatchers")),
+    )
+    // null only below the owner rung, where the sidebar draws no sessions at all
+    expect(group.match(/return null/g)).toEqual(["return null"])
+    expect(group).toContain("if (!allowed) return null")
+    expect(group).toMatch(/<NoDispatcherRow\s/)
   })
 })
 

@@ -87,3 +87,9 @@ test("the bot guide names its two settings with no value and no DM id (#1995), i
   expect(page).not.toMatch(/^(import|export) /m)
   expect(page).not.toMatch(/<[A-Z]/)
 })
+test("the bot guide pages the log by its after cursor, the last seq it read (#1888)", () => {
+  const section = page.slice(page.indexOf("## Read the dispatcher's log"))
+  expect(section).toContain("GET $YARD_HOST/api/v1/yard/bot/log?after=")
+  for (const word of ["`after`", "`seq`", "`hasMore`", "`session`", "[hidden]", "- 503: "])
+    expect(section).toContain(word)
+})

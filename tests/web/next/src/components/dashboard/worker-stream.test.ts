@@ -70,6 +70,18 @@ describe("OlderSteps", () => {
   })
 })
 
+// The loading dot sat at the very top after a restart, then shifted; it holds the centre of the stream instead. The stream needs the dashboard's context to render, so its loading state is read from the source.
+test("the first load's spinner sits in the middle of the pane, never at the top", async () => {
+  const source = await Bun.file(join(web, "src/components/dashboard/worker-stream.tsx")).text()
+  const loading = source.slice(
+    source.indexOf("loading && steps.length === 0"),
+    source.indexOf("<Empty>"),
+  )
+  expect(loading).toContain("<CenterSpinner />")
+  expect(source).toContain('className="relative min-h-0 shrink-0 grow gap-4 pb-9"')
+  expect(source).toContain("{key === newest ? status : null}")
+})
+
 const toolPart = (state: string, more: Record<string, unknown> = {}) => ({
   input: { json: '{"command":"ls"}', summary: "List files" },
   state,
