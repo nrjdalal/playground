@@ -8,6 +8,7 @@ import {
   cloneOf,
   cloneState,
   type PeerRun,
+  spawnPeerRun,
   syncPeers,
 } from "../../../../../packages/scripts/src/playground/peer-sync"
 
@@ -62,6 +63,43 @@ const sync = async (env: string, run: PeerRun, sha = SHA, clone: string | null =
   await syncPeers(env, sha, clone, { log: (line) => lines.push(line), run })
   return lines
 }
+
+// The stub's answers from a real child process, which first writes stderr's text for the call that names its word, as ssh writes a warning.
+const realChild = (word: string, stderr: string, answers: Parameters<typeof stubSsh>[0] = {}) => {
+  const stub = stubSsh(answers)
+  const run: PeerRun = async (argv, timeoutMs) => {
+    const { code, out } = await stub.run(argv, timeoutMs)
+    const words = ["sh", "-c", 'printf %s "$1" >&2; printf %s "$2"; exit "$3"', "sh"]
+    return spawnPeerRun([...words, argv.includes(word) ? stderr : "", out, String(code)], timeoutMs)
+  }
+  return run
+}
+
+describe("what ssh writes on stderr (#4705)", () => {
+  const WARNING = "Warning: Permanently added '10.0.0.2' (ED25519) to the list of known hosts.\n"
+  const DIRTY = { status: { out: "## main...origin/main\n M package.json\n" } }
+  const OWN = { "rev-list": { out: `${"a".repeat(40)}\n` } }
+
+  test("a warning on a read that succeeds changes no answer", async () => {
+    const cases: [string, Parameters<typeof stubSsh>[0], string][] = [
+      ["status", {}, "peer spark-b: at 0123456"],
+      ["rev-list", {}, "peer spark-b: at 0123456"],
+      ["status", DIRTY, "peer spark-b: local changes, left as it is"],
+      ["rev-list", OWN, "peer spark-b: commits of its own at aaaaaaa, left as it is"],
+    ]
+    const lines = await Promise.all(
+      cases.map(([word, answers]) => sync(ONE, realChild(word, WARNING, answers))),
+    )
+    expect(lines).toEqual(cases.map(([, , line]) => [line]))
+  })
+
+  test("a step that fails names its cause from stderr", async () => {
+    const run = realChild("fetch", "fatal: unable to access origin\n", { fetch: { code: 128 } })
+    expect(await sync(ONE, run)).toEqual([
+      "peer spark-b: fetch failed: fatal: unable to access origin",
+    ])
+  })
+})
 
 describe("cloneOf", () => {
   test("a peer's clone sits where this checkout sits under its home, as a ~ path; a checkout outside home or with a character a remote shell reads has none", () => {
