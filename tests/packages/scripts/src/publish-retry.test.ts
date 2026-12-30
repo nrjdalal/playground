@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test"
+import { chmodSync, mkdtempSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { publishRetry } from "../../../../packages/scripts/src/publish-retry"
@@ -10,7 +12,7 @@ const NO_MACHINE = "The job was not acquired by Runner of type hosted even after
 const REPLACED = "Canceling since a higher priority waiting request for checks-7 exists"
 
 type Job = { conclusion: string; name: string; notes?: string[]; steps?: number }
-type Attempt = { conclusion?: string; from?: string | null; jobs?: Job[]; status?: string }
+type Attempt = { conclusion?: string; event?: string; jobs?: Job[]; status?: string }
 
 const mac = (notes = [NO_MACHINE], steps = 0): Job => ({
   conclusion: "cancelled",
@@ -42,13 +44,12 @@ const watch = async (
   const answer = (path: string): unknown => {
     if (path === "actions/runs/5") {
       now = next(reads)
-      const { attempt, conclusion = null, from = REPO, status = "completed" } = now
+      const { attempt, conclusion = null, event = "push", status = "completed" } = now
       return {
         conclusion,
+        event,
         head_branch: branch,
-        head_repository: from && { full_name: from },
         head_sha: A,
-        repository: { full_name: REPO },
         run_attempt: attempt,
         status,
       }
@@ -57,14 +58,12 @@ const watch = async (
       return now.jobs!.map(({ conclusion, name, steps = 0 }, id) => ({
         jobs: [{ conclusion, id, name, steps: Array.from({ length: steps }, () => ({})) }],
       }))
-    // every ref that begins with the name, a longer one too
-    const [, kind, name] = /^git\/matching-refs\/(heads|tags)\/([^/]+)$/.exec(path) ?? []
-    if (kind)
-      return [...refs, `heads/${branch}-old`, `tags/${branch}-old`]
-        .filter((ref) => ref.startsWith(`${kind}/${decodeURIComponent(name!)}`))
+    // every tag that begins with the name, a longer one too
+    if (path === `git/matching-refs/tags/${encodeURIComponent(branch)}`)
+      return [...refs, `tags/${branch}-old`]
+        .filter((ref) => ref.startsWith("tags/"))
         .map((ref) => ({ ref: `refs/${ref}` }))
-    if (refs.some((ref) => path === `commits/${encodeURIComponent(ref)}`))
-      return { sha: next(tips) }
+    if (path === `commits/${encodeURIComponent(`heads/${branch}`)}`) return { sha: next(tips) }
     const job = /^check-runs\/(\d+)\/annotations$/.exec(path)
     if (!job) throw new Error(`an unexpected read: ${path}`)
     const notes = now.jobs![Number(job[1])]!.notes!
@@ -78,6 +77,8 @@ const watch = async (
       const call = args[0] === "api" ? args[1]!.replace(`repos/${REPO}/`, "") : args.join(" ")
       calls.push(call)
       if (broken && call.startsWith(broken)) return { code: 1, stderr: "HTTP 502", stdout: "" }
+      if (call.startsWith("commits/") && !refs.includes(`heads/${branch}`))
+        return { code: 1, stderr: "HTTP 422", stdout: "" }
       if (args[0] !== "api") return { code: 0, stderr: "", stdout: "" }
       const all = answer(call)
       // gh gives the first page alone unless both flags ask for a list of all pages
@@ -123,21 +124,18 @@ describe("a run GitHub had no machine for", () => {
     expect(run.calls.at(-1)).toBe("commits/heads%2Fmain")
   })
 
-  test.each(["heads", "tags"])(
-    "reads the newest commit of a name under %s, with its slash",
-    async (kind) => {
-      const run = await watch(
-        [
-          { attempt: 1, ...dropped },
-          { attempt: 2, ...green },
-        ],
-        { branch: "docs/2.1.0", refs: [`${kind}/docs/2.1.0`] },
-      )
-      expect([run.code, run.starts]).toEqual([0, 1])
-      expect(run.calls).toContain(`git/matching-refs/${kind}/docs%2F2.1.0`)
-      expect(run.calls).toContain(`commits/${kind}%2Fdocs%2F2.1.0`)
-    },
-  )
+  test("reads a branch with a slash in its name", async () => {
+    const run = await watch(
+      [
+        { attempt: 1, ...dropped },
+        { attempt: 2, ...green },
+      ],
+      { branch: "docs/2.1.0" },
+    )
+    expect([run.code, run.starts]).toEqual([0, 1])
+    expect(run.calls).toContain("git/matching-refs/tags/docs%2F2.1.0")
+    expect(run.calls).toContain("commits/heads%2Fdocs%2F2.1.0")
+  })
 
   test("waits a minute between reads, and never starts one attempt twice", async () => {
     const run = await watch([
@@ -212,14 +210,9 @@ describe("a run that must not start again", () => {
       "stopped: the run ended as failure with no cancelled job",
     ],
     [
-      "a run from a fork, whose branch is not the one here",
-      { ...dropped, from: "someone/app" },
-      "stopped: the run comes from someone/app",
-    ],
-    [
-      "a run from a fork that is gone",
-      { ...dropped, from: null },
-      "stopped: the run comes from a fork that is gone",
+      "a run that another run started",
+      { ...dropped, event: "workflow_run" },
+      "stopped: the run was started by workflow_run, not by a push",
     ],
   ])("%s ends 1 and says why", async (_, attempt, line) => {
     const run = await watch([{ attempt: 1, ...attempt }])
@@ -227,11 +220,18 @@ describe("a run that must not start again", () => {
   })
 
   test.each([
-    ["both a branch and a tag", ["heads/v1", "tags/v1"]],
-    ["no longer there", []],
-  ])("a name that is %s ends 1", async (why, refs) => {
-    const run = await watch([{ attempt: 1, ...dropped }], { branch: "v1", refs })
-    expect([run.code, run.starts, run.out]).toEqual([1, 0, `stopped: v1 is ${why}`])
+    ["from a tag", ["tags/v1.2.3"]],
+    ["whose name is both a branch and a tag", ["heads/v1.2.3", "tags/v1.2.3"]],
+  ])("a run %s ends 1", async (_, refs) => {
+    const run = await watch([{ attempt: 1, ...dropped }], { branch: "v1.2.3", refs })
+    expect([run.code, run.starts]).toEqual([1, 0])
+    expect(run.out).toBe("stopped: v1.2.3 is a tag, and a newer version may be out")
+  })
+
+  test("a run whose branch is gone ends 2", async () => {
+    const run = await watch([{ attempt: 1, ...dropped }], { refs: [] })
+    expect([run.code, run.starts]).toEqual([2, 0])
+    expect(run.out).toContain("HTTP 422")
   })
 
   test("a cancelled job with no note ends 2", async () => {
@@ -244,7 +244,6 @@ describe("a run that must not start again", () => {
     "actions/runs/5",
     "actions/runs/5/jobs",
     "check-runs/0",
-    "git/matching-refs/heads",
     "git/matching-refs/tags",
     "commits/heads%2Fmain",
   ])("a read of %s that fails ends 2", async (broken) => {
@@ -259,8 +258,26 @@ describe("a run that must not start again", () => {
   })
 })
 
+const script = join(import.meta.dir, "../../../../packages/scripts/src/publish-retry.ts")
+
+test.each([
+  [0, "success", "green on attempt 1"],
+  [1, "cancelled", "stopped: the run ended as cancelled with no cancelled job"],
+])("the program itself exits %d on a run that ended as %s", (code, conclusion, line) => {
+  const dir = mkdtempSync(join(tmpdir(), "publish-retry-"))
+  const run = { conclusion, event: "push", run_attempt: 1, status: "completed" }
+  writeFileSync(
+    join(dir, "gh"),
+    `#!/bin/sh\ncase "$*" in *jobs*) echo '[{"jobs":[]}]' ;; *) echo '${JSON.stringify(run)}' ;; esac\n`,
+  )
+  chmodSync(join(dir, "gh"), 0o755)
+  const { exitCode, stdout } = Bun.spawnSync([process.execPath, script, REPO, "5"], {
+    env: { HOME: dir, PATH: dir },
+  })
+  expect([exitCode, stdout.toString()]).toEqual([code, `${line}\n`])
+})
+
 test("a repo or a run id that is none gets the usage line", () => {
-  const script = join(import.meta.dir, "../../../../packages/scripts/src/publish-retry.ts")
   for (const words of [
     ["acme", "5"],
     ["acme/app", "main"],
