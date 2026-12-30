@@ -148,7 +148,7 @@ function healthyBeat(job: string, result: string): boolean {
 // What jobs.json says a job calls, beside its pause mark.
 export type JobCalls = { callsModel: boolean; model: string | null }
 
-// Pure: a job's row from its heartbeat file's text (null when the file is missing) and whether its pid is still running (null when that could not be read). Down when the file is missing, does not read or names another job, the loop has exited, the pid is gone or the last beat is older than STALE_CYCLES cycles; Restarting while the loop has exited or the pid is gone and the stop mark names that pid within RESTARTING_MS; Waiting when the last result starts `waiting: ` (a job with nothing to read yet, the reason after it); Failing when it is not `ok` and not one of its job's steady healthy beats; a healthy steady beat, and `ok`, reads Running.
+// Pure: a job's row from its heartbeat file's text (null when the file is missing) and whether its pid is still running (null when that could not be read). Down when the file is missing, does not read or names another job, the loop has exited, the pid is gone or the last beat is older than STALE_CYCLES cycles; Restarting while the loop has exited or the pid is gone and the stop mark names that pid within RESTARTING_MS; Waiting when the last result starts `waiting: ` (a job with nothing to read yet, or whose other machine gives no answer, the reason after it); Failing when it is not `ok` and not one of its job's steady healthy beats; a healthy steady beat, and `ok`, reads Running.
 export function opsRowOf(
   job: string,
   text: string | null,
