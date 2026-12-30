@@ -1,10 +1,12 @@
 import { describe, expect, test } from "bun:test"
 import {
+  appendFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   realpathSync,
+  rmSync,
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
@@ -2949,6 +2951,45 @@ describe("the record of carried moves outlives a restart and a damaged line (PG-
     expect(seen).toEqual([[item("/a", 5)], [item("/b", 9)]])
     expect(readdirSync(dirname(file))).toEqual([])
   })
+
+  // each row: whether the folder is in use at each of the three runs after the dead one
+  test.each([
+    ["free at once", [false, false, false]],
+    ["in use for one more run", [true, false, false]],
+    ["in use for two more runs", [true, true, false]],
+  ])(
+    "a folder both lists hold, as a run that dies after it carried it leaves them, moves once with one line: %s",
+    async (_, inUse) => {
+      const pad = join(
+        realpathSync(mkdtempSync(join(tmpdir(), "both-"))),
+        "scratchpad",
+        "k3m9px-worker",
+      )
+      mkdirSync(pad, { recursive: true })
+      const now = Date.now()
+      const file = record(JSON.stringify(item(pad, now)))
+      writeFileSync(`${file}.taking`, `${JSON.stringify(item(pad))}\n`)
+      const moved: string[] = []
+      const said: string[] = []
+      for (const used of inUse) {
+        const deps = {
+          carry: async (it: Carried) => appendFileSync(file, `${JSON.stringify(it)}\n`),
+          ended: async () => true,
+          heldBy: () => (used ? "held by pid 4194305 (claude)" : null),
+          rmOwn: async (path: string) => {
+            moved.push(path)
+            rmSync(path, { recursive: true })
+            return { ok: true, out: "" }
+          },
+        } as unknown as CleanupDeps
+        const lines = await takeCarried(file, (items) => drainCarried(items, deps))
+        said.push(...lines.map((line) => line.text))
+      }
+      expect(moved).toEqual([pad])
+      expect(said).toEqual([`Cleanup an earlier end carried: removed ${pad}`])
+      expect(readdirSync(dirname(file))).toEqual([])
+    },
+  )
 
   test("a drain that cannot start leaves the list whole for the next run", async () => {
     const file = record(JSON.stringify(item("/a", 5)))
