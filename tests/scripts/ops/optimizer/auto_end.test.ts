@@ -3267,6 +3267,67 @@ test("the job keeps a carried folder while the process list breaks off, and tell
   ])
 }, 60_000)
 
+// PG-4744: off Linux the process list alone names who uses a temp folder
+test("off Linux an ended session's leftover stays while the process list breaks off or names a process in it, and moves once none does (PG-4744)", async () => {
+  const module = join(import.meta.dir, "../../../../scripts/ops/optimizer/auto_end.ts")
+  const beat = async (cwd: string, end: string, pad = false) => {
+    const home = realpathSync(mkdtempSync(join(tmpdir(), "carried-mac-")))
+    const data = join(home, ".playground")
+    const who = `t${crypto.randomUUID().slice(0, 5)}-worker`
+    const temp = pad ? join(data, "scratchpad", who) : mkdtempSync(`/tmp/playground-${who}.`)
+    const bin = join(home, "bin")
+    for (const dir of [temp, join(data, "ops", "tick"), join(home, ".claude", "sessions"), bin])
+      mkdirSync(dir, { recursive: true })
+    writeFileSync(
+      join(bin, "lsof"),
+      `#!/bin/sh\nprintf 'p1\\nfcwd\\nn%s\\n' '${cwd || temp}'\n${end}\n`,
+      { mode: 0o755 },
+    )
+    writeFileSync(
+      join(data, "roster.json"),
+      JSON.stringify({ agents: [{ name: who, status: "ended" }] }),
+    )
+    writeFileSync(
+      join(data, "ops", "tick", "auto-end-carried.jsonl"),
+      `${JSON.stringify({ path: temp, reason: `${who} ended`, who, worktree: false })}\n`,
+    )
+    const script = `
+      Object.defineProperty(process, "platform", { value: "darwin" })
+      const { liveDeps } = await import(${JSON.stringify(module)})
+      console.log(JSON.stringify(await liveDeps("").carried()))`
+    const child = Bun.spawn([process.execPath, "-e", script], {
+      env: scratchEnv(home, { PATH: `${bin}:${process.env.PATH}` }),
+      stderr: "pipe",
+      stdout: "pipe",
+    })
+    const [out, err] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+    ])
+    const stays = existsSync(temp)
+    rmSync(temp, { force: true, recursive: true })
+    expect({ code: await child.exited, err }).toMatchObject({ code: 0 })
+    const [line] = JSON.parse(out.trim().split("\n").at(-1)!)
+    return { stays, text: line.text.replaceAll(temp, "<temp>") }
+  }
+  const [signal, failed, scratch, used, free] = await Promise.all([
+    beat("", "kill -9 $$"),
+    beat("", "echo 'lsof: no more files' >&2; exit 1"),
+    beat("", "kill -9 $$", true),
+    beat("", "exit 0"),
+    beat("/", "exit 0"),
+  ])
+  const kept = "Cleanup an earlier end carried: kept <temp>: "
+  const unread = { stays: true, text: `${kept}the processes' folders cannot be listed` }
+  expect([signal, failed]).toEqual([unread, unread])
+  expect(scratch).toEqual({ ...unread, text: `${unread.text}, so <temp> stays` })
+  expect(used).toEqual({ stays: true, text: expect.stringContaining(`${kept}held by pid 1 (`) })
+  expect(free).toEqual({
+    stays: false,
+    text: expect.stringContaining("Cleanup an earlier end carried: removed <temp> ("),
+  })
+}, 60_000)
+
 test("endedRow reads a row that is ended or done, and no other status, name or text (PG-4728)", () => {
   const roster = (status: string) => JSON.stringify({ agents: [null, { name: "a", status }] })
   expect(["done", "ended"].map((status) => endedRow(roster(status), "a"))).toEqual([true, true])

@@ -907,10 +907,13 @@ export async function cleanupDeps(): Promise<CleanupDeps | null> {
       const held =
         process.platform === "linux"
           ? procHoldersOf(path)
-          : (rm.procs() ?? [])
-              .filter((p) => p.cwd === path || p.cwd.startsWith(`${path}/`))
+          : rm
+              .procs()
+              ?.filter((p) => p.cwd === path || p.cwd.startsWith(`${path}/`))
               .map((p) => ({ command: basename(p.command.split(" ")[0] ?? ""), pid: p.pid }))
-      return held.length
+      // rm's own check reads the list for a scratch folder alone, and its refusal gives the line there
+      if (!held && !inScratch(path)) return "the processes' folders cannot be listed"
+      return held?.length
         ? `held by ${held.map((p) => `pid ${p.pid} (${p.command})`).join(", ")}, which still runs in it`
         : scratchUse(path, rm.data, rm.procs)
     },
@@ -935,6 +938,8 @@ export async function cleanupDeps(): Promise<CleanupDeps | null> {
     room: (who) => movesLeft(join(rm.data, "trash"), who) > 0,
   }
 }
+
+const inScratch = (path: string) => SCRATCH_DIRS.some((dir) => dir === basename(dirname(path)))
 
 // The process playground rm's own check finds using a path in scratch/ or scratchpad/ (scratchHolder), or null, as for any other path and for a process list that cannot be read, which rm's own refusal names.
 export const scratchUse = (
@@ -1157,8 +1162,7 @@ async function cleanLeftover(
   const used = deps.heldBy?.(path)
   const ended = again && deps.ended ? await deps.ended(who) : true
   if (ended === false) return null
-  if (used && !SCRATCH_DIRS.some((dir) => dir === basename(dirname(path))))
-    return `kept ${path}: ${used}`
+  if (used && !inScratch(path)) return `kept ${path}: ${used}`
   const held = used ?? (ended ? null : UNREAD)
   if (held) return carryOn(item, held, deps, now)
   if (!(await roomFor(item, deps))) return carriedLine(item)
