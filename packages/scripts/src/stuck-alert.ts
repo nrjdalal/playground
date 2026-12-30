@@ -231,9 +231,12 @@ export const pendingCalls = (
     .map((call) => call.input)
     .reverse()
 
-// Pure: the commands of a session's permission alerts with no result in its transcript since, since a call can reach the transcript after its prompt is up. `log` is the alert file's text; a line counts only when it reads and its command hashes to the key it names, so none is taken on trust.
+// Pure: the commands of a session's permission alerts with no result in its transcript since, since a call can reach the transcript after its prompt is up. An alert older than every line of the transcript's tail is out, since its result may sit before the tail. `log` is the alert file's text; a line counts only when it reads and its command hashes to the key it names, so none is taken on trust.
 export function alertedCalls(log: string, name: string, transcript: string): { command: string }[] {
   const ended = callsOf(transcript).filter((call) => call.ended !== undefined)
+  const times = [...transcript.matchAll(/"timestamp":"([^"]+)"/g)].map(([, time]) =>
+    Date.parse(time!),
+  )
   const head = `${name} is stuck on a permission prompt (Bash):\n`
   return log.split("\n").flatMap((line) => {
     try {
@@ -246,7 +249,8 @@ export function alertedCalls(log: string, name: string, transcript: string): { c
       const over = ended.some(
         (call) => callKey(call.input) === key && !(Date.parse(String(call.ended)) < Date.parse(at)),
       )
-      return over ? [] : [{ command }]
+      const old = times.length > 0 && times.every((time) => Date.parse(at) < time)
+      return over || old ? [] : [{ command }]
     } catch {
       return []
     }

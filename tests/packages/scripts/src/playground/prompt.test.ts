@@ -128,9 +128,13 @@ const alerted = (
     }),
     to: "m4n7pq-builder",
   })
-// A call that ran, with its result's time.
+// A line the session wrote, with its time.
+const said = (timestamp: string) =>
+  JSON.stringify({ message: { content: [] }, timestamp, type: "assistant" })
+// A call that ran, with its result's time, after an older line.
 const ran = (command: string, timestamp: string) =>
   [
+    said("2026-12-24T16:00:00Z"),
     waiting(command).replace('"t0"', '"r0"'),
     JSON.stringify({
       message: { content: [{ tool_use_id: "r0", type: "tool_result" }] },
@@ -244,6 +248,11 @@ describe("a call its transcript does not hold yet (#4587)", () => {
     const ended = [ran(b, "2026-12-24T16:26:43Z"), waiting(a)].join("\n")
     expect(refusalOf(NAME, shown, ended, its, log)).toBe("")
     expect(promptKey(shown, ended, NAME, log)).toBe(its)
+    // an alert older than every line read may have ended before them; one line as old keeps it
+    const newer = [said("2026-12-25T09:00:00Z"), waiting(a)].join("\n")
+    expect(refusalOf(NAME, shown, newer, its, log)).toBe("")
+    const older = [newer, said("2026-12-24T16:00:00Z")].join("\n")
+    expect(refusalOf(NAME, shown, older, its, log)).toContain("may be another waiting call's")
     // another session's alert owns no prompt here
     const theirs = alerted({ command: b }, { name: "x7c2vb-worker" })
     expect(refusalOf(NAME, shown, waiting(a), its, theirs)).toBe("")
