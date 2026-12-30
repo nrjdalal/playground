@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -34,6 +35,7 @@ import {
   type DatabaseReading,
   dockerRefusal,
   dropBox,
+  endBox,
   groupLimit,
   gateDrift,
   hostPorts,
@@ -1537,7 +1539,6 @@ describe("from the host's own docker and the desk's .env", () => {
   })
 })
 
-// An older checkout's gate once ran a box with no live.container seed, which reused the live dashboard's database (#2826).
 // A stopped run once left its proxy on the box's port, and the next run took it for its own and met the live one (#4731).
 describe("a stopped run", () => {
   const SHA = "647bbfe931cab96aa71eca1bb15b01a26ae3cf69"
@@ -1548,16 +1549,20 @@ describe("a stopped run", () => {
     return ok()
   }
 
-  // Stops a stand-in run as an agent session does: SIGTERM, then SIGKILL for its whole group half a second on, while the clean's docker call takes a second
-  const stopped = async (...args: string[]) => {
+  // Starts a stand-in run and, unless it ends by itself, stops it as an agent session does: signal, then SIGKILL for its whole group half a second on, while the clean's docker call takes a second
+  const stopped = async (
+    keep: "drop" | "keep",
+    how: "blocks" | "ends" | "fails" | "install",
+    signal: NodeJS.Signals = "SIGTERM",
+  ) => {
     const box = makeBox(SHA, parent)
-    const home = join(box, "h")
-    const bin = join(box, "bin")
+    const bin = `${box}-bin`
     mkdirSync(bin)
     writeFileSync(join(bin, "docker"), `#!/bin/sh\nsleep 1\necho "$*" >> '${box}.docker'\n`)
-    chmodSync(join(bin, "docker"), 0o755)
+    writeFileSync(join(bin, "agent-browser"), `#!/bin/sh\necho "$*" >> '${box}.browser'\n`)
+    for (const name of ["agent-browser", "docker"]) chmodSync(join(bin, name), 0o755)
     const child = Bun.spawn(
-      [process.execPath, join(import.meta.dir, "stop-child.ts"), box, ...args],
+      [process.execPath, join(import.meta.dir, "stop-child.ts"), box, keep, how],
       {
         detached: true,
         env: scratchEnv(join(parent, "home"), { PATH: `${bin}:${process.env.PATH}` }),
@@ -1566,14 +1571,16 @@ describe("a stopped run", () => {
       },
     )
     const { value } = await child.stdout.getReader().read()
-    child.kill("SIGTERM")
-    await Bun.sleep(args.length > 1 ? 2_000 : 500)
+    if (how === "blocks" || how === "install") child.kill(signal)
+    await Bun.sleep(500)
     try {
       process.kill(-child.pid, "SIGKILL")
     } catch {}
     const code = await child.exited
-    const asked = () => existsSync(`${box}.docker`) && readFileSync(`${box}.docker`, "utf8")
-    return { asked, box, code, group: Number(new TextDecoder().decode(value)), home }
+    // each clean asks docker twice
+    const asked = () =>
+      existsSync(`${box}.docker`) ? readFileSync(`${box}.docker`, "utf8").split("\n").length - 1 : 0
+    return { asked, box, code, group: Number(new TextDecoder().decode(value)) }
   }
   const runs = (group: number) => {
     try {
@@ -1582,26 +1589,88 @@ describe("a stopped run", () => {
       return false
     }
   }
+  const lock = join(parent, "home", ".playground", GATE_LOCK)
 
   test("ends with its install's group gone, and its box is cleaned though its whole group is killed", async () => {
-    const { box, code, group } = await stopped("drop")
+    const { box, code, group } = await stopped("drop", "install")
     expect(code).toBe(143)
     expect(await until(() => !runs(group))).toBe(true)
     expect(await until(() => !existsSync(box))).toBe(true)
-    expect(existsSync(join(parent, "home", ".playground", GATE_LOCK))).toBe(false)
+    expect(await until(() => !existsSync(`${box}-clean.log`))).toBe(true)
+    expect(await until(() => !existsSync(lock))).toBe(true)
+    const { session } = new Browser(join(box, "shots"))
+    expect(session).toBe(basename(box))
+    expect(readFileSync(`${box}.browser`, "utf8")).toBe(`--session ${session} close\n`)
+  })
+
+  test.each([
+    ["SIGTERM", 143],
+    ["SIGKILL", 137],
+  ] as const)("is cleaned when %s came while it blocked in a call", async (signal, code) => {
+    const run = await stopped("drop", "blocks", signal)
+    expect(run.code).toBe(code)
+    expect(await until(() => !existsSync(run.box))).toBe(true)
+    expect(await until(() => !existsSync(`${run.box}-clean.log`))).toBe(true)
+  })
+
+  test("is cleaned when its box could not be made ready", async () => {
+    const { box, code } = await stopped("drop", "fails")
+    expect(code).toBe(1)
+    expect(await until(() => !existsSync(box))).toBe(true)
   })
 
   test("under --keep has its processes stopped and its files kept", async () => {
-    const { asked, box } = await stopped("keep")
-    expect(await until(() => String(asked()).split("\n").length > 2)).toBe(true)
-    await until(() => !existsSync(join(parent, "home", ".playground", GATE_LOCK)))
-    expect(existsSync(join(box, MARKER))).toBe(true)
+    const { asked, box } = await stopped("keep", "blocks")
+    expect(await until(() => asked() === 2)).toBe(true)
+    expect(await until(() => !existsSync(`${box}-clean.log`))).toBe(true)
+    expect(readdirSync(box)).toEqual([MARKER])
   })
 
-  test("is cleaned when the stop came in while the box was being made, which blocks", async () => {
-    const { box, code } = await stopped("drop", "blocks")
-    expect(code).toBe(143)
-    expect(await until(() => !existsSync(box))).toBe(true)
+  test.each(["drop", "keep"] as const)(
+    "that ended by itself under %s gets no second clean",
+    async (keep) => {
+      const { asked, box, code } = await stopped(keep, "ends")
+      expect(code).toBe(0)
+      await Bun.sleep(2_500)
+      expect(asked()).toBe(2)
+      expect(existsSync(box)).toBe(keep === "keep")
+      expect(existsSync(`${box}-clean.log`)).toBe(false)
+    },
+  )
+
+  test("a clean that cannot remove the box keeps its log", () => {
+    const box = makeBox(SHA, parent)
+    rmSync(join(box, MARKER))
+    writeFileSync(`${box}-clean.log`, "")
+    const said = spyOn(console, "error").mockImplementation(() => {})
+    try {
+      endBox(box, false)
+    } finally {
+      said.mockRestore()
+    }
+    expect(existsSync(box)).toBe(true)
+    expect(existsSync(`${box}-clean.log`)).toBe(true)
+  })
+
+  test("a clean stops the supervisor its pid file names only while that runs from the box", async () => {
+    const box = makeBox(SHA, parent)
+    const home = join(box, "h")
+    const ops = join(home, ".playground", "ops")
+    mkdirSync(ops, { recursive: true })
+    writeFileSync(join(home, "run.sh"), "sleep 20 & wait\n")
+    const other = Bun.spawn(["sleep", "20"])
+    const own = Bun.spawn(["sh", join(home, "run.sh")])
+    try {
+      writeFileSync(join(ops, "ops-dashboard.pid"), `${other.pid}\n`)
+      stopBox(box, home, "true", "true")
+      writeFileSync(join(ops, "ops-dashboard.pid"), `${own.pid}\n`)
+      stopBox(box, home, "true", "true")
+      expect(await own.exited).toBe(143)
+      expect(other.exitCode ?? other.signalCode).toBeNull()
+    } finally {
+      other.kill("SIGKILL")
+      own.kill("SIGKILL")
+    }
   })
 
   test("a run that finds the box's port held says so and makes no box, and one that finds it free makes its own", async () => {
@@ -1614,28 +1683,17 @@ describe("a stopped run", () => {
       return made.at(-1)!
     }
     try {
-      expect(await startBox(make, async () => ({ home: "h" }), false, port)).toBeNull()
+      expect(await startBox(make, () => ({ home: "h" }), false, port)).toBeNull()
       expect(made).toEqual([])
       expect(String(said.mock.calls[0]?.[0])).toContain(`port ${port}, the box's own, is held`)
       expect(String(said.mock.calls[0]?.[0])).toContain("--clean <box>")
       held.stop(true)
-      const got = await startBox(make, async () => ({ home: "h" }), false, port)
+      const got = await startBox(make, () => ({ home: "h" }), false, port)
       expect(got).toEqual({ box: made[0]!, home: "h" })
     } finally {
       held.stop(true)
       said.mockRestore()
     }
-  })
-
-  test("a box that could not be made ready is removed, and its error goes on", async () => {
-    let box = ""
-    const make = () => (box = makeBox(SHA, parent))
-    const fails = async () => {
-      throw new Error("could not clone")
-    }
-    await expect(startBox(make, fails, false, 1)).rejects.toThrow("could not clone")
-    expect(box).not.toBe("")
-    expect(existsSync(box)).toBe(false)
   })
 
   test("a clean of a box that recorded no proxy leaves the port's holder alone", () => {
@@ -1651,6 +1709,7 @@ describe("a stopped run", () => {
   })
 })
 
+// An older checkout's gate once ran a box with no live.container seed, which reused the live dashboard's database (#2826).
 describe("the box's own docker, in the gate", () => {
   test("step 2 fails on any call the box's docker refused, naming each, and passes a log with none", () => {
     const calls =

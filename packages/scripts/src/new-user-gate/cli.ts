@@ -8,6 +8,7 @@ import {
   openSync,
   readdirSync,
   readFileSync,
+  rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs"
@@ -695,10 +696,12 @@ export const databaseCheck = async (
 export const clickInViewScript = (text: string): string =>
   `(() => { for (const el of document.querySelectorAll("a, button")) { if (!el.textContent.includes(${JSON.stringify(text)})) continue; el.scrollIntoView({ behavior: "instant", block: "center" }); const box = el.getBoundingClientRect(); if (!el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))) continue; el.click(); return true } return false })()`
 
-// One agent-browser session for the run, its screenshots in the box.
+// One agent-browser session for the box, named by its folder so stopBox closes it once the run has gone, its screenshots in the box.
 export class Browser {
-  readonly session = `pg-gate-${process.pid}`
-  constructor(readonly shots: string) {}
+  constructor(
+    readonly shots: string,
+    readonly session = basename(dirname(shots)),
+  ) {}
   // One command, tried again up to twice when the daemon took it but sent no reply (os error 35 while the browser starts), and an open as networkChangedWait allows.
   cmd(...args: string[]) {
     for (let tries = 0; ; tries++) {
@@ -950,15 +953,20 @@ const postVerdict = (n: string, line: string, dir: string): boolean => {
   return posted.code === 0
 }
 
-// The pid the box's own heartbeat records for job, once its command line runs a script inside the box, else null: the one process steps 5 and 6 stop.
-export const boxJobPid = (home: string, job: string): number | null => {
-  const beat = join(home, ".playground", "ops", `${job}.json`)
+// value as a pid whose command line runs a script inside the box, else null, since a pid the box recorded can be another process's by now.
+const ownPid = (home: string, value: unknown): number | null => {
   // the box's folder name is its own, however the path before it is spelled (/tmp or /private/tmp)
   const inside = `/${basename(dirname(home))}/${basename(home)}/`
+  const pid = Number(value)
+  if (!Number.isInteger(pid) || pid < 2) return null
+  return run(["ps", "-o", "command=", "-p", String(pid)]).out.includes(inside) ? pid : null
+}
+
+// The pid the box's own heartbeat records for job, else null: the one process steps 5 and 6 stop.
+export const boxJobPid = (home: string, job: string): number | null => {
+  const beat = join(home, ".playground", "ops", `${job}.json`)
   try {
-    const pid = Number(JSON.parse(readFileSync(beat, "utf8")).pid)
-    if (!Number.isInteger(pid) || pid < 2) return null
-    return run(["ps", "-o", "command=", "-p", String(pid)]).out.includes(inside) ? pid : null
+    return ownPid(home, JSON.parse(readFileSync(beat, "utf8")).pid)
   } catch {
     return null
   }
@@ -1024,17 +1032,18 @@ export const pushHeads = (source: string, branches: string[]) => {
   }
 }
 
-// Stops what the box started, each by its own handle: herdr's servers (whose panes run the ops jobs) through ops-herdr's own stop, the supervisor by the pid its job wrote, the dashboard's stack by the process groups procs.sh recorded, the box's proxy through portless on its own port, since a bare stop probes 443, 80 and 1355 and stops the machine's proxy there, and the gate's containers by the names its label lists.
+// Stops what the box started, each by its own handle: its browser by the session's name, herdr's servers (whose panes run the ops jobs) through ops-herdr's own stop, the supervisor by the pid its job wrote, the dashboard's stack by the process groups procs.sh recorded, the box's proxy through portless on its own port, since a bare stop probes 443, 80 and 1355 and stops the machine's proxy there, and the gate's containers by the names its label lists.
 // A --keep run stops them too and keeps the box's files, so the port is free once its lock is let go.
 export const stopBox = (box: string, home: string, portless = PORTLESS, docker = "docker") => {
   const env = boxEnv(home)
+  new Browser(join(box, "shots")).close()
   const desk = join(home, "playground", ".claude", "worktrees", "desk")
   const checkout = existsSync(desk) ? desk : join(home, "playground")
   const herdrCli = join(checkout, "packages", "scripts", "src", "ops-herdr", "cli.ts")
   if (existsSync(herdrCli)) run(["bun", "--no-env-file", herdrCli, "stop-all"], { env })
   const supervisor = join(home, ".playground", "ops", "ops-dashboard.pid")
-  const pid = existsSync(supervisor) ? Number(readFileSync(supervisor, "utf8").trim()) : 0
-  if (pid > 1) {
+  const pid = existsSync(supervisor) ? ownPid(home, readFileSync(supervisor, "utf8")) : null
+  if (pid !== null) {
     try {
       process.kill(pid, "SIGTERM")
     } catch {}
@@ -1069,24 +1078,35 @@ export const clean = (box: string, home: string, portless = PORTLESS, docker = "
   dropBox(box)
 }
 
-// Cleans a stopped run's box in a process of its own, since a stop from an agent session kills the run's whole tree a second or two after its SIGTERM; it takes the gate lock once the run has gone.
-export const cleanApart = (box: string, keep: boolean) => {
-  const log = openSync(`${box}-clean.log`, "a")
-  const argv = [process.execPath, import.meta.path, "--clean", box, keep ? "--keep" : ""]
-  Bun.spawn(argv, { cwd: REPO, detached: true, stdio: ["ignore", log, log] }).unref()
-  console.error(`gate: stopped; its box is cleaned apart, its log ${box}-clean.log`)
+// Ends a box: what it started stopped and, without keep, its files removed; its clean log stays only while the box could not be cleaned.
+export const endBox = (box: string, keep: boolean) => {
+  const end = keep ? stopBox : clean
+  end(box, join(box, "h"))
+  if (keep || !existsSync(box)) rmSync(`${box}-clean.log`, { force: true })
 }
 
-// Makes a box and gets it ready, cleaned apart by a stop from then on and at once when ready throws; null, with no box, while port is held, since portless then starts nothing, exits 0 and leaves the box to find the live proxy.
+// Has the box cleaned once this run ends, unless endBox did it: a shell waits on a pipe that this run alone holds open, which closes with the run however it ends, blocked in a call or killed included. The shell's parent exits at once, since a stop from an agent session kills the run's whole tree.
+const cleanAfter = async (box: string, keep: boolean) => {
+  const [log, pipe] = [`${box}-clean.log`, join(box, "pipe")]
+  run(["mkfifo", pipe])
+  openSync(pipe, "r+")
+  const [end, out] = [openSync(pipe, "r"), openSync(log, "a")]
+  rmSync(pipe)
+  const wait = '{ cat <&3; [ ! -e "$0" ] || exec "$@"; } &'
+  const command = [process.execPath, import.meta.path, "--clean", box, ...(keep ? ["--keep"] : [])]
+  const stdio: [null, number, number, number] = [null, out, out, end]
+  await Bun.spawn(["sh", "-c", wait, log, ...command], { detached: true, stdio }).exited
+}
+
+// Makes a box, its clean after the run set up first, and gets it ready; null, with no box, while port is held, since on a port another portless proxy holds portless starts nothing, exits 0 and leaves the box to find the live proxy.
 export const startBox = async <T>(
   make: () => string,
-  ready: (box: string) => Promise<T>,
+  ready: (box: string) => T,
   keep: boolean,
   port = Number(PROXY_PORT),
 ): Promise<({ box: string } & T) | null> => {
-  const held = await Bun.connect({ hostname: "127.0.0.1", port, socket: { data() {} } }).catch(
-    () => null,
-  )
+  const socket = { data() {} }
+  const held = await Bun.connect({ hostname: "127.0.0.1", port, socket }).catch(() => null)
   if (held) {
     held.end()
     console.error(
@@ -1095,24 +1115,15 @@ export const startBox = async <T>(
     return null
   }
   const box = make()
-  onStop(async () => cleanApart(box, keep))
-  try {
-    const got = await ready(box)
-    // ready blocks, so a stop that came in while it ran ends the run here; a wait of 0 returns before Bun reads the signal (measured on 1.5.0, after a connect)
-    await Bun.sleep(5)
-    return { box, ...got }
-  } catch (error) {
-    clean(box, join(box, "h"))
-    throw error
-  }
+  await cleanAfter(box, keep)
+  return { box, ...ready(box) }
 }
 
 const main = async (args: string[]) => {
   if (args[0] === "--clean" && args[1]) {
     const box = resolve(args[1])
-    const end = args.includes("--keep") ? stopBox : clean
     return withGateLock(dataDir(), async () => {
-      end(box, join(box, "h"))
+      endBox(box, args.includes("--keep"))
       return 0
     })
   }
@@ -1121,7 +1132,7 @@ const main = async (args: string[]) => {
   const who = args.includes("--slot") ? (args[args.indexOf("--slot") + 1] ?? "") : null
   if (!sha || (pr !== null && !/^\d+$/.test(pr)) || (who !== null && !/^\w[\w-]*$/.test(who))) {
     console.error(
-      "usage: bun run gate:new-user <tag|sha> [--box <parent dir>] [--keep] [--pr <n>] [--slot <name>] | --clean <box>",
+      "usage: bun run gate:new-user <tag|sha> [--box <parent dir>] [--keep] [--pr <n>] [--slot <name>] | --clean <box> [--keep]",
     )
     return 2
   }
@@ -1182,14 +1193,14 @@ const runBox = async (full: string, parent: string, pr: string | null, keep: boo
   const steps: Step[] = []
   const started = await startBox(
     () => makeBox(full, parent),
-    async (box) => prep(box, full),
+    (box) => prep(box, full),
     keep,
   )
   if (!started) return 2
   const { box, home, path } = started
   const stray = strayStandIns(box, home, Object.keys(stubs(box, "")))
   if (stray.length) {
-    clean(box, home)
+    endBox(box, false)
     console.error(
       `gate: the box's zsh reaches past a stand-in, so a job could call the real one:\n${stray.join("\n")}`,
     )
@@ -1422,10 +1433,9 @@ const runBox = async (full: string, parent: string, pr: string | null, keep: boo
       change: followsChange,
     })
   } finally {
-    browser.close()
     console.log(report(steps))
     if (keep) {
-      stopBox(box, home)
+      endBox(box, true)
       console.log(
         `gate: kept ${box}, its processes stopped; bun run gate:new-user --clean ${box} removes it`,
       )
@@ -1445,7 +1455,7 @@ const runBox = async (full: string, parent: string, pr: string | null, keep: boo
         join(home, ".playground", "ops", "ops-usage.json"),
       ])
         if (existsSync(file)) run(["cp", file, shots])
-      clean(box, home)
+      endBox(box, false)
       console.log(`gate: screenshots and logs in ${shots}`)
     }
     console.log(resultLine(full, steps))
