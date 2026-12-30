@@ -1423,6 +1423,13 @@ sandbox_ready() {
 
 MODE=${1:-}
 [ $# -gt 0 ] && shift
+# A worktree's old copy can lack a fix the main checkout's has, so only the modes that start nothing (close, read) run from a copy that differs. A test's changed copy runs with its data folder inside the test sandbox, which no session's is, whatever marker its environment carries.
+if [[ ! $MODE =~ ^(close|read)?$ ]] && [[ $DATA != "${TEST_SANDBOX_HOME:-none}"/* ]]; then
+  compared=0
+  cmp -s "$0" "$MAIN/scripts/spawn.sh" || compared=$?
+  [ "$compared" -ne 1 ] || { echo "spawn.sh refuses: this copy, $REPO/scripts/spawn.sh, differs from the main checkout's, so it can lack a fix; run $MAIN/scripts/spawn.sh with the same words" >&2; exit 1; }
+  [ "$compared" -eq 0 ] || { echo "spawn.sh refuses: it cannot compare this copy with the main checkout's, since $MAIN/scripts/spawn.sh is missing or cannot be read" >&2; exit 1; }
+fi
 [ -z "$REPORTS_TO" ] || [ "$MODE" = worker ] || usage "--reports-to is for a worker, not ${MODE:-no mode}"
 [ -z "$IN_DIR" ] || [ "$MODE" = worker ] || usage "--in is for a worker, not ${MODE:-no mode}"
 [ -z "$READS_ONLY" ] || [ "$MODE" = worker ] || usage "--reads-only is for a worker, not ${MODE:-no mode}"
