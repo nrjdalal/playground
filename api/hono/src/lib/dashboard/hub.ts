@@ -44,7 +44,7 @@ export type DashboardFrame =
 type Listener = (frame: DashboardFrame) => void
 
 const REFRESH_DEBOUNCE_MS = 300
-// Spaces the hub's own refreshes, each of which reads every herdr server.
+// Spaces the refreshes of one run of the hub, each of which reads every herdr server.
 const REFRESH_GAP_MS = 1000
 const SAFETY_REFRESH_MS = 10_000
 const REFRESH_TIMEOUT_MS = 8_000
@@ -238,7 +238,7 @@ export class DashboardHub {
     })()
   }
 
-  // An earlier refresh replaces a later one already set. A run's first waits for nothing, since a page asks for its chat only after that board.
+  // An earlier refresh replaces a later one already set. A run's first waits for no timer, only for an earlier read still running, since a page asks for its chat only after that board.
   private scheduleRefresh() {
     if (this.listeners.size === 0) return
     const now = Date.now()
