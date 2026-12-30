@@ -1010,10 +1010,14 @@ const isCarried = (item: Partial<Carried> | null): item is Carried =>
   [item?.path, item?.reason, item?.who].every((v) => typeof v === "string") &&
   ["number", "undefined"].includes(typeof item?.since)
 
-// Drains the record of carried moves: the one a run that died left as <file>.taking, else the one written since, removed only once drained, so a restart loses no folder. A folder it holds twice goes once, by the time first seen in use, and each entry that does not read is named to ops. A drain that gives null leaves the record for the next beat.
+// Sends a carried move's line at once, so a run that stops or throws later has lost none that went before; the line is returned too, for the beat's list of what it said.
+type Say = (line: Line) => Promise<void>
+
+// Drains the record of carried moves: the one a run that died left as <file>.taking, else the one written since, removed only once drained, so a restart loses no folder. A folder it holds twice goes once, by the time it was first held, and each entry that does not read is named to ops. A drain that gives null leaves the record for the next beat.
 export async function takeCarried(
   file: string,
   drain: (items: Carried[]) => Promise<Line[] | null>,
+  say: Say = async () => {},
 ): Promise<Line[]> {
   const taking = `${file}.taking`
   if (!existsSync(taking)) {
@@ -1030,6 +1034,7 @@ export async function takeCarried(
     if (!isCarried(item)) {
       const text = `Cleanup an earlier end carried: an entry does not read, so nothing tries it again: ${line.slice(0, 1000)}`
       bad.push({ text, to: "ops" })
+      await say(bad.at(-1)!)
       continue
     }
     const had = items.get(item.path)?.since
@@ -1047,6 +1052,7 @@ export async function drainCarried(
   deps: CleanupDeps,
   exists: (path: string) => boolean = existsSync,
   now = Date.now(),
+  say: Say = async () => {},
 ): Promise<Line[]> {
   const lines: Line[] = []
   for (const item of items.filter((it) => exists(it.path))) {
@@ -1057,8 +1063,9 @@ export async function drainCarried(
     } catch (err) {
       line = `kept ${item.path}: ${err instanceof Error ? err.message : String(err)}`
     }
-    if (line)
-      lines.push({ text: `Cleanup an earlier end carried: ${line}`, to: item.lead ?? "ops" })
+    if (!line) continue
+    lines.push({ text: `Cleanup an earlier end carried: ${line}`, to: item.lead ?? "ops" })
+    await say(lines.at(-1)!)
   }
   return lines
 }
@@ -1170,13 +1177,17 @@ export const reportArgv = (name: string, text: string): string[] => [
   "status=ended",
 ]
 
-export const liveDeps = (projectsDir: string): EndDeps => ({
+export const liveDeps = (projectsDir: string, say?: Say): EndDeps => ({
   capacityLog: join(dataDir(), "ops", "capacity.jsonl"),
   carried: () =>
-    takeCarried(CARRIED, async (items) => {
-      const deps = await cleanupDeps()
-      return deps && drainCarried(items, deps)
-    }),
+    takeCarried(
+      CARRIED,
+      async (items) => {
+        const deps = await cleanupDeps()
+        return deps && drainCarried(items, deps, undefined, undefined, say)
+      },
+      say,
+    ),
   cleanup: cleanupLive(projectsDir),
   close: async (name) => {
     const { code, out } = await runIn(["bash", join(REPO, "scripts", "spawn.sh"), "close", name])

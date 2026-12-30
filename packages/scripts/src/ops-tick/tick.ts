@@ -745,14 +745,14 @@ const sweep = async (ctx: Context) => {
   }
 }
 
-const liveEnds = async (now: Date): Promise<Line[]> => {
+const liveEnds = async (now: Date, say: (line: Line) => Promise<void>): Promise<Line[]> => {
   const input = await liveInput(1, now.getTime() / 1000)
-  return autoEndSweep(input, liveDeps(input.projectsDir ?? ""))
+  return autoEndSweep(input, liveDeps(input.projectsDir ?? "", say))
 }
 
-// Ends each worker, reviewer and tester whose work is done (auto_end.ts), one line for each to its lead, or to an idle checker's live worker, told once until it changes; a session it could not end is told twice for one reason, then once as a fault.
+// Ends each worker, reviewer and tester whose work is done (auto_end.ts), one line for each to its lead, or to an idle checker's live worker, told once until it changes, a carried move's as soon as it is made; a session it could not end is told twice for one reason, then once as a fault.
 export const autoEnd =
-  (ends: (now: Date) => Promise<Line[]> = liveEnds) =>
+  (ends: (now: Date, say: (line: Line) => Promise<void>) => Promise<Line[]> = liveEnds) =>
   async (ctx: Context) => {
     const toldPath = join(ctx.ops, "tick", "auto-end-told.txt")
     const told = new Set(
@@ -762,11 +762,16 @@ export const autoEnd =
           .catch(() => ""),
       ),
     )
-    const said = await ends(ctx.now)
+    await mkdir(join(ctx.ops, "tick"), { recursive: true })
+    const said = await ends(ctx.now, async ({ text, to }) => {
+      if (told.has(text)) return
+      await ctx.send(to, text)
+      told.add(text)
+      await appendFile(toldPath, `${text}\n`)
+    })
     const counts = join(ctx.ops, "tick", "auto-end-not-ended.json")
     for (const line of await faulted(said, counts, ctx.now.getTime() / 1000))
       if (!told.has(line.text)) await ctx.send(line.to, line.text)
-    await mkdir(join(ctx.ops, "tick"), { recursive: true })
     await Bun.write(
       toldPath,
       said.flatMap((line) => (notEnded(line) ? [] : [`${line.text}\n`])).join(""),

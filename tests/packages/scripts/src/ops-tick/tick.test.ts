@@ -47,6 +47,7 @@ import {
   TOKEN_INVALID,
   trashPurge,
 } from "../../../../../packages/scripts/src/ops-tick/tick"
+import type { Line } from "../../../../../scripts/ops/optimizer/auto_end"
 import { procDir, withProc } from "../../../../scripts/fixtures/proc"
 import { storeWith } from "../../../../scripts/hooks/render-set"
 import { OLD, OLD_AS_NAMES, SEEDED_NAMES } from "../../../../session-names"
@@ -156,6 +157,36 @@ describe("auto-end", () => {
     const held = fake(ops, at(13, 35))
     await autoEnd(async () => [refused])(held.ctx)
     expect(held.sent).toEqual([refused])
+  })
+
+  test("a carried move's line goes out as it is made, once, though the run throws after it (PG-4744)", async () => {
+    const ops = scratch()
+    const [moved, kept, ended] = ["removed /pad", "kept /pad-2", "Ended m4tqzr-reviewer"].map(
+      (text) => ({ text, to: "builder" }),
+    ) as [Line, Line, Line]
+    const stopped = fake(ops, at(13, 5))
+    let before: unknown
+    const run = autoEnd(async (_, say) => {
+      await say(moved)
+      await say(kept)
+      before = [...stopped.sent]
+      throw new Error("the run broke off")
+    })
+    await expect(run(stopped.ctx)).rejects.toThrow("the run broke off")
+    expect(before).toEqual([moved, kept])
+    // the next beat has the second move's line again beside a new one, and the one after says nothing new
+    const more = { text: "removed /pad-3", to: "builder" }
+    const beats = []
+    for (const minute of [10, 15]) {
+      const next = fake(ops, at(13, minute))
+      const ends = autoEnd(async (_, say) => {
+        for (const line of [kept, more]) await say(line)
+        return [kept, more, ended]
+      })
+      await ends(next.ctx)
+      beats.push(next.sent)
+    }
+    expect(beats).toEqual([[more, ended], []])
   })
 })
 

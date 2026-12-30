@@ -24,6 +24,7 @@ import {
   containersFor,
   drainCarried,
   type EndDeps,
+  type Line,
   endedRow,
   endMerged,
   endOne,
@@ -2840,6 +2841,18 @@ describe("cleanWorktree: each worktree a closed session used, removed with its c
     expect([carried.length, charged, existsSync(clone)]).toEqual([1, [], true])
   })
 
+  test("each carried move's line is said right after its own move, before the next one starts (PG-4744)", async () => {
+    const { deps, item, pad } = used({ heldBy: () => null })
+    const seen: string[] = []
+    deps.rmOwn = async (path) => (seen.push(`move ${path}`), { ok: true, out: "" })
+    const items = [item, { ...item, path: `${pad}-2` }]
+    const say = async ({ text, to }: Line) => void seen.push(`${to}: ${text}`)
+    const lines = await drainCarried(items, deps, () => true, undefined, say)
+    const texts = lines.map(({ text, to }) => `${to}: ${text}`)
+    expect(texts).toHaveLength(2)
+    expect(seen).toEqual([`move ${pad}`, texts[0]!, `move ${pad}-2`, texts[1]!])
+  })
+
   test("a carried move that throws gives its lead one line, and the next one still goes (PG-4728)", async () => {
     const { deps, item, pad } = used({ heldBy: () => null })
     const other = `${pad}-2`
@@ -3098,7 +3111,10 @@ describe("the record of carried moves outlives a restart and a damaged line (PG-
       text: `Cleanup an earlier end carried: an entry does not read, so nothing tries it again: ${line}`,
       to: "ops",
     }))
-    expect(await takeCarried(record(...bad, whole), drain)).toEqual(lines)
+    const said: Line[] = []
+    const say = async (line: Line) => void said.push(line)
+    expect(await takeCarried(record(...bad, whole), drain, say)).toEqual(lines)
+    expect(said).toEqual(lines)
     expect(seen).toEqual([[item("/a", 5)]])
   })
 })
@@ -3134,7 +3150,7 @@ test("the live beat carries a folder a process names, or any while the live sess
   writeFileSync(record, entries.map((entry) => `${JSON.stringify(entry)}\n`).join(""))
   const module = join(import.meta.dir, "../../../../scripts/ops/optimizer/auto_end.ts")
   const beat = async () => {
-    const script = `const { liveDeps } = await import(${JSON.stringify(module)}); console.log(JSON.stringify(await liveDeps("").carried()))`
+    const script = `const { liveDeps } = await import(${JSON.stringify(module)}); const said = []; const lines = await liveDeps("", async (line) => { said.push(line) }).carried(); console.log(JSON.stringify([lines, said]))`
     const child = Bun.spawn([process.execPath, "-e", script], {
       env: scratchEnv(home, { CLAUDE_CONFIG_DIR: own }),
       stderr: "pipe",
@@ -3145,7 +3161,9 @@ test("the live beat carries a folder a process names, or any while the live sess
       new Response(child.stderr).text(),
     ])
     expect({ code: await child.exited, err }).toMatchObject({ code: 0 })
-    return JSON.parse(out.trim().split("\n").at(-1)!)
+    const [lines, said] = JSON.parse(out.trim().split("\n").at(-1)!)
+    expect(said).toEqual(lines)
+    return lines
   }
   const left = async () =>
     (await Bun.file(record).text())
@@ -3184,6 +3202,59 @@ test("the live beat carries a folder a process names, or any while the live sess
     true,
     true,
     true,
+    false,
+  ])
+}, 60_000)
+
+// PG-4744: a broken process list, on the job's own wiring and a data folder of its own
+test("the job keeps a carried folder while the process list breaks off, and tells ops before the list of moves goes (PG-4744)", async () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "carried-job-")))
+  const data = join(home, ".playground")
+  const ops = join(data, "ops")
+  const who = "k3m9px-worker"
+  const pad = join(data, "scratchpad", who)
+  const bin = join(home, "bin")
+  for (const dir of [pad, join(ops, "tick"), join(home, ".claude", "sessions"), bin])
+    mkdirSync(dir, { recursive: true })
+  // it prints a first row, then ends by a signal
+  writeFileSync(join(bin, "lsof"), "#!/bin/sh\nprintf 'p1\\nfcwd\\nn/\\n'\nkill -9 $$\n", {
+    mode: 0o755,
+  })
+  writeFileSync(
+    join(data, "roster.json"),
+    JSON.stringify({ agents: [{ name: who, status: "ended" }] }),
+  )
+  const record = join(ops, "tick", "auto-end-carried.jsonl")
+  const item = { path: pad, reason: `${who} ended`, who, worktree: false }
+  writeFileSync(record, `${JSON.stringify(item)}\n`)
+  const module = join(import.meta.dir, "../../../../packages/scripts/src/ops-tick/tick.ts")
+  const script = `
+    const { existsSync } = await import("node:fs")
+    const { autoEnd } = await import(${JSON.stringify(module)})
+    const sent = []
+    const send = async (to, text) => sent.push({ listed: existsSync(${JSON.stringify(`${record}.taking`)}), text, to })
+    await autoEnd()({ now: new Date(), ops: ${JSON.stringify(ops)}, send })
+    console.log(JSON.stringify(sent))`
+  const child = Bun.spawn([process.execPath, "-e", script], {
+    env: scratchEnv(home, { PATH: `${bin}:${process.env.PATH}` }),
+    stderr: "pipe",
+    stdout: "pipe",
+  })
+  const [out, err] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+  ])
+  expect({ code: await child.exited, err }).toMatchObject({ code: 0 })
+  expect(JSON.parse(out.trim().split("\n").at(-1)!)).toEqual([
+    {
+      listed: true,
+      text: `Cleanup an earlier end carried: kept ${pad}: the processes' folders cannot be listed, so ${pad} stays`,
+      to: "ops",
+    },
+  ])
+  expect([pad, record, `${record}.taking`].map((path) => existsSync(path))).toEqual([
+    true,
+    false,
     false,
   ])
 }, 60_000)

@@ -145,7 +145,7 @@ In herdr, sessions that work together share a workspace, each in a pane of its o
 A session ends when the one it reports to closes its pane, never the others.
 A finished worker, reviewer or tester also ends by itself: right after its PR merges, and from a check every 5 minutes, while one with work left unsaved stays open and its lead gets a `Not ended` line saying why (the third time for one reason as a fault), unless that work sits in one of Playground's own worktrees whose PR has merged or closed, which the cleanup moves to the trash.
 Each end also moves the session's own leftovers to the trash: its scratch and scratchpad folders, its own settings files and its temp folders, so no session spends time cleaning up after itself.
-A scratch folder that a process still uses, such as a checker that reads its brief there, is tried again every 5 minutes, and its lead gets a line only once it has moved, or when it is still in use after a day.
+A scratch folder that a process still uses, such as a checker that reads its brief there, is tried again every 5 minutes, and its lead gets a line once it has moved, or when it is still in use after a day.
 A report a worker leaves in its own scratchpad goes with it, so its manager moves each finished report into its own scratchpad before the close.
 A worker whose last PR closed unmerged stays open too, and its lead gets a `Kept` line to reassign or end it.
 Sessions already running move at their next restart, so nothing is closed just to re-arrange it.
