@@ -479,10 +479,11 @@ A heavy script goes behind run-slot, by the **slots** rule.
 
 When GitHub finds no machine for a job, the job ends as cancelled about 15 minutes later with 0 steps, and the publish job behind it is skipped.
 Run `bun packages/scripts/src/publish-retry.ts <owner/repo> <run id>` as a background task: it reads the run once a minute until it ends, and starts the failed jobs again, 10 times at most.
-It starts them only when each cancelled job has 0 steps and the note "not acquired by Runner", every other job is green or skipped, and the run's commit is still the newest of its branch or tag.
-A run from a fork, and one whose name is both a branch and a tag, starts nothing: neither says which newest commit to compare with.
+It starts them only when each cancelled job has 0 steps and the note "not acquired by Runner", every other job is green or skipped, and the run is a push to a branch, whose commit is still the branch's newest.
+A tag's push starts nothing, since a tag never moves and a newer version may be out, and so does any other event, since such a run can show the newest commit and still build an old one.
+Start one of those by hand, once you have seen that no newer version or commit is out.
 A job that a newer run replaced is cancelled with 0 steps too, so read the job's note, never its steps alone, before you start a run again by hand.
-It exits 0 on a green run, 1 when it stops, with the reason, and 2 when GitHub cannot be read, a note is missing, or 5 reads after a start still show the old attempt.
+It exits 0 on a green run, 1 when it stops, with the reason, and 2 when GitHub cannot be read or refuses the start, a note is missing, or 5 reads after a start still show the old attempt.
 
 ## An edit script's replacements
 
