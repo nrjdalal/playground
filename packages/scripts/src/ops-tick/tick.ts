@@ -933,7 +933,7 @@ export const seated = (ctx: Context): Context => {
   }
 }
 
-// A live lead's sweep cursor (sweep/<lead>.json in the data folder) untouched past 45 minutes tells that lead, but not while that lead's own sweep hold stands (leadHold), and 30 minutes after that line, with the file still unwritten, the dispatcher, once each per outage; tick/sweep-stale.json keeps each told lead's file time and when the lead heard, dropped once the file is written again.
+// A live lead's sweep cursor (sweep/<lead>.json in the data folder) untouched past 45 minutes tells that lead, but not while that lead's own sweep hold stands (leadHold), and 30 minutes after that line, with the file still unwritten, the dispatcher, whose line names the lead by its kind, once each per outage; tick/sweep-stale.json keeps each told lead's file time and when the lead heard, dropped once the file is written again.
 const SWEEP_STALE_MS = 45 * 60_000
 const SWEEP_ESCALATE_MS = 30 * 60_000
 const staleSweeps = async (ctx: Context) => {
@@ -954,12 +954,17 @@ const staleSweeps = async (ctx: Context) => {
     const file = await stat(join(ctx.ops, "..", "sweep", `${lead}.json`)).catch(() => null)
     if (!file || told[lead]?.mtime !== file.mtimeMs) delete told[lead]
     if (!file || ctx.now.getTime() - file.mtimeMs <= SWEEP_STALE_MS) continue
-    const text = `your sweep has not run since ${isoSeconds(file.mtime)}; re-create it by SESSIONS.md Keep the sweep running`
+    const line = (whose: string) =>
+      `${whose} sweep has not run since ${isoSeconds(file.mtime)}; re-create it by SESSIONS.md Keep the sweep running`
     const mark = (told[lead] ??= { mtime: file.mtimeMs })
     if (!mark.leadAt) {
-      if (await ctx.send(lead, text, true)) mark.leadAt = isoSeconds(ctx.now)
+      if (await ctx.send(lead, line("your"), true)) mark.leadAt = isoSeconds(ctx.now)
     } else if (!mark.dispatcher && ctx.now.getTime() - Date.parse(mark.leadAt) >= SWEEP_ESCALATE_MS)
-      mark.dispatcher = await ctx.send("dispatcher", text, true)
+      mark.dispatcher = await ctx.send(
+        "dispatcher",
+        line(kind === "ops" ? "ops'" : "builder's"),
+        true,
+      )
   }
   if (JSON.stringify(told) !== before) await writeAtomic(path, JSON.stringify(told))
 }

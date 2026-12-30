@@ -66,7 +66,7 @@ export const whenWords = (schedule: OpsRow["schedule"]): string | null => {
 // Pure: the Scripts label's count: the jobs it lists, so the paused ones, which it leaves out, are not counted.
 export const scriptCount = (rows: OpsRow[]): number => shownOps(rows).length
 
-// Pure: a script that should run and does not, Failing or Down; a Waiting one has nothing to read yet, so it is not broken.
+// Pure: a script that should run and does not, Failing or Down; a Waiting one has nothing to read yet or gets no answer from another machine, so it is not broken.
 export const isBroken = (row: OpsRow): boolean => row.status === "down" || row.status === "failing"
 
 // Pure: the Scripts group on the collapsed rail, one icon: red while any script it lists is failing or down, its words the label's count and how many are failing or down.

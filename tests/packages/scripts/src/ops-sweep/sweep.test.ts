@@ -1728,6 +1728,8 @@ describe("opsDown", () => {
       lastResult: "waiting: nothing to read yet",
     })
     writeFileSync(join(ops, "ops-torn.json"), "{")
+    // a job's own file beside its heartbeat, as the model tunnel's ssh process (PG-4523)
+    write(join(ops, "ops-fine.ssh.json"), { argv: ["ssh"], pid: 7, startedAt: at(30) })
     expect((await opsDown(ctx)).sort()).toEqual([
       "ops-beat-unreadable:ops-torn.json",
       "ops-down:dashboard",
