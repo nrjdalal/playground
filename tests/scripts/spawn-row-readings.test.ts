@@ -24,7 +24,7 @@ const withTicks = (lines: string[]) => (home: string) =>
 const calm = () => ({ FAKE_CPU_IDLE: "55.00", FAKE_FREE: "62", PLAYGROUND_PROC: procDir() })
 const worker = ["worker", "worker-brave-otter", "b.md", "--size", "small"]
 
-// The Planner's read of the load gate (#3566) needs the CPU's idle share, free memory and reads-only on every row, so each row carries them whichever gate decided it; the gate's own decision reads none of them.
+// The Planner's read of the load gate (#3566) needs the CPU's idle share, free memory and reads-only on every row, so each row carries them whichever gate decided it.
 describe("every capacity row carries cpu_idle, cpu_idle5, free and reads_only", () => {
   test("a load refusal row carries all four, and the load still refuses it", async () => {
     const r = await spawn(worker, [], { ...calm(), FAKE_LOAD5: "34.00" })

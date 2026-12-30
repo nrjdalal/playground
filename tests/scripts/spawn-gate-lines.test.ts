@@ -10,9 +10,9 @@ import { capacityLog, minutesAgo, placing, script, spawn } from "./spawn-fake"
 setDefaultTimeout(40_000)
 
 describe("the capacity gate refuses and spawns nothing", () => {
-  // the owner's rule keeps the load under the line, the cores times its multiplier, so an idle CPU no longer lets a start past a load at or over it.
+  // the line is the cores times its multiplier; the idle share that lets a start past it is spawn-idle-share.test.ts's.
   describe("the core count", () => {
-    test("a load over the line refuses while the CPU is mostly idle, reading the CPU once, for its row alone", async () => {
+    test("a load over the line and the cores refuses while the CPU is mostly idle now, reading the CPU once", async () => {
       const r = await spawn(["runner", "runner-x", "b.md", "--size", "small"], [], {
         FAKE_CPU_IDLE: "55.00",
         FAKE_LOAD5: "34.00",
@@ -20,7 +20,7 @@ describe("the capacity gate refuses and spawns nothing", () => {
       expect(r.code).not.toBe(0)
       expect(placing(r)).toEqual([])
       expect(r.err).toContain(
-        "max(load1, load5) is 34.00 (load1 1.00, load5 34.00) and 0 started in the last 5 minutes, at or over 33, the 15 cores at gates.smallLoadMult 2.2. Wait for it to fall",
+        "max(load1, load5) is 34.00 (load1 1.00, load5 34.00) and 0 started in the last 5 minutes, at or over 33, the 15 cores at gates.smallLoadMult 2.2; an idle CPU does not pass it, since",
       )
       expect(readFileSync(join(r.home, "top.calls"), "utf8").trim().split("\n")).toHaveLength(1)
     })
@@ -241,7 +241,10 @@ describe("the capacity gate refuses and spawns nothing", () => {
     })
 
     test.each<{ args: string[]; line: string }>([
-      { args: reviewer, line: "at or over 33, the 15 cores at gates.smallLoadMult 2.2. Wait" },
+      {
+        args: reviewer,
+        line: "at or over 33, the 15 cores at gates.smallLoadMult 2.2; an idle CPU",
+      },
       {
         args: smallWorker,
         line: "at or over 28.875: 33, the 15 cores at gates.smallLoadMult 2.2, less the 4.125 kept for checkers",
@@ -259,13 +262,13 @@ describe("the capacity gate refuses and spawns nothing", () => {
         SETTINGS_JSON: JSON.stringify({ "gates.smallLoadMult": 1 }),
       })
       expect(r.code).not.toBe(0)
-      expect(r.err).toContain("at or over the 15 cores.")
+      expect(r.err).toContain("at or over the 15 cores;")
     })
 
     test("PLAYGROUND_LOAD_MULT wins over gates.smallLoadMult for the call that sets it", async () => {
       const r = await spawn(reviewer, [], { FAKE_LOAD5: "20.00", PLAYGROUND_LOAD_MULT: "1.2" })
       expect(r.code).not.toBe(0)
-      expect(r.err).toContain("at or over 18, the 15 cores at PLAYGROUND_LOAD_MULT 1.2.")
+      expect(r.err).toContain("at or over 18, the 15 cores at PLAYGROUND_LOAD_MULT 1.2;")
     })
   })
 
