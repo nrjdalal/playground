@@ -247,8 +247,8 @@ Sessions that work together share a workspace as full-height columns ([SPAWN.md]
   `--dry` prints each beat's next due time and target, and `--once <beat>` runs one beat now.
   A session that pulls an image by digest and needs it after its container is gone tags it in the same step, `docker tag <ref>@sha256:<digest> local/<name>:<why>`, since the clean prunes an image with no tag, and removes that tag when it is done with it (`docker rmi local/<name>:<why>`).
   The gh sign-in probe runs `gh auth status --active -h github.com` under a 10 s cap and keeps its last result in `tick/gh-auth.json`.
-  Its first failure sends one line to Ops' waiter queue and posts one Inbox alert naming the fix: `sign in at the desktop to unlock the keyring`, `gh token invalid`, `gh hangs: keyring locked`, `gh timed out after 10 s` for a hang while gh keeps its login in its own file, or, when gh's error names a failed dial or gh hangs while a HEAD of `https://github.com` gets no answer,
-  `GitHub unreachable (network)`.
+  Its first failure sends one line to Ops' waiter queue and posts one Inbox alert naming the fix: `sign in at the desktop to unlock the keyring`, `gh token invalid`, `gh hangs: keyring locked`, `gh timed out after 10 s` for a hang while gh keeps its login in its own file, or, when gh's error names a failed dial or a HEAD of `https://github.com` gets no answer,
+  `GitHub unreachable (network)`, whose alert alone waits until the network has been down for 30 minutes, counted from the first such probe or the last boot or wake.
   It stays quiet while gh keeps failing, and the pass after it tells Ops and resolves the alert.
   While the locked keyring was its last result and no desktop session is up, it starts no gh that reaches the keyring, since each such start leaks fds in the keyring daemon until gh hangs: it rewrites the result each minute, so the reads below keep skipping, and probes again once the keyring reads open, on Linux gh's login lies in its own file, or a desktop session is up,
   on the first beat after a boot or wake, or 6 hours after its last probe.
