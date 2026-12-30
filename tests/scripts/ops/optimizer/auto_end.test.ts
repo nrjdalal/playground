@@ -2841,6 +2841,14 @@ describe("cleanWorktree: each worktree a closed session used, removed with its c
     expect([carried.length, charged, existsSync(clone)]).toEqual([1, [], true])
   })
 
+  test("a carried worktree past the cap keeps the time it was first held (PG-4744)", async () => {
+    const { carried, charged, deps, item } = worktree(async () => true)
+    deps.room = () => false
+    for (const held of [{ ...item, since: 1000 }, item]) await drainCarried([held], deps)
+    expect(carried).toEqual([{ ...item, since: 1000 }, item])
+    expect(charged).toEqual([])
+  })
+
   test("each carried move's line is said right after its own move, before the next one starts (PG-4744)", async () => {
     const { deps, item, pad } = used({ heldBy: () => null })
     const seen: string[] = []

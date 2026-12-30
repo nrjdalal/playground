@@ -1140,7 +1140,9 @@ async function cleanCarried(item: Carried, deps: CleanupDeps, now: number): Prom
     (await look())
       ? deps.rm(...args)
       : { ok: false, out: `${who} did not read ended right before the move` }
-  return cleanWorktree(path, reason, { ...deps, rm }, { ...(pr ? { pr } : {}), who })
+  // cleanWorktree's own carry, past the cap, holds no first time
+  const carry = async (it: Carried) => deps.carry?.({ ...item, ...it })
+  return cleanWorktree(path, reason, { ...deps, carry, rm }, { ...(pr ? { pr } : {}), who })
 }
 
 // One leftover of an ended session, moved to the trash charged to it with the command that brings it back, or kept with why: carried to the next beat by the cap, or safe-delete's refusal (a folder over the tripwire among them); null, with no line, for a scratch or scratchpad folder a process uses, carried for a day from the first time, and for a carried one (again) whose session, read last before the move, no longer reads ended or is live, or, carried on the same way, while the live sessions cannot be read.
