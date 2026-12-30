@@ -80,6 +80,7 @@
   From then on they stay mounted while another tab shows, so a tab change keeps an edited draft or a picked option, and taking what waits behind the pill shows the Inbox tab first.
   A live update draws again only the cards it changed, as long as each value a card is handed holds between draws (`ListCard`), its item included, which `keepItems` in `web/next/src/lib/inbox.ts` matches by id:
   read the dashboard in the list, and pass a setter rather than an arrow, since one new value draws every card again.
+  An opened tab that gains or loses a card draws all of its own cards again, since each reads the tab's drag list.
   Every way to open a card (its `#iN`, a sidebar row, the Inbox square while it counts new items, the pill) asks for it by its anchor, and the list takes one step a render (`targetStep` in `web/next/src/lib/inbox.ts`):
   it takes what waits behind the pill, shows the card's tab (the Inbox's or Planned's on any link, a shelf's on a click alone, so a page loaded on a shelf card's link stays on the tab it was on), unfolds the card,
   then, once its tab shows it at its full height, scrolls the card to where the list's first card sits, past any pinned card, the pins staying where they are,
