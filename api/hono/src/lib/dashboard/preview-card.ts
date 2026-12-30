@@ -4,7 +4,7 @@ import { choicesOf } from "@packages/config/inbox"
 
 import { checkoutRoot } from "@/lib/dashboard/fixture"
 import { inboxInputSchema } from "@/lib/dashboard/inbox"
-import { runArgv } from "@/lib/dashboard/run-argv"
+import { crashCause, runArgv } from "@/lib/dashboard/run-argv"
 
 // Past gh's own 60 s limit and a 10 s login read (packages/scripts/src/gh-read.ts, packages/settings/src/reviewers.ts), so a gh that hangs is refused as a failed read, in the check's own words.
 const CHECK_TIMEOUT_MS = 90_000
@@ -31,7 +31,6 @@ export async function previewCardRefusal(
   )
   if (code === 0) return null
   if (code === 2 && out) return out
-  // a crash prints its source, the error, its stack, then Bun's version
-  const reason = /^\w*error: .+/im.exec(err)?.[0]
+  const reason = crashCause(err)
   return `the preview card check failed (exit ${code}${reason ? `: ${reason}` : ""}), so this card posts nothing; run bun install in ${root} when a module is missing, then post again`
 }
