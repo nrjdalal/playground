@@ -5,6 +5,7 @@ import {
   deriveRoot,
   extGit,
   extRepoOf,
+  hideSecrets,
   loginOf,
   scopeDir,
   scopesIn,
@@ -15,7 +16,7 @@ import {
 import type { Run } from "../ops-tick/tick"
 import { installOrgScripts } from "../playground/jobs"
 
-// ext sync: each scope's clone in the extensions folder pulled with rebase from, then pushed to, its private repository, <login>/playground-<scope> unless ext.repos names another, once its files and its history pass the secrets scan (secretIn on every file, and gitleaks when installed). The root's derived files are rebuilt after, so what the pulls brought reaches sessions. It never creates a repository; playground ext init does.
+// ext sync: each scope's clone in the extensions folder pulled with rebase from, then pushed to, its private repository, <login>/playground-<scope> unless ext.repos names another, once its files on disk and every commit the push sends pass the secrets scan (secretIn on each, and gitleaks over the history when installed). The root's derived files are rebuilt after, so what the pulls brought reaches sessions. It never creates a repository; playground ext init does.
 
 // The repository a scope syncs with and the URL gh gives for it, or why it stays local; a public one is refused, since a scope holds private prose.
 export const remoteOf = async (
@@ -35,14 +36,53 @@ export const remoteOf = async (
   return { url }
 }
 
-// Which of a scope's files hold something secret-shaped, by path and kind, never the text.
+// Which of a scope's files on disk hold something secret-shaped or cannot be read, by path and kind or reason, never the text.
 export const secretsIn = (dir: string): string[] =>
   extGit(dir, ["ls-files", "-z"])
     .out.split("\0")
     .filter(Boolean)
-    .map((path) => [path, secretIn(readFileSync(join(dir, path), "utf8"))] as const)
-    .filter(([, kind]) => kind)
-    .map(([path, kind]) => `${path} holds ${kind}`)
+    .flatMap((path) => {
+      try {
+        const kind = secretIn(readFileSync(join(dir, path), "utf8"))
+        return kind ? [`${hideSecrets(path)} holds ${kind}`] : []
+      } catch (error) {
+        return [`${hideSecrets(path)} could not be read (${(error as NodeJS.ErrnoException).code})`]
+      }
+    })
+
+// What a push of sha sends that looks like a secret, by place, kind and commit, never the text: each commit, file list and file origin/main does not hold, read one by one. A read that fails is thrown, so a push sends only what was read.
+const secretsSent = (dir: string, sha: string): string[] => {
+  const read = (...args: string[]) => {
+    const { code, err, out } = extGit(dir, ["--no-replace-objects", ...args])
+    if (code !== 0) throw new Error(`its history could not be checked: ${err.replace(/\s+/g, " ")}`)
+    return out
+  }
+  const main = "refs/remotes/origin/main"
+  const range = extGit(dir, ["rev-parse", "-q", "--verify", main]).code ? sha : `${main}..${sha}`
+  // oldest first, and each file list and file after the first commit that holds it
+  const order = ["--reverse", "--topo-order", "--in-commit-order"]
+  const objects = read("rev-list", "--objects", ...order, range)
+    .split("\n")
+    .filter(Boolean)
+  const found = new Map<string, string>()
+  let commit = ""
+  for (const line of objects) {
+    const object = line.split(" ", 1)[0]!
+    const type = read("cat-file", "-t", object)
+    if (type === "commit") commit = object.slice(0, 7)
+    // by its type and not -p, which escapes some names in a file list
+    const kind = secretIn(read("cat-file", type, object))
+    if (!kind) continue
+    const path = hideSecrets(line.slice(object.length + 1))
+    if (type === "commit") found.set(object, `the message of commit ${commit} holds ${kind}`)
+    else {
+      const place = type === "tree" ? `a file name in ${path || "its top folder"}` : path
+      const what = `${place} holds ${kind}`
+      if (!found.has(what)) found.set(what, `${what}, in commit ${commit}, not pushed yet`)
+    }
+  }
+  return [...found.values()]
+}
 
 // One scope synced, as its line, or why not, thrown.
 const syncScope = async (data: string, scope: string, slug: string, run: Run): Promise<string> => {
@@ -70,7 +110,7 @@ const syncScope = async (data: string, scope: string, slug: string, run: Run): P
     () => {
       if (extGit(dir, ["remote", "set-url", "origin", where.url]).code !== 0)
         git("remote", "add", "origin", where.url)
-      git("fetch", "-q", "origin")
+      git("fetch", "-q", "--prune", "origin")
       if (extGit(dir, ["rev-parse", "-q", "--verify", "origin/main"]).code !== 0) return
       // a rebase commits again, so a machine with no git identity (a fresh runner) takes writeFiles' committer, and one with its own keeps it
       const committer = Object.fromEntries(
@@ -89,8 +129,23 @@ const syncScope = async (data: string, scope: string, slug: string, run: Run): P
     },
     { scopes: [scope] },
   )
-  withLock(data, () => git("push", "-q", "origin", "HEAD:main"), { scopes: [scope] })
-  return `${scope} synced with ${slug} at ${git("rev-parse", "--short", "HEAD")}`
+  const sent = withLock(
+    data,
+    () => {
+      const sha = git("rev-parse", "HEAD")
+      let held: string[]
+      try {
+        held = secretsSent(dir, sha)
+      } catch (error) {
+        held = [(error as Error).message]
+      }
+      if (held.length) throw new Error(`${scope}: refused, nothing pushed: ${held.join("; ")}`)
+      git("push", "-q", "--no-follow-tags", "origin", `${sha}:refs/heads/main`)
+      return sha
+    },
+    { scopes: [scope] },
+  )
+  return `${scope} synced with ${slug} at ${git("rev-parse", "--short", sent)}`
 }
 
 // What a sync throws when a scope was refused or failed: each line of the run in its message, and lines, those of the scopes that did sync.
