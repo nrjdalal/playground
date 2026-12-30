@@ -409,7 +409,7 @@ const runs = (pid: number): boolean => {
   }
 }
 
-// The sessions whose process still runs, by name; strict throws when the folder, or the entry of a process that still runs, cannot be read.
+// The sessions whose process still runs, by name; strict throws when the folder, or the entry of a process that still runs, cannot be read or holds no name.
 export async function liveSessions(
   dir: string,
   strict = false,
@@ -425,7 +425,8 @@ export async function liveSessions(
   for (const file of files) {
     try {
       const d = JSON.parse(await Bun.file(join(dir, file)).text()) as RegistryEntry
-      if (d.name && runs(Number(d.pid))) out[d.name] = d
+      if (!d.name) throw new Error(`${file} holds no name`)
+      if (runs(Number(d.pid))) out[d.name] = d
     } catch (err) {
       // each entry's file is <pid>.json
       if (strict && runs(Number.parseInt(file))) throw err
