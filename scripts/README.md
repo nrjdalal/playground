@@ -2,7 +2,7 @@
 
 The factory's own scripts: `spawn.sh`, which starts and resumes every factory session, `link-skills.sh`, which installs the skills, the herdr servers' ops job, a worktree's `node_modules` clone and `bun run test:skills`.
 AGENTS.md keeps one line for each, and this file holds the text that line stands for.
-It also holds `bun run hooks:differential`, the sweep and replay a hook PR's Evidence quotes, the rule for an edit script's replacements, a zsh loop's variable names, and where a factory script's orphan is ended.
+It also holds `bun run hooks:differential`, the sweep and replay a hook PR's Evidence quotes, the rule for an edit script's replacements, a zsh loop's variable names, where a factory script's orphan is ended, and how a publish run that GitHub had no machine for starts again.
 Read a section before you change its script or its tests, or when it refuses a start you did not expect.
 The factory's hooks are in [hooks/README.md](./hooks/README.md).
 
@@ -474,6 +474,14 @@ A heavy script goes behind run-slot, by the **slots** rule.
   A worktree with any modified or untracked file, any changed part of the key, `--fresh`, or a result 24 hours old runs fresh; a replay's key moves with every new transcript line, so a replay mostly runs fresh.
 - Started bare with no stored result to reuse, it queues itself through `run-slot.sh`, as `commit-slot.ts` queues a commit's build, and says so on stderr with the queue's depth; inside a ticket, or where `run-slot.sh` is not executable, it runs as it is.
   Tests: `bun run test:file tests/packages/scripts/src/hook-differential.test.ts`.
+
+## A publish run with no machine
+
+When GitHub finds no machine for a job, the job ends as cancelled about 15 minutes later with 0 steps, and the publish job behind it is skipped.
+Run `bun packages/scripts/src/publish-retry.ts <owner/repo> <run id>` as a background task: it reads the run once a minute until it ends, and starts the failed jobs again, 10 times at most.
+It starts them only when each cancelled job's note reads "not acquired by Runner", every other job is green or skipped, and the run's commit is still the newest of its branch or tag.
+A job that a newer run replaced is cancelled with 0 steps too, so read the job's note, never its steps alone, before you start a run again by hand.
+It exits 0 on a green run, 1 when it stops, with the reason, and 2 when GitHub cannot be read or a note is missing.
 
 ## An edit script's replacements
 

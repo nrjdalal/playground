@@ -1,0 +1,83 @@
+// publish-retry.ts <owner/repo> <run id>: watches one GitHub Actions run until it ends, and starts its failed jobs again while the only reason is that GitHub had no machine for them. Exit 0 when the run is green, 1 when it stops, with the reason, and 2 when GitHub cannot be read or a job's note is missing.
+import { machineGh, type CiWaitDeps } from "./playground/ci-wait"
+import { PASSED } from "./pr-merge/gates"
+
+const POLL_SECONDS = 60
+// how many times one watch starts the run again
+export const TRIES = 10
+// GitHub's words on a job no machine took; a job a newer run replaced is cancelled with 0 steps too, so its note alone tells the two apart
+const NO_MACHINE = "not acquired by Runner"
+const PAGES = ["--paginate", "--slurp"]
+
+type Run = Record<"head_branch" | "head_sha" | "status", string> & {
+  conclusion: string | null
+  run_attempt: number
+}
+type Job = { conclusion: string | null; id: number; name: string; steps: unknown[] }
+type Note = { annotation_level: string; message: string }
+
+export async function publishRetry(
+  repo: string,
+  id: string,
+  { gh, out, sleep }: Pick<CiWaitDeps, "gh" | "out" | "sleep">,
+): Promise<number> {
+  const call = (...args: string[]) => {
+    const { code, stderr, stdout } = gh(args)
+    if (code !== 0) throw new Error(`gh ${args.join(" ")} failed: ${stderr.trim()}`)
+    return stdout
+  }
+  const read = <T>(path: string, ...pages: string[]): T =>
+    JSON.parse(call("api", `repos/${repo}/${path}`, ...pages))
+  const stop = (why: string, code = 1) => {
+    out(`stopped: ${why}`)
+    return code
+  }
+  try {
+    for (let tries = 0, last = 0; ; await sleep(POLL_SECONDS)) {
+      const run = read<Run>(`actions/runs/${id}`)
+      // a run just started again can still read as its last attempt
+      if (run.status !== "completed" || run.run_attempt === last) continue
+      if (run.conclusion === "success") {
+        out(`green on attempt ${run.run_attempt}`)
+        return 0
+      }
+      const path = `actions/runs/${id}/jobs?filter=latest&per_page=100`
+      const bad = read<{ jobs: Job[] }[]>(path, ...PAGES)
+        .flatMap((page) => page.jobs)
+        .filter((job) => !PASSED.has(job.conclusion?.toUpperCase() ?? ""))
+      const failed = bad.filter((job) => job.conclusion !== "cancelled")
+      if (failed.length)
+        return stop(failed.map((job) => `${job.name} ended as ${job.conclusion}`).join(", "))
+      if (!bad.length) return stop(`the run ended as ${run.conclusion} with no cancelled job`)
+      for (const { id: job, name, steps } of bad) {
+        const notes = read<Note[][]>(`check-runs/${job}/annotations`, ...PAGES)
+          .flat()
+          .flatMap((note) => (note.annotation_level === "failure" ? [note.message] : []))
+        if (!notes.length) throw new Error(`${name} was cancelled with no note that says why`)
+        const other = notes.find((note) => !note.includes(NO_MACHINE))
+        if (steps.length || other)
+          return stop(`${name} was cancelled after ${steps.length} steps: ${other ?? notes[0]}`)
+      }
+      if (tries === TRIES) return stop(`gave up after ${TRIES} tries`)
+      const { sha } = read<{ sha: string }>(`commits/${encodeURIComponent(run.head_branch)}`)
+      if (sha !== run.head_sha)
+        return stop(`${run.head_branch} is at ${sha.slice(0, 7)}, past ${run.head_sha.slice(0, 7)}`)
+      call("run", "rerun", id, "-R", repo, "--failed")
+      tries++
+      last = run.run_attempt
+      out(`no machine on attempt ${last}, started again: ${bad.map((job) => job.name).join(", ")}`)
+    }
+  } catch (error) {
+    return stop((error as Error).message, 2)
+  }
+}
+
+if (import.meta.main) {
+  const [repo = "", id = "", ...rest] = process.argv.slice(2)
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !/^\d+$/.test(id) || rest.length) {
+    console.error("usage: publish-retry.ts <owner/repo> <run id>")
+    process.exit(2)
+  }
+  const sleep = (seconds: number) => Bun.sleep(seconds * 1000)
+  process.exit(await publishRetry(repo, id, { gh: machineGh, out: console.log, sleep }))
+}
