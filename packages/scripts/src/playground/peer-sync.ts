@@ -5,7 +5,7 @@ import { parse } from "dotenv"
 
 import { writeAtomic } from "../write-atomic"
 
-// One ssh call to its end within its timeout, its stdout and stderr together as its output.
+// One ssh call to its end within its timeout: its stdout as its output, with its stderr after it only when it failed, since ssh and git also write warnings there on a success.
 export type PeerRun = (argv: string[], timeoutMs: number) => Promise<{ code: number; out: string }>
 
 export const spawnPeerRun: PeerRun = async (argv, timeout) => {
@@ -15,7 +15,7 @@ export const spawnPeerRun: PeerRun = async (argv, timeout) => {
     new Response(proc.stderr).text(),
     proc.exited,
   ])
-  return { code, out: `${out}${err}` }
+  return { code, out: code === 0 ? out : `${out}${err}` }
 }
 
 const SHA = /^[0-9a-f]{40}$/
