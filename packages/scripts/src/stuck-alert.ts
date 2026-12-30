@@ -190,16 +190,19 @@ export async function transcriptOf(configDir: string, sessionId: string): Promis
   return tails.filter(Boolean).join("\n")
 }
 
-// Pure: the transcript's tool calls still waiting on a result, newest first, each by its input, of the tools `keep` takes when given.
-export function pendingCalls(
-  transcript: string,
-  keep?: (tool: unknown) => boolean,
-): Record<string, unknown>[] {
-  const calls: { id: unknown; input: Record<string, unknown>; name: unknown }[] = []
-  const done = new Set<unknown>()
+type Call = { ended?: unknown; input: Record<string, unknown>; name: unknown }
+
+// Pure: the transcript's tool calls, oldest first, one that got its result with that line's time as `ended`.
+function callsOf(transcript: string): Call[] {
+  const calls: (Call & { id: unknown })[] = []
+  const done = new Map<unknown, unknown>()
   for (const line of transcript.split("\n")) {
     try {
-      const entry = JSON.parse(line) as { message?: { content?: unknown }; type?: unknown }
+      const entry = JSON.parse(line) as {
+        message?: { content?: unknown }
+        timestamp?: unknown
+        type?: unknown
+      }
       if (!Array.isArray(entry.message?.content)) continue
       for (const part of entry.message.content as {
         id?: unknown
@@ -210,15 +213,51 @@ export function pendingCalls(
       }[]) {
         if (entry.type === "assistant" && part?.type === "tool_use")
           calls.push({ id: part.id, input: part.input ?? {}, name: part.name })
-        if (entry.type === "user" && part?.type === "tool_result") done.add(part.tool_use_id)
+        if (entry.type === "user" && part?.type === "tool_result")
+          done.set(part.tool_use_id, entry.timestamp ?? "")
       }
     } catch {}
   }
-  return calls
-    .filter((call) => !done.has(call.id) && (!keep || keep(call.name)))
+  return calls.map(({ id, input, name }) => ({ ended: done.get(id), input, name }))
+}
+
+// Pure: the transcript's tool calls still waiting on a result, newest first, each by its input, of the tools `keep` takes when given.
+export const pendingCalls = (
+  transcript: string,
+  keep?: (tool: unknown) => boolean,
+): Record<string, unknown>[] =>
+  callsOf(transcript)
+    .filter((call) => call.ended === undefined && (!keep || keep(call.name)))
     .map((call) => call.input)
     .reverse()
+
+// Pure: the commands of a session's permission alerts with no result in its transcript since, since a call can reach the transcript after its prompt is up. `log` is the alert file's text; a line counts only when it reads and its command hashes to the key it names, so none is taken on trust.
+export function alertedCalls(log: string, name: string, transcript: string): { command: string }[] {
+  const ended = callsOf(transcript).filter((call) => call.ended !== undefined)
+  const head = `${name} is stuck on a permission prompt (Bash):\n`
+  return log.split("\n").flatMap((line) => {
+    try {
+      const { at, text } = JSON.parse(line) as { at: string; text: string }
+      if (!text.startsWith(head)) return []
+      const [, command = "", key] =
+        /^([\s\S]*)\n.*playground picker \S+ allow ([0-9a-f]{8})\./.exec(text.slice(head.length)) ??
+        []
+      if (callKey({ command }) !== key) return []
+      const over = ended.some(
+        (call) => callKey(call.input) === key && !(Date.parse(String(call.ended)) < Date.parse(at)),
+      )
+      return over ? [] : [{ command }]
+    } catch {
+      return []
+    }
+  })
 }
+
+// The alert file's text, which holds each permission alert's whole command; "" when there is none.
+export const alertLog = (environment: Environment): Promise<string> =>
+  Bun.file(join(dataDir(environment), "ops", "outbox", "ops-stuck-alert.jsonl"))
+    .text()
+    .catch(() => "")
 
 export const rosterAgents = async (environment: Environment): Promise<Agent[]> => {
   const roster = (await Bun.file(join(dataDir(environment), "roster.json"))

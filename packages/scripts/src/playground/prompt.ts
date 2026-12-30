@@ -2,7 +2,14 @@
 import { basename } from "node:path"
 
 import { configDirOf } from "../../../env/src/data-dir"
-import { callKey, pendingCalls, pickerLines, transcriptOf } from "../stuck-alert"
+import {
+  alertedCalls,
+  alertLog,
+  callKey,
+  pendingCalls,
+  pickerLines,
+  transcriptOf,
+} from "../stuck-alert"
 
 // A permission prompt as Claude Code draws it (2.1, read off a herdr pane on 26 Oct): a full rule, its title, then the command between two dashed rules, any warning (a hook's confirmation prompt puts its reason here), its question and the cursor on its first option, Yes; one taller than the pane is clipped from its top (13 Nov).
 const QUESTION = /Do you want to (proceed|make this edit|create|allow|run|fetch|use|overwrite)/i
@@ -61,31 +68,43 @@ function matchOf(
     : null
 }
 
-// Pure: why picker presses no key for this call on a pane showing this screen, or "" when the prompt is the call's own.
-export function refusalOf(name: string, screen: string, transcript: string, key: string): string {
-  const call = pendingCalls(transcript).find((input) => callKey(input) === key)
-  if (!call) return `${name} has no call waiting with key ${key}; nothing was pressed`
+// Pure: why picker presses no key for this call on a pane showing this screen, or "" when the prompt is the call's own; `log` is the alert file's text, whose alerts name a call the transcript does not hold yet.
+export function refusalOf(
+  name: string,
+  screen: string,
+  transcript: string,
+  key: string,
+  log = "",
+): string {
+  const late = `${name} has no call waiting with key ${key}; nothing was pressed. Its transcript may get the call late, so try again in a few seconds`
+  const alerts = alertedCalls(log, name, transcript)
+  const ours = (input: Record<string, unknown>) => callKey(input) === key
+  const waiting = pendingCalls(transcript).find(ours)
+  const call = waiting ?? alerts.find(ours)
+  if (!call) return late
   const dialog = dialogOf(screen)
   if (!dialog) return `${name}'s pane shows no permission prompt; nothing was pressed`
   const match = matchOf(dialog, call)
   if (!match) return `${name}'s prompt is not for the call with key ${key}; nothing was pressed`
+  // An alerted call has no transcript to check it against, so the screen shows its command whole or picker waits.
+  if (!waiting && match !== "strong") return late
   // Only a strong match rules out a waiting parent's own prompt, which draws no dashed box.
   const others = pendingCalls(
     transcript,
     match === "strong" ? (tool) => !PARENTS.has(tool as string) : undefined,
   )
-  return others.some(
-    (other) => callKey(other) !== key && (!judgeable(other) || matchOf(dialog, other)),
+  return [...others, ...alerts].some(
+    (other) => !ours(other) && (!judgeable(other) || matchOf(dialog, other)),
   )
     ? `${name}'s prompt may be another waiting call's (a subagent's file or URL prompt always is, while its parent waits); nothing was pressed: ${herdrRoute(name)}`
     : ""
 }
 
 // Pure: the key picker answers the prompt on this screen by, a waiting call's, subagents' included, else null.
-export const promptKey = (screen: string, transcript: string): string | null =>
+export const promptKey = (screen: string, transcript: string, name = "", log = ""): string | null =>
   pendingCalls(transcript)
     .map(callKey)
-    .find((key) => !refusalOf("", screen, transcript, key)) ?? null
+    .find((key) => !refusalOf(name, screen, transcript, key, log)) ?? null
 
 // Pure: how ops-unstick's alert has the manager answer a permission prompt it read off a screen: picker's lines by the key of the waiting call the prompt shows, else the route left.
 export const answerOf = (name: string, key: string | null): string =>
@@ -97,5 +116,8 @@ export const answerOf = (name: string, key: string | null): string =>
 if (import.meta.main && process.argv[2] === "answer") {
   const [name = "", sessionId = ""] = process.argv.slice(3)
   const transcript = await transcriptOf(configDirOf(process.env), sessionId)
-  console.log(answerOf(name, transcript ? promptKey(await Bun.stdin.text(), transcript) : null))
+  const key = transcript
+    ? promptKey(await Bun.stdin.text(), transcript, name, await alertLog(process.env))
+    : null
+  console.log(answerOf(name, key))
 }

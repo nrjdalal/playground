@@ -1,4 +1,4 @@
-// playground picker <session> allow|deny <key> [--rule <name>] ["reason"]: a session's manager answers the permission prompt its alert named, allowing what the work needs. Only the session's manager or the primary dispatcher answers, and only the call the alert's key names: a call of the session's still waiting on its result whose callKey() matches. The session's herdr pane gets a key only while its prompt shows that call: 1 (Yes, once) or Escape; a session in no herdr pane gets none. A deny carries its reason, which goes to the session as a message through the ops outbox, and every answer is one log line; --rule <name> cites the standing rule that settles the answer, named in that line and the deny's message, and a name no rules file holds presses nothing. A dispatcher's own prompt is never answered.
+// playground picker <session> allow|deny <key> [--rule <name>] ["reason"]: a session's manager answers the permission prompt its alert named, allowing what the work needs. Only the session's manager or the primary dispatcher answers, and only the call the alert's key names: a call of the session's still waiting on its result whose callKey() matches, read from its alert while the transcript does not hold it yet. The session's herdr pane gets a key only while its prompt shows that call: 1 (Yes, once) or Escape; a session in no herdr pane gets none. A deny carries its reason, which goes to the session as a message through the ops outbox, and every answer is one log line; --rule <name> cites the standing rule that settles the answer, named in that line and the deny's message, and a name no rules file holds presses nothing. A dispatcher's own prompt is never answered.
 import { appendFile, mkdir } from "node:fs/promises"
 import { join } from "node:path"
 
@@ -9,6 +9,8 @@ import { ruleText } from "../../../../scripts/hooks/rules"
 import { herdrDir, serverEnv, sessionsOf } from "../ops-herdr/herdr"
 import { herdrPath } from "../ops-herdr/pin"
 import {
+  alertedCalls,
+  alertLog,
   callKey,
   callOf,
   liveNames,
@@ -24,6 +26,7 @@ import { refusalOf } from "./prompt"
 
 export type PickerDeps = {
   agents: { kind?: unknown; name?: unknown; worker?: unknown }[]
+  alerts: () => Promise<string>
   by: string
   herdr: (server: string, args: string[]) => Promise<string>
   live: () => Promise<Map<string, { pid: number; sessionId: string }>>
@@ -108,13 +111,16 @@ export async function runPicker(
   if (deps.by !== manager && deps.by !== dispatcherOf(deps.agents, 1))
     return refuse(`only ${name}'s manager, ${manager}, answers its prompts; you are ${deps.by}`)
   const transcript = await deps.transcript(session.sessionId).catch(() => "")
-  const call = pendingCalls(transcript).find((input) => callKey(input) === key)
   const pane = await paneOf(session.pid, deps)
   if (!pane) return refuse(`${name} runs in no herdr pane; nothing was pressed`)
   const screen = await deps.herdr(pane.server, ["pane", "read", pane.pane, "--source", "visible"])
-  const refusal = refusalOf(name, screen, transcript, key)
+  const alerts = await deps.alerts()
+  const refusal = refusalOf(name, screen, transcript, key, alerts)
   if (refusal) return refuse(refusal)
   await deps.herdr(pane.server, ["pane", "send-keys", pane.pane, answer === "allow" ? "1" : "esc"])
+  const call = [...pendingCalls(transcript), ...alertedCalls(alerts, name, transcript)].find(
+    (input) => callKey(input) === key,
+  )
   const what = callOf(call).replace(/\s+/g, " ").slice(0, 120)
   const when = deps
     .now()
@@ -162,6 +168,7 @@ export async function pickerDeps(
   const ops = join(dataDir(env), "ops")
   return {
     agents: await rosterAgents(env),
+    alerts: () => alertLog(env),
     by: await callerName(live),
     herdr: (server, args) => run([bin, ...args], serverEnv(env, dir, server)),
     live: async () => live,
