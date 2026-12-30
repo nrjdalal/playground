@@ -29,3 +29,14 @@ describe("the checker brief templates fill two-underscore slots alone (#1664)", 
     expect(text.match(/__WORKER__/g)?.length).toBe(1)
   })
 })
+
+// PG-4704: servers and browsers outlived the checkers' scripts that started them, and a checker was closed in the middle of a run
+test("both checker templates name run-whole.sh for a script's servers, and the UTC ETA for a run after the verdict", async () => {
+  for (const name of ["new-reviewer.md", "new-tester.md"]) {
+    const text = await read(join("scripts/briefs", name))
+    expect(text).toContain("`scripts/run-whole.sh <your name> <script.ts>`")
+    expect(text).toContain(
+      "keep its end as the UTC ETA on your row, and clear it when the run ends, since auto-end keeps you until then, for 2 hours at most past your verdict.",
+    )
+  }
+})

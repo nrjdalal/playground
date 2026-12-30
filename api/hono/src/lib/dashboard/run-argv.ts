@@ -1,5 +1,9 @@
 const RUN_TIMEOUT_MS = 30_000
 
+// Pure: why a bun child crashed, the first line of its stderr that opens with an error's name or an errno's (`TypeError: `, `ENOENT: `), since bun prints the source above it, and the stack and its own version below.
+export const crashCause = (err: string): string | undefined =>
+  /^(?:\w*[Ee]rror|E[A-Z]+): .+/m.exec(err)?.[0]
+
 // An argv run with no shell, in cwd when given, its output read whole and killed past its timeout, with the signal that stopped it: the step a grant decision's Approve runs, a root step's with system/root.ts's ROOT_TIMEOUT_MS (ArgvRun in inbox.ts), and a local pick's model start (local-load.ts); input goes to its stdin, so a peer install's password never sits in an argv.
 export const runArgv = async (
   argv: string[],

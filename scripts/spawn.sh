@@ -7,8 +7,9 @@ set -euo pipefail
 # its reading, each pass and refusal one JSON line in ~/.playground/ops/capacity.jsonl;
 # playbook's SPAWN.md, Capacity gate, holds each gate and its rule (gate_capacity below).
 # It also refuses a name a live session holds, since Claude Code would start the
-# new one under a generated name. Every launch is in bypass mode, and drops
-# inscope's own CLAUDE_CONFIG_DIR where inscope exports one.
+# new one under a generated name, and every mode but close and read from a copy
+# of itself that differs from the main checkout's. Every launch is in bypass
+# mode, and drops inscope's own CLAUDE_CONFIG_DIR where inscope exports one.
 #
 #   spawn.sh worker    <name> <brief> --title "<t>"    its own workspace, this checkout or --in's folder; reports to the manager that ran the start (a builder, ops, planner or orchestrator session, CLAUDE_PID's), else the builder (roster.ts who builder), or to --reports-to's session
 #   spawn.sh runner    <name> <brief>                  its own workspace, this checkout; reports to ops (roster.ts who ops)
@@ -587,7 +588,7 @@ def manager_room():
     readings["cpu_idle"] = cpu_idle()
     return readings["cpu_idle"] is not None and readings["cpu_idle"] >= IDLE_MIN
 
-# what keeps any other start over the load line from passing on the idle share, [] when it passes: IDLE_MIN% idle now, IDLE_MIN% idle over the last 5 minutes, and load5 under the cores; a reading that is missing counts as not idle, and an --ssh start has none, since its target's peer read holds no idle share
+# what keeps any other start over the load line from passing on the idle share, [] when it passes: IDLE_MIN% idle now, IDLE_MIN% idle over the last 5 minutes, and load5 under the cores; a reading that is missing counts as not idle, and an --ssh probe has none, since its target's peer read holds no idle share
 def idle_misses(load5, cores):
     if host:
         return [f"no idle share of {host} reads"]
@@ -1899,7 +1900,7 @@ case "$MODE" in
     ROLE=$(role_of_kind "$KIND")
     [ -n "$ROLE" ] || refuse "$NAME is not a factory session's name, and the roster gives it no kind"
     [ "$KIND" = dispatcher ] && first_dispatcher "$NAME" && FIRST=1
-    # A checker whose roster row names an ended worker is ended again on the checker reaper's next pass unless a live worker serves one of its open PRs (checker-worker-gone; the rule: scripts/ops/README.md's optimizer/ entry), so its row moves to the worker it now serves before it comes back.
+    # A checker whose roster row names an ended worker is ended again by the checker reaper unless a live worker serves one of its open PRs (checker-worker-gone; the rule: scripts/ops/README.md's optimizer/ entry), so its row moves to the worker it now serves before it comes back.
     if [[ $ROLE =~ ^(reviewer|tester)$ ]]; then
       serves=$(roster_field "$NAME" worker)
       [ -z "$serves" ] || [ "$(roster_field "$serves" status)" != ended ] ||

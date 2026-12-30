@@ -39,14 +39,13 @@ export const previewLinesOf = (body: string) =>
 
 const CONFIRMED = /^##\s*Tester(?:Bot)?\s*·\s*PASS\s+at\s+[0-9a-f]{7,40}\s*·\s*no visible change$/i
 
-// Pure: whether one line of the card's text names this PR's link and the sha its shots were taken at.
-const names = (item: InboxItem, link: string, sha: string): boolean =>
-  (item.preview?.text ?? "")
-    .split("\n")
-    .some(
-      (line) =>
-        new RegExp(`${link.replaceAll(".", "\\.")}(?!\\d)`, "i").test(line) && line.includes(sha),
-    )
+export const linkOf = (repo: string, n: number): string => `https://github.com/${repo}/pull/${n}`
+
+// Pure: the lines of a card's text that name this PR's link.
+export const linesNaming = (text: string, link: string): string[] => {
+  const named = new RegExp(`${link.replaceAll(".", "\\.")}(?!\\d)`, "i")
+  return text.split("\n").filter((line) => named.test(line))
+}
 
 // Pure: the preview gate; null for a diff with no visible file, or in a test that hands in no body.
 export function previewGate(facts: PrFacts, tester: Verdict | undefined): Gate | null {
@@ -74,7 +73,7 @@ export function previewGate(facts: PrFacts, tester: Verdict | undefined): Gate |
   if (!facts.preview) return gate(`Inbox ${line.id} was not read`)
   const { card, dispatcher, repo, same } = facts.preview
   const at = `Inbox ${line.id}`
-  const link = `https://github.com/${repo}/pull/${facts.n}`
+  const link = linkOf(repo, facts.n)
   if (typeof card === "string" && card.includes("no inbox item"))
     return gate(
       `${at} is not in this machine's Inbox: merge from the machine whose Dashboard holds the card, or correct the id in the body (${card})`,
@@ -84,7 +83,7 @@ export function previewGate(facts: PrFacts, tester: Verdict | undefined): Gate |
     row: `Merge #${facts.n} as shown`,
     takes: (label) => mergedBy(label).includes(facts.n),
     unnamed: (item) =>
-      names(item, link, line.sha)
+      linesNaming(item.preview?.text ?? "", link).some((named) => named.includes(line.sha))
         ? []
         : [`${at} names no ${link} with ${line.sha} on one line of its text`],
     use: "a preview",
