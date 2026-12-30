@@ -43,13 +43,19 @@ const fixture = (visibility: Record<string, string> = {}) => {
     calls.push(argv.join(" "))
     if (argv[0] === "gh" && argv[1] === "repo" && argv[2] === "view") {
       const slug = argv[3]!
-      if (!bares[slug]) return { code: 1, out: "" }
+      if (!bares[slug]) return notFound(slug)
       return { code: 0, out: `${visibility[slug] ?? "PRIVATE"} ${bares[slug]}\n` }
     }
     return { code: 0, out: "" }
   }
   return { bares, calls, data, run }
 }
+
+// gh's own answer for a repository it does not find
+const notFound = (slug: string) => ({
+  code: 1,
+  out: `GraphQL: Could not resolve to a Repository with the name '${slug}'. (repository)\n`,
+})
 
 const head = (dir: string) => extGit(dir, ["rev-parse", "HEAD"]).out.trim()
 
@@ -202,7 +208,7 @@ test("gitleaks finding a leak in a scope's history stops its push", async () => 
   if (!Bun.which("gitleaks")) return
   const { data } = fixture()
   const run: Run = async (argv) =>
-    argv[0] === "gitleaks" ? { code: 1, out: "leaks found" } : { code: 1, out: "" }
+    argv[0] === "gitleaks" ? { code: 1, out: "leaks found" } : notFound(argv[3]!)
   await expect(syncExtensions({ data, only: "acme", run })).rejects.toThrow("gitleaks found a leak")
 })
 
@@ -473,9 +479,55 @@ test("a scope with no commit yet is skipped, and the others still sync", async (
   expect(lines.filter((line) => line.includes(" synced with "))).toHaveLength(2)
 })
 
+test("a repository gh no longer finds is a problem for a scope that had one, its main still known here or not (#4712)", async () => {
+  const { bares, data, run } = fixture()
+  await syncExtensions({ data, run })
+  delete bares[`${ME}/playground-acme`]
+  const lost = `ext sync: ${ME} synced with ${ME}/playground-${ME} at ${head(scopeDir(data, ME)).slice(0, 7)}; acme: gh finds no ${ME}/playground-acme, and this extension had a repository before: its login may have lost access`
+  await expect(syncExtensions({ data, run })).rejects.toThrow(lost)
+  extGit(scopeDir(data, "acme"), ["update-ref", "-d", "refs/remotes/origin/main"])
+  await expect(syncExtensions({ data, run })).rejects.toThrow(lost)
+})
+
+test("a look-up that fails is a problem with gh's reason, and never reads as a missing repository (#4712)", async () => {
+  const cases: [string, { code: number; out: string }, string][] = [
+    [
+      "login",
+      {
+        code: 1,
+        out: "\nHTTP 401: Bad credentials (https://api.github.com/graphql)\nTry authenticating with: gh auth login\n",
+      },
+      "HTTP 401: Bad credentials (https://api.github.com/graphql)",
+    ],
+    [
+      "network",
+      {
+        code: 1,
+        out: 'Post "https://api.github.com/graphql": proxyconnect tcp: dial tcp 127.0.0.1:9: connect: connection refused\n',
+      },
+      'Post "https://api.github.com/graphql": proxyconnect tcp: dial tcp 127.0.0.1:9: connect: connection refused',
+    ],
+    ["timeout", { code: 143, out: "" }, "gh exited 143"],
+  ]
+  for (const [label, answer, why] of cases)
+    for (const synced of [false, true]) {
+      const { data, run } = fixture()
+      if (synced) await syncExtensions({ data, run })
+      const failing: Run = async (argv) => (argv[0] === "gh" ? answer : run(argv))
+      const message = await syncExtensions({ data, only: "acme", run: failing }).then(
+        (lines) => lines.join("; "),
+        (error: Error) => error.message,
+      )
+      expect([label, message]).toEqual([
+        label,
+        `ext sync: acme: gh could not look up ${ME}/playground-acme: ${why}`,
+      ])
+    }
+})
+
 test("with no repository the scope stays local, and with no scope there is nothing to sync", async () => {
   const { data } = fixture()
-  const none: Run = async (argv) => ({ code: argv[0] === "gh" ? 1 : 0, out: "" })
+  const none: Run = async (argv) => (argv[0] === "gh" ? notFound(argv[3]!) : { code: 0, out: "" })
   expect(await syncExtensions({ data, only: "acme", run: none })).toEqual([
     `acme stays on this machine: there is no ${ME}/playground-acme; playground ext init creates it`,
   ])

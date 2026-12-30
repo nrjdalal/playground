@@ -34,7 +34,7 @@ exec bun --no-env-file "${join(import.meta.dir, "docker.ts")}" "${realDocker}" "
   "pr create") echo "https://github.com/gate-user/extension/pull/1" ;;
   "repo create") git init -q --bare "${box}/remote/$3.git" ;;
   "repo edit") exit 0 ;;
-  "repo view") [ -d "${box}/remote/$3.git" ] || exit 1; [ "$4" = --json ] && echo "PRIVATE ${box}/remote/$3.git"; exit 0 ;;
+  "repo view") [ -d "${box}/remote/$3.git" ] || { echo "GraphQL: Could not resolve to a Repository with the name '$3'. (repository)" >&2; exit 1; }; [ "$4" = --json ] && echo "PRIVATE ${box}/remote/$3.git"; exit 0 ;;
   *) exit 1 ;;
 esac
 `,
