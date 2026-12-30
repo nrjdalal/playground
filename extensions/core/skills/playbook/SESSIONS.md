@@ -276,10 +276,13 @@ Allow presses Yes once in the session's herdr pane while its prompt shows that c
 In a main session a deny ends the turn, so send the reason with `SendMessage` right after it, since the relay can take 5 minutes.
 A subagent goes on by itself.
 A hook's confirmation prompt is a permission prompt too, and so is one whose long command Claude Code clips at the pane's top: picker then matches the rows still showing to the end of the call's command.
+A call can reach the session's transcript after its prompt is up, so picker then reads a Bash command from the call's alert, and presses only when the prompt shows that command whole; a file edit or a web address stays refused until the transcript holds its call.
 Each answer is a line in `ops/picker.log`: the time, the manager, the answer, the session, the command's first 120 characters and, with `--rule`, `under **<name>**`, which a deny's message to the session names too.
-Done when it prints that line; it refuses any caller but the session's manager or the primary dispatcher, a deny with no reason, a dispatcher's session, a session in no herdr pane, and a key no waiting call or shown prompt matches, which means the prompt changed: wait for its next alert.
+Done when it prints that line; it refuses any caller but the session's manager or the primary dispatcher, a deny with no reason, a dispatcher's session, a session in no herdr pane, and a key no waiting call or shown prompt matches.
+When it finds no call waiting with the key, try again in a few seconds; when it says so again, or the prompt is not for the call, wait for its next alert.
 An ops-unstick alert that says picker cannot answer the prompt found no waiting call surely its own, and names the close and resume below.
-Picker also refuses a prompt that may be another waiting call's, as a subagent's file or URL prompt always is while its parent waits.
+Picker also refuses a prompt that may be another waiting call's, as a subagent's file or URL prompt always is while its parent waits, and as another alerted command of the session can be.
+It reads the sessions, transcripts and alerts of its own machine alone, so it refuses a session whose Claude runs on another one.
 A herdr pane takes no key from your hand, since `no-raw-spawn` refuses every herdr call but a read, so end that prompt by a close and a resume under the session's name:
 
 ```bash
