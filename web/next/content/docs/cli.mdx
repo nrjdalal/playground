@@ -194,6 +194,7 @@ It hands `serve.sh` the size as `CONTAINER`, `PORT`, `GPU_MEMORY_UTILIZATION` an
 When the reading holds a session of the new model beside what runs, it starts beside it, under its own container (`local-vllm-<name>`) on the next port, 8000 then 8001.
 Otherwise it swaps: it holds new starts there, waits up to 30 minutes for the running model's requests to finish, stops that model by the container name it started it under, and sizes again.
 It refuses with the memory reading when not even one session fits, stops a server whose load takes the machine under 15 GiB free, and leaves alone any container it did not start.
+When a stop fails, or Docker does not say whether the container is there, the command says so and the server's row stays.
 It sets each container it starts to come back after a reboot (`docker update --restart unless-stopped`); if that fails, the start's line says so and the server keeps running.
 Each server it starts is kept in `<data>/models/state.json`, under `machines.<machine>.servers.<model>`: its container, port, share, most sessions and start time.
 The ops-tick beat `model-keep` keeps each machine's kept model up: it starts it when it is down, and brings it back once another model there sits idle `localModels.idleMinutes`.
@@ -213,6 +214,7 @@ The peer's servers reach this machine through the [`ops-model-tunnel` job](/docs
 The row's container is left blank, so the keep beat and a swap never stop that server.
 The port is 8000 or 8001, and the command refuses a port that another model's row holds.
 `playground model use <name>` on a recorded name goes to this machine unless `--machine` names another or `localModels.peerModel` names that model, and asks that port's `/health` first: a 200 says it already serves, a refused connection starts the model under the command, replacing the row, and anything else changes nothing.
+When the connection is refused and a container named `local-vllm-<name>` is there, the command names it and leaves it and the row as they are.
 A model that a swap or the idle stop stopped is no longer remembered here, so name it in `localModels.hereModel` or pass `--machine`.
 
 To copy a model's folder to the other machine, use `rsync -a --copy-unsafe-links` (or `-L`), since a Hugging Face repo's files are links into its shared `hf/hub/blobs/` folder, which a plain `rsync -a` copies as links that point nowhere.
