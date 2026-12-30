@@ -238,7 +238,7 @@ export class DashboardHub {
     })()
   }
 
-  // An earlier refresh replaces a later one already set. A run's first waits for no timer, only for an earlier read still running, since a page asks for its chat only after that board.
+  // An earlier refresh replaces a later one already set. Since a page asks for its chat only after the first board, a run's first waits for no timer, only for an earlier read still running.
   private scheduleRefresh() {
     if (this.listeners.size === 0) return
     const now = Date.now()

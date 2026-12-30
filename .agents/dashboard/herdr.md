@@ -57,7 +57,7 @@
   A file that does not read whole (Claude rewrites it in place) leaves the record's own word for that pid, and so does a session whose transcript is under another Claude config's projects folder, whose registry is not this one.
   A registry that cannot be read at all falls back to the record's own word, and the System panel names that fallback in `problems`; when ps cannot be run, the file's session id alone decides.
   Every board reads herdr's servers, the registry and the transcripts afresh, so a prompt shows and an ended session leaves on the next board.
-  The hub starts its first refresh as soon as a first Dashboard opens, however soon after the last one closed, unless an earlier read still runs, since the page asks for its chat only after that board.
+  Since the page asks for its chat only after the first board, the hub starts its first refresh as soon as a first Dashboard opens, however soon after the last one closed, unless an earlier read still runs.
   It runs one refresh at a time, starts each later one at least 300ms after the move that asks for it and at most one a second (`REFRESH_DEBOUNCE_MS` and `REFRESH_GAP_MS` in `hub.ts`), and gives up on a read after 8s with an error frame but starts no new one until it settles, so slow reads never stack,
   and it sends a board only when it differs from the last one sent, so a kept board re-renders nothing.
   The hub tails each live transcript on `fs.watch`, and every refresh, the 10s safety one (`SAFETY_REFRESH_MS`) and one whose sessions read fails included, reads each open tail again from its offset, since FSEvents drops change events under load (`.agents/testing.md` holds the measure), so a line whose event was lost reaches the board within one refresh and none is sent twice.

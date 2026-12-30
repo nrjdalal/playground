@@ -900,6 +900,7 @@ const { readScreen } = await import(\`\${API}/lib/dashboard/terminal\`)
 const { read } = await import(\`\${API}/lib/system/sampler\`)
 const { deliver, deliverDeps } = await import(\`\${API}/lib/dashboard/deliver\`)
 const { answerFeed, answerDeps } = await import(\`\${API}/lib/dashboard/feed\`)
+const { liveSession } = await import(\`\${API}/routers/dashboard\`)
 const { readFixtureHerdr } = await import(\`\${API}/lib/dashboard/fixture\`)
 const { mergedPrs } = await import(\`\${API}/lib/usage/prs\`)
 const { readOps } = await import(\`\${API}/lib/dashboard/ops\`)
@@ -921,6 +922,7 @@ Object.assign(dashboardHub, { live: shown })
 const board = await agentsBoard()
 const named = (name) => live.workers.find((w) => w.name === name)
 const sloth = named("worker-sloth")
+const freshChat = (await liveSession(sloth.sessionId, null)).worker.name
 const screen = await readScreen(live.surfaces.get(sloth.sessionId), 40)
 const readings = await read()
 const merged = await mergedPrs(["example/fixture"], 0)
@@ -963,6 +965,7 @@ console.log(JSON.stringify({
   answered,
   board: board.agents.map((a) => [a.name, a.state]),
   deliverBoard: { cutRead, wholeKept },
+  freshChat,
   gates: board.agents.filter((a) => ["p4r7ya-worker", "t2g6hb-worker", "w9n3kc-worker"].includes(a.name)).map((a) => [a.name, a.pr?.gates ?? null]),
   rosterPath: board.roster.path,
   delivered,
@@ -1085,6 +1088,8 @@ describe.skipIf(onLiveDashboard())("a fixture stack", () => {
     )
     // a delivery takes the hub's list when its read was whole, and reads afresh when it was cut short
     expect(out.deliverBoard).toEqual({ cutRead: true, wholeKept: true })
+    // a chat with no held list finds its session in a fresh read
+    expect(out.freshChat).toBe("worker-sloth")
     // the stale record, whose pid another process holds now, is no session
     expect(out.names).not.toContain("gluttony")
     expect(out.frame).toBe(out.workers)
