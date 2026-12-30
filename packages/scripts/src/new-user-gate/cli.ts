@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // The new-user gate: a fresh scratch HOME installs Playground at a given sha the way `curl | bash` does, then each step a new user meets is checked in turn, printed PASS, FAIL or INCONCLUSIVE and screenshotted; it exits 1 when any step does not pass, and 3 with no box made when this machine's load stays over the refuse line (afterRoom).
-// Usage: bun run gate:new-user <tag|sha> [--box <parent dir>] [--keep] [--pr <n>] [--slot <name>], or --clean <box> for a box a killed run left or the files a --keep run left, its processes stopped (with --keep its files stay); one run holds the box port at a time (lock.ts), a second waiting for it; --pr posts the run's verdict on PR n, which pr-merge's new-user gate reads; --slot waits for the load first and then runs the box in a run slot taken as <name> (gated). The box (makeBox's /tmp/pg-gate-<sha7>-<random> unless --box names its folder, short since herdr's socket path must fit 104 bytes) holds the HOME, the stand-ins, a bare source repo and the screenshots.
+// Usage: bun run gate:new-user <tag|sha> [--box <parent dir>] [--keep] [--pr <n>] [--slot <name>], or --clean <box> [--keep], which stops what a left box still runs and, without --keep, removes it; one run holds the box port at a time (lock.ts), a second waiting for it; --pr posts the run's verdict on PR n, which pr-merge's new-user gate reads; --slot waits for the load first and then runs the box in a run slot taken as <name> (gated). The box (makeBox's /tmp/pg-gate-<sha7>-<random> unless --box names its folder, short since herdr's socket path must fit 104 bytes) holds the HOME, the stand-ins, a bare source repo and the screenshots.
 import {
   chmodSync,
   existsSync,
@@ -276,10 +276,11 @@ export const boxPath = (box: string, tools: string): string => {
 export const makeBox = (sha: string, parent = "/tmp") =>
   makeScratch(`pg-gate-${sha.slice(0, 7)}-`, parent)
 
-// Removes a box makeBox made, or leaves it and says why.
+// Removes a box makeBox made, or leaves it and says why, false then.
 export const dropBox = (box: string) => {
   const refused = removeScratch(box, dirname(box))
   if (refused) console.error(`gate: ${refused}`)
+  return !refused
 }
 
 // The made-up stored login where the box's security reads it: the stand-in's Keychain file on a Mac, and on Linux, where install links Playground's own security first on PATH, Claude's ~/.claude/.credentials.json (packages/scripts/src/security/cli.ts).
@@ -698,10 +699,10 @@ export const clickInViewScript = (text: string): string =>
 
 // One agent-browser session for the box, named by its folder so stopBox closes it once the run has gone, its screenshots in the box.
 export class Browser {
-  constructor(
-    readonly shots: string,
-    readonly session = basename(dirname(shots)),
-  ) {}
+  constructor(readonly shots: string) {}
+  get session() {
+    return basename(dirname(this.shots))
+  }
   // One command, tried again up to twice when the daemon took it but sent no reply (os error 35 while the browser starts), and an open as networkChangedWait allows.
   cmd(...args: string[]) {
     for (let tries = 0; ; tries++) {
@@ -1072,20 +1073,22 @@ export const stopBox = (box: string, home: string, portless = PORTLESS, docker =
   for (const name of [...names, ...own]) run([docker, "rm", "-fv", name])
 }
 
-// Stops what the box started, then removes the box.
+// Stops what the box started, then removes the box, false when it is refused.
 export const clean = (box: string, home: string, portless = PORTLESS, docker = "docker") => {
   stopBox(box, home, portless, docker)
-  dropBox(box)
+  return dropBox(box)
 }
 
-// Ends a box: what it started stopped and, without keep, its files removed; its clean log stays only while the box could not be cleaned.
+// Ends a box: what it started stopped and, without keep, its files removed; its clean log stays only while the box could not be cleaned; false when its removal is refused.
 export const endBox = (box: string, keep: boolean) => {
-  const end = keep ? stopBox : clean
-  end(box, join(box, "h"))
+  const home = join(box, "h")
+  if (keep) stopBox(box, home)
+  const ended = keep || clean(box, home)
   if (keep || !existsSync(box)) rmSync(`${box}-clean.log`, { force: true })
+  return ended
 }
 
-// Has the box cleaned once this run ends, unless endBox did it: a shell waits on a pipe that this run alone holds open, which closes with the run however it ends, blocked in a call or killed included. The shell's parent exits at once, since a stop from an agent session kills the run's whole tree.
+// Has the box cleaned once this run ends, unless endBox did it, which the log shows: it is made here and gone once the box is clean. A shell waits on a pipe that this run alone holds open, which closes with the run however it ends, blocked in a call or killed included. The shell's parent exits at once, since a stop from an agent session kills the run's whole tree.
 const cleanAfter = async (box: string, keep: boolean) => {
   const [log, pipe] = [`${box}-clean.log`, join(box, "pipe")]
   run(["mkfifo", pipe])
@@ -1122,10 +1125,7 @@ export const startBox = async <T>(
 const main = async (args: string[]) => {
   if (args[0] === "--clean" && args[1]) {
     const box = resolve(args[1])
-    return withGateLock(dataDir(), async () => {
-      endBox(box, args.includes("--keep"))
-      return 0
-    })
+    return withGateLock(dataDir(), async () => (endBox(box, args.includes("--keep")) ? 0 : 1))
   }
   const sha = args.find((a) => !a.startsWith("--"))
   const pr = args.includes("--pr") ? (args[args.indexOf("--pr") + 1] ?? "") : null

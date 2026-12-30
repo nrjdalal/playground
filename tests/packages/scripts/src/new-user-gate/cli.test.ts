@@ -1659,6 +1659,27 @@ describe("a stopped run", () => {
     expect(existsSync(`${box}-clean.log`)).toBe(true)
   })
 
+  test("--clean ends with 1 and its reason on a box it refuses, and with 0 once the box is gone", () => {
+    const box = makeBox(SHA, parent)
+    const bin = `${box}-bin`
+    mkdirSync(bin)
+    for (const name of ["agent-browser", "docker"]) {
+      writeFileSync(join(bin, name), "#!/bin/sh\n")
+      chmodSync(join(bin, name), 0o755)
+    }
+    const cli = join(import.meta.dir, "../../../../../packages/scripts/src/new-user-gate/cli.ts")
+    const env = scratchEnv(join(parent, "home"), { PATH: `${bin}:${process.env.PATH}` })
+    const cleaned = () => {
+      const { exitCode, stderr } = Bun.spawnSync([process.execPath, cli, "--clean", box], { env })
+      return [exitCode, stderr.toString()]
+    }
+    rmSync(join(box, MARKER))
+    expect(cleaned()).toEqual([1, `gate: ${box} has no ${MARKER} marker\n`])
+    writeFileSync(join(box, MARKER), "")
+    expect(cleaned()).toEqual([0, ""])
+    expect(existsSync(box)).toBe(false)
+  })
+
   test("a clean stops the supervisor its pid file names only while that runs from the box", async () => {
     const box = makeBox(SHA, parent)
     const home = join(box, "h")
