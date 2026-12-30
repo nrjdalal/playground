@@ -19,6 +19,8 @@ export const SLOTS = [
   "run-slot-2",
   "run-slot-3",
   "run-slot-4",
+  "run-slot-5",
+  "run-slot-6",
   "run-slot-clone",
   "run-slot-commit",
   "run-slot-quick",

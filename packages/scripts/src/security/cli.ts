@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   openSync,
+  readdirSync,
   readFileSync,
   renameSync,
   unlinkSync,
@@ -33,15 +34,31 @@ class Refusal extends Error {
 // Each part one file name, its dots encoded too, so no service or account names a folder outside the store.
 const part = (word: string) => encodeURIComponent(word).replaceAll(".", "%2E")
 
-const fileOf = (service: string, account: string) =>
+const folderOf = (service: string) => join(dataDir(), "secrets", "keychain", part(service))
+
+const fileOf = (service: string, account = "") =>
   service === LOGIN
     ? join(process.env.HOME || homedir(), ".claude", ".credentials.json")
-    : join(dataDir(), "secrets", "keychain", part(service), part(account))
+    : join(folderOf(service), part(account))
 
 const missing = () =>
   new Refusal("The specified item could not be found in the keychain.", NOT_FOUND)
 
 const absent = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT"
+
+// The service's one item, for a find with no -a; save()'s temporary files start with a dot, which part() never leaves in a name.
+const onlyFile = (service: string) => {
+  let names: string[] = []
+  try {
+    names = readdirSync(folderOf(service)).filter((name) => !name.startsWith("."))
+  } catch (error) {
+    if (!absent(error)) throw error
+  }
+  if (!names.length) throw missing()
+  if (names.length > 1)
+    throw new Refusal(`${names.length} items are under that service, so name one with -a`, 2)
+  return join(folderOf(service), names[0]!)
+}
 
 // The file is made at mode 600 beside its place and renamed onto it, so no reader ever finds it wider or half written.
 const save = (file: string, value: string) => {
@@ -61,11 +78,11 @@ const save = (file: string, value: string) => {
   }
 }
 
-type Flags = { account: string; replace: boolean; service: string; show: boolean; value?: string }
+type Flags = { account?: string; replace: boolean; service: string; show: boolean; value?: string }
 
 // -s and -a name the item, -U lets an add replace it, and -w prints a find's value or carries an add's, read from stdin when it is the last word.
-const flagsOf = (words: string[], adding: boolean): Flags => {
-  const flags: Flags = { account: "", replace: false, service: "", show: false }
+const flagsOf = (words: string[], adding: boolean, finding = false): Flags => {
+  const flags: Flags = { replace: false, service: "", show: false }
   for (let i = 0; i < words.length; i++) {
     const word = words[i]
     if (word === "-s" || word === "-a") {
@@ -79,7 +96,8 @@ const flagsOf = (words: string[], adding: boolean): Flags => {
       if (adding) flags.value = words[++i]
     } else throw new Refusal("an option other than -s, -a, -w and -U", 2)
   }
-  if (!flags.service || (flags.service !== LOGIN && !flags.account))
+  const unnamed = flags.account === undefined ? !finding : !flags.account
+  if (!flags.service || (flags.service !== LOGIN && unnamed))
     throw new Refusal("an item is named by -s and -a", 2)
   return flags
 }
@@ -89,10 +107,12 @@ const stdin = () => readFileSync(0, "utf8")
 const command = (words: string[], input: () => string): void => {
   const [verb, ...rest] = words
   if (verb === "find-generic-password") {
-    const { account, service, show } = flagsOf(rest, false)
+    const { account, service, show } = flagsOf(rest, false, true)
+    const lone = account === undefined && service !== LOGIN
+    const file = lone ? onlyFile(service) : fileOf(service, account)
     let value: string
     try {
-      value = readFileSync(fileOf(service, account), "utf8")
+      value = readFileSync(file, "utf8")
     } catch (error) {
       if (absent(error)) throw missing()
       throw error

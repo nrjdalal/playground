@@ -16,7 +16,7 @@ A stack that shows test data instead, a made-up machine for tests and screenshot
 
 `/dashboard` opens your chat with the dispatcher, the session you talk to (`sessions.names`' dispatcher, `dispatcher` by default, unless `PLAYGROUND_DISPATCHER` names another), with the box to message it.
 A second dispatcher runs only when you start one (`playground add --dispatcher`, or the plus on Alpha's row), beside the first on another model (the first's name plus `-2`, unless `PLAYGROUND_DISPATCHER_SECONDARY` names another), with a chat and a box of its own, opened from its row in the sidebar.
-The Assistant has a chat and a box of its own too, opened from its **Assistant** row under Orchestrators, whatever its session is named.
+The Assistant has a chat and a box of its own too, opened from its **Assistant** row under Orchestrators, whatever its session is named, and so does [every other agent](/docs/agents#open-an-agent).
 Each dispatcher's chat and its box are named by its label, such as Message Alpha; the model its newest reply ran shows in its sidebar row's tooltip.
 A menu directly left of the box's send button, such as **Opus · High**, shows the model and effort the dispatcher's newest reply ran with, and a pick types `/model` or `/effort` into it for you; the row shows the new one from its next reply.
 A model pick answers Claude Code's switch confirm for you when it shows one, and reads done once the session's status line names the new model; otherwise its message says what the session shows.
@@ -41,7 +41,11 @@ Drag the divider to resize the two halves; let go near the middle and it snaps t
 The halves open at the split you last left, after a reload too.
 On a phone the same bar sits at the bottom of the page, with the page itself as its first square and Menu, which opens the sidebar, as its last.
 
-A link to `/dashboard` that names another session (`?worker=`) opens that session's own view, read-only but for one with a box of its own (the Assistant's, the second dispatcher's or the hosted session's), and one that names a session that has ended opens your chat.
+A link to `/dashboard` that names another session (`?worker=`) opens that session's own view, with a box to message it, so you can write to Ops or any other agent while your dispatcher is stuck.
+What you type goes into that session's own terminal as if you typed it there; a session waiting on a prompt takes it once the prompt is answered.
+A session that takes no message says why in the box's place: it ended, it runs on another machine, or another live session has the same name.
+With `PLAYGROUND_DISPATCHER` set, only the dispatchers and the hosted session take a message, and one to any other agent fails and says so.
+When a session ends, a view you opened stays, with the words you had typed; a link to a session that ended before you opened it opens your chat.
 A link to something waiting on you (`#needs-you-<id>`) opens the view that holds it.
 
 ### Send a message
@@ -167,7 +171,7 @@ This browser keeps the order for your account across reloads, and a new group jo
 
 Before the model's logo at the end of the Claude dispatcher's row, the week and the 5-hour window of your Claude usage each show as an icon and a number, in the system icons' green, orange and red.
 Its hover draws a bar for each account: orange when the account will end over 90% used at this rate, and red when it will run out first.
-An account with no 5-hour window shows `none` for it, and is left out of the combined 5-hour figure.
+An account with no 5-hour window shows only its week, and with several accounts the 5-hour figure and its hover cover only the accounts that have the window.
 That usage is the first Claude account you added in [Settings](/docs/settings) that gives a reading, read with the token this computer's secret store (the Keychain on a Mac, on Linux a file only you can read) keeps for it; with none added, it is the account Claude Code itself is signed in with.
 With a GLM key added in [Settings](/docs/settings), its week and 5-hour window show the same way on the GLM dispatcher's row, or, while none runs on GLM, on the second dispatcher's row, led by the Z.ai mark, each hover naming GLM.
 When a usage window stops being reported, or GLM's have not been read for 10 minutes, its last reading stays, gray and dimmed, its hover saying it is stale, when it reset and when it was last seen.

@@ -55,7 +55,8 @@
   offering no ✓ since its poster closes it;
   Planned holds what the list would show that its poster or the owner marked `planned` in its preview (`planned` in `inboxView`), out of the list and the Inbox square's count, still answerable, until it is answered, the owner's Move back clears it (`POST /api/v1/inbox/:id/plan` with `planned: false`, `planItem` in `api/hono/src/lib/dashboard/inbox.ts`), or its poster runs `ask start`;
   the owner's Plan sets it on an open decision or draft or an update in the list, through the same route with `planned: true`, moving the version and telling the poster nothing, and the hosted build offers neither, since the relay carries no Plan;
-  Later holds the open items and updates put away until a time still ahead, which the API returns apart from `items` as `snoozed` (`listItems`), since every other reader of `items` takes a row there as awake;
+  Later holds the open items and updates put away until a time still ahead, which the API returns apart from `items` as `snoozed` (`listItems`), since every other reader of `items` takes a row there as awake,
+  Later and Archive sharing one read capped at 200 (`MAX_SHOWN`), as is the list's read of unread updates and whatever else moved in the last week: each keeps every pinned card, by either pin (`pinned_at` or the poster's `preview.pinned`), then the last changed (`updatedAt`, since an edit raises no `ref`), the list's unread ones first;
   Archive holds what the owner archived, which the API returns apart from `items` as `archived` for the same reason, and the ones set aside by the old `clear` not dismissed, however old, each the same card it was in the list, with no shelf mute (its title quiet as any answered card's),
   offering Later, Move back and Dismiss (Move back and Dismiss alone on a `cleared` one, no longer open, and on one answered before it was archived), and the row's right end a ghost Dismiss all in Archive while it shows (a ✓, `RiCheckLine`, `ShelfDismiss`), which does to every card on it what that card's own Dismiss does, one after another (`dismissEach`):
   one that still waits is set aside, its poster told `set-aside`, and anything else marked dismissed, its poster told `dismiss`;
@@ -70,7 +71,7 @@
   A stopped worktree picked shows Start in the frame, which starts it as a Vibeground (`POST /api/v1/stacks/start`, `startVibe()` in `api/hono/src/lib/dashboard/vibe.ts`, stack.md) and opens it once it serves, one started and not serving yet reading starting in the list and showing Starting with Stop in the frame,
   and a running Vibeground (`vibe` in the list, its `.turbo/vibe.json`) shows Stop in the bar (`POST /api/v1/stacks/stop`) and, under it,
   its badge (`vibeLabel()` in `web/next/src/lib/test-data.ts`) and Done, the owner's click sending the dispatcher `doneMessage()` (`web/next/src/lib/previews.ts`) through the outbox,
-  since the message route reaches the dispatchers and the assistant alone: it names the worktree, branch and session, for the dispatcher to route, to push to the branch's open PR, else open one into its parent, never merge;
+  since the dispatcher routes what comes of it: the message names the worktree, branch and session, and says to push to the branch's open PR, else open one into its parent, never merge;
   a fixture stack marks its made-up worktree running or stopped in the scratch copy.
   The 8 newest Previews pages follow, which load sandboxed with no script.
   A stack's link opens in a new tab with the bar's open-out button, where it works as itself on its own sign-in; the sidebar's brand opens the Inbox tab on Preview (`openPreview()` in `web/next/src/lib/previews.ts`).
@@ -670,7 +671,8 @@
 
   `bun run ask example code|decision|delete|questions|slack|ui` prints each worked example as an item to fill in, the asks below and the delete and slack decisions above.
   `bun run ask new` prints a hint on stderr, and posts the item all the same, when an ask's text runs past 300 characters with no list, code block or attachment, an ask labels no options,
-  an ask's options name no recommended pick (no `options` label and not `deny` ends `(Recommended)`, or a `questions` entry has no `recommended`; an owner's-act card, whose every label starts `I `, and a card a gate reads word for word, whose row reads `Merge #<n> as shown`, `Merge <owner>/<repo>#<n> as shown` or `Ship everything now, skip the new-user check this once`, have none),
+  an ask's options name no recommended pick (no `options` label and not `deny` ends `(Recommended)`, or a `questions` entry has no `recommended`; an owner's-act card, whose every label starts `I `, and a card with a row a gate reads need none:
+  `Merge #<n> as shown`, which may end so all the same, and the two read word for word, `Merge <owner>/<repo>#<n> as shown` and `Ship everything now, skip the new-user check this once`),
   a line of an ask's or a read-only update's text outside a code block names a PR (a number after a `#` or after `PR`), a tracker ID (`ABC-123`, never a version such as `GLM-4.7`) or a commit sha with no link on that line (an Inbox ref, `#iN`, needs none),
   or a code block other than a `diff`, `progress` or `ui` one in an ask's or a read-only update's text holds a line past `ASK_CODE_COLUMNS` (`shapeHints`).
   `bun run ask new`, `ask edit` and `ask row` refuse an ask's or a read-only update's `progress` block whose line holds other than 4 or 5 fields, a percent outside 0 to 100 or a state none of the four, naming the block, the line and its words, and post nothing (`progressRefusal` in `api/hono/src/lib/dashboard/ask-shape.ts`).
@@ -679,6 +681,8 @@
   a `progress` block is the dispatcher's one in-flight card, so `ask new` refuses a second of it: a non-dispatcher's card, or the dispatcher's own card a second time, a different title, naming the open one, while `ask edit` carries the dispatcher's card to its end, so a job keeps one card (`progressCardRefusal`, PG-2720).
   a card in Done is out of flight, so the dispatcher's next card under another title posts, while a post under the title of one the owner sent to Done still edits it and brings it back unread (`inflightOf`, `postOrEdit`, PG-3989).
   the daily ledger card posts beside it: a dispatcher card whose title is the ledger prefix (`PLAYGROUND_LEDGER_TITLE`, Firefighting, stack.md's org rule) alone or followed by `: ` and a day passes, and is never the in-flight card (`isLedgerTitle`, `inflightOf` in `api/hono/src/lib/dashboard/inbox.ts`).
+  `bun run ask new`, `ask edit` and `ask row` refuse a card with a `Merge #<n> as shown` go row until each PR it names is reviewed and tested at the card's sha, as [The preview card](../../packages/scripts/src/pr-merge/README.md#the-preview-card) says.
+  `previewCardRefusal` in `api/hono/src/lib/dashboard/preview-card.ts` runs `packages/scripts/src/pr-merge/card-ready.ts` as a child once the item's shape reads, from this command alone and never inside a request.
   The four, as their card shows the text (`tests/api/hono/src/lib/dashboard/ask-shape.test.ts` holds this file to the templates):
 
   ````markdown

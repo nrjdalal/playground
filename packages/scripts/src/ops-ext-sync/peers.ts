@@ -9,12 +9,16 @@ const SCOPE_MS = 5 * 60_000
 // a scope's name goes into the peer's shell, so only a plain one is read
 const SYNCED = /^(\w[\w.-]*) synced with /
 
-// Each scope these lines of this machine's sync say it synced, synced on every peer by its own playground ext sync <scope>, the peers all at once; one line for each peer that did not sync them all. A peer with no gh login syncs nothing and still exits 0, so its lines are read, never its exit alone.
-export const syncPeerScopes = async (ctx: Context, here: string[]): Promise<string[]> => {
+// Each scope these lines of this machine's sync say it synced, synced on every peer by its own playground ext sync <scope>, the peers all at once; one problem for each peer that did not sync them all, and one line for each that did. A peer that never had a repository for a scope syncs nothing and still exits 0, so its lines are read, never its exit alone.
+export const syncPeerScopes = async (
+  ctx: Context,
+  here: string[],
+): Promise<{ problems: string[]; synced: string[] }> => {
   const scopes = here.flatMap((line) => SYNCED.exec(line)?.[1] ?? [])
-  if (!scopes.length) return []
+  const synced: string[] = []
+  if (!scopes.length) return { problems: [], synced }
   const cluster = await peersOf(ctx.repo, process.env.HOME || homedir())
-  if ("why" in cluster) return [`ext sync: no peer synced: ${cluster.why}`]
+  if ("why" in cluster) return { problems: [`ext sync: no peer synced: ${cluster.why}`], synced }
   const problems = await Promise.all(
     cluster.peers.map(async ({ name, target }) => {
       const whys: string[] = []
@@ -31,8 +35,13 @@ export const syncPeerScopes = async (ctx: Context, here: string[]): Promise<stri
           lines.at(-1)
         whys.push(why ?? `${scope}: exit ${code}`)
       }
-      return whys.length ? `${name} did not sync: ${whys.join("; ")}` : null
+      if (whys.length) return `${name} did not sync: ${whys.join("; ")}`
+      synced.push(`peer ${name} synced ${scopes.join(", ")}`)
+      return null
     }),
   )
-  return problems.flatMap((problem) => (problem ? [`ext sync: peer ${problem}`] : []))
+  return {
+    problems: problems.flatMap((problem) => (problem ? [`ext sync: peer ${problem}`] : [])),
+    synced,
+  }
 }

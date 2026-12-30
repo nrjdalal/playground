@@ -61,6 +61,7 @@ import {
   lt,
   lte,
   or,
+  type SQL,
   sql,
   TransactionRollbackError,
 } from "drizzle-orm"
@@ -2180,36 +2181,52 @@ export async function listItems(
       ),
     ),
   )
-  // what needs him and what waits on a verb are never capped, so a pile of unread updates cannot push a decision or a card in hand out of the list or the count; what is put away with Later, the archived and every set-aside (cleared) item not dismissed, however old, come too, for the Inbox's shelves
-  const [open, waiting, rest, shelved] = await Promise.all([
-    db.select().from(inboxItem).where(needsYou),
-    db.select().from(inboxItem).where(pending),
+  // the cap picks by the last change, never by ref, which no edit raises, and cuts no card pinned by a person, a session or its poster; the rows come newest first by when each was posted
+  const capped = (where: SQL | undefined, ...first: SQL[]) =>
     db
       .select()
       .from(inboxItem)
       .where(
         and(
-          sql`not (${needsYou})`,
-          awakeSql,
-          or(isNull(inboxItem.readAt), gt(inboxItem.updatedAt, since)),
+          where,
+          or(
+            gt(inboxItem.pinnedAt, OWNER_UNPINNED),
+            sql`${inboxItem.preview} ->> 'pinned' = 'true'`,
+            inArray(
+              inboxItem.id,
+              db
+                .select({ id: inboxItem.id })
+                .from(inboxItem)
+                .where(where)
+                .orderBy(...first, desc(inboxItem.updatedAt), desc(inboxItem.ref))
+                .limit(MAX_SHOWN),
+            ),
+          ),
         ),
       )
       .orderBy(desc(inboxItem.ref))
-      .limit(MAX_SHOWN),
-    db
-      .select()
-      .from(inboxItem)
-      .where(
-        or(
-          and(or(eq(inboxItem.status, "open"), eq(inboxItem.kind, "update")), sql`not ${awakeSql}`),
-          // an answered card he archived from Done (PG-1909)
-          sql`(${inboxItem.answer} ->> 'archivedAt' is not null and ${inboxItem.answer} ->> 'dismissedAt' is null)`,
-          // a set-aside item he dismissed has gone to Done, which keeps a week as every settled item does
-          and(eq(inboxItem.status, "cleared"), sql`${inboxItem.answer} ->> 'dismissedAt' is null`),
-        ),
-      )
-      .orderBy(desc(inboxItem.ref))
-      .limit(MAX_SHOWN),
+  // what needs him and what waits on a verb are never capped, so a pile of unread updates cannot push a decision or a card in hand out of the list or the count; what is put away with Later, the archived and every set-aside (cleared) item not dismissed, however old, come too, for the Inbox's shelves
+  const [open, waiting, rest, shelved] = await Promise.all([
+    db.select().from(inboxItem).where(needsYou),
+    db.select().from(inboxItem).where(pending),
+    capped(
+      and(
+        sql`not (${needsYou})`,
+        awakeSql,
+        or(isNull(inboxItem.readAt), gt(inboxItem.updatedAt, since)),
+      ),
+      // unread first, since Done stamps updatedAt too, so a bulk Done would push an unread update out
+      desc(isNull(inboxItem.readAt)),
+    ),
+    capped(
+      or(
+        and(or(eq(inboxItem.status, "open"), eq(inboxItem.kind, "update")), sql`not ${awakeSql}`),
+        // an answered card he archived from Done (PG-1909)
+        sql`(${inboxItem.answer} ->> 'archivedAt' is not null and ${inboxItem.answer} ->> 'dismissedAt' is null)`,
+        // a set-aside item he dismissed has gone to Done, which keeps a week as every settled item does
+        and(eq(inboxItem.status, "cleared"), sql`${inboxItem.answer} ->> 'dismissedAt' is null`),
+      ),
+    ),
   ])
   const seen = new Set([...open, ...waiting].map((row) => row.id))
   const recent = rest.filter((row) => !seen.has(row.id))

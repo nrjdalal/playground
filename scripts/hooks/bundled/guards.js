@@ -4837,6 +4837,7 @@ var namedKinds = () => {
   ]);
 };
 var placedKindOfName = (name) => kindOfName(name) ?? namedKinds().get(name) ?? null;
+var DISPATCHER_SLOT_LABELS = ["Alpha", "Bravo"];
 var slotOfName = (name) => {
   const kinds = namedKinds();
   if (name.endsWith("-2") && kinds.get(name.slice(0, -2)) === "dispatcher")
@@ -4929,6 +4930,7 @@ async function codexName(sessionId, environment = process.env) {
   } catch {}
   return name;
 }
+var nameOf = async (sessionId, environment) => await registryName(sessionId, environment) ?? await codexName(sessionId, environment) ?? "";
 async function rosterKind(name, environment = process.env) {
   const path = join6(dataDirOf(environment), "roster.json");
   try {
@@ -4943,13 +4945,30 @@ async function rosterRole(name, environment = process.env) {
   const kind = await rosterKind(name, environment);
   return kind ? FACTORY_ROLE_OF_KIND[kind] : "";
 }
+async function strayDispatcher(env, sessionId) {
+  try {
+    const name = await nameOf(String(sessionId), env);
+    const numbers = /(?:-\d+)+$/.exec(name)?.[0] ?? "";
+    if (numbers && numbers !== "-2") {
+      await loadNames(env);
+      const bases = [...numbers.matchAll(/-/g)].map((dash) => name.slice(0, dash.index - numbers.length));
+      if (!slotOfName(name) && bases.some(slotOfName))
+        return true;
+    }
+    const roster = await Bun.file(join6(dataDirOf(env), "roster.json")).json();
+    const slot = roster.agents.find((a) => a?.name === name)?.slot;
+    return Boolean(slot) && !DISPATCHER_SLOT_LABELS[Number(slot) - 1];
+  } catch {
+    return false;
+  }
+}
 async function sessionRole(environment, sessionId) {
   if (environment.PLAYGROUND_ROLE)
     return environment.PLAYGROUND_ROLE;
   if (typeof sessionId !== "string")
     return "";
   try {
-    const name = await registryName(sessionId, environment) ?? await codexName(sessionId, environment) ?? "";
+    const name = await nameOf(sessionId, environment);
     const role = name && await rosterRole(name, environment);
     if (role)
       return role;
@@ -12552,6 +12571,16 @@ var slackSettings = defineSettings({
 });
 // packages/settings/src/slots.ts
 var slotSettings = defineSettings({
+  "slots.lanes": {
+    default: {},
+    description: "How many CPU lanes run-slot opens, 4 to 6, by the machine's short hostname (hostname -s): a machine with no entry has 4. The lanes past the first open while the load, the CPU and the memory allow, and one lane's 2 units stay for small runs, so 4 lanes hold 3 medium runs and 6 hold 5.",
+    schema: record2(string2().regex(/^[A-Za-z0-9][A-Za-z0-9-]*$/, "a machine's short hostname"), number2().int().min(4).max(6))
+  },
+  "slots.lookSeconds": {
+    default: {},
+    description: "The seconds between two looks of the first 3 runs in run-slot's queue, the next to start and the oldest, 3 to 15, by the machine's short hostname (hostname -s), so a busy machine with cores to spare fills a freed lane within seconds. Every other run, and each one on a machine with no entry, looks every 15 s, or every 30 s behind the first once it has waited 5 minutes. Each look costs CPU, more with a longer queue.",
+    schema: record2(string2().regex(/^[A-Za-z0-9][A-Za-z0-9-]*$/, "a machine's short hostname"), number2().int().min(3).max(15))
+  },
   "slots.modelBound": {
     default: 2,
     description: "How many runs that mostly wait on a model (run-slot.sh <who> --model-bound -- <command>, such as a parity replay) hold a slot at once, counted apart from the CPU slots, so one never holds a CPU slot while its CPU idles.",
@@ -19477,7 +19506,9 @@ function createCall(subject) {
   return CREATE.test(subject) || /save_issue|create_?issue|issues?_?create/i.test(subject);
 }
 async function check16(raw, environment = process.env, now = new Date) {
-  const role = await sessionRole(environment, sessionOf(raw));
+  let role = await sessionRole(environment, sessionOf(raw));
+  if ((!role || role === "dispatcher") && await strayDispatcher(environment, sessionOf(raw)))
+    role = "lead";
   if (!role)
     return;
   try {

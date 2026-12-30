@@ -342,7 +342,10 @@ describe("the owner's yes", () => {
   }
 
   test("a sync that leaves the scope on this machine exits 0 and is not called done, where one that pushed is", async () => {
-    const local = await synced(() => ({ code: 1, out: "" }))
+    const local = await synced(() => ({
+      code: 1,
+      out: "GraphQL: Could not resolve to a Repository with the name 'made-up'. (repository)\n",
+    }))
     expect(local).toContain("stays on this machine")
     const o = await opsWa(() => ({ code: 0, out: local }))
     await o.settings.ownerRun("ext-sync", "spark-b")

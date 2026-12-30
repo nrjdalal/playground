@@ -187,6 +187,28 @@ describe("startTemplate on a stack reading its own machine", () => {
     )
   })
 
+  test("from a worktree, the brief is the worktree's own and the start runs the main checkout's scripts, since spawn.sh refuses a worktree's copy that differs", async () => {
+    const main = mkdtempSync(join(scratch, "main-"))
+    const desk = join(main, ".claude/worktrees/desk")
+    mkdirSync(join(desk, "scripts/briefs"), { recursive: true })
+    writeFileSync(join(desk, "scripts/briefs/orchestrator.md"), "the worktree's brief\n")
+    const { calls, run } = cli({ code: 0 })
+    const answer = await startTemplate("orchestrator", {
+      data: mkdtempSync(join(scratch, "fresh-")),
+      isHeld: async () => false,
+      live: true,
+      login: null,
+      root: desk,
+      run,
+      seat: NO_SEAT,
+    })
+    expect(answer.status).toBe("started")
+    expect(calls.slice(1).map((argv) => (argv[1] === "manager" ? argv[0] : argv[1]))).toEqual([
+      `${main}/scripts/roster.ts`,
+      `${main}/scripts/spawn.sh`,
+    ])
+  })
+
   test("a fresh data folder's brief-dispatcher-2.md is filled from scripts/briefs/dispatcher-2.md, the second dispatcher's own brief", async () => {
     const fresh = mkdtempSync(join(scratch, "fresh-"))
     const { run } = cli({ code: 0 })

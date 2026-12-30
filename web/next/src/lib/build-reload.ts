@@ -31,9 +31,11 @@ export function buildReload({
   return busy ? "wait" : "reload"
 }
 
-// Pure: whether the outbox shows words a reload would lose: a failed message, which waits on the owner's Retry and is never kept in the tab's storage, while a queued or sending one is resent under its own id.
-export const holdsText = (outbox: readonly Pick<OutboxMessage, "state">[]): boolean =>
-  outbox.some((m) => m.state === "failed")
+// Pure: whether the page shows words a reload would lose: a failed message, which waits on the owner's Retry and is never kept in the tab's storage, while a queued or sending one is resent under its own id, or the view of a session that ended, which no fresh page opens.
+export const holdsText = (
+  outbox: readonly Pick<OutboxMessage, "state">[],
+  ended: boolean,
+): boolean => ended || outbox.some((m) => m.state === "failed")
 
 // Pure: the version a /api/health body names, or null for any other body.
 export const versionOf = (body: unknown): string | null => {
@@ -79,8 +81,8 @@ const storedReload = (): string | null => {
   }
 }
 
-// Reloads the page once when a roll serves a new build: the live Dashboard's production build has no dev socket, so an open tab would keep its old build against the new API. It reads /api/health every 30s and on focus; the outbox keeps queued messages across the reload in sessionStorage, and the reload waits while a failed one shows or a field inside HOLDS_RELOAD holds words the owner typed.
-export function useBuildReload(outbox: readonly OutboxMessage[]): void {
+// Reloads the page once when a roll serves a new build: the live Dashboard's production build has no dev socket, so an open tab would keep its old build against the new API. It reads /api/health every 30s and on focus; the outbox keeps queued messages across the reload in sessionStorage, and the reload waits while a failed one shows, the view of a session that ended is open, or a field inside HOLDS_RELOAD holds words the owner typed.
+export function useBuildReload(outbox: readonly OutboxMessage[], ended: boolean): void {
   const { data } = useQuery({
     queryKey: BUILD_QUERY_KEY,
     queryFn: readVersion,
@@ -89,7 +91,7 @@ export function useBuildReload(outbox: readonly OutboxMessage[]): void {
   })
   const loaded = useRef<string | null>(null)
   const held = useRef(false)
-  held.current = holdsText(outbox)
+  held.current = holdsText(outbox, ended)
   // every field the owner has typed into, by its own input events, since React keeps a controlled field's defaultValue equal to its value
   const typed = useRef(new Set<HTMLElement>())
   useEffect(() => {

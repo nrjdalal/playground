@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, spyOn, test } from "bun:test"
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -100,6 +100,10 @@ const setUp = (peers: Record<string, (scope: string) => Answer>) => {
     bareOf: (scope: string) => bare(slugOf(scope)),
     ctx,
     nightly: beat("ext-sync"),
+    kept: () => {
+      const path = join(data, "ops/log/ops-ext-sync.log")
+      return existsSync(path) ? readFileSync(path, "utf8").trimEnd().split("\n") : []
+    },
     note,
     pushed: (scope: string) =>
       head(bare(slugOf(scope)), "main") === head(scopeDir(data, scope), "HEAD"),
@@ -129,6 +133,75 @@ test("a scope that fails here goes to ops once, and each peer syncs the other sc
   expect(peers).toEqual([`spark-test ${ME}`])
   expect(sent).toEqual([expect.stringContaining(REFUSED)])
   expect(threw).toBe(true)
+})
+
+test("a look-up that fails here reaches ops with gh's reason, and the other scopes still sync (#4712)", async () => {
+  const { ctx, nightly, pushed } = setUp({ "spark-test": SYNCED })
+  const { run } = ctx
+  ctx.run = async (argv, ...rest) =>
+    argv[0] === "gh" && argv[3] === slugOf("acme")
+      ? { code: 1, out: "HTTP 401: Bad credentials (https://api.github.com/graphql)\n" }
+      : run(argv, ...rest)
+  const { peers, sent, threw } = await nightly()
+  expect(sent).toEqual([
+    expect.stringContaining(
+      `acme: gh could not look up ${slugOf("acme")}: HTTP 401: Bad credentials (https://api.github.com/graphql)`,
+    ),
+  ])
+  expect({ peers, pushed: pushed(ME), threw }).toEqual({
+    peers: [`spark-test ${ME}`],
+    pushed: true,
+    threw: true,
+  })
+})
+
+const pusher = (bare: string) => {
+  const other = mkdtempSync(join(scratch, "other-"))
+  extGit(other, ["clone", "-q", bare, "."])
+  return (word: string) => {
+    const who = ["-c", "user.name=x", "-c", "user.email=x@example.test"]
+    const message = `${word} ghp_${"a".repeat(36)}`
+    extGit(other, [...who, "commit", "-q", "--allow-empty", "-m", message])
+    expect(extGit(other, ["push", "-q", "origin", "HEAD:main"]).code).toBe(0)
+    const at = extGit(other, ["rev-parse", "--short", "HEAD"]).out
+    return `acme: found in what came from ${slugOf("acme")}, on GitHub already: the message of commit ${at} holds a GitHub token`
+  }
+}
+
+test("a find in what came in goes to ops, is kept, and fails no beat", async () => {
+  const { bareOf, kept, nightly, visibility } = setUp({ "spark-test": SYNCED })
+  await nightly()
+  const push = pusher(bareOf("acme"))
+  const first = push("one")
+  const { peers, sent, threw } = await nightly()
+  expect({ sent, threw }).toEqual({ sent: [`ops: ${first}`], threw: false })
+  expect(peers).toEqual(["spark-test acme", `spark-test ${ME}`])
+  expect(kept().filter((line) => line.endsWith(first))).toEqual([
+    `2026-11-18T02:30:00.000Z ${first}`,
+  ])
+  const second = push("two")
+  visibility[slugOf(ME)] = "PUBLIC"
+  const both = await nightly()
+  expect(both.sent).toEqual([`ops: ${second}`, expect.stringContaining(`${ME}: refused: `)])
+  expect(both.threw).toBe(true)
+})
+
+test("a find in what came in is kept and sent before the peers sync", async () => {
+  let cut = false
+  const { bareOf, kept, nightly } = setUp({
+    "spark-test": (scope) => {
+      if (cut) throw new Error("cut")
+      return SYNCED(scope)
+    },
+  })
+  await nightly()
+  const find = pusher(bareOf("acme"))("one")
+  cut = true
+  const { sent, threw } = await nightly()
+  expect({ sent, threw }).toEqual({ sent: [`ops: ${find}`], threw: true })
+  expect(kept().at(-1)).toBe(`2026-11-18T02:30:00.000Z ${find}`)
+  cut = false
+  expect((await nightly()).sent).toEqual([])
 })
 
 test("with every scope failed here no peer runs", async () => {
@@ -166,6 +239,73 @@ test("a peer whose sync exits 0 with a scope left on its machine, or fails one, 
   })
   expect((await nightly()).sent).toEqual([
     `ops: ext sync: peer spark-test did not sync: acme ${stays}; playground ext: ext sync: ${ME}: its commits do not rebase`,
+  ])
+})
+
+test("a peer's refused push reaches ops with its reason", async () => {
+  const why =
+    "acme: refused, nothing pushed: docs/key.md holds a GitHub token, in commit 0a1b2c3, not pushed yet"
+  const { nightly } = setUp({
+    "spark-test": (scope) =>
+      scope === "acme"
+        ? { code: 1, out: `a note first\nplayground ext: ext sync: ${why}\na note last\n` }
+        : SYNCED(scope),
+  })
+  expect((await nightly()).sent).toEqual([
+    `ops: ext sync: peer spark-test did not sync: playground ext: ext sync: ${why}`,
+  ])
+})
+
+test("each run keeps its result with its time: every scope and peer that synced, and every problem", async () => {
+  const { kept, nightly, soon, visibility } = setUp({
+    "spark-down": () => ({ code: 255, out: "timed out\n" }),
+    "spark-test": SYNCED,
+  })
+  const synced = (scope: string) =>
+    expect.stringMatching(
+      new RegExp(`^2026-11-18T02:30:00.000Z ${scope} synced with ${slugOf(scope)} at \\w+$`),
+    )
+  await nightly()
+  expect(kept()).toEqual([
+    synced("acme"),
+    synced(ME),
+    `2026-11-18T02:30:00.000Z peer spark-test synced acme, ${ME}`,
+    "2026-11-18T02:30:00.000Z ext sync: peer spark-down not reached: timed out",
+  ])
+  await soon()
+  expect(kept()).toHaveLength(4)
+  visibility[slugOf("acme")] = visibility[slugOf(ME)] = "PUBLIC"
+  await nightly()
+  expect(kept()).toHaveLength(5)
+  expect(kept()[4]).toContain(REFUSED)
+})
+
+test("a result that cannot be kept fails no sync, and its alerts still go out", async () => {
+  const { ctx, nightly, pushed, visibility } = setUp({ "spark-test": SYNCED })
+  await Bun.write(join(ctx.ops, "log"), "a file where the folder goes\n")
+  const error = spyOn(console, "error").mockImplementation(() => {})
+  try {
+    expect(await nightly()).toMatchObject({ sent: [], threw: false })
+    expect(pushed("acme")).toBe(true)
+    expect(error).toHaveBeenCalledTimes(1)
+    visibility[slugOf("acme")] = "PUBLIC"
+    expect((await nightly()).sent).toEqual([expect.stringContaining(REFUSED)])
+  } finally {
+    error.mockRestore()
+  }
+})
+
+test("a result is kept when its alert fails", async () => {
+  const { ctx, kept, nightly, visibility } = setUp({ "spark-test": SYNCED })
+  visibility[slugOf("acme")] = "PUBLIC"
+  ctx.send = async () => {
+    throw new Error("no alert went out")
+  }
+  expect((await nightly()).threw).toBe(true)
+  expect(kept()).toEqual([
+    expect.stringContaining(`${ME} synced with ${slugOf(ME)}`),
+    expect.stringContaining(`peer spark-test synced ${ME}`),
+    expect.stringContaining(REFUSED),
   ])
 })
 
@@ -207,7 +347,7 @@ test("after a failure the 5-minute beat waits for a new commit, and the nightly 
 })
 
 test("a commit the pull rebased before a refused push is not a new commit", async () => {
-  const { bareOf, nightly, note, soon } = setUp({ "spark-test": SYNCED })
+  const { bareOf, kept, nightly, note, soon } = setUp({ "spark-test": SYNCED })
   await nightly()
   const other = `${bareOf("acme")}-other`
   Bun.spawnSync(["git", "clone", "-q", bareOf("acme"), other])
@@ -218,7 +358,9 @@ test("a commit the pull rebased before a refused push is not a new commit", asyn
   extGit(other, ["push", "-q", "origin", "HEAD:main"])
   writeFileSync(join(bareOf("acme"), "hooks/pre-receive"), "#!/bin/sh\nexit 1\n", { mode: 0o755 })
   note("acme", "a second acme note")
-  expect((await soon()).sent).toEqual([expect.stringContaining("acme: git push failed")])
+  expect((await soon()).sent).toEqual([expect.stringMatching(/acme: git push failed[^]*\n/)])
+  // git's answer has several lines, and the kept result one
+  expect(kept().filter((line) => !line.startsWith("2026-11-18T02:30:00.000Z "))).toEqual([])
   expect(await soon()).toMatchObject({ ran: 0, sent: [] })
 })
 

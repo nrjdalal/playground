@@ -15,7 +15,7 @@ import { join } from "node:path"
 import { LIGHT } from "../../../../packages/scripts/src/commit-slot"
 import { HERDR_SESSIONS } from "../../../../packages/scripts/src/ops-herdr/herdr"
 import { refusalOf } from "../../../../packages/scripts/src/playground/prompt"
-import { callKey, transcriptOf } from "../../../../packages/scripts/src/stuck-alert"
+import { alertText, callKey, transcriptOf } from "../../../../packages/scripts/src/stuck-alert"
 import { LIMIT_LINES } from "../../../limit-lines"
 import { OLD_NAMES } from "../../../session-names"
 import { storeWith } from "../../hooks/render-set"
@@ -1194,6 +1194,32 @@ describe("a permission prompt read off the screen", () => {
     expect(refusalOf("k3m9px-worker", screen.join("\n"), transcript, key)).toBe("")
   })
 
+  test("gives no key that picker would refuse, since another alerted command could own the prompt (#4587)", async () => {
+    const config = scratch()
+    transcripts(config)
+    const other = COMMAND.replace("-p /tmp", "-p/tmp")
+    const text = alertText({
+      detail: other,
+      key: callKey({ command: other }),
+      last: "",
+      name: "k3m9px-worker",
+      reason: "permission",
+      state: "stuck",
+      task: "",
+      tool: "Bash",
+    })
+    const outbox = join(config, "playground", "ops", "outbox")
+    mkdirSync(outbox, { recursive: true })
+    writeFileSync(
+      join(outbox, "ops-stuck-alert.jsonl"),
+      `${JSON.stringify({ at: "2026-12-24T16:25:54Z", job: "stuck-alert", text, to: "builder" })}\n`,
+    )
+    const answer = String(
+      await call(config, "prompt_answer", "k3m9px-worker", SESSION, screenOf(COMMAND)),
+    )
+    expect(answer).toContain("playground picker cannot answer it")
+  })
+
   // no-raw-spawn refuses the dispatcher's herdr call too, so the route left is a close and a resume by session id
   test("names the close and resume when no waiting call is surely its own", async () => {
     const config = scratch()
@@ -1987,11 +2013,14 @@ describe("ops-unstick's slot alerts", () => {
       ])
     })
 
+  // run-slot.sh's text with its CPU lanes written out where a loop names the list
+  const slotScript = () => {
+    const text = readFileSync(join(import.meta.dir, "../../../../scripts/ops/run-slot.sh"), "utf8")
+    return text.replaceAll("$LANE_SLOTS", /^LANE_SLOTS="(.+)"$/m.exec(text)![1]!)
+  }
+
   test("the slots read are run-slot.sh's own, each model slot by its name", async () => {
-    const script = readFileSync(
-      join(import.meta.dir, "../../../../scripts/ops/run-slot.sh"),
-      "utf8",
-    )
+    const script = slotScript()
     const fixed = script
       .match(/^\s*for s in ((?:run-slot\S* )+)\$\(ls "\$OPS"/m)?.[1]
       ?.trim()
@@ -2007,10 +2036,7 @@ describe("ops-unstick's slot alerts", () => {
   })
 
   test("an idle holder raises slot-idle on each of run-slot.sh's CPU slots alone", async () => {
-    const script = readFileSync(
-      join(import.meta.dir, "../../../../scripts/ops/run-slot.sh"),
-      "utf8",
-    )
+    const script = slotScript()
     const cpu = script.match(/^holders\(\) \{\n[^\n]*\n\s*for s in ([^;]+);/m)?.[1]?.split(" ")
     expect(cpu?.length).toBeGreaterThan(0)
     const config = scratch()

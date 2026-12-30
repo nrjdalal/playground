@@ -35,6 +35,7 @@ import {
   cycle,
   flowBeat,
   GH_OFFLINE,
+  GH_OFFLINE_WAIT_MS,
   ghAuth,
   leadOf,
   nextDue,
@@ -378,14 +379,18 @@ describe("run-slot hold", () => {
       `1760000000-${process.pid}-y8wqk2-worker`,
     ])
     hold(ops, "run-slot-2", "k3v9q2-worker", process.pid, now.getTime() - 10 * 60_000, [])
+    hold(ops, "run-slot-6", "m5rtv8-worker", process.pid, since, [])
     const { ctx, sent } = fake(ops, now)
     await runSlotHold(ctx)
-    expect(sent).toEqual([
-      {
-        text: `run-slot: g7wkr2-worker's run has held run-slot for 40 min while 1 waiter queues: bun run test:file tests/scripts/long.test.ts (pid ${process.pid}, since ${iso(since)})`,
+    expect(sent).toEqual(
+      [
+        ["g7wkr2-worker", "run-slot"],
+        ["m5rtv8-worker", "run-slot-6"],
+      ].map(([who, slot]) => ({
+        text: `run-slot: ${who}'s run has held ${slot} for 40 min while 1 waiter queues: bun run test:file tests/scripts/long.test.ts (pid ${process.pid}, since ${iso(since)})`,
         to: "ops",
-      },
-    ])
+      })),
+    )
   })
 
   test("a hold past 30 minutes with no live waiter queued tells ops nothing", async () => {
@@ -3587,9 +3592,123 @@ describe("gh-auth", () => {
     const bare = scratch()
     await probe(bare, at(10, 0), HANGING, {}, DAY_AGO, ["curl"])
     expect(result(bare).reason).toBe(GH_HANGS)
+  })
+
+  // gh before 2.104.0 prints no Error line, so its text reads the same for a dropped network and a refused token
+  test("a gh that fails with no Error line names the network when GitHub gives no answer, before the token or the keyring (#4676)", async () => {
+    const cases: [string, string, Answers, string][] = [
+      ["token, refused", "keyring", { ...SEATED, curl: { code: 7 } }, GH_OFFLINE],
+      ["keyring, no answer", "default", { ...GREETER, curl: { code: 28 } }, GH_OFFLINE],
+      ["token, answers", "keyring", { ...SEATED, curl: { code: 0 } }, TOKEN_INVALID],
+      ["keyring, answers", "default", { ...GREETER, curl: { code: 0 } }, KEYRING_LOCKED],
+      ["token, exit 126", "keyring", { ...SEATED, curl: { code: 126 } }, TOKEN_INVALID],
+      ["token, exit 127", "keyring", { ...SEATED, curl: { code: 127 } }, TOKEN_INVALID],
+    ]
+    for (const [label, store, answers, reason] of cases) {
+      const ops = scratch()
+      const failed = await probe(ops, at(10, 0), failing(store), answers)
+      expect([label, result(ops).reason]).toEqual([label, reason])
+      expect(failed.runs.filter((argv) => argv[0] === "curl")).toHaveLength(1)
+    }
+    const bare = scratch()
+    await probe(bare, at(10, 0), failing("keyring"), SEATED, DAY_AGO, ["curl"])
+    expect(result(bare).reason).toBe(TOKEN_INVALID)
+  })
+
+  const OFFLINE = { ...SEATED, curl: { code: 7 } }
+  const ONLINE = { ...SEATED, curl: { code: 0 } }
+  const after = (ms: number) => new Date(at(10, 0).getTime() + ms)
+
+  test("an offline machine reads as down at once, and posts its one alert only once the wait is over (#4676)", async () => {
     const ops = scratch()
-    const failed = await probe(ops, at(10, 0), failing("keyring"), { loginctl: "[]" })
-    expect(failed.runs.filter((argv) => argv[0] === "curl")).toEqual([])
+    const first = await probe(ops, at(10, 0), failing("keyring"), OFFLINE)
+    expect(result(ops)).toMatchObject({ ok: false, reason: GH_OFFLINE })
+    expect(waiter(ops)).toEqual([`gh cannot read GitHub: ${GH_OFFLINE}`])
+    const before = await probe(ops, after(GH_OFFLINE_WAIT_MS - 60_000), failing("keyring"), OFFLINE)
+    expect([first.inputs, before.inputs]).toEqual([[], []])
+    const over = await probe(ops, after(GH_OFFLINE_WAIT_MS), failing("keyring"), OFFLINE)
+    expect(alertTitles(over.inputs)).toEqual([`gh cannot read GitHub: ${GH_OFFLINE}`])
+    const later = await probe(ops, after(GH_OFFLINE_WAIT_MS + 60_000), failing("keyring"), OFFLINE)
+    expect(later.inputs).toEqual([])
+    const back = await probe(ops, after(GH_OFFLINE_WAIT_MS + 120_000), PASSING, ONLINE)
+    expect(resolves(back.runs)).toHaveLength(1)
+  })
+
+  test("a network back inside the wait posts no alert, and the next drop starts a wait of its own (#4676)", async () => {
+    const ops = scratch()
+    await probe(ops, at(10, 0), failing("keyring"), OFFLINE)
+    const back = await probe(ops, after(60_000), PASSING, ONLINE)
+    expect(resolves(back.runs)).toEqual([])
+    expect(result(ops)).toEqual({ at: after(60_000).toISOString(), ok: true })
+    // the drop is met on an hourly probe
+    const hour = 60 * 60_000
+    const again = await probe(ops, after(60_000 + hour), failing("keyring"), OFFLINE)
+    expect(again.inputs).toEqual([])
+  })
+
+  test("a token refused while the wait runs alerts at once, and a drop after it waits from its own start (#4676)", async () => {
+    const ops = scratch()
+    await probe(ops, at(10, 0), failing("keyring"), OFFLINE)
+    const refused = await probe(ops, after(60_000), failing("keyring"), {
+      ...ONLINE,
+      "ask new": { code: 1, err: "down\n" },
+    }).catch((error: Error) => error)
+    expect(refused).toBeInstanceOf(Error)
+    const dropped = await probe(ops, after(GH_OFFLINE_WAIT_MS), failing("keyring"), OFFLINE)
+    expect(dropped.inputs).toEqual([])
+    const token = await probe(ops, after(GH_OFFLINE_WAIT_MS + 60_000), failing("keyring"), ONLINE)
+    expect(alertTitles(token.inputs)).toEqual([`gh cannot read GitHub: ${TOKEN_INVALID}`])
+  })
+
+  test("a machine that slept while offline waits from its wake (#4676)", async () => {
+    const ops = scratch()
+    await probe(ops, at(10, 0), failing("keyring"), OFFLINE)
+    const wake = after(5 * GH_OFFLINE_WAIT_MS)
+    const past = (ms: number) => new Date(wake.getTime() + ms)
+    const woken = await probe(ops, past(60_000), failing("keyring"), OFFLINE, wake)
+    expect(woken.inputs).toEqual([])
+    const over = await probe(ops, past(GH_OFFLINE_WAIT_MS), failing("keyring"), OFFLINE, wake)
+    expect(alertTitles(over.inputs)).toHaveLength(1)
+  })
+
+  test("an offline machine with a locked keyring and no desktop starts gh once, then again once GitHub answers (#4676)", async () => {
+    const locked = { ...GREETER, curl: { code: 7 } }
+    const dial = `Get "https://api.github.com/": dial tcp: lookup api.github.com: no such host`
+    for (const body of [failing("default"), failingWith("default", dial), HANGING]) {
+      const ops = scratch()
+      const calls: number[] = []
+      for (const minute of [0, 1, 2])
+        calls.push((await probe(ops, at(10, minute), body, locked)).calls)
+      expect([body, calls]).toEqual([body, [1, 0, 0]])
+      expect(result(ops)).toMatchObject({
+        at: at(10, 2).toISOString(),
+        probed: at(10, 0).toISOString(),
+        reason: GH_OFFLINE,
+      })
+      const over = await probe(ops, after(GH_OFFLINE_WAIT_MS), body, locked)
+      expect([over.calls, alertTitles(over.inputs)]).toEqual([
+        0,
+        [`gh cannot read GitHub: ${GH_OFFLINE}`],
+      ])
+      const back = await probe(ops, after(GH_OFFLINE_WAIT_MS + 60_000), failing("default"), {
+        ...GREETER,
+        curl: { code: 0 },
+      })
+      expect([back.calls, result(ops).reason]).toEqual([1, KEYRING_LOCKED])
+    }
+  })
+
+  // gh reads api.github.com and the HEAD github.com, so the HEAD can fail alone, as with a curl that trusts no certificate (exit 60)
+  test("a HEAD that keeps failing holds back no gh that can read its login (#4676)", async () => {
+    const open = { ...GREETER, busctl: "v b false\n" }
+    for (const answers of [SEATED, open]) {
+      const ops = scratch()
+      const curl = { code: 60 }
+      await probe(ops, at(10, 0), failing("keyring"), { ...answers, curl })
+      expect(result(ops).reason).toBe(GH_OFFLINE)
+      expect((await probe(ops, at(10, 1), PASSING, { ...answers, curl })).calls).toBe(1)
+      expect(result(ops)).toEqual({ at: at(10, 1).toISOString(), ok: true })
+    }
   })
 })
 
