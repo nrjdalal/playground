@@ -186,6 +186,13 @@ test("an update that changes nothing on a card does not draw it again", async ()
   }
 })
 
+// A compiled component keeps what a bare new Date() gave its first draw, so an open picker would hold a time that has passed.
+test("Pick a time reads the page's clock, which ticks", async () => {
+  const source = await Bun.file(join(web, "src/components/dashboard/inbox.tsx")).text()
+  expect(source).toContain("pickedAt(day, time, new Date(now))")
+  expect(source).toContain("disabled={{ before: new Date(now) }}")
+})
+
 describe("a write's pending state", () => {
   const run = async (write: () => Promise<unknown>) => {
     const steps: string[] = []
@@ -229,6 +236,11 @@ describe("what was typed or picked on a card", () => {
   afterAll(() => {
     if (real) Object.defineProperty(globalThis, "localStorage", real)
     else delete (globalThis as { localStorage?: Storage }).localStorage
+  })
+
+  test("is dropped by the list, for its open cards and Archive's", async () => {
+    const source = await Bun.file(join(web, "src/components/dashboard/inbox.tsx")).text()
+    expect(source).toContain("if (data) dropKept([...data.items, ...data.archived])")
   })
 
   test("goes once the card can take no more, its shelf opened or not, and stays on one that waits, archived included", () => {
