@@ -91,6 +91,22 @@ describe("scratchHolder", () => {
     },
   )
 
+  test("a path written from the process's own working folder, or with a double slash, names the folder too", () => {
+    const at = data()
+    const folder = join(at, "scratch", "a1b2c3-worker")
+    const by = (command: string, cwd: string) =>
+      scratchHolder(join(folder, "clone"), at, () => [proc(7, command, cwd)])
+    expect(by("tail -f clone/in/f.txt", folder)).toContain("is held by pid 7")
+    expect(by("tail -f ../a1b2c3-worker/clone", join(at, "scratch"))).toBeNull()
+    expect(by("tail -f ../scratch/a1b2c3-worker/./clone", join(at, "scratch"))).toContain("pid 7")
+    expect(by(`tail -f ${at}/scratch//a1b2c3-worker/clone/f.txt`, "/")).toContain("pid 7")
+    expect(by("tail -f clone/in/f.txt", "/")).toBeNull()
+    // lsof's words for a working folder it may not read
+    const unread = "/proc/7/cwd (readlink: Permission denied)"
+    expect(by("tail -f clone/in/f.txt", unread)).toBeNull()
+    expect(by(`tail -f ${folder}/clone/f.txt`, unread)).toContain("pid 7")
+  })
+
   test("a folder whose name only starts the same, the other folder of the pair and a path outside both hold nothing", () => {
     const at = data()
     const folder = join(at, "scratch", "a1b2c3-worker")

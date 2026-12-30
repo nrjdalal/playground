@@ -1201,10 +1201,10 @@ export const rowPullRequests = (row: { pr?: unknown; prs?: unknown }): string[] 
   ),
 ]
 
-// The process working inside at, or whose command line named matches, as its refusal, an agent-browser one first with the close that frees it; a list that cannot be read keeps at too.
-const procHolder = (at: string, procs: Proc[] | null, named?: RegExp): string | null => {
+// The process working inside at, or one that named takes, as its refusal, an agent-browser one first with the close that frees it; a list that cannot be read keeps at too.
+const procHolder = (at: string, procs: Proc[] | null, named = (_: Proc) => false) => {
   if (procs === null) return `the processes' folders cannot be listed, so ${at} stays`
-  const held = procs.filter((p) => inside(real(p.cwd), at) || named?.test(p.command))
+  const held = procs.filter((p) => inside(real(p.cwd), at) || named(p))
   const holder = held.find((p) => isAgentBrowser(p.command)) ?? held[0]
   if (!holder) return null
   const command =
@@ -1220,7 +1220,7 @@ const procHolder = (at: string, procs: Proc[] | null, named?: RegExp): string | 
   return `${by}: agent-browser session ${session}, which agent-browser --session ${session} close frees`
 }
 
-// Why a path in the data folder's scratch/ or scratchpad/ stays while a process uses it, or null: one works in it, or its command line names it, matched from scratch/ or scratchpad/ on, since a shell keeps ~/ and $HOME/ as written; this process and its parents name it too, so their pids count for nothing; a list that cannot be read keeps it.
+// Why a path in the data folder's scratch/ or scratchpad/ stays while a process uses it, or null: one works in it, or its command line names it, matched from scratch/ or scratchpad/ on, since a shell keeps ~/ and $HOME/ as written, or a word of it leads there from the process's own working folder; this process and its parents name it too, so their pids count for nothing; a list that cannot be read keeps it.
 export function scratchHolder(
   path: string,
   data: string,
@@ -1235,7 +1235,9 @@ export function scratchHolder(
     own.add(pid)
     pid = procs?.find((p) => p.pid === pid)?.ppid
   }
-  const named = new RegExp(`${RegExp.escape(at.slice(real(data).length + 1))}(?![\\w.-])`)
+  const tail = new RegExp(`${RegExp.escape(at.slice(real(data).length + 1))}(?![\\w.-])`)
+  const named = ({ command, cwd }: Proc) =>
+    tail.test(command) || command.split(/\s+/).some((word) => inside(resolve(cwd, word), at))
   return procHolder(at, procs && procs.filter((p) => !own.has(p.pid)), named)
 }
 
