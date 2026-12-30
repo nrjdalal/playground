@@ -81,6 +81,7 @@ describe("scratchHolder", () => {
         `${folder}/clone/serve.ts --port 0`,
         `~/.playground/${dir}/a1b2c3-worker/run-1.log`,
         `$HOME/.playground/${dir}/a1b2c3-worker/run-1.log`,
+        `${dir}/a1b2c3-worker/run-1.log`,
         `"${folder}"`,
         `'${folder}';`,
       ])

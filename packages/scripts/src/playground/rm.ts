@@ -276,7 +276,7 @@ const output = (argv: string[]): string =>
 // Every process with a working folder, as lsof and ps list them, an agent-browser one with its sockets, or null when either lists none.
 export const processes = (): Proc[] | null => {
   const cwds = output(["lsof", "-d", "cwd", "-Fpn"])
-  const ps = output(["ps", "-axo", "pid=,ppid=,args="])
+  const ps = output(["ps", "-axwwo", "pid=,ppid=,args="])
   const browsers = processesOf(cwds, ps, "").filter((p) => isAgentBrowser(p.command))
   const sockets = browsers.length
     ? output(["lsof", "-a", "-U", "-p", browsers.map((p) => p.pid).join(","), "-Fpn"])

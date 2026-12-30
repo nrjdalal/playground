@@ -2523,6 +2523,30 @@ test("a process list with no command lines from ps cannot be read", () => {
   expect(listed()).toBe("null")
 })
 
+test("a command line longer than the terminal's columns is read whole", async () => {
+  const bin = mkdtempSync(join(tmpdir(), "rm-ps-"))
+  const long = join(tmpdir(), "x".repeat(300), "scratch")
+  const child = Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 60000)", long])
+  writeFileSync(join(bin, "lsof"), `#!/bin/sh\nprintf 'p${child.pid}\\nfcwd\\nn/wt\\n'\n`, {
+    mode: 0o755,
+  })
+  const reader = join(import.meta.dir, "../../../../../packages/scripts/src/playground/rm")
+  try {
+    const { stdout } = Bun.spawnSync(
+      [
+        process.execPath,
+        "-e",
+        `import { processes } from "${reader}"; console.log(processes()?.[0]?.command)`,
+      ],
+      { env: { ...process.env, COLUMNS: "120", PATH: `${bin}:/bin:/usr/bin` } },
+    )
+    expect(stdout.toString()).toContain(long)
+  } finally {
+    child.kill()
+    await child.exited
+  }
+})
+
 test("--pr naming a live reviewer's open PR lifts no hold under --discard, and its merged PR at that head frees the clone", async () => {
   const { deps, main } = machine()
   git(main, "init", "-q", "-b", "canary")

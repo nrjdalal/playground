@@ -1235,7 +1235,7 @@ export function scratchHolder(
     own.add(pid)
     pid = procs?.find((p) => p.pid === pid)?.ppid
   }
-  const named = new RegExp(`${RegExp.escape(at.slice(real(data).length))}(?![\\w.-])`)
+  const named = new RegExp(`${RegExp.escape(at.slice(real(data).length + 1))}(?![\\w.-])`)
   return procHolder(at, procs && procs.filter((p) => !own.has(p.pid)), named)
 }
 
