@@ -2485,17 +2485,66 @@ test("rmDeps' clones reads run-slot's clone holder line from the data folder's o
 
 test("processesOf joins lsof's working folders with ps's command lines and each process's sockets", () => {
   const cwds = "p41\nfcwd\nn/wt/api\np43\nfcwd\nn/wt\np50\nfcwd\n"
-  const ps = "   41 bun run dev\n   43 /x/agent-browser-darwin-arm64\n   50 launchd\n"
+  const ps =
+    "   41     7 bun run dev\n   43     1 /x/agent-browser-darwin-arm64\n   50     0 launchd\n"
   const sockets = "p43\nf6\nn->0xe55b\nf10\nn/h/.agent-browser/s1.sock\n"
   expect(processesOf(cwds, ps, sockets)).toEqual([
-    { command: "bun run dev", cwd: "/wt/api", pid: 41, sockets: [] },
+    { command: "bun run dev", cwd: "/wt/api", pid: 41, ppid: 7, sockets: [] },
     {
       command: "/x/agent-browser-darwin-arm64",
       cwd: "/wt",
       pid: 43,
+      ppid: 1,
       sockets: ["/h/.agent-browser/s1.sock"],
     },
   ])
+})
+
+test("a process list with no command lines from ps cannot be read", () => {
+  const bin = mkdtempSync(join(tmpdir(), "rm-ps-"))
+  const stub = (name: string, body: string) =>
+    writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 })
+  const reader = join(import.meta.dir, "../../../../../packages/scripts/src/playground/rm")
+  const listed = () =>
+    Bun.spawnSync(
+      [
+        process.execPath,
+        "-e",
+        `import { processes } from "${reader}"; console.log(processes()?.length ?? "null")`,
+      ],
+      { env: { ...process.env, PATH: `${bin}:/bin:/usr/bin` } },
+    )
+      .stdout.toString()
+      .trim()
+  stub("lsof", "printf 'p41\\nfcwd\\nn/wt\\n'")
+  stub("ps", "echo '41 1 bun run dev'")
+  expect(listed()).toBe("1")
+  stub("ps", "exit 1")
+  expect(listed()).toBe("null")
+})
+
+test("a command line longer than the terminal's columns is read whole", async () => {
+  const bin = mkdtempSync(join(tmpdir(), "rm-ps-"))
+  const long = join(tmpdir(), "x".repeat(300), "scratch")
+  const child = Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 60000)", long])
+  writeFileSync(join(bin, "lsof"), `#!/bin/sh\nprintf 'p${child.pid}\\nfcwd\\nn/wt\\n'\n`, {
+    mode: 0o755,
+  })
+  const reader = join(import.meta.dir, "../../../../../packages/scripts/src/playground/rm")
+  try {
+    const { stdout } = Bun.spawnSync(
+      [
+        process.execPath,
+        "-e",
+        `import { processes } from "${reader}"; console.log(processes()?.[0]?.command)`,
+      ],
+      { env: { ...process.env, COLUMNS: "120", PATH: `${bin}:/bin:/usr/bin` } },
+    )
+    expect(stdout.toString()).toContain(long)
+  } finally {
+    child.kill()
+    await child.exited
+  }
 })
 
 test("--pr naming a live reviewer's open PR lifts no hold under --discard, and its merged PR at that head frees the clone", async () => {
@@ -3005,6 +3054,27 @@ test("runRm --card refuses a path the decision names by a .. or through a symlin
   }
   expect(existsSync(join(tree, "big.bin"))).toBe(true)
   expect(existsSync(join(home, ".ssh", "id_ed25519"))).toBe(true)
+})
+
+test.each([
+  [
+    "a process works in",
+    (at: string) => [{ command: "bun serve.ts", cwd: at, pid: 7, sockets: [] }],
+  ],
+  ["no process list can clear", () => null],
+])("a scratch folder that %s stays, by rm and by its --card", async (_why, list) => {
+  const { deps } = machine()
+  const at = join(deps.data, "scratch", "k3m9px-worker")
+  file(join(at, "serve.ts"))
+  const yes = decided(deps, decisionOf(at))
+  for (const words of [[at], [at, "--card", CARD]]) {
+    const { code, err } = await rmTold(words, { ...yes, procs: () => list(at) })
+    expect(code).toBe(1)
+    expect(err.join("\n")).toMatch(/is held by pid 7 \(bun serve.ts\)|cannot be listed/)
+    expect(existsSync(at)).toBe(true)
+  }
+  expect((await rmTold([at], yes)).code).toBe(0)
+  expect(existsSync(at)).toBe(false)
 })
 
 // #3790, #4062: an ended session's folder past the cap goes the day it closes, on the owner's yes alone.
@@ -3696,6 +3766,19 @@ describe("rm <path> --peer", () => {
     const { code, err } = await run(at)
     expect(code).toBe(1)
     expect(err.join("\n")).toContain("spark-b: ")
+    expect(existsSync(at)).toBe(true)
+    expect(near.told).toEqual([])
+  })
+
+  test("keeps an ended session's folder on the peer while a process there uses it", async () => {
+    const { far, near, pad, run } = pair([AT])
+    const at = pad("scratch")
+    far.deps.procs = () => [{ command: "bun serve.ts", cwd: at, pid: 7, sockets: [] }]
+    const { code, err } = await run(at)
+    expect(code).toBe(1)
+    expect(err).toEqual([
+      `playground: spark-b: ${at} is held by pid 7 (bun serve.ts) working in ${at}`,
+    ])
     expect(existsSync(at)).toBe(true)
     expect(near.told).toEqual([])
   })
