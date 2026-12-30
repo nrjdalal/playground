@@ -1327,6 +1327,8 @@ const relayWatch = async (ctx: Context) => {
 
 export const TOKEN_INVALID = "gh token invalid"
 export const GH_OFFLINE = "GitHub unreachable (network)"
+// How long the network stays down before its Inbox alert, since a short drop needs no person.
+export const GH_OFFLINE_WAIT_MS = 30 * 60_000
 export const KEYRING_WAITS = `${KEYRING_LOCKED}: no desktop session, so gh waits for the keyring to open, a desktop session, a boot, or 6 hours`
 const BOOT_MS = 10 * 60_000
 const HOUR_MS = 60 * 60_000
@@ -1381,7 +1383,15 @@ const loginInFile = async (ctx: Context, platform: NodeJS.Platform): Promise<boo
   return ghLoginSource(read?.out ?? "")?.startsWith("/") ?? false
 }
 
-// One probe of gh's active sign-in, since gh fails for any other account whose token a locked keyring keeps: null when it reads, else why not: past timeoutMs gh hangs, the network's when a HEAD of https://github.com then fails too within 5 s (a proxy or route that never answers holds gh past the cap; github.com, not api.github.com, since the API's 60 token-free calls an hour are every other token-free read's on the machine), else a plain timeout when gh's login lies in its own file, else the keyring's, a curl that cannot run (126, 127 or a throw) included; a failure whose Error line names a dial is the network's (gh calls the token invalid for any failed read), and a failure whose account line names the keyring as its store ("default" when the keyring gave no token, as a locked one gives none) with no desktop session up and no keyring that reads open is the locked keyring's. ctx.run is async, so a hang holds no other beat.
+// Whether a HEAD of https://github.com fails within 5 s: github.com, not api.github.com, since the API's 60 token-free calls an hour are every other token-free read's on the machine; false when curl cannot run (126, 127 or a throw), so a missing curl never blames the network.
+const githubDown = async (ctx: Context): Promise<boolean> => {
+  const reach = await ctx
+    .run(["curl", "-sS", "-I", "-o", "/dev/null", "--max-time", "5", "https://github.com"], 6000)
+    .catch(() => null)
+  return reach !== null && ![0, 126, 127].includes(reach.code)
+}
+
+// One probe of gh's active sign-in, since gh fails for any other account whose token a locked keyring keeps: null when it reads, else why not. Any failure is the network's when githubDown says so, since gh calls the token invalid for any failed read and names the cause on an Error line only from 2.104.0 on. Past timeoutMs gh hangs, a plain timeout when gh's login lies in its own file, else the keyring's; a failure whose Error line names a dial is the network's too, since api.github.com alone can be down or the network back by the HEAD, and a failure whose account line names the keyring as its store ("default" when the keyring gave no token, as a locked one gives none) with no desktop session up and no keyring that reads open is the locked keyring's. ctx.run is async, so a hang holds no other beat.
 const ghProbe = async (
   ctx: Context,
   timeoutMs: number,
@@ -1392,14 +1402,11 @@ const ghProbe = async (
     .run(["gh", "auth", "status", "--active", "-h", "github.com"], timeoutMs)
     .catch(() => ({ code: 1, out: "" }))
   if (performance.now() - start >= timeoutMs) {
-    const reach = await ctx
-      .run(["curl", "-sS", "-I", "-o", "/dev/null", "--max-time", "5", "https://github.com"], 6000)
-      .catch(() => null)
-    if (reach && ![0, 126, 127].includes(reach.code)) return GH_OFFLINE
+    if (await githubDown(ctx)) return GH_OFFLINE
     return (await loginInFile(ctx, platform)) ? ghTimedOut(timeoutMs) : GH_HANGS
   }
   if (probe.code === 0) return null
-  if (/- Error: .*\bdial tcp\b/.test(probe.out)) return GH_OFFLINE
+  if (/- Error: .*\bdial tcp\b/.test(probe.out) || (await githubDown(ctx))) return GH_OFFLINE
   return /account \S+ \((?:default|keyring)\)/.test(probe.out) &&
     !(await desktopUp(ctx)) &&
     !(await keyringOpen(ctx))
@@ -1407,7 +1414,7 @@ const ghProbe = async (
     : TOKEN_INVALID
 }
 
-// gh-auth: probes gh's sign-in each minute for BOOT_MS after boot or wake and while it fails, else hourly, its last result in tick/gh-auth.json, which ghRead reads so no caller floods a broken gh. While its last probe read the locked keyring (KEYRING_LOCKED or GH_HANGS) and no desktop session is up, it starts no gh that reaches the keyring, since each such start leaks fds in the keyring daemon until gh hangs: it rewrites the result as KEYRING_WAITS with a fresh at, so ghDown stays fresh and the alert stays open (or is posted, when its first post failed), and probes again once the keyring reads open, on Linux gh's login lies in its own file, or a desktop session is up, on the first beat after a boot or wake, or KEYRING_PROBE_MS after its last probe. The first failure sends one line to Ops' waiter queue and posts one Inbox alert naming the fix; it stays quiet while gh keeps failing, and once gh reads again says so to Ops and resolves the alert.
+// gh-auth: probes gh's sign-in each minute for BOOT_MS after boot or wake and while it fails, else hourly, its last result in tick/gh-auth.json, which ghRead reads so no caller floods a broken gh. While its last probe read the locked keyring (KEYRING_LOCKED or GH_HANGS) and no desktop session is up, it starts no gh that reaches the keyring, since each such start leaks fds in the keyring daemon until gh hangs: it rewrites the result as KEYRING_WAITS with a fresh at, so ghDown stays fresh and the alert stays open (or is posted, when its first post failed), and probes again once the keyring reads open, on Linux gh's login lies in its own file, or a desktop session is up, on the first beat after a boot or wake, or KEYRING_PROBE_MS after its last probe. The first failure sends one line to Ops' waiter queue and posts one Inbox alert naming the fix, a dropped network's alert only once it has lasted GH_OFFLINE_WAIT_MS since its first probe or the last boot or wake; it stays quiet while gh keeps failing, and once gh reads again says so to Ops and resolves the alert.
 export const ghAuth =
   (timeoutMs = GH_TIMEOUT_MS, platform: NodeJS.Platform = process.platform) =>
   async (ctx: Context) => {
@@ -1441,8 +1448,10 @@ export const ghAuth =
       await writeAtomic(path, JSON.stringify({ at, ok: true }))
       return
     }
+    const offlineSince = reason === GH_OFFLINE ? (last?.offlineSince ?? at) : undefined
     const failing: GhAuth = {
       at,
+      offlineSince,
       ok: false,
       probed: waits ? new Date(probed).toISOString() : at,
       reason,
@@ -1451,6 +1460,8 @@ export const ghAuth =
     await writeAtomic(path, JSON.stringify(failing))
     if (last?.ok !== false) await queueWaiterLine(ctx, ops, `gh cannot read GitHub: ${reason}`)
     if (alert) return
+    if (offlineSince && now - Math.max(Date.parse(offlineSince), upSince) < GH_OFFLINE_WAIT_MS)
+      return
     const posted = await postAlert(
       ctx,
       `gh cannot read GitHub: ${reason}`,

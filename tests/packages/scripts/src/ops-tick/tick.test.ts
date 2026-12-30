@@ -35,6 +35,7 @@ import {
   cycle,
   flowBeat,
   GH_OFFLINE,
+  GH_OFFLINE_WAIT_MS,
   ghAuth,
   leadOf,
   nextDue,
@@ -3591,9 +3592,83 @@ describe("gh-auth", () => {
     const bare = scratch()
     await probe(bare, at(10, 0), HANGING, {}, DAY_AGO, ["curl"])
     expect(result(bare).reason).toBe(GH_HANGS)
+  })
+
+  // gh before 2.104.0 prints no Error line, so its text reads the same for a dropped network and a refused token
+  test("a gh that fails with no Error line names the network when GitHub gives no answer, before the token or the keyring (#4676)", async () => {
+    const cases: [string, string, Answers, string][] = [
+      ["token, refused", "keyring", { ...SEATED, curl: { code: 7 } }, GH_OFFLINE],
+      ["keyring, no answer", "default", { ...GREETER, curl: { code: 28 } }, GH_OFFLINE],
+      ["token, answers", "keyring", { ...SEATED, curl: { code: 0 } }, TOKEN_INVALID],
+      ["keyring, answers", "default", { ...GREETER, curl: { code: 0 } }, KEYRING_LOCKED],
+      ["token, exit 126", "keyring", { ...SEATED, curl: { code: 126 } }, TOKEN_INVALID],
+      ["token, exit 127", "keyring", { ...SEATED, curl: { code: 127 } }, TOKEN_INVALID],
+    ]
+    for (const [label, store, answers, reason] of cases) {
+      const ops = scratch()
+      const failed = await probe(ops, at(10, 0), failing(store), answers)
+      expect([label, result(ops).reason]).toEqual([label, reason])
+      expect(failed.runs.filter((argv) => argv[0] === "curl")).toHaveLength(1)
+    }
+    const bare = scratch()
+    await probe(bare, at(10, 0), failing("keyring"), SEATED, DAY_AGO, ["curl"])
+    expect(result(bare).reason).toBe(TOKEN_INVALID)
+  })
+
+  const OFFLINE = { ...SEATED, curl: { code: 7 } }
+  const ONLINE = { ...SEATED, curl: { code: 0 } }
+  const after = (ms: number) => new Date(at(10, 0).getTime() + ms)
+
+  test("an offline machine reads as down at once, and posts its one alert only once the wait is over (#4676)", async () => {
     const ops = scratch()
-    const failed = await probe(ops, at(10, 0), failing("keyring"), { loginctl: "[]" })
-    expect(failed.runs.filter((argv) => argv[0] === "curl")).toEqual([])
+    const first = await probe(ops, at(10, 0), failing("keyring"), OFFLINE)
+    expect(result(ops)).toMatchObject({ ok: false, reason: GH_OFFLINE })
+    expect(waiter(ops)).toEqual([`gh cannot read GitHub: ${GH_OFFLINE}`])
+    const before = await probe(ops, after(GH_OFFLINE_WAIT_MS - 60_000), failing("keyring"), OFFLINE)
+    expect([first.inputs, before.inputs]).toEqual([[], []])
+    const over = await probe(ops, after(GH_OFFLINE_WAIT_MS), failing("keyring"), OFFLINE)
+    expect(alertTitles(over.inputs)).toEqual([`gh cannot read GitHub: ${GH_OFFLINE}`])
+    const later = await probe(ops, after(GH_OFFLINE_WAIT_MS + 60_000), failing("keyring"), OFFLINE)
+    expect(later.inputs).toEqual([])
+    const back = await probe(ops, after(GH_OFFLINE_WAIT_MS + 120_000), PASSING, ONLINE)
+    expect(resolves(back.runs)).toHaveLength(1)
+  })
+
+  test("a network back inside the wait posts no alert, and the next drop starts a wait of its own (#4676)", async () => {
+    const ops = scratch()
+    await probe(ops, at(10, 0), failing("keyring"), OFFLINE)
+    const back = await probe(ops, after(60_000), PASSING, ONLINE)
+    expect(resolves(back.runs)).toEqual([])
+    expect(result(ops)).toEqual({ at: after(60_000).toISOString(), ok: true })
+    // the drop is met on an hourly probe
+    const hour = 60 * 60_000
+    const again = await probe(ops, after(60_000 + hour), failing("keyring"), OFFLINE)
+    expect(again.inputs).toEqual([])
+  })
+
+  test("a token refused while the wait runs alerts at once, and a drop after it waits from its own start (#4676)", async () => {
+    const ops = scratch()
+    await probe(ops, at(10, 0), failing("keyring"), OFFLINE)
+    const refused = await probe(ops, after(60_000), failing("keyring"), {
+      ...ONLINE,
+      "ask new": { code: 1, err: "down\n" },
+    }).catch((error: Error) => error)
+    expect(refused).toBeInstanceOf(Error)
+    const dropped = await probe(ops, after(GH_OFFLINE_WAIT_MS), failing("keyring"), OFFLINE)
+    expect(dropped.inputs).toEqual([])
+    const token = await probe(ops, after(GH_OFFLINE_WAIT_MS + 60_000), failing("keyring"), ONLINE)
+    expect(alertTitles(token.inputs)).toEqual([`gh cannot read GitHub: ${TOKEN_INVALID}`])
+  })
+
+  test("a machine that slept while offline waits from its wake (#4676)", async () => {
+    const ops = scratch()
+    await probe(ops, at(10, 0), failing("keyring"), OFFLINE)
+    const wake = after(5 * GH_OFFLINE_WAIT_MS)
+    const past = (ms: number) => new Date(wake.getTime() + ms)
+    const woken = await probe(ops, past(60_000), failing("keyring"), OFFLINE, wake)
+    expect(woken.inputs).toEqual([])
+    const over = await probe(ops, past(GH_OFFLINE_WAIT_MS), failing("keyring"), OFFLINE, wake)
+    expect(alertTitles(over.inputs)).toHaveLength(1)
   })
 })
 
