@@ -3670,6 +3670,46 @@ describe("gh-auth", () => {
     const over = await probe(ops, past(GH_OFFLINE_WAIT_MS), failing("keyring"), OFFLINE, wake)
     expect(alertTitles(over.inputs)).toHaveLength(1)
   })
+
+  test("an offline machine with a locked keyring and no desktop starts gh once, then again once GitHub answers (#4676)", async () => {
+    const locked = { ...GREETER, curl: { code: 7 } }
+    const dial = `Get "https://api.github.com/": dial tcp: lookup api.github.com: no such host`
+    for (const body of [failing("default"), failingWith("default", dial), HANGING]) {
+      const ops = scratch()
+      const calls: number[] = []
+      for (const minute of [0, 1, 2])
+        calls.push((await probe(ops, at(10, minute), body, locked)).calls)
+      expect([body, calls]).toEqual([body, [1, 0, 0]])
+      expect(result(ops)).toMatchObject({
+        at: at(10, 2).toISOString(),
+        probed: at(10, 0).toISOString(),
+        reason: GH_OFFLINE,
+      })
+      const over = await probe(ops, after(GH_OFFLINE_WAIT_MS), body, locked)
+      expect([over.calls, alertTitles(over.inputs)]).toEqual([
+        0,
+        [`gh cannot read GitHub: ${GH_OFFLINE}`],
+      ])
+      const back = await probe(ops, after(GH_OFFLINE_WAIT_MS + 60_000), failing("default"), {
+        ...GREETER,
+        curl: { code: 0 },
+      })
+      expect([back.calls, result(ops).reason]).toEqual([1, KEYRING_LOCKED])
+    }
+  })
+
+  // gh reads api.github.com and the HEAD github.com, so the HEAD can fail alone, as with a curl that trusts no certificate (exit 60)
+  test("a HEAD that keeps failing holds back no gh that can read its login (#4676)", async () => {
+    const open = { ...GREETER, busctl: "v b false\n" }
+    for (const answers of [SEATED, open]) {
+      const ops = scratch()
+      const curl = { code: 60 }
+      await probe(ops, at(10, 0), failing("keyring"), { ...answers, curl })
+      expect(result(ops).reason).toBe(GH_OFFLINE)
+      expect((await probe(ops, at(10, 1), PASSING, { ...answers, curl })).calls).toBe(1)
+      expect(result(ops)).toEqual({ at: at(10, 1).toISOString(), ok: true })
+    }
+  })
 })
 
 // #3787: a long clean reads folders synchronously, which in this process stops every other beat and the heartbeat

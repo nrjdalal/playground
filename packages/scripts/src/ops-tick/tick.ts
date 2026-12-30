@@ -1391,7 +1391,7 @@ const githubDown = async (ctx: Context): Promise<boolean> => {
   return reach !== null && ![0, 126, 127].includes(reach.code)
 }
 
-// One probe of gh's active sign-in, since gh fails for any other account whose token a locked keyring keeps: null when it reads, else why not. Any failure is the network's when githubDown says so, since gh calls the token invalid for any failed read and names the cause on an Error line only from 2.104.0 on. Past timeoutMs gh hangs, a plain timeout when gh's login lies in its own file, else the keyring's; a failure whose Error line names a dial is the network's too, since api.github.com alone can be down or the network back by the HEAD, and a failure whose account line names the keyring as its store ("default" when the keyring gave no token, as a locked one gives none) with no desktop session up and no keyring that reads open is the locked keyring's. ctx.run is async, so a hang holds no other beat.
+// One probe of gh's active sign-in, since gh fails for any other account whose token a locked keyring keeps: null when it reads, else why not. Any failure is the network's when githubDown says so, since gh calls the token invalid for most failed reads and names the cause on an Error line only from 2.104.0 on. Past timeoutMs gh hangs, a plain timeout when gh's login lies in its own file, else the keyring's; a failure whose Error line names a dial is the network's too, since api.github.com alone can be down or the network back by the HEAD, and a failure whose account line names the keyring as its store ("default" when the keyring gave no token, as a locked one gives none) with no desktop session up and no keyring that reads open is the locked keyring's. ctx.run is async, so a hang holds no other beat.
 const ghProbe = async (
   ctx: Context,
   timeoutMs: number,
@@ -1414,7 +1414,7 @@ const ghProbe = async (
     : TOKEN_INVALID
 }
 
-// gh-auth: probes gh's sign-in each minute for BOOT_MS after boot or wake and while it fails, else hourly, its last result in tick/gh-auth.json, which ghRead reads so no caller floods a broken gh. While its last probe read the locked keyring (KEYRING_LOCKED or GH_HANGS) and no desktop session is up, it starts no gh that reaches the keyring, since each such start leaks fds in the keyring daemon until gh hangs: it rewrites the result as KEYRING_WAITS with a fresh at, so ghDown stays fresh and the alert stays open (or is posted, when its first post failed), and probes again once the keyring reads open, on Linux gh's login lies in its own file, or a desktop session is up, on the first beat after a boot or wake, or KEYRING_PROBE_MS after its last probe. The first failure sends one line to Ops' waiter queue and posts one Inbox alert naming the fix, a dropped network's alert only once it has lasted GH_OFFLINE_WAIT_MS since its first probe or the last boot or wake; it stays quiet while gh keeps failing, and once gh reads again says so to Ops and resolves the alert.
+// gh-auth: probes gh's sign-in each minute for BOOT_MS after boot or wake and while it fails, else hourly, its last result in tick/gh-auth.json, which ghRead reads so no caller floods a broken gh. While its last probe read the locked keyring (KEYRING_LOCKED or GH_HANGS) and no desktop session is up, it starts no gh that reaches the keyring, since each such start leaks fds in the keyring daemon until gh hangs: it rewrites the result as KEYRING_WAITS with a fresh at, so ghDown stays fresh and the alert stays open (or is posted, when its first post failed), and probes again once the keyring reads open, on Linux gh's login lies in its own file, or a desktop session is up, on the first beat after a boot or wake, or KEYRING_PROBE_MS after its last probe. A last probe that read GH_OFFLINE holds gh back the same way, as a dropped network hides a locked keyring, rewritten as GH_OFFLINE and only while githubDown still says so; where gh can read its login it is probed each minute, since the HEAD can fail alone. The first failure sends one line to Ops' waiter queue and posts one Inbox alert naming the fix, a dropped network's alert only once it has lasted GH_OFFLINE_WAIT_MS since its first probe or the last boot or wake; it stays quiet while gh keeps failing, and once gh reads again says so to Ops and resolves the alert.
 export const ghAuth =
   (timeoutMs = GH_TIMEOUT_MS, platform: NodeJS.Platform = process.platform) =>
   async (ctx: Context) => {
@@ -1428,13 +1428,19 @@ export const ghAuth =
     const probed = Date.parse(last?.probed ?? last?.at ?? "")
     const waits =
       last?.ok === false &&
-      [GH_HANGS, KEYRING_LOCKED].some((words) => last.reason?.includes(words)) &&
+      [GH_HANGS, GH_OFFLINE, KEYRING_LOCKED].some((words) => last.reason?.includes(words)) &&
       probed >= upSince &&
       now - probed < KEYRING_PROBE_MS &&
       !(await desktopUp(ctx)) &&
       !(await keyringOpen(ctx)) &&
       !(await loginInFile(ctx, platform))
-    const reason = waits ? KEYRING_WAITS : await ghProbe(ctx, timeoutMs, platform)
+    const offline = last?.reason === GH_OFFLINE
+    const held = waits && (!offline || (await githubDown(ctx)))
+    const reason = !held
+      ? await ghProbe(ctx, timeoutMs, platform)
+      : offline
+        ? GH_OFFLINE
+        : KEYRING_WAITS
     const alert = last?.id && last.by ? { by: last.by, id: last.id } : null
     const roster = (await readJson(join(ctx.ops, "..", "roster.json")).catch(() => null)) as {
       agents?: unknown
@@ -1453,7 +1459,7 @@ export const ghAuth =
       at,
       offlineSince,
       ok: false,
-      probed: waits ? new Date(probed).toISOString() : at,
+      probed: held ? new Date(probed).toISOString() : at,
       reason,
       ...alert,
     }
