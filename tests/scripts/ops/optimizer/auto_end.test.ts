@@ -2667,9 +2667,9 @@ describe("cleanWorktree: each worktree a closed session used, removed with its c
   // PG-4728: a scratchpad a checker still names on its command line, tried at each beat for a day
   const DAY = 24 * 60 * 60 * 1000
   const HELD = "held by pid 4242 (claude), which still runs in it"
-  const used = (over: Partial<CleanupDeps> = {}) => {
+  const used = (over: Partial<CleanupDeps> = {}, dir = "scratchpad") => {
     const { main, projects, target } = cloned()
-    const pad = join(main, "..", "scratchpad", "k3m9px-worker")
+    const pad = join(main, "..", dir, "k3m9px-worker")
     mkdirSync(pad, { recursive: true })
     const worker: Target = { ...target, kind: "worker", lead: "planner", name: "k3m9px-worker" }
     const { deps } = fakes(main, [], undefined, {
@@ -2690,22 +2690,29 @@ describe("cleanWorktree: each worktree a closed session used, removed with its c
     return { carried, charged, deps, item, pad, projects, worker }
   }
 
-  test("a scratch folder a process uses is carried with no line, and goes at the first beat that finds it free (PG-4728)", async () => {
-    const { carried, charged, deps, item, pad, projects, worker } = used()
-    const from = Date.now()
-    const said = await cleanupLive(projects, async () => deps)(worker)
-    expect(said.filter((line) => line.includes(pad))).toEqual([])
-    expect(carried).toEqual([{ ...item, since: expect.any(Number) }])
-    expect(carried[0]!.since).toBeGreaterThanOrEqual(from)
-    expect(await drainCarried([item], deps, undefined, 1000 + DAY - 1)).toEqual([])
-    expect(carried.at(-1)).toEqual(item)
-    expect(charged.filter((line) => line.includes(pad))).toEqual([])
-    deps.heldBy = () => null
-    expect(await drainCarried([carried.at(-1)!], deps)).toEqual([
-      { text: `Cleanup an earlier end carried: removed ${pad}`, to: "planner" },
-    ])
-    expect(charged).toContain(`k3m9px-worker ${pad}`)
-  })
+  test.each(["scratch", "scratchpad"])(
+    "a %s folder a process uses is carried with no line, and goes at the first beat that finds it free (PG-4728)",
+    async (dir) => {
+      const { carried, charged, deps, item, pad, projects, worker } = used({}, dir)
+      const from = Date.now()
+      // the end that has just closed the session does not ask the roster again
+      const { ended } = deps
+      deps.ended = async () => false
+      const said = await cleanupLive(projects, async () => deps)(worker)
+      deps.ended = ended
+      expect(said.filter((line) => line.includes(pad))).toEqual([])
+      expect(carried).toEqual([{ ...item, since: expect.any(Number) }])
+      expect(carried[0]!.since).toBeGreaterThanOrEqual(from)
+      expect(await drainCarried([item], deps, undefined, 1000 + DAY - 1)).toEqual([])
+      expect(carried.at(-1)).toEqual(item)
+      expect(charged.filter((line) => line.includes(pad))).toEqual([])
+      deps.heldBy = () => null
+      expect(await drainCarried([carried.at(-1)!], deps)).toEqual([
+        { text: `Cleanup an earlier end carried: removed ${pad}`, to: "planner" },
+      ])
+      expect(charged).toContain(`k3m9px-worker ${pad}`)
+    },
+  )
 
   test("a scratch folder in use for a day gives its lead one line that names the process, and is carried no more (PG-4728)", async () => {
     const { carried, charged, deps, item, pad } = used()
