@@ -358,8 +358,9 @@ export async function opsDown(ctx: Context): Promise<string[]> {
   const out = ([["dashboard", "dashboard/supervisor.sh"]] as const)
     .filter(([job, mark]) => !cmds.includes(mark) && !disabled.has(`ops-${job}`))
     .map(([job]) => `ops-down:${job}`)
+  // a job's name holds no dot, so a file with one more is a job's own beside its heartbeat, as ops-model-tunnel.ssh.json
   const files = (await readdir(ctx.ops).catch(() => [])).filter(
-    (f) => f.startsWith("ops-") && f.endsWith(".json") && !RETIRED.includes(f.slice(0, -5)),
+    (f) => /^ops-[^.]+\.json$/.test(f) && !RETIRED.includes(f.slice(0, -5)),
   )
   for (const file of files) {
     try {
