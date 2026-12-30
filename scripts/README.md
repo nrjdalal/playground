@@ -191,7 +191,7 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
   A row that names none leaves the manager the prompt its start recorded in `~/.playground/resume/<name>.prompt` names.
   A brief for a role with a template in `scripts/briefs/` (`new-reviewer.md`, `new-tester.md`, `new-worker.md`) is refused, before any gate or launch, while it still holds a slot that template holds, the refusal naming each slot left and the brief, so a checker never starts on a bare slot; a slot another role's template holds, or one spelled in words, passes.
   A resume of a reviewer or tester whose roster row's `worker=` names a session the roster has ended refuses before any pane opens, naming `bun scripts/roster.ts assign <checker> "<title>" review worker=<live worker> pr=<url>`,
-  or, when it serves no live worker, `bun scripts/roster.ts set <checker> status=ended`, since the checker reaper (`checker-worker-gone` in `scripts/ops/optimizer/idle_sessions.ts`) ends it again on its next pass unless a live worker serves one of its open PRs,
+  or, when it serves no live worker, `bun scripts/roster.ts set <checker> status=ended`, since the checker reaper (`checker-worker-gone` in `scripts/ops/optimizer/idle_sessions.ts`) ends it again on its next pass, or once an ETA ahead on its row has passed, unless a live worker serves one of its open PRs,
   and an ended worker never reads as coming back, which takes a live row with a resume record or a `waiting` line in the latest restore (the rule: [ops/README.md](ops/README.md)'s `optimizer/` entry).
   Every reviewer's or tester's start, a resume or a column, names the pull request it serves now with `--pr <pull url>` (its number alone, and a comma list for more than one, where an issue's URL may stand beside a pull request for a PR not yet opened), or the extension item it scores as `<scope>/<kind>/<key>`, whose kind is one of `packages/settings`' `KINDS`.
   A start naming neither refuses before any pane opens, naming `--pr`; an item alone leaves the row with no `pr`, which holds the checker in no-outside-pr-code's read mode, as reading an item needs.
@@ -217,6 +217,17 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
   A shared workspace comes from `spawn.sh column` or the owner's own arranging.
   Tests: `bun run test:file tests/scripts/spawn*.test.ts tests/scripts/hooks`.
   Leave `scripts/spawn.sh` as it stands while a spawn test run goes, since bash reads the script as it runs, so an edit mid-run breaks it (seen as `ARM: unbound variable`).
+
+## run-whole.sh
+
+`scripts/run-whole.sh <session name> <script.ts> [args]` runs a script that starts servers or browsers as a systemd user unit, so all it started ends with it, after a normal end, a crash or a kill.
+It takes a `.ts` file from the session's own `~/.playground/scratchpad/<name>/` or `scratch/<name>/`, links resolved, and refuses anything else before it starts anything.
+The script sees the folder, variables, priority, output and exit code of a direct `bun <script.ts>`, but for the desktop bus, which is off, since Chrome moves itself out of the unit through it.
+The unit is named after the session and holds 12 GB at most, with no swap beside it.
+The end of the caller (`TaskStop`, an interrupt), or of the session's Claude process (a crash, a closed pane), which `CLAUDE_PID` names in a session's shells, ends that unit and no other: the script has 5 seconds to clean up, and what is left is killed.
+On a machine with no systemd, such as a Mac, it says so and runs nothing, and in a sandboxed session, a probe's included, which cannot reach the user bus, systemd's own error ends it with nothing run.
+A heavy script goes behind run-slot, by the **slots** rule.
+`bun tests/scripts/run-whole-proof.ts`, run bare on Linux, proves it on real units, which the test sandbox cannot, having no user bus.
 
 ## The herdr servers
 

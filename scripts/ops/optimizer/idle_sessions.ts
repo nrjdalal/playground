@@ -3,6 +3,7 @@
 // Ported from ~/.playground/ops/optimizer/idle_sessions.py; a session's PRs are its roster pr and prs list, its worker's, every open one on its branch and every one its transcript links; a checker serving a second PR on its prs list is never listed while that one is open, and checker-pr-done reads its own PRs alone, never its worker's.
 // Flags, from Claude's session registry (live pid, status, statusUpdatedAt), roster.json and GitHub REST reads per PR (an open PR cached 5 minutes, a merged or closed one for good):
 // Every flag needs 10+ minutes not busy, so a session finishing a step is never listed, but checker-pr-done on a checker whose status reads `idle`, which messages keep waking. ops-tick's auto-end beat ends what auto_end.ts takes of it.
+// An ETA ahead of now on a checker's row keeps it from checker-worker-gone and checker-nothing, never from checker-pr-done, for 2 hours at most past its newest verdict at the head, or, with none, since it went quiet.
 //   checker-worker-gone  a reviewer or tester whose worker has no live session and is not coming back (comingBack), with no open PR a live worker serves among its PRs
 //   checker-pr-done      a reviewer or tester whose own PRs are all merged or closed, never reading its worker's unless it has none of its own
 //   checker-nothing      a reviewer or tester not busy for 10+ minutes whose every own PR (its worker's too when it has none) is merged, closed or carries its verdict at the head
@@ -27,6 +28,8 @@ import STATUSES from "../../roster-statuses.json"
 const CACHE_TTL_S = 300
 // The verdict that scores a checker's head: its own kind's alone, so a tester's PASS never ends the reviewer mid-round.
 const GATE_OF: Record<"reviewer" | "tester", GateName> = { reviewer: "review", tester: "tester" }
+// How long an ETA on its row keeps a checker, so a wrong one never holds a place all day.
+const ETA_HOLD_S = 2 * 3600
 // A PR still active under the last day keeps its checker, so a reaper beat between the lead's hand-off and the next review never ends the queue reviewer.
 const RECENT_S = 24 * 3600
 
@@ -47,6 +50,8 @@ export type RegistryEntry = {
 export type RosterEntry = {
   // the branch a worker's next item is on, set before its PR opens
   branch?: string
+  // when the session says its work ends, a UTC time
+  eta?: string
   kind?: string
   lead?: string
   name?: string
@@ -66,7 +71,8 @@ export type PrState = {
   ref?: string
   state: string
   updatedAt?: string
-  verdicts: { at: string; gate: GateName; pass?: boolean }[]
+  // at is the head it scored, posted its comment's time
+  verdicts: { at: string; gate: GateName; pass?: boolean; posted?: string }[]
 }
 
 export type Row = {
@@ -232,6 +238,10 @@ export function workerOf(name: string, linked?: string): string | undefined {
   return sin ? `worker-${sin}` : undefined
 }
 
+// A checker's last verdict of its own kind at the PR's head.
+const verdictAtHead = (kind: "reviewer" | "tester", s: PrState) =>
+  s.verdicts.findLast((v) => v.gate === GATE_OF[kind] && s.head.startsWith(v.at))
+
 // A worker on a next branch whose PR is not yet open holds a merged pr of another branch, so its row is not finished.
 export async function onNextBranch(
   input: CollectInput,
@@ -271,6 +281,17 @@ export async function collect(input: CollectInput): Promise<Row[]> {
       const { all: prs, own: mine } = await sessionPrParts(input, name, worker, d.sessionId)
       const states = await Promise.all(prs.map((url) => prState(url)))
       const open = states.flatMap((s, i) => (s?.state === "open" ? [prs[i]] : []))
+      // A checker's end reads its own PRs alone, so its worker's other open PRs never hold it; a checker with none of its own reads them all.
+      const decides = prs.flatMap((url, i) =>
+        !checker || mine.length === 0 || mine.includes(url) ? [i] : [],
+      )
+      // An ETA ahead of now is work a checker still runs after its verdict, or once its worker has gone; one passed, cleared or unreadable keeps nothing.
+      const said = decides.flatMap((i) => {
+        const posted = checker && states[i] && verdictAtHead(kind, states[i])?.posted
+        return posted ? [Date.parse(posted) / 1000] : []
+      })
+      const since = said.length > 0 ? Math.max(...said) : now - quiet * 60
+      const atWork = Date.parse(r.eta ?? "") / 1000 > now && now - since < ETA_HOLD_S
       // A checker is kept while one of its own roster prs is open and was active under the last day, even with the row's worker paused and gone; a PR only a transcript links keeps none.
       const listed = new Set(roster[name]?.prs ?? [])
       const active = prs.some((url, i) => {
@@ -284,6 +305,7 @@ export async function collect(input: CollectInput): Promise<Row[]> {
       })
       if (
         worker &&
+        !atWork &&
         !(worker in sessions) &&
         !Object.keys(sessions).some((s) => s.startsWith("worker-") && s.startsWith(worker)) &&
         !comingBack(input, worker) &&
@@ -292,10 +314,6 @@ export async function collect(input: CollectInput): Promise<Row[]> {
       )
         why.push(`checker-worker-gone (${worker})`)
       refs = states.flatMap((s) => (s?.ref ? [s.ref] : []))
-      // A checker's end reads its own PRs alone, so its worker's other open PRs never hold it; a checker with none of its own reads them all.
-      const decides = prs.flatMap((url, i) =>
-        !checker || mine.length === 0 || mine.includes(url) ? [i] : [],
-      )
       // The PR that closed last decides the end, a merge by its merged_at and a close by its closed_at, so an older merged PR never names a newer close: a state with no merged_at or closed_at sorts oldest, and a tie keeps the later in the list.
       let newest: number | undefined
       let newestAt: string | undefined
@@ -334,14 +352,13 @@ export async function collect(input: CollectInput): Promise<Row[]> {
           why.push("worker-prs-done (merged)")
       } else if (
         checker &&
+        !atWork &&
         quiet >= 10 &&
         decides.length > 0 &&
         decides.every((i) => {
           const s = states[i]
           if (!s || s.state !== "open") return !!s
-          const last = s.verdicts.findLast(
-            (v) => v.gate === GATE_OF[kind] && s.head.startsWith(v.at),
-          )
+          const last = verdictAtHead(kind, s)
           // a tester's FAIL keeps it for its lead's word, so a PASS alone ends it
           return kind === "tester" ? last?.pass === true : !!last
         })
@@ -514,13 +531,18 @@ export async function prStateLive(
     const page = Math.max(1, Math.ceil((pr.comments ?? 0) / 100))
     const comments = (await api(
       `repos/${m[1]}/issues/${m[2]}/comments?per_page=100&page=${page}`,
-    )) as { body?: string; user?: { login?: string } | null }[] | null
+    )) as { body?: string; created_at?: string; user?: { login?: string } | null }[] | null
     // a checker's verdict: the reviewer's score, or the tester's word, from a trusted login alone
     const trusted = comments?.length ? logins(m[1]!) : []
     for (const c of comments ?? [])
       if (trustedAuthor(trusted, c.user?.login))
         for (const v of verdictsOf(c.body ?? ""))
-          verdicts.push({ at: v.at, gate: v.gate, pass: "pass" in v ? v.pass : undefined })
+          verdicts.push({
+            at: v.at,
+            gate: v.gate,
+            pass: "pass" in v ? v.pass : undefined,
+            posted: c.created_at,
+          })
   }
   return remember({
     at: now,
