@@ -90,7 +90,7 @@ describe("previewCardRefusal", () => {
         await refusal(
           1,
           "",
-          `1 | throw new Error()\n    ^\n${error}\n      at f (x.ts:1:1)\n\nBun v1.5.0`,
+          `1 | throw new Error("error: quoted")\n    ^\n${error}\n      at f (x.ts:1:1)\n\nBun v1.5.0`,
         ),
       ).toContain(`(exit 1: ${error})`)
     expect(await previewCardRefusal(input, { root: null, run: runWith(0) })).toBe(
