@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 
 import { previewCardRefusal } from "../../../../../../api/hono/src/lib/dashboard/preview-card"
+import { GH_LONG_MS } from "../../../../../../packages/scripts/src/gh-read"
 
 const TEXT = "The new page.\n\n- https://github.com/acme/factory/pull/12 at 5740cea"
 const card = (labels: string[], preview: object = {}) => ({
@@ -52,6 +53,7 @@ describe("previewCardRefusal", () => {
       card(["Merge #39, then #37 when its checks are green"]),
       card(["Merge acme/app#12 as shown"]),
       card(["Keep the page as shown"]),
+      card(["Do not Merge #12 as shown"]),
       card(["Hold it"], { deny: "Merge #12 as shown" }),
       { from: "builder", kind: "update", preview: { outcome: "finding", text: TEXT }, title: "x" },
     ])
@@ -63,17 +65,34 @@ describe("previewCardRefusal", () => {
       expect(await started(input)).toEqual({ refused: null, runs: [] })
   })
 
+  test("the check gets longer than gh's own limit and a login read, so a gh that hangs is refused in its own words", async () => {
+    let limit = 0
+    await previewCardRefusal(card(["Merge #12 as shown"]), {
+      root: "/repo",
+      run: async (_argv, timeout = 0) => {
+        limit = timeout
+        return { code: 0, err: "", out: "" }
+      },
+    })
+    expect(limit).toBeGreaterThan(GH_LONG_MS + 10_000)
+  })
+
   test("exit 0 posts, and a check that could not run refuses and says so", async () => {
     const input = card(["Merge #12 as shown"])
     const refusal = (code: number, out = "", err = "") =>
       previewCardRefusal(input, { root: "/repo", run: runWith(code, out, err) })
     expect(await refusal(0)).toBeNull()
-    for (const said of [
-      await refusal(1, "half a line", "first\nerror: no module"),
-      await refusal(2),
-    ])
+    for (const said of [await refusal(1, "half a line", "error: no module"), await refusal(2)])
       expect(said).toContain("the preview card check failed (exit ")
-    expect(await refusal(1, "", "first\nerror: no module")).toContain("exit 1: error: no module")
+    // a child that throws prints its source line, the error, its stack, then Bun's version
+    for (const error of ["error: the settings do not parse", "TypeError: x is not a function"])
+      expect(
+        await refusal(
+          1,
+          "",
+          `1 | throw new Error()\n    ^\n${error}\n      at f (x.ts:1:1)\n\nBun v1.5.0`,
+        ),
+      ).toContain(`(exit 1: ${error})`)
     expect(await previewCardRefusal(input, { root: null, run: runWith(0) })).toBe(
       "this ask has no checkout to run the preview card check from",
     )

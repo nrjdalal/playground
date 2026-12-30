@@ -6,6 +6,8 @@ import { join } from "node:path"
 import { cardRefusal } from "../../../../../packages/scripts/src/pr-merge/card-ready"
 import type { Comment } from "../../../../../packages/scripts/src/pr-merge/gates"
 import type { Run } from "../../../../../packages/scripts/src/pr-merge/merge"
+import { extensionsDir } from "../../../../../packages/settings/src/rendered"
+import { storeWith } from "../../../../scripts/hooks/render-set"
 import "./scratch-config"
 
 const SHOT = "5740ceaa347f9c0f4e5a2f109f433e7838468b1f"
@@ -86,7 +88,7 @@ describe("a preview card waits for each PR's review and test at the sha beside i
   test("a 5/5 counts from the repo's owner and its reviewer logins alone", async () => {
     const { run } = github({ 12: { comments: [review(SHOT, 5, "acme-reviews"), drive()] } })
     expect(await cardRefusal(run, REPO, TEXT, [ROW])).toContain("missing 5/5 review")
-    expect(await cardRefusal(run, REPO, TEXT, [ROW], ["acme-reviews"])).toBeNull()
+    expect(await cardRefusal(run, REPO, TEXT, [ROW], () => ["acme-reviews"])).toBeNull()
   })
 
   test("a batch is refused for the one PR that is not ready, and names that one alone", async () => {
@@ -149,33 +151,87 @@ describe("a preview card waits for each PR's review and test at the sha beside i
 
 describe("card-ready as bun run ask starts it", () => {
   const SCRIPT = join(import.meta.dir, "../../../../../packages/scripts/src/pr-merge/card-ready.ts")
-  // Runs the child with a gh that fails and records that it ran.
-  const child = async (...rows: string[]) => {
+  // Runs the child on a store that names a reviewer login, with a gh that records each path it is asked for and answers these alone.
+  const child = async (
+    rows: string[],
+    {
+      answers = {},
+      policy,
+      text = TEXT,
+    }: { answers?: Record<string, string>; policy?: string; text?: string } = {},
+  ) => {
     const dir = mkdtempSync(join(tmpdir(), "card-ready-"))
     try {
-      await Bun.write(join(dir, "gh"), `#!/bin/sh\necho ran >> "${dir}/calls"\nexit 1\n`)
+      const data = storeWith(
+        join(dir, "data"),
+        {},
+        { "factory.repo": REPO, "github.reviewers": ["acme-reviews"] },
+      )
+      if (policy) await Bun.write(join(extensionsDir(data), "policy.json"), policy)
+      const cases = await Promise.all(
+        Object.entries(answers).map(async ([path, answer], i) => {
+          await Bun.write(join(dir, `answer-${i}`), answer)
+          return `${path}) cat "${dir}/answer-${i}" ;;`
+        }),
+      )
+      await Bun.write(
+        join(dir, "gh"),
+        [
+          "#!/bin/sh",
+          `echo "$2" >> "${dir}/calls"`,
+          'case "$2" in',
+          ...cases,
+          "*) exit 1 ;;",
+          "esac",
+        ].join("\n"),
+      )
       chmodSync(join(dir, "gh"), 0o755)
-      const proc = Bun.spawn([process.execPath, "--no-env-file", SCRIPT, TEXT, ...rows], {
-        env: { ...process.env, PATH: `${dir}:${process.env.PATH}` },
+      const proc = Bun.spawn([process.execPath, "--no-env-file", SCRIPT, text, ...rows], {
+        env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, PLAYGROUND_DATA_DIR: data },
         stderr: "pipe",
         stdout: "pipe",
       })
       const [out, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited])
-      return { called: await Bun.file(join(dir, "calls")).exists(), code, out }
+      const calls = Bun.file(join(dir, "calls"))
+      return { calls: (await calls.exists()) ? await calls.text() : "", code, out }
     } finally {
       rmSync(dir, { force: true, recursive: true })
     }
   }
 
   test("a refusal exits 2 with its words on stdout", async () => {
-    const refused = await child(ROW)
-    expect(refused).toMatchObject({ called: true, code: 2 })
+    const refused = await child([ROW])
+    expect(refused.code).toBe(2)
     expect(refused.out).toContain("#12: the read of GitHub failed")
   })
 
-  test("a row in any other words exits 0 with no call to GitHub", async () => {
-    expect(await child("Merge #39, then #37 when its checks are green")).toEqual({
-      called: false,
+  test("a row in any other words exits 0 with no call to GitHub, on settings that do not read too", async () => {
+    for (const row of [
+      "Merge #39, then #37 when its checks are green",
+      "Merge #12 as shown later",
+      "Merge #12 and #13 as shown",
+    ])
+      expect(await child([row], { policy: "{ not json" })).toEqual({ calls: "", code: 0, out: "" })
+  })
+
+  test("a PR with no full sha beside its link is refused with no call to GitHub, a reviewer's login read included", async () => {
+    const refused = await child([ROW], { text: "The new page." })
+    expect(refused).toMatchObject({ calls: "", code: 2 })
+    expect(refused.out).toContain("#12: no line holds")
+  })
+
+  test("a login that does not read is a failed read, never a missing verdict", async () => {
+    const answers = {
+      "*/comments": [review(SHOT, 5, "acme-reviews"), drive()]
+        .map((one) => JSON.stringify(one))
+        .join("\n"),
+      "*/files": "web/next/src/app/page.tsx\t\t0\tmodified",
+    }
+    const refused = await child([ROW], { answers })
+    expect(refused.code).toBe(2)
+    expect(refused.out).toContain("#12: the read of GitHub failed: gh api user gave no login")
+    expect(refused.out).not.toContain("missing 5/5")
+    expect(await child([ROW], { answers: { ...answers, user: "acme" } })).toMatchObject({
       code: 0,
       out: "",
     })
