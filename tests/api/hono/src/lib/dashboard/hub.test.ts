@@ -90,6 +90,8 @@ const until = async (what: string, is: () => boolean, ms = 5_000) => {
 // Windows the negative waits hold for, each proving a read does not start: all well past the 300ms debounce.
 const NO_SECOND_READ_MS = 400
 const UNREREAD_MS = 500
+// Shorter than the 300ms debounce, whose timer a loaded machine still fires after this one, so a read that waited for it is not yet there.
+const AT_ONCE_MS = 100
 
 // A hub with herdr's live list replaced by answers the test releases one at a time.
 const hubWith = (
@@ -374,6 +376,39 @@ describe("DashboardHub", () => {
     expect(starts[1]! - starts[0]!).toBeGreaterThanOrEqual(gap - 5)
     calls[1]?.resolve(empty())
     for (const leave of leaves) leave()
+  })
+
+  // The page asks for the open chat only after its first board, so every wait here is one the reader of a lone tab sits through.
+  test("the first read starts at once, and again after a close and a reopen inside the gap", async () => {
+    const { calls, hub } = hubWith(undefined, undefined, 60_000)
+    const first = hub.subscribe(() => {})
+    await sleep(AT_ONCE_MS)
+    expect(calls).toHaveLength(1)
+    calls[0]?.resolve(empty())
+    first()
+    const second = hub.subscribe(() => {})
+    await sleep(AT_ONCE_MS)
+    expect(calls).toHaveLength(2)
+    calls[1]?.resolve(empty())
+    second()
+  })
+
+  test("a reopen while the last run's read still runs starts no second read, then one as soon as it settles", async () => {
+    const { calls, hub } = hubWith(undefined, undefined, 60_000)
+    const frames: DashboardFrame[] = []
+    const first = hub.subscribe(() => {})
+    await until("the hub's first read", () => calls.length === 1)
+    first()
+    const second = hub.subscribe((frame) => frames.push(frame))
+    // proves the negative: no second read starts while the first is in flight
+    await sleep(NO_SECOND_READ_MS)
+    expect(calls).toHaveLength(1)
+    calls[0]?.resolve(empty())
+    await sleep(AT_ONCE_MS)
+    expect(calls).toHaveLength(2)
+    expect(frames).toEqual([])
+    calls[1]?.resolve(empty())
+    second()
   })
 
   const line = (id: string, text: string) =>

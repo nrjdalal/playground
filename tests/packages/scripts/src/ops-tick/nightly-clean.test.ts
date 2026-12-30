@@ -619,6 +619,7 @@ describe("one night's run against a fixture data folder", () => {
         }),
         repo: "https://github.com/acme/app",
       }),
+      procs: () => [],
       roots: async () => [],
       sleep: async () => {},
       temps: () => [],
@@ -1061,6 +1062,7 @@ describe("one night's run against a fixture data folder", () => {
         ),
         repo: "https://github.com/acme/app",
       }),
+      procs: () => [],
       roots: async () => [],
       sleep,
       temps: () => [],
@@ -1149,6 +1151,7 @@ describe("one night's run against a fixture data folder", () => {
         ),
         repo: "https://github.com/acme/app",
       }),
+      procs: () => [],
       roots: async () => [],
       sleep: async (ms) => {
         waits.push(ms)
@@ -1241,6 +1244,7 @@ describe("one night's run against a fixture data folder", () => {
         ),
         repo: "https://github.com/acme/app",
       }),
+      procs: () => [],
       roots: async () => [],
       sleep,
       temps: () => [],
@@ -1335,6 +1339,7 @@ describe("one night's run against a fixture data folder", () => {
         ),
         repo: "https://github.com/acme/app",
       }),
+      procs: () => [],
       roots: async () => [],
       sleep,
       temps: () => [],
@@ -1958,6 +1963,7 @@ describe("other repos' worktrees", () => {
       prs: async (_ctx: Context, _branches: string[], _numbers: number[], dir?: string) =>
         (dir && prsByRepo[dir]) || prsOf({}),
       live: async () => [],
+      procs: () => [],
       roots: async () => [code, orgs],
       sleep: async () => {},
       temps: () => [],
@@ -2519,6 +2525,7 @@ const goneNight = (
     live: async () => live,
     now: () => clock,
     prs: async () => prsOf({}),
+    procs: () => [],
     roots: async () => [],
     sleep: async (ms: number) => {
       clock += ms
@@ -2539,6 +2546,7 @@ const goneNight = (
       await nightlyClean(deps)(ctx)
       return sent.find((s) => s.to === "ops")?.text ?? ""
     },
+    sent,
     pad: (name: string) => join(data, "scratchpad", name),
     scratch: (name: string) => join(data, "scratch", name),
   }
@@ -2645,6 +2653,49 @@ test("a scratch folder no live session and no roster row but an ended one names 
   expect(line).toMatch(new RegExp(`scratch ${gone} as trash \\d{8}T\\d{6}Z-qq1zzz-1700/1 `))
   expect(line).not.toContain(alive)
   expect(line).not.toContain(rostered)
+})
+
+describe("a gone session's folder and the processes that run", () => {
+  const pads = (night: ReturnType<typeof goneNight>) =>
+    [night.scratch("qq1zzz-1"), night.scratch("rr2zzz-1"), night.pad("ss3zzz-1")].map((at) => {
+      mkdirSync(at, { recursive: true })
+      writeFileSync(join(at, "notes.md"), "x\n")
+      return at
+    })
+
+  test("one a process uses stays, named, and the rest go, each on a list read right before its move", async () => {
+    let reads = 0
+    let used = ""
+    const night = goneNight([], [], {
+      procs: () => {
+        reads++
+        // the server is up at the second read alone
+        return reads === 2 ? [{ command: "bun serve.ts", cwd: used, pid: 7, sockets: [] }] : []
+      },
+    })
+    const [first, second, third] = pads(night)
+    used = second!
+    const line = await night.run()
+    expect(reads).toBe(3)
+    expect([first, second, third].map((at) => existsSync(at!))).toEqual([false, true, false])
+    expect(line).toContain(
+      `scratch ${second} kept: ${second} is held by pid 7 (bun serve.ts) working in ${second}`,
+    )
+    expect(night.sent.filter((s) => s.text.includes("process list"))).toEqual([])
+  })
+
+  test("a list that cannot be read keeps every folder and tells ops in one line of its own", async () => {
+    const night = goneNight([], [], { procs: () => null })
+    const all = pads(night)
+    await night.run()
+    expect(all.map((at) => existsSync(at))).toEqual([true, true, true])
+    expect(night.sent).toEqual([
+      {
+        text: "nightly-clean kept 3 scratch entries and clones of closed sessions as they are, since the process list cannot be read",
+        to: "ops",
+      },
+    ])
+  })
 })
 
 // A night over five snapshots under orgs/home, each dated a month old but one: the marketplace's, one a live session loads, one written yesterday, and two nothing loads.
@@ -2909,6 +2960,42 @@ describe("an ended row's folders within 7 days of its close (#3565, #3644)", () 
     } finally {
       chmodSync(locked, 0o755)
     }
+  })
+
+  test("a clone a process uses in a closed session's scratchpad keeps all of it, named, and the clone beside it is stripped, each on a list read right before", async () => {
+    let reads = 0
+    let used = ""
+    const t = goneNight([{ name: "gg5hhh-tester", status: "ended" }], [], {
+      procs: () => {
+        reads++
+        return [{ command: "bun serve.ts", cwd: join(used, "web/next"), pid: 7, sockets: [] }]
+      },
+    })
+    closedAgo(t.data, "gg5hhh-tester", 1)
+    const free = clone(t.pad("gg5hhh-tester") + "/free")
+    used = clone(t.pad("gg5hhh-tester") + "/used")
+    const line = await t.run()
+    expect(reads).toBe(2)
+    expect(existsSync(join(used, "node_modules/zod/index.js"))).toBe(true)
+    expect(existsSync(join(used, "web/next/.next/cache/a"))).toBe(true)
+    expect(existsSync(join(free, "node_modules"))).toBe(false)
+    expect(line).toContain(`could not strip ${used} (${used} is held by pid 7 (bun serve.ts)`)
+  })
+
+  test("a process list that cannot be read keeps a closed session's clone whole and counts in the one line to ops", async () => {
+    const t = goneNight([{ name: "gg5hhh-tester", status: "ended" }], [], { procs: () => null })
+    closedAgo(t.data, "gg5hhh-tester", 1)
+    const closed = clone(t.pad("gg5hhh-tester") + "/zerostarter")
+    const gone = fill(t.pad("qq1zzz"))
+    await t.run()
+    expect(existsSync(join(closed, "node_modules/zod/index.js"))).toBe(true)
+    expect(existsSync(gone)).toBe(true)
+    expect(t.sent).toEqual([
+      {
+        text: "nightly-clean kept 2 scratch entries and clones of closed sessions as they are, since the process list cannot be read",
+        to: "ops",
+      },
+    ])
   })
 
   test("a link in a closed session's scratchpad leaves its target's node_modules and .next as they are", async () => {

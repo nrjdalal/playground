@@ -218,21 +218,23 @@ const namesByPid = (out: string): Map<number, string[]> => {
   return names
 }
 
-// Each process lsof gives a working folder, with its command line from ps and its unix socket paths from a second lsof.
+// Each process lsof gives a working folder, with its parent and command line from ps and its unix socket paths from a second lsof, or none when ps gives no row.
 export const processesOf = (cwds: string, ps: string, sockets: string): Proc[] => {
-  const commands = new Map<number, string>()
+  const rows = new Map<number, { command: string; ppid: number }>()
   for (const line of ps.split("\n")) {
-    const row = /^\s*(\d+) (.*)$/.exec(line)
-    if (row) commands.set(Number(row[1]), row[2]!)
+    const row = /^\s*(\d+)\s+(\d+) (.*)$/.exec(line)
+    if (row) rows.set(Number(row[1]), { command: row[3]!, ppid: Number(row[2]) })
   }
+  if (!rows.size) return []
   const paths = namesByPid(sockets)
   return [...namesByPid(cwds)].flatMap(([pid, [cwd]]) =>
     cwd?.startsWith("/")
       ? [
           {
-            command: commands.get(pid) ?? "",
+            command: rows.get(pid)?.command ?? "",
             cwd,
             pid,
+            ppid: rows.get(pid)?.ppid,
             sockets: (paths.get(pid) ?? []).filter((p) => p.startsWith("/")),
           },
         ]
@@ -271,10 +273,10 @@ const clones = (data: string) => (): Clone[] => {
 const output = (argv: string[]): string =>
   Bun.spawnSync(argv, { stderr: "ignore", stdout: "pipe" }).stdout.toString()
 
-// Every process with a working folder, as lsof and ps list them, an agent-browser one with its sockets, or null when lsof lists none.
-const processes = (): Proc[] | null => {
+// Every process with a working folder, as lsof and ps list them, an agent-browser one with its sockets, or null when either lists none.
+export const processes = (): Proc[] | null => {
   const cwds = output(["lsof", "-d", "cwd", "-Fpn"])
-  const ps = output(["ps", "-axo", "pid=,args="])
+  const ps = output(["ps", "-axwwo", "pid=,ppid=,args="])
   const browsers = processesOf(cwds, ps, "").filter((p) => isAgentBrowser(p.command))
   const sockets = browsers.length
     ? output(["lsof", "-a", "-U", "-p", browsers.map((p) => p.pid).join(","), "-Fpn"])
@@ -831,6 +833,7 @@ async function removeApproved(
       {
         approved,
         ended: { live: STATUSES.live, roster: deps.roster ?? join(deps.data, "roster.json") },
+        procs: deps.procs,
         reason: args.reason,
         session,
       },
@@ -1063,6 +1066,7 @@ export async function removePath(
     {
       ...(git ? { git } : {}),
       ended: { live: STATUSES.live, roster },
+      procs: deps.procs,
       reason: args.reason,
       session,
       ...(args.wait ? { waits: true as const } : {}),
