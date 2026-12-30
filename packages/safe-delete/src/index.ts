@@ -1220,7 +1220,7 @@ const procHolder = (at: string, procs: Proc[] | null, named = (_: Proc) => false
   return `${by}: agent-browser session ${session}, which agent-browser --session ${session} close frees`
 }
 
-// Why a path in the data folder's scratch/ or scratchpad/ stays while a process uses it, or null: one works in it, or its command line names it, matched from scratch/ or scratchpad/ on, since a shell keeps ~/ and $HOME/ as written, or a word of it leads there from the process's own working folder; this process and its parents name it too, so their pids count for nothing, and a direct child of theirs with its parent's own command line, a shell's copy of itself, counts by its working folder alone; a list that cannot be read keeps it.
+// Why a path in the data folder's scratch/ or scratchpad/ stays while a process uses it, or null: one works in it, or its command line names it, matched from scratch/ or scratchpad/ on, since a shell keeps ~/ and $HOME/ as written, or a word of it leads there from the process's own working folder, its links followed or not; this process and its parents name it too, so their pids count for nothing, and a direct child of theirs with its parent's own command line, a shell's copy of itself, counts by its working folder alone; a list that cannot be read keeps it.
 export function scratchHolder(
   path: string,
   data: string,
@@ -1240,7 +1240,11 @@ export function scratchHolder(
   const tail = RegExp(`${RegExp.escape(dir + at.slice(real(join(data, dir)).length))}(?![\\w.-])`)
   const named = ({ command, cwd, ppid }: Proc) =>
     command !== own.get(ppid) &&
-    (tail.test(command) || command.split(/\s+/).some((word) => inside(resolve(cwd, word), at)))
+    (tail.test(command) ||
+      command
+        .split(/\s+/)
+        .map((word) => resolve(cwd, word))
+        .some((word) => inside(word, at) || inside(real(word), at)))
   return procHolder(at, procs && procs.filter((p) => !own.has(p.pid)), named)
 }
 
