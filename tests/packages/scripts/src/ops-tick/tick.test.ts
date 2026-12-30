@@ -1377,8 +1377,8 @@ describe("a lead's stale sweep, in the tick", () => {
     utimesSync(file, when, when)
     return when
   }
-  const line = (when: Date) =>
-    `your sweep has not run since ${isoAt(when)}; re-create it by SESSIONS.md Keep the sweep running`
+  const line = (when: Date, whose = "your") =>
+    `${whose} sweep has not run since ${isoAt(when)}; re-create it by SESSIONS.md Keep the sweep running`
 
   test("46 minutes old tells the lead, 76 the dispatcher, later ticks no one, and a fresh write then a new gap tells the lead again", async () => {
     const ops = scratch()
@@ -1391,7 +1391,7 @@ describe("a lead's stale sweep, in the tick", () => {
     const later = new Date(now.getTime() + 30 * 60_000)
     const second = fake(ops, later, quiet)
     await beat("tick").run(second.ctx)
-    expect(second.sent).toEqual([{ text: line(when), to: "dispatcher" }])
+    expect(second.sent).toEqual([{ text: line(when, "builder's"), to: "dispatcher" }])
     const third = fake(ops, new Date(later.getTime() + 14 * 60_000), quiet)
     await beat("tick").run(third.ctx)
     expect(third.sent).toEqual([])
@@ -1404,6 +1404,20 @@ describe("a lead's stale sweep, in the tick", () => {
     const fourth = fake(ops, gap, quiet)
     await beat("tick").run(fourth.ctx)
     expect(fourth.sent).toEqual([{ text: line(fresh), to: BUILDER.name }])
+  })
+
+  test("PG-4726 the dispatcher's line names Ops when the late sweep is Ops', whose own line stays as it is", async () => {
+    const ops = scratch()
+    const OPS = { kind: "ops", name: "k3v9q2-ops", status: "working" }
+    rosterAt(ops, [OPS])
+    const now = at(13, 18)
+    const when = sweptAt(ops, OPS.name, now, 46)
+    const first = fake(ops, now, quiet)
+    await beat("tick").run(first.ctx)
+    expect(first.sent).toEqual([{ text: line(when), to: OPS.name }])
+    const later = fake(ops, new Date(now.getTime() + 30 * 60_000), quiet)
+    await beat("tick").run(later.ctx)
+    expect(later.sent).toEqual([{ text: line(when, "ops'"), to: "dispatcher" }])
   })
 
   test("Ops' stale sweep says nothing while its sweep hold stands, since Ops paused it on purpose", async () => {
