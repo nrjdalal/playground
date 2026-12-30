@@ -278,7 +278,7 @@ A hook's confirmation prompt is a permission prompt too, and so is one whose lon
 A call can reach the session's transcript after its prompt is up, so picker then reads the command from the call's alert, and presses only when the prompt shows that command whole.
 Each answer is a line in `ops/picker.log`: the time, the manager, the answer, the session, the command's first 120 characters and, with `--rule`, `under **<name>**`, which a deny's message to the session names too.
 Done when it prints that line; it refuses any caller but the session's manager or the primary dispatcher, a deny with no reason, a dispatcher's session, a session in no herdr pane, and a key no waiting call or shown prompt matches.
-When it finds no call waiting with the key, try again in a few seconds; when the prompt is not for the call, it changed: wait for its next alert.
+When it finds no call waiting with the key, try again in a few seconds; when it says so again, or the prompt is not for the call, wait for its next alert.
 An ops-unstick alert that says picker cannot answer the prompt found no waiting call surely its own, and names the close and resume below.
 Picker also refuses a prompt that may be another waiting call's, as a subagent's file or URL prompt always is while its parent waits, and as another alerted command of the session can be.
 It reads the sessions, transcripts and alerts of its own machine alone, so it refuses a session whose Claude runs on another one.

@@ -1,4 +1,4 @@
-// A permission prompt on a session's pane, judged against the session's waiting calls by the check `playground picker` makes before it presses a key, so ops-unstick's alert names only a key picker accepts. It imports by relative source path alone, as stuck-alert.ts does, so ops-unstick runs `bun prompt.ts answer` from the main checkout with no build.
+// A permission prompt on a session's pane, judged against the session's waiting and alerted calls by the check `playground picker` makes before it presses a key, so ops-unstick's alert names only a key picker accepts. It imports by relative source path alone, as stuck-alert.ts does, so ops-unstick runs `bun prompt.ts answer` from the main checkout with no build.
 import { basename } from "node:path"
 
 import { configDirOf } from "../../../env/src/data-dir"
@@ -11,11 +11,11 @@ import {
   transcriptOf,
 } from "../stuck-alert"
 
-// A permission prompt as Claude Code draws it (2.1, read off a herdr pane on 26 Oct): a full rule, its title, then the command between two dashed rules, any warning (a hook's confirmation prompt puts its reason here), its question and the cursor on its first option, Yes; one taller than the pane is clipped from its top (13 Nov).
+// A permission prompt as Claude Code draws it (2.1, read off a herdr pane on 26 Oct): a full rule, its title, then the command between two dashed rules, any warning (a hook's confirmation prompt puts its reason here), its question and the cursor on its first option, Yes; one taller than the pane is clipped from its top (13 Nov). The frame starts at the pane's first column, and every row inside it is indented (30 Dec).
 const QUESTION = /Do you want to (proceed|make this edit|create|allow|run|fetch|use|overwrite)/i
 const FIRST_YES = /^\s*[│ ]*❯\s*1\.\s+Yes\b/m
-const RULE = /^\s*─{3,}\s*$/
-const DASHES = /^\s*╌{3,}\s*$/
+const RULE = /^─{3,}\s*$/
+const DASHES = /^╌{3,}\s*$/
 
 // A dialog's lines, and whether Claude Code clipped it: then its lines are the rows of its command box left on screen alone.
 type Dialog = { clipped: boolean; lines: string[] }

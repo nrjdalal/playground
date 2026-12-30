@@ -231,7 +231,7 @@ export const pendingCalls = (
     .map((call) => call.input)
     .reverse()
 
-// Pure: a call's input from its callOf() text: the whole input when that is JSON with a command, else the command alone.
+// Pure: a call's input from its callOf() text: the whole input when that is JSON with a command, else the text as a command, which a file's path or a web address is too.
 function inputOf(text: string): Record<string, unknown> {
   try {
     const input = JSON.parse(text) as { command?: unknown } | null

@@ -208,14 +208,16 @@ describe("a call its transcript does not hold yet (#4587)", () => {
     }
   })
 
-  test("a file edit's or a file read's prompt gets no key from an alert alone", () => {
+  test("a file edit's, a file read's or a web address's prompt gets no key from an alert alone", () => {
     const write = { content: "made-up", file_path: "/tmp/made-up/notes.md" }
     const read = { file_path: "/tmp/made-up/notes.md" }
+    const fetched = { url: "https://made-up.example/notes" }
     for (const [tool, input] of [
       ["Write", write],
       ["Read", read],
+      ["WebFetch", fetched],
     ] as const) {
-      const shown = visible(hookPrompt("/tmp/made-up/notes.md"))
+      const shown = visible(hookPrompt("url" in input ? input.url : input.file_path))
       const its = callKey(input)
       expect(refusalOf(NAME, shown, "", its, alerted(input, { tool }))).toBe(LATE.replace(key, its))
     }
@@ -229,6 +231,30 @@ describe("a call its transcript does not hold yet (#4587)", () => {
     expect(refusalOf(NAME, screen, "", its, alerted(whole, { tool: "Monitor" }))).toBe(
       LATE.replace(key, its),
     )
+  })
+
+  test("the frame of a prompt starts at the pane's first column", () => {
+    const rows = { dashes: "╌".repeat(5), rule: "─".repeat(5) }
+    for (const other of [
+      `${SHORT}\n${rows.dashes}\ntouch /tmp/made-up/b`,
+      `touch /tmp/made-up/b\n${rows.rule}\n${rows.dashes}\n${SHORT}`,
+    ]) {
+      // with the bar before each row of the command, and with an indent alone
+      for (const row of [" │ ", " "]) {
+        const shown = visible(hookPrompt(other).replaceAll(" │ ", row), 40)
+        const its = callKey({ command: other })
+        const mine = alerted({ command: SHORT })
+        for (const [transcript, log] of [
+          ["", mine],
+          ["", `${mine}\n${alerted({ command: other })}`],
+          [waiting(SHORT), ""],
+          [waiting(SHORT, other), ""],
+        ] as const)
+          expect(refusalOf(NAME, shown, transcript, key, log)).toContain("is not for the call")
+        expect(refusalOf(NAME, shown, "", its, alerted({ command: other }))).toBe("")
+        expect(refusalOf(NAME, shown, waiting(other), its)).toBe("")
+      }
+    }
   })
 
   test("a call that ended after its alert gets no key, and one asked again after its end does", () => {
