@@ -1126,18 +1126,23 @@ function Schedule({
       >
         <DropdownMenuGroup>
           <DropdownMenuLabel>Ask again{zone ? ` (${zone})` : ""}</DropdownMenuLabel>
-          {(zone ? scheduleChoices(new Date(), zone) : []).map((choice) => (
-            <DropdownMenuItem key={choice.label} onClick={() => onSchedule(choice.at)}>
-              {choice.label}
-              <DropdownMenuShortcut>{choice.when}</DropdownMenuShortcut>
-            </DropdownMenuItem>
-          ))}
+          {zone && <LaterTimes onSchedule={onSchedule} zone={zone} />}
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
         <DropdownMenuItem onClick={() => setPicking(true)}>Pick a time…</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   )
+}
+
+// Later's fixed times, a part of its own so they are worked out only while the menu is open.
+function LaterTimes({ onSchedule, zone }: { onSchedule: (at: string) => void; zone: string }) {
+  return scheduleChoices(new Date(), zone).map((choice) => (
+    <DropdownMenuItem key={choice.label} onClick={() => onSchedule(choice.at)}>
+      {choice.label}
+      <DropdownMenuShortcut>{choice.when}</DropdownMenuShortcut>
+    </DropdownMenuItem>
+  ))
 }
 
 // A key on a card as cardKey and reopenKey read it.
@@ -1158,6 +1163,43 @@ const keyOf = (event: KeyboardEvent): CardKey => {
         : target instanceof HTMLInputElement && target.type === "radio"
           ? "choice"
           : "elsewhere",
+  }
+}
+
+// One write, its pending state on until the reads after it are in, and whether it went through, a refusal shown in its own words; out here, since React Compiler skips a whole component that holds a `finally`.
+export const settling = async (
+  write: () => Promise<unknown>,
+  {
+    after,
+    setError,
+    setPending,
+  }: {
+    after: () => Promise<unknown>
+    setError: (words: string | null) => void
+    setPending: (pending: boolean) => void
+  },
+): Promise<boolean> => {
+  setPending(true)
+  setError(null)
+  try {
+    await write()
+    return true
+  } catch (failure) {
+    setError((failure as Error).message)
+    return false
+  } finally {
+    await after()
+    setPending(false)
+  }
+}
+
+// Drops what was typed or picked on each card that is answered, settled or archived; the list calls it, since a shelf nobody has opened draws no card to do so.
+export const dropKept = (items: readonly InboxItem[]) => {
+  for (const item of items) {
+    if (schedulable(item)) continue
+    const key = cardDraftKey(item.id)
+    if (readDrafts()[key]) saveDraft(key, { attachments: [], text: "" })
+    if (readPicks()[item.id]) savePicks(item.id, EMPTY_PICKS)
   }
 }
 
@@ -1213,10 +1255,6 @@ export function InboxCard({
   useEffect(() => {
     if (keeps) saveKept(cardKept(draft, posted, restorable))
   }, [draft, keeps, posted, restorable, saveKept])
-  // once it is answered, settled or archived, its kept words go
-  useEffect(() => {
-    if (item.kind === "draft" && !keeps) saveDraft(keptKey, { attachments: [], text: "" })
-  }, [item.kind, keeps, keptKey])
   // the poster's bun run ask edit always replaces the words in place, his own kept to restore (PG-3176)
   const [synced, setSynced] = useState(posted)
   if (posted !== synced) {
@@ -1266,10 +1304,7 @@ export function InboxCard({
   }
   const [note, setNote] = useState(restored?.note ?? "")
   useEffect(() => {
-    savePicks(
-      item.id,
-      keepsAnswer ? { comments, note, pick, picks, sig, step, ticks } : EMPTY_PICKS,
-    )
+    if (keepsAnswer) savePicks(item.id, { comments, note, pick, picks, sig, step, ticks })
   }, [comments, item.id, keepsAnswer, note, pick, picks, sig, step, ticks])
   // a secret ask's value, held only until Submit hands it on, then cleared
   const [secret, setSecret] = useState("")
@@ -1285,15 +1320,7 @@ export function InboxCard({
   // every write the card makes goes through here, and a card whose answer the relay does not carry sends nothing; a refusal shows in the Mac's own words
   const settle = async (write: () => Promise<unknown>) => {
     if (!answers) return false
-    setPending(true)
-    setError(null)
-    try {
-      await write()
-      return true
-    } catch (failure) {
-      setError((failure as Error).message)
-      return false
-    } finally {
+    const after = async () => {
       await queryClient.invalidateQueries({ queryKey: INBOX_QUERY_KEY })
       // an own card's Approve writes usage.accounts, so Settings > Accounts reads its switch again
       if (item.kind === "decision" && item.preview.type === "own")
@@ -1304,8 +1331,8 @@ export function InboxCard({
       // a guard card's Approve may turn a job on or off, so Settings > Jobs reads its switches again
       if (item.kind === "decision" && item.preview.type === "guard")
         await queryClient.invalidateQueries({ queryKey: JOBS_QUERY_KEY })
-      setPending(false)
     }
+    return settling(write, { after, setError, setPending })
   }
   // a write that moves the card says that it is in while the list does not load: at once when the list had failed already, else once its next read fails
   const send = async (write: () => Promise<unknown>) => {
@@ -1326,7 +1353,7 @@ export function InboxCard({
   const [day, setDay] = useState<Date | undefined>()
   const [time, setTime] = useState(PICKED_TIME)
   const [calendarOpen, setCalendarOpen] = useState(false)
-  const when = pickedAt(day, time, new Date())
+  const when = pickedAt(day, time, new Date(now))
   const onSchedule = (at: string) => void send(() => scheduleItem(item.id, at))
   const closePicking = () => {
     setPicking(false)
@@ -1894,7 +1921,7 @@ export function InboxCard({
               <Calendar
                 mode="single"
                 selected={day}
-                disabled={{ before: new Date() }}
+                disabled={{ before: new Date(now) }}
                 onSelect={(picked) => {
                   setDay(picked)
                   setCalendarOpen(false)
@@ -2662,6 +2689,13 @@ function InboxLoading() {
   )
 }
 
+// The tabs shown so far: a shelf draws its cards once its tab first opens, and keeps them from then on.
+export function useOpened(tab: Tab): readonly Tab[] {
+  const [opened, setOpened] = useState<readonly Tab[]>([tab])
+  if (!opened.includes(tab)) setOpened([...opened, tab])
+  return opened
+}
+
 // Playground's Inbox: tabs for the list, In progress and Planned, and More for Later, Archive, Done and Preview; the list's cards keep their places while he looks, what arrived since waiting behind a pill until he takes it.
 export function Inbox({ viewing }: { viewing: boolean }) {
   const { allowed } = useDashboard()
@@ -2681,6 +2715,9 @@ export function Inbox({ viewing }: { viewing: boolean }) {
     [...(data?.archived ?? []), ...setAside].sort((a, b) => b.ref - a.ref),
   )
   const snoozed = orderInboxItems(data?.snoozed ?? [])
+  useEffect(() => {
+    if (data) dropKept([...data.items, ...data.archived])
+  }, [data])
   // a card's #iN opens the card it names, wherever that card sits, and names its title on hover; one function per read, so a card's markdown is not parsed again on every render
   const cardOf = useMemo(() => {
     const all = [...(data?.items ?? []), ...(data?.archived ?? []), ...(data?.snoozed ?? [])]
@@ -2718,6 +2755,7 @@ export function Inbox({ viewing }: { viewing: boolean }) {
   const paused = useMovedPause(data ? [...rowIds, ...done.map((item) => item.id)].join(" ") : null)
   const list = useRef<HTMLDivElement>(null)
   const [tab, setTab] = useState<Tab>("inbox")
+  const opened = useOpened(tab)
   // the brand's click opens Preview, whether it came before this mounted or after
   useEffect(() => {
     const open = () => {
@@ -2786,18 +2824,12 @@ export function Inbox({ viewing }: { viewing: boolean }) {
     inbox: shown.length,
     ...Object.fromEntries(shelves.map(([place, shelf]) => [place, shelf.length])),
   }
-  const bulk = async (write: () => Promise<unknown>) => {
-    setBulkPending(true)
-    setBulkError(null)
-    try {
-      await write()
-    } catch (failure) {
-      setBulkError((failure as Error).message)
-    } finally {
-      await queryClient.invalidateQueries({ queryKey: INBOX_QUERY_KEY })
-      setBulkPending(false)
-    }
-  }
+  const bulk = (write: () => Promise<unknown>) =>
+    settling(write, {
+      after: () => queryClient.invalidateQueries({ queryKey: INBOX_QUERY_KEY }),
+      setError: setBulkError,
+      setPending: setBulkPending,
+    })
   // the Inbox tab's own clicks: the new pill, then Mark all as read, an icon alone: the card's ✓ while anything is unread, its muted ✓✓ once all is read
   const listActions = (pill || rows.length > 0) && (
     <>
@@ -2874,7 +2906,7 @@ export function Inbox({ viewing }: { viewing: boolean }) {
               <LastReadLine className="absolute inset-x-0 top-2 truncate" />
             )}
           </div>
-          {/* every panel stays mounted while another shows, so a card keeps what it holds: a draft typed, a picked option, a half-set Later, a reopened card */}
+          {/* every panel stays mounted while another shows, so a card once drawn keeps what it holds: a draft typed, a picked option, a half-set Later, a reopened card */}
           <TabsContent value="inbox" keepMounted className={SHELF_PANEL}>
             <span className="sr-only">{summary ?? "All caught up"}</span>
             {rows.length === 0 ? (
@@ -2902,7 +2934,7 @@ export function Inbox({ viewing }: { viewing: boolean }) {
             <TabsContent key={place} value={place} keepMounted className={SHELF_PANEL}>
               {shelf.length === 0 ? (
                 <ShelfEmpty place={place} />
-              ) : (
+              ) : !opened.includes(place) ? null : (
                 <SortableCards rows={shelf}>
                   <div role="list" className="flex flex-col gap-3 pt-8 pb-3">
                     {shelf.map((item) => (

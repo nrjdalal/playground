@@ -1967,9 +1967,9 @@ describe("the shelves beside the list, by place", () => {
     }
   }
 
-  test("every shelf's cards are mounted in its own panel, each card on the shelf it sits on", () => {
+  test("every shelf has its own panel, its cards undrawn until its tab opens (PG-4734)", () => {
     const html = inbox([settled])
-    for (const ref of [60, 61, 63, 64]) expect(html).toContain(`Fake card ${ref}`)
+    for (const ref of [60, 61, 63, 64]) expect(html).not.toContain(`Fake card ${ref}`)
     // Preview's frame mounts only while it shows, as its row's did
     expect(html.match(/data-slot="tabs-content"/g)).toHaveLength(6)
   })
