@@ -1,10 +1,12 @@
-// publish-retry.ts <owner/repo> <run id>: watches one GitHub Actions run until it ends, and starts its failed jobs again while the only reason is that GitHub had no machine for them. Exit 0 when the run is green, 1 when it stops, with the reason, and 2 when GitHub cannot be read or a job's note is missing.
+// publish-retry.ts <owner/repo> <run id>: watches one GitHub Actions run until it ends, and starts its failed jobs again while the only reason is that GitHub had no machine for them. Exit 0 when the run is green, 1 when it stops, with the reason, and 2 when GitHub cannot be read, a job's note is missing, or a start never shows.
 import { machineGh, type CiWaitDeps } from "./playground/ci-wait"
 import { PASSED } from "./pr-merge/gates"
 
 const POLL_SECONDS = 60
 // how many times one watch starts the run again
 export const TRIES = 10
+// how many reads in a row may still show the attempt before a start
+export const STALE = 5
 // GitHub's words on a job no machine took; a job a newer run replaced is cancelled with 0 steps too, so its note alone tells the two apart
 const NO_MACHINE = "not acquired by Runner"
 const PAGES = ["--paginate", "--slurp"]
@@ -33,10 +35,14 @@ export async function publishRetry(
     return code
   }
   try {
-    for (let tries = 0, last = 0; ; await sleep(POLL_SECONDS)) {
+    for (let tries = 0, last = 0, stale = 0; ; await sleep(POLL_SECONDS)) {
       const run = read<Run>(`actions/runs/${id}`)
+      if (run.status !== "completed") continue
       // a run just started again can still read as its last attempt
-      if (run.status !== "completed" || run.run_attempt === last) continue
+      if (run.run_attempt === last) {
+        if (++stale < STALE) continue
+        return stop(`GitHub took the start but still shows attempt ${last}`, 2)
+      }
       if (run.conclusion === "success") {
         out(`green on attempt ${run.run_attempt}`)
         return 0
@@ -65,6 +71,7 @@ export async function publishRetry(
       call("run", "rerun", id, "-R", repo, "--failed")
       tries++
       last = run.run_attempt
+      stale = 0
       out(`no machine on attempt ${last}, started again: ${bad.map((job) => job.name).join(", ")}`)
     }
   } catch (error) {

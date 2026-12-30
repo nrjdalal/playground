@@ -481,7 +481,7 @@ When GitHub finds no machine for a job, the job ends as cancelled about 15 minut
 Run `bun packages/scripts/src/publish-retry.ts <owner/repo> <run id>` as a background task: it reads the run once a minute until it ends, and starts the failed jobs again, 10 times at most.
 It starts them only when each cancelled job's note reads "not acquired by Runner", every other job is green or skipped, and the run's commit is still the newest of its branch or tag.
 A job that a newer run replaced is cancelled with 0 steps too, so read the job's note, never its steps alone, before you start a run again by hand.
-It exits 0 on a green run, 1 when it stops, with the reason, and 2 when GitHub cannot be read or a note is missing.
+It exits 0 on a green run, 1 when it stops, with the reason, and 2 when GitHub cannot be read, a note is missing, or 5 reads after a start still show the old attempt.
 
 ## An edit script's replacements
 

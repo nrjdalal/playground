@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { join } from "node:path"
 
-import { publishRetry, TRIES } from "../../../../packages/scripts/src/publish-retry"
+import { publishRetry, STALE, TRIES } from "../../../../packages/scripts/src/publish-retry"
 
 const REPO = "acme/app"
 const A = "a".repeat(40)
@@ -126,6 +126,18 @@ describe("a run GitHub had no machine for", () => {
     ])
     expect([run.code, run.starts]).toEqual([0, 1])
     expect(run.naps).toEqual([60, 60, 60])
+  })
+
+  test("stops when GitHub took the start but never shows the next attempt", async () => {
+    const run = await watch([{ attempt: 1, ...dropped }])
+    expect([run.code, run.starts, run.naps.length]).toEqual([2, 1, STALE])
+    expect(run.out).toEndWith("stopped: GitHub took the start but still shows attempt 1")
+  })
+
+  test("counts the late reads of each start on their own", async () => {
+    const late = (attempt: number) => Array.from({ length: STALE }, () => ({ attempt, ...dropped }))
+    const run = await watch([...late(1), ...late(2), { attempt: 3, ...green }])
+    expect([run.code, run.starts]).toEqual([0, 2])
   })
 
   test(`gives up after ${TRIES} tries`, async () => {
