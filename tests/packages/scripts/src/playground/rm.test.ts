@@ -2500,7 +2500,7 @@ test("processesOf joins lsof's working folders with ps's command lines and each 
   ])
 })
 
-test("a process list with no command lines from ps cannot be read", () => {
+test("a process list that is not whole cannot be read, and lsof's exit 1 on a whole one can", () => {
   const bin = mkdtempSync(join(tmpdir(), "rm-ps-"))
   const stub = (name: string, body: string) =>
     writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 })
@@ -2512,15 +2512,33 @@ test("a process list with no command lines from ps cannot be read", () => {
         "-e",
         `import { processes } from "${reader}"; console.log(processes()?.length ?? "null")`,
       ],
-      { env: { ...process.env, PATH: `${bin}:/bin:/usr/bin` } },
+      { env: { ...process.env, PATH: bin } },
     )
       .stdout.toString()
       .trim()
-  stub("lsof", "printf 'p41\\nfcwd\\nn/wt\\n'")
-  stub("ps", "echo '41 1 bun run dev'")
-  expect(listed()).toBe("1")
-  stub("ps", "exit 1")
-  expect(listed()).toBe("null")
+  const cwds = "printf 'p41\\nfcwd\\nn/wt\\n'"
+  const rows = "echo '41 1 bun run dev'"
+  const warn = 'echo "lsof: WARNING: can\'t stat() a file system" >&2'
+  const reads = (lsof: string, ps: string) => (stub("lsof", lsof), stub("ps", ps), listed())
+  expect(reads(cwds, rows)).toBe("1")
+  expect(reads(`${warn}; ${cwds}; exit 1`, rows)).toBe("1")
+  // each printed a row before it broke off
+  for (const [lsof, ps] of [
+    [`${cwds}; ${warn}; echo "lsof: can't open pipes" >&2; exit 1`, rows],
+    [`${cwds}; exit 2`, rows],
+    [`${cwds}; kill -9 $$`, rows],
+    [cwds, `${rows}; exit 1`],
+    [cwds, `${rows}; kill -9 $$`],
+    [cwds, "exit 0"],
+  ] as const)
+    expect([lsof, ps, reads(lsof, ps)]).toEqual([lsof, ps, "null"])
+  // the last look asks for each browser by pid, so one that has gone fails it and takes only a name away
+  expect(
+    reads(
+      `case "$*" in *-U*) echo "lsof: no such process" >&2; exit 1;; *) ${cwds};; esac`,
+      "echo '41 1 /x/agent-browser-linux-arm64'",
+    ),
+  ).toBe("1")
 })
 
 test("a command line longer than the terminal's columns is read whole", async () => {

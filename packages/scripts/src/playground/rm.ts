@@ -270,18 +270,25 @@ const clones = (data: string) => (): Clone[] => {
   }
 }
 
-const output = (argv: string[]): string =>
-  Bun.spawnSync(argv, { stderr: "ignore", stdout: "pipe" }).stdout.toString()
+// A list command's output, or null when a signal ended it or it failed: any exit but 0, though lsof also exits 1 on a whole list, so its exit 1 counts with an error line alone.
+const output = (argv: string[]): string | null => {
+  const { exitCode, stderr, stdout } = Bun.spawnSync(argv, { stderr: "pipe", stdout: "pipe" })
+  const whole =
+    exitCode === 0 ||
+    (argv[0] === "lsof" && exitCode === 1 && !/^lsof: (?!WARNING)/m.test(stderr.toString()))
+  return whole ? stdout.toString() : null
+}
 
-// Every process with a working folder, as lsof and ps list them, an agent-browser one with its sockets, or null when either lists none.
+// Every process with a working folder, as lsof and ps list them, an agent-browser one with its sockets, or null when either cannot be read whole or lists none.
 export const processes = (): Proc[] | null => {
   const cwds = output(["lsof", "-d", "cwd", "-Fpn"])
   const ps = output(["ps", "-axwwo", "pid=,ppid=,args="])
+  if (cwds === null || ps === null) return null
   const browsers = processesOf(cwds, ps, "").filter((p) => isAgentBrowser(p.command))
   const sockets = browsers.length
     ? output(["lsof", "-a", "-U", "-p", browsers.map((p) => p.pid).join(","), "-Fpn"])
-    : ""
-  const procs = processesOf(cwds, ps, sockets)
+    : null
+  const procs = processesOf(cwds, ps, sockets ?? "")
   return procs.length ? procs : null
 }
 
