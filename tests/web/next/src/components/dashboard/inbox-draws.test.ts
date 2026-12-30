@@ -207,6 +207,17 @@ describe("a card that reads as it did stays the object it was", () => {
     expect(moved!.items).toEqual([])
   })
 
+  test("never shows old words: one that changes as it moves, or comes back after it was gone", async () => {
+    const [, moved, , back] = await reads(
+      read(),
+      read({ archived: [{ ...open, title: "Moved words" }, put], items: [settled] }),
+      read({ archived: [put], items: [settled] }),
+      read({ items: [{ ...open, title: "Words on its return" }, settled] }),
+    )
+    expect(moved!.archived[0]!.title).toBe("Moved words")
+    expect(back!.items[0]!.title).toBe("Words on its return")
+  })
+
   test("the whole read too when nothing changed, and a changed card alone is new", async () => {
     const [first, same, edited, quiet, counted] = await reads(
       read(),
