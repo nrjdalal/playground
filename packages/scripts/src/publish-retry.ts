@@ -1,4 +1,4 @@
-// publish-retry.ts <owner/repo> <run id>: watches one GitHub Actions run until it ends, and starts its failed jobs again while the only reason is that GitHub had no machine for them. Exit 0 when the run is green, 1 when it stops, with the reason, and 2 when GitHub cannot be read, a job's note is missing, or a start never shows.
+// publish-retry.ts <owner/repo> <run id>: watches one GitHub Actions run until it ends, and starts its failed jobs again while the only reason is that GitHub had no machine for them. Exit 0 when the run is green, 1 when it stops, with the reason, and 2 when GitHub cannot be read or refuses the start, a job's note is missing, or a start never shows.
 import { machineGh, type CiWaitDeps } from "./playground/ci-wait"
 import { PASSED } from "./pr-merge/gates"
 
@@ -9,12 +9,10 @@ const TRIES = 10
 const STALE = 5
 // GitHub's words on a job no machine took; a job a newer run replaced is cancelled with 0 steps too, so its note alone tells the two apart
 const NO_MACHINE = "not acquired by Runner"
-const PAGES = ["--paginate", "--slurp"]
+const PAGE_FLAGS = ["--paginate", "--slurp"]
 
-type Run = Record<"head_branch" | "head_sha" | "status", string> & {
+type Run = Record<"event" | "head_branch" | "head_sha" | "status", string> & {
   conclusion: string | null
-  head_repository: { full_name: string } | null
-  repository: { full_name: string }
   run_attempt: number
 }
 type Job = { conclusion: string | null; id: number; name: string; steps: unknown[] }
@@ -30,8 +28,8 @@ export async function publishRetry(
     if (code !== 0) throw new Error(`gh ${args.join(" ")} failed: ${stderr.trim()}`)
     return stdout
   }
-  const read = <T>(path: string, ...pages: string[]): T =>
-    JSON.parse(call("api", `repos/${repo}/${path}`, ...pages))
+  const read = <T>(path: string, ...flags: string[]): T =>
+    JSON.parse(call("api", `repos/${repo}/${path}`, ...flags))
   const stop = (why: string, code = 1) => {
     out(`stopped: ${why}`)
     return code
@@ -50,7 +48,7 @@ export async function publishRetry(
         return 0
       }
       const path = `actions/runs/${id}/jobs?filter=latest&per_page=100`
-      const bad = read<{ jobs: Job[] }[]>(path, ...PAGES)
+      const bad = read<{ jobs: Job[] }[]>(path, ...PAGE_FLAGS)
         .flatMap((page) => page.jobs)
         .filter((job) => !PASSED.has(job.conclusion?.toUpperCase() ?? ""))
       const failed = bad.filter((job) => job.conclusion !== "cancelled")
@@ -58,7 +56,7 @@ export async function publishRetry(
         return stop(failed.map((job) => `${job.name} ended as ${job.conclusion}`).join(", "))
       if (!bad.length) return stop(`the run ended as ${run.conclusion} with no cancelled job`)
       for (const { id: job, name, steps } of bad) {
-        const notes = read<Note[][]>(`check-runs/${job}/annotations`, ...PAGES)
+        const notes = read<Note[][]>(`check-runs/${job}/annotations`, ...PAGE_FLAGS)
           .flat()
           .flatMap((note) => (note.annotation_level !== "notice" ? [note.message] : []))
         if (!notes.length) throw new Error(`${name} was cancelled with no note that says why`)
@@ -67,19 +65,14 @@ export async function publishRetry(
           return stop(`${name} was cancelled after ${steps.length} steps: ${other ?? notes[0]}`)
       }
       if (tries === TRIES) return stop(`gave up after ${TRIES} tries`)
-      // a fork's branch says nothing about the branch of that name here
-      if (run.head_repository?.full_name !== run.repository.full_name)
-        return stop(`the run comes from ${run.head_repository?.full_name ?? "a fork that is gone"}`)
-      // GitHub answers a bare name with the branch when a tag has it too, so the kind is asked for by name
+      // a run started by another run or a comment shows the default branch's newest commit, whatever commit its job builds
+      if (run.event !== "push") return stop(`the run was started by ${run.event}, not by a push`)
       const name = run.head_branch
-      const kinds = ["heads", "tags"].filter((kind) =>
-        read<{ ref: string }[]>(`git/matching-refs/${kind}/${encodeURIComponent(name)}`).some(
-          ({ ref }) => ref === `refs/${kind}/${name}`,
-        ),
-      )
-      if (kinds.length !== 1)
-        return stop(`${name} is ${kinds.length ? "both a branch and a tag" : "no longer there"}`)
-      const { sha } = read<{ sha: string }>(`commits/${kinds[0]}%2F${encodeURIComponent(name)}`)
+      // a tag never moves, so its newest commit cannot tell that a newer version is out
+      const tags = read<{ ref: string }[]>(`git/matching-refs/tags/${encodeURIComponent(name)}`)
+      if (tags.some(({ ref }) => ref === `refs/tags/${name}`))
+        return stop(`${name} is a tag, and a newer version may be out`)
+      const { sha } = read<{ sha: string }>(`commits/heads%2F${encodeURIComponent(name)}`)
       if (sha !== run.head_sha)
         return stop(`${name} is at ${sha.slice(0, 7)}, past ${run.head_sha.slice(0, 7)}`)
       call("run", "rerun", id, "-R", repo, "--failed")
