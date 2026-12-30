@@ -112,6 +112,22 @@ describe("Settings > Templates", () => {
   })
 })
 
+describe("how a new default appears, in the dialog and the docs", () => {
+  const read = (path: string) => Bun.file(join(import.meta.dir, "../../../../../..", path)).text()
+
+  test("the dialog's description and the settings docs say a default added later shows as New default, with Add", async () => {
+    const dialog = await read("web/next/src/components/settings/templates.tsx")
+    const docs = await read("web/next/content/docs/settings.mdx")
+    expect(dialog).toContain(
+      "A default Playground adds later shows in the list as New default, and Add puts it in.",
+    )
+    expect(docs).toContain(
+      "a default Playground adds later shows as **New default**, and **Add** puts it in your list with your edits kept",
+    )
+    for (const text of [dialog, docs]) expect(text).not.toContain("back to the defaults alone")
+  })
+})
+
 test("the form's backends are Claude Code's, as the settings package lists them", () => {
   const claudeCode = HARNESSES.filter((h) => h.id === "claude-code").flatMap((h) => h.backends)
   expect(BACKENDS.map((option) => option.value)).toEqual(claudeCode)
