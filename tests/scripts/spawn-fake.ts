@@ -116,6 +116,7 @@ exec /usr/bin/mktemp "$@"`,
 fake(
   "ps",
   `[ -n "$FAKE_PS_BROKEN" ] && exit 1
+case " $* " in *" -p "*) ;; *) exec /bin/ps "$@" ;; esac
 while [ $# -gt 0 ]; do [ "$1" = -p ] && pids=$2; shift; done
 for pid in \${pids//,/ }; do
   case " $FAKE_DEAD " in *" $pid "*) continue ;; esac
