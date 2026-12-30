@@ -4,7 +4,7 @@ import { join } from "node:path"
 
 import { SCRIPT, WAITING, machine } from "./run-slot-fake"
 
-// a check waits on its run's exit or a line it prints, so the timeout only catches a hang: 60s, twice the slowest case under SLOW_CHILD=1.5 but local CI's, which sets its own
+// a check waits on its run's exit or a line it prints, so the timeout only catches a hang: 60s, twice the slowest case under SLOW_CHILD=1.5
 setDefaultTimeout(60_000)
 
 // retro 3, 31 Oct: a big session's 2s git push and 1s bun install each waited over 1,290s, ranked by the session's size until the age bump

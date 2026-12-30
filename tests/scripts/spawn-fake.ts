@@ -243,7 +243,7 @@ for ((i = 0; i < \${2:-2} - 1; i++)); do
   echo "    7698      542        0  \${vals[i]:-\${vals[\${#vals[@]} - 1]}}        0"
 done`,
 )
-// sleep as it is, but first the next second read's /proc text moves in (FAKE_SLEEP)
+// sleep as it is, but first the next second read's /proc text moves in, and the 1 second sleep between two reads returns at once (FAKE_SLEEP)
 fake("sleep", FAKE_SLEEP.replace("#!/bin/bash\n", ""))
 // grep as it is, but a resume's name check over a folder's transcripts, its one call naming customTitle, is logged to grep.calls first, so a case sees whether that read ran.
 fake(

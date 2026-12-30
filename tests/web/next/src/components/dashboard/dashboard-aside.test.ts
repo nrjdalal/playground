@@ -166,8 +166,7 @@ describe("the aside's tabs", () => {
     expect(TAB_BAR.split(" ")).not.toContain("flex-wrap")
   })
 
-  // a bar that hides itself, shows on a hover near it, and is see-through rather than black, down to its bottom
-  test("show while the pointer is within 96px of the bottom", () => {
+  test("count 96px from the bottom as near", () => {
     expect(BAR_NEAR_PX).toBe(96)
   })
 

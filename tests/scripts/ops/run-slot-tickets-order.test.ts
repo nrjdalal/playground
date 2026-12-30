@@ -4,7 +4,7 @@ import { join } from "node:path"
 
 import { SCRIPT, machine } from "./run-slot-fake"
 
-// a check waits on its run's exit or a line it prints, so the timeout only catches a hang: 60s, twice the slowest case under SLOW_CHILD=1.5 but local CI's, which sets its own
+// a check waits on its run's exit or a line it prints, so the timeout only catches a hang: 60s, twice the slowest case under SLOW_CHILD=1.5
 setDefaultTimeout(60_000)
 
 // Ops, 2 Nov 21:32Z: 9 of 17 waiters were reviewers, 486 to 1304 s in, while a drafted 5/5 waited behind workers' long runs at the same class

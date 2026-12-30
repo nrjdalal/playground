@@ -790,8 +790,8 @@ export const starts = async (
   const execs = lines.length - before
   const forks = waiters.reduce((n, w, i) => n + subshells(w.err.slice(from[i])), 0)
   const rate = (execs + forks) / waiters.reduce((n, w, i) => n + sleeps(w.err.slice(from[i])), 0)
-  // what the window counted, so a rate of 2 or more names its starts: each command by name, the forks, and each waiter's looks (a queue waiter's) and clone verdicts (a clone waiter's)
-  if (rate >= 2) {
+  // what the window counted, so a rate of 1.35 or more, near the lowest limit a test holds, names its starts: each command by name, the forks, and each waiter's looks (a queue waiter's) and clone verdicts (a clone waiter's)
+  if (rate >= 1.35) {
     const named: Record<string, number> = {}
     for (const name of lines.slice(before - 1).filter(Boolean)) named[name] = (named[name] ?? 0) + 1
     const each = (marks: RegExp) =>
