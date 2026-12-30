@@ -89,6 +89,18 @@ describe("a start over the load line passes only at 40% idle now, 40% idle over 
     expect(row.readings.load_pass).toBeUndefined()
   })
 
+  test("a small start past its own line still waits at load5 over the cores", async () => {
+    const r = await start(
+      { load1: 40, load5: 20 },
+      { args: ["runner", "runner-x", "b.md", "--size", "small"] },
+    )
+    expect(r.code).not.toBe(0)
+    expect(placing(r)).toEqual([])
+    expect(r.err).toContain(
+      "at or over 33, the 15 cores at gates.smallLoadMult 2.2; an idle CPU does not pass it, since load5 20.00 is not under the 15 cores. Wait",
+    )
+  })
+
   test("a refusal names all three when none holds", async () => {
     const r = await start({ idle: 10, idle5: 20, load5: 16 })
     expect(r.code).not.toBe(0)

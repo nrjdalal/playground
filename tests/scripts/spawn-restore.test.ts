@@ -310,7 +310,7 @@ describe("restore resumes every manager its records name, or says which it left 
   })
 })
 
-// #2065: after a reboot load5 still carries the boot's spike and each settled start still counts, so a manager is judged by the CPU's idle share (top -l 2 -n 0) and memory, while a worker keeps the load line.
+// #2065: after a reboot load5 still carries the boot's spike and each settled start still counts, so a manager is judged by the CPU's idle share (top -l 2 -n 0) and memory, while a worker over its load line also needs the 5-minute idle share and load5 under the cores.
 describe("a manager's start or resume goes by the CPU's idle share and memory, a worker's by the load line", () => {
   const starts = `${[...Array(4)]
     .map(() => JSON.stringify({ at: minutesAgo(1), gate: null, readings: {}, verdict: "pass" }))
@@ -373,7 +373,7 @@ describe("a manager's start or resume goes by the CPU's idle share and memory, a
     expect(r.err).toContain("the memory gate holds it: free is 3%")
   })
 
-  test("a worker's restore under the same readings is judged by the load line, as before", async () => {
+  test("a worker's restore under the same readings waits at the load line, with no 5-minute idle share to pass it", async () => {
     const r = await resume("worker-brave-otter", { FAKE_CPU_IDLE: "63.00" })
     expect(r.code).not.toBe(0)
     expect(r.err).toContain(
