@@ -129,7 +129,25 @@ describe("scratchHolder", () => {
     })
     const line = [row(process.pid, 20), row(20, 10), row(10, 1)]
     expect(scratchHolder(folder, at, () => line)).toBeNull()
-    expect(scratchHolder(folder, at, () => [...line, row(40, 10)])).toContain("pid 40")
+    const stranger = row(40, 10, `tail -f ${folder}/a`)
+    expect(scratchHolder(folder, at, () => [...line, stranger])).toContain("pid 40")
+    // a shell's copy of itself, as in a pipe into a loop or under run-slot.sh, keeps its parent's whole line
+    const copy = row(40, 20)
+    expect(scratchHolder(folder, at, () => [...line, copy])).toBeNull()
+    for (const counts of [
+      { ...copy, cwd: folder },
+      // the same line started elsewhere, a copy of the copy, and a parent whose line is another one
+      { ...copy, ppid: 1 },
+      { ...copy, ppid: undefined },
+      { ...copy, pid: 41, ppid: 40 },
+      { ...copy, command: `tail -f ${folder}/a` },
+    ])
+      expect(scratchHolder(folder, at, () => [...line, copy, counts])).toContain(
+        `pid ${counts.pid}`,
+      )
+    // a parent the list does not hold, or whose line it lacks
+    expect(scratchHolder(folder, at, () => [line[0]!, copy])).toContain("pid 40")
+    expect(scratchHolder(folder, at, () => [line[0]!, row(20, 10, ""), copy])).toContain("pid 40")
     // a loop in the list ends the walk
     expect(scratchHolder(folder, at, () => [row(process.pid, 20), row(20, process.pid)])).toBeNull()
   })
