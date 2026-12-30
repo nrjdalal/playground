@@ -1169,7 +1169,7 @@ const keyOf = (event: KeyboardEvent): CardKey => {
 }
 
 // One write, its pending state on until the reads after it are in, and whether it went through, a refusal shown in its own words; out here, since React Compiler skips a whole component that holds a `finally`.
-export const settling = async (
+export const runWrite = async (
   write: () => Promise<unknown>,
   {
     after,
@@ -1206,19 +1206,19 @@ export const dropKept = (items: readonly InboxItem[]) => {
 }
 
 // What a card reads of the dashboard: Playground's live session, whose composer, the page's or the aside's, takes a Reply's hand, the primary dispatcher's name and the two ways to it. The list hands it down, one value while these stay, since the dashboard's own moves at every live update.
-type CardHome = Pick<Outbox, "reply" | "send"> & { chat: string | null; dispatcher: string | null }
+type ToChat = Pick<Outbox, "reply" | "send"> & { chat: string | null; dispatcher: string | null }
 
 // One item as a card: its band, place line and title, then what Approve does or a draft's words, then, once answered or settled, the result on its own line above the footer, wrapping freely, then one footer row with an open card's actions on the left and, on the right, its verbs (verbs()), then Reply. The same card sits on every shelf; one that folds by default (foldsByDefault()) shows its band, place line, title, result line and row of choices until opened.
 export function InboxCard({
   defaultOpen = false,
   focusHeld = false,
-  home,
   item,
   marked,
   now,
   onBack,
   paused,
   shelf = "inbox",
+  toChat,
   unfold = false,
   updated,
 }: {
@@ -1226,7 +1226,7 @@ export function InboxCard({
   defaultOpen?: boolean
   // it came in while focus stands, so it waits uncounted until focus ends
   focusHeld?: boolean
-  home: CardHome
+  toChat: ToChat
   item: InboxItem
   marked: boolean
   now: number
@@ -1238,7 +1238,7 @@ export function InboxCard({
   unfold?: boolean
   updated: boolean
 }) {
-  const { chat, dispatcher } = home
+  const { chat, dispatcher } = toChat
   const queryClient = useQueryClient()
   // what the card answers: everything on a local stack, and on the hosted build its answer, Later and Done where the relay carries them
   const writes = useYardWrites()
@@ -1277,7 +1277,7 @@ export function InboxCard({
   const choices = multi ? null : decisionChoices(item)
   // a multiSelect ask's rows are checkboxes, every one ticked going with its Send (PG-3177)
   const ticking = choices !== null && item.kind === "decision" && multiSelect(item.preview)
-  // the card's answer in progress is kept under its id while it can still take it, and cleared once answered, settled or archived, so it stays in step with a draft card's words
+  // the card's answer in progress is kept under its id while it can still take it, and the list drops it after (dropKept), so it stays in step with a draft card's words
   const keepsAnswer = item.kind === "decision" && schedulable(item)
   // the card's answer in progress comes back after a list refresh or a shelf move remounts it (ask-picks store), as a draft card's words do: its pick(s), the question in sight and the Note, read once under its own id while it still keeps an answer; the pick(s) and step are taken only while the signature still matches, so a stale pick never lands on another option, while the Note stands on its own
   const sig = multi ? picksKey(questions) : choicesKey(choices, ticking)
@@ -1339,7 +1339,7 @@ export function InboxCard({
       if (item.kind === "decision" && item.preview.type === "guard")
         await queryClient.invalidateQueries({ queryKey: JOBS_QUERY_KEY })
     }
-    return settling(write, { after, setError, setPending })
+    return runWrite(write, { after, setError, setPending })
   }
   // a write that moves the card says that it is in while the list does not load: at once when the list had failed already, else once its next read fails
   const send = async (write: () => Promise<unknown>) => {
@@ -1452,7 +1452,7 @@ export function InboxCard({
     const text = note.trim()
     const route = replyRoute({ chat: chat !== null, folded, secret: keepsReply, text })
     if (route === "composer" && chat) {
-      flushSync(() => home.reply(chat, item.ref))
+      flushSync(() => toChat.reply(chat, item.ref))
       document.getElementById(COMPOSER_ID)?.focus()
       return
     }
@@ -1633,7 +1633,7 @@ export function InboxCard({
             {...hold}
             onClick={() => {
               setAsked(true)
-              home.send(dispatcher, { attachments: [], text: checkAnswerNote(item) })
+              toChat.send(dispatcher, { attachments: [], text: checkAnswerNote(item) })
             }}
           >
             <RiQuestionLine data-icon="inline-start" />
@@ -2712,7 +2712,7 @@ export function Inbox({ viewing }: { viewing: boolean }) {
   const { allowed, dispatcher, outbox, workers } = useDashboard()
   const { reply: replyTo, send } = outbox
   const chat = allowed ? (dispatcherOf(workers, dispatcher)?.name ?? null) : null
-  const home: CardHome = { chat, dispatcher, reply: replyTo, send }
+  const toChat: ToChat = { chat, dispatcher, reply: replyTo, send }
   const { data, error } = useInbox(allowed)
   const queryClient = useQueryClient()
   const now = useNow()
@@ -2839,7 +2839,7 @@ export function Inbox({ viewing }: { viewing: boolean }) {
     ...Object.fromEntries(shelves.map(([place, shelf]) => [place, shelf.length])),
   }
   const bulk = (write: () => Promise<unknown>) =>
-    settling(write, {
+    runWrite(write, {
       after: () => queryClient.invalidateQueries({ queryKey: INBOX_QUERY_KEY }),
       setError: setBulkError,
       setPending: setBulkPending,
@@ -2932,11 +2932,11 @@ export function Inbox({ viewing }: { viewing: boolean }) {
                     <ListCard
                       key={item.id}
                       focusHeld={quiet.has(item.id)}
-                      home={home}
                       item={item}
                       marked={item.ref === reply?.ref}
                       now={now}
                       paused={paused.has(item.id)}
+                      toChat={toChat}
                       unfold={unfolded === needsYouAnchor(item.id)}
                       updated={updated(item)}
                     />
@@ -2955,13 +2955,13 @@ export function Inbox({ viewing }: { viewing: boolean }) {
                     {shelf.map((item) => (
                       <ListCard
                         key={item.id}
-                        home={home}
                         item={item}
                         marked={item.ref === reply?.ref}
                         now={now}
                         paused={paused.has(item.id)}
                         onBack={setBack}
                         shelf={place}
+                        toChat={toChat}
                         unfold={unfolded === needsYouAnchor(item.id)}
                         updated={updated(item)}
                       />

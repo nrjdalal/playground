@@ -79,7 +79,7 @@ const decision = {
 } as InboxItem
 
 // a dashboard with no dispatcher live
-const HOME = { chat: null, dispatcher: null, reply: () => {}, send: () => {} }
+const TO_CHAT = { chat: null, dispatcher: null, reply: () => {}, send: () => {} }
 
 // a card that folds by default renders folded unless the extras open it (defaultOpen) or place it on a shelf
 const render = (
@@ -97,7 +97,7 @@ const render = (
         DashboardContext,
         { value: { workers: [] } as unknown as DashboardContext },
         createElement(InboxCard, {
-          home: HOME,
+          toChat: TO_CHAT,
           item,
           marked: false,
           now: Date.parse("2026-10-12T10:25:00.000Z"),
@@ -1203,7 +1203,7 @@ describe("the comment box and Reply on every card", () => {
     )
     expect(reply).toContain("replyRoute({ chat: chat !== null, folded, secret: keepsReply, text })")
     expect(reply).toContain('if (route === "composer" && chat) {')
-    expect(reply).toContain("flushSync(() => home.reply(chat, item.ref))")
+    expect(reply).toContain("flushSync(() => toChat.reply(chat, item.ref))")
     expect(reply).toContain("document.getElementById(COMPOSER_ID)?.focus()")
     // the hand goes to the primary dispatcher's box alone, the page's own chat or the aside's, and the aside shows that chat on every hand, so it never lands in a box out of sight
     const aside = readFileSync(join(web, "src/components/dashboard/dashboard-aside.tsx"), "utf8")
@@ -1453,7 +1453,7 @@ describe("every kind of card on the Questionnaire", () => {
           DashboardContext,
           { value: { workers: [] } as unknown as DashboardContext },
           createElement(InboxCard, {
-            home: HOME,
+            toChat: TO_CHAT,
             shelf: "done",
             item,
             marked: false,

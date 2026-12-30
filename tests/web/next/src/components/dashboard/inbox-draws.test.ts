@@ -6,13 +6,14 @@ import { DashboardContext } from "../../../../../../web/next/src/components/dash
 import {
   dropKept,
   Inbox,
-  settling,
+  runWrite,
   useOpened,
 } from "../../../../../../web/next/src/components/dashboard/inbox"
 import { EMPTY_PICKS, readPicks, savePicks } from "../../../../../../web/next/src/lib/ask-picks"
 import { cardDraftKey, readDrafts, saveDraft } from "../../../../../../web/next/src/lib/drafts"
 import {
   INBOX_QUERY_KEY,
+  inboxPolling,
   inboxView,
   scheduleChoices,
   type Shelf,
@@ -22,7 +23,11 @@ import { needsYouAnchor } from "../../../../../../web/next/src/lib/needs-you"
 
 // What the Inbox draws beside every page, and when: each card it draws, it draws again on every page and at every live update (PG-4734).
 type Node = unknown
-type Client = { setQueryData: (key: unknown, data: unknown) => void }
+type Client = {
+  fetchQuery: (options: object) => Promise<unknown>
+  getQueryData: (key: unknown) => unknown
+  setQueryData: (key: unknown, data: unknown) => void
+}
 const web = join(import.meta.dir, "../../../../../../web/next")
 const { createElement, useState } = (await import(Bun.resolveSync("react", web))) as {
   createElement: (type: unknown, props?: unknown, ...children: Node[]) => Node
@@ -64,8 +69,9 @@ const working = card(5, {
   status: "approved",
 })
 
-const pane = (items: InboxItem[], archived: InboxItem[] = []) => {
+const pane = (items: InboxItem[], archived: InboxItem[] = [], zone?: string) => {
   const client = new QueryClient()
+  if (zone) client.setQueryData(["setting", "clock.ownerZone"], zone)
   client.setQueryData(INBOX_QUERY_KEY, { archived, items, quiet: [], snoozed: [] })
   return renderToStaticMarkup(
     createElement(
@@ -106,28 +112,23 @@ describe("a shelf nobody has opened", () => {
     }
     expect(renderToStaticMarkup(createElement(Probe))).toBe("inbox done, then unfold")
   })
+
+  // read from the source, since a page drawn once to words clicks no tab
+  test("draws its cards once the Inbox's own tab opens it, and after", async () => {
+    const source = await Bun.file(join(web, "src/components/dashboard/inbox.tsx")).text()
+    expect(source).toContain("const opened = useOpened(tab)\n")
+    expect(source).toContain(") : !opened.includes(place) ? null : (\n")
+    expect(source).toContain("<TabsContent key={place} value={place} keepMounted")
+  })
 })
 
 test("a closed Later menu works out no times", () => {
   const zone = "Pacific/Chatham"
-  const client = new QueryClient()
-  client.setQueryData(INBOX_QUERY_KEY, { archived: [], items: [open], quiet: [], snoozed: [] })
-  client.setQueryData(["setting", "clock.ownerZone"], zone)
   const format = spyOn(Intl, "DateTimeFormat")
   const inZone = () =>
     format.mock.calls.filter(([, options]) => options?.timeZone === zone && options.second).length
   try {
-    const html = renderToStaticMarkup(
-      createElement(
-        QueryClientProvider,
-        { client },
-        createElement(
-          DashboardContext,
-          { value: { allowed: true, outbox: {}, workers: [] } as unknown as DashboardContext },
-          createElement(Inbox, { viewing: true }),
-        ),
-      ),
-    )
+    const html = pane([open], [], zone)
     expect(html).toContain('aria-label="Later"')
     expect(inZone()).toBe(0)
     // the count sees the times once they are worked out
@@ -160,6 +161,68 @@ test("React Compiler compiles every component in inbox.tsx", async () => {
   expect(events.filter(({ kind }) => kind !== "CompileSuccess")).toEqual([])
   const names = events.map(({ fnName }) => fnName)
   for (const name of ["Inbox", "InboxCard"]) expect(names).toContain(name)
+})
+
+describe("a card that reads as it did stays the object it was", () => {
+  type Read = Record<"archived" | "items" | "snoozed", InboxItem[]> & {
+    count: number
+    quiet: string[]
+  }
+  const read = (over: Partial<Read> = {}): Read =>
+    structuredClone({
+      archived: [put],
+      count: 1,
+      items: [open, settled],
+      quiet: [],
+      snoozed: [],
+      ...over,
+    })
+  // each read goes through the Inbox's own query, as the page's do
+  const reads = async (...lists: Read[]) => {
+    const client = new QueryClient()
+    const out = []
+    for (const list of lists) {
+      await client.fetchQuery({
+        ...inboxPolling({ background: false, poll: false }),
+        queryFn: () => list,
+      })
+      out.push(client.getQueryData(INBOX_QUERY_KEY))
+    }
+    return out as Read[]
+  }
+
+  test("when a card arrives first, leaves, or moves to another list", async () => {
+    const [first, arrived, left, moved] = await reads(
+      read(),
+      read({ items: [card(9), open, settled] }),
+      read({ items: [settled] }),
+      read({ archived: [settled, put], items: [] }),
+    )
+    expect(arrived!.items[1]).toBe(first!.items[0]!)
+    expect(arrived!.items[2]).toBe(first!.items[1]!)
+    expect(arrived!.archived).toBe(first!.archived)
+    expect(left!.items[0]).toBe(first!.items[1]!)
+    expect(moved!.archived[0]).toBe(first!.items[1]!)
+    expect(moved!.archived[1]).toBe(first!.archived[0]!)
+    expect(moved!.items).toEqual([])
+  })
+
+  test("the whole read too when nothing changed, and a changed card alone is new", async () => {
+    const [first, same, edited, quiet, counted] = await reads(
+      read(),
+      read(),
+      read({ items: [{ ...open, title: "New words" }, settled] }),
+      read({ items: [{ ...open, title: "New words" }, settled], quiet: [settled.id] }),
+      read({ count: 2, items: [{ ...open, title: "New words" }, settled] }),
+    )
+    expect(same).toBe(first!)
+    expect(edited!.items[0]!.title).toBe("New words")
+    expect(edited!.items[1]).toBe(first!.items[1]!)
+    expect(quiet!.quiet).toEqual([settled.id])
+    expect(quiet!.items).toBe(edited!.items)
+    expect(counted!.count).toBe(2)
+    expect(counted!.items).toBe(edited!.items)
+  })
 })
 
 // Read from the source, since a page drawn once to words holds no second draw. Any one of these, gone, draws every card at every live update.
@@ -196,7 +259,7 @@ test("Pick a time reads the page's clock, which ticks", async () => {
 describe("a write's pending state", () => {
   const run = async (write: () => Promise<unknown>) => {
     const steps: string[] = []
-    const sent = await settling(write, {
+    const sent = await runWrite(write, {
       after: async () => steps.push("reads"),
       setError: (words) => steps.push(`error ${words}`),
       setPending: (pending) => steps.push(`pending ${pending}`),
