@@ -1536,7 +1536,8 @@ describe("ci.sh web", () => {
     expect(ok.code).toBe(0)
     expect(ok.out).toBe("#1 built\nok single-libc\n")
     const red = fakeBox("FAIL: glibc stack shipped\n", { argv: () => ["web", "HEAD"], code: 1 })
-    expect(red.code).toBe(1)
+    // a failure prints ci.sh's error text, which names the step that gave a 255 (issue 4335)
+    expect(red.code, red.err).toBe(1)
     expect(red.out).toBe("FAIL: glibc stack shipped\n")
   })
 
@@ -1813,7 +1814,8 @@ describe("ci.sh against the box", () => {
     })
     const calls = () =>
       existsSync(join(root, "ssh")) ? readFileSync(join(root, "ssh"), "utf8") : ""
-    for (let i = 0; i < 200 && !calls().includes("systemctl --user is-active"); i++)
+    // the first poll itself, not a fixed wait a loaded machine runs past before the unit has started
+    while (run.exitCode === null && !calls().includes("systemctl --user is-active"))
       await Bun.sleep(25)
     const argv = () =>
       existsSync(join(root, "argv")) ? readFileSync(join(root, "argv"), "utf8") : ""
