@@ -1000,6 +1000,57 @@ describe("the keep beat reads each server's /metrics (PG-2559, PG-2604)", () => 
     )
   })
 
+  test.each(SILENT)(
+    "PG-4715 a silent /metrics past idleMinutes stops nothing while the look at the container reads $out",
+    async (look) => {
+      const data = scratch()
+      await writeMachineState(data, PEER.name, { servers: { "m-model": mServer } })
+      const peer = box({ busy: { 8000: [null] }, containers: new Set(["local-vllm-m-model"]) })
+      const { deps, steps } = stub(peer, data)
+      const { run } = deps
+      deps.run = async (argv, timeoutMs) =>
+        argv.at(-1)!.startsWith("docker inspect ") ? look : run(argv, timeoutMs)
+      expect(await keepUp(deps)).toBeNull()
+      expect(steps).toEqual(["metrics 8000"])
+      expect(await modelServers(data, PEER.name)).toEqual({ "m-model": mServer })
+    },
+  )
+
+  test("PG-4715 a server whose container docker calls gone loses its row past idleMinutes, and the kept one comes back", async () => {
+    const data = scratch()
+    await writeMachineState(data, PEER.name, { servers: { "m-model": mServer } })
+    const { deps, steps } = stub(box({ busy: { 8000: [null] } }), data)
+    expect(await keepUp(deps)).toContain("k-model serves on spark-test")
+    expect(steps.slice(0, 3)).toEqual([
+      "metrics 8000",
+      "inspect local-vllm-m-model",
+      "stop local-vllm-m-model",
+    ])
+    expect(Object.keys(await modelServers(data, PEER.name))).toEqual(["k-model"])
+  })
+
+  test("PG-4715 an idle server whose stop fails keeps its row and its idle time", async () => {
+    const data = scratch()
+    await writeMachineState(data, PEER.name, { servers: { "m-model": mServer } })
+    const run = stub(box({ containers: new Set(["local-vllm-m-model"]) }), data)
+    expect(await keepUp(unstoppable(run))).toBeNull()
+    expect(await modelServers(data, PEER.name)).toEqual({ "m-model": mServer })
+  })
+
+  test("PG-4715 a server with requests past idleMinutes is not stopped, and its idle time starts again", async () => {
+    const data = scratch()
+    await writeMachineState(data, PEER.name, { servers: { "m-model": mServer } })
+    const { deps, steps } = stub(
+      box({ busy: { 8000: [2] }, containers: new Set(["local-vllm-m-model"]) }),
+      data,
+    )
+    expect(await keepUp(deps)).toBeNull()
+    expect(steps).toEqual(["metrics 8000"])
+    expect((await modelServers(data, PEER.name))["m-model"]?.busyAt).toBe(
+      "2026-11-17T06:00:00.000Z",
+    )
+  })
+
   test("PG-2604 a /metrics reading zero requests past idleMinutes still stops it", async () => {
     const data = scratch()
     await writeMachineState(data, PEER.name, { servers: { "m-model": mServer } })
