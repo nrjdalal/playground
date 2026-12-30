@@ -4,15 +4,17 @@ import { PASSED } from "./pr-merge/gates"
 
 const POLL_SECONDS = 60
 // how many times one watch starts the run again
-export const TRIES = 10
+const TRIES = 10
 // how many reads in a row may still show the attempt before a start
-export const STALE = 5
+const STALE = 5
 // GitHub's words on a job no machine took; a job a newer run replaced is cancelled with 0 steps too, so its note alone tells the two apart
 const NO_MACHINE = "not acquired by Runner"
 const PAGES = ["--paginate", "--slurp"]
 
 type Run = Record<"head_branch" | "head_sha" | "status", string> & {
   conclusion: string | null
+  head_repository: { full_name: string } | null
+  repository: { full_name: string }
   run_attempt: number
 }
 type Job = { conclusion: string | null; id: number; name: string; steps: unknown[] }
@@ -39,7 +41,7 @@ export async function publishRetry(
       const run = read<Run>(`actions/runs/${id}`)
       if (run.status !== "completed") continue
       // a run just started again can still read as its last attempt
-      if (run.run_attempt === last) {
+      if (run.run_attempt <= last) {
         if (++stale < STALE) continue
         return stop(`GitHub took the start but still shows attempt ${last}`, 2)
       }
@@ -58,16 +60,28 @@ export async function publishRetry(
       for (const { id: job, name, steps } of bad) {
         const notes = read<Note[][]>(`check-runs/${job}/annotations`, ...PAGES)
           .flat()
-          .flatMap((note) => (note.annotation_level === "failure" ? [note.message] : []))
+          .flatMap((note) => (note.annotation_level !== "notice" ? [note.message] : []))
         if (!notes.length) throw new Error(`${name} was cancelled with no note that says why`)
         const other = notes.find((note) => !note.includes(NO_MACHINE))
         if (steps.length || other)
           return stop(`${name} was cancelled after ${steps.length} steps: ${other ?? notes[0]}`)
       }
       if (tries === TRIES) return stop(`gave up after ${TRIES} tries`)
-      const { sha } = read<{ sha: string }>(`commits/${encodeURIComponent(run.head_branch)}`)
+      // a fork's branch says nothing about the branch of that name here
+      if (run.head_repository?.full_name !== run.repository.full_name)
+        return stop(`the run comes from ${run.head_repository?.full_name ?? "a fork that is gone"}`)
+      // GitHub answers a bare name with the branch when a tag has it too, so the kind is asked for by name
+      const name = run.head_branch
+      const kinds = ["heads", "tags"].filter((kind) =>
+        read<{ ref: string }[]>(`git/matching-refs/${kind}/${encodeURIComponent(name)}`).some(
+          ({ ref }) => ref === `refs/${kind}/${name}`,
+        ),
+      )
+      if (kinds.length !== 1)
+        return stop(`${name} is ${kinds.length ? "both a branch and a tag" : "no longer there"}`)
+      const { sha } = read<{ sha: string }>(`commits/${kinds[0]}%2F${encodeURIComponent(name)}`)
       if (sha !== run.head_sha)
-        return stop(`${run.head_branch} is at ${sha.slice(0, 7)}, past ${run.head_sha.slice(0, 7)}`)
+        return stop(`${name} is at ${sha.slice(0, 7)}, past ${run.head_sha.slice(0, 7)}`)
       call("run", "rerun", id, "-R", repo, "--failed")
       tries++
       last = run.run_attempt
