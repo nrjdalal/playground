@@ -742,7 +742,7 @@ describe("playground model use (PG-2543)", () => {
 
   test.each([
     ["", undefined],
-    [", and a warning follows each answer", WARNING],
+    [", and a warning follows docker's answer and /health's", WARNING],
   ])(
     "PG-3784 a kept model that crashed and answers again is left to serve%s",
     async (_, warning) => {
@@ -803,6 +803,44 @@ describe("playground model use (PG-2543)", () => {
       expect(steps.some((step) => step.startsWith("stop"))).toBe(false)
     },
   )
+
+  test.each([
+    ["ssh fails", { code: 255, out: "No route to host\n" }, "exit 255: No route to host"],
+    ["the runner ends a call that hangs", { code: 143, out: "" }, "exit 143: no output"],
+  ])(
+    "PG-4722 a kept model that crashed is left as it is when %s for the /health call alone",
+    async (_, look, why) => {
+      const data = scratch()
+      await writeMachineState(data, PEER.name, { servers: { "k-model": kServer } })
+      const { deps, steps } = stub(crashedK(), data)
+      const { run } = deps
+      deps.run = async (argv, timeoutMs) =>
+        argv.at(-1)!.startsWith("curl -s ") ? look : run(argv, timeoutMs)
+      expect(await useModel("k-model", deps)).toEqual({
+        code: 1,
+        line: `the /health call to k-model on spark-test failed (${why}), so nothing changed`,
+      })
+      expect(steps).toEqual(["serves k-model", "inspect local-vllm-k-model"])
+      expect(await modelServers(data, PEER.name)).toEqual({ "k-model": kServer })
+    },
+  )
+
+  test("PG-4722 a new server that answers 200 with a warning after it reads as serving", async () => {
+    const data = scratch()
+    const { deps } = stub(box({ warning: WARNING }), data)
+    expect(await useModel("k-model", deps)).toMatchObject({ code: 0, started: true })
+  })
+
+  test("PG-4722 after a refusal, a kept model that answers 200 with a warning after it is not named as silent", async () => {
+    const data = scratch()
+    await writeMachineState(data, PEER.name, {
+      refused: { at: "2026-11-17T05:55:00.000Z", line: "no room for k-model" },
+      servers: { "k-model": kServer },
+    })
+    const peer = box({ containers: new Set(["local-vllm-k-model"]), warning: WARNING })
+    expect(await keepUp(stub(peer, data).deps)).toBeNull()
+    expect((await machineState(data, PEER.name)).refused).toBeUndefined()
+  })
 
   test("PG-3784 another model that keeps crashing is silent, not busy, so its idle stop brings the kept one back", async () => {
     const data = scratch()
@@ -1422,6 +1460,16 @@ describe("playground model record, a server started by hand", () => {
     const result = await useModel("k-model", run.deps)
     expect(result.line).toContain("so it keeps serving")
     expect((await modelServers(data, PEER.name))["k-model"]).toEqual(before)
+  })
+
+  test("PG-4722 model use of a recorded server that answers 200 with a warning after it says that it serves", async () => {
+    const data = scratch()
+    await recordServer("k-model", 8001, 2, { ...at, data })
+    const run = stub(box({ warning: WARNING }), data)
+    expect(await useModel("k-model", run.deps)).toEqual({
+      code: 0,
+      line: "k-model already serves on spark-test at 127.0.0.1:8001",
+    })
   })
 
   test("model use of a recorded server that answers without being healthy refuses and changes nothing", async () => {
