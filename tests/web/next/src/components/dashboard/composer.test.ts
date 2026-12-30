@@ -90,7 +90,9 @@ describe("the composer's sources", () => {
   test("Enter sends through the form, after the / menu has had its keys", async () => {
     const composer = await read("dashboard/composer.tsx")
     const keys = composer.slice(composer.indexOf("const onKeyDown"))
-    expect(keys.indexOf("if (onMenuKey(event)) return")).toBeLessThan(keys.indexOf("sendsOnEnter("))
+    const menu = keys.indexOf("if (onMenuKey(event)) return")
+    expect(menu).toBeGreaterThan(-1)
+    expect(menu).toBeLessThan(keys.indexOf("sendsOnEnter("))
     expect(keys).toContain("event.currentTarget.form?.requestSubmit()")
     expect(keys).toContain("}, touch)")
   })
