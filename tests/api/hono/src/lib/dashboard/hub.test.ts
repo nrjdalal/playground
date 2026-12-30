@@ -780,6 +780,27 @@ describe("DashboardHub", () => {
   })
 })
 
+describe("the hub's whole list, for a reader that looks one session up", () => {
+  test("a list whose read was cut short is none, and a whole one is the snapshot", async () => {
+    const { calls, hub } = hubWith()
+    expect(hub.whole).toBeNull()
+    const leave = hub.subscribe(() => {})
+    await until("the hub's first read", () => calls.length === 1)
+    const live: Live = { surfaces: new Map(), transcripts: new Map(), workers: [worker("lust")] }
+    const cut: Live = { ...live, partial: true }
+    calls[0]?.resolve(cut)
+    await until("the cut list", () => hub.snapshot === cut)
+    expect(hub.whole).toBeNull()
+    const again = hub.subscribe(() => {})
+    await until("the second read", () => calls.length === 2)
+    calls[1]?.resolve(live)
+    await until("the whole list", () => hub.snapshot === live)
+    expect(hub.whole).toBe(live)
+    leave()
+    again()
+  })
+})
+
 describe("boardReader, the board for a reader with no socket", () => {
   const frame = {
     code: "X",
