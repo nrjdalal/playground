@@ -18,7 +18,7 @@ import { installOrgScripts } from "../playground/jobs"
 
 // ext sync: each scope's clone in the extensions folder pulled with rebase from, then pushed to, its private repository, <login>/playground-<scope> unless ext.repos names another, once its files on disk and every commit the push sends pass the secrets scan (secretIn on each, and gitleaks over the history when installed). The root's derived files are rebuilt after, so what the pulls brought reaches sessions. It never creates a repository; playground ext init does.
 
-// The repository a scope syncs with and the URL gh gives for it, or why it stays local; a public one is refused, since a scope holds private prose.
+// The repository a scope syncs with and the URL gh gives for it, or why it stays local, when GitHub itself says it finds none; any other failed look-up (no login, no network, a timeout) is thrown with the first line gh gives. A public one is refused, since a scope holds private prose.
 export const remoteOf = async (
   run: Run,
   slug: string,
@@ -27,7 +27,12 @@ export const remoteOf = async (
     ["gh", "repo", "view", slug, "--json", "visibility,url", "--jq", '.visibility + " " + .url'],
     120_000,
   )
-  if (viewed.code !== 0) return { local: `there is no ${slug}; playground ext init creates it` }
+  if (viewed.code !== 0) {
+    if (viewed.out.includes("Could not resolve to a Repository"))
+      return { local: `there is no ${slug}; playground ext init creates it` }
+    const why = viewed.out.trim().split("\n", 1)[0] || `gh exited ${viewed.code}`
+    throw new Error(`gh could not look up ${slug}: ${why}`)
+  }
   const [visibility = "", url = ""] = viewed.out.trim().split(" ")
   if (visibility !== "PRIVATE")
     return {
@@ -86,7 +91,9 @@ const secretsSent = (dir: string, sha: string): string[] => {
 
 // One scope synced, as its line, or why not, thrown.
 const syncScope = async (data: string, scope: string, slug: string, run: Run): Promise<string> => {
-  const where = await remoteOf(run, slug)
+  const where = await remoteOf(run, slug).catch((error: Error) => {
+    throw new Error(`${scope}: ${error.message}`)
+  })
   if ("refused" in where) throw new Error(`${scope}: refused: ${where.refused}`)
   const dir = scopeDir(data, scope)
   const found = secretsIn(dir)
@@ -96,7 +103,14 @@ const syncScope = async (data: string, scope: string, slug: string, run: Run): P
       found.push("gitleaks found a leak in its history (gitleaks git <folder> --redact names it)")
   }
   if (found.length) throw new Error(`${scope}: refused, nothing pushed: ${found.join("; ")}`)
-  if ("local" in where) return `${scope} stays on this machine: ${where.local}`
+  if ("local" in where) {
+    // origin is set once a look-up has found the repository, and stays when a fetch prunes its main
+    if (extGit(dir, ["remote", "get-url", "origin"]).code === 0)
+      throw new Error(
+        `${scope}: gh finds no ${slug}, and this extension had a repository before: its login may have lost access`,
+      )
+    return `${scope} stays on this machine: ${where.local}`
+  }
   if (extGit(dir, ["rev-parse", "-q", "--verify", "HEAD"]).code !== 0)
     return `${scope} has no commit yet, so nothing is pushed`
   const git = (...args: string[]) => {

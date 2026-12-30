@@ -93,7 +93,12 @@ const refusals: [string, () => Promise<string>, string][] = [
       process.env.PATH = `${bin}:${path}`
       try {
         const run: Run = async (argv) =>
-          argv[0] === "gitleaks" ? { code: 1, out: "leaks found" } : { code: 1, out: "" }
+          argv[0] === "gitleaks"
+            ? { code: 1, out: "leaks found" }
+            : {
+                code: 1,
+                out: "GraphQL: Could not resolve to a Repository with the name 'made-up'. (repository)\n",
+              }
         return await thrown(() => syncExtensions({ data, only: "acme", run }))
       } finally {
         process.env.PATH = path

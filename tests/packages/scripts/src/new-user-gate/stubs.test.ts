@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { stubs, usageReading } from "../../../../../packages/scripts/src/new-user-gate/stubs"
+import { remoteOf } from "../../../../../packages/scripts/src/ops-ext-sync/sync"
 
 const box = realpathSync(mkdtempSync(join(tmpdir(), "gate-stubs-")))
 afterAll(() => rmSync(box, { force: true, recursive: true }))
@@ -20,7 +21,7 @@ const call = (name: string, ...args: string[]) => {
   const out = Bun.spawnSync([join(bin, name), ...args], {
     env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
   })
-  return { code: out.exitCode, out: out.stdout.toString() }
+  return { code: out.exitCode, err: out.stderr.toString(), out: out.stdout.toString() }
 }
 
 test("the box's systemctl and loginctl refuse every call and log it, so the box's jobs render never reaches the user's live manager", () => {
@@ -41,11 +42,25 @@ describe("the gate's gh stand-in", () => {
     expect(call("gh", "pr", "create", "--fill").code).toBe(0)
     expect(readFileSync(join(box, "calls.log"), "utf8")).toContain("gh pr create --fill")
   })
+
+  test("names a missing repository as gh does, so ext init makes it, then finds it", async () => {
+    const run = async ([name, ...args]: string[]) => {
+      const { code, err, out } = call(name!, ...args)
+      return { code: code ?? 1, out: out + err }
+    }
+    const slug = "gate-user/playground-gate-user"
+    expect(await remoteOf(run, slug)).toHaveProperty("local")
+    expect(call("gh", "repo", "create", slug).code).toBe(0)
+    expect(await remoteOf(run, slug)).toEqual({ url: join(box, "remote", `${slug}.git`) })
+  })
 })
 
 describe("the gate's claude stand-in", () => {
   test("answers a call that names no session at once, as an install's checks make it", () => {
-    expect(call("claude", "auth", "status")).toEqual({ code: 0, out: '{"loggedIn": true}\n' })
+    expect(call("claude", "auth", "status")).toMatchObject({
+      code: 0,
+      out: '{"loggedIn": true}\n',
+    })
     expect(call("claude", "--version").code).toBe(0)
   })
 })

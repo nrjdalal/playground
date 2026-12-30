@@ -8429,9 +8429,10 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
         const [cmd, area, verb, slug = ""] = argv
         if (cmd !== "gh") return { code: 1, out: "" }
         if (area === "api") return { code: 0, out: `${ME}\n` }
-        if (area === "repo" && verb === "view" && repos.has(slug))
-          return { code: 0, out: `PRIVATE ${repos.get(slug)}\n` }
-        return { code: 1, out: "" }
+        if (area !== "repo" || verb !== "view") return { code: 1, out: "" }
+        if (repos.has(slug)) return { code: 0, out: `PRIVATE ${repos.get(slug)}\n` }
+        const missing = `GraphQL: Could not resolve to a Repository with the name '${slug}'. (repository)\n`
+        return { code: 1, out: missing }
       }
       const calls: string[][] = []
       // `playground ext <args>` as runCli runs it: off a terminal with no --yes, so it makes no repo; init --dry-run prints its JSON, and a refusal its error with exit 1
