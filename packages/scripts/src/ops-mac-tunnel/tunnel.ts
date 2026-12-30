@@ -81,9 +81,9 @@ export const portsOf = (text: string | null, branch: string): Ports | null => {
 // what -v prints around the cause: its debug lines, and the counts after a closed link
 const CHATTER = /^(debug\d:|OpenSSH_|Authenticated to |Transferred: |Bytes per second: )/
 
-// ssh's last word when the machine gave no answer at all, as one that sleeps: a connect that ran out of time ("Operation" on macOS) or reached no host, or a link gone silent
+// ssh's last word when the machine gave no answer at all, as one that sleeps: a connect that ran out of time ("Operation" on macOS) or reached no host, a .local name, which the machine itself answers for, that does not resolve, or a link gone silent
 const NO_ANSWER =
-  /^(ssh: connect to host .+: (Connection timed out|Operation timed out|No route to host|Host is down)|Timeout, server .+ not responding\.)$/
+  /^(ssh: connect to host .+: (Connection timed out|Operation timed out|No route to host|Host is down)|ssh: Could not resolve hostname \S+\.local: .+|Timeout, server .+ not responding\.)$/
 
 // Pure: an error in one line, a refused config value by its key
 const whyOf = (error: unknown): string => {
