@@ -72,6 +72,67 @@ describe("a send's reset", () => {
 describe("the composer's sources", () => {
   const read = (path: string) => Bun.file(join(web, "src/components", path)).text()
 
+  // AI Elements' Prompt Input whole, an InputGroup in one form, with our sending, files and drafts behind it
+  test("the composer is Prompt Input, still sending through the outbox with its own attachments", async () => {
+    const composer = await read("dashboard/composer.tsx")
+    expect(composer).toContain('from "@/components/ui/input-group"')
+    expect(composer.match(/<form[\s>]/g)?.length).toBe(1)
+    expect(composer).toContain('<InputGroup className="border-border">')
+    expect(composer).toContain('<InputGroupAddon align="block-start"')
+    expect(composer).toMatch(/<InputGroupAddon\s+align="block-end"/)
+    expect(composer).toMatch(/<InputGroupButton\s[^>]*type="submit"/)
+    expect(composer).toContain("aria-label={`Send to ${label}`}")
+    expect(composer).toContain("outbox.send(worker.name")
+    expect(composer).toContain("useAttachments(keep, saved?.attachments)")
+    expect(composer).toContain("<AttachmentChips")
+  })
+
+  test("Enter sends through the form, after the / menu has had its keys", async () => {
+    const composer = await read("dashboard/composer.tsx")
+    const keys = composer.slice(composer.indexOf("const onKeyDown"))
+    expect(keys.indexOf("if (onMenuKey(event)) return")).toBeLessThan(keys.indexOf("sendsOnEnter("))
+    expect(keys).toContain("event.currentTarget.form?.requestSubmit()")
+    expect(keys).toContain("}, touch)")
+  })
+
+  test("it starts from the session's saved draft, saves its own edits, and a send leaves an empty box", async () => {
+    const composer = await read("dashboard/composer.tsx")
+    expect(composer).toContain("readDrafts()[keep]")
+    expect(composer).toContain("draftSaver(keep, saved)")
+    expect(composer).toContain("save({ attachments: refs, text })")
+    expect(composer).toContain('formApi.reset({ text: "" }, { keepDefaultValues: true })')
+  })
+
+  test("a thread's view keeps its own draft and files, apart from the full chat's", async () => {
+    const composer = await read("dashboard/composer.tsx")
+    expect(composer).toContain("const keep = threadId ? `${worker.name}#${threadId}` : worker.name")
+  })
+
+  // A click on Send left focus on the button, where a dictation app's next Cmd+V lands nowhere; bun run verify send-focus drives it in a browser
+  test("a send puts the cursor back in the box, however it was sent", async () => {
+    const composer = await read("dashboard/composer.tsx")
+    const submit = composer.slice(composer.indexOf("onSubmit: ({ formApi, value })"))
+    expect(submit.slice(0, submit.indexOf("  },\n  })"))).toContain("box.current?.focus()")
+  })
+
+  // review round 1: a refused send (an empty box, a trailing backslash, files still uploading) returns early, so a focus after the send would leave the cursor on the button there
+  test("a refused send puts the cursor back in the box too", async () => {
+    const composer = await read("dashboard/composer.tsx")
+    const submit = composer.slice(composer.indexOf("onSubmit: ({ formApi, value })"))
+    const focus = submit.indexOf("box.current?.focus()")
+    expect(focus).toBeGreaterThan(-1)
+    expect(focus).toBeLessThan(submit.indexOf("return"))
+  })
+
+  test("a send drops one trailing backslash, which Enter would take as a line continuation, and refuses one a drop leaves behind", async () => {
+    const composer = await read("dashboard/composer.tsx")
+    expect(composer).toContain("const words = submittable(value.text)")
+    // judged on what the send would carry, so a lone backslash sends nothing
+    expect(composer).toContain("text: words,")
+    // the refusal judges the words as the typing will hold them, trimmed, so x\ \ is refused, not typed as x\
+    expect(composer).toContain("comparable(words).endsWith")
+  })
+
   test("its words are 14 (text-sm) from md up, never 12", async () => {
     const composer = await read("dashboard/composer.tsx")
     const box = composer.match(/<InputGroupTextarea[\s\S]*?\/>/)?.[0] ?? ""
