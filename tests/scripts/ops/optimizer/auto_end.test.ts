@@ -2769,7 +2769,7 @@ describe("cleanWorktree: each worktree a closed session used, removed with its c
       heldBy: () => null,
     })
     const { since: _, ...free } = item
-    const tmp = { ...free, path: `${pad}-tmp` }
+    const tmp = { ...free, path: join(pad, "..", "..", "playground-k3m9px-worker.x") }
     const at = 1000
     expect(await drainCarried([free, tmp], deps, () => true, at)).toEqual([])
     expect(carried).toEqual([free, tmp].map((it) => ({ ...it, since: at })))
