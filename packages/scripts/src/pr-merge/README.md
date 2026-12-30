@@ -83,7 +83,12 @@ The dispatcher posts the card, one for a PR or one for a batch: the PR's worker 
 - An `ask` decision with `scope: "factory"`, its attachments each PR's shots before and after, at laptop and phone width, in light and in dark, on a fixture stack.
   A card takes at most 20 attachments, and a video only as a gif (the `to-inbox` skill), so a card for two PRs holds one view of each: four pictures before and four after.
 - Its `text` gives each PR a line of its own holding that PR's link and the full sha its shots were taken at: `- https://github.com/<owner>/<repo>/pull/<n> at <sha>`.
-- Each go row reads `Merge #<n> as shown`, a batch's `Merge #<n>, #<n> as shown`; a batch may offer a second row for part of it.
+- Each go row reads `Merge #<n> as shown`, a batch's `Merge #<n>, #<n> as shown`, either one with or without ` (Recommended)` after it; a batch may offer a second row for part of it.
+
+`playground ask new`, `edit` and `row` refuse a card with such a row until each PR the row names holds the reviewer's 5/5, and the tester's PASS where the `tester` gate asks for one, at every full sha on the lines that hold its link (`cardRefusal` in `card-ready.ts`, by this gate's own `reviewGate` and `testerGate`), so the owner never looks at a page that a review can still change.
+The refusal names each PR, its sha and what is missing.
+It reads the sha the card names, never the head, so an edit of a card still posts after a newer push; a line with no full sha beside the link, and a failed read of GitHub, refuse too.
+A row in any other words, another repo's `Merge <owner>/<repo>#<n> as shown` included, posts with no call to GitHub.
 
 A PR passes when the owner approved a row that names its number, and the text holds its link beside the sha its body's line names.
 A yes given on WhatsApp lands on the card as the same pick (`via: "whatsapp"`, ADR 0024), and counts when it names the card's own version (ADR 0052); one that names none, on a card ops-wa never sent, counts only while that card is unchanged since its post.

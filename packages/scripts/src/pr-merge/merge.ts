@@ -310,7 +310,7 @@ export const repoOf = async (run: Run, repo?: string): Promise<string> =>
   repo || gh(run, ["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"])
 
 // The files PR n changes; a renamed file counts by both paths, so canary's edit to its old path, which git's merge carries onto the new one, reads as the PR's. removed: each file the diff deletes a line from, and each renamed file's old path, which the checks gate reads for a refused-forms row. renamed: each renamed file's old path to its new one; added: each path canary does not have, a renamed file's new one included; a line with no tab is a file's name alone.
-async function filesOf(
+export async function filesOf(
   run: Run,
   repo: string,
   n: number,
