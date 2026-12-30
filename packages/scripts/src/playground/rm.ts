@@ -270,13 +270,17 @@ const clones = (data: string) => (): Clone[] => {
   }
 }
 
-// A list command's output, or null when a signal ended it or it failed: any exit but 0, though lsof also exits 1 on a whole list, so its exit 1 counts with an error line alone.
+// A list command's output, or null when it did not run, a signal ended it or it failed: any exit but 0, though lsof also exits 1 on a whole list, so its exit 1 counts with an error line alone.
 const output = (argv: string[]): string | null => {
-  const { exitCode, stderr, stdout } = Bun.spawnSync(argv, { stderr: "pipe", stdout: "pipe" })
-  const whole =
-    exitCode === 0 ||
-    (argv[0] === "lsof" && exitCode === 1 && !/^lsof: (?!WARNING)/m.test(stderr.toString()))
-  return whole ? stdout.toString() : null
+  try {
+    const { exitCode, stderr, stdout } = Bun.spawnSync(argv, { stderr: "pipe", stdout: "pipe" })
+    const whole =
+      exitCode === 0 ||
+      (argv[0] === "lsof" && exitCode === 1 && !/^lsof: (?!WARNING)/m.test(stderr.toString()))
+    return whole ? stdout.toString() : null
+  } catch {
+    return null
+  }
 }
 
 // Every process with a working folder, as lsof and ps list them, an agent-browser one with its sockets, or null when either cannot be read whole or lists none.

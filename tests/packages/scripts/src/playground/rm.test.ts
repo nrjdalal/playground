@@ -2539,6 +2539,12 @@ test("a process list that is not whole cannot be read, and lsof's exit 1 on a wh
       "echo '41 1 /x/agent-browser-linux-arm64'",
     ),
   ).toBe("1")
+  stub("ps", rows)
+  rmSync(join(bin, "lsof"))
+  expect(listed()).toBe("null")
+  stub("lsof", cwds)
+  rmSync(join(bin, "ps"))
+  expect(listed()).toBe("null")
 })
 
 test("a command line longer than the terminal's columns is read whole", async () => {
