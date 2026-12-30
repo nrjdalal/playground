@@ -55,7 +55,8 @@
   offering no ✓ since its poster closes it;
   Planned holds what the list would show that its poster or the owner marked `planned` in its preview (`planned` in `inboxView`), out of the list and the Inbox square's count, still answerable, until it is answered, the owner's Move back clears it (`POST /api/v1/inbox/:id/plan` with `planned: false`, `planItem` in `api/hono/src/lib/dashboard/inbox.ts`), or its poster runs `ask start`;
   the owner's Plan sets it on an open decision or draft or an update in the list, through the same route with `planned: true`, moving the version and telling the poster nothing, and the hosted build offers neither, since the relay carries no Plan;
-  Later holds the open items and updates put away until a time still ahead, which the API returns apart from `items` as `snoozed` (`listItems`), since every other reader of `items` takes a row there as awake;
+  Later holds the open items and updates put away until a time still ahead, which the API returns apart from `items` as `snoozed` (`listItems`), since every other reader of `items` takes a row there as awake,
+  Later and Archive sharing one read capped at 200 (`MAX_SHOWN`), as is the list's read of unread updates and whatever else moved in the last week: each keeps every pinned card, by either pin (`pinned_at` or the poster's `preview.pinned`), then the last changed (`updatedAt`, since an edit raises no `ref`), the list's unread ones first;
   Archive holds what the owner archived, which the API returns apart from `items` as `archived` for the same reason, and the ones set aside by the old `clear` not dismissed, however old, each the same card it was in the list, with no shelf mute (its title quiet as any answered card's),
   offering Later, Move back and Dismiss (Move back and Dismiss alone on a `cleared` one, no longer open, and on one answered before it was archived), and the row's right end a ghost Dismiss all in Archive while it shows (a ✓, `RiCheckLine`, `ShelfDismiss`), which does to every card on it what that card's own Dismiss does, one after another (`dismissEach`):
   one that still waits is set aside, its poster told `set-aside`, and anything else marked dismissed, its poster told `dismiss`;
@@ -70,7 +71,7 @@
   A stopped worktree picked shows Start in the frame, which starts it as a Vibeground (`POST /api/v1/stacks/start`, `startVibe()` in `api/hono/src/lib/dashboard/vibe.ts`, stack.md) and opens it once it serves, one started and not serving yet reading starting in the list and showing Starting with Stop in the frame,
   and a running Vibeground (`vibe` in the list, its `.turbo/vibe.json`) shows Stop in the bar (`POST /api/v1/stacks/stop`) and, under it,
   its badge (`vibeLabel()` in `web/next/src/lib/test-data.ts`) and Done, the owner's click sending the dispatcher `doneMessage()` (`web/next/src/lib/previews.ts`) through the outbox,
-  since the message route reaches the dispatchers and the assistant alone: it names the worktree, branch and session, for the dispatcher to route, to push to the branch's open PR, else open one into its parent, never merge;
+  since the dispatcher routes what comes of it: the message names the worktree, branch and session, and says to push to the branch's open PR, else open one into its parent, never merge;
   a fixture stack marks its made-up worktree running or stopped in the scratch copy.
   The 8 newest Previews pages follow, which load sandboxed with no script.
   A stack's link opens in a new tab with the bar's open-out button, where it works as itself on its own sign-in; the sidebar's brand opens the Inbox tab on Preview (`openPreview()` in `web/next/src/lib/previews.ts`).

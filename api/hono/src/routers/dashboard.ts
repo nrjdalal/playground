@@ -12,6 +12,7 @@ import {
   withMarker,
 } from "@packages/config/threads"
 import { db } from "@packages/db"
+import { env } from "@packages/env/api-hono"
 import { Hono } from "hono"
 import { describeRoute, resolver } from "hono-openapi"
 import { bodyLimit } from "hono/body-limit"
@@ -99,14 +100,7 @@ import {
 import { AGENT_ID_PATTERN, readTail, subagentPath } from "@/lib/dashboard/transcript"
 import { sendUpdateNow } from "@/lib/dashboard/update-now"
 import { startVibe, stopVibe, VibeError } from "@/lib/dashboard/vibe"
-import {
-  assistantSeat,
-  DISPATCHER,
-  DISPATCHERS,
-  kindOf,
-  listLive,
-  type Live,
-} from "@/lib/dashboard/workers"
+import { DISPATCHER, DISPATCHERS, kindOf, listLive, type Live } from "@/lib/dashboard/workers"
 import { searchYouTube } from "@/lib/dashboard/youtube-search"
 import { attachmentDisposition } from "@/lib/download"
 import {
@@ -246,7 +240,7 @@ const threadStore = {
   exists: (id: string) => threadExists(db, id),
 }
 
-// The message route's work once the request is through its guards: phase 2a's boundary (either dispatcher or the session the roster seats as the assistant, typed into its terminal, or the session the dashboard hosts on the Agent SDK, put on its input), then each attachment id found in the attachments folder (one that finds nothing stops the message before anything is sent, naming the id under `attachment` so the composer can drop it), then the delivery, its refusal turned into the API's error envelope with the reason's code under `delivery`. A message naming an inbox item (`re #iN`) records the reply on it once it is out. A message with a threadId, or newThread, which opens a thread titled from its first line, goes to the primary dispatcher alone, to a thread that exists, with the thread's marker put first, which routes it once ingest brings it; a new thread its delivery never reached is dropped, and one a message cut off while typing may have reached is named in the refusal.
+// The message route's work once the request is through its guards: on a stack redirected to a throwaway probe (PLAYGROUND_DISPATCHER) its boundary, the dispatchers and the hosted session, so a test never types into a real session, then each attachment id found in the attachments folder (one that finds nothing stops the message before anything is sent, naming the id under `attachment` so the composer can drop it), then the delivery, typed into the named session's terminal by deliver(), whose checks decide who can take it, or put on the input of the session the dashboard hosts on the Agent SDK, its refusal turned into the API's error envelope with the reason's code under `delivery`. A message naming an inbox item (`re #iN`) records the reply on it once it is out. A message with a threadId, or newThread, which opens a thread titled from its first line, goes to the primary dispatcher alone, to a thread that exists, with the thread's marker put first, which routes it once ingest brings it; a new thread its delivery never reached is dropped, and one a message cut off while typing may have reached is named in the refusal.
 export async function sendMessage(
   {
     attachments: ids = [],
@@ -264,14 +258,13 @@ export async function sendMessage(
   recordReply: (ref: number, text: string) => Promise<unknown> = (ref, text) =>
     recordReplyItem(db, ref, undefined, text),
   threads: typeof threadStore = threadStore,
-  assistant: () => Promise<string | undefined> = assistantSeat,
+  redirected = Boolean(env.PLAYGROUND_DISPATCHER),
 ): Promise<{ at: string; sessionId: string; threadId?: string }> {
-  const typed = DISPATCHERS.includes(to) || (to !== SDK_PROBE && to === (await assistant()))
-  if (!typed && to !== SDK_PROBE) {
+  if (redirected && ![...DISPATCHERS, SDK_PROBE].includes(to)) {
     throw new ApiError(
       403,
       "FORBIDDEN",
-      `Messages go to ${[...DISPATCHERS, "the assistant", SDK_PROBE].join(", ")} only for now`,
+      `PLAYGROUND_DISPATCHER points this stack at ${DISPATCHER}, so messages go to ${[...DISPATCHERS, SDK_PROBE].join(", ")} alone`,
     )
   }
   if (named && newThread) {
@@ -303,7 +296,7 @@ export async function sendMessage(
       ? await threads.create(quoteOf(text, attachments.length) || "New thread")
       : undefined
   const threadId = marks ? (opened ?? named) : undefined
-  const result = await (typed ? send : sendHosted)({
+  const result = await (to === SDK_PROBE ? sendHosted : send)({
     actor,
     text: threadId ? withMarker(threadId, text) : text,
     to,
@@ -327,7 +320,7 @@ export async function sendMessage(
   const replayed = opened && result.replayed ? opened : undefined
   if (replayed) await threads.drop(replayed)
   const reply = REPLY_RE.exec(text)
-  // only the primary dispatcher carries his Inbox, so a quote in the second's, the assistant's or a hosted session's message records nothing
+  // only the primary dispatcher carries his Inbox, so a quote in any other session's message records nothing
   if (reply && to === DISPATCHER) {
     try {
       await recordReply(Number(reply[1]), text)
@@ -896,7 +889,7 @@ const dashboardRoutes = new Hono<{ Variables: Session }>()
     "/messages",
     describeRoute({
       tags: ["Dashboard"],
-      description: `Send a message to a live session as the owner, and record it in the console's activity. Phase 2a sends to each dispatcher (${DISPATCHERS.join(" and ")}) and to the session the roster seats as the assistant, typed into its terminal as if the owner typed it, and to ${SDK_PROBE}, the session the dashboard hosts on the Agent SDK, whose message goes on its input rather than into a terminal; a message to any other session is refused as FORBIDDEN before anything is sent. \`attachments\` names up to ${MAX_ATTACHMENTS} uploaded files by id; each one's absolute path follows the words on an "Attached:" line, for the session to Read. \`id\`, the composer's own for the message, makes a retry safe: a message already recorded under it is answered as delivered, not typed again. \`queuedAt\`, with an \`id\`, is the time an earlier try's QUEUED refusal gave under \`queuedAt\` (when the message was pasted), so an API that restarted since reads the message again rather than typing it twice. A refusal names its reason in \`delivery\`: COMMAND, EMPTY, INPUT_NOT_EMPTY (nothing typed, or, for a message with an \`id\` to a herdr session, its paste left unsent in the box, which its retry presses Enter on and, for a new thread, names under \`threadId\`), INTERRUPTED (typing began and did not finish, or a QUEUED message left the screen with a transcript that cannot be read back to when it was queued, so whether it went is not known and it is never retried unseen), LOST (a QUEUED message that neither the session's screen nor its transcript, read back to when it was queued, shows 10 minutes after it was queued, which a retry sends again), NOT_FOUND, ON_PICKER, QUEUED (Claude Code holds the message, in its box while it compacts or in its queue while it works, and takes it once free: a retry under the same \`id\` types nothing and reads it again, answering it delivered once its transcript shows it), SESSIONS_FAILED or TOO_LONG; an attachment that is gone is a 404 naming it under \`attachment\` (GONE) and \`id\`. A message naming an inbox item (\`re #iN\`) records the reply on it once sent, which takes it off the Inbox square's count while it stays in his list until its poster closes it. \`threadId\`, for the primary dispatcher alone, puts that thread's marker (\`[thread:<id>] \`) before the words, which routes the message to the thread once ingest brings it; a thread that does not exist is a 404 before anything is sent. \`newThread: true\`, in place of \`threadId\`, opens a thread titled from the message's first line and sends the message as its first, naming it under \`threadId\`.`,
+      description: `Send a message to a live session as the owner, and record it in the console's activity. \`to\` is the name of any live session on this machine, typed into its terminal as if the owner typed it, whatever the dispatcher is doing, or ${SDK_PROBE}, the session the dashboard hosts on the Agent SDK, whose message goes on its input rather than into a terminal. On a stack whose PLAYGROUND_DISPATCHER points at a throwaway probe, a message to any session but its dispatchers and ${SDK_PROBE} is refused as FORBIDDEN before anything is sent. \`attachments\` names up to ${MAX_ATTACHMENTS} uploaded files by id; each one's absolute path follows the words on an "Attached:" line, for the session to Read. \`id\`, the composer's own for the message, makes a retry safe: a message already recorded under it is answered as delivered, not typed again. \`queuedAt\`, with an \`id\`, is the time an earlier try's QUEUED refusal gave under \`queuedAt\` (when the message was pasted), so an API that restarted since reads the message again rather than typing it twice. A refusal names its reason in \`delivery\`: AMBIGUOUS (two live sessions share the name), COMMAND, EMPTY, INPUT_NOT_EMPTY (nothing typed, or, for a message with an \`id\` to a herdr session, its paste left unsent in the box, which its retry presses Enter on and, for a new thread, names under \`threadId\`), INTERRUPTED (typing began and did not finish, or a QUEUED message left the screen with a transcript that cannot be read back to when it was queued, so whether it went is not known and it is never retried unseen), LOST (a QUEUED message that neither the session's screen nor its transcript, read back to when it was queued, shows 10 minutes after it was queued, which a retry sends again), NOT_FOUND, ON_PICKER, QUEUED (Claude Code holds the message, in its box while it compacts or in its queue while it works, and takes it once free: a retry under the same \`id\` types nothing and reads it again, answering it delivered once its transcript shows it), SESSIONS_FAILED or TOO_LONG; an attachment that is gone is a 404 naming it under \`attachment\` (GONE) and \`id\`. A message naming an inbox item (\`re #iN\`) records the reply on it once sent, which takes it off the Inbox square's count while it stays in his list until its poster closes it. \`threadId\`, for the primary dispatcher alone, puts that thread's marker (\`[thread:<id>] \`) before the words, which routes the message to the thread once ingest brings it; a thread that does not exist is a 404 before anything is sent. \`newThread: true\`, in place of \`threadId\`, opens a thread titled from the message's first line and sends the message as its first, naming it under \`threadId\`.`,
       responses: {
         200: {
           description: "Sent and recorded",
@@ -1417,7 +1410,7 @@ const dashboardRoutes = new Hono<{ Variables: Session }>()
 // The guards run on the router's own first segments alone, read from its routes, so its mount at /api/v1 beside user and admin guards none of theirs, and a route added here is guarded with the rest.
 const OWN_SEGMENTS = `/:segment{${[...new Set(dashboardRoutes.routes.map((route) => route.path.split("/")[1]))].join("|")}}/*`
 
-// The dashboard lists sessions, reads their transcripts, and streams changes; it writes a message into either dispatcher's or the assistant's terminal through deliver() (P2a), or onto the input of the session the dashboard hosts on the Agent SDK through sdk.ts, and keeps the files such a message carries. Every session's transcript is the owner's business, so the dashboard sits behind the owner rung, and the WebSocket and every write check where they come from before anything else.
+// The dashboard lists sessions, reads their transcripts, and streams changes; it writes a message into any live session's terminal through deliver(), or onto the input of the session the dashboard hosts on the Agent SDK through sdk.ts, and keeps the files such a message carries. Every session's transcript is the owner's business, so the dashboard sits behind the owner rung, and the WebSocket and every write check where they come from before anything else.
 export const dashboardRouter = new Hono<{ Variables: Session }>()
   .use("/ws", requireTrustedOrigin)
   .use(OWN_SEGMENTS, guardWrites)

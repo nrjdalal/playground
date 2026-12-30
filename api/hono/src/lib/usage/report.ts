@@ -100,6 +100,7 @@ export type UsageReport = {
   totals: { today: Spend; week: Spend }
   windows: {
     fiveHour: WindowView | null
+    fiveHourNone?: true
     sevenDay: WindowView | null
     stale: boolean
     writtenAt: string
@@ -599,6 +600,7 @@ export const windowsOf = (usage: Usage | null, now: Date): UsageReport["windows"
   usage
     ? {
         fiveHour: view(usage.fiveHour, 5, now),
+        ...(usage.fiveHourNone && { fiveHourNone: true as const }),
         sevenDay: view(usage.sevenDay, 7 * 24, now),
         stale: usage.stale,
         writtenAt: usage.writtenAt,

@@ -195,6 +195,7 @@ import { effortIcon, LOCAL_EFFORT_ICON, PR_TONES, prTone } from "@/lib/status-ic
 import {
   glanceReadings,
   isStale,
+  noFiveHour,
   spokenReadings,
   systemHealth,
   systemReadings,
@@ -428,7 +429,7 @@ function UsageBlock({ reading }: { reading: Reading }) {
           </span>
           <span>{row.name}</span>
           <span className="text-right font-mono tabular-nums">
-            {row.none ? "none" : row.used === null ? "-" : `${row.used}%`}
+            {row.used === null ? "-" : `${row.used}%`}
           </span>
           <UsageBar row={row} />
           <span className="font-mono tabular-nums">{row.reset}</span>
@@ -482,7 +483,7 @@ function ReadingItem({ reading }: { reading: Reading }) {
 
 const USAGE_READINGS: readonly ReadingKey[] = ["week", "fiveHour"]
 
-// A provider's usage windows after its dispatcher's title, before its logo: the week, then the 5-hour window, each its icon and number in its level's colour, a stale one gray and dimmed (ReadingItem); their outlines with no numbers before a sample, after a failed read or once sampling has stopped. Their words are each one's tooltip and, once, the screen reader's. GLM's on a row that is not GLM's own lead with Z.ai's mark (logo). Expanded only, as the row's title is.
+// A provider's usage windows after its dispatcher's title, before its logo: the week, then the 5-hour window, each its icon and number in its level's colour, a stale one gray and dimmed (ReadingItem); their outlines with no numbers before a sample, after a failed read or once sampling has stopped, and no 5-hour one at all when no account has that window (noFiveHour). Their words are each one's tooltip and, once, the screen reader's. GLM's on a row that is not GLM's own lead with Z.ai's mark (logo). Expanded only, as the row's title is.
 export function DispatcherUsage({
   logo = false,
   now,
@@ -499,7 +500,11 @@ export function DispatcherUsage({
   const stale = report ? isStale(report.sampledAt, now) : false
   const readings =
     report && !stale ? (glm ? zaiReadings(report.zai, now) : systemReadings(report, now)) : []
-  const known = USAGE_READINGS.map((key) => readings.find((r) => r.key === key))
+  const keys =
+    report && !stale && !glm && noFiveHour(report)
+      ? USAGE_READINGS.filter((key) => key !== "fiveHour")
+      : USAGE_READINGS
+  const known = keys.map((key) => readings.find((r) => r.key === key))
   const shown = known.filter((r): r is Reading => r !== undefined)
   const words = shown.length
     ? spokenReadings(shown)
@@ -519,10 +524,8 @@ export function DispatcherUsage({
       {logo && ZaiIcon && <ZaiIcon aria-hidden className="text-muted-foreground size-3 shrink-0" />}
       {known.map((reading, i) => {
         if (reading) return <ReadingItem key={reading.key} reading={reading} />
-        const Icon = READING_ICONS[USAGE_READINGS[i]!].line
-        return (
-          <Icon key={USAGE_READINGS[i]} aria-hidden className="text-inactive size-3 shrink-0" />
-        )
+        const Icon = READING_ICONS[keys[i]!].line
+        return <Icon key={keys[i]} aria-hidden className="text-inactive size-3 shrink-0" />
       })}
       <span className="sr-only">
         {glm ? "GLM" : "Claude"} usage: {words}

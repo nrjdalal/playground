@@ -13,7 +13,7 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs"
-import { tmpdir } from "node:os"
+import { hostname, tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 
 import type { SpawnOptions, Subprocess } from "bun"
@@ -172,6 +172,9 @@ afterAll(async () => {
   await endChildren()
   for (const dir of dirs) rmSync(dir, { force: true, recursive: true })
 }, 30_000)
+
+// this machine's short hostname, which keys a setting each machine has its own value of
+export const HOST = hostname().split(".")[0]!
 
 export type Setup = {
   // a cap the settings reader writes to policy.json right after its first answer of slots.playgroundRuns, as a settings change landing just as a run reads the cap does
@@ -467,11 +470,13 @@ esac
     if (!ended) await stop(p)
     return existsSync(join(from.startsWith("node_modules") ? join(root, "x") : root, to))
   }
-  // Moves the cap the settings reader answers to n, by writing policy.json whole as a settings change does.
-  const cap = (n: number) => {
+  // Writes policy.json whole with these settings, as a settings change does.
+  const set = (values: Record<string, unknown>) => {
     mkdirSync(dirname(policy), { recursive: true })
-    writeFileSync(policy, `${JSON.stringify({ values: { "slots.playgroundRuns": n } })}\n`)
+    writeFileSync(policy, `${JSON.stringify({ values })}\n`)
   }
+  // Moves the cap the settings reader answers to n.
+  const cap = (n: number) => set({ "slots.playgroundRuns": n })
   return {
     bin,
     canTake,
@@ -483,6 +488,7 @@ esac
     release,
     root,
     runs,
+    set,
     size,
     start,
     ticket,
