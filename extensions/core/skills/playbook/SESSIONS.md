@@ -367,6 +367,7 @@ A finished worker, reviewer or tester ends automatically (`scripts/ops/optimizer
   while one whose last closed unmerged is kept as `worker-pr-closed` and its lead asked to reassign or end it,
   as is one whose last merged while the data folder's `ops/capacity.jsonl` holds a worker start spawn.sh refused in the last 15 minutes, for 30 minutes after that merge at most, so the next lane finds it live,
   and a reviewer or tester not busy for 10+ minutes whose verdict stands at the head of each of its own open PRs.
+  A reviewer or tester whose row holds an `eta` ahead of now stays until that time, its head scored or its worker gone, for 2 hours at most past its newest verdict at the head, or, with none, since it went quiet, while one whose own PRs are all merged or closed ends whatever its `eta`.
   A session's PRs are its roster `pr` and `prs` list, its open branch PRs, its worker's, and every PR its own or its worker's transcript links, so one still open keeps it; both of a checker's ends, merged-or-closed and verdict at the head, read its own alone, never its worker's.
 - On both paths a worker whose status reads `shell` (a background task of its chore still running, such as a tidy after its merge) stays until that task ends, while a checker in `shell` ends by the rules above.
 - Each end runs `spawn.sh close <name>`, then `roster.ts report <name> "ended automatically: <why>" endReason=<the check that ended it> status=ended`, the merged sha in the why (`endReason=merged` at a merge), so `spawn.sh resume` brings the session back only with `--force`,
