@@ -77,6 +77,7 @@
   A stack's link opens in a new tab with the bar's open-out button, where it works as itself on its own sign-in; the sidebar's brand opens the Inbox tab on Preview (`openPreview()` in `web/next/src/lib/previews.ts`).
   Its address field loads only a `.localhost` stack or a Previews page (`loadable()` in `web/next/src/lib/previews.ts`), and the last address is kept in localStorage.
   A shelf draws its cards once its tab first opens (`useOpened` in `web/next/src/components/dashboard/inbox.tsx`), since the Inbox sits beside every page and a card once drawn costs time on all of them.
+  A live update draws again only the cards it changed (`ListCard`), as long as each value a card is handed holds between draws: read the dashboard in the list, and pass a setter rather than an arrow, since one new value draws every card again.
   From then on they stay mounted while another tab shows, so a tab change keeps an edited draft or a picked option, and taking what waits behind the pill shows the Inbox tab first.
   Every way to open a card (its `#iN`, a sidebar row, the Inbox square while it counts new items, the pill) asks for it by its anchor, and the list takes one step a render (`targetStep` in `web/next/src/lib/inbox.ts`):
   it takes what waits behind the pill, shows the card's tab (the Inbox's or Planned's on any link, a shelf's on a click alone, so a page loaded on a shelf card's link stays on the tab it was on), unfolds the card,
