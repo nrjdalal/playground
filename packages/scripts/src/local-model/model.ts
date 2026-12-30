@@ -193,9 +193,9 @@ const liveHold = (state: MachineState, { config, now }: Pick<ModelDeps, "config"
     ? state.hold
     : null
 
-// Pure: whether commands.inspect's answer shows a container that runs and is not in a crash loop. Docker brings one back after each crash, reads it as running and counts that restart, where one a reboot brings back counts none; so a restarted one counts once its current run has outlasted a load.
+// Pure: whether commands.inspect's answer shows a container that runs and is not in a crash loop. Docker brings one back after each crash, reads it as running and counts that restart, where one a reboot brings back counts none; so a restarted one counts once its current run has outlasted a load. Its first line alone is docker's, since the runner puts stderr after it.
 const runs = (out: string, now: Date) => {
-  const [up, restarts, startedAt = ""] = out.trim().split(" ")
+  const [up, restarts, startedAt = ""] = out.trim().split("\n")[0]!.split(" ")
   return up === "true" && (restarts === "0" || now.getTime() - Date.parse(startedAt) >= LOAD_MS)
 }
 
@@ -292,7 +292,7 @@ export async function useModel(name: string, deps: ModelDeps): Promise<Result> {
     mine &&
     inspected.code === 0 &&
     (runs(inspected.out, now()) ||
-      (sendable(mine) && (await run(commands.health(mine.port))).out.trim() === "200"))
+      (sendable(mine) && (await run(commands.health(mine.port))).out.startsWith("200")))
   )
     return { code: 0, line: `${name} already serves on ${machine} at 127.0.0.1:${mine.port}` }
   if (mine) {
@@ -330,7 +330,7 @@ export async function useModel(name: string, deps: ModelDeps): Promise<Result> {
             const busy = busyOf((await run(commands.metrics(server.port))).out)
             if (busy === 0) break
             let doing = `has ${busy} requests running or waiting`
-            let left = "keeps serving"
+            let outcome = "keeps serving"
             // a /metrics that does not read is waited on until docker says that the container is gone or does not run, since it can be a server too busy to answer
             if (busy === null) {
               const look = await run(commands.inspect(server.container))
@@ -338,12 +338,12 @@ export async function useModel(name: string, deps: ModelDeps): Promise<Result> {
               doing = "does not answer /metrics while it runs"
               if (look.code !== 0) {
                 doing = "answers neither /metrics nor docker inspect"
-                left = "is left as it is"
+                outcome = "is left as it is"
               }
             }
             if (now().getTime() >= drainBy)
               return refuse(
-                `${model} still ${doing} after ${config.drainMinutes} minutes, so it ${left}`,
+                `${model} still ${doing} after ${config.drainMinutes} minutes, so it ${outcome}`,
               )
             say(`${model} ${doing}; ${name} waits for it`)
             await sleep(POLL_MS)
@@ -545,7 +545,7 @@ export async function watchServer(deps: ModelDeps): Promise<string | null> {
   return `the local model on ${machine} does not answer at ${url}: ${states.split("\n").join(", ")}`
 }
 
-// The keep beat, once per machine: each server's /metrics snapshot and speed are kept for the local gate; a recorded row is read and never stopped, asked for or started again, even when it bears the kept model's name; a server other than the kept model's with no request for idleMinutes is stopped by its own name, a busy read, or a silent one while its container runs, stamping busyAt, then the kept model is started when it is not serving and no other model asked for is left there; an entry no start would give is skipped, never asked for, and named to ops. Null when it did nothing new, else the one line for ops; a refusal or skip already sent goes again AGAIN_MS after it last went, a changed one at once. With a swap's hold set it does nothing.
+// The keep beat, once per machine: each server's /metrics snapshot and speed are kept for the local gate; a recorded row is read and never stopped, asked for or started again, even when it bears the kept model's name; a server other than the kept model's with no request for idleMinutes is stopped by its own name, a busy read, or a silent one while its container runs, stamping busyAt, and a silent one while docker does not answer keeping its busyAt, then the kept model is started when it is not serving and no other model asked for is left there; an entry no start would give is skipped, never asked for, and named to ops. Null when it did nothing new, else the one line for ops; a refusal or skip already sent goes again AGAIN_MS after it last went, a changed one at once. With a swap's hold set it does nothing.
 export async function keepUp(deps: ModelDeps): Promise<string | null> {
   const { config, data, now } = deps
   const machine = deps.machine.name
@@ -577,11 +577,11 @@ export async function keepUp(deps: ModelDeps): Promise<string | null> {
     servers[model] = read
     if (byHand(server) || model === config.keep || config.idleMinutes === 0) continue
     const busy = busyOf(text)
+    const look = busy === null ? await run(commands.inspect(server.container)) : null
+    // when docker does not answer either, nobody knows whether the server is busy, so it and its last busy time stay as they are
+    if (look && look.code !== 0 && !isGone(look)) continue
     // a /metrics that does not read is no idle time while the container runs, since it can be a server too busy to answer
-    if (
-      busy ||
-      (busy === null && runs((await run(commands.inspect(server.container))).out, now()))
-    ) {
+    if (busy || (look && runs(look.out, now()))) {
       servers[model] = { ...read, busyAt: now().toISOString() }
       continue
     }
