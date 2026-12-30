@@ -58,7 +58,7 @@ Sessions that work together share a workspace as full-height columns ([SPAWN.md]
   named `ops-*.json` so the Dashboard finds a new job by its file alone,
   in the shape `heartbeatSchema` in `api/hono/src/lib/dashboard/ops.ts` reads (`job`, `pid`, `startedAt`, `lastBeatAt`, `lastResult`, `cycleSeconds`), written atomically each beat by a loop that does not wait on the work.
   The Dashboard lists each under Scripts, by its plain name and its `jobs.json` `schedule`: Running while `lastResult` is `ok`, or a steady healthy beat ops-sweep keeps too (`up: ` for the tunnels, `idle: ` for the peer relay), and the beat is within three cycles,
-  Waiting while it starts `waiting: ` (a job with nothing to read yet, muted and not broken), Restarting for up to 2 minutes after ops-restart stops it, until its new process beats, Failing on any other result, Down once the beat goes stale, the pid goes or the loop writes `loop exited <code>` or `supervisor exited`.
+  Waiting while it starts `waiting: ` (a job with nothing to read yet, or whose other machine gives no answer, muted and not broken), Restarting for up to 2 minutes after ops-restart stops it, until its new process beats, Failing on any other result, Down once the beat goes stale, the pid goes or the loop writes `loop exited <code>` or `supervisor exited`.
   Each ops-up pass's render installs and removes the launchd jobs whose label is `com.playground.*`, and leaves any other label alone.
   A launchd job turned on in Settings > Jobs is bootstrapped while `launchctl print` finds it unloaded, so a refused bootstrap is tried again on the next pass.
   Its plist is written into `~/Library/LaunchAgents` only when none is there, and a plist already there stays as it stands.
@@ -88,7 +88,7 @@ Sessions that work together share a workspace as full-height columns ([SPAWN.md]
   runs one fixed `sh` loop there, which prints a byte every 15 s so that, after a sleep, the old link's session ends and frees the ports,
   and starts no ssh until `PLAYGROUND_TUNNEL_HOST` is set, which turns off the Dashboard's passwordless sign-in.
   It reads the live ports from portless's route file and starts ssh again when they move, and on a drop waits 2 s, doubling to 30 s.
-  It beats `up:` once ssh reports both forwards, else `down: <why>`.
+  It beats `up:` once ssh reports both forwards, `waiting: <why>`, which the sweep leaves alone, while the other machine gives no answer at all, as when it sleeps, else `down: <why>`.
   ops-model-tunnel (`packages/scripts/src/ops-model-tunnel/`, off by default) holds `ssh -N -L 127.0.0.1:18000:127.0.0.1:8000 -L 127.0.0.1:18001:127.0.0.1:8001` to the peer `localModels.machine` names, where `playground model use` starts its model servers, beats its `up:` line each cycle while ssh holds, and starts ssh again on ops-tunnel's waits.
   It starts ssh in a process group of its own and writes its pid, start time and argv beside its heartbeat (`ops-model-tunnel.ssh.json`), so a restart onto new code (a TERM while `jobs.json` still has the job on) leaves ssh up, and the new job takes it over only when ps still shows that pid with that start time and that exact argv, ends it when the target or a forward changed,
   and touches no process it cannot prove its own; a stop with the job off, an interrupt or hangup, or no machine named, ends ssh.

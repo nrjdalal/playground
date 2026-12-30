@@ -97,7 +97,7 @@ A second way does not wait on TCP's resends: set `ClientAliveInterval 15` and `C
 A link that was already open keeps the old settings, so if the job is on, turn it off and on again afterwards.
 With those two settings and no command, the tunnel was back in 57 seconds after a simulated silent loss, and without them it was still down at 160 seconds: one run each against a Linux `sshd`.
 It also ends ssh when the Dashboard's `.env` loses the name, and starts none until the name is set again.
-The Dashboard's Scripts list shows it as Reverse tunnel: running while its line reads `up:` with both ports open there, and failing with a `down:` line that says why otherwise.
+The Dashboard's Scripts list shows it as Reverse tunnel: running while its line reads `up:` with both ports open there, waiting with a `waiting:` line while the other machine gives no answer, as when it sleeps, and failing with a `down:` line that says why otherwise.
 
 ## Carry messages to another machine
 

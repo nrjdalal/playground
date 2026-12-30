@@ -81,6 +81,10 @@ export const portsOf = (text: string | null, branch: string): Ports | null => {
 // what -v prints around the cause: its debug lines, and the counts after a closed link
 const CHATTER = /^(debug\d:|OpenSSH_|Authenticated to |Transferred: |Bytes per second: )/
 
+// ssh's last word when the machine gave no answer at all, as one that sleeps: a connect that ran out of time ("Operation" on macOS) or reached no host, a .local name, which the machine itself answers for, that does not resolve, or a link gone silent
+const NO_ANSWER =
+  /^(ssh: connect to host .+: (Connection timed out|Operation timed out|No route to host|Host is down)|ssh: Could not resolve hostname \S+\.local: .+|Timeout, server .+ not responding\.)$/
+
 // Pure: an error in one line, a refused config value by its key
 const whyOf = (error: unknown): string => {
   const issue = (error as { issues?: { message: string; path: unknown[] }[] }).issues?.[0]
@@ -106,7 +110,7 @@ export type KeepOptions = {
   wait: (ms: number) => Promise<void>
 }
 
-// The job's loop until signal: starts ssh once the live Dashboard has routes, beats up once both forwards took and each cycle after, starts ssh again at once when a port moves, and on a drop beats down with ssh's last word and waits from 2 s doubling to 30 s, from 2 s again once a link held a minute. Its ssh is ended by its own handle.
+// The job's loop until signal: starts ssh once the live Dashboard has routes, beats up once both forwards took and each cycle after, starts ssh again at once when a port moves, and on a drop beats down, or waiting when the machine gave no answer, with ssh's last word and waits from 2 s doubling to 30 s, from 2 s again once a link held a minute. Its ssh is ended by its own handle.
 export const keep = async ({
   config,
   data,
@@ -161,7 +165,8 @@ export const keep = async ({
       await retry(missing!)
       continue
     }
-    await say("starting")
+    // the sweep reads starting as failing, so a machine that gave no answer stays waiting until ssh says something else
+    if (!state.startsWith("waiting: ")) await say("starting")
     let taken = 0
     let upAt = 0
     let last = ""
@@ -204,7 +209,7 @@ export const keep = async ({
     if (upAt && now() - upAt >= 60_000) next = MIN_WAIT_MS
     if (moved) continue
     await say(
-      `down: ssh to ${target} ended ${code}${last ? `: ${last}` : ""}; ssh starts again in ${next / 1000}s`,
+      `${NO_ANSWER.test(last) ? "waiting" : "down"}: ssh to ${target} ended ${code}${last ? `: ${last}` : ""}; ssh starts again in ${next / 1000}s`,
     )
     await wait(next)
     next = nextWait(next)
