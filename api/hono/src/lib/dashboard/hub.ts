@@ -160,6 +160,11 @@ export class DashboardHub {
     return this.live
   }
 
+  // The snapshot when its read was whole, for a reader that looks one session up and must not take a cut list's gap for an ended session.
+  get whole(): Live | null {
+    return this.live?.partial ? null : this.live
+  }
+
   subscribe(listener: Listener): () => void {
     this.listeners.add(listener)
     if (this.last) listener(this.last)

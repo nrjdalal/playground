@@ -522,8 +522,13 @@ const transcriptQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(1000).default(200),
 })
 
-const liveSession = async (sessionId: string) => {
-  const live = await listLive()
+// The live session a chat opens, from the list the hub holds, or from one fresh read when that list is missing, was cut short or lacks the session.
+export const liveSession = async (
+  sessionId: string,
+  held: Live | null = dashboardHub.whole,
+  read: () => Promise<Live> = listLive,
+) => {
+  const live = held?.workers.some((w) => w.sessionId === sessionId) ? held : await read()
   const worker = live.workers.find((w) => w.sessionId === sessionId)
   if (!worker) throw new ApiError(404, "NOT_FOUND", "No live session with that id")
   return { live, worker }
