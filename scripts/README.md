@@ -218,6 +218,16 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
   Tests: `bun run test:file tests/scripts/spawn*.test.ts tests/scripts/hooks`.
   Leave `scripts/spawn.sh` as it stands while a spawn test run goes, since bash reads the script as it runs, so an edit mid-run breaks it (seen as `ARM: unbound variable`).
 
+## run-whole.sh
+
+`scripts/run-whole.sh <session name> <script.ts> [args]` runs a script that starts servers or browsers as a systemd user unit, so all it started ends with it, after a normal end, a crash or a kill.
+It takes a `.ts` file from the session's own `~/.playground/scratchpad/<name>/` or `scratch/<name>/`, links resolved, and refuses anything else before it starts anything.
+The script sees the folder, variables, output and exit code of a direct `bun <script.ts>`, but for the desktop bus, which is off, since Chrome moves itself out of the unit through it.
+The unit is named after the session and holds 12 GB at most, and the end of the caller (`TaskStop`, an interrupt, a session's crash) ends it and no other.
+On a machine with no systemd, such as a Mac, it says so and runs nothing.
+A heavy script goes behind run-slot, by the **slots** rule.
+`bun tests/scripts/run-whole-proof.ts`, run bare on Linux, proves it on real units, which the test sandbox cannot, having no user bus.
+
 ## The herdr servers
 
 - The herdr servers belong to one ops job, `bun run ops:herdr` (`packages/scripts/src/ops-herdr/`): it starts each that is down on the binary the repo's `pin.json` beside it names, with its `config.toml`, so both change only through a merged PR, and `bun run ops:herdr stop <session>` refuses while the session holds a pane, since a stop exits every pane;
