@@ -269,6 +269,9 @@ Sessions that work together share a workspace as full-height columns ([SPAWN.md]
   It scans every file on disk and every commit the push sends (its message, its file names and its files) with the extensions' secret shapes, and the history with gitleaks when installed, and pushes only when clean and only what it could read;
   a public repository is refused, a scope GitHub finds no repository for stays on the machine when it has never had one, any other failed look-up is a failure, with gh's reason (no login, no network) or, for a repository it had, with a line that its login may have lost access,
   a refusal or failure goes to ops naming the scope, the file on disk or the place and commit among those the push would send, and the kind of secret, never its text, and `--once [<scope>]` runs one sync of this machine alone.
+  The job fetches from and pushes to only the address GitHub gives for the repo: when git gives another one, or more than one for the push, that scope's sync stops, and Ops gets one line.
+  It reads the commits it brings in the same way: a find there is one line to ops, named once, or at each run while the rebase onto them fails.
+  That find itself stops nothing; the checks before a push stay as they are, so they can still stop at it.
   Every 5 minutes it does the same run early when a scope holds an unpushed commit no run has tried, so a scope that cannot push tells ops once, then waits for the next commit or the night.
   Each run then syncs the scopes that synced here on every machine `PLAYGROUND_PEERS` names, by that machine's own `playground ext sync <scope>` over ssh; one it cannot reach, or whose sync fails, stays as it is until the next run and is one line to ops.
   Each run adds its result to `ops/log/ops-ext-sync.log`, one line with its time for each scope and each machine that synced and for each machine's problems.
@@ -435,8 +438,11 @@ It restores the checkout only once a guard's bundle and source are both gone on 
    While the guards stay gone, after a stopped restore or with the job turned off, no factory session's Bash runs: that is a true block, so the session that finds it tells the dispatcher by SendMessage, and the owner's way back is one GUI action, Restore now on the ops-restore row of the Dashboard's Settings > Jobs,
    which runs these same steps 1 to 3 at once (`cli.ts --now`, through `POST /api/v1/ops/restore`) from the Dashboard's server, where no factory Bash runs; the Dashboard runs from its own checkout, so the page stays up while the main checkout's guards are gone, and the button names in the page what it restored or the step it stopped at.
 
-With every guard there, the same beat puts back a tracked file modified in place, which `no-main-checkout` keeps every session from restoring: a file `git status --porcelain` reads as ` M`, `M ` or `MM`, on two looks in a row by the same rule and with no upkeep held.
-It copies each stray file into its own scratch folder, `scratch/ops-restore/<time>/`, moves that folder to the trash with safe-delete, the undo, runs `git checkout HEAD -- <file>`, and writes one line per file to `ops/log/ops-restore.log` naming the file and its copy's trash path, with no report to a session.
-An untracked file, a staged add, a delete and a rename stay as they are.
+With every guard there, the same beat puts back a tracked file modified in place, which `no-main-checkout` keeps every session from restoring: a file `git status --porcelain` reads as modified (`M`) or of another type (`T`, a file turned into a link or a link into a file) in the index, the work tree or both, on two looks in a row by the same rule and with no upkeep held.
+It copies each stray file into its own scratch folder, `scratch/ops-restore/<time>.<random>/`, with the staged version of one changed again since under `.staged/`, moves that folder to the trash with safe-delete, the undo, runs `git checkout HEAD -- <file>`, and writes one line per file to `ops/log/ops-restore.log` naming the file and its copy's trash path, with no report to a session.
+When a copy fails or the trash refuses the folder, each file stays as it is and the job removes the folder.
+Any other changed file that `HEAD` holds stays as it is: a delete, a rename (its old name, read as a delete), a conflict, or a file the job cannot copy (one that became a folder or a pipe, or that it cannot read).
+After the same two looks, one line in that log names the first 20 of them with git's code and counts the rest, each file once.
+An untracked file and a staged add stay as they are, with no line.
 
 **Done when** ops-restore's report reads that every guard's script is back, or Ops, else the owner's Restore now on a true block, has finished a stopped restore's steps.
