@@ -9,7 +9,7 @@ import { DISPATCHER } from "@/lib/dashboard/workers"
 import { CODEX_LIVE_REFUSAL, isLiveFolder } from "@/lib/onboard/harness"
 import { dataDir } from "@/lib/sessions/paths"
 
-// The home's Start <dispatcher>: the CLI's own dispatcher step, run through one fixed argv from the API's own checkout, which writes the dispatcher's brief when it is missing and starts it with spawn.sh on the harness harness.alpha names. A Codex start on the live data folder is refused in plain words before anything runs, as spawn.sh would refuse it. A fixture stack runs nothing and brings its made-up dispatcher back, or makes one on a fixture with none.
+// The home's Start <dispatcher>: the CLI's own dispatcher step, run through one fixed argv from the main checkout, which writes the dispatcher's brief when it is missing and starts it with spawn.sh on the harness harness.alpha names. A Codex start on the live data folder is refused in plain words before anything runs, as spawn.sh would refuse it. A fixture stack runs nothing and brings its made-up dispatcher back, or makes one on a fixture with none.
 
 export type Run = (argv: string[]) => Promise<{ code: number; stderr: string; stdout: string }>
 
