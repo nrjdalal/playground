@@ -69,7 +69,6 @@ const read = (await (await ask(cached.jar, "GET /get-session")).json()) as {
   user: { name: string }
 } | null
 
-// a picture this long makes Better Auth split the session's cookie into numbered pieces
 const long = "a".repeat(3000)
 const pictured = await signIn(long)
 const cookies = () => [...pictured.jar.keys()].filter((name) => name.includes("session")).length

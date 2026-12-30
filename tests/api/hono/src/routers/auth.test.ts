@@ -114,11 +114,11 @@ describe.skipIf(!dockerUp())("a change to an account reads the session from the 
     expect(out.read).toBe(true)
   })
 
-  test("a call with no cookie", () => {
+  test("a call with nobody signed in", () => {
     expect(out.noCookie).toEqual({ "GET /list-sessions": 401, "POST /sign-in/social": 200 })
   })
 
-  test("a long cookie", () => {
+  test("a person with a long picture", () => {
     expect(out.pieces).toBeGreaterThan(2)
     expect(out.images).toEqual([null, 3000])
     expect(out.leftAfterSignOut).toBe(0)
