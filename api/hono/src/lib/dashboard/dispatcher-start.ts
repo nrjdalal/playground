@@ -3,7 +3,7 @@ import { join } from "node:path"
 import { spawnEnv } from "@packages/env/api-hono"
 import { type HarnessId, readSetting } from "@packages/settings"
 
-import { fixtureStart, mainCheckout, readsLive } from "@/lib/dashboard/fixture"
+import { checkoutRoot, fixtureStart, mainCheckout, readsLive } from "@/lib/dashboard/fixture"
 import { bringingBack } from "@/lib/dashboard/restoring"
 import { DISPATCHER } from "@/lib/dashboard/workers"
 import { CODEX_LIVE_REFUSAL, isLiveFolder } from "@/lib/onboard/harness"
@@ -60,7 +60,7 @@ export async function startDispatcher({
   harness = alphaHarness(),
   live = readsLive(),
   name = DISPATCHER,
-  root = mainCheckout(),
+  root = checkoutRoot(),
   run: runCli = runCommand,
 }: {
   brief?: string
@@ -76,7 +76,7 @@ export async function startDispatcher({
     return { detail: CODEX_LIVE_REFUSAL, name, status: "refused" }
   if (!live) return { name, status: fixtureStart(name, dir) ? "started" : "running" }
   if (!root) return { detail: "this API has no checkout to start it from", name, status: "failed" }
-  const result = await runCli(dispatcherArgv(root, harness, brief))
+  const result = await runCli(dispatcherArgv(mainCheckout(root), harness, brief))
   if (result.code === 0) return { name, status: "started" }
   if (result.code === 3) {
     const back = bringingBack(name)

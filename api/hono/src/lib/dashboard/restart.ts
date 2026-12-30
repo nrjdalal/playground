@@ -4,7 +4,7 @@ import { join } from "node:path"
 import { spawnEnv } from "@packages/env/api-hono"
 import { readPin } from "@packages/settings"
 
-import { mainCheckout, readsLive } from "@/lib/dashboard/fixture"
+import { checkoutRoot, mainCheckout, readsLive } from "@/lib/dashboard/fixture"
 import { unstickPath } from "@/lib/dashboard/unstick"
 import { dataDir } from "@/lib/sessions/paths"
 
@@ -138,7 +138,7 @@ export async function restartSession(
     checker = false,
     data = dataDir(),
     live = readsLive(),
-    root = mainCheckout(),
+    root = checkoutRoot(),
     run: runCommand = run,
   }: { checker?: boolean; data?: string; live?: boolean; root?: string | null; run?: Run } = {},
 ): Promise<Restarted> {
@@ -154,7 +154,7 @@ export async function restartSession(
   }
   if (!root) return { detail: "this API has no checkout to restart it from", status: "refused" }
   const flags = resumeFlags(session.name, { checker, data })
-  for (const argv of restartArgv(root, { ...session, ...flags })) {
+  for (const argv of restartArgv(mainCheckout(root), { ...session, ...flags })) {
     const result = await runCommand(argv)
     if (result.code !== 0)
       return {

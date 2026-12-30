@@ -89,6 +89,20 @@ describe("a restart after a login expires", () => {
     ])
   })
 
+  test("from a worktree, both steps run the main checkout's spawn.sh, which refuses a resume from a worktree's copy that differs, so the close would leave the session down", async () => {
+    const { calls, run } = spawn()
+    await restartSession(SESSION, {
+      data: scratch,
+      live: true,
+      root: "/p/.claude/worktrees/desk",
+      run,
+    })
+    expect(calls.map((argv) => argv.slice(0, 2))).toEqual([
+      ["/p/scripts/spawn.sh", "close"],
+      ["/p/scripts/spawn.sh", "resume"],
+    ])
+  })
+
   // spawn.sh's line shows nowhere else once its step passes, so a Restart once changed a session's model unseen (#4222)
   test("a session that came back on another model has spawn.sh's line in the API's log, and any other writes none", async () => {
     const said =
