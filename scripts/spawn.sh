@@ -7,8 +7,9 @@ set -euo pipefail
 # its reading, each pass and refusal one JSON line in ~/.playground/ops/capacity.jsonl;
 # playbook's SPAWN.md, Capacity gate, holds each gate and its rule (gate_capacity below).
 # It also refuses a name a live session holds, since Claude Code would start the
-# new one under a generated name. Every launch is in bypass mode, and drops
-# inscope's own CLAUDE_CONFIG_DIR where inscope exports one.
+# new one under a generated name, and every mode but close and read from a copy
+# of itself that differs from the main checkout's. Every launch is in bypass
+# mode, and drops inscope's own CLAUDE_CONFIG_DIR where inscope exports one.
 #
 #   spawn.sh worker    <name> <brief> --title "<t>"    its own workspace, this checkout or --in's folder; reports to the manager that ran the start (a builder, ops, planner or orchestrator session, CLAUDE_PID's), else the builder (roster.ts who builder), or to --reports-to's session
 #   spawn.sh runner    <name> <brief>                  its own workspace, this checkout; reports to ops (roster.ts who ops)
@@ -587,7 +588,7 @@ def manager_room():
     readings["cpu_idle"] = cpu_idle()
     return readings["cpu_idle"] is not None and readings["cpu_idle"] >= IDLE_MIN
 
-# what keeps any other start over the load line from passing on the idle share, [] when it passes: IDLE_MIN% idle now, IDLE_MIN% idle over the last 5 minutes, and load5 under the cores; a reading that is missing counts as not idle, and an --ssh start has none, since its target's peer read holds no idle share
+# what keeps any other start over the load line from passing on the idle share, [] when it passes: IDLE_MIN% idle now, IDLE_MIN% idle over the last 5 minutes, and load5 under the cores; a reading that is missing counts as not idle, and an --ssh probe has none, since its target's peer read holds no idle share
 def idle_misses(load5, cores):
     if host:
         return [f"no idle share of {host} reads"]

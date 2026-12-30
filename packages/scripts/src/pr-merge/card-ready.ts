@@ -1,4 +1,4 @@
-// The check bun run ask runs on a preview card before it asks for the owner's yes (previewCardRefusal in api/hono/src/lib/dashboard/preview-card.ts): `bun --no-env-file packages/scripts/src/pr-merge/card-ready.ts <text> <go row>...` exits 2 printing the refusal while a PR a row merges lacks the 5/5, or the tester's PASS where the tester gate asks for one, at the sha beside its link, and 0 when none does.
+// The check bun run ask runs on a preview card before it asks for the owner's yes (previewCardRefusal in api/hono/src/lib/dashboard/preview-card.ts): `bun --no-env-file packages/scripts/src/pr-merge/card-ready.ts <text> <go row>...` exits 2 printing the refusal while a PR a row merges lacks the 5/5, or the tester's PASS where the tester gate asks for one, at the sha beside its link, has no full sha there, or cannot be read from GitHub, and 0 when none does.
 
 import { dataDir } from "@packages/env/data-dir"
 import { ownLogin, readReviewers } from "@packages/settings"

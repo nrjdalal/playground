@@ -41,7 +41,7 @@ const CONFIRMED = /^##\s*Tester(?:Bot)?\s*·\s*PASS\s+at\s+[0-9a-f]{7,40}\s*·\s
 
 export const linkOf = (repo: string, n: number): string => `https://github.com/${repo}/pull/${n}`
 
-// Pure: the lines of a card's text that name this PR's link, each beside the sha its shots were taken at.
+// Pure: the lines of a card's text that name this PR's link.
 export const linesNaming = (text: string, link: string): string[] => {
   const named = new RegExp(`${link.replaceAll(".", "\\.")}(?!\\d)`, "i")
   return text.split("\n").filter((line) => named.test(line))
