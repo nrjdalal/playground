@@ -85,8 +85,8 @@ The dispatcher posts the card, one for a PR or one for a batch: the PR's worker 
 - Its `text` gives each PR a line of its own holding that PR's link and the full sha its shots were taken at: `- https://github.com/<owner>/<repo>/pull/<n> at <sha>`.
 - Each go row reads `Merge #<n> as shown`, a batch's `Merge #<n>, #<n> as shown`, either one with or without ` (Recommended)` after it; a batch may offer a second row for part of it.
 
-`playground ask new`, `edit` and `row` refuse a card with such a row until each PR the row names holds the reviewer's 5/5, and the tester's PASS where the `tester` gate asks for one, at every full sha on the lines that hold its link (`cardRefusal` in `card-ready.ts`, by this gate's own `reviewGate` and `testerGate`), so the owner never looks at a page that a review can still change.
-The refusal names each PR, its sha and what is missing.
+`playground ask new`, `edit` and `row` refuse a card with such a row until each PR the row names holds the reviewer's 5/5, and the tester's PASS where the `tester` gate asks for one, at every full sha on the lines that hold its link (`cardRefusal` in `card-ready.ts`, by this gate's own `reviewGate` and `testerGate`), so a page reaches the owner after its review, not before it.
+The refusal names each PR that is not ready, and why.
 It reads the sha the card names, never the head, so an edit of a card still posts after a newer push; a line with no full sha beside the link, and a failed read of GitHub, refuse too.
 A row in any other words, another repo's `Merge <owner>/<repo>#<n> as shown` included, posts with no call to GitHub.
 
