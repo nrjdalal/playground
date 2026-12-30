@@ -1029,7 +1029,7 @@ describe("the keep beat reads each server's /metrics (PG-2559, PG-2604)", () => 
     expect(Object.keys(await modelServers(data, PEER.name))).toEqual(["k-model"])
   })
 
-  test("PG-4715 an idle server whose stop fails keeps its row and its idle time", async () => {
+  test("PG-4715 an idle server whose stop fails keeps its row and its last busy time", async () => {
     const data = scratch()
     await writeMachineState(data, PEER.name, { servers: { "m-model": mServer } })
     const run = stub(box({ containers: new Set(["local-vllm-m-model"]) }), data)

@@ -578,7 +578,7 @@ export async function keepUp(deps: ModelDeps): Promise<string | null> {
     if (byHand(server) || model === config.keep || config.idleMinutes === 0) continue
     const busy = busyOf(text)
     const look = busy === null ? await run(commands.inspect(server.container)) : null
-    // when docker does not answer either, nobody knows whether the server is busy, so it and its idle time stay as they are
+    // when docker does not answer either, nobody knows whether the server is busy, so it and its last busy time stay as they are
     if (look && look.code !== 0 && !isGone(look)) continue
     // a /metrics that does not read is no idle time while the container runs, since it can be a server too busy to answer
     if (busy || (look && runs(look.out, now()))) {
