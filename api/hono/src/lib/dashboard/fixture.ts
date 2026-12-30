@@ -119,6 +119,10 @@ export function checkoutRoot(from: string = import.meta.dir): string | null {
   }
 }
 
+// Pure: the main checkout a checkout is a worktree of, by its path, since a lost .git takes git's own answer with it. Every session start runs its scripts: the live Dashboard's own checkout is a worktree, and spawn.sh refuses a start from a worktree's copy that differs from the main checkout's.
+export const mainCheckout = (root: string): string =>
+  /^(.+)[\\/]\.claude[\\/]worktrees[\\/][^\\/]+$/.exec(root)?.[1] ?? root
+
 // The branch a checkout is on, read once for currentSource: null on a detached HEAD or where git cannot say, undefined when the read gave up on its timeout, so a wedged git is not pinned into the cache.
 const branchRead = (root: string | null): string | null | undefined => {
   if (!root) return null
