@@ -44,6 +44,7 @@ import {
   restore,
   type Roots,
   rowPullRequests,
+  scratchHolder,
   SESSION_SETTINGS,
   stripTrash,
   unpushed,
@@ -53,6 +54,75 @@ import {
 const dirs: string[] = []
 afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { force: true, recursive: true })
+})
+
+describe("scratchHolder", () => {
+  const data = () => {
+    const at = realpathSync(mkdtempSync(join(tmpdir(), "in-use-")))
+    dirs.push(at)
+    for (const dir of ["scratch", "scratchpad"])
+      mkdirSync(join(at, dir, "a1b2c3-worker", "clone"), { recursive: true })
+    return at
+  }
+
+  test.each(["scratch", "scratchpad"])(
+    "names a process that works in a %s folder or names a path in it, however its command line writes the path",
+    (dir) => {
+      const at = data()
+      const folder = join(at, dir, "a1b2c3-worker")
+      const by = (command: string, cwd = "/") =>
+        scratchHolder(folder, at, () => [proc(7, command, cwd)])
+      expect(by("bun run dev", folder)).toBe(
+        `${folder} is held by pid 7 (bun run dev) working in ${folder}`,
+      )
+      expect(by("bun run dev", join(folder, "clone"))).toContain("is held by pid 7")
+      for (const named of [
+        folder,
+        `${folder}/clone/serve.ts --port 0`,
+        `~/.playground/${dir}/a1b2c3-worker/run-1.log`,
+        `$HOME/.playground/${dir}/a1b2c3-worker/run-1.log`,
+        `"${folder}"`,
+        `'${folder}';`,
+      ])
+        expect(by(`bash -c x > ${named}`)).toMatch(
+          /is held by pid 7 \(bash -c x > .*\) working in \/$/,
+        )
+    },
+  )
+
+  test("a folder whose name only starts the same, the other folder of the pair and a path outside both hold nothing", () => {
+    const at = data()
+    const folder = join(at, "scratch", "a1b2c3-worker")
+    const others = [
+      proc(7, `bun ${folder}-2/serve.ts`, `${folder}-2`),
+      proc(8, `bun ${folder}.log`, "/"),
+      proc(9, `bun ${join(at, "scratchpad", "a1b2c3-worker")}/serve.ts`, "/"),
+    ]
+    expect(scratchHolder(folder, at, () => others)).toBeNull()
+    // no other path of the data folder is this check's
+    expect(scratchHolder(join(at, "ops"), at, () => null)).toBeNull()
+  })
+
+  test("the command's own process and its parents hold nothing, and a stranger beside them does", () => {
+    const at = data()
+    const folder = join(at, "scratch", "a1b2c3-worker")
+    const row = (pid: number, ppid: number, command = `playground rm ${folder}`) => ({
+      ...proc(pid, command, "/"),
+      ppid,
+    })
+    const line = [row(process.pid, 20), row(20, 10), row(10, 1)]
+    expect(scratchHolder(folder, at, () => line)).toBeNull()
+    expect(scratchHolder(folder, at, () => [...line, row(40, 10)])).toContain("pid 40")
+    // a loop in the list ends the walk
+    expect(scratchHolder(folder, at, () => [row(process.pid, 20), row(20, process.pid)])).toBeNull()
+  })
+
+  test("a list that cannot be read holds it", () => {
+    const at = data()
+    expect(scratchHolder(join(at, "scratch", "a1b2c3-worker"), at, () => null)).toContain(
+      "cannot be listed",
+    )
+  })
 })
 
 // A made-up process for the holder check: no process starts, the list is data.

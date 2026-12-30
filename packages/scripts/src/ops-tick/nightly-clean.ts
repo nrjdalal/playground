@@ -9,6 +9,7 @@ import {
   bareWorktree,
   bundleToTrash,
   movesLeft,
+  type Proc,
   quarantine,
   removeStale,
   type Roots,
@@ -25,6 +26,7 @@ import {
 import STATUSES from "../../../../scripts/roster-statuses.json"
 import { mediaDir } from "../ops-wa/folders"
 import { reapersOf } from "../orphan-reapers"
+import { processes } from "../playground/rm"
 import { REHEARSAL_PREFIX } from "../ship/rehearsal"
 import { machineRoots } from "../trash"
 import { writeAtomic } from "../write-atomic"
@@ -76,6 +78,7 @@ export type NightDeps = {
     dir?: string,
     issues?: number[],
   ) => Promise<Prs | null>
+  procs: () => Proc[] | null
   roots: (data: string, checkout: string) => Promise<string[]>
   sleep: (ms: number) => Promise<void>
   temps: () => string[]
@@ -748,6 +751,7 @@ export const nightlyClean =
       let gone = 0
       let read = 0
       let recent = 0
+      let unlisted = 0
       for (const folder of ["scratch", "scratchpad"] as const) {
         const dir = join(data, folder)
         const entries = await readdir(dir, { withFileTypes: true }).catch(() => null)
@@ -789,18 +793,21 @@ export const nightlyClean =
             )
             continue
           }
+          let procs: Proc[] | null = []
           const moved = quarantine(
             path,
             {
               ...(folder === "scratch"
                 ? { gone: true as const }
                 : { ended: { live: STATUSES.live, roster: join(data, "roster.json") } }),
+              procs: () => (procs = deps.procs()),
               reason: `nightly-clean: the ${folder} ${kind} of a session that is gone`,
               session: entry.name.replace(/[^A-Za-z0-9-]/g, "-"),
             },
             deps.trashRoots(),
           )
-          if ("refused" in moved) kept.push(`${folder} ${path} kept: ${moved.refused}`)
+          if (!procs) unlisted++
+          else if ("refused" in moved) kept.push(`${folder} ${path} kept: ${moved.refused}`)
           else {
             gone++
             removed.push(
@@ -809,6 +816,11 @@ export const nightlyClean =
           }
         }
       }
+      if (unlisted)
+        await ctx.send(
+          "ops",
+          `nightly-clean kept ${unlisted} scratch entries of sessions that are gone, since the process list cannot be read`,
+        )
       return read
         ? `trashed ${gone}, kept ${recent} closed under 7 days ago`
         : "none: the data folder holds no folder of theirs"
@@ -1258,6 +1270,7 @@ const liveNight: NightDeps = {
     }
     return prs
   },
+  procs: processes,
   roots: async (data, checkout) => {
     const read = readPolicyOrDefaults(data)
     return read.refusal === undefined ? rootsOf(read.settings, checkout, homedir()) : []

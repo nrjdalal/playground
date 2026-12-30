@@ -32,8 +32,8 @@ export type Refusal = {
   waitMs?: number
 }
 
-// A process with a working folder: its command line, and the unix sockets it holds open, read for an agent-browser daemon alone.
-export type Proc = { command: string; cwd: string; pid: number; sockets: string[] }
+// A process with a working folder: its command line, its parent, and the unix sockets it holds open, read for an agent-browser daemon alone.
+export type Proc = { command: string; cwd: string; pid: number; ppid?: number; sockets: string[] }
 
 // A running node_modules clone, from run-slot's clone holder record: the session that runs it, its pid, the checkout it copies from and the one it copies into.
 export type Clone = { destination: string; pid: number; source: string; who: string }
@@ -738,6 +738,8 @@ export function quarantine(
     ended?: Ended
     gone?: true
     git?: WorktreeGit
+    // read right before the move, and only for a path in scratch/ or scratchpad/ (scratchHolder)
+    procs?: () => Proc[] | null
     reason: string
     session: string
     // nightly-clean's skill snapshot, which its caller has read as old and loaded by nothing
@@ -852,6 +854,8 @@ export function quarantine(
   if (dev(abs) !== dev(trash)) return refused(otherVolume(abs, trash))
   const cloned = opts.worktree && cloneHolder(real(abs), opts.worktree.clones())
   if (cloned) return refused(cloned)
+  const used = opts.procs && scratchHolder(abs, data, opts.procs)
+  if (used) return refused(used)
   // the cap comes after every other refusal, so playground rm --wait sleeps only for a move nothing else refuses
   if (recent.length >= LIMITS.perMinute) {
     const waitMs = waitOf(recent, now)
@@ -1197,10 +1201,10 @@ export const rowPullRequests = (row: { pr?: unknown; prs?: unknown }): string[] 
   ),
 ]
 
-// The process working inside at, as its refusal, an agent-browser one first with the close that frees it; a list that cannot be read keeps at too.
-const procHolder = (at: string, procs: Proc[] | null): string | null => {
+// The process working inside at, or whose command line named matches, as its refusal, an agent-browser one first with the close that frees it; a list that cannot be read keeps at too.
+const procHolder = (at: string, procs: Proc[] | null, named?: RegExp): string | null => {
   if (procs === null) return `the processes' folders cannot be listed, so ${at} stays`
-  const held = procs.filter((p) => inside(real(p.cwd), at))
+  const held = procs.filter((p) => inside(real(p.cwd), at) || named?.test(p.command))
   const holder = held.find((p) => isAgentBrowser(p.command)) ?? held[0]
   if (!holder) return null
   const command =
@@ -1214,6 +1218,25 @@ const procHolder = (at: string, procs: Proc[] | null): string | null => {
   if (!session)
     return `${by}: an agent-browser session whose name it does not show, so close your own by its name: agent-browser --session <your-name> close`
   return `${by}: agent-browser session ${session}, which agent-browser --session ${session} close frees`
+}
+
+// Why a path in the data folder's scratch/ or scratchpad/ stays while a process uses it, or null: one works in it, or its command line names it, matched from scratch/ or scratchpad/ on, since a shell keeps ~/ and $HOME/ as written; this process and its parents name it too, so their pids count for nothing; a list that cannot be read keeps it.
+export function scratchHolder(
+  path: string,
+  data: string,
+  list: () => Proc[] | null,
+): string | null {
+  const at = join(real(dirname(resolve(path))), basename(path))
+  if (!SCRATCH_DIRS.some((dir) => inside(at, join(real(data), dir)))) return null
+  const procs = list()
+  const own = new Set<number>()
+  let pid: number | undefined = process.pid
+  while (pid !== undefined && !own.has(pid)) {
+    own.add(pid)
+    pid = procs?.find((p) => p.pid === pid)?.ppid
+  }
+  const named = new RegExp(`${RegExp.escape(at.slice(real(data).length))}(?![\\w.-])`)
+  return procHolder(at, procs && procs.filter((p) => !own.has(p.pid)), named)
 }
 
 // Why a worktree may not be removed, or null: worktreeRepo takes it, the roster reads, no live session (but a live row holds no more a worktree sitting clean, detached, at a commit its base, origin/canary or another repo's default branch, holds), running clone, link from outside it or process holds it, and, unless --discard, it holds no uncommitted change and its HEAD's work is on origin/canary, or, for another repo's worktree, on that repo's default branch (defaultBase), or, for either, on a branch the remote itself holds now (remoteHolding), or, for another repo's worktree given an archive folder, archiveUnlanded has archived, with every remote read, each of its commits no remote holds; a bare folder (bareWorktree) reads no git, so any live row that names it holds it, a merged PR lifting none, and the holders alone decide.
