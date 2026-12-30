@@ -1,5 +1,5 @@
-import { afterAll, expect, test } from "bun:test"
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -204,6 +204,256 @@ test("gitleaks finding a leak in a scope's history stops its push", async () => 
   const run: Run = async (argv) =>
     argv[0] === "gitleaks" ? { code: 1, out: "leaks found" } : { code: 1, out: "" }
   await expect(syncExtensions({ data, only: "acme", run })).rejects.toThrow("gitleaks found a leak")
+})
+
+describe("the check of the commits a push sends", () => {
+  // a made-up value of the CLI's own token shape, put together here so no file holds it whole
+  const MADE_UP = ["pgcli", "0".repeat(64)].join("_")
+  const KIND = "a Playground CLI token"
+  const PATH = process.env.PATH
+  const WHO = ["-c", "user.name=x", "-c", "user.email=x@example.test"]
+  // git alone, the same on every machine
+  const bin = join(scratch, "bin")
+  mkdirSync(bin)
+  symlinkSync(Bun.which("git")!, join(bin, "git"))
+  beforeEach(() => {
+    process.env.PATH = bin
+  })
+  afterEach(() => {
+    process.env.PATH = PATH
+  })
+
+  // One commit in a scope's clone by plain git, a null file deleted; its short sha.
+  const commit = async (
+    clone: string,
+    files: Record<string, string | null>,
+    message = "a change",
+    env: Record<string, string> = {},
+  ) => {
+    for (const [path, text] of Object.entries(files))
+      if (text === null) rmSync(join(clone, path))
+      else await Bun.write(join(clone, path), text)
+    extGit(clone, ["add", "-A"])
+    const args = [...WHO, "commit", "-q", "--allow-empty", "-m", message]
+    expect(extGit(clone, args, env).code).toBe(0)
+    return extGit(clone, ["rev-parse", "--short", "HEAD"]).out
+  }
+  const mainOf = (bare: string) => extGit(bare, ["rev-parse", "-q", "--verify", "main"]).out
+  const refusal = async (data: string, run: Run) => {
+    const error = await syncExtensions({ data, only: "acme", run }).then(
+      () => null,
+      (thrown: Error) => thrown.message,
+    )
+    expect(error).not.toBeNull()
+    expect(error).not.toContain(MADE_UP)
+    return error
+  }
+
+  for (const first of [true, false])
+    test(`a file in one commit and gone in the next stops ${first ? "a first" : "a later"} push, naming the file, the kind and the commit`, async () => {
+      const { bares, data, run } = fixture()
+      const bare = bares[`${ME}/playground-acme`]!
+      const clone = scopeDir(data, "acme")
+      if (!first) await syncExtensions({ data, only: "acme", run })
+      const before = mainOf(bare)
+      const at = await commit(clone, { "docs/key.md": `${MADE_UP}\n` })
+      await commit(clone, { "docs/key.md": null })
+      expect(await refusal(data, run)).toBe(
+        `ext sync: acme: refused, nothing pushed: docs/key.md holds ${KIND}, in commit ${at}, not pushed yet`,
+      )
+      expect(mainOf(bare)).toBe(before)
+    })
+
+  test("a file edited on disk and not committed is read as the push sends it", async () => {
+    const { bares, data, run } = fixture()
+    const clone = scopeDir(data, "acme")
+    const at = await commit(clone, { "docs/key.md": `${MADE_UP}\n` })
+    await Bun.write(join(clone, "docs/key.md"), "nothing here\n")
+    expect(await refusal(data, run)).toContain(`docs/key.md holds ${KIND}, in commit ${at}`)
+    expect(mainOf(bares[`${ME}/playground-acme`]!)).toBe("")
+  })
+
+  test("a commit's message and a file's name are read too, and the line hides the value a name holds", async () => {
+    const said = fixture()
+    const first = await commit(scopeDir(said.data, "acme"), {}, `note ${MADE_UP}`)
+    const second = await commit(scopeDir(said.data, "acme"), {}, `more ${MADE_UP}`)
+    expect(await refusal(said.data, said.run)).toContain(
+      `the message of commit ${first} holds ${KIND}; the message of commit ${second} holds ${KIND}`,
+    )
+    const named = fixture()
+    const clone = scopeDir(named.data, "acme")
+    const path = `docs/${MADE_UP}/key.md`
+    const added = await commit(clone, { [path]: `${MADE_UP}\n` })
+    await commit(clone, { [path]: null })
+    const line = await refusal(named.data, named.run)
+    expect(line).toContain(`a file name in docs holds ${KIND}, in commit ${added}`)
+    expect(line).toContain(`docs/[hidden]/key.md holds ${KIND}, in commit ${added}`)
+  })
+
+  for (const [what, before] of [
+    ["a tab", "a\t"],
+    ["a line end", "a\n"],
+    ["an accented letter", "\u00e9"],
+  ])
+    test(`a file's name is read after ${what}`, async () => {
+      const { data, run } = fixture()
+      const at = await commit(scopeDir(data, "acme"), { [`${before}${MADE_UP}`]: "a note\n" })
+      expect(await refusal(data, run)).toBe(
+        `ext sync: acme: refused, nothing pushed: a file name in its top folder holds ${KIND}, in commit ${at}, not pushed yet`,
+      )
+    })
+
+  test("a place that several commits hold is named once, with the first of them", async () => {
+    const { data, run } = fixture()
+    const clone = scopeDir(data, "acme")
+    const at = await commit(clone, { [`docs/${MADE_UP}.md`]: "a note\n" })
+    await commit(clone, { "docs/one.md": "one\n" })
+    await commit(clone, { "docs/two.md": "two\n" })
+    expect(await refusal(data, run)).toBe(
+      `ext sync: acme: refused, nothing pushed: a file name in docs holds ${KIND}, in commit ${at}, not pushed yet`,
+    )
+  })
+
+  test("a place is named with its first commit when a merge joins two lines of commits", async () => {
+    const { data, run } = fixture()
+    const clone = scopeDir(data, "acme")
+    const dated = (day: number) => ({
+      GIT_AUTHOR_DATE: `2030-01-0${day}T00:00:00Z`,
+      GIT_COMMITTER_DATE: `2030-01-0${day}T00:00:00Z`,
+    })
+    const at = await commit(clone, { "docs/key.md": `${MADE_UP}\n` }, "first", dated(3))
+    extGit(clone, ["branch", "side"])
+    await commit(clone, { "docs/one.md": "one\n" }, "one", dated(4))
+    extGit(clone, ["checkout", "-q", "side"])
+    // older by its clock than the commit it follows
+    await commit(clone, { "docs/two.md": "two\n" }, "two", dated(1))
+    extGit(clone, ["checkout", "-q", "main"])
+    expect(extGit(clone, [...WHO, "merge", "-q", "-m", "both", "side"], dated(5)).code).toBe(0)
+    await commit(clone, { "docs/key.md": null }, "last", dated(6))
+    expect(await refusal(data, run)).toBe(
+      `ext sync: acme: refused, nothing pushed: docs/key.md holds ${KIND}, in commit ${at}, not pushed yet`,
+    )
+  })
+
+  test("a file on disk that cannot be read stops the push on one line that hides the value its path holds", async () => {
+    const { bares, data, run } = fixture()
+    const clone = scopeDir(data, "acme")
+    await commit(clone, { [`docs/${MADE_UP}/note.md`]: "a note\n" })
+    rmSync(join(clone, "docs", MADE_UP, "note.md"))
+    expect(await refusal(data, run)).toBe(
+      "ext sync: acme: refused, nothing pushed: docs/[hidden]/note.md could not be read (ENOENT)",
+    )
+    expect(mainOf(bares[`${ME}/playground-acme`]!)).toBe("")
+  })
+
+  test("a line about a file on disk hides the value its path holds", async () => {
+    const { data, run } = fixture()
+    await commit(scopeDir(data, "acme"), { [`docs/${MADE_UP}/key.md`]: `${MADE_UP}\n` })
+    expect(await refusal(data, run)).toBe(
+      `ext sync: acme: refused, nothing pushed: docs/[hidden]/key.md holds ${KIND}`,
+    )
+  })
+
+  for (const what of ["an object", "a commit's parent"])
+    test(`${what} with a stand-in in the clone is read as the push sends it`, async () => {
+      const { bares, data, run } = fixture()
+      const clone = scopeDir(data, "acme")
+      const at = await commit(clone, { "docs/key.md": `${MADE_UP}\n` })
+      const [held, clean] = ["HEAD:docs/key.md", "HEAD:docs/notes.md"].map(
+        (name) => extGit(clone, ["rev-parse", name]).out,
+      )
+      await commit(clone, { "docs/key.md": null })
+      const args = what === "an object" ? [held!, clean!] : ["--graft", "HEAD"]
+      expect(extGit(clone, ["replace", ...args]).code).toBe(0)
+      expect(await refusal(data, run)).toContain(`docs/key.md holds ${KIND}, in commit ${at}`)
+      expect(mainOf(bares[`${ME}/playground-acme`]!)).toBe("")
+    })
+
+  test("a tag stays in the clone", async () => {
+    const { bares, data, run } = fixture()
+    const clone = scopeDir(data, "acme")
+    extGit(clone, ["config", "push.followTags", "true"])
+    expect(extGit(clone, [...WHO, "tag", "-a", "one", "-m", "a tag"]).code).toBe(0)
+    expect(await syncExtensions({ data, only: "acme", run })).toHaveLength(1)
+    const bare = bares[`${ME}/playground-acme`]!
+    expect(mainOf(bare)).toBe(head(clone))
+    expect(extGit(bare, ["tag"]).out).toBe("")
+  })
+
+  test("a file that comes back is named with the commit the push sends", async () => {
+    const { bares, data, run } = fixture()
+    const clone = scopeDir(data, "acme")
+    await commit(clone, { "docs/key.md": `${MADE_UP}\n` })
+    await commit(clone, { "docs/key.md": null })
+    extGit(clone, ["remote", "add", "origin", bares[`${ME}/playground-acme`]!])
+    expect(extGit(clone, ["push", "-q", "origin", "HEAD:main"]).code).toBe(0)
+    const at = await commit(clone, { "docs/key.md": `${MADE_UP}\n` })
+    await commit(clone, { "docs/key.md": null })
+    expect(await refusal(data, run)).toContain(`docs/key.md holds ${KIND}, in commit ${at}`)
+  })
+
+  for (const kind of ["a file", "a file list"])
+    test(`${kind} git cannot read stops the push on one line that says so`, async () => {
+      const { bares, data, run } = fixture()
+      const bare = bares[`${ME}/playground-acme`]!
+      const clone = scopeDir(data, "acme")
+      await syncExtensions({ data, only: "acme", run })
+      const before = mainOf(bare)
+      await commit(clone, { "docs/gone.md": "a note\n" })
+      const lost = extGit(clone, [
+        "rev-parse",
+        kind === "a file" ? "HEAD:docs/gone.md" : "HEAD:docs",
+      ])
+      await commit(clone, { "docs/gone.md": null })
+      const object = join(clone, ".git/objects", lost.out.slice(0, 2), lost.out.slice(2))
+      rmSync(object)
+      // git answers a damaged file with several lines, and a missing one with one
+      if (kind === "a file") await Bun.write(object, "damaged")
+      const line = await refusal(data, run)
+      expect(line).toStartWith(
+        "ext sync: acme: refused, nothing pushed: its history could not be checked: ",
+      )
+      expect(line).toContain(lost.out.slice(2))
+      expect(line).not.toContain("\n")
+      expect(mainOf(bare)).toBe(before)
+    })
+
+  test("a scope moved to a new, empty repository has its whole history read", async () => {
+    const { bares, data, run } = fixture()
+    const clone = scopeDir(data, "acme")
+    const at = await commit(clone, { "docs/key.md": `${MADE_UP}\n` })
+    await commit(clone, { "docs/key.md": null })
+    extGit(clone, ["remote", "add", "origin", bares[`${ME}/playground-acme`]!])
+    expect(extGit(clone, ["push", "-q", "origin", "HEAD:main"]).code).toBe(0)
+    setSetting(data, { key: "ext.repos", scope: ME, value: { acme: "acme/shared" } }, who("shared"))
+    expect(await refusal(data, run)).toContain(`docs/key.md holds ${KIND}, in commit ${at}`)
+    expect(mainOf(bares["acme/shared"]!)).toBe("")
+  })
+
+  test("only what the push sends is read", async () => {
+    const { bares, data, run } = fixture()
+    const bare = bares[`${ME}/playground-acme`]!
+    const clone = scopeDir(data, "acme")
+    await commit(clone, { "docs/key.md": `${MADE_UP}\n` })
+    await commit(clone, { "docs/key.md": null })
+    extGit(clone, ["remote", "add", "origin", bare])
+    expect(extGit(clone, ["push", "-q", "origin", "HEAD:main"]).code).toBe(0)
+    await commit(clone, { "docs/new.md": "a new note\n" })
+    expect(await syncExtensions({ data, only: "acme", run })).toHaveLength(1)
+    expect(mainOf(bare)).toBe(head(clone))
+  })
+
+  test("a scope whose commits are clean syncs, a file removed among them", async () => {
+    const { bares, calls, data, run } = fixture()
+    const clone = scopeDir(data, "acme")
+    await commit(clone, { "docs/old.md": "an old note\n" })
+    await commit(clone, { "docs/old.md": null })
+    expect(await syncExtensions({ data, only: "acme", run })).toEqual([
+      `acme synced with ${ME}/playground-acme at ${head(clone).slice(0, 7)}`,
+    ])
+    expect(mainOf(bares[`${ME}/playground-acme`]!)).toBe(head(clone))
+    expect(calls.some((call) => call.startsWith("gitleaks"))).toBe(false)
+  })
 })
 
 test("a scope with no commit yet is skipped, and the others still sync", async () => {
