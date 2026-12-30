@@ -110,6 +110,7 @@ A worktree there goes by `git worktree remove`, its branch kept, only when its P
 To keep a clean one past its session, name its path in a live roster row's task or report; a path in roster text keeps no Playground worktree, which goes by its PR as above.
 It also moves to the trash each folder and each loose `<id>-*` file in the data folder's `scratch/`, and each folder in its `scratchpad/` but `archive/`, whose session is gone, with no live session, no roster row naming it that has not ended and no ended row closed under 7 days ago, whatever its end reason, since a resume can still bring it back.
 A `scratch/` entry moves whole past the 5,000-file tripwire and the 2 GB cap, a `scratchpad/` folder past the tripwire alone, each restorable with `playground rm --restore`.
+An entry that a process still uses stays, and when the process list cannot be read, they all stay and Ops gets one line with the count.
 While a closed session's scratchpad is kept, its clones lose their `node_modules` and `web/next/.next`, which an install or a build rebuilds, and keep their source.
 Each skill snapshot in the data folder's `orgs/` goes to the trash too, 7 days after a session last started on it or was sent to it after a compaction, restorable the same way: oldest first, at most 3 a minute, and what a 10-minute wait does not reach the next night.
 One a running session loads or the marketplace names stays, and all stay on a night it cannot read the running processes or the marketplace file.

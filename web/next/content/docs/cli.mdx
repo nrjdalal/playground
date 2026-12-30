@@ -243,6 +243,10 @@ It refuses, before moving anything:
   The per-minute refusal comes after every other check and says how many seconds until the next delete may go.
   `--wait`, on a path or a `--worktree` on this machine, sleeps through that refusal alone and prints each wait: the limit stays, every check runs again after the sleep, any other refusal still refuses at once, and it gives up once its waits would pass 5 minutes. One waiting delete of a session goes at a time, so two never both take one free slot.
   A session's own `scratch/<name>/`, `scratchpad/<name>/` or temp folder over that size is a plain refusal, with no alert: the folder stays in place whole, never split, for the nightly clean (`scratch/`) or its lead's cleanup (`scratchpad/`), and its end's line to the lead names it.
+- A path in `scratch/` or `scratchpad/` that a process still uses: it works inside that path, or its command line names one there.
+  The refusal names the process, so you can close it and run the delete again; the command itself and its parents do not count.
+  A process list that cannot be read is a refusal too.
+  This also holds for `--card`, and on the other machine with `--peer`.
 - A move to another disk, since that would copy rather than rename.
 
 A script of the factory's own may take a carve-out from the protected list (`CARVE_OUTS` in `packages/safe-delete`) for each folder it removes from, which `playground rm` never takes: it moves an entry directly in that folder, in the data folder (`~/.playground`, or `PLAYGROUND_DATA_DIR`) or, for a carve-out that says so, in your home folder, under the carve-out's own file and size cap and, when it names a file pattern, only a plain file matching it, and the folder itself, its parent, a sibling and anything deeper stay refused.
