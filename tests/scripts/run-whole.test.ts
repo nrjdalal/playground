@@ -38,10 +38,10 @@ const tool = (name: string, text: string) => {
   writeFileSync(join(bin, name), `#!/bin/bash\n${text}\n`)
   chmodSync(join(bin, name), 0o755)
 }
-// a systemd-run stand-in, since the sandbox hides the user bus: it logs its words, runs what follows its "--" and logs that pid; run-whole-proof.ts has the real one
+// a systemd-run stand-in, since the sandbox hides the user bus: it logs its words, adds a variable as the user manager does, runs what follows its "--" in a process group of its own, logs that pid, and kills what the group left; run-whole-proof.ts has the real one
 tool(
   "systemd-run",
-  `printf 'run %s\\n' "$*" >> ${log}; while [ "$1" != -- ]; do shift; done; shift; "$@" & echo "pid $!" >> ${log}; wait $!`,
+  `printf 'run %s\\n' "$*" >> ${log}; export DESKTOP_ONLY=1; while [ "$1" != -- ]; do shift; done; shift; setsid "$@" & unit=$!; echo "pid $unit" >> ${log}; wait $unit; code=$?; kill -KILL -- -$unit; exit $code`,
 )
 
 const file = (path: string, text = `await Bun.write(${JSON.stringify(ran)}, "ran")`) => {
@@ -52,14 +52,18 @@ const env = (extra: Record<string, string> = {}): Record<string, string | undefi
   ...process.env,
   CLAUDE_CODE_SESSION_ID: "",
   CLAUDE_CONFIG_DIR: config,
+  CLAUDE_PID: "",
   PATH: `${bin}:${process.env.PATH}`,
   PLAYGROUND_DATA_DIR: data,
   ...extra,
 })
-const run = (args: string[], extra: Record<string, string> = {}) => {
+const run = (args: string[], extra: Record<string, string> = {}, before: string[] = []) => {
   rmSync(log, { force: true })
   rmSync(ran, { force: true })
-  const p = Bun.spawnSync(["/bin/bash", SCRIPT, ...args], { cwd: root, env: env(extra) })
+  const p = Bun.spawnSync([...before, "/bin/bash", SCRIPT, ...args], {
+    cwd: root,
+    env: env(extra),
+  })
   const calls = existsSync(log) ? readFileSync(log, "utf8") : ""
   return { calls, code: p.exitCode, err: p.stderr.toString(), out: p.stdout.toString() }
 }
@@ -124,6 +128,42 @@ describe.skipIf(process.platform !== "linux")("run-whole.sh", () => {
     expect(run([ME, mine], { CLAUDE_CODE_SESSION_ID: "sess-unknown" }).code).toBe(0)
   })
 
+  test("a session whose name cannot be read runs nothing", () => {
+    const broken = join(root, "broken")
+    mkdirSync(broken)
+    writeFileSync(join(broken, "bun"), "#!/bin/bash\nexit 1\n")
+    chmodSync(join(broken, "bun"), 0o755)
+    const got = run([ME, file(join(own, "a.ts"))], { PATH: `${broken}:${env().PATH}` })
+    expect([got.code, got.calls]).toEqual([1, ""])
+    expect(got.err).toBe("run-whole.sh: could not read this session's name\n")
+  })
+
+  test("the script has its caller's variables and no other, with the desktop bus off", () => {
+    const path = file(join(own, "vars.ts"), "console.log(JSON.stringify(process.env))")
+    // names this script or a plain one of its kind could use for its own
+    const extra = { PWD: root, data: "d", mine: "m", name: "n", script: "s", var: "v", vars: "vs" }
+    const direct = Bun.spawnSync(["bun", path], { cwd: root, env: env(extra) })
+    // bash counts itself in SHLVL and names its last command in _
+    const plain = (text: string) => ({ ...JSON.parse(text), SHLVL: "", _: "" })
+    expect(plain(run([ME, path], extra).out)).toEqual({
+      ...plain(direct.stdout.toString()),
+      DBUS_SESSION_BUS_ADDRESS: "disabled:",
+    })
+  })
+
+  test("the unit takes its caller's priority, 12 GB with no swap beside it, and what outlives the script is killed at once", () => {
+    const { calls } = run([ME, file(join(own, "a.ts"))], {}, ["nice", "-n", "3"])
+    const nice = Number(Bun.spawnSync(["nice"]).stdout.toString()) + 3
+    for (const limit of [
+      "MemoryMax=12G",
+      "MemorySwapMax=0",
+      `Nice=${Math.min(nice, 19)}`,
+      "KillMode=mixed",
+      "TimeoutStopSec=5",
+    ])
+      expect(calls).toContain(` -p ${limit} `)
+  })
+
   test("the script sees its words, folder and variables, and gives its output and exit code", () => {
     const path = file(
       join(own, "see.ts"),
@@ -146,13 +186,21 @@ describe.skipIf(process.platform !== "linux")("run-whole.sh", () => {
     expect(calls).not.toContain("kept-off-the-line")
   })
 
-  test("the end of a caller, a SIGKILL too, ends its own unit alone, and two runs share no unit", async () => {
-    const path = file(join(own, "wait.ts"), "console.log('up'); await Bun.sleep(10_000)")
-    const start = async () => {
+  test("the end of a caller or of its Claude session, a SIGKILL too, ends its own unit alone, and two runs share no unit", async () => {
+    const cleaned = join(root, "cleaned")
+    const wait = file(
+      join(own, "wait.ts"),
+      `process.on("SIGTERM", async () => { await Bun.sleep(300); await Bun.write(${JSON.stringify(cleaned)}, ""); process.exit() }); console.log("up"); await Bun.sleep(20_000)`,
+    )
+    const stuck = file(
+      join(own, "stuck.ts"),
+      `process.on("SIGTERM", () => {}); console.log("up"); await Bun.sleep(20_000)`,
+    )
+    const start = async (extra: Record<string, string> = {}, path = wait) => {
       rmSync(log, { force: true })
       const p = Bun.spawn(["/bin/bash", SCRIPT, ME, path], {
         cwd: root,
-        env: env(),
+        env: env(extra),
         stdout: "pipe",
       })
       await p.stdout.getReader().read()
@@ -161,7 +209,7 @@ describe.skipIf(process.platform !== "linux")("run-whole.sh", () => {
       return { main: Number(/^pid (\d+)$/m.exec(calls)![1]), p, unit }
     }
     const runs = async (pid: number) => {
-      for (let i = 0; i < 50 && existsSync(`/proc/${pid}`); i++) await Bun.sleep(100)
+      for (let i = 0; i < 150 && existsSync(`/proc/${pid}`); i++) await Bun.sleep(100)
       return existsSync(`/proc/${pid}`)
     }
     const first = await start()
@@ -170,9 +218,20 @@ describe.skipIf(process.platform !== "linux")("run-whole.sh", () => {
     for (const { p, unit } of [first, second]) expect(unit).toStartWith(`${ME}-${p.pid}-`)
     first.p.kill("SIGKILL")
     expect(await runs(first.main)).toBe(false)
+    // the script had its time to clean up
+    expect(existsSync(cleaned)).toBe(true)
     expect(existsSync(`/proc/${second.main}`)).toBe(true)
     second.p.kill("SIGTERM")
     expect(await runs(second.main)).toBe(false)
+    // the session's Claude process ends and leaves its shell, this caller, alive
+    const claude = Bun.spawn(["sleep", "30"])
+    const third = await start({ CLAUDE_PID: String(claude.pid) })
+    expect(existsSync(`/proc/${third.main}`)).toBe(true)
+    claude.kill("SIGKILL")
+    expect(await runs(third.main)).toBe(false)
+    const fourth = await start({}, stuck)
+    fourth.p.kill("SIGKILL")
+    expect(await runs(fourth.main)).toBe(false)
   })
 
   test("the guards answer a call through it as they answer the direct call", async () => {

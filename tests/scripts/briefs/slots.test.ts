@@ -36,7 +36,7 @@ test("both checker templates name run-whole.sh for a script's servers, and the U
     const text = await read(join("scripts/briefs", name))
     expect(text).toContain("`scripts/run-whole.sh <your name> <script.ts>`")
     expect(text).toContain(
-      "keep its end as the UTC ETA on your row, and clear it when the run ends",
+      "keep its end as the UTC ETA on your row, and clear it when the run ends, since auto-end keeps you until then, for 2 hours at most past your verdict.",
     )
   }
 })
