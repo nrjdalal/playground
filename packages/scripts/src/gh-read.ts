@@ -13,11 +13,12 @@ export const ghTimedOut = (ms: number): string => `gh timed out after ${ms / 100
 // The gh-auth beat rewrites its result each minute while gh fails, so a failed one older than this means ops-tick has stopped, and reads go back to gh rather than freeze while gh may be fine.
 export const GH_STALE_MS = 15 * 60_000
 
-// The gh-auth beat's last result: when, whether gh read, why not, the Inbox alert it posted while it failed, and when it last ran gh while it failed (a beat that waits on a locked keyring writes at, not probed).
+// The gh-auth beat's last result: when, whether gh read, why not, the Inbox alert it posted while it failed, when it last ran gh while it failed (a beat that waits on a locked keyring writes at, not probed), and since when each probe has read the network as down.
 export type GhAuth = {
   at: string
   by?: string
   id?: string
+  offlineSince?: string
   ok: boolean
   probed?: string
   reason?: string
