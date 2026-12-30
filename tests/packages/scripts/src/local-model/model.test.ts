@@ -127,9 +127,13 @@ const stub = (box: Box, data: string, overrides: Partial<ModelDeps> = {}) => {
       if ((found = /^docker rm -fv (\S+)$/.exec(command))) {
         steps.push(`stop ${found[1]}`)
         box.crashed?.delete(found[1]!)
-        return box.containers.delete(found[1]!)
-          ? { code: 0, out: `${found[1]}\n` }
-          : { code: 1, out: "Error: No such container" }
+        // docker rm -f exits 0 for a name no container has, measured on Docker 29.6.2
+        return {
+          code: 0,
+          out: box.containers.delete(found[1]!)
+            ? `${found[1]}\n`
+            : `Error response from daemon: No such container: ${found[1]}\n`,
+        }
       }
       if ((found = /^docker update --restart unless-stopped (\S+)$/.exec(command))) {
         steps.push(`restart ${found[1]}`)
@@ -927,7 +931,6 @@ describe("playground model use (PG-2543)", () => {
       "serves k-model",
       "inspect local-vllm-k-model",
       "stop local-vllm-k-model",
-      "inspect local-vllm-k-model",
       "memory",
       "serve k-model as local-vllm-k-model on 8000 at 0.33 for 14",
       "inspect local-vllm-k-model",

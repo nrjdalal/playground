@@ -545,7 +545,7 @@ export async function watchServer(deps: ModelDeps): Promise<string | null> {
   return `the local model on ${machine} does not answer at ${url}: ${states.split("\n").join(", ")}`
 }
 
-// The keep beat, once per machine: each server's /metrics snapshot and speed are kept for the local gate; a recorded row is read and never stopped, asked for or started again, even when it bears the kept model's name; a server other than the kept model's with no request for idleMinutes is stopped by its own name, a busy read, or a silent one while its container runs, stamping busyAt, and a silent one while docker does not answer changing nothing, then the kept model is started when it is not serving and no other model asked for is left there; an entry no start would give is skipped, never asked for, and named to ops. Null when it did nothing new, else the one line for ops; a refusal or skip already sent goes again AGAIN_MS after it last went, a changed one at once. With a swap's hold set it does nothing.
+// The keep beat, once per machine: each server's /metrics snapshot and speed are kept for the local gate; a recorded row is read and never stopped, asked for or started again, even when it bears the kept model's name; a server other than the kept model's with no request for idleMinutes is stopped by its own name, a busy read, or a silent one while its container runs, stamping busyAt, and a silent one while docker does not answer keeping its busyAt, then the kept model is started when it is not serving and no other model asked for is left there; an entry no start would give is skipped, never asked for, and named to ops. Null when it did nothing new, else the one line for ops; a refusal or skip already sent goes again AGAIN_MS after it last went, a changed one at once. With a swap's hold set it does nothing.
 export async function keepUp(deps: ModelDeps): Promise<string | null> {
   const { config, data, now } = deps
   const machine = deps.machine.name
@@ -587,8 +587,7 @@ export async function keepUp(deps: ModelDeps): Promise<string | null> {
     }
     const since = Date.parse(server.busyAt)
     if (Number.isFinite(since) && now().getTime() - since < config.idleMinutes * 60_000) continue
-    const ended = await run(commands.stop(server.container))
-    if (ended.code !== 0 && !isGone(ended)) continue
+    if ((await run(commands.stop(server.container))).code !== 0) continue
     delete servers[model]
     stopped.push(model)
   }
