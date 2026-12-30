@@ -2691,7 +2691,7 @@ describe("a gone session's folder and the processes that run", () => {
     expect(all.map((at) => existsSync(at))).toEqual([true, true, true])
     expect(night.sent).toEqual([
       {
-        text: "nightly-clean kept 3 scratch entries of sessions that are gone, since the process list cannot be read",
+        text: "nightly-clean kept 3 scratch entries and clones of closed sessions as they are, since the process list cannot be read",
         to: "ops",
       },
     ])
@@ -2960,6 +2960,42 @@ describe("an ended row's folders within 7 days of its close (#3565, #3644)", () 
     } finally {
       chmodSync(locked, 0o755)
     }
+  })
+
+  test("a clone a process uses in a closed session's scratchpad keeps all of it, named, and the clone beside it is stripped, each on a list read right before", async () => {
+    let reads = 0
+    let used = ""
+    const t = goneNight([{ name: "gg5hhh-tester", status: "ended" }], [], {
+      procs: () => {
+        reads++
+        return [{ command: "bun serve.ts", cwd: join(used, "web/next"), pid: 7, sockets: [] }]
+      },
+    })
+    closedAgo(t.data, "gg5hhh-tester", 1)
+    const free = clone(t.pad("gg5hhh-tester") + "/free")
+    used = clone(t.pad("gg5hhh-tester") + "/used")
+    const line = await t.run()
+    expect(reads).toBe(2)
+    expect(existsSync(join(used, "node_modules/zod/index.js"))).toBe(true)
+    expect(existsSync(join(used, "web/next/.next/cache/a"))).toBe(true)
+    expect(existsSync(join(free, "node_modules"))).toBe(false)
+    expect(line).toContain(`could not strip ${used} (${used} is held by pid 7 (bun serve.ts)`)
+  })
+
+  test("a process list that cannot be read keeps a closed session's clone whole and counts in the one line to ops", async () => {
+    const t = goneNight([{ name: "gg5hhh-tester", status: "ended" }], [], { procs: () => null })
+    closedAgo(t.data, "gg5hhh-tester", 1)
+    const closed = clone(t.pad("gg5hhh-tester") + "/zerostarter")
+    const gone = fill(t.pad("qq1zzz"))
+    await t.run()
+    expect(existsSync(join(closed, "node_modules/zod/index.js"))).toBe(true)
+    expect(existsSync(gone)).toBe(true)
+    expect(t.sent).toEqual([
+      {
+        text: "nightly-clean kept 2 scratch entries and clones of closed sessions as they are, since the process list cannot be read",
+        to: "ops",
+      },
+    ])
   })
 
   test("a link in a closed session's scratchpad leaves its target's node_modules and .next as they are", async () => {

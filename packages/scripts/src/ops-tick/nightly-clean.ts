@@ -13,6 +13,7 @@ import {
   quarantine,
   removeStale,
   type Roots,
+  scratchHolder,
   stripRebuildable,
   unpushed,
 } from "@packages/safe-delete"
@@ -736,7 +737,7 @@ export const nightlyClean =
       }
       return out.join("; ")
     })
-    // Each folder, and each loose <id>-* file, in the data folder's scratch/, and each folder in its scratchpad/ but archive/ (the worktree step's), whose session is gone: no live session, no roster row whose status is not ended and no ended row closed under CLOSE_KEEP_MS ago (closedLately, whatever its endReason) shares its leading id, and a file with no <id>- lead stays. It goes to the trash whole through quarantine, a scratch/ entry by its gone option, past the 5,000-file tripwire and the 2 GB cap, and a scratchpad/ folder by its ended option, past the tripwire alone, so the rest of the data folder stays protected and playground rm --restore brings it back. A kept closed session's scratchpad loses its clones' node_modules and web/next/.next, which an install or a build rebuilds, and keeps their source for the resume; each kept entry is counted in the step's log line, and one whose strip removed something or failed is named too.
+    // Each folder, and each loose <id>-* file, in the data folder's scratch/, and each folder in its scratchpad/ but archive/ (the worktree step's), whose session is gone: no live session, no roster row whose status is not ended and no ended row closed under CLOSE_KEEP_MS ago (closedLately, whatever its endReason) shares its leading id, and a file with no <id>- lead stays. It goes to the trash whole through quarantine, a scratch/ entry by its gone option, past the 5,000-file tripwire and the 2 GB cap, and a scratchpad/ folder by its ended option, past the tripwire alone, so the rest of the data folder stays protected and playground rm --restore brings it back. A kept closed session's scratchpad loses its clones' node_modules and web/next/.next, which an install or a build rebuilds, and keeps their source for the resume, but a clone a process uses stays whole; each kept entry is counted in the step's log line, and one whose strip removed something or failed is named too.
     await step("gone sessions", async () => {
       const now = ctx.now.getTime()
       // a row whose status is ended holds no folder, but one closed lately, which a resume can bring back
@@ -782,7 +783,11 @@ export const nightlyClean =
               }
             for (const clone of clones)
               try {
-                stripped.push(...stripRebuildable(clone).map((rel) => join(clone, rel)))
+                let procs: Proc[] | null = []
+                const used = scratchHolder(clone, data, () => (procs = deps.procs()))
+                if (!procs) unlisted++
+                else if (used) why(clone, used)
+                else stripped.push(...stripRebuildable(clone).map((rel) => join(clone, rel)))
               } catch (error) {
                 why(clone, error)
               }
@@ -819,7 +824,7 @@ export const nightlyClean =
       if (unlisted)
         await ctx.send(
           "ops",
-          `nightly-clean kept ${unlisted} scratch entries of sessions that are gone, since the process list cannot be read`,
+          `nightly-clean kept ${unlisted} scratch entries and clones of closed sessions as they are, since the process list cannot be read`,
         )
       return read
         ? `trashed ${gone}, kept ${recent} closed under 7 days ago`
