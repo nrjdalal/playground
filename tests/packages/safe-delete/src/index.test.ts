@@ -2234,6 +2234,24 @@ describe("removeScratch", () => {
     expect(existsSync(dir)).toBe(false)
   })
 
+  test("keeps the marker of a folder it could not finish, so a second call removes it", () => {
+    const { root } = machine()
+    const tmp = join(root, "tmp")
+    mkdirSync(tmp)
+    // each file system lists names in an order of its own, so ten names, and the marker written last too
+    for (let n = 0; n < 10; n++) {
+      const dir = makeScratch("job-", tmp)
+      const held = join(dir, `held-${n}`)
+      file(join(held, "x"))
+      rmSync(join(dir, MARKER))
+      file(join(dir, MARKER))
+      chmodSync(held, 0o555)
+      expect(() => removeScratch(dir, tmp)).toThrow()
+      chmodSync(held, 0o755)
+      expect(removeScratch(dir, tmp)).toBeNull()
+    }
+  })
+
   test("refuses a folder with no marker, one outside the temp folder, and a symlink", () => {
     const { home, root } = machine()
     const tmp = join(root, "tmp")
