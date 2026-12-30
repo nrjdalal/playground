@@ -193,6 +193,7 @@ It sizes the server from that machine's free memory as it starts: the share is w
 It hands `serve.sh` the size as `CONTAINER`, `PORT`, `GPU_MEMORY_UTILIZATION` and `MAX_NUM_SEQS`, and refuses a `serve.sh` that does not take all four from its environment.
 When the reading holds a session of the new model beside what runs, it starts beside it, under its own container (`local-vllm-<name>`) on the next port, 8000 then 8001.
 Otherwise it swaps: it holds new starts there, waits up to 30 minutes for the running model's requests to finish, stops that model by the container name it started it under, and sizes again.
+It waits the same way for a running server whose `/metrics` answers nothing, and when Docker does not answer either, it leaves that server as it is.
 It refuses with the memory reading when not even one session fits, stops a server whose load takes the machine under 15 GiB free, and leaves alone any container it did not start.
 When a stop fails and Docker does not say that the container is gone, or Docker does not say before a start whether the container is there, the command says so and the server's row stays.
 It sets each container it starts to come back after a reboot (`docker update --restart unless-stopped`); if that fails, the start's line says so and the server keeps running.

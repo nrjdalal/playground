@@ -330,7 +330,7 @@ export async function useModel(name: string, deps: ModelDeps): Promise<Result> {
             const busy = busyOf((await run(commands.metrics(server.port))).out)
             if (busy === 0) break
             let doing = `has ${busy} requests running or waiting`
-            let left = "keeps serving"
+            let outcome = "keeps serving"
             // a /metrics that does not read is waited on until docker says that the container is gone or does not run, since it can be a server too busy to answer
             if (busy === null) {
               const look = await run(commands.inspect(server.container))
@@ -338,12 +338,12 @@ export async function useModel(name: string, deps: ModelDeps): Promise<Result> {
               doing = "does not answer /metrics while it runs"
               if (look.code !== 0) {
                 doing = "answers neither /metrics nor docker inspect"
-                left = "is left as it is"
+                outcome = "is left as it is"
               }
             }
             if (now().getTime() >= drainBy)
               return refuse(
-                `${model} still ${doing} after ${config.drainMinutes} minutes, so it ${left}`,
+                `${model} still ${doing} after ${config.drainMinutes} minutes, so it ${outcome}`,
               )
             say(`${model} ${doing}; ${name} waits for it`)
             await sleep(POLL_MS)
