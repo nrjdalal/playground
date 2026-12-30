@@ -693,6 +693,12 @@ describe("a card's verbs", () => {
     expect(named(opened(dismissed, "done"), "Dismiss")).toBe("")
   })
 
+  test("the Archive shelf holds what the API lists as archived, beside the old set-aside rows, its pinned cards first", () => {
+    expect(source).toContain(
+      "const archived = orderInboxItems(\n    [...(data?.archived ?? []), ...setAside].sort((a, b) => b.ref - a.ref),\n  )",
+    )
+  })
+
   test("every card offers Pin, and a pinned one Unpin, in its band, with no second pin mark at its title's end (PG-3362, PG-2737)", () => {
     const tag = `#i${decision.ref}`
     const html = opened(decision, "inbox")
@@ -886,6 +892,7 @@ describe("a picked time never opens a row nothing closes", () => {
     expect(picker).toContain("onClick={closePicking}")
     expect(picker).toContain("Cancel")
   })
+
   test("Schedule reads the owner's zone through useOwnerZone, with no query of the Inbox's own", () => {
     expect(schedule).toContain("const zone = useOwnerZone()")
     expect(source).not.toContain('clock.ownerZone"')
@@ -1196,6 +1203,36 @@ describe("the comment box and Reply on every card", () => {
 describe("the Inbox as tabs: Inbox, In progress and Planned, then More for Later, Archive, Done and Preview (PG-2736)", () => {
   const source = readFileSync(join(web, "src/components/dashboard/inbox.tsx"), "utf8")
 
+  test("the tabs run Inbox, In progress, Planned, then More's Later, Archive and Done, and the ones put away with Later come from the API's own list, never items", () => {
+    expect(source).toContain('const TABS = ["inbox", "progress", "planned"] as const')
+    expect(source).toContain('const MORE = ["snoozed", "archived", "done"] as const')
+    const shelves = source.slice(source.indexOf("const shelves = ["))
+    const order = ['["progress"', '["planned"', '["snoozed"', '["archived"', '["done"'].map((row) =>
+      shelves.indexOf(row),
+    )
+    expect(order.every((at) => at > 0)).toBe(true)
+    expect([...order].sort((a, b) => a - b)).toEqual(order)
+    expect(source).toContain("const snoozed = orderInboxItems(data?.snoozed ?? [])")
+    expect(source).toContain("const summary = inboxSummary(shown)")
+  })
+
+  test("the three tabs pick themselves, More's shelves come from its menu alone, and More takes the picked shelf's value so it lights while that shows", () => {
+    expect(source).toContain(
+      "if ((TABS as readonly string[]).includes(value)) setTab(value as Tab)",
+    )
+    expect(source).toContain('value={more ? tab : "more"}')
+    expect(source).toContain("onClick={() => onPick(place)}")
+    expect(source).toContain('onClick={() => onPick("preview")}')
+  })
+
+  test("each tab and each of More's shelves reads its count from one table, so the menu's counts match each shelf's", () => {
+    const row = source.slice(source.indexOf("function TabRow"), source.indexOf("const SHELF_ICONS"))
+    expect(row.match(/<TabCount count=\{counts\[place\]\} \/>/g)).toHaveLength(2)
+    expect(source).toContain(
+      "...Object.fromEntries(shelves.map(([place, shelf]) => [place, shelf.length])),",
+    )
+  })
+
   test("a card set aside before Archive kept items open is the same card on Archive, opened to Move back and Dismiss, and Archive empties in one click", () => {
     const archived = {
       ...decision,
@@ -1264,10 +1301,12 @@ describe("the Inbox as tabs: Inbox, In progress and Planned, then More for Later
       source.indexOf("const listActions ="),
       source.indexOf("const shelfActions ="),
     )
+    expect(actions).toContain('aria-label="Mark all as read"')
     expect(actions).toContain("void bulk(() => markRead(toRead))")
     expect(actions).not.toContain("dismissItems")
     expect(actions).not.toContain("answerItem")
     expect(source).toContain("const toRead = unreadIds(rows)")
+    expect(source).toContain('const actions = tab === "inbox" ? listActions')
   })
 
   test("the Inbox tab's tick is a single ✓ while anything is unread, and a muted ✓✓ All read once all is, the shelves' ✓ too", () => {
@@ -2041,6 +2080,7 @@ describe("the Inbox when a read fails", () => {
       answer(client)
       expect(render(false, decision, false, { defaultOpen: true }, client)).not.toContain(IN)
     })
+
     test("is marked by every write that moves the card, as soon as the API takes it", async () => {
       const source = await Bun.file(join(web, "src/components/dashboard/inbox.tsx")).text()
       const send = source.slice(source.indexOf("const send = async")).split("\n  }\n")[0]

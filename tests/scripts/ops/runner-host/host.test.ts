@@ -1815,8 +1815,14 @@ describe("ci.sh against the box", () => {
     const calls = () =>
       existsSync(join(root, "ssh")) ? readFileSync(join(root, "ssh"), "utf8") : ""
     // the first poll itself, not a fixed wait a loaded machine runs past before the unit has started
-    while (run.exitCode === null && !calls().includes("systemctl --user is-active"))
+    const end = Date.now() + 15_000
+    while (run.exitCode === null && !calls().includes("systemctl --user is-active")) {
+      if (Date.now() > end) {
+        stop(run)
+        throw new Error(`ci.sh made no poll in 15 s; its calls: ${calls()}`)
+      }
       await Bun.sleep(25)
+    }
     const argv = () =>
       existsSync(join(root, "argv")) ? readFileSync(join(root, "argv"), "utf8") : ""
     // the folder each ssh started in, one a line

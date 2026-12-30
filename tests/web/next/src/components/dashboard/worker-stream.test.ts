@@ -319,6 +319,20 @@ describe("ReasoningStep", () => {
   })
 })
 
+// Copy on another session's message gives the words its row shows, so copying never hands back the sender's name line the row hides.
+test("another session's Copy takes the words its row shows, not the raw text", async () => {
+  const source = await Bun.file(join(web, "src/components/dashboard/worker-stream.tsx")).text()
+  const peer = source.slice(source.indexOf("const peer ="), source.indexOf("const ROOM_UNDER"))
+  expect(peer).toContain("const shown = peer && sender ? withoutSenderName(text, sender) : text")
+  expect(peer).toContain("<PeerStep chips={chips} from={from} text={shown} />")
+  expect(peer).not.toContain("copy={text}")
+  const row = source.slice(
+    source.indexOf("export function PeerStep"),
+    source.indexOf("const Step = memo"),
+  )
+  expect(row).toContain("<CopyMessage text={text} />")
+})
+
 // Another session's message reads as something the session received, folded as a tool row, so the chat reads as the owner and the session they talk to.
 describe("another session's message", () => {
   const T0 = "2026-10-06T00:00:00.000Z"
