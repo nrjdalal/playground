@@ -292,7 +292,7 @@ export async function useModel(name: string, deps: ModelDeps): Promise<Result> {
     mine &&
     inspected.code === 0 &&
     (runs(inspected.out, now()) ||
-      (sendable(mine) && (await run(commands.health(mine.port))).out.trim() === "200"))
+      (sendable(mine) && (await run(commands.health(mine.port))).out.startsWith("200")))
   )
     return { code: 0, line: `${name} already serves on ${machine} at 127.0.0.1:${mine.port}` }
   if (mine) {

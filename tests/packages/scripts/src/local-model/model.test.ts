@@ -167,7 +167,7 @@ const stub = (box: Box, data: string, overrides: Partial<ModelDeps> = {}) => {
         steps.push(`health ${found[1]}`)
         const status = next(box.health, "200")
         // curl exits 7 when nothing listens on the port
-        return { code: status === "000" ? 7 : 0, out: status }
+        return { code: status === "000" ? 7 : 0, out: `${status}${box.warning ?? ""}` }
       }
       throw new Error(`unexpected command: ${command}`)
     },
@@ -740,15 +740,30 @@ describe("playground model use (PG-2543)", () => {
     ])
   })
 
-  test("PG-3784 a kept model that crashed and answers again is left to serve", async () => {
-    const data = scratch()
-    await writeMachineState(data, PEER.name, { servers: { "k-model": kServer } })
-    const container = "local-vllm-k-model"
-    const peer = box({ containers: new Set([container]), crashed: new Map([[container, 1]]) })
-    const { deps, steps } = stub(peer, data)
-    expect(await keepUp(deps)).toBeNull()
-    expect(steps).toEqual(["metrics 8000", "serves k-model", `inspect ${container}`, "health 8000"])
-  })
+  test.each([
+    ["", undefined],
+    [", and a warning follows each answer", WARNING],
+  ])(
+    "PG-3784 a kept model that crashed and answers again is left to serve%s",
+    async (_, warning) => {
+      const data = scratch()
+      await writeMachineState(data, PEER.name, { servers: { "k-model": kServer } })
+      const container = "local-vllm-k-model"
+      const peer = box({
+        containers: new Set([container]),
+        crashed: new Map([[container, 1]]),
+        warning,
+      })
+      const { deps, steps } = stub(peer, data)
+      expect(await keepUp(deps)).toBeNull()
+      expect(steps).toEqual([
+        "metrics 8000",
+        "serves k-model",
+        `inspect ${container}`,
+        "health 8000",
+      ])
+    },
+  )
 
   test("PG-3784 a kept model that crashed once and has served since is left alone while it is too busy to answer", async () => {
     const data = scratch()
