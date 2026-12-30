@@ -1041,7 +1041,7 @@ export async function takeCarried(
   return [...bad, ...lines]
 }
 
-// The moves an earlier end carried, each whose path is still there made now, or carried again for the same lead, whom its line goes to, since that line alone holds a leftover's restore command; a leftover still in use has none, nor one whose session is no longer ended, which is dropped for that session's own next end.
+// The moves an earlier end carried, each whose path is still there made now, or carried again for the same lead, whom its line goes to, since that line alone holds a leftover's restore command; a leftover still in use has none, nor a move whose session is no longer ended, which is dropped for that session's own next end.
 export async function drainCarried(
   items: Carried[],
   deps: CleanupDeps,
@@ -1053,12 +1053,7 @@ export async function drainCarried(
     const its = item.lead ? carryFor(item.lead, deps) : deps
     let line: string | null
     try {
-      line = item.worktree
-        ? await cleanWorktree(item.path, item.reason, its, {
-            ...(item.pr ? { pr: item.pr } : {}),
-            who: item.who,
-          })
-        : await cleanLeftover(item, its, now, true)
+      line = await (item.worktree ? cleanCarried : cleanLeftover)(item, its, now, true)
     } catch (err) {
       line = `kept ${item.path}: ${err instanceof Error ? err.message : String(err)}`
     }
@@ -1111,6 +1106,36 @@ export const cleanupLive =
 // How long a held folder is tried again at each beat.
 const HELD_MS = 24 * 60 * 60 * 1000
 
+const UNREAD = "the live sessions could not be read"
+
+// Carries a held move on with no line, or, a day from its first time, gives the line that ends its tries.
+async function carryOn(
+  item: Carried,
+  held: string,
+  deps: CleanupDeps,
+  now: number,
+): Promise<string | null> {
+  const { since = now } = item
+  if (now - since >= HELD_MS)
+    return `kept ${item.path}: ${held}; carried for a day, so nothing tries it again`
+  await deps.carry?.({ ...item, since })
+  return null
+}
+
+// A carried worktree, cleaned as cleanWorktree does while its session's row still reads ended and no live session has its name, looked at first and again right before the move; else dropped, or carried on while the live sessions cannot be read, as a carried leftover is.
+async function cleanCarried(item: Carried, deps: CleanupDeps, now: number): Promise<string | null> {
+  const { path, pr, reason, who } = item
+  const look = async () => (deps.ended ? await deps.ended(who) : true)
+  const ended = await look()
+  if (ended === false) return null
+  if (ended === null) return carryOn(item, UNREAD, deps, now)
+  const rm: CleanupDeps["rm"] = async (...args) =>
+    (await look())
+      ? deps.rm(...args)
+      : { ok: false, out: `${who} did not read ended right before the move` }
+  return cleanWorktree(path, reason, { ...deps, rm }, { ...(pr ? { pr } : {}), who })
+}
+
 // One leftover of an ended session, moved to the trash charged to it with the command that brings it back, or kept with why: carried to the next beat by the cap, or safe-delete's refusal (a folder over the tripwire among them); null, with no line, for a scratch or scratchpad folder a process uses, carried for a day from the first time, and for a carried one (again) whose session, read last before the move, no longer reads ended or is live, or, carried on the same way, while the live sessions cannot be read.
 async function cleanLeftover(
   item: Carried,
@@ -1125,14 +1150,8 @@ async function cleanLeftover(
   if (ended === false) return null
   if (used && !SCRATCH_DIRS.some((dir) => dir === basename(dirname(path))))
     return `kept ${path}: ${used}`
-  const held = used ?? (ended ? null : "the live sessions could not be read")
-  if (held) {
-    const { since = now } = item
-    if (now - since >= HELD_MS)
-      return `kept ${path}: ${held}; carried for a day, so nothing tries it again`
-    await deps.carry?.({ ...item, since })
-    return null
-  }
+  const held = used ?? (ended ? null : UNREAD)
+  if (held) return carryOn(item, held, deps, now)
   if (!(await roomFor(item, deps))) return carriedLine(item)
   const moved = await deps.rmOwn(path, reason, who)
   if (!moved.ok) return `kept ${path}: ${moved.out}`

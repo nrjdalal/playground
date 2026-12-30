@@ -2784,6 +2784,62 @@ describe("cleanWorktree: each worktree a closed session used, removed with its c
     expect(charged).toEqual([])
   })
 
+  // PG-4744: a clone past the cap, in a checkout whose session may have come back since
+  const worktree = (ended: CleanupDeps["ended"]) => {
+    const { clone, main, target } = cloned()
+    const { deps } = fakes(main, [], undefined, { ended })
+    const { carried, charged } = capped(deps)
+    const item: Carried = {
+      lead: "builder",
+      path: clone,
+      pr: target.pr,
+      reason: "k3m9px-reviewer ended",
+      who: "k3m9px-reviewer",
+      worktree: true,
+    }
+    return { carried, charged, clone, deps, item }
+  }
+
+  test("a carried worktree goes while its session reads ended, and is dropped once it does not (PG-4744)", async () => {
+    const asked: string[] = []
+    const gone = worktree(async (who) => !!asked.push(who))
+    expect(await drainCarried([gone.item], gone.deps)).toEqual([
+      { text: `Cleanup an earlier end carried: removed ${gone.clone}`, to: "builder" },
+    ])
+    expect(asked).toEqual(["k3m9px-reviewer", "k3m9px-reviewer"])
+    const back = worktree(async () => false)
+    const stopped: string[] = []
+    back.deps.devStop = async (dir) => (stopped.push(dir), { ok: true, out: "" })
+    expect(await drainCarried([back.item], back.deps)).toEqual([])
+    expect([back.carried, back.charged, stopped]).toEqual([[], [], []])
+    expect(existsSync(back.clone)).toBe(true)
+  })
+
+  test("a carried worktree whose session comes back during its cleanup is kept with one line (PG-4744)", async () => {
+    let looks = 0
+    const { charged, clone, deps, item } = worktree(async () => ++looks === 1)
+    expect(await drainCarried([item], deps)).toEqual([
+      {
+        text: `Cleanup an earlier end carried: kept ${clone}: k3m9px-reviewer did not read ended right before the move`,
+        to: "builder",
+      },
+    ])
+    expect([charged, existsSync(clone)]).toEqual([[], true])
+  })
+
+  test("a carried worktree waits a day while the live sessions cannot be read (PG-4744)", async () => {
+    const { carried, charged, clone, deps, item } = worktree(async () => null)
+    expect(await drainCarried([item], deps, undefined, 1000)).toEqual([])
+    expect(carried).toEqual([{ ...item, since: 1000 }])
+    expect(await drainCarried([carried[0]!], deps, undefined, 1000 + DAY)).toEqual([
+      {
+        text: `Cleanup an earlier end carried: kept ${clone}: the live sessions could not be read; carried for a day, so nothing tries it again`,
+        to: "builder",
+      },
+    ])
+    expect([carried.length, charged, existsSync(clone)]).toEqual([1, [], true])
+  })
+
   test("a carried move that throws gives its lead one line, and the next one still goes (PG-4728)", async () => {
     const { deps, item, pad } = used({ heldBy: () => null })
     const other = `${pad}-2`

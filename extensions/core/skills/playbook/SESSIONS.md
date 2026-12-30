@@ -404,8 +404,8 @@ A finished worker, reviewer or tester ends automatically (`scripts/ops/optimizer
   A move past the cap is carried to the next auto-end beat, which makes it before it ends anyone; a folder over the tripwire (5,000 files or 2 GB) stays whole, named in the lead's line, for the nightly clean (`scratch/<name>/`) or its lead's cleanup (`scratchpad/<name>/`, below).
   A `scratch/<name>/` or `scratchpad/<name>/` that a process still uses, such as a checker whose brief sits in it, is carried too, with no line to the lead: each beat tries it again, and the line of the beat that moves it gives the restore command.
   Still in use a day after the first try, it stays for the nightly clean, and one line to the lead names the process.
-  A beat drops a carried leftover whose session's row no longer reads `ended` or `done`, or whose name a live session has, since that session's own next end takes it.
-  While the live sessions cannot be read, a beat moves no carried leftover and tries each again, within the same day.
+  A beat drops a carried leftover or worktree whose session's row no longer reads `ended` or `done`, or whose name a live session has, since that session's own next end takes it.
+  While the live sessions cannot be read, a beat makes no carried move and tries each again, within the same day.
   A temp folder skips the file count, since hook test data fills one past 5,000 files, and moves whole up to 2 GB; one past 2 GB stays in place with a plain refusal and no alert.
   Any other leftover that a live process still runs in, by its working folder or a file it holds open (an orphan that outlived the session), stays, and the lead's line names its pid.
   Its `~/.playground/scratch/<name>/` and `scratchpad/<name>/`, each path resolved past symlinks, its own loose file in `scratch/` (below), its own settings files (Spawn's list, above)
