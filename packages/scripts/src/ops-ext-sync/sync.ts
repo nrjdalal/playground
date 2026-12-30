@@ -55,15 +55,18 @@ export const secretsIn = (dir: string): string[] =>
       }
     })
 
-// What a push of sha sends that looks like a secret, by place, kind and commit, never the text: each commit, file list and file origin/main does not hold, read one by one. A read that fails is thrown, so a push sends only what was read.
-const secretsSent = (dir: string, sha: string): string[] => {
+type Tell = (line: string) => void
+const MAIN = "refs/remotes/origin/main"
+
+// What sha holds and base does not that looks like a secret, by place, kind and commit, never the text: each commit, file list and file, read one by one. A read that fails is thrown.
+const secretsSince = (dir: string, sha: string, base: string): string[] => {
   const read = (...args: string[]) => {
     const { code, err, out } = extGit(dir, ["--no-replace-objects", ...args])
     if (code !== 0) throw new Error(`its history could not be checked: ${err.replace(/\s+/g, " ")}`)
     return out
   }
-  const main = "refs/remotes/origin/main"
-  const range = extGit(dir, ["rev-parse", "-q", "--verify", main]).code ? sha : `${main}..${sha}`
+  const range = extGit(dir, ["rev-parse", "-q", "--verify", base]).code ? sha : `${base}..${sha}`
+  const state = base === MAIN ? ", not pushed yet" : ""
   // oldest first, and each file list and file after the first commit that holds it
   const order = ["--reverse", "--topo-order", "--in-commit-order"]
   const objects = read("rev-list", "--objects", ...order, range)
@@ -83,18 +86,23 @@ const secretsSent = (dir: string, sha: string): string[] => {
     else {
       const place = type === "tree" ? `a file name in ${path || "its top folder"}` : path
       const what = `${place} holds ${kind}`
-      if (!found.has(what)) found.set(what, `${what}, in commit ${commit}, not pushed yet`)
+      if (!found.has(what)) found.set(what, `${what}, in commit ${commit}${state}`)
     }
   }
   return [...found.values()]
 }
 
-// One scope synced, as its line, or why not, thrown.
-const syncScope = async (data: string, scope: string, slug: string, run: Run): Promise<string> => {
-  const where = await remoteOf(run, slug).catch((error: Error) => {
-    throw new Error(`${scope}: ${error.message}`)
-  })
-  if ("refused" in where) throw new Error(`${scope}: refused: ${where.refused}`)
+// The same, a read that fails as its one line, so a push sends only what was read.
+const heldSince = (dir: string, sha: string, base: string): string[] => {
+  try {
+    return secretsSince(dir, sha, base)
+  } catch (error) {
+    return [(error as Error).message]
+  }
+}
+
+// One scope synced, as its line, or why not, thrown; what it found in the commits it brought in goes to tell.
+const syncScope = async (data: string, scope: string, slug: string, run: Run, tell: Tell) => {
   const dir = scopeDir(data, scope)
   const found = secretsIn(dir)
   if (Bun.which("gitleaks", { PATH: process.env.PATH ?? "" })) {
@@ -103,6 +111,10 @@ const syncScope = async (data: string, scope: string, slug: string, run: Run): P
       found.push("gitleaks found a leak in its history (gitleaks git <folder> --redact names it)")
   }
   if (found.length) throw new Error(`${scope}: refused, nothing pushed: ${found.join("; ")}`)
+  const where = await remoteOf(run, slug).catch((error: Error) => {
+    throw new Error(`${scope}: ${error.message}`)
+  })
+  if ("refused" in where) throw new Error(`${scope}: refused: ${where.refused}`)
   if ("local" in where) {
     // origin is set once a look-up has found the repository, and stays when a fetch prunes its main
     if (extGit(dir, ["remote", "get-url", "origin"]).code === 0)
@@ -118,14 +130,28 @@ const syncScope = async (data: string, scope: string, slug: string, run: Run): P
     if (done.code !== 0) throw new Error(`${scope}: git ${args[0]} failed: ${done.err}`)
     return done.out
   }
+  // as git resolves it for a push; a line never names one, since an address can hold a login
+  const pushedTo = () => extGit(dir, ["remote", "get-url", "--push", "--all", "origin"]).out.trim()
   // every git write here, the fetch and the push included, runs under the one lock, which lifts this scope's folder of a locked root for it
   withLock(
     data,
     () => {
+      if (pushedTo().includes("\n"))
+        throw new Error(
+          `${scope}: refused, nothing pushed: git gave more than one push address for ${slug}`,
+        )
       if (extGit(dir, ["remote", "set-url", "origin", where.url]).code !== 0)
         git("remote", "add", "origin", where.url)
+      if (extGit(dir, ["remote", "get-url", "origin"]).out.trim() !== where.url)
+        throw new Error(
+          `${scope}: refused, nothing pushed: git gave a different fetch address than GitHub's for ${slug}`,
+        )
       git("fetch", "-q", "--prune", "origin")
       if (extGit(dir, ["rev-parse", "-q", "--verify", "origin/main"]).code !== 0) return
+      // these commits are on GitHub already, so a find here stops nothing itself, while the checks before the push still can; when the rebase below fails, the next run names it again
+      const came = heldSince(dir, MAIN, "HEAD")
+      if (came.length)
+        tell(`${scope}: found in what came from ${slug}, on GitHub already: ${came.join("; ")}`)
       // a rebase commits again, so a machine with no git identity (a fresh runner) takes writeFiles' committer, and one with its own keeps it
       const committer = Object.fromEntries(
         [
@@ -147,12 +173,9 @@ const syncScope = async (data: string, scope: string, slug: string, run: Run): P
     data,
     () => {
       const sha = git("rev-parse", "HEAD")
-      let held: string[]
-      try {
-        held = secretsSent(dir, sha)
-      } catch (error) {
-        held = [(error as Error).message]
-      }
+      const held = heldSince(dir, sha, MAIN)
+      if (pushedTo() !== where.url)
+        held.push(`git gave a different push address than GitHub's for ${slug}`)
       if (held.length) throw new Error(`${scope}: refused, nothing pushed: ${held.join("; ")}`)
       git("push", "-q", "--no-follow-tags", "origin", `${sha}:refs/heads/main`)
       return sha
@@ -162,25 +185,27 @@ const syncScope = async (data: string, scope: string, slug: string, run: Run): P
   return `${scope} synced with ${slug} at ${git("rev-parse", "--short", sent)}`
 }
 
-// What a sync throws when a scope was refused or failed: each line of the run in its message, and lines, those of the scopes that did sync.
+// What a sync throws when a scope was refused or failed: each line of the run in its message, the problems first, and lines, those of the scopes that did sync.
 export class SyncError extends Error {
   constructor(
     readonly lines: string[],
     problems: string[],
   ) {
-    super(`ext sync: ${[...lines, ...problems].join("; ")}`)
+    super(`ext sync: ${[...problems, ...lines].join("; ")}`)
   }
 }
 
-// Every scope's clone synced, or the one named; the lines it reports, and it throws naming each scope that was refused or failed, after syncing the rest, so the beat sends it to ops.
+// Every scope's clone synced, or the one named; the lines it reports, and it throws naming each scope that was refused or failed, after syncing the rest, so the beat sends it to ops. What a scope's incoming commits hold goes to tell, or is one of the lines.
 export async function syncExtensions({
   data,
   only,
   run,
+  tell,
 }: {
   data: string
   only?: string
   run: Run
+  tell?: Tell
 }): Promise<string[]> {
   const scopes = scopesIn(data).filter((scope) => !only || scope === only)
   if (!scopes.length) return [only ? `no ${only} scope to sync` : "no scope to sync yet"]
@@ -189,7 +214,8 @@ export async function syncExtensions({
   const problems: string[] = []
   for (const scope of scopes)
     try {
-      lines.push(await syncScope(data, scope, extRepoOf(data, login, scope), run))
+      const to: Tell = tell ?? ((line) => void lines.push(line))
+      lines.push(await syncScope(data, scope, extRepoOf(data, login, scope), run, to))
     } catch (error) {
       problems.push((error as Error).message)
     }

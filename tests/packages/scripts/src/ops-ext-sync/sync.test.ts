@@ -1,5 +1,13 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs"
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -212,7 +220,7 @@ test("gitleaks finding a leak in a scope's history stops its push", async () => 
   await expect(syncExtensions({ data, only: "acme", run })).rejects.toThrow("gitleaks found a leak")
 })
 
-describe("the check of the commits a push sends", () => {
+describe("the check of a scope's commits", () => {
   // a made-up value of the CLI's own token shape, put together here so no file holds it whole
   const MADE_UP = ["pgcli", "0".repeat(64)].join("_")
   const KIND = "a Playground CLI token"
@@ -460,6 +468,164 @@ describe("the check of the commits a push sends", () => {
     expect(mainOf(bares[`${ME}/playground-acme`]!)).toBe(head(clone))
     expect(calls.some((call) => call.startsWith("gitleaks"))).toBe(false)
   })
+
+  // acme synced once, and another clone of its repository whose commits push() puts on main there
+  const elsewhere = async () => {
+    const { bares, data, run } = fixture()
+    await syncExtensions({ data, only: "acme", run })
+    const bare = bares[`${ME}/playground-acme`]!
+    const other = join(scratch, `elsewhere-${n++}`)
+    expect(extGit(scratch, ["clone", "-q", bare, other]).code).toBe(0)
+    const push = () => expect(extGit(other, ["push", "-q", "origin", "HEAD:main"]).code).toBe(0)
+    const told: string[] = []
+    const sync = () =>
+      syncExtensions({ data, only: "acme", run, tell: (line) => void told.push(line) })
+    return { bare, clone: scopeDir(data, "acme"), data, other, push, run, sync, told }
+  }
+  const CAME = `acme: found in what came from ${ME}/playground-acme, on GitHub already: `
+
+  test("a commit's message, a file's name and a file that came in are named once with their commit", async () => {
+    const { bare, clone, data, other, push, sync, told } = await elsewhere()
+    const said = await commit(other, {}, `note ${MADE_UP}`)
+    const named = await commit(other, { [`docs/${MADE_UP}.md`]: "a note\n" })
+    const held = await commit(other, { "docs/key.md": `${MADE_UP}\n` })
+    await commit(other, { [`docs/${MADE_UP}.md`]: null, "docs/key.md": null })
+    push()
+    note(data, "acme", "a second acme note\n")
+    expect(await sync()).toEqual([
+      `acme synced with ${ME}/playground-acme at ${head(clone).slice(0, 7)}`,
+    ])
+    expect(told).toEqual([
+      `${CAME}the message of commit ${said} holds ${KIND}; a file name in docs holds ${KIND}, in commit ${named}; docs/key.md holds ${KIND}, in commit ${held}`,
+    ])
+    expect(mainOf(bare)).toBe(head(clone))
+    await sync()
+    expect(told).toHaveLength(1)
+  })
+
+  test("a file that came in with a find is named, and the next run's disk check stops the push", async () => {
+    const { bare, clone, data, other, push, sync, told } = await elsewhere()
+    const at = await commit(other, { "docs/key.md": `${MADE_UP}\n` })
+    push()
+    await sync()
+    expect(told).toEqual([`${CAME}docs/key.md holds ${KIND}, in commit ${at}`])
+    expect(mainOf(bare)).toBe(head(clone))
+    note(data, "acme", "a second acme note\n")
+    await expect(sync()).rejects.toThrow(`acme: refused, nothing pushed: docs/key.md holds ${KIND}`)
+    expect(told).toHaveLength(1)
+    expect(mainOf(bare)).not.toBe(head(clone))
+  })
+
+  test("a file that came in and git cannot read is one line, and the sync goes on", async () => {
+    const { bare, clone, other, push, sync, told } = await elsewhere()
+    await commit(other, { "docs/gone.md": "a note\n" })
+    const lost = extGit(other, ["rev-parse", "HEAD:docs/gone.md"]).out
+    await commit(other, { "docs/gone.md": null })
+    push()
+    expect(extGit(clone, ["fetch", "-q", "origin"]).code).toBe(0)
+    rmSync(join(clone, ".git/objects", lost.slice(0, 2), lost.slice(2)))
+    expect(await sync()).toHaveLength(1)
+    expect(told).toEqual([expect.stringContaining(`${CAME}its history could not be checked: `)])
+    expect(told[0]).toContain(lost)
+    expect(head(clone)).toBe(mainOf(bare))
+  })
+
+  test("what came in is named again while the rebase onto it fails", async () => {
+    const { data, other, push, sync, told } = await elsewhere()
+    const at = await commit(other, { "docs/notes.md": "theirs\n" }, `note ${MADE_UP}`)
+    push()
+    note(data, "acme", "ours\n")
+    const line = `${CAME}the message of commit ${at} holds ${KIND}`
+    for (const lines of [[line], [line, line]]) {
+      await expect(sync()).rejects.toThrow("acme: its commits do not rebase onto")
+      expect(told).toEqual(lines)
+    }
+  })
+
+  test("a commit another machine brought in first is a line of its sync there, and is named here at the next run", async () => {
+    const { data, other, push, run, sync, told } = await elsewhere()
+    const peer = join(scratch, `peer-${n++}`)
+    cpSync(data, peer, { recursive: true })
+    const at = await commit(other, {}, `note ${MADE_UP}`)
+    push()
+    const line = `${CAME}the message of commit ${at} holds ${KIND}`
+    expect(await syncExtensions({ data: peer, only: "acme", run })).toEqual([
+      line,
+      `acme synced with ${ME}/playground-acme at ${at}`,
+    ])
+    await sync()
+    expect(told).toEqual([line])
+  })
+})
+
+describe("the address of the push", () => {
+  const MORE = "git gave more than one push address for"
+  const OTHER = "git gave a different push address than GitHub's for"
+  const FETCH = "git gave a different fetch address than GitHub's for"
+  const cases: [string, string, (here: string, there: string) => string[][]][] = [
+    ["a push address of its own", OTHER, (_, there) => [["remote.origin.pushurl", there]]],
+    [
+      "two push addresses",
+      MORE,
+      (here, there) => [
+        ["remote.origin.pushurl", here],
+        ["remote.origin.pushurl", there],
+      ],
+    ],
+    ["a second address", MORE, (_, there) => [["remote.origin.url", there]]],
+    ["a rewrite of the push address", OTHER, (h, t) => [[`url.${t}.pushInsteadOf`, h]]],
+    ["a rewrite of every address", FETCH, (h, t) => [[`url.${t}.insteadOf`, h]]],
+  ]
+  for (const [what, why, settings] of cases)
+    test(`${what} stops the push, on a line that names no address`, async () => {
+      const { bares, data, run } = fixture()
+      await syncExtensions({ data, only: "acme", run })
+      const here = bares[`${ME}/playground-acme`]!
+      const there = bares["acme/shared"]!
+      const clone = scopeDir(data, "acme")
+      const before = extGit(here, ["rev-parse", "main"]).out
+      for (const [key, value] of settings(here, there))
+        expect(extGit(clone, ["config", "--add", key!, value!]).code).toBe(0)
+      note(data, "acme", "a second acme note\n")
+      const message = await syncExtensions({ data, only: "acme", run }).then(
+        (lines) => lines.join("; "),
+        (error: Error) => error.message,
+      )
+      expect(message).toBe(`ext sync: acme: refused, nothing pushed: ${why} ${ME}/playground-acme`)
+      expect(extGit(here, ["rev-parse", "main"]).out).toBe(before)
+      expect(extGit(there, ["rev-parse", "-q", "--verify", "main"]).code).not.toBe(0)
+    })
+
+  test("a fetch address of its own stops the sync before the fetch", async () => {
+    const { bares, data, run } = fixture()
+    await syncExtensions({ data, only: "acme", run })
+    const here = bares[`${ME}/playground-acme`]!
+    const there = bares["acme/shared"]!
+    const clone = scopeDir(data, "acme")
+    const before = extGit(here, ["rev-parse", "main"]).out
+    const other = mkdtempSync(join(scratch, "other-"))
+    extGit(other, ["clone", "-q", here, "."])
+    const who = ["-c", "user.name=x", "-c", "user.email=x@example.test"]
+    extGit(other, [...who, "commit", "-q", "--allow-empty", "-m", "held there alone"])
+    expect(extGit(other, ["push", "-q", there, "HEAD:main"]).code).toBe(0)
+    extGit(clone, ["config", `url.${there}.insteadOf`, here])
+    extGit(clone, ["config", `url.${here}.pushInsteadOf`, here])
+    expect(extGit(clone, ["remote", "get-url", "--push", "origin"]).out.trim()).toBe(here)
+    await expect(syncExtensions({ data, only: "acme", run })).rejects.toThrow(
+      new Error(`ext sync: acme: refused, nothing pushed: ${FETCH} ${ME}/playground-acme`),
+    )
+    expect(extGit(clone, ["rev-parse", "origin/main"]).out).toBe(before)
+    expect(extGit(here, ["rev-parse", "main"]).out).toBe(before)
+  })
+})
+
+test("a secret-shaped file on disk is named while the look-up fails", async () => {
+  const { data } = fixture()
+  note(data, "acme", `token ghp_${"a".repeat(36)}\n`)
+  const run: Run = async () => ({ code: 1, out: "error connecting to api.github.com\n" })
+  await expect(syncExtensions({ data, only: "acme", run })).rejects.toThrow(
+    "acme: refused, nothing pushed: docs/notes.md holds a GitHub token",
+  )
 })
 
 test("a scope with no commit yet is skipped, and the others still sync", async () => {
@@ -483,7 +649,8 @@ test("a repository gh no longer finds is a problem for a scope that had one, its
   const { bares, data, run } = fixture()
   await syncExtensions({ data, run })
   delete bares[`${ME}/playground-acme`]
-  const lost = `ext sync: ${ME} synced with ${ME}/playground-${ME} at ${head(scopeDir(data, ME)).slice(0, 7)}; acme: gh finds no ${ME}/playground-acme, and this extension had a repository before: its login may have lost access`
+  // the problem comes first, since an alert is cut at its end
+  const lost = `ext sync: acme: gh finds no ${ME}/playground-acme, and this extension had a repository before: its login may have lost access; ${ME} synced with ${ME}/playground-${ME} at ${head(scopeDir(data, ME)).slice(0, 7)}`
   await expect(syncExtensions({ data, run })).rejects.toThrow(lost)
   extGit(scopeDir(data, "acme"), ["update-ref", "-d", "refs/remotes/origin/main"])
   await expect(syncExtensions({ data, run })).rejects.toThrow(lost)
