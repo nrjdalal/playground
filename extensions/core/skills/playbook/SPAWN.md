@@ -56,7 +56,7 @@ A **just-closed resume** below is a resume within 15 minutes of `spawn.sh close`
    less a quarter (`gates.smallReserve`) kept for small items unless the start is small, so a big plan never blocks the small ones, while a small worker keeps an eighth (`gates.reviewReserve`) in its place for the reviewers and testers, which start small,
    so a held review starts ahead of a new worker.
    At or over that line a start passes only when all three hold: the CPU reads 40% idle or more now, 40% idle or more over the last 5 minutes (`cpu_idle` and `cpu_idle5`, below), and load5 is under the core count, since the load average can read high while the CPU has room.
-   A reading that is missing counts as not idle, so an `--ssh` start, whose target gives no idle share, waits at its line.
+   A reading that is missing counts as not idle, so an `--ssh` probe, whose target gives no idle share, waits at its line.
    A refusal names the load with load1 and load5 each labelled, the starts, the line and which of the three did not hold, and a pass's `readings.load_pass` names its way: `idle share`, `just closed`, `manager`, `priority` or `under the line`.
    A priority start passes it, and so does a just-closed resume, its row's `readings.just_closed` naming the close, since that session already counts in the load it comes back into.
    A manager's start or resume (role dispatcher or lead, an orchestrator's included, by every path: `spawn.sh restore`, `playground <manager>`, the Dashboard's start, switch and restart) passes it while the CPU reads 40% idle or more (`top -l 2 -n 0`'s second sample, on Linux two `/proc/stat` reads a second apart, run-slot's default bar for slots 2 to 6),

@@ -71,11 +71,11 @@ const unlinkedRefs = (text: string): string[] => {
   return [...refs]
 }
 
-// the rows a gate matches word for word: a preview card's and an extension merge's (preview.ts, ext-merge/owner.ts), and the ship waiver's (ship-lines.ts)
+// the rows a gate reads, which draw no hint without a mark: a preview card's (merged-by.ts), whose gate takes one all the same, and the two matched word for word, an extension merge's (ext-merge/owner.ts) and the ship waiver's (ship-lines.ts)
 const GATE_ROW =
   /^(?:Merge (?:[\w.-]+\/[\w.-]+)?#\d+(?:, #\d+)* as shown|Ship everything now, skip the new-user check this once)$/
 
-// Pure: whether an ask offers options and names no pick among them; an owner's-act card, whose every label starts "I ", and a card a gate reads have none to name.
+// Pure: whether an ask offers options and names no pick among them; an owner's-act card, whose every label starts "I ", and a card with a GATE_ROW need name none.
 const lacksPick = ({ deny, options, questions }: Record<string, unknown>): boolean => {
   if (Array.isArray(questions))
     return questions.some((each) => isRecord(each) && each.recommended === undefined)
