@@ -71,11 +71,11 @@ describe("scratchHolder", () => {
       const at = data()
       const folder = join(at, dir, "a1b2c3-worker")
       const by = (command: string, cwd = "/") =>
-        scratchHolder(folder, at, () => [proc(7, command, cwd)])
+        scratchHolder(folder, at, () => [proc(4_194_305, command, cwd)])
       expect(by("bun run dev", folder)).toBe(
-        `${folder} is held by pid 7 (bun run dev) working in ${folder}`,
+        `${folder} is held by pid 4194305 (bun run dev) working in ${folder}`,
       )
-      expect(by("bun run dev", join(folder, "clone"))).toContain("is held by pid 7")
+      expect(by("bun run dev", join(folder, "clone"))).toContain("is held by pid 4194305")
       for (const named of [
         folder,
         `${folder}/clone/serve.ts --port 0`,
@@ -86,7 +86,7 @@ describe("scratchHolder", () => {
         `'${folder}';`,
       ])
         expect(by(`bash -c x > ${named}`)).toMatch(
-          /is held by pid 7 \(bash -c x > .*\) working in \/$/,
+          /is held by pid 4194305 \(bash -c x > .*\) working in \/$/,
         )
     },
   )
@@ -95,25 +95,27 @@ describe("scratchHolder", () => {
     const at = data()
     const folder = join(at, "scratch", "a1b2c3-worker")
     const by = (command: string, cwd: string) =>
-      scratchHolder(join(folder, "clone"), at, () => [proc(7, command, cwd)])
-    expect(by("tail -f clone/in/f.txt", folder)).toContain("is held by pid 7")
+      scratchHolder(join(folder, "clone"), at, () => [proc(4_194_305, command, cwd)])
+    expect(by("tail -f clone/in/f.txt", folder)).toContain("is held by pid 4194305")
     expect(by("tail -f ../a1b2c3-worker/clone", join(at, "scratch"))).toBeNull()
-    expect(by("tail -f ../scratch/a1b2c3-worker/./clone", join(at, "scratch"))).toContain("pid 7")
-    expect(by(`tail -f ${at}/scratch//a1b2c3-worker/clone/f.txt`, "/")).toContain("pid 7")
+    expect(by("tail -f ../scratch/a1b2c3-worker/./clone", join(at, "scratch"))).toContain(
+      "pid 4194305",
+    )
+    expect(by(`tail -f ${at}/scratch//a1b2c3-worker/clone/f.txt`, "/")).toContain("pid 4194305")
     expect(by("tail -f clone/in/f.txt", "/")).toBeNull()
     // lsof's words for a working folder it may not read
-    const unread = "/proc/7/cwd (readlink: Permission denied)"
+    const unread = "/proc/4194305/cwd (readlink: Permission denied)"
     expect(by("tail -f clone/in/f.txt", unread)).toBeNull()
-    expect(by(`tail -f ${folder}/clone/f.txt`, unread)).toContain("pid 7")
+    expect(by(`tail -f ${folder}/clone/f.txt`, unread)).toContain("pid 4194305")
   })
 
   test("a folder whose name only starts the same, the other folder of the pair and a path outside both hold nothing", () => {
     const at = data()
     const folder = join(at, "scratch", "a1b2c3-worker")
     const others = [
-      proc(7, `bun ${folder}-2/serve.ts`, `${folder}-2`),
-      proc(8, `bun ${folder}.log`, "/"),
-      proc(9, `bun ${join(at, "scratchpad", "a1b2c3-worker")}/serve.ts`, "/"),
+      proc(4_194_305, `bun ${folder}-2/serve.ts`, `${folder}-2`),
+      proc(4_194_306, `bun ${folder}.log`, "/"),
+      proc(4_194_307, `bun ${join(at, "scratchpad", "a1b2c3-worker")}/serve.ts`, "/"),
     ]
     expect(scratchHolder(folder, at, () => others)).toBeNull()
     // no other path of the data folder is this check's
@@ -127,29 +129,33 @@ describe("scratchHolder", () => {
       ...proc(pid, command, "/"),
       ppid,
     })
-    const line = [row(process.pid, 20), row(20, 10), row(10, 1)]
+    const line = [row(process.pid, 4_194_320), row(4_194_320, 4_194_310), row(4_194_310, 1)]
     expect(scratchHolder(folder, at, () => line)).toBeNull()
-    const stranger = row(40, 10, `tail -f ${folder}/a`)
-    expect(scratchHolder(folder, at, () => [...line, stranger])).toContain("pid 40")
+    const stranger = row(4_194_340, 4_194_310, `tail -f ${folder}/a`)
+    expect(scratchHolder(folder, at, () => [...line, stranger])).toContain("pid 4194340")
     // a shell's copy of itself, as in a pipe into a loop or under run-slot.sh, keeps its parent's whole line
-    const copy = row(40, 20)
+    const copy = row(4_194_340, 4_194_320)
     expect(scratchHolder(folder, at, () => [...line, copy])).toBeNull()
     for (const counts of [
       { ...copy, cwd: folder },
       // the same line started elsewhere, a copy of the copy, and a parent whose line is another one
       { ...copy, ppid: 1 },
       { ...copy, ppid: undefined },
-      { ...copy, pid: 41, ppid: 40 },
+      { ...copy, pid: 4_194_341, ppid: 4_194_340 },
       { ...copy, command: `tail -f ${folder}/a` },
     ])
       expect(scratchHolder(folder, at, () => [...line, copy, counts])).toContain(
         `pid ${counts.pid}`,
       )
     // a parent the list does not hold, or whose line it lacks
-    expect(scratchHolder(folder, at, () => [line[0]!, copy])).toContain("pid 40")
-    expect(scratchHolder(folder, at, () => [line[0]!, row(20, 10, ""), copy])).toContain("pid 40")
+    expect(scratchHolder(folder, at, () => [line[0]!, copy])).toContain("pid 4194340")
+    expect(
+      scratchHolder(folder, at, () => [line[0]!, row(4_194_320, 4_194_310, ""), copy]),
+    ).toContain("pid 4194340")
     // a loop in the list ends the walk
-    expect(scratchHolder(folder, at, () => [row(process.pid, 20), row(20, process.pid)])).toBeNull()
+    expect(
+      scratchHolder(folder, at, () => [row(process.pid, 4_194_320), row(4_194_320, process.pid)]),
+    ).toBeNull()
   })
 
   test.each(["scratch", "scratchpad"])(
@@ -161,10 +167,10 @@ describe("scratchHolder", () => {
       const folder = join(at, dir, "a1b2c3-worker")
       const led = join(other, dir, "a1b2c3-worker")
       const by = (command: string, cwd = "/") =>
-        scratchHolder(folder, at, () => [proc(7, command, cwd)])
-      expect(by("bun run dev", led)).toContain(`${led} is held by pid 7`)
+        scratchHolder(folder, at, () => [proc(4_194_305, command, cwd)])
+      expect(by("bun run dev", led)).toContain(`${led} is held by pid 4194305`)
       for (const named of [folder, led, `~/.playground/${dir}/a1b2c3-worker/run-1.log`])
-        expect(by(`tail -f ${named}`)).toContain("is held by pid 7")
+        expect(by(`tail -f ${named}`)).toContain("is held by pid 4194305")
       expect(by(`tail -f ${folder}-2/run-1.log`)).toBeNull()
       expect(scratchHolder(folder, at, () => null)).toContain("cannot be listed")
     },
