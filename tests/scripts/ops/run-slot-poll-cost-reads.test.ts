@@ -14,7 +14,7 @@ describe("waiters cost close to nothing while they wait", () => {
     m.hold("run-slot", 3, "big")
     m.hold("run-slot-2", 3, "big")
     const { count, path } = shim(m)
-    // the poll stays 1 s here, so one row watches 25 real seconds of the wake code all the queue rows share, which wakes on seconds too (PEER_DUE and DUE in run-slot.sh)
+    // the poll stays 1 s here, as in the window and drift rows, so each watches 25 real seconds of the wake code in its own state, since that code wakes on seconds too (PEER_DUE and DUE in run-slot.sh); the queue row shares this row's state, so its poll is short
     const waiters = Array.from({ length: 5 }, (_, i) =>
       waiter(m, path, `worker-${i}`, ["touch"], { RUN_SLOT_POLL: "1" }),
     )

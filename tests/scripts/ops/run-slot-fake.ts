@@ -724,7 +724,7 @@ export const waiter = (
     stderr: "pipe",
     ops: m.ops,
   })
-  const w = { err: "", marker, p }
+  const w = { err: "", marker, p, poll: Number(extra.RUN_SLOT_POLL) }
   void (async () => {
     const text = new TextDecoder()
     for await (const chunk of p.stderr) w.err += text.decode(chunk, { stream: true })
@@ -785,7 +785,11 @@ export const starts = async (
   }
   const from = waiters.map((w) => w.err.length)
   const before = readFileSync(count, "utf8").split("\n").length
+  const opened = performance.now()
   await Promise.all([polls(waiters, window), during()])
+  // a rate for each poll reads a waiter that polls too often as cheap, so no waiter fits more polls in the window than its own RUN_SLOT_POLL allows; a loaded machine only makes the window longer
+  const most = waiters.map((w, i) => (sleeps(w.err.slice(from[i])) - 1) * w.poll)
+  expect((performance.now() - opened) / 1000).toBeGreaterThanOrEqual(Math.max(...most))
   const lines = readFileSync(count, "utf8").split("\n")
   const execs = lines.length - before
   const forks = waiters.reduce((n, w, i) => n + subshells(w.err.slice(from[i])), 0)

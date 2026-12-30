@@ -104,7 +104,7 @@ describe("the head's watch under drifting readings", () => {
     chmodSync(join(m.bin, "top"), 0o755)
     const { count, path } = shim(m)
     const waiters = Array.from({ length: 5 }, (_, i) =>
-      waiter(m, path, `worker-${i}`, ["touch"], { RUN_SLOT_POLL: "0.2" }),
+      waiter(m, path, `worker-${i}`, ["touch"], { RUN_SLOT_POLL: "1" }),
     )
     const outside = async () => {
       await polls(waiters, 3)

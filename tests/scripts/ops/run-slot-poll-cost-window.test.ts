@@ -21,7 +21,7 @@ describe("waiters cost close to nothing while a priority window stands", () => {
     m.hold("run-slot-2", 3, "big")
     const { count, path } = shim(m)
     const waiters = Array.from({ length: 5 }, (_, i) =>
-      waiter(m, path, `worker-${i}`, ["touch"], { RUN_SLOT_POLL: "0.2" }),
+      waiter(m, path, `worker-${i}`, ["touch"], { RUN_SLOT_POLL: "1" }),
     )
     const slots = async () => {
       await polls(waiters, 5)
