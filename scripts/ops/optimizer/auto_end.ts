@@ -20,7 +20,12 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path"
 import { recordPath } from "../../../api/hono/src/lib/dev/stop"
 import { kindOf, managerKindOfName } from "../../../packages/config/src/kinds"
 import { dataDir } from "../../../packages/env/src/data-dir"
-import { ownSettings, type Proc, scratchHolder } from "../../../packages/safe-delete/src/index"
+import {
+  ownSettings,
+  type Proc,
+  SCRATCH_DIRS,
+  scratchHolder,
+} from "../../../packages/safe-delete/src/index"
 import { readSides } from "../../../packages/scripts/src/ops-session-resume/sides"
 import {
   freedOf,
@@ -35,6 +40,7 @@ import {
   type CollectInput,
   collect,
   liveInput,
+  liveSessions,
   onNextBranch,
   type Row,
   sessionPrs,
@@ -633,13 +639,13 @@ export async function unsavedLive(
   return null
 }
 
-// What one worktree's cleanup reads and runs, so a test hands it fakes: the live reviewer and tester roster rows on a PR, by their pr and, while prsToo, their prs (null when the roster cannot be read), which cleanupLive alone reads, git in a folder, the main checkout, the live dashboard's branch, whether a worktree's PR has merged or closed, the live session or clone holding a worktree, its dev stack's stop, playground rm's move of a worktree with or without --discard, charged to who (else this process's own session name), the containers docker lists and its remove, whether a name is the live dashboard's database, and, for an ended session's leftovers, the folders and files named for it (leftovers), the live process still using one (heldBy), whether its session's row still reads ended (ended), the move of one of them charged to it (rmOwn), and whether one more move charged to a name fits the per-minute cap (room), and the record of a move held back for the next beat (carry).
+// What one worktree's cleanup reads and runs, so a test hands it fakes: the live reviewer and tester roster rows on a PR, by their pr and, while prsToo, their prs (null when the roster cannot be read), which cleanupLive alone reads, git in a folder, the main checkout, the live dashboard's branch, whether a worktree's PR has merged or closed, the live session or clone holding a worktree, its dev stack's stop, playground rm's move of a worktree with or without --discard, charged to who (else this process's own session name), the containers docker lists and its remove, whether a name is the live dashboard's database, and, for an ended session's leftovers, the folders and files named for it (leftovers), the live process still using one (heldBy), whether its session's row still reads ended and no live session has its name, null when the live ones cannot be read (ended), the move of one of them charged to it (rmOwn), and whether one more move charged to a name fits the per-minute cap (room), and the record of a move held back for the next beat (carry).
 export type CleanupDeps = {
   carry?: (item: Carried) => Promise<void>
   checkers?: (pr: string, prsToo: boolean) => Promise<string[] | null>
   containers: () => Promise<string[] | null>
   devStop: (dir: string) => Promise<{ ok: boolean; out: string }>
-  ended?: (who: string) => Promise<boolean>
+  ended?: (who: string) => Promise<boolean | null>
   finished: (path: string, pr?: string) => Promise<boolean>
   git: (dir: string, args: string[]) => Promise<string | null>
   held: (path: string, pr?: string) => Promise<string | null>
@@ -661,7 +667,7 @@ export type CleanupDeps = {
   room?: (who: string) => boolean
 }
 
-// A move the per-minute cap or a process using the folder held back, which the next auto-end beat makes, its line sent to lead, who read the end's own line (ops for an item with none); since is when a process was first seen using it, in ms.
+// A move the per-minute cap, a process using the folder or an unread list of live sessions held back, which the next auto-end beat makes, its line sent to lead, who read the end's own line (ops for an item with none); since is when it was first held for another reason than the cap, in ms.
 export type Carried = {
   lead?: string
   path: string
@@ -855,6 +861,10 @@ export async function cleanupDeps(): Promise<CleanupDeps | null> {
   const { movesLeft } = await import("../../../packages/safe-delete/src/index")
   const pair = livePair()
   const rm = rmDeps(REPO)
+  const rosterText = () =>
+    Bun.file(join(rm.data, "roster.json"))
+      .text()
+      .catch(() => "")
   // playground rm's own move, in this process and charged to who; a throw's message stands as its line
   const moveOf = async (args: Parameters<typeof removePath>[0], who: string) => {
     try {
@@ -869,14 +879,7 @@ export async function cleanupDeps(): Promise<CleanupDeps | null> {
       await mkdir(dirname(CARRIED), { recursive: true })
       await appendFile(CARRIED, `${JSON.stringify(item)}\n`)
     },
-    checkers: async (pr, prsToo) =>
-      checkersOf(
-        await Bun.file(join(rm.data, "roster.json"))
-          .text()
-          .catch(() => ""),
-        pr,
-        prsToo,
-      ),
+    checkers: async (pr, prsToo) => checkersOf(await rosterText(), pr, prsToo),
     containers: async () => {
       const { code, out } = await runIn(["docker", "ps", "-a", "--format", "{{.Names}}"])
       return code === 0 ? out.split("\n").filter(Boolean) : null
@@ -885,13 +888,12 @@ export async function cleanupDeps(): Promise<CleanupDeps | null> {
       const { code, out } = await runIn(["bun", "run", "--cwd", dir, "dev:stop"])
       return { ok: code === 0, out: reasonOf(out) }
     },
-    ended: async (who) =>
-      endedRow(
-        await Bun.file(join(rm.data, "roster.json"))
-          .text()
-          .catch(() => ""),
-        who,
-      ),
+    ended: async (who) => {
+      if (!endedRow(await rosterText(), who)) return false
+      const configDir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude")
+      const live = await liveSessions(join(configDir, "sessions"), true).catch(() => null)
+      return live && !live[who]
+    },
     finished: (path, pr) => finishedAt(path, pr, rm),
     git,
     held: (path, pr) => cleanupHeld(path, pr, rm),
@@ -1101,10 +1103,10 @@ export const cleanupLive =
     return lines
   }
 
-// How long a folder in use is tried again at each beat.
-const IN_USE_MS = 24 * 60 * 60 * 1000
+// How long a held folder is tried again at each beat.
+const HELD_MS = 24 * 60 * 60 * 1000
 
-// One leftover of an ended session, moved to the trash charged to it with the command that brings it back, or kept with why: carried to the next beat by the cap, or safe-delete's refusal (a folder over the tripwire among them); null, with no line, for a scratch or scratchpad folder a process uses, carried for a day from the first time, and for a carried one (again) whose session's row, read last before the move, no longer reads ended.
+// One leftover of an ended session, moved to the trash charged to it with the command that brings it back, or kept with why: carried to the next beat by the cap, or safe-delete's refusal (a folder over the tripwire among them); null, with no line, for a scratch or scratchpad folder a process uses, carried for a day from the first time, and for a carried one (again) whose session, read last before the move, no longer reads ended or is live, or, carried on the same way, while the live sessions cannot be read.
 async function cleanLeftover(
   item: Carried,
   deps: CleanupDeps,
@@ -1113,13 +1115,16 @@ async function cleanLeftover(
 ): Promise<string | null> {
   const { path, reason, who } = item
   if (!deps.rmOwn) return `kept ${path}: nothing here moves it`
-  const held = deps.heldBy?.(path)
-  if (again && deps.ended && !(await deps.ended(who))) return null
+  const used = deps.heldBy?.(path)
+  const ended = again && deps.ended ? await deps.ended(who) : true
+  if (ended === false) return null
+  if (used && !SCRATCH_DIRS.some((dir) => dir === basename(dirname(path))))
+    return `kept ${path}: ${used}`
+  const held = used ?? (ended ? null : "the live sessions could not be read")
   if (held) {
-    if (!["scratch", "scratchpad"].includes(basename(dirname(path)))) return `kept ${path}: ${held}`
     const { since = now } = item
-    if (now - since >= IN_USE_MS)
-      return `kept ${path}: ${held}; in use for a day, so nothing tries it again`
+    if (now - since >= HELD_MS)
+      return `kept ${path}: ${held}; carried for a day, so nothing tries it again`
     await deps.carry?.({ ...item, since })
     return null
   }
