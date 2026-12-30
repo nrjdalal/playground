@@ -27,17 +27,22 @@ const keep = async ({ now, ops }: Context, lines: string[]) => {
   }
 }
 
-// This machine's sync, then each peer's; the result is kept first, then each problem is one line to ops, and all of them are thrown as one.
+// This machine's sync, then each peer's; the result is kept first, then each problem is one line to ops, and all of them are thrown as one. What the commits it brought in hold is a line to ops too, and fails no beat.
 const syncAll = async (ctx: Context) => {
   const problems: string[] = []
+  const told: string[] = []
   let lines: string[]
   try {
-    lines = await syncExtensions({ data: dirname(ctx.ops), run: ctx.run })
+    const tell = (line: string) => void told.push(line)
+    lines = await syncExtensions({ data: dirname(ctx.ops), run: ctx.run, tell })
   } catch (error) {
     problems.push((error as Error).message)
     lines = error instanceof SyncError ? error.lines : []
   }
   for (const line of lines) console.log(line)
+  // a find is named once, so it is kept and sent before the peers' syncs, which can take minutes
+  if (told.length) await keep(ctx, told)
+  for (const line of told) await ctx.send("ops", line)
   const peers = await syncPeerScopes(ctx, lines)
   problems.push(...peers.problems)
   await keep(ctx, [...lines, ...peers.synced, ...problems])
