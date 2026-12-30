@@ -19,7 +19,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path"
 
 import { recordPath } from "../../../api/hono/src/lib/dev/stop"
 import { kindOf, managerKindOfName } from "../../../packages/config/src/kinds"
-import { dataDir } from "../../../packages/env/src/data-dir"
+import { configDirOf, dataDir } from "../../../packages/env/src/data-dir"
 import {
   ownSettings,
   type Proc,
@@ -890,9 +890,14 @@ export async function cleanupDeps(): Promise<CleanupDeps | null> {
     },
     ended: async (who) => {
       if (!endedRow(await rosterText(), who)) return false
-      const configDir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude")
-      const live = await liveSessions(join(configDir, "sessions"), true).catch(() => null)
-      return live && !live[who]
+      // the job's own config folder, and ~/.claude, where spawn.sh starts a session when the job alone has another; a machine may have no list there
+      const own = join(configDirOf(), "sessions")
+      const home = join(homedir(), ".claude", "sessions")
+      const dirs = existsSync(home) ? new Set([own, home]) : [own]
+      const live = await Promise.all([...dirs].map((dir) => liveSessions(dir, true))).catch(
+        () => null,
+      )
+      return live && !live.some((sessions) => sessions[who])
     },
     finished: (path, pr) => finishedAt(path, pr, rm),
     git,

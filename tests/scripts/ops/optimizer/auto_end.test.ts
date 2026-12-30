@@ -3038,12 +3038,11 @@ describe("the record of carried moves outlives a restart and a damaged line (PG-
       JSON.stringify({ ...item("/e"), since: "5" }),
     ]
     const { drain, seen } = drains()
-    expect(await takeCarried(record(...bad, whole), drain)).toEqual(
-      bad.map((line) => ({
-        text: `Cleanup an earlier end carried: an entry does not read, so nothing tries it again: ${line}`,
-        to: "ops",
-      })),
-    )
+    const lines = bad.map((line) => ({
+      text: `Cleanup an earlier end carried: an entry does not read, so nothing tries it again: ${line}`,
+      to: "ops",
+    }))
+    expect(await takeCarried(record(...bad, whole), drain)).toEqual(lines)
     expect(seen).toEqual([[item("/a", 5)]])
   })
 })
@@ -3052,7 +3051,10 @@ describe("the record of carried moves outlives a restart and a damaged line (PG-
 test("the live beat carries a folder a process names, or any while the live sessions cannot be read, leaves a parked and a live session's, and moves the first once it is free (PG-4728)", async () => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "carried-live-")))
   const data = join(home, ".playground")
-  const sessions = join(home, ".claude", "sessions")
+  // the job's own config folder, and the default one, where a session may be listed alone (PG-4744)
+  const own = join(home, "own")
+  const listed = [join(own, "sessions"), join(home, ".claude", "sessions")] as const
+  mkdirSync(listed[1], { recursive: true })
   // a name of its own each run, since the process check reads it on every command line
   const run = crypto.randomUUID().slice(0, 6)
   const rows = { free: "ended", live: "ended", livedone: "done", parked: "parked" }
@@ -3078,7 +3080,7 @@ test("the live beat carries a folder a process names, or any while the live sess
   const beat = async () => {
     const script = `const { liveDeps } = await import(${JSON.stringify(module)}); console.log(JSON.stringify(await liveDeps("").carried()))`
     const child = Bun.spawn([process.execPath, "-e", script], {
-      env: scratchEnv(home),
+      env: scratchEnv(home, { CLAUDE_CONFIG_DIR: own }),
       stderr: "pipe",
       stdout: "pipe",
     })
@@ -3095,12 +3097,12 @@ test("the live beat carries a folder a process names, or any while the live sess
       .split("\n")
       .map((l) => JSON.parse(l))
   const held = (list: typeof entries) => list.map((e) => ({ ...e, since: expect.any(Number) }))
-  // no sessions folder yet, so the beat cannot tell which sessions run
+  // no list in the job's own folder yet, so the beat cannot tell which sessions run
   expect(await beat()).toEqual([])
   expect(await left()).toEqual(held(entries.slice(0, 3)))
-  mkdirSync(sessions, { recursive: true })
+  mkdirSync(listed[0], { recursive: true })
   for (const [i, name] of names.slice(1, 3).entries())
-    writeFileSync(join(sessions, `${i}.json`), JSON.stringify({ name, pid: process.pid }))
+    writeFileSync(join(listed[i]!, `${i}.json`), JSON.stringify({ name, pid: process.pid }))
   const reader = Bun.spawn(
     [process.execPath, "-e", "setTimeout(() => {}, 15_000)", join(used, "brief.md")],
     { cwd: home, env: scratchEnv(home) },
@@ -3113,6 +3115,8 @@ test("the live beat carries a folder a process names, or any while the live sess
     await reader.exited
   }
   expect(pads.map((pad) => existsSync(pad))).toEqual([true, true, true, true])
+  // a machine with no list in the default folder reads the job's own alone
+  rmSync(listed[1], { recursive: true })
   const [line, ...rest] = await beat()
   expect(line.to).toBe("ops")
   expect(line.text).toStartWith(
