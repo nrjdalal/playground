@@ -118,9 +118,8 @@ export async function runPicker(
   const refusal = refusalOf(name, screen, transcript, key, alerts)
   if (refusal) return refuse(refusal)
   await deps.herdr(pane.server, ["pane", "send-keys", pane.pane, answer === "allow" ? "1" : "esc"])
-  const call = [...pendingCalls(transcript), ...alertedCalls(alerts, name, transcript)].find(
-    (input) => callKey(input) === key,
-  )
+  const alerted = alertedCalls(alerts, name, transcript).map(({ input }) => input)
+  const call = [...pendingCalls(transcript), ...alerted].find((input) => callKey(input) === key)
   const what = callOf(call).replace(/\s+/g, " ").slice(0, 120)
   const when = deps
     .now()

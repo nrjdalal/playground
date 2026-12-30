@@ -231,26 +231,41 @@ export const pendingCalls = (
     .map((call) => call.input)
     .reverse()
 
-// Pure: the commands of a session's permission alerts with no result in its transcript since, since a call can reach the transcript after its prompt is up. An alert older than every line of the transcript's tail is out, since its result may sit before the tail. `log` is the alert file's text; a line counts only when it reads and its command hashes to the key it names, so none is taken on trust.
-export function alertedCalls(log: string, name: string, transcript: string): { command: string }[] {
+// Pure: a call's input from its callOf() text: the whole input when that is JSON with a command, else the command alone.
+function inputOf(text: string): Record<string, unknown> {
+  try {
+    const input = JSON.parse(text) as { command?: unknown } | null
+    if (typeof input?.command === "string") return input
+  } catch {}
+  return { command: text }
+}
+
+// Pure: the calls of a session's permission alerts, each with its tool, with no result in its transcript since, since a call can reach the transcript after its prompt is up. An alert older than every line of the transcript's tail is out, since its result may sit before the tail. `log` is the alert file's text; a line counts only when it reads and its call hashes to the key it names, so none is taken on trust.
+export function alertedCalls(
+  log: string,
+  name: string,
+  transcript: string,
+): { input: Record<string, unknown>; tool: string }[] {
   const ended = callsOf(transcript).filter((call) => call.ended !== undefined)
   const times = [...transcript.matchAll(/"timestamp":"([^"]+)"/g)].map(([, time]) =>
     Date.parse(time!),
   )
-  const head = `${name} is stuck on a permission prompt (Bash):\n`
+  const head = `${name} is stuck on a permission prompt`
   return log.split("\n").flatMap((line) => {
     try {
       const { at, text } = JSON.parse(line) as { at: string; text: string }
       if (!text.startsWith(head)) return []
-      const [, command = "", key] =
-        /^([\s\S]*)\n.*playground picker \S+ allow ([0-9a-f]{8})\./.exec(text.slice(head.length)) ??
-        []
-      if (callKey({ command }) !== key) return []
+      const [, tool = "", call = "", key] =
+        /^(?: \((\S+)\))?:\n([\s\S]*)\n.*playground picker \S+ allow ([0-9a-f]{8})\./.exec(
+          text.slice(head.length),
+        ) ?? []
+      const input = inputOf(call)
+      if (callKey(input) !== key) return []
       const over = ended.some(
         (call) => callKey(call.input) === key && !(Date.parse(String(call.ended)) < Date.parse(at)),
       )
       const old = times.length > 0 && times.every((time) => Date.parse(at) < time)
-      return over || old ? [] : [{ command }]
+      return over || old ? [] : [{ input, tool }]
     } catch {
       return []
     }

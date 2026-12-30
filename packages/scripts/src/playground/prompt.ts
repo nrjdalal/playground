@@ -80,7 +80,7 @@ export function refusalOf(
   const alerts = alertedCalls(log, name, transcript)
   const ours = (input: Record<string, unknown>) => callKey(input) === key
   const waiting = pendingCalls(transcript).find(ours)
-  const call = waiting ?? alerts.find(ours)
+  const call = waiting ?? alerts.find(({ input, tool }) => tool === "Bash" && ours(input))?.input
   if (!call) return late
   const dialog = dialogOf(screen)
   if (!dialog) return `${name}'s pane shows no permission prompt; nothing was pressed`
@@ -93,7 +93,7 @@ export function refusalOf(
     transcript,
     match === "strong" ? (tool) => !PARENTS.has(tool as string) : undefined,
   )
-  return [...others, ...alerts].some(
+  return [...others, ...alerts.map(({ input }) => input)].some(
     (other) => !ours(other) && (!judgeable(other) || matchOf(dialog, other)),
   )
     ? `${name}'s prompt may be another waiting call's (a subagent's file or URL prompt always is, while its parent waits); nothing was pressed: ${herdrRoute(name)}`

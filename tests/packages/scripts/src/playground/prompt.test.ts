@@ -221,6 +221,16 @@ describe("a call its transcript does not hold yet (#4587)", () => {
     }
   })
 
+  test("a call with a field beside its command answers to its own key alone, and another tool's to none", () => {
+    const whole = { command: SHORT, extra: true }
+    const its = callKey(whole)
+    expect(refusalOf(NAME, screen, "", its, alerted(whole))).toBe("")
+    expect(refusalOf(NAME, screen, "", key, alerted(whole))).toBe(LATE)
+    expect(refusalOf(NAME, screen, "", its, alerted(whole, { tool: "Monitor" }))).toBe(
+      LATE.replace(key, its),
+    )
+  })
+
   test("a call that ended after its alert gets no key, and one asked again after its end does", () => {
     const log = alerted({ command: SHORT })
     expect(refusalOf(NAME, screen, ran(SHORT, "2026-12-24T16:26:43Z"), key, log)).toBe(LATE)
@@ -253,6 +263,19 @@ describe("a call its transcript does not hold yet (#4587)", () => {
     expect(refusalOf(NAME, shown, newer, its, log)).toBe("")
     const older = [newer, said("2026-12-24T16:00:00Z")].join("\n")
     expect(refusalOf(NAME, shown, older, its, log)).toContain("may be another waiting call's")
+    // so does one of any tool, and one with a field beside its command
+    for (const other of [
+      alerted({ command: a, extra: true }),
+      alerted({ command: a, extra: true }, { tool: "Monitor" }),
+      alerted({ command: b }, { tool: "Monitor" }),
+    ])
+      for (const [transcript, log] of [
+        ["", `${alerted({ command: a })}\n${other}`],
+        [waiting(a), other],
+      ] as const)
+        expect(refusalOf(NAME, shown, transcript, its, log)).toContain(
+          "may be another waiting call's",
+        )
     // another session's alert owns no prompt here
     const theirs = alerted({ command: b }, { name: "x7c2vb-worker" })
     expect(refusalOf(NAME, shown, waiting(a), its, theirs)).toBe("")
