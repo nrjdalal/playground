@@ -200,7 +200,7 @@ const runs = (out: string, now: Date) => {
 }
 
 // Pure: whether docker itself answered commands.inspect that no container has the name; any other failure, ssh's or a docker that does not answer, says nothing of the container.
-const isGone = ({ code, out }: Ran) => code !== 0 && /no such object/i.test(out)
+const isGone = ({ code, out }: Ran) => code !== 0 && /no such (?:container|object)/i.test(out)
 
 // Pure: whether a server's start is recent enough that it may still be loading.
 const isLoading = (server: ModelServer, now: Date) =>
@@ -328,14 +328,17 @@ export async function useModel(name: string, deps: ModelDeps): Promise<Result> {
         for (const [model, server] of others) {
           for (;;) {
             const busy = busyOf((await run(commands.metrics(server.port))).out)
-            // a /metrics that does not read is waited on while the container runs, since it can be a server too busy to answer
             if (busy === 0) break
-            if (busy === null && !runs((await run(commands.inspect(server.container))).out, now()))
-              break
-            const doing =
-              busy === null
-                ? "does not answer /metrics while it runs"
-                : `has ${busy} requests running or waiting`
+            let doing = `has ${busy} requests running or waiting`
+            // a /metrics that does not read is waited on until docker says that the container is gone or does not run, since it can be a server too busy to answer
+            if (busy === null) {
+              const look = await run(commands.inspect(server.container))
+              if (isGone(look) || (look.code === 0 && !runs(look.out, now()))) break
+              doing =
+                look.code === 0
+                  ? "does not answer /metrics while it runs"
+                  : "answers neither /metrics nor docker inspect"
+            }
             if (now().getTime() >= drainBy)
               return refuse(
                 `${model} still ${doing} after ${config.drainMinutes} minutes, so it keeps serving`,

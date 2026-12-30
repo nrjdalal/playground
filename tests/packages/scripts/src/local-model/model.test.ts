@@ -465,10 +465,11 @@ describe("playground model use (PG-2543)", () => {
     expect(await modelHold(data, PEER.name)).toBeNull()
   })
 
-  // docker's words, whose case differs between its versions
+  // docker's words, which can differ between its versions
   test.each([
     "Error: No such object: local-vllm-k-model",
     "error: no such object: local-vllm-k-model",
+    "Error response from daemon: No such container: local-vllm-k-model",
   ])("PG-4508 a restart whose stop fails goes on once docker says %s", async (out) => {
     const data = scratch()
     await writeMachineState(data, PEER.name, { servers: { "k-model": kServer } })
@@ -541,6 +542,41 @@ describe("playground model use (PG-2543)", () => {
       "metrics 8000",
       "inspect local-vllm-k-model",
     ])
+  })
+
+  test.each(SILENT)(
+    "PG-4508 a swap waits for a server whose /metrics is silent while the look at it reads $out",
+    async (look) => {
+      const data = scratch()
+      await writeMachineState(data, PEER.name, { servers: { "k-model": kServer } })
+      const { deps, steps } = stub(
+        box({
+          busy: { 8000: [null] },
+          containers: new Set(["local-vllm-k-model"]),
+          memory: [32.4],
+        }),
+        data,
+      )
+      const { run } = deps
+      deps.run = async (argv, timeoutMs) =>
+        /^docker inspect .* local-vllm-k-model$/.test(argv.at(-1)!) ? look : run(argv, timeoutMs)
+      expect(await useModel("m-model", deps)).toEqual({
+        code: 1,
+        line: "k-model still answers neither /metrics nor docker inspect after 30 minutes, so it keeps serving",
+      })
+      expect(steps.some((step) => step.startsWith("stop "))).toBe(false)
+      expect(await modelServers(data, PEER.name)).toEqual({ "k-model": kServer })
+    },
+  )
+
+  test("PG-4508 a swap ends its wait once docker answers that the silent server does not run", async () => {
+    const data = scratch()
+    await writeMachineState(data, PEER.name, { servers: { "k-model": kServer } })
+    const peer = { ...crashedK(), busy: { 8000: [null] }, health: ["200"], memory: [32.4, 117.1] }
+    const { deps, holds, steps } = stub(peer, data)
+    expect((await useModel("m-model", deps)).started).toBe(true)
+    expect(steps).toContain("stop local-vllm-k-model")
+    expect(holds).toEqual([])
   })
 
   test("a peer that does not answer over ssh is named, not read as a missing serve.sh", async () => {
