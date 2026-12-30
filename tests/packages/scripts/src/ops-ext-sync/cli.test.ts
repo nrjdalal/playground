@@ -155,6 +155,55 @@ test("a look-up that fails here reaches ops with gh's reason, and the other scop
   })
 })
 
+const pusher = (bare: string) => {
+  const other = mkdtempSync(join(scratch, "other-"))
+  extGit(other, ["clone", "-q", bare, "."])
+  return (word: string) => {
+    const who = ["-c", "user.name=x", "-c", "user.email=x@example.test"]
+    const message = `${word} ghp_${"a".repeat(36)}`
+    extGit(other, [...who, "commit", "-q", "--allow-empty", "-m", message])
+    expect(extGit(other, ["push", "-q", "origin", "HEAD:main"]).code).toBe(0)
+    const at = extGit(other, ["rev-parse", "--short", "HEAD"]).out
+    return `acme: found in what came from ${slugOf("acme")}, on GitHub already: the message of commit ${at} holds a GitHub token`
+  }
+}
+
+test("a find in what came in goes to ops, is kept, and fails no beat", async () => {
+  const { bareOf, kept, nightly, visibility } = setUp({ "spark-test": SYNCED })
+  await nightly()
+  const push = pusher(bareOf("acme"))
+  const first = push("one")
+  const { peers, sent, threw } = await nightly()
+  expect({ sent, threw }).toEqual({ sent: [`ops: ${first}`], threw: false })
+  expect(peers).toEqual(["spark-test acme", `spark-test ${ME}`])
+  expect(kept().filter((line) => line.endsWith(first))).toEqual([
+    `2026-11-18T02:30:00.000Z ${first}`,
+  ])
+  const second = push("two")
+  visibility[slugOf(ME)] = "PUBLIC"
+  const both = await nightly()
+  expect(both.sent).toEqual([`ops: ${second}`, expect.stringContaining(`${ME}: refused: `)])
+  expect(both.threw).toBe(true)
+})
+
+test("a find in what came in is kept and sent before the peers sync", async () => {
+  let cut = false
+  const { bareOf, kept, nightly } = setUp({
+    "spark-test": (scope) => {
+      if (cut) throw new Error("cut")
+      return SYNCED(scope)
+    },
+  })
+  await nightly()
+  const find = pusher(bareOf("acme"))("one")
+  cut = true
+  const { sent, threw } = await nightly()
+  expect({ sent, threw }).toEqual({ sent: [`ops: ${find}`], threw: true })
+  expect(kept().at(-1)).toBe(`2026-11-18T02:30:00.000Z ${find}`)
+  cut = false
+  expect((await nightly()).sent).toEqual([])
+})
+
 test("with every scope failed here no peer runs", async () => {
   const { nightly, visibility } = setUp({ "spark-test": SYNCED })
   visibility[slugOf("acme")] = visibility[slugOf(ME)] = "PUBLIC"

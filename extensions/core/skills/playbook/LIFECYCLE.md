@@ -269,6 +269,9 @@ Sessions that work together share a workspace as full-height columns ([SPAWN.md]
   It scans every file on disk and every commit the push sends (its message, its file names and its files) with the extensions' secret shapes, and the history with gitleaks when installed, and pushes only when clean and only what it could read;
   a public repository is refused, a scope GitHub finds no repository for stays on the machine when it has never had one, any other failed look-up is a failure, with gh's reason (no login, no network) or, for a repository it had, with a line that its login may have lost access,
   a refusal or failure goes to ops naming the scope, the file on disk or the place and commit among those the push would send, and the kind of secret, never its text, and `--once [<scope>]` runs one sync of this machine alone.
+  The job fetches from and pushes to only the address GitHub gives for the repo: when git gives another one, or more than one for the push, that scope's sync stops, and Ops gets one line.
+  It reads the commits it brings in the same way: a find there is one line to ops, named once, or at each run while the rebase onto them fails.
+  That find itself stops nothing; the checks before a push stay as they are, so they can still stop at it.
   Every 5 minutes it does the same run early when a scope holds an unpushed commit no run has tried, so a scope that cannot push tells ops once, then waits for the next commit or the night.
   Each run then syncs the scopes that synced here on every machine `PLAYGROUND_PEERS` names, by that machine's own `playground ext sync <scope>` over ssh; one it cannot reach, or whose sync fails, stays as it is until the next run and is one line to ops.
   Each run adds its result to `ops/log/ops-ext-sync.log`, one line with its time for each scope and each machine that synced and for each machine's problems.
