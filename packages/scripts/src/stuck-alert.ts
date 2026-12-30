@@ -240,7 +240,7 @@ function inputOf(text: string): Record<string, unknown> {
   return { command: text }
 }
 
-// Pure: the calls of a session's permission alerts, each with its tool, with no result in its transcript since, since a call can reach the transcript after its prompt is up. An alert older than every line of the transcript's tail is out, since its result may sit before the tail. `log` is the alert file's text; a line counts only when it reads and its call hashes to the key it names, so none is taken on trust.
+// Pure: the calls of a session's permission alerts, each with its tool, that its transcript shows no later result for. The alerts are read because a call can reach the transcript after its prompt is up. An alert older than every line of the transcript's tail is out, since its result may sit before the tail. `log` is the alert file's text; a line counts only when it reads and its call hashes to the key it names, so none is taken on trust.
 export function alertedCalls(
   log: string,
   name: string,

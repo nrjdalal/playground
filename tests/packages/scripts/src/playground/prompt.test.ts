@@ -151,6 +151,17 @@ describe("a call its transcript does not hold yet (#4587)", () => {
   test("its alert's command answers the prompt that shows it whole, whatever else the transcript holds", () => {
     for (const transcript of ["", ran("ls", "2026-12-24T16:26:43Z")])
       expect(refusalOf(NAME, screen, transcript, key, alerted({ command: SHORT }))).toBe("")
+    // a command that reads as JSON by itself is still a command
+    for (const command of ["true", "42"])
+      expect(
+        refusalOf(
+          NAME,
+          visible(hookPrompt(command)),
+          "",
+          callKey({ command }),
+          alerted({ command }),
+        ),
+      ).toBe("")
     const lines = "cat > /tmp/made-up/a.txt <<'EOF'\nmade-up\nEOF"
     expect(
       refusalOf(
@@ -300,6 +311,7 @@ describe("a call its transcript does not hold yet (#4587)", () => {
       alerted({ command: a, extra: true }),
       alerted({ command: a, extra: true }, { tool: "Monitor" }),
       alerted({ command: b }, { tool: "Monitor" }),
+      alerted({ command: b }, { tool: "" }),
     ])
       for (const [transcript, log] of [
         ["", `${alerted({ command: a })}\n${other}`],
