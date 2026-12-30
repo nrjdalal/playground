@@ -88,6 +88,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
   type Ref,
+  memo,
   useEffect,
   useId,
   useLayoutEffect,
@@ -160,6 +161,7 @@ import { ACCOUNTS_QUERY_KEY } from "@/lib/accounts"
 import { agentLabel, roleLabel } from "@/lib/agent-label"
 import { EMPTY_PICKS, readPicks, savePicks } from "@/lib/ask-picks"
 import { HOLDS_RELOAD } from "@/lib/build-reload"
+import type { Outbox } from "@/lib/chat"
 import { copyToClipboard } from "@/lib/clipboard"
 import { config } from "@/lib/config"
 import { dispatcherOf, useNow } from "@/lib/dashboard"
@@ -1193,7 +1195,7 @@ export const settling = async (
   }
 }
 
-// Drops what was typed or picked on each card that is answered, settled or archived; the list calls it, since a shelf nobody has opened draws no card to do so.
+// Drops what was typed or picked on each card that can take no more; the list calls it, since a shelf nobody has opened draws no card to do so.
 export const dropKept = (items: readonly InboxItem[]) => {
   for (const item of items) {
     if (schedulable(item)) continue
@@ -1203,10 +1205,14 @@ export const dropKept = (items: readonly InboxItem[]) => {
   }
 }
 
+// What a card reads of the dashboard: Playground's live session, whose composer, the page's or the aside's, takes a Reply's hand, the primary dispatcher's name and the two ways to it. The list hands it down, one value while these stay, since the dashboard's own moves at every live update.
+type CardHome = Pick<Outbox, "reply" | "send"> & { chat: string | null; dispatcher: string | null }
+
 // One item as a card: its band, place line and title, then what Approve does or a draft's words, then, once answered or settled, the result on its own line above the footer, wrapping freely, then one footer row with an open card's actions on the left and, on the right, its verbs (verbs()), then Reply. The same card sits on every shelf; one that folds by default (foldsByDefault()) shows its band, place line, title, result line and row of choices until opened.
 export function InboxCard({
   defaultOpen = false,
   focusHeld = false,
+  home,
   item,
   marked,
   now,
@@ -1220,19 +1226,20 @@ export function InboxCard({
   defaultOpen?: boolean
   // it came in while focus stands, so it waits uncounted until focus ends
   focusHeld?: boolean
+  home: CardHome
   item: InboxItem
   marked: boolean
   now: number
   // Move back's click, before its answer, so the list shows the card at its top rather than behind the pill
-  onBack?: () => void
+  onBack?: (id: string) => void
   paused: boolean
   shelf?: Shelf
   // the card a link, a sidebar row, the Inbox square or the pill asked for, which opens unfolded
   unfold?: boolean
   updated: boolean
 }) {
+  const { chat, dispatcher } = home
   const queryClient = useQueryClient()
-  const { allowed, dispatcher, outbox, workers } = useDashboard()
   // what the card answers: everything on a local stack, and on the hosted build its answer, Later and Done where the relay carries them
   const writes = useYardWrites()
   const answers = writes.answers(item)
@@ -1440,14 +1447,12 @@ export function InboxCard({
   // the box is shown and holds words that Enter sends as a reply, so Reply shows the key
   const enterSends = !folded && note.trim() !== ""
   const commentId = useId()
-  // Playground's live session, whose composer, the page's or the aside's, takes a Reply's hand, as the dashboard mounts it
-  const chat = allowed ? dispatcherOf(workers, dispatcher) : null
   // Reply with an empty box hands the card's ref to Playground's composer (a secret ask's, or any while that session is down, opens its own box), and with words opens a folded card to them or sends them alone; either box takes focus in the click's own frame, so a paste sent at once lands there
   const onReply = () => {
     const text = note.trim()
     const route = replyRoute({ chat: chat !== null, folded, secret: keepsReply, text })
     if (route === "composer" && chat) {
-      flushSync(() => outbox.reply(chat.name, item.ref))
+      flushSync(() => home.reply(chat, item.ref))
       document.getElementById(COMPOSER_ID)?.focus()
       return
     }
@@ -1628,7 +1633,7 @@ export function InboxCard({
             {...hold}
             onClick={() => {
               setAsked(true)
-              outbox.send(dispatcher, { attachments: [], text: checkAnswerNote(item) })
+              home.send(dispatcher, { attachments: [], text: checkAnswerNote(item) })
             }}
           >
             <RiQuestionLine data-icon="inline-start" />
@@ -1786,7 +1791,7 @@ export function InboxCard({
             : "back to your list, to answer it again",
           <RiInboxUnarchiveLine />,
           () => {
-            onBack?.()
+            onBack?.(item.id)
             void (shelf === "planned"
               ? send(() => planItem(item.id, false))
               : onAnswer("unarchive"))
@@ -2630,6 +2635,9 @@ function SortableCards({ children, rows }: { children: ReactNode; rows: InboxIte
   const queryClient = useQueryClient()
   // one id a list, so its screen-reader words keep their ids from the server's render to the page's
   const id = useId()
+  // one list while the ids stay, since each card reads it and a new one draws them all again
+  const key = rows.map((item) => item.id).join(" ")
+  const ids = useMemo(() => key.split(" "), [key])
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
     useSensor(KeyboardSensor, {
@@ -2668,7 +2676,7 @@ function SortableCards({ children, rows }: { children: ReactNode; rows: InboxIte
           .finally(() => void queryClient.invalidateQueries({ queryKey: INBOX_QUERY_KEY }))
       }}
     >
-      <SortableContext items={rows.map((item) => item.id)} strategy={verticalListSortingStrategy}>
+      <SortableContext items={ids} strategy={verticalListSortingStrategy}>
         {children}
       </SortableContext>
     </DndContext>
@@ -2689,6 +2697,9 @@ function InboxLoading() {
   )
 }
 
+// A card as the shelves draw it: an update that hands it the same values does not draw it again.
+const ListCard = memo(InboxCard)
+
 // The tabs shown so far: a shelf draws its cards once its tab first opens, and keeps them from then on.
 export function useOpened(tab: Tab): readonly Tab[] {
   const [opened, setOpened] = useState<readonly Tab[]>([tab])
@@ -2698,7 +2709,10 @@ export function useOpened(tab: Tab): readonly Tab[] {
 
 // Playground's Inbox: tabs for the list, In progress and Planned, and More for Later, Archive, Done and Preview; the list's cards keep their places while he looks, what arrived since waiting behind a pill until he takes it.
 export function Inbox({ viewing }: { viewing: boolean }) {
-  const { allowed } = useDashboard()
+  const { allowed, dispatcher, outbox, workers } = useDashboard()
+  const { reply: replyTo, send } = outbox
+  const chat = allowed ? (dispatcherOf(workers, dispatcher)?.name ?? null) : null
+  const home: CardHome = { chat, dispatcher, reply: replyTo, send }
   const { data, error } = useInbox(allowed)
   const queryClient = useQueryClient()
   const now = useNow()
@@ -2915,9 +2929,10 @@ export function Inbox({ viewing }: { viewing: boolean }) {
               <SortableCards rows={rows}>
                 <div ref={list} role="list" className="flex flex-col gap-6 pt-8 pb-3">
                   {rows.map((item) => (
-                    <InboxCard
+                    <ListCard
                       key={item.id}
                       focusHeld={quiet.has(item.id)}
+                      home={home}
                       item={item}
                       marked={item.ref === reply?.ref}
                       now={now}
@@ -2938,13 +2953,14 @@ export function Inbox({ viewing }: { viewing: boolean }) {
                 <SortableCards rows={shelf}>
                   <div role="list" className="flex flex-col gap-3 pt-8 pb-3">
                     {shelf.map((item) => (
-                      <InboxCard
+                      <ListCard
                         key={item.id}
+                        home={home}
                         item={item}
                         marked={item.ref === reply?.ref}
                         now={now}
                         paused={paused.has(item.id)}
-                        onBack={() => setBack(item.id)}
+                        onBack={setBack}
                         shelf={place}
                         unfold={unfolded === needsYouAnchor(item.id)}
                         updated={updated(item)}

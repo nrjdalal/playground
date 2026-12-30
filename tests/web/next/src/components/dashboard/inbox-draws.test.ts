@@ -57,7 +57,12 @@ const update = (ref: number, over: object = {}) =>
   card(ref, { kind: "update", preview: { outcome: "merged" }, status: "done", ...over })
 const open = card(1)
 const settled = update(2, { answer: { dismissedAt: at }, readAt: at })
-const put = card(3, { answer: { at, choice: "archive" } })
+const put = card(3, { answer: { archivedAt: at } })
+const working = card(5, {
+  answer: { at, choice: "approve" },
+  delivery: { at, status: "delivered", via: "session" },
+  status: "approved",
+})
 
 const pane = (items: InboxItem[], archived: InboxItem[] = []) => {
   const client = new QueryClient()
@@ -68,7 +73,7 @@ const pane = (items: InboxItem[], archived: InboxItem[] = []) => {
       { client },
       createElement(
         DashboardContext,
-        { value: { allowed: true, workers: [] } as unknown as DashboardContext },
+        { value: { allowed: true, outbox: {}, workers: [] } as unknown as DashboardContext },
         createElement(Inbox, { viewing: true }),
       ),
     ),
@@ -80,11 +85,6 @@ describe("a shelf nobody has opened", () => {
     const html = pane([open, settled, update(4)], [put])
     expect(html).toContain("Fake card 1")
     for (const ref of [2, 3]) expect(html).not.toContain(`Fake card ${ref}`)
-    const working = card(5, {
-      answer: { at, choice: "approve" },
-      delivery: { at, status: "delivered", via: "session" },
-      status: "approved",
-    })
     const counts = [...pane([open, working]).matchAll(/data-slot="tab-count"[^>]*>([^<]*)</g)]
     expect(counts.slice(0, 3).map(([, count]) => count)).toEqual(["1", "1", "0"])
   })
@@ -123,7 +123,7 @@ test("a closed Later menu works out no times", () => {
         { client },
         createElement(
           DashboardContext,
-          { value: { allowed: true, workers: [] } as unknown as DashboardContext },
+          { value: { allowed: true, outbox: {}, workers: [] } as unknown as DashboardContext },
           createElement(Inbox, { viewing: true }),
         ),
       ),
@@ -160,6 +160,30 @@ test("React Compiler compiles every component in inbox.tsx", async () => {
   expect(events.filter(({ kind }) => kind !== "CompileSuccess")).toEqual([])
   const names = events.map(({ fnName }) => fnName)
   for (const name of ["Inbox", "InboxCard"]) expect(names).toContain(name)
+})
+
+// Read from the source, since a page drawn once to words holds no second draw. Any one of these, gone, draws every card at every live update.
+test("an update that changes nothing on a card does not draw it again", async () => {
+  const source = await Bun.file(join(web, "src/components/dashboard/inbox.tsx")).text()
+  const part = (from: string) => source.slice(source.indexOf(from)).split("\n}\n")[0]!
+  // the shelves draw the card that skips, never the bare one
+  expect(source).toContain("const ListCard = memo(InboxCard)")
+  expect(source).not.toMatch(/<InboxCard\b/)
+  // it reads nothing that moves with the dashboard, and is handed no function made in a draw
+  expect(part("export function InboxCard(")).not.toContain("useDashboard()")
+  const handed = part("export function Inbox(").match(/<ListCard\b[^]*?\/>/g) ?? []
+  expect(handed).toHaveLength(2)
+  for (const card of handed) expect(card).not.toContain("=>")
+  // the drag list each card reads is one list while the ids stay
+  const sort = part("function SortableCards(")
+  expect(sort).toContain('useMemo(() => key.split(" "), [key])')
+  expect(sort).toContain("<SortableContext items={ids}")
+  // and the two ways to the chat stay the same as messages come and go
+  const chat = await Bun.file(join(web, "src/lib/chat.ts")).text()
+  for (const name of ["reply", "send"]) {
+    expect(chat).toContain(`const ${name} = useCallback<Outbox["${name}"]>(`)
+    expect(chat).toMatch(new RegExp(`\\n      ${name},\\n`))
+  }
 })
 
 describe("a write's pending state", () => {
@@ -207,16 +231,19 @@ describe("what was typed or picked on a card", () => {
     else delete (globalThis as { localStorage?: Storage }).localStorage
   })
 
-  test("goes once the card is answered or archived, its shelf opened or not, and stays while it can still be sent", () => {
+  test("goes once the card can take no more, its shelf opened or not, and stays on one that waits, archived included", () => {
     const sent = card(6, { answer: { at, choice: "send" }, kind: "draft", status: "sent" })
-    for (const { id } of [open, put, sent]) {
+    const cards = [open, put, sent, working]
+    for (const { id } of cards) {
       saveDraft(cardDraftKey(id), { attachments: [], text: "Typed" })
       savePicks(id, { ...EMPTY_PICKS, note: "Typed" })
     }
-    dropKept([open, put, sent])
-    expect(Object.keys(readDrafts())).toEqual([cardDraftKey(open.id)])
-    expect(Object.keys(readPicks())).toEqual([open.id])
-    saveDraft(cardDraftKey(open.id), { attachments: [], text: "" })
-    savePicks(open.id, EMPTY_PICKS)
+    dropKept(cards)
+    expect(Object.keys(readDrafts())).toEqual([open, put].map(({ id }) => cardDraftKey(id)))
+    expect(Object.keys(readPicks())).toEqual([open.id, put.id])
+    for (const { id } of cards) {
+      saveDraft(cardDraftKey(id), { attachments: [], text: "" })
+      savePicks(id, EMPTY_PICKS)
+    }
   })
 })

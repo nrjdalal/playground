@@ -10,7 +10,7 @@ export type AskPicks = {
 }
 export type PicksStore = Record<string, AskPicks>
 
-// A cleared entry: no pick, no picks, no note, so putPicks drops it from the store; the list writes it once its card is answered, settled or archived.
+// A cleared entry: no pick, no picks, no note, so putPicks drops it from the store; the list writes it once its card can take no more.
 export const EMPTY_PICKS: AskPicks = {
   comments: [],
   note: "",
