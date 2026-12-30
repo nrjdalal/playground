@@ -273,7 +273,7 @@ const whyHolds = (path: string, roots: Roots): string | null => {
 }
 
 // The data folder's two session folders, scratch/<name>/ and scratchpad/<name>/, which every scratch rule below reads as one pair.
-const SCRATCH_DIRS = ["scratch", "scratchpad"] as const
+export const SCRATCH_DIRS = ["scratch", "scratchpad"] as const
 type ScratchDir = (typeof SCRATCH_DIRS)[number]
 
 // Whether path is a session's whole folder, directly in the data folder's scratchpad/.

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 
 import type { Delivery } from "../../../../../api/hono/src/lib/dashboard/deliver"
 import type { SettingChanging } from "../../../../../api/hono/src/lib/dashboard/sdk"
+import type { Live } from "../../../../../api/hono/src/lib/dashboard/workers"
 
 // The router's auth refuses Better Auth's default secret under NODE_ENV=production, which CI's build step sets; any secret serves requests that carry no session. Set before the router loads.
 process.env.BETTER_AUTH_SECRET ||= "dashboard-router-test-secret-not-for-use-anywhere"
@@ -13,6 +14,7 @@ const {
   dashboardRouter,
   feedAnswerSchema,
   feedParamsSchema,
+  liveSession,
   managersOrderLimiter,
   messageLimiter,
   modeLimiter,
@@ -32,6 +34,7 @@ const {
   uploadForm,
 } = await import("../../../../../api/hono/src/routers/dashboard")
 const { errorHandler } = await import("../../../../../api/hono/src/lib/error")
+const { dashboardHub } = await import("../../../../../api/hono/src/lib/dashboard/hub")
 const { MAX_ATTACHMENT_BYTES, storeAttachment, readAttachment } =
   await import("../../../../../api/hono/src/lib/dashboard/attachments")
 const { mkdtempSync, rmSync } = await import("node:fs")
@@ -83,6 +86,63 @@ const trusted = (): string => {
   const origins: unknown = env.HONO_TRUSTED_ORIGINS
   return Array.isArray(origins) ? String(origins[0]) : String(origins).split(",")[0]!.trim()
 }
+
+describe("the session a chat opens", () => {
+  const list = (...ids: string[]) =>
+    ({
+      surfaces: new Map(),
+      transcripts: new Map(ids.map((id) => [id, `/made-up/${id}.jsonl`])),
+      workers: ids.map((id) => ({ name: id, sessionId: id })),
+    }) as unknown as Live
+  const reader = (live: Live) => {
+    let reads = 0
+    return { read: async () => (reads++, live), reads: () => reads }
+  }
+
+  test("comes from the list the hub holds, with no fresh read of the sessions", async () => {
+    const held = list("s-1", "s-2")
+    const { read, reads } = reader(list("s-1"))
+    const found = await liveSession("s-2", held, read)
+    expect(found.live).toBe(held)
+    expect(found.worker.sessionId).toBe("s-2")
+    expect(reads()).toBe(0)
+  })
+
+  test("takes one fresh read when the hub holds no whole list, or one without the session", async () => {
+    for (const held of [null, list("s-1")]) {
+      const fresh = list("s-1", "s-2")
+      const { read, reads } = reader(fresh)
+      expect((await liveSession("s-2", held, read)).live).toBe(fresh)
+      expect(reads()).toBe(1)
+    }
+  })
+
+  test("asks the dashboard's own hub when no list is handed in, and reads afresh when that one was cut short", async () => {
+    const before = dashboardHub.snapshot
+    const held = list("s-1")
+    const fresh = list("s-1")
+    try {
+      for (const { live, found, times } of [
+        { found: held, live: held, times: 0 },
+        { found: fresh, live: { ...held, partial: true }, times: 1 },
+      ]) {
+        Object.assign(dashboardHub, { live })
+        const { read, reads } = reader(fresh)
+        expect((await liveSession("s-1", undefined, read)).live).toBe(found)
+        expect(reads()).toBe(times)
+      }
+    } finally {
+      Object.assign(dashboardHub, { live: before })
+    }
+  })
+
+  test("is a 404 once a fresh read does not know it either", async () => {
+    const { read, reads } = reader(list("s-1"))
+    const error = await liveSession("s-9", list("s-1"), read).catch((thrown: unknown) => thrown)
+    expect(error).toMatchObject({ code: "NOT_FOUND", status: 404 })
+    expect(reads()).toBe(1)
+  })
+})
 
 describe("the dashboard routes", () => {
   test("every route turns away a request with no session", async () => {
