@@ -296,6 +296,7 @@ describe("ops-mac-tunnel: the health line", () => {
       "ssh: Could not resolve hostname mac.local: nodename nor servname provided, or not known",
     ],
     ["down", "ssh: connect to host mac port 22: Connection refused"],
+    ["down", "Connection to 192.0.2.1 port 22 timed out"],
     ["down", "ssh: Could not resolve hostname mac.example: Name or service not known"],
     ["down", "you@mac: Permission denied (publickey)."],
     ["down", "Host key verification failed."],
