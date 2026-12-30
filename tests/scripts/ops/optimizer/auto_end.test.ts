@@ -249,7 +249,7 @@ describe("sweep: ops-tick ends what the detector flags", () => {
     expect(closed).toEqual(["k8wjf3-reviewer"])
     expect(cleaned).toEqual([])
     const text =
-      "Ended k8wjf3-reviewer: checker-nothing (head scored); resume it on the next push (no resume record, so fill in its folder and session id): scripts/spawn.sh resume k8wjf3-reviewer <dir> <session id> --force --pr <PR url>"
+      'Ended k8wjf3-reviewer: checker-nothing (head scored); resume it on the next push (no resume record, so fill in its folder and session id): "${PLAYGROUND_REPO:?}/scripts/spawn.sh" resume k8wjf3-reviewer <dir> <session id> --force --pr <PR url>'
     expect(lines).toEqual([{ text, to: "k8wjf3-worker" }])
   })
 
@@ -363,7 +363,7 @@ describe("sweep: ops-tick ends what the detector flags", () => {
     const SID = "0b6f2c4e-1d3a-4f5b-8c7d-9e0a1b2c3d4e"
     const exec = `exec /m/scripts/spawn.sh resume ${NAME} /m ${SID}`
     const hint = (account: string, at = `/m ${SID}`, note = "") =>
-      `Ended ${NAME}: checker-nothing (head scored); resume it on the next push${note}: scripts/spawn.sh resume ${NAME} ${at} --force --pr ${URL}${account}`
+      `Ended ${NAME}: checker-nothing (head scored); resume it on the next push${note}: "\${PLAYGROUND_REPO:?}/scripts/spawn.sh" resume ${NAME} ${at} --force --pr ${URL}${account}`
     const end = async (record: string | null) => {
       const resumeDir = realpathSync(mkdtempSync(join(tmpdir(), "auto-end-resume-")))
       const path = join(resumeDir, `${NAME}.sh`)

@@ -12,7 +12,7 @@ import {
 } from "@packages/settings"
 
 import { readConfigAccount } from "@/lib/dashboard/account"
-import { checkoutRoot, fixtureStart, readsLive } from "@/lib/dashboard/fixture"
+import { checkoutRoot, fixtureStart, mainCheckout, readsLive } from "@/lib/dashboard/fixture"
 import { readRegistry, registeredSessionsOf } from "@/lib/dashboard/peers"
 import { readRoster } from "@/lib/dashboard/roster"
 import { DISPATCHER, DISPATCHER_SECONDARY } from "@/lib/dashboard/workers"
@@ -251,7 +251,7 @@ export async function startTemplate(
     account: context.account(template),
     dispatcher: DISPATCHER,
     name,
-    root,
+    root: mainCheckout(root),
     template,
   })
   if ("error" in argv) return { detail: argv.error, name, status: "refused" }
