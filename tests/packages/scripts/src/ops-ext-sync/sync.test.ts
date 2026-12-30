@@ -479,11 +479,11 @@ test("a scope with no commit yet is skipped, and the others still sync", async (
   expect(lines.filter((line) => line.includes(" synced with "))).toHaveLength(2)
 })
 
-test("a repository gh no longer finds is a problem for a scope that has synced, its main still known here or not (#4712)", async () => {
+test("a repository gh no longer finds is a problem for a scope that had one, its main still known here or not (#4712)", async () => {
   const { bares, data, run } = fixture()
   await syncExtensions({ data, run })
   delete bares[`${ME}/playground-acme`]
-  const lost = `ext sync: ${ME} synced with ${ME}/playground-${ME} at ${head(scopeDir(data, ME)).slice(0, 7)}; acme: gh finds no ${ME}/playground-acme, and this extension has synced before: its login may have lost access`
+  const lost = `ext sync: ${ME} synced with ${ME}/playground-${ME} at ${head(scopeDir(data, ME)).slice(0, 7)}; acme: gh finds no ${ME}/playground-acme, and this extension had a repository before: its login may have lost access`
   await expect(syncExtensions({ data, run })).rejects.toThrow(lost)
   extGit(scopeDir(data, "acme"), ["update-ref", "-d", "refs/remotes/origin/main"])
   await expect(syncExtensions({ data, run })).rejects.toThrow(lost)

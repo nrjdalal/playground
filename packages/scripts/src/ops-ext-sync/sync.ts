@@ -107,7 +107,7 @@ const syncScope = async (data: string, scope: string, slug: string, run: Run): P
     // origin is set once a look-up has found the repository, and stays when a fetch prunes its main
     if (extGit(dir, ["remote", "get-url", "origin"]).code === 0)
       throw new Error(
-        `${scope}: gh finds no ${slug}, and this extension has synced before: its login may have lost access`,
+        `${scope}: gh finds no ${slug}, and this extension had a repository before: its login may have lost access`,
       )
     return `${scope} stays on this machine: ${where.local}`
   }
