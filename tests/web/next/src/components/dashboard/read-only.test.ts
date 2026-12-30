@@ -77,6 +77,18 @@ describe("the hosted dashboard writes only what a paired key signs", () => {
     )
   })
 
+  // Reply stays on the Mac, so on the hosted build a comment box with no answer to ride would take words that go nowhere
+  test("a hosted update card or an answered card draws no comment box, and a card still waiting draws one that rides its answer", async () => {
+    const source = await read("inbox.tsx")
+    expect(source).toContain(
+      'const noted = outcome === null && item.kind !== "update" && !secretAsk',
+    )
+    expect(source).toContain("!folded && answers && (noted || !config.hosted) ? (")
+    expect(source).toMatch(
+      /answerItem\(\s+item,\s+action,\s+text,\s+note\.trim\(\) \|\| undefined,\s+option,\s+options,\s+carries \? questionComments\(comments\) : undefined,\s+action === "approve" && changes\.length > 0\s+\? changes\.map\(\(read\) => read\.data\?\.base \?\? ""\)\s+: undefined,\s+\)/,
+    )
+  })
+
   test("the Inbox shows the line without a key, and a card holds its footer and note box only where its answer goes, never its Reply, read tick, Retry or bulk buttons", async () => {
     const source = await read("inbox.tsx")
     expect(source).toContain("{!writes.send && <ReadOnlyLine />}")
