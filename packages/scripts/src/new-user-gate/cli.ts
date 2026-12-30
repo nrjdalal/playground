@@ -1,10 +1,11 @@
 #!/usr/bin/env bun
 // The new-user gate: a fresh scratch HOME installs Playground at a given sha the way `curl | bash` does, then each step a new user meets is checked in turn, printed PASS, FAIL or INCONCLUSIVE and screenshotted; it exits 1 when any step does not pass, and 3 with no box made when this machine's load stays over the refuse line (afterRoom).
-// Usage: bun run gate:new-user <tag|sha> [--box <parent dir>] [--keep] [--pr <n>] [--slot <name>], or --clean <box> for the files a --keep run left, its processes stopped; one run holds the box port at a time (lock.ts), a second waiting for it; --pr posts the run's verdict on PR n, which pr-merge's new-user gate reads; --slot waits for the load first and then runs the box in a run slot taken as <name> (gated). The box (makeBox's /tmp/pg-gate-<sha7>-<random> unless --box names its folder, short since herdr's socket path must fit 104 bytes) holds the HOME, the stand-ins, a bare source repo and the screenshots.
+// Usage: bun run gate:new-user <tag|sha> [--box <parent dir>] [--keep] [--pr <n>] [--slot <name>], or --clean <box> for a box a killed run left or the files a --keep run left, its processes stopped (with --keep its files stay); one run holds the box port at a time (lock.ts), a second waiting for it; --pr posts the run's verdict on PR n, which pr-merge's new-user gate reads; --slot waits for the load first and then runs the box in a run slot taken as <name> (gated). The box (makeBox's /tmp/pg-gate-<sha7>-<random> unless --box names its folder, short since herdr's socket path must fit 104 bytes) holds the HOME, the stand-ins, a bare source repo and the screenshots.
 import {
   chmodSync,
   existsSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
   symlinkSync,
@@ -21,6 +22,7 @@ import { networkChangedWait } from "../agent-browser-retry"
 import { boxEnv } from "../box-env"
 import { procSource, type SysctlName, sysctlOf } from "../ops-machine/readings"
 import { gateLine, type GateWord } from "../pr-merge/ship-lines"
+import { onStop } from "../pr-merge/stop"
 import { BOX_LABEL } from "./docker"
 import { withGateLock } from "./lock"
 import {
@@ -286,8 +288,11 @@ export const plantLogin = (box: string, home: string, reading: ReturnType<typeof
   writeFileSync(join(home, ".claude", ".credentials.json"), reading.credentials, { mode: 0o600 })
 }
 
+// Lets a stop that came in while blocking steps ran end the run, before the next one blocks it again; a wait of 0 returns before Bun reads the signal (measured on 1.5.0, after a connect).
+const stopLands = () => Bun.sleep(5)
+
 // A box at sha: the HOME, the stand-ins first on PATH, a bare source.git holding sha as pinned and as main, as a ship leaves it, beside origin's canary (HEAD main, as GitHub's), its clone at HOME/playground where install.sh finds it, and the box's own portless proxy on a high port with no TLS, so the box's stack never routes through this Mac's proxy.
-const prep = (box: string, sha: string) => {
+const prep = async (box: string, sha: string) => {
   const home = join(box, "h")
   mkdirSync(join(box, "stubs"), { recursive: true })
   mkdirSync(join(box, "shots"), { recursive: true })
@@ -340,6 +345,7 @@ const prep = (box: string, sha: string) => {
     writeFileSync(join(box, "usage-api", "profile"), JSON.stringify(reading.profile))
     writeFileSync(join(box, "usage-api", "usage"), JSON.stringify(reading.usage))
   }
+  await stopLands()
   const proxy = run([PORTLESS, "proxy", "start", "-p", PROXY_PORT, "--no-tls"], {
     env: boxEnv(home, { PORTLESS_SYNC_HOSTS: "0" }),
   })
@@ -391,7 +397,7 @@ export const installSpawn = () => ({
   limitMs: INSTALL_LIMIT_S * 1000,
 })
 
-// Sends SIGTERM to child's whole process group once limitMs passes, as coreutils' timeout does, so a hung grandchild holding the pipes ends with it; a child that exits first is never signalled.
+// Sends SIGTERM to child's whole process group once limitMs passes, as coreutils' timeout does, so a hung grandchild holding the pipes ends with it, and SIGKILL when the run itself is stopped, which its group does not hear of; a child that exits first is never signalled.
 export const groupLimit = (
   child: { exited: Promise<unknown>; pid: number },
   limitMs: number,
@@ -404,7 +410,8 @@ export const groupLimit = (
       return
     }
   }, limitMs)
-  void child.exited.finally(() => clearTimeout(timer))
+  const ended = onStop(async () => kill(-child.pid, "SIGKILL"))
+  void child.exited.finally(() => clearTimeout(timer)).finally(ended)
 }
 
 // install.sh piped to bash as `curl | bash` runs it, with installEnv's clean environment; a fault when bash cannot start.
@@ -1039,7 +1046,9 @@ export const stopBox = (box: string, home: string, portless = PORTLESS, docker =
   const procs = join(checkout, "scripts", "ops", "dashboard", "procs.sh")
   for (const job of ["dashboard-dev", "dashboard-ingest", "dashboard-web", "dashboard-web-next"])
     if (existsSync(procs)) run(["bash", procs, "stop", job], { env })
-  run([portless, "proxy", "stop", "-p", PROXY_PORT], { env })
+  // with no pid of the box's own to read, portless would stop whatever holds the port
+  if (existsSync(join(home, ".portless", "proxy.pid")))
+    run([portless, "proxy", "stop", "-p", PROXY_PORT], { env })
   const names = run([
     docker,
     "ps",
@@ -1064,13 +1073,55 @@ export const clean = (box: string, home: string, portless = PORTLESS, docker = "
   dropBox(box)
 }
 
+// Cleans a stopped run's box in a process of its own, since a stop from an agent session kills the run's whole tree a second or two after its SIGTERM; it takes the gate lock once the run has gone.
+export const cleanApart = (box: string, keep: boolean) => {
+  const log = openSync(`${box}-clean.log`, "a")
+  const argv = [process.execPath, import.meta.path, "--clean", box, keep ? "--keep" : ""]
+  Bun.spawn(argv, { cwd: REPO, detached: true, stdio: ["ignore", log, log] }).unref()
+  console.error(`gate: stopped; its box is cleaned apart, its log ${box}-clean.log`)
+}
+
+// Makes a box and gets it ready, cleaned apart by a stop from then on and at once when ready throws; null, with no box, while port is held, since portless then starts nothing, exits 0 and leaves the box to find the live proxy.
+export const startBox = async <T>(
+  make: () => string,
+  ready: (box: string) => Promise<T>,
+  keep: boolean,
+  port = Number(PROXY_PORT),
+): Promise<({ box: string } & T) | null> => {
+  const held = await Bun.connect({ hostname: "127.0.0.1", port, socket: { data() {} } }).catch(
+    () => null,
+  )
+  if (held) {
+    held.end()
+    console.error(
+      `gate: port ${port}, the box's own, is held already, so this run stops; when a killed run left its box, bun run gate:new-user --clean <box> clears it`,
+    )
+    return null
+  }
+  const box = make()
+  onStop(async () => cleanApart(box, keep))
+  try {
+    const got = await ready(box)
+    await stopLands()
+    return { box, ...got }
+  } catch (error) {
+    clean(box, join(box, "h"))
+    throw error
+  }
+}
+
 const main = async (args: string[]) => {
   if (args[0] === "--clean" && args[1]) {
     const box = resolve(args[1])
-    return withGateLock(dataDir(), async () => {
-      clean(box, join(box, "h"))
-      return 0
-    })
+    const end = args.includes("--keep") ? stopBox : clean
+    return withGateLock(
+      dataDir(),
+      async () => {
+        end(box, join(box, "h"))
+        return 0
+      },
+      { everyMs: 250 },
+    )
   }
   const sha = args.find((a) => !a.startsWith("--"))
   const pr = args.includes("--pr") ? (args[args.indexOf("--pr") + 1] ?? "") : null
@@ -1136,8 +1187,13 @@ const main = async (args: string[]) => {
 // The box's whole run at full: its install, its steps, its clean and its verdict.
 const runBox = async (full: string, parent: string, pr: string | null, keep: boolean) => {
   const steps: Step[] = []
-  const box = makeBox(full, parent)
-  const { home, path } = prep(box, full)
+  const started = await startBox(
+    () => makeBox(full, parent),
+    (box) => prep(box, full),
+    keep,
+  )
+  if (!started) return 2
+  const { box, home, path } = started
   const stray = strayStandIns(box, home, Object.keys(stubs(box, "")))
   if (stray.length) {
     clean(box, home)

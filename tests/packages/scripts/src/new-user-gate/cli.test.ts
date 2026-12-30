@@ -66,6 +66,7 @@ import {
   seedArgv,
   shotAfter,
   spawnOrFault,
+  startBox,
   startCopy,
   startJob,
   STEP_COUNT,
@@ -479,6 +480,8 @@ describe("the box", () => {
     const box = makeBox("abcdef1234567890", parent)
     const bin = join(parent, "bin")
     const calls = join(parent, "portless-calls")
+    mkdirSync(join(box, "h", ".portless"), { recursive: true })
+    writeFileSync(join(box, "h", ".portless", "proxy.pid"), "4194999")
     mkdirSync(bin, { recursive: true })
     writeFileSync(join(bin, "docker"), "#!/bin/sh\nexit 0\n")
     writeFileSync(join(bin, "portless"), `#!/bin/sh\n{ echo "argv $*"; env; } >> '${calls}'\n`)
@@ -1531,6 +1534,119 @@ describe("from the host's own docker and the desk's .env", () => {
 })
 
 // An older checkout's gate once ran a box with no live.container seed, which reused the live dashboard's database (#2826).
+// A stopped run once left its proxy on the box's port, and the next run took it for its own and met the live one (#4731).
+describe("a stopped run", () => {
+  const SHA = "647bbfe931cab96aa71eca1bb15b01a26ae3cf69"
+  const parent = realpathSync(mkdtempSync(join(tmpdir(), "gate-stop-")))
+  afterAll(() => rmSync(parent, { force: true, recursive: true }))
+  const until = async (ok: () => boolean) => {
+    for (const end = Date.now() + 15_000; !ok() && Date.now() < end;) await Bun.sleep(50)
+    return ok()
+  }
+
+  // Stops a stand-in run as an agent session does: SIGTERM, then SIGKILL for its whole group half a second on, while the clean's docker call takes a second
+  const stopped = async (...args: string[]) => {
+    const box = makeBox(SHA, parent)
+    const home = join(box, "h")
+    const bin = join(box, "bin")
+    mkdirSync(bin)
+    writeFileSync(join(bin, "docker"), `#!/bin/sh\nsleep 1\necho "$*" >> '${box}.docker'\n`)
+    chmodSync(join(bin, "docker"), 0o755)
+    const child = Bun.spawn(
+      [process.execPath, join(import.meta.dir, "stop-child.ts"), box, ...args],
+      {
+        detached: true,
+        env: scratchEnv(join(parent, "home"), { PATH: `${bin}:${process.env.PATH}` }),
+        stderr: "pipe",
+        stdout: "pipe",
+      },
+    )
+    const { value } = await child.stdout.getReader().read()
+    child.kill("SIGTERM")
+    await Bun.sleep(args.length > 1 ? 2_000 : 500)
+    try {
+      process.kill(-child.pid, "SIGKILL")
+    } catch {}
+    const code = await child.exited
+    const asked = () => existsSync(`${box}.docker`) && readFileSync(`${box}.docker`, "utf8")
+    return { asked, box, code, group: Number(new TextDecoder().decode(value)), home }
+  }
+  const runs = (group: number) => {
+    try {
+      return process.kill(-group, 0)
+    } catch {
+      return false
+    }
+  }
+
+  test("ends with its install's group gone, and its box is cleaned though its whole group is killed", async () => {
+    const { box, code, group } = await stopped("drop")
+    expect(code).toBe(143)
+    expect(await until(() => !runs(group))).toBe(true)
+    expect(await until(() => !existsSync(box))).toBe(true)
+    expect(existsSync(join(parent, "home", ".playground", GATE_LOCK))).toBe(false)
+  })
+
+  test("under --keep has its processes stopped and its files kept", async () => {
+    const { asked, box } = await stopped("keep")
+    expect(await until(() => String(asked()).split("\n").length > 2)).toBe(true)
+    await until(() => !existsSync(join(parent, "home", ".playground", GATE_LOCK)))
+    expect(existsSync(join(box, MARKER))).toBe(true)
+  })
+
+  test("is cleaned when the stop came in while the box was being made, which blocks", async () => {
+    const { box, code } = await stopped("drop", "blocks")
+    expect(code).toBe(143)
+    expect(await until(() => !existsSync(box))).toBe(true)
+  })
+
+  test("a run that finds the box's port held says so and makes no box, and one that finds it free makes its own", async () => {
+    const said = spyOn(console, "error").mockImplementation(() => {})
+    const held = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } })
+    const { port } = held
+    const made: string[] = []
+    const make = () => {
+      made.push(makeBox(SHA, parent))
+      return made.at(-1)!
+    }
+    try {
+      expect(await startBox(make, async () => ({ home: "h" }), false, port)).toBeNull()
+      expect(made).toEqual([])
+      expect(String(said.mock.calls[0]?.[0])).toContain(`port ${port}, the box's own, is held`)
+      expect(String(said.mock.calls[0]?.[0])).toContain("--clean <box>")
+      held.stop(true)
+      const got = await startBox(make, async () => ({ home: "h" }), false, port)
+      expect(got).toEqual({ box: made[0]!, home: "h" })
+    } finally {
+      held.stop(true)
+      said.mockRestore()
+    }
+  })
+
+  test("a box that could not be made ready is removed, and its error goes on", async () => {
+    let box = ""
+    const make = () => (box = makeBox(SHA, parent))
+    const fails = async () => {
+      throw new Error("could not clone")
+    }
+    await expect(startBox(make, fails, false, 1)).rejects.toThrow("could not clone")
+    expect(box).not.toBe("")
+    expect(existsSync(box)).toBe(false)
+  })
+
+  test("a clean of a box that recorded no proxy leaves the port's holder alone", () => {
+    const box = makeBox(SHA, parent)
+    const bin = join(box, "bin")
+    mkdirSync(bin)
+    for (const name of ["docker", "portless"]) {
+      writeFileSync(join(bin, name), `#!/bin/sh\necho "${name} $*" >> '${box}.calls'\n`)
+      chmodSync(join(bin, name), 0o755)
+    }
+    clean(box, join(box, "h"), join(bin, "portless"), join(bin, "docker"))
+    expect(readFileSync(`${box}.calls`, "utf8")).not.toContain("portless")
+  })
+})
+
 describe("the box's own docker, in the gate", () => {
   test("step 2 fails on any call the box's docker refused, naming each, and passes a log with none", () => {
     const calls =
@@ -1558,6 +1674,8 @@ describe("the box's own docker, in the gate", () => {
     const bin = join(parent, "bin")
     const log = join(parent, "calls")
     mkdirSync(bin)
+    mkdirSync(join(box, "h", ".portless"), { recursive: true })
+    writeFileSync(join(box, "h", ".portless", "proxy.pid"), "4194999")
     writeFileSync(join(box, "calls.log"), "claude --session x\n")
     writeFileSync(
       join(bin, "docker"),

@@ -111,6 +111,7 @@ The fix's PR adds its rewrite to `refused-spellings.ts` with its refused-forms r
 
 ## Traps
 
+A scratch HOME does not move portless's state, since a session's own `PORTLESS_STATE_DIR` wins: a proxy started by hand on a spare port once wrote its port and pid over the live proxy's, so give each scratch proxy a `PORTLESS_STATE_DIR` of its own.
 Write a run's output to a log file, then grep the log (`bun run test:file <paths> > <scratch>/run.log 2>&1`, then `grep -E "pass|fail" <scratch>/run.log`), since the run keeps its own exit status that way, and the `no-false-green` hook refuses a test run piped into `tail` or any other command ([scripts/hooks/README.md](../scripts/hooks/README.md#no-false-green)).
 Commit before a red-first swap, so the file's edits sit in a commit, and restore it with `git checkout HEAD -- <file>`, which brings back that commit, where `git checkout -- <file>` brings back the index, which holds the swap once it is staged: on 1 Nov a worker's restore after a red-first swap took the file's uncommitted edits with it, and the work was redone.
 Start the swap only after that commit exits 0, in a later call, so it never runs over uncommitted edits: on 7 Nov trace-count refused a chain's commit, the chain went on to its swap, and the restore wiped the fix, re-applied from a patch.
@@ -209,6 +210,8 @@ No end-to-end suite exists, and `bun run test:e2e` passes until `tests/` or a fo
 The new-user gate is the one end-to-end run: `bun run gate:new-user <sha>` (`packages/scripts/src/new-user-gate/`) installs that sha the way `curl | bash` does, in a scratch HOME inside its box,
 with stand-ins for claude, gh, brew, security and sudo, a logging curl (`stubs.ts`), a docker that reaches only the containers the box made (`docker.ts`) and its own portless proxy on port 14155.
 One run holds that port at a time: a second waits for the first through `new-user-gate.lock` in the data folder (`lock.ts`), checking every 5 s for up to 30 min, then exits 2 with no verdict; a `--keep` run stops the box's processes and keeps its files, and `--clean` takes the lock too.
+A SIGHUP, SIGINT or SIGTERM ends the run at once and hands its box to a `--clean` in a process of its own (`cleanApart`), since a `TaskStop` kills the run's whole tree a second or two after its SIGTERM; that clean waits up to 30 min for the lock and writes `<box>-clean.log`.
+A run that finds port 14155 held, as after a SIGKILL, stops with exit 2 and makes no box, since `portless proxy start` on a held port exits 0 and starts nothing, and the box then finds the live proxy; `--clean <box>` clears a left box.
 That docker labels each container the box starts, lists only those, takes `run` with first run's own flags alone (no volume, host path or host network, a publish on 127.0.0.1 alone), and refuses and logs any other call or one naming another's container, which fails step 2.
 It runs from a checkout at that sha, since the box is the calling checkout's gate code, and stops with exit 2 when that code differs from the sha's (the release skill's detached worktree).
 The install runs on this host's OS, since `installEnv` sets no `INSTALL_OS` and install.sh reads `uname -s`.
