@@ -132,7 +132,7 @@ const stub = (box: Box, data: string, overrides: Partial<ModelDeps> = {}) => {
       if ((found = /^docker rm -fv (\S+)$/.exec(command))) {
         steps.push(`stop ${found[1]}`)
         box.crashed?.delete(found[1]!)
-        // docker rm -f exits 0 for a name no container has, measured on Docker 29.6.2
+        // docker rm -fv exits 0 for a name no container has, measured on Docker 29.6.2
         return {
           code: 0,
           out: box.containers.delete(found[1]!)
