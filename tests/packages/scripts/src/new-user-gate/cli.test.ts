@@ -1571,6 +1571,9 @@ describe("a stopped run", () => {
       },
     )
     const { value } = await child.stdout.getReader().read()
+    // a clean that did not wait for the run would say here that it waits for the run's lock
+    if (how === "blocks") await Bun.sleep(1_000)
+    const early = existsSync(`${box}-clean.log`) && readFileSync(`${box}-clean.log`, "utf8")
     if (how === "blocks" || how === "install") child.kill(signal)
     await Bun.sleep(500)
     try {
@@ -1580,7 +1583,7 @@ describe("a stopped run", () => {
     // each clean asks docker twice
     const asked = () =>
       existsSync(`${box}.docker`) ? readFileSync(`${box}.docker`, "utf8").split("\n").length - 1 : 0
-    return { asked, box, code, group: Number(new TextDecoder().decode(value)) }
+    return { asked, box, code, early, group: Number(new TextDecoder().decode(value)) }
   }
   const runs = (group: number) => {
     try {
@@ -1606,12 +1609,16 @@ describe("a stopped run", () => {
   test.each([
     ["SIGTERM", 143],
     ["SIGKILL", 137],
-  ] as const)("is cleaned when %s came while it blocked in a call", async (signal, code) => {
-    const run = await stopped("drop", "blocks", signal)
-    expect(run.code).toBe(code)
-    expect(await until(() => !existsSync(run.box))).toBe(true)
-    expect(await until(() => !existsSync(`${run.box}-clean.log`))).toBe(true)
-  })
+  ] as const)(
+    "is cleaned when %s came while it blocked in a call, and not before",
+    async (signal, code) => {
+      const run = await stopped("drop", "blocks", signal)
+      expect(run.code).toBe(code)
+      expect(run.early).toBe("")
+      expect(await until(() => !existsSync(run.box))).toBe(true)
+      expect(await until(() => !existsSync(`${run.box}-clean.log`))).toBe(true)
+    },
+  )
 
   test("is cleaned when its box could not be made ready", async () => {
     const { box, code } = await stopped("drop", "fails")
