@@ -193,9 +193,9 @@ const liveHold = (state: MachineState, { config, now }: Pick<ModelDeps, "config"
     ? state.hold
     : null
 
-// Pure: whether commands.inspect's answer shows a container that runs and is not in a crash loop. Docker brings one back after each crash, reads it as running and counts that restart, where one a reboot brings back counts none; so a restarted one counts once its current run has outlasted a load.
+// Pure: whether commands.inspect's answer shows a container that runs and is not in a crash loop. Docker brings one back after each crash, reads it as running and counts that restart, where one a reboot brings back counts none; so a restarted one counts once its current run has outlasted a load. Its first line alone is docker's, since the runner puts stderr after it.
 const runs = (out: string, now: Date) => {
-  const [up, restarts, startedAt = ""] = out.trim().split(" ")
+  const [up, restarts, startedAt = ""] = out.trim().split("\n")[0]!.split(" ")
   return up === "true" && (restarts === "0" || now.getTime() - Date.parse(startedAt) >= LOAD_MS)
 }
 
