@@ -1,4 +1,5 @@
-import { dirname } from "node:path"
+import { appendFile, mkdir } from "node:fs/promises"
+import { dirname, join } from "node:path"
 
 import { dataDir } from "@packages/env/data-dir"
 import { extGit, scopeDir, scopesIn } from "@packages/settings"
@@ -15,7 +16,18 @@ const aheadOf = (data: string): string[] =>
     return out ? [`${scope} ${out}`] : []
   })
 
-// This machine's sync, then each peer's; each problem is one line to ops, and all of them are thrown as one.
+// A run's result, a line each with its time, kept in log/ops-ext-sync.log for the next day; one that cannot be written is said in the pane, since the sync itself is done.
+const keep = async ({ now, ops }: Context, lines: string[]) => {
+  try {
+    await mkdir(join(ops, "log"), { recursive: true })
+    const text = lines.map((line) => `${now.toISOString()} ${line.replace(/\s+/g, " ")}\n`)
+    await appendFile(join(ops, "log", "ops-ext-sync.log"), text.join(""))
+  } catch (error) {
+    console.error(`ext sync: its result was not kept: ${(error as Error).message}`)
+  }
+}
+
+// This machine's sync, then each peer's; the result is kept first, then each problem is one line to ops, and all of them are thrown as one.
 const syncAll = async (ctx: Context) => {
   const problems: string[] = []
   let lines: string[]
@@ -26,7 +38,9 @@ const syncAll = async (ctx: Context) => {
     lines = error instanceof SyncError ? error.lines : []
   }
   for (const line of lines) console.log(line)
-  problems.push(...(await syncPeerScopes(ctx, lines)))
+  const peers = await syncPeerScopes(ctx, lines)
+  problems.push(...peers.problems)
+  await keep(ctx, [...lines, ...peers.synced, ...problems])
   for (const problem of problems) await ctx.send("ops", problem)
   if (problems.length) throw new Error(problems.join("; "))
 }

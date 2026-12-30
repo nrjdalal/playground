@@ -46,7 +46,10 @@ In the app, **Set up settings** on the Settings page does the same for you: it n
   A change you make in between starts the same sync within 5 minutes.
 - After its own sync, the job syncs the same scopes on each machine `PLAYGROUND_PEERS` names, over ssh, so a setting you change here reaches your other machines by itself.
   A machine it cannot reach, or that could not sync, stays as it is until the next change or the next night, and Ops gets one line that names it.
-- A secrets scan runs before each push (the extensions' own secret shapes on every file, and gitleaks over the history when it is installed), and a hit stops that scope's push, naming the file and the kind of secret.
+- A secrets scan runs before each push: the extensions' own secret shapes on every file and on every commit the push sends (its message, its file names and its files), and gitleaks over the history when it is installed.
+  A hit stops that scope's push: a file on disk is named with the kind of secret, and a place in the commits with its commit too.
+  A file or a commit the scan cannot read stops it as well.
+- The job adds each run's result to `~/.playground/ops/log/ops-ext-sync.log`, one line with its time for each scope and machine.
 - A background job that runs a script or skill a sync changed restarts onto the new revision by itself, once it is between passes ([Ops jobs](/docs/jobs)).
 - `playground ext sync [<scope>]` syncs now.
 - With no GitHub login, syncing stays off and `playground doctor` says so.
