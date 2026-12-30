@@ -252,6 +252,7 @@ Sessions that work together share a workspace as full-height columns ([SPAWN.md]
   It stays quiet while gh keeps failing, and the pass after it tells Ops and resolves the alert.
   While the locked keyring was its last result and no desktop session is up, it starts no gh that reaches the keyring, since each such start leaks fds in the keyring daemon until gh hangs: it rewrites the result each minute, so the reads below keep skipping, and probes again once the keyring reads open, on Linux gh's login lies in its own file, or a desktop session is up,
   on the first beat after a boot or wake, or 6 hours after its last probe.
+  It starts no such gh either while `GitHub unreachable (network)` was its last result, no desktop session is up and the keyring does not read open, until the HEAD of `https://github.com` gets an answer or one of the same moments comes.
   On Linux `playground doctor`'s `gh login storage` line says whether gh keeps its login in that keyring, which a restart locks, or in its own file, and `gh reviewer login storage` says it for the reviewer login, once one is set up.
   While that result reads failed and is under 15 minutes old, every gh read that repeats skips gh and reads `gh unreachable`, so none floods a broken gh.
   Those reads are `ghRead`, `ghCall` and `ghSkipped` in `packages/scripts/src/gh-read.ts` (`playground sweep`, `playground rm`, `playground ci-wait`, `ship:title`, `ship:yard`, the train's `runGh`, ops-sweep, auto-end and the Dashboard's PR reads),
