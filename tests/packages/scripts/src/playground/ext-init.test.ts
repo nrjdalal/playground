@@ -52,7 +52,10 @@ const fixture = ({ login = ME, visibility = "PRIVATE" } = {}) => {
     if (verb === "view")
       return repos.has(slug)
         ? { code: 0, out: `${visibility} ${repos.get(slug)}\n` }
-        : { code: 1, out: "" }
+        : {
+            code: 1,
+            out: `GraphQL: Could not resolve to a Repository with the name '${slug}'. (repository)\n`,
+          }
     if (verb === "create")
       return repos.has(slug) ? { code: 1, out: "exists" } : (bare(slug), { code: 0, out: "" })
     return { code: 0, out: "" }
@@ -189,6 +192,16 @@ test("init --dry-run reads the login and its repository through gh, making nothi
   await expect(extInitCheck(open.data, open.run)).rejects.toThrow(`${SLUG} is public`)
 })
 
+test("a look-up that fails stops init and its dry run with gh's reason, and makes no repository (#4712)", async () => {
+  const { calls, data, run } = fixture()
+  const failing: Run = async (argv) =>
+    argv[2] === "view" ? { code: 1, out: "HTTP 502: Bad Gateway\n" } : run(argv)
+  const why = `gh could not look up ${SLUG}: HTTP 502: Bad Gateway`
+  await expect(extInit(data, failing, YES)).rejects.toThrow(why)
+  await expect(extInitCheck(data, failing)).rejects.toThrow(why)
+  expect(calls.filter((call) => call.startsWith("gh repo create"))).toEqual([])
+})
+
 test("with no gh login, or extensions that are another login's, init refuses", async () => {
   const none = fixture({ login: "" })
   await expect(extInit(none.data, none.run, YES)).rejects.toThrow(
@@ -230,7 +243,7 @@ describe("the real CLI with a fake gh first on PATH", () => {
 echo "$*" >> "${at}/gh.log"
 case "$1 $2" in
   "api user") echo ${ME} ;;
-  "repo view") [ -d "${at}/repos/$3.git" ] && echo "PRIVATE ${at}/repos/$3.git" || exit 1 ;;
+  "repo view") [ -d "${at}/repos/$3.git" ] && echo "PRIVATE ${at}/repos/$3.git" || { echo "GraphQL: Could not resolve to a Repository with the name '$3'. (repository)" >&2; exit 1; } ;;
   "repo create") git init -q --bare -b main "${at}/repos/$3.git" ;;
   "repo edit") ;;
   *) exit 1 ;;

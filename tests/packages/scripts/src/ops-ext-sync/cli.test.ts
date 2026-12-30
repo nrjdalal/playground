@@ -135,6 +135,26 @@ test("a scope that fails here goes to ops once, and each peer syncs the other sc
   expect(threw).toBe(true)
 })
 
+test("a look-up that fails here reaches ops with gh's reason, and the other scopes still sync (#4712)", async () => {
+  const { ctx, nightly, pushed } = setUp({ "spark-test": SYNCED })
+  const { run } = ctx
+  ctx.run = async (argv, ...rest) =>
+    argv[0] === "gh" && argv[3] === slugOf("acme")
+      ? { code: 1, out: "HTTP 401: Bad credentials (https://api.github.com/graphql)\n" }
+      : run(argv, ...rest)
+  const { peers, sent, threw } = await nightly()
+  expect(sent).toEqual([
+    expect.stringContaining(
+      `acme: gh could not look up ${slugOf("acme")}: HTTP 401: Bad credentials (https://api.github.com/graphql)`,
+    ),
+  ])
+  expect({ peers, pushed: pushed(ME), threw }).toEqual({
+    peers: [`spark-test ${ME}`],
+    pushed: true,
+    threw: true,
+  })
+})
+
 test("with every scope failed here no peer runs", async () => {
   const { nightly, visibility } = setUp({ "spark-test": SYNCED })
   visibility[slugOf("acme")] = visibility[slugOf(ME)] = "PUBLIC"

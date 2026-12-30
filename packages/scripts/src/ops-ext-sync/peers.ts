@@ -9,7 +9,7 @@ const SCOPE_MS = 5 * 60_000
 // a scope's name goes into the peer's shell, so only a plain one is read
 const SYNCED = /^(\w[\w.-]*) synced with /
 
-// Each scope these lines of this machine's sync say it synced, synced on every peer by its own playground ext sync <scope>, the peers all at once; one problem for each peer that did not sync them all, and one line for each that did. A peer with no gh login syncs nothing and still exits 0, so its lines are read, never its exit alone.
+// Each scope these lines of this machine's sync say it synced, synced on every peer by its own playground ext sync <scope>, the peers all at once; one problem for each peer that did not sync them all, and one line for each that did. A peer with no repository for a scope syncs nothing and still exits 0, so its lines are read, never its exit alone.
 export const syncPeerScopes = async (
   ctx: Context,
   here: string[],
