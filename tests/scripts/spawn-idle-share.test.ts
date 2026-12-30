@@ -54,6 +54,7 @@ describe("a start over the load line passes only at 40% idle now, 40% idle over 
     ["load5 just under 20 cores", { cores: 20, load5: 19.99 }],
     ["load5 just under 8 cores", { cores: 8, load5: 7.99 }],
     ["load1 alone over the line", { load1: 40, load5: 2 }],
+    ["a load at the line itself", { load5: 11.25 }],
   ])("%s passes, its row naming the way", async (_, machine) => {
     const r = await start(machine)
     expect(r.code, r.err).toBe(0)
@@ -141,8 +142,8 @@ describe("on Linux the idle share now comes from two /proc/stat reads", () => {
 })
 
 describe("the row names the way each other start passed the load gate", () => {
-  test("a start under the line", async () => {
-    const r = await start({ idle: 5, idle5: null, load5: 11 })
+  test("a start just under the line", async () => {
+    const r = await start({ idle: 5, idle5: null, load5: 11.24 })
     expect(r.code, r.err).toBe(0)
     expect(capacityLog(r).at(-1).readings.load_pass).toBe("under the line")
   })
