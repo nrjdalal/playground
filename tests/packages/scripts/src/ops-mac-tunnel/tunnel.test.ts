@@ -284,18 +284,74 @@ describe("ops-mac-tunnel: the health line", () => {
     await job.end()
   })
 
-  test("names the reason in the line while it waits", async () => {
+  test.each([
+    ["waiting", "ssh: connect to host mac port 22: Connection timed out"],
+    ["waiting", "ssh: connect to host mac port 22: Operation timed out"],
+    ["waiting", "ssh: connect to host mac port 22: No route to host"],
+    ["waiting", "ssh: connect to host mac port 22: Host is down"],
+    ["waiting", "Timeout, server mac not responding."],
+    ["waiting", "ssh: Could not resolve hostname mac.local: Name or service not known"],
+    [
+      "waiting",
+      "ssh: Could not resolve hostname mac.local: nodename nor servname provided, or not known",
+    ],
+    ["down", "ssh: connect to host mac port 22: Connection refused"],
+    ["down", "Connection to 192.0.2.1 port 22 timed out"],
+    ["down", "ssh: Could not resolve hostname mac.example: Name or service not known"],
+    ["down", "you@mac: Permission denied (publickey)."],
+    ["down", "Host key verification failed."],
+    ["down", "Error: remote port forwarding failed for listen port 13000"],
+  ])("PG-4726 the line is %s, with the reason, when ssh ends on %s", async (word, reason) => {
     let release: (() => void) | undefined
     const job = run({ wait: () => new Promise<void>((r) => (release = r)) })
     await until(() => job.ssh.starts.length === 1)
-    job.ssh.starts[0]!.exit(255, ["ssh: connect to host mac port 22: Connection timed out"])
-    await until(() => release !== undefined && job.result().startsWith("down: "))
-    expect(job.result()).toBe(
-      "down: ssh to mac ended 255: ssh: connect to host mac port 22: Connection timed out; ssh starts again in 2s",
-    )
+    job.ssh.starts[0]!.exit(255, [`${reason}\r`, "debug1: Exit status -1"])
+    await until(() => release !== undefined && job.result() !== "starting")
+    expect(job.result()).toBe(`${word}: ssh to mac ended 255: ${reason}; ssh starts again in 2s`)
     const done = job.end()
     release!()
     await done
+  })
+
+  test("PG-4726 a waiting line stays up, beating each cycle, through the next two tries, until the link is up", async () => {
+    let time = 1
+    const job = run({ now: () => time })
+    await until(() => job.ssh.starts.length === 1)
+    job.ssh.starts[0]!.exit(255, ["ssh: connect to host mac port 22: Connection timed out"])
+    await until(() => job.ssh.starts.length === 2)
+    const waiting = job.result()
+    expect(waiting).toStartWith("waiting: ")
+    const first = job.beatAt()
+    time += 60_000
+    await until(() => job.beatAt() !== first)
+    expect(job.result()).toBe(waiting)
+    job.ssh.starts[1]!.exit(255, ["ssh: connect to host mac port 22: Connection timed out"])
+    await until(() => job.ssh.starts.length === 3)
+    expect(job.result()).toBe(waiting.replace("in 2s", "in 4s"))
+    job.ssh.starts[2]!.line(OK(13000))
+    job.ssh.starts[2]!.line(OK(14000))
+    await until(() => job.result().startsWith("up: "))
+    job.routes(routes(33065, 4999))
+    await until(() => job.ssh.starts.length === 4)
+    expect(job.result()).toBe("starting")
+    await job.end()
+  })
+
+  test("PG-4726 a waiting line falls away once ssh is refused, and the try after says starting", async () => {
+    const releases: (() => void)[] = []
+    const job = run({ wait: () => new Promise<void>((r) => void releases.push(r)) })
+    await until(() => job.ssh.starts.length === 1)
+    job.ssh.starts[0]!.exit(255, ["ssh: connect to host mac port 22: Connection timed out"])
+    await until(() => releases.length === 1)
+    releases[0]!()
+    await until(() => job.ssh.starts.length === 2)
+    job.ssh.starts[1]!.exit(255, ["ssh: connect to host mac port 22: Connection refused"])
+    await until(() => releases.length === 2)
+    expect(job.result()).toStartWith("down: ")
+    releases[1]!()
+    await until(() => job.ssh.starts.length === 3)
+    expect(job.result()).toBe("starting")
+    await job.end()
   })
 
   test("is down, starting no ssh, while the live Dashboard has no route", async () => {

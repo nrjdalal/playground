@@ -339,7 +339,7 @@ const weekOf = (factory: Sample[], others: Sample[], account: string, t: number)
   }
 }
 
-// A steady beat that is not `ok` but is not a failure: up: for the tunnels, idle: for the relay, while waiting: (nothing to read yet) stays healthy for every job. The Dashboard reads this same list, its copy kept in step by a test.
+// A steady beat that is not `ok` but is not a failure: up: for the tunnels, idle: for the relay, while waiting: (nothing to read yet, or no answer from another machine) stays healthy for every job. The Dashboard reads this same list, its copy kept in step by a test.
 export const HEALTHY_PREFIXES: Record<string, string[]> = {
   "ops-mac-tunnel": ["up: "],
   "ops-model-tunnel": ["up: "],
@@ -358,8 +358,9 @@ export async function opsDown(ctx: Context): Promise<string[]> {
   const out = ([["dashboard", "dashboard/supervisor.sh"]] as const)
     .filter(([job, mark]) => !cmds.includes(mark) && !disabled.has(`ops-${job}`))
     .map(([job]) => `ops-down:${job}`)
+  // a job's name holds no dot, so a file with one more is a job's own beside its heartbeat, as ops-model-tunnel.ssh.json
   const files = (await readdir(ctx.ops).catch(() => [])).filter(
-    (f) => f.startsWith("ops-") && f.endsWith(".json") && !RETIRED.includes(f.slice(0, -5)),
+    (f) => /^ops-[^.]+\.json$/.test(f) && !RETIRED.includes(f.slice(0, -5)),
   )
   for (const file of files) {
     try {

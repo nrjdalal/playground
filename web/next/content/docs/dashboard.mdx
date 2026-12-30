@@ -186,7 +186,7 @@ Scripts lists the background jobs.
 A script's row shows its plain name over its status (Running, Waiting, Restarting, Failing or Down), when it runs and the model it calls when it calls one, such as `Script · Running · every 5 min`.
 A script that is Failing or Down shows in red, even while the group is collapsed.
 Restarting means an update just stopped the script to start it on newer code, and it reads Down if it is not back in 2 minutes.
-A Waiting script has nothing to read yet, such as Claude usage readings before you add a Claude account, and reads muted.
+A Waiting script has nothing to read yet, such as Claude usage readings before you add a Claude account, or gets no answer from another machine, as the reverse tunnel while that machine sleeps, and reads muted.
 Hover it for its job id, what it does, the reason and its last beat.
 What an extension's own job does comes from the description in that job's settings, and a job with no description there reads "No description in this job's settings".
 A script paused on purpose is not listed; the System page lists it under Paused.
