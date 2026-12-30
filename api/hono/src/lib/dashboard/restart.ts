@@ -4,7 +4,7 @@ import { join } from "node:path"
 import { spawnEnv } from "@packages/env/api-hono"
 import { readPin } from "@packages/settings"
 
-import { checkoutRoot, readsLive } from "@/lib/dashboard/fixture"
+import { mainCheckout, readsLive } from "@/lib/dashboard/fixture"
 import { unstickPath } from "@/lib/dashboard/unstick"
 import { dataDir } from "@/lib/sessions/paths"
 
@@ -138,7 +138,7 @@ export async function restartSession(
     checker = false,
     data = dataDir(),
     live = readsLive(),
-    root = checkoutRoot(),
+    root = mainCheckout(),
     run: runCommand = run,
   }: { checker?: boolean; data?: string; live?: boolean; root?: string | null; run?: Run } = {},
 ): Promise<Restarted> {

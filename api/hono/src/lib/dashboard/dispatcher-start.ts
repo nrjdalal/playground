@@ -3,7 +3,7 @@ import { join } from "node:path"
 import { spawnEnv } from "@packages/env/api-hono"
 import { type HarnessId, readSetting } from "@packages/settings"
 
-import { checkoutRoot, fixtureStart, readsLive } from "@/lib/dashboard/fixture"
+import { fixtureStart, mainCheckout, readsLive } from "@/lib/dashboard/fixture"
 import { bringingBack } from "@/lib/dashboard/restoring"
 import { DISPATCHER } from "@/lib/dashboard/workers"
 import { CODEX_LIVE_REFUSAL, isLiveFolder } from "@/lib/onboard/harness"
@@ -60,7 +60,7 @@ export async function startDispatcher({
   harness = alphaHarness(),
   live = readsLive(),
   name = DISPATCHER,
-  root = checkoutRoot(),
+  root = mainCheckout(),
   run: runCli = runCommand,
 }: {
   brief?: string

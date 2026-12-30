@@ -10,8 +10,15 @@ describe("the API's session starts hand their spawn env to spawn.sh", () => {
     "api/hono/src/lib/dashboard/dispatcher-start.ts",
     "api/hono/src/lib/dashboard/restart.ts",
     "api/hono/src/lib/dashboard/templates.ts",
-  ])
+  ]) {
+    const text = readFileSync(join(ROOT, file), "utf8")
     test(`${file} spawns with spawnEnv()`, () => {
-      expect(readFileSync(join(ROOT, file), "utf8")).toContain("env: spawnEnv()")
+      expect(text).toContain("env: spawnEnv()")
     })
+    // spawn.sh refuses a start from the live Dashboard's own worktree while its copy differs, which would leave a restarted session closed
+    test(`${file} runs the main checkout's copy`, () => {
+      expect(text).toContain("root = mainCheckout(),")
+      expect(text).not.toContain("checkoutRoot")
+    })
+  }
 })

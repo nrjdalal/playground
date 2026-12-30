@@ -6,6 +6,7 @@ import {
   currentSource,
   type DashboardSource,
   ensureFixture,
+  mainCheckout,
 } from "@/lib/dashboard/fixture"
 import { dataDir } from "@/lib/sessions/paths"
 
@@ -22,7 +23,7 @@ export const restoreMain = (
 ): string | null => {
   if (source.kind === "fixture") return join(ensureFixture(source), "checkout")
   if (source.kind !== "live" || !root) return null
-  return /^(.+)[\\/]\.claude[\\/]worktrees[\\/][^\\/]+$/.exec(root)?.[1] ?? root
+  return mainCheckout(root)
 }
 
 const STATUS = { 0: "restored", 1: "stopped", 3: "intact" } as const
