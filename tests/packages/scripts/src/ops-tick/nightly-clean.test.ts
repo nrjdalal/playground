@@ -2656,33 +2656,43 @@ test("a scratch folder no live session and no roster row but an ended one names 
 })
 
 describe("a gone session's folder and the processes that run", () => {
-  const pads = (night: ReturnType<typeof goneNight>) =>
-    [night.scratch("qq1zzz-1"), night.scratch("rr2zzz-1"), night.pad("ss3zzz-1")].map((at) => {
+  const pads = (night: ReturnType<typeof goneNight>, names = ["qq1zzz-1", "rr2zzz-1"]) =>
+    [...names.map(night.scratch), night.pad("ss3zzz-1")].map((at) => {
       mkdirSync(at, { recursive: true })
       writeFileSync(join(at, "notes.md"), "x\n")
       return at
     })
 
-  test("one a process uses stays, named, and the rest go, each on a list read right before its move", async () => {
-    let reads = 0
-    let used = ""
-    const night = goneNight([], [], {
-      procs: () => {
-        reads++
-        // the server is up at the second read alone
-        return reads === 2 ? [{ command: "bun serve.ts", cwd: used, pid: 7, sockets: [] }] : []
-      },
-    })
-    const [first, second, third] = pads(night)
-    used = second!
-    const line = await night.run()
-    expect(reads).toBe(3)
-    expect([first, second, third].map((at) => existsSync(at!))).toEqual([false, true, false])
-    expect(line).toContain(
-      `scratch ${second} kept: ${second} is held by pid 7 (bun serve.ts) working in ${second}`,
-    )
-    expect(night.sent.filter((s) => s.text.includes("process list"))).toEqual([])
-  })
+  test.each([
+    ["qq1zzz-1", "rr2zzz-1"],
+    ["rr2zzz-1", "qq1zzz-1"],
+  ])(
+    "one a process uses stays, named, and the rest go, each on a list read right before its move (%s made before %s)",
+    async (one, other) => {
+      let reads = 0
+      let used = ""
+      const night = goneNight([], [], {
+        procs: () => {
+          reads++
+          // the server is up at the second read alone
+          return reads === 2
+            ? [{ command: "bun serve.ts", cwd: used, pid: 4_194_305, sockets: [] }]
+            : []
+        },
+      })
+      const third = pads(night, [one, other]).at(-1)
+      // the disk gives the order the clean takes scratch/ in, which no file system promises
+      const [first, second] = readdirSync(dirname(night.scratch("x"))).map(night.scratch)
+      used = second!
+      const line = await night.run()
+      expect(reads).toBe(3)
+      expect([first, second, third].map((at) => existsSync(at!))).toEqual([false, true, false])
+      expect(line).toContain(
+        `scratch ${second} kept: ${second} is held by pid 4194305 (bun serve.ts) working in ${second}`,
+      )
+      expect(night.sent.filter((s) => s.text.includes("process list"))).toEqual([])
+    },
+  )
 
   test("a list that cannot be read keeps every folder and tells ops in one line of its own", async () => {
     const night = goneNight([], [], { procs: () => null })
@@ -2968,7 +2978,9 @@ describe("an ended row's folders within 7 days of its close (#3565, #3644)", () 
     const t = goneNight([{ name: "gg5hhh-tester", status: "ended" }], [], {
       procs: () => {
         reads++
-        return [{ command: "bun serve.ts", cwd: join(used, "web/next"), pid: 7, sockets: [] }]
+        return [
+          { command: "bun serve.ts", cwd: join(used, "web/next"), pid: 4_194_305, sockets: [] },
+        ]
       },
     })
     closedAgo(t.data, "gg5hhh-tester", 1)
@@ -2979,7 +2991,7 @@ describe("an ended row's folders within 7 days of its close (#3565, #3644)", () 
     expect(existsSync(join(used, "node_modules/zod/index.js"))).toBe(true)
     expect(existsSync(join(used, "web/next/.next/cache/a"))).toBe(true)
     expect(existsSync(join(free, "node_modules"))).toBe(false)
-    expect(line).toContain(`could not strip ${used} (${used} is held by pid 7 (bun serve.ts)`)
+    expect(line).toContain(`could not strip ${used} (${used} is held by pid 4194305 (bun serve.ts)`)
   })
 
   test("a process list that cannot be read keeps a closed session's clone whole and counts in the one line to ops", async () => {

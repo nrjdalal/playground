@@ -3059,7 +3059,7 @@ test("runRm --card refuses a path the decision names by a .. or through a symlin
 test.each([
   [
     "a process works in",
-    (at: string) => [{ command: "bun serve.ts", cwd: at, pid: 7, sockets: [] }],
+    (at: string) => [{ command: "bun serve.ts", cwd: at, pid: 4_194_305, sockets: [] }],
   ],
   ["no process list can clear", () => null],
 ])("a scratch folder that %s stays, by rm and by its --card", async (_why, list) => {
@@ -3070,7 +3070,7 @@ test.each([
   for (const words of [[at], [at, "--card", CARD]]) {
     const { code, err } = await rmTold(words, { ...yes, procs: () => list(at) })
     expect(code).toBe(1)
-    expect(err.join("\n")).toMatch(/is held by pid 7 \(bun serve.ts\)|cannot be listed/)
+    expect(err.join("\n")).toMatch(/is held by pid 4194305 \(bun serve.ts\)|cannot be listed/)
     expect(existsSync(at)).toBe(true)
   }
   expect((await rmTold([at], yes)).code).toBe(0)
@@ -3773,11 +3773,11 @@ describe("rm <path> --peer", () => {
   test("keeps an ended session's folder on the peer while a process there uses it", async () => {
     const { far, near, pad, run } = pair([AT])
     const at = pad("scratch")
-    far.deps.procs = () => [{ command: "bun serve.ts", cwd: at, pid: 7, sockets: [] }]
+    far.deps.procs = () => [{ command: "bun serve.ts", cwd: at, pid: 4_194_305, sockets: [] }]
     const { code, err } = await run(at)
     expect(code).toBe(1)
     expect(err).toEqual([
-      `playground: spark-b: ${at} is held by pid 7 (bun serve.ts) working in ${at}`,
+      `playground: spark-b: ${at} is held by pid 4194305 (bun serve.ts) working in ${at}`,
     ])
     expect(existsSync(at)).toBe(true)
     expect(near.told).toEqual([])
