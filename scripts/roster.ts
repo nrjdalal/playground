@@ -702,7 +702,7 @@ async function holders(pr: string | undefined, [folder, ...rest]: string[]): Pro
     const { processes } = await import("../packages/scripts/src/playground/rm")
     const procs = processes()
     const used = procHolder(at, procs)
-    if (used && !procs) throw new Refusal(`roster.ts: ${used}`, 2)
+    if (!procs) throw new Refusal(`roster.ts: ${used}`, 2)
     if (used) return console.log(used)
   }
   throw new Refusal(
