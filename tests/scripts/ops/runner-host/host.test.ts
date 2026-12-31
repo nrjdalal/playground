@@ -800,7 +800,7 @@ exit 1`)
     expect(suiteBeside("web", [], BIG_KB)).toBe("0 2")
   })
 
-  // #2529: the box is spark-9dfb, whose model server keeps 15 GiB; a suite or web build peaks at 4.5 GiB, an exec at 3.5 GiB
+  // #2529: the runner host's model server keeps 15 GiB; a suite or web build peaks at 4.5 GiB, an exec at 3.5 GiB
   test("a run takes a slot only while the box's free memory covers the need ci.sh passed it, the floor past its own peak", () => {
     const gib = (n: number) => Math.round(n * 1024 * 1024)
     expect(suiteBeside("suite", [], gib(19.4))).toBe("1 0")

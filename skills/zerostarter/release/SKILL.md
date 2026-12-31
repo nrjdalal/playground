@@ -84,7 +84,7 @@ b. **Contain.** Run every later command under `env -i`, so the run inherits noth
    ```
 
    The links leave the real cache's packages unchanged, measured on 16 Nov 2026 with bun 1.4.4: bun links cache files into `node_modules` and writes packages only as new files renamed into the rehearsal's own folders, and the one package script that rewrites a package file, vue-demi's postinstall, unlinks it first, so the cache's 128,749 files read the same by inode, mode, size and mtime after a frozen install and build of a tag and the candidate.
-   Its transpiled scripts in `<real home>/.bun/install/cache/@t@/` are the exception, measured on 30 Dec 2026 with bun 1.5.0: a changed script gets a new file, but an entry bun rejects is written again in place, so any session's bun can change a listed file there, and the listings leave that folder out.
+   The listings leave out its transpiled scripts, `<real home>/.bun/install/cache/@t@/`, measured on 31 Dec 2026 with bun 1.5.0: bun deletes an entry it rejects and renames a new file to the same path, and ext4 can give that file the freed inode number, so another session's fresh entry would read as a write through a link.
    Removing the scratch folder removes only the links, so the real cache keeps its files, while the folder still holds about 140,000 entries by count (129,000 files).
    The realism it trades: the seeded cache can hold packages an invitee's cache lacks, so the rehearsal no longer shows a package missing from a fresh cache.
    Put a stub on `PATH` for each side-effecting tool the update can call, one that logs each call and refuses; read `update.ts`, `ops-restart/cli.ts` and what they call for the list.
