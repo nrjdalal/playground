@@ -177,21 +177,22 @@ const syncScope = async (data: string, scope: string, slug: string, run: Run, te
     },
     { scopes: [scope] },
   )
-  const sent = withLock(
+  const { sent, waits } = withLock(
     data,
     () => {
       const sha = git("rev-parse", "HEAD")
       const held = heldSince(dir, sha, MAIN)
       if (pushedTo() !== where.url)
         held.push(`git gave a different push address than GitHub's for ${slug}`)
-      const waits = copyHold(data, scope)
-      if (waits) held.push(waits)
       if (held.length) throw new Error(`${scope}: refused, nothing pushed: ${held.join("; ")}`)
-      git("push", "-q", "--no-follow-tags", "origin", `${sha}:refs/heads/main`)
-      return sha
+      // a copy that waits holds the scope back and fails no run
+      const waits = copyHold(data, scope)
+      if (!waits) git("push", "-q", "--no-follow-tags", "origin", `${sha}:refs/heads/main`)
+      return { sent: sha, waits }
     },
     { scopes: [scope] },
   )
+  if (waits) return `${scope}: nothing pushed: ${waits}`
   return `${scope} synced with ${slug} at ${git("rev-parse", "--short", sent)}`
 }
 

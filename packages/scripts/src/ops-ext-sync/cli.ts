@@ -2,7 +2,7 @@ import { appendFile, mkdir } from "node:fs/promises"
 import { dirname, join } from "node:path"
 
 import { dataDir } from "@packages/env/data-dir"
-import { extGit, scopeDir, scopesIn, unreadFiles } from "@packages/settings"
+import { extGit, scopeDir, scopesIn, Unread, unreadFiles } from "@packages/settings"
 import { refreshCopy } from "@packages/settings/locked-copy"
 
 import { run, scheduled } from "../ops-job/job"
@@ -51,18 +51,26 @@ const syncAll = async (ctx: Context) => {
   if (problems.length) throw new Error(problems.join("; "))
 }
 
-// The locked copy of the secret store made again when the store changed, so the sync that follows carries it. A failure is one line to ops, sent again only once it reads otherwise, and stops no sync; it names no item, which Settings does.
+// The locked copy of the secret store made again when the store changed, so the sync that follows carries it. A failure is one line to ops, sent again only once it reads otherwise, and stops no sync; it names no item, which Settings does. A copy that waits for a settings file is a line of the run alone, since the watch tells ops of the file.
 const copyStore = () => {
   let said = ""
   return async (ctx: Context) => {
     let problem = ""
+    let waits = false
     try {
       await refreshCopy(dirname(ctx.ops), async (repo) => "url" in (await remoteOf(ctx.run, repo)))
-    } catch {
-      problem =
-        "the locked copy of the secret store was not renewed: look in Settings > Locked copy"
+    } catch (error) {
+      waits = error instanceof Unread
+      problem = waits
+        ? `the locked copy waits, and no new one was made: ${(error as Error).message}`
+        : "the locked copy of the secret store was not renewed: look in Settings > Locked copy"
     }
-    if (problem && problem !== said && !(await ctx.send("ops", problem).catch(() => false))) return
+    if (problem && problem !== said) {
+      if (waits) {
+        console.log(problem)
+        await keep(ctx, [problem])
+      } else if (!(await ctx.send("ops", problem).catch(() => false))) return
+    }
     said = problem
   }
 }
@@ -78,7 +86,10 @@ export const beats = (): Beat[] => {
     const line = now
       ? `tell the dispatcher; nobody else edits it: ${now}`
       : "every settings file and list reads again"
-    if (await ctx.send("ops", line, true)) unread = now
+    if (!(await ctx.send("ops", line, true))) return
+    unread = now
+    // what waited for the file goes with this beat
+    tried = []
   }
   let last: Promise<void> = Promise.resolve()
   const renewCopy = copyStore()

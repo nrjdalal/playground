@@ -9,7 +9,7 @@ import { armor, Decrypter, Encrypter, type Identity } from "age-encryption"
 import { accountKey, accountSettings } from "./accounts"
 import { guardedOrgs } from "./ext"
 import { extRepoOf } from "./extensions"
-import { commitExt, extGit, scopesIn, writeAtomically } from "./folder"
+import { commitExt, extGit, scopesIn, unreadSettings, writeAtomically } from "./folder"
 import { CORE, loginOf, scopeDir } from "./rendered"
 import {
   itemNames,
@@ -20,7 +20,8 @@ import {
   storeDir,
 } from "./secret-store"
 import { secretIn } from "./secrets"
-import { resolveKey, settingsFor, storedValue } from "./settings"
+import { resolveKey, settingsFor } from "./settings"
+import { settingRows } from "./settings-folder"
 
 // The locked copy of the secret store: each item that may travel, locked with age to the public half of a recovery key only the owner has, kept as one doc in the login's scope, so it syncs with the settings and `age -d` opens it. This machine never holds the recovery key: the owner's browser opens the copy's header with it and hands back that one file's own key.
 
@@ -76,42 +77,25 @@ export const sortNames = (
   return { left: names.filter((name) => !travels(name)), taken: names.filter(travels) }
 }
 
-const unread = (scope: string) => new Error(`${scope}'s settings.json does not read`)
-
-// One scope's settings.json as it stands: {} only for a scope that never had one.
-const valuesOf = (data: string, scope: string): Record<string, unknown> => {
-  const dir = scopeDir(data, scope)
-  let values: unknown
-  try {
-    values = JSON.parse(readFileSync(join(dir, "settings.json"), "utf8"))
-  } catch (error) {
-    const gone = (error as NodeJS.ErrnoException).code === "ENOENT"
-    if (gone && extGit(dir, ["cat-file", "-e", "HEAD:settings.json"]).code !== 0) return {}
-    throw unread(scope)
-  }
-  if (typeof values !== "object" || values === null || Array.isArray(values)) throw unread(scope)
-  return values as Record<string, unknown>
-}
-
 // The accounts Playground writes and each org a link names, from every scope's own file at this moment, or thrown naming the file that does not read.
 const travelRule = (data: string): { accounts: string[]; orgs: string[] } => {
   const login = loginOf(data)
   const scopes = scopesIn(data).filter((scope) => scope !== CORE)
   if (!scopes.includes(login)) throw new Error(`${login}'s settings are not here`)
-  const rows = [CORE, ...scopes].flatMap((scope) =>
-    Object.entries(valuesOf(data, scope)).map(([key, value]) => ({ key, scope, value })),
-  )
+  const unread = unreadSettings(data)
+  if (unread) throw unread
+  const rows = settingRows(data)
   // a rebase takes this machine's own commits off the files for a moment
   const git = join(scopeDir(data, login), ".git")
   if (["rebase-apply", "rebase-merge"].some((name) => existsSync(join(git, name))))
     throw new Error("the settings are being synced: try again in a moment")
   const links = rows.filter(({ key }) => resolveKey(key) === "ext.links")
-  const orgs = links.flatMap(({ key, scope, value }) => {
+  const orgs = links.flatMap(({ scope, value }) => {
     try {
       // null is no list of links either
-      return guardedOrgs({ "ext.links": storedValue(key, value) ?? "" })
+      return guardedOrgs({ "ext.links": value ?? "" })
     } catch {
-      throw new Error(`${unread(scope).message}: ext.links is not a list of links`)
+      throw new Error(`${scope}'s settings.json does not read: ext.links is not a list of links`)
     }
   })
   return {
