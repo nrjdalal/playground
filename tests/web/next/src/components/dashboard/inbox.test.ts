@@ -916,7 +916,7 @@ describe("Schedule's row", () => {
     expect(click).toContain("onClick={onRead}")
     expect(source).toContain("onRead={() => read()}")
     expect(source).toMatch(
-      /const read = \(\) =>\s+unread && !paused \? void settle\(\(\) => markRead\(\[item\.id\]\)\) : undefined/,
+      /const read = \(\) =>\s+\(unread && !paused \? void settle\(\(\) => markRead\(\[item\.id\]\)\) : undefined\)/,
     )
     expect(source).not.toContain('answerItem(item.id, "read"')
     expect(source).not.toContain('answerItem(item, "read"')
