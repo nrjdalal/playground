@@ -1946,11 +1946,9 @@ describe("holders", () => {
     expect([code, out]).toEqual([2, ""])
     expect(err).toContain("processes' folders cannot be listed")
     expect(holders("9")[0]).toBe(1)
-    expect(holders("9", `${clone}-gone`)).toEqual([
-      2,
-      "",
-      `roster.ts: no such folder ${clone}-gone\n`,
-    ])
+    // an unset variable in the call gives an empty word
+    for (const none of ["", `${clone}-gone`, join(bin, "ps")])
+      expect(holders("9", none)).toEqual([2, "", `roster.ts: no such folder "${none}"\n`])
     expect(holders("5", clone).slice(0, 2)).toEqual([0, "q8r2tx-reviewer\n"])
   })
 })
