@@ -195,7 +195,7 @@ describe("what the section reads", () => {
   test("settings that moved to another repo say so, and a key can still be checked", async () => {
     const b = box()
     await b.proof.prove(await open(await locked(b)))
-    expect((await b.view()).copy?.movedTo).toBeNull()
+    expect((await b.view()).copy).toMatchObject({ movedTo: null })
     b.set("ext.repos", { [ME]: `${ME}/elsewhere` })
     expect(await b.view()).toMatchObject({ copy: { movedTo: `${ME}/elsewhere` }, off: null })
     expect(await b.proof.lock(recipient)).toMatchObject({ ok: true })

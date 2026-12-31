@@ -75,7 +75,7 @@ describe("Settings > Locked copy", () => {
   })
 
   test("a copy another computer keeps names what this one holds as not copied", () => {
-    const html = render({ copy: { ...copy, mine: false } })
+    const html = render({ copy: { mine: false } })
     expect(html).toMatch(/Not copied from this computer.*playground-made-up \(taylor\)/)
     expect(html).not.toContain("In the copy")
     expect(html).not.toContain("Check my paper")
@@ -124,6 +124,6 @@ describe("how the last copy stands", () => {
       "Another computer keeps the copy now, and this one cannot read",
     ],
   ])("%s", (_, change, words) => {
-    expect(standing({ ...copy, ...change }, now)).toContain(words)
+    expect(standing({ ...copy, ...change } as Parameters<typeof standing>[0], now)).toContain(words)
   })
 })

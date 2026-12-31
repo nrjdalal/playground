@@ -728,15 +728,16 @@ describe("a locked copy from each of two computers", () => {
       repo: copyRepo(data),
     })
   // two computers whose login's scope syncs with one repository, each with a store of its own
-  const two = async () => {
+  const two = async (before?: (one: string) => Promise<unknown>) => {
     const { bares, data: one, run } = fixture()
     const bare = bares[`${ME}/playground-${ME}`]!
     const sync = (data: string) => syncExtensions({ data, only: ME, run })
+    put(one, "playground-one")
+    await before?.(one)
     await sync(one)
     const other = join(scratch, `data-${n++}`)
     mkdirSync(extensionsDir(other), { recursive: true })
     Bun.spawnSync(["git", "clone", "-q", bare, scopeDir(other, ME)])
-    put(one, "playground-one")
     put(other, "playground-other")
     const onGitHub = (path: string) => extGit(bare, ["show", `main:${path}`]).out
     return { one, onGitHub, other, sync }
@@ -758,6 +759,18 @@ describe("a locked copy from each of two computers", () => {
     expect(onGitHub("settings.json")).toContain("ext.order")
     expect(await alone(one)).toEqual({ mine: true, names: ["playground-one (someone)"] })
     expect(await alone(other)).toEqual({ mine: false, names: ["playground-other (someone)"] })
+  })
+
+  test("a computer that comes later reads the copy there as another's, and a key made on it takes the copy over", async () => {
+    const { one, onGitHub, other, sync } = await two(prove)
+    expect(readCopy(other)).toBe(readCopy(one))
+    expect(await alone(other)).toEqual({ mine: false, names: ["playground-other (someone)"] })
+    await prove(other)
+    await sync(other)
+    await sync(one)
+    expect(onGitHub("docs/locked-copy.md")).toBe(readCopy(other)!.trim())
+    expect((await alone(other)).mine).toBe(true)
+    expect((await alone(one)).mine).toBe(false)
   })
 
   test("a renewal on one after a proof on the other", async () => {
