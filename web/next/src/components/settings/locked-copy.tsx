@@ -80,7 +80,7 @@ function Steps({ view }: { view: LockedCopyView }) {
           with your settings, to your private GitHub repo.
         </p>
         {copy && <p>{standing(copy, new Date())}</p>}
-        {off && <p className="text-warning">No new copy now: {off}</p>}
+        {off && <p className="text-warning wrap-anywhere">No new copy now: {off}</p>}
       </div>
       <Names
         heading={
