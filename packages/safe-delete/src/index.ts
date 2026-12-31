@@ -273,7 +273,7 @@ const whyHolds = (path: string, roots: Roots): string | null => {
 }
 
 // The data folder's two session folders, scratch/<name>/ and scratchpad/<name>/, which every scratch rule below reads as one pair.
-const SCRATCH_DIRS = ["scratch", "scratchpad"] as const
+export const SCRATCH_DIRS = ["scratch", "scratchpad"] as const
 type ScratchDir = (typeof SCRATCH_DIRS)[number]
 
 // Whether path is a session's whole folder, directly in the data folder's scratchpad/.
@@ -1627,6 +1627,9 @@ export function removeScratch(dir: string, tmp = tmpdir()): string | null {
   if (dirname(real(abs)) !== real(tmp))
     return `${abs} is not a folder made in the temp folder ${tmp}`
   if (!lstat(join(abs, MARKER))?.isFile()) return `${abs} has no ${MARKER} marker`
+  // the marker goes last, so a removal cut short can be done again
+  for (const name of readdirSync(abs))
+    if (name !== MARKER) rmSync(join(abs, name), { force: true, recursive: true })
   rmSync(abs, { force: true, recursive: true })
   return null
 }

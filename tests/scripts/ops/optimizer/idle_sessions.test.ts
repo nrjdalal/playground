@@ -10,6 +10,7 @@ import {
   formatRow,
   formatTotal,
   liveInput,
+  liveSessions,
   type PrState,
   prStateLive,
   type RegistryEntry,
@@ -120,6 +121,40 @@ describe("branchUnmergedLive", () => {
     expect(await branchUnmergedLive(repo(), "acme/app", "pg-2100-next", async () => null)).toBe(
       true,
     )
+  })
+})
+
+describe("liveSessions", () => {
+  const folder = (files: Record<string, string>) => {
+    const dir = emptyDir()
+    for (const [file, text] of Object.entries(files)) writeFileSync(join(dir, file), text)
+    return dir
+  }
+  const entry = (name: string, pid: number) => JSON.stringify({ name, pid })
+  // past Linux's highest pid
+  const GONE = 4_194_305
+  const names = async (dir: string, strict?: boolean) =>
+    Object.keys(await liveSessions(dir, strict))
+
+  test("strict reads the running sessions, past the damaged entry of one that has gone", async () => {
+    const dir = folder({
+      "1.json": entry("a", process.pid),
+      "2.json": entry("b", GONE),
+      [`${GONE}.json`]: "{",
+    })
+    expect(await names(dir, true)).toEqual(["a"])
+  })
+
+  test("a folder that is gone and the damaged entry of a running process throw when strict alone", async () => {
+    const gone = join(emptyDir(), "gone")
+    const damaged = folder({ "1.json": entry("a", process.pid), [`${process.pid}.json`]: "{" })
+    for (const [dir, read] of [
+      [gone, []],
+      [damaged, ["a"]],
+    ] as const) {
+      expect(await names(dir)).toEqual([...read])
+      await expect(liveSessions(dir, true)).rejects.toThrow()
+    }
   })
 })
 
