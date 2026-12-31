@@ -1102,7 +1102,9 @@ describe("a message Claude Code holds", () => {
     const held = message("a", { at: later, code: "QUEUED", state: "queued" })
 
     test("a command its session runs, with when it started, for one held and for one typed", () => {
-      for (const waits of [held, message("a", { at: later, state: "typed" })]) {
+      const typed = message("a", { at: later, state: "typed" })
+      // one taken after the compaction keeps the mark of its last try, which counts no more
+      for (const waits of [held, typed, { ...typed, compacting: true }]) {
         const by = heldBy(waits, { ...alpha, commandSince: command })
         expect(by?.why.replace(/\s/g, " ")).toMatch(
           /^Queued: Alpha is running a command since 10:23/,

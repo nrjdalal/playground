@@ -563,7 +563,7 @@ export function factsIn(line: string, into: SessionFacts): SessionFacts {
       }
       const task = tasks[str(block.tool_use_id)]
       // a command that ran too long for the foreground, which Claude Code moved to the background by itself
-      if (!task && call?.name === "Bash" && str(result.backgroundTaskId)) {
+      if (call && str(result.backgroundTaskId)) {
         tasks[call.id] = processOf(call, str(d.cwd), str(result.backgroundTaskId))
       }
       if (!task || task.state !== "running") continue
