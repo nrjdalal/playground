@@ -33,7 +33,10 @@ playground settings import-jobs <jobs.json> [--launch-agents <dir>] [--scope <sc
 - A machine with no settings of its own runs on the defaults.
 - A `settings.json` that does not read, or that is gone though its scope's last commit holds it, is refused, not taken as empty: no setting changes at any scope, and `policy.json` keeps its last good text, so sessions go on with the settings they had.
   The Dashboard and the CLI answer with one line that names the file; tell the person who runs it.
-  Once the file reads again, for example after a sync that brings a mended one, settings change as before.
+  For a file that is gone, only a change gets that line: a read shows the scope with no settings.
+  Settings change as before once the file reads again.
+  When the damage came in with a commit, a sync that brings a mended file does that.
+  A file damaged or gone on this machine alone stops its own scope's sync until a person mends it.
 
 ### The keys
 
