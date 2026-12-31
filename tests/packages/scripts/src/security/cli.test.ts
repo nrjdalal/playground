@@ -351,7 +351,8 @@ test("the backup page's way back puts each value back byte for byte, and touches
     ).exitCode
   for (const [service, value] of Object.entries(items)) {
     expect(back(service)).toBe(0)
-    expect(readFileSync(join(b.store, service, encodeURIComponent(ACCOUNT)), "utf8")).toBe(value)
+    const found = run(b, ["find-generic-password", "-s", service, "-a", ACCOUNT, "-w"])
+    expect(found.stdout).toBe(`${value}\n`)
   }
   expect(back("playground-gone")).not.toBe(0)
   expect(readdirSync(b.store).sort()).toEqual(Object.keys(items))

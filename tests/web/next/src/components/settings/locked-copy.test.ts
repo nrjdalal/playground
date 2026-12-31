@@ -118,7 +118,11 @@ describe("how the last copy stands", () => {
       { movedTo: "made-up/elsewhere" },
       "Your settings now go to made-up/elsewhere",
     ],
-    ["kept elsewhere", { mine: false }, "Another computer keeps the copy now."],
+    [
+      "kept elsewhere",
+      { mine: false },
+      "Another computer keeps the copy now, and this one cannot read",
+    ],
   ])("%s", (_, change, words) => {
     expect(standing({ ...copy, ...change }, now)).toContain(words)
   })
