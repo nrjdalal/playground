@@ -4,9 +4,11 @@ import {
   listSettings,
   readSetting,
   resetSetting,
+  runningSetting,
   setSetting,
   settingHistory,
   shownValue,
+  unreadSettings,
 } from "@packages/settings"
 import { Hono } from "hono"
 import { describeRoute } from "hono-openapi"
@@ -21,6 +23,9 @@ import { dataDir } from "@/lib/sessions/paths"
 import { oneWords } from "@/lib/store/one-word"
 import { authMiddleware, guardWrites, requireConsoleRole, type StoreVariables } from "@/middlewares"
 import { done, invalid, notFound, responses, whoOf, whyFields } from "@/routers/store"
+
+// The keys a page reads outside Settings: the zone its times are in, and the harness the first dispatcher starts on. While a settings file does not read, they answer as sessions run, from the last good policy.json; every other key reads the files as before.
+const RUNNING_KEYS = ["clock.ownerZone", "harness.alpha"]
 
 const scopeQuery = z.strictObject({ org: z.string().optional() })
 
@@ -53,13 +58,19 @@ export const settingsRouter = new Hono<{ Variables: StoreVariables }>()
     describeRoute({
       tags: ["Settings"],
       description:
-        "One setting as a session of the org reads it: its value, its default and every row that sets it, an alias read through to its key, and a masked key's value by its last 4 characters alone",
+        "One setting as a session of the org reads it: its value, its default and every row that sets it, an alias read through to its key, and a masked key's value by its last 4 characters alone; while a settings file does not read, clock.ownerZone and harness.alpha answer the value sessions run with, and no row",
       ...responses(notFoundErrorResponses, conflictErrorResponses),
     }),
     sValidator("query", scopeQuery, invalid),
     async (c) => {
-      const read = readSetting(dataDir(), c.req.param("key"), c.req.valid("query").org)
-      if (!read) throw notFound(`setting ${c.req.param("key")}`)
+      const data = dataDir()
+      const key = c.req.param("key")
+      const { org } = c.req.valid("query")
+      const read =
+        !org && RUNNING_KEYS.includes(key) && unreadSettings(data)
+          ? runningSetting(data, key)
+          : readSetting(data, key, org)
+      if (!read) throw notFound(`setting ${key}`)
       return c.json({
         data: { ...read, rows: shownRows(read.rows), value: shownValue(read.key, read.value) },
       })

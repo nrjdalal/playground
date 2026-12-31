@@ -115,12 +115,7 @@ const loginOrNone = (data: string): string | undefined => {
   }
 }
 
-// What a session of the org reads for one key: its value and every row that sets it, or its default.
-export const readSetting = (data: string, key: string, org?: string) => {
-  const name = resolveKey(key)
-  if (!name) return null
-  const rows = settingRows(data)
-  const values = settingsFor(rows, loginOrNone(data) ?? "", org).values
+const answerOf = (name: string, rows: Row[], { values }: Settings) => {
   const field = settingFields().find((entry) => entry.key === name)!.field
   return {
     default: field.default,
@@ -128,6 +123,20 @@ export const readSetting = (data: string, key: string, org?: string) => {
     rows: rows.filter((row) => resolveKey(row.key) === name).sort(byScopeKey),
     value: name in values ? values[name] : field.default,
   }
+}
+
+// What a session of the org reads for one key: its value and every row that sets it, or its default.
+export const readSetting = (data: string, key: string, org?: string) => {
+  const name = resolveKey(key)
+  if (!name) return null
+  const rows = settingRows(data)
+  return answerOf(name, rows, settingsFor(rows, loginOrNone(data) ?? "", org))
+}
+
+// readSetting's answer from runningSettings, which holds no rows, for a read that goes on while a settings file does not read.
+export const runningSetting = (data: string, key: string) => {
+  const name = resolveKey(key)
+  return name ? answerOf(name, [], runningSettings(data, loginOrNone(data) ?? "")) : null
 }
 
 // A write's refusal while a settings file does not read. A change that first compares with what a read shows looks here before it does, since a read shows a gone file's scope with no settings.
