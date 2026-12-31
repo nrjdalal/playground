@@ -129,6 +129,15 @@ describe("an unchanged list is not sent again (PG-4758)", () => {
     ])
       expect([name, second.headers.get(name)]).toEqual([name, first.headers.get(name)!])
     expect(second.headers.getSetCookie()).toEqual([cookie])
+    // a header that a read starts to send turns this red until its place on the 304 is decided
+    expect([...first.headers.keys()].filter((name) => !second.headers.has(name))).toEqual([
+      "access-control-expose-headers",
+      "content-type",
+      "ratelimit-limit",
+      "ratelimit-policy",
+      "ratelimit-remaining",
+      "ratelimit-reset",
+    ])
     as("first", ["one", "two"])
     const third = await read(tag)
     expect([third.status, await third.json()]).toEqual([200, { data: { items: ["one", "two"] } }])
