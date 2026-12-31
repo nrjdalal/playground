@@ -7,7 +7,13 @@ import { copyProof } from "../../../../../api/hono/src/lib/store/locked-copy"
 import { copyState, readCopy } from "../../../../../packages/settings/src/locked-copy"
 import { itemFile, saveItem, storeDir } from "../../../../../packages/settings/src/secret-store"
 import { setSetting } from "../../../../../packages/settings/src/settings-folder"
-import { checkKey, keyGroups, makeKey, typedKey } from "../../../../../web/next/src/lib/locked-copy"
+import {
+  checkKey,
+  justSaved,
+  keyGroups,
+  makeKey,
+  typedKey,
+} from "../../../../../web/next/src/lib/locked-copy"
 
 // The browser's steps against the API's own, on a made-up store, with every request between them kept.
 const ME = "made-up-me"
@@ -99,12 +105,66 @@ describe("the recovery key in the browser", () => {
     expect(readCopy(data)).toBeNull()
   })
 
+  test("an answer that is lost after the save says that the copy may be saved, and the next check settles it", async () => {
+    const { key, recipient } = await makeKey()
+    const api = globalThis.fetch
+    for (const lost of [
+      () => Promise.reject(new TypeError("made-up network")),
+      () => Promise.resolve(new Response("made-up gateway", { status: 502 })),
+    ]) {
+      globalThis.fetch = (async (...asked: Parameters<typeof fetch>) => {
+        const answer = await api(...asked)
+        return String(asked[0]).endsWith("/prove") ? lost() : answer
+      }) as typeof fetch
+      expect(await refusal(checkKey(key, recipient))).toStartWith(
+        "No answer came back. The copy may be saved: keep every paper and press Check again.",
+      )
+      expect(copyState(data)?.recipient).toBe(recipient)
+      globalThis.fetch = lost as never
+      expect(await refusal(checkKey(key, recipient))).toStartWith(
+        "No answer came back. The copy may",
+      )
+    }
+    globalThis.fetch = api
+    expect(await checkKey(key, recipient)).toMatchObject({ saved: true })
+  })
+
   test("a refused step gives the API's own words and saves nothing", async () => {
     const { key, recipient } = await makeKey()
     rmSync(storeDir(data), { force: true, recursive: true })
     expect(await refusal(checkKey(key, recipient))).toContain("holds nothing that travels yet")
     expect(readCopy(data)).toBeNull()
   })
+})
+
+test("from the moment of a save the section speaks of the new copy, not sent yet, whatever stood there", () => {
+  const at = "2027-01-01T00:00:00.000Z"
+  const old = {
+    at: "",
+    mine: true,
+    movedTo: "",
+    provedAt: "",
+    recipient: "",
+    sent: true,
+    stale: true,
+  }
+  const after = justSaved("age1pq1madeup", new Date(at))
+  for (const copy of [old, { mine: false }, null])
+    expect(after({ copy, off: null, stays: ["a"], travels: ["b"] } as never)).toEqual({
+      copy: {
+        at,
+        mine: true,
+        movedTo: null,
+        provedAt: at,
+        recipient: "age1pq1madeup",
+        sent: false,
+        stale: false,
+      },
+      off: null,
+      stays: ["a"],
+      travels: ["b"],
+    })
+  expect(after(undefined)).toBeUndefined()
 })
 
 describe("the key on paper", () => {

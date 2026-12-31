@@ -218,6 +218,25 @@ describe("what the section reads", () => {
     expect(readCopy(b.data)).toBe(before)
   })
 
+  test("in the middle of a sync the copy is not said to be another computer's, and one whose file is gone is not said to be here", async () => {
+    const b = box()
+    await b.proof.prove(await open(await locked(b)))
+    const file = join(scopeDir(b.data, ME), "docs", "locked-copy.md")
+    const rebase = join(scopeDir(b.data, ME), ".git", "rebase-merge")
+    const text = readCopy(b.data)!
+    mkdirSync(rebase)
+    writeFileSync(file, "the copy before it")
+    expect(await b.view()).toMatchObject({
+      copy: null,
+      off: expect.stringContaining("being synced"),
+    })
+    rmSync(rebase, { recursive: true })
+    writeFileSync(file, text)
+    expect((await b.view()).copy).toMatchObject({ mine: true })
+    rmSync(file)
+    expect(await b.view()).toMatchObject({ copy: null, off: null })
+  })
+
   test("settings that change what travels leave the copy older than them", async () => {
     const b = box()
     b.put("playground-acme-token", "made-up-org-value")

@@ -52,6 +52,15 @@ describe("Settings > Locked copy", () => {
     expect(render({})).toMatch(/^<section[^>]*class="ph-no-capture /)
   })
 
+  test("takes a saved copy into its line before it reads again, and reads again after a refusal", async () => {
+    const source = await Bun.file(join(web, "src/components/settings/locked-copy.tsx")).text()
+    expect(source).toMatch(
+      /justSaved\(step.recipient, new Date\(\)\)\s*queryClient.setQueryData<LockedCopyView>\(LOCKED_COPY_KEY, saved\)\s*reread\(\)/,
+    )
+    expect(source).toMatch(/onRefused=\{reread\}/)
+    expect(source).toMatch(/setRefused\(\(error as Error\).message\)\s*onRefused\(\)/)
+  })
+
   test("names what goes in and what stays out above its button", () => {
     const html = render({})
     expect(html).toMatch(
@@ -84,7 +93,12 @@ describe("Settings > Locked copy", () => {
 
   test("the typed key is masked with no password field or form a browser would offer to save", () => {
     const html = renderToStaticMarkup(
-      createElement(TypedKey, { onCancel: () => {}, onSaved: () => {}, recipient: "made-up" }),
+      createElement(TypedKey, {
+        onCancel: () => {},
+        onRefused: () => {},
+        onSaved: () => {},
+        recipient: "made-up",
+      }),
     )
     expect(html).toContain("[-webkit-text-security:disc]")
     expect(html).toContain('type="text"')

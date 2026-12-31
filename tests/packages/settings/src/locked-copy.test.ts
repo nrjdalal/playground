@@ -275,6 +275,19 @@ describe("the saved copy", () => {
     expect(existsSync(join(scopeDir(data, ME), "docs", `${COPY_KEY}.md`))).toBe(true)
   })
 
+  test("one that does not read back as it was locked is not saved, and the one before it, or none, stays", async () => {
+    const { data } = box()
+    // half a letter pair, which no file can hold
+    const torn = { names: [], storeAt: 1, text: "made-up \ud800" }
+    const tear = () => saveCopy(data, torn, { ...kept(data), recipient })
+    expect(tear).toThrow("it does not read back")
+    expect([readCopy(data), copyState(data)]).toEqual([null, null])
+    await save(data)
+    const before = [readCopy(data), copyState(data)]
+    expect(tear).toThrow("it does not read back")
+    expect([readCopy(data), copyState(data)]).toEqual(before)
+  })
+
   test("reads as sent once origin's main holds it", async () => {
     const { data } = box()
     await save(data)
