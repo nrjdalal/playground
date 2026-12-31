@@ -1977,7 +1977,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   Each pass it also reads each such live session's executable (lsof's first txt file for its pid), and when that file no longer exists, as after a Claude Code update deletes the old one, it tells the session's lead once per process to close and resume it, a manager's to the dispatcher and the dispatcher's to the ops seat, which respawns it,
   since tccd cannot attribute such a process and macOS then denies the Desktop folder to every herdr session.
 - It denies a permission prompt the moment it opens in a session that must stay free for the owner, so the session goes on at once rather than after Claude Code's 120 s: the roles in `UNANSWERED`, the dispatcher's alone, a subagent's prompt there included.
-  Every other session's prompt waits for its manager, and an AskUserQuestion or an ExitPlanMode waits for the owner in every session.
+  Every other session's prompt waits for its manager, and it denies no AskUserQuestion or ExitPlanMode in any session: a plan waits for the owner, and [no-chat-question](#no-chat-question) says which sessions may open a question.
   The answer is Claude Code's `PermissionRequest` decision (`promptRefusal()`), always `deny`, never `allow`, and the record is written as for any prompt.
   Claude Code's input names no reason for its prompt, so the message says the command could not be read only when it holds a form [no-prompt-stop](#no-prompt-stop) knows; any other is told that it would have waited, a Bash call also to try a simpler shape.
   Both have a call that deletes something go to the owner in words, never out again in another form.
