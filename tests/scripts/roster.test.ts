@@ -48,7 +48,7 @@ const factoryConfig = (agents: Agent[]): string => {
   return dir
 }
 
-const run = async (config: string, args: string[], readback?: Agent[]) => {
+const run = async (config: string, args: string[], readback?: Agent[], env = {}) => {
   // A read-back seed file holds the row the set reads back, so a prs-= the write-back just cleared still reads set in the read-back, which the read-back check refuses, so the check has a row that drives it. The preload is a .ts module, since a preload is never a .json file Bun can import.
   const seed = readback ? join(scratch, `readback-${++dirs}.seed.json`) : undefined
   if (seed) writeFileSync(seed, JSON.stringify({ agents: readback }))
@@ -61,6 +61,7 @@ const run = async (config: string, args: string[], readback?: Agent[]) => {
       PLAYGROUND_DATA_DIR: join(config, "playground"),
       PLAYGROUND_MERGE_QUEUE: join(config, "playground", "merge-queue.json"),
       ...(seed ? { ROSTER_READBACK_FILE: seed } : {}),
+      ...env,
     },
     stderr: "pipe",
     stdout: "pipe",
@@ -1922,7 +1923,25 @@ describe("holders", () => {
     }
     const free = await run(config, ["holders", "9", clone])
     expect([free.code, free.out]).toEqual([1, ""])
+    // the words the review skill tells a reviewer to look for
+    expect(free.err).toContain("no live row holds")
     expect(bytes(config)).toBe(before)
+  })
+
+  test("a clone's name is read whole, whatever the caller's locale", async () => {
+    const clone = join(realpathSync(scratch), "review-9-caf\u00e9\\\u{1fae9}")
+    mkdirSync(clone)
+    const child = Bun.spawn(["sleep", "60"], { cwd: clone })
+    const config = configWith(rows)
+    try {
+      const used = await run(config, ["holders", "9", clone], undefined, { LC_ALL: "C" })
+      expect([used.code, used.err]).toEqual([0, ""])
+      expect(used.out).toContain(`pid ${child.pid} (sleep 60) working in ${clone}`)
+    } finally {
+      child.kill()
+      await child.exited
+    }
+    expect((await run(config, ["holders", "9", clone], undefined, { LC_ALL: "C" })).code).toBe(1)
   })
 
   test("a list of processes that cannot be read exits 2, never 1, and is read only for a folder no row holds", async () => {

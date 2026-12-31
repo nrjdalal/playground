@@ -1988,6 +1988,19 @@ describe("other repos' worktrees", () => {
     expect(runs.some((r) => r.includes("--force"))).toBe(false)
   })
 
+  test("a worktree a process works in stays, its name read whole", async () => {
+    const { ctx, deps, sent, w } = night()
+    const path = worktreeOf(dirname(dirname(dirname(w.done))), "caf\u00e9", true)
+    const fake = ctx.run
+    ctx.run = async (argv, timeoutMs, stdin) =>
+      argv.join(" ") === "lsof -a -d cwd -F n"
+        ? { code: 0, out: `p2\nfcwd\nn${path.replace("\u00e9", String.raw`\xc3\xa9`)}/src\n` }
+        : fake(argv, timeoutMs, stdin)
+    await nightlyClean(deps)(ctx)
+    expect(existsSync(path)).toBe(true)
+    expect(outbox(sent)).toContain(`worktree ${path} kept: a live process works in it`)
+  })
+
   test("a worktree that fails a test is kept, its reason in the outbox line", async () => {
     const { ctx, deps, sent, w } = night()
     await nightlyClean(deps)(ctx)
