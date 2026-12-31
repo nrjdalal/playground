@@ -4,7 +4,7 @@ import { useCallback, useSyncExternalStore } from "react"
 
 import type { GroupLabel } from "@/lib/dashboard"
 
-// Every group the sidebar's nav draws, each one's label its toggle.
+// Every group a sidebar draws, each one's label its toggle: the Dashboard's, and the hosted build's Channels and Direct messages.
 export type NavGroup =
   | Exclude<GroupLabel, "Dispatchers">
   | "Channels"
@@ -85,8 +85,6 @@ export function useGroupOpen(
 
 // Every group you can drag into another place, in the order the sidebar draws them until you do; Threads stays first.
 export const ORDERED_GROUPS = [
-  "Channels",
-  "Direct messages",
   "Orchestrators",
   "AI Runners",
   "Subagents",
@@ -111,7 +109,7 @@ export const groupOrder = (raw: string | null): OrderedGroup[] => {
   return [...kept, ...ORDERED_GROUPS.filter((group) => !kept.includes(group))]
 }
 
-// Pure: the whole order after a shown group moves from one place among the shown groups to another; a hidden group, such as Channels with no rows, keeps its own place.
+// Pure: the whole order after a shown group moves from one place among the shown groups to another; a hidden group, such as Other with no rows, keeps its own place.
 export const moveGroup = (
   order: OrderedGroup[],
   shown: OrderedGroup[],

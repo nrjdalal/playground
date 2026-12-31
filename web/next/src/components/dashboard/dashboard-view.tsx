@@ -12,7 +12,6 @@ import { FEED_LABELS } from "@/components/dashboard/app-sidebar"
 import { Composer } from "@/components/dashboard/composer"
 import { useDashboard } from "@/components/dashboard/dashboard"
 import { OwnerOnly } from "@/components/dashboard/owner-only"
-import { ReadOnlyLine } from "@/components/dashboard/read-only-line"
 import { WorkerStream } from "@/components/dashboard/worker-stream"
 import { CheckedLine, ChecksCard, readChecks } from "@/components/first-run/checks"
 import { HarnessCards } from "@/components/first-run/harness-cards"
@@ -247,8 +246,7 @@ function Checklist({ name }: { name: string }) {
           )
         })}
       </ol>
-      {list.start && config.hosted && <ReadOnlyLine />}
-      {list.start && !config.hosted && (
+      {list.start && (
         <Button disabled={start.isPending || start.isSuccess} onClick={() => start.mutate()}>
           {(start.isPending || start.isSuccess) && <Spinner />}
           Start {name}
@@ -300,7 +298,7 @@ function NoBox({ name, why }: { name: string; why: string }) {
   const draft = useDraft(name)
   return (
     <div role="status" className="mb-2 flex flex-col gap-1 py-2">
-      <ReadOnlyLine line={`${why} ${keptLine(draft)}`.trim()} />
+      <p className="text-muted-foreground text-xs">{`${why} ${keptLine(draft)}`.trim()}</p>
       {draft?.text.trim() && (
         <p className="max-h-[40vh] overflow-y-auto text-sm break-words whitespace-pre-wrap select-text">
           {draft.text}
@@ -386,7 +384,7 @@ export function DashboardView() {
           {home === "error" ? (
             <NoChat
               title={empty.title}
-              why={`${config.hosted ? "Your computer" : `This ${computer}`}'s checks could not be read: ${checks.error?.message.replace(/\.$/, "")}. Reload the page to try again.`}
+              why={`This ${computer}'s checks could not be read: ${checks.error?.message.replace(/\.$/, "")}. Reload the page to try again.`}
             />
           ) : home === "checks" && checks.data ? (
             <div className="flex justify-center">

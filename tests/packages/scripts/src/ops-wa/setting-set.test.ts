@@ -1528,7 +1528,7 @@ describe("settings reset --propose, a session's proposed reset", () => {
 
   test.each([
     ["wa.alertCheck", "scripts/made-up/check.ts", 'its default, ""'],
-    ["yard.logReaders", '{"made-up[bot]":"alpha"}', "its default, {}"],
+    ["ext.repos", '{"acme":"made-up-me/acme-copy"}', "its default, {}"],
   ])("%s, whose default is empty, shows it as it is stored", async (key, value, shows) => {
     const o = owned()
     const set = await o.run(["set", key, value, "--reason", "made-up start"])

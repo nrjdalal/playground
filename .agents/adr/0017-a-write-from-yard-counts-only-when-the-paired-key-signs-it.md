@@ -1,5 +1,7 @@
 # A write from Yard counts only when the paired key signs it
 
+Replaced by [ADR 0054](0054-yard-leaves-playground.md): Yard leaves Playground.
+
 The Yard relay carried the owner's reads alone, so sending from Yard needed a way for this Mac to tell the owner's own click from anything else the hosted side could send. The owner chose a paired key in Inbox #i353: the owner's browser makes an ECDSA P-256 key with WebCrypto, non-extractable and kept in IndexedDB, and the Mac takes a write only when that key signed it. The hosted server forwards each write and holds no key, so trusting the Mac's writes never means trusting the hosted deploy.
 
 ## Decision

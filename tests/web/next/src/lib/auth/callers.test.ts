@@ -63,13 +63,18 @@ describe("each server read of the session, when the API's answer is no word on i
 
   test.each([
     ["page.tsx", true],
-    ["(protected)/layout.tsx", true],
     ["(protected)/layout.tsx", false],
     ["(yard)/yard/(app)/layout.tsx", true],
     ["(yard)/yard/invite/page.tsx", true],
     ["(console)/console/layout.tsx", false],
   ])("%s, hosted %p, draws the retry state in place of its page", async (file, hosted) => {
     expect(await run(file, "default", hosted)).toBe("retry")
+  })
+
+  test("the hosted build's /dashboard answers the app's 404 before its layout asks for a session", async () => {
+    expect(await run("(protected)/layout.tsx", "default", true)).toBe(
+      "threw NEXT_HTTP_ERROR_FALLBACK;404",
+    )
   })
 
   // A click runs no layout again, so the error page draws the retry state from this digest

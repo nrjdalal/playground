@@ -1,5 +1,7 @@
 # A bot the owner allows reads the dispatcher's log
 
+Replaced by [ADR 0054](0054-yard-leaves-playground.md): Yard leaves Playground.
+
 The Yard relay carried the owner's own reads and the writes the paired key signs, and nothing else ([ADR 0017](./0017-a-write-from-yard-counts-only-when-the-paired-key-signs-it.md)). A bot the owner makes on Yard talks with the dispatcher in its DM, fenced as the bot's words, but it cannot see what the dispatcher did with them. The owner asked, with the Yard bots work, that a bot it trusts can follow the dispatcher's work by reading the dispatcher's own log, so the bot can check and report on it without the owner relaying each step. The grant is off by default, and the owner turns it on per bot, since the log holds whatever the dispatcher read or ran.
 
 ## Decision

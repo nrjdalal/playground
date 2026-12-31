@@ -1,6 +1,6 @@
 ## What it does
 
-`to-inbox` is how a factory session writes every message to the owner so the owner reads it at a glance: an Inbox item, a dispatcher's reply in chat, or a Slack or Yard DM.
+`to-inbox` is how a factory session writes every message to the owner so the owner reads it at a glance: an Inbox item, a dispatcher's reply in chat, or a Slack DM.
 Each leads with a picture of the point and a short note, then a few bullets in [plain words](./plain-words.md), and a card ends on what Approve does.
 The **talk** rule makes this the one shape for every word to the owner.
 It holds the words and pictures alone; the item's shape, its kinds and the `playground ask` commands stay in [.agents/dashboard/asks.md](../../.agents/dashboard/asks.md), which it points at rather than copies.

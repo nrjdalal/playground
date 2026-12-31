@@ -50,8 +50,9 @@ describe("A channel's layout", () => {
 
   test("rests its composer 8px above the bottom, as the chat's does", async () => {
     expect(await flat("dashboard/composer.tsx")).toContain('<FieldGroup className="mb-2">')
-    expect(await flat("yard/channel-view.tsx")).toContain('cn("mb-2", shell === "yard"')
+    expect(await flat("yard/channel-view.tsx")).toContain('className="mb-2 max-md:mb-26"')
   })
+
   test("puts your own post on the right in the chat's bubble and every other member's on the left", async () => {
     const yard = await flat("yard/channel-view.tsx")
     expect(yard).toContain("mine={isMine(message, me)}")

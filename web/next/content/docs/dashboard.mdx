@@ -159,7 +159,6 @@ Click a group's label to close or open it: the sidebar keeps each group as you l
 Every group below your threads moves into any place: drag its label, or focus the label and press Space, the arrows and Space, or use Move up and Move down in its menu (a right click, or Shift+F10).
 This browser keeps the order for your account across reloads, and a new group joins at the end.
 
-- **Channels** and **Direct messages**: your Yard channels and DMs, above Orchestrators until you move them, each with its unread count, shown while this machine reaches Yard (`YARD_API_URL` set and a token from `playground yard login`, in [the playground command](/docs/cli#yard-playground-yard)) and the group has a row.
 - **Orchestrators**: the sessions that lead the others, each by its role (Builder, Ops, Planner, Optimizer, Assistant, Orchestrator), A to Z by title until you drag them into an order of your own.
   Drag a row, or focus it and press Space, the arrows and Space, or use Move up and Move down in its menu (a right click, a long press, or Shift+F10).
   Reset order to A to Z, in the Orchestrators label's own menu, brings the default back.
@@ -236,23 +235,6 @@ Minimize (the music note), at the video's top-right corner, or Esc puts it back 
 Drag the timeline, under the controls and along the video's bottom, to move through the song, or hover a time to skip 10 seconds back or ahead.
 After a reload, Play resumes the last song where it stopped, Previous plays it from its start, and Next moves on into its mix.
 Click the volume button to mute, or hover it a moment to drag the volume up or down, which the player keeps.
-
-## From the hosted Yard
-
-Signed in to the hosted Yard as its owner, you land on `/dashboard` there, this machine's own Dashboard read from anywhere, the same pages with the same data.
-A Yard channel or DM opens there beside your sessions, as it does on this machine, and its unread counts update live; Yard's own pages keep a Dashboard item in their footer menu to come back.
-This machine dials out to Yard, so nothing here listens beyond this machine:
-it holds the connection while its Dashboard reads your own machine, `YARD_API_URL` is set and `playground yard login` has put a token made with its Relay switch on in this computer's secret store ([the playground command](/docs/cli#yard-playground-yard)); a token made with the switch off only reads, and holds no connection.
-Yard keeps nothing this machine sends, and only the owner reaches the page; anyone else gets the 404.
-The board refreshes every 5 seconds there, and the Inbox's Preview tab shows no preview.
-From a browser you paired under Settings' [Remote](/docs/settings#remote), you can send a message, its words alone, and answer an Inbox card, with its comment, Later and Done: each one is signed in that browser, and this machine runs it only once the signature checks out.
-A card this machine carries out itself (an extension accept, an extensions clone, an apps change, a permission grant, a guard setting, an own account change, a root step), a delete and a secret say "Answer it on your computer", and this machine refuses their answer, Later and Done from Yard, and a message that names one (`re #iN`).
-Reply, the read ticks, Retry, the shelf buttons, files and the mode and model menus wait for the machine too.
-A browser you have not paired, or whose pairing you revoked, says so on its first send.
-Until you pair one, the page changes nothing: "Read-only on Yard: send from your computer" stands in the message box's place, at the top of the Inbox and on Settings, which keeps only Remote there, and a message the page still held is dropped with that reason, never sent.
-While this machine sleeps or is offline, the page says "Your computer is offline since" and the time, with an Open Yard link to Yard's own pages, whose channels you can still read.
-When you come back to the tab, it checks again at once, and it says the machine is offline only once a second check agrees.
-After a drop, or a try Yard leaves unanswered for 30 seconds, this machine connects again on its own, and the API's log says each connect and each drop in a `[relay]` line.
 
 ## The System page
 

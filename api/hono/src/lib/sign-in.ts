@@ -6,7 +6,7 @@ import { setCookie } from "hono/cookie"
 
 import { ApiError } from "@/lib/error"
 
-// A new session for one user and its cookie's name and signed value, as better-auth signs it; the relay carries it in process alone, so it never reaches a browser.
+// A new session for one user and its cookie's name and signed value, as better-auth signs it.
 export async function sessionCookie(
   userId: string,
   { $context } = auth,
