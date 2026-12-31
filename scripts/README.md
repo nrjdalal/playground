@@ -299,7 +299,7 @@ A heavy script goes behind run-slot, by the **slots** rule.
   `packages/settings/src/secret-store.ts` reads and writes those files, for the command and for the locked copy below.
 - The locked copy (`packages/settings/src/locked-copy.ts`, Settings > Locked copy) is the store's second copy: each `playground-` item whose account is this user or a `usage.accounts` row, and whose names hold no org `ext.links` guards, locked with age to a recovery key's public half as `docs/locked-copy.md` in your login's scope.
   `secrets/vault.json` (mode 600) keeps that public half, the store's time and the names in the last copy, outside the settings, since those sync.
-  Each ops-ext-sync run first renews the copy when a store folder's time or the names that go in have changed, on the machine that made the last one, and reads that the repo is private when the scope has moved to another; when it cannot, Ops gets one line and the settings sync as before.
+  Each ops-ext-sync run first renews the copy when a store folder's time or the names that go in have changed, or when the last copy's commit failed, on the machine that made the last one, and reads that the repo is private when the scope has moved to another; when it cannot, Ops gets one line and the settings sync as before.
   No copy is made or sent while a settings file does not read, and the rest of your login's scope waits with a copy not sent yet: the run's own line says so, the run does not fail, and Ops hears of the file alone.
   A sync asked for by the scope's name fails with that line.
   When two machines each made a copy, the sync's rebase keeps the one already on GitHub (`rebase.gitattributes` beside `sync.ts`) and sends the rest.
