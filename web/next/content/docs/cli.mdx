@@ -390,7 +390,7 @@ To add a bot:
 
 1. Open an issue in a private repository, and set it as the bot's room: `playground settings set bot.rooms '{"example-bot":"example/room#1"}' --reason "<why>"`.
 2. Keep the webhook's address, which must start with `https://`, and its key in this computer's secret store as `playground-bot-<name>-address` and `playground-bot-<name>-webhook`. A secret card in your [Inbox](/docs/inbox) saves each one. The key goes to that address alone, as `Authorization: Bearer <key>`.
-3. Tell the bot to read the new comments in its room when its webhook is called, and to answer there.
+3. Tell the bot to read the new comments in its room when its webhook is called, and to answer there with a new comment each time. An edit is not read, so an answer written into an earlier comment never arrives.
 
 ## Yard: `playground yard`
 

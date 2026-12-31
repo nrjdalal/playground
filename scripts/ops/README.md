@@ -374,7 +374,8 @@ Tests: `tests/packages/scripts/src/ops-tick/pr-board.test.ts`.
 ## The bots' rooms
 
 ops-tick's `bot-rooms` beat reads each room `bot.rooms` names every minute: one GitHub issue where an outside bot and `playground bot send` write to each other.
-Each comment that we did not post goes to the dispatcher once, through the ops relay as `[ops-bot-rooms]`: its words fenced as data, cut at 4,000 characters, whole on the relay and kept out of `alerts.log`.
+Each comment that we did not post goes to the dispatcher once, through the ops relay as `[ops-bot-rooms]`: on one line, a label that calls its words data, then the words between two runs of tildes, cut at 4,000 characters, whole on the relay and kept out of `alerts.log`.
+An edit of a comment already handled is passed over by its id, so a bot answers with a new comment each time.
 A read with nothing new is a 304 (`If-None-Match`), which costs none of GitHub's hourly allowance, and none starts while ops-tick's gh sign-in probe reads gh as failing.
 
 `<data folder>/bot/<name>.json` holds a room's state: the last comment handled, the ids of our own comments, and the text of a send whose id is not known yet.

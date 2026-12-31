@@ -9,7 +9,7 @@ export type Comment = { body: string; created_at: string; html_url: string; id: 
 // The most of a comment its line holds, in characters.
 export const MAX_WORDS = 4_000
 
-// The words as one fenced block, its fence longer than any run of tildes inside, so nothing in them renders as markdown.
+// The words between two fences longer than any run of tildes inside, so nothing in them can end the fence early.
 export const untrusted = (words: string): string => {
   const fence = "~".repeat(Math.max(3, ...[...words.matchAll(/~+/g)].map((m) => m[0].length + 1)))
   return `${fence}text\n${words}\n${fence}`
