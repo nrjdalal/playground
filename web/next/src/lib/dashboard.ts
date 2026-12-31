@@ -19,6 +19,7 @@ import {
 } from "@/lib/agent-label"
 import { apiClient, unwrap } from "@/lib/api/client"
 import { config } from "@/lib/config"
+import { followNames } from "@/lib/drafts"
 import { createWatch, type ActivityFrame, type SessionActivity } from "@/lib/live-activity"
 
 const RECONNECT_MIN_MS = 2000
@@ -685,6 +686,7 @@ export function useDashboardSocket(enabled: boolean) {
     // A board frame, from the socket or, on the hosted build, from a read of the board.
     const onFrame = (frame: DashboardFrame) => {
       if (frame.type === "workers") {
+        followNames(frame.workers)
         // each frame is parsed afresh, so a session it left as it was keeps its object and a frame that moved nothing keeps the board, and nothing reading them draws again
         setWorkers((shown) => replaceEqualDeep(shown, frame.workers))
         setApprovals(frame.approvals)

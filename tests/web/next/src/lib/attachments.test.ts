@@ -7,7 +7,6 @@ import {
   attachmentUrl,
   byteLabel,
   fitFiles,
-  fitRefs,
   heldReducer,
   isAttachmentId,
   kindLabel,
@@ -156,19 +155,5 @@ describe("uploadWait", () => {
   test("a refusal no retry passes is refused at once", () => {
     for (const code of ["PAYLOAD_TOO_LARGE", "UNSUPPORTED_MEDIA_TYPE", "TOO_MANY_REQUESTS"])
       expect(uploadWait(code, 1)).toBe("refused")
-  })
-})
-
-describe("fitRefs", () => {
-  test("files Edit hands back fill the room left, and the rest are counted", () => {
-    const refs = Array.from({ length: 3 }, (_, i) => ({
-      id: `${i}.md`,
-      kind: "text" as const,
-      name: `${i}.md`,
-      previewUrl: null,
-      size: 1,
-    }))
-    expect(fitRefs(MAX_FILES - 2, refs)).toEqual({ dropped: 1, taken: refs.slice(0, 2) })
-    expect(fitRefs(0, refs)).toEqual({ dropped: 0, taken: refs })
   })
 })

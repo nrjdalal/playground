@@ -33,7 +33,7 @@ import { CenterSpinner, Spinner } from "@/components/ui/spinner"
 import { ACCOUNTS_QUERY_KEY, readAccounts } from "@/lib/accounts"
 import { chatLabel, homeTitle } from "@/lib/agent-label"
 import { config } from "@/lib/config"
-import { liveState, noBoxWhy, type LiveState } from "@/lib/dashboard"
+import { isPrimary, liveState, noBoxWhy, type LiveState } from "@/lib/dashboard"
 import { keptLine, useDraft } from "@/lib/drafts"
 import { firstRunView, type FirstRunView } from "@/lib/first-run"
 import {
@@ -426,7 +426,11 @@ export function DashboardView() {
           worker={selected}
         />
         {noBox === null ? (
-          <Composer key={selected.name} worker={selected} />
+          // a new name keeps the box, and a dispatcher started again keeps its own
+          <Composer
+            key={isPrimary(selected, dispatcher) ? selected.name : selected.sessionId}
+            worker={selected}
+          />
         ) : (
           <NoBox name={selected.name} why={noBox} />
         )}

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 
 import { KEEP_MS, sortKept, withClaim } from "../../../../../web/next/src/lib/draft-files"
+import { followNames } from "../../../../../web/next/src/lib/drafts"
 
 const NOW = 1_800_000_000_000
 const row = (key: string, to: string, age: number) => ({
@@ -21,6 +22,16 @@ describe("sortKept", () => {
     const { kept, stale } = sortKept(rows, "dispatcher", NOW)
     expect(kept.map((r) => r.key)).toEqual(["a", "b"])
     expect(stale).toEqual(["old"])
+  })
+
+  test("a file goes with its session to a new name, never to the agent that takes the old one (#4690)", () => {
+    followNames([
+      { name: "new", sessionId: "s1" },
+      { name: "old", sessionId: "s2" },
+    ])
+    const rows = [{ ...row("a", "old", 1000), agent: "s1" }, row("b", "old", 1000)]
+    expect(sortKept(rows, "new", NOW).kept.map((r) => r.key)).toEqual(["a"])
+    expect(sortKept(rows, "old", NOW).kept.map((r) => r.key)).toEqual(["b"])
   })
 
   test("a row that does not read whole is passed over", () => {

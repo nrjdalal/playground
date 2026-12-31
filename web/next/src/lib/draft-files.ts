@@ -1,11 +1,13 @@
+import { nameOf } from "@/lib/drafts"
+
 // The composer's files not uploaded yet, kept in this browser's IndexedDB under the session's draft, so a dashboard restart, after which next dev reloads the page, loses none. A file leaves once it is uploaded, sent or removed; every access fails quietly to nothing, and the composer works as before.
-export type KeptFile = { at: number; file: File; key: string; to: string }
+export type KeptFile = { agent?: string; at: number; file: File; key: string; to: string }
 
 const DB = "dashboard.composer"
 // The store's name before the rename: a new store takes its files once, then it goes.
 const OLD_DB = "desk.composer"
 const STORE = "files"
-// The dashboard keeps an uploaded file a week, so a file waiting here is kept no longer; that sweep also clears a file kept under a session's old name after a /rename.
+// The dashboard keeps an uploaded file a week, so a file waiting here is kept no longer.
 export const KEEP_MS = 7 * 24 * 60 * 60_000
 
 let opened: Promise<IDBDatabase | null> | null = null
@@ -87,7 +89,7 @@ export const dropFile = async (key: string): Promise<void> => {
 export const isKept = async (key: string): Promise<boolean> =>
   (await run("readonly", (store) => store.getKey(key))) !== undefined
 
-// Pure: the stored rows that read whole, split into one session's, oldest first, and those past KEEP_MS, from any session, to drop.
+// The stored rows that read whole, split into one session's by the name it has now, oldest first, and those past KEEP_MS, from any session, to drop.
 export function sortKept(
   rows: unknown[],
   to: string,
@@ -104,7 +106,7 @@ export function sortKept(
   })
   return {
     kept: whole
-      .filter((row) => row.to === to && now - row.at < KEEP_MS)
+      .filter((row) => nameOf(row.agent, row.to) === to && now - row.at < KEEP_MS)
       .sort((a, b) => a.at - b.at),
     stale: whole.filter((row) => now - row.at >= KEEP_MS).map((row) => row.key),
   }
