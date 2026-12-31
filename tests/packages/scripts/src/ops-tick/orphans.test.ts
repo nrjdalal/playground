@@ -60,6 +60,19 @@ describe("cwdsOf", () => {
       ]),
     )
   })
+
+  // each row as lsof 4.95 printed that folder, the first two under LC_ALL=C and the rest under any locale
+  test("reads a name whole, whichever of its letters lsof wrote as an escape", () => {
+    for (const [printed, name] of [
+      [String.raw`/caf\xc3\xa9`, "/caf\u00e9"],
+      [String.raw`/\xe6\x97\xa5\xe6\x9c\xac/web`, "/\u65e5\u672c/web"],
+      [String.raw`/a\xf0\x9f\xab\xa9b`, "/a\u{1fae9}b"],
+      [String.raw`/a\\b`, "/a\\b"],
+      [String.raw`/\\x41`, String.raw`/\x41`],
+      [String.raw`/a\tb\nc`, "/a\tb\nc"],
+    ])
+      expect(cwdsOf(`p7\nfcwd\nn${printed}\n`).get(7)).toBe(name)
+  })
 })
 
 describe("orphansOf", () => {
@@ -203,6 +216,29 @@ describe("orphansOf", () => {
       ),
     ).toEqual([760, 762])
     expect(select(rows)).toEqual([762])
+  })
+
+  test("a sandbox that is there keeps its process, and one that is gone gives it up, their names read whole", () => {
+    const tmp = join(root, "caf\u00e9")
+    const live = join(tmp, "test-sandbox-live02")
+    mkdirSync(live, { recursive: true })
+    const printed = join(root, String.raw`caf\xc3\xa9`)
+    const cwds = cwdsOf(
+      `p760\nfcwd\nn${printed}/test-sandbox-live02/t\np761\nfcwd\nn${printed}/test-sandbox-ended2/t\n`,
+    )
+    const procs = [760, 761].map((pid) => ({
+      age: "02:00:00",
+      command: "bun scripts/hooks/guards.ts",
+      cwd: cwds.get(pid),
+      pid,
+      ppid: 1,
+    }))
+    expect(
+      orphansOf(procs, worktrees, existsSync, PID1, () => true).map((o) => [
+        o.pid,
+        "sandbox" in o && o.sandbox,
+      ]),
+    ).toEqual([[761, join(tmp, "test-sandbox-ended2")]])
   })
 
   // #2402: the 16 Nov shape: TERM-trapping run-slot loops from an ended reviewer's test sandboxes, under its session temp folder, which still exists
