@@ -7,6 +7,7 @@ import {
   readFileSync,
   rmSync,
   symlinkSync,
+  writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -110,6 +111,67 @@ test("ext.repos names another repository for a scope, and a sync names one scope
   expect(
     extGit(bares[`${ME}/playground-${ME}`]!, ["rev-parse", "-q", "--verify", "main"]).code,
   ).not.toBe(0)
+})
+
+const ROOMS = { "example-bot": "example/room#1" }
+
+test("a settings.json that does not read stops no scope's sync, keeps policy.json, and a pull that mends it rebuilds it", async () => {
+  const { bares, data, run } = fixture()
+  setSetting(data, { key: "bot.rooms", scope: ME, value: ROOMS }, who("rooms"))
+  await syncExtensions({ data, run })
+  const settings = join(scopeDir(data, ME), "settings.json")
+  const policy = join(extensionsDir(data), "policy.json")
+  const [good, kept] = [settings, policy].map((path) => readFileSync(path, "utf8"))
+  const other = join(scratch, `mend-${n}`)
+  Bun.spawnSync(["git", "clone", "-q", bares[`${ME}/playground-${ME}`]!, other])
+  const push = async (text: string) => {
+    await Bun.write(join(other, "settings.json"), text)
+    for (const args of [
+      ["add", "-A"],
+      ["commit", "-q", "-m", "x"],
+      ["push", "-q"],
+    ])
+      extGit(other, args, {
+        GIT_AUTHOR_EMAIL: "o@example.com",
+        GIT_AUTHOR_NAME: "o",
+        GIT_COMMITTER_EMAIL: "o@example.com",
+        GIT_COMMITTER_NAME: "o",
+      })
+  }
+  await push(good!.slice(0, -3))
+  const why = `${ME}'s settings.json does not read, so no setting changes until it is mended: ${settings}`
+  for (let i = 0; i < 2; i++) {
+    const failed = await syncExtensions({ data, run }).catch((error: Error) => error.message)
+    expect(failed).toContain(why)
+    expect(failed).toContain("acme synced with")
+    expect(failed).toContain(`${ME} synced with`)
+    expect(readFileSync(policy, "utf8")).toBe(kept!)
+  }
+  const told: string[] = []
+  expect(await syncExtensions({ data, run, tell: (line) => void told.push(line) })).toContain(why)
+  expect(told).toEqual([])
+  await push(good!.replace("made-up-me/app", "made-up-me/other"))
+  expect(await syncExtensions({ data, run })).toHaveLength(2)
+  expect(JSON.parse(readFileSync(policy, "utf8")).values).toMatchObject({
+    "bot.rooms": ROOMS,
+    "factory.repo": "made-up-me/other",
+  })
+})
+
+test("a damaged settings.json that is in no commit stops its own scope's pull alone, and stays as it was", async () => {
+  const { data, run } = fixture()
+  setSetting(data, { key: "bot.rooms", scope: ME, value: ROOMS }, who("rooms"))
+  await syncExtensions({ data, run })
+  const settings = join(scopeDir(data, ME), "settings.json")
+  const policy = join(extensionsDir(data), "policy.json")
+  const kept = readFileSync(policy, "utf8")
+  writeFileSync(settings, "{")
+  const failed = await syncExtensions({ data, run }).catch((error: Error) => error.message)
+  expect(failed).toContain(`${ME}: its commits do not rebase onto`)
+  expect(failed).toContain(`${ME}'s settings.json does not read`)
+  expect(failed).toContain("acme synced with")
+  expect(failed).not.toContain(`${ME} synced with`)
+  expect([readFileSync(settings, "utf8"), readFileSync(policy, "utf8")]).toEqual(["{", kept])
 })
 
 // The fixture synced once, then a commit pushed from another machine and a new note here, with the clone's git told never to guess an identity (a fresh runner's has none to guess from) and given the identity named, if any.

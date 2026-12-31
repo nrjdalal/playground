@@ -184,6 +184,36 @@ test("a guard's list is the union of the login's, each org's and core's, so a lo
   expect(hook(other!)).toEqual({ a: ["login", "core"], b: ["core"] })
 })
 
+test("a list that is there and does not read keeps the last joined list, whichever scope holds it", () => {
+  const name = GUARD_LISTS[0]
+  const core = data("unread-core")
+  mkdirSync(join(core, "lists"), { recursive: true })
+  const ofCore = join(core, "lists", `${name}.json`)
+  writeFileSync(ofCore, '["core-term"]')
+  const at = data("unread")
+  writeFiles(at, "tester", new Map([[`lists/${name}.json`, '["login-term"]']]), {
+    author: "o",
+    reason: "lists",
+  })
+  const own = join(extensionsDir(at), "tester", "lists", `${name}.json`)
+  const joined = join(extensionsDir(at), "hooks", `${name}.json`)
+  const derive = () => deriveHooks(at, "tester", extensionsDir(at), core)
+  writeFileSync(own, "[")
+  derive()
+  expect(existsSync(joined)).toBe(false)
+  writeFileSync(own, '["login-term"]')
+  derive()
+  const good = readFileSync(joined, "utf8")
+  expect(JSON.parse(good)).toEqual(["login-term", "core-term"])
+  for (const path of [own, ofCore]) {
+    const was = readFileSync(path, "utf8")
+    writeFileSync(path, '["login-term"')
+    expect(derive()).not.toContain(name)
+    expect(readFileSync(joined, "utf8")).toBe(good)
+    writeFileSync(path, was)
+  }
+})
+
 // What lies beside a lock but the system lock's file, which stays.
 const lockLeftovers = (lock: string) =>
   readdirSync(dirname(lock)).filter(

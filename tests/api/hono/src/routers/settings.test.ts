@@ -1,5 +1,5 @@
 import { afterAll, afterEach, describe, expect, spyOn, test } from "bun:test"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 
@@ -144,6 +144,25 @@ describe("Settings > Jobs' writes through PUT /api/v1/settings/:key (#1336)", ()
     expect(response.status).toBe(200)
     expect(readSetting(data, KEY)!.rows).toEqual([{ key: KEY, scope: ME, value: body.value }])
   })
+})
+
+test("a settings.json that does not read answers 409 with its line, to a read and to a write, which changes no file", async () => {
+  const data = setUp()
+  const who = { actor: "u-owner", author: "owner", inboxRef: null, reason: "seed" }
+  setSetting(data, { key: KEY, scope: ME, value: { enabled: true } }, who)
+  const path = join(dirname(loginPath(data)), ME, "settings.json")
+  writeFileSync(path, "{")
+  spies.push(signedIn("owner"))
+  const message = `${ME}'s settings.json does not read, so no setting changes until it is mended: ${path}`
+  for (const response of [
+    await app.request("http://127.0.0.1/"),
+    await app.request(`http://127.0.0.1/${KEY}`),
+    await put(WRITES["the toggle"], ...here()),
+  ]) {
+    expect(response.status).toBe(409)
+    expect(await response.json()).toEqual({ error: { code: "CONFLICT", message } })
+  }
+  expect(readFileSync(path, "utf8")).toBe("{")
 })
 
 // #1797: Settings > Extensions > WhatsApp saves its two numbers through this PUT, and the page reads each back by its last 4 digits alone, so no answer of this router carries a whole number.

@@ -13,6 +13,7 @@ import {
   setSetting,
   settingRows,
   showItem,
+  unreadSettings,
   withLock,
 } from "@packages/settings"
 
@@ -398,6 +399,11 @@ export function migrate(
     login = loginOf(data, env)
   } catch (error) {
     say(false, `- the login: ${(error as Error).message}`)
+    return steps
+  }
+  const unread = unreadSettings(data)
+  if (unread) {
+    say(false, `- the settings: ${unread.message}`)
     return steps
   }
   const old = settingRows(data).filter(

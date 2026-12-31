@@ -1,7 +1,7 @@
 import { join } from "node:path"
 
 import { spawnEnv } from "@packages/env/api-hono"
-import { type HarnessId, readSetting } from "@packages/settings"
+import { type HarnessId, harnessSettings, readPolicyOrDefaults } from "@packages/settings"
 
 import { checkoutRoot, fixtureStart, mainCheckout, readsLive } from "@/lib/dashboard/fixture"
 import { bringingBack } from "@/lib/dashboard/restoring"
@@ -30,9 +30,11 @@ export const dispatcherArgv = (
   ...(brief ? ["--brief", brief] : []),
 ]
 
-// The harness the first dispatcher starts on, harness.alpha's value.
-export const alphaHarness = (): HarnessId =>
-  (readSetting(dataDir(), "harness.alpha")?.value as HarnessId | undefined) ?? "claude-code"
+// The harness the first dispatcher starts on, harness.alpha's value in policy.json, so a start goes on while a settings file does not read.
+export const alphaHarness = (): HarnessId => {
+  const { settings } = readPolicyOrDefaults(dataDir())
+  return settings ? harnessSettings.get(settings, "harness.alpha") : "claude-code"
+}
 
 // One fixed argv run to its end, its output read whole; Switch Alpha's close runs through it too.
 export const runCommand: Run = async (argv) => {

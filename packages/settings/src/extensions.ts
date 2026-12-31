@@ -3,9 +3,9 @@ import { join } from "node:path"
 
 // By relative path, so a test outside the package type-checks it, where @/ is not its src.
 import { BUNDLED_EXTENSIONS, extSettings } from "./ext"
-import { scopesIn } from "./folder"
+import { scopesIn, unreadSettings } from "./folder"
 import { listItems } from "./items"
-import { CORE, loginOf, scopeDir } from "./rendered"
+import { CORE, loginOf, readPolicyOrDefaults, scopeDir } from "./rendered"
 import { extLinkSchema, settingsFor } from "./settings"
 import { type Result, setSetting, settingRows } from "./settings-folder"
 
@@ -33,10 +33,14 @@ const extOf = (data: string) => {
   }
 }
 
-// The repository an extension syncs with: the one ext.repos names, else <login>/playground-<name>.
-export const extRepoOf = (data: string, login: string, name: string): string =>
-  extSettings.get(settingsFor(settingRows(data), login), "ext.repos")[name] ??
-  `${login}/playground-${name}`
+// The repository an extension syncs with: the one ext.repos names, else <login>/playground-<name>. While a settings file does not read, the last good policy.json names it, so the sync that brings the mended file still runs.
+export const extRepoOf = (data: string, login: string, name: string): string => {
+  const settings = unreadSettings(data)
+    ? readPolicyOrDefaults(data).settings
+    : settingsFor(settingRows(data), login)
+  if (!settings) throw new Error(`${name}: no settings name its repository`)
+  return extSettings.get(settings, "ext.repos")[name] ?? `${login}/playground-${name}`
+}
 
 // When a folder last pulled from its repository, from git's FETCH_HEAD, or null before its first sync.
 const syncedAt = (dir: string): string | null => {

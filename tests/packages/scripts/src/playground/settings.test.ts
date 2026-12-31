@@ -222,3 +222,23 @@ describe("playground settings", () => {
     expect(set).toMatchObject({ code: 0, err: "" })
   })
 })
+
+test("a settings.json that does not read fails list, get, set and reset with its line, and changes no file", async () => {
+  const { data, run } = cli()
+  await run(["set", "factory.repo", "made-up-me/copy", "--reason", "my copy"])
+  const path = join(scopeDir(data, "made-up-me"), "settings.json")
+  writeFileSync(path, "{")
+  for (const words of [
+    ["list"],
+    ["get", "factory.repo"],
+    ["set", "factory.repo", "made-up-me/other", "--reason", "other"],
+    ["reset", "factory.repo", "--reason", "none"],
+  ]) {
+    const { code, err, out } = await run(words)
+    expect({ code, out }).toEqual({ code: 1, out: "" })
+    expect(err).toContain(
+      `made-up-me's settings.json does not read, so no setting changes until it is mended: ${path}`,
+    )
+  }
+  expect(readFileSync(path, "utf8")).toBe("{")
+})

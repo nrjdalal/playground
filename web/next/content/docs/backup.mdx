@@ -52,6 +52,8 @@ In the app, **Set up settings** on the Settings page does the same for you: it n
   A file or a commit the scan cannot read stops it as well.
   The scan also reads the commits the pull brings in: a hit there is one line to Ops, and stops nothing itself.
 - The job fetches from and pushes to only the address GitHub gives for the repo: when git gives another one, or more than one for the push, that scope's sync stops, and Ops gets one line.
+- Every 5 minutes the job also looks for a settings file or a list that does not read ([Settings](/docs/extensions#settings)): Ops gets one line that names it, and one more once every file reads again.
+  The sync itself still runs, so a pull that brings a mended file ends it.
 - The job adds each run's result to `~/.playground/ops/log/ops-ext-sync.log`, one line with its time for each scope and machine.
 - A background job that runs a script or skill a sync changed restarts onto the new revision by itself, once it is between passes ([Ops jobs](/docs/jobs)).
 - `playground ext sync [<scope>]` syncs now.

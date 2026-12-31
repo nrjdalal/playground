@@ -31,6 +31,9 @@ playground settings import-jobs <jobs.json> [--launch-agents <dir>] [--scope <sc
 - Every change is one git commit in its scope's folder: its message is the reason, its author who made it (an extension write's author is the calling session, [Review](#review); `settings` takes `--by <name>`, `owner` by default), so `why` is that folder's `git log`, and you can read it by hand with `git -C ~/.playground/extensions/<scope> log -p settings.json`.
 - `policy.json` at the folder's root holds the settings every session reads, rebuilt on each change.
 - A machine with no settings of its own runs on the defaults.
+- A `settings.json` that does not read, or that is gone though its scope's last commit holds it, is refused, not taken as empty: no setting changes at any scope, and `policy.json` keeps its last good text, so sessions go on with the settings they had.
+  The Dashboard and the CLI answer with one line that names the file; tell the person who runs it.
+  Once the file reads again, for example after a sync that brings a mended one, settings change as before.
 
 ### The keys
 
@@ -197,6 +200,7 @@ They read the extensions, `extensions/` in the data folder: one git folder per s
 - Each accepted item in its scope's folder: `rules/<key>.md`, `skills/<key>/` with the skill's files, `lists/<key>.json`, `scripts/<key>/` for a script added from a folder, and the same for docs, learnings and templates.
 - `policy.json` at the root, the settings as a session with no org reads them and as each org's session does.
 - `hooks/<list>.json` at the root, each guard's list: every scope's `lists/<list>.json` together, yours, each org's and core's.
+  While one of them does not read, or is gone though its scope's last commit holds it, the last good file stays.
 - `login` at the root, the login `playground ext init` wrote, which names your own scope.
 
 `core`, Playground's own scope, is read from `extensions/core/` in your checkout and never written, and so is each bundled extension's `extensions/<name>/skills/`.
