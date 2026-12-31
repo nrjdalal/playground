@@ -61,7 +61,7 @@ export const copyState = (data: string): CopyState | null => {
 
 const hashOf = (text: string) => createHash("sha256").update(text).digest("hex")
 
-export type Sorted = { taken: ItemName[]; left: ItemName[] }
+export type Sorted = { left: ItemName[]; taken: ItemName[] }
 
 const words = (text: string) => ` ${text.toLowerCase().replace(/[^a-z0-9-]+/g, " ")} `
 const holds = (name: string, org: string) => new RegExp(`[ -]${org}[ -]`).test(words(name))
@@ -231,14 +231,15 @@ export const ownsCopy = (data: string, state: CopyState): boolean => {
 export const copyIsOld = (state: CopyState, store: string, taken: ItemName[]): boolean =>
   storeChangedAt(store) !== state.storeAt || String(taken.map(label)) !== String(state.names)
 
-// Whether the repo holds this copy, by the last sync's read of its main.
-export const copySent = (data: string): boolean => {
-  const blob = (ref: string) =>
-    extGit(scopeDir(data, loginOf(data)), ["rev-parse", "-q", "--verify", `${ref}:${COPY_FILE}`])
-      .out
-  const here = blob("HEAD")
-  return here !== "" && here === blob("refs/remotes/origin/main")
+// Whether a ref of the login's scope holds the copy as its file stands, which a commit that failed leaves in none.
+const holdsCopy = (data: string, ref: string): boolean => {
+  const git = (...args: string[]) => extGit(scopeDir(data, loginOf(data)), args).out
+  const here = git("hash-object", "--", COPY_FILE)
+  return here !== "" && here === git("rev-parse", "-q", "--verify", `${ref}:${COPY_FILE}`)
 }
+
+// Whether the repo holds this copy, by the last sync's read of its main.
+export const copySent = (data: string): boolean => holdsCopy(data, "refs/remotes/origin/main")
 
 // Why a copy that waits for its push cannot go now, or null: none is sent while a settings file does not read.
 export const copyHold = (data: string, scope: string): string | null => {
@@ -256,7 +257,7 @@ export const copyRepo = (data: string): string => {
   return extRepoOf(data, login, login)
 }
 
-// A new copy when the store, or what travels, changed since the last one, for the sync's beat: true when it saved one. A machine whose key was never proved, or whose copy another machine now keeps, does nothing, and a scope that moved to another repo is read as private again first.
+// A new copy when the store, or what travels, changed since the last one, or when its commit failed, for the sync's beat: true when it saved one. A machine whose key was never proved, or whose copy another machine now keeps, does nothing, and a scope that moved to another repo is read as private again first.
 export const refreshCopy = async (
   data: string,
   isPrivate: (repo: string) => Promise<boolean>,
@@ -266,7 +267,8 @@ export const refreshCopy = async (
   if (!state || !ownsCopy(data, state)) return false
   const { taken } = sortStore(data, { store, user })
   const repo = copyRepo(data)
-  if (!copyIsOld(state, store, taken) && repo === state.repo && readCopy(data)) return false
+  if (!copyIsOld(state, store, taken) && repo === state.repo && holdsCopy(data, "HEAD"))
+    return false
   if (repo !== state.repo && !(await isPrivate(repo)))
     throw new Error("the settings' repo is not private")
   const locked = await lockStore(data, state.recipient, { store, user })
