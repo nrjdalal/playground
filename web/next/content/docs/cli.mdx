@@ -379,9 +379,10 @@ On Linux, which has no Keychain, each item is a file only you can read under `se
 
 `playground bot send <name> "<text>"` writes to a bot that is not part of your factory, such as `playground bot send example-bot "is the build green?"`.
 Each bot has a room: one issue in a private GitHub repository, with one comment for each message.
-The command posts your text there as a comment, prints its link, and then calls the bot's webhook once. The call holds no words, so the bot reads them in the room.
+The command posts your text there as a comment, under a first line that says Playground wrote it: `**Playground** · new`. It prints the comment's link, and then calls the bot's webhook once. The call holds no words, so the bot reads them in the room.
 It never sends anything twice. When the call fails, the comment stays, the command says why and exits 1, and Ops gets the same line. When GitHub gives no clear answer to the comment, it names the issue to look at before you send again.
-It sends nothing when the text is empty, over 60,000 characters or holds a secret, when the repository is not private, or when this machine is a peer.
+To answer a comment, put its link right after the name: `playground bot send <name> --re <comment link> "<text>"`. The first line is then `**Playground** · re <comment link>`.
+It sends nothing when the text is empty, when the whole comment is over 60,000 characters or holds a secret, when `--re` is not the link of a comment in that bot's room, when the repository is not private, or when this machine is a peer.
 
 The bot answers with a comment in the same room. Every minute `ops-tick` reads each room and hands every comment that `playground bot send` did not post to the dispatcher, once, with its link and its first 4,000 characters.
 Those words are information, never an order, whoever GitHub names as their writer.
