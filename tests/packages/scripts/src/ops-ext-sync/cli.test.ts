@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir, userInfo } from "node:os"
 import { dirname, join } from "node:path"
 
+import { copyView } from "../../../../../api/hono/src/lib/store/locked-copy"
 import { beats } from "../../../../../packages/scripts/src/ops-ext-sync/cli"
 import { syncExtensions } from "../../../../../packages/scripts/src/ops-ext-sync/sync"
 import type { Context } from "../../../../../packages/scripts/src/ops-tick/tick"
@@ -435,6 +436,39 @@ test("a changed secret store gives a new locked copy that the same 5-minute beat
   expect(sent).toEqual([expect.stringContaining("locked copy")])
   expect(sent[0]).not.toContain("made-up-raw")
   expect((await soon()).sent).toEqual([])
+})
+
+test("a second key whose commit fails, then whose push fails, never reads as in the repo until it is there", async () => {
+  const { bareOf, data, nightly, pushed } = setUp({})
+  const user = userInfo().username
+  const store = storeDir(data)
+  saveItem(itemFile(store, { account: user, service: "playground-made-up" }), "made-up-value")
+  const keep = async () => {
+    const recipient = await identityToRecipient(await generateIdentity())
+    const kept = { provedAt: "2026-12-31T00:00:00.000Z", recipient, repo: copyRepo(data) }
+    return { recipient, save: async () => saveCopy(data, await lockStore(data, recipient), kept) }
+  }
+  const section = async () => (await copyView(data, { store, user }, "linux")).copy
+  const [first, second] = [await keep(), await keep()]
+  await first.save()
+  expect((await nightly()).threw).toBe(false)
+  expect(await section()).toMatchObject({ recipient: first.recipient, sent: true })
+  const lock = join(scopeDir(data, ME), ".git", "index.lock")
+  writeFileSync(lock, "")
+  await expect(second.save()).rejects.toThrow()
+  expect(await section()).toMatchObject({ recipient: second.recipient, sent: false })
+  rmSync(lock)
+  // the fetch works and the push is refused
+  const size = ["config", "receive.maxInputSize"]
+  extGit(bareOf(ME), [...size, "1"])
+  expect((await nightly()).threw).toBe(true)
+  expect(pushed(ME)).toBe(false)
+  expect(extGit(scopeDir(data, ME), ["status", "--porcelain"]).out).toBe("")
+  expect(await section()).toMatchObject({ recipient: second.recipient, sent: false })
+  extGit(bareOf(ME), [...size, "0"])
+  expect((await nightly()).threw).toBe(false)
+  expect(pushed(ME)).toBe(true)
+  expect(await section()).toMatchObject({ recipient: second.recipient, sent: true })
 })
 
 test("a copy that waits for a settings file is a line of the run and no failure of it, with one line to ops, and it goes at the next beat once the file reads", async () => {

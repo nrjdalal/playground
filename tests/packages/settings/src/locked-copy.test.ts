@@ -282,6 +282,25 @@ describe("the saved copy", () => {
     extGit(scopeDir(data, ME), ["update-ref", "refs/remotes/origin/main", "HEAD"])
     expect(copySent(data)).toBe(true)
   })
+
+  test("a copy whose commit failed never reads as sent, and the next beat makes it again", async () => {
+    const { data } = box()
+    await save(data)
+    extGit(scopeDir(data, ME), ["update-ref", "refs/remotes/origin/main", "HEAD"])
+    const lock = join(scopeDir(data, ME), ".git", "index.lock")
+    writeFileSync(lock, "")
+    const other = await identityToRecipient(await generateIdentity())
+    await expect(save(data, other)).rejects.toThrow()
+    expect(copyState(data)?.recipient).toBe(other)
+    expect(copySent(data)).toBe(false)
+    rmSync(lock)
+    const before = commits(data)
+    expect(await refreshCopy(data, async () => true, { user })).toBe(true)
+    expect(Number(commits(data))).toBe(Number(before) + 1)
+    expect(extGit(scopeDir(data, ME), ["status", "--porcelain"]).out).toBe("")
+    expect(await refreshCopy(data, async () => true, { user })).toBe(false)
+    expect(copyState(data)?.recipient).toBe(other)
+  })
 })
 
 describe("a new copy when the store changed", () => {
