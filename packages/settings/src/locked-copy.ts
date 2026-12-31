@@ -78,6 +78,8 @@ export const sortNames = (
   return { left: names.filter((name) => !travels(name)), taken: names.filter(travels) }
 }
 
+export const SYNCING = "the settings are being synced: try again in a moment"
+
 // Whether a rebase of the login's scope runs, or was cut off, which takes this machine's own commits off the files.
 export const syncing = (data: string): boolean =>
   ["rebase-apply", "rebase-merge"].some((name) =>
@@ -92,7 +94,7 @@ const travelRule = (data: string): { accounts: string[]; orgs: string[] } => {
   const unread = unreadSettings(data)
   if (unread) throw unread
   const rows = settingRows(data)
-  if (syncing(data)) throw new Error("the settings are being synced: try again in a moment")
+  if (syncing(data)) throw new Error(SYNCING)
   const links = rows.filter(({ key }) => resolveKey(key) === "ext.links")
   const orgs = links.flatMap(({ scope, value }) => {
     try {
@@ -247,19 +249,20 @@ export const ownsCopy = (data: string, state: CopyState): boolean => {
 export const copyIsOld = (state: CopyState, store: string, taken: ItemName[]): boolean =>
   storeChangedAt(store) !== state.storeAt || String(taken.map(label)) !== String(state.names)
 
-// Whether a ref of the login's scope holds the copy as its file stands, which a commit that failed leaves in none.
-const holdsCopy = (data: string, ref: string): boolean => {
-  const git = (...args: string[]) => extGit(scopeDir(data, loginOf(data)), args).out
-  const here = git("hash-object", "--", COPY_FILE)
-  return here !== "" && here === git("rev-parse", "-q", "--verify", `${ref}:${COPY_FILE}`)
+// Whether a ref of the login's scope holds the copy of this hash, which a commit that failed leaves in none. The file on disk has no say, since a rebase shows the repo's own for a moment.
+const holdsCopy = (data: string, ref: string, copy: string): boolean => {
+  const args = ["cat-file", "blob", `${ref}:${COPY_FILE}`]
+  return hashOf(extGit(scopeDir(data, loginOf(data)), args, {}, { raw: true }).out) === copy
 }
 
-// Whether the repo holds this copy, by the last sync's read of its main.
-export const copySent = (data: string): boolean => holdsCopy(data, "refs/remotes/origin/main")
+// Whether the repo holds the copy of this hash, by the last sync's read of its main.
+export const copySent = (data: string, copy: string): boolean =>
+  holdsCopy(data, "refs/remotes/origin/main", copy)
 
 // Why a copy that waits for its push cannot go now, or null: none is sent while a settings file does not read.
 export const copyHold = (data: string, scope: string): string | null => {
-  if (scope !== loginOf(data) || readCopy(data) === null || copySent(data)) return null
+  const text = scope === loginOf(data) ? readCopy(data) : null
+  if (text === null || copySent(data, hashOf(text))) return null
   try {
     travelRule(data)
     return null
@@ -283,8 +286,8 @@ export const refreshCopy = async (
   if (!state || !ownsCopy(data, state)) return false
   const { taken } = sortStore(data, { store, user })
   const repo = copyRepo(data)
-  if (!copyIsOld(state, store, taken) && repo === state.repo && holdsCopy(data, "HEAD"))
-    return false
+  const kept = readCopy(data) !== null && holdsCopy(data, "HEAD", state.copy)
+  if (!copyIsOld(state, store, taken) && repo === state.repo && kept) return false
   if (repo !== state.repo && !(await isPrivate(repo)))
     throw new Error("the settings' repo is not private")
   const locked = await lockStore(data, state.recipient, { store, user })

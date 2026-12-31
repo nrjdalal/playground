@@ -249,7 +249,8 @@ export function TypedKey({
       setRefused(`${match} of ${total} match, so no copy was saved: press Check again`)
     } catch (error) {
       setRefused((error as Error).message)
-      onRefused()
+      // a slip this browser refuses itself changed nothing, and only the API's errors carry a code
+      if ((error as { code?: string }).code) onRefused()
     }
     setChecking(false)
   }

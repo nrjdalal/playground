@@ -17,6 +17,7 @@ import {
   readCopy,
   saveCopy,
   sortStore,
+  SYNCING,
   syncing,
 } from "@packages/settings/locked-copy"
 import { itemFile, saveItem, storeChangedAt, storeDir } from "@packages/settings/secret-store"
@@ -110,12 +111,15 @@ export const copyView = async (
               movedTo: null,
               provedAt: state.provedAt,
               recipient: state.recipient,
-              sent: copySent(data),
+              sent: copySent(data, state.copy),
               stale: false,
             }
           : { mine: false }
-    // a sync's rebase shows the copy before this one for a moment
-    if (syncing(data)) copy = null
+    // a sync's rebase shows the copy before this one for a moment, and can end before the next line
+    if (syncing(data)) {
+      copy = null
+      throw new Error(SYNCING)
+    }
     const { left, taken } = sortStore(data, source)
     if (state && copy?.mine) {
       const repo = copyRepo(data)
@@ -128,7 +132,7 @@ export const copyView = async (
         : null
     return { copy, off, stays: left.map(label), travels: taken.map(label) }
   } catch (error) {
-    return { ...NOTHING, copy, off: why(error) }
+    return { ...NOTHING, copy, off: syncing(data) ? SYNCING : why(error) }
   }
 }
 

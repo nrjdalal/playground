@@ -51,8 +51,10 @@ const NO_ANSWER =
   "No answer came back. The copy may be saved: keep every paper and press Check again."
 
 // The API's own words, or those for an answer that was lost, since the copy may be saved by then, in this check or in the one before.
-const refused = ({ code, message }: ApiError) =>
-  new Error(code === "NETWORK_ERROR" || code === "UNKNOWN_ERROR" ? NO_ANSWER : message)
+const refused = ({ code, message }: ApiError) => {
+  const lost = code === "NETWORK_ERROR" || code === "UNKNOWN_ERROR"
+  return readError({ code, message: lost ? NO_ANSWER : message })
+}
 
 // Proves the typed key: this machine locks a copy to its public half, this browser opens that copy's header with the key and hands back the one file's own key, and the machine compares and saves. The recovery key goes into no request and no error.
 export const checkKey = async (typed: string, expected: string) => {
