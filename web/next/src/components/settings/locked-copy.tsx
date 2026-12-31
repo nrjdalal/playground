@@ -83,7 +83,9 @@ function Steps({ view }: { view: LockedCopyView }) {
         {off && <p className="text-warning">No new copy now: {off}</p>}
       </div>
       <Names
-        heading={copy && !copy.mine ? "Not copied from this computer" : "In the copy"}
+        heading={
+          !copy ? "Goes in the copy" : copy.mine ? "In the copy" : "Not copied from this computer"
+        }
         names={travels}
       />
       <Names heading="No second copy" names={stays} />

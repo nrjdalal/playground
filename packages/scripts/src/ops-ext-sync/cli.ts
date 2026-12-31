@@ -60,7 +60,7 @@ const copyStore = () => {
       await refreshCopy(dirname(ctx.ops), async (repo) => "url" in (await remoteOf(ctx.run, repo)))
     } catch {
       problem =
-        "the locked copy of the secret store was not renewed: Settings > Locked copy says why"
+        "the locked copy of the secret store was not renewed: look in Settings > Locked copy"
     }
     if (problem && problem !== said && !(await ctx.send("ops", problem).catch(() => false))) return
     said = problem
