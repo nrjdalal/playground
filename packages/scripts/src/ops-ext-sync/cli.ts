@@ -3,11 +3,12 @@ import { dirname, join } from "node:path"
 
 import { dataDir } from "@packages/env/data-dir"
 import { extGit, scopeDir, scopesIn } from "@packages/settings"
+import { refreshCopy } from "@packages/settings/locked-copy"
 
 import { run, scheduled } from "../ops-job/job"
 import type { Beat, Context } from "../ops-tick/tick"
 import { syncPeerScopes } from "./peers"
-import { syncExtensions, SyncError } from "./sync"
+import { remoteOf, syncExtensions, SyncError } from "./sync"
 
 // Each scope holding commits its origin/main does not, with their times and messages, which a rebase keeps where it changes their shas, by git alone and no network; one never pushed has no origin/main and waits for the nightly beat.
 const aheadOf = (data: string): string[] =>
@@ -50,12 +51,30 @@ const syncAll = async (ctx: Context) => {
   if (problems.length) throw new Error(problems.join("; "))
 }
 
+// The locked copy of the secret store made again when the store changed, so the sync that follows carries it. A failure is one line to ops, sent again only once it reads otherwise, and stops no sync; it names no item, which Settings does.
+const copyStore = () => {
+  let said = ""
+  return async (ctx: Context) => {
+    let problem = ""
+    try {
+      await refreshCopy(dirname(ctx.ops), async (repo) => "url" in (await remoteOf(ctx.run, repo)))
+    } catch {
+      problem =
+        "the locked copy of the secret store was not renewed: Settings > Locked copy says why"
+    }
+    if (problem && problem !== said && !(await ctx.send("ops", problem).catch(() => false))) return
+    said = problem
+  }
+}
+
 // Nightly at 02:30 machine time, and every 5 minutes for a scope holding a commit no run has tried, so one that cannot push sends ops its line once and then waits for the nightly run or a new commit. The two beats share one chain, so they never sync at once.
 export const beats = (): Beat[] => {
   let tried: string[] = []
   let last: Promise<void> = Promise.resolve()
+  const renewCopy = copyStore()
   const queued = (soon: boolean) => (ctx: Context) => {
     const done = last.then(async () => {
+      await renewCopy(ctx)
       const ahead = aheadOf(dirname(ctx.ops))
       if (soon && ahead.every((commits) => tried.includes(commits))) return
       tried = ahead

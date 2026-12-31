@@ -1,0 +1,293 @@
+"use client"
+
+import { RiEyeLine, RiEyeOffLine, RiFileCopyLine } from "@remixicon/react"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
+import * as React from "react"
+
+import { HEADER_GAP, LastReadLine } from "@/components/dashboard/last-read-line"
+import { Button } from "@/components/ui/button"
+import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
+import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field"
+import { Input } from "@/components/ui/input"
+import { Spinner } from "@/components/ui/spinner"
+import { copyToClipboard } from "@/lib/clipboard"
+import {
+  checkKey,
+  keyGroups,
+  LOCKED_COPY_KEY,
+  type LockedCopyView,
+  makeKey,
+  readLockedCopy,
+} from "@/lib/locked-copy"
+import { messageTime, relativeTime } from "@/lib/time"
+
+// The key is held here from Make to I wrote it down, and what is typed until it matched, in this component's state alone: never in a query, whose cache outlives the page.
+type Step =
+  | { at: "idle"; said?: string }
+  | { at: "shown"; key: string; recipient: string }
+  | { at: "typing"; recipient: string }
+
+// Settings > Locked copy: what a second copy of the secret store takes and what stays, how the last copy stands, and the recovery key, made here, shown once and typed back before any copy is saved. Left out of analytics whole (ph-no-capture), since it shows the key.
+export function LockedCopy() {
+  const { data, error, isLoadingError, isPending, isRefetchError } = useQuery({
+    queryFn: readLockedCopy,
+    queryKey: LOCKED_COPY_KEY,
+  })
+  return (
+    <section
+      aria-labelledby="settings-locked-copy"
+      className="ph-no-capture relative flex flex-col gap-2"
+    >
+      {isRefetchError && <LastReadLine className={HEADER_GAP} />}
+      <h2 id="settings-locked-copy" className="text-muted-foreground text-sm font-medium">
+        Locked copy
+      </h2>
+      {isPending ? (
+        <div aria-busy="true" className="h-14" />
+      ) : isLoadingError ? (
+        <Empty>
+          <EmptyHeader>
+            <EmptyTitle>The locked copy could not be read</EmptyTitle>
+            <EmptyDescription>{error.message}</EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      ) : (
+        data && <Steps view={data} />
+      )}
+    </section>
+  )
+}
+
+function Steps({ view }: { view: LockedCopyView }) {
+  const queryClient = useQueryClient()
+  const [step, setStep] = React.useState<Step>({ at: "idle" })
+  const [failed, setFailed] = React.useState<string | null>(null)
+  const { copy, off, stays, travels } = view
+  const make = async () => {
+    setFailed(null)
+    try {
+      setStep({ at: "shown", ...(await makeKey()) })
+    } catch {
+      setFailed("This browser could not make a key")
+    }
+  }
+  return (
+    <div className="flex flex-col gap-4 text-xs">
+      <div className="flex flex-col gap-1">
+        <p>
+          A second copy of your secrets, locked with a recovery key that only you hold. It travels
+          with your settings, to your private GitHub repo.
+        </p>
+        {copy && <p>{standing(copy, new Date())}</p>}
+        {off && <p className="text-warning">No new copy now: {off}</p>}
+      </div>
+      <Names heading="In the copy" names={travels} />
+      <Names heading="No second copy" names={stays} />
+      <p className="text-muted-foreground">
+        Whoever holds the recovery key and the repo can read every secret, in old copies too. Lost a
+        paper: make a new recovery key. Key seen by someone: make new keys at each service.
+      </p>
+      {step.at === "shown" ? (
+        <ShownKey
+          value={step.key}
+          onCancel={() => setStep({ at: "idle" })}
+          onWritten={() => setStep({ at: "typing", recipient: step.recipient })}
+        />
+      ) : step.at === "typing" ? (
+        <TypedKey
+          recipient={step.recipient}
+          onCancel={() => setStep({ at: "idle" })}
+          onSaved={(said) => {
+            setStep({ at: "idle", said })
+            void queryClient.invalidateQueries({ queryKey: LOCKED_COPY_KEY })
+          }}
+        />
+      ) : (
+        <div className="flex flex-col items-start gap-2">
+          {step.said && <p role="status">{step.said}</p>}
+          <div className="flex flex-wrap gap-2">
+            {copy?.mine && (
+              <Button
+                size="sm"
+                disabled={off !== null}
+                onClick={() => setStep({ at: "typing", recipient: copy.recipient })}
+              >
+                Check my paper
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant={copy?.mine ? "outline" : "default"}
+              disabled={off !== null || travels.length === 0}
+              onClick={() => void make()}
+            >
+              {copy ? "Make a new recovery key" : "Make my recovery key"}
+            </Button>
+          </div>
+          {failed && <p className="text-destructive">{failed}</p>}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// Pure: how the last copy stands, in one line.
+export const standing = (copy: NonNullable<LockedCopyView["copy"]>, now: Date) => {
+  if (!copy.mine)
+    return "Another computer keeps the copy now. A new recovery key here takes it over."
+  const made = `Last copy ${relativeTime(copy.at, now)}, ${copy.sent ? "in your repo" : "saved here, not sent yet"}.`
+  const changed = copy.stale ? " Your secrets changed after it." : ""
+  return `${made}${changed} Recovery key checked ${relativeTime(copy.provedAt, now)}.`
+}
+
+function Names({ heading, names }: { heading: string; names: string[] }) {
+  if (names.length === 0) return null
+  return (
+    <div className="flex flex-col gap-1">
+      <h3 className="text-muted-foreground font-medium">{heading}</h3>
+      <ul aria-label={heading} className="font-mono wrap-anywhere">
+        {names.map((name) => (
+          <li key={name}>{name}</li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+export function ShownKey({
+  onCancel,
+  onWritten,
+  value,
+}: {
+  onCancel: () => void
+  onWritten: () => void
+  value: string
+}) {
+  const [copied, setCopied] = React.useState(false)
+  const { groups, start } = keyGroups(value)
+  return (
+    <div className="flex flex-col gap-2">
+      <p>
+        This is your recovery key, shown once. Write it on two papers, and keep them in two places.
+      </p>
+      <code
+        aria-label="Recovery key"
+        className="border-input flex flex-col gap-1 rounded-md border px-2.5 py-2 text-sm"
+      >
+        <span>{start}</span>
+        <span className="flex flex-wrap gap-x-4 gap-y-1">
+          {groups.map((group, index) => (
+            <span key={index}>{group}</span>
+          ))}
+        </span>
+      </code>
+      <p className="text-muted-foreground">
+        In the groups, 0 is always a zero: they hold no letter B, I or O.
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" onClick={onWritten}>
+          I wrote it down
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={async () => setCopied(await copyToClipboard(value, "Copied"))}
+        >
+          <RiFileCopyLine data-icon="inline-start" />
+          Copy
+        </Button>
+        <Button size="sm" variant="ghost" onClick={onCancel}>
+          Cancel
+        </Button>
+      </div>
+      {copied && <p role="status">The key is on the clipboard until something else is copied.</p>}
+    </div>
+  )
+}
+
+export function TypedKey({
+  onCancel,
+  onSaved,
+  recipient,
+}: {
+  onCancel: () => void
+  onSaved: (said: string) => void
+  recipient: string
+}) {
+  const [typed, setTyped] = React.useState("")
+  const [shown, setShown] = React.useState(false)
+  const [checking, setChecking] = React.useState(false)
+  const [refused, setRefused] = React.useState<string | null>(null)
+  const ready = !checking && typed.trim() !== ""
+  const check = async () => {
+    if (!ready) return
+    setChecking(true)
+    setRefused(null)
+    try {
+      const { match, saved, total } = await checkKey(typed, recipient)
+      const now = new Date()
+      if (saved) return onSaved(`${match} of ${total} match. Copy saved, ${messageTime(now, now)}.`)
+      setRefused(`${match} of ${total} match, so no copy was saved: press Check again`)
+    } catch (error) {
+      setRefused((error as Error).message)
+    }
+    setChecking(false)
+  }
+  // no form around it and masked, so the browser offers to save nothing
+  return (
+    <div className="flex flex-col gap-2">
+      <Field data-invalid={refused !== null}>
+        <FieldLabel htmlFor="recovery-key" className="text-xs">
+          Type it from the paper
+        </FieldLabel>
+        <Input
+          autoFocus
+          id="recovery-key"
+          aria-invalid={refused !== null}
+          autoCapitalize="none"
+          autoComplete="new-password"
+          autoCorrect="off"
+          className="font-mono md:text-xs"
+          data-1p-ignore
+          data-lpignore="true"
+          readOnly={checking}
+          spellCheck={false}
+          type={shown ? "text" : "password"}
+          value={typed}
+          onChange={(event) => {
+            setTyped(event.target.value)
+            setRefused(null)
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") void check()
+          }}
+        />
+        {refused ? (
+          <FieldError className="text-xs">{refused}</FieldError>
+        ) : (
+          <FieldDescription className="text-xs">
+            Not from the clipboard, so you know the paper is right. Spaces and small letters make no
+            difference, and the key stays in this browser.
+          </FieldDescription>
+        )}
+      </Field>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" disabled={!ready} onClick={() => void check()}>
+          {checking && <Spinner />}
+          Check
+        </Button>
+        <Button size="sm" variant="outline" onClick={() => setShown(!shown)}>
+          {shown ? (
+            <RiEyeOffLine data-icon="inline-start" />
+          ) : (
+            <RiEyeLine data-icon="inline-start" />
+          )}
+          {shown ? "Hide" : "Show"}
+        </Button>
+        <Button size="sm" variant="ghost" disabled={checking} onClick={onCancel}>
+          Cancel
+        </Button>
+      </div>
+    </div>
+  )
+}
