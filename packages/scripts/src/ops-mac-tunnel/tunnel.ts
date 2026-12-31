@@ -92,6 +92,10 @@ const whyOf = (error: unknown): string => {
   return (error instanceof Error ? error.message : String(error)).slice(0, 200)
 }
 
+const NO_ROUTE = "the live Dashboard has no route in portless yet"
+// the states that pass by themselves
+const SETTLING = ["starting", `down: ${NO_ROUTE}`]
+
 export type Child = { exited: Promise<number>; kill: () => void }
 
 export type KeepOptions = {
@@ -126,11 +130,24 @@ export const keep = async ({
   const startedAt = new Date()
   let state = "starting"
   let saidAt = 0
+  // when the tunnel first came into a SETTLING state since it last waited or held its link a minute; a process that died before that left it in its heartbeat, so a tunnel that starts again and again grows old
+  let since: number | undefined = await Bun.file(path)
+    .json()
+    .then((last) => Date.parse(last.settlingSince) || undefined)
+    .catch(() => undefined)
   let writes = Promise.resolve()
   const say = (next: string) => {
+    // an up line said again has held a cycle, a minute
+    if (next.startsWith("waiting: ") || (next.startsWith("up: ") && next === state))
+      since = undefined
     state = next
     saidAt = now()
-    writes = writes.then(() => beat(path, startedAt, new Date(), next, JOB)).catch(console.error)
+    const settling = SETTLING.includes(next)
+    if (settling) since ??= now()
+    const extra = since ? { settling, settlingSince: new Date(since).toISOString() } : {}
+    writes = writes
+      .then(() => beat(path, startedAt, new Date(), next, JOB, extra))
+      .catch(console.error)
     return writes
   }
   // a state that holds beats again each cycle, so the sweep never reads it stale
@@ -159,7 +176,7 @@ export const keep = async ({
       : !ssh
         ? "no ssh on PATH"
         : !local
-          ? "the live Dashboard has no route in portless yet"
+          ? NO_ROUTE
           : null
     if (missing || !local) {
       await retry(missing!)

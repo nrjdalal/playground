@@ -368,7 +368,10 @@ export async function opsDown(ctx: Context): Promise<string[]> {
       if (disabled.has(String(b.job))) continue
       const at = Date.parse(String(b.lastBeatAt))
       if (Number.isNaN(at)) throw new Error("lastBeatAt")
+      // a state that passes by itself gets a minute, by the time its job gives it
+      const young = b.settling && ctx.now() - Date.parse(String(b.settlingSince)) < 60_000
       if (
+        !young &&
         b.lastResult !== "ok" &&
         !["waiting: ", ...(HEALTHY_PREFIXES[String(b.job)] ?? [])].some((p) =>
           String(b.lastResult).startsWith(p),
