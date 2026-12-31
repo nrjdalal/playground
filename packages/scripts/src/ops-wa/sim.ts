@@ -108,6 +108,8 @@ export async function openSim(now: () => number = Date.now): Promise<Sim> {
     terms: async (): Promise<Terms> => ({ hide: [], org: [] }),
   }
   const send = sender({ ...base, device: DEVICE, sock })
+  // false until the deck shows, so the sandbox's own opening message gets no answer
+  let opened = false
   const watched = bridge({
     ...base,
     assistant: async () => undefined,
@@ -120,7 +122,9 @@ export async function openSim(now: () => number = Date.now): Promise<Sim> {
     pin: send.pin,
     poll: send.poll,
     // the sandbox has no dispatcher, so a message for it stops here and gets a line that says what to try
-    relay: () => send(TRY),
+    relay: async () => {
+      if (opened) await send(TRY)
+    },
     reply: send,
     stuck: async () => null,
     // a real vote comes encrypted (votes.ts); the sandbox's own holds its picks as plain JSON
@@ -146,6 +150,7 @@ export async function openSim(now: () => number = Date.now): Promise<Sim> {
   await send("*Working on:* the new button\n*Next:* the weekly summary", "reply", undefined, {
     status: true,
   })
+  opened = true
   const play: Sim["act"] = async (act) => {
     if (act.kind === "vote") {
       const poll = lines.find((line) => line.id === act.of)

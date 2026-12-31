@@ -85,7 +85,7 @@ describe("the phone while its chat is not there", () => {
   })
 })
 
-// The phone sizes itself by a container named whatsapp and a column as tall as its place, so a place that draws the view without them shows it 0px tall.
+// The phone sizes itself by a container named whatsapp and a column as tall as its place, so a place that draws the view without them shows a dot.
 test.each([
   ["the app's own page", Page],
   ["the pane beside a page", () => createElement(AppPane, { id: "whatsapp" })],
@@ -94,6 +94,11 @@ test.each([
   const box = "[class~='@container/whatsapp']"
   expect(count(html, box)).toBe(1)
   expect(count(html, `${box}.flex.flex-col.h-full > * > ${FRAME}`)).toBe(1)
+})
+
+test("the app's own page gives the view its set height", () => {
+  const html = draw(Page, WHATSAPP_QUERY_KEY)
+  expect(count(html, "[data-slot=page-shell].h-full > [class~='@container/whatsapp']")).toBe(1)
 })
 
 test("an empty Live chat says how far back it goes and what to do", () => {

@@ -71,6 +71,8 @@ describe("a fresh deck", () => {
     expect(text("looks good to me")).toBeDefined()
     expect(texts([text("the backup finished")])[0]).toContain("#i4 is an update: it asks nothing.")
     expect(texts([text("*Working on:*")])[0]).toEndWith("1 in the Inbox: #i6 accept a new skill")
+    // the sandbox's own opening message gets no answer
+    expect(texts(sim.lines)).not.toContain(TRY)
     await sim.close()
   })
 

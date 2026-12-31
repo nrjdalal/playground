@@ -56,7 +56,7 @@
   WhatsApp (`/dashboard/apps/whatsapp`, API `/api/v1/apps/whatsapp/chat`, `api/hono/src/lib/apps/whatsapp.ts`) shows Live or Sandbox by its toggle.
   The chat sits in a phone that stays in place (`phone-frame.tsx` in its `components/`), and the messages alone scroll, never the page, in the stock `message-scroller.tsx`, which opens at the newest and follows a new one only from the end (`followAtEnd()` in `phone.tsx` keeps it following after a scroll down there).
   The phone keeps its 420 by 812 shape and is as large as its cell allows, but takes its whole height in a pane under 12rem wide; the pane's width, never the window's, puts the controls on its left or above it (`@container/whatsapp`), since the aside takes a changing share of the window.
-  `WhatsappView` brings that container and its full-height column itself, so a place that draws it, the page or `AppPane`, gives it only a set height: without them the phone is 0px tall.
+  `WhatsappView` brings that container and its full-height column itself, so a place that draws it, the page or `AppPane`, gives it only a set height: without them the phone shrinks to a dot, and in a real phone's window the chat grows to its full length.
   A window under the `framed` variant's size (`globals.css`), a real phone's, draws no frame, and one under 32rem high, a phone on its side, lets the page scroll, so the chat keeps a height you can read.
   A phone's keyboard shortens the chat by what it covers, read from the visual viewport (`useCovered()` in `whatsapp-view.tsx`), since iOS shrinks neither the window nor `dvh` for it.
   Live is a read-only mirror of the chat between ops-wa and the owner's number, and sends nothing.
