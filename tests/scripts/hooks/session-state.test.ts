@@ -553,7 +553,7 @@ describe("a stuck or failed record tells the session's manager at once (PG-2184)
   })
 })
 
-describe("a permission prompt nobody can answer is refused the moment it opens (PG-4802)", () => {
+describe("a permission prompt in the dispatcher's session is refused the moment it opens (PG-4802)", () => {
   const hook = join(import.meta.dir, "..", "..", "..", "scripts", "hooks", "session-state.ts")
   // What the hook, run as Claude Code runs it, prints for an input: its whole answer.
   const answer = async (input: object | string, role?: string) => {

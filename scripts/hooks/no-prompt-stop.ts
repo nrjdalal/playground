@@ -36,8 +36,8 @@ const AT_ROOT_FIX: Record<"rm" | "rmdir", string> = {
 const refuseAtRoot = (name: "rm" | "rmdir", path: string) =>
   `no-prompt-stop hook refuses ${name} ${path}: Claude Code stops on a removal of a name directly in / and waits for a person, who is not there. ${AT_ROOT_FIX[name]}`
 
-// The zsh forms Claude Code's reader does not know, so it cannot rule out a removal in a command that holds one the shell expands: a parameter flag (`${(f)F}`), an expansion in an expansion (`${${F}}`, `${$(ls)}`) and a subscript flag (`${a[(r)x]}`); measured with probes, as `${=F}`, `${F:u}` and `$a[1]`, which run, were.
-const ZSH_FORM = /\$\{(?:\(|\$[{(]|\w+\[\()[^\s}]*\}*/y
+// The zsh forms Claude Code's reader does not know, so it cannot rule out a removal in a command that holds one the shell expands: a parameter flag (`${(f)F}`), an expansion in an expansion (`${${F}}`, `${$(ls)}`) and a subscript flag with a word right after it (`${a[(r)x]}`); measured with probes, as `${=F}`, `${F:u}`, `$a[1]` and arithmetic (`${a[(i+1)%n]}`), which run, were.
+const ZSH_FORM = /\$\{(?:\(|\$[{(]|\w+\[\([^()]*\)[\w$"'[])[^\s}]*\}*/y
 
 // The first of those forms in a word or a heredoc's body, outside single quotes and past an escape.
 function zshFormIn(source: string, heredoc = false): string | undefined {

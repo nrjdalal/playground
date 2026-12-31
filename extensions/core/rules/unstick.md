@@ -9,5 +9,5 @@ ops-session-resume moves every session off an account a usage limit holds whose 
 ops-unstick reads every live session's screen for what no hook reports, such as the folder-trust and MCP-server dialogs, and sends each such block to the session's manager, pressing nothing on a permission prompt: that alert gives the key `playground picker` answers it by, or says picker cannot answer it.
 It clears the usage-limit dialog with Escape only while the session's account has room, and sends a capped account's line to the Builder and ops once a reset, and again when its week reaches 100 after a refusal under 100, naming every session on it, since one limit holds every session on that account; a probe's limit goes to its spawner alone.
 The `no-prompt-stop` hook refuses the `rm` shapes and the zsh forms that stop a session on a prompt, so fewer prompts arise at all.
-In the dispatcher's session, where nobody can answer a permission prompt, the session-state hook denies one the moment it opens and says how to go on.
+In the dispatcher's session, which must stay free for the owner, the session-state hook denies a permission prompt the moment it opens and says how to go on.
 scripts/hooks/README.md's session-state section and scripts/ops/README.md's ops-unstick section hold the how, and SESSIONS.md holds how a manager answers a prompt.

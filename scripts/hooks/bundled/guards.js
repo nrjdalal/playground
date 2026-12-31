@@ -21730,7 +21730,7 @@ var AT_ROOT_FIX = {
   rmdir: "Write and remove in $TMPDIR or the session's scratchpad, and run it again."
 };
 var refuseAtRoot = (name, path) => `no-prompt-stop hook refuses ${name} ${path}: Claude Code stops on a removal of a name directly in / and waits for a person, who is not there. ${AT_ROOT_FIX[name]}`;
-var ZSH_FORM = /\$\{(?:\(|\$[{(]|\w+\[\()[^\s}]*\}*/y;
+var ZSH_FORM = /\$\{(?:\(|\$[{(]|\w+\[\([^()]*\)[\w$"'[])[^\s}]*\}*/y;
 function zshFormIn(source, heredoc = false) {
   const outer = [];
   let quoted = heredoc;

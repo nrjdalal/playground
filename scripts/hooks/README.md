@@ -1584,8 +1584,8 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
 - It also refuses a zsh form Claude Code's reader does not know, wherever the shell expands it, since Claude Code then cannot rule out a removal and stops whatever the command does:
   a parameter flag (`${(f)F}`), an expansion in an expansion (`${${F}}`, `${$(ls)}`) and a subscript flag (`${a[(r)x]}`), each measured with a probe.
   Its reason names the plain form (`echo "$F" | while read -r f; do ...; done`), and has a command that deletes something go to the session's manager, or from the dispatcher to the owner, rather than out again in another form.
-  The same text runs in single quotes, a comment or a heredoc with a quoted end word, as do `${=F}`, `${F:u}` and `$a[1]`.
-  The list is not whole (a `sed` script with `$$(` in it stops too), so add a form once a probe has measured it; [session-state](#session-state) refuses the rest where nobody can answer.
+  The same text runs in single quotes, a comment or a heredoc with a quoted end word, as do `${=F}`, `${F:u}`, `$a[1]` and arithmetic in a subscript (`${a[(i+1)%n]}`).
+  The list is not whole (a `sed` script with `$$(` in it stops too), so add a form once a probe has measured it; [session-state](#session-state) refuses the rest in the dispatcher's session.
 - It fails open on a call it cannot read.
 
 ## no-protected-push
@@ -1956,11 +1956,6 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   Each line to Ops names Ops' own restart while its waiter is not live, and a session whose manager is a worker (a probe's) gets its one line alone, since only a manager keeps a waiter.
   An orchestrator's manager, the Assistant's for one, is the session its roster row reports to.
   The dispatcher's own and a session outside the factory queue nothing.
-- It denies a permission prompt the moment it opens in a session where nobody can answer one, so the session goes on at once rather than after Claude Code's 120 s: the roles in `UNANSWERED`, the dispatcher's alone, a subagent's prompt there included.
-  Every other session's prompt waits for its manager, and an AskUserQuestion or an ExitPlanMode waits for the owner in every session.
-  The answer is Claude Code's `PermissionRequest` decision (`promptRefusal()`), always `deny`, never `allow`, and the record is written as for any prompt.
-  Claude Code's input names no reason for its prompt, so the message says the command could not be read only when it holds a form [no-prompt-stop](#no-prompt-stop) knows; any other is told that it would have waited, a Bash call also to try a simpler shape.
-  Both have a call that deletes something go to the owner in words, never out again in another form.
   It acts for every session, fails open, and its tests are in `bun run test:file tests/scripts/hooks`.
   `bun run ops:session-resume` (`packages/scripts/src/ops-session-resume/`) reads those files every 60s, moves each session off an account a usage limit holds whose reset is 10 minutes or more away (playbook's LIFECYCLE.md),
   and queues one resume line through the ops relay to each live factory session (a name `scripts/hooks/role.ts` gives a role, never a probe, whose spawner answers it, nor a session of the owner's own) a minute past its usage limit's reset,
@@ -1981,6 +1976,11 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   ops-unstick's api-error stop leaves such a stop to this job (`resume_owned` in `scripts/ops/unstick/run.py`) and keeps the ones no hook recorded.
   Each pass it also reads each such live session's executable (lsof's first txt file for its pid), and when that file no longer exists, as after a Claude Code update deletes the old one, it tells the session's lead once per process to close and resume it, a manager's to the dispatcher and the dispatcher's to the ops seat, which respawns it,
   since tccd cannot attribute such a process and macOS then denies the Desktop folder to every herdr session.
+- It denies a permission prompt the moment it opens in a session that must stay free for the owner, so the session goes on at once rather than after Claude Code's 120 s: the roles in `UNANSWERED`, the dispatcher's alone, a subagent's prompt there included.
+  Every other session's prompt waits for its manager, and an AskUserQuestion or an ExitPlanMode waits for the owner in every session.
+  The answer is Claude Code's `PermissionRequest` decision (`promptRefusal()`), always `deny`, never `allow`, and the record is written as for any prompt.
+  Claude Code's input names no reason for its prompt, so the message says the command could not be read only when it holds a form [no-prompt-stop](#no-prompt-stop) knows; any other is told that it would have waited, a Bash call also to try a simpler shape.
+  Both have a call that deletes something go to the owner in words, never out again in another form.
 
 ## writing-first
 
