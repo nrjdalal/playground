@@ -70,7 +70,7 @@ The reviewer leaves every other check on the head, `GitGuardian` on `factory.rep
 - Anything new to us shows the three parts of the **prior art** rule, each link opened.
 - A reviewer reuses its newest free review clone, one whose PR has merged or closed and whose folder still holds its `.git`.
   `roster.ts holders <old> <its folder>` must exit 1 with the line `no live row holds`: no live row names that PR and no process works in the folder.
-  It moves the clone to `review-<n>` before it checks out PR n, since the nightly clean reads a detached clone's PR from its folder's name.
+  The reviewer moves the clone to `review-<n>` before it checks out PR n, since the nightly clean reads a detached clone's PR from its folder's name.
   It makes a fresh clone, about 115k files, only when none is free.
   An outside repo's review clone is a standalone clone, which `git worktree move` refuses, so the reviewer moves its folder once its origin names the PR's repo.
   It checks PR n out by fetching the PR's branch and matching the fetched sha to the PR's head, since a new PR's `pull/<n>/head` ref can be missing for a while, and stops with the fetch's line when the branch is gone.
