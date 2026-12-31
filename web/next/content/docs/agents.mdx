@@ -36,7 +36,7 @@ An agent keeps a page with [`playground page`](/docs/cli#keep-a-page-playground-
 
 ## Status icons
 
-Every agent's row has one icon on the left.
+Every agent's row has one icon on the left, blank only until its state is known.
 Its shape says what the agent is doing, and its colour says whether anyone needs to act: red needs you, orange is on its way, blue works, green is done, gray rests.
 When more than one state fits, the most urgent one shows.
 
@@ -59,6 +59,7 @@ When more than one state fits, the most urgent one shows.
 | Gray circled pause     | Parked               | Its pull request is held on purpose, or it was parked.                                                 | Hover for why.                                                                                                                                                                                |
 | Gray question mark     | State unknown        | It runs in Codex, which does not tell the Dashboard when it is idle.                                   | Nothing.                                                                                                                                                                                      |
 | Gray circle            | Idle                 | Nothing runs and nothing waits.                                                                        | Nothing.                                                                                                                                                                                      |
+| No icon                | Nothing              | GitHub has not said yet which pull request it has, for some seconds after a start or for a new agent.  | Nothing.                                                                                                                                                                                      |
 
 A reviewer or tester uses the same icons, and reads Done, with a green check, once its verdict stands.
 While a researcher, reviewer, tester or worker is working or fixing, its spinner gives way to its task's icon in the same colour: a globe, an eye, a test tube or a hammer.
