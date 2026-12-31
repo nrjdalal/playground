@@ -113,9 +113,10 @@ describe("a waiter behind the head", () => {
     m.release("run-slot")
     const held = () => /^run-slot\.sh: worker-p holds run-slot$/m.test(first.err)
     await until("first holds run-slot", held, { first, older, second })
-    // the older waiter looks at the first run's take before its end
-    const seen = older.err.length
-    await until("older looks", () => lookedSince(older, seen), { first, older, second })
+    // the older waiter looks at the first run's take before its end, a look whose mark names that run as run-slot's holder, since a count from this line missed a look that had already begun (issue 3995)
+    const looked = () =>
+      /^\+0 SIG0=.*\/run-slot\.holder=worker-p [\s\S]*^\+0 sleep 1$/m.test(older.err)
+    await until("older looks", looked, { first, older, second })
     const from = second.err.length
     writeFileSync(gate, "")
     const ended = () => first.p.exitCode !== null || first.p.signalCode !== null
