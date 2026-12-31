@@ -1202,7 +1202,7 @@ export const rowPullRequests = (row: { pr?: unknown; prs?: unknown }): string[] 
 ]
 
 // The process working inside at, or one that named takes, as its refusal, an agent-browser one first with the close that frees it; a list that cannot be read keeps at too.
-const procHolder = (at: string, procs: Proc[] | null, named = (_: Proc) => false) => {
+export const procHolder = (at: string, procs: Proc[] | null, named = (_: Proc) => false) => {
   if (procs === null) return `the processes' folders cannot be listed, so ${at} stays`
   const held = procs.filter((p) => inside(real(p.cwd), at) || named(p))
   const holder = held.find((p) => isAgentBrowser(p.command)) ?? held[0]
