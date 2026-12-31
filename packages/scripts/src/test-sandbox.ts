@@ -14,7 +14,7 @@ import { basename, isAbsolute, join, relative, resolve } from "node:path"
 import { removeScratch } from "@packages/safe-delete"
 
 import { CLOCK_EXEMPT, clockExempt } from "./clock-exempt"
-import { hidden, loadScaled, sandbox, TEST_DEADLINE_MS } from "./sandbox"
+import { hidden, loadScaled, sandbox, suiteWorkers, TEST_DEADLINE_MS } from "./sandbox"
 import { py } from "./test-skills"
 import { isMainCheckout, prebuildTests } from "./verify/prebuild"
 
@@ -135,8 +135,8 @@ const runPass = async (argv: string[], deadline?: number, total?: number | null)
   return 124
 }
 
-// cores - 1 workers, at most 4; tests/timings.json starts the slowest files first, and a missing one only loses that order
-const workers = Math.min(4, Math.max(1, availableParallelism() - 1))
+// tests/timings.json starts the slowest files first, and a missing one only loses that order
+const workers = suiteWorkers(availableParallelism(), Boolean(process.env.CI))
 // a test beside other workers runs slower than alone, so the parallel pass gives each test 30s where bun gives 5s: four tests that spawn a process or read every test file passed their 5s on GitHub's 4-core runner, and on the loaded runner box two failed at 15s, so 30s is twice that
 const TIMEOUT_MS = 30_000
 const update = process.env.TEST_TIMINGS_UPDATE === "1"

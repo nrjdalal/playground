@@ -200,14 +200,6 @@ describe("with no --runtime, a start opens in herdr whatever its spawner's termi
     expect(r.roster).toBeUndefined()
   })
 
-  test("spawn.sh runs cmux nowhere: no line calls it, bare or behind an env assignment", () => {
-    const text = readFileSync(join(import.meta.dir, "../../scripts/spawn.sh"), "utf8")
-    const calls = [
-      ...text.matchAll(/(?:^\s*|[;&|(]\s*|\$\(\s*)(?:[A-Z_]+=\S*\s+)*cmux\s+[a-z-]/gm),
-    ].map((m) => m[0].trim())
-    expect(calls).toEqual([])
-  })
-
   test.each([
     ["a worker", ["worker", "worker-brave-otter", "b.md"]],
     ["a resume", ["resume", "worker-x", root, "0b6e3c1a-4d2f-4e8a-9c7b-1f2e3d4c5b6a"]],

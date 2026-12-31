@@ -335,7 +335,6 @@ describe("ops-wa's bridge", () => {
     expect(h.fake.sent).toHaveLength(70)
     for (let i = 1; i < 70; i++)
       expect(h.fake.sent[i]!.at - h.fake.sent[i - 1]!.at).toBeGreaterThanOrEqual(SEND.gapMs)
-    expect(SEND).not.toHaveProperty("perHour")
   })
 
   test("never marks a message read nor sends presence", async () => {

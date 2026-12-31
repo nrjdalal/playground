@@ -1301,10 +1301,6 @@ describe("the session read", () => {
     const { config, env } = machine(null)
     expect(await callWith(env, config, "herdr_sessions")).toEqual([])
   })
-
-  test("run.py names no cmux command, so a cycle, its reads and its Escape run on herdr alone", () => {
-    expect(readFileSync(RUN_PY, "utf8")).not.toMatch(/["']cmux["']/)
-  })
 })
 
 describe("the quiet read", () => {

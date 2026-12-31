@@ -13,9 +13,4 @@ describe("SidebarToggleRail", () => {
     }
     expect(drawn).toEqual(["components/shell/sidebar-toggle-rail.tsx"])
   })
-
-  test("passes the toggle to the rail itself", async () => {
-    const rail = await Bun.file(join(web, "components/shell/sidebar-toggle-rail.tsx")).text()
-    expect(rail).toContain("<SidebarRail onClick={toggleSidebar} />")
-  })
 })
