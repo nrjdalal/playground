@@ -31,7 +31,7 @@ import { processes } from "../playground/rm"
 import { REHEARSAL_PREFIX } from "../ship/rehearsal"
 import { machineRoots } from "../trash"
 import { writeAtomic } from "../write-atomic"
-import { CWDS, cwdsOf, endOrphans, orphansOf, procsOf, PS } from "./orphans"
+import { CWDS, cwdsOf, endOrphans, lsofName, orphansOf, procsOf, PS } from "./orphans"
 import type { Context } from "./tick"
 import {
   aged,
@@ -672,7 +672,7 @@ export const nightlyClean =
       if (!repos.length) return "none with a .claude/worktrees folder"
       const cwds = lines((await ctx.run(["lsof", "-a", "-d", "cwd", "-F", "n"])).out)
         .filter((l) => l.startsWith("n/"))
-        .map((l) => l.slice(1))
+        .map((l) => lsofName(l.slice(1)))
       if (!cwds.length) return "lsof unreadable, none removed"
       const roster = await readRoster(data)
       if (roster === null) return "the roster unreadable, none removed"

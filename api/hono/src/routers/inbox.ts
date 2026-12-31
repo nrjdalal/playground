@@ -3,6 +3,7 @@ import type { Session } from "@packages/auth"
 import { db } from "@packages/db"
 import { Hono } from "hono"
 import { describeRoute } from "hono-openapi"
+import { etag, RETAINED_304_HEADERS } from "hono/etag"
 import { z } from "zod"
 
 import { readAttachment } from "@/lib/dashboard/attachments"
@@ -93,6 +94,16 @@ const scheduleInputSchema = z.strictObject({ at: z.iso.datetime() })
 const moveInputSchema = z.strictObject({ order: idsInputSchema.shape.ids })
 const pinInputSchema = z.strictObject({ pinned: z.boolean() })
 
+// The list's 304 when the browser sends back the tag of the whole answer it kept: never a tag from updatedAt, which a move, a pin and a Later that ends leave alone. It keeps the cross-origin headers and the session's renewed cookie, which Hono's own 304 drops.
+const unchanged = etag({
+  retainedHeaders: [
+    ...RETAINED_304_HEADERS,
+    "access-control-allow-credentials",
+    "access-control-allow-origin",
+    "set-cookie",
+  ],
+})
+
 // Playground's Inbox (see lib/dashboard/inbox.ts), on the dashboard's owner rung since an answer is typed into a session. Its writes must come from the dashboard's own page on this machine before anything else is read.
 export const inboxRouter = new Hono<{ Variables: Session }>()
   .use("/*", guardWrites)
@@ -105,10 +116,17 @@ export const inboxRouter = new Hono<{ Variables: Session }>()
       tags: ["Inbox"],
       description:
         "Playground's Inbox in priority order: open decisions and drafts, then unread and pinned updates, then the rest of the last week, each newest first, with the count of what needs the owner; while `playground focus` stands, `quiet` names each item that came in since it began, an alert update aside, and the count leaves those out until it ends",
-      responses: { 200: { description: "OK" }, ...authErrorResponses, ...forbiddenErrorResponses },
+      responses: {
+        200: { description: "OK" },
+        304: { description: "The list is the one the If-None-Match tag names" },
+        ...authErrorResponses,
+        ...forbiddenErrorResponses,
+      },
     }),
+    unchanged,
     async (c) => {
       const now = new Date()
+      c.header("Cache-Control", "private, no-cache")
       return c.json({ data: await listItems(db, now, await standingFocus(dataDir(), now)) })
     },
   )
