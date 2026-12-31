@@ -556,8 +556,15 @@ describe("a stuck or failed record tells the session's manager at once (PG-2184)
 describe("a permission prompt in the dispatcher's session is refused the moment it opens (PG-4802)", () => {
   const hook = join(import.meta.dir, "..", "..", "..", "scripts", "hooks", "session-state.ts")
   // What the hook, run as Claude Code runs it, prints for an input: its whole answer.
-  const answer = async (input: object | string, role?: string) => {
+  const answer = async (input: object | string, role?: string, name?: string) => {
     const config = mkdtempSync(join(scratch, "refuse-"))
+    if (name) {
+      mkdirSync(join(config, "sessions"))
+      writeFileSync(
+        join(config, "sessions", "0.json"),
+        JSON.stringify({ name, pid: process.pid, sessionId: ID }),
+      )
+    }
     const child = Bun.spawn([process.execPath, "--no-env-file", hook], {
       env: {
         ...envOf(config),
@@ -617,6 +624,21 @@ describe("a permission prompt in the dispatcher's session is refused the moment 
     expect(message).toContain("would have waited for an answer")
     expect(message).not.toContain("could not read")
     expect(message).toContain("do not send it again in any form")
+  })
+
+  test("a command too deep to read, and another tool that holds the form, are told only that they would have waited", async () => {
+    for (const input of [
+      call(`echo \${(f)F} ${"$(".repeat(50_000)}`),
+      { ...permission("WebFetch"), tool_input: { command: FLAG } },
+    ])
+      expect(decision((await answer(input, "dispatcher")).out).message).toStartWith(
+        "This call would have waited",
+      )
+  })
+
+  test("a session is the dispatcher's by its registry name too", async () => {
+    expect((await answer(call(FLAG), undefined, "dispatcher")).out).toContain('"behavior":"deny"')
+    expect((await answer(call(FLAG), undefined, "k3m9px-worker")).out).toBe("")
   })
 
   test("a subagent's in the dispatcher's session is denied too", async () => {

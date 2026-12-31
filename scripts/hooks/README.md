@@ -1582,7 +1582,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   It also refuses an `rm` or an `rmdir` of a name directly in `/` (`/scratchpad_*`, `/x`), which the session moves into its scratchpad, removing a folder there with `playground rm <literal path>`, an `rmdir` into `$TMPDIR` too, since no-raw-delete refuses an `rm` of a `$TMPDIR` path.
   A name a level deeper (`/usr/x`) and a redirect into `/` run, as they do in Claude Code.
 - It also refuses a zsh form Claude Code's reader does not know, wherever the shell expands it, since Claude Code then cannot rule out a removal and stops whatever the command does:
-  a parameter flag (`${(f)F}`), an expansion in an expansion (`${${F}}`, `${$(ls)}`) and a subscript flag (`${a[(r)x]}`), each measured with a probe.
+  a parameter flag (`${(f)F}`), an expansion in an expansion (`${${F}}`, `${$(ls)}`) and a subscript flag with a word right after it (`${a[(r)x]}`), each measured with a probe.
   Its reason names the plain form (`echo "$F" | while read -r f; do ...; done`), and has a command that deletes something go to the session's manager, or from the dispatcher to the owner, rather than out again in another form.
   The same text runs in single quotes, a comment or a heredoc with a quoted end word, as do `${=F}`, `${F:u}`, `$a[1]` and arithmetic in a subscript (`${a[(i+1)%n]}`).
   The list is not whole (a `sed` script with `$$(` in it stops too), so add a form once a probe has measured it; [session-state](#session-state) refuses the rest in the dispatcher's session.

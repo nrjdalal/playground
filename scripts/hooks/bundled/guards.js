@@ -1352,7 +1352,16 @@ function lex(src, known = {}) {
   }
 }
 function lexAll(src, known) {
-  const lx = { commands: [], i: 0, known, scope: 0, scopes: [-1], src, token: freshToken() };
+  const lx = {
+    braces: [],
+    commands: [],
+    i: 0,
+    known,
+    scope: 0,
+    scopes: [-1],
+    src,
+    token: freshToken()
+  };
   list(lx, 0, false);
   calledAgain(lx.commands, src);
   if (lx.commands.some((c) => c.words.some((w) => /^chpwd/.test(w.value))))
@@ -1361,7 +1370,7 @@ function lexAll(src, known) {
   braced(lx.commands);
   for (const c of casePatterns(lx.commands, true))
     c.casePattern = true;
-  return { commands: lx.commands, scopes: lx.scopes };
+  return { braces: lx.braces, commands: lx.commands, scopes: lx.scopes };
 }
 var BRACED = new Set([
   "elif",
@@ -1909,6 +1918,7 @@ function dollar(lx, plain = false) {
   }
   if (next === "{") {
     const end = balanced(src, lx.i + 1, "{", "}", plain);
+    lx.braces.push(src.slice(lx.i, end));
     const name = /^\$\{([A-Za-z_]\w*|\d+)(?::?\?[^}]*)?\}$/.exec(src.slice(lx.i, end))?.[1];
     readText(lx, src.slice(lx.i + 2, end - 1));
     lx.i = end;
@@ -21730,48 +21740,12 @@ var AT_ROOT_FIX = {
   rmdir: "Write and remove in $TMPDIR or the session's scratchpad, and run it again."
 };
 var refuseAtRoot = (name, path) => `no-prompt-stop hook refuses ${name} ${path}: Claude Code stops on a removal of a name directly in / and waits for a person, who is not there. ${AT_ROOT_FIX[name]}`;
-var ZSH_FORM = /\$\{(?:\(|\$[{(]|\w+\[\([^()]*\)[\w$"'[])[^\s}]*\}*/y;
-function zshFormIn(source, heredoc = false) {
-  const outer = [];
-  let quoted = heredoc;
-  for (let i = 0;i < source.length; i++) {
-    const at = source[i];
-    ZSH_FORM.lastIndex = i;
-    const form = ZSH_FORM.exec(source)?.[0];
-    if (form)
-      return form;
-    if (at === "\\")
-      i++;
-    else if (at === "'" && !quoted) {
-      const close = source.indexOf("'", i + 1);
-      if (close < 0)
-        return;
-      i = close;
-    } else if (at === '"' && !(heredoc && !outer.length))
-      quoted = !quoted;
-    else if (at === "(" && (!quoted || source[i - 1] === "$")) {
-      outer.push(quoted);
-      quoted = false;
-    } else if (at === ")" && !quoted && outer.length)
-      quoted = outer.pop();
-  }
-}
-function zshForm(command) {
-  if (!/\$\{(?:\(|\$|\w+\[\()/.test(command))
-    return;
-  for (const { redirects, words } of lex(command).commands) {
-    for (const word of [...words, ...redirects.flatMap(({ target }) => target ?? [])]) {
-      const form = zshFormIn(word.source ?? "");
-      if (form)
-        return form;
-    }
-    for (const { body } of redirects) {
-      const form = body?.unknown ? zshFormIn(body.value, true) : undefined;
-      if (form)
-        return form;
-    }
-  }
-}
+var ZSH_FORMS = [
+  /^\$\{\(/,
+  /^\$\{[#~]?"?(?:\$[{(]|`)/,
+  /^\$\{[#=~]?\w+(?:\[[^\]]*\])?\[\([^()]*\)[\w$"'[]/
+];
+var zshForm = (command) => command.includes("${") ? lex(command).braces?.find((brace) => ZSH_FORMS.some((form) => form.test(brace))) : undefined;
 var unreadReason = (who) => `Claude Code could not read this command, so it cannot rule out a removal. If it deletes nothing, write it again in plain syntax: for each line, \`echo "$F" | while read -r f; do ...; done\`; for another change, a tool such as tr, cut or printenv. ${removalAsk(who)}`;
 var removalAsk = (who) => `If it deletes something, do not send it again in any form: say what you wanted to delete and why, to ${who}.`;
 var visit5 = async (_cmd, { args, name }) => {

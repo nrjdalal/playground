@@ -36,45 +36,18 @@ const AT_ROOT_FIX: Record<"rm" | "rmdir", string> = {
 const refuseAtRoot = (name: "rm" | "rmdir", path: string) =>
   `no-prompt-stop hook refuses ${name} ${path}: Claude Code stops on a removal of a name directly in / and waits for a person, who is not there. ${AT_ROOT_FIX[name]}`
 
-// The zsh forms Claude Code's reader does not know, so it cannot rule out a removal in a command that holds one the shell expands: a parameter flag (`${(f)F}`), an expansion in an expansion (`${${F}}`, `${$(ls)}`) and a subscript flag with a word right after it (`${a[(r)x]}`); measured with probes, as `${=F}`, `${F:u}`, `$a[1]` and arithmetic (`${a[(i+1)%n]}`), which run, were.
-const ZSH_FORM = /\$\{(?:\(|\$[{(]|\w+\[\([^()]*\)[\w$"'[])[^\s}]*\}*/y
+// The zsh forms Claude Code's reader does not know, so it cannot rule out a removal in a command that holds one the shell expands: a parameter flag (`${(f)F}`), an expansion in an expansion (`${${F}}`, `${#$(ls)}`) and a subscript flag with a word right after it (`${a[(r)x]}`); measured with probes, as `${=${F}}`, `${F:u}`, `$a[(r)x]` and arithmetic (`${a[(i+1)%n]}`), which run, were.
+const ZSH_FORMS = [
+  /^\$\{\(/,
+  /^\$\{[#~]?"?(?:\$[{(]|`)/,
+  /^\$\{[#=~]?\w+(?:\[[^\]]*\])?\[\([^()]*\)[\w$"'[]/,
+]
 
-// The first of those forms in a word or a heredoc's body, outside single quotes and past an escape.
-function zshFormIn(source: string, heredoc = false): string | undefined {
-  const outer: boolean[] = []
-  let quoted = heredoc
-  for (let i = 0; i < source.length; i++) {
-    const at = source[i]
-    ZSH_FORM.lastIndex = i
-    const form = ZSH_FORM.exec(source)?.[0]
-    if (form) return form
-    if (at === "\\") i++
-    else if (at === "'" && !quoted) {
-      const close = source.indexOf("'", i + 1)
-      if (close < 0) return
-      i = close
-    } else if (at === '"' && !(heredoc && !outer.length)) quoted = !quoted
-    else if (at === "(" && (!quoted || source[i - 1] === "$")) {
-      outer.push(quoted)
-      quoted = false
-    } else if (at === ")" && !quoted && outer.length) quoted = outer.pop()!
-  }
-}
-
-// The first zsh form in a command that Claude Code cannot read, as typed; none in a comment, single quotes or a heredoc with a quoted end word, which hold it as text.
-export function zshForm(command: string): string | undefined {
-  if (!/\$\{(?:\(|\$|\w+\[\()/.test(command)) return
-  for (const { redirects, words } of lex(command).commands) {
-    for (const word of [...words, ...redirects.flatMap(({ target }) => target ?? [])]) {
-      const form = zshFormIn(word.source ?? "")
-      if (form) return form
-    }
-    for (const { body } of redirects) {
-      const form = body?.unknown ? zshFormIn(body.value, true) : undefined
-      if (form) return form
-    }
-  }
-}
+// The first zsh form in a command that Claude Code cannot read, as typed; the reader lists only what the shell expands, so none in a comment, single quotes or a heredoc with a quoted end word.
+export const zshForm = (command: string): string | undefined =>
+  command.includes("${")
+    ? lex(command).braces?.find((brace) => ZSH_FORMS.some((form) => form.test(brace)))
+    : undefined
 
 // What a session is told of a command Claude Code cannot read: `who` is whom it tells of a removal, since after a refused removal it sends no other form of it.
 export const unreadReason = (who: string): string =>
