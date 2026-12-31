@@ -14,6 +14,7 @@ import {
   type Child,
   type KeepOptions,
 } from "../../../../../packages/scripts/src/ops-mac-tunnel/tunnel"
+import { type Context, opsDown } from "../../../../../packages/scripts/src/ops-sweep/sweep"
 
 const scratch = mkdtempSync(join(tmpdir(), "ops-mac-tunnel-"))
 afterAll(() => rmSync(scratch, { force: true, recursive: true }))
@@ -194,7 +195,7 @@ const until = async (ready: () => boolean) => {
 }
 
 const run = (over: Partial<KeepOptions> = {}) => {
-  const data = mkdtempSync(join(scratch, "data-"))
+  const data = over.data ?? mkdtempSync(join(scratch, "data-"))
   const stop = new AbortController()
   const ssh = fake()
   const waits: number[] = []
@@ -210,7 +211,7 @@ const run = (over: Partial<KeepOptions> = {}) => {
     wait: async (ms) => void waits.push(ms),
     ...over,
   })
-  const beat = (): { lastBeatAt?: string; lastResult?: string } => {
+  const beat = (): { lastBeatAt?: string; lastResult?: string; settlingSince?: string } => {
     try {
       return JSON.parse(readFileSync(join(data, "ops", "ops-mac-tunnel.json"), "utf8"))
     } catch {
@@ -219,6 +220,7 @@ const run = (over: Partial<KeepOptions> = {}) => {
   }
   const result = (): string => beat().lastResult ?? ""
   return {
+    beat,
     beatAt: () => beat().lastBeatAt,
     end: () => (stop.abort(), done),
     result,
@@ -230,6 +232,173 @@ const run = (over: Partial<KeepOptions> = {}) => {
 
 const OK = (port: number) =>
   `debug1: remote forward success for: listen 127.0.0.1:${port}, connect x`
+
+describe("ops-mac-tunnel: what ops-sweep alerts on", () => {
+  const FAILING = ["ops-failing:ops-mac-tunnel"]
+  // the job on a clock of its own, each wait held until go, and ops-sweep's rule read on the file it wrote
+  const timed = (over: Partial<KeepOptions> = {}) => {
+    const data = over.data ?? mkdtempSync(join(scratch, "sweep-"))
+    const clock = { ms: Date.now() }
+    const held: (() => void)[] = []
+    const job = run({
+      data,
+      now: () => clock.ms,
+      wait: () => new Promise((done) => held.push(done)),
+      ...over,
+    })
+    // the beat's own time is the real one, so this clock, hours ahead, reads it stale
+    const alerts = async () =>
+      (
+        await opsDown({
+          now: () => clock.ms,
+          ops: join(data, "ops"),
+          run: async () => ({ code: 0, err: "", out: "dashboard/supervisor.sh" }),
+        } as unknown as Context)
+      ).filter((alert) => !alert.startsWith("ops-stale:"))
+    const end = () => {
+      const ended = job.end()
+      held.forEach((go) => go())
+      return ended
+    }
+    const up = (start: number) => [13000, 14000].forEach((p) => job.ssh.starts[start]!.line(OK(p)))
+    return { ...job, alerts, clock, end, held, up }
+  }
+
+  test("starting alerts once it is a minute old, not before", async () => {
+    const job = timed()
+    await until(() => job.ssh.starts.length === 1)
+    expect(job.result()).toBe("starting")
+    job.clock.ms += 59_000
+    expect(await job.alerts()).toEqual([])
+    job.clock.ms += 1_000
+    expect(await job.alerts()).toEqual(FAILING)
+    await job.end()
+  })
+
+  // the heartbeat a last process left, its settlingSince the seconds before now, then a new process
+  const after = async (last: string | { lastResult: string; settlingSince?: number }) => {
+    const data = mkdtempSync(join(scratch, "after-"))
+    mkdirSync(join(data, "ops"))
+    const text = (seconds?: number) =>
+      seconds === undefined ? undefined : new Date(Date.now() - seconds * 1000).toISOString()
+    writeFileSync(
+      join(data, "ops", "ops-mac-tunnel.json"),
+      typeof last === "string"
+        ? last
+        : JSON.stringify({ ...last, settlingSince: text(last.settlingSince) }),
+    )
+    const job = timed({ data })
+    await until(() => job.ssh.starts.length === 1 && job.result() === "starting")
+    const alerts = await job.alerts()
+    await job.end()
+    return alerts
+  }
+
+  test("a process that died before its link held a minute leaves its time to the next, so a crash loop alerts", async () => {
+    expect(await after({ lastResult: "starting", settlingSince: 300 })).toEqual(FAILING)
+    expect(await after({ lastResult: "up: mac holds x", settlingSince: 300 })).toEqual(FAILING)
+    expect(await after({ lastResult: "down: ssh x", settlingSince: 300 })).toEqual(FAILING)
+    expect(await after({ lastResult: "starting", settlingSince: 20 })).toEqual([])
+  })
+
+  test.each([
+    ["a clean stop", { lastResult: "loop exited: TERM" }],
+    ["a link that held", { lastResult: "up: mac holds x" }],
+    ["a torn heartbeat", "{"],
+    ["a heartbeat with no object", "null"],
+  ])("a start after %s gets a minute of its own", async (_, last) => {
+    expect(await after(last)).toEqual([])
+  })
+
+  test("a link up for 20 s keeps the tunnel's time in the heartbeat, and one that held a minute drops it", async () => {
+    const job = timed()
+    await until(() => job.ssh.starts.length === 1)
+    const { settlingSince } = job.beat()
+    job.clock.ms += 5_000
+    job.up(0)
+    await until(() => job.result().startsWith("up: "))
+    expect(job.beat()).toMatchObject({ settling: false, settlingSince })
+    job.clock.ms += 60_000
+    await until(() => job.beat().settlingSince === undefined)
+    expect(job.result()).toStartWith("up: ")
+    await job.end()
+  })
+
+  test("a Dashboard with no route yet alerts once that is a minute old, tries between or not", async () => {
+    const job = timed({ routes: async () => null })
+    await until(() => job.held.length === 1)
+    expect(job.result()).toBe("down: the live Dashboard has no route in portless yet")
+    job.clock.ms += 30_000
+    job.held[0]!()
+    await until(() => job.held.length === 2)
+    expect(await job.alerts()).toEqual([])
+    job.clock.ms += 30_000
+    expect(await job.alerts()).toEqual(FAILING)
+    await job.end()
+  })
+
+  test("any other down alerts at once", async () => {
+    const job = timed()
+    await until(() => job.ssh.starts.length === 1)
+    job.ssh.starts[0]!.exit(255, ["me@mac: Permission denied (publickey)."])
+    await until(() => job.held.length === 1)
+    expect(job.result()).toStartWith("down: ssh to mac ended 255")
+    expect(await job.alerts()).toEqual(FAILING)
+    await job.end()
+  })
+
+  test("a tunnel that starts again and again alerts past the minute, a link of a few seconds between or not", async () => {
+    const job = timed()
+    for (let start = 0; start < 3; start++) {
+      await until(() => job.ssh.starts.length === start + 1 && job.result() === "starting")
+      expect(await job.alerts()).toEqual([])
+      if (start) {
+        job.up(start)
+        await until(() => job.result().startsWith("up: "))
+      }
+      job.clock.ms += 20_000
+      job.ssh.starts[start]!.exit(255)
+      await until(() => job.held.length === start + 1)
+      job.held[start]!()
+    }
+    await until(() => job.ssh.starts.length === 4 && job.result() === "starting")
+    expect(await job.alerts()).toEqual(FAILING)
+    await job.end()
+  })
+
+  test("a machine that slept for hours leaves the next state its own minute", async () => {
+    const job = timed()
+    await until(() => job.ssh.starts.length === 1)
+    job.ssh.starts[0]!.exit(255, ["ssh: connect to host mac port 22: No route to host"])
+    await until(() => job.held.length === 1)
+    expect(job.result()).toStartWith("waiting: ")
+    job.clock.ms += 5 * 3_600_000
+    expect(await job.alerts()).toEqual([])
+    job.routes(null)
+    job.held[0]!()
+    await until(() => job.held.length === 2)
+    expect(job.result()).toBe("down: the live Dashboard has no route in portless yet")
+    job.clock.ms += 30_000
+    expect(await job.alerts()).toEqual([])
+    job.clock.ms += 30_000
+    expect(await job.alerts()).toEqual(FAILING)
+    await job.end()
+  })
+
+  test("a link that held for hours and is lost gets its own minute", async () => {
+    const job = timed()
+    await until(() => job.ssh.starts.length === 1)
+    job.up(0)
+    await until(() => job.result().startsWith("up: "))
+    job.clock.ms += 3 * 3_600_000
+    job.routes(routes(33066, 4087))
+    await until(() => job.ssh.starts.length === 2 && job.result() === "starting")
+    expect(await job.alerts()).toEqual([])
+    job.clock.ms += 60_000
+    expect(await job.alerts()).toEqual(FAILING)
+    await job.end()
+  })
+})
 
 describe("ops-mac-tunnel: the health line", () => {
   test("reads up only once ssh says both forwards took", async () => {
