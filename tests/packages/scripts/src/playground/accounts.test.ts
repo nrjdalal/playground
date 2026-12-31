@@ -264,6 +264,23 @@ describe("playground accounts", () => {
     expect(keychain()).toBe(before)
   })
 
+  test("add over a settings file that is gone asks for no secret and keeps none", async () => {
+    const file = join(scopeDir(data, "made-up-me"), "settings.json")
+    const [good, before] = [readFileSync(file, "utf8"), keychain()]
+    rmSync(file)
+    try {
+      const add = await run(
+        ["add", "--provider", "claude", "--email", "gone@example.com"],
+        "sk-ant-x",
+      )
+      expect([add.code, add.asked, add.setups]).toEqual([1, [], 0])
+      expect(add.err).toContain(file)
+      expect(keychain()).toBe(before)
+    } finally {
+      writeFileSync(file, good)
+    }
+  })
+
   test("remove takes an email or a label, and drops the row and its Keychain item", async () => {
     expect((await run(["remove", "spare"])).out).toBe(
       `- glm spare: its row removed, and its secret from ${process.platform === "darwin" ? "the Keychain" : "the secret store"}`,

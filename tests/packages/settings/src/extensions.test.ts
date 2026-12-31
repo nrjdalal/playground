@@ -1,9 +1,10 @@
 import { afterAll, expect, test } from "bun:test"
-import { existsSync, mkdtempSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import {
+  extensionsDir,
   linkExtension,
   listBundled,
   listExtensions,
@@ -14,6 +15,7 @@ import {
   setBundled,
   setSetting,
   unlinkExtension,
+  unreadSettings,
   type Who,
 } from "../../../../packages/settings/src"
 
@@ -121,6 +123,31 @@ test("remove takes an extension out of the order, links and repos and leaves its
   expect(existsSync(join(scopeDir(data, "acme"), ".git"))).toBe(true)
   expect(removeExtension(data, ME, WHO)).toMatchObject({ ok: false, status: 409 })
 })
+
+test.each(["{", null])(
+  "a login's settings.json damaged or gone (%p) refuses every change here, and links and switches stay",
+  (body) => {
+    const data = fresh()
+    linkExtension(data, "acme", "acme", WHO)
+    setBundled(data, "slack", true, WHO)
+    const policy = join(extensionsDir(data), "policy.json")
+    const kept = readFileSync(policy, "utf8")
+    const file = join(scopeDir(data, ME), "settings.json")
+    if (body) writeFileSync(file, body)
+    else rmSync(file)
+    const message = unreadSettings(data)!.message
+    expect(message).toContain(file)
+    for (const change of [
+      () => linkExtension(data, "acme", "corp", WHO),
+      () => orderExtensions(data, ["acme"], WHO),
+      () => removeExtension(data, "acme", WHO),
+      () => setBundled(data, "slack", false, WHO),
+      () => unlinkExtension(data, "acme", "acme", WHO),
+    ])
+      expect(change()).toEqual({ message, ok: false, status: 409 })
+    expect(readFileSync(policy, "utf8")).toBe(kept)
+  },
+)
 
 test("a bundled extension is off until its switch turns it on in ext.bundled at the login's scope, and back off (#849)", () => {
   const data = fresh()
