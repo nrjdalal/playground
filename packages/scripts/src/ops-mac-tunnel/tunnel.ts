@@ -93,7 +93,9 @@ const whyOf = (error: unknown): string => {
 }
 
 const NO_ROUTE = "the live Dashboard has no route in portless yet"
-// the states that pass by themselves
+// ssh's last word when a port on the other machine is taken, as the last link can hold it for a few seconds
+const PORT_TAKEN = /^Error: remote port forwarding failed for listen port \d+$/
+// with a down for PORT_TAKEN, the states that pass by themselves
 const SETTLING = ["starting", `down: ${NO_ROUTE}`]
 
 export type Child = { exited: Promise<number>; kill: () => void }
@@ -130,19 +132,18 @@ export const keep = async ({
   const startedAt = new Date()
   let state = "starting"
   let saidAt = 0
-  // when the tunnel first came into a SETTLING state since it last waited or held its link a minute; a process that died before that left it in its heartbeat, so a tunnel that starts again and again grows old
+  // when the tunnel first came into a state that passes by itself since it last waited or held its link a minute; a process that died before that left it in its heartbeat, so a tunnel that starts again and again grows old
   let since: number | undefined = await Bun.file(path)
     .json()
     .then((last) => Date.parse(last.settlingSince) || undefined)
     .catch(() => undefined)
   let writes = Promise.resolve()
-  const say = (next: string) => {
+  const say = (next: string, settling = SETTLING.includes(next)) => {
     // an up line said again has held a cycle, a minute
     if (next.startsWith("waiting: ") || (next.startsWith("up: ") && next === state))
       since = undefined
     state = next
     saidAt = now()
-    const settling = SETTLING.includes(next)
     if (settling) since ??= now()
     const extra = since ? { settling, settlingSince: new Date(since).toISOString() } : {}
     writes = writes
@@ -227,6 +228,7 @@ export const keep = async ({
     if (moved) continue
     await say(
       `${NO_ANSWER.test(last) ? "waiting" : "down"}: ssh to ${target} ended ${code}${last ? `: ${last}` : ""}; ssh starts again in ${next / 1000}s`,
+      PORT_TAKEN.test(last),
     )
     await wait(next)
     next = nextWait(next)
