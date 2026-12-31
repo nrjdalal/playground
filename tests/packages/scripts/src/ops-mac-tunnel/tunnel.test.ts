@@ -347,6 +347,50 @@ describe("ops-mac-tunnel: what ops-sweep alerts on", () => {
     await job.end()
   })
 
+  const TAKEN = ["Error: remote port forwarding failed for listen port 13000"]
+
+  test("a port the last link still holds gives no alert when it passes in seconds", async () => {
+    const job = timed()
+    await until(() => job.ssh.starts.length === 1)
+    job.up(0)
+    await until(() => job.result().startsWith("up: "))
+    job.clock.ms += 124_000
+    job.ssh.starts[0]!.exit(255, ["Timeout, server mac not responding."])
+    await until(() => job.held.length === 1)
+    expect(job.result()).toStartWith("waiting: ")
+    expect(await job.alerts()).toEqual([])
+    job.clock.ms += 5_000
+    job.held[0]!()
+    await until(() => job.ssh.starts.length === 2)
+    job.ssh.starts[1]!.exit(255, TAKEN)
+    await until(() => job.held.length === 2)
+    expect(job.result()).toStartWith(`down: ssh to mac ended 255: ${TAKEN[0]}`)
+    expect(await job.alerts()).toEqual([])
+    job.clock.ms += 4_000
+    job.held[1]!()
+    await until(() => job.ssh.starts.length === 3)
+    job.up(2)
+    await until(() => job.result().startsWith("up: "))
+    expect(await job.alerts()).toEqual([])
+    await job.end()
+  })
+
+  test("a port that stays taken alerts once that is a minute old, starting between the tries", async () => {
+    const job = timed()
+    for (let start = 0; start < 3; start++) {
+      await until(() => job.ssh.starts.length === start + 1 && job.result() === "starting")
+      job.ssh.starts[start]!.exit(255, TAKEN)
+      await until(() => job.held.length === start + 1)
+      expect(job.result()).toStartWith("down: ")
+      job.clock.ms += start < 2 ? 20_000 : 19_000
+      expect(await job.alerts()).toEqual([])
+      if (start < 2) job.held[start]!()
+    }
+    job.clock.ms += 1_000
+    expect(await job.alerts()).toEqual(FAILING)
+    await job.end()
+  })
+
   test("a clock set back while the tunnel starts does not keep it quiet", async () => {
     const job = timed()
     await until(() => job.ssh.starts.length === 1)
