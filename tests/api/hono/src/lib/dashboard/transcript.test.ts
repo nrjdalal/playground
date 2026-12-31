@@ -12,6 +12,7 @@ import {
   NO_FACTS,
   parseLine,
   parseLines,
+  readQueue,
   readSession,
   readTail,
   readTask,
@@ -19,6 +20,7 @@ import {
   sentIn,
   shownTasks,
   subagentPath,
+  TAIL_BYTES,
   TAIL_CEILING,
   taskOf,
   toolSummary,
@@ -485,6 +487,35 @@ describe("taskOf", () => {
     )
     const entries = parseLines([files, human("what is wrong here?", "h2")].join("\n"))
     expect(taskOf(entries)).toBe("what is wrong here?")
+  })
+})
+
+// Claude Code writes a line to its queue the moment it takes a message in the middle of a turn, before the message's own (#4774)
+describe("the lines of Claude Code's queue", () => {
+  const queue = (operation: string, content: string) =>
+    line({ content, operation, timestamp: "2026-10-06T10:00:01.000Z", type: "queue-operation" })
+
+  test("are read on their own, from the file's end, and never among a session's steps", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "queue-"))
+    try {
+      const path = join(dir, "s.jsonl")
+      const far = `${human("x".repeat(3000))}\n`.repeat(TAIL_BYTES / 3000)
+      writeFileSync(path, `${queue("enqueue", "far back")}\n${far}`)
+      expect(await readQueue(path)).toEqual([])
+      const text = [
+        human("ship it"),
+        queue("enqueue", "look at this"),
+        queue("remove", "gone"),
+        line({ content: "another kind", operation: "enqueue", type: "note" }),
+      ].join("\n")
+      appendFileSync(path, `${text}\n`)
+      expect(await readQueue(path)).toMatchObject([
+        { at: "2026-10-06T10:00:01.000Z", kind: "human", text: "look at this" },
+      ])
+      expect(parseLines(text).map((entry) => entry.text)).toEqual(["ship it"])
+    } finally {
+      rmSync(dir, { force: true, recursive: true })
+    }
   })
 })
 
