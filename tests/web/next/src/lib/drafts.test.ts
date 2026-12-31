@@ -313,6 +313,26 @@ describe("a draft follows its session to a new name (#4690)", () => {
     expect(now["g-new"]?.attachments).toHaveLength(2)
   })
 
+  test("typing or a send in a tab whose board is old goes to the draft another tab moved, never to a second one", async () => {
+    const store = useStorage()
+    const other: typeof import("../../../../../web/next/src/lib/drafts") = await import(
+      `../../../../../web/next/src/lib/drafts?tab=${"3"}`
+    )
+    const board = [live("k-new", "k1")]
+    followNames([live("k-old", "k1")])
+    other.followNames([live("k-old", "k1")])
+    saveDraft("k-old", typed("k1", "hello"))
+    const save = other.draftSaver("k-old", typed("k1", "hello"))
+    followNames(board)
+    save(typed("k1", "hello w"))
+    const now = () => parseDrafts(store.get(DRAFTS_KEY) ?? null)
+    expect(now()).toEqual({ "k-new": typed("k1", "hello w") })
+    other.followNames(board)
+    expect(now()).toEqual({ "k-new": typed("k1", "hello w") })
+    save(typed("k1", "", []))
+    expect(now()).toEqual({})
+  })
+
   test("nothing moves to a name two live sessions share, until one of them has it alone", () => {
     useStorage()
     followNames([live("h-old", "h1"), live("h-new", "h2")])
@@ -335,6 +355,9 @@ describe("a draft follows its session to a new name (#4690)", () => {
     expect(readDrafts()).toEqual({ "i-new": typed("i1", "half a thought") })
     save(typed("i1", "", []))
     expect(readDrafts()).toEqual({})
+    save(typed("i1", "one more"))
+    expect(readDrafts()).toEqual({ "i-new": typed("i1", "one more") })
+    save(typed("i1", "", []))
     followNames([live("i-new", "i1")])
     expect(readDrafts()).toEqual({})
   })

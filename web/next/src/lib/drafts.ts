@@ -98,9 +98,12 @@ export function readDrafts(): Drafts {
   return current
 }
 
-// Writes one session's draft, under the name it has now, over what storage holds now, so another tab's drafts for other sessions stay.
-export const saveDraft = (to: string, draft: Draft): void =>
-  store(putDraft(readStored() ?? readDrafts(), nameOf(draft.agent, to), draft))
+// Writes one session's draft over what storage holds now, so another tab's drafts for other sessions stay: where that session's draft is already, since another tab may know a newer name, else under the name it has now.
+export function saveDraft(to: string, draft: Draft): void {
+  const drafts = readStored() ?? readDrafts()
+  const at = Object.keys(drafts).find((name) => draft.agent && drafts[name]?.agent === draft.agent)
+  store(putDraft(drafts, at ?? nameOf(draft.agent, to), draft))
+}
 
 function store(next: Drafts): void {
   if (JSON.stringify(next) === JSON.stringify(readDrafts())) return
