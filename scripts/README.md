@@ -298,8 +298,10 @@ A heavy script goes behind run-slot, by the **slots** rule.
 - Each item is a file `secrets/keychain/<service>/<account>` in the data folder (`dataDir()`, so `PLAYGROUND_DATA_DIR` moves it), each name percent-encoded with its dots, in folders at mode 700; a write makes a mode-600 file beside the item and renames it into place.
   `packages/settings/src/secret-store.ts` reads and writes those files, for the command and for the locked copy below.
 - The locked copy (`packages/settings/src/locked-copy.ts`, Settings > Locked copy) is the store's second copy: each `playground-` item whose account is this user or a `usage.accounts` row, and whose names hold no org `ext.links` guards, locked with age to a recovery key's public half as `docs/locked-copy.md` in your login's scope.
-  `secrets/vault.json` (mode 600) keeps that public half and the store's time at the last copy, outside the settings, since those sync.
-  Each ops-ext-sync run first renews the copy when a store folder's time has moved, on the machine that made the last one, and reads that the repo is private when the scope has moved to another; when it cannot, Ops gets one line and the settings sync as before.
+  `secrets/vault.json` (mode 600) keeps that public half, the store's time and the names in the last copy, outside the settings, since those sync.
+  Each ops-ext-sync run first renews the copy when a store folder's time or the names that go in have changed, on the machine that made the last one, and reads that the repo is private when the scope has moved to another; when it cannot, Ops gets one line and the settings sync as before.
+  No copy is made or sent while a settings file does not read.
+  When two machines each made a copy, the sync's rebase keeps the one already on GitHub (`rebase.gitattributes` beside `sync.ts`) and sends the rest.
 - The item `Claude Code-credentials` is Claude Code's own login, which it keeps on Linux in `~/.claude/.credentials.json` at mode 600, so that item reads and writes that file.
 - Its output names no value but a `-w` read's; the closed sandbox denies the folder and the login file (spawn.sh above).
   Tests: `bun run test:file tests/packages/scripts/src/security/cli.test.ts tests/packages/settings/src/keychain.test.ts tests/packages/settings/src/locked-copy.test.ts`, the second running the one writer of an account's token through it.
