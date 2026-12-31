@@ -693,9 +693,11 @@ async function holders(pr: string | undefined, [folder, ...rest]: string[]): Pro
     )
     .map((a) => a.name)
   if (names.length) return console.log(names.join("\n"))
-  if (folder) {
+  // an empty word is an unset variable in the call, never no folder
+  if (folder !== undefined) {
     const at = await realpath(folder).catch(() => null)
-    if (!at) throw new Refusal(`roster.ts: no such folder ${folder}`, 2)
+    if (!at || !(await stat(at)).isDirectory())
+      throw new Refusal(`roster.ts: no such folder "${folder}"`, 2)
     // loaded for a folder alone, since roster.ts runs all day
     const { processes } = await import("../packages/scripts/src/playground/rm")
     const procs = processes()
