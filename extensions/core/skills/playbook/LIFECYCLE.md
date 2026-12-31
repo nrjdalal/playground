@@ -268,7 +268,7 @@ Sessions that work together share a workspace as full-height columns ([SPAWN.md]
   It adds a line for each alert or failure to `ops/flow/launchd.log`.
   While it is off, ops-tick's run-slot hold beat (above) is the alert for a run-slot hold that blocks others: the flow beat tells both leads of any hold at 15 minutes, a model slot's at 120 (`MODEL_HOLD_MS`), while the hold beat tells ops at 30 minutes, and only while a live waiter is queued.
   ops-ext-sync is `bun run ops:ext-sync`, off until its registry setting `jobs.opsExtSync` is enabled (`packages/settings/src/jobs.ts`).
-  Each run first renews the locked copy of the secret store when it is older than the store (`scripts/README.md`, The secret store on Linux).
+  Each run first renews the locked copy of the secret store when it is out of date (`scripts/README.md`, The secret store on Linux).
   At 02:30 machine time it syncs each scope's clone in the data folder's `extensions/` with its private repository, `<login>/playground-<scope>` unless the setting `ext.repos` names another: a pull with rebase, then a push, so every machine's commits meet in one history.
   It scans every file on disk and every commit the push sends (its message, its file names and its files) with the extensions' secret shapes, and the history with gitleaks when installed, and pushes only when clean and only what it could read;
   a public repository is refused, a scope GitHub finds no repository for stays on the machine when it has never had one, any other failed look-up is a failure, with gh's reason (no login, no network) or, for a repository it had, with a line that its login may have lost access,
