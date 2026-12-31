@@ -53,7 +53,7 @@ export const answerOf = (out: string) => {
   const [head = "", ...body] = out.split(/\r?\n\r?\n/)
   return {
     body: body.join("\n\n"),
-    etag: /^etag: *(\S.*?)\r?$/im.exec(head)?.[1],
+    etag: /etag: *([^\r\n]+)/i.exec(head)?.[1],
     status: Number(/^HTTP\/\S+ (\d{3})\b/.exec(head)?.[1]),
   }
 }

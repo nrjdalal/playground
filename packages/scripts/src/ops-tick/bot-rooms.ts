@@ -66,11 +66,10 @@ export const botRooms = (sender?: Send) => {
   const told = new Map<string, string>()
   return async (ctx: Context) => {
     const data = dirname(ctx.ops)
-    const rooms = roomsOf(data)
-    if (!rooms.length || ghDown(join(ctx.ops, "tick", "gh-auth.json"), ctx.now.getTime())) return
+    if (ghDown(join(ctx.ops, "tick", "gh-auth.json"), ctx.now.getTime())) return
     // loaded here, since job.ts imports the beats
     const send = sender ?? (await import("../ops-job/job")).sendAs("bot-rooms", true, true)
-    for (const room of rooms) {
+    for (const room of roomsOf(data)) {
       const lock = lockRoom(data, room)
       if ("held" in lock) continue
       try {

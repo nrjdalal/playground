@@ -149,9 +149,23 @@ describe("playground bot send", () => {
       expect(said).toEqual([expect.stringContaining(`Nothing was sent: ${why}`)])
       expect(said[0]).not.toContain(token)
     }
+    const down = { at: new Date().toISOString(), ok: false, reason: "gh hangs" }
+    mkdirSync(join(DIR, "gh-down", "ops", "tick"), { recursive: true })
+    writeFileSync(join(DIR, "gh-down", "ops", "tick", "gh-auth.json"), JSON.stringify(down))
+    const unread = await send("gh-down", ["send", "example-bot", TEXT])
+    expect([unread.posts, unread.said]).toEqual([
+      [],
+      ["Nothing was sent: gh unreachable: gh hangs"],
+    ])
     expect((await send("usage", ["send", "example-bot"])).code).toBe(2)
     expect((await send("verb", ["read", "example-bot", TEXT])).code).toBe(2)
     expect((await send("longest", ["send", "example-bot", "x".repeat(60_000)])).code).toBe(0)
+  })
+
+  test("it waits for a room that is in use for a moment", async () => {
+    const lock = lockRoom(join(DIR, "waits"), ROOM)
+    setTimeout(() => "release" in lock && lock.release(), 50)
+    expect((await send("waits", ["send", "example-bot", TEXT])).code).toBe(0)
   })
 
   test("a room in use, or a state file that does not read, sends nothing", async () => {

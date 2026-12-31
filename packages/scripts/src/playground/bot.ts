@@ -83,7 +83,7 @@ const post = async (room: Room, text: string, io: BotIo): Promise<boolean> => {
       io.out(`Posted: ${html_url}`)
       return true
     }
-    if (status >= 400 && status < 500) {
+    if (status < 500) {
       await saveRoom(io.data, room, before)
       io.err(`Nothing was posted: GitHub answered ${status}`)
     } else

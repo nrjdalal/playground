@@ -8,7 +8,7 @@ export const machineSettings = defineSettings({
   "machine.role": {
     default: {},
     description:
-      "Each machine's role by its short hostname (hostname -s): peer for one that works for the main machine, where playground doctor reads the tools and jobs it has no use for as not needed; one not named here is factory.",
+      "Each machine's role by its short hostname (hostname -s): peer for one that works for the main machine, where playground doctor reads the tools and jobs it has no use for as not needed and playground bot send refuses; one not named here is factory.",
     schema: z.record(
       z.string().regex(/^[A-Za-z0-9][A-Za-z0-9-]*$/, "a machine's short hostname"),
       z.enum(["factory", "peer"]),
