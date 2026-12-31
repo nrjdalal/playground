@@ -98,11 +98,14 @@ export function readDrafts(): Drafts {
   return current
 }
 
-// Writes one session's draft over what storage holds now, so another tab's drafts for other sessions stay: where that session's draft is already, since another tab may know a newer name, else under the name it has now.
-export function saveDraft(to: string, draft: Draft): void {
+type Add = (kept: Draft | undefined, box: Draft) => Draft
+
+// Writes one session's draft over what storage holds now, so another tab's drafts for other sessions stay: where that session's draft is already, since another tab may know a newer name, else under the name it has now. A draft that left `to` since the box was drawn keeps what the box has not shown (draftSaver's add).
+export function saveDraft(to: string, draft: Draft, add: Add = (_, box) => box): void {
   const drafts = readStored() ?? readDrafts()
-  const at = Object.keys(drafts).find((name) => draft.agent && drafts[name]?.agent === draft.agent)
-  store(putDraft(drafts, at ?? nameOf(draft.agent, to), draft))
+  const kept = Object.keys(drafts).find((n) => draft.agent && drafts[n]?.agent === draft.agent)
+  const at = kept ?? nameOf(draft.agent, to)
+  store(putDraft(drafts, at, at === to ? draft : add(drafts[at], draft)))
 }
 
 function store(next: Drafts): void {
@@ -141,15 +144,33 @@ export function followNames(workers: { name: string; sessionId: string }[]): voi
 const draftKey = (draft: Draft) =>
   JSON.stringify([draft.agent, draft.text, draft.attachments.map((file) => file.id), draft.base])
 
-// One composer's saves: it writes only when its own words or files differ from what it last loaded or saved, so a render with nothing new here (an idle tab's composer re-rendering on every dashboard frame) never writes its stale box over a draft typed in another tab.
-export function draftSaver(to: string, initial: Draft | undefined): (draft: Draft) => void {
-  let last = draftKey(initial ?? { attachments: [], text: "" })
-  return (draft) => {
-    const key = draftKey(draft)
-    if (key === last) return
-    last = key
-    saveDraft(to, draft)
+// One composer's saves: it writes only when its own words or files differ from what it last loaded or saved, so a render with nothing new here (an idle tab's composer re-rendering on every dashboard frame) never writes its stale box over a draft typed in another tab. take gives the box, once it has a new name, its words with those it has not shown, and the files to add.
+export function draftSaver(to: string, initial: Draft | undefined) {
+  let last = initial ?? { attachments: [], text: "" }
+  let shown = to
+  // the box with what a kept draft holds past the box's last save, on a new line when that save held no words
+  const add: Add = (kept = last, box) => {
+    const files = kept.attachments.filter((f) => last.attachments.every(({ id }) => id !== f.id))
+    const base = last.text.trim() ? last.text : ""
+    const words = kept.text.startsWith(base) ? kept.text.slice(base.length) : ""
+    const text = box.text.trim()
+      ? box.text + (base || !words ? "" : "\n") + words
+      : words.replace(/^\n/, "")
+    return { ...box, attachments: box.attachments.concat(files), text }
   }
+  const save = (draft: Draft) => {
+    if (draftKey(draft) === draftKey(last)) return
+    saveDraft(shown, draft, add)
+    last = draft
+  }
+  const take = (name: string, text: string): Draft => {
+    const kept = readDrafts()[name]
+    const box = add(kept, { attachments: [], text })
+    shown = name
+    last = kept ?? last
+    return box
+  }
+  return Object.assign(save, { take })
 }
 
 const subscribe = (onChange: () => void) => {

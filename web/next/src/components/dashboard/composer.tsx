@@ -131,8 +131,8 @@ function WritableComposer({ threadId, worker }: { threadId?: string; worker: Wor
   const keep = threadId ? `${worker.name}#${threadId}` : worker.name
   const [saved] = useState(() => readDrafts()[keep])
   const [save] = useState(() => draftSaver(keep, saved))
-  // held still, so a dispatcher started again never has an idle tab write its box over another's; a thread's draft stays with the dispatcher's name
-  const [agent] = useState(threadId ? undefined : worker.sessionId)
+  // the primary dispatcher's draft stays with its name, whichever session has it, and so does a thread's
+  const agent = threadId || isPrimary(worker, dispatcher) ? undefined : worker.sessionId
   const attachments = useAttachments(keep, saved?.attachments, agent)
   // held still, since the form resets its words to new defaults on any render while untouched
   const [defaultValues] = useState(() => ({ text: saved?.text ?? "" }))
@@ -293,16 +293,14 @@ function WritableComposer({ threadId, worker }: { threadId?: string; worker: Wor
     requestAnimationFrame(() => box.current?.setSelectionRange(text.length, text.length))
   }, [clearDraft, draft, form, restore, threadId, worker.name])
 
-  // A new name whose own draft was joined after this box's words (followNames) hands them to it, the caret staying where it is.
+  // A new name can hold words and files this box has not shown (followNames): they come after its own, the caret staying where it is.
   useEffect(() => {
     const own = form.getFieldValue("text")
-    const held = readDrafts()[keep]
-    if (!held || (own.trim() && !held.text.startsWith(own))) return
-    const more = held.attachments.filter((file) => !refs.some((ref) => ref.id === file.id))
-    if (more.length) restore(more)
-    if (held.text === own) return
+    const more = save.take(keep, own)
+    if (more.attachments.length) restore(more.attachments)
+    if (more.text === own) return
     const { selectionEnd = 0, selectionStart = 0 } = box.current ?? {}
-    form.setFieldValue("text", held.text)
+    form.setFieldValue("text", more.text)
     requestAnimationFrame(() => box.current?.setSelectionRange(selectionStart, selectionEnd))
   }, [keep])
 

@@ -162,11 +162,13 @@ describe("the composer's sources", () => {
   // the hooks need a browser, where the drive of #4690 checks the caret, so what holds the words is read from the source
   test("a new name's own words join the box's with the caret kept, and a send past the file cap says so (#4690)", async () => {
     const composer = await read("dashboard/composer.tsx")
-    expect(composer).toContain("useState(threadId ? undefined : worker.sessionId)")
-    const taking = composer.slice(composer.indexOf("const held = readDrafts()[keep]"))
-    expect(taking).toContain("if (!held || (own.trim() && !held.text.startsWith(own))) return")
-    expect(taking).toContain("if (more.length) restore(more)")
-    expect(taking).toContain('form.setFieldValue("text", held.text)')
+    // the primary dispatcher's box is drawn by its name, so its draft holds no id, as a thread's
+    expect(composer).toContain(
+      "const agent = threadId || isPrimary(worker, dispatcher) ? undefined : worker.sessionId",
+    )
+    const taking = composer.slice(composer.indexOf("save.take(keep, own)"))
+    expect(taking).toContain("if (more.attachments.length) restore(more.attachments)")
+    expect(taking).toContain('form.setFieldValue("text", more.text)')
     expect(taking).toContain("setSelectionRange(selectionStart, selectionEnd)")
     expect(taking).toContain("}, [keep])")
     const cap = composer.indexOf("if (attachments.chips.length > MAX_FILES) return tooMany()")

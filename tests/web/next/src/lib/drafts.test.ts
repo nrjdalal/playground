@@ -313,24 +313,114 @@ describe("a draft follows its session to a new name (#4690)", () => {
     expect(now["g-new"]?.attachments).toHaveLength(2)
   })
 
-  test("typing or a send in a tab whose board is old goes to the draft another tab moved, never to a second one", async () => {
-    const store = useStorage()
+  test("typing or a send in a tab whose board is old goes to the draft another tab moved, and keeps what joined it there", async () => {
     const other: typeof import("../../../../../web/next/src/lib/drafts") = await import(
       `../../../../../web/next/src/lib/drafts?tab=${"3"}`
     )
+    const old = [live("k-old", "k1")]
     const board = [live("k-new", "k1")]
-    followNames([live("k-old", "k1")])
-    other.followNames([live("k-old", "k1")])
-    saveDraft("k-old", typed("k1", "hello"))
-    const save = other.draftSaver("k-old", typed("k1", "hello"))
-    followNames(board)
-    save(typed("k1", "hello w"))
-    const now = () => parseDrafts(store.get(DRAFTS_KEY) ?? null)
-    expect(now()).toEqual({ "k-new": typed("k1", "hello w") })
-    other.followNames(board)
-    expect(now()).toEqual({ "k-new": typed("k1", "hello w") })
-    save(typed("k1", "", []))
-    expect(now()).toEqual({})
+    for (const held of ["", "held"]) {
+      const store = useStorage()
+      const now = () => parseDrafts(store.get(DRAFTS_KEY) ?? null)["k-new"]?.text ?? ""
+      for (const words of ["hello w", ""]) {
+        for (const to of Object.keys(readDrafts())) saveDraft(to, { attachments: [], text: "" })
+        saveDraft("k-new", typed("gone", held, []))
+        followNames(old)
+        saveDraft("k-old", typed("k1", "hello", []))
+        // stands for the storage event, which the sidebar's rows listen for
+        other.saveDraft("another", { attachments: [], text: "x" })
+        other.saveDraft("another", { attachments: [], text: "" })
+        other.followNames(old)
+        const save = other.draftSaver("k-old", typed("k1", "hello", []))
+        followNames(board)
+        save(typed("k1", words, []))
+        const kept = [words, held].filter(Boolean).join("\n")
+        expect(now()).toBe(kept)
+        other.followNames(board)
+        expect(now()).toBe(kept)
+        expect(save.take("k-new", words).text).toBe(kept)
+        expect(Object.keys(parseDrafts(store.get(DRAFTS_KEY) ?? null))).toEqual(
+          kept ? ["k-new"] : [],
+        )
+        saveDraft("another", { attachments: [], text: "x" })
+      }
+    }
+  })
+
+  test("a key, a file or a send before the box has shown what the new name held keeps it, and the box then takes it once", () => {
+    const more = ref(PNG, "image")
+    const box = (text: string, files = [ref(PDF, "pdf")]) => {
+      useStorage()
+      for (const to of Object.keys(readDrafts())) saveDraft(to, { attachments: [], text: "" })
+      followNames([live("l-old", "l1")])
+      saveDraft("l-new", typed("gone", "held", [more]))
+      const save = draftSaver("l-old", undefined)
+      save(typed("l1", text, files))
+      followNames([live("l-new", "l1")])
+      return save
+    }
+    const kept = () => readDrafts()["l-new"]
+    // no key at all: the box takes what it has not shown, and a second look finds nothing new
+    let save = box("mine")
+    expect(save.take("l-new", "mine")).toEqual({ attachments: [more], text: "mine\nheld" })
+    expect(save.take("l-new", "mine\nheld")).toEqual({ attachments: [], text: "mine\nheld" })
+    // a key, another key and a file more
+    save = box("mine")
+    save(typed("l1", "mine!"))
+    save(typed("l1", "mine!!", []))
+    expect(kept()).toEqual(typed("l1", "mine!!\nheld", [more]))
+    expect(save.take("l-new", "mine!!")).toEqual({ attachments: [more], text: "mine!!\nheld" })
+    save(typed("l1", "mine!!", [more]))
+    expect(kept()).toEqual(typed("l1", "mine!!", [more]))
+    // a send
+    save = box("mine")
+    save(typed("l1", "", []))
+    expect(kept()).toEqual(typed("l1", "held", [more]))
+    expect(save.take("l-new", "")).toEqual({ attachments: [more], text: "held" })
+    // an empty box, which moved nothing, and a key in it
+    save = box("", [])
+    save(typed("l1", "x", []))
+    expect(kept()).toEqual(typed("l1", "x\nheld", [more]))
+    expect(save.take("l-new", "x").text).toBe("x\nheld")
+    // a box of blanks holds no words
+    save = box("  ")
+    expect(save.take("l-new", "  ").text).toBe("held")
+  })
+
+  test("an idle tab takes the words typed on in another one as they are, on the new name's board", () => {
+    useStorage()
+    followNames([live("m-old", "m1")])
+    saveDraft("m-old", typed("m1", "hello"))
+    const idle = draftSaver("m-old", readDrafts()["m-old"])
+    saveDraft("m-old", typed("m1", "hello world"))
+    followNames([live("m-new", "m1")])
+    expect(idle.take("m-new", "hello")).toEqual({ attachments: [], text: "hello world" })
+    // from then on the last tab to type wins, as ever
+    saveDraft("m-new", typed("m1", "hello world, again"))
+    idle(typed("m1", "hello world!"))
+    expect(readDrafts()["m-new"]?.text).toBe("hello world!")
+  })
+
+  test("words another tab changed in the middle are not cut in: the last tab to type wins", () => {
+    useStorage()
+    followNames([live("o-old", "o1")])
+    saveDraft("o-old", typed("o1", "hello"))
+    const idle = draftSaver("o-old", readDrafts()["o-old"])
+    followNames([live("o-new", "o1")])
+    saveDraft("o-new", typed("o1", "a longer text"))
+    idle(typed("o1", "hello w"))
+    expect(readDrafts()).toEqual({ "o-new": typed("o1", "hello w") })
+  })
+
+  test("the primary dispatcher's draft has no id, so it stays under its name whichever session has that", () => {
+    useStorage()
+    followNames([live(TO, "n1")])
+    const save = draftSaver(TO, undefined)
+    save({ attachments: [], text: "to the dispatcher" })
+    followNames([live("n-new", "n1"), live(TO, "n2")])
+    save({ attachments: [], text: "to the dispatcher, more" })
+    followNames([live("n-new", "n1"), live("n-other", "n2")])
+    expect(readDrafts()).toEqual({ [TO]: { attachments: [], text: "to the dispatcher, more" } })
   })
 
   test("nothing moves to a name two live sessions share, until one of them has it alone", () => {
