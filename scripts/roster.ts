@@ -724,7 +724,10 @@ async function main(argv: string[]): Promise<void> {
   if (cmd === "holders")
     return holders(name, rest).catch((error: Error) => {
       if (error instanceof Refusal) throw error
-      throw new Refusal(`roster.ts: holders cannot read the roster ${path}: ${error.message}`, 2)
+      throw new Refusal(
+        `roster.ts: holders cannot read the roster ${path} or the processes: ${error.message}`,
+        2,
+      )
     })
   const known = ["assign", "backfill", "backlog", "backlog-done", "report", "set", "who"]
   if (!cmd || !known.includes(cmd) || (cmd !== "backfill" && !name)) throw new Refusal(USAGE, 2)
