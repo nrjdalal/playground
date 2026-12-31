@@ -378,8 +378,9 @@ Each comment that we did not post goes to the dispatcher once, through the ops r
 An edit of a comment already handled is passed over by its id, so a bot answers with a new comment each time.
 A read with nothing new is a 304 (`If-None-Match`), which costs none of GitHub's hourly allowance, and none starts while ops-tick's gh sign-in probe reads gh as failing.
 
-`<data folder>/bot/<name>.json` holds a room's state: the last comment handled, the ids of our own comments, and the text and time of a send whose id is not known yet, which a comment with the same text within 10 minutes answers.
+`<data folder>/bot/<name>.json` holds a room's state: the last comment handled, the ids of our own comments, and the whole comment and time of a send whose id is not known yet, which a comment with the same text within 10 minutes answers.
 Only that state says which comments are ours, since the bot may post with the owner's own GitHub account.
+The first line of each comment we post, `**Playground** · new` or `**Playground** · re <comment link>`, is for people alone: anyone can copy it, so no code reads it.
 A room with no such file is read from its first comment.
 A file that does not read, or that is for another issue, stops that room and stays as it is, and Ops hears once: mend it, or move it away to hand over every comment again.
 `playground bot send` and the beat change it under one lock, `<data folder>/bot/<name>.lock`, and the beat leaves a room whose lock is held for the next minute.
