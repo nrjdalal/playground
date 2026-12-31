@@ -124,6 +124,7 @@ describe("how the last copy stands", () => {
       { mine: false },
       "Another computer keeps the copy now, and this one cannot read",
     ],
+    ["to be taken over", { mine: false }, 'takes over once this line says "in your repo"'],
   ])("%s", (_, change, words) => {
     expect(standing({ ...copy, ...change } as Parameters<typeof standing>[0], now)).toContain(words)
   })

@@ -4,6 +4,7 @@ import { tmpdir, userInfo } from "node:os"
 import { dirname, join } from "node:path"
 
 import { beats } from "../../../../../packages/scripts/src/ops-ext-sync/cli"
+import { syncExtensions } from "../../../../../packages/scripts/src/ops-ext-sync/sync"
 import type { Context } from "../../../../../packages/scripts/src/ops-tick/tick"
 import {
   generateIdentity,
@@ -437,7 +438,7 @@ test("a changed secret store gives a new locked copy that the same 5-minute beat
 })
 
 test("a copy that waits for a settings file is a line of the run and no failure of it, with one line to ops, and it goes at the next beat once the file reads", async () => {
-  const { data, kept, nightly, soon } = setUp({})
+  const { ctx, data, kept, nightly, soon } = setUp({})
   await nightly()
   const account = userInfo().username
   saveItem(itemFile(storeDir(data), { account, service: "playground-made-up" }), "made-up-value")
@@ -461,12 +462,30 @@ test("a copy that waits for a settings file is a line of the run and no failure 
   const before = { copy: readCopy(data), lines: kept() }
   for (let beat = 0; beat < 2; beat++) expect(await soon()).toMatchObject({ ran: 0, sent: [] })
   expect({ copy: readCopy(data), lines: kept() }).toEqual(before)
+  // a sync asked for by name never reads as done while nothing was pushed
+  await expect(syncExtensions({ data, only: ME, run: ctx.run })).rejects.toThrow(
+    `${ME}: nothing pushed: the locked copy waits: ${bad}`,
+  )
   rmSync(file)
   expect(await soon()).toMatchObject({
     sent: ["ops: every settings file and list reads again"],
     threw: false,
   })
   expect(copySent(data)).toBe(true)
+})
+
+test("a file that newly stops reading tries no failed push again, and one that reads again does", async () => {
+  const { at, nightly, note, soon, visibility } = setUp({})
+  await nightly()
+  note("acme", "one more acme note")
+  visibility[slugOf("acme")] = "PUBLIC"
+  expect((await soon()).sent).toContainEqual(expect.stringContaining(REFUSED))
+  const settings = at(`${ME}/settings.json`)
+  const good = readFileSync(settings, "utf8")
+  writeFileSync(settings, "{")
+  expect((await soon()).sent).toEqual([expect.stringContaining("does not read")])
+  writeFileSync(settings, good)
+  expect((await soon()).sent).toContainEqual(expect.stringContaining(REFUSED))
 })
 
 test("ops hears once of a file that does not read, with its name, and once more when all read again", async () => {
