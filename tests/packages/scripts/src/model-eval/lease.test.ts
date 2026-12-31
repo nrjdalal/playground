@@ -134,10 +134,10 @@ test("with a peer named every argument is shell-quoted, so an apostrophe in the 
   ])
   expect(argv.slice(0, 2)).toEqual(["ssh", "me@alpha"])
   expect(argv[2]).toBe(
-    "cd /repo && bun --no-env-file packages/scripts/src/leases/cli.ts 'take' 'gpu:alpha' '--holder' 'model-eval:m' '--reason' 'a model-eval run' '--for' '240m'",
+    "cd /repo && ~/.bun/bin/bun --no-env-file packages/scripts/src/leases/cli.ts 'take' 'gpu:alpha' '--holder' 'model-eval:m' '--reason' 'a model-eval run' '--for' '240m'",
   )
   expect(leaseArgv("me@alpha:/repo", ["--reason", "a's run"]).at(-1)).toBe(
-    `cd /repo && bun --no-env-file packages/scripts/src/leases/cli.ts '--reason' 'a'\\''s run'`,
+    `cd /repo && ~/.bun/bin/bun --no-env-file packages/scripts/src/leases/cli.ts '--reason' 'a'\\''s run'`,
   )
 })
 
