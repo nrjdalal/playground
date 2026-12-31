@@ -279,6 +279,21 @@ exit 44
     expect(seatService(data)).toBe("acme-claude")
   })
 
+  test("both keep the last good policy.json's values while the settings file does not read", () => {
+    const data = join(dir, "damaged-data")
+    const root = join(data, "extensions")
+    mkdirSync(join(root, "me", ".git"), { recursive: true })
+    writeFileSync(join(root, "login"), "me\n")
+    writeFileSync(join(root, "me", "settings.json"), "{")
+    const values = {
+      "usage.accounts": [{ email: EMAIL }],
+      "usage.keychainService": "acme-claude",
+    }
+    writeFileSync(join(root, "policy.json"), JSON.stringify({ orgs: {}, values }))
+    expect(seatService(data)).toBe("acme-claude")
+    expect(seatAccounts(data)).toEqual([{ email: EMAIL }])
+  })
+
   test("the accounts are the login's usage.accounts Claude rows, and none before a login is named (PG-2931)", () => {
     const data = join(dir, "accounts-data")
     expect(seatAccounts(data)).toEqual([])

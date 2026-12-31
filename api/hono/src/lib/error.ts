@@ -76,6 +76,9 @@ export const errorHandler = (err: Error, c: Context) => {
     return jsonError(c, err.status, err.code, err.message, err.extra)
   }
 
+  // @packages/settings' error for a file that does not read, by its name, since importing the class would load that package in the hosted build
+  if (err.name === "Unread") return jsonError(c, 409, "CONFLICT", err.message)
+
   if (err instanceof z.ZodError) {
     return jsonError(c, 400, "VALIDATION_ERROR", "Invalid request payload", { issues: err.issues })
   }
