@@ -14,6 +14,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { copyToClipboard } from "@/lib/clipboard"
 import {
   checkKey,
+  justSaved,
   keyGroups,
   LOCKED_COPY_KEY,
   type LockedCopyView,
@@ -64,6 +65,7 @@ function Steps({ view }: { view: LockedCopyView }) {
   const [step, setStep] = React.useState<Step>({ at: "idle" })
   const [failed, setFailed] = React.useState<string | null>(null)
   const { copy, off, stays, travels } = view
+  const reread = () => void queryClient.invalidateQueries({ queryKey: LOCKED_COPY_KEY })
   const make = async () => {
     setFailed(null)
     try {
@@ -103,9 +105,12 @@ function Steps({ view }: { view: LockedCopyView }) {
         <TypedKey
           recipient={step.recipient}
           onCancel={() => setStep({ at: "idle" })}
+          onRefused={reread}
           onSaved={(said) => {
             setStep({ at: "idle", said })
-            void queryClient.invalidateQueries({ queryKey: LOCKED_COPY_KEY })
+            const saved = justSaved(step.recipient, new Date())
+            queryClient.setQueryData<LockedCopyView>(LOCKED_COPY_KEY, saved)
+            reread()
           }}
         />
       ) : (
@@ -216,10 +221,12 @@ export function ShownKey({
 
 export function TypedKey({
   onCancel,
+  onRefused,
   onSaved,
   recipient,
 }: {
   onCancel: () => void
+  onRefused: () => void
   onSaved: (said: string) => void
   recipient: string
 }) {
@@ -242,6 +249,7 @@ export function TypedKey({
       setRefused(`${match} of ${total} match, so no copy was saved: press Check again`)
     } catch (error) {
       setRefused((error as Error).message)
+      onRefused()
     }
     setChecking(false)
   }

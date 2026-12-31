@@ -78,6 +78,12 @@ export const sortNames = (
   return { left: names.filter((name) => !travels(name)), taken: names.filter(travels) }
 }
 
+// Whether a rebase of the login's scope runs, or was cut off, which takes this machine's own commits off the files.
+export const syncing = (data: string): boolean =>
+  ["rebase-apply", "rebase-merge"].some((name) =>
+    existsSync(join(scopeDir(data, loginOf(data)), ".git", name)),
+  )
+
 // The accounts Playground writes and each org a link names, from every scope's own file at this moment, or thrown naming the file that does not read.
 const travelRule = (data: string): { accounts: string[]; orgs: string[] } => {
   const login = loginOf(data)
@@ -86,10 +92,7 @@ const travelRule = (data: string): { accounts: string[]; orgs: string[] } => {
   const unread = unreadSettings(data)
   if (unread) throw unread
   const rows = settingRows(data)
-  // a rebase takes this machine's own commits off the files for a moment
-  const git = join(scopeDir(data, login), ".git")
-  if (["rebase-apply", "rebase-merge"].some((name) => existsSync(join(git, name))))
-    throw new Error("the settings are being synced: try again in a moment")
+  if (syncing(data)) throw new Error("the settings are being synced: try again in a moment")
   const links = rows.filter(({ key }) => resolveKey(key) === "ext.links")
   const orgs = links.flatMap(({ scope, value }) => {
     try {
@@ -181,7 +184,7 @@ export const compareCopy = (
   return { match, total: now.length + plain.items.length - match }
 }
 
-// The locked text saved as the login's doc, one commit as putItem writes one, with this machine's state beside the store, both under the one lock. A renewal gives the copy it began from, and saves nothing (null) once that is no longer the one in use, so it never undoes a key proved meanwhile. A new key's copy is saved once both are written: when the commit alone fails, the next beat makes it again, while a renewal throws. When the state cannot be written, the earlier copy goes back.
+// The locked text saved as the login's doc, one commit as putItem writes one, with this machine's state beside the store, both under the one lock. A renewal gives the copy it began from, and saves nothing (null) once that is no longer the one in use, so it never undoes a key proved meanwhile. A new key's copy is saved once both are written: when the commit alone fails, the next beat makes it again, while a renewal throws. When the file does not read back, or the state cannot be written, the earlier copy goes back.
 export const saveCopy = (
   data: string,
   { names, storeAt, text }: Locked,
@@ -211,6 +214,7 @@ export const saveCopy = (
         const before = readCopy(data)
         writeAtomically(file, text)
         try {
+          if (readCopy(data) !== text) throw new Error("it does not read back")
           saveItem(statePath(data), `${JSON.stringify(state, null, 2)}\n`)
         } catch (error) {
           if (before === null) rmSync(file)

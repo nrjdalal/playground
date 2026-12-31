@@ -17,6 +17,7 @@ import {
   readCopy,
   saveCopy,
   sortStore,
+  syncing,
 } from "@packages/settings/locked-copy"
 import { itemFile, saveItem, storeChangedAt, storeDir } from "@packages/settings/secret-store"
 
@@ -100,17 +101,21 @@ export const copyView = async (
   let copy: CopyView["copy"] = null
   try {
     const state = copyState(data)
-    if (state && ownsCopy(data, state))
-      copy = {
-        at: state.copiedAt,
-        mine: true,
-        movedTo: null,
-        provedAt: state.provedAt,
-        recipient: state.recipient,
-        sent: copySent(data),
-        stale: false,
-      }
-    else if (readCopy(data) !== null) copy = { mine: false }
+    if (readCopy(data) !== null)
+      copy =
+        state && ownsCopy(data, state)
+          ? {
+              at: state.copiedAt,
+              mine: true,
+              movedTo: null,
+              provedAt: state.provedAt,
+              recipient: state.recipient,
+              sent: copySent(data),
+              stale: false,
+            }
+          : { mine: false }
+    // a sync's rebase shows the copy before this one for a moment
+    if (syncing(data)) copy = null
     const { left, taken } = sortStore(data, source)
     if (state && copy?.mine) {
       const repo = copyRepo(data)
@@ -177,7 +182,6 @@ export const copyProof = (
       try {
         const { recipient, repo } = held
         saveCopy(at, held, { provedAt: new Date(now()).toISOString(), recipient, repo })
-        if (readCopy(at) !== held.text) throw new Error("it does not read back")
       } catch (error) {
         return refuse(`No copy was saved, so keep an old paper: ${why(error)}`)
       }
