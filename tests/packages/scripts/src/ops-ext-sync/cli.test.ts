@@ -396,7 +396,8 @@ test("ops hears once of a file that does not read, with its name, and once more 
   const settings = at(`${ME}/settings.json`)
   const list = at("acme/lists/playground-terms.json")
   const good = readFileSync(settings, "utf8")
-  const bad = `ops: ${ME}'s settings.json does not read, so no setting changes until it is mended: ${settings}; tell the dispatcher; nobody else edits it`
+  const told = "ops: tell the dispatcher; nobody else edits it: "
+  const bad = `${ME}'s settings.json does not read, so no setting changes until it is mended: ${settings}`
   writeFileSync(settings, "{")
   const { send } = ctx
   // said to find the line again by itself, so a failed one is not kept to go out after the file is mended
@@ -408,13 +409,13 @@ test("ops hears once of a file that does not read, with its name, and once more 
   expect((await soon()).sent).toEqual([])
   expect(again).toEqual([true])
   ctx.send = send
-  expect((await soon()).sent).toEqual([bad])
+  expect((await soon()).sent).toEqual([`${told}${bad}`])
   expect((await soon()).sent).toEqual([])
   expect((await nightly()).sent.filter((line) => line.includes("does not read"))).toEqual([])
   mkdirSync(dirname(list), { recursive: true })
   writeFileSync(list, "[")
   expect((await soon()).sent).toEqual([
-    `ops: acme's lists/playground-terms.json does not read, so the last good list stays in use until it is mended: ${list}; ${bad.slice(5)}`,
+    `${told}acme's lists/playground-terms.json does not read, so the last good list stays in use until it is mended: ${list}; ${bad}`,
   ])
   writeFileSync(settings, good)
   writeFileSync(list, "[]")

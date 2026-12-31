@@ -21,6 +21,7 @@ import {
   setSetting,
   settingRows,
   unlinkExtension,
+  Unread,
   withLock,
   writeAtomically,
 } from "@packages/settings"
@@ -162,6 +163,8 @@ export async function extInit(data: string, run: Run, confirm: Confirm): Promise
   } catch (error) {
     const refused = made && removeScratch(root, dirname(root))
     if (refused) console.error(`ext init: ${refused}`)
+    // the clone is gone with the root, so the line names the repository that holds the file
+    if (made && error instanceof Unread) throw new Error(error.message.replace(dir, slug))
     throw error
   }
   if (made) unlinkSync(join(root, MARKER))

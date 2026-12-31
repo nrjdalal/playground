@@ -174,6 +174,14 @@ test("a damaged settings.json that is in no commit stops its own scope's pull al
   expect([readFileSync(settings, "utf8"), readFileSync(policy, "utf8")]).toEqual(["{", kept])
 })
 
+test("a policy.json that cannot be written fails the sync with its own reason", async () => {
+  const { data, run } = fixture()
+  const policy = join(extensionsDir(data), "policy.json")
+  rmSync(policy)
+  mkdirSync(join(policy, "made-up"), { recursive: true })
+  await expect(syncExtensions({ data, run })).rejects.toThrow("policy.json")
+})
+
 // The fixture synced once, then a commit pushed from another machine and a new note here, with the clone's git told never to guess an identity (a fresh runner's has none to guess from) and given the identity named, if any.
 const behind = async (identity: string[] = []) => {
   const { bares, data, run } = fixture()

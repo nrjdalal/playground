@@ -59,7 +59,7 @@ export const beats = (): Beat[] => {
     const now = unreadFiles(dirname(ctx.ops)).join("; ")
     if (now === unread) return
     const line = now
-      ? `${now}; tell the dispatcher; nobody else edits it`
+      ? `tell the dispatcher; nobody else edits it: ${now}`
       : "every settings file and list reads again"
     if (await ctx.send("ops", line, true)) unread = now
   }

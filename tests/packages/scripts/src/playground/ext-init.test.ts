@@ -124,6 +124,25 @@ test("with a repository another machine pushed to, init clones it and the root r
   })
 })
 
+test("a repository whose settings.json does not read is named by init on a new machine, and nothing is left", async () => {
+  const { at, bare, data, run } = fixture()
+  const other = join(at, "other")
+  mkdirSync(other, { recursive: true })
+  writeFileSync(join(other, "settings.json"), "{")
+  const by = ["-c", "user.name=o", "-c", "user.email=o@example.com"]
+  for (const args of [
+    ["init", "-q", "-b", "main"],
+    ["add", "-A"],
+    [...by, "commit", "-q", "-m", "x"],
+    ["push", "-q", bare(SLUG), "HEAD:main"],
+  ])
+    extGit(other, args)
+  await expect(extInit(data, run, YES)).rejects.toThrow(
+    `${ME}'s settings.json does not read, so no setting changes until it is mended: ${SLUG}/settings.json`,
+  )
+  expect(existsSync(extensionsDir(data))).toBe(false)
+})
+
 test("a public repository is refused, and nothing is written", async () => {
   const { bare, calls, data, run } = fixture({ visibility: "PUBLIC" })
   bare(SLUG)

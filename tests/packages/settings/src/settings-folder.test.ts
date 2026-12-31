@@ -482,6 +482,8 @@ describe("a settings.json that is there and does not read", () => {
     expect(text(data, "policy.json")).toBe(policy)
     expect(text(data, "hooks/playground-terms.json")).toContain("made-up-term")
     expect(extRepoOf(data, ME, "acme")).toBe("acme-inc/shared")
+    writeFileSync(at(data, "policy.json"), "{")
+    expect(() => extRepoOf(data, ME, "acme")).toThrow("acme: no settings name its repository")
     writeFileSync(at(data, `${ME}/settings.json`), good)
     deriveRoot(data, ME)
     expect(text(data, "policy.json")).toBe(policy)
