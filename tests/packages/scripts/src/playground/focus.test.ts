@@ -157,6 +157,33 @@ describe("playground focus", () => {
     expect(await standing(m.data, NOW)).toBeUndefined()
   })
 
+  test("off names the session run-slot.sh set gave focus by itself, and no earlier one focus.json still holds", async () => {
+    const m = machine()
+    await on(m.deps)
+    const kept = readFileSync(focusPath(m.data), "utf8")
+    const slot = ["set", "worker-s", "focus", "--reason", "a demo", "--for", "30m"]
+    expect(m.deps.runSlot(slot).code).toBe(0)
+    // set reads the machine's own clock, on which worker-f's focus has lapsed
+    const deps = { ...m.deps, now: () => new Date() }
+    expect(await runFocus(["off"], deps)).toBe(0)
+    expect(printed.at(-1)).toBe(
+      "focus ended for worker-s: 0 runs queued while it stood, 0m0s in all (measured from run-slot.runs.log)",
+    )
+    expect(readFileSync(focusPath(m.data), "utf8")).toBe(kept)
+    expect(await runFocus(["off"], deps)).toBe(0)
+    expect(printed.at(-1)).toBe("focus: none stands")
+  })
+
+  test("off names no session once the focus run-slot.sh set has lapsed", async () => {
+    const m = machine()
+    writeFileSync(
+      join(m.data, "ops", "run-slot.focus"),
+      "worker-s 2026-11-05T06:00:00Z 2026-11-05T07:00:00Z a demo\n",
+    )
+    expect(await runFocus(["off"], m.deps)).toBe(0)
+    expect(printed.at(-1)).toBe("focus: none stands")
+  })
+
   test("off says a ship's freeze it leaves still holds merges", async () => {
     const m = machine()
     await on(m.deps)
@@ -408,6 +435,14 @@ describe("focus's merge hold beside a ship's freeze", () => {
       line: "v1.2.3 ships: canary is frozen until its tag lands",
     })
     expect(await endFocus(path)).toBe("kept")
+  })
+
+  // a power loss leaves zero bytes in the log, and the next line then has no readable time
+  test("waits leaves out a line whose time does not read, and counts the rest", () => {
+    const iso = NOW.toISOString()
+    const log = `${"\0".repeat(8)}${iso} ask worker-a 11 bun install\n${iso} ask worker-b 12 bun install\n`
+    const end = new Date(NOW.getTime() + MIN)
+    expect(waits(log, focus, end, () => 0)).toEqual({ runs: 1, seconds: 60 })
   })
 
   test("waits counts nothing in a log with no asks", () => {
