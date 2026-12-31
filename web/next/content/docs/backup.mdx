@@ -70,9 +70,9 @@ On Linux, Settings > **Locked copy** keeps a second copy of your secrets in your
 3. Press **I wrote it down**, type the key from the paper, and press **Check**.
    The copy is saved once every secret in it matches the ones on your machine.
 
-- Your browser makes the key and holds it only while it shows: it is never sent to the Dashboard, and no file holds it.
+- Your browser makes the key: it is never sent to the Dashboard, and no file holds it.
 - Playground's own secrets go in.
-  One that names an org, sits under an account Playground did not write, or belongs to another app stays out, and the section names it.
+  One that names an org your settings link (`ext.links`), sits under an account that is neither your user name nor in `usage.accounts`, or belongs to another app stays out, and the section names it.
 - Once the settings sync is on, a changed secret, or a setting that changes which secrets go in, gives a new copy within 5 minutes.
   The section says when the last copy was made, and when it is not sent yet.
 - No copy is made until your repo reads as private: at each check of the key, and again when your settings move to another repo.
