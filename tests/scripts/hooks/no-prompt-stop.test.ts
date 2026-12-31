@@ -97,6 +97,86 @@ describe("what Claude Code runs, runs", () => {
   })
 })
 
+describe("a zsh form Claude Code cannot read is refused, with the plain form", () => {
+  test.each([
+    ["a flag in a loop", "F=$(printf 'a\\nb'); for x in ${(f)F}; do echo $x; done", "${(f)F}"],
+    ["a flag in double quotes", 'F=ab; echo "${(U)F}"', "${(U)F}"],
+    ["a flag in an array", 'U=(${(f)"$(cat x)"}); echo ${#U}', "${(f)"],
+    ["a flag in a heredoc the shell expands", "cat <<EOT\n${(U)F}\nEOT", "${(U)F}"],
+    [
+      "a flag in a substitution in double quotes",
+      'echo "$(for x in ${(f)F}; do echo $x; done)"',
+      "${(f)F}",
+    ],
+    [
+      "a flag past an escaped backslash in an open heredoc",
+      "F=ab; cat <<EOT\n$USER \\\\${(U)F}\nEOT",
+      "${(U)F}",
+    ],
+    ["a flag past an escaped quote", "F=ab; echo $'a\\'b'${(U)F}", "${(U)F}"],
+    [
+      "a flag past a heredoc in a substitution",
+      "echo \"$(cat <<'EOF'\nit's\nEOF\n)${(U)F}\"",
+      "${(U)F}",
+    ],
+    ["a flag in a redirect's target", "echo a > ${(L)F}", "${(L)F}"],
+    ["an expansion in an expansion", "echo ${${F}}", "${${F}}"],
+    ["a substitution in an expansion", "echo ${$(echo ab)}", "${$(echo"],
+    ["the length of an expansion", "echo ${#${F}} ", "${#${F}}"],
+    ["the pattern of an expansion", "echo ${~${F}}", "${~${F}}"],
+    ["an expansion in quotes in an expansion", 'echo ${"${F}"}', '${"${F}"}'],
+    ["backquotes in an expansion", "echo ${`echo ab`}", "${`echo ab`}"],
+    ["a subscript flag", "a=(x y); echo ${a[(r)x]}", "${a[(r)x]}"],
+    ["a subscript flag and a length", "a=(x y); echo ${#a[(r)x]}", "${#a[(r)x]}"],
+    ["a second subscript's flag", "a=('p q' y); echo ${a[1][(w)2]}", "${a[1][(w)2]}"],
+    ["a subscript flag and a variable", "a=(x y); echo ${a[(ie)$x]}", "${a[(ie)$x]}"],
+    ["a subscript flag and a quoted word", "a=(x y); echo ${a[(r)'y']}", "${a[(r)'y']}"],
+    ["a subscript flag and a pattern", "a=(x y); echo ${a[(r)[y]*]}", "${a[(r)[y]*]}"],
+    ["a subscript flag with an argument", "a='x y'; echo ${a[(s: :w)2]}", "${a[(s: :w)2]}"],
+  ])("%s", async (_name, command, form) => {
+    const reason = await bash(command)
+    expect(reason).toStartWith(`no-prompt-stop hook refuses ${form}`)
+    expect(reason).toContain("Claude Code could not read this command")
+    expect(reason).toContain('echo "$F" | while read -r f; do ...; done')
+    expect(reason).toContain("do not send it again in any form")
+    expect(reason).not.toContain("playground rm")
+  })
+})
+
+describe("text that only holds the zsh form runs, as it does in Claude Code", () => {
+  test.each([
+    ["the plain loop", 'F=$(ls); echo "$F" | while read -r f; do echo "$f"; done'],
+    ["single quotes", "echo '${(f)F}'"],
+    ["single quotes in a substitution in double quotes", "echo \"$(echo '${(f)F}')\""],
+    ["a heredoc with a quoted end word", "cat <<'EOT'\nfor x in ${(f)F}\nEOT"],
+    ["an escaped dollar in an open heredoc", "cat <<EOT\n# $USER\nfor x in \\${(f)F}\nEOT"],
+    ["a file written through one", "cat > x.zsh <<'EOT'\nit's ${(f)F}\nEOT"],
+    ["a commit message", "git commit -m 'refuse ${(f)F} at once'"],
+    [
+      "a commit message through a heredoc",
+      "git commit -m \"$(cat <<'EOF'\nfix: refuse ${(f)F} at once\nEOF\n)\"",
+    ],
+    ["a variable set through a heredoc", "X=$(cat <<'EOF'\nit's ${(f)F}\nEOF\n)"],
+    ["a comment in a substitution", 'echo "$(\n# use ${(f)F}\necho a)"'],
+    ["quotes with escapes", "echo $'it\\'s ${(f)F}'"],
+    ["single quotes in backquotes", "echo \"`echo '${(f)F}'`\""],
+    ["an escaped dollar in double quotes", 'git commit -m "refuse \\${(f)F}"'],
+    ["a comment", "echo a # don't use ${(f)F}"],
+    ["a word split", "echo ${=F}"],
+    ["a modifier", "echo ${F:u} $F:t"],
+    ["a substring", "echo ${F:0:1} ${F:-(x)} ${#F}"],
+    ["a subscript", "a=(x y); echo $a[1] ${a[1]} ${a[$((1 + 1))]}"],
+    ["arithmetic in a subscript", "a=(x y); n=2; i=1; echo ${a[(i+1)%n]} ${a[(1+1)]}"],
+    ["a split or an array join of an expansion", "echo ${=${F}} ${^${F}}"],
+    ["a subscript flag Claude Code reads", "a=(x y); echo $a[(r)x] ${a[1,(r)y]} ${^a[(r)x]}"],
+    ["nested arithmetic in a subscript", "a=(x y); i=1; echo ${a[((i+1))]} ${a[(i*(1+1))%3]}"],
+    ["spaced arithmetic in a subscript", "a=(x y); i=1; echo ${a[(i + 1) % 3]}"],
+    ["a test by regex", "a=xy; [[ $a =~ (x) ]] && echo yes"],
+  ])("%s", async (_name, command) => {
+    expect(await bash(command)).toBeUndefined()
+  })
+})
+
 describe("it fails open", () => {
   test("input that is not JSON runs", async () => {
     expect(await check("rm -rf $X {")).toBeUndefined()
@@ -109,9 +189,9 @@ describe("it fails open", () => {
   })
 
   test("as a script it exits 2 with the reason, and 0 otherwise", async () => {
-    const run = async (command: string) => {
+    const run = async (command: string, role = "worker") => {
       const proc = Bun.spawn(["bun", "--no-env-file", script], {
-        env: { ...process.env, PLAYGROUND_ROLE: "worker" },
+        env: { ...process.env, PLAYGROUND_ROLE: role },
         stderr: "pipe",
         stdin: new Response(JSON.stringify({ tool_input: { command }, tool_name: "Bash" })),
       })
@@ -122,6 +202,10 @@ describe("it fails open", () => {
     expect(refused.err).toContain("no-prompt-stop hook refuses")
     expect((await run("rm -rf /tmp/literal")).code).toBe(0)
     expect((await run('rmdir "$O"/d')).code).toBe(0)
+    // a removal nobody could read goes to whom the session answers to
+    const flag = 'echo "${(U)F}"'
+    expect((await run(flag)).err).toContain("to your manager.")
+    expect((await run(flag, "dispatcher")).err).toContain("to the owner.")
   })
 })
 
