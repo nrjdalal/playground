@@ -415,7 +415,6 @@ export const inboxRouter = new Hono<{ Variables: Session }>()
       return c.json({ data: result.item })
     },
   )
-  // a POST, so the relay, which carries GETs on RELAY_GETS alone, never carries it
   .post(
     "/:id/reveal",
     describeRoute({

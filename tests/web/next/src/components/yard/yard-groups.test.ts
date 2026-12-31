@@ -29,10 +29,8 @@ const channel = (over: Partial<YardChannel> = {}): YardChannel => ({
   ...over,
 })
 
-const render = (rows: YardChannel[], shell: "dashboard" | "yard" = "dashboard") =>
-  renderToStaticMarkup(
-    createElement(SidebarProvider, null, createElement(YardRows, { rows, shell })),
-  )
+const render = (rows: YardChannel[]) =>
+  renderToStaticMarkup(createElement(SidebarProvider, null, createElement(YardRows, { rows })))
 
 const hrefs = (html: string) => [...html.matchAll(/href="([^"]*)"/g)].map(([, href]) => href)
 
@@ -59,12 +57,7 @@ describe("Yard's sidebar rows", () => {
     expect(words(render([dm]))).toEqual(["octocat"])
   })
 
-  // whatever the build, so the owner's hosted dashboard keeps its sessions beside a channel
-  test("a row in the dashboard's sidebar opens the channel in the dashboard", () => {
-    expect(hrefs(render([channel()], "dashboard"))).toEqual(["/dashboard/yard/c1"])
-  })
-
-  test("a row in Yard's own sidebar opens the channel in Yard's shell", () => {
-    expect(hrefs(render([channel()], "yard"))).toEqual(["/yard/c/c1"])
+  test("a row opens the channel on Yard's own page", () => {
+    expect(hrefs(render([channel()]))).toEqual(["/yard/c/c1"])
   })
 })

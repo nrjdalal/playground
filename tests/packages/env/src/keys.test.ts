@@ -70,6 +70,27 @@ test.each(["api-hono", "auth"])(
   },
 )
 
+test("a .env that still holds YARD_API_URL and YARD_WEB_URL, a malformed one too, loads as if they were gone", () => {
+  const script = [
+    `const { env } = await import(${JSON.stringify(join(DIST, "api-hono.mjs"))})`,
+    `process.stdout.write(JSON.stringify([env.HONO_APP_URL, env.YARD_API_URL ?? null, env.YARD_WEB_URL ?? null]))`,
+  ].join("; ")
+  const run = Bun.spawnSync([process.execPath, "--no-env-file", "-e", script], {
+    cwd: tmpdir(),
+    env: {
+      HOME: process.env.HOME ?? "",
+      HONO_APP_URL: "http://127.0.0.1:4000",
+      HONO_TRUSTED_ORIGINS: "http://127.0.0.1:3000",
+      NODE_ENV: "local",
+      PATH: process.env.PATH ?? "",
+      YARD_API_URL: "not a url",
+      YARD_WEB_URL: "https://yard.example",
+    },
+  })
+  expect(run.stderr.toString()).toBe("")
+  expect(JSON.parse(run.stdout.toString())).toEqual(["http://127.0.0.1:4000", null, null])
+})
+
 test("the web's client reads the tunnel's name and API port from PLAYGROUND_TUNNEL_*, and neither without a name", () => {
   const read = (extra: Record<string, string>) => {
     const script = [

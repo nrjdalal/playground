@@ -111,13 +111,12 @@ describe("when an accept card's Approve is off", () => {
   })
 })
 
-test("an open accept card shows its proposals in order, and an answered one, another card or the hosted build none", () => {
+test("an open accept card shows its proposals in order, and an answered one or another card none", () => {
   const more = [{ key: "b", kind: "doc", rev: "4a0b1c2d", scope: "acme" }]
   const preview = { key: "a", kind: "doc", more, rev: "3f9a2c1d", scope: "acme", type: "accept" }
   const item = (change: object = {}) =>
     ({ kind: "decision", preview, status: "open", ...change }) as unknown as InboxItem
-  expect(shownProposals(item(), false).map((proposal) => proposal.key)).toEqual(["a", "b"])
-  expect(shownProposals(item(), true)).toEqual([])
-  expect(shownProposals(item({ status: "approved" }), false)).toEqual([])
-  expect(shownProposals(item({ preview: { type: "budget" } }), false)).toEqual([])
+  expect(shownProposals(item()).map((proposal) => proposal.key)).toEqual(["a", "b"])
+  expect(shownProposals(item({ status: "approved" }))).toEqual([])
+  expect(shownProposals(item({ preview: { type: "budget" } }))).toEqual([])
 })

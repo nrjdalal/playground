@@ -12,12 +12,10 @@ import {
 } from "@/components/dashboard/app-sidebar"
 import { DashboardProvider } from "@/components/dashboard/dashboard"
 import { OwnerMenuProvider } from "@/components/dashboard/owner-menu"
-import { RelayGate } from "@/components/dashboard/relay-gate"
 import { DashboardFooter } from "@/components/dashboard/sidebar"
 import { TabDot } from "@/components/dashboard/tab-dot"
 import { FirstRun, SignInKept } from "@/components/first-run/first-run"
 import { SidebarShell } from "@/components/shell/sidebar-shell"
-import { YardLive } from "@/components/yard/yard-live"
 import { apiHeaders, auth } from "@/lib/auth"
 import { sessionOrUnavailable, UNAVAILABLE } from "@/lib/auth/session"
 import { config } from "@/lib/config"
@@ -46,17 +44,14 @@ const readSession = () =>
 let normal = false
 
 export default async function Layout({ children }: { children: React.ReactNode }) {
-  // the hosted build reads its session first, so the owner rung decides before anything else is read
-  const hosted = config.hosted ? await readSession() : null
-  if (hosted === UNAVAILABLE) return <ApiRetry />
-  localPagesOnly(config.hosted, hosted?.user ?? null)
-  // First run comes before any session read: with no database the API serves only its setup routes, so the first-run pane stands in for the dashboard. The hosted build has no first run.
-  if (!normal && !config.hosted) {
+  localPagesOnly(config.hosted)
+  // First run comes before any session read: with no database the API serves only its setup routes, so the first-run pane stands in for the dashboard.
+  if (!normal) {
     const gate = gateOf(await readSetup(config.api.internalUrl || config.api.url))
     if (gate === "setup") return <FirstRun gate="setup" />
     normal = gate === "normal"
   }
-  const session = config.hosted ? hosted : await readSession()
+  const session = await readSession()
 
   if (session === UNAVAILABLE) return <ApiRetry />
   if (!session?.user) return <FirstRun gate="normal" />
@@ -87,14 +82,12 @@ export default async function Layout({ children }: { children: React.ReactNode }
   const badge = await readBadge()
   const machine = thisMachine(await readHealth())
 
-  const shell = (
+  return (
     // The dashboard has no use for organizations, so the sidebar carries its live status and its sessions (manager, workers, runners) instead of the org switcher.
     <ComputerProvider value={process.platform === "darwin" ? "Mac" : "computer"}>
       <DashboardProvider allowed={reachesConsole(session.user, "owner")}>
         <TabDot />
         <SignInKept />
-        {/* the hosted build pushes Yard's channel counts down its socket rather than polling them (channelsEvery), so the dashboard holds the socket there as Yard's own shell does */}
-        {config.hosted && <YardLive />}
         <SidebarShell
           badge={badge}
           mark={<DashboardMark />}
@@ -111,6 +104,4 @@ export default async function Layout({ children }: { children: React.ReactNode }
       </DashboardProvider>
     </ComputerProvider>
   )
-  // the hosted build draws the dashboard only while the owner's Mac holds the relay
-  return config.hosted ? <RelayGate>{shell}</RelayGate> : shell
 }

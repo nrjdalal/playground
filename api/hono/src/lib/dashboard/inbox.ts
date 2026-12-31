@@ -269,7 +269,7 @@ const vercelSinkSchema = z.strictObject({
   type: z.literal("vercel"),
 })
 
-// A Keychain item a card names: a typed one by name (slack, yard), or any of Playground's own by its full service (keychainSpec), always as this Mac's signed-in user.
+// A Keychain item a card names: a typed one by name (slack), or any of Playground's own by its full service (keychainSpec), always as this Mac's signed-in user.
 const playgroundService = z.string().regex(PLAYGROUND_SERVICE, "Must be a playground- service")
 const keychainItemField = z.union([z.enum(KEYCHAIN_ITEM_NAMES), playgroundService])
 
@@ -825,8 +825,6 @@ export const draftSchema = z.strictObject({
 export const OUTCOMES = ["alert", "decision", "finding", "merged", "shipped"] as const
 
 export const updateSchema = z.strictObject({
-  // a page the owner approves on in the browser, where a session never can: a pending Yard post's approve page, or an invite request's
-  approve: link,
   attachments,
   link,
   links: cardLinks,
@@ -2063,7 +2061,7 @@ export async function editItem(
   return { item: toItem(row), ok: true, ...(reopens && { reopened: true as const }) }
 }
 
-// bun run ask new: an update whose poster already has one by that title in the same thread, or none, that it can still edit (its twin) edits that card on editItem's path, or leaves it as it is when the words match, so a repeat never makes a second card; anything else posts. postItem stays one card a call, since Yard's pendingCard gives two pending posts in one channel one title (api/hono/src/lib/yard/inbound.ts:127).
+// bun run ask new: an update whose poster already has one by that title in the same thread, or none, that it can still edit (its twin) edits that card on editItem's path, or leaves it as it is when the words match, so a repeat never makes a second card; anything else posts. postItem stays one card a call.
 export async function postOrEdit(
   db: Database,
   input: unknown,
