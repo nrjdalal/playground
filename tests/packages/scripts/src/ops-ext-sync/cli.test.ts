@@ -436,8 +436,9 @@ test("a changed secret store gives a new locked copy that the same 5-minute beat
   expect((await soon()).sent).toEqual([])
 })
 
-test("a copy that waits is not sent while a settings file does not read, the other scopes sync, and it goes once the file reads", async () => {
-  const { data, nightly, pushed } = setUp({})
+test("a copy that waits for a settings file is a line of the run and no failure of it, with one line to ops, and it goes at the next beat once the file reads", async () => {
+  const { data, kept, nightly, soon } = setUp({})
+  await nightly()
   const account = userInfo().username
   saveItem(itemFile(storeDir(data), { account, service: "playground-made-up" }), "made-up-value")
   const recipient = await identityToRecipient(await generateIdentity())
@@ -448,19 +449,19 @@ test("a copy that waits is not sent while a settings file does not read, the oth
   })
   const file = join(scopeDir(data, "acme"), "settings.json")
   writeFileSync(file, "{ not json")
+  const bad = `acme's settings.json does not read, so no setting changes until it is mended: ${file}`
   const { sent, threw } = await nightly()
-  expect(sent).toContainEqual(
-    expect.stringContaining(
-      `${ME}: refused, nothing pushed: the locked copy waits: acme's settings.json does not read`,
-    ),
-  )
-  expect({ acme: pushed("acme"), copy: copySent(data), threw }).toEqual({
-    acme: true,
-    copy: false,
-    threw: true,
-  })
+  // ops hears of the file once, and the run's own lines say that the copy waits
+  expect(sent).toEqual([`ops: tell the dispatcher; nobody else edits it: ${bad}`])
+  const lines = kept().map((line) => line.slice(line.indexOf(" ") + 1))
+  expect(lines).toContain(`the locked copy waits, and no new one was made: ${bad}`)
+  expect(lines).toContain(`${ME}: nothing pushed: the locked copy waits: ${bad}`)
+  expect({ copy: copySent(data), threw }).toEqual({ copy: false, threw: false })
   rmSync(file)
-  expect((await nightly()).threw).toBe(false)
+  expect(await soon()).toMatchObject({
+    sent: ["ops: every settings file and list reads again"],
+    threw: false,
+  })
   expect(copySent(data)).toBe(true)
 })
 

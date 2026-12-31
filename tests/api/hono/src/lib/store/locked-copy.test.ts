@@ -171,7 +171,7 @@ describe("what the section reads", () => {
     const header = await locked(b)
     const before = readCopy(b.data)
     b.tear()
-    const message = `${ME}'s settings.json does not read`
+    const message = `${ME}'s settings.json does not read, so no setting changes until it is mended: ${join(scopeDir(b.data, ME), "settings.json")}`
     expect(await b.view()).toMatchObject({
       copy: { mine: true },
       off: message,

@@ -43,7 +43,7 @@ import {
   storeChangedAt,
   storeDir,
 } from "../../../../packages/settings/src/secret-store"
-import { deriveRoot, setSetting } from "../../../../packages/settings/src/settings-folder"
+import { setSetting } from "../../../../packages/settings/src/settings-folder"
 
 // Every value and name below is made up, in a store and a scope of the test's own.
 const ME = "made-up-me"
@@ -156,7 +156,7 @@ describe("no copy is made while a settings file does not read", () => {
   test("the login's settings.json gone while its last commit holds it", () => {
     const { data } = linked()
     rmSync(fileOf(data, ME))
-    expect(() => sortStore(data, { user })).toThrow(`${ME}'s settings.json does not read`)
+    expect(() => sortStore(data, { user })).toThrow(`${ME}'s settings.json is gone`)
   })
 
   test("links that do not read as links", () => {
@@ -179,10 +179,8 @@ describe("no copy is made while a settings file does not read", () => {
     const { data } = linked()
     const good = readFileSync(fileOf(data, ME), "utf8")
     writeFileSync(fileOf(data, ME), "{")
-    deriveRoot(data, ME)
+    expect(() => sortStore(data, { user })).toThrow("does not read")
     writeFileSync(fileOf(data, ME), good)
-    const policy = readFileSync(join(data, "extensions", "policy.json"), "utf8")
-    expect(policy).not.toContain("acme")
     expect(sortStore(data, { user }).left.map((item) => item.service)).toEqual([
       "playground-acme-token",
     ])
