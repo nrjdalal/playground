@@ -13,10 +13,11 @@ import { basename, isAbsolute, join, relative, resolve } from "node:path"
 
 import { removeScratch } from "@packages/safe-delete"
 
+import { isMainCheckout } from "../../../api/hono/src/lib/dev/main-checkout"
 import { CLOCK_EXEMPT, clockExempt } from "./clock-exempt"
 import { hidden, loadScaled, sandbox, suiteWorkers, TEST_DEADLINE_MS } from "./sandbox"
 import { py } from "./test-skills"
-import { isMainCheckout, prebuildTests } from "./verify/prebuild"
+import { prebuildTests } from "./verify/prebuild"
 
 const TIMINGS = "tests/timings.json"
 
