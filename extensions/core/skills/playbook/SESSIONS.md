@@ -98,7 +98,7 @@ Sessions run in bypass-permissions mode, yet some commands still prompt (`rm`, a
    and, for the Ops lead's session alone, a one-off folder in `ops/` whole (safe-delete's `OPS_FOLDERS` list, `searxng` today) clear,
    through a plain `playground rm <path>`, and every other path there stays refused;
    the ended folder, a retired data folder, a folder inside the caller's own `scratchpad/<name>/` (a ship rehearsal's two clones) and the caller's own temp folder (`/tmp/playground-<name>.*`) or a path inside it skip the 5,000-file tripwire and keep the 2 GB cap.
-   A path in `scratch/` or `scratchpad/` stays while a process works in it or names it on its command line, and the refusal names that process: stop it by its own handle when you started it, then run the delete again.
+   A path in `scratch/` or `scratchpad/` stays while a process works in it or names it on its command line, and the refusal names that process: stop it by its own handle when you started it, or wait until the session that started it has ended, then run the delete again.
    A guarded org's clone goes where `scripts/briefs/new-reviewer.md` puts it, in the org's folder (code-review-loop says why).
    A worker's brief says that a PR holding a long-lived connection (a socket, a pub/sub subscriber, a retrying client), or taking a lease, a lock or another hold that outlasts the call that took it, puts code-review-loop's lifecycle table in its Evidence before round 1, one row per path from connect or take to close or release.
    A worker's brief says that a PR loosening a guard puts code-review-loop's refusal table in its Evidence before round 1: a `canary | head` row for each row it adds to `tests/scripts/hooks/fixtures/refused-forms/` or names in a source file's `allowed` list, and the refused-forms test's pass count at canary and at the head for the rest.
@@ -404,8 +404,8 @@ A finished worker, reviewer or tester ends automatically (`scripts/ops/optimizer
   A move past the cap is carried to the next auto-end beat, which makes it before it ends anyone; a folder over the tripwire (5,000 files or 2 GB) stays whole, named in the lead's line, for the nightly clean (`scratch/<name>/`) or its lead's cleanup (`scratchpad/<name>/`, below).
   A `scratch/<name>/` or `scratchpad/<name>/` that a process still uses, such as a checker whose brief sits in it, is carried too, with no line to the lead: each beat tries it again, and the line of the beat that moves it gives the restore command.
   Still in use a day after the first try, it stays for the nightly clean, and one line to the lead names the process.
-  A beat drops a carried leftover whose session's row no longer reads `ended` or `done`, or whose name a live session has, since that session's own next end takes it.
-  While the live sessions cannot be read, a beat moves no carried leftover and tries each again, within the same day.
+  A beat drops a carried leftover or worktree whose session's row no longer reads `ended` or `done`, or whose name a live session has, since that session's own next end takes it.
+  While the live sessions cannot be read, a beat makes no carried move and tries each again, within the same day.
   A temp folder skips the file count, since hook test data fills one past 5,000 files, and moves whole up to 2 GB; one past 2 GB stays in place with a plain refusal and no alert.
   Any other leftover that a live process still runs in, by its working folder or a file it holds open (an orphan that outlived the session), stays, and the lead's line names its pid.
   Its `~/.playground/scratch/<name>/` and `scratchpad/<name>/`, each path resolved past symlinks, its own loose file in `scratch/` (below), its own settings files (Spawn's list, above)

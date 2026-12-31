@@ -109,6 +109,24 @@ describe("scratchHolder", () => {
     expect(by(`tail -f ${folder}/clone/f.txt`, unread)).toContain("pid 4194305")
   })
 
+  test("a path that leads into the folder through a link names it too, from any working folder", () => {
+    const at = data()
+    const folder = join(at, "scratch", "a1b2c3-worker")
+    const links = join(at, "links")
+    mkdirSync(links)
+    symlinkSync(folder, join(links, "pad"))
+    symlinkSync(at, join(links, "root"))
+    symlinkSync(`${folder}-2`, join(links, "other"))
+    const by = (command: string, cwd = "/") =>
+      scratchHolder(folder, at, () => [proc(4_194_305, command, cwd)])
+    expect(by(`tail -f ${links}/pad/run-1.log`)).toContain("is held by pid 4194305")
+    expect(by("tail -f pad", links)).toContain("is held by pid 4194305")
+    // the file is not there yet, and the folder is
+    expect(by(`bun serve.ts ${links}/pad/clone/new/f.txt`)).toContain("is held by pid 4194305")
+    for (const free of [`${links}/other/f.txt`, `${links}/root/ops/f.txt`, `${links}/gone/f.txt`])
+      expect(by(`tail -f ${free}`)).toBeNull()
+  })
+
   test("a folder whose name only starts the same, the other folder of the pair and a path outside both hold nothing", () => {
     const at = data()
     const folder = join(at, "scratch", "a1b2c3-worker")

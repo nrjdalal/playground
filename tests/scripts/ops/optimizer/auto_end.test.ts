@@ -24,6 +24,7 @@ import {
   containersFor,
   drainCarried,
   type EndDeps,
+  type Line,
   endedRow,
   endMerged,
   endOne,
@@ -2784,6 +2785,82 @@ describe("cleanWorktree: each worktree a closed session used, removed with its c
     expect(charged).toEqual([])
   })
 
+  // PG-4744: a clone past the cap, in a checkout whose session may have come back since
+  const worktree = (ended: CleanupDeps["ended"]) => {
+    const { clone, main, target } = cloned()
+    const { deps } = fakes(main, [], undefined, { ended })
+    const { carried, charged } = capped(deps)
+    const item: Carried = {
+      lead: "builder",
+      path: clone,
+      pr: target.pr,
+      reason: "k3m9px-reviewer ended",
+      who: "k3m9px-reviewer",
+      worktree: true,
+    }
+    return { carried, charged, clone, deps, item }
+  }
+
+  test("a carried worktree goes while its session reads ended, and is dropped once it does not (PG-4744)", async () => {
+    const asked: string[] = []
+    const gone = worktree(async (who) => !!asked.push(who))
+    expect(await drainCarried([gone.item], gone.deps)).toEqual([
+      { text: `Cleanup an earlier end carried: removed ${gone.clone}`, to: "builder" },
+    ])
+    expect(asked).toEqual(["k3m9px-reviewer", "k3m9px-reviewer"])
+    const back = worktree(async () => false)
+    const stopped: string[] = []
+    back.deps.devStop = async (dir) => (stopped.push(dir), { ok: true, out: "" })
+    expect(await drainCarried([back.item], back.deps)).toEqual([])
+    expect([back.carried, back.charged, stopped]).toEqual([[], [], []])
+    expect(existsSync(back.clone)).toBe(true)
+  })
+
+  test("a carried worktree whose session comes back during its cleanup is kept with one line (PG-4744)", async () => {
+    let looks = 0
+    const { charged, clone, deps, item } = worktree(async () => ++looks === 1)
+    expect(await drainCarried([item], deps)).toEqual([
+      {
+        text: `Cleanup an earlier end carried: kept ${clone}: k3m9px-reviewer did not read ended right before the move`,
+        to: "builder",
+      },
+    ])
+    expect([charged, existsSync(clone)]).toEqual([[], true])
+  })
+
+  test("a carried worktree waits a day while the live sessions cannot be read (PG-4744)", async () => {
+    const { carried, charged, clone, deps, item } = worktree(async () => null)
+    expect(await drainCarried([item], deps, undefined, 1000)).toEqual([])
+    expect(carried).toEqual([{ ...item, since: 1000 }])
+    expect(await drainCarried([carried[0]!], deps, undefined, 1000 + DAY)).toEqual([
+      {
+        text: `Cleanup an earlier end carried: kept ${clone}: the live sessions could not be read; carried for a day, so nothing tries it again`,
+        to: "builder",
+      },
+    ])
+    expect([carried.length, charged, existsSync(clone)]).toEqual([1, [], true])
+  })
+
+  test("a carried worktree past the cap keeps the time it was first held (PG-4744)", async () => {
+    const { carried, charged, deps, item } = worktree(async () => true)
+    deps.room = () => false
+    for (const held of [{ ...item, since: 1000 }, item]) await drainCarried([held], deps)
+    expect(carried).toEqual([{ ...item, since: 1000 }, item])
+    expect(charged).toEqual([])
+  })
+
+  test("each carried move's line is said right after its own move, before the next one starts (PG-4744)", async () => {
+    const { deps, item, pad } = used({ heldBy: () => null })
+    const seen: string[] = []
+    deps.rmOwn = async (path) => (seen.push(`move ${path}`), { ok: true, out: "" })
+    const items = [item, { ...item, path: `${pad}-2` }]
+    const say = async ({ text, to }: Line) => void seen.push(`${to}: ${text}`)
+    const lines = await drainCarried(items, deps, () => true, undefined, say)
+    const texts = lines.map(({ text, to }) => `${to}: ${text}`)
+    expect(texts).toHaveLength(2)
+    expect(seen).toEqual([`move ${pad}`, texts[0]!, `move ${pad}-2`, texts[1]!])
+  })
+
   test("a carried move that throws gives its lead one line, and the next one still goes (PG-4728)", async () => {
     const { deps, item, pad } = used({ heldBy: () => null })
     const other = `${pad}-2`
@@ -3038,12 +3115,14 @@ describe("the record of carried moves outlives a restart and a damaged line (PG-
       JSON.stringify({ ...item("/e"), since: "5" }),
     ]
     const { drain, seen } = drains()
-    expect(await takeCarried(record(...bad, whole), drain)).toEqual(
-      bad.map((line) => ({
-        text: `Cleanup an earlier end carried: an entry does not read, so nothing tries it again: ${line}`,
-        to: "ops",
-      })),
-    )
+    const lines = bad.map((line) => ({
+      text: `Cleanup an earlier end carried: an entry does not read, so nothing tries it again: ${line}`,
+      to: "ops",
+    }))
+    const said: Line[] = []
+    const say = async (line: Line) => void said.push(line)
+    expect(await takeCarried(record(...bad, whole), drain, say)).toEqual(lines)
+    expect(said).toEqual(lines)
     expect(seen).toEqual([[item("/a", 5)]])
   })
 })
@@ -3052,7 +3131,10 @@ describe("the record of carried moves outlives a restart and a damaged line (PG-
 test("the live beat carries a folder a process names, or any while the live sessions cannot be read, leaves a parked and a live session's, and moves the first once it is free (PG-4728)", async () => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "carried-live-")))
   const data = join(home, ".playground")
-  const sessions = join(home, ".claude", "sessions")
+  // the job's own config folder, and the default one, where a session may be listed alone (PG-4744)
+  const own = join(home, "own")
+  const listed = [join(own, "sessions"), join(home, ".claude", "sessions")] as const
+  mkdirSync(listed[1], { recursive: true })
   // a name of its own each run, since the process check reads it on every command line
   const run = crypto.randomUUID().slice(0, 6)
   const rows = { free: "ended", live: "ended", livedone: "done", parked: "parked" }
@@ -3076,9 +3158,9 @@ test("the live beat carries a folder a process names, or any while the live sess
   writeFileSync(record, entries.map((entry) => `${JSON.stringify(entry)}\n`).join(""))
   const module = join(import.meta.dir, "../../../../scripts/ops/optimizer/auto_end.ts")
   const beat = async () => {
-    const script = `const { liveDeps } = await import(${JSON.stringify(module)}); console.log(JSON.stringify(await liveDeps("").carried()))`
+    const script = `const { liveDeps } = await import(${JSON.stringify(module)}); const said = []; const lines = await liveDeps("", async (line) => { said.push(line) }).carried(); console.log(JSON.stringify([lines, said]))`
     const child = Bun.spawn([process.execPath, "-e", script], {
-      env: scratchEnv(home),
+      env: scratchEnv(home, { CLAUDE_CONFIG_DIR: own }),
       stderr: "pipe",
       stdout: "pipe",
     })
@@ -3087,7 +3169,9 @@ test("the live beat carries a folder a process names, or any while the live sess
       new Response(child.stderr).text(),
     ])
     expect({ code: await child.exited, err }).toMatchObject({ code: 0 })
-    return JSON.parse(out.trim().split("\n").at(-1)!)
+    const [lines, said] = JSON.parse(out.trim().split("\n").at(-1)!)
+    expect(said).toEqual(lines)
+    return lines
   }
   const left = async () =>
     (await Bun.file(record).text())
@@ -3095,12 +3179,12 @@ test("the live beat carries a folder a process names, or any while the live sess
       .split("\n")
       .map((l) => JSON.parse(l))
   const held = (list: typeof entries) => list.map((e) => ({ ...e, since: expect.any(Number) }))
-  // no sessions folder yet, so the beat cannot tell which sessions run
+  // no list in the job's own folder yet, so the beat cannot tell which sessions run
   expect(await beat()).toEqual([])
   expect(await left()).toEqual(held(entries.slice(0, 3)))
-  mkdirSync(sessions, { recursive: true })
+  mkdirSync(listed[0], { recursive: true })
   for (const [i, name] of names.slice(1, 3).entries())
-    writeFileSync(join(sessions, `${i}.json`), JSON.stringify({ name, pid: process.pid }))
+    writeFileSync(join(listed[i]!, `${i}.json`), JSON.stringify({ name, pid: process.pid }))
   const reader = Bun.spawn(
     [process.execPath, "-e", "setTimeout(() => {}, 15_000)", join(used, "brief.md")],
     { cwd: home, env: scratchEnv(home) },
@@ -3113,6 +3197,8 @@ test("the live beat carries a folder a process names, or any while the live sess
     await reader.exited
   }
   expect(pads.map((pad) => existsSync(pad))).toEqual([true, true, true, true])
+  // a machine with no list in the default folder reads the job's own alone
+  rmSync(listed[1], { recursive: true })
   const [line, ...rest] = await beat()
   expect(line.to).toBe("ops")
   expect(line.text).toStartWith(
@@ -3126,6 +3212,120 @@ test("the live beat carries a folder a process names, or any while the live sess
     true,
     false,
   ])
+}, 60_000)
+
+// PG-4744: a broken process list, on the job's own wiring and a data folder of its own
+test("the job keeps a carried folder while the process list breaks off, and tells ops before the list of moves goes (PG-4744)", async () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "carried-job-")))
+  const data = join(home, ".playground")
+  const ops = join(data, "ops")
+  const who = "k3m9px-worker"
+  const pad = join(data, "scratchpad", who)
+  const bin = join(home, "bin")
+  for (const dir of [pad, join(ops, "tick"), join(home, ".claude", "sessions"), bin])
+    mkdirSync(dir, { recursive: true })
+  // it prints a first row, then ends by a signal
+  writeFileSync(join(bin, "lsof"), "#!/bin/sh\nprintf 'p1\\nfcwd\\nn/\\n'\nkill -9 $$\n", {
+    mode: 0o755,
+  })
+  writeFileSync(
+    join(data, "roster.json"),
+    JSON.stringify({ agents: [{ name: who, status: "ended" }] }),
+  )
+  const record = join(ops, "tick", "auto-end-carried.jsonl")
+  const item = { path: pad, reason: `${who} ended`, who, worktree: false }
+  writeFileSync(record, `${JSON.stringify(item)}\n`)
+  const module = join(import.meta.dir, "../../../../packages/scripts/src/ops-tick/tick.ts")
+  const script = `
+    const { existsSync } = await import("node:fs")
+    const { autoEnd } = await import(${JSON.stringify(module)})
+    const sent = []
+    const send = async (to, text) => sent.push({ listed: existsSync(${JSON.stringify(`${record}.taking`)}), text, to })
+    await autoEnd()({ now: new Date(), ops: ${JSON.stringify(ops)}, send })
+    console.log(JSON.stringify(sent))`
+  const child = Bun.spawn([process.execPath, "-e", script], {
+    env: scratchEnv(home, { PATH: `${bin}:${process.env.PATH}` }),
+    stderr: "pipe",
+    stdout: "pipe",
+  })
+  const [out, err] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+  ])
+  expect({ code: await child.exited, err }).toMatchObject({ code: 0 })
+  expect(JSON.parse(out.trim().split("\n").at(-1)!)).toEqual([
+    {
+      listed: true,
+      text: `Cleanup an earlier end carried: kept ${pad}: the processes' folders cannot be listed, so ${pad} stays`,
+      to: "ops",
+    },
+  ])
+  expect([pad, record, `${record}.taking`].map((path) => existsSync(path))).toEqual([
+    true,
+    false,
+    false,
+  ])
+}, 60_000)
+
+// PG-4744: off Linux the process list alone names who uses a temp folder
+test("off Linux an ended session's leftover stays while the process list breaks off or names a process in it, and moves once none does (PG-4744)", async () => {
+  const module = join(import.meta.dir, "../../../../scripts/ops/optimizer/auto_end.ts")
+  const beat = async (cwd: string, end: string, pad = false) => {
+    const home = realpathSync(mkdtempSync(join(tmpdir(), "carried-mac-")))
+    const data = join(home, ".playground")
+    const who = `t${crypto.randomUUID().slice(0, 5)}-worker`
+    const temp = pad ? join(data, "scratchpad", who) : mkdtempSync(`/tmp/playground-${who}.`)
+    const bin = join(home, "bin")
+    for (const dir of [temp, join(data, "ops", "tick"), join(home, ".claude", "sessions"), bin])
+      mkdirSync(dir, { recursive: true })
+    writeFileSync(
+      join(bin, "lsof"),
+      `#!/bin/sh\nprintf 'p1\\nfcwd\\nn%s\\n' '${cwd || temp}'\n${end}\n`,
+      { mode: 0o755 },
+    )
+    writeFileSync(
+      join(data, "roster.json"),
+      JSON.stringify({ agents: [{ name: who, status: "ended" }] }),
+    )
+    writeFileSync(
+      join(data, "ops", "tick", "auto-end-carried.jsonl"),
+      `${JSON.stringify({ path: temp, reason: `${who} ended`, who, worktree: false })}\n`,
+    )
+    const script = `
+      Object.defineProperty(process, "platform", { value: "darwin" })
+      const { liveDeps } = await import(${JSON.stringify(module)})
+      console.log(JSON.stringify(await liveDeps("").carried()))`
+    const child = Bun.spawn([process.execPath, "-e", script], {
+      env: scratchEnv(home, { PATH: `${bin}:${process.env.PATH}` }),
+      stderr: "pipe",
+      stdout: "pipe",
+    })
+    const [out, err] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+    ])
+    const stays = existsSync(temp)
+    rmSync(temp, { force: true, recursive: true })
+    expect({ code: await child.exited, err }).toMatchObject({ code: 0 })
+    const [line] = JSON.parse(out.trim().split("\n").at(-1)!)
+    return { stays, text: line.text.replaceAll(temp, "<temp>") }
+  }
+  const [signal, failed, scratch, used, free] = await Promise.all([
+    beat("", "kill -9 $$"),
+    beat("", "echo 'lsof: no more files' >&2; exit 1"),
+    beat("", "kill -9 $$", true),
+    beat("", "exit 0"),
+    beat("/", "exit 0"),
+  ])
+  const kept = "Cleanup an earlier end carried: kept <temp>: "
+  const unread = { stays: true, text: `${kept}the processes' folders cannot be listed` }
+  expect([signal, failed]).toEqual([unread, unread])
+  expect(scratch).toEqual({ ...unread, text: `${unread.text}, so <temp> stays` })
+  expect(used).toEqual({ stays: true, text: expect.stringContaining(`${kept}held by pid 1 (`) })
+  expect(free).toEqual({
+    stays: false,
+    text: expect.stringContaining("Cleanup an earlier end carried: removed <temp> ("),
+  })
 }, 60_000)
 
 test("endedRow reads a row that is ended or done, and no other status, name or text (PG-4728)", () => {
