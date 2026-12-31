@@ -24,10 +24,11 @@ export const TEST_DEADLINE_MS = 20 * 60_000
 export const loadScaled = (ms: number, load5: number, cores: number): number =>
   Math.round(ms * Math.max(1, load5 / cores))
 
-// The caller's variables a test or check still reads: the suite's own switches, Docker's socket and the URLs `test:e2e` passes; every other one, the live state an absolute path names included, stays out
+// The caller's variables a test or check still reads: the suite's own switches, the run the runner host's docker labels a container with, Docker's socket and the URLs `test:e2e` passes; every other one, the live state an absolute path names included, stays out
 export const SANDBOX_KEYS: readonly string[] = [
   ...BOX_ENV_KEYS,
   "CI",
+  "CI_RUN",
   "CLOCK_AHEAD_DAYS",
   "DOCKER_HOST",
   "E2E_API_URL",
