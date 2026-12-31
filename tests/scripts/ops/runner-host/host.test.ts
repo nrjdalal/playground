@@ -30,9 +30,9 @@ const BOX_CI_DIR =
   readFileSync(join(DIR, "ci.sh"), "utf8").match(/^BOX_CI_DIR=(\S+)$/m)?.[1] ?? "BOX_CI_DIR unread"
 const BOX_CI = `${BOX_HOME}/${BOX_CI_DIR}`
 const BIG_KB = 64 * 1024 * 1024
-// the MemAvailable ci.sh passes suite.sh as a run's need: the model server's 15 GiB floor past a suite's 4.5 GiB peak, or an exec's 2 GiB
+// the MemAvailable ci.sh passes suite.sh as a run's need: the model server's 15 GiB floor past a suite's 4.5 GiB peak, or an exec's 3.5 GiB
 const SUITE_NEED_KB = (15 * 1024 + 4608) * 1024
-const EXEC_NEED_KB = 17 * 1024 * 1024
+const EXEC_NEED_KB = (15 * 1024 + 3584) * 1024
 
 const dirs: string[] = []
 afterAll(() => {
@@ -800,15 +800,15 @@ exit 1`)
     expect(suiteBeside("web", [], BIG_KB)).toBe("0 2")
   })
 
-  // #2529: the box is spark-9dfb, whose model server keeps 15 GiB; a suite or web build peaks at 4.5 GiB, an exec at 2 GiB
+  // #2529: the box is spark-9dfb, whose model server keeps 15 GiB; a suite or web build peaks at 4.5 GiB, an exec at 3.5 GiB
   test("a run takes a slot only while the box's free memory covers the need ci.sh passed it, the floor past its own peak", () => {
     const gib = (n: number) => Math.round(n * 1024 * 1024)
     expect(suiteBeside("suite", [], gib(19.4))).toBe("1 0")
     expect(suiteBeside("suite", [], gib(19.5))).toBe("0 2")
     expect(suiteBeside("web", [], gib(19.4))).toBe("1 0")
-    expect(suiteBeside("exec", [], gib(16.9))).toBe("1 0")
-    expect(suiteBeside("exec", [], gib(17))).toBe("0 1")
-    expect(suiteBeside("exec", [], gib(17), gib(18))).toBe("1 0")
+    expect(suiteBeside("exec", [], gib(18.4))).toBe("1 0")
+    expect(suiteBeside("exec", [], gib(18.5))).toBe("0 1")
+    expect(suiteBeside("exec", [], gib(18.5), gib(19))).toBe("1 0")
     expect(suiteBeside("suite", [], gib(18), gib(18))).toBe("0 2")
   })
 
@@ -1353,7 +1353,7 @@ describe("ci.sh exec", () => {
 
   // one boxExec a row, since each runs git and ci.sh unbounded and a loaded batch stretched five in one row past its limit (#3475)
   test("a box whose free memory would go under the model server's 15 GiB floor exits 255 before any upload, so the run stays here", () => {
-    const low = boxExec("exit 0\n", { freeKb: 17 * 1024 * 1024 - 1 })
+    const low = boxExec("exit 0\n", { freeKb: EXEC_NEED_KB - 1 })
     expect(low.code).toBe(255)
     expect(low.err).toContain("under the model server's 15 GiB floor")
     expect(low.read("tar")).toBe("")
@@ -1361,7 +1361,7 @@ describe("ci.sh exec", () => {
   })
 
   test("a box with the floor and an exec's peak free takes the run", () => {
-    expect(boxExec("exit 0\n", { freeKb: 17 * 1024 * 1024 }).code).toBe(0)
+    expect(boxExec("exit 0\n", { freeKb: EXEC_NEED_KB }).code).toBe(0)
   })
 
   test.each(["", "/home/two words", "relative/home"])(
@@ -1379,9 +1379,9 @@ describe("ci.sh exec", () => {
     [["bun", "run", "test:file"]],
     [["bun", "run", "--cwd", "web", "test"]],
   ])(
-    "an exec of the whole suite (%p) keeps the suite's 4.5 GiB peak, so at 18 GiB free it exits 255 before any upload, as suite.sh's take() would wait",
+    "an exec of the whole suite (%p) keeps the suite's 4.5 GiB peak, so at 19 GiB free it exits 255 before any upload, as suite.sh's take() would wait",
     (argv) => {
-      const low = boxExec("exit 0\n", { cmd: () => argv, freeKb: 18 * 1024 * 1024 })
+      const low = boxExec("exit 0\n", { cmd: () => argv, freeKb: 19 * 1024 * 1024 })
       expect(low.code).toBe(255)
       expect(low.err).toContain("under the model server's 15 GiB floor")
       expect(low.read("tar")).toBe("")
@@ -1390,9 +1390,9 @@ describe("ci.sh exec", () => {
     },
   )
 
-  test("an exec of named test files keeps the exec's 2 GiB peak, so 18 GiB free takes it", () => {
+  test("an exec of named test files keeps the exec's 3.5 GiB peak, so 19 GiB free takes it", () => {
     const argv = ["bun", "run", "test:file", "tests/a.test.ts"]
-    expect(boxExec("exit 0\n", { cmd: () => argv, freeKb: 18 * 1024 * 1024 }).code).toBe(0)
+    expect(boxExec("exit 0\n", { cmd: () => argv, freeKb: 19 * 1024 * 1024 }).code).toBe(0)
   })
 
   // ci.sh holds the floor and the peaks alone, and suite.sh's slot wait reads the need it passes
