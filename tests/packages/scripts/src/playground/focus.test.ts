@@ -58,6 +58,9 @@ const machine = (now = NOW) => {
   return { data, deps, held: () => readFileSync(deps.heldPath, "utf8") }
 }
 
+// the clock run-slot.sh's own child reads, which CLOCK_AHEAD_DAYS does not move
+const childNow = () => new Date(Bun.spawnSync(["date", "-u", "+%FT%TZ"]).stdout.toString().trim())
+
 const printed: string[] = []
 const log = spyOn(console, "log").mockImplementation((line: string) => void printed.push(line))
 const err = spyOn(console, "error").mockImplementation((line: string) => void printed.push(line))
@@ -164,7 +167,7 @@ describe("playground focus", () => {
     const slot = ["set", "worker-s", "focus", "--reason", "a demo", "--for", "30m"]
     expect(m.deps.runSlot(slot).code).toBe(0)
     // set reads the machine's own clock, on which worker-f's focus has lapsed
-    const deps = { ...m.deps, now: () => new Date() }
+    const deps = { ...m.deps, now: childNow }
     expect(await runFocus(["off"], deps)).toBe(0)
     expect(printed.at(-1)).toBe(
       "focus ended for worker-s: 0 runs queued while it stood, 0m0s in all (measured from run-slot.runs.log)",
@@ -175,17 +178,21 @@ describe("playground focus", () => {
   })
 
   test("off names the session run-slot.sh set gave focus while an earlier one's focus.json stands, and ends both", async () => {
-    const m = machine(new Date())
+    const now = childNow()
+    const m = machine(now)
     await on(m.deps)
     const slot = ["set", "worker-s", "focus", "--reason", "a demo", "--for", "30m"]
     expect(m.deps.runSlot(slot).code).toBe(0)
     expect(await runFocus(["off"], m.deps)).toBe(0)
     expect(printed.at(-1)).toStartWith("focus ended for worker-s: ")
-    expect(await standing(m.data, m.deps.now())).toBeUndefined()
+    expect(JSON.parse(readFileSync(focusPath(m.data), "utf8"))).toMatchObject({
+      session: "worker-f",
+      until: now.toISOString(),
+    })
   })
 
   test("off after an on, which writes both records, names its session once and sums from focus.json's start", async () => {
-    const now = new Date()
+    const now = childNow()
     const m = machine(now)
     // on's own set writes the machine's clock as its start, 10 minutes past the start focus.json holds
     expect(await on({ ...m.deps, now: () => new Date(now.getTime() - 10 * MIN) })).toBe(0)
