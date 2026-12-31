@@ -86,7 +86,11 @@ describe("the inbox routes", () => {
 
 describe("an unchanged list is not sent again (PG-4758)", () => {
   const app = baseApp().route("/api/v1/inbox", inboxRouter)
-  const cookie = "session_data=made-up; Path=/; HttpOnly"
+  // one read can renew both: the sign-in cookie, once a day, and the 5-minute copy of the session
+  const cookies = [
+    "session_token=made-up; Path=/; HttpOnly",
+    "session_data=made-up; Path=/; HttpOnly",
+  ]
   const spies: { mockRestore: () => void }[] = []
   afterEach(() => {
     for (const spy of spies.splice(0)) spy.mockRestore()
@@ -100,7 +104,10 @@ describe("an unchanged list is not sent again (PG-4758)", () => {
         returnHeaders?: boolean
       }) =>
         options.returnHeaders
-          ? { headers: new Headers({ "set-cookie": cookie }), response: session }
+          ? {
+              headers: new Headers(cookies.map((cookie) => ["set-cookie", cookie])),
+              response: session,
+            }
           : session) as never),
       spyOn(store, "listItems").mockImplementation((async () => ({ items: titles })) as never),
     )
@@ -112,7 +119,7 @@ describe("an unchanged list is not sent again (PG-4758)", () => {
       peer("127.0.0.1"),
     )
 
-  test("the second read is a 304 with no body, which the page may read and which renews the session, and a changed list is a 200", async () => {
+  test("the second read is a 304 with no body, which the page may read and which keeps both cookies that a read can renew, and a changed list is a 200", async () => {
     as("first", ["one"])
     const first = await read()
     const tag = first.headers.get("etag")!
@@ -128,7 +135,7 @@ describe("an unchanged list is not sent again (PG-4758)", () => {
       "vary",
     ])
       expect([name, second.headers.get(name)]).toEqual([name, first.headers.get(name)!])
-    expect(second.headers.getSetCookie()).toEqual([cookie])
+    expect(second.headers.getSetCookie()).toEqual(cookies)
     // a header that a read starts to send turns this red until its place on the 304 is decided
     expect([...first.headers.keys()].filter((name) => !second.headers.has(name))).toEqual([
       "access-control-expose-headers",
