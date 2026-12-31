@@ -13,6 +13,7 @@ import {
 import { and, eq, inArray } from "drizzle-orm"
 import type { ContentfulStatusCode } from "hono/utils/http-status"
 
+import { GLYPHS } from "@/lib/dashboard/activity"
 import {
   ATTACHED_LABEL,
   MAX_ATTACHMENTS,
@@ -352,9 +353,11 @@ const firstLine = (text: string): string =>
     .find((line) => line.trim() && !line.startsWith(ATTACHED_LABEL))
     ?.trim() ?? ""
 
-// Whether the spinner above the box says Claude Code compacts.
+const COMPACTING = new RegExp(`^\\s*[${GLYPHS}]\\s+Compacting conversation`, "u")
+
+// Whether the spinner above the box says Claude Code compacts; the same words in a tool's output or a message do not.
 const compacting = (screen: string): boolean =>
-  aboveBox(screen).some((line) => line.includes("Compacting conversation"))
+  aboveBox(screen).some((line) => COMPACTING.test(line))
 
 // Pure: whether Claude Code holds the message to take on its own: in its box while its spinner says it compacts (its "Compacting conversation" status), or drawn in its queue above a box showing a queue hint while it works. Either goes once the session is free, so it reads queued rather than failed.
 export const holdsQueued = (screen: string, text: string): boolean => {

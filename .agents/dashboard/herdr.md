@@ -33,7 +33,7 @@
   An event frame names its kind as herdr's EventKind (`pane_created`, `pane_exited`, `pane_closed`, `pane_moved`), while a subscription asks by dotted name (`pane.created`), and a subscription given up says nothing more, so one stays open a server.
   Every request goes out whole (`lineWriter()`), since a unix socket on macOS takes at most 8 KB a write.
   A screen read (`terminal.ts`) takes `visible` alone and refuses a pane scrolled up, or one whose `pane.get` answer does not read; a null `scroll`, which herdr's schema allows and no live pane showed, reads as at the bottom.
-  A herdr session has no Feed, so while herdr reads it blocked its prompt shows as a card: `herdrFeed()` in `workers.ts` builds a Feed item from the transcript's open call that raised it (factsIn's `calls`), picked by its hooks' stuck record (`herdr_wait`: a question is the open AskUserQuestion, a plan the open ExitPlanMode, a permission the open call of its tool),
+  A herdr session has no Feed, so while herdr reads it blocked its prompt shows as a card: `herdrFeed()` in `workers.ts` builds a Feed item from the transcript's open call that raised it (factsIn's `calls`, emptied by its next prompt), picked by its hooks' stuck record (`herdr_wait`: a question is the open AskUserQuestion, a plan the open ExitPlanMode, a permission the open call of its tool),
   else the newest open call.
   A subagent's prompt, an elicitation or a login gets none, and shows as Stuck alone.
   herdr 0.9.5 has no call that answers a prompt, so a picker card's Submit answers it by keys; the answer is the owner's own Submit, the same contract as deliver() for the composer, so **voice** holds.

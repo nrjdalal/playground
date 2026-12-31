@@ -548,6 +548,10 @@ export function factsIn(line: string, into: SessionFacts): SessionFacts {
     Array.isArray(content) && content.some((b) => isRecord(b) && b.type === "tool_result")
   // a prompt comes only once each call before it has its result, so a call still open there is one a crash left behind; the text a tool call loads (sourceToolUseID) is no prompt
   if (d.type === "user" && !answers && !str(d.sourceToolUseID)) calls = []
+  // written as a call begins, which can be long after its reply when it waits for the call beside it
+  if (d.type === "call-started" && at) {
+    calls = calls.map((call) => (call.id === d.toolUseId ? { ...call, at } : call))
+  }
   if (d.type === "user" && Array.isArray(content)) {
     const result = isRecord(d.toolUseResult) ? d.toolUseResult : {}
     for (const block of content) {
@@ -609,6 +613,7 @@ export function factsOf(text: string, into: SessionFacts = NO_FACTS): SessionFac
       line.includes('"type":"assistant"') ||
       line.includes('"type":"user"') ||
       line.includes('"tool_result"') ||
+      line.includes('"type":"call-started"') ||
       line.includes("<task-notification>") ||
       line.includes(INTERRUPTED) ||
       line.includes('"task_status"')

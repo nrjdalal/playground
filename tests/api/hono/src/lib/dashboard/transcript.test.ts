@@ -1134,6 +1134,22 @@ describe("factsOf", () => {
     })
   })
 
+  // two commands of one reply can run one after the other, and Claude Code then writes a line as each begins
+  test("an open call's time is when it began, its reply's time until then", () => {
+    const both = assistant([
+      use("t1", "Bash", { command: "sleep 60" }),
+      use("t2", "Bash", { command: "sleep 90" }),
+    ])
+    const began = line({ type: "call-started", timestamp: T1, toolUseId: "t2", name: "Bash" })
+    const times = (...lines: string[]) =>
+      factsOf([both, ...lines].join("\n")).calls.map((call) => [call.id, call.at])
+    expect(times()).toEqual([
+      ["t1", T0],
+      ["t2", T0],
+    ])
+    expect(times(result("t1", {}), began)).toEqual([["t2", T1]])
+  })
+
   test("a process is named by its description, and carries its command's first line", () => {
     const text = assistant([
       use("t2", "Bash", {
