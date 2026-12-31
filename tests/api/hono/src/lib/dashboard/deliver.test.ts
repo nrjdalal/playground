@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import {
+  attachmentsDir,
   MAX_ATTACHMENTS,
   withAttachments,
   type Attachment,
@@ -32,6 +33,8 @@ import {
 } from "../../../../../../api/hono/src/lib/dashboard/herdr"
 import {
   clip,
+  parseLines,
+  readQueue,
   readTail,
   TEXT_LIMIT,
   type Entry,
@@ -144,6 +147,7 @@ function fakes(board: Live, failOn?: (text: string, index: number) => boolean) {
   const deps: DeliverDeps = {
     board: async () => board,
     delivered: async (id) => rows.get(id) ?? null,
+    enqueued: async () => [],
     now: () => new Date("2026-10-06T12:00:00.000Z"),
     pressEnter: async () => {},
     prompt: async (surface, text) => {
@@ -754,6 +758,7 @@ describe("deliver", () => {
     const deps: DeliverDeps = {
       board: async () => state,
       delivered: async () => null,
+      enqueued: async () => [],
       now: () => new Date(),
       pressEnter: async () => {},
       prompt: async (_, text) => {
@@ -786,6 +791,7 @@ describe("deliver", () => {
     const deps: DeliverDeps = {
       board: async () => board(),
       delivered: async (id) => rows.get(id) ?? null,
+      enqueued: async () => [],
       now: () => new Date(),
       pressEnter: async () => {},
       prompt: async (_, text) => {
@@ -2317,6 +2323,155 @@ test("no delivery or answer copy sends the owner to a terminal", async () => {
     )
     expect({ file, sent }).toEqual({ file, sent: [] })
   }
+})
+
+// A session in the middle of a turn takes a paste into its queue at once and writes the message's own line only when it takes it, a minute later, so the box reads empty with nothing to show the message went. The composer had read that line itself and never sent the first message's id again, so every other message waited out QUEUED_MS (#4774).
+describe("a message sent in the middle of a turn", () => {
+  const PASTED = Date.parse("2026-10-06T12:00:00.000Z")
+  const PATH = join(attachmentsDir(), "11111111-2222-4333-8444-555555555555.png")
+  const PNG: Attachment = {
+    id: "11111111-2222-4333-8444-555555555555.png",
+    kind: "image",
+    path: PATH,
+    size: 300_000,
+  }
+  let sessions = 0
+
+  // the two lines Claude Code writes for it, as measured: its queue's at once, and its own, under the Enter's stamp, once the session takes it
+  const enqueueLine = (content: string, after = 45) =>
+    JSON.stringify({
+      content,
+      operation: "enqueue",
+      timestamp: new Date(PASTED + after).toISOString(),
+      type: "queue-operation",
+    })
+  const ownLine = (prompt: string, after = 0) =>
+    JSON.stringify({
+      attachment: {
+        commandMode: "prompt",
+        humanTurn: true,
+        origin: { kind: "human" },
+        prompt,
+        type: "queued_command",
+      },
+      timestamp: new Date(PASTED + after).toISOString(),
+      type: "attachment",
+      uuid: "q1",
+    })
+
+  function busySession() {
+    const sessionId = `s-midturn-${++sessions}`
+    const { deps, typed } = fakes(live([worker({ sessionId })], { [sessionId]: SURFACE }))
+    const lines: string[] = []
+    let now = PASTED
+    deps.now = () => new Date(now)
+    deps.prompt = async (surface, text) => void typed.push({ surface, text })
+    deps.said = async () => [OLDER, ...parseLines(lines.join("\n"))]
+    deps.enqueued = async () => {
+      const file = join(await mkdtemp(join(tmpdir(), "queue-")), "s.jsonl")
+      await writeFile(file, lines.join("\n"))
+      return readQueue(file)
+    }
+    let sent = 0
+    const send = (text: string, attachments: Attachment[] = []) =>
+      deliver(
+        {
+          actor,
+          attachments,
+          id: `5555${sessions}555-6666-4777-8888-${String(++sent).padStart(12, "0")}`,
+          text,
+          to: "dispatcher",
+        },
+        deps,
+      )
+    return {
+      deps,
+      later: (ms: number) => void (now = PASTED + ms),
+      lines,
+      send,
+      texts: () => typed.map((one) => one.text),
+    }
+  }
+
+  test("the next message goes at its first try once the first one's line shows, and waits with nothing typed until then", async () => {
+    const run = busySession()
+    expect(await run.send("look at this")).toMatchObject({ code: "QUEUED", ok: false })
+    expect(await run.send("and this")).toMatchObject({ behind: true, code: "INPUT_NOT_EMPTY" })
+    // another message's line, and an older one with the same words, prove nothing
+    run.lines.push(ownLine("something else"), ownLine("look at this", -60_000))
+    run.later(30_000)
+    expect(await run.send("and this")).toMatchObject({ behind: true, code: "INPUT_NOT_EMPTY" })
+    expect(run.texts()).toEqual(["look at this"])
+    run.lines.push(ownLine("look at this"))
+    run.later(62_000)
+    expect(await run.send("and this")).toMatchObject({ code: "QUEUED" })
+    expect(run.texts()).toEqual(["look at this", "and this"])
+  })
+
+  test("the same for a message with an image, and for an image alone", async () => {
+    for (const words of ["look at this\nand its second line", ""]) {
+      const run = busySession()
+      const pasted = withAttachments(words, [PNG])
+      expect(await run.send(words, [PNG])).toMatchObject({ code: "QUEUED", ok: false })
+      expect(await run.send("and this")).toMatchObject({ behind: true })
+      run.lines.push(ownLine(pasted))
+      expect(await run.send("and this")).toMatchObject({ code: "QUEUED" })
+      expect(run.texts()).toEqual([pasted, "and this"])
+    }
+  })
+
+  // Two seconds apart is inside the slack wentIn gives a line for two clocks, so the first one's line, taken in after the second was pasted, would read as the second's.
+  test("an earlier message that opens on the same words proves nothing for a later one, whose lost Enter keeps the next one waiting", async () => {
+    const shapes: [string, string, Attachment[]][] = [
+      ["look at this", "look at this\nand its second line", []],
+      ["", "", [PNG]],
+    ]
+    for (const [first, second, files] of shapes) {
+      const run = busySession()
+      const pasted = [withAttachments(first, files), withAttachments(second, files)] as const
+      run.lines.push(enqueueLine(pasted[0]))
+      expect(await run.send(first, files)).toMatchObject({ code: "QUEUED" })
+      run.later(2000)
+      expect(await run.send(second, files)).toMatchObject({ code: "QUEUED" })
+      run.lines.push(ownLine(pasted[0]))
+      run.later(30_000)
+      expect(await run.send("and this")).toMatchObject({ behind: true, code: "INPUT_NOT_EMPTY" })
+      expect(run.texts()).toEqual([...pasted])
+      run.lines.push(ownLine(pasted[1], 2000))
+      expect(await run.send("and this")).toMatchObject({ code: "QUEUED" })
+      expect(run.texts()).toEqual([...pasted, "and this"])
+    }
+  })
+
+  test("a transcript that cannot be read keeps the wait", async () => {
+    const run = busySession()
+    await run.send("look at this")
+    run.deps.said = async () => {
+      throw new Error("no transcript")
+    }
+    expect(await run.send("and this")).toMatchObject({ behind: true })
+    expect(run.texts()).toEqual(["look at this"])
+  })
+
+  test("the line of Claude Code's queue shows it has the message: it still reads queued, and the next one goes at once", async () => {
+    for (const files of [[], [PNG]]) {
+      const run = busySession()
+      run.lines.push(enqueueLine(withAttachments("look at this", files)))
+      expect(await run.send("look at this", files)).toMatchObject({ code: "QUEUED", ok: false })
+      expect(await run.send("and this")).toMatchObject({ code: "QUEUED" })
+      expect(run.texts()).toHaveLength(2)
+    }
+  })
+
+  test("a queue line that comes after the reads ends the wait too, and one from before the paste does not", async () => {
+    const run = busySession()
+    run.lines.push(enqueueLine("look at this", -1000))
+    await run.send("look at this")
+    expect(await run.send("and this")).toMatchObject({ behind: true })
+    run.lines.push(enqueueLine("look at this", 2000))
+    expect(await run.send("and this")).toMatchObject({ code: "QUEUED" })
+    expect(run.texts()).toEqual(["look at this", "and this"])
+  })
 })
 
 // Two messages sent to a busy dispatcher reached it as one prompt, the second pasted after the first with no break ("…Inbox preferablythe tick…"): the first's Enter was lost while Claude Code, slow under load, had not yet drawn its paste, so the box read empty after the send and the first read typed, and the second was pasted after it. A fake Claude Code here draws each paste a while after it lands and loses the first paste's Enter.
