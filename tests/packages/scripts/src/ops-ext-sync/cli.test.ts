@@ -455,7 +455,7 @@ test("a second key whose commit fails, then whose push fails, never reads as in 
   expect(await section()).toMatchObject({ recipient: first.recipient, sent: true })
   const lock = join(scopeDir(data, ME), ".git", "index.lock")
   writeFileSync(lock, "")
-  await expect(second.save()).rejects.toThrow()
+  await second.save()
   expect(await section()).toMatchObject({ recipient: second.recipient, sent: false })
   rmSync(lock)
   // the fetch works and the push is refused
@@ -472,7 +472,7 @@ test("a second key whose commit fails, then whose push fails, never reads as in 
 })
 
 test("a copy that waits for a settings file is a line of the run and no failure of it, with one line to ops, and it goes at the next beat once the file reads", async () => {
-  const { ctx, data, kept, nightly, soon } = setUp({})
+  const { ctx, data, kept, nightly, note, pushed, soon } = setUp({})
   await nightly()
   const account = userInfo().username
   saveItem(itemFile(storeDir(data), { account, service: "playground-made-up" }), "made-up-value")
@@ -483,9 +483,12 @@ test("a copy that waits for a settings file is a line of the run and no failure 
     repo: copyRepo(data),
   })
   const file = join(scopeDir(data, "acme"), "settings.json")
+  note("acme", "an acme note while the copy waits")
   writeFileSync(file, "{ not json")
   const bad = `acme's settings.json does not read, so no setting changes until it is mended: ${file}`
   const { sent, threw } = await nightly()
+  // it holds back the login's scope alone
+  expect(pushed("acme")).toBe(true)
   // ops hears of the file once, and the run's own lines say that the copy waits
   expect(sent).toEqual([`ops: tell the dispatcher; nobody else edits it: ${bad}`])
   const lines = kept().map((line) => line.slice(line.indexOf(" ") + 1))

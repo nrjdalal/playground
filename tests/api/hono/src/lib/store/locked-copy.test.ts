@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test"
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -108,6 +108,40 @@ describe("proving a recovery key", () => {
     const again = await open(await locked(b))
     const both = await Promise.all([b.proof.prove(again), b.proof.prove(again)])
     expect(both.filter((one) => one.ok)).toHaveLength(1)
+  })
+
+  test("a second key reads as saved once its copy is written, committed or not, and a write that fails keeps the first one", async () => {
+    const b = box()
+    await b.proof.prove(await open(await locked(b)))
+    const first = readCopy(b.data)
+    const state = readFileSync(join(b.data, "secrets", "vault.json"), "utf8")
+    const second = await generateIdentity()
+    const to = await identityToRecipient(second)
+    const key = async () => {
+      const said = await b.proof.lock(to)
+      if (!said.ok) throw new Error(said.message)
+      return open(said.header, second)
+    }
+    for (const [path, text] of [
+      [join(scopeDir(b.data, ME), "docs", "locked-copy.md"), first!],
+      [join(b.data, "secrets", "vault.json"), state],
+    ] as const) {
+      const fileKey = await key()
+      rmSync(path)
+      mkdirSync(join(path, "in-the-way"), { recursive: true })
+      expect(await b.proof.prove(fileKey)).toMatchObject({
+        message: expect.stringContaining("No copy was saved, so keep an old paper"),
+        ok: false,
+      })
+      rmSync(path, { recursive: true })
+      writeFileSync(path, text)
+      expect(readCopy(b.data)).toBe(first)
+      expect((await b.view()).copy).toMatchObject({ recipient })
+    }
+    const fileKey = await key()
+    writeFileSync(join(scopeDir(b.data, ME), ".git", "index.lock"), "")
+    expect(await b.proof.prove(fileKey)).toEqual({ match: 1, ok: true, saved: true, total: 1 })
+    expect((await b.view()).copy).toMatchObject({ recipient: to, sent: false })
   })
 
   test("a page closed after the key was made leaves an earlier proved key in use", async () => {

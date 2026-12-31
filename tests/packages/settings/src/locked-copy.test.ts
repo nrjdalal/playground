@@ -290,9 +290,10 @@ describe("the saved copy", () => {
     const lock = join(scopeDir(data, ME), ".git", "index.lock")
     writeFileSync(lock, "")
     const other = await identityToRecipient(await generateIdentity())
-    await expect(save(data, other)).rejects.toThrow()
-    expect(copyState(data)?.recipient).toBe(other)
+    expect((await save(data, other)).recipient).toBe(other)
     expect(copySent(data)).toBe(false)
+    // a renewal's failure is told, so Ops hears of it
+    await expect(refreshCopy(data, async () => true, { user })).rejects.toThrow()
     rmSync(lock)
     const before = commits(data)
     expect(await refreshCopy(data, async () => true, { user })).toBe(true)
