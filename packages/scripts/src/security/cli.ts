@@ -4,7 +4,14 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 
 import { dataDir } from "@packages/env/data-dir"
-import { itemFile, namesIn, saveItem, serviceDir, storeDir } from "@packages/settings/secret-store"
+import {
+  absent,
+  itemFile,
+  namesIn,
+  saveItem,
+  serviceDir,
+  storeDir,
+} from "@packages/settings/secret-store"
 
 // macOS's `security` for Linux, which has no Keychain: the four forms the factory runs, each item a mode-600 file under the data folder's secrets/keychain/, and Claude Code's own login item its ~/.claude/.credentials.json; link-skills.sh links it first on PATH there.
 const NOT_FOUND = 44
@@ -29,8 +36,6 @@ const fileOf = (service: string, account = "") =>
 
 const missing = () =>
   new Refusal("The specified item could not be found in the keychain.", NOT_FOUND)
-
-const absent = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT"
 
 // The service's one item, for a find with no -a.
 const onlyFile = (service: string) => {

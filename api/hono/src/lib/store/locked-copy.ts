@@ -62,16 +62,20 @@ const refuse = (message: string): { message: string; ok: false; status: 409 } =>
 const why = (error: unknown) => (error instanceof Error ? error.message : "it could not be read")
 
 export type CopyView = {
-  copy: {
-    at: string
-    mine: boolean
-    // the repo the settings moved to since, until the copy's next save reads it as private
-    movedTo: string | null
-    provedAt: string
-    recipient: string
-    sent: boolean
-    stale: boolean
-  } | null
+  // mine: false for a copy another computer made last, which this one cannot read
+  copy:
+    | { mine: false }
+    | {
+        at: string
+        mine: true
+        // the repo the settings moved to since, until the copy's next save reads it as private
+        movedTo: string | null
+        provedAt: string
+        recipient: string
+        sent: boolean
+        stale: boolean
+      }
+    | null
   // why no copy can be made now, or null
   off: string | null
   stays: string[]
@@ -96,18 +100,19 @@ export const copyView = async (
   let copy: CopyView["copy"] = null
   try {
     const state = copyState(data)
-    if (state)
+    if (state && ownsCopy(data, state))
       copy = {
         at: state.copiedAt,
-        mine: ownsCopy(data, state),
+        mine: true,
         movedTo: null,
         provedAt: state.provedAt,
         recipient: state.recipient,
         sent: copySent(data),
         stale: false,
       }
+    else if (readCopy(data) !== null) copy = { mine: false }
     const { left, taken } = sortStore(data, source)
-    if (state && copy) {
+    if (state && copy?.mine) {
       const repo = copyRepo(data)
       copy.movedTo = repo === state.repo ? null : repo
       copy.stale = copyIsOld(state, source.store ?? storeDir(data), taken)

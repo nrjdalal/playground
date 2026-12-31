@@ -25,7 +25,7 @@ export const serviceDir = (store: string, service: string) => join(store, part(s
 export const itemFile = (store: string, { account, service }: ItemName) =>
   join(serviceDir(store, service), part(account))
 
-const absent = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT"
+export const absent = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT"
 
 // The names in a folder of the store, none when it is not there; saveItem's temporary files start with a dot, which part() never leaves in a name.
 export const namesIn = (dir: string): string[] => {

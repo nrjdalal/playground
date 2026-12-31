@@ -233,7 +233,10 @@ export function TypedKey({
     try {
       const { match, saved, total } = await checkKey(typed, recipient)
       const now = new Date()
-      if (saved) return onSaved(`${match} of ${total} match. Copy saved, ${messageTime(now, now)}.`)
+      if (saved)
+        return onSaved(
+          `${match} of ${total} match. Copy saved, ${messageTime(now, now)}, and it counts once it is in your repo.`,
+        )
       setRefused(`${match} of ${total} match, so no copy was saved: press Check again`)
     } catch (error) {
       setRefused((error as Error).message)
