@@ -1668,11 +1668,11 @@ describe.skipIf(onLiveDashboard())("a GitHub read that is late (PG-4760)", () =>
     ])
   })
 
-  test("the second read of a worker that moved on shares the limit", async () => {
-    store([{ ...rows[0], branch: "PG-2-second", repo: "o/r", title: "PG-2 Second" }])
-    const cwd = join(dir, "first")
+  // worker-1 live in a checkout of its own, on that branch
+  const liveOn = (branch: string) => {
+    const cwd = join(dir, branch)
     for (const args of [
-      ["init", "-q", "-b", "PG-1-first", cwd],
+      ["init", "-q", "-b", branch, cwd],
       ["-C", cwd, "remote", "add", "origin", "https://github.com/o/r.git"],
       [
         "-C",
@@ -1688,13 +1688,27 @@ describe.skipIf(onLiveDashboard())("a GitHub read that is late (PG-4760)", () =>
       ],
     ])
       expect(Bun.spawnSync(["git", ...args]).exitCode).toBe(0)
-    const live = async () => ({ ...(await none()), workers: [worker("worker-1", { cwd })] })
-    const moved = await board(
-      async (lookup) => (lookup === "o/r#PG-1-first" ? { ...open("x"), state: "merged" } : never()),
-      live,
-    )
+    return async () => ({ ...(await none()), workers: [worker("worker-1", { cwd })] })
+  }
+
+  test("the second read of a worker that moved on shares the limit, and its key is the first one's", async () => {
+    store([{ ...rows[0], branch: "PG-2-second", repo: "o/r", title: "PG-2 Second" }])
+    const live = liveOn("PG-1-first")
+    const first = await agentsBoard(live, { readPull: never })
+    // each read is within a limit of its own, and the two are past one
+    const moved = await agentsBoard(live, {
+      readPull: async (lookup) => {
+        await Bun.sleep(250)
+        return lookup === "o/r#PG-1-first" ? { ...open("x"), state: "merged" } : open("y")
+      },
+    })
     store(rows)
     expect(pulls(moved)).toEqual([[null, LATE]])
+    expect([first, moved].map((read) => read.agents[0]!.branch)).toEqual([
+      "PG-1-first",
+      "PG-2-second",
+    ])
+    expect(moved.agents[0]!.pullKey).toBe(first.agents[0]!.pullKey)
   })
 
   test("a late read that then fails is a refused one on the next board, not a late one", async () => {
@@ -1777,7 +1791,7 @@ process.exit(0)`,
     ])
   })
 
-  test("a late one's key moves with the agent, its session and the roster's pr, branch and item, and with nothing else", async () => {
+  test("a late one's key moves with the agent, its session, its checkout's branch and the roster's pr, branch and item, and with nothing else", async () => {
     const key = async (fields: object, live = none) => {
       store([{ ...rows[0], ...fields }])
       const read = await agentsBoard(live, { readPull: async () => null })
@@ -1795,9 +1809,13 @@ process.exit(0)`,
     )
     const live = async () => ({ ...(await none()), workers: [worker("worker-1")] })
     keys.push(await key({}, live))
+    // on a branch of its own the checkout is looked up by that branch, whatever the roster's pr
+    const [third, fourth] = [liveOn("PG-3-third"), liveOn("PG-4-fourth")]
+    keys.push(await key({}, third), await key({}, fourth), await key({ pr: rows[1]!.pr }, third))
+    keys.push(await key({ name: "worker-9" }))
     store(rows)
     expect(keys[1]).toBe(keys[0]!)
-    expect(new Set(keys).size).toBe(5)
+    expect(new Set(keys).size).toBe(keys.length - 1)
   })
 })
 

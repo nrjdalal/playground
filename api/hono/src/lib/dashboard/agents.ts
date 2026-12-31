@@ -71,8 +71,8 @@ export type Pull = {
   verdict: string | null
 }
 
-// late: GitHub has not answered yet and the read goes on, so nothing is known rather than refused
-export type PullProblem = { late?: true; reason: string; setup: boolean }
+// late: GitHub has not answered yet and the read goes on, so nothing is known rather than refused; the web alone writes kept, where the last board still says what is known
+export type PullProblem = { late?: "kept" | true; reason: string; setup: boolean }
 
 export type Report = { at: string | null; text: string }
 

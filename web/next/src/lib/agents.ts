@@ -2,7 +2,7 @@
 
 import type { Agent, Entry, Worker } from "@api/hono"
 import type { RosterKind } from "@packages/config/kinds"
-import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useEffect, useRef } from "react"
 
 import { labelParts, labelText, setRosterKinds, type LabelFacts } from "@/lib/agent-label"
@@ -56,26 +56,29 @@ export const AGENTS_STALE_MS = 10_000
 // Sessions message each other many times a minute, so the reads a message asks for are folded into at most one per this span.
 export const AGENTS_MESSAGE_COALESCE_MS = 5_000
 
-// Pure: an agent whose pull request is late as it was last known, while its pullKey stays the same: the pull request with its branch, that branch's ticket and its hold, which the API all works out from it.
+// Pure: whether GitHub has said what an agent's pull request is, on this board or on the one it is kept from.
+const answered = ({ pullProblem }: Agent) => !pullProblem || pullProblem.late === "kept"
+
+// Pure: an agent whose pull request is late as it was last known, while its pullKey stays the same: the pull request (or that it had none) with its branch, that branch's ticket and its hold, which the API all works out from it.
 export const keepLate = (agent: Agent, known: readonly Agent[]): Agent => {
-  const last = agent.pullProblem?.late && known.find((k) => k.pullKey === agent.pullKey)
-  if (!last) return agent
+  const last = known.find((k) => k.pullKey === agent.pullKey && answered(k))
+  if (!agent.pullProblem?.late || !last) return agent
   const { branch, branchTicket, parked, pr } = last
-  return { ...agent, branch, branchTicket, parked, pr }
+  const pullProblem = { ...agent.pullProblem, late: "kept" as const }
+  return { ...agent, branch, branchTicket, parked, pr, pullProblem }
 }
 
-// The agents as last read, which a reload starts from the sidebar's saved rows.
-let known: Agent[] = []
-export const startKnown = (agents: Agent[]) => {
-  if (known.length === 0) known = agents
-}
+// The sidebar's saved rows, the last known agents until a board has been read.
+let saved: Agent[] = []
+export const startKnown = (agents: Agent[]) => void (saved = agents)
 
-export async function fetchAgents() {
+export async function fetchAgents({ client }: { client: QueryClient }) {
   const { data, error } = await unwrap(apiClient.v1.agents.$get())
   if (error) throw readError(error)
   setRosterKinds(data.agents)
-  known = data.agents.map((agent) => keepLate(agent, known))
-  return { ...data, agents: known }
+  // the query's own cache, which an older read that lands last never reaches
+  const known = client.getQueryData<{ agents: Agent[] }>(AGENTS_QUERY_KEY)?.agents ?? saved
+  return { ...data, agents: data.agents.map((agent) => keepLate(agent, known)) }
 }
 
 // A message to anyone may be a report (to the dispatcher, or a runner's to Ops too, by name or to a uds address), so it is the API, which knows those addresses, that decides.
@@ -210,10 +213,11 @@ export function factsOf(
     ended: agent.status === "ended",
     failed: live.worker?.failed ?? false,
     idleFor: active ? now - Date.parse(active) : null,
+    late: agent.pullProblem?.late === true,
     light,
     parked: agent.parked,
     pr: ownPr(agent),
-    reported: !agent.pr && !agent.pullProblem && agent.status === "done",
+    reported: !agent.pr && answered(agent) && agent.status === "done",
     rosterParked: agent.status === "parked",
     usageLimit: live.worker?.usageLimit ?? null,
     waits: waitsOf(agent, live, waitsOn),
@@ -594,6 +598,7 @@ export const SHOWN_RANK: Record<ShownState, number> = {
   "usage-limit": 10,
   unknown: 10,
   idle: 10,
+  late: 10,
   done: 11,
   merged: 12,
   ended: 13,

@@ -53,6 +53,7 @@ const SET = [
   ["parked", "RiPauseCircleLine", "text-inactive", "Parked", false],
   ["unknown", "RiQuestionLine", "text-inactive", "State unknown", false],
   ["idle", "RiCheckboxBlankCircleLine", "text-inactive", "Idle", false],
+  ["late", "RiCheckboxBlankCircleLine", "text-transparent", "", false],
   ["done", "RiCheckboxCircleLine", "text-success", "Done", false],
 ] as const
 
