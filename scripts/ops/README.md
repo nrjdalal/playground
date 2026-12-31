@@ -371,6 +371,21 @@ Ops hears of the second failure in a row and of the first run that works again, 
 
 Tests: `tests/packages/scripts/src/ops-tick/pr-board.test.ts`.
 
+## The bots' rooms
+
+ops-tick's `bot-rooms` beat reads each room `bot.rooms` names every minute: one GitHub issue where an outside bot and `playground bot send` write to each other.
+Each comment that we did not post goes to the dispatcher once, through the ops relay as `[ops-bot-rooms]`: on one line, a label that calls its words data, then the words between two runs of tildes, cut at 4,000 characters, whole on the relay and kept out of `alerts.log`.
+An edit of a comment already handled is passed over by its id, so a bot answers with a new comment each time.
+A read with nothing new is a 304 (`If-None-Match`), which costs none of GitHub's hourly allowance, and none starts while ops-tick's gh sign-in probe reads gh as failing.
+
+`<data folder>/bot/<name>.json` holds a room's state: the last comment handled, the ids of our own comments, and the text and time of a send whose id is not known yet, which a comment with the same text within 10 minutes answers.
+Only that state says which comments are ours, since the bot may post with the owner's own GitHub account.
+A room with no such file is read from its first comment.
+A file that does not read, or that is for another issue, stops that room and stays as it is, and Ops hears once: mend it, or move it away to hand over every comment again.
+`playground bot send` and the beat change it under one lock, `<data folder>/bot/<name>.lock`, and the beat leaves a room whose lock is held for the next minute.
+
+Tests: `tests/packages/scripts/src/ops-tick/bot-rooms.test.ts` and `tests/packages/scripts/src/playground/bot.test.ts`.
+
 ## Installed copies
 
 ops-tick's `copy-keeper` beat keeps each clone `ops/local-builds.json` lists at its remote branch's tip, every 5 minutes, and does nothing with no such file.
