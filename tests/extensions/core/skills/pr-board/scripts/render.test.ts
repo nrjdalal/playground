@@ -147,7 +147,7 @@ test("a PR not updated in the last 7 days is left out of a listed repo, open, la
         .join("\n")
         .matchAll(/#(\d+) /g),
     ].map((m) => m[1]),
-  ).toEqual(["1", "3", "5"])
+  ).toEqual(["1", "5", "3"])
   expect(card.text).not.toMatch(/pull\/[246]\)/)
 })
 
@@ -335,7 +335,18 @@ test("each row takes its state, later and never rows marked in place", () => {
   ])
 })
 
-test("a repo lists its live rows, then 💤, then 🚫, under one header that counts them all", () => {
+// Each group's header and rows as the board draws them: a header's words, a row's state, tree glyph and number.
+const groupsOf = (card: Card): string[] =>
+  table(card)
+    .slice(1)
+    .filter(Boolean)
+    .map((l) =>
+      l.startsWith("⬛️")
+        ? l.replaceAll("⬛️", "").trim().replace(/ +/g, " ")
+        : l.replace(/^(\S+) +#(\d+)  ([├└│ ]*).*/u, "$1 $3#$2"),
+    )
+
+test("later rows stand in a group of their own under every live one, and 🚫 rows stay with their repo", () => {
   const card = build(
     {
       merged: [],
@@ -343,33 +354,99 @@ test("a repo lists its live rows, then 💤, then 🚫, under one header that co
         row({ n: 1, updated: "2026-12-11T23:30:00Z" }),
         row({ n: 2, updated: "2026-12-11T23:20:00Z" }),
         row({ n: 3, updated: "2026-12-11T20:00:00Z" }),
-        row({ n: 4, repo: "outside/lib" }),
+        row({ n: 4, updated: "2026-12-11T19:00:00Z" }),
+        row({ n: 5, repo: "outside/lib" }),
+        row({ n: 6, repo: "outside/tool", updated: "2026-12-11T22:00:00Z" }),
+        row({ n: 7, repo: "outside/tool", updated: "2026-12-11T21:00:00Z" }),
       ],
       ships: [],
     },
     {
       ...CONFIG,
-      later: ["acme/app#2", "outside/lib#4"],
-      never: ["acme/app#1"],
+      later: ["acme/app#2", "acme/app#4", "outside/lib#5", "outside/tool#6"],
+      manual: ["acme/app"],
+      never: ["acme/app#1", "acme/app#4"],
       order: ["acme/app#2", "acme/app#3"],
     },
     {},
     NOW,
   )
-  const lines = table(card).slice(1).filter(Boolean)
-  const seen = lines.map((l) =>
-    l.startsWith("⬛️")
-      ? l.replaceAll("⬛️", "").trim().replace(/ +/g, " ")
-      : `${l.slice(0, 2)} ${l.split("#")[1]![0]}`,
-  )
-  expect(seen).toEqual([
-    "acme/app (agentic) 3 open",
-    "🟢 3",
-    "💤 2",
-    "🚫 1",
-    "outside/lib (agentic) 1 open",
-    "💤 4",
+  expect(groupsOf(card)).toEqual([
+    "acme/app (manual) 3 open",
+    "🔔 #3",
+    "🚫 #1",
+    "🚫 #4",
+    "outside/tool (agentic) 1 open",
+    "🟢 #7",
+    "acme/app (later) 1 open",
+    "💤 #2",
+    "outside/lib (later) 1 open",
+    "💤 #5",
+    "outside/tool (later) 1 open",
+    "💤 #6",
   ])
+})
+
+test("later rows keep their own stack, and one stacked on a live row stands alone among them", () => {
+  const card = build(
+    {
+      merged: [],
+      rows: [
+        row({ head: "one", n: 1 }),
+        row({ base: "one", head: "two", n: 2 }),
+        row({ base: "two", head: "three", n: 3 }),
+        row({ base: "three", n: 4 }),
+        row({ base: "one", n: 5 }),
+      ],
+      ships: [],
+    },
+    { ...CONFIG, later: ["acme/app#2", "acme/app#3", "acme/app#4"] },
+    {},
+    NOW,
+  )
+  expect(groupsOf(card)).toEqual([
+    "acme/app (agentic) 2 open",
+    "🟢 #1",
+    "🟢 └ #5",
+    "acme/app (later) 3 open",
+    "💤 #2",
+    "💤 └ #3",
+    "💤   └ #4",
+  ])
+})
+
+test("a repo's live and later headers each link their own count", () => {
+  const card = build(
+    {
+      merged: [],
+      rows: [row({ n: 1 }), row({ n: 2 }), row({ n: 3 })],
+      ships: [],
+    },
+    { ...CONFIG, later: ["acme/app#3"] },
+    {},
+    NOW,
+  )
+  expect(card.links["acme/app"]).toEqual({
+    "1 open": "https://github.com/acme/app/pulls",
+    "2 open": "https://github.com/acme/app/pulls",
+    "acme/app": "https://github.com/acme/app",
+  })
+})
+
+test("a board with no later row draws no later group", () => {
+  const card = build(
+    { merged: [], rows: [row({ n: 1 }), row({ n: 2 })], ships: [] },
+    { ...CONFIG, never: ["acme/app#2"] },
+    {},
+    NOW,
+  )
+  expect(card.text.split("```")[1]).toBe(`
+⬛️    PR  what                          ⬛️ code  updated  last
+
+⬛️        acme/app (agentic)                           ⬛️ 2 open
+🟢    #1  a change                      🟩   10  4:30 am  review 5/5
+🚫    #2  a change                      🟩   10  4:30 am  review 5/5
+`)
 })
 
 test("a row under many parents holds to 72 columns, its tree cut before the line runs past", () => {
