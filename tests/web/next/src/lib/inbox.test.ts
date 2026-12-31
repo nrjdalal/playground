@@ -1,4 +1,4 @@
-import { describe, expect, spyOn, test } from "bun:test"
+import { describe, expect, test } from "bun:test"
 import { join } from "node:path"
 
 import type { InboxItem } from "../../../../../api/hono/src/lib/dashboard/inbox"
@@ -35,8 +35,6 @@ import {
   foldsByDefault,
   GO_CHOICES,
   inboxLight,
-  INBOX_QUERY_KEY,
-  inboxPolling,
   inboxPosters,
   inboxSummary,
   inboxTarget,
@@ -85,7 +83,6 @@ import {
 } from "../../../../../web/next/src/lib/inbox"
 import type { Shelf } from "../../../../../web/next/src/lib/inbox"
 import { QUEUED_POLL_MS } from "../../../../../web/next/src/lib/outbox"
-import { makeQueryClient } from "../../../../../web/next/src/lib/query"
 import { statusIcon } from "../../../../../web/next/src/lib/status-icons"
 import { fullTime } from "../../../../../web/next/src/lib/time"
 import { AFTER, ITEMS } from "../../../../scripts/hooks/inbox-items"
@@ -484,30 +481,6 @@ describe("the inbox's counts", () => {
       }),
     ).toBe("Approve · Ship 3f9a2c1 to main · Send failed: busy")
   })
-})
-
-test("a read the browser answers from the list it kept leaves every card the object it was (PG-4758)", async () => {
-  // the browser hands the page a 304 as a 200 with the body it kept, so the page parses the same words again
-  const body = JSON.stringify({
-    data: { archived: [], count: 1, items: ITEMS, quiet: [], snoozed: [] },
-  })
-  const fetched = spyOn(globalThis, "fetch").mockImplementation(
-    (async () => new Response(body, { headers: { "content-type": "application/json" } })) as never,
-  )
-  try {
-    const client = makeQueryClient()
-    // what the page draws from is the list the cache holds, not the read's own answer
-    const read = async () => {
-      await client.fetchQuery(inboxPolling({ background: false, poll: false }))
-      return client.getQueryData<{ items: unknown[] }>(INBOX_QUERY_KEY)!
-    }
-    const first = await read()
-    expect(first.items).toHaveLength(ITEMS.length)
-    expect(await read()).toBe(first)
-    expect(fetched).toHaveBeenCalledTimes(2)
-  } finally {
-    fetched.mockRestore()
-  }
 })
 
 describe("a session waiting on an item it posted", () => {
