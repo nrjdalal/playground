@@ -1147,6 +1147,10 @@ describe("factsOf", () => {
       ["t1", T0],
       ["t2", T0],
     ])
+    expect(times(began)).toEqual([
+      ["t1", T0],
+      ["t2", T1],
+    ])
     expect(times(result("t1", {}), began)).toEqual([["t2", T1]])
   })
 
