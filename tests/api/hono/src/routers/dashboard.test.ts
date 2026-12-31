@@ -461,6 +461,19 @@ describe("sendMessage", () => {
     expect(hosted).toEqual([])
   })
 
+  test("a refusal behind an earlier message says so, and a draft's does not (#4774)", async () => {
+    const refused = { code: "INPUT_NOT_EMPTY" as const, ok: false as const, reason: "waits" }
+    const said = (result: typeof refused & { behind?: true }) =>
+      sendMessage(
+        { text: "hi", to: "dispatcher" },
+        actor,
+        async () => result,
+        async () => null,
+      ).catch((error: { details?: unknown }) => error)
+    expect(JSON.stringify(await said({ ...refused, behind: true }))).toContain('"behind":true')
+    expect(JSON.stringify(await said(refused))).not.toContain("behind")
+  })
+
   test("a delivery comes back as its time and session", async () => {
     const send = async () => ({
       at: "2026-10-06T12:00:00.000Z",

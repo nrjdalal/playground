@@ -20,7 +20,12 @@ import {
   readAttachment,
   storeAttachment,
 } from "../../../../../../api/hono/src/lib/dashboard/attachments"
-import { MAX_CHARS, QUEUED_MS } from "../../../../../../api/hono/src/lib/dashboard/deliver"
+import {
+  deliver as deliverTo,
+  MAX_CHARS,
+  QUEUED_MS,
+  type DeliverDeps,
+} from "../../../../../../api/hono/src/lib/dashboard/deliver"
 import { standingFocus } from "../../../../../../api/hono/src/lib/dashboard/focus"
 import {
   acceptArgs,
@@ -5740,6 +5745,68 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
     expect(new Set(sent.map((d) => d.id)).size).toBe(1)
     // it was never pasted, so no try reads it as one Claude Code holds
     expect(sent.map((d) => d.queuedAt)).toEqual([undefined, undefined, undefined])
+  })
+
+  // The whole way through the real deliver(), the session and its terminal alone made up: the message ahead is never sent again, as when its own page has read its line, so only the answer's own tries can end the wait (#4774)
+  test("an answer held behind a message goes by itself once the session's transcript shows that message", async () => {
+    const posted = await post(decision(SLACK))
+    const sessionId = "s-answer-behind"
+    const board = {
+      surfaces: new Map([[sessionId, "herdr:factory:w2:p1"]]),
+      transcripts: new Map(),
+      workers: [{ cwd: "/repo", name: "ops", sessionId }],
+    } as unknown as Awaited<ReturnType<DeliverDeps["board"]>>
+    const lines: Awaited<ReturnType<DeliverDeps["said"]>> = []
+    const shows = (text: string, at = new Date()) =>
+      void lines.push({
+        at: at.toISOString(),
+        from: null,
+        id: `l${lines.length}`,
+        kind: "human",
+        text,
+        tool: null,
+      })
+    shows("earlier", new Date(Date.now() - 60 * 60_000))
+    const pasted: string[] = []
+    const deps: DeliverDeps = {
+      board: async () => board,
+      delivered: async () => null,
+      enqueued: async () => [],
+      now: () => new Date(),
+      pressEnter: async () => {},
+      prompt: async (_, text) => {
+        // the message ahead shows nothing yet, and the answer is taken at once
+        if (pasted.push(text) > 1) shows(text)
+      },
+      readScreen: async () => `─── ops ─\n❯\n${"─".repeat(40)}\n  ⏵⏵ bypass permissions on`,
+      readSession: async () => board,
+      record: async (_, typing) => typing(),
+      said: async () => lines,
+      skills: async () => new Set(),
+      typeKeys: async () => {},
+      wait: async () => {},
+    }
+    const ahead = { actor, id: crypto.randomUUID(), text: "look at this", to: "ops" }
+    expect(await deliverTo(ahead, deps)).toMatchObject({ code: "QUEUED" })
+    const pastedAt = new Date()
+    let polls = 0
+    const answered = await store.answerItem(
+      db,
+      posted.id,
+      { action: "approve" },
+      {
+        actor,
+        deliver: (delivery) => deliverTo(delivery, deps),
+        wait: async () => {
+          if (++polls === 3) shows("look at this", pastedAt)
+        },
+      },
+    )
+    expect(answered.ok && answered.item.delivery).toMatchObject({ behind: true, status: "queued" })
+    expect((await settled(posted.id))?.delivery).toMatchObject({ status: "delivered" })
+    expect(polls).toBe(3)
+    expect(pasted).toHaveLength(2)
+    expect(payloadOf(pasted[1]!)).toMatchObject({ go: true })
   })
 
   test("an answer still held behind past the earlier message's bound reads Send failed, which Retry follows", async () => {

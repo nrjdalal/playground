@@ -332,6 +332,14 @@ export async function readTail(
   }
 }
 
+// The messages Claude Code put in its queue in the middle of a turn, each as a person's entry, from the file's last TAIL_BYTES: it writes that line at once, and the message's own only when the session takes it. The steps a chat draws never hold them.
+export const readQueue = async (path: string): Promise<Entry[]> =>
+  (await Bun.file(path).slice(-TAIL_BYTES).text()).split("\n").flatMap((line) => {
+    const d = line.includes('"enqueue"') ? parseRecord(line) : null
+    if (d?.type !== "queue-operation") return []
+    return human(str(d.timestamp), "", str(d.content))
+  })
+
 // A subagent's id as Claude Code writes it, which names its transcript file; anything else could walk out of the folder.
 export const AGENT_ID_PATTERN = /^[0-9a-z]{1,64}$/
 
