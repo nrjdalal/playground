@@ -75,7 +75,7 @@ const copyStore = () => {
   }
 }
 
-// Nightly at 02:30 machine time, and every 5 minutes for a scope holding a commit no run has tried, so one that cannot push sends ops its line once and then waits for the nightly run or a new commit. The two beats share one chain, so they never sync at once.
+// Nightly at 02:30 machine time, and every 5 minutes for a scope holding a commit no run has tried, so one that cannot push sends ops its line once and then waits for the nightly run, a new commit, or a file that did not read to read again. The two beats share one chain, so they never sync at once.
 export const beats = (): Beat[] => {
   let tried: string[] = []
   let unread = ""

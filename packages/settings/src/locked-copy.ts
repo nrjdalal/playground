@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, readFileSync, rmSync } from "node:fs"
 import { userInfo } from "node:os"
 import { join } from "node:path"
 
@@ -181,7 +181,7 @@ export const compareCopy = (
   return { match, total: now.length + plain.items.length - match }
 }
 
-// The locked text saved as the login's doc, one commit as putItem writes one, with this machine's state beside the store, both under the one lock. A renewal gives the copy it began from, and saves nothing (null) once that is no longer the one in use, so it never undoes a key proved meanwhile.
+// The locked text saved as the login's doc, one commit as putItem writes one, with this machine's state beside the store, both under the one lock. A renewal gives the copy it began from, and saves nothing (null) once that is no longer the one in use, so it never undoes a key proved meanwhile. A new key's copy is saved once both are written: when the commit alone fails, the next beat makes it again, while a renewal throws. When the state cannot be written, the earlier copy goes back.
 export const saveCopy = (
   data: string,
   { names, storeAt, text }: Locked,
@@ -192,26 +192,38 @@ export const saveCopy = (
   const copy = hashOf(text)
   const state = { copiedAt, copy, names, provedAt, recipient, repo, storeAt }
   let saved = false
-  commitExt(
-    data,
-    loginOf(data),
-    {
-      author: "Playground",
-      reason: REASON,
-      trailers: [
-        ["Item", `doc ${COPY_KEY}`],
-        ["Actor", "playground"],
-        ["State", "accepted"],
-      ],
-    },
-    (dir) => {
-      if (from && (copyState(data)?.copy !== from.copy || !ownsCopy(data, from))) return
-      writeAtomically(join(dir, COPY_FILE), text)
-      saveItem(statePath(data), `${JSON.stringify(state, null, 2)}\n`)
-      saved = true
-    },
-    false,
-  )
+  try {
+    commitExt(
+      data,
+      loginOf(data),
+      {
+        author: "Playground",
+        reason: REASON,
+        trailers: [
+          ["Item", `doc ${COPY_KEY}`],
+          ["Actor", "playground"],
+          ["State", "accepted"],
+        ],
+      },
+      (dir) => {
+        if (from && (copyState(data)?.copy !== from.copy || !ownsCopy(data, from))) return
+        const file = join(dir, COPY_FILE)
+        const before = readCopy(data)
+        writeAtomically(file, text)
+        try {
+          saveItem(statePath(data), `${JSON.stringify(state, null, 2)}\n`)
+        } catch (error) {
+          if (before === null) rmSync(file)
+          else writeAtomically(file, before)
+          throw error
+        }
+        saved = true
+      },
+      false,
+    )
+  } catch (error) {
+    if (!saved || from) throw error
+  }
   return saved ? state : null
 }
 

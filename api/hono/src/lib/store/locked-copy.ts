@@ -177,10 +177,11 @@ export const copyProof = (
       try {
         const { recipient, repo } = held
         saveCopy(at, held, { provedAt: new Date(now()).toISOString(), recipient, repo })
+        if (readCopy(at) !== held.text) throw new Error("it does not read back")
       } catch (error) {
-        return refuse(why(error))
+        return refuse(`No copy was saved, so keep an old paper: ${why(error)}`)
       }
-      return { ...counts, ok: true, saved: readCopy(at) === held.text }
+      return { ...counts, ok: true, saved: true }
     },
   }
 }
