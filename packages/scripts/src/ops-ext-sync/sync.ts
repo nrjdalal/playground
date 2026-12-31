@@ -12,6 +12,7 @@ import {
   secretIn,
   withLock,
 } from "@packages/settings"
+import { copyHold } from "@packages/settings/locked-copy"
 
 import type { Run } from "../ops-tick/tick"
 import { installOrgScripts } from "../playground/jobs"
@@ -161,7 +162,12 @@ const syncScope = async (data: string, scope: string, slug: string, run: Run, te
           .filter(([key]) => extGit(dir, ["config", key!]).code !== 0)
           .map(([, name, value]) => [name!, value!]),
       )
-      if (extGit(dir, ["rebase", "-q", "origin/main"], committer).code === 0) return
+      // two computers' locked copies never stop the scope: the one on GitHub stays, and this machine's own goes
+      const firstCopy = [
+        `core.attributesFile=${join(import.meta.dir, "rebase.gitattributes")}`,
+        "merge.first-copy.driver=true",
+      ].flatMap((config) => ["-c", config])
+      if (extGit(dir, [...firstCopy, "rebase", "-q", "origin/main"], committer).code === 0) return
       extGit(dir, ["rebase", "--abort"])
       throw new Error(
         `${scope}: its commits do not rebase onto ${slug}'s; nothing pushed, so resolve it by hand in ${dir}`,
@@ -176,6 +182,8 @@ const syncScope = async (data: string, scope: string, slug: string, run: Run, te
       const held = heldSince(dir, sha, MAIN)
       if (pushedTo() !== where.url)
         held.push(`git gave a different push address than GitHub's for ${slug}`)
+      const waits = copyHold(data, scope)
+      if (waits) held.push(waits)
       if (held.length) throw new Error(`${scope}: refused, nothing pushed: ${held.join("; ")}`)
       git("push", "-q", "--no-follow-tags", "origin", `${sha}:refs/heads/main`)
       return sha

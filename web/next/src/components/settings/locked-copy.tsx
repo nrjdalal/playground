@@ -2,6 +2,7 @@
 
 import { RiEyeLine, RiEyeOffLine, RiFileCopyLine } from "@remixicon/react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { cn } from "cn"
 import * as React from "react"
 
 import { HEADER_GAP, LastReadLine } from "@/components/dashboard/last-read-line"
@@ -81,7 +82,10 @@ function Steps({ view }: { view: LockedCopyView }) {
         {copy && <p>{standing(copy, new Date())}</p>}
         {off && <p className="text-warning">No new copy now: {off}</p>}
       </div>
-      <Names heading="In the copy" names={travels} />
+      <Names
+        heading={copy && !copy.mine ? "Not copied from this computer" : "In the copy"}
+        names={travels}
+      />
       <Names heading="No second copy" names={stays} />
       <p className="text-muted-foreground">
         Whoever holds the recovery key and the repo can read every secret, in old copies too. Lost a
@@ -134,10 +138,13 @@ function Steps({ view }: { view: LockedCopyView }) {
 // Pure: how the last copy stands, in one line.
 export const standing = (copy: NonNullable<LockedCopyView["copy"]>, now: Date) => {
   if (!copy.mine)
-    return "Another computer keeps the copy now. A new recovery key here takes it over."
+    return "Another computer keeps the copy now, and this one cannot read what is in it. A new recovery key here takes it over."
   const made = `Last copy ${relativeTime(copy.at, now)}, ${copy.sent ? "in your repo" : "saved here, not sent yet"}.`
-  const changed = copy.stale ? " Your secrets changed after it." : ""
-  return `${made}${changed} Recovery key checked ${relativeTime(copy.provedAt, now)}.`
+  const changed = copy.stale ? " Your secrets or settings changed after it." : ""
+  const moved = copy.movedTo
+    ? ` Your settings now go to ${copy.movedTo}, and the copy follows once that repo reads as private.`
+    : ""
+  return `${made}${changed}${moved} Recovery key checked ${relativeTime(copy.provedAt, now)}.`
 }
 
 function Names({ heading, names }: { heading: string; names: string[] }) {
@@ -233,7 +240,7 @@ export function TypedKey({
     }
     setChecking(false)
   }
-  // no form around it and masked, so the browser offers to save nothing
+  // masked by style in no form, since a browser can offer to save a password field
   return (
     <div className="flex flex-col gap-2">
       <Field data-invalid={refused !== null}>
@@ -245,14 +252,14 @@ export function TypedKey({
           id="recovery-key"
           aria-invalid={refused !== null}
           autoCapitalize="none"
-          autoComplete="new-password"
+          autoComplete="off"
           autoCorrect="off"
-          className="font-mono md:text-xs"
+          className={cn("font-mono md:text-xs", !shown && "[-webkit-text-security:disc]")}
           data-1p-ignore
           data-lpignore="true"
           readOnly={checking}
           spellCheck={false}
-          type={shown ? "text" : "password"}
+          type="text"
           value={typed}
           onChange={(event) => {
             setTyped(event.target.value)

@@ -4,6 +4,8 @@ import { join } from "node:path"
 import type { Result } from "@packages/settings"
 import {
   compareCopy,
+  copyIsOld,
+  copyRepo,
   copySent,
   copyState,
   headerOf,
@@ -63,6 +65,8 @@ export type CopyView = {
   copy: {
     at: string
     mine: boolean
+    // the repo the settings moved to since, until the copy's next save reads it as private
+    movedTo: string | null
     provedAt: string
     recipient: string
     sent: boolean
@@ -89,26 +93,32 @@ export const copyView = async (
     }
   if (!hasLogin(data))
     return { ...NOTHING, off: `The copy sits beside your settings, which are ${NOT_SET_UP}` }
+  let copy: CopyView["copy"] = null
   try {
-    const { left, taken } = sortStore(data, source)
-    const view = { off: null, stays: left.map(label), travels: taken.map(label) }
     const state = copyState(data)
-    if (!state) return { ...view, copy: null }
-    const mine = ownsCopy(data, state)
-    const stale = storeChangedAt(source.store ?? storeDir(data)) !== state.storeAt
-    const copy = {
-      at: state.copiedAt,
-      mine,
-      provedAt: state.provedAt,
-      recipient: state.recipient,
-      sent: copySent(data),
-      stale,
+    if (state)
+      copy = {
+        at: state.copiedAt,
+        mine: ownsCopy(data, state),
+        movedTo: null,
+        provedAt: state.provedAt,
+        recipient: state.recipient,
+        sent: copySent(data),
+        stale: false,
+      }
+    const { left, taken } = sortStore(data, source)
+    if (state && copy) {
+      const repo = copyRepo(data)
+      copy.movedTo = repo === state.repo ? null : repo
+      copy.stale = copyIsOld(state, source.store ?? storeDir(data), taken)
     }
     const off =
-      mine && stale ? await lockStore(data, state.recipient, source).then(() => null, why) : null
-    return { ...view, copy, off }
+      copy?.mine && copy.stale
+        ? await lockStore(data, copy.recipient, source).then(() => null, why)
+        : null
+    return { copy, off, stays: left.map(label), travels: taken.map(label) }
   } catch (error) {
-    return { ...NOTHING, off: why(error) }
+    return { ...NOTHING, copy, off: why(error) }
   }
 }
 
@@ -147,11 +157,13 @@ export const copyProof = (
       const held = pending
       if (!held || now() > held.until) return refuse("That took too long: press Check again")
       const at = data()
+      const plain = await openCopy(held.text, fileKey).catch(() => null)
+      if (!plain) return refuse("The copy did not open with that key")
       let counts: { match: number; total: number }
       try {
-        counts = compareCopy(at, await openCopy(held.text, fileKey), source(at))
-      } catch {
-        return refuse("The copy did not open with that key")
+        counts = compareCopy(at, plain, source(at))
+      } catch (error) {
+        return refuse(why(error))
       }
       // one proof saves one copy, whichever of two clicks came first
       if (pending !== held) return refuse("That took too long: press Check again")

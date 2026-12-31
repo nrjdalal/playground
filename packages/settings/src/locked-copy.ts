@@ -9,9 +9,8 @@ import { armor, Decrypter, Encrypter, type Identity } from "age-encryption"
 import { accountKey, accountSettings } from "./accounts"
 import { guardedOrgs } from "./ext"
 import { extRepoOf } from "./extensions"
-import { extGit } from "./folder"
-import { putItem } from "./items"
-import { loginOf, readPolicyOrDefaults, scopeDir } from "./rendered"
+import { commitExt, extGit, scopesIn, writeAtomically } from "./folder"
+import { CORE, loginOf, scopeDir } from "./rendered"
 import {
   itemNames,
   type ItemName,
@@ -21,6 +20,7 @@ import {
   storeDir,
 } from "./secret-store"
 import { secretIn } from "./secrets"
+import { resolveKey, settingsFor, storedValue } from "./settings"
 
 // The locked copy of the secret store: each item that may travel, locked with age to the public half of a recovery key only the owner has, kept as one doc in the login's scope, so it syncs with the settings and `age -d` opens it. This machine never holds the recovery key: the owner's browser opens the copy's header with it and hands back that one file's own key.
 
@@ -35,10 +35,11 @@ const REASON = "a new locked copy"
 type Item = ItemName & { value: string }
 type Plain = { items: Item[]; user: string; version: 1 }
 
-// What this machine keeps of its copy, beside the store and never in a setting, since settings sync and a swapped public half would lock the next copy to a stranger's key: the public half, when it was proved, the repo read as private, the store's time the copy was made at and the locked file's own hash.
+// What this machine keeps of its copy, beside the store and never in a setting, since settings sync and a swapped public half would lock the next copy to a stranger's key: the public half, when it was proved, the repo read as private, the store's time and the names the copy was made at, and the locked file's own hash.
 export type CopyState = {
   copiedAt: string
   copy: string
+  names: string[]
   provedAt: string
   recipient: string
   repo: string
@@ -75,19 +76,57 @@ export const sortNames = (
   return { left: names.filter((name) => !travels(name)), taken: names.filter(travels) }
 }
 
+const unread = (scope: string) => new Error(`${scope}'s settings.json does not read`)
+
+// One scope's settings.json as it stands: {} only for a scope that never had one.
+const valuesOf = (data: string, scope: string): Record<string, unknown> => {
+  const dir = scopeDir(data, scope)
+  let values: unknown
+  try {
+    values = JSON.parse(readFileSync(join(dir, "settings.json"), "utf8"))
+  } catch (error) {
+    const gone = (error as NodeJS.ErrnoException).code === "ENOENT"
+    if (gone && extGit(dir, ["cat-file", "-e", "HEAD:settings.json"]).code !== 0) return {}
+    throw unread(scope)
+  }
+  if (typeof values !== "object" || values === null || Array.isArray(values)) throw unread(scope)
+  return values as Record<string, unknown>
+}
+
+// The accounts Playground writes and each org a link names, from every scope's own file at this moment, or thrown naming the file that does not read.
+const travelRule = (data: string): { accounts: string[]; orgs: string[] } => {
+  const login = loginOf(data)
+  const scopes = scopesIn(data).filter((scope) => scope !== CORE)
+  if (!scopes.includes(login)) throw new Error(`${login}'s settings are not here`)
+  const rows = [CORE, ...scopes].flatMap((scope) =>
+    Object.entries(valuesOf(data, scope)).map(([key, value]) => ({ key, scope, value })),
+  )
+  // a rebase takes this machine's own commits off the files for a moment
+  const git = join(scopeDir(data, login), ".git")
+  if (["rebase-apply", "rebase-merge"].some((name) => existsSync(join(git, name))))
+    throw new Error("the settings are being synced: try again in a moment")
+  const links = rows.filter(({ key }) => resolveKey(key) === "ext.links")
+  const orgs = links.flatMap(({ key, scope, value }) => {
+    try {
+      // null is no list of links either
+      return guardedOrgs({ "ext.links": storedValue(key, value) ?? "" })
+    } catch {
+      throw new Error(`${unread(scope).message}: ext.links is not a list of links`)
+    }
+  })
+  return {
+    accounts: accountSettings.get(settingsFor(rows, login), "usage.accounts").map(accountKey),
+    orgs: orgs.filter((org) => org !== login.toLowerCase()),
+  }
+}
+
 // The store's items sorted by this machine's settings, or thrown when those cannot be read, so nothing travels on a guess.
 export const sortStore = (
   data: string,
   { store = storeDir(data), user = userInfo().username } = {},
 ): Sorted => {
-  const policy = readPolicyOrDefaults(data)
-  if (policy.refusal !== undefined) throw new Error(policy.refusal)
-  const { settings } = policy
-  const login = loginOf(data).toLowerCase()
-  return sortNames(itemNames(store), {
-    accounts: [user, ...accountSettings.get(settings, "usage.accounts").map(accountKey)],
-    orgs: guardedOrgs(settings.values).filter((org) => org !== login),
-  })
+  const { accounts, orgs } = travelRule(data)
+  return sortNames(itemNames(store), { accounts: [user, ...accounts], orgs })
 }
 
 const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
@@ -109,7 +148,7 @@ const padded = (plain: Plain) => {
   return `${text}${" ".repeat((PAD - ((Buffer.byteLength(text) + 1) % PAD)) % PAD)}\n`
 }
 
-export type Locked = { count: number; storeAt: number; text: string }
+export type Locked = { names: string[]; storeAt: number; text: string }
 
 // The store locked to the public half, in memory: its time is read first, so a change while it reads gives one more copy and never a missed one. A locked text that happens to look like a secret would stop the sync, so it is locked again, which gives another text.
 export const lockStore = async (
@@ -118,14 +157,15 @@ export const lockStore = async (
   { store = storeDir(data), user = userInfo().username } = {},
 ): Promise<Locked> => {
   const storeAt = storeChangedAt(store)
-  const items = itemsOf(store, sortStore(data, { store, user }).taken)
+  const { taken } = sortStore(data, { store, user })
+  const items = itemsOf(store, taken)
   if (!items.length) throw new Error("the secret store holds nothing that travels yet")
   const encrypter = new Encrypter()
   encrypter.addRecipient(recipient)
   const plain = padded({ items, user, version: 1 })
   for (;;) {
     const text = armor.encode(await encrypter.encrypt(plain))
-    if (!secretIn(text)) return { count: items.length, storeAt, text }
+    if (!secretIn(text)) return { names: taken.map(label), storeAt, text }
   }
 }
 
@@ -156,32 +196,38 @@ export const compareCopy = (
   return { match, total: now.length + plain.items.length - match }
 }
 
-// The locked text saved as the login's doc, one commit, with this machine's state beside the store written after it.
+// The locked text saved as the login's doc, one commit as putItem writes one, with this machine's state beside the store, both under the one lock. A renewal gives the copy it began from, and saves nothing (null) once that is no longer the one in use, so it never undoes a key proved meanwhile.
 export const saveCopy = (
   data: string,
-  { storeAt, text }: Locked,
-  kept: Pick<CopyState, "provedAt" | "recipient" | "repo">,
-  now = new Date(),
-): CopyState => {
-  const saved = putItem(
+  { names, storeAt, text }: Locked,
+  { provedAt, recipient, repo }: Pick<CopyState, "provedAt" | "recipient" | "repo">,
+  from?: CopyState,
+): CopyState | null => {
+  const copiedAt = new Date().toISOString()
+  const copy = hashOf(text)
+  const state = { copiedAt, copy, names, provedAt, recipient, repo, storeAt }
+  let saved = false
+  commitExt(
     data,
-    { key: COPY_KEY, kind: "doc", scope: loginOf(data) },
-    { attachments: [], body: text, files: null, value: null },
-    { actor: "playground", author: "Playground", inboxRef: null, reason: REASON },
-    true,
+    loginOf(data),
+    {
+      author: "Playground",
+      reason: REASON,
+      trailers: [
+        ["Item", `doc ${COPY_KEY}`],
+        ["Actor", "playground"],
+        ["State", "accepted"],
+      ],
+    },
+    (dir) => {
+      if (from && (copyState(data)?.copy !== from.copy || !ownsCopy(data, from))) return
+      writeAtomically(join(dir, COPY_FILE), text)
+      saveItem(statePath(data), `${JSON.stringify(state, null, 2)}\n`)
+      saved = true
+    },
+    false,
   )
-  if (!saved.ok) throw new Error(saved.message)
-  const { provedAt, recipient, repo } = kept
-  const state: CopyState = {
-    copiedAt: now.toISOString(),
-    copy: hashOf(text),
-    provedAt,
-    recipient,
-    repo,
-    storeAt,
-  }
-  saveItem(statePath(data), `${JSON.stringify(state, null, 2)}\n`)
-  return state
+  return saved ? state : null
 }
 
 const copyPath = (data: string) => join(scopeDir(data, loginOf(data)), COPY_FILE)
@@ -196,6 +242,10 @@ export const ownsCopy = (data: string, state: CopyState): boolean => {
   return text === null || hashOf(text) === state.copy
 }
 
+// Whether the store, or which of its items travel, changed since this machine's last copy.
+export const copyIsOld = (state: CopyState, store: string, taken: ItemName[]): boolean =>
+  storeChangedAt(store) !== state.storeAt || String(taken.map(label)) !== String(state.names)
+
 // Whether the repo holds this copy, by the last sync's read of its main.
 export const copySent = (data: string): boolean => {
   const blob = (ref: string) =>
@@ -205,12 +255,23 @@ export const copySent = (data: string): boolean => {
   return here !== "" && here === blob("refs/remotes/origin/main")
 }
 
+// Why a copy that waits for its push cannot go now, or null: none is sent while a settings file does not read.
+export const copyHold = (data: string, scope: string): string | null => {
+  if (scope !== loginOf(data) || readCopy(data) === null || copySent(data)) return null
+  try {
+    travelRule(data)
+    return null
+  } catch (error) {
+    return `the locked copy waits: ${(error as Error).message}`
+  }
+}
+
 export const copyRepo = (data: string): string => {
   const login = loginOf(data)
   return extRepoOf(data, login, login)
 }
 
-// A new copy when the store changed since the last one, for the sync's beat: true when it saved one. A machine whose key was never proved, or whose copy another machine now keeps, does nothing, and a scope that moved to another repo is read as private again first.
+// A new copy when the store, or what travels, changed since the last one, for the sync's beat: true when it saved one. A machine whose key was never proved, or whose copy another machine now keeps, does nothing, and a scope that moved to another repo is read as private again first.
 export const refreshCopy = async (
   data: string,
   isPrivate: (repo: string) => Promise<boolean>,
@@ -218,10 +279,11 @@ export const refreshCopy = async (
 ): Promise<boolean> => {
   const state = copyState(data)
   if (!state || !ownsCopy(data, state)) return false
+  const { taken } = sortStore(data, { store, user })
   const repo = copyRepo(data)
-  if (storeChangedAt(store) === state.storeAt && repo === state.repo && readCopy(data)) return false
+  if (!copyIsOld(state, store, taken) && repo === state.repo && readCopy(data)) return false
   if (repo !== state.repo && !(await isPrivate(repo)))
     throw new Error("the settings' repo is not private")
-  saveCopy(data, await lockStore(data, state.recipient, { store, user }), { ...state, repo })
-  return true
+  const locked = await lockStore(data, state.recipient, { store, user })
+  return saveCopy(data, locked, { ...state, repo }, state) !== null
 }
