@@ -1725,7 +1725,7 @@ describe.skipIf(onLiveDashboard())("a GitHub read that is late (PG-4760)", () =>
     store(rows)
   })
 
-  test("an answer the cache holds is never late, even when git took longer than the limit", async () => {
+  test("an answer the cache holds is never late, nor is a quick one, even when git took longer than the limit", async () => {
     writeFileSync(
       join(bin, "git"),
       '#!/bin/sh\nsleep 0.6\ncase "$*" in *remote*) echo https://github.com/o/r.git;; *) echo PG-7-slow;; esac\n',
@@ -1744,7 +1744,19 @@ describe.skipIf(onLiveDashboard())("a GitHub read that is late (PG-4760)", () =>
       workers: [worker("worker-9", { cwd: join(dir, "slow") })],
     })
     const read = await board(cached, live)
+    // nor is a quick one that git, in another checkout, alone holds back
+    const quick = await board(
+      async (lookup) => {
+        await Bun.sleep(50)
+        return open(lookup)
+      },
+      async () => ({
+        ...(await none()),
+        workers: [worker("worker-9", { cwd: join(dir, "slow-too") })],
+      }),
+    )
     process.env.PATH = before.PATH
+    expect(pulls(quick)).toEqual(pulls(read))
     expect(pulls(read)).toEqual([
       [rows[0]!.pr, null],
       [rows[1]!.pr, null],

@@ -984,7 +984,7 @@ export const problemOf = (err: unknown): PullProblem => ({
   setup: isRecord(err) && err.setup === true,
 })
 
-// How long one board waits for GitHub in all, from when its local reads are in.
+// How long one board waits for GitHub in all, from when its local reads, git's included, are in.
 const GITHUB_WAIT_MS = 300
 
 // One board: the roster and the live sessions, each agent with its transcript's facts, its branch and its pull request. A git or GitHub read that fails leaves that agent without a branch or a pull request rather than failing the board, the GitHub failure named on that agent (`pullProblem`). A GitHub read past GITHUB_WAIT_MS is named late there and goes on, so its cache holds the answer for the next board.
@@ -995,9 +995,8 @@ export async function agentsBoard(
   const path = rosterPath()
   const limit = Promise.withResolvers<void>()
   const late = Object.assign(new Error("GitHub has not answered yet"), { late: true })
-  // the extra turn lets an answer the cache already holds win over a limit already past
   const inTime = <T>(read: Promise<T>): Promise<T> =>
-    Promise.race([read, limit.promise.then(() => Bun.sleep(0)).then(() => Promise.reject(late))])
+    Promise.race([read, limit.promise.then(() => Promise.reject(late))])
   const searched = readWorkQueue(org.work, (owner) => inTime(searchWork(owner)))
   const [{ problem, roster }, sockets, read, held, gates, queueRead, managersOrder] =
     await Promise.all([
@@ -1015,7 +1014,6 @@ export async function agentsBoard(
       readMergeQueue(),
       readManagersOrder(),
     ])
-  const timer = setTimeout(limit.resolve, GITHUB_WAIT_MS)
   const { liveProblem, sessions } = read
   // The registry names each recipient's current socket even when a transcript's first message from it lies before the window scanned.
   const recipients = reportsTo("runner")
@@ -1026,7 +1024,7 @@ export async function agentsBoard(
   for (const w of sessions.workers) perCwd.set(w.cwd, (perCwd.get(w.cwd) ?? 0) + 1)
   const ownRepo = queueRepo()
   const issuesRepo = factoryRepo() || ownRepo
-  const agents = await Promise.all(
+  const matches = await Promise.all(
     matchAgents(roster?.agents ?? [], sessions.workers).map(async (match) => {
       const cwd = match.live?.cwd ?? ""
       const transcript = match.live ? sessions.transcripts.get(match.live.sessionId) : undefined
@@ -1036,7 +1034,12 @@ export async function agentsBoard(
           : null,
         cwd ? gitFacts(cwd).catch(() => null) : null,
       ])
-      const work = workOf(match.roster, git, (perCwd.get(cwd) ?? 0) > 1)
+      return { facts, match, work: workOf(match.roster, git, (perCwd.get(cwd) ?? 0) > 1) }
+    }),
+  )
+  const timer = setTimeout(limit.resolve, GITHUB_WAIT_MS)
+  const agents = await Promise.all(
+    matches.map(async ({ facts, match, work }) => {
       let pullProblem: PullProblem | null = null
       const read = async (lookup: string | null) =>
         lookup

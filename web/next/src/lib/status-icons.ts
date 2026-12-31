@@ -56,7 +56,7 @@ export type ShownState =
 
 export type StatusTone = "caution" | "destructive" | "hidden" | "inactive" | "info" | "success"
 
-// Each tone's theme token, Tailwind 600 in light mode and 500 in dark, set once in the theme: the one palette every status icon draws from.
+// Each tone's theme token, Tailwind 600 in light mode and 500 in dark, set once in the theme: the one palette every status icon draws from, hidden alone drawing nothing.
 export const STATUS_TONES: Record<StatusTone, string> = {
   caution: "text-caution",
   destructive: "text-destructive",
@@ -176,10 +176,10 @@ export type LightFacts = {
   failed?: boolean
   // how long since its transcript last changed, when known
   idleFor?: number | null
-  // its light as the board holds it (Stuck shows at once, the rest once they have held), or down
-  light: AgentState
   // its pull request is late and no board has known it, so Idle and Down would be a guess
   late?: boolean
+  // its light as the board holds it (Stuck shows at once, the rest once they have held), or down
+  light: AgentState
   // why its pull request is held, while it is
   parked?: string | null
   // its own pull request (a worker's), never a reviewer's or tester's

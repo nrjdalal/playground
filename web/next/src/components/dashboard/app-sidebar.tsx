@@ -804,7 +804,7 @@ function MemberRow({
   const lines = rowLines(worker, agent, now, false, null, light, undefined, lead)
   const { first, second } = rowText(lines)
   // its name and its lines whole are its tooltip's lines
-  const info = [worker.name, first, second]
+  const info = [worker.name, first, second].filter(Boolean)
   return (
     <SidebarMenuSubItem>
       <SidebarMenuSubButton
@@ -1895,7 +1895,7 @@ export const holdsOrder = (
 ): boolean => workers === null || ops === undefined || !extrasRead
 
 let storedRead: ShownSidebar | null | undefined
-const readStored = (): ShownSidebar | null => {
+export const readStored = (): ShownSidebar | null => {
   if (storedRead === undefined) {
     try {
       storedRead = parseShown(localStorage.getItem(SHOWN_KEY))

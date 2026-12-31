@@ -322,6 +322,14 @@ export async function resetManagersOrder() {
   if (error) throw new Error(error.message)
 }
 
+// The page's own read of the board, again every AGENTS_LATE_MS while GitHub is late.
+export const agentsQuery = {
+  queryFn: fetchAgents,
+  queryKey: AGENTS_QUERY_KEY,
+  refetchInterval: (query: { state: { data?: AgentsBoard } }) => agentsEvery(query.state.data),
+  staleTime: AGENTS_STALE_MS,
+}
+
 // The dashboard's agents, live: the API's read joined to the socket's state. The API is read again when a session starts, ends, is renamed or moves (not on the socket's first list, which the first read already joined), when any session sends a message (it may be a report; at most once per AGENTS_MESSAGE_COALESCE_MS), and by agentsEvery.
 export function useAgents(
   subscribe: (listener: EntriesListener) => () => void,
@@ -329,13 +337,7 @@ export function useAgents(
   enabled = true,
 ) {
   const queryClient = useQueryClient()
-  const query = useQuery({
-    enabled,
-    queryKey: AGENTS_QUERY_KEY,
-    queryFn: fetchAgents,
-    refetchInterval: (query) => agentsEvery(query.state.data),
-    staleTime: AGENTS_STALE_MS,
-  })
+  const query = useQuery({ ...agentsQuery, enabled })
   const sessions = sessionsKey(workers)
   const seen = useRef<string | null>(null)
   useEffect(() => {

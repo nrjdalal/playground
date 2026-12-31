@@ -5,6 +5,7 @@ import {
   AGENTS_MESSAGE_COALESCE_MS,
   AGENTS_QUERY_KEY,
   agentsEvery,
+  agentsQuery,
   fetchAgents,
   keepLate,
   coalesce,
@@ -15,6 +16,7 @@ import {
   orderByStatus,
   rowLines,
   rowText,
+  SHOWN_RANK,
   runnerNote,
   runnerWhen,
   sentMessage,
@@ -187,6 +189,10 @@ describe("a late agent's light", () => {
     )
   })
 
+  test("ranks as an idle one", () => {
+    expect(SHOWN_RANK.late).toBe(SHOWN_RANK.idle)
+  })
+
   test("keeps what the session or the roster itself says", () => {
     expect(shown(late({ state: "working" })).state).toBe("working")
     expect(shown(late({ state: "needs-you" })).state).toBe("stuck")
@@ -217,6 +223,18 @@ describe("a late agent's light", () => {
 })
 
 describe("fetchAgents", () => {
+  // React Query schedules no interval where there is no window, so this holds the options it reads
+  test("the page's board is read every 3 s while a pull request or the work queue is late, else every 30 s", () => {
+    const every = (board?: object) =>
+      agentsQuery.refetchInterval({ state: { data: board as never } })
+    const late = agent("worker-a", { pullProblem: LATE })
+    expect(agentsQuery.queryKey).toBe(AGENTS_QUERY_KEY)
+    expect(every({ agents: [late], workQueue: null })).toBe(3_000)
+    expect(every({ agents: [], workQueue: { problem: LATE } })).toBe(3_000)
+    expect(every({ agents: [agent("worker-a")], workQueue: null })).toBe(30_000)
+    expect(every()).toBe(30_000)
+  })
+
   test("a reload's first late board keeps the sidebar's saved rows", async () => {
     const late = agent("worker-a", { pullKey: "k", pullProblem: LATE })
     const asked = spyOn(globalThis, "fetch").mockImplementation((async () =>
