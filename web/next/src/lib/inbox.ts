@@ -10,7 +10,13 @@ import {
   rowOfAnswer,
   ticksOf,
 } from "@packages/config/inbox"
-import { type QueryClient, skipToken, useQuery, useQueryClient } from "@tanstack/react-query"
+import {
+  type QueryClient,
+  replaceEqualDeep,
+  skipToken,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query"
 
 import { agentLabel } from "@/lib/agent-label"
 import { apiClient, readError, unwrap } from "@/lib/api/client"
@@ -221,6 +227,30 @@ export function useLanded({ id }: Pick<InboxItem, "id">) {
   return { isIn, land }
 }
 
+type InboxRead = Awaited<ReturnType<typeof fetchInbox>>
+
+// Pure: a read with each item that reads as it did kept as the object it was, so its card is not drawn again; matched by id, since React Query matches by place, where one new item moves every item after it.
+export function keepItems(held: InboxRead | undefined, read: InboxRead): InboxRead {
+  if (!held) return read
+  const was = new Map(
+    [...held.items, ...held.archived, ...held.snoozed].map((item) => [item.id, item]),
+  )
+  const keep = <T extends { id: string }>(before: T[], list: T[]) => {
+    const next = list.map((item) => replaceEqualDeep(was.get(item.id), item))
+    const same = next.length === before.length && next.every((item, at) => item === before[at])
+    return same ? before : next
+  }
+  const next: InboxRead = {
+    ...read,
+    archived: keep(held.archived, read.archived),
+    items: keep(held.items, read.items),
+    quiet: replaceEqualDeep(held.quiet, read.quiet),
+    snoozed: keep(held.snoozed, read.snoozed),
+  }
+  const keys = Object.keys(next) as (keyof InboxRead)[]
+  return keys.every((key) => next[key] === held[key]) ? held : next
+}
+
 // The inbox read's polling: every INBOX_REFRESH_MS when poll, and in a hidden tab too when background, which the tab's dot needs and a plain interval skips.
 export const inboxPolling = ({ background, poll }: { background: boolean; poll: boolean }) => ({
   queryFn: async ({ client }: { client: QueryClient }) => {
@@ -231,6 +261,8 @@ export const inboxPolling = ({ background, poll }: { background: boolean; poll: 
   queryKey: INBOX_QUERY_KEY,
   refetchInterval: poll ? INBOX_REFRESH_MS : (false as const),
   refetchIntervalInBackground: background,
+  structuralSharing: (held: unknown, read: unknown) =>
+    keepItems(held as InboxRead | undefined, read as InboxRead),
 })
 
 export const itemTag = (item: Pick<InboxItem, "ref">): string => `#i${item.ref}`
