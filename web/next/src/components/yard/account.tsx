@@ -34,7 +34,7 @@ const useInviteRequests = (enabled = true) =>
     queryKey: INVITES_KEY,
   })
 
-// Account and tokens: each token is a device's way to post without a browser, named for that device (never "web"), its secret shown once: with its Relay switch on it reads and posts, and the owner's holds the Mac's relay; with it off it reads alone. A member asks the owner to let someone in here, and the owner sees those requests and the bots `playground yard bot add` made.
+// Account and tokens: each token is a device's way to post without a browser, named for that device (never "web"), its secret shown once: with its Relay switch on it reads and posts, and the owner's holds the Mac's relay; with it off it reads alone. A member asks the owner to let someone in here, and the owner sees those requests and the bots they made.
 export function Account({ role }: { role: string | null | undefined }) {
   const client = useQueryClient()
   const owner = roleAtLeast(role, "owner")
@@ -208,7 +208,7 @@ function Bots() {
       {isLoadingError ? (
         <None>{`The bots could not be read: ${error.message}`}</None>
       ) : bots?.length === 0 ? (
-        <None>No bots yet. playground yard bot add makes one from your computer.</None>
+        <None>No bots yet.</None>
       ) : (
         <ul className="divide-y rounded-md border text-sm">
           {bots?.map((bot) => (

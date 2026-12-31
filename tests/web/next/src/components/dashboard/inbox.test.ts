@@ -916,7 +916,7 @@ describe("Schedule's row", () => {
     expect(click).toContain("onClick={onRead}")
     expect(source).toContain("onRead={() => read()}")
     expect(source).toMatch(
-      /const read = \(\) =>\s+unread && !paused && !config\.hosted \? void settle\(\(\) => markRead\(\[item\.id\]\)\) : undefined/,
+      /const read = \(\) =>\s+\(unread && !paused \? void settle\(\(\) => markRead\(\[item\.id\]\)\) : undefined\)/,
     )
     expect(source).not.toContain('answerItem(item.id, "read"')
     expect(source).not.toContain('answerItem(item, "read"')
@@ -1323,7 +1323,7 @@ describe("the Inbox as tabs: Inbox, In progress and Planned, then More for Later
     )
     expect(actions).toContain("const listActions = (pill || rows.length > 0) && (")
     expect(actions).toMatch(
-      /\{config\.hosted \? null : clearing === 0 \? \(\n\s+<span[^>]*>\n\s+<RiCheckDoubleLine className="size-3" aria-label="All read" \/>/,
+      /\{clearing === 0 \? \(\n\s+<span[^>]*>\n\s+<RiCheckDoubleLine className="size-3" aria-label="All read" \/>/,
     )
     expect(actions).toContain("<RiCheckLine />")
     const shelf = source.slice(
@@ -1817,8 +1817,8 @@ describe("an own decision's card (PG-1162)", () => {
   })
 })
 
-describe("a held Yard post's card", () => {
-  test("its Approve is a link that opens Yard's approve page in a new tab, never an answer", () => {
+describe("an update kept from before Yard left", () => {
+  test("still draws its words, and no Approve link to a page that is gone", () => {
     const html = render(false, {
       ...decision,
       kind: "update",
@@ -1828,10 +1828,10 @@ describe("a held Yard post's card", () => {
         text: "run it",
       },
       status: "done",
-    } as InboxItem)
-    expect(html).toMatch(
-      /<a [^>]*href="https:\/\/yard.example\/yard\/approve\/m1"[^>]*target="_blank"[^>]*>.*?Approve<\/a>/,
-    )
+    } as unknown as InboxItem)
+    expect(html).toContain("run it")
+    expect(html).not.toContain("yard.example")
+    expect(html).not.toContain("Approve")
   })
 })
 

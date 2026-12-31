@@ -6161,8 +6161,7 @@ var GUARD_SETTING_KEYS = [
   "wa.device",
   "wa.guestPolicy",
   "wa.owner",
-  "wa.replyPolicy",
-  "yard.logReaders"
+  "wa.replyPolicy"
 ];
 var GUARD_HOOKS = [
   "after-compact",
@@ -6206,7 +6205,7 @@ var GUARD_HOOKS = [
   "session-state",
   "writing-first"
 ];
-var READ_GRANTS = ["BOT_GETS", "RELAY_GETS", "yard bot add"];
+var READ_GRANTS = ["BOT_GETS", "RELAY_GETS"];
 var GUARD_WORDS = [
   ...GUARD_HOOKS.flatMap((name) => name.includes("-") ? [name] : [`${name}.ts`, `\`${name}\``]),
   ...GUARD_SETTING_KEYS,
@@ -11948,8 +11947,7 @@ var GUARD_KEYS = new Set([
   "wa.device",
   "wa.guestPolicy",
   "wa.owner",
-  "wa.replyPolicy",
-  "yard.logReaders"
+  "wa.replyPolicy"
 ]);
 var JOB_PREFIX = "jobs.";
 var NO_TUNING = () => false;

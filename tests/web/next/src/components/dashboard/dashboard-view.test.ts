@@ -158,7 +158,7 @@ describe("a chat's page", () => {
     expect(view).toContain("const noBox = noBoxWhy(selected, workers, ended)")
     expect(view).toContain("noBox={noBox !== null}")
     expect(view).toContain("const draft = useDraft(name)")
-    expect(view).toContain("line={`${why} ${keptLine(draft)}`.trim()}")
+    expect(view).toContain("{`${why} ${keptLine(draft)}`.trim()}")
     expect(view).toMatch(/\{draft\?\.text\.trim\(\) && \([\s\S]*?\{draft\.text\}/)
   })
 
@@ -198,9 +198,7 @@ describe("a chat's page", () => {
     )
     expect(drafts).toContain("() => readDrafts()[to] ?? null,")
     // Edit hands a failed message's words to a box, so a view with none leaves them in the message
-    expect(stream).toMatch(
-      /\{failed && !config\.hosted && !noBox \? \(\s*<FooterAction\s*Icon=\{RiEditLine\}/,
-    )
+    expect(stream).toMatch(/\{failed && !noBox \? \(\s*<FooterAction\s*Icon=\{RiEditLine\}/)
     expect(stream).toMatch(/message=\{message\}\s*noBox=\{noBox\}/)
   })
 })

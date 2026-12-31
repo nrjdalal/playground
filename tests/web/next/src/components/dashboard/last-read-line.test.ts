@@ -24,7 +24,6 @@ import { Harness } from "../../../../../../web/next/src/components/settings/harn
 import { Jobs } from "../../../../../../web/next/src/components/settings/jobs"
 import { MacChecks } from "../../../../../../web/next/src/components/settings/mac-checks"
 import { Privacy } from "../../../../../../web/next/src/components/settings/privacy"
-import { Remote } from "../../../../../../web/next/src/components/settings/remote"
 import { Templates } from "../../../../../../web/next/src/components/settings/templates"
 import { Account } from "../../../../../../web/next/src/components/yard/account"
 import { Approve } from "../../../../../../web/next/src/components/yard/approve"
@@ -152,7 +151,7 @@ const message = {
   text: "one odd message",
 }
 const messages: [Key, unknown] = [messagesKey("c1"), [message]]
-const channel = { props: { id: "c1", role: "owner", shell: "yard" }, view: ChannelView }
+const channel = { props: { id: "c1", role: "owner" }, view: ChannelView }
 const request = {
   createdAt: "2026-10-06T12:00:00.000Z",
   expiresAt: null,
@@ -290,12 +289,6 @@ const PAGES: Page[] = [
       [privacyQueryKey(PRIVACY_KEYS.names), []],
     ],
     view: Privacy,
-  },
-  {
-    holds: "No browser key paired",
-    name: "Settings > Remote",
-    reads: [[["remote"], { audit: [], key: null, pending: null }]],
-    view: Remote,
   },
   {
     holds: "Night shift",

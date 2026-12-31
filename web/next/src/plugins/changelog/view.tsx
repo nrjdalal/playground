@@ -39,7 +39,6 @@ import { useIsMobile } from "@/hooks/use-mobile"
 import { apiClient, readError, unwrap } from "@/lib/api/client"
 import { appById } from "@/lib/apps"
 import { useInAside, useUrlKey } from "@/lib/aside-url"
-import { config } from "@/lib/config"
 import { SETUP } from "@/lib/setup"
 import {
   CHANGELOG_VISIBILITY,
@@ -189,8 +188,7 @@ function Changelog({ entries, seenAt }: { entries: ChangelogEntry[]; seenAt: str
   const { mutate: markSeen } = useMarkSeen()
   const newest = newestArrival(entries)
   React.useEffect(() => {
-    // the hosted build's relay carries no seen mark, so it leaves it to this Mac
-    const mark = config.hosted ? null : seenMark(newest, seenAt)
+    const mark = seenMark(newest, seenAt)
     if (mark) markSeen(mark)
   }, [markSeen, newest, seenAt])
   // A version the search or a filter leaves empty goes whole, header and all; when none is left, one empty state says so.

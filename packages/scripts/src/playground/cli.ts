@@ -711,43 +711,31 @@ const code =
                                               ? await record(rest)
                                               : command === "rm"
                                                 ? await rm(rest)
-                                                : command === "yard"
-                                                  ? await (
-                                                      await import("./yard")
-                                                    ).runYard(
-                                                      rest,
-                                                      await (
-                                                        await import("./yard")
-                                                      ).yardIo(
-                                                        REPO,
-                                                        accountsIo(dataDir()).readSecret,
-                                                      ),
-                                                    )
-                                                  : command === "herdr" && rest[0] === "stop"
-                                                    ? (await opsHerdr(["stop-all"]).exited) === 0
-                                                      ? 0
-                                                      : 1
-                                                    : command === "herdr" && rest[0] === "pin"
-                                                      ? await (
-                                                          await import("./herdr-pin")
-                                                        ).runHerdrPin(rest.slice(1))
-                                                      : VERBS.includes(command)
-                                                        ? await verb(command, rest)
-                                                        : command === "ci-wait"
-                                                          ? await ciWaitFor(rest)
-                                                          : command === "hosts"
-                                                            ? await hostsFor(rest)
-                                                            : command === "model"
-                                                              ? await (
-                                                                  await import("../local-model/live")
-                                                                ).runModel(rest)
-                                                              : command === "owner-run"
-                                                                ? await ownerRun(rest)
-                                                                : command === "bot"
-                                                                  ? await bot(rest)
-                                                                  : command === "plan"
-                                                                    ? await planLanes(rest)
-                                                                    : fail(
-                                                                        `no command ${command}; playground --help lists them`,
-                                                                      )
+                                                : command === "herdr" && rest[0] === "stop"
+                                                  ? (await opsHerdr(["stop-all"]).exited) === 0
+                                                    ? 0
+                                                    : 1
+                                                  : command === "herdr" && rest[0] === "pin"
+                                                    ? await (
+                                                        await import("./herdr-pin")
+                                                      ).runHerdrPin(rest.slice(1))
+                                                    : VERBS.includes(command)
+                                                      ? await verb(command, rest)
+                                                      : command === "ci-wait"
+                                                        ? await ciWaitFor(rest)
+                                                        : command === "hosts"
+                                                          ? await hostsFor(rest)
+                                                          : command === "model"
+                                                            ? await (
+                                                                await import("../local-model/live")
+                                                              ).runModel(rest)
+                                                            : command === "owner-run"
+                                                              ? await ownerRun(rest)
+                                                              : command === "bot"
+                                                                ? await bot(rest)
+                                                                : command === "plan"
+                                                                  ? await planLanes(rest)
+                                                                  : fail(
+                                                                      `no command ${command}; playground --help lists them`,
+                                                                    )
 process.exit(code)

@@ -87,7 +87,7 @@ export async function watch(io: Io) {
   await writeAtomic(path, JSON.stringify(state))
 }
 
-// The owner's DM words reach the dispatcher whole and stay out of alerts.log, which names the line's length alone, as ops-wa's and Yard's lines do.
+// The owner's DM words reach the dispatcher whole and stay out of alerts.log, which names the line's length alone, as ops-wa's lines do.
 export const relay = sendAs("dm-watch", true, true)
 
 // one pass, no retry: its errors as one plain line, which the beat's failure alert reads

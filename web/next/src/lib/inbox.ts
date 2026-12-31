@@ -700,14 +700,11 @@ export function cardKey(
   return card.draftReady ? "send" : "hold"
 }
 
-// Pure: what Enter alone does in a card's comment box: where the card takes a Reply (never on the hosted build) it sends the words as Reply does, on an open decision or draft too, whose Send still carries them as the answer's note, and holds the key with nothing to send or on a repeat; null leaves it to the box, so Shift+Enter adds a line.
-export function noteKey(
-  key: CardKey,
-  card: { replies: boolean; text: string },
-): "hold" | "send" | null {
+// Pure: what Enter alone does in a card's comment box: it sends the words as Reply does, on an open decision or draft too, whose Send still carries them as the answer's note, and holds the key with nothing to send or on a repeat; null leaves it to the box, so Shift+Enter adds a line.
+export function noteKey(key: CardKey, text: string): "hold" | "send" | null {
   if (key.key !== "Enter" || key.shiftKey || key.altKey || key.metaKey || key.ctrlKey) return null
-  if (key.isComposing || key.keyCode === 229 || !card.replies) return null
-  return key.repeat || card.text.trim() === "" ? "hold" : "send"
+  if (key.isComposing || key.keyCode === 229) return null
+  return key.repeat || text.trim() === "" ? "hold" : "send"
 }
 
 // Pure: why a decision's Send is off, its hover and screen-reader words, until a row is picked.
