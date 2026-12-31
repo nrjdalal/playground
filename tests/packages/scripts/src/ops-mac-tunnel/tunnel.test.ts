@@ -347,6 +347,14 @@ describe("ops-mac-tunnel: what ops-sweep alerts on", () => {
     await job.end()
   })
 
+  test("a clock set back while the tunnel starts does not keep it quiet", async () => {
+    const job = timed()
+    await until(() => job.ssh.starts.length === 1)
+    job.clock.ms -= 3_600_000
+    expect(await job.alerts()).toEqual(FAILING)
+    await job.end()
+  })
+
   test("a tunnel that starts again and again alerts past the minute, a link of a few seconds between or not", async () => {
     const job = timed()
     for (let start = 0; start < 3; start++) {
