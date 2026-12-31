@@ -54,6 +54,7 @@ import { ALERT_JOB, waiterLive } from "../stuck-alert"
 import { swapBundles, unswapBundles } from "../swap-bundles"
 import { writeAtomic } from "../write-atomic"
 import { bootCheckPass } from "./boot-check"
+import { botRooms } from "./bot-rooms"
 import { copyKeeper } from "./copy-keeper"
 import { dashboardWatch } from "./dashboard-watch"
 import { extLock } from "./ext-lock"
@@ -1555,6 +1556,12 @@ export const BEATS: Beat[] = [
   { cron: "*/5 * * * *", name: "priority-lapse", run: priorityLapse, to: "ops" },
   { cron: "* * * * *", name: "flow", run: flowBeat, to: "the builder and ops" },
   { cron: "*/5 * * * *", name: "run-slot-hold", run: runSlotHold, to: "ops" },
+  {
+    cron: "* * * * *",
+    name: "bot-rooms",
+    run: botRooms(),
+    to: "the dispatcher, a line a new comment in a bot's room; ops, once a room that fails",
+  },
   { cron: "* * * * *", name: "gh-auth", run: ghAuth(), to: "ops and the Inbox, once a failure" },
   { cron: "53 * * * *", name: "gh-spend", run: ghSpend(), to: "ops/log/gh-spend.jsonl" },
   {
