@@ -1923,6 +1923,8 @@ describe("holders", () => {
     }
     const free = await run(config, ["holders", "9", clone])
     expect([free.code, free.out]).toEqual([1, ""])
+    // the words the review skill tells a reviewer to look for
+    expect(free.err).toContain("no live row holds")
     expect(bytes(config)).toBe(before)
   })
 

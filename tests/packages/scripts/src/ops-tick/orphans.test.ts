@@ -70,6 +70,7 @@ describe("cwdsOf", () => {
       [String.raw`/a\\b`, "/a\\b"],
       [String.raw`/\\x41`, String.raw`/\x41`],
       [String.raw`/a\tb\nc`, "/a\tb\nc"],
+      [String.raw`/a\bb\fc\rd`, "/a\bb\fc\rd"],
     ])
       expect(cwdsOf(`p7\nfcwd\nn${printed}\n`).get(7)).toBe(name)
   })
