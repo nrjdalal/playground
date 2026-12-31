@@ -403,7 +403,7 @@ test("a nightly beat due while the 5-minute one syncs waits for its end", async 
 })
 
 test("a changed secret store gives a new locked copy that the same 5-minute beat sends, and one that cannot be made is one line to ops with no name in it", async () => {
-  const { ctx, data, nightly, soon } = setUp({})
+  const { data, nightly, soon } = setUp({})
   const account = userInfo().username
   const put = (service: string, value: string | Uint8Array) =>
     typeof value === "string"
@@ -433,5 +433,32 @@ test("a changed secret store gives a new locked copy that the same 5-minute beat
   expect(sent).toEqual([expect.stringContaining("locked copy")])
   expect(sent[0]).not.toContain("made-up-raw")
   expect((await soon()).sent).toEqual([])
-  expect(ctx.ops).toStartWith(data)
+})
+
+test("a copy that waits is not sent while a settings file does not read, the other scopes sync, and it goes once the file reads", async () => {
+  const { data, nightly, pushed } = setUp({})
+  const account = userInfo().username
+  saveItem(itemFile(storeDir(data), { account, service: "playground-made-up" }), "made-up-value")
+  const recipient = await identityToRecipient(await generateIdentity())
+  saveCopy(data, await lockStore(data, recipient), {
+    provedAt: "2026-12-31T00:00:00.000Z",
+    recipient,
+    repo: copyRepo(data),
+  })
+  const file = join(scopeDir(data, "acme"), "settings.json")
+  writeFileSync(file, "{ not json")
+  const { sent, threw } = await nightly()
+  expect(sent).toContainEqual(
+    expect.stringContaining(
+      `${ME}: refused, nothing pushed: the locked copy waits: acme's settings.json does not read`,
+    ),
+  )
+  expect({ acme: pushed("acme"), copy: copySent(data), threw }).toEqual({
+    acme: true,
+    copy: false,
+    threw: true,
+  })
+  rmSync(file)
+  expect((await nightly()).threw).toBe(false)
+  expect(copySent(data)).toBe(true)
 })

@@ -11,15 +11,28 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { copyView } from "../../../../../api/hono/src/lib/store/locked-copy"
 import { syncExtensions } from "../../../../../packages/scripts/src/ops-ext-sync/sync"
 import type { Run } from "../../../../../packages/scripts/src/ops-tick/tick"
+import {
+  generateIdentity,
+  identityToRecipient,
+} from "../../../../../packages/settings/node_modules/age-encryption"
 import {
   extGit,
   rootLocked,
   setRootLock,
   writeFiles,
 } from "../../../../../packages/settings/src/folder"
+import {
+  copyRepo,
+  lockStore,
+  readCopy,
+  refreshCopy,
+  saveCopy,
+} from "../../../../../packages/settings/src/locked-copy"
 import { extensionsDir, scopeDir } from "../../../../../packages/settings/src/rendered"
+import { itemFile, saveItem, storeDir } from "../../../../../packages/settings/src/secret-store"
 import { setSetting } from "../../../../../packages/settings/src/settings-folder"
 
 process.env.PLAYGROUND_LOGIN = "made-up-me"
@@ -701,4 +714,65 @@ test("with no repository the scope stays local, and with no scope there is nothi
   expect(await syncExtensions({ data: join(scratch, "empty"), run: none })).toEqual([
     "no scope to sync yet",
   ])
+})
+
+describe("a locked copy from each of two computers", () => {
+  const user = "someone"
+  const recipient = generateIdentity().then(identityToRecipient)
+  const put = (data: string, service: string) =>
+    saveItem(itemFile(storeDir(data), { account: user, service }), `made-up value of ${service}`)
+  const prove = async (data: string) =>
+    saveCopy(data, await lockStore(data, await recipient, { user }), {
+      provedAt: "2026-12-31T00:00:00.000Z",
+      recipient: await recipient,
+      repo: copyRepo(data),
+    })
+  // two computers whose login's scope syncs with one repository, each with a store of its own
+  const two = async () => {
+    const { bares, data: one, run } = fixture()
+    const bare = bares[`${ME}/playground-${ME}`]!
+    const sync = (data: string) => syncExtensions({ data, only: ME, run })
+    await sync(one)
+    const other = join(scratch, `data-${n++}`)
+    mkdirSync(extensionsDir(other), { recursive: true })
+    Bun.spawnSync(["git", "clone", "-q", bare, scopeDir(other, ME)])
+    put(one, "playground-one")
+    put(other, "playground-other")
+    const onGitHub = (path: string) => extGit(bare, ["show", `main:${path}`]).out
+    return { one, onGitHub, other, sync }
+  }
+  const alone = async (data: string) => {
+    const { copy, stays, travels } = await copyView(data, { store: storeDir(data), user })
+    return { mine: copy?.mine, names: [...travels, ...stays] }
+  }
+
+  test("a proof on each: the first one sent stays, the other's settings still go, and it names what it holds in no copy", async () => {
+    const { one, onGitHub, other, sync } = await two()
+    await prove(one)
+    await prove(other)
+    setSetting(other, { key: "ext.order", scope: ME, value: ["acme"] }, who("a setting after it"))
+    await sync(one)
+    await sync(other)
+    expect(onGitHub("docs/locked-copy.md")).toBe(readCopy(one)!.trim())
+    expect(readCopy(other)).toBe(readCopy(one))
+    expect(onGitHub("settings.json")).toContain("ext.order")
+    expect(await alone(one)).toEqual({ mine: true, names: ["playground-one (someone)"] })
+    expect(await alone(other)).toEqual({ mine: false, names: ["playground-other (someone)"] })
+  })
+
+  test("a renewal on one after a proof on the other", async () => {
+    const { one, onGitHub, other, sync } = await two()
+    await prove(one)
+    await sync(one)
+    await sync(other)
+    await prove(other)
+    put(one, "playground-one-more")
+    expect(await refreshCopy(one, async () => true, { user })).toBe(true)
+    await sync(other)
+    await sync(one)
+    expect(readCopy(one)).toBe(readCopy(other))
+    expect(onGitHub("docs/locked-copy.md")).toBe(readCopy(other)!.trim())
+    expect((await alone(one)).mine).toBe(false)
+    expect(await refreshCopy(one, async () => true, { user })).toBe(false)
+  })
 })

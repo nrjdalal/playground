@@ -68,7 +68,7 @@ describe("the locked copy's routes", () => {
     ).toEqual([])
   })
 
-  test("turn away no session, a lower rung, another origin and another machine", async () => {
+  test("turn away no session, a lower rung and another origin", async () => {
     expect((await app.request(URL)).status).toBe(401)
     expect((await post("/lock", "{}")).status).toBe(401)
     expect((await post("/lock", "{}", { origin: "http://evil.localhost" })).status).toBe(403)

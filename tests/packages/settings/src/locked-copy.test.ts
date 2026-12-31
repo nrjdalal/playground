@@ -1,5 +1,13 @@
 import { afterAll, describe, expect, test } from "bun:test"
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs"
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -35,7 +43,7 @@ import {
   storeChangedAt,
   storeDir,
 } from "../../../../packages/settings/src/secret-store"
-import { setSetting } from "../../../../packages/settings/src/settings-folder"
+import { deriveRoot, setSetting } from "../../../../packages/settings/src/settings-folder"
 
 // Every value and name below is made up, in a store and a scope of the test's own.
 const ME = "made-up-me"
@@ -52,6 +60,10 @@ afterAll(() => {
 const identity = await generateIdentity()
 const recipient = await identityToRecipient(identity)
 const who = { actor: "cli", author: "owner", inboxRef: null, reason: "a made-up setting" }
+const set = (data: string, key: string, scope: string, value: unknown) => {
+  const done = setSetting(data, { key, scope, value }, who)
+  if (!done.ok) throw new Error(`${key} at ${scope}: ${done.message}`)
+}
 const NOTE = 'code one\n  "code" \\ two\n\nü ✓\nno last line break'
 
 let n = 0
@@ -59,7 +71,7 @@ const box = (
   items: Record<string, string> = { "playground-made-up": "made-up-value-0123456789" },
 ) => {
   const data = join(root, `data-${n++}`)
-  setSetting(data, { key: "factory.repo", scope: ME, value: `${ME}/app` }, who)
+  set(data, "ext.order", ME, [])
   const put = (service: string, value: string, account = user) =>
     saveItem(itemFile(storeDir(data), { account, service }), value)
   for (const [service, value] of Object.entries(items)) put(service, value)
@@ -75,8 +87,8 @@ const kept = (data: string) => ({
   recipient,
   repo: copyRepo(data),
 })
-const save = async (data: string) =>
-  saveCopy(data, await lockStore(data, recipient, { user }), kept(data))
+const save = async (data: string, to = recipient) =>
+  saveCopy(data, await lockStore(data, to, { user }), { ...kept(data), recipient: to })!
 const commits = (data: string) => extGit(scopeDir(data, ME), ["rev-list", "--count", "HEAD"]).out
 
 describe("what travels, by name alone", () => {
@@ -103,7 +115,7 @@ describe("what travels, by name alone", () => {
     put("playground-acme-token", "made-up-org-value")
     put("playground-token-made-up-me", "made-up-own-value")
     const links = { team: ["acme", ME] }
-    setSetting(data, { key: "ext.links", scope: ME, value: links }, who)
+    set(data, "ext.links", ME, links)
     const { left, taken } = sortStore(data, { user })
     expect(left.map((item) => item.service)).toEqual(["playground-acme-token"])
     expect(taken.map((item) => item.service)).toEqual([
@@ -113,12 +125,76 @@ describe("what travels, by name alone", () => {
   })
 })
 
+describe("no copy is made while a settings file does not read", () => {
+  const linked = () => {
+    const made = box()
+    made.put("playground-acme-token", "made-up-org-value")
+    set(made.data, "ext.links", ME, { team: ["acme"] })
+    set(made.data, "ext.order", "team", [])
+    return made
+  }
+  const fileOf = (data: string, scope: string) => join(scopeDir(data, scope), "settings.json")
+
+  test.each([
+    ["the login's, torn", ME, '{ "ext.links": '],
+    ["the login's, a list", ME, "[]"],
+    ["the login's, null", ME, "null"],
+    ["another extension's, torn", "team", "{"],
+  ])("%s", async (_, scope, text) => {
+    const { data } = linked()
+    const saved = await save(data)
+    writeFileSync(fileOf(data, scope), text)
+    const said = `${scope}'s settings.json does not read`
+    expect(() => sortStore(data, { user })).toThrow(said)
+    await expect(lockStore(data, recipient, { user })).rejects.toThrow(said)
+    saveItem(itemFile(storeDir(data), { account: user, service: "playground-new" }), "made-up-new")
+    await expect(refreshCopy(data, async () => true, { user })).rejects.toThrow(said)
+    expect(copyState(data)).toEqual(saved)
+    expect(ownsCopy(data, saved)).toBe(true)
+  })
+
+  test("the login's settings.json gone while its last commit holds it", () => {
+    const { data } = linked()
+    rmSync(fileOf(data, ME))
+    expect(() => sortStore(data, { user })).toThrow(`${ME}'s settings.json does not read`)
+  })
+
+  test("links that do not read as links", () => {
+    for (const links of [null, "acme", { team: "acme" }]) {
+      const { data } = linked()
+      writeFileSync(fileOf(data, ME), JSON.stringify({ "ext.links": links }))
+      expect(() => sortStore(data, { user })).toThrow(`${ME}'s settings.json`)
+    }
+  })
+
+  test("the login's folder gone, or in the middle of a sync", () => {
+    const { data } = linked()
+    mkdirSync(join(scopeDir(data, ME), ".git", "rebase-merge"))
+    expect(() => sortStore(data, { user })).toThrow("being synced")
+    rmSync(scopeDir(data, ME), { force: true, recursive: true })
+    expect(() => sortStore(data, { user })).toThrow("settings are not here")
+  })
+
+  test("and one is made again, by the same names, once it reads", () => {
+    const { data } = linked()
+    const good = readFileSync(fileOf(data, ME), "utf8")
+    writeFileSync(fileOf(data, ME), "{")
+    deriveRoot(data, ME)
+    writeFileSync(fileOf(data, ME), good)
+    const policy = readFileSync(join(data, "extensions", "policy.json"), "utf8")
+    expect(policy).not.toContain("acme")
+    expect(sortStore(data, { user }).left.map((item) => item.service)).toEqual([
+      "playground-acme-token",
+    ])
+  })
+})
+
 describe("the locked file", () => {
   test("opens with the recovery key alone, each value byte for byte, several lines included", async () => {
     const { data } = box({ "playground-made-up": "made-up-value", "playground-note-a": NOTE })
-    const { count, text } = await lockStore(data, recipient, { user })
+    const { names, text } = await lockStore(data, recipient, { user })
     const plain = await openCopy(text, await fileKeyOf(text))
-    expect(count).toBe(2)
+    expect(names).toEqual(["playground-made-up (someone)", "playground-note-a (someone)"])
     expect(plain.items).toEqual([
       { account: user, service: "playground-made-up", value: "made-up-value" },
       { account: user, service: "playground-note-a", value: NOTE },
@@ -254,6 +330,32 @@ describe("a new copy when the store changed", () => {
     expect(copyState(data)).toMatchObject({ provedAt: first.provedAt, recipient })
   })
 
+  test("settings that change what travels give a new copy, with the store as it was", async () => {
+    const { data, put } = box()
+    put("playground-acme-token", "made-up-org-value")
+    put("playground-seat", "made-up-seat-value", "seat@example.test")
+    await save(data)
+    set(data, "ext.links", ME, { team: ["acme"] })
+    set(data, "usage.accounts", ME, [{ email: "seat@example.test" }])
+    expect(await refreshCopy(data, isPrivate, { user })).toBe(true)
+    const text = readCopy(data)!
+    const { items } = await openCopy(text, await fileKeyOf(text))
+    expect(items.map((item) => item.service)).toEqual(["playground-made-up", "playground-seat"])
+    expect(await refreshCopy(data, isPrivate, { user })).toBe(false)
+  })
+
+  test("a key proved while a renewal runs stays the one in use", async () => {
+    const { data } = box()
+    await save(data)
+    set(data, "ext.repos", ME, { [ME]: `${ME}/elsewhere` })
+    const fresh = await generateIdentity()
+    const to = await identityToRecipient(fresh)
+    const provedMeanwhile = async () => Boolean(await save(data, to))
+    expect(await refreshCopy(data, provedMeanwhile, { user })).toBe(false)
+    expect(copyState(data)?.recipient).toBe(to)
+    expect(await fileKeyOf(readCopy(data)!, fresh)).toHaveLength(16)
+  })
+
   test("a copy another machine saved since is left alone", async () => {
     const { data, put } = box()
     const state = await save(data)
@@ -273,7 +375,7 @@ describe("a new copy when the store changed", () => {
     await save(data)
     const before = readCopy(data)
     const repos = { [ME]: `${ME}/elsewhere` }
-    setSetting(data, { key: "ext.repos", scope: ME, value: repos }, who)
+    set(data, "ext.repos", ME, repos)
     const asked: string[] = []
     const isPublic = async (repo: string) => {
       asked.push(repo)

@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -10,6 +10,7 @@ import {
   identityToRecipient,
 } from "../../../../../../packages/settings/node_modules/age-encryption"
 import { copyState, readCopy } from "../../../../../../packages/settings/src/locked-copy"
+import { scopeDir } from "../../../../../../packages/settings/src/rendered"
 import { itemFile, saveItem, storeDir } from "../../../../../../packages/settings/src/secret-store"
 import { setSetting } from "../../../../../../packages/settings/src/settings-folder"
 
@@ -33,7 +34,9 @@ const VALUE = "made-up-value-0123456789"
 let n = 0
 const box = (answer: object = { exists: true, ok: true, repo: `${ME}/playground-${ME}` }) => {
   const data = join(root, `data-${n++}`)
-  setSetting(data, { key: "factory.repo", scope: ME, value: `${ME}/app` }, who)
+  const set = (key: string, value: unknown) =>
+    expect(setSetting(data, { key, scope: ME, value }, who).ok).toBe(true)
+  set("factory.repo", `${ME}/app`)
   const put = (service: string, value: string) =>
     saveItem(itemFile(storeDir(data), { account: user, service }), value)
   put("playground-made-up", VALUE)
@@ -50,6 +53,8 @@ const box = (answer: object = { exists: true, ok: true, repo: `${ME}/playground-
     later: (ms: number) => (time += ms),
     proof,
     put,
+    set,
+    tear: () => writeFileSync(join(scopeDir(data, ME), "settings.json"), "{ not json"),
     view: () => copyView(data, source),
   }
 }
@@ -157,12 +162,42 @@ describe("what the section reads", () => {
     expect((await b.view()).off).toContain("playground-raw (someone) is not text")
   })
 
-  test("settings that cannot be read stop the copy, with nothing sorted on a guess", async () => {
+  test("no copy is made while a settings file does not read, and the one there still shows", async () => {
     const b = box()
-    await Bun.write(join(b.data, "extensions", "policy.json"), "{ not json")
-    const view = await b.view()
-    expect(view).toMatchObject({ stays: [], travels: [] })
-    expect(view.off).toBeTruthy()
-    expect(await b.proof.lock(recipient)).toMatchObject({ ok: false })
+    await b.proof.prove(await open(await locked(b)))
+    const header = await locked(b)
+    const before = readCopy(b.data)
+    b.tear()
+    const message = `${ME}'s settings.json does not read`
+    expect(await b.view()).toMatchObject({
+      copy: { mine: true },
+      off: message,
+      stays: [],
+      travels: [],
+    })
+    const refused = { message, ok: false, status: 409 }
+    expect(await b.proof.prove(await open(header))).toEqual(refused as never)
+    expect(await b.proof.lock(recipient)).toEqual(refused as never)
+    expect(readCopy(b.data)).toBe(before)
+  })
+
+  test("settings that change what travels leave the copy older than them", async () => {
+    const b = box()
+    b.put("playground-acme-token", "made-up-org-value")
+    await b.proof.prove(await open(await locked(b)))
+    b.set("ext.links", { team: ["acme"] })
+    expect(await b.view()).toMatchObject({
+      copy: { stale: true },
+      stays: ["made-up-other (someone)", "playground-acme-token (someone)"],
+    })
+  })
+
+  test("settings that moved to another repo say so, and a key can still be checked", async () => {
+    const b = box()
+    await b.proof.prove(await open(await locked(b)))
+    expect((await b.view()).copy?.movedTo).toBeNull()
+    b.set("ext.repos", { [ME]: `${ME}/elsewhere` })
+    expect(await b.view()).toMatchObject({ copy: { movedTo: `${ME}/elsewhere` }, off: null })
+    expect(await b.proof.lock(recipient)).toMatchObject({ ok: true })
   })
 })

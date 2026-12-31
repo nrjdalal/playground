@@ -26,6 +26,7 @@ const { QueryClient, QueryClientProvider } = (await import(
 const copy = {
   at: "2026-12-31T10:00:00Z",
   mine: true,
+  movedTo: null,
   provedAt: "2026-12-31T09:00:00Z",
   recipient: "age1pq1madeup",
   sent: true,
@@ -71,15 +72,23 @@ describe("Settings > Locked copy", () => {
     const html = render({ copy })
     expect(html).toContain(">Check my paper<")
     expect(html).toContain(">Make a new recovery key<")
-    expect(render({ copy: { ...copy, mine: false } })).not.toContain("Check my paper")
   })
 
-  test("the typed key is masked and saved by no browser, in no form", () => {
+  test("a copy another computer keeps names what this one holds as not copied", () => {
+    const html = render({ copy: { ...copy, mine: false } })
+    expect(html).toMatch(/Not copied from this computer.*playground-made-up \(taylor\)/)
+    expect(html).not.toContain("In the copy")
+    expect(html).not.toContain("Check my paper")
+  })
+
+  test("the typed key is masked with no password field or form a browser would offer to save", () => {
     const html = renderToStaticMarkup(
       createElement(TypedKey, { onCancel: () => {}, onSaved: () => {}, recipient: "made-up" }),
     )
-    expect(html).toContain('type="password"')
-    expect(html).toContain('autoComplete="new-password"')
+    expect(html).toContain("[-webkit-text-security:disc]")
+    expect(html).toContain('type="text"')
+    expect(html).toContain('autoComplete="off"')
+    expect(html).toContain('spellCheck="false"')
     expect(html).not.toContain("<form")
     expect(html).toContain("Type it from the paper")
   })
@@ -103,7 +112,12 @@ describe("how the last copy stands", () => {
   test.each([
     ["sent", {}, "Last copy 2 hr. ago, in your repo. Recovery key checked 3 hr. ago."],
     ["not sent", { sent: false }, "saved here, not sent yet."],
-    ["older than the store", { stale: true }, "Your secrets changed after it."],
+    ["older than the store", { stale: true }, "Your secrets or settings changed after it."],
+    [
+      "for another repo",
+      { movedTo: "made-up/elsewhere" },
+      "Your settings now go to made-up/elsewhere",
+    ],
     ["kept elsewhere", { mine: false }, "Another computer keeps the copy now."],
   ])("%s", (_, change, words) => {
     expect(standing({ ...copy, ...change }, now)).toContain(words)
