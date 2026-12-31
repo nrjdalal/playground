@@ -184,6 +184,22 @@ describe("playground focus", () => {
     expect(await standing(m.data, m.deps.now())).toBeUndefined()
   })
 
+  test("off after an on, which writes both records, names its session once and sums from focus.json's start", async () => {
+    const now = new Date()
+    const m = machine(now)
+    // on's own set writes the machine's clock as its start, 10 minutes past the start focus.json holds
+    expect(await on({ ...m.deps, now: () => new Date(now.getTime() - 10 * MIN) })).toBe(0)
+    const asked = new Date(now.getTime() - 5 * MIN).toISOString()
+    writeFileSync(
+      join(m.data, "ops", "run-slot.runs.log"),
+      `${asked} ask worker-a 11 bun install\n`,
+    )
+    expect(await runFocus(["off"], { ...m.deps, started: () => 0 })).toBe(0)
+    expect(printed.filter((line) => line.startsWith("focus ended"))).toEqual([
+      "focus ended for worker-f: 1 runs queued while it stood, 5m0s in all (measured from run-slot.runs.log)",
+    ])
+  })
+
   test("off names no session once the focus run-slot.sh set has lapsed", async () => {
     const m = machine()
     writeFileSync(
