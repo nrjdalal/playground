@@ -47,7 +47,8 @@ describe("--account logs the session in as another Claude account", () => {
       args[0] === "resume" ? { name: args[1] as string, backend: "claude" } : undefined,
     )
     expect(r.code).toBe(0)
-    expect(command(r)).toStartWith(`(${lookup}env PLAYGROUND_ROLE=`)
+    const aside = args[1] === OLD.dispatcher ? "CLAUDE_CODE_AUTO_BACKGROUND_TIMEOUT_MS=15000 " : ""
+    expect(command(r)).toStartWith(`(${lookup}env ${aside}PLAYGROUND_ROLE=`)
     expect(command(r)).not.toContain("--account")
     expect(leaks(r)).toBe(false)
     expect(r.security).toEqual([`find-generic-password -s playground-claude-oauth -a ${email}`])
