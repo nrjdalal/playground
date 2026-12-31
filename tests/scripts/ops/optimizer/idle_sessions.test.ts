@@ -136,8 +136,9 @@ describe("liveSessions", () => {
   const names = async (dir: string, strict?: boolean) =>
     Object.keys(await liveSessions(dir, strict))
 
-  test("strict reads the running sessions, past the damaged entry of one that has gone", async () => {
+  test("strict reads the running sessions, past the damaged entry of one that has gone and a running one's with no name", async () => {
     const dir = folder({
+      [`${process.pid}.json`]: JSON.stringify({ pid: process.pid }),
       "1.json": entry("a", process.pid),
       "2.json": entry("b", GONE),
       [`${GONE}.json`]: "{",

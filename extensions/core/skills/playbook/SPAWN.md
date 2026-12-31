@@ -413,4 +413,4 @@ Both take a probe's own start, `spawn.sh probe <name> <reports-to> <brief>`, any
 6. Remove its scratch from here, and its checkers', one folder a call: `playground rm <path> --peer <machine>`, `<path>` the peer's whole `~/.playground/scratch/<name>/` or `scratchpad/<name>/`, takes the same route into the peer's trash.
    It goes only on a row that reads `ended`: the worker's here, whose `machine` is that peer, or a checker's in the peer's own roster; a live row in either roster, or no row, keeps it.
    A refusal that says `is held by pid` names a process on the peer that still uses the folder: run the call again once that process has ended.
-   Done when each call prints `Moved to the trash as`, or `is not a real folder` for one the session never made.
+   Done when each folder's last call prints `Moved to the trash as`, or `is not a real folder` for one the session never made.

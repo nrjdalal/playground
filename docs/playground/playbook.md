@@ -111,6 +111,7 @@ To keep a clean one past its session, name its path in a live roster row's task 
 It also moves to the trash each folder and each loose `<id>-*` file in the data folder's `scratch/`, and each folder in its `scratchpad/` but `archive/`, whose session is gone, with no live session, no roster row naming it that has not ended and no ended row closed under 7 days ago, whatever its end reason, since a resume can still bring it back.
 A `scratch/` entry moves whole past the 5,000-file tripwire and the 2 GB cap, a `scratchpad/` folder past the tripwire alone, each restorable with `playground rm --restore`.
 An entry that a process still uses stays, and when the process list cannot be read, they all stay and Ops gets one line with the count.
+When the list of live sessions cannot be read, they all stay for that night too, and Ops gets one line.
 While a closed session's scratchpad is kept, its clones lose their `node_modules` and `web/next/.next`, which an install or a build rebuilds, and keep their source; a clone that a process still uses keeps both, and so does every clone while the process list cannot be read.
 Each skill snapshot in the data folder's `orgs/` goes to the trash too, 7 days after a session last started on it or was sent to it after a compaction, restorable the same way: oldest first, at most 3 a minute, and what a 10-minute wait does not reach the next night.
 One a running session loads or the marketplace names stays, and all stay on a night it cannot read the running processes or the marketplace file.
@@ -145,7 +146,7 @@ In herdr, sessions that work together share a workspace, each in a pane of its o
 A session ends when the one it reports to closes its pane, never the others.
 A finished worker, reviewer or tester also ends by itself: right after its PR merges, and from a check every 5 minutes, while one with work left unsaved stays open and its lead gets a `Not ended` line saying why (the third time for one reason as a fault), unless that work sits in one of Playground's own worktrees whose PR has merged or closed, which the cleanup moves to the trash.
 Each end also moves the session's own leftovers to the trash: its scratch and scratchpad folders, its own settings files and its temp folders, so no session spends time cleaning up after itself.
-A scratch folder that a process still uses, such as a checker that reads its brief there, is tried again every 5 minutes, and its lead gets a line only once it has moved, or when it is still in use after a day.
+A scratch folder that a process still uses, such as a checker that reads its brief there, is tried again every 5 minutes, and its lead gets a line once it has moved, or when it is still in use after a day.
 A report a worker leaves in its own scratchpad goes with it, so its manager moves each finished report into its own scratchpad before the close.
 A worker whose last PR closed unmerged stays open too, and its lead gets a `Kept` line to reassign or end it.
 Sessions already running move at their next restart, so nothing is closed just to re-arrange it.

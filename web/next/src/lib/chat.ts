@@ -623,6 +623,13 @@ export function useDashboardChats(
     [chats],
   )
 
+  // the two an Inbox card calls never change, so no message on its way draws a card again
+  const reply = useCallback<Outbox["reply"]>(
+    (to, ref) => setDraft({ attachments: [], ref, text: "", to }),
+    [],
+  )
+  const send = useCallback<Outbox["send"]>((to, message) => chats.post(to, message), [chats])
+
   // the same object until its draft or messages move, so the dashboard's context holds across a render that changed neither
   const outbox = useMemo<Outbox>(
     () => ({
@@ -650,14 +657,14 @@ export function useDashboardChats(
         setDraft({ attachments: message.attachments, text: message.text, to: message.to })
       },
       messages,
-      reply: (to, ref) => setDraft({ attachments: [], ref, text: "", to }),
+      reply,
       retry: (id) => {
         const to = toOf(id)
         if (to) chats.retry(to, id)
       },
-      send: (to, message) => chats.post(to, message),
+      send,
     }),
-    [chats, draft, messages, toOf],
+    [chats, draft, messages, reply, send, toOf],
   )
   return { chats, outbox }
 }

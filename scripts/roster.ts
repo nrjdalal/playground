@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // The roster's one writer, ported from ~/.playground/roster.py: atomic writes, times from the UTC clock, titles cut to 40 characters.
 import { Database } from "bun:sqlite"
-import { open, readFile, rename, rm, stat } from "node:fs/promises"
+import { open, readFile, realpath, rename, rm, stat } from "node:fs/promises"
 import { join } from "node:path"
 
 import {
@@ -34,7 +34,7 @@ export const USAGE = `Usage:
   roster.ts who <kind>                              (prints the name holding a manager kind's seat; writes nothing)
   roster.ts who dispatcher [1|2]                    (prints the dispatcher in slot 1, Alpha, by default, or 2, Bravo; writes nothing)
   roster.ts who assistant                           (prints the live session the roster gives the assistant kind, else exits 1; writes nothing)
-  roster.ts holders <pr>                            (prints each live row naming the PR in pr or prs, else exits 1, and exits 2 on a roster that does not read; writes nothing; a URL names one repo's PR, a bare number or #<n> that PR number on every repo)
+  roster.ts holders <pr> [<clone folder>]           (prints each live row naming the PR in pr or prs, else the process that works in the folder, else exits 1, and exits 2 on a roster or a list of processes that does not read or a folder that is not there; writes nothing; a URL names one repo's PR, a bare number or #<n> that PR number on every repo)
 A checker's prs list holds every PR it serves, so auto-end keeps it while one is open and unscored: prs=<pr>,<pr> sets it, prs+=<pr> adds one, prs-=<pr> removes one, and a prs-= of the row's own pr clears pr too, so holders stops naming it and an assign has nothing to re-add; a PR not yet opened goes in as its issue's URL, and an extension item as <scope>/<kind>/<key>, which assign's item= sets as the row's item and adds to prs (pr= adds it to prs alone); a checker whose row holds a pr or item takes worker= and pr= (or item=) together on assign, pr= naming an open pull request, and a checker whose worker is unset or ended takes a new PR only through that assign with a live worker=.
 Times always come from the UTC clock; titles are capped at 40 chars.`
 
@@ -669,10 +669,13 @@ function checkRetask(
     )
 }
 
-// A reviewer moves a clone only on exit 1, so a roster that does not read exits 2, never 1.
-async function holders(pr: string | undefined, rest: string[]): Promise<void> {
+// A reviewer moves a clone only on exit 1, so what cannot be read exits 2, never 1. A row can have moved on to a newer PR while its session still works in the clone, so a folder is asked for its processes too.
+async function holders(pr: string | undefined, [folder, ...rest]: string[]): Promise<void> {
   if (!pr || rest.length || (!/^#?[1-9]\d*$/.test(pr) && !PR_URL_RE.test(pr)))
-    throw new Refusal("roster.ts: holders takes one PR, its number or its URL", 2)
+    throw new Refusal(
+      "roster.ts: holders takes one PR, its number or its URL, and at most one clone folder",
+      2,
+    )
   // a bare number counts that PR on every repo, since a checker's row can hold an extension repo's PR and a miss reads as free
   const n = /^#?([1-9]\d*)$/.exec(pr)?.[1]
   const holds = (u: string) => (n ? u.endsWith(`/pull/${n}`) : u === pr)
@@ -681,7 +684,7 @@ async function holders(pr: string | undefined, rest: string[]): Promise<void> {
     .then((r: Roster) => (Array.isArray(r?.agents) ? r.agents : null))
     .catch(() => null)
   if (!agents) throw new Refusal(`roster.ts: the roster ${path} cannot be read`, 2)
-  const { rowPullRequests } = await import("../packages/safe-delete/src/index")
+  const { procHolder, rowPullRequests } = await import("../packages/safe-delete/src/index")
   const names = agents
     .filter(
       (a) =>
@@ -689,9 +692,23 @@ async function holders(pr: string | undefined, rest: string[]): Promise<void> {
         rowPullRequests({ pr: a.pr, prs: a.prs }).some(holds),
     )
     .map((a) => a.name)
-  if (!names.length)
-    throw new Refusal(`roster.ts: no live row holds ${n ? `a PR #${n} on any repo` : pr}`, 1)
-  console.log(names.join("\n"))
+  if (names.length) return console.log(names.join("\n"))
+  // an empty word is an unset variable in the call, never no folder
+  if (folder !== undefined) {
+    const at = await realpath(folder).catch(() => null)
+    if (!at || !(await stat(at)).isDirectory())
+      throw new Refusal(`roster.ts: no such folder "${folder}"`, 2)
+    // loaded for a folder alone, since roster.ts runs all day
+    const { processes } = await import("../packages/scripts/src/playground/rm")
+    const procs = processes()
+    const used = procHolder(at, procs)
+    if (used && !procs) throw new Refusal(`roster.ts: ${used}`, 2)
+    if (used) return console.log(used)
+  }
+  throw new Refusal(
+    `roster.ts: no live row holds ${n ? `a PR #${n} on any repo` : pr}${folder ? `, and no process works in ${folder}` : ""}`,
+    1,
+  )
 }
 
 // The five versions beside the file, newest first: .1 takes the version about to be superseded, .5 drops when a rename lands on it. A rotation that fails never blocks the write, so each step is caught and skipped.
@@ -707,7 +724,10 @@ async function main(argv: string[]): Promise<void> {
   if (cmd === "holders")
     return holders(name, rest).catch((error: Error) => {
       if (error instanceof Refusal) throw error
-      throw new Refusal(`roster.ts: holders cannot read the roster ${path}: ${error.message}`, 2)
+      throw new Refusal(
+        `roster.ts: holders cannot read the roster ${path} or the processes: ${error.message}`,
+        2,
+      )
     })
   const known = ["assign", "backfill", "backlog", "backlog-done", "report", "set", "who"]
   if (!cmd || !known.includes(cmd) || (cmd !== "backfill" && !name)) throw new Refusal(USAGE, 2)
