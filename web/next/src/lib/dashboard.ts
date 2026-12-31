@@ -18,7 +18,6 @@ import {
   withoutIdKind,
 } from "@/lib/agent-label"
 import { apiClient, unwrap } from "@/lib/api/client"
-import { config } from "@/lib/config"
 import { createWatch, type ActivityFrame, type SessionActivity } from "@/lib/live-activity"
 
 const RECONNECT_MIN_MS = 2000
@@ -655,9 +654,6 @@ export const afterFrame = (
 // Pure: the socket's problem as a reconnect opens: a raised one stays until a board reads, and the outage clock starts again, so the time the socket was down never counts toward OUTAGE_MS.
 export const afterReconnect = (state: Misses): Misses => ({ problem: state.problem, since: null })
 
-// How often the hosted build reads the board through the relay.
-export const BOARD_POLL_MS = 5000
-
 // The dashboard's one WebSocket: every worker change, every new transcript entry handed to whoever subscribed, and the activity of the one chat it watches (watch names it, null for none).
 export function useDashboardSocket(enabled: boolean) {
   const [workers, setWorkers] = useState<Worker[] | null>(null)
@@ -683,7 +679,7 @@ export function useDashboardSocket(enabled: boolean) {
     let fresh = false
     let misses: Misses = { problem: null, since: null }
 
-    // A board frame, from the socket or, on the hosted build, from a read of the board.
+    // A board frame, from the socket.
     const onFrame = (frame: DashboardFrame) => {
       if (frame.type === "workers") {
         // each frame is parsed afresh, so a session it left as it was keeps its object and a frame that moved nothing keeps the board, and nothing reading them draws again
@@ -710,23 +706,6 @@ export function useDashboardSocket(enabled: boolean) {
         setProblem(misses.problem)
       } else {
         for (const listener of listeners.current) listener(frame.sessionId, frame.entries)
-      }
-    }
-
-    // The hosted build reaches the Mac through the relay, which carries requests and no live frames yet, so it reads the board every BOARD_POLL_MS in place of the socket.
-    if (config.hosted) {
-      const read = async () => {
-        const { data } = await unwrap(apiClient.v1.board.$get())
-        if (closed) return
-        setConnected(Boolean(data))
-        if (data) onFrame(data)
-        retry = setTimeout(() => void read(), BOARD_POLL_MS)
-      }
-      fresh = true
-      void read()
-      return () => {
-        closed = true
-        if (retry) clearTimeout(retry)
       }
     }
 

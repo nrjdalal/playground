@@ -161,7 +161,6 @@ Click a group's label to close or open it: the sidebar keeps each group as you l
 Every group below your threads moves into any place: drag its label, or focus the label and press Space, the arrows and Space, or use Move up and Move down in its menu (a right click, or Shift+F10).
 This browser keeps the order for your account across reloads, and a new group joins at the end.
 
-- **Channels** and **Direct messages**: your Yard channels and DMs, above Orchestrators until you move them, each with its unread count, shown while this machine reaches Yard (`YARD_API_URL` set and a token from `playground yard login`, in [the playground command](/docs/cli#yard-playground-yard)) and the group has a row.
 - **Orchestrators**: the sessions that lead the others, each by its role (Builder, Ops, Planner, Optimizer, Assistant, Orchestrator), A to Z by title until you drag them into an order of your own.
   Drag a row, or focus it and press Space, the arrows and Space, or use Move up and Move down in its menu (a right click, a long press, or Shift+F10).
   Reset order to A to Z, in the Orchestrators label's own menu, brings the default back.
@@ -239,23 +238,6 @@ Drag the timeline, under the controls and along the video's bottom, to move thro
 After a reload, Play resumes the last song where it stopped, Previous plays it from its start, and Next moves on into its mix.
 Click the volume button to mute, or hover it a moment to drag the volume up or down, which the player keeps.
 
-## From the hosted Yard
-
-Signed in to the hosted Yard as its owner, you land on `/dashboard` there, this machine's own Dashboard read from anywhere, the same pages with the same data.
-A Yard channel or DM opens there beside your sessions, as it does on this machine, and its unread counts update live; Yard's own pages keep a Dashboard item in their footer menu to come back.
-This machine dials out to Yard, so nothing here listens beyond this machine:
-it holds the connection while its Dashboard reads your own machine, `YARD_API_URL` is set and `playground yard login` has put a token made with its Relay switch on in this computer's secret store ([the playground command](/docs/cli#yard-playground-yard)); a token made with the switch off only reads, and holds no connection.
-Yard keeps nothing this machine sends, and only the owner reaches the page; anyone else gets the 404.
-The board refreshes every 5 seconds there, and the Inbox's Preview tab shows no preview.
-From a browser you paired under Settings' [Remote](/docs/settings#remote), you can send a message, its words alone, and answer an Inbox card, with its comment, Later and Done: each one is signed in that browser, and this machine runs it only once the signature checks out.
-A card this machine carries out itself (an extension accept, an extensions clone, an apps change, a permission grant, a guard setting, an own account change, a root step), a delete and a secret say "Answer it on your computer", and this machine refuses their answer, Later and Done from Yard, and a message that names one (`re #iN`).
-Reply, the read ticks, Retry, the shelf buttons, files and the mode and model menus wait for the machine too.
-A browser you have not paired, or whose pairing you revoked, says so on its first send.
-Until you pair one, the page changes nothing: "Read-only on Yard: send from your computer" stands in the message box's place, at the top of the Inbox and on Settings, which keeps only Remote there, and a message the page still held is dropped with that reason, never sent.
-While this machine sleeps or is offline, the page says "Your computer is offline since" and the time, with an Open Yard link to Yard's own pages, whose channels you can still read.
-When you come back to the tab, it checks again at once, and it says the machine is offline only once a second check agrees.
-After a drop, or a try Yard leaves unanswered for 30 seconds, this machine connects again on its own, and the API's log says each connect and each drop in a `[relay]` line.
-
 ## The System page
 
 `/dashboard/system`, opened by the system icons, shows a status table of every agent, then Next up (the work queued for the next free agent, fixes first, then what you asked for), then Needs you (what waits on your answer), then System (the room this machine has for more sessions), then Paused (the background jobs paused on purpose, when there are any).
@@ -302,5 +284,7 @@ Plan, Previews and Usage are parked until they are built again: they have no squ
   It opens at the newest message, and only the messages scroll, but on a phone held on its side, where the page scrolls too.
   Playground's messages sit on the left and yours on the right, under each day, with their times, Edited and the reactions on them, and each of Playground's with two ticks once your phone has it; a poll shows each option's votes and your pick, a file its kind, name and size, and the pinned message sits at the top.
   It reads the chat again every 2 seconds while it is open, and sends nothing: answer from your phone.
+  It holds the last 24 hours, so after a quiet day it is empty and says so: write to Playground on WhatsApp, and your message shows here.
   Only your own browser reads it.
   Switch the app to **Sandbox** to see each kind of card Playground can send, and to reply, quote and vote on made-up ones: nothing there reaches your phone, your Inbox or an agent.
+  A message that answers no card, such as hello, gets one line back that says what to try.

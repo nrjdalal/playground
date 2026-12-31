@@ -65,6 +65,7 @@ import {
   type InboxAccept,
 } from "../../../../../../api/hono/src/lib/dashboard/inbox"
 import { uploadSpec } from "../../../../../../api/hono/src/lib/dashboard/slack-upload"
+import { keychainItem } from "../../../../../../api/hono/src/lib/keychain"
 import { KEYCHAIN_ITEM_NAMES } from "../../../../../../api/hono/src/lib/keychain-items"
 import {
   peerCopyArgv,
@@ -73,7 +74,6 @@ import {
   peerStepArgv,
 } from "../../../../../../api/hono/src/lib/system/peer-root"
 import { installArgv, repoScripts, stepArgv } from "../../../../../../api/hono/src/lib/system/root"
-import { keychain } from "../../../../../../api/hono/src/lib/yard/keychain"
 import {
   ANSWER_LEAD,
   CLOCKS_STOPPED_AT,
@@ -82,7 +82,6 @@ import {
   payloadOf,
   ROOT_STEPS,
 } from "../../../../../../packages/config/src/inbox"
-import { RELAY_ANSWER_KINDS } from "../../../../../../packages/message/src/index"
 import {
   peerRecordArgv,
   readRecord,
@@ -329,16 +328,14 @@ describe("what bun run ask takes", () => {
     }
   })
 
-  test("an update may carry an approve page the owner opens in the browser, a web link alone", () => {
-    const update = (approve: string) =>
-      inboxInputSchema.safeParse({
-        from: "Yard",
-        kind: "update",
-        preview: { approve, outcome: "decision", text: "a held post" },
-        title: "Your steps post in #ops waits for your approval on Yard",
-      }).success
-    expect(update("https://yard.example/yard/approve/m1")).toBe(true)
-    expect(update("javascript:alert(1)")).toBe(false)
+  test("an update takes no approve link, since the page it opened left with Yard", () => {
+    const refused = inboxInputSchema.safeParse({
+      from: "builder",
+      kind: "update",
+      preview: { approve: "https://yard.example/yard/approve/m1", outcome: "decision", text: "x" },
+      title: "A held post",
+    })
+    expect(refused.success).toBe(false)
   })
 
   test("a draft may link the thread it replies in, https alone", () => {
@@ -1533,16 +1530,16 @@ describe("a secret ask (PG-59)", () => {
     expect(refused({}, "-e")).toBe(false)
   })
 
-  test("takes a keychain sink naming an allowlisted item, slack or yard, and no other sink", () => {
+  test("takes a keychain sink naming an allowlisted item, slack, and no other sink", () => {
     const sinkOf = (sink: object) =>
-      inboxInputSchema.safeParse(decision({ ...SECRET, key: "YARD_TOKEN", sink })).success
-    expect(sinkOf({ item: "yard", type: "keychain" })).toBe(true)
+      inboxInputSchema.safeParse(decision({ ...SECRET, key: "SLACK_TOKEN", sink })).success
     expect(sinkOf({ item: "slack", type: "keychain" })).toBe(true)
+    expect(sinkOf({ item: "yard", type: "keychain" })).toBe(false)
     expect(sinkOf({ item: "vault", type: "keychain" })).toBe(false)
     expect(sinkOf({ item: "../x", type: "keychain" })).toBe(false)
     expect(sinkOf({ type: "keychain" })).toBe(false)
-    expect(sinkOf({ item: "yard", project: "api-made-up", type: "keychain" })).toBe(false)
-    expect(sinkOf({ item: "yard", type: "yard" })).toBe(false)
+    expect(sinkOf({ item: "slack", project: "api-made-up", type: "keychain" })).toBe(false)
+    expect(sinkOf({ item: "slack", type: "slack" })).toBe(false)
     expect(sinkOf({})).toBe(false)
   })
 
@@ -2149,11 +2146,10 @@ describe("a guard decision (PG-1090)", () => {
     }
   })
 
-  test("is approved, denied or cleared as it reads, never edited, and stays off the relay", () => {
+  test("is approved, denied or cleared as it reads, never edited", () => {
     const open = { kind: "decision", preview: GUARD, status: "open" } as never
     expect(checkAnswer(open, { action: "deny" })).toMatchObject({ status: "denied" })
     expect(checkAnswer(open, { action: "edit", text: "another value" })).toHaveProperty("message")
-    expect(RELAY_ANSWER_KINDS as readonly string[]).not.toContain("guard")
   })
 })
 
@@ -2280,11 +2276,10 @@ describe("an own decision (PG-1162)", () => {
     }
   })
 
-  test("is approved, denied or cleared as it reads, never edited, and stays off the relay", () => {
+  test("is approved, denied or cleared as it reads, never edited", () => {
     const open = { kind: "decision", preview: OWN, status: "open" } as never
     expect(checkAnswer(open, { action: "deny" })).toMatchObject({ status: "denied" })
     expect(checkAnswer(open, { action: "edit", text: "another account" })).toHaveProperty("message")
-    expect(RELAY_ANSWER_KINDS as readonly string[]).not.toContain("own")
   })
 })
 
@@ -2336,11 +2331,10 @@ describe("a clone decision (PG-2205)", () => {
     }
   })
 
-  test("is approved, denied or cleared as it reads, never edited, and stays off the relay", () => {
+  test("is approved, denied or cleared as it reads, never edited", () => {
     const open = { kind: "decision", preview: CLONE, status: "open" } as never
     expect(checkAnswer(open, { action: "deny" })).toMatchObject({ status: "denied" })
     expect(checkAnswer(open, { action: "edit", text: "another repo" })).toHaveProperty("message")
-    expect(RELAY_ANSWER_KINDS as readonly string[]).not.toContain("clone")
   })
 })
 
@@ -6547,22 +6541,25 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
       expect(read.answer).toMatchObject({ ackedAt: expect.any(String), choice: "provided" })
     })
 
-    test("a keychain sink hands the Yard token to the Keychain writer on stdin, and keeps only saved", async () => {
+    test("a keychain sink hands the Slack token to the Keychain writer on stdin, and keeps only saved", async () => {
       const posted = await post({
         ...decision({
-          key: "YARD_TOKEN",
-          sink: { item: "yard", type: "keychain" },
+          key: "SLACK_TOKEN",
+          sink: { item: "slack", type: "keychain" },
           type: "secret",
         }),
         from: "dispatcher",
       })
-      const token = `yard_${VALUE}`
+      const token = `xoxp-${VALUE}`
       const sink = stub()
       const security: { argv: string[]; input?: string }[] = []
-      const writer = keychain(async (argv, input) => {
-        security.push({ argv, input })
-        return { code: 0, stderr: "", stdout: "" }
-      }, "owner")
+      const writer = keychainItem("slack", {
+        account: "owner",
+        run: async (argv, input) => {
+          security.push({ argv, input })
+          return { code: 0, stderr: "", stdout: "" }
+        },
+      })
       const sent: Delivery[] = []
       const logged: string[] = []
       const console_ = { error: console.error, log: console.log, warn: console.warn }
@@ -6582,7 +6579,7 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
             },
             run: sink.run,
             keychain: async (item, value) => {
-              expect(item).toBe("yard")
+              expect(item).toBe("slack")
               await writer.write(value)
             },
           },
@@ -6591,20 +6588,9 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
         Object.assign(console, console_)
       }
       expect(sink.calls).toHaveLength(0)
-      // the write, then the old relay item's delete and a swap's pending one's, so a later read keeps this token
-      expect(security).toHaveLength(3)
+      expect(security).toHaveLength(1)
       expect(security[0]?.argv).toEqual(["security", "-i"])
       expect(security[0]?.input).toContain(`-w "${token}"`)
-      expect(security.slice(1).map((one) => one.argv)).toEqual(
-        ["playground-yard-relay", "playground-yard-pending"].map((service) => [
-          "security",
-          "delete-generic-password",
-          "-s",
-          service,
-          "-a",
-          "owner",
-        ]),
-      )
       expect(provided.ok && provided.item.answer).toMatchObject({
         choice: "provided",
         results: [{ environment: KEYCHAIN_MARK, exitCode: 0, line: "saved" }],
@@ -6624,8 +6610,8 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
     test("a saved secret whose telling failed keeps its saved result, and its Retry tells the poster again without running the sink (PG-880)", async () => {
       const posted = await post({
         ...decision({
-          key: "YARD_TOKEN",
-          sink: { item: "yard", type: "keychain" },
+          key: "SLACK_TOKEN",
+          sink: { item: "slack", type: "keychain" },
           type: "secret",
         }),
         from: "dispatcher",
@@ -6636,7 +6622,7 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
       const provided = await store.provideSecret(
         db,
         posted.id,
-        { value: `yard_${VALUE}` },
+        { value: `xoxp-${VALUE}` },
         {
           actor,
           deliver: async () => ({
@@ -6665,7 +6651,7 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
           return { at: new Date().toISOString(), ok: true, sessionId: "s1" }
         },
       })
-      expect(saves).toEqual([`yard_${VALUE}`])
+      expect(saves).toEqual([`xoxp-${VALUE}`])
       expect(sink.calls).toHaveLength(0)
       expect(sent).toHaveLength(1)
       expect(payloadOf(sent[0]?.text ?? "")).toMatchObject({
@@ -6679,12 +6665,12 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
 
     test("a keychain save that fails keeps the refusal's first line, with the value cut out", async () => {
       const posted = await post(
-        decision({ key: "YARD_TOKEN", sink: { item: "yard", type: "keychain" }, type: "secret" }),
+        decision({ key: "SLACK_TOKEN", sink: { item: "slack", type: "keychain" }, type: "secret" }),
       )
       const refused = await store.provideSecret(
         db,
         posted.id,
-        { value: `yard_${VALUE}` },
+        { value: `xoxp-${VALUE}` },
         {
           actor,
           run: stub().run,
@@ -6706,9 +6692,47 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
       expect(await everyRow()).not.toContain(VALUE)
     })
 
+    test("an old card that still asks for Yard's token writes nothing, and its result says why", async () => {
+      const posted = await post(
+        decision({ key: "YARD_TOKEN", sink: { item: "slack", type: "keychain" }, type: "secret" }),
+      )
+      const writer = new SQL(url, { max: 1 })
+      await writer`update inbox_item set preview = jsonb_set(preview::jsonb, '{sink,item}', '"yard"') where id = ${posted.id}`
+      await writer.close()
+      const ran: string[][] = []
+      const answered = await store.provideSecret(
+        db,
+        posted.id,
+        { value: `yard_${VALUE}` },
+        {
+          actor,
+          keychain: (item, value) =>
+            keychainItem(item, {
+              account: "owner",
+              run: async (argv) => {
+                ran.push(argv)
+                return { code: 0, stderr: "", stdout: "" }
+              },
+            }).write(value),
+          run: stub().run,
+        },
+      )
+      expect(ran).toEqual([])
+      expect(answered.ok && answered.item.answer).toMatchObject({
+        results: [
+          {
+            environment: KEYCHAIN_MARK,
+            exitCode: 1,
+            line: "yard is not a Keychain item Playground may use",
+          },
+        ],
+      })
+      expect(await everyRow()).not.toContain(VALUE)
+    })
+
     test("a keychain paste off the item's shape is refused before the claim, so the card stays open", async () => {
       const posted = await post(
-        decision({ key: "YARD_TOKEN", sink: { item: "yard", type: "keychain" }, type: "secret" }),
+        decision({ key: "SLACK_TOKEN", sink: { item: "slack", type: "keychain" }, type: "secret" }),
       )
       let saved = 0
       const refused = await store.provideSecret(
@@ -6719,7 +6743,7 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
       )
       expect(refused).toMatchObject({
         code: "VALIDATION_ERROR",
-        message: "a Yard token starts yard_",
+        message: "a Slack user token starts xoxp-",
         ok: false,
       })
       expect(saved).toBe(0)

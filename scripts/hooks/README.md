@@ -779,7 +779,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   `ext put <scope> list`; `ext add`, `import`, `init`, `link`, `order`, `remove`, `sync` and `unlink`, but `--dry-run` on `add`, `import` and `init`; `migrate`; `uninstall --purge`;
   and `settings set` or `reset` of a key a guard reads: `ext.links`, `ext.order`, `ext.repos`, `factory.archiveRepo`, `factory.deployDomains`, `factory.publicRepo`, `github.pollMinutes`, `github.reviewerRepos`, `github.reviewers`, `glm.readOnlyLoad5`, `live.branch`, `owner.names`, `paths.codeRoot`, `sessions.aliases`, `sessions.names`, `slack.gatedSends`, `usage.keychainService`,
   `wa.alert`, whose Approve stands in for that WhatsApp number's first message (ADR 0028) and which ops-wa also writes from the owner's own WhatsApp message (ADR 0032), `wa.alertCheck`, the checker ops-wa runs for an urgent alert (ADR 0034), `wa.device` and `wa.owner`, the number ops-wa links as and the one it takes orders from,
-  `wa.guestPolicy` and `wa.replyPolicy`, the policy lines ops-wa hands the dispatcher (ADR 0030), and `yard.logReaders`, the bots this Mac answers a read of the dispatcher's log for,
+  `wa.guestPolicy` and `wa.replyPolicy`, the policy lines ops-wa hands the dispatcher (ADR 0030),
   and of every ops job's `jobs.<name>`,
   and `settings import-jobs` but its `--dry-run`, which writes a `jobs.<name>` for each job its file lists,
   whose refusal names the Inbox guard decision whose Approve writes it.
@@ -789,7 +789,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   A `settings set <key> <value>` whose one option is `--propose` runs too, since ops-wa asks the owner and writes on his yes, and a CLI from before the flag stops at it needing a value ([ADR 0041](../../.agents/adr/0041-a-sessions-proposed-setting-is-set-by-the-owners-yes.md));
   a `settings reset <key>` whose one option is `--propose` runs the same way, a CLI from before that form stopping at its missing `--reason` ([ADR 0049](../../.agents/adr/0049-the-owners-yes-resets-a-proposed-setting.md));
   the flag inside a quoted word, twice, or beside any other option or a further word frees nothing.
-  A test holds that list to every key a hook names, to `ext.order`, which orders the extensions every guard reads, to spawn.sh's `paths.codeRoot` and to `yard.logReaders`; spawn.sh's `gates.*` stay open, as capacity tuning Ops adjusts in normal upkeep.
+  A test holds that list to every key a hook names, to `ext.order`, which orders the extensions every guard reads, and to spawn.sh's `paths.codeRoot`; spawn.sh's `gates.*` stay open, as capacity tuning Ops adjusts in normal upkeep.
   Two of them only tune a number, so the Ops lead sets them as it sets spawn.sh's `gates.*`, on a line that holds the `playground` call alone.
   The Ops lead is `opsLead` in `role.ts`: the lead role, whose name in Claude Code's registry has the roster's `ops` kind.
   It sets `glm.readOnlyLoad5` to a positive number.

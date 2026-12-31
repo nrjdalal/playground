@@ -3,7 +3,6 @@ import { useQueries } from "@tanstack/react-query"
 
 import { apiClient, unwrap } from "@/lib/api/client"
 import { byteLabel } from "@/lib/attachments"
-import { config } from "@/lib/config"
 
 export const CHANGE_QUERY_KEY = ["accept-change"] as const
 
@@ -22,9 +21,9 @@ type Change = Awaited<ReturnType<typeof fetchChange>>
 export type ChangedFile = Change["files"][number]
 export type ChangeRead = { data?: Change }
 
-// Pure: the proposals an open accept card shows the change of, in the order Approve accepts them; none for any other card, nor on the hosted build, whose relay carries no accept.
-export const shownProposals = (item: InboxItem, hosted = config.hosted): InboxProposal[] =>
-  item.kind === "decision" && item.preview.type === "accept" && item.status === "open" && !hosted
+// Pure: the proposals an open accept card shows the change of, in the order Approve accepts them; none for any other card.
+export const shownProposals = (item: InboxItem): InboxProposal[] =>
+  item.kind === "decision" && item.preview.type === "accept" && item.status === "open"
     ? [item.preview, ...(item.preview.more ?? [])]
     : []
 

@@ -8,8 +8,8 @@ A live status of many items, a status board, takes the PR board's code block ins
 ````
 ```progress
 Mac reads    | 100 | Reads every Mac           | 9:10 pm
-Yard channel | 40  | Posts land in the channel | 1:00 am | active
-Sign-in      | 0   | Waits on the channel      | 3:00 am | waiting
+Bot room     | 40  | Posts land in the room    | 1:00 am | active
+Sign-in      | 0   | Waits on the room         | 3:00 am | waiting
 ```
 ````
 

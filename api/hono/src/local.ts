@@ -1,11 +1,7 @@
-import { join } from "node:path"
-
 import { site } from "@packages/config/site"
 import { db } from "@packages/db"
 import { getBuildVersion } from "@packages/env"
 import { env } from "@packages/env/api-hono"
-import { answerKind } from "@packages/message"
-import { readPolicyOrDefaults, yardSettings } from "@packages/settings"
 import { describeRoute, openAPIRouteHandler, resolver } from "hono-openapi"
 import { z } from "zod"
 
@@ -15,21 +11,13 @@ import { baseApp } from "@/lib/base-app"
 import { keepSweeping } from "@/lib/dashboard/attachments"
 import { deliver } from "@/lib/dashboard/deliver"
 import { readsLive } from "@/lib/dashboard/fixture"
-import { endLostRoots, getItem } from "@/lib/dashboard/inbox"
+import { endLostRoots } from "@/lib/dashboard/inbox"
 import { startSdkProbe } from "@/lib/dashboard/sdk"
 import { seedFixtureThreadsAtStart } from "@/lib/dashboard/threads"
 import { DISPATCHER } from "@/lib/dashboard/workers"
 import { globalErrorResponses } from "@/lib/error"
 import { DB_TIMEOUT_MS, healthData } from "@/lib/health"
-import { startRelay } from "@/lib/relay/mac"
-import { checkoutEnvValues, keychainValues } from "@/lib/relay/redact"
 import { createServer, upgradeWebSocket } from "@/lib/server"
-import { dataDir } from "@/lib/sessions/paths"
-import { sessionCookie } from "@/lib/sign-in"
-import { yardClient } from "@/lib/yard/client"
-import { startYardPoll } from "@/lib/yard/inbound"
-import { keychain, pendingKeychain } from "@/lib/yard/keychain"
-import { outboxAlert, startRotation } from "@/lib/yard/rotate"
 import { requireFeature } from "@/middlewares"
 import {
   accountsRouter,
@@ -41,9 +29,7 @@ import {
   extensionsRouter,
   extRouter,
   inboxRouter,
-  localYardRouter,
   onboardRouter,
-  remoteRouter,
   sessionsRouter,
   settingsRouter,
   templatesRouter,
@@ -53,7 +39,6 @@ import {
   whatsappSandboxRouter,
 } from "@/routers"
 import { mountOldPaths, OLD_PATHS_DOC } from "@/routers/old-paths"
-import { owners } from "@/routers/onboard"
 
 const BUILD_VERSION = getBuildVersion()
 
@@ -196,12 +181,10 @@ socket.addEventListener("message", (event) => {
   .route("/v1/ext", extRouter)
   .route("/v1/extensions", extensionsRouter)
   .route("/v1/inbox", inboxRouter)
-  .route("/v1/remote", remoteRouter)
   .route("/v1/sessions/templates", templatesRouter)
   .route("/v1/sessions", sessionsRouter)
   .route("/v1/settings", settingsRouter)
   .route("/v1/tunnel", tunnelRouter)
-  .route("/v1/yard", localYardRouter)
   .route("/v1", v1Router)
   .route("/waitlist", waitlistRouter)
   // Gate both the OpenAPI document and the Scalar UI on apiDocs; the UI fetches the spec, so gating only the UI would leave the full spec public.
@@ -269,7 +252,6 @@ export type * from "@/plugins/registry"
 export type { BatchAnswer, BatchOutcome, BatchRefusalCode } from "@/lib/batch"
 export type { AttachmentKind, EntryAttachment } from "@/lib/dashboard/attachments"
 export type { DashboardFrame } from "@/lib/dashboard/hub"
-export type { RelayStatus } from "@/lib/relay/protocol"
 export type {
   InboxAction,
   InboxAnswer,
@@ -321,68 +303,12 @@ if (readsLive()) {
   )
 }
 
-// Yard's mentions of the owner into the Inbox, once a minute, when YARD_API_URL names a hosted Yard.
-startYardPoll(db, yardClient)
-
 // A fresh fixture stack's threads page from its first load: an empty thread table takes the fixture's threads at start, one line saying so; a full table and any other source write nothing.
 seedFixtureThreadsAtStart(db).catch((error: unknown) =>
   console.error(
     `fixture: seeding the made-up threads failed: ${error instanceof Error ? error.message : error}`,
   ),
 )
-
-// The relay to the hosted Yard, on a stack that reads this Mac alone, never a fixture's: with YARD_API_URL set and a relay-on token in the Keychain (keychain), the owner's browser on Yard reads this dashboard through one socket this API dials out, and sends the writes its paired key signs, each run here as the one local owner.
-if (env.YARD_API_URL && readsLive()) {
-  const api = env.YARD_API_URL
-  let made: Promise<string> | null = null
-  const cookie = () =>
-    (made ??= (async () => {
-      const found = await owners()
-      if (found.length !== 1) throw new Error("the relay needs this Mac's one owner")
-      const { name, value } = await sessionCookie(found[0]!)
-      return `${name}=${value}`
-    })().catch((error: unknown) => {
-      made = null
-      throw error
-    }))
-  // read at each bot's read, so a bot add --log or a revoke counts from the next one, and a policy.json that does not parse lets no bot read
-  const readers = () => {
-    const read = readPolicyOrDefaults(dataDir())
-    return read.refusal === undefined ? yardSettings.get(read.settings, "yard.logReaders") : {}
-  }
-  const relay = keychainValues(Object.keys(readers())).then((kept) =>
-    startRelay({
-      api,
-      cookie,
-      // a session the API refuses (expired) is made again for the next read
-      dispatch: async (request) => {
-        const response = await app.fetch(request)
-        if (response.status === 401) made = null
-        return response
-      },
-      // a card's kind (answerKind) by its id, as its answer, schedule and dismiss read it, or by the exact `#iN` a message's reply names, never a bare `iN`
-      kindOf: async (key) => {
-        const item = await getItem(db, key)
-        if (!item || (key !== item.id && key !== `#i${item.ref}`)) return null
-        return answerKind(item)
-      },
-      login: async (token) => (await yardClient(api, token).me()).login,
-      readers,
-      // the .env read at each bot's read, the Keychain's values once, before the relay opens
-      secretValues: () => [...checkoutEnvValues(), ...kept],
-      token: () => keychain().read(),
-    }),
-  )
-  // the Mac's swap of its own token once a day, with no step from the owner, which moves the relay to the new one; a failed swap tells Ops alone
-  startRotation({
-    alert: outboxAlert(dataDir()),
-    client: (token) => yardClient(api, token),
-    keychain: keychain(),
-    pending: pendingKeychain(),
-    renew: () => void relay.then((held) => held.renew()),
-    stamp: join(dataDir(), "yard-rotated.json"),
-  })
-}
 
 mountOldPaths(routes, {
   apps: appsRouter,

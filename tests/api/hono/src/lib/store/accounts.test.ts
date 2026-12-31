@@ -10,6 +10,7 @@ import {
   listAccounts,
   removeAccount,
 } from "../../../../../../api/hono/src/lib/store/accounts"
+import { accountsList } from "../../../../../../api/hono/src/routers/accounts"
 import { readSetting, setSetting } from "../../../../../../packages/settings/src/settings-folder"
 import { liveReads } from "../../../../../live-reads"
 
@@ -164,6 +165,27 @@ describe("Settings' accounts on a stack that reads this machine", () => {
     expect(hasGlmAccount(data)).toBe(true)
     expect(logged()).toBe("")
   })
+
+  test.each(["{", null])(
+    "a settings file that does not read, or is gone, leaves every read of the accounts as it was, and a write keeps no token",
+    (text) => {
+      const data = fresh()
+      addAccount({ label: "zai", provider: "glm", token: GLM_KEY }, who("add"), data)
+      const before = accountsList(data)
+      const file = join(data, "extensions", "made-up-me", "settings.json")
+      if (text === null) rmSync(file)
+      else writeFileSync(file, text)
+      expect(accountsList(data)).toEqual(before)
+      expect(before).toMatchObject({ accounts: [{ key: "zai" }], scope: "made-up-me" })
+      expect(hasGlmAccount(data)).toBe(true)
+      writeFileSync(log, "")
+      const add = () =>
+        addAccount({ email: "b@example.test", provider: "claude", token: TOKEN }, who("add"), data)
+      expect(add).toThrow("so no setting changes until it is mended")
+      expect(() => removeAccount("glm", "zai", who("remove"), data)).toThrow("until it is mended")
+      expect(logged()).toBe("")
+    },
+  )
 
   test("an account listed already with its token kept, or a row its schema refuses, stores nothing", () => {
     const data = fresh()

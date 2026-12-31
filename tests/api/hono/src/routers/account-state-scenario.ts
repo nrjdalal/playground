@@ -40,7 +40,7 @@ const banRow = (id: string) => pg`update "user" set banned = true where id = ${i
 const banRoute = (id: string) =>
   status("boss", "/admin/users/status", "PATCH", { banned: true, ids: [id] })
 
-const READ = "/board"
+const READ = "/threads"
 const WRITE = "/managers/order"
 const answers = async (id: string) => ({
   read: await status(id, READ),

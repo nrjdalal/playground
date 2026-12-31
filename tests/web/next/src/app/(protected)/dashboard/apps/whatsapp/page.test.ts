@@ -3,6 +3,7 @@ import { join } from "node:path"
 
 import { Sandbox } from "../../../../../../../../../web/next/src/app/(protected)/dashboard/apps/whatsapp/components/sandbox"
 import Page from "../../../../../../../../../web/next/src/app/(protected)/dashboard/apps/whatsapp/page"
+import { AppPane } from "../../../../../../../../../web/next/src/components/apps/app-pane"
 import { DashboardContext } from "../../../../../../../../../web/next/src/components/dashboard/dashboard"
 import { makeQueryClient } from "../../../../../../../../../web/next/src/lib/query"
 import { WHATSAPP_QUERY_KEY } from "../../../../../../../../../web/next/src/lib/whatsapp-chat"
@@ -25,11 +26,11 @@ const lines = [
   { at: "2026-01-01T09:31:00.000Z", from: "owner", id: "c", kind: "pin", of: "a", on: true },
 ]
 
-function draw(view: unknown, key: readonly unknown[] | null) {
+function draw(view: unknown, key: readonly unknown[] | null, held: unknown[] = lines) {
   const client = makeQueryClient() as unknown as {
     setQueryData: (key: readonly unknown[], data: unknown) => void
   }
-  if (key) client.setQueryData(key, { lines })
+  if (key) client.setQueryData(key, { lines: held })
   return renderToStaticMarkup(
     createElement(
       QueryClientProvider,
@@ -82,4 +83,26 @@ describe("the phone while its chat is not there", () => {
   ] as const)("holds %s's spinner, so nothing moves when the chat comes", (_, view) => {
     expect(count(draw(view, null), `${FRAME} [aria-busy=true]`)).toBe(1)
   })
+})
+
+// The phone sizes itself by a container named whatsapp and a column as tall as its place, so a place that draws the view without them shows a dot.
+test.each([
+  ["the app's own page", Page],
+  ["the pane beside a page", () => createElement(AppPane, { id: "whatsapp" })],
+] as const)("%s gives the phone the box it sizes itself by", (_, view) => {
+  const html = draw(view, WHATSAPP_QUERY_KEY)
+  const box = "[class~='@container/whatsapp']"
+  expect(count(html, box)).toBe(1)
+  expect(count(html, `${box}.flex.flex-col.h-full > * > ${FRAME}`)).toBe(1)
+})
+
+test("the app's own page gives the view its set height", () => {
+  const html = draw(Page, WHATSAPP_QUERY_KEY)
+  expect(count(html, "[data-slot=page-shell].h-full > [class~='@container/whatsapp']")).toBe(1)
+})
+
+test("an empty Live chat says how far back it goes and what to do", () => {
+  const html = draw(Page, WHATSAPP_QUERY_KEY, [])
+  expect(html).toContain("No messages in the last 24 hours")
+  expect(html).toContain("Write to Playground on WhatsApp, and it shows here.")
 })
