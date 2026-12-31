@@ -22,6 +22,7 @@ import {
   settingRows,
   unlinkExtension,
   Unread,
+  unreadSettings,
   withLock,
   writeAtomically,
 } from "@packages/settings"
@@ -215,6 +216,8 @@ export async function extAdd(
   confirm: Confirm,
 ): Promise<string[]> {
   const { login, slug } = addSlug(data, name, named)
+  const unread = unreadSettings(data)
+  if (unread) throw unread
   const lines: string[] = []
   const url = await privateRepo(run, slug, lines, confirm, "ext add")
   const dir = scopeDir(data, name)

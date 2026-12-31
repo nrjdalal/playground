@@ -225,8 +225,8 @@ export async function syncExtensions({
     withLock(data, () => deriveRoot(data, login))
   } catch (error) {
     if (!(error instanceof Unread)) throw error
-    // a beat's watch tells ops of the file, so there it is a line of the run and no failure of it
-    if (tell) lines.push(...unreadFiles(data))
+    // a beat's watch tells ops of the file, and one scope's sync answers for that scope alone, so there it is a line of the run and no failure of it
+    if (tell || only) lines.push(...unreadFiles(data))
     else problems.push(...unreadFiles(data))
   }
   const installed = await installOrgScripts(data, (line) => problems.push(line))

@@ -34,10 +34,7 @@ export type Commit = {
 // A scope's file that does not read, or is gone though its scope's last commit holds it; its message names the file and quotes none of it.
 export class Unread extends Error {
   override name = "Unread"
-  constructor(
-    message: string,
-    readonly path: string,
-  ) {
+  constructor(message: string, path: string) {
     super(`${message} until it is mended: ${path}`)
   }
 }
@@ -414,7 +411,7 @@ const pruneEmpty = (dir: string, at: string) => {
     }
 }
 
-// One write to a scope: its folder made a repository on its first write, the change run under the lock with the scope's folder and the root, then everything it changed in the scope committed there as one commit; the new commit's sha, or undefined when nothing changed and allowEmpty is not set. A change that leaves the root's own files alone says so with writesRoot false, and then lifts its scope alone once the scope exists. Core ships with the checkout, so it is refused.
+// One write to a scope: its folder made a repository on its first write, the change run under the lock with the scope's folder and the root, then everything changed in the scope, but a file that is gone or does not read, committed there as one commit; the new commit's sha, or undefined when nothing changed and allowEmpty is not set. A change that leaves the root's own files alone says so with writesRoot false, and then lifts its scope alone once the scope exists. Core ships with the checkout, so it is refused.
 export const commitExt = (
   data: string,
   scope: string,

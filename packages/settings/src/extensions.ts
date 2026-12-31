@@ -7,7 +7,7 @@ import { scopesIn, unreadSettings } from "./folder"
 import { listItems } from "./items"
 import { CORE, loginOf, readPolicyOrDefaults, scopeDir } from "./rendered"
 import { extLinkSchema, settingsFor } from "./settings"
-import { type Result, setSetting, settingRows } from "./settings-folder"
+import { type Result, setSetting, settingRows, unreadRefusal } from "./settings-folder"
 
 // The extensions as the user arranges them, ext.order, ext.links and ext.repos at the login's scope: what playground ext list, order, link, unlink and remove read and write, and the Settings Extensions section beside them.
 
@@ -83,17 +83,18 @@ const loginLinked = (name: string) =>
 const write = (data: string, key: string, value: unknown, who: Who) =>
   setSetting(data, { key, scope: loginOf(data), value }, who)
 
-// A name that is an extension here: in ext.order, the login's, or a folder under the root.
+// Why a change to a name is refused: core, a settings file that does not read, or a name that is no extension here (in ext.order, the login's, or a folder under the root).
 const known = (data: string, name: string): Result<never> | undefined =>
   name === CORE
     ? { message: CORE_FIXED, ok: false, status: 409 }
-    : extOf(data).names.includes(name) || scopesIn(data).includes(name)
-      ? undefined
-      : {
-          message: `no extension ${name}: playground ext list names them, and playground ext add adds one`,
-          ok: false,
-          status: 404,
-        }
+    : (unreadRefusal(data) ??
+      (extOf(data).names.includes(name) || scopesIn(data).includes(name)
+        ? undefined
+        : {
+            message: `no extension ${name}: playground ext list names them, and playground ext add adds one`,
+            ok: false,
+            status: 404,
+          }))
 
 // The names given first, in that order, then every other extension as it stood.
 export const orderExtensions = (data: string, names: string[], who: Who): Result<Written> => {
@@ -195,6 +196,8 @@ export const setBundled = (data: string, name: string, on: boolean, who: Who): R
       ok: false,
       status: 404,
     } as const
+  const unread = unreadRefusal(data)
+  if (unread) return unread
   const before = extOf(data).bundled
   if (before.includes(bundled) === on)
     return {

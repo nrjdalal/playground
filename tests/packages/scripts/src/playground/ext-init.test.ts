@@ -143,6 +143,14 @@ test("a repository whose settings.json does not read is named by init on a new m
   expect(existsSync(extensionsDir(data))).toBe(false)
 })
 
+test("init over a root that was there names the file that does not read by its path", async () => {
+  const { data, run } = fixture()
+  await extInit(data, run, YES)
+  const file = join(scopeDir(data, ME), "settings.json")
+  writeFileSync(file, "{")
+  await expect(extInit(data, run, YES)).rejects.toThrow(`until it is mended: ${file}`)
+})
+
 test("a public repository is refused, and nothing is written", async () => {
   const { bare, calls, data, run } = fixture({ visibility: "PUBLIC" })
   bare(SLUG)

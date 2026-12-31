@@ -38,7 +38,7 @@ export const settingsRouter = new Hono<{ Variables: StoreVariables }>()
       tags: ["Settings"],
       description:
         "Every setting a piece defines, with its default and aliases, every row set at a scope, the values a session of your login reads (a job's row over its registry entry), and the settings' schemaVersion; a masked key's value (wa.alert, wa.device, wa.owner) shows its last 4 characters alone",
-      ...responses(),
+      ...responses(conflictErrorResponses),
     }),
     async (c) => {
       const list = listSettings(dataDir())
@@ -54,7 +54,7 @@ export const settingsRouter = new Hono<{ Variables: StoreVariables }>()
       tags: ["Settings"],
       description:
         "One setting as a session of the org reads it: its value, its default and every row that sets it, an alias read through to its key, and a masked key's value by its last 4 characters alone",
-      ...responses(notFoundErrorResponses),
+      ...responses(notFoundErrorResponses, conflictErrorResponses),
     }),
     sValidator("query", scopeQuery, invalid),
     async (c) => {
@@ -71,7 +71,7 @@ export const settingsRouter = new Hono<{ Variables: StoreVariables }>()
       tags: ["Settings"],
       description:
         "Every change to a setting, under its key and each alias, newest first, with who asked, how it came in and why, a masked key's values by their last 4 characters alone",
-      ...responses(notFoundErrorResponses),
+      ...responses(notFoundErrorResponses, conflictErrorResponses),
     }),
     async (c) => {
       const history = settingHistory(dataDir(), c.req.param("key"))
@@ -91,7 +91,7 @@ export const settingsRouter = new Hono<{ Variables: StoreVariables }>()
       tags: ["Settings"],
       description:
         "Set a setting at a scope with a reason; its key's schema checks the value, and a secret-shaped value is refused; the answer gives a masked key's value by its last 4 characters alone, and for owner.names each one-word entry with the tracked files trace-count's ownerName kind counts it in (oneWords)",
-      ...responses(validationErrorResponses),
+      ...responses(validationErrorResponses, conflictErrorResponses),
     }),
     sValidator(
       "json",

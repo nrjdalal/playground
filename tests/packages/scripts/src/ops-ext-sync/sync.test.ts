@@ -18,6 +18,7 @@ import {
   extGit,
   rootLocked,
   setRootLock,
+  unreadFiles,
   writeFiles,
 } from "../../../../../packages/settings/src/folder"
 import { extensionsDir, scopeDir } from "../../../../../packages/settings/src/rendered"
@@ -158,21 +159,34 @@ test("a settings.json that does not read stops no scope's sync, keeps policy.jso
   })
 })
 
-test("a damaged settings.json that is in no commit stops its own scope's pull alone, and stays as it was", async () => {
-  const { data, run } = fixture()
-  setSetting(data, { key: "bot.rooms", scope: ME, value: ROOMS }, who("rooms"))
-  await syncExtensions({ data, run })
-  const settings = join(scopeDir(data, ME), "settings.json")
-  const policy = join(extensionsDir(data), "policy.json")
-  const kept = readFileSync(policy, "utf8")
-  writeFileSync(settings, "{")
-  const failed = await syncExtensions({ data, run }).catch((error: Error) => error.message)
-  expect(failed).toContain(`${ME}: its commits do not rebase onto`)
-  expect(failed).toContain(`${ME}'s settings.json does not read`)
-  expect(failed).toContain("acme synced with")
-  expect(failed).not.toContain(`${ME} synced with`)
-  expect([readFileSync(settings, "utf8"), readFileSync(policy, "utf8")]).toEqual(["{", kept])
-})
+test.each(["{", null])(
+  "a settings.json damaged or gone on the disk alone (%p) stops its own scope's sync, stays as it was, and another scope synced by name reports good",
+  async (body) => {
+    const { data, run } = fixture()
+    setSetting(data, { key: "bot.rooms", scope: ME, value: ROOMS }, who("rooms"))
+    await syncExtensions({ data, run })
+    const settings = join(scopeDir(data, ME), "settings.json")
+    const policy = join(extensionsDir(data), "policy.json")
+    const [good, kept] = [settings, policy].map((path) => readFileSync(path, "utf8"))
+    if (body) writeFileSync(settings, body)
+    else rmSync(settings)
+    const why = unreadFiles(data)[0]!
+    expect(why).toContain(settings)
+    const failed = await syncExtensions({ data, run }).catch((error: Error) => error.message)
+    expect(failed).toContain(`${ME}: `)
+    expect(failed).toContain(why)
+    expect(failed).toContain("acme synced with")
+    expect(failed).not.toContain(`${ME} synced with`)
+    expect(await syncExtensions({ data, only: "acme", run })).toEqual([
+      expect.stringMatching(/^acme synced with /),
+      why,
+    ])
+    expect(existsSync(settings) ? readFileSync(settings, "utf8") : null).toBe(body)
+    expect(readFileSync(policy, "utf8")).toBe(kept!)
+    writeFileSync(settings, good!)
+    expect(await syncExtensions({ data, run })).toHaveLength(2)
+  },
+)
 
 test("a policy.json that cannot be written fails the sync with its own reason", async () => {
   const { data, run } = fixture()

@@ -130,10 +130,15 @@ export const readSetting = (data: string, key: string, org?: string) => {
   }
 }
 
-// A write's refusal: core, a scope GitHub would not name, a machine whose extensions have no login yet, or a settings file that does not read, whichever scope holds it.
-const badScope = (data: string, scope: string): Result<never> | undefined => {
+// A write's refusal while a settings file does not read. A change that first compares with what a read shows looks here before it does, since a read shows a gone file's scope with no settings.
+export const unreadRefusal = (data: string): Result<never> | undefined => {
   const unread = unreadSettings(data)
-  return scope === CORE
+  return unread && { message: unread.message, ok: false, status: 409 }
+}
+
+// A write's refusal: core, a scope GitHub would not name, a machine whose extensions have no login yet, or a settings file that does not read, whichever scope holds it.
+const badScope = (data: string, scope: string): Result<never> | undefined =>
+  scope === CORE
     ? { message: CORE_READ_ONLY, ok: false, status: 409 }
     : !extScopeSchema.safeParse(scope).success
       ? { message: "a scope is your GitHub login or an org's name", ok: false, status: 400 }
@@ -144,8 +149,7 @@ const badScope = (data: string, scope: string): Result<never> | undefined => {
             ok: false,
             status: 409,
           }
-        : unread && { message: unread.message, ok: false, status: 409 }
-}
+        : unreadRefusal(data)
 
 // Every scope's rows once the scope's settings.json holds values.
 const rowsWith = (data: string, scope: string, values: Record<string, unknown>): Row[] => [

@@ -494,6 +494,7 @@ describe("a settings.json that is there and does not read", () => {
     rmSync(at(data, "acme/settings.json"))
     mkdirSync(at(data, "acme/settings.json"))
     expect(() => listSettings(data)).toThrow(says(data, "acme"))
+    expect(() => deriveRoot(data, ME)).toThrow(says(data, "acme"))
   })
 
   test("one gone from the folder while its last commit holds it refuses a write, and its commit keeps it", () => {
