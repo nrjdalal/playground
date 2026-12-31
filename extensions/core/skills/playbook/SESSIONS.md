@@ -407,7 +407,7 @@ A finished worker, reviewer or tester ends automatically (`scripts/ops/optimizer
   A beat drops a carried leftover or worktree whose session's row no longer reads `ended` or `done`, or whose name a live session has, since that session's own next end takes it.
   While the live sessions cannot be read, a beat makes no carried move and tries each again, within the same day.
   A temp folder skips the file count, since hook test data fills one past 5,000 files, and moves whole up to 2 GB; one past 2 GB stays in place with a plain refusal and no alert.
-  Any other leftover that a live process still runs in, by its working folder or a file it holds open (an orphan that outlived the session), stays, and the lead's line names its pid.
+  Any other leftover that a live process still runs in, by its working folder or a file it holds open (an orphan that outlived the session), stays, and the lead's line names its pid; off Linux it also stays while the process list cannot be read, and the line says so.
   Its `~/.playground/scratch/<name>/` and `scratchpad/<name>/`, each path resolved past symlinks, its own loose file in `scratch/` (below), its own settings files (Spawn's list, above)
   and a note directly in its own memory folder but `MEMORY.md` (a regular file) are the places `playground rm` clears there for that session alone, and every other path there stays refused,
   another live session's scratch included,

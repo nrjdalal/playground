@@ -270,7 +270,7 @@ const clones = (data: string) => (): Clone[] => {
   }
 }
 
-// A list command's output, or null when it did not run, a signal ended it or it failed: any exit but 0, though lsof also exits 1 on a whole list, so its exit 1 counts with an error line alone.
+// A list command's output, or null when it did not run, a signal ended it or it failed: any exit but 0, though lsof also exits 1 on a whole list, so its exit 1 is a failure only with an error line.
 const output = (argv: string[]): string | null => {
   try {
     const { exitCode, stderr, stdout } = Bun.spawnSync(argv, { stderr: "pipe", stdout: "pipe" })
