@@ -7,10 +7,10 @@ The defining constraint is its size: two rules and one style, and nothing more, 
 
 Agent-fired: a session loads it before it writes anything a person reads, and the owner can name it too.
 
-| You are writing                                                      | What it takes                                     |
-| -------------------------------------------------------------------- | ------------------------------------------------- |
-| An ask, a read-only card, or a message to you in chat, Slack or Yard | the two rules, and the owner style, picture first |
-| An issue, a PR body, a comment or a review                           | the two rules, inside that text's own template    |
+| You are writing                                                | What it takes                                     |
+| -------------------------------------------------------------- | ------------------------------------------------- |
+| An ask, a read-only card, or a message to you in chat or Slack | the two rules, and the owner style, picture first |
+| An issue, a PR body, a comment or a review                     | the two rules, inside that text's own template    |
 
 ## The two rules and the owner style
 

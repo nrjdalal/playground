@@ -177,8 +177,6 @@
         "$TURBO_ROOT$/api/hono/src/lib/system/peer.ts",
         "$TURBO_ROOT$/api/hono/src/lib/trash.ts",
         "$TURBO_ROOT$/api/hono/src/lib/usage/prices.ts",
-        "$TURBO_ROOT$/api/hono/src/lib/yard/client.ts",
-        "$TURBO_ROOT$/api/hono/src/lib/yard/keychain.ts",
         "$TURBO_ROOT$/extensions/core/skills/code-review-loop/scripts/state.ts",
         "$TURBO_ROOT$/package.json",
         "$TURBO_ROOT$/scripts/hooks/**/*.ts",
@@ -295,8 +293,6 @@
     "PLAYGROUND_TUNNEL_WEB_PORT",
     "POSTGRES_URL",
     "REDIS_URL",
-    "YARD_API_URL",
-    "YARD_WEB_URL",
     // Client variables
     "NEXT_PUBLIC_API_URL",
     "NEXT_PUBLIC_APP_URL",

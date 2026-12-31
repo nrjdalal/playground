@@ -104,7 +104,6 @@ import { countLabel } from "@/components/dashboard/count-badge"
 import { useDashboard } from "@/components/dashboard/dashboard"
 import { LastReadLine } from "@/components/dashboard/last-read-line"
 import { PreviewPane } from "@/components/dashboard/preview-pane"
-import { ReadOnlyLine } from "@/components/dashboard/read-only-line"
 import { Attachments } from "@/components/dashboard/viewer/thumbnails"
 import { Hint, OFF_FOCUSABLE } from "@/components/hint"
 import { OPEN_HEADER, STICKY_HEADER } from "@/components/shelf"
@@ -155,7 +154,6 @@ import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/ui/toast"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useOwnerZone } from "@/hooks/use-owner-zone"
-import { useYardWrites } from "@/hooks/use-yard-writes"
 import { approveOff, CHANGE_QUERY_KEY, useAcceptChanges } from "@/lib/accept-change"
 import { ACCOUNTS_QUERY_KEY } from "@/lib/accounts"
 import { agentLabel, roleLabel } from "@/lib/agent-label"
@@ -163,7 +161,6 @@ import { EMPTY_PICKS, readPicks, savePicks } from "@/lib/ask-picks"
 import { HOLDS_RELOAD } from "@/lib/build-reload"
 import type { Outbox } from "@/lib/chat"
 import { copyToClipboard } from "@/lib/clipboard"
-import { config } from "@/lib/config"
 import { dispatcherOf, useNow } from "@/lib/dashboard"
 import {
   cardDraftKey,
@@ -248,7 +245,6 @@ import { JOBS_QUERY_KEY } from "@/lib/jobs"
 import { needsYouAnchor, targetNeedsYou, useNeedsYouTarget } from "@/lib/needs-you"
 import { insertPaste } from "@/lib/paste"
 import { OPEN_PREVIEW, takePreview } from "@/lib/previews"
-import { ON_THE_MAC_LINE } from "@/lib/relay"
 import { replyRoute, useTypedReply } from "@/lib/reply"
 import { iconTone, type ShownState, statusIcon } from "@/lib/status-icons"
 import { inboxMark, readMark } from "@/lib/tab-dot"
@@ -427,7 +423,7 @@ function KindBand({
               </span>
             )}
           </time>
-          {unread && !config.hosted ? (
+          {unread ? (
             <Hint content="Mark as read">
               <button
                 type="button"
@@ -908,9 +904,7 @@ function Preview({ item }: { item: Extract<InboxItem, { kind: "decision" }> }) {
             computer&apos;s secret store here when you click Show or Copy. It is kept nowhere else.
           </p>
           <p className="break-words whitespace-pre-wrap">Why: {preview.why}</p>
-          {item.status === "open" && !isArchived(item) && !config.hosted && (
-            <RevealField id={item.id} />
-          )}
+          {item.status === "open" && !isArchived(item) && <RevealField id={item.id} />}
         </>
       )
     case "grant":
@@ -1240,9 +1234,6 @@ export function InboxCard({
 }) {
   const { chat, dispatcher } = toChat
   const queryClient = useQueryClient()
-  // what the card answers: everything on a local stack, and on the hosted build its answer, Later and Done where the relay carries them
-  const writes = useYardWrites()
-  const answers = writes.answers(item)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   // Check it for me sends its note once
@@ -1324,9 +1315,8 @@ export function InboxCard({
   const [hinted, setHinted] = useState(false)
   const titleId = useId()
   const { isIn, land } = useLanded(item)
-  // every write the card makes goes through here, and a card whose answer the relay does not carry sends nothing; a refusal shows in the Mac's own words
+  // every write the card makes goes through here; a refusal shows in the Mac's own words
   const settle = async (write: () => Promise<unknown>) => {
-    if (!answers) return false
     const after = async () => {
       await queryClient.invalidateQueries({ queryKey: INBOX_QUERY_KEY })
       // an own card's Approve writes usage.accounts, so Settings > Accounts reads its switch again
@@ -1411,9 +1401,7 @@ export function InboxCard({
   const fresh = item.readAt === null && shelf !== "done" && shelf !== "archived"
   // a pinned card leads its tab (orderInboxItems), its band's pin filled
   const pinned = Boolean(item.pinnedAt)
-  // the hosted build's relay carries no read mark, so a click there leaves it to this Mac
-  const read = () =>
-    unread && !paused && !config.hosted ? void settle(() => markRead([item.id])) : undefined
+  const read = () => (unread && !paused ? void settle(() => markRead([item.id])) : undefined)
   const busy = pending || paused || isIn
   // a row that just moved under him keeps its buttons focusable, dimmed and saying why, so focus stays put and a click meant for another item lands on none
   const hold = paused ? OFF_FOCUSABLE : {}
@@ -1468,14 +1456,13 @@ export function InboxCard({
     void send(() => replyItem(item.id, text)).then((sent) => sent && setNote(""))
   }
 
-  const title =
-    unread && !config.hosted ? (
-      <button type="button" className="text-left" onClick={read}>
-        {item.title}
-      </button>
-    ) : (
-      item.title
-    )
+  const title = unread ? (
+    <button type="button" className="text-left" onClick={read}>
+      {item.title}
+    </button>
+  ) : (
+    item.title
+  )
 
   // why Approve is off, while an accept card cannot show its change; an Approve picked before then counts as no pick
   const off = approveOff(changes)
@@ -1523,7 +1510,7 @@ export function InboxCard({
       setPick={ticking ? (row) => setTicks((now) => tickRow(choices.rows, now, row)) : setPick}
       ticks={ticking ? ticks : undefined}
     />
-  ) : secretAsk && !config.hosted ? (
+  ) : secretAsk ? (
     // masked, never saved by the browser, and a key here stays in the field; Enter submits; enabled while the card is paused, as the comment box is, so a paste in that second lands
     <Input
       aria-label={`Value for ${secretKey}`}
@@ -1551,33 +1538,27 @@ export function InboxCard({
         {item.preview.thread && (
           <p className="text-muted-foreground text-xs font-medium">Your message</p>
         )}
-        {!answers ? (
-          <p className="whitespace-pre-wrap">{draft}</p>
-        ) : (
-          <>
-            <Textarea
-              aria-label={`Message to ${item.preview.to}`}
-              className={BOX}
-              value={draft}
-              onChange={(event) => setDraft(event.target.value)}
-            />
-            {restorable && (
-              <Hint content="Its poster changed the message: put back the words you typed">
-                <Button
-                  size="xs"
-                  variant="ghost"
-                  className="text-muted-foreground self-start"
-                  onClick={() => {
-                    setDraft(restorable.text)
-                    setRestorable(null)
-                  }}
-                >
-                  <RiArrowGoBackLine data-icon="inline-start" />
-                  Restore my edit
-                </Button>
-              </Hint>
-            )}
-          </>
+        <Textarea
+          aria-label={`Message to ${item.preview.to}`}
+          className={BOX}
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+        />
+        {restorable && (
+          <Hint content="Its poster changed the message: put back the words you typed">
+            <Button
+              size="xs"
+              variant="ghost"
+              className="text-muted-foreground self-start"
+              onClick={() => {
+                setDraft(restorable.text)
+                setRestorable(null)
+              }}
+            >
+              <RiArrowGoBackLine data-icon="inline-start" />
+              Restore my edit
+            </Button>
+          </Hint>
         )}
       </div>
       {item.preview.attachments ? <Attachments items={item.preview.attachments} /> : null}
@@ -1641,8 +1622,7 @@ export function InboxCard({
           </Button>
         </Hint>
       ) : (
-        retryable(item, now) &&
-        !config.hosted && (
+        retryable(item, now) && (
           <Hint content={held}>
             <Button
               size="sm"
@@ -1718,19 +1698,6 @@ export function InboxCard({
           </Button>
         </Hint>
       </>
-    ) : item.kind === "update" && item.preview.approve ? (
-      // a pending Yard post's or invite request's Approve opens its page on Yard in the browser, where the owner is signed in, since a token never approves either
-      <Button
-        size="sm"
-        variant="outline"
-        className={SIDE_TONES.approve}
-        render={<a href={item.preview.approve} target="_blank" rel="noopener noreferrer" />}
-        nativeButton={false}
-        onClick={read}
-      >
-        <RiExternalLinkLine data-icon="inline-start" />
-        Approve
-      </Button>
     ) : null
 
   // one icon button per verb, named in its label and saying on hover what it does
@@ -1766,9 +1733,7 @@ export function InboxCard({
           setPicking={setPicking}
         />
       )}
-      {/* the relay carries no Plan, so the hosted build offers neither it nor Planned's Move back */}
       {buttons.includes("plan") &&
-        !config.hosted &&
         verb(
           "Plan",
           "onto the Planned shelf, held for a later start; its poster is told nothing, and it waits as before",
@@ -1783,7 +1748,6 @@ export function InboxCard({
           () => void onAnswer("archive"),
         )}
       {buttons.includes("moveBack") &&
-        !(config.hosted && shelf === "planned") &&
         verb(
           "Move back",
           shelf !== "planned" && plannedFlag(item)
@@ -1806,46 +1770,38 @@ export function InboxCard({
           <RiCloseLine />,
           () => void onAnswer("dismiss"),
         )}
-      {/* a Reply is a write the relay does not carry, so the hosted build's comment rides the answer alone */}
-      {!config.hosted && (
-        <Hint
-          content={
-            held ??
-            (secretAsk || !chat
-              ? "Reply: your comment alone, to its poster"
-              : "Reply: your comment alone, to its poster, or with the box empty, in your chat")
-          }
+      <Hint
+        content={
+          held ??
+          (secretAsk || !chat
+            ? "Reply: your comment alone, to its poster"
+            : "Reply: your comment alone, to its poster, or with the box empty, in your chat")
+        }
+      >
+        <Button
+          size={enterSends ? "sm" : "icon-sm"}
+          variant="outline"
+          aria-label={`Reply to ${itemTag(item)}`}
+          aria-keyshortcuts={enterSends ? "Enter" : undefined}
+          className={cn("shrink-0", enterSends && "pr-1.5")}
+          disabled={busy}
+          {...hold}
+          onClick={onReply}
         >
-          <Button
-            size={enterSends ? "sm" : "icon-sm"}
-            variant="outline"
-            aria-label={`Reply to ${itemTag(item)}`}
-            aria-keyshortcuts={enterSends ? "Enter" : undefined}
-            className={cn("shrink-0", enterSends && "pr-1.5")}
-            disabled={busy}
-            {...hold}
-            onClick={onReply}
-          >
-            <RiReplyLine />
-            {/* shadcn's Kbd in a Button: while the box holds words Enter sends, it shows the key */}
-            {enterSends && (
-              <>
-                Reply
-                <Kbd>Enter</Kbd>
-              </>
-            )}
-          </Button>
-        </Hint>
-      )}
+          <RiReplyLine />
+          {/* shadcn's Kbd in a Button: while the box holds words Enter sends, it shows the key */}
+          {enterSends && (
+            <>
+              Reply
+              <Kbd>Enter</Kbd>
+            </>
+          )}
+        </Button>
+      </Hint>
     </div>
   )
 
-  // a card whose answer the relay does not carry holds no buttons: a paired hosted page says to answer it on the Mac, and one with no key leaves it to the Inbox's one read-only line
-  const footer = !answers ? (
-    writes.send ? (
-      <CardFooter className="text-muted-foreground text-xs">{ON_THE_MAC_LINE}</CardFooter>
-    ) : null
-  ) : (
+  const footer = (
     <CardFooter className="flex-wrap gap-2">
       {footerInForm ? (
         // shadcn's questionnaire actions in a row that wraps on a narrow card: a multi-question ask's Previous first on every question (off on the first), then Next, which the primitive shows on all but the last question, and Send, which it shows on the last alone, so the two share the second place (PG-3178); Previous and Next step with or without a pick, and a multi-question ask's Send stays on (PG-3333), every other Send off until an option is picked, saying why on hover and focus; then the card's own buttons
@@ -1972,42 +1928,41 @@ export function InboxCard({
     </CardFooter>
   )
 
-  // the card's last block before its buttons: his comment, the note with whatever he answers, or alone through Reply, which stays on the Mac, so the hosted build draws it only where it rides an answer; shared by the single-question item and the multi-question steps
-  const noteContent =
-    !folded && answers && (noted || !config.hosted) ? (
-      // the same gap-2 above it as between the choices
-      <CardContent className="mt-[calc(--spacing(2)-var(--card-spacing))]">
-        {/* a box turned disabled drops focus to the page, so words dictated or typed as a card above leaves land nowhere: it stays enabled while the card is paused and turns read-only while its answer is on its way */}
-        <NoteBox
-          id={commentId}
-          placeholder={
-            keepsReply && !config.hosted
-              ? "Type a note to Playground, then press Reply"
-              : noted
-                ? "Add an optional comment"
-                : "Add a comment"
-          }
-          readOnly={pending}
-          value={note}
-          onChange={(event) => {
-            setNote(event.target.value)
-            if (event.target.value.trim() !== "") setHinted(false)
-          }}
-          // Enter sends the words as Reply does, on every card that draws Reply
-          onKeyDown={(event) => {
-            const action = noteKey(keyOf(event), { replies: !config.hosted, text: note })
-            if (action === null) return
-            event.preventDefault()
-            if (action === "send" && !busy) onReply()
-          }}
-        />
-        {hinted && (
-          <p className="text-muted-foreground mt-2 text-xs">
-            Type your note in the box above, then press Reply. The token goes in its own field
-          </p>
-        )}
-      </CardContent>
-    ) : null
+  // the card's last block before its buttons: his comment, the note with whatever he answers, or alone through Reply; shared by the single-question item and the multi-question steps
+  const noteContent = !folded ? (
+    // the same gap-2 above it as between the choices
+    <CardContent className="mt-[calc(--spacing(2)-var(--card-spacing))]">
+      {/* a box turned disabled drops focus to the page, so words dictated or typed as a card above leaves land nowhere: it stays enabled while the card is paused and turns read-only while its answer is on its way */}
+      <NoteBox
+        id={commentId}
+        placeholder={
+          keepsReply
+            ? "Type a note to Playground, then press Reply"
+            : noted
+              ? "Add an optional comment"
+              : "Add a comment"
+        }
+        readOnly={pending}
+        value={note}
+        onChange={(event) => {
+          setNote(event.target.value)
+          if (event.target.value.trim() !== "") setHinted(false)
+        }}
+        // Enter sends the words as Reply does, on every card that draws Reply
+        onKeyDown={(event) => {
+          const action = noteKey(keyOf(event), note)
+          if (action === null) return
+          event.preventDefault()
+          if (action === "send" && !busy) onReply()
+        }}
+      />
+      {hinted && (
+        <p className="text-muted-foreground mt-2 text-xs">
+          Type your note in the box above, then press Reply. The token goes in its own field
+        </p>
+      )}
+    </CardContent>
+  ) : null
 
   return (
     <Card
@@ -2054,58 +2009,53 @@ export function InboxCard({
         chevron={<Reopen open={open} setOpen={setToggled} />}
         focusHeld={focusHeld}
         handle={
-          // the hosted build's relay carries no move, so its cards keep their places
-          config.hosted || !answers ? null : (
-            <Hint content={held ?? "Move: drag it, or press Space, then the arrows, then Space"}>
-              <button
-                ref={setActivatorNodeRef}
-                type="button"
-                aria-label={`Move ${itemTag(item)}`}
-                className={cn(BAND_BUTTON, "cursor-grab touch-none aria-disabled:opacity-50")}
-                disabled={pending}
-                {...attributes}
-                {...listeners}
-                // a card that just moved keeps its handle focusable, so a keyboard move keeps its place
-                aria-disabled={paused || undefined}
-              >
-                <RiDraggable className="size-3.5" aria-hidden />
-              </button>
-            </Hint>
-          )
+          <Hint content={held ?? "Move: drag it, or press Space, then the arrows, then Space"}>
+            <button
+              ref={setActivatorNodeRef}
+              type="button"
+              aria-label={`Move ${itemTag(item)}`}
+              className={cn(BAND_BUTTON, "cursor-grab touch-none aria-disabled:opacity-50")}
+              disabled={pending}
+              {...attributes}
+              {...listeners}
+              // a card that just moved keeps its handle focusable, so a keyboard move keeps its place
+              aria-disabled={paused || undefined}
+            >
+              <RiDraggable className="size-3.5" aria-hidden />
+            </button>
+          </Hint>
         }
         item={item}
         now={now}
         onRead={() => read()}
         onToggle={() => setToggled(!open)}
-        // one toggle beside the handle, filled while pinned; the relay carries no pin, so the hosted build's card leaves it to this Mac
+        // one toggle beside the handle, filled while pinned
         pin={
-          config.hosted ? null : (
-            <Hint
-              content={
-                held ??
-                (pinned
-                  ? "Unpin: it moves below the pinned cards, above any you placed in your own order"
-                  : "Pin: it stays at the top of this tab, the newest pin first")
-              }
+          <Hint
+            content={
+              held ??
+              (pinned
+                ? "Unpin: it moves below the pinned cards, above any you placed in your own order"
+                : "Pin: it stays at the top of this tab, the newest pin first")
+            }
+          >
+            <button
+              type="button"
+              aria-label={`${pinned ? "Unpin" : "Pin"} ${itemTag(item)}`}
+              className={cn(BAND_BUTTON, "aria-disabled:opacity-50")}
+              // stays enabled while the write runs, so a keypress keeps the focus on this pin
+              aria-disabled={busy || undefined}
+              onClick={() => {
+                if (!busy) void settle(() => pinItem(item.id, !pinned))
+              }}
             >
-              <button
-                type="button"
-                aria-label={`${pinned ? "Unpin" : "Pin"} ${itemTag(item)}`}
-                className={cn(BAND_BUTTON, "aria-disabled:opacity-50")}
-                // stays enabled while the write runs, so a keypress keeps the focus on this pin
-                aria-disabled={busy || undefined}
-                onClick={() => {
-                  if (!busy) void settle(() => pinItem(item.id, !pinned))
-                }}
-              >
-                {pinned ? (
-                  <RiPushpinFill className="size-3.5" aria-hidden />
-                ) : (
-                  <RiPushpinLine className="size-3.5" aria-hidden />
-                )}
-              </button>
-            </Hint>
-          )
+              {pinned ? (
+                <RiPushpinFill className="size-3.5" aria-hidden />
+              ) : (
+                <RiPushpinLine className="size-3.5" aria-hidden />
+              )}
+            </button>
+          </Hint>
         }
         fresh={fresh}
         replying={marked}
@@ -2716,7 +2666,6 @@ export function Inbox({ viewing }: { viewing: boolean }) {
   const { data, error } = useInbox(allowed)
   const queryClient = useQueryClient()
   const now = useNow()
-  const writes = useYardWrites()
   const [bulkPending, setBulkPending] = useState(false)
   const [bulkError, setBulkError] = useState<string | null>(null)
   // the ids in the order he sees them, set on the first read and when he takes what waits behind the pill
@@ -2853,7 +2802,7 @@ export function Inbox({ viewing }: { viewing: boolean }) {
       {pill && (
         <NewPill ref={pillButton} count={pill.count} leaving={pill.leaving} onTake={takeToCard} />
       )}
-      {config.hosted ? null : clearing === 0 ? (
+      {clearing === 0 ? (
         <span className="text-muted-foreground grid size-6 place-items-center">
           <RiCheckDoubleLine className="size-3" aria-label="All read" />
         </span>
@@ -2876,7 +2825,7 @@ export function Inbox({ viewing }: { viewing: boolean }) {
   // Archive's one click dismisses each card in turn, as each card's own Dismiss; Done's marks what settled on its own read, typing nothing into any session
   const shelfActions = (place: Exclude<Shelf, "inbox">, shelf: readonly InboxItem[]) => {
     const { bulk: sweep } = shelfRow(place, [...shelf])
-    if (!sweep || config.hosted) return null
+    if (!sweep) return null
     const label = SHELF_LABELS[place]
     return (
       <ShelfDismiss
@@ -2898,7 +2847,6 @@ export function Inbox({ viewing }: { viewing: boolean }) {
   return (
     <InboxRefsContext value={cardOf}>
       <section aria-label="Inbox" className="@container flex flex-col gap-3">
-        {!writes.send && <ReadOnlyLine />}
         {/* no gap under the tab row, so each panel's pt-8 alone sets where its cards start */}
         <Tabs
           className="gap-0"

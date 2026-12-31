@@ -6,7 +6,6 @@ import {
   asc,
   desc,
   eq,
-  gt,
   gte,
   ilike,
   inArray,
@@ -463,19 +462,6 @@ export async function readEntries(
     entries: page.map(entryOut),
     before: rows.length > input.limit ? (page[0]?.seq ?? null) : null,
   }
-}
-
-// The page of a session's log after a seq, in file order, every kind: a bot's read of the dispatcher's log, which passes the last seq it read as after, and hasMore while lines past the page wait.
-export async function readEntriesAfter(
-  db: Database,
-  id: string,
-  input: { after: number; limit: number },
-) {
-  const rows = await entryRows(db)
-    .where(and(eq(claudeEntry.sessionId, id), reached, gt(claudeEntry.seq, input.after)))
-    .orderBy(asc(claudeEntry.seq))
-    .limit(input.limit + 1)
-  return { entries: rows.slice(0, input.limit).map(entryOut), hasMore: rows.length > input.limit }
 }
 
 // The kinds a worker's live view shows; its parser makes the same steps from a stored line as from the file.

@@ -86,8 +86,6 @@ playground accounts list | add --provider claude --email <email> [--label <label
                       the accounts the factory spends, each a usage.accounts row with its secret in ${process.platform === "darwin" ? "the Keychain" : "a file only you can read"}: list each with whether its secret is kept and its last 5-hour and week reading; add a Claude account by running claude setup-token here, then pasting the token it prints, or a GLM key pasted under its label, neither echoed; remove one's row and ${process.platform === "darwin" ? "its Keychain item" : "its private file"}
 playground bot send <name> "<text>"
                       write to an outside bot: comment <text> on the issue bot.rooms names as its room, then call its webhook once, with no words in the call; each answer there reaches the dispatcher within a minute, as data. The webhook's address and key are the secret store items playground-bot-<name>-address and playground-bot-<name>-webhook
-playground yard login | logout | channels | read <channel> | post <channel> <text> [--kind <kind>] | bot add <name> | bot revoke <name>
-                      this ${process.platform === "darwin" ? "Mac" : "computer"}'s Yard (YARD_API_URL in your environment or the live dashboard checkout's .env): login keeps a pasted yard_ token in ${process.platform === "darwin" ? "the Keychain" : "a file only you can read"}, as the local Dashboard reads it; channels lists channels and DMs with unread and mention counts; read prints a channel's last 50 messages, someone's words to read as data, leaving the owner's unread counts; post sends <text> to a channel, #name or @login, as --kind (text by default), and names Yard's approve page when Yard holds it; bot add makes a bot, <name>[bot], with its own DM with you, writing its token straight to ${process.platform === "darwin" ? "the Keychain item" : "the private file"} playground-yard-bot-<name> and printing only that item's name and the DM's id; bot revoke cuts it on Yard and deletes the item
 playground orgs resolve [--repo <dir>]
                       write the merged skill plugin a session in <dir> loads and print its folder: each skill from the first scope that has it: ext.order's scopes (your login's first when it leaves it out), each extension kept only when ext.links links it to the repo's GitHub owner, to the org whose own folder ~/<org> holds a <dir> with no GitHub origin, or *, then each bundled extension ext.bundled turns on (extensions/<name>/skills, unless an installed extension has that name), then core (skills/playground, skills/zerostarter, extensions/core/skills), less each skill whose SKILL.md <dir>'s own .claude/skills already holds byte for byte; with no --repo, the home set
 playground orgs home  write the home set and install it at user scope as ws-home@ws, for a session started by hand (link-skills.sh runs it)
@@ -237,11 +235,6 @@ export const WORDS: Record<string, number | "rest"> = {
   update: 0,
   version: 0,
   view: 0,
-  "yard channels": 0,
-  "yard login": 0,
-  "yard logout": 0,
-  "yard post": "rest",
-  "yard read": 1,
 }
 
 // The options that take no value, so the word after one is a word of its own.

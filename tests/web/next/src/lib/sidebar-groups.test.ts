@@ -42,10 +42,10 @@ describe("the sidebar's groups, open or closed", () => {
     const store = storage()
     const tab = groupsState(() => store)
     tab.set("Scripts", true)
-    tab.set("Channels", false)
+    tab.set("Subagents", false)
     const stored = afterReload(store)
     expect(groupOpen(stored, "Scripts", false)).toBe(true)
-    expect(groupOpen(stored, "Channels", true)).toBe(false)
+    expect(groupOpen(stored, "Subagents", true)).toBe(false)
   })
 
   // The tab reads its own state alone after the first read, so no store, however it fails, leaves a toggle dead or the page down; each case makes the getter a page reaches localStorage through.
@@ -93,16 +93,14 @@ describe("the sidebar's groups, in the order you dragged them into", () => {
   test("a group moved to the bottom stays there after a reload", () => {
     const store = storage()
     const order = groupOrder(null)
-    const moved = moveGroup(order, order, order.indexOf("Channels"), order.length - 1)
+    const moved = moveGroup(order, order, order.indexOf("Orchestrators"), order.length - 1)
     orderState(() => store, "octocat").set(moved)
     expect(orderAfterReload(store)).toEqual([
-      "Direct messages",
-      "Orchestrators",
       "AI Runners",
       "Subagents",
       "Scripts",
       "Other",
-      "Channels",
+      "Orchestrators",
     ])
   })
 
@@ -110,8 +108,6 @@ describe("the sidebar's groups, in the order you dragged them into", () => {
     expect(groupOrder(JSON.stringify(["Scripts", "Orchestrators"]))).toEqual([
       "Scripts",
       "Orchestrators",
-      "Channels",
-      "Direct messages",
       "AI Runners",
       "Subagents",
       "Other",
@@ -127,35 +123,26 @@ describe("the sidebar's groups, in the order you dragged them into", () => {
       "Orchestrators",
       "Subagents",
       "Scripts",
-      "Channels",
-      "Direct messages",
       "AI Runners",
       "Other",
     ])
   })
 
+  // an order saved while Yard's Channels and Direct messages stood in the sidebar still names them
   test("a group the sidebar no longer has drops out, and a repeated one counts once", () => {
     expect(
-      groupOrder(JSON.stringify(["Dispatchers", "Scripts", "Gone", "Scripts", 3, "Channels"])),
-    ).toEqual([
-      "Scripts",
-      "Channels",
-      "Direct messages",
-      "Orchestrators",
-      "AI Runners",
-      "Subagents",
-      "Other",
-    ])
+      groupOrder(
+        JSON.stringify(["Dispatchers", "Channels", "Scripts", "Direct messages", "Scripts", 3]),
+      ),
+    ).toEqual(["Scripts", "Orchestrators", "AI Runners", "Subagents", "Other"])
   })
 
   test("a move counts only the groups showing, and a hidden group keeps its place", () => {
     const order = groupOrder(null)
-    // Channels, Direct messages and Other show no rows, so the sidebar draws the other four
-    const shown = order.filter((group) => !["Channels", "Direct messages", "Other"].includes(group))
+    // Other shows no rows, so the sidebar draws the other four
+    const shown = order.filter((group) => group !== "Other")
     // Move up on Orchestrators, the first shown, has nowhere to go, and on AI Runners passes Orchestrators alone
     expect(moveGroup(order, shown, 1, 0)).toEqual([
-      "Channels",
-      "Direct messages",
       "AI Runners",
       "Orchestrators",
       "Subagents",
@@ -163,8 +150,6 @@ describe("the sidebar's groups, in the order you dragged them into", () => {
       "Other",
     ])
     expect(moveGroup(order, shown, 0, shown.length - 1)).toEqual([
-      "Channels",
-      "Direct messages",
       "AI Runners",
       "Subagents",
       "Scripts",
@@ -177,7 +162,7 @@ describe("the sidebar's groups, in the order you dragged them into", () => {
     const store = storage()
     const order = groupOrder(null)
     orderState(() => store, "octocat").set(moveGroup(order, order, 0, 1))
-    expect(orderAfterReload(store, "octocat").slice(0, 2)).toEqual(["Direct messages", "Channels"])
+    expect(orderAfterReload(store, "octocat").slice(0, 2)).toEqual(["AI Runners", "Orchestrators"])
     expect(orderAfterReload(store, "hubot")).toEqual([...ORDERED_GROUPS])
   })
 
@@ -185,10 +170,6 @@ describe("the sidebar's groups, in the order you dragged them into", () => {
     const tab = orderState(() => ({ getItem: refused, setItem: refused }), "octocat")
     const order = groupOrder(null)
     tab.set(moveGroup(order, order, 0, 2))
-    expect(groupOrder(tab.read()).slice(0, 3)).toEqual([
-      "Direct messages",
-      "Orchestrators",
-      "Channels",
-    ])
+    expect(groupOrder(tab.read()).slice(0, 3)).toEqual(["AI Runners", "Subagents", "Orchestrators"])
   })
 })

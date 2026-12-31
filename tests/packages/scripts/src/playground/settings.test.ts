@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -220,5 +220,40 @@ describe("playground settings", () => {
     Bun.spawnSync(["git", "-C", repo, "add", "."])
     const set = await cli(repo).run(["set", "owner.names", '["pat-dev"]', "--reason", "r"])
     expect(set).toMatchObject({ code: 0, err: "" })
+  })
+})
+
+describe("yard.logReaders, a setting that left with Yard", () => {
+  const KEY = "yard.logReaders"
+  const LIST = '{"made-up[bot]":"dm-1"}'
+
+  test("set refuses it as unknown and writes nothing", async () => {
+    const { data, run } = cli()
+    const set = await run(["set", KEY, LIST, "--reason", "r"])
+    expect(set.code).not.toBe(0)
+    expect(set.err).toContain(`no setting ${KEY}`)
+    expect(set.out).toBe("")
+    expect(existsSync(join(scopeDir(data, "made-up-me"), "settings.json"))).toBe(false)
+    expect(existsSync(join(extensionsDir(data), "policy.json"))).toBe(false)
+  })
+
+  test("a store that still holds it reads and writes every other key, and leaves it out of policy.json", async () => {
+    const { data, run } = cli()
+    await run(["set", "factory.repo", "made-up-me/copy", "--reason", "r"])
+    const file = join(scopeDir(data, "made-up-me"), "settings.json")
+    const stored = { ...json(file), [KEY]: JSON.parse(LIST) }
+    writeFiles(data, "made-up-me", new Map([["settings.json", JSON.stringify(stored)]]), {
+      author: "owner",
+      reason: "a value kept from before Yard left",
+    })
+    expect(JSON.parse((await run(["get", "factory.repo"])).out).value).toBe("made-up-me/copy")
+    expect(await run(["set", "factory.repo", "made-up-me/two", "--reason", "r"])).toMatchObject({
+      code: 0,
+      err: "",
+    })
+    const policy = json(join(extensionsDir(data), "policy.json")).values
+    expect(policy).toMatchObject({ "factory.repo": "made-up-me/two" })
+    expect(policy).not.toHaveProperty([KEY])
+    expect((await run(["list"])).code).toBe(0)
   })
 })

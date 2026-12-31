@@ -1,6 +1,6 @@
 ---
 name: to-inbox
-description: "Write every message the owner reads at a glance, an Inbox item or a reply in chat, Slack or Yard: a picture of the point with a short note (diff, ASCII, before and after shots, an HTML demo), emoji bullets on a card and plain ones in chat, in plain words, one callout, times in the owner's zone. Use before every `playground ask new` and every message to the owner: an ask, a draft, an update, a work status, a relay in chat or a demo."
+description: "Write every message the owner reads at a glance, an Inbox item or a reply in chat or Slack: a picture of the point with a short note (diff, ASCII, before and after shots, an HTML demo), emoji bullets on a card and plain ones in chat, in plain words, one callout, times in the owner's zone. Use before every `playground ask new` and every message to the owner: an ask, a draft, an update, a work status, a relay in chat or a demo."
 license: Complete terms in the repository's NOTICE
 ---
 
@@ -22,7 +22,7 @@ A card held for a later start carries `planned: true`, so it waits on the Planne
 
 Every decision and draft then takes step 10 once the owner answers; an update gets no answer, so it ends at step 9.
 
-A message outside the Inbox, a dispatcher's reply in chat or a Slack or Yard DM, takes steps 2 to 6 and 8, since Choices and Post belong to a card alone; a relay in chat, the dispatcher passing a session's message on to the owner, is one such message, its picture, note and bullets the session's point in the owner's words.
+A message outside the Inbox, a dispatcher's reply in chat or a Slack DM, takes steps 2 to 6 and 8, since Choices and Post belong to a card alone; a relay in chat, the dispatcher passing a session's message on to the owner, is one such message, its picture, note and bullets the session's point in the owner's words.
 In chat, step 2's picture is a fenced block (an ASCII flow or a diff; a work status block lives in its card, which chat names by its `#iN`), since no-chat-question sends a table, or three or more numbered steps, to one Inbox card instead, unless every row or step names an issue or PR (`scripts/hooks/README.md`).
 
 Pick the kind by how its card closes (asks.md's `settle` and `resolve` lines): you settle a decision or a draft you decided another way, and you resolve your own update once it has settled: an alert that has fixed itself, a progress card whose last step is done.
@@ -64,7 +64,7 @@ On an update, Done types you `done`: edit the same card for more, which brings i
 
    Mermaid is to render once the Inbox takes it; until then, draw the flow in ASCII.
 
-3. **Bullets.** Write three to five of asks.md's bullets, one fact each. On a card, lead a bullet with the legend's emoji where one fits and with none where none does, and keep the card lean, with no emoji beyond those markers and the tables its picture asks for. In chat, Slack, Yard or WhatsApp, write plain bullets or short sentences, with at most one emoji in the whole message, its picture included, and none by default, since a row of emoji reads as noise there. Done when no bullet holds two facts, and a message outside the Inbox holds one emoji or none.
+3. **Bullets.** Write three to five of asks.md's bullets, one fact each. On a card, lead a bullet with the legend's emoji where one fits and with none where none does, and keep the card lean, with no emoji beyond those markers and the tables its picture asks for. In chat, Slack or WhatsApp, write plain bullets or short sentences, with at most one emoji in the whole message, its picture included, and none by default, since a row of emoji reads as noise there. Done when no bullet holds two facts, and a message outside the Inbox holds one emoji or none.
 
    | Emoji | Marks                             |
    | ----- | --------------------------------- |
@@ -83,13 +83,13 @@ On an update, Done types you `done`: edit the same card for more, which brings i
 
 4. **Links.** Link each PR, ticket, commit, chat thread, doc and page the item names, in markdown, so the owner opens it from the card; an Inbox ref (`#iN`) stays as written, since the card links it to that item itself. A table kept in a code block for its columns links its words too: put each word's page in `preview.links` (`{"#N": "https://..."}`), and the same word in the block opens that page with no Links section under it; for a link per row, map the row's anchor to its own map (`{"#N": {"<title>": "<PR>", "🟨": "<DiffsHub page>"}}`), whose texts link on that row alone. A decision card opens with one links line, the PR, the page it acts on and the tool's official docs, and a card about a tool gives what those docs recommend before your own change. Done when each one the item names is a link.
 
-   | It names                  | Its link                                                                                                                                                                                    |
-   | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-   | A Playground PR           | `[#N](https://github.com/<factory.repo>/pull/N)`, the repo `playground settings get factory.repo` names                                                                                     |
-   | Another repo's PR, commit | `[#N](https://github.com/<owner>/<repo>/pull/N)`, ``[`<sha>`](https://github.com/<owner>/<repo>/commit/<sha>)``                                                                             |
-   | A ticket or a chat thread | its page in the org's tracker or chat, in the link form the org's extension gives                                                                                                           |
-   | A dashboard page          | in an Inbox card or the dashboard's chat, its path alone, `[System page](/dashboard/system)`, which opens on the dashboard's own host; in a Slack or Yard message, the page's name in words |
-   | A file in a repo          | its GitHub page at a commit, `https://github.com/<owner>/<repo>/blob/<sha>/<path>`                                                                                                          |
+   | It names                  | Its link                                                                                                                                                                            |
+   | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | A Playground PR           | `[#N](https://github.com/<factory.repo>/pull/N)`, the repo `playground settings get factory.repo` names                                                                             |
+   | Another repo's PR, commit | `[#N](https://github.com/<owner>/<repo>/pull/N)`, ``[`<sha>`](https://github.com/<owner>/<repo>/commit/<sha>)``                                                                     |
+   | A ticket or a chat thread | its page in the org's tracker or chat, in the link form the org's extension gives                                                                                                   |
+   | A dashboard page          | in an Inbox card or the dashboard's chat, its path alone, `[System page](/dashboard/system)`, which opens on the dashboard's own host; in a Slack message, the page's name in words |
+   | A file in a repo          | its GitHub page at a commit, `https://github.com/<owner>/<repo>/blob/<sha>/<path>`                                                                                                  |
 
 5. **Plain words.** Load [plain-words](../plain-words/SKILL.md) with the Skill tool, when step 2 has not, and write every sentence by its two rules. Done when each sentence passes them, and these two house rules too:
    - It speaks in the first person singular, "I", never "we" or the session's name: the poster's "I" in an ask, the owner's in a draft or a `slack` decision, which goes out in his voice (asks.md).
