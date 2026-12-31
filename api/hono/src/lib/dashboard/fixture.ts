@@ -875,8 +875,16 @@ export function fixtureHerdrInput(
     }
   }
   const send = (typed: string, pasted: boolean) => {
-    sent(session, typed, pasted, dir, now)
-    working()
+    const screen = state.screens[pane] ?? ""
+    // held as Claude Code holds it: in the box while it compacts, and above a box showing the queue hint while a command runs
+    if (screen.includes("Compacting conversation")) state.inputs[pane] = typed
+    else if (screen.includes("Running…")) {
+      state.screens[pane] = `${screen}\n❯ ${typed}`
+      state.inputs[pane] = "Press up to edit queued messages"
+    } else {
+      sent(session, typed, pasted, dir, now)
+      working()
+    }
   }
   const alias = "prompt" in input ? MODEL_COMMAND.exec(input.prompt)?.[1] : undefined
   if ("prompt" in input) {

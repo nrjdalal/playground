@@ -1327,4 +1327,30 @@ process.exit(0)
     expect(out.after).toEqual(["working", "working"])
     expect(out.answered as string).toStartWith("● Asking.\n─")
   }, 60_000)
+
+  // so a page on a fixture stack can show why a message waits
+  test.each(["✻ Compacting conversation… (38s · esc to interrupt)", "  ⎿  Running…"])(
+    "a pane that draws %p holds the prompt as Claude Code does, and writes no line",
+    async (drawn) => {
+      const dir = scratch("fixture-held")
+      const fixture = withHerdr()
+      fixture.herdr!.screens["w1:p1"] = drawn
+      writeFixture(fixture, join(dir, "fixture"), ROOTS)
+      const { code, result, stderr } = await inFixture(
+        `const h = await import(\`\${API}/lib/dashboard/herdr\`)
+const { fixtureConfigDir } = await import(\`\${API}/lib/dashboard/fixture\`)
+const { holdsQueued } = await import(\`\${API}/lib/dashboard/deliver\`)
+await h.prompt("herdr:playground:w1:p1", "hello there")
+const screen = await h.readScreen("herdr:playground:w1:p1", 40)
+const lines = (await Bun.file(\`\${fixtureConfigDir()}/${HERDR_TRANSCRIPT}\`).text()).trim()
+console.log(JSON.stringify({ held: holdsQueued(screen, "hello there"), lines }))
+process.exit(0)
+`,
+        dir,
+      )
+      expect({ code, stderr: code === 0 ? "" : stderr }).toEqual({ code: 0, stderr: "" })
+      expect(result).toEqual({ held: true, lines: "" })
+    },
+    60_000,
+  )
 })

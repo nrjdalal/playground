@@ -206,6 +206,8 @@ export type LocalLoad = { label: string; reason?: string; state: "failed" | "loa
 export type Worker = {
   // Set on the session the roster seats as the assistant (rosterFacts), whose view is labelled Assistant and whose box has the model and effort menu.
   assistant?: true
+  // When the command it runs in the foreground started, which holds every message to it until the command ends; absent when it runs none, or that is not known.
+  commandSince?: string
   cwd: string
   // The reasoning effort its newest reply ran with, as its transcript records it (low, medium, high, xhigh, max); null when none is known.
   effort: string | null
@@ -388,6 +390,12 @@ const waitOf = (value: unknown): HerdrWait | null =>
         tool: str(value.tool) || null,
       }
     : null
+
+// Pure: the oldest command a session runs in the foreground, a Bash call with no result yet that did not ask for the background.
+const foregroundOf = (calls: OpenCall[]): OpenCall | undefined =>
+  calls.find(
+    ({ input, name }) => name === "Bash" && !(isRecord(input) && input.run_in_background === true),
+  )
 
 // Pure: a herdr session's prompt as a card, herdr having no Feed: the open call in its transcript that raised it, read through feedItemOf(), which reads every card. Its hooks' stuck record (wait) names the kind and a permission's tool; with none, the newest open call is the prompt. None for a subagent's prompt (its calls are in its own transcript), an elicitation or a login, or when no open call fits.
 export function herdrFeed(calls: OpenCall[], wait: HerdrWait | null): FeedItem[] {
@@ -587,6 +595,7 @@ export function composeWorkers(
     const herdr = isHerdrSurface(surface)
     const feed =
       herdr && lifecycle === "needsInput" ? herdrFeed(read.calls, waitOf(record.herdr_wait)) : []
+    const command = lifecycle === "running" ? foregroundOf(read.calls) : undefined
     // A session is renamed while it runs (worker-wrath, runner-pride) with /rename, which its transcript records; its `claude -n` launch name never changes. So the transcript's newest name leads, then the launch name, then the title of a workspace that holds the session alone (in a shared one a session launched without a name is named for its folder rather than borrow another's role), and by its id only when it has no folder.
     const alone = perSpace.get(str(record.workspace_id)) === 1
     const name =
@@ -601,6 +610,7 @@ export function composeWorkers(
     const role = roleOf(name, rosterRoleOf(roster.roles, name))
     workers.push({
       ...(name === roster.assistant && { assistant: true as const }),
+      ...(command?.at && { commandSince: command.at }),
       cwd: str(record.cwd),
       effort: read.effort,
       eta: roster.etas.get(name) ?? null,

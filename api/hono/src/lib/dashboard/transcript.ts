@@ -425,8 +425,8 @@ export type Pickers = { answeredAt: string | null; interrupted: boolean; open: s
 
 const INTERRUPTED = "[Request interrupted by user"
 
-// A tool call still waiting on its result: what a herdr session's card shows of the prompt it raised (herdrFeed in workers.ts), herdr having no Feed. A subagent's call is its Agent call's business, so neither is kept.
-export type OpenCall = { at: string; id: string; input: unknown; name: string }
+// A tool call still waiting on its result: what a herdr session's card shows of the prompt it raised (herdrFeed in workers.ts), herdr having no Feed. A subagent's call is its Agent call's business, so neither is kept. `reply` is the id of the reply that made it.
+export type OpenCall = { at: string; id: string; input: unknown; name: string; reply?: string }
 
 // A session keeps at most this many open calls, the newest, so calls a crash left open never pile up.
 const OPEN_CALLS = 8
@@ -485,6 +485,28 @@ const textOf = (content: unknown): string =>
         .map((block) => (isRecord(block) && typeof block.text === "string" ? block.text : ""))
         .join("\n")
 
+// A Bash call as the background process its row lists.
+const processOf = (
+  { at, id, input }: Pick<OpenCall, "at" | "id" | "input">,
+  cwd: string,
+  taskId: string | null,
+): SessionTask => {
+  const bash = isRecord(input) ? input : {}
+  const command = firstLine(str(bash.command))
+  const label = firstLine(str(bash.description)) || command || "Process"
+  return {
+    ...(command ? { command: clip(command, SUMMARY_LIMIT) } : {}),
+    endedAt: null,
+    id,
+    job: command ? `${cwd}\n${command}` : undefined,
+    kind: "process",
+    label: clip(label, SUMMARY_LIMIT),
+    startedAt: at,
+    state: "running",
+    taskId,
+  }
+}
+
 // Pure: one transcript line folded into what earlier lines said. A subagent's own lines (isSidechain) are its parent's business only through the Agent call and its result, so they count for nothing here.
 export function factsIn(line: string, into: SessionFacts): SessionFacts {
   const d = parseRecord(line)
@@ -500,13 +522,17 @@ export function factsIn(line: string, into: SessionFacts): SessionFacts {
     loginExpired = failed && LOGIN_EXPIRED.test(textOf(content))
     if (str(message.model) && str(message.model) !== "<synthetic>") model = str(message.model)
     if (str(d.effort)) effort = str(d.effort)
+    const reply = str(message.id)
+    // a reply comes only once the one before it has all its results, so an earlier reply's open call is one a crash left behind
+    calls = calls.filter((call) => (call.reply ?? "") === reply)
     for (const block of Array.isArray(content) ? content : []) {
       if (!isRecord(block) || block.type !== "tool_use" || !str(block.id)) continue
       const input = isRecord(block.input) ? block.input : {}
       const id = str(block.id)
       const base = { endedAt: null, id, startedAt: at, state: "running" as const, taskId: null }
       if (block.name !== "Agent" && block.name !== "Task" && !calls.some((c) => c.id === id)) {
-        calls = [...calls, { at, id, input: block.input, name: str(block.name) }].slice(-OPEN_CALLS)
+        const call = { at, id, input: block.input, name: str(block.name), ...(reply && { reply }) }
+        calls = [...calls, call].slice(-OPEN_CALLS)
       }
       if (block.name === "AskUserQuestion" && !pickers.open.includes(id)) {
         pickers = { ...pickers, interrupted: false, open: [...pickers.open, id] }
@@ -515,16 +541,7 @@ export function factsIn(line: string, into: SessionFacts): SessionFacts {
         const label = firstLine(str(input.description)) || str(input.subagent_type) || "Subagent"
         tasks[id] = { ...base, kind: "agent", label: clip(label, SUMMARY_LIMIT) }
       } else if (block.name === "Bash" && input.run_in_background === true) {
-        const command = firstLine(str(input.command))
-        const label = firstLine(str(input.description)) || command || "Process"
-        const job = command ? `${str(d.cwd)}\n${command}` : undefined
-        tasks[id] = {
-          ...base,
-          ...(command ? { command: clip(command, SUMMARY_LIMIT) } : {}),
-          job,
-          kind: "process",
-          label: clip(label, SUMMARY_LIMIT),
-        }
+        tasks[id] = processOf({ at, id, input }, str(d.cwd), null)
       } else if (block.name === "TaskStop") {
         const task = findTask(tasks, str(input.task_id) || str(input.shell_id))
         if (task) tasks[task.id] = ended(task, "stopped", at)
@@ -535,7 +552,8 @@ export function factsIn(line: string, into: SessionFacts): SessionFacts {
     const result = isRecord(d.toolUseResult) ? d.toolUseResult : {}
     for (const block of content) {
       if (!isRecord(block) || block.type !== "tool_result") continue
-      calls = calls.filter((call) => call.id !== block.tool_use_id)
+      const call = calls.find((open) => open.id === block.tool_use_id)
+      calls = calls.filter((open) => open !== call)
       if (pickers.open.includes(str(block.tool_use_id))) {
         pickers = {
           answeredAt: at || null,
@@ -544,6 +562,10 @@ export function factsIn(line: string, into: SessionFacts): SessionFacts {
         }
       }
       const task = tasks[str(block.tool_use_id)]
+      // a command that ran too long for the foreground, which Claude Code moved to the background by itself
+      if (!task && call?.name === "Bash" && str(result.backgroundTaskId)) {
+        tasks[call.id] = processOf(call, str(d.cwd), str(result.backgroundTaskId))
+      }
       if (!task || task.state !== "running") continue
       const taskId = str(result.backgroundTaskId) || str(result.agentId) || null
       if (block.is_error === true) tasks[task.id] = ended(task, "failed", at)

@@ -540,7 +540,11 @@ export class DashboardChats {
               ...failWithFiles(action, message.attachments, error),
               ...(kept && { threadId: kept }),
             }
-          : { ...action, ...(kept && { threadId: kept }) },
+          : {
+              ...action,
+              ...(error.compacting === true && { compacting: true }),
+              ...(kept && { threadId: kept }),
+            },
       )
       if (action.type === "fail") return
     }

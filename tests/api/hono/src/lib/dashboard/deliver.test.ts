@@ -1620,13 +1620,17 @@ describe("deliver to a herdr session", () => {
         const result = await send()
         expect(result).toMatchObject({ code: "QUEUED", ok: false })
         expect(result.ok ? "" : result.reason).not.toMatch(/terminal/i)
+        // the next try, seconds later, reads the compaction off the screen
+        expect(await send()).toMatchObject({ code: "QUEUED", compacting: true, ok: false })
         expect(enters).toEqual([])
         expect(recorded).toEqual([])
       })
 
       test("the queue hint with the message queued above the box gives queued", async () => {
         const { enters, recorded, send } = queuedRun(QUEUED_ABOVE)
-        expect(await send()).toMatchObject({ code: "QUEUED", ok: false })
+        const result = await send()
+        expect(result).toMatchObject({ code: "QUEUED", ok: false })
+        expect(result).not.toHaveProperty("compacting")
         expect(enters).toEqual([])
         expect(recorded).toEqual([])
       })

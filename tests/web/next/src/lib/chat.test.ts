@@ -698,6 +698,30 @@ describe("DashboardChats", () => {
       jest.useRealTimers()
     }
   })
+
+  test("a held message knows its session compacts for as long as its newest try says so", async () => {
+    let compacting = true
+    const send = (async () =>
+      refused("CONFLICT", { delivery: "QUEUED", ...(compacting && { compacting }) })) as never
+    jest.useFakeTimers()
+    try {
+      const chats = new DashboardChats({ label: (name) => name, send })
+      chats.post("dispatcher", { attachments: [], text: "while it compacts" })
+      const after = async (seconds: number) => {
+        for (let second = 0; second < seconds; second++) {
+          await flush()
+          jest.advanceTimersByTime(1000)
+        }
+        await flush()
+        return chats.outbox()[0]?.compacting ?? false
+      }
+      expect(await after(1)).toBe(true)
+      compacting = false
+      expect(await after(12)).toBe(false)
+    } finally {
+      jest.useRealTimers()
+    }
+  })
 })
 
 describe("refreshingReplies", () => {

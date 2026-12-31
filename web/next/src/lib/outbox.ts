@@ -2,6 +2,7 @@ import type { Entry, Worker } from "@api/hono"
 import { markerOf } from "@packages/config/threads"
 
 import { agentLabel } from "@/lib/agent-label"
+import { messageTime } from "@/lib/time"
 
 // A file sent with a message, as the attachments picker hands it over; the outbox carries it so a pending bubble can show its chip.
 export type OutboxAttachment = {
@@ -20,6 +21,8 @@ export type OutboxMessage = {
   attachments: OutboxAttachment[]
   attempts: number
   code: string | null
+  // Its session compacted at the newest try, which is what holds it (QUEUED).
+  compacting?: boolean
   deliveredAt: string | null
   entryId: string | null
   id: string
@@ -149,6 +152,7 @@ export type OutboxAction =
   | {
       attempts: number
       code: string
+      compacting?: boolean
       id: string
       queuedAt?: string
       reason: string
@@ -260,6 +264,7 @@ export function outboxReducer(messages: OutboxMessage[], action: OutboxAction): 
           ...(action.threadId && { newThread: undefined, threadId: action.threadId }),
           attempts: action.attempts,
           code: action.code,
+          compacting: action.compacting,
           queuedAt: action.queuedAt ?? m.queuedAt,
           reason: action.reason,
           retryAt: action.retryAt,
@@ -538,6 +543,26 @@ export function statusLine(
   }
 }
 
+// How long a message waits before its bubble says what holds it, so a short command never flashes the line.
+export const WHY_HOLD_MS = 5000
+
+// What holds a message its session has, or takes once free, as its bubble shows it, and since when both the message and what holds it were there (WHY_HOLD_MS counts from that); null when neither the board nor the newest try knows, which leaves statusLine's words on the mark's hover alone.
+export function heldBy(
+  message: Pick<OutboxMessage, "at" | "code" | "compacting" | "state">,
+  { commandSince, label, now }: { commandSince?: string; label: string; now: Date },
+): { since: string; why: string } | null {
+  if (message.state !== "typed" && message.code !== QUEUED) return null
+  if (message.compacting && message.code === QUEUED) {
+    return { since: message.at, why: `Queued: ${label} is compacting its memory` }
+  }
+  if (!commandSince) return null
+  const since = Date.parse(commandSince) > Date.parse(message.at) ? commandSince : message.at
+  return {
+    since,
+    why: `Queued: ${label} is running a command since ${messageTime(commandSince, now)}`,
+  }
+}
+
 // The mark his footer draws for a message, one at a time in one fixed-width slot: a spinner until the session has it, one tick once typed into it or held by Claude Code (QUEUED), a double tick once its transcript holds it, or a red mark when it failed; statusLine's words are its hover and its screen-reader text.
 export type StatusMarkKind = "delivered" | "failed" | "sending" | "typed"
 
@@ -566,9 +591,9 @@ export const pendingAction = (
 // How long a message's Dismiss stays back once it is typed, so a state the send passes through in a moment never flashes its button (LIGHT_HOLD_MS holds a light the same way).
 export const TYPED_HOLD_MS = 1000
 
-// Whether a typed message has held its state long enough to offer Dismiss; a typedAt it does not know holds nothing back.
-export const typedHeld = (typedAt: string | null, now: number): boolean =>
-  typedAt === null || now - Date.parse(typedAt) >= TYPED_HOLD_MS
+// Whether a state has held long enough to show what it holds back (a typed message's Dismiss, by default); a start it does not know holds nothing back.
+export const typedHeld = (since: string | null, now: number, ms = TYPED_HOLD_MS): boolean =>
+  since === null || now - Date.parse(since) >= ms
 
 // The line Undo sends after his message: the session reads it as his next turn, and the stream reads only this exact line as a marker, never his own words.
 export const UNSENT_MARKER =

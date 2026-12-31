@@ -1066,6 +1066,63 @@ describe("factsOf", () => {
     expect(Object.values(factsOf(ended).tasks).every((t) => t.endedAt === T1)).toBe(true)
   })
 
+  // Claude Code moves a command that ran too long for the foreground by itself: the call never asked for the background, and only its result says where it went.
+  describe("a command Claude Code moved to the background by itself", () => {
+    const started = assistant(
+      [use("t1", "Bash", { command: "bun run build\n--all", description: "Build the app" })],
+      { cwd: "/repo" },
+    )
+    const moved = result("t1", {
+      backgroundLimitMs: 1_800_000,
+      backgroundTaskId: "b789",
+      interrupted: false,
+      mainAgentCapApplied: true,
+      stderr: "",
+      stdout: "",
+      timedOutAfterMs: 15_000,
+    })
+
+    test("is listed as a process from its own start, and no longer as an open call", () => {
+      const facts = factsOf([started, moved].join("\n"))
+      expect(facts.calls).toEqual([])
+      expect(states([started, moved].join("\n"))).toEqual([
+        ["process", "Build the app", "running", "b789"],
+      ])
+      expect(facts.tasks.t1).toMatchObject({ command: "bun run build", startedAt: T0 })
+    })
+
+    test("ends with its notification, as a line of its own or as a queued command", () => {
+      const queued = line({
+        type: "attachment",
+        timestamp: T1,
+        attachment: {
+          type: "queued_command",
+          prompt:
+            "<task-notification>\n<task-id>b789</task-id>\n<tool-use-id>t1</tool-use-id>\n<status>completed</status>\n</task-notification>",
+        },
+      })
+      for (const end of [notice("b789", "t1", "completed"), queued]) {
+        expect(states([started, moved, end].join("\n"))).toEqual([
+          ["process", "Build the app", "done", "b789"],
+        ])
+      }
+    })
+
+    test("a command that ends in the foreground is no process", () => {
+      expect(states([started, result("t1", { stdout: "ok" })].join("\n"))).toEqual([])
+    })
+  })
+
+  test("a call an earlier reply left open, as a crash does, is open no more once the next reply comes", () => {
+    const said = (id: string, content: unknown[]) =>
+      assistant(content, { message: { content, id, model: "claude-opus-5-5" } })
+    const lost = said("msg_1", [use("t1", "Bash", { command: "sleep 60" })])
+    const beside = said("msg_1", [use("t2", "Bash", { command: "sleep 90" })])
+    expect(factsOf([lost, beside].join("\n")).calls.map((call) => call.id)).toEqual(["t1", "t2"])
+    const next = said("msg_2", [{ type: "text", text: "ok" }])
+    expect(factsOf([lost, beside, next].join("\n")).calls).toEqual([])
+  })
+
   test("a process is named by its description, and carries its command's first line", () => {
     const text = assistant([
       use("t2", "Bash", {

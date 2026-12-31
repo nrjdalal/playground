@@ -554,6 +554,7 @@ export const viewAfter = (
     ended: true,
     worker: {
       ...last.worker,
+      commandSince: undefined,
       feed: [],
       lifecycle: "unknown",
       light: "unknown",

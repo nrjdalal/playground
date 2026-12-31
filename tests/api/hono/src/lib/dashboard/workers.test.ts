@@ -1395,6 +1395,44 @@ describe("an ended session whose pid was reused", () => {
   })
 })
 
+// what holds a message to the session, as its bubble says
+describe("the command a session runs in the foreground", () => {
+  const T0 = "2026-10-05T22:10:00.000Z"
+  const T1 = "2026-10-05T22:11:00.000Z"
+  const call = (at: string, name = "Bash", input: unknown = { command: "bun run build" }) => ({
+    at,
+    id: `toolu_${at}_${name}`,
+    input,
+    name,
+  })
+  const since = (calls: ReturnType<typeof call>[], agent_lifecycle = "running") =>
+    fromRecords(
+      { sessions: [session({ agent_lifecycle, session_id: "s-greed" })] },
+      workspaces,
+      new Map(),
+      new Map(),
+      undefined,
+      new Map([["s-greed", { ...NO_FACTS, calls }]]),
+    ).workers[0]?.commandSince
+
+  test("is known by its start, the oldest one's when several run", () => {
+    expect(since([call(T0), call(T1)])).toBe(T0)
+  })
+
+  test("is no other tool's call, and no command that asked for the background", () => {
+    const background = { command: "bun run dev", run_in_background: true }
+    expect(since([call(T0, "Read", { file_path: "/x" }), call(T0, "Bash", background)])).toBe(
+      undefined,
+    )
+    expect(since([])).toBe(undefined)
+  })
+
+  test("holds nothing while the session waits on a prompt or has ended its turn", () => {
+    for (const lifecycle of ["needsInput", "idle"])
+      expect(since([call(T0)], lifecycle)).toBe(undefined)
+  })
+})
+
 describe("a picker he already answered", () => {
   // The session went needsInput as its picker went up, at 22:13:16.4Z.
   const waiting = session({

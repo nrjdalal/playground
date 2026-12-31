@@ -5824,7 +5824,9 @@
       "wC:p1": "⏺ The demo kettle is warm.",
       "wD:p1": "⏺ Done for the day.",
       "wI:p1": "⏺ Reading the thread's transcript for its title.",
-      "wJ:p1": "⏺ Round 1 is posted. Which of the two fixes do you want first?"
+      "wJ:p1": "⏺ Round 1 is posted. Which of the two fixes do you want first?",
+      "wF:p1": "⏺ Reading the two pages again.\n\n✻ Compacting conversation… (38s · esc to interrupt)",
+      "wK:p1": "⏺ Bash(git pull --ff-only)\n  ⎿  Running…"
     },
     "workspaces": [
       {

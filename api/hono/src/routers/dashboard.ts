@@ -313,6 +313,7 @@ export async function sendMessage(
     throw new ApiError(status, code, result.reason, {
       delivery: result.code,
       ...(result.behind && { behind: true }),
+      ...(result.compacting && { compacting: true }),
       ...(result.queuedAt && { queuedAt: result.queuedAt }),
       ...(kept && { threadId: kept }),
     })
