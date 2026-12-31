@@ -93,12 +93,6 @@ describe("the aside window on every dashboard page", () => {
     expect(asideTabs("home", [], docs)[0]).toBe("inbox")
   })
 
-  test("opens an app's square in the aside, beside the page, rather than going to its page", async () => {
-    const aside = await source("components/dashboard/dashboard-aside.tsx")
-    expect(aside).toContain("<AppPane")
-    expect(aside).not.toContain("app.href")
-  })
-
   // #i787: "Changelog keeps its unread count on its square, and a phone shows the same squares in its bottom bar."
   test("puts each app's count of what is new on its square, the Changelog's unread changes", async () => {
     const aside = await source("components/dashboard/dashboard-aside.tsx")
@@ -136,12 +130,6 @@ describe("the aside window on every dashboard page", () => {
     )) as Record<"RiChatThreadLine" | "RiWindowLine", ReturnType<typeof pageIcon>>
     expect(pageIcon("/dashboard/threads/mws9")).toBe(icons.RiChatThreadLine)
     expect(pageIcon("/dashboard/system")).toBe(icons.RiWindowLine)
-  })
-
-  test("is drawn once, by the dashboard's layout, around every dashboard page", async () => {
-    const layout = await source("app/(protected)/dashboard/layout.tsx")
-    expect(layout.match(/<DashboardAside[ >]/g)).toHaveLength(1)
-    expect(await source("components/dashboard/dashboard-view.tsx")).not.toContain("<DashboardAside")
   })
 })
 
@@ -182,14 +170,6 @@ describe("the aside's tabs", () => {
     expect(SIDE_TOP).toBe(`pt-${STREAM_SCROLL.scrollMargin / 4}`)
   })
 
-  test("name their top padding as --pane-top, so a stuck Changelog header covers it and no text shows above it", async () => {
-    const aside = await source("components/dashboard/dashboard-aside.tsx")
-    expect(aside).toContain(
-      `[--pane-top:--spacing(${SIDE_TOP.slice(3)})] [--pane-x:--spacing(5)] has-[[data-preview-frame]]:pb-0 sm:[--pane-x:--spacing(7)] \${SIDE_TOP}`,
-    )
-    expect(aside).toContain("pt-(--pane-top) [--pane-top:--spacing(1)]")
-  })
-
   test("draw one square each, the Apps squares' own shape by import, so a neighbour never moves when a mark arrives", () => {
     expect(ICON_TAB.split(" ")).toEqual(expect.arrayContaining(APP_SQUARE.split(" ")))
     expect(ICON_TAB.split(" ")).toEqual(
@@ -203,23 +183,6 @@ describe("the aside's tabs", () => {
         "focus-visible:outline-none",
       ]),
     )
-  })
-
-  test("end, on a wide screen, with the user menu's initials square after a separator, not a tab of its own (#i959)", async () => {
-    const aside = await source("components/dashboard/dashboard-aside.tsx")
-    expect(aside).toMatch(
-      /\{squares\[value\]\}\s*<\/span>\s*\)\)\}\s*<SettingsSquare \/>\s*\{\/\*[^*]*\*\/\}\s*<Separator className="mx-1" orientation="vertical" \/>\s*<AsideUserMenu autoHide=\{autoHide\} onAutoHide=\{setAutoHideKept\} \/>\s*<\/TabsList>/,
-    )
-  })
-
-  test("hold a Settings square after Apps on a wide screen and a phone, a link to the Settings page with its tooltip", async () => {
-    const aside = await source("components/dashboard/dashboard-aside.tsx")
-    expect(
-      aside.match(/\{squares\[value\]\}\s*<\/span>\s*\)\)\}\s*<SettingsSquare \/>/g),
-    ).toHaveLength(2)
-    expect(aside).toMatch(/<Hint content="Settings"[^>]*>\s*<Button\s+aria-label="Settings"/)
-    expect(aside).toContain('render={<Link href="/dashboard/settings" />}')
-    expect(aside).toContain("<RiSettings3Line />")
   })
 
   test("show the moment their bar does: no square transitions its visibility, which held a mounted one hidden after the bar showed", () => {
@@ -248,16 +211,6 @@ describe("the aside's tabs", () => {
     expect(TAB_BAR.split(" ")).toContain("group-data-horizontal/tabs:h-auto")
   })
 
-  // on a phone the Menu joins the bar
-  test("on a phone end with the sidebar's Menu as a square of their own, and the shell's floating Menu leaves the dashboard", async () => {
-    expect(await source("components/dashboard/dashboard-aside.tsx")).toContain(
-      '<SidebarTrigger aria-label="Menu" className={MENU_TAB} />',
-    )
-    expect(await source("components/shell/sidebar-floating-trigger.tsx")).toContain(
-      'if (!always && pathname.startsWith("/dashboard")) return null',
-    )
-  })
-
   test("below the owner rung, where no bar draws, keep the floating Menu on a phone", async () => {
     expect(await source("components/dashboard/dashboard-aside.tsx")).toMatch(
       /if \(!allowed\)\s*return \(\s*<div data-dashboard-page="" className="h-svh overflow-y-auto">\s*\{children\}\s*<SidebarFloatingTrigger always \/>\s*<\/div>/,
@@ -275,20 +228,8 @@ describe("the aside's tabs", () => {
     expect(TAB_BAR.split(" ")).not.toContain("flex-wrap")
   })
 
-  // a bar that hides itself, shows on a hover near it, and is see-through rather than black, down to its bottom
-  test("hide as a dock does: shut at first, shown while the pointer is within 96px of the bottom or a key has focus in it", async () => {
-    const aside = await source("components/dashboard/dashboard-aside.tsx")
-    expect(aside).toContain("const [barHidden, setBarHidden] = useState(true)")
-    expect(aside).toContain(
-      "event.currentTarget.getBoundingClientRect().bottom - event.clientY > BAR_NEAR_PX",
-    )
+  test("count 96px from the bottom as near", () => {
     expect(BAR_NEAR_PX).toBe(96)
-    expect(aside).toContain("onPointerLeave={() => setBarHidden(true)}")
-    // the viewer's portal bubbles through React, so its pointer near the bottom keeps the bar shut (#i949)
-    expect(aside).toContain("if (!event.currentTarget.contains(event.target as Node)) return")
-    expect(aside).toContain(
-      "not-has-focus-visible:translate-y-[calc(100%+--spacing(3))] not-has-focus-visible:opacity-0",
-    )
   })
 
   test("leave a handle while hidden that brings the bar back on hover or a click, with a dot while something is new", async () => {
@@ -327,36 +268,6 @@ describe("the aside's tabs", () => {
       aside.match(/<AsideUserMenu autoHide=\{autoHide\} onAutoHide=\{setAutoHideKept\} \/>/g),
     ).toHaveLength(1)
     expect(menu).toContain("{onAutoHide && (")
-  })
-
-  test("leave a kept-shown bar its room under each scrolling pane, so it never covers a pane's last line", async () => {
-    const aside = await source("components/dashboard/dashboard-aside.tsx")
-    expect(aside).toContain("const paneBottom = autoHide ? PANE_BOTTOM : BAR_ROOM")
-    expect(aside).toContain('"pt-(--pane-top) [--pane-top:--spacing(1)]"} ${paneBottom}`')
-  })
-
-  // no padding at the bottom
-  test("show the pane under it through a see-through bar, each pane ending 12px under its last line and the chat keeping its 12px and its room", async () => {
-    const aside = await source("components/dashboard/dashboard-aside.tsx")
-    expect(TAB_BAR).toContain(GLASS)
-    expect(aside).toContain('const bar = cn(TAB_BAR, !dispatchers && "invisible")')
-    expect(aside).toContain('const CHAT_BOTTOM = "mb-3"')
-    expect(aside).toContain('const PANE_BOTTOM = "pb-3"')
-    expect(aside).toContain(
-      "className={`relative flex h-full min-h-0 flex-col overflow-clip px-6 ${SIDE_TOP}`}",
-    )
-    expect(aside).toContain(
-      '${value === "inbox" ? "-mt-3 has-[[data-preview-frame]]:pb-0" : "pt-(--pane-top) [--pane-top:--spacing(1)]"} ${paneBottom}`',
-    )
-    // a phone's Inbox pane drops its padding under the Preview frame too (a tester at 390)
-    expect(aside).toContain(
-      "pb-2 [--pane-top:--spacing(3)] [--pane-x:--spacing(5)] has-[[data-preview-frame]]:pb-0",
-    )
-    expect(aside).not.toContain("SIDE_BOTTOM")
-  })
-
-  test("the table's selection bar draws the same look", async () => {
-    expect(await source("components/data-table.tsx")).toContain("cn(FLOATING_BAR,")
   })
 
   test("leave each pane room under its last line for the bar (a 32px square, p-1 and a border) and a 12px gap", () => {

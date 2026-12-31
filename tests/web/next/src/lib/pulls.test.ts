@@ -43,6 +43,7 @@ const agent = (name: string, pr: Pull | null, fields: Partial<Agent> = {}): Agen
   name,
   parked: null,
   pr,
+  pullKey: "",
   pullProblem: null,
   report: null,
   role: "worker",
@@ -243,6 +244,11 @@ describe("pullProblemOf", () => {
       "GitHub answered without the repository",
     )
     expect(pullProblemOf(agents.slice(0, 3), "s-dispatcher", true)).toBeNull()
+    const late = agent("worker-sloth", null, {
+      pullProblem: { late: true, reason: "GitHub has not answered yet", setup: false },
+    })
+    expect(pullProblemOf([late, ...agents], "s-dispatcher", true)?.late).toBeUndefined()
+    expect(pullProblemOf([late], "s-dispatcher", true)?.late).toBe(true)
   })
 })
 

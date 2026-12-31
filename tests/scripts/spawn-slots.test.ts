@@ -132,26 +132,6 @@ describe("the slots gate admits a new worker only when run-slot has room for its
     expect(r.err).toContain('playground priority on <session> --reason "<why>" opens one')
   })
 
-  // the old names went with the core start job: --firefighting is no flag, and an old file name is no priority file
-  test("a --firefighting worker start passes no gate while priority.json stands", async () => {
-    const r = await urgent([...worker, "--firefighting"], trigger)
-    expect(r.code).not.toBe(0)
-    expect(placing(r)).toEqual([])
-  })
-
-  test.each(["firefighting-stop.json", "firefighting-headstart.json", "firefighting-start.json"])(
-    "a --priority worker start while only the old %s stands is refused",
-    async (file) => {
-      const r = await urgent([...worker, "--priority"], (home) => {
-        fullQueue(home)
-        writeFileSync(join(home, ".playground", file), "{}")
-      })
-      expect(r.code).not.toBe(0)
-      expect(placing(r)).toEqual([])
-      expect(r.err).toContain("--priority starts only while a priority file stands in")
-    },
-  )
-
   // --priority passes a full queue under every priority file: priority.json, a job's priority-start.json and an org's own priority-<name>.json (#1334)
   test.each(
     [

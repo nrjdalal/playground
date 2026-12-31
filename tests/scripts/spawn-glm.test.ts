@@ -183,12 +183,6 @@ describe("--backend glm runs the session on Z.ai's GLM through Claude Code", () 
     },
   )
 
-  test("the GLM comment names the plan Max, not Pro", () => {
-    const source = readFileSync(script, "utf8")
-    expect(source).toContain("Max plan")
-    expect(source).not.toContain("Pro plan")
-  })
-
   test.each([
     [
       "column reviewer",

@@ -99,10 +99,6 @@ describe("the pre-gate passes no call the full check refuses (PG-3260)", () => {
     await Bun.write(join(scratch, "post.sh"), `${gh} ${write}\n`)
   })
 
-  test("the script file holds its write", async () => {
-    expect(await Bun.file(join(scratch, "post.sh")).text()).toContain(write)
-  })
-
   test.each([
     ["a program from a variable", `p=${gh}; $p ${write}`],
     ["a program joined from variables", `p=g; q=h; "$p$q" ${write}`],

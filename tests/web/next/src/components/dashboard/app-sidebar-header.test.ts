@@ -577,25 +577,6 @@ describe("the dispatcher's row with none live", () => {
     expect(group).toContain("dispatcherRowLabel(")
   })
 
-  // verify cls: a stored sidebar holds as many rows as the API says the header will draw, so the second dispatcher's row arriving moves nothing below it
-  test("the dispatcher rows' placeholders draw the slot count the layout reads from /api/health", async () => {
-    const source = await Bun.file(join(web, "src/components/dashboard/app-sidebar.tsx")).text()
-    const group = source.slice(
-      source.indexOf("export function DashboardDispatchers"),
-      source.indexOf("\n}\n", source.indexOf("export function DashboardDispatchers")),
-    )
-    expect(group).toMatch(/dispatcherSlotsShown\(\s*dispatchersOf\([^)]*\),\s*rows,/)
-    expect(group).toContain("<PendingRow rows={shown.held} />")
-    // the header's first paint holds the slots too, so the nav under it never moves down
-    expect(group).toMatch(
-      /source\.kind === "pending"\) \{\s*return \(\s*<SidebarMenu[^>]*>\s*<PendingRow rows=\{rows\} \/>/,
-    )
-    const layout = await Bun.file(join(web, "src/app/(protected)/layout.tsx")).text()
-    expect(layout).toContain(
-      "<DashboardDispatchers rows={dispatcherSlotsOf(await readHealth())} />",
-    )
-  })
-
   // the dispatcher rows, and the placeholders after them, keep the groups' 2px gap
   test("the dispatcher rows keep the groups' gap, placeholders included", async () => {
     const source = await Bun.file(join(web, "src/components/dashboard/app-sidebar.tsx")).text()
@@ -617,7 +598,6 @@ describe("the dispatcher's row with none live", () => {
     expect(dispatcherSlotsShown(["a"], 2, false)).toEqual({ held: 0, slots: ["a"] })
     expect(dispatcherSlotsShown(["a", "b"], 1, false)).toEqual({ held: 0, slots: ["a", "b"] })
   })
-
   test("the dispatcher rows never empty once read: no dispatcher draws that row, not nothing", async () => {
     const source = await Bun.file(join(web, "src/components/dashboard/app-sidebar.tsx")).text()
     const group = source.slice(

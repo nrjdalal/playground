@@ -57,7 +57,6 @@ describe("the split between a dashboard page and its aside", () => {
     expect(cookie).toContain("SameSite=Lax")
     expect(storedSplit(valueOf(cookie))).toEqual({ aside: 34.57, page: 65.43 })
   })
-
   test("is read by the dashboard's layout on the server and handed to the aside, which opens its halves at it", async () => {
     const layout = await source("app/(protected)/dashboard/layout.tsx")
     expect(layout).toMatch(/cookies\(\)/)

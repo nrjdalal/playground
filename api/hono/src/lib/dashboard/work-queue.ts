@@ -6,6 +6,7 @@ import {
   isRecord,
   nodes,
   PR_TTL_MS,
+  problemOf,
   str,
   type PullProblem,
 } from "@/lib/dashboard/agents"
@@ -106,7 +107,7 @@ const SEARCH = `query($q: String!) { search(query: $q, type: ISSUE, first: 50) {
 
 // A fixture stack asks GitHub nothing: its fixture holds the search's nodes. Made on the first read, since agents.ts, which this file reads from, also reads this one.
 let searchCache: ((owner: string) => Promise<unknown[]>) | null = null
-const searchWork = (owner: string): Promise<unknown[]> =>
+export const searchWork = (owner: string): Promise<unknown[]> =>
   (searchCache ??= cachedBy<unknown[]>(PR_TTL_MS, async (key) => {
     if (!readsLive()) return readFixtureMachine().work ?? []
     const { body } = await ghGraphql(["-f", `query=${SEARCH}`, "-f", `q=${workSearch(key)}`])
@@ -117,7 +118,7 @@ const searchWork = (owner: string): Promise<unknown[]> =>
     return nodes(search)
   }))(owner)
 
-// The work queue, or null while no work org is set, which asks GitHub nothing. A failed search names why, with no pulls.
+// The work queue, or null while no work org is set, which asks GitHub nothing. A failed or late search names why, with no pulls.
 export async function readWorkQueue(
   settings: { label: string; org?: string } = org.work,
   search: (owner: string) => Promise<unknown[]> = searchWork,
@@ -131,10 +132,7 @@ export async function readWorkQueue(
     }),
     (err: unknown) => ({
       label: settings.label,
-      problem: {
-        reason: err instanceof Error ? err.message : "GitHub could not be read",
-        setup: isRecord(err) && err.setup === true,
-      },
+      problem: problemOf(err),
       pulls: [],
     }),
   )
