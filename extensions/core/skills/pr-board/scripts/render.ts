@@ -214,8 +214,8 @@ export const build = (
   const recent = [...by.keys()].sort((a, b) => pin(a) - pin(b) || newest(b) - newest(a))
   for (const repo of recent) by.get(repo)!.sort((a, b) => b.updated.localeCompare(a.updated))
   const listed = recent.flatMap((repo) => by.get(repo)!)
-  const later = listed.filter((r) => config.later.includes(keyOf(r)))
   const never = listed.filter((r) => config.never.includes(keyOf(r)))
+  const later = listed.filter((r) => config.later.includes(keyOf(r)) && !never.includes(r))
   const live = (r: Row) => !later.includes(r) && !never.includes(r)
   // A ready or in-work row an open card names reads 🔔, since its next step is the owner's.
   const mark = (r: Row): string => {
@@ -271,10 +271,14 @@ export const build = (
     const links: Card["links"] = {}
     const head = `⬛️ ${"PR".padStart(W)}  ${"what".padEnd(whatWidth)}  ⬛️ ${"code".padStart(CW)}  ${"updated".padStart(UW)}  last`
     const lastCol = width(head.slice(0, head.indexOf("last")))
-    const group = (name: string, count: number) => {
-      const tag = config.manual.includes(name) ? " (manual)" : " (agentic)"
+    const group = (
+      name: string,
+      count: number,
+      tag = config.manual.includes(name) ? " (manual)" : " (agentic)",
+    ) => {
       const start = `⬛️${" ".repeat(W + 3)}${name}${tag}`
       links[name] = {
+        ...links[name],
         [name]: `https://github.com/${name}`,
         [`${count} open`]: `https://github.com/${name}/pulls`,
       }
@@ -302,12 +306,18 @@ export const build = (
     }
     const lines = [head]
     for (const repo of recent) {
-      const own = by.get(repo)!
+      const own = by.get(repo)!.filter((r) => !later.includes(r))
+      if (!own.length) continue
       lines.push("", group(repo, own.length))
       for (const [r, glyph] of stacked(own.filter(live))) lines.push(line([r, glyph], mark(r)))
-      for (const r of stacked(own.filter((r) => later.includes(r) && !never.includes(r))))
-        lines.push(line(r, "💤"))
       for (const r of stacked(own.filter((r) => never.includes(r)))) lines.push(line(r, "🚫"))
+    }
+    // Later rows stand in groups of their own, under every live one.
+    for (const repo of recent) {
+      const own = by.get(repo)!.filter((r) => later.includes(r))
+      if (!own.length) continue
+      lines.push("", group(repo, own.length, " (later)"))
+      for (const r of stacked(own)) lines.push(line(r, "💤"))
     }
     // Past ask's cap on a card's links, the lowest rows keep their number's link alone.
     const count = () => Object.values(links).reduce((sum, map) => sum + Object.keys(map).length, 0)
