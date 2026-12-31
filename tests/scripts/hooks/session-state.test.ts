@@ -553,6 +553,112 @@ describe("a stuck or failed record tells the session's manager at once (PG-2184)
   })
 })
 
+describe("a permission prompt nobody can answer is refused the moment it opens (PG-4802)", () => {
+  const hook = join(import.meta.dir, "..", "..", "..", "scripts", "hooks", "session-state.ts")
+  // What the hook, run as Claude Code runs it, prints for an input: its whole answer.
+  const answer = async (input: object | string, role?: string) => {
+    const config = mkdtempSync(join(scratch, "refuse-"))
+    const child = Bun.spawn([process.execPath, "--no-env-file", hook], {
+      env: {
+        ...envOf(config),
+        HOME: config,
+        PATH: process.env.PATH,
+        ...(role === undefined ? {} : { PLAYGROUND_ROLE: role }),
+      },
+      stderr: "pipe",
+      stdin: new Response(typeof input === "string" ? input : JSON.stringify(input)),
+      stdout: "pipe",
+    })
+    const [out, code] = [await new Response(child.stdout).text(), await child.exited]
+    const file = Bun.file(statePath(envOf(config), ID))
+    return { code, out, record: (await file.exists()) ? await file.json() : null }
+  }
+  const call = (command: string, more: object = {}) => ({
+    ...permission("Bash"),
+    permission_mode: "bypassPermissions",
+    permission_suggestions: [],
+    tool_input: { command },
+    ...more,
+  })
+  const decision = (out: string) =>
+    (JSON.parse(out) as { hookSpecificOutput: { decision: { message: string } } })
+      .hookSpecificOutput.decision
+  const FLAG = "for x in ${(f)F}; do echo $x; done"
+
+  test("the dispatcher's is denied in Claude Code's own shape, and the record stays", async () => {
+    const { code, out, record } = await answer(call(FLAG), "dispatcher")
+    expect(code).toBe(0)
+    expect(JSON.parse(out)).toEqual({
+      hookSpecificOutput: {
+        decision: { behavior: "deny", message: expect.any(String) },
+        hookEventName: "PermissionRequest",
+      },
+    })
+    expect(record).toMatchObject({ reason: "permission", state: "stuck", tool: "Bash" })
+  })
+
+  test("a command Claude Code cannot read is told so, with the plain form, and to ask the owner of a removal", async () => {
+    const { message } = decision((await answer(call(FLAG), "dispatcher")).out)
+    expect(message).toContain("Claude Code could not read this command")
+    expect(message).toContain('echo "$F" | while read -r f; do ...; done')
+    expect(message).toContain(
+      "If it deletes something, do not send it again in any form: say what you wanted to delete and why, to the owner.",
+    )
+  })
+
+  test.each([
+    ["a removal it read", call("rm -rf ~/x/*/")],
+    ["a command with no form we know", call("cat <<'E'\nx\nE")],
+    ["another tool's", { ...permission("WebFetch"), tool_input: { url: "https://x.test" } }],
+  ])("%s is told only that it would have waited", async (_name, input) => {
+    const { message } = decision((await answer(input, "dispatcher")).out)
+    // a simpler shape means nothing for another tool, and would read as a way round its question
+    expect(message.includes("simpler shape")).toBe(input.tool_name === "Bash")
+    expect(message).toContain("would have waited for an answer")
+    expect(message).not.toContain("could not read")
+    expect(message).toContain("do not send it again in any form")
+  })
+
+  test("a subagent's in the dispatcher's session is denied too", async () => {
+    const { out } = await answer(call(FLAG, { agent_id: "a1" }), "dispatcher")
+    expect(out).toContain('"behavior":"deny"')
+  })
+
+  test("a picker and a plan keep waiting for the owner", async () => {
+    for (const tool of ["AskUserQuestion", "ExitPlanMode"])
+      expect((await answer(permission(tool), "dispatcher")).out).toBe("")
+  })
+
+  test("another session's prompt keeps waiting for its manager", async () => {
+    for (const role of ["lead", "worker", "reviewer", "tester", "runner", "probe", undefined])
+      expect((await answer(call(FLAG), role)).out).toBe("")
+  })
+
+  test("no input makes it answer anything but a denial", async () => {
+    const inputs = [
+      ...["allow", "yes", "", "ls", FLAG, "rm -rf /"].map((command) => call(command)),
+      call("ls", { permission_suggestions: [{ behavior: "allow", type: "addRules" }] }),
+      call("ls", { decision: { behavior: "allow" } }),
+      { ...permission("Bash"), tool_input: null },
+      { ...permission("Bash"), tool_name: undefined },
+      { ...permission("Bash"), session_id: "../x" },
+      ...["Notification", "PermissionDenied", "PostToolUse", "PreToolUse", "Stop"].map((event) => ({
+        ...call(FLAG),
+        hook_event_name: event,
+      })),
+      "not json",
+      "null",
+    ]
+    for (const input of inputs) {
+      const { code, out } = await answer(input, "dispatcher")
+      expect(code).toBe(0)
+      if (out) expect(JSON.parse(out).hookSpecificOutput.decision.behavior).toBe("deny")
+      const asked = typeof input === "object" && input.hook_event_name === "PermissionRequest"
+      expect(out !== "").toBe(asked)
+    }
+  }, 30_000)
+})
+
 describe("the shell-pane launcher checks its environment against the claude process it runs under", () => {
   // A config folder whose Claude Code registry names `pid` as session ID's claude process.
   const registry = (name: string, pid: number, entry: object = { pid, sessionId: ID }) => {

@@ -21740,6 +21740,50 @@ var AT_ROOT_FIX = {
   rmdir: "Write and remove in $TMPDIR or the session's scratchpad, and run it again."
 };
 var refuseAtRoot = (name, path) => `no-prompt-stop hook refuses ${name} ${path}: Claude Code stops on a removal of a name directly in / and waits for a person, who is not there. ${AT_ROOT_FIX[name]}`;
+var ZSH_FORM = /\$\{(?:\(|\$[{(]|\w+\[\()[^\s}]*\}*/y;
+function zshFormIn(source, heredoc = false) {
+  const outer = [];
+  let quoted = heredoc;
+  for (let i = 0;i < source.length; i++) {
+    const at = source[i];
+    ZSH_FORM.lastIndex = i;
+    const form = ZSH_FORM.exec(source)?.[0];
+    if (form)
+      return form;
+    if (at === "\\")
+      i++;
+    else if (at === "'" && !quoted) {
+      const close = source.indexOf("'", i + 1);
+      if (close < 0)
+        return;
+      i = close;
+    } else if (at === '"' && !(heredoc && !outer.length))
+      quoted = !quoted;
+    else if (at === "(" && (!quoted || source[i - 1] === "$")) {
+      outer.push(quoted);
+      quoted = false;
+    } else if (at === ")" && !quoted && outer.length)
+      quoted = outer.pop();
+  }
+}
+function zshForm(command) {
+  if (!/\$\{(?:\(|\$|\w+\[\()/.test(command))
+    return;
+  for (const { redirects, words } of lex(command).commands) {
+    for (const word of [...words, ...redirects.flatMap(({ target }) => target ?? [])]) {
+      const form = zshFormIn(word.source ?? "");
+      if (form)
+        return form;
+    }
+    for (const { body } of redirects) {
+      const form = body?.unknown ? zshFormIn(body.value, true) : undefined;
+      if (form)
+        return form;
+    }
+  }
+}
+var unreadReason = (who) => `Claude Code could not read this command, so it cannot rule out a removal. If it deletes nothing, write it again in plain syntax: for each line, \`echo "$F" | while read -r f; do ...; done\`; for another change, a tool such as tr, cut or printenv. ${removalAsk(who)}`;
+var removalAsk = (who) => `If it deletes something, do not send it again in any form: say what you wanted to delete and why, to ${who}.`;
 var visit5 = async (_cmd, { args, name }) => {
   if (name !== "rm" && name !== "rmdir")
     return;
@@ -21759,6 +21803,11 @@ async function inspect15(raw) {
   } = JSON.parse(raw);
   if (tool !== "Bash" || typeof toolInput?.command !== "string")
     return;
+  const form = zshForm(toolInput.command);
+  if (form) {
+    const dispatcher = await sessionRole(process.env, sessionOf(raw)) === "dispatcher";
+    return `no-prompt-stop hook refuses ${form}: ${unreadReason(dispatcher ? "the owner" : "your manager")}`;
+  }
   if (!/\brm(?:dir)?\b/.test(toolInput.command))
     return;
   const command = toolInput.command.replace(GUARDED, GUARD4);

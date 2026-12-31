@@ -228,6 +228,7 @@ Like the ticket guard, a hook that cannot start refuses the call, and one that t
 - No session waits on a prompt for a delete Claude Code stops on: an `rm` or `rmdir` whose target has two or more parts that start with an unguarded variable, or a name directly in `/`, is turned back with a fix (the `no-prompt-stop` hook), and the session runs it again as a literal path (`playground rm <literal path>` for anything outside its worktree and scratchpad),
   an `rmdir` with each variable guarded too,
   or in its own scratchpad.
+- The dispatcher never waits on a permission prompt: its session's hook denies one the moment it opens, says how to write the command plainly, and has a delete go to you in words.
 - No session spends a turn sleeping and then reading status: the `no-sleep-poll` hook turns it back and names the wait to use.
 - A manager starts no hidden helper: its settings deny it the Agent and Workflow tools, so every build, read or research it hands off shows as a worker in the sidebar.
 - A heavy run in a worktree (an install, a `node_modules` copy, a build, a type check or the whole test suite) waits for a free run slot, so the machine runs a few at a time: the `no-unslotted-run` hook refuses one typed without `run-slot.sh`, naming the form to use.
