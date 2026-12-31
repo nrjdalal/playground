@@ -63,7 +63,7 @@ const USAGE = `usage: bun run ask new [--thread <id>] < item.json
                                                 card in place and prints its id, edited or unchanged, never a
                                                 second card
                                                 a secret ask names a key and a sink (a Vercel project, or a Keychain
-                                                item such as yard); the owner's value goes to the sink, and get shows
+                                                item such as slack); the owner's value goes to the sink, and get shows
                                                 only when and each exit status, or saved
                                                 an own decision names one Claude account's email in usage.accounts
                                                 at a scope and the own flag Approve leaves it with; a key that names
