@@ -103,8 +103,8 @@ type Add = (kept: Draft | undefined, box: Draft) => Draft
 // Writes one session's draft over what storage holds now, so another tab's drafts for other sessions stay: where that session's draft is already, since another tab may know a newer name, else under the name it has now. A draft that left `to` since the box was drawn keeps what the box has not shown (draftSaver's add).
 export function saveDraft(to: string, draft: Draft, add: Add = (_, box) => box): void {
   const drafts = readStored() ?? readDrafts()
-  const kept = Object.keys(drafts).find((n) => draft.agent && drafts[n]?.agent === draft.agent)
-  const at = kept ?? nameOf(draft.agent, to)
+  const holds = Object.keys(drafts).find((n) => draft.agent && drafts[n]?.agent === draft.agent)
+  const at = holds ?? nameOf(draft.agent, to)
   store(putDraft(drafts, at, at === to ? draft : add(drafts[at], draft)))
 }
 
@@ -122,18 +122,20 @@ function store(next: Drafts): void {
 let names: ReadonlyMap<string, string> = new Map()
 export const nameOf = (agent: string | undefined, name: string): string =>
   (agent && names.get(agent)) || name
-const moves = ([to, { agent }]: [string, Draft]) => Number(nameOf(agent, to) !== to)
 
-// Takes each board before it is drawn: a session with a new name keeps its draft, its words and files before any that name already held, and an agent that takes the old name never gets it. None moves to the primary dispatcher's name, whose open box would write over it.
+// Takes each board before it is drawn: a session with a new name keeps its draft, its words and files before any that name already held, and an agent that takes the old name does not get it. A draft stays where it is while its session is not on this board, shares its name with another, or has the primary dispatcher's, whose open box would write over it.
 export function followNames(workers: { name: string; sessionId: string }[], primary?: string) {
   const alone = workers.filter((w) => workers.every((o) => o === w || o.name !== w.name))
   const named = alone.filter((w) => w.name !== primary)
-  names = new Map([...names, ...named.map((w) => [w.sessionId, w.name] as const)])
+  const board = new Map(named.map((w) => [w.sessionId, w.name]))
+  names = new Map([...names, ...board])
+  const nameNow = (to: string, { agent = "" }: Draft) => board.get(agent) ?? to
+  const moves = ([to, draft]: [string, Draft]) => Number(nameNow(to, draft) !== to)
   if (!Object.entries(readDrafts()).some(moves)) return
   const drafts = Object.entries(readStored() ?? readDrafts()).sort((a, b) => moves(a) - moves(b))
   const next: Drafts = {}
   for (const [to, draft] of drafts) {
-    const name = nameOf(draft.agent, to)
+    const name = nameNow(to, draft)
     const held = next[name]
     const text = [draft.text, held?.text ?? ""].filter((words) => words.trim()).join("\n")
     const attachments = draft.attachments.concat(held?.attachments ?? [])
@@ -143,9 +145,10 @@ export function followNames(workers: { name: string; sessionId: string }[], prim
 }
 
 const draftKey = (draft: Draft) =>
+  !isEmpty(draft) &&
   JSON.stringify([draft.agent, draft.text, draft.attachments.map((file) => file.id), draft.base])
 
-// One composer's saves: it writes only when its own words or files differ from what it last loaded or saved, so a render with nothing new here (an idle tab's composer re-rendering on every dashboard frame) never writes its stale box over a draft typed in another tab. take gives the box, once it has a new name, its draft as it is stored.
+// One composer's saves: it writes only when its own words or files, or the id they are for, differ from what it last loaded or saved, and an empty box with nothing to clear never does, so a render with nothing new here (an idle tab's composer re-rendering on every dashboard frame) never writes its stale box over a draft typed in another tab. take gives the box, once it has a new name, its draft as it is stored.
 export function draftSaver(to: string, initial: Draft | undefined) {
   let last = initial ?? { attachments: [], text: "" }
   let shown = to

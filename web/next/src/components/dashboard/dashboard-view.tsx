@@ -426,7 +426,7 @@ export function DashboardView() {
           worker={selected}
         />
         {noBox === null ? (
-          // a new name keeps the box, and a dispatcher started again keeps its own
+          // a new name keeps the box, and the primary dispatcher started again keeps its own
           <Composer
             key={isPrimary(selected, dispatcher) ? selected.name : selected.sessionId}
             worker={selected}
