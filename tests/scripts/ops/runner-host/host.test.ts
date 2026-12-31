@@ -18,6 +18,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 
 import { peerRecordArgv } from "../../../../packages/scripts/src/machine-record/record"
+import { sandbox } from "../../../../packages/scripts/src/sandbox"
 
 // The runner host is a small rented machine of about 4 GB.
 const DIR = join(import.meta.dir, "../../../../scripts/ops/runner-host")
@@ -970,10 +971,20 @@ esac`,
       "docker",
       shim.replace("#!/bin/bash\n", "").replaceAll("/usr/bin/docker", join(real, "docker")),
     )
+    // the env the test sandbox gives a run's tests, since one that dropped the run left each container's label empty (#4577)
+    const inSandbox = (run: string) => {
+      const outer = process.env.CI_RUN
+      process.env.CI_RUN = run
+      const { env, scratch } = sandbox()
+      dirs.push(scratch)
+      if (outer === undefined) delete process.env.CI_RUN
+      else process.env.CI_RUN = outer
+      return { ...env, PATH: `${shimDir}:/usr/bin:/bin` }
+    }
     for (const run of ["0123456789ab-aaaaaa", "0123456789ab-bbbbbb"])
       // not a container start: the docker on PATH is the shim written above, so no container starts
       Bun.spawnSync(["docker", "run", "-d", "--rm", "-p", "127.0.0.1::6379", "redis:alpine"], {
-        env: { CI_RUN: run, PATH: `${shimDir}:/usr/bin:/bin` },
+        env: inSandbox(run),
       })
     Bun.spawnSync(["docker", "info"], { env: { CI_RUN: "x", PATH: `${shimDir}:/usr/bin:/bin` } })
     expect(readFileSync(join(root, "containers"), "utf8")).toBe(
