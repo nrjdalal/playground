@@ -166,9 +166,16 @@ describe("the composer's sources", () => {
     expect(composer).toContain(
       "const agent = threadId || isPrimary(worker, dispatcher) ? undefined : worker.sessionId",
     )
-    const taking = composer.slice(composer.indexOf("save.take(keep, own)"))
-    expect(taking).toContain("if (more.attachments.length) restore(more.attachments)")
-    expect(taking).toContain('form.setFieldValue("text", more.text)')
+    // a key typed since the last draw is saved before the box takes its draft, whose files replace the box's own
+    const taking = composer.slice(composer.indexOf("save({ agent, attachments: refs, text: own })"))
+    expect(taking.indexOf("const kept = save.take(keep)")).toBeGreaterThan(0)
+    expect(taking).toContain(
+      "if (id && !kept.attachments.some((file) => file.id === id)) attachments.remove(key)",
+    )
+    expect(taking).toContain(
+      "restore(kept.attachments.filter((file) => !refs.some(({ id }) => id === file.id)))",
+    )
+    expect(taking).toContain('form.setFieldValue("text", kept.text)')
     expect(taking).toContain("setSelectionRange(selectionStart, selectionEnd)")
     expect(taking).toContain("}, [keep])")
     const cap = composer.indexOf("if (attachments.chips.length > MAX_FILES) return tooMany()")
@@ -176,7 +183,7 @@ describe("the composer's sources", () => {
     expect(cap).toBeLessThan(composer.indexOf("outbox.send(worker.name"))
     const board = await read("../lib/dashboard.ts")
     const frame = board.indexOf(
-      'if (frame.type === "workers") {\n        followNames(frame.workers)',
+      'if (frame.type === "workers") {\n        followNames(frame.workers, frame.dispatcher)',
     )
     expect(frame).toBeGreaterThan(0)
     expect(frame).toBeLessThan(board.indexOf("setWorkers((shown)"))

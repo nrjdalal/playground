@@ -124,10 +124,11 @@ export const nameOf = (agent: string | undefined, name: string): string =>
   (agent && names.get(agent)) || name
 const moves = ([to, { agent }]: [string, Draft]) => Number(nameOf(agent, to) !== to)
 
-// Takes each board before it is drawn: a session with a new name keeps its draft, its words and files before any that name already held, and an agent that takes the old name never gets it.
-export function followNames(workers: { name: string; sessionId: string }[]): void {
+// Takes each board before it is drawn: a session with a new name keeps its draft, its words and files before any that name already held, and an agent that takes the old name never gets it. None moves to the primary dispatcher's name, whose open box would write over it.
+export function followNames(workers: { name: string; sessionId: string }[], primary?: string) {
   const alone = workers.filter((w) => workers.every((o) => o === w || o.name !== w.name))
-  names = new Map([...names, ...alone.map((w) => [w.sessionId, w.name] as const)])
+  const named = alone.filter((w) => w.name !== primary)
+  names = new Map([...names, ...named.map((w) => [w.sessionId, w.name] as const)])
   if (!Object.entries(readDrafts()).some(moves)) return
   const drafts = Object.entries(readStored() ?? readDrafts()).sort((a, b) => moves(a) - moves(b))
   const next: Drafts = {}
@@ -144,7 +145,7 @@ export function followNames(workers: { name: string; sessionId: string }[]): voi
 const draftKey = (draft: Draft) =>
   JSON.stringify([draft.agent, draft.text, draft.attachments.map((file) => file.id), draft.base])
 
-// One composer's saves: it writes only when its own words or files differ from what it last loaded or saved, so a render with nothing new here (an idle tab's composer re-rendering on every dashboard frame) never writes its stale box over a draft typed in another tab. take gives the box, once it has a new name, its words with those it has not shown, and the files to add.
+// One composer's saves: it writes only when its own words or files differ from what it last loaded or saved, so a render with nothing new here (an idle tab's composer re-rendering on every dashboard frame) never writes its stale box over a draft typed in another tab. take gives the box, once it has a new name, its draft as it is stored.
 export function draftSaver(to: string, initial: Draft | undefined) {
   let last = initial ?? { attachments: [], text: "" }
   let shown = to
@@ -163,12 +164,10 @@ export function draftSaver(to: string, initial: Draft | undefined) {
     saveDraft(shown, draft, add)
     last = draft
   }
-  const take = (name: string, text: string): Draft => {
-    const kept = readDrafts()[name]
-    const box = add(kept, { attachments: [], text })
+  const take = (name: string): Draft => {
     shown = name
-    last = kept ?? last
-    return box
+    last = readDrafts()[name] ?? last
+    return last
   }
   return Object.assign(save, { take })
 }

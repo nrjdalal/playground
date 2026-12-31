@@ -293,14 +293,17 @@ function WritableComposer({ threadId, worker }: { threadId?: string; worker: Wor
     requestAnimationFrame(() => box.current?.setSelectionRange(text.length, text.length))
   }, [clearDraft, draft, form, restore, threadId, worker.name])
 
-  // A new name can hold words and files this box has not shown (followNames): they come after its own, the caret staying where it is.
+  // At a new name the box saves what was typed since its last draw, then shows its draft as it is stored, with what that name held (followNames) and what another tab changed, the caret staying where it is.
   useEffect(() => {
     const own = form.getFieldValue("text")
-    const more = save.take(keep, own)
-    if (more.attachments.length) restore(more.attachments)
-    if (more.text === own) return
+    save({ agent, attachments: refs, text: own })
+    const kept = save.take(keep)
+    for (const { id, key } of attachments.chips)
+      if (id && !kept.attachments.some((file) => file.id === id)) attachments.remove(key)
+    restore(kept.attachments.filter((file) => !refs.some(({ id }) => id === file.id)))
+    if (kept.text === own) return
     const { selectionEnd = 0, selectionStart = 0 } = box.current ?? {}
-    form.setFieldValue("text", more.text)
+    form.setFieldValue("text", kept.text)
     requestAnimationFrame(() => box.current?.setSelectionRange(selectionStart, selectionEnd))
   }, [keep])
 

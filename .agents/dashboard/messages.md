@@ -174,7 +174,7 @@
   a send clears the draft and puts the cursor back in the box, whether Enter or a click on Send sent it, so a dictation app's next Cmd+V lands there rather than on the button (`bun run verify send-focus`), and a session row holding one reads `Draft` after its state, in the row's tooltip.
   A draft follows its session to a new name: it holds the id of the session it was typed to, and each board moves it before the page draws (`followNames`), while the box stays as it is, caret and focus included.
   Words and files that the new name already held join after it, every one, and a send past the 5-file cap is refused with the toast.
-  The primary dispatcher's draft holds no id, as a thread's holds none, so it stays under the dispatcher's name, whichever session has it.
+  The primary dispatcher's draft holds no id, as a thread's holds none, so it stays under the dispatcher's name, whichever session has it, and no other draft moves to that name.
   A session started again has a new id, so its draft stays under its name, and an agent that takes an old name gets no draft typed to the one before it while that one is live.
   The same store keeps an Inbox draft card's changed words under the card's own key (`cardDraftKey`, asks.md).
 - ALWAYS: Render text from a session's transcript through `TranscriptMarkdown` (`web/next/src/components/transcript-markdown.tsx`), or give your own Streamdown its `TRANSCRIPT_COMPONENTS` and `transcriptUrlTransform`: an image a session printed would otherwise load when the page opens, and its URL can carry data out.

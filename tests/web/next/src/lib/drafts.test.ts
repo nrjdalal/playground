@@ -338,7 +338,7 @@ describe("a draft follows its session to a new name (#4690)", () => {
         expect(now()).toBe(kept)
         other.followNames(board)
         expect(now()).toBe(kept)
-        expect(save.take("k-new", words).text).toBe(kept)
+        expect(save.take("k-new").text).toBe(kept)
         expect(Object.keys(parseDrafts(store.get(DRAFTS_KEY) ?? null))).toEqual(
           kept ? ["k-new"] : [],
         )
@@ -360,45 +360,77 @@ describe("a draft follows its session to a new name (#4690)", () => {
       return save
     }
     const kept = () => readDrafts()["l-new"]
-    // no key at all: the box takes what it has not shown, and a second look finds nothing new
+    // no key at all: the box takes its draft as it is stored
     let save = box("mine")
-    expect(save.take("l-new", "mine")).toEqual({ attachments: [more], text: "mine\nheld" })
-    expect(save.take("l-new", "mine\nheld")).toEqual({ attachments: [], text: "mine\nheld" })
+    expect(save.take("l-new")).toEqual(typed("l1", "mine\nheld", [ref(PDF, "pdf"), more]))
     // a key, another key and a file more
     save = box("mine")
     save(typed("l1", "mine!"))
     save(typed("l1", "mine!!", []))
     expect(kept()).toEqual(typed("l1", "mine!!\nheld", [more]))
-    expect(save.take("l-new", "mine!!")).toEqual({ attachments: [more], text: "mine!!\nheld" })
+    expect(save.take("l-new")).toEqual(typed("l1", "mine!!\nheld", [more]))
     save(typed("l1", "mine!!", [more]))
     expect(kept()).toEqual(typed("l1", "mine!!", [more]))
     // a send
     save = box("mine")
     save(typed("l1", "", []))
     expect(kept()).toEqual(typed("l1", "held", [more]))
-    expect(save.take("l-new", "")).toEqual({ attachments: [more], text: "held" })
+    expect(save.take("l-new")).toEqual(typed("l1", "held", [more]))
     // an empty box, which moved nothing, and a key in it
     save = box("", [])
     save(typed("l1", "x", []))
     expect(kept()).toEqual(typed("l1", "x\nheld", [more]))
-    expect(save.take("l-new", "x").text).toBe("x\nheld")
     // a box of blanks holds no words
     save = box("  ")
-    expect(save.take("l-new", "  ").text).toBe("held")
+    save(typed("l1", "  x"))
+    expect(kept()?.text).toBe("  x\nheld")
   })
 
-  test("an idle tab takes the words typed on in another one as they are, on the new name's board", () => {
+  test("an idle tab takes what another one made of the draft as it is, on the new name's board, and never writes over it", () => {
     useStorage()
     followNames([live("m-old", "m1")])
     saveDraft("m-old", typed("m1", "hello"))
     const idle = draftSaver("m-old", readDrafts()["m-old"])
-    saveDraft("m-old", typed("m1", "hello world"))
+    // the other tab changed the words in the middle, took the file out and attached another
+    const now = typed("m1", "please say hello to them", [ref(PNG, "image")])
+    saveDraft("m-old", now)
     followNames([live("m-new", "m1")])
-    expect(idle.take("m-new", "hello")).toEqual({ attachments: [], text: "hello world" })
-    // from then on the last tab to type wins, as ever
-    saveDraft("m-new", typed("m1", "hello world, again"))
+    idle(typed("m1", "hello"))
+    expect(idle.take("m-new")).toEqual(now)
+    // a draw with nothing new in this box writes nothing, and from then on the last tab to type wins, as ever
+    saveDraft("m-new", typed("m1", "please say hello to them, again"))
+    idle(now)
+    expect(readDrafts()["m-new"]?.text).toBe("please say hello to them, again")
     idle(typed("m1", "hello world!"))
     expect(readDrafts()["m-new"]?.text).toBe("hello world!")
+  })
+
+  test("an idle tab whose draft was sent in another one takes what the new name held, words and files", () => {
+    useStorage()
+    followNames([live("p-old", "p1")])
+    saveDraft("p-old", typed("p1", "hello"))
+    const idle = draftSaver("p-old", readDrafts()["p-old"])
+    const held = typed("gone", "held", [ref(PNG, "image")])
+    saveDraft("p-new", held)
+    saveDraft("p-old", typed("p1", "", []))
+    followNames([live("p-new", "p1")])
+    idle(typed("p1", "hello"))
+    expect(readDrafts()).toEqual({ "p-new": held })
+    expect(idle.take("p-new")).toEqual(held)
+  })
+
+  test("no draft moves to the primary dispatcher's name, whose open box would write over it, shared or not", () => {
+    useStorage()
+    const box = { attachments: [], text: "to the dispatcher" }
+    followNames([live("q-old", "q1"), live(TO, "q2")], TO)
+    saveDraft("q-old", typed("q1", "to a worker"))
+    saveDraft(TO, box)
+    for (const board of [[live(TO, "q1")], [live(TO, "q2"), live(TO, "q1")]]) {
+      followNames(board, TO)
+      expect(readDrafts()).toEqual({ "q-old": typed("q1", "to a worker"), [TO]: box })
+    }
+    followNames([live(TO, "q2"), live("q-new", "q1")], TO)
+    expect(readDrafts()).toEqual({ "q-new": typed("q1", "to a worker"), [TO]: box })
   })
 
   test("words another tab changed in the middle are not cut in: the last tab to type wins", () => {
