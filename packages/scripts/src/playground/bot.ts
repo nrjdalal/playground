@@ -8,7 +8,7 @@ import { thisMachine } from "../local-model/state"
 import { run, sendAs } from "../ops-job/job"
 import type { Run, Send } from "../ops-tick/tick"
 
-// playground bot send <name> "<text>": one comment in an outside bot's room (bot.rooms), then one call to the bot's webhook, which holds no words, so the bot reads them in the room. Nothing is sent twice, whatever fails.
+// playground bot send <name> [--re <comment link>] "<text>": one comment in an outside bot's room (bot.rooms), then one call to the bot's webhook, which holds no words, so the bot reads them in the room. Nothing is sent twice, whatever fails.
 
 export type BotIo = {
   data: string
@@ -26,12 +26,30 @@ export type BotIo = {
   webhookMs: number
 }
 
-const USAGE = 'usage: playground bot send <name> "<text>"'
+const USAGE = 'usage: playground bot send <name> [--re <comment link>] "<text>"'
 // GitHub's own limit is 65,536 characters
-const MAX_TEXT = 60_000
+const MAX_COMMENT = 60_000
+
+// re is the link of the comment it answers, and comment is what goes out: the text under its heading.
+type Words = { comment: string; re?: string; text: string }
+
+// The heading is for people alone, since anyone can copy it: which comments are ours stays with their ids (bot-room.ts).
+const wordsOf = (words: string[]): Words => {
+  const re = words[0] === "--re" ? words[1] : undefined
+  const text = words.slice(re === undefined ? 0 : 2).join(" ")
+  return {
+    comment: `**Playground** · ${re === undefined ? "new" : `re ${re}`}\n\n${text}`,
+    re,
+    text,
+  }
+}
 
 // The room to post in, or why nothing may be sent.
-const roomFor = async (name: string, text: string, io: BotIo): Promise<Room | string> => {
+const roomFor = async (
+  name: string,
+  { comment, re, text }: Words,
+  io: BotIo,
+): Promise<Room | string> => {
   const read = readPolicyOrDefaults(io.data)
   if (read.refusal !== undefined) return read.refusal
   if (machineSettings.get(read.settings, "machine.role")[io.machine] === "peer")
@@ -44,9 +62,13 @@ const roomFor = async (name: string, text: string, io: BotIo): Promise<Room | st
     return `bot.rooms names no ${name}: playground settings set bot.rooms '${JSON.stringify(all)}' --reason "<why>"`
   }
   if (!text.trim()) return "the text is empty"
-  if (text.length > MAX_TEXT) return `the text is over ${MAX_TEXT} characters`
-  const secret = secretIn(text)
-  if (secret) return `the text holds ${secret}`
+  const link = `https://github.com/${room.repo}/issues/${room.issue}#issuecomment-`
+  // GitHub gives a link in the repo's own case, which bot.rooms may not have
+  if (re !== undefined && !new RegExp(`^${RegExp.escape(link)}\\d+$`, "i").test(re))
+    return `--re takes the link of a comment in ${name}'s room: ${link}<id>`
+  if (comment.length > MAX_COMMENT) return `the comment is over ${MAX_COMMENT} characters`
+  const secret = secretIn(comment)
+  if (secret) return `the comment holds ${secret}`
   const down = ghDown(ghAuthPath(io.data))
   if (down) return `gh unreachable: ${down}`
   const { out } = await io.gh(
@@ -57,7 +79,7 @@ const roomFor = async (name: string, text: string, io: BotIo): Promise<Room | st
 }
 
 // Posts the comment under the room's lock: its text is kept in the state before anything goes out, and its id takes that place, so the look knows it as ours even when this process ends between the two. True once the comment is posted.
-const post = async (room: Room, text: string, io: BotIo): Promise<boolean> => {
+const post = async (room: Room, comment: string, io: BotIo): Promise<boolean> => {
   const until = Date.now() + io.waitMs
   let lock = lockRoom(io.data, room)
   while ("held" in lock && Date.now() < until) {
@@ -76,13 +98,13 @@ const post = async (room: Room, text: string, io: BotIo): Promise<boolean> => {
     }
     await saveRoom(io.data, room, {
       ...before,
-      sending: [...before.sending, { at: new Date().toISOString(), text }],
+      sending: [...before.sending, { at: new Date().toISOString(), text: comment }],
     })
     const at = `repos/${room.repo}/issues/${room.issue}/comments`
     const { out } = await io.gh(
       ["gh", "api", "-i", "--method", "POST", at, "--input", "-"],
       GH_LONG_MS,
-      JSON.stringify({ body: text }),
+      JSON.stringify({ body: comment }),
     )
     const { body, status } = answerOf(out)
     if (status === 201) {
@@ -126,17 +148,17 @@ const call = async (name: string, io: BotIo): Promise<string | null> => {
 }
 
 export async function runBot([verb, name, ...words]: string[], io: BotIo): Promise<number> {
-  if (verb !== "send" || !name || !words.length) {
+  if (verb !== "send" || !name || words.length < (words[0] === "--re" ? 3 : 1)) {
     io.err(USAGE)
     return 2
   }
-  const text = words.join(" ")
-  const room = await roomFor(name, text, io)
+  const said = wordsOf(words)
+  const room = await roomFor(name, said, io)
   if (typeof room === "string") {
     io.err(`Nothing was sent: ${room}`)
     return 1
   }
-  if (!(await post(room, text, io))) return 1
+  if (!(await post(room, said.comment, io))) return 1
   const failed = await call(name, io)
   if (!failed) {
     io.out("The bot was called")

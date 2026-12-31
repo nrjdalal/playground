@@ -21,6 +21,8 @@ const DIR = mkdtempSync(join(tmpdir(), "bot-send-"))
 const ADDRESS = "https://bot.example/hook"
 const KEY = "made-up-key"
 const TEXT = "is the build green?\nsay why"
+const POSTS = `**Playground** · new\n\n${TEXT}`
+const LINK = "https://github.com/example/room/issues/1#issuecomment-7"
 const ROOM = { issue: 1, name: "example-bot", repo: "example/room" }
 
 // The bot's webhook as a stub on loopback, which records each call and answers what the test asks; a path under /moved is where a redirect would land.
@@ -114,7 +116,7 @@ const statePath = (data: string) => join(data, "bot", "example-bot.json")
 const stateOf = (data: string) => JSON.parse(readFileSync(statePath(data), "utf8")) as RoomState
 
 describe("playground bot send", () => {
-  test("it posts the text as JSON on stdin, keeps the id, then calls the webhook once with no words", async () => {
+  test("it posts the text under its heading as JSON on stdin, keeps the id, then calls the webhook once with no words", async () => {
     const { code, data, inputs, posts, said, told } = await send("sends", [
       "send",
       "example-bot",
@@ -133,7 +135,7 @@ describe("playground bot send", () => {
         "-",
       ],
     ])
-    expect(inputs.map((input) => JSON.parse(input))).toEqual([{ body: TEXT }])
+    expect(inputs.map((input) => JSON.parse(input))).toEqual([{ body: POSTS }])
     expect(calls).toEqual([{ auth: `Bearer ${KEY}`, body: "", method: "POST", path: "/hook" }])
     expect(said).toEqual([
       "Posted: https://github.com/example/room/issues/1#issuecomment-9",
@@ -144,7 +146,41 @@ describe("playground bot send", () => {
     expect(statSync(statePath(data)).mode & 0o777).toBe(0o600)
   })
 
+  test("--re names the comment it answers, in whatever case the link holds the room", async () => {
+    for (const [name, link] of [
+      ["re", LINK],
+      ["re-case", LINK.replace("example/room", "Example/Room")],
+    ] as const) {
+      const { code, inputs } = await send(name, ["send", "example-bot", "--re", link, TEXT])
+      expect(code).toBe(0)
+      expect(inputs.map((input) => JSON.parse(input))).toEqual([
+        { body: `**Playground** · re ${link}\n\n${TEXT}` },
+      ])
+    }
+  })
+
+  test("--re with anything but a link to a comment in that room sends nothing and shows the form", async () => {
+    for (const [i, link] of [
+      "7",
+      "https://github.com/example/room/issues/1",
+      "https://github.com/example/room/issues/1#issuecomment-",
+      "https://github.com/example/room/issues/12#issuecomment-7",
+      "https://github.com/example/other/issues/1#issuecomment-7",
+      `${LINK} and more`,
+      `${LINK}\n`,
+      `see ${LINK}`,
+    ].entries()) {
+      const words = ["send", "example-bot", "--re", link, TEXT]
+      const { code, posts, said } = await send(`re-wrong-${i}`, words)
+      expect([link, code, posts, calls]).toEqual([link, 1, [], []])
+      expect(said).toEqual([
+        "Nothing was sent: --re takes the link of a comment in example-bot's room: https://github.com/example/room/issues/1#issuecomment-<id>",
+      ])
+    }
+  })
+
   test("each refusal says why and sends nothing", async () => {
+    const LONGEST = 60_000 - (POSTS.length - TEXT.length)
     const token = `xoxp-${"1".repeat(12)}`
     const refusals: [string, string[], Made, string][] = [
       ["peer", ["example-bot", TEXT], { role: "peer" }, "this machine is a peer"],
@@ -155,8 +191,14 @@ describe("playground bot send", () => {
         `bot.rooms names no other-bot: playground settings set bot.rooms '{"example-bot":"example/room#1","other-bot":"owner/name#number"}' --reason "<why>"`,
       ],
       ["empty", ["example-bot", " \n"], {}, "the text is empty"],
-      ["long", ["example-bot", "x".repeat(60_001)], {}, "the text is over 60000 characters"],
-      ["secret", ["example-bot", `use ${token}`], {}, "the text holds a Slack token"],
+      ["empty-re", ["example-bot", "--re", LINK, " \n"], {}, "the text is empty"],
+      [
+        "long",
+        ["example-bot", "x".repeat(LONGEST + 1)],
+        {},
+        "the comment is over 60000 characters",
+      ],
+      ["secret", ["example-bot", `use ${token}`], {}, "the comment holds a Slack token"],
       [
         "public",
         ["example-bot", TEXT],
@@ -185,8 +227,10 @@ describe("playground bot send", () => {
       ["Nothing was sent: gh unreachable: gh hangs"],
     ])
     expect((await send("usage", ["send", "example-bot"])).code).toBe(2)
+    expect((await send("usage-re", ["send", "example-bot", "--re"])).code).toBe(2)
+    expect((await send("usage-link", ["send", "example-bot", "--re", LINK])).code).toBe(2)
     expect((await send("verb", ["read", "example-bot", TEXT])).code).toBe(2)
-    expect((await send("longest", ["send", "example-bot", "x".repeat(60_000)])).code).toBe(0)
+    expect((await send("longest", ["send", "example-bot", "x".repeat(LONGEST)])).code).toBe(0)
   })
 
   test("settings that do not read send nothing", async () => {
@@ -241,7 +285,7 @@ describe("playground bot send", () => {
       const unclear = await send(name, ["send", "example-bot", TEXT], { posted })
       expect(unclear.said[0]).toContain("look at https://github.com/example/room/issues/1 before")
       expect([unclear.code, unclear.posts.length]).toEqual([1, 1])
-      expect(stateOf(unclear.data)).toMatchObject({ ours: [], sending: [{ text: TEXT }] })
+      expect(stateOf(unclear.data)).toMatchObject({ ours: [], sending: [{ text: POSTS }] })
     }
     expect(calls).toEqual([])
   })
@@ -249,7 +293,7 @@ describe("playground bot send", () => {
   test("after a send that broke off once its comment was up, the look takes that comment as ours", async () => {
     const { data } = await send("crash", ["send", "example-bot", TEXT], { posted: { code: 137 } })
     const at = new Date().toISOString().replace(/\.\d{3}Z$/, "Z")
-    const comments = [{ body: TEXT, created_at: at, html_url: "https://github.com/x", id: 9 }]
+    const comments = [{ body: POSTS, created_at: at, html_url: "https://github.com/x", id: 9 }]
     const lines: string[] = []
     await botRooms(async (_, text) => lines.push(text) > 0)({
       now: new Date(),
