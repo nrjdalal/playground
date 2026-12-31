@@ -261,7 +261,9 @@ describe("the comparison", () => {
 describe("the saved copy", () => {
   test("is one commit that says the same whatever changed, and the state beside the store is the owner's alone", async () => {
     const { data } = box()
+    const before = Number(commits(data))
     const state = await save(data)
+    expect(Number(commits(data))).toBe(before + 1)
     const log = extGit(scopeDir(data, ME), ["log", "-1", "-p", "--format=%an%n%cn%n%B"]).out
     expect(log).toContain("a new locked copy")
     expect(log).not.toContain("playground-made-up")

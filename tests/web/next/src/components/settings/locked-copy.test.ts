@@ -55,7 +55,7 @@ describe("Settings > Locked copy", () => {
   test("names what goes in and what stays out above its button", () => {
     const html = render({})
     expect(html).toMatch(
-      /In the copy.*playground-made-up \(taylor\).*No second copy.*made-up-tracker \(taylor\).*Make my recovery key/,
+      /Goes in the copy.*playground-made-up \(taylor\).*No second copy.*made-up-tracker \(taylor\).*Make my recovery key/,
     )
     expect(html).toContain("can read every secret, in old copies too")
     expect(button(html, "Make my recovery key")).not.toContain('disabled=""')
@@ -70,6 +70,7 @@ describe("Settings > Locked copy", () => {
 
   test("with a copy, the paper can be checked again", () => {
     const html = render({ copy })
+    expect(html).toContain(">In the copy<")
     expect(html).toContain(">Check my paper<")
     expect(html).toContain(">Make a new recovery key<")
   })

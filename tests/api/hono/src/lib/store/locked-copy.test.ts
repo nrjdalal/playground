@@ -97,7 +97,10 @@ describe("proving a recovery key", () => {
   test("a wrong file key, a late one and a second use of a good one save nothing", async () => {
     const b = box()
     const header = await locked(b)
-    expect(await b.proof.prove(new Uint8Array(16))).toMatchObject({ ok: false })
+    expect(await b.proof.prove(new Uint8Array(16))).toMatchObject({
+      message: "The copy did not open with that key",
+      ok: false,
+    })
     expect(readCopy(b.data)).toBeNull()
     b.later(10 * 60_000 + 1)
     expect(await b.proof.prove(await open(header))).toMatchObject({ ok: false })
@@ -199,5 +202,26 @@ describe("what the section reads", () => {
     b.set("ext.repos", { [ME]: `${ME}/elsewhere` })
     expect(await b.view()).toMatchObject({ copy: { movedTo: `${ME}/elsewhere` }, off: null })
     expect(await b.proof.lock(recipient)).toMatchObject({ ok: true })
+  })
+})
+
+describe("where there is no store of this kind to copy", () => {
+  test("a Mac says that its secrets sit in its Keychain, and nothing is read", async () => {
+    const live = process.env.PLAYGROUND_LIVE_READS
+    process.env.PLAYGROUND_LIVE_READS = "true"
+    try {
+      const { copy, off, stays, travels } = await copyView(box().data, {}, "darwin")
+      expect(off).toContain("Keychain, and the copy is not there yet")
+      expect({ copy, stays, travels }).toEqual({ copy: null, stays: [], travels: [] })
+    } finally {
+      if (live === undefined) delete process.env.PLAYGROUND_LIVE_READS
+      else process.env.PLAYGROUND_LIVE_READS = live
+    }
+  })
+
+  test("a stack that does not read this machine shows a made-up store", async () => {
+    const { stays, travels } = await copyView(box().data)
+    expect(travels).toContain("playground-made-up-mail (taylor)")
+    expect(stays).toEqual(["made-up-tracker (taylor)", "playground-mcp (made-up-server)"])
   })
 })
