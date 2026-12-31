@@ -57,16 +57,16 @@ function Chat() {
 
 const MODES = { live: "Live", sandbox: "Sandbox" } as const
 
-// How many pixels at the page box's bottom a phone's keyboard covers, read from the visual viewport, since iOS shrinks neither the window nor dvh for it; a pinch zoom shrinks that viewport too and covers nothing.
+// How many pixels at the bottom of the box that holds the view, its padding included, a phone's keyboard covers, read from the visual viewport, since iOS shrinks neither the window nor dvh for it; a pinch zoom shrinks that viewport too and covers nothing.
 function useCovered() {
   const ref = useRef<HTMLDivElement>(null)
   const [covered, setCovered] = useState(0)
   useEffect(() => {
     const seen = window.visualViewport
-    const page = ref.current?.parentElement
-    if (!seen || !page) return
+    const place = ref.current?.parentElement?.parentElement
+    if (!seen || !place) return
     const read = () => {
-      const end = page.getBoundingClientRect().bottom
+      const end = place.getBoundingClientRect().bottom
       setCovered(seen.scale > 1 ? 0 : Math.max(0, Math.round(end - seen.offsetTop - seen.height)))
     }
     read()
@@ -110,17 +110,17 @@ function Modes() {
   )
 }
 
-// The WhatsApp app, drawn as your phone draws it: a read-only mirror of your real chat, and a sandbox of made-up cards.
+// The WhatsApp app, drawn as your phone draws it: a read-only mirror of your real chat, and a sandbox of made-up cards. It brings the box the phone sizes itself by, so the page and the aside's pane, each a place of a set height, draw it alike.
 export function WhatsappView() {
   const { allowed } = useDashboard()
   return (
-    <>
+    <div className="@container/whatsapp flex h-full flex-col">
       <PageHeader title={title} description={description} />
       {allowed ? (
         <Modes />
       ) : (
         <OwnerOnly title="WhatsApp is yours alone" why="Its messages are yours" />
       )}
-    </>
+    </div>
   )
 }
