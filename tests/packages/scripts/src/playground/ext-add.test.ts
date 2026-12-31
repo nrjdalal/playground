@@ -147,6 +147,15 @@ test("with no yes, add creates nothing on GitHub and writes nothing here", async
   expect(existsSync(scopeDir(data, ORG))).toBe(false)
 })
 
+test("add over a settings file that does not read makes no repository and no folder", async () => {
+  const { calls, data, run } = await fixture()
+  const before = created(calls).length
+  writeFileSync(join(scopeDir(data, ME), "settings.json"), "{")
+  await expect(extAdd(data, ORG, `${ORG}/shared`, run, YES)).rejects.toThrow("does not read")
+  expect(created(calls)).toHaveLength(before)
+  expect(existsSync(scopeDir(data, ORG))).toBe(false)
+})
+
 test("a public repository is refused, and nothing is written", async () => {
   const { bare, calls, data, run } = await fixture({ visibility: "PUBLIC" })
   bare(SLUG)

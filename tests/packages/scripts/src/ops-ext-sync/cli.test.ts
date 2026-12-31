@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, spyOn, test } from "bun:test"
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir, userInfo } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 
 import { beats } from "../../../../../packages/scripts/src/ops-ext-sync/cli"
 import type { Context } from "../../../../../packages/scripts/src/ops-tick/tick"
@@ -109,9 +109,10 @@ const setUp = (peers: Record<string, (scope: string) => Answer>) => {
   const head = (dir: string, ref: string) => extGit(dir, ["rev-parse", ref]).out.trim()
   return {
     all,
-    data,
+    at: (path: string) => join(data, "extensions", path),
     bareOf: (scope: string) => bare(slugOf(scope)),
     ctx,
+    data,
     nightly: beat("ext-sync"),
     kept: () => {
       const path = join(data, "ops/log/ops-ext-sync.log")
@@ -461,4 +462,37 @@ test("a copy that waits is not sent while a settings file does not read, the oth
   rmSync(file)
   expect((await nightly()).threw).toBe(false)
   expect(copySent(data)).toBe(true)
+})
+
+test("ops hears once of a file that does not read, with its name, and once more when all read again", async () => {
+  const { at, ctx, nightly, soon } = setUp({})
+  await soon()
+  const settings = at(`${ME}/settings.json`)
+  const list = at("acme/lists/playground-terms.json")
+  const good = readFileSync(settings, "utf8")
+  const told = "ops: tell the dispatcher; nobody else edits it: "
+  const bad = `${ME}'s settings.json does not read, so no setting changes until it is mended: ${settings}`
+  writeFileSync(settings, "{")
+  const { send } = ctx
+  // said to find the line again by itself, so a failed one is not kept to go out after the file is mended
+  const again: unknown[] = []
+  ctx.send = async (...[, , own]) => {
+    again.push(own)
+    return false
+  }
+  expect((await soon()).sent).toEqual([])
+  expect(again).toEqual([true])
+  ctx.send = send
+  expect((await soon()).sent).toEqual([`${told}${bad}`])
+  expect((await soon()).sent).toEqual([])
+  expect((await nightly()).sent.filter((line) => line.includes("does not read"))).toEqual([])
+  mkdirSync(dirname(list), { recursive: true })
+  writeFileSync(list, "[")
+  expect((await soon()).sent).toEqual([
+    `${told}acme's lists/playground-terms.json does not read, so the last good list stays in use until it is mended: ${list}; ${bad}`,
+  ])
+  writeFileSync(settings, good)
+  writeFileSync(list, "[]")
+  expect((await soon()).sent).toEqual(["ops: every settings file and list reads again"])
+  expect((await soon()).sent).toEqual([])
 })

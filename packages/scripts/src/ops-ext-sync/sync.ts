@@ -10,6 +10,8 @@ import {
   scopeDir,
   scopesIn,
   secretIn,
+  Unread,
+  unreadFiles,
   withLock,
 } from "@packages/settings"
 import { copyHold } from "@packages/settings/locked-copy"
@@ -227,7 +229,14 @@ export async function syncExtensions({
     } catch (error) {
       problems.push((error as Error).message)
     }
-  withLock(data, () => deriveRoot(data, login))
+  try {
+    withLock(data, () => deriveRoot(data, login))
+  } catch (error) {
+    if (!(error instanceof Unread)) throw error
+    // a beat's watch tells ops of the file, and one scope's sync answers for that scope alone, so there it is a line of the run and no failure of it
+    if (tell || only) lines.push(...unreadFiles(data))
+    else problems.push(...unreadFiles(data))
+  }
   const installed = await installOrgScripts(data, (line) => problems.push(line))
   if (installed.length) lines.push(`installed under ops: ${installed.join(", ")}`)
   if (problems.length) throw new SyncError(lines, problems)

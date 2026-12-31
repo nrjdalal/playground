@@ -2,7 +2,7 @@ import { appendFile, mkdir } from "node:fs/promises"
 import { dirname, join } from "node:path"
 
 import { dataDir } from "@packages/env/data-dir"
-import { extGit, scopeDir, scopesIn } from "@packages/settings"
+import { extGit, scopeDir, scopesIn, unreadFiles } from "@packages/settings"
 import { refreshCopy } from "@packages/settings/locked-copy"
 
 import { run, scheduled } from "../ops-job/job"
@@ -70,10 +70,21 @@ const copyStore = () => {
 // Nightly at 02:30 machine time, and every 5 minutes for a scope holding a commit no run has tried, so one that cannot push sends ops its line once and then waits for the nightly run or a new commit. The two beats share one chain, so they never sync at once.
 export const beats = (): Beat[] => {
   let tried: string[] = []
+  let unread = ""
+  // one line to ops when the files that do not read changed, and one when all read again; a line that did not go out is tried at the next beat
+  const watch = async (ctx: Context) => {
+    const now = unreadFiles(dirname(ctx.ops)).join("; ")
+    if (now === unread) return
+    const line = now
+      ? `tell the dispatcher; nobody else edits it: ${now}`
+      : "every settings file and list reads again"
+    if (await ctx.send("ops", line, true)) unread = now
+  }
   let last: Promise<void> = Promise.resolve()
   const renewCopy = copyStore()
   const queued = (soon: boolean) => (ctx: Context) => {
     const done = last.then(async () => {
+      await watch(ctx)
       await renewCopy(ctx)
       const ahead = aheadOf(dirname(ctx.ops))
       if (soon && ahead.every((commits) => tried.includes(commits))) return

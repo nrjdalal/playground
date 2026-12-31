@@ -6,8 +6,7 @@ import {
   accountsOf,
   keychainServiceOf,
   loginOf,
-  settingRows,
-  settingsFor,
+  runningSettings,
 } from "@packages/settings"
 
 import { accountOf, claudeConfigFile } from "@/lib/dashboard/account"
@@ -163,7 +162,7 @@ const readText = (path: string): string | null => {
 // usage.keychainService as the login's settings in this data folder set it, never a default of this file's own; null before playground ext init names a login.
 export const seatService = (data: string): string | null => {
   try {
-    return keychainServiceOf(settingsFor(settingRows(data), loginOf(data)), "claude")
+    return keychainServiceOf(runningSettings(data, loginOf(data)), "claude")
   } catch {
     return null
   }
@@ -175,7 +174,7 @@ export const seatAccounts = (
 ): { email: string; own?: true; parkedUntil?: string }[] => {
   try {
     return accountsOf(
-      accountSettings.get(settingsFor(settingRows(data), loginOf(data)), "usage.accounts"),
+      accountSettings.get(runningSettings(data, loginOf(data)), "usage.accounts"),
       "claude",
     ).flatMap((row) =>
       "email" in row && typeof row.email === "string"
