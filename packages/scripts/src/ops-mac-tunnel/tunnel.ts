@@ -92,6 +92,12 @@ const whyOf = (error: unknown): string => {
   return (error instanceof Error ? error.message : String(error)).slice(0, 200)
 }
 
+const NO_ROUTE = "the live Dashboard has no route in portless yet"
+// ssh's last word when a port on the other machine is taken, as the last link can hold it for a few seconds
+const PORT_TAKEN = /^Error: remote port forwarding failed for listen port \d+$/
+// with a down for PORT_TAKEN, the states that pass by themselves
+const SETTLING = ["starting", `down: ${NO_ROUTE}`]
+
 export type Child = { exited: Promise<number>; kill: () => void }
 
 export type KeepOptions = {
@@ -126,11 +132,23 @@ export const keep = async ({
   const startedAt = new Date()
   let state = "starting"
   let saidAt = 0
+  // when the tunnel first came into a state that passes by itself since it last waited or held its link a minute; a process that died before that left it in its heartbeat, so a tunnel that starts again and again grows old
+  let since: number | undefined = await Bun.file(path)
+    .json()
+    .then((last) => Date.parse(last.settlingSince) || undefined)
+    .catch(() => undefined)
   let writes = Promise.resolve()
-  const say = (next: string) => {
+  const say = (next: string, settling = SETTLING.includes(next)) => {
+    // an up line said again has held a cycle, a minute
+    if (next.startsWith("waiting: ") || (next.startsWith("up: ") && next === state))
+      since = undefined
     state = next
     saidAt = now()
-    writes = writes.then(() => beat(path, startedAt, new Date(), next, JOB)).catch(console.error)
+    if (settling) since ??= now()
+    const extra = since ? { settling, settlingSince: new Date(since).toISOString() } : {}
+    writes = writes
+      .then(() => beat(path, startedAt, new Date(), next, JOB, extra))
+      .catch(console.error)
     return writes
   }
   // a state that holds beats again each cycle, so the sweep never reads it stale
@@ -159,13 +177,13 @@ export const keep = async ({
       : !ssh
         ? "no ssh on PATH"
         : !local
-          ? "the live Dashboard has no route in portless yet"
+          ? NO_ROUTE
           : null
     if (missing || !local) {
       await retry(missing!)
       continue
     }
-    // the sweep reads starting as failing, so a machine that gave no answer stays waiting until ssh says something else
+    // the sweep reads a starting that lasts as failing, so a machine that gave no answer stays waiting until ssh says something else
     if (!state.startsWith("waiting: ")) await say("starting")
     let taken = 0
     let upAt = 0
@@ -210,6 +228,7 @@ export const keep = async ({
     if (moved) continue
     await say(
       `${NO_ANSWER.test(last) ? "waiting" : "down"}: ssh to ${target} ended ${code}${last ? `: ${last}` : ""}; ssh starts again in ${next / 1000}s`,
+      PORT_TAKEN.test(last),
     )
     await wait(next)
     next = nextWait(next)
