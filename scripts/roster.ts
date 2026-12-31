@@ -669,7 +669,7 @@ function checkRetask(
     )
 }
 
-// A reviewer moves a clone only on exit 1, so what cannot be read exits 2, never 1. A row can have moved on to a newer PR while its session still works in the clone, so a folder is asked for its processes too.
+// A reviewer moves a clone only on exit 1 with the line `no live row holds`, so what cannot be read exits 2, never 1. A row can have moved on to a newer PR while its session still works in the clone, so a folder is asked for its processes too.
 async function holders(pr: string | undefined, [folder, ...rest]: string[]): Promise<void> {
   if (!pr || rest.length || (!/^#?[1-9]\d*$/.test(pr) && !PR_URL_RE.test(pr)))
     throw new Refusal(

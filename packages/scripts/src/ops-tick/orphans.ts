@@ -21,7 +21,7 @@ export const procsOf = (out: string): Proc[] =>
     return m ? [{ age: m[3]!, command: m[4]!, pid: Number(m[1]), ppid: Number(m[2]) }] : []
   })
 
-// Pure: a name as it is on disk, from lsof's print of it, each escape read once and a run of bytes decoded together.
+// Pure: a name read back from lsof's print of it, each escape read once and a run of bytes decoded together.
 export const lsofName = (printed: string): string =>
   printed.replace(/(?:\\x[0-9a-f]{2})+|\\[\\bfnrt]/g, (escape) =>
     escape.startsWith("\\x")
