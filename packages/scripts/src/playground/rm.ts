@@ -38,6 +38,7 @@ import STATUSES from "../../../../scripts/roster-statuses.json"
 import { ghRead, isUnreachable, type Unreachable } from "../gh-read"
 import { dropPaths, peerArgv, readRecord } from "../machine-record/record"
 import { mainCheckout } from "../main-checkout"
+import { lsofName } from "../ops-tick/orphans"
 import { peersOf } from "../ops-tick/peers"
 import {
   type Approval,
@@ -214,7 +215,7 @@ const namesByPid = (out: string): Map<number, string[]> => {
   let pid = 0
   for (const line of out.split("\n"))
     if (line.startsWith("p")) names.set((pid = Number(line.slice(1))), [])
-    else if (line.startsWith("n")) names.get(pid)?.push(line.slice(1))
+    else if (line.startsWith("n")) names.get(pid)?.push(lsofName(line.slice(1)))
   return names
 }
 

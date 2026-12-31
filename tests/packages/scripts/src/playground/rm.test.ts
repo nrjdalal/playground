@@ -2498,6 +2498,7 @@ test("processesOf joins lsof's working folders with ps's command lines and each 
       sockets: ["/h/.agent-browser/s1.sock"],
     },
   ])
+  expect(processesOf("p41\nfcwd\nn/wt/caf\\xc3\\xa9\n", ps, "")[0]?.cwd).toBe("/wt/caf\u00e9")
 })
 
 test("a process list that is not whole cannot be read, and lsof's exit 1 on a whole one can", () => {
