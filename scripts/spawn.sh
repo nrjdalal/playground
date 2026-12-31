@@ -2494,7 +2494,9 @@ fi
 # Claude Code reads the alias sonnet, a helper's from the factory settings, as its own default, so a Claude start names models.claude's first Sonnet; GLM and the local model map it themselves below.
 SONNET=
 if [ -z "$OFF_CLAUDE" ] && [ "$HARNESS" != codex ]; then SONNET=$(printf '%s\n' $CLAUDE_MODELS | grep -m1 '^claude-sonnet-' || true); fi
-LAUNCH="env ${UNSET}${CARRY}PLAYGROUND_ROLE=$ROLE claude"
+# A message waits until the running command ends, so a dispatcher's foreground command goes on in the background after 15 s; a lead, a worker and a checker keep Claude Code's own limit.
+ASIDE=; [ "$ROLE" = dispatcher ] && ASIDE="CLAUDE_CODE_AUTO_BACKGROUND_TIMEOUT_MS=15000 "
+LAUNCH="env ${UNSET}${CARRY}${ASIDE}PLAYGROUND_ROLE=$ROLE claude"
 # Single quotes keep the lookup as text, so the pane's own shell reads the token, never into an argv, this script's output or the roster; the pane stops on an empty one before claude runs.
 [ -n "$ACCOUNT" ] && LAUNCH='tk="$(security find-generic-password -s '"$KEYCHAIN"' -a '"$ACCOUNT"' -w)" || exit 1; [ -n "$tk" ] || { echo "The '"$KEYCHAIN"' item for '"$ACCOUNT"' holds an empty token; save it again with security add-generic-password -s '"$KEYCHAIN"' -a '"$ACCOUNT"' -w, then respawn." >&2; exit 1; }; CLAUDE_CODE_OAUTH_TOKEN="$tk" '"$LAUNCH"
 # Remote Control forms no link for a start on a token (CLAUDE_CODE_OAUTH_TOKEN, measured), so SendMessage never reaches it: --remote-control warns on an --account start, and on an --ssh one whose machine holds no claude.ai sign-in.

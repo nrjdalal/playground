@@ -174,6 +174,7 @@ describe("spawn.sh --harness codex starts the dispatcher in Codex, failing close
       `${join(r.home, "fakebin", "codex")} --dangerously-bypass-hook-trust "`,
     )
     expect(launch).not.toContain(" claude ")
+    expect(launch).not.toContain("CLAUDE_CODE_AUTO_BACKGROUND_TIMEOUT_MS")
     // the launch's own CODEX_HOME trusts the folder, keeps the login in a file, and its hooks write the beat whole, through a file moved into place
     expect(read(data(r, "codex", "config.toml"))).toContain(`[projects."`)
     expect(read(data(r, "codex", "hooks.json"))).toContain('mv \\"$f.tmp\\" \\"$f\\"')
