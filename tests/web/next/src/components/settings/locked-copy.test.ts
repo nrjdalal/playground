@@ -1,0 +1,111 @@
+import { describe, expect, test } from "bun:test"
+import { join } from "node:path"
+
+import {
+  LockedCopy,
+  ShownKey,
+  standing,
+  TypedKey,
+} from "../../../../../../web/next/src/components/settings/locked-copy"
+import { LOCKED_COPY_KEY } from "../../../../../../web/next/src/lib/locked-copy"
+
+const web = join(import.meta.dir, "../../../../../../web/next")
+const { createElement } = (await import(Bun.resolveSync("react", web))) as {
+  createElement: (type: unknown, props?: unknown, ...children: unknown[]) => unknown
+}
+const { renderToStaticMarkup } = (await import(Bun.resolveSync("react-dom/server", web))) as {
+  renderToStaticMarkup: (node: unknown) => string
+}
+const { QueryClient, QueryClientProvider } = (await import(
+  Bun.resolveSync("@tanstack/react-query", web)
+)) as {
+  QueryClient: new () => { setQueryData: (key: readonly unknown[], data: unknown) => void }
+  QueryClientProvider: unknown
+}
+
+const copy = {
+  at: "2026-12-31T10:00:00Z",
+  mine: true,
+  provedAt: "2026-12-31T09:00:00Z",
+  recipient: "age1pq1madeup",
+  sent: true,
+  stale: false,
+}
+const names = {
+  off: null,
+  stays: ["made-up-tracker (taylor)"],
+  travels: ["playground-made-up (taylor)"],
+}
+const render = (view: object) => {
+  const client = new QueryClient()
+  client.setQueryData(LOCKED_COPY_KEY, { copy: null, ...names, ...view })
+  return renderToStaticMarkup(
+    createElement(QueryClientProvider, { client }, createElement(LockedCopy)),
+  )
+}
+const button = (html: string, word: string) =>
+  html.match(new RegExp(`<button[^>]*>(?:(?!</button>).)*${word}</button>`))?.[0] ?? ""
+
+describe("Settings > Locked copy", () => {
+  test("is left out of analytics whole", () => {
+    expect(render({})).toMatch(/^<section[^>]*class="ph-no-capture /)
+  })
+
+  test("names what goes in and what stays out above its button", () => {
+    const html = render({})
+    expect(html).toMatch(
+      /In the copy.*playground-made-up \(taylor\).*No second copy.*made-up-tracker \(taylor\).*Make my recovery key/,
+    )
+    expect(html).toContain("can read every secret, in old copies too")
+    expect(button(html, "Make my recovery key")).not.toContain('disabled=""')
+    expect(html).not.toContain("Check my paper")
+  })
+
+  test("says why no copy can be made, with its button off", () => {
+    const html = render({ off: "made-up/repo is public" })
+    expect(html).toContain("No new copy now: made-up/repo is public")
+    expect(button(html, "Make my recovery key")).toContain('disabled=""')
+  })
+
+  test("with a copy, the paper can be checked again", () => {
+    const html = render({ copy })
+    expect(html).toContain(">Check my paper<")
+    expect(html).toContain(">Make a new recovery key<")
+    expect(render({ copy: { ...copy, mine: false } })).not.toContain("Check my paper")
+  })
+
+  test("the typed key is masked and saved by no browser, in no form", () => {
+    const html = renderToStaticMarkup(
+      createElement(TypedKey, { onCancel: () => {}, onSaved: () => {}, recipient: "made-up" }),
+    )
+    expect(html).toContain('type="password"')
+    expect(html).toContain('autoComplete="new-password"')
+    expect(html).not.toContain("<form")
+    expect(html).toContain("Type it from the paper")
+  })
+
+  test("the key shows in groups, with two papers in two places", () => {
+    const html = renderToStaticMarkup(
+      createElement(ShownKey, {
+        onCancel: () => {},
+        onWritten: () => {},
+        value: "AGE-SECRET-KEY-PQ-1QQQQPPPPZZ",
+      }),
+    )
+    expect(html).toContain("<span>QQQQ</span><span>PPPP</span><span>ZZ</span>")
+    expect(html).toContain("two papers, and keep them in two places")
+    expect(html).not.toContain("on the clipboard")
+  })
+})
+
+describe("how the last copy stands", () => {
+  const now = new Date("2026-12-31T12:00:00Z")
+  test.each([
+    ["sent", {}, "Last copy 2 hr. ago, in your repo. Recovery key checked 3 hr. ago."],
+    ["not sent", { sent: false }, "saved here, not sent yet."],
+    ["older than the store", { stale: true }, "Your secrets changed after it."],
+    ["kept elsewhere", { mine: false }, "Another computer keeps the copy now."],
+  ])("%s", (_, change, words) => {
+    expect(standing({ ...copy, ...change }, now)).toContain(words)
+  })
+})

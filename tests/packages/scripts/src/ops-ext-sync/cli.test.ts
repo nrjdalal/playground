@@ -1,12 +1,24 @@
 import { afterAll, beforeAll, expect, spyOn, test } from "bun:test"
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { tmpdir, userInfo } from "node:os"
 import { join } from "node:path"
 
 import { beats } from "../../../../../packages/scripts/src/ops-ext-sync/cli"
 import type { Context } from "../../../../../packages/scripts/src/ops-tick/tick"
+import {
+  generateIdentity,
+  identityToRecipient,
+} from "../../../../../packages/settings/node_modules/age-encryption"
 import { extGit, writeFiles } from "../../../../../packages/settings/src/folder"
+import {
+  copyRepo,
+  copySent,
+  lockStore,
+  readCopy,
+  saveCopy,
+} from "../../../../../packages/settings/src/locked-copy"
 import { scopeDir } from "../../../../../packages/settings/src/rendered"
+import { itemFile, saveItem, storeDir } from "../../../../../packages/settings/src/secret-store"
 import { setSetting } from "../../../../../packages/settings/src/settings-folder"
 
 const ME = "made-up-me"
@@ -97,6 +109,7 @@ const setUp = (peers: Record<string, (scope: string) => Answer>) => {
   const head = (dir: string, ref: string) => extGit(dir, ["rev-parse", ref]).out.trim()
   return {
     all,
+    data,
     bareOf: (scope: string) => bare(slugOf(scope)),
     ctx,
     nightly: beat("ext-sync"),
@@ -387,4 +400,38 @@ test("a nightly beat due while the 5-minute one syncs waits for its end", async 
   }
   await Promise.all(all.toReversed().map((b) => b.run(ctx)))
   expect({ most, reached }).toEqual({ most: 1, reached: 4 })
+})
+
+test("a changed secret store gives a new locked copy that the same 5-minute beat sends, and one that cannot be made is one line to ops with no name in it", async () => {
+  const { ctx, data, nightly, soon } = setUp({})
+  const account = userInfo().username
+  const put = (service: string, value: string | Uint8Array) =>
+    typeof value === "string"
+      ? saveItem(itemFile(storeDir(data), { account, service }), value)
+      : Bun.write(itemFile(storeDir(data), { account, service }), value)
+  put("playground-made-up", "made-up-value")
+  await nightly()
+  expect(readCopy(data)).toBeNull()
+  const recipient = await identityToRecipient(await generateIdentity())
+  saveCopy(data, await lockStore(data, recipient), {
+    provedAt: "2026-12-31T00:00:00.000Z",
+    recipient,
+    repo: copyRepo(data),
+  })
+  expect(await soon()).toMatchObject({ sent: [], threw: false })
+  expect(copySent(data)).toBe(true)
+  const first = readCopy(data)
+  expect(await soon()).toMatchObject({ ran: 0 })
+  // the beat tells commits apart by their second and message, and every copy's message is the same
+  await Bun.sleep(1010 - (Date.now() % 1000))
+  put("playground-made-up-two", "made-up-value-two")
+  expect(await soon()).toMatchObject({ sent: [], threw: false })
+  expect(readCopy(data)).not.toBe(first)
+  expect(copySent(data)).toBe(true)
+  await put("playground-made-up-raw", new Uint8Array([0xff, 0xfe]))
+  const { sent } = await soon()
+  expect(sent).toEqual([expect.stringContaining("locked copy")])
+  expect(sent[0]).not.toContain("made-up-raw")
+  expect((await soon()).sent).toEqual([])
+  expect(ctx.ops).toStartWith(data)
 })

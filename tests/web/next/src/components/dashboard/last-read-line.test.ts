@@ -22,6 +22,7 @@ import { Accounts } from "../../../../../../web/next/src/components/settings/acc
 import { Extensions } from "../../../../../../web/next/src/components/settings/extensions"
 import { Harness } from "../../../../../../web/next/src/components/settings/harness"
 import { Jobs } from "../../../../../../web/next/src/components/settings/jobs"
+import { LockedCopy } from "../../../../../../web/next/src/components/settings/locked-copy"
 import { MacChecks } from "../../../../../../web/next/src/components/settings/mac-checks"
 import { Privacy } from "../../../../../../web/next/src/components/settings/privacy"
 import { Remote } from "../../../../../../web/next/src/components/settings/remote"
@@ -39,6 +40,7 @@ import {
 } from "../../../../../../web/next/src/lib/extensions"
 import { ALPHA_QUERY_KEY, HARNESSES_QUERY_KEY } from "../../../../../../web/next/src/lib/harness"
 import { JOBS_QUERY_KEY } from "../../../../../../web/next/src/lib/jobs"
+import { LOCKED_COPY_KEY } from "../../../../../../web/next/src/lib/locked-copy"
 import { LIVE_CHECKS_QUERY_KEY } from "../../../../../../web/next/src/lib/onboard"
 import { PLAN_QUERY_KEY } from "../../../../../../web/next/src/lib/plan"
 import { PREVIEWS_QUERY_KEY } from "../../../../../../web/next/src/lib/previews"
@@ -290,6 +292,17 @@ const PAGES: Page[] = [
       [privacyQueryKey(PRIVACY_KEYS.names), []],
     ],
     view: Privacy,
+  },
+  {
+    holds: "playground-made-up (taylor)",
+    name: "Settings > Locked copy",
+    reads: [
+      [
+        LOCKED_COPY_KEY,
+        { copy: null, off: null, stays: [], travels: ["playground-made-up (taylor)"] },
+      ],
+    ],
+    view: LockedCopy,
   },
   {
     holds: "No browser key paired",

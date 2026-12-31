@@ -1,0 +1,168 @@
+import { afterAll, describe, expect, test } from "bun:test"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
+import { copyProof, copyView } from "../../../../../../api/hono/src/lib/store/locked-copy"
+import {
+  Decrypter,
+  generateIdentity,
+  identityToRecipient,
+} from "../../../../../../packages/settings/node_modules/age-encryption"
+import { copyState, readCopy } from "../../../../../../packages/settings/src/locked-copy"
+import { itemFile, saveItem, storeDir } from "../../../../../../packages/settings/src/secret-store"
+import { setSetting } from "../../../../../../packages/settings/src/settings-folder"
+
+// Every name and value is made up, in a data folder of the test's own.
+const ME = "made-up-me"
+const loginBefore = process.env.PLAYGROUND_LOGIN
+process.env.PLAYGROUND_LOGIN = ME
+const root = mkdtempSync(join(tmpdir(), "locked-copy-api-"))
+afterAll(() => {
+  if (loginBefore === undefined) delete process.env.PLAYGROUND_LOGIN
+  else process.env.PLAYGROUND_LOGIN = loginBefore
+  rmSync(root, { force: true, recursive: true })
+})
+
+const identity = await generateIdentity()
+const recipient = await identityToRecipient(identity)
+const who = { actor: "cli", author: "owner", inboxRef: null, reason: "made up" }
+const user = "someone"
+const VALUE = "made-up-value-0123456789"
+
+let n = 0
+const box = (answer: object = { exists: true, ok: true, repo: `${ME}/playground-${ME}` }) => {
+  const data = join(root, `data-${n++}`)
+  setSetting(data, { key: "factory.repo", scope: ME, value: `${ME}/app` }, who)
+  const put = (service: string, value: string) =>
+    saveItem(itemFile(storeDir(data), { account: user, service }), value)
+  put("playground-made-up", VALUE)
+  put("made-up-other", "made-up-other-value")
+  const source = { store: storeDir(data), user }
+  let time = Date.parse("2026-12-31T00:00:00Z")
+  const proof = copyProof((async () => answer) as never, {
+    data: () => data,
+    now: () => time,
+    source: () => source,
+  })
+  return {
+    data,
+    later: (ms: number) => (time += ms),
+    proof,
+    put,
+    view: () => copyView(data, source),
+  }
+}
+const open = async (header: string, key = identity) => {
+  const browser = new Decrypter()
+  browser.addIdentity(key)
+  return browser.decryptHeader(new TextEncoder().encode(header))
+}
+const locked = async (b: ReturnType<typeof box>) => {
+  const said = await b.proof.lock(recipient)
+  if (!said.ok) throw new Error(said.message)
+  return said.header
+}
+
+describe("proving a recovery key", () => {
+  test("nothing is saved until the opened copy matched, and then the answer is a count alone", async () => {
+    const b = box()
+    const header = await locked(b)
+    expect(readCopy(b.data)).toBeNull()
+    expect(copyState(b.data)).toBeNull()
+    expect((await b.view()).copy).toBeNull()
+    expect(await b.proof.prove(await open(header))).toEqual({
+      match: 1,
+      ok: true,
+      saved: true,
+      total: 1,
+    })
+    expect(readCopy(b.data)).toStartWith("-----BEGIN AGE ENCRYPTED FILE-----")
+    expect(copyState(b.data)).toMatchObject({ provedAt: "2026-12-31T00:00:00.000Z", recipient })
+  })
+
+  test("a store that changed meanwhile saves nothing and says how many match", async () => {
+    const b = box()
+    const header = await locked(b)
+    b.put("playground-made-up", "made-up-changed")
+    expect(await b.proof.prove(await open(header))).toMatchObject({ match: 0, saved: false })
+    expect(readCopy(b.data)).toBeNull()
+  })
+
+  test("a wrong file key, a late one and a second use of a good one save nothing", async () => {
+    const b = box()
+    const header = await locked(b)
+    expect(await b.proof.prove(new Uint8Array(16))).toMatchObject({ ok: false })
+    expect(readCopy(b.data)).toBeNull()
+    b.later(10 * 60_000 + 1)
+    expect(await b.proof.prove(await open(header))).toMatchObject({ ok: false })
+    expect(readCopy(b.data)).toBeNull()
+    const again = await open(await locked(b))
+    const both = await Promise.all([b.proof.prove(again), b.proof.prove(again)])
+    expect(both.filter((one) => one.ok)).toHaveLength(1)
+  })
+
+  test("a page closed after the key was made leaves an earlier proved key in use", async () => {
+    const b = box()
+    await b.proof.prove(await open(await locked(b)))
+    const [before, state] = [readCopy(b.data), copyState(b.data)]
+    await b.proof.lock(await identityToRecipient(await generateIdentity()))
+    expect([readCopy(b.data), copyState(b.data)]).toEqual([before, state])
+  })
+})
+
+describe("a repo that cannot hold the copy", () => {
+  test.each([
+    ["is not private", { message: "made-up/repo is public", ok: false, status: 409 }, "is public"],
+    [
+      "cannot be read",
+      { message: "gh did not answer", ok: false, status: 409 },
+      "gh did not answer",
+    ],
+    ["is not there yet", { exists: false, ok: true, repo: "made-up/repo" }, "nowhere to go"],
+  ])("one that %s gives no copy, and says why", async (_, answer, words) => {
+    const b = box(answer)
+    expect(await b.proof.lock(recipient)).toEqual({
+      message: expect.stringContaining(words),
+      ok: false,
+      status: 409,
+    })
+    expect(await b.proof.prove(new Uint8Array(16))).toMatchObject({ ok: false })
+  })
+})
+
+describe("what the section reads", () => {
+  test("names what travels and what stays, and no value", async () => {
+    const view = await box().view()
+    expect(view).toEqual({
+      copy: null,
+      off: null,
+      stays: ["made-up-other (someone)"],
+      travels: ["playground-made-up (someone)"],
+    })
+    expect(JSON.stringify(view)).not.toContain(VALUE)
+  })
+
+  test("a copy older than the store reads stale, and one that cannot be renewed says why", async () => {
+    const b = box()
+    await b.proof.prove(await open(await locked(b)))
+    expect((await b.view()).copy).toMatchObject({ mine: true, sent: false, stale: false })
+    await Bun.sleep(12)
+    b.put("playground-made-up-two", "made-up-two")
+    expect(await b.view()).toMatchObject({ copy: { stale: true }, off: null })
+    await Bun.write(
+      itemFile(storeDir(b.data), { account: user, service: "playground-raw" }),
+      new Uint8Array([0xff, 0xfe]),
+    )
+    expect((await b.view()).off).toContain("playground-raw (someone) is not text")
+  })
+
+  test("settings that cannot be read stop the copy, with nothing sorted on a guess", async () => {
+    const b = box()
+    await Bun.write(join(b.data, "extensions", "policy.json"), "{ not json")
+    const view = await b.view()
+    expect(view).toMatchObject({ stays: [], travels: [] })
+    expect(view.off).toBeTruthy()
+    expect(await b.proof.lock(recipient)).toMatchObject({ ok: false })
+  })
+})
