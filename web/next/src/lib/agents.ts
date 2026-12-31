@@ -318,7 +318,7 @@ export async function resetManagersOrder() {
   if (error) throw new Error(error.message)
 }
 
-// The dashboard's agents, live: the API's read joined to the socket's state. The API is read again when a session starts, ends, is renamed or moves (not on the socket's first list, which the first read already joined), when any session sends a message (it may be a report; at most once per AGENTS_MESSAGE_COALESCE_MS), and every half minute.
+// The dashboard's agents, live: the API's read joined to the socket's state. The API is read again when a session starts, ends, is renamed or moves (not on the socket's first list, which the first read already joined), when any session sends a message (it may be a report; at most once per AGENTS_MESSAGE_COALESCE_MS), and by agentsEvery.
 export function useAgents(
   subscribe: (listener: EntriesListener) => () => void,
   workers: Worker[] | null,

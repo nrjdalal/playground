@@ -118,7 +118,7 @@ export const searchWork = (owner: string): Promise<unknown[]> =>
     return nodes(search)
   }))(owner)
 
-// The work queue, or null while no work org is set, which asks GitHub nothing. A failed search names why, with no pulls.
+// The work queue, or null while no work org is set, which asks GitHub nothing. A failed or late search names why, with no pulls.
 export async function readWorkQueue(
   settings: { label: string; org?: string } = org.work,
   search: (owner: string) => Promise<unknown[]> = searchWork,
