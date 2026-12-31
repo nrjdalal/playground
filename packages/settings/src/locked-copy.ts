@@ -12,6 +12,7 @@ import { extRepoOf } from "./extensions"
 import { commitExt, extGit, scopesIn, unreadSettings, writeAtomically } from "./folder"
 import { CORE, loginOf, scopeDir } from "./rendered"
 import {
+  absent,
   itemNames,
   type ItemName,
   readItem,
@@ -53,7 +54,7 @@ export const copyState = (data: string): CopyState | null => {
   try {
     return JSON.parse(readFileSync(statePath(data), "utf8"))
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null
+    if (absent(error)) return null
     throw error
   }
 }

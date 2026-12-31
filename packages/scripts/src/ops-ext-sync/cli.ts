@@ -88,8 +88,8 @@ export const beats = (): Beat[] => {
       : "every settings file and list reads again"
     if (!(await ctx.send("ops", line, true))) return
     unread = now
-    // what waited for the file goes with this beat
-    tried = []
+    // what waited for a file goes with this beat, once every file reads again
+    if (!now) tried = []
   }
   let last: Promise<void> = Promise.resolve()
   const renewCopy = copyStore()

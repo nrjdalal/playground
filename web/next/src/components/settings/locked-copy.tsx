@@ -140,7 +140,7 @@ function Steps({ view }: { view: LockedCopyView }) {
 // Pure: how the last copy stands, in one line.
 export const standing = (copy: NonNullable<LockedCopyView["copy"]>, now: Date) => {
   if (!copy.mine)
-    return "Another computer keeps the copy now, and this one cannot read what is in it. A new recovery key here takes it over."
+    return 'Another computer keeps the copy now, and this one cannot read what is in it. A new recovery key here takes over once this line says "in your repo". If it names another computer again, make one more.'
   const made = `Last copy ${relativeTime(copy.at, now)}, ${copy.sent ? "in your repo" : "saved here, not sent yet"}.`
   const changed = copy.stale ? " Your secrets or settings changed after it." : ""
   const moved = copy.movedTo
