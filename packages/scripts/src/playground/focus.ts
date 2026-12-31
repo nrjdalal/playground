@@ -86,10 +86,10 @@ export function waits(
   const asked = new Map<string, number>()
   const waited = new Map<string, number>()
   for (const line of log.split("\n")) {
-    const [iso, kind, who, pid] = line.split(" ")
+    // a power loss can leave zero bytes before a line that is whole after them
+    const [iso, kind, who, pid] = line.slice(line.lastIndexOf("\0") + 1).split(" ")
     if (!iso || !who || !pid || who === focus.session || UPKEEP.includes(who)) continue
     const at = Date.parse(iso)
-    // a power loss can leave zero bytes before the next line, whose time then does not read
     if (Number.isNaN(at)) continue
     const run = `${who} ${pid}`
     if (kind === "ask") asked.set(run, at)

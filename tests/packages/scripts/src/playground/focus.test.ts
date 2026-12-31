@@ -437,12 +437,19 @@ describe("focus's merge hold beside a ship's freeze", () => {
     expect(await endFocus(path)).toBe("kept")
   })
 
-  // a power loss leaves zero bytes in the log, and the next line then has no readable time
-  test("waits leaves out a line whose time does not read, and counts the rest", () => {
+  // a power loss can leave zero bytes in the log, before a line that is whole after them
+  test("waits counts a line that starts with zero bytes, and leaves out one whose time does not read", () => {
     const iso = NOW.toISOString()
-    const log = `${"\0".repeat(8)}${iso} ask worker-a 11 bun install\n${iso} ask worker-b 12 bun install\n`
     const end = new Date(NOW.getTime() + MIN)
-    expect(waits(log, focus, end, () => 0)).toEqual({ runs: 1, seconds: 60 })
+    const counted = (first: string) =>
+      waits(
+        `${first} ask worker-a 11 bun install\n${iso} ask worker-b 12 bun install\n`,
+        focus,
+        end,
+        () => 0,
+      )
+    expect(counted("\0".repeat(8) + iso)).toEqual({ runs: 2, seconds: 120 })
+    expect(counted("torn")).toEqual({ runs: 1, seconds: 60 })
   })
 
   test("waits counts nothing in a log with no asks", () => {
