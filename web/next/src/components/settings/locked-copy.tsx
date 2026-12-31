@@ -140,7 +140,7 @@ function Steps({ view }: { view: LockedCopyView }) {
 // Pure: how the last copy stands, in one line.
 export const standing = (copy: NonNullable<LockedCopyView["copy"]>, now: Date) => {
   if (!copy.mine)
-    return 'Another computer keeps the copy now, and this one cannot read what is in it. A new recovery key here takes over once this line says "in your repo". If it names another computer again, make one more.'
+    return 'Another computer keeps the copy now, and this one cannot read what is in it. A new recovery key here takes over once this line says "in your repo": keep the old paper until then. If it names another computer again, make one more.'
   const made = `Last copy ${relativeTime(copy.at, now)}, ${copy.sent ? "in your repo" : "saved here, not sent yet"}.`
   const changed = copy.stale ? " Your secrets or settings changed after it." : ""
   const moved = copy.movedTo
@@ -237,7 +237,7 @@ export function TypedKey({
       const now = new Date()
       if (saved)
         return onSaved(
-          `${match} of ${total} match. Copy saved, ${messageTime(now, now)}, and it counts once it is in your repo.`,
+          `${match} of ${total} match. Copy saved, ${messageTime(now, now)}, and it counts once it is in your repo: keep an old paper until then.`,
         )
       setRefused(`${match} of ${total} match, so no copy was saved: press Check again`)
     } catch (error) {
