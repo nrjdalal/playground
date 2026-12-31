@@ -220,7 +220,7 @@ export async function run(
   } catch {}
 }
 
-// The roles whose session must stay free for the owner, so no permission prompt waits there: playground picker presses no key in a dispatcher's pane. The reach of promptRefusal is this one line.
+// The roles whose session must stay free for the owner, so no permission prompt waits there: playground picker presses no key in a dispatcher's pane. promptRefusal sends each role here to the owner.
 const UNANSWERED = new Set(["dispatcher"])
 
 // Why a permission prompt is denied, or undefined when it waits for its answer: a picker and a plan are the owner's to answer. The input names no reason for the prompt, so only a command that holds a form measured to stop Claude Code's reader is said to be unread.

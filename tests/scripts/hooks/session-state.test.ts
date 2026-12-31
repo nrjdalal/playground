@@ -15,6 +15,7 @@ import {
   sessionAbove,
   statePath,
 } from "../../../scripts/hooks/session-state"
+import { scratchEnv } from "../../scratch-env"
 
 // A config folder for the hook, its data folder named by PLAYGROUND_DATA_DIR, since the config folder never places it.
 const envOf = (config: string) => ({
@@ -566,12 +567,7 @@ describe("a permission prompt in the dispatcher's session is refused the moment 
       )
     }
     const child = Bun.spawn([process.execPath, "--no-env-file", hook], {
-      env: {
-        ...envOf(config),
-        HOME: config,
-        PATH: process.env.PATH,
-        ...(role === undefined ? {} : { PLAYGROUND_ROLE: role }),
-      },
+      env: scratchEnv(config, { ...envOf(config), PLAYGROUND_ROLE: role }),
       stderr: "pipe",
       stdin: new Response(typeof input === "string" ? input : JSON.stringify(input)),
       stdout: "pipe",

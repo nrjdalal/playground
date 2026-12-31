@@ -108,6 +108,11 @@ describe("a zsh form Claude Code cannot read is refused, with the plain form", (
       'echo "$(for x in ${(f)F}; do echo $x; done)"',
       "${(f)F}",
     ],
+    [
+      "a flag past an escaped backslash in an open heredoc",
+      "F=ab; cat <<EOT\n$USER \\\\${(U)F}\nEOT",
+      "${(U)F}",
+    ],
     ["a flag past an escaped quote", "F=ab; echo $'a\\'b'${(U)F}", "${(U)F}"],
     [
       "a flag past a heredoc in a substitution",
@@ -144,6 +149,7 @@ describe("text that only holds the zsh form runs, as it does in Claude Code", ()
     ["single quotes", "echo '${(f)F}'"],
     ["single quotes in a substitution in double quotes", "echo \"$(echo '${(f)F}')\""],
     ["a heredoc with a quoted end word", "cat <<'EOT'\nfor x in ${(f)F}\nEOT"],
+    ["an escaped dollar in an open heredoc", "cat <<EOT\n# $USER\nfor x in \\${(f)F}\nEOT"],
     ["a file written through one", "cat > x.zsh <<'EOT'\nit's ${(f)F}\nEOT"],
     ["a commit message", "git commit -m 'refuse ${(f)F} at once'"],
     [
