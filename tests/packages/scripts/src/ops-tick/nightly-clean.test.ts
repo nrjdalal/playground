@@ -51,6 +51,7 @@ import {
   listLine,
 } from "../../../../../packages/scripts/src/ops-tick/unused-card"
 import type { CleanupDeps } from "../../../../../scripts/ops/optimizer/auto_end"
+import { scratchEnv } from "../../../../scratch-env"
 import { type Answers, fakeRun, ghErrors } from "./fake-run"
 
 // The heaviest row, one of other repos' checkouts, starts real git 137 times one after another, the clean's own starts included (counted), so each gets 1 s a start: one of 132 that met 30 s in a loaded CI batch had run at 0.23 s a start or slower.
@@ -2705,6 +2706,78 @@ describe("a gone session's folder and the processes that run", () => {
         to: "ops",
       },
     ])
+  })
+})
+
+describe("a gone session's folder and the live sessions (PG-4750)", () => {
+  const module = join(
+    import.meta.dir,
+    "../../../../../packages/scripts/src/ops-tick/nightly-clean.ts",
+  )
+  // the clean's own look, on a home whose job runs with another config folder; each list holds <file>.json by its text, or is not there
+  const look = async (own?: Record<string, string>, home?: Record<string, string>) => {
+    const root = scratch()
+    for (const [dir, files] of [
+      [join(root, "own"), own],
+      [join(root, ".claude"), home],
+    ] as const) {
+      if (!files) continue
+      mkdirSync(join(dir, "sessions"), { recursive: true })
+      for (const [name, text] of Object.entries(files))
+        writeFileSync(join(dir, "sessions", `${name}.json`), text)
+    }
+    const script = `const { liveNight } = await import(${JSON.stringify(module)}); console.log(JSON.stringify(await liveNight.live()))`
+    const child = Bun.spawn([process.execPath, "-e", script], {
+      env: scratchEnv(root, { CLAUDE_CONFIG_DIR: join(root, "own") }),
+      stderr: "pipe",
+      stdout: "pipe",
+    })
+    const [out, err] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+    ])
+    expect({ code: await child.exited, err }).toMatchObject({ code: 0 })
+    return JSON.parse(out.trim().split("\n").at(-1)!) as string[] | null
+  }
+  const entry = (name?: string) =>
+    JSON.stringify({ name, pid: process.pid, sessionId: crypto.randomUUID() })
+
+  test("one whose session either config folder lists stays, and the rest go", async () => {
+    const live = await look({ 1: entry("qq1zzz-worker") }, { 2: entry("rr2zzz-worker") })
+    const night = goneNight([], [], { live: async () => live })
+    const all = ["qq1zzz-1", "rr2zzz-1", "ss3zzz-1"].map(night.scratch)
+    for (const at of all) mkdirSync(at, { recursive: true })
+    await night.run()
+    expect(all.map((at) => existsSync(at))).toEqual([true, true, false])
+  })
+
+  test("the look needs the job's own list alone, skips an entry with no name, and is null when a list or a running session's entry cannot be read", async () => {
+    const good = { 1: entry("qq1zzz-worker"), 2: entry() }
+    const damaged = { [process.pid]: "{" }
+    expect(
+      await Promise.all([
+        look(good),
+        look({}, {}),
+        look(undefined, good),
+        look(damaged, good),
+        look(good, damaged),
+      ]),
+    ).toEqual([["qq1zzz-worker"], [], null, null, null])
+  })
+
+  test("a list that cannot be read keeps every folder for the night, and ops gets one line", async () => {
+    const night = goneNight([], [], { live: async () => null })
+    const all = [night.scratch("qq1zzz-1"), night.pad("ss3zzz-1")]
+    for (const at of all) mkdirSync(at, { recursive: true })
+    await night.run()
+    expect(all.map((at) => existsSync(at))).toEqual([true, true])
+    expect(night.sent).toEqual([
+      {
+        text: "nightly-clean kept every scratch folder and file of closed sessions as it is, since the live sessions cannot be read",
+        to: "ops",
+      },
+    ])
+    expect(night.log()).toContain("gone sessions: the live sessions unreadable, none removed")
   })
 })
 

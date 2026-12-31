@@ -493,7 +493,7 @@ test(
   within(2),
 )
 
-// A worktree whose node_modules came from a clone, with no dist, no metrics and no .env: on 5 Nov its first test:file stopped on "Cannot find module '@packages/config/kinds'", its check-types:tests on "Cannot find module 'generated/data-table-metrics.json'", and a hand-run build without the flags on "@packages/auth:build: error: Invalid environment variables". Its turbo logs each build and writes the dist each filter names.
+// A worktree whose node_modules came from a clone, with no dist and no .env, its metrics made: on 5 Nov its first test:file stopped on "Cannot find module '@packages/config/kinds'", its check-types:tests on "Cannot find module 'generated/data-table-metrics.json'", and a hand-run build without the flags on "@packages/auth:build: error: Invalid environment variables". Its turbo logs each build and writes the dist each filter names.
 const clone = (
   worktree?: string,
 ): {
@@ -540,6 +540,8 @@ const clone = (
     join(dir, "packages/scripts/src/data-table-metrics.ts"),
     `import { appendFileSync, mkdirSync, writeFileSync } from "node:fs"\nmkdirSync(${JSON.stringify(join(dir, ".generated"))}, { recursive: true })\nwriteFileSync(${JSON.stringify(join(dir, ".generated/data-table-metrics.json"))}, "{}")\nappendFileSync(${JSON.stringify(log)}, "metrics\\n")\n`,
   )
+  mkdirSync(join(dir, ".generated"))
+  writeFileSync(join(dir, ".generated/data-table-metrics.json"), "{}")
   mkdirSync(join(dir, "node_modules/.bin"), { recursive: true })
   writeFileSync(
     join(dir, "node_modules/.bin/turbo"),
@@ -1203,11 +1205,16 @@ test(
   within(2),
 )
 
-test(
-  "a test reaching the data table's metrics writes them when they are missing, and then leaves them",
-  () => {
+// PG-4751: a page loaded in a child process read the metrics, which no import of its test names
+test.each([
+  ["imports the data table", "tests/table.test.ts"],
+  ["imports no data table", "tests/path.test.ts"],
+])(
+  "a test that %s makes the metrics when they are missing, and then leaves them",
+  (_, file) => {
     const { dir, log, run } = clone()
     try {
+      rmSync(join(dir, ".generated"), { recursive: true })
       for (const path of [
         "api/hono/dist",
         "packages/one/dist",
@@ -1217,10 +1224,12 @@ test(
         mkdirSync(join(dir, path), { recursive: true })
         writeFileSync(join(dir, path, "index.mjs"), "export {}\n")
       }
-      expect(run(["tests/table.test.ts"]).exitCode).toBe(0)
+      const first = run([file])
+      expect(first.exitCode).toBe(0)
+      expect(first.stderr).toContain("building what generated/data-table-metrics.json needs")
       expect(log()).toBe("metrics\n")
       expect(existsSync(join(dir, ".generated/data-table-metrics.json"))).toBe(true)
-      expect(run(["tests/table.test.ts"]).exitCode).toBe(0)
+      expect(run([file]).exitCode).toBe(0)
       expect(log()).toBe("metrics\n")
     } finally {
       rmSync(dir, { force: true, recursive: true })

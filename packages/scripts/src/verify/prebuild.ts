@@ -56,6 +56,7 @@ const parsed = <T>(
 }
 // What a build makes: a workspace package's dist, the API's for the web's types, and the data table's metrics.
 const BUILT = /^(?:@packages\/|@api\/hono(?:\/|$)|generated\/)/
+const METRICS = "generated/data-table-metrics.json"
 // A type-only import at the start of a line, which Bun's scan drops and bun check still resolves; a string that spells one inside a line stays text.
 const TYPE_IMPORT =
   /^(?:(?:import|export)\s+type\s+(?:\{[^}]*\}|\*(?:\s+as\s+[\w$]+)?|[\w$]+)|import\s*\{[^}]*\btype\s[^}]*\})\s*from\s+["']([^"']+)["']/gm
@@ -500,7 +501,11 @@ export const prebuildTests = async (paths: string[], types = false): Promise<num
     types ? {} : importedNames(sources),
     (specifier) => builtFile(specifier, ROOT, conditions),
   )
-  if (!types) missing.push(...sharedToBuild(new Set(missing.map(packageOf))))
+  if (!types) {
+    missing.push(...sharedToBuild(new Set(missing.map(packageOf))))
+    // a child process may load the data table too, and making its metrics takes a tenth of a second
+    if (!missing.includes(METRICS) && !existsSync(join(ROOT, `.${METRICS}`))) missing.push(METRICS)
+  }
   return prebuild(types ? "check-types:tests" : "test:file", missing)
 }
 
