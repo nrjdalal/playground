@@ -1,6 +1,14 @@
 import { dirname, join } from "node:path"
 
-import { answerOf, lockRoom, readRoom, type Room, roomsOf, saveRoom } from "../bot-room"
+import {
+  answerOf,
+  lockRoom,
+  readRoom,
+  type Room,
+  roomsOf,
+  type RoomState,
+  saveRoom,
+} from "../bot-room"
 import { GH_TIMEOUT_MS, ghDown } from "../gh-read"
 import type { Context, Send } from "./tick"
 
@@ -25,6 +33,14 @@ export const roomLine = (name: string, { body, html_url }: Comment): string => {
 // A text as GitHub may give it back: line ends and outer spaces aside.
 const plain = (text: string) => text.replaceAll("\r\n", "\n").trim()
 
+// How long after a post went out a comment with its text is still that post, and how far two clocks may differ, so a bot that writes the same words at another time is heard.
+const LANDS_MS = 10 * 60_000
+const CLOCKS_MS = 60_000
+const isPost = ({ body, created_at }: Comment, { at, text }: RoomState["sending"][number]) => {
+  const after = Date.parse(created_at) - Date.parse(at)
+  return plain(text) === plain(body) && after >= -CLOCKS_MS && after <= LANDS_MS
+}
+
 // One room's comments since the last one handled, read conditionally, since a 304 costs none of GitHub's hourly allowance. since goes by a comment's last change, so an edited old one comes back, and its id passes it over. The state is saved after each comment, so a line that fails is tried again from the first one not sent.
 const look = async (ctx: Context, data: string, room: Room, send: Send) => {
   let state = await readRoom(data, room)
@@ -41,13 +57,16 @@ const look = async (ctx: Context, data: string, room: Room, send: Send) => {
   )
   const answer = answerOf(out)
   if (answer.status === 304) return
-  if (answer.status !== 200) throw new Error(`gh exited ${code}: ${out.trim().split("\n").at(-1)}`)
+  if (answer.status !== 200)
+    throw new Error(
+      answer.status ? `GitHub answered ${answer.status}` : `gh exited ${code} with no answer`,
+    )
   const comments = JSON.parse(answer.body) as Comment[]
   for (const comment of comments.filter(({ id }) => id > (last?.id ?? 0))) {
     const { ours } = state
     const sending = [...state.sending]
     if (!ours.includes(comment.id)) {
-      const kept = sending.findIndex((text) => plain(text) === plain(comment.body))
+      const kept = sending.findIndex((sent) => isPost(comment, sent))
       if (kept === -1) await send("dispatcher", roomLine(room.name, comment))
       else sending.splice(kept, 1)
     }

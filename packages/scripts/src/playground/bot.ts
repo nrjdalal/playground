@@ -36,8 +36,13 @@ const roomFor = async (name: string, text: string, io: BotIo): Promise<Room | st
   if (read.refusal !== undefined) return read.refusal
   if (machineSettings.get(read.settings, "machine.role")[io.machine] === "peer")
     return "this machine is a peer: send from the factory machine, which keeps the ids of our comments"
-  const room = roomsOf(io.data).find((r) => r.name === name)
-  if (!room) return `bot.rooms names no ${name}`
+  const rooms = roomsOf(io.data)
+  const room = rooms.find((r) => r.name === name)
+  if (!room) {
+    const set = rooms.map((r) => [r.name, `${r.repo}#${r.issue}`])
+    const all = Object.fromEntries([...set, [name, "owner/name#number"]])
+    return `bot.rooms names no ${name}: playground settings set bot.rooms '${JSON.stringify(all)}' --reason "<why>"`
+  }
   if (!text.trim()) return "the text is empty"
   if (text.length > MAX_TEXT) return `the text is over ${MAX_TEXT} characters`
   const secret = secretIn(text)
@@ -69,7 +74,10 @@ const post = async (room: Room, text: string, io: BotIo): Promise<boolean> => {
       io.err(`Nothing was sent: ${before}`)
       return false
     }
-    await saveRoom(io.data, room, { ...before, sending: [...before.sending, text] })
+    await saveRoom(io.data, room, {
+      ...before,
+      sending: [...before.sending, { at: new Date().toISOString(), text }],
+    })
     const at = `repos/${room.repo}/issues/${room.issue}/comments`
     const { out } = await io.gh(
       ["gh", "api", "-i", "--method", "POST", at, "--input", "-"],
@@ -101,7 +109,7 @@ const call = async (name: string, io: BotIo): Promise<string | null> => {
   const address = await io.secret(`playground-bot-${name}-address`)
   const key = await io.secret(`playground-bot-${name}-webhook`)
   if (!key || !address?.startsWith("https://"))
-    return "no https address or no key is kept for it, so no run started"
+    return "no https address or no key is kept for it, so it was not called"
   try {
     const { status } = await io.fetch(address, {
       headers: { Authorization: `Bearer ${key}` },
@@ -109,7 +117,7 @@ const call = async (name: string, io: BotIo): Promise<string | null> => {
       redirect: "error",
       signal: AbortSignal.timeout(io.webhookMs),
     })
-    return status === 200 ? null : `it answered ${status}, so no run started`
+    return status === 200 ? null : `it answered ${status}`
   } catch (error) {
     return (error as Error).name === "TimeoutError"
       ? `it gave no answer in ${io.webhookMs / 1000} seconds, so a run may have started`

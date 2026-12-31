@@ -21,13 +21,13 @@ export const roomsOf = (data: string): Room[] => {
     })
 }
 
-// ours and sending alone say which comments are ours: the bot posts with the owner's own GitHub account, so an author check proves nothing, and anyone can copy a mark in the text. sending holds the text of a post that has no id yet, so a send that broke off is still known by its words; etag answers the last read, and last is the newest comment handled.
+// ours and sending alone say which comments are ours: the bot posts with the owner's own GitHub account, so an author check proves nothing, and anyone can copy a mark in the text. sending holds the text of a post that has no id yet and when it went out, so a send that broke off is still known by its words; etag answers the last read, and last is the newest comment handled.
 const stateSchema = z.strictObject({
   etag: z.string().optional(),
   issue: z.string(),
   last: z.strictObject({ at: z.string(), id: z.number() }).optional(),
   ours: z.array(z.number()),
-  sending: z.array(z.string()),
+  sending: z.array(z.strictObject({ at: z.string(), text: z.string() })),
 })
 export type RoomState = z.infer<typeof stateSchema>
 

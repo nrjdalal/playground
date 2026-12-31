@@ -1,5 +1,13 @@
 import { afterAll, describe, expect, test } from "bun:test"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 
@@ -61,7 +69,7 @@ const factory = (name: string, rooms: Record<string, string> = { [NAME]: "exampl
   return {
     data,
     fails,
-    look: async (answers: Answers) => {
+    look: async (answers: Answers, opsUp = true) => {
       lines.length = 0
       const { run, runs } = fakeRun(answers)
       const ops_: string[] = []
@@ -70,7 +78,7 @@ const factory = (name: string, rooms: Record<string, string> = { [NAME]: "exampl
         ops,
         repo: "/repo",
         run,
-        send: async (to, text) => ops_.push(`${to}: ${text}`) > 0,
+        send: async (to, text) => ops_.push(`${to}: ${text}`) > 0 && opsUp,
       }
       await beat(ctx)
       return { asked: runs, lines: [...lines], ops: ops_ }
@@ -181,6 +189,31 @@ describe("the look", () => {
   })
 })
 
+test("its own sender queues a comment whole for the dispatcher, with its words out of alerts.log", async () => {
+  const f = factory("queues")
+  const kept = process.env.PLAYGROUND_DATA_DIR
+  process.env.PLAYGROUND_DATA_DIR = f.data
+  try {
+    const { run } = fakeRun({ gh: answer([comment(1, { body: "x".repeat(900) })]) })
+    await botRooms()({
+      now: new Date(),
+      ops: join(f.data, "ops"),
+      repo: "/repo",
+      run,
+      send: async () => true,
+    })
+  } finally {
+    if (kept === undefined) delete process.env.PLAYGROUND_DATA_DIR
+    else process.env.PLAYGROUND_DATA_DIR = kept
+  }
+  const queued = readFileSync(join(f.data, "ops", "outbox", "ops-bot-rooms.jsonl"), "utf8")
+  expect(JSON.parse(queued)).toMatchObject({
+    job: "bot-rooms",
+    text: line(1, { body: "x".repeat(900) }),
+  })
+  expect(readFileSync(join(f.data, "ops", "alerts.log"), "utf8")).toContain("(a private line of ")
+})
+
 describe("our own comments", () => {
   test("one whose id is kept is passed over, whatever its words, and its id is dropped", async () => {
     const f = factory("ours")
@@ -192,11 +225,27 @@ describe("our own comments", () => {
 
   test("one whose send broke off is known by its text, once, so a bot that repeats it is heard", async () => {
     const f = factory("broke-off")
-    f.set(state({ sending: ["is it\ngreen?\n", "another"] }))
+    const at = "2026-12-31T10:00:01Z"
+    const other = { at, text: "another" }
+    f.set(state({ sending: [{ at, text: "is it\ngreen?\n" }, other] }))
     const same = { body: "is it\r\ngreen?" }
     const { lines } = await f.look({ gh: answer([comment(2, same), comment(3, same)]) })
     expect(lines).toEqual([`dispatcher: ${line(3, same)}`])
-    expect(f.state().sending).toEqual(["another"])
+    expect(f.state().sending).toEqual([other])
+  })
+
+  test("a post that never landed hides no later comment with its words, nor an earlier one", async () => {
+    for (const [name, created_at, heard] of [
+      ["clock-behind", "2026-12-31T09:59:00Z", 0],
+      ["before", "2026-12-31T09:58:59Z", 1],
+      ["landed-late", "2026-12-31T10:10:00Z", 0],
+      ["later", "2026-12-31T10:10:01Z", 1],
+    ] as const) {
+      const f = factory(`window-${name}`)
+      f.set(state({ sending: [{ at: "2026-12-31T10:00:00Z", text: "ok" }] }))
+      const { lines } = await f.look({ gh: answer([comment(2, { body: "ok", created_at })]) })
+      expect([name, lines.length]).toEqual([name, heard])
+    }
   })
 })
 
@@ -228,10 +277,41 @@ describe("a room that fails", () => {
     }
   })
 
+  test("a reason that holds a new id each time, and a read with no answer, are each told once", async () => {
+    const f = factory("reasons")
+    const limited = (id: number) => ({
+      code: 1,
+      err: `gh: API rate limit exceeded, request ID ${id} (HTTP 403)\n`,
+      out: "HTTP/2.0 403 Forbidden\r\n\r\n{}",
+    })
+    expect((await f.look({ gh: limited(1) })).ops).toEqual([
+      "ops: room example-bot: GitHub answered 403",
+    ])
+    expect((await f.look({ gh: limited(2) })).ops).toEqual([])
+    const none = { gh: { code: 1, err: "error connecting to api.github.com\n" } }
+    expect((await f.look(none)).ops).toEqual(["ops: room example-bot: gh exited 1 with no answer"])
+  })
+
+  test("a line to Ops that did not go out is sent at the next look", async () => {
+    const f = factory("untold")
+    f.set("{")
+    expect((await f.look({}, false)).ops).toHaveLength(1)
+    expect((await f.look({})).ops).toHaveLength(1)
+    expect((await f.look({})).ops).toEqual([])
+  })
+
+  test("settings that do not read fail the beat, and nothing is asked", async () => {
+    const f = factory("settings")
+    chmodSync(join(f.data, "extensions"), 0o755)
+    chmodSync(join(f.data, "extensions", "policy.json"), 0o644)
+    writeFileSync(join(f.data, "extensions", "policy.json"), "{")
+    await expect(f.look({})).rejects.toThrow("policy.json")
+  })
+
   test("Ops hears of it once, and again after it has worked, and the next room is still read", async () => {
     const f = factory("fails", { "a-bot": "example/gone#1", [NAME]: "example/room#1" })
     const answers = { "example/gone": GONE, gh: answer([comment(1)]) }
-    const said = "ops: room a-bot: gh exited 1: gh: Not Found (HTTP 404)"
+    const said = "ops: room a-bot: GitHub answered 404"
     expect(await f.look(answers)).toMatchObject({ lines: [expect.any(String)], ops: [said] })
     expect(existsSync(f.path("a-bot"))).toBe(false)
     expect((await f.look(answers)).ops).toEqual([])

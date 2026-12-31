@@ -1,5 +1,13 @@
 import { afterAll, describe, expect, test } from "bun:test"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 
@@ -40,6 +48,8 @@ const POSTED: Answer = {
   out: `HTTP/2.0 201 Created\r\nEtag: "x"\r\n\r\n${JSON.stringify({ html_url: "https://github.com/example/room/issues/1#issuecomment-9", id: 9 })}`,
 }
 type Made = {
+  // the settings a test wrote itself stay
+  broken?: boolean
   // what GitHub answers to the post, and to the read of the repo
   posted?: Answer
   repo?: string
@@ -50,17 +60,18 @@ type Made = {
 const send = async (
   name: string,
   words: string[],
-  { posted = POSTED, repo = "true\n", role = "factory", secrets, webhook }: Made = {},
+  { broken, posted = POSTED, repo = "true\n", role = "factory", secrets, webhook }: Made = {},
 ) => {
   const data = join(DIR, name)
-  storeWith(
-    data,
-    {},
-    {
-      "bot.rooms": { "example-bot": "example/room#1" },
-      "machine.role": { here: role },
-    },
-  )
+  if (!broken)
+    storeWith(
+      data,
+      {},
+      {
+        "bot.rooms": { "example-bot": "example/room#1" },
+        "machine.role": { here: role },
+      },
+    )
   calls.length = 0
   reply = webhook ?? (async () => new Response("ok"))
   const { inputs, run, runs } = fakeRun({ "--method POST": posted, "--jq .private": repo })
@@ -126,7 +137,12 @@ describe("playground bot send", () => {
     const token = `xoxp-${"1".repeat(12)}`
     const refusals: [string, string[], Made, string][] = [
       ["peer", ["example-bot", TEXT], { role: "peer" }, "this machine is a peer"],
-      ["no-room", ["other-bot", TEXT], {}, "bot.rooms names no other-bot"],
+      [
+        "no-room",
+        ["other-bot", TEXT],
+        {},
+        `bot.rooms names no other-bot: playground settings set bot.rooms '{"example-bot":"example/room#1","other-bot":"owner/name#number"}' --reason "<why>"`,
+      ],
       ["empty", ["example-bot", " \n"], {}, "the text is empty"],
       ["long", ["example-bot", "x".repeat(60_001)], {}, "the text is over 60000 characters"],
       ["secret", ["example-bot", `use ${token}`], {}, "the text holds a Slack token"],
@@ -160,6 +176,20 @@ describe("playground bot send", () => {
     expect((await send("usage", ["send", "example-bot"])).code).toBe(2)
     expect((await send("verb", ["read", "example-bot", TEXT])).code).toBe(2)
     expect((await send("longest", ["send", "example-bot", "x".repeat(60_000)])).code).toBe(0)
+  })
+
+  test("settings that do not read send nothing", async () => {
+    const data = join(DIR, "settings")
+    storeWith(data, {})
+    const policy = join(data, "extensions", "policy.json")
+    chmodSync(dirname(policy), 0o755)
+    chmodSync(policy, 0o644)
+    writeFileSync(policy, "{")
+    const { code, posts, said } = await send("settings", ["send", "example-bot", TEXT], {
+      broken: true,
+    })
+    expect([code, posts, calls]).toEqual([1, [], []])
+    expect(said).toEqual([expect.stringMatching(/^Nothing was sent: .*policy\.json/)])
   })
 
   test("it waits for a room that is in use for a moment", async () => {
@@ -200,14 +230,14 @@ describe("playground bot send", () => {
       const unclear = await send(name, ["send", "example-bot", TEXT], { posted })
       expect(unclear.said[0]).toContain("look at https://github.com/example/room/issues/1 before")
       expect([unclear.code, unclear.posts.length]).toEqual([1, 1])
-      expect(stateOf(unclear.data)).toMatchObject({ ours: [], sending: [TEXT] })
+      expect(stateOf(unclear.data)).toMatchObject({ ours: [], sending: [{ text: TEXT }] })
     }
     expect(calls).toEqual([])
   })
 
   test("after a send that broke off once its comment was up, the look takes that comment as ours", async () => {
     const { data } = await send("crash", ["send", "example-bot", TEXT], { posted: { code: 137 } })
-    const at = "2026-12-31T10:00:09Z"
+    const at = new Date().toISOString().replace(/\.\d{3}Z$/, "Z")
     const comments = [{ body: TEXT, created_at: at, html_url: "https://github.com/x", id: 9 }]
     const lines: string[] = []
     await botRooms(async (_, text) => lines.push(text) > 0)({
@@ -227,11 +257,7 @@ describe("a webhook that fails", () => {
 
   test("it is called once, the comment stays, Ops hears why, and the exit is 1", async () => {
     const cases: [string, () => Promise<Response>, string][] = [
-      [
-        "status",
-        async () => new Response("no", { status: 401 }),
-        "it answered 401, so no run started",
-      ],
+      ["status", async () => new Response("no", { status: 401 }), "it answered 401"],
       [
         "slow",
         async () => {
@@ -271,7 +297,9 @@ describe("a webhook that fails", () => {
     for (const [i, secrets] of kept.entries()) {
       const sent = await send(`no-secret-${i}`, ["send", "example-bot", TEXT], { secrets })
       expect([sent.code, calls]).toEqual([1, []])
-      expect(sent.told[0]).toContain("no https address or no key is kept for it, so no run started")
+      expect(sent.told[0]).toContain(
+        "no https address or no key is kept for it, so it was not called",
+      )
     }
   })
 })
