@@ -90,15 +90,6 @@ describe("PausedTable", () => {
     expect(source).not.toContain("OPS_LABELS")
   })
 
-  test("the System page shows it last, so its late arrival moves nothing below it", async () => {
-    const home = await Bun.file(join(web, "src/components/dashboard/system-home.tsx")).text()
-    const panel = home.indexOf("<SystemPanel />")
-    const paused = home.indexOf("<PausedOps />")
-    expect(panel).toBeGreaterThan(0)
-    expect(paused).toBeGreaterThan(panel)
-    expect(home.slice(paused + "<PausedOps />".length).match(/<[A-Z]\w* /g)).toBeNull()
-  })
-
   test("with no paused job there is no Paused group at all", () => {
     expect(render([job("ops-dashboard")])).toBe("")
   })

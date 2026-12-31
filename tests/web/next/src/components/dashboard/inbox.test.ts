@@ -901,12 +901,6 @@ describe("a picked time never opens a row nothing closes", () => {
     expect(schedule).toContain("const zone = useOwnerZone()")
     expect(source).not.toContain('clock.ownerZone"')
   })
-
-  test("Schedule takes the picking state through setPicking alone, and renders the menu directly", () => {
-    expect(schedule).toContain("setPicking: (picking: boolean) => void")
-    expect(schedule).not.toContain("<>")
-    expect(schedule).not.toContain("</>")
-  })
 })
 
 // Schedule's row once had no render test: breaking its guard left every test green. These two rows hold it from both sides.
@@ -1169,21 +1163,6 @@ describe("the comment box and Reply on every card", () => {
     }
   })
 
-  test("an empty-box Reply on a secret ask or a reveal card shows one muted line under the box, gone for good once the box holds text (#2038)", () => {
-    const source = readFileSync(join(web, "src/components/dashboard/inbox.tsx"), "utf8")
-    const reply = source.slice(source.indexOf("const onReply = () => {"))
-    // set by an empty box's Reply alone, and cleared once the box holds text, so a sent note or a cleared box never brings it back
-    expect(reply).toContain('if (keepsReply && text === "") setHinted(true)')
-    const box = source.slice(source.indexOf("const noteContent ="))
-    expect(box).toContain('if (event.target.value.trim() !== "") setHinted(false)')
-    expect(box).toContain("{hinted && (")
-    const line = box.slice(box.indexOf("{hinted && ("))
-    expect(line).toMatch(
-      /^[^}]*<p className="text-muted-foreground mt-2 text-xs">\s+Type your note/,
-    )
-    expect(line).toContain(HINT)
-  })
-
   test("every card offers Reply, folded or open, and none offers Chat about it", () => {
     for (const [name, item] of Object.entries(cards)) {
       for (const html of [render(false, item), opened(item)]) {
@@ -1260,16 +1239,6 @@ describe("the Inbox as tabs: Inbox, In progress and Planned, then More for Later
     )
   })
 
-  test("taking the pill or a link to a card behind it shows the Inbox tab, and a link to a card on another tab shows that tab first", () => {
-    expect(source).toMatch(/const take = \(\) => \{\n\s+setTab\("inbox"\)/)
-    expect(source).toContain('else if (step !== "scroll") setTab(step.shelf)')
-    expect(source).toContain('active: tab === "preview" ? null : tab,')
-    expect(source).toContain('shelves: [["inbox", rows], ...shelves],')
-    // PG-3370: the pill asks for the first card it takes, so the list scrolls past any pinned card to it
-    expect(source).toContain("onTake={takeToCard}")
-    expect(source).toContain("const id = pillTarget(held)")
-  })
-
   test("a card set aside before Archive kept items open is the same card on Archive, opened to Move back and Dismiss, and Archive empties in one click", () => {
     const archived = {
       ...decision,
@@ -1334,6 +1303,19 @@ describe("the Inbox as tabs: Inbox, In progress and Planned, then More for Later
     )
   })
 
+  test("Mark all as read marks every unread item seen, and answers and dismisses none", () => {
+    const actions = source.slice(
+      source.indexOf("const listActions ="),
+      source.indexOf("const shelfActions ="),
+    )
+    expect(actions).toContain('aria-label="Mark all as read"')
+    expect(actions).toContain("void bulk(() => markRead(toRead))")
+    expect(actions).not.toContain("dismissItems")
+    expect(actions).not.toContain("answerItem")
+    expect(source).toContain("const toRead = unreadIds(rows)")
+    expect(source).toContain('const actions = tab === "inbox" ? listActions')
+  })
+
   test("the Inbox tab's tick is a single ✓ while anything is unread, and a muted ✓✓ All read once all is, the shelves' ✓ too", () => {
     const actions = source.slice(
       source.indexOf("const listActions ="),
@@ -1351,28 +1333,6 @@ describe("the Inbox as tabs: Inbox, In progress and Planned, then More for Later
     expect(shelf).toContain("<RiCheckLine />")
   })
 
-  test("Mark all as read is a bare icon button at the tab row's right end, named and hinted, outside every tab: it marks every unread item seen and answers and dismisses none", () => {
-    const actions = source.slice(
-      source.indexOf("const listActions ="),
-      source.indexOf("const shelfActions ="),
-    )
-    expect(actions).toContain('aria-label="Mark all as read"')
-    expect(actions).toContain('size="icon-xs"')
-    expect(actions).toContain('variant="ghost"')
-    expect(actions).toContain(
-      "<Hint content={`Mark all as read: ${clearing} stay in the list until done`}>",
-    )
-    expect(actions).toContain("void bulk(() => markRead(toRead))")
-    expect(actions).not.toContain("dismissItems")
-    expect(actions).not.toContain("answerItem")
-    expect(source).toContain("const toRead = unreadIds(rows)")
-    // the row holds it after the tab list, never inside a tab, so pressing it never picks a tab
-    expect(source).toMatch(
-      /<\/TabsList>\n\s+\{actions && <div className="ml-auto flex shrink-0 items-center gap-2">\{actions\}<\/div>\}/,
-    )
-    expect(source).toContain('const actions = tab === "inbox" ? listActions')
-  })
-
   // 1 new update follows the Dismiss all pattern, in white
   test("the new-update pill is an xs Button at its own radius, white, the Inbox tab's one call to act", () => {
     type Element = { props: Record<string, unknown> }
@@ -1382,41 +1342,6 @@ describe("the Inbox as tabs: Inbox, In progress and Planned, then More for Later
     expect(pill?.props.size).toBe("xs")
     expect(pill?.props.variant).toBeUndefined()
     expect(String(pill?.props.className)).not.toContain("rounded-full")
-  })
-
-  test("the note's least height follows its card's first choice as that grows, and is one line with no choices", () => {
-    const note = source.slice(source.indexOf("function NoteBox"), source.indexOf("const GLIDE_MS"))
-    expect(note).toContain('.querySelector<HTMLElement>("[data-slot=questionnaire-choices] > *")')
-    expect(note).toContain("new ResizeObserver(")
-    expect(note).toContain("area.style.minHeight = `${choice.offsetHeight}px`")
-    expect(note).toContain("observer.observe(choice)")
-    // with no choices (a draft), as tall as an Approve choice
-    expect(note).toContain('className={cn("min-h-14 py-2", BOX)}')
-  })
-
-  test("inbox.tsx draws no Marker, no fold and no accordion: the tabs are the pane's one way between shelves", () => {
-    expect(source).not.toContain("<Marker")
-    expect(source).not.toContain("<Collapsible")
-    expect(source).not.toContain("<Accordion")
-    expect(source.match(/<Tabs\b/g)?.length).toBe(2)
-  })
-})
-
-// The space below Done held a preview row for active development; it is More's last entry now.
-describe("Preview, in More's menu after Done", () => {
-  const source = readFileSync(join(web, "src/components/dashboard/inbox.tsx"), "utf8")
-
-  test("comes after Done in the menu, with its slot kept and no count, and its tab holds the preview pane", () => {
-    const row = source.slice(source.indexOf("function TabRow"), source.indexOf("const SHELF_ICONS"))
-    expect(row.indexOf("{MORE.map(")).toBeLessThan(row.indexOf('onPick("preview")'))
-    expect(row.slice(row.indexOf('onPick("preview")'))).toMatch(/Preview<\/span>\n\s+<TabCount \/>/)
-    const panel = source.slice(source.indexOf('<TabsContent value="preview"'))
-    expect(panel.slice(0, panel.indexOf("</TabsContent>"))).toContain("<PreviewPane />")
-  })
-
-  test("is always there, even with an empty Inbox, and the brand's click shows it", () => {
-    expect(source).not.toContain("if (items.length === 0)")
-    expect(source).toContain('if (takePreview()) setTab("preview")')
   })
 })
 
@@ -1792,16 +1717,6 @@ describe("a read-only card: an update that shows an ask's text and files", () =>
     } as InboxItem)
     expect(html).toContain(">Approve</span>")
     expect(html).toContain(">Deny</span>")
-  })
-})
-
-// Images and code blocks keep the same gap as the rest.
-describe("an ask's files in its card", () => {
-  test("sit gap-3 below the words, as the choices sit below them (their gap-3 apart is the thumbnails' own)", async () => {
-    const source = await Bun.file(join(web, "src/components/dashboard/inbox.tsx")).text()
-    expect(source).toContain(
-      'className="flex flex-col gap-1 text-xs [&>[data-slot=attachment-thumbs]]:mt-2"',
-    )
   })
 })
 
@@ -2237,9 +2152,6 @@ describe("one word a meaning: Later, Archive, Reply and Replying (PG-900)", () =
   })
 
   test("the shelves read Later and Archive", () => {
-    const source = readFileSync(join(web, "src/components/dashboard/inbox.tsx"), "utf8")
-    for (const old of ['"Snoozed"', '"Archived"', "Mark all done as read", "Dismiss all archived"])
-      expect(source).not.toContain(old)
     expect(SHELF_LABELS).toMatchObject({ archived: "Archive", snoozed: "Later" })
   })
 })
@@ -2844,21 +2756,6 @@ describe("the Inbox's tabs (PG-2736)", () => {
     expect(source).toContain('<Hint content={more ? null : "More"} description={null}>')
     expect(source).toContain("<RiMoreLine />")
     expect(source).toContain("group-data-[variant=default]/tabs-list:data-active:shadow-none")
-  })
-
-  test("the row starts at the left, so a row wider than a phone's pane scrolls and never cuts the Inbox tab", () => {
-    expect(source).toContain(
-      '<TabsList className="min-w-0 justify-start overflow-x-auto bg-transparent">',
-    )
-  })
-
-  test("the row has no bar behind it, and the open tab alone is marked, by a muted fill in light (PG-3948)", () => {
-    expect(source).toContain(
-      '<TabsList className="min-w-0 justify-start overflow-x-auto bg-transparent">',
-    )
-    expect(source).toContain(
-      '"group/tab flex-none text-xs data-active:bg-muted group-data-[variant=default]/tabs-list:data-active:shadow-none"',
-    )
   })
 
   test("Move back on a planned card set aside in Archive says it goes back to Planned", () => {

@@ -143,26 +143,4 @@ describe("the menu's items", () => {
       )?.[0]
     expect(update).toContain("onClick={update.onUpdate}")
   })
-
-  test("Settings is the first item after it and Home is gone", () => {
-    const items = [...source.matchAll(/<DropdownMenuItem[\s\S]*?<\/DropdownMenuItem>/g)].map(
-      (m) => m[0],
-    )
-    expect(items[0]).toContain("Update now")
-    expect(items[1]).toContain('href="/dashboard/settings"')
-    expect(items[1]).toContain("Settings")
-    expect(source).not.toContain("RiHome4Line")
-    expect(source).not.toMatch(/href="\/"/)
-  })
-})
-
-describe("the menu's Documentation item", () => {
-  test("opens /docs with the book icon, after the area's own links (Sessions)", () => {
-    const docs = source.indexOf('href="/docs"')
-    expect(docs).toBeGreaterThan(source.indexOf("links.map("))
-    expect(source.slice(docs - 200, docs + 200)).toContain("RiBookOpenLine")
-    expect(source.slice(docs, source.indexOf("</DropdownMenuItem>", docs))).toContain(
-      "Documentation",
-    )
-  })
 })

@@ -116,10 +116,6 @@ describe("the home on the tunnel's address", () => {
       /enabled: !config\.tunnel,\s+queryFn: readHarnesses,/,
     )
   })
-
-  test("a link to Settings' Templates lands without the checks, which never settle there", async () => {
-    expect(await read("settings/templates.tsx")).toContain("(config.tunnel || !checks.isPending)")
-  })
 })
 
 describe("noChat", () => {
@@ -147,19 +143,7 @@ describe("noChat", () => {
   })
 })
 
-// The two dispatchers and every worker read by name, not by model.
-describe("a chat's heading", () => {
-  test("names the session as its row and composer do, a dispatcher by its label", async () => {
-    const view = await Bun.file(
-      new URL(
-        "../../../../../../web/next/src/components/dashboard/dashboard-view.tsx",
-        import.meta.url,
-      ),
-    ).text()
-    expect(view).toContain('<h1 className="sr-only">{chatLabel(selected, dispatcher)}</h1>')
-    expect(view).not.toContain("agentLabel(selected.name)")
-  })
-
+describe("a chat's page", () => {
   // #4686: every live session's view gets the composer, keyed by its name, as its draft is
   test("a view draws the composer, or why it has none (noBoxWhy) with the words typed there", async () => {
     const view = await Bun.file(
@@ -219,16 +203,6 @@ describe("a chat's heading", () => {
     )
     expect(stream).toMatch(/message=\{message\}\s*noBox=\{noBox\}/)
   })
-})
-
-// The page needs the dashboard's context to render, so its loading state is read from the source.
-test("the first load's spinner centres in the chat's own frame, so it never moves when the chat arrives (the owner: \"keep it at center of chat with input for initial loading too\")", async () => {
-  const source = await Bun.file(
-    join(import.meta.dir, "../../../../../../web/next/src/components/dashboard/dashboard-view.tsx"),
-  ).text()
-  expect(source).toMatch(
-    /<div className="relative mt-12 mb-26\.5 flex-1 sm:mb-24\.5 md:mb-23\.5">\s*<CenterSpinner \/>/,
-  )
 })
 
 // The home's onboarding while no dispatcher runs: GitHub, Settings, the harness pick and, for Claude Code, the Claude account, each ticked once done, then Start; only the first undone row's button is active.

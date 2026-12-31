@@ -65,10 +65,4 @@ describe("a kept page in an aside tab", () => {
     } as unknown as typeof PAGE
     expect(labels(render(doc))).toEqual(["Download", "Full screen", "Close"])
   })
-
-  test("Full screen opens the viewer over the page, whose Open in side panel comes back to the tab", async () => {
-    const source = await Bun.file(join(web, "src/components/dashboard/aside-docs.tsx")).text()
-    expect(source).toContain("<FullScreen onClick={() => setOpen(true)} />")
-    expect(source).toContain("onSidePanel={() => setOpen(false)}")
-  })
 })

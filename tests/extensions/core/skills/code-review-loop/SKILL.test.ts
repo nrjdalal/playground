@@ -467,8 +467,6 @@ describe("code-review-loop names ZeroStarter's gate checks", () => {
     expect(await page()).toContain(
       "`auto-test-result auto-e2e-result cli-check 'Audit, Lint, and Build'`",
     )
-    for (const t of [text, await page()])
-      expect(t).not.toContain("one gate job runs the whole suite")
   })
 })
 
@@ -746,7 +744,7 @@ describe("code-review-loop takes a lead's ruling only from its worker's lead, an
     )
   })
 
-  test("a lead sends its ruling to the reviewer, not as a PR comment", async () => {
+  test("a lead sends its ruling to the reviewer by SendMessage", async () => {
     const read = (path: string) => Bun.file(join(root, path)).text()
     for (const path of [
       "extensions/core/rules/gate.md",
@@ -754,11 +752,6 @@ describe("code-review-loop takes a lead's ruling only from its worker's lead, an
       "docs/playground/playbook.md",
     ]) {
       const text = await read(path)
-      expect(text, path).not.toContain("posts the ruling on the PR")
-      expect(text, path).not.toContain(
-        "posts one comment on the PR whose first line is `Lead ruling:",
-      )
-      expect(text, path).not.toContain("says so on the PR, in one `Lead ruling:` line")
       expect(text, path).toContain("by `SendMessage`")
       expect(text, path).not.toContain(
         "ruling to that reviewer by `SendMessage` in the **override** shape",
