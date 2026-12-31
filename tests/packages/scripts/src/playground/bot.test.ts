@@ -48,6 +48,8 @@ const POSTED: Answer = {
   out: `HTTP/2.0 201 Created\r\nEtag: "x"\r\n\r\n${JSON.stringify({ html_url: "https://github.com/example/room/issues/1#issuecomment-9", id: 9 })}`,
 }
 type Made = {
+  // short for the case that must run out alone, since a busy runner can stall the others past a short limit
+  limits?: { waitMs?: number; webhookMs?: number }
   // the settings a test wrote itself stay
   broken?: boolean
   // what GitHub answers to the post, and to the read of the repo
@@ -60,7 +62,15 @@ type Made = {
 const send = async (
   name: string,
   words: string[],
-  { broken, posted = POSTED, repo = "true\n", role = "factory", secrets, webhook }: Made = {},
+  {
+    broken,
+    limits,
+    posted = POSTED,
+    repo = "true\n",
+    role = "factory",
+    secrets,
+    webhook,
+  }: Made = {},
 ) => {
   const data = join(DIR, name)
   if (!broken)
@@ -90,8 +100,9 @@ const send = async (
     out: (line) => said.push(line),
     secret: async (item) => kept[item] ?? null,
     tell: async (to, text) => told.push(`${to}: ${text}`) > 0,
-    waitMs: 300,
-    webhookMs: 200,
+    waitMs: 30_000,
+    webhookMs: 10_000,
+    ...limits,
   }
   const code = await runBot(words, io)
   const posts = runs.filter((argv) => argv.includes("POST"))
@@ -201,7 +212,7 @@ describe("playground bot send", () => {
   test("a room in use, or a state file that does not read, sends nothing", async () => {
     const data = join(DIR, "in-use")
     const lock = lockRoom(data, ROOM)
-    const held = await send("in-use", ["send", "example-bot", TEXT])
+    const held = await send("in-use", ["send", "example-bot", TEXT], { limits: { waitMs: 300 } })
     expect([held.code, held.posts, calls]).toEqual([1, [], []])
     expect(held.said[0]).toContain("the room is in use")
     if ("release" in lock) lock.release()
@@ -276,7 +287,7 @@ describe("a webhook that fails", () => {
       const { code, data, posts, said, told } = await send(
         `webhook-${name}`,
         ["send", "example-bot", TEXT],
-        { webhook },
+        { limits: name === "slow" ? { webhookMs: 200 } : {}, webhook },
       )
       expect([code, posts.length, calls.length]).toEqual([1, 1, 1])
       expect(said.at(-1)).toBe(`${COMMENT}${why}`)
