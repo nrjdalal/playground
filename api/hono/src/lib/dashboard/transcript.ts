@@ -403,7 +403,7 @@ export function lastAgentName(text: string): string | null {
   return null
 }
 
-// One subagent (an Agent tool run) or background process (a Bash run_in_background) a session started, as its row's dropdown lists it. id is the tool call's id; taskId the id Claude Code gave it once it went to the background, which its notifications and TaskStop name. A subagent that runs in the foreground is done when its result arrives; a background one when its notification says so. A process is labelled by its Bash call's description, else its command's first line, else Process; command is that first line, and job (its working directory and command) names it across restarts.
+// One subagent (an Agent tool run) or background process (a Bash run_in_background, or a command Claude Code moved there by itself) a session started, as its row's dropdown lists it. id is the tool call's id; taskId the id Claude Code gave it once it went to the background, which its notifications and TaskStop name. A subagent that runs in the foreground is done when its result arrives; a background one when its notification says so. A process is labelled by its Bash call's description, else its command's first line, else Process; command is that first line, and job (its working directory and command) names it across restarts.
 export type SessionTask = {
   command?: string
   endedAt: string | null
@@ -425,8 +425,8 @@ export type Pickers = { answeredAt: string | null; interrupted: boolean; open: s
 
 const INTERRUPTED = "[Request interrupted by user"
 
-// A tool call still waiting on its result: what a herdr session's card shows of the prompt it raised (herdrFeed in workers.ts), herdr having no Feed. A subagent's call is its Agent call's business, so neither is kept. `reply` is the id of the reply that made it.
-export type OpenCall = { at: string; id: string; input: unknown; name: string; reply?: string }
+// A tool call still waiting on its result: what a herdr session's card shows of the prompt it raised (herdrFeed in workers.ts), herdr having no Feed. A subagent's call is its Agent call's business, so neither is kept.
+export type OpenCall = { at: string; id: string; input: unknown; name: string }
 
 // A session keeps at most this many open calls, the newest, so calls a crash left open never pile up.
 const OPEN_CALLS = 8
@@ -522,17 +522,13 @@ export function factsIn(line: string, into: SessionFacts): SessionFacts {
     loginExpired = failed && LOGIN_EXPIRED.test(textOf(content))
     if (str(message.model) && str(message.model) !== "<synthetic>") model = str(message.model)
     if (str(d.effort)) effort = str(d.effort)
-    const reply = str(message.id)
-    // a reply comes only once the one before it has all its results, so an earlier reply's open call is one a crash left behind
-    calls = calls.filter((call) => (call.reply ?? "") === reply)
     for (const block of Array.isArray(content) ? content : []) {
       if (!isRecord(block) || block.type !== "tool_use" || !str(block.id)) continue
       const input = isRecord(block.input) ? block.input : {}
       const id = str(block.id)
       const base = { endedAt: null, id, startedAt: at, state: "running" as const, taskId: null }
       if (block.name !== "Agent" && block.name !== "Task" && !calls.some((c) => c.id === id)) {
-        const call = { at, id, input: block.input, name: str(block.name), ...(reply && { reply }) }
-        calls = [...calls, call].slice(-OPEN_CALLS)
+        calls = [...calls, { at, id, input: block.input, name: str(block.name) }].slice(-OPEN_CALLS)
       }
       if (block.name === "AskUserQuestion" && !pickers.open.includes(id)) {
         pickers = { ...pickers, interrupted: false, open: [...pickers.open, id] }
@@ -548,6 +544,10 @@ export function factsIn(line: string, into: SessionFacts): SessionFacts {
       }
     }
   }
+  const answers =
+    Array.isArray(content) && content.some((b) => isRecord(b) && b.type === "tool_result")
+  // a prompt comes only once each call before it has its result, so a call still open there is one a crash left behind; the text a tool call loads (sourceToolUseID) is no prompt
+  if (d.type === "user" && !answers && !str(d.sourceToolUseID)) calls = []
   if (d.type === "user" && Array.isArray(content)) {
     const result = isRecord(d.toolUseResult) ? d.toolUseResult : {}
     for (const block of content) {
@@ -563,7 +563,7 @@ export function factsIn(line: string, into: SessionFacts): SessionFacts {
       }
       const task = tasks[str(block.tool_use_id)]
       // a command that ran too long for the foreground, which Claude Code moved to the background by itself
-      if (call && str(result.backgroundTaskId)) {
+      if (call && !task && str(result.backgroundTaskId)) {
         tasks[call.id] = processOf(call, str(d.cwd), str(result.backgroundTaskId))
       }
       if (!task || task.state !== "running") continue

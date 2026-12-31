@@ -1113,14 +1113,25 @@ describe("factsOf", () => {
     })
   })
 
-  test("a call an earlier reply left open, as a crash does, is open no more once the next reply comes", () => {
-    const said = (id: string, content: unknown[]) =>
-      assistant(content, { message: { content, id, model: "claude-opus-5-5" } })
-    const lost = said("msg_1", [use("t1", "Bash", { command: "sleep 60" })])
-    const beside = said("msg_1", [use("t2", "Bash", { command: "sleep 90" })])
-    expect(factsOf([lost, beside].join("\n")).calls.map((call) => call.id)).toEqual(["t1", "t2"])
-    const next = said("msg_2", [{ type: "text", text: "ok" }])
-    expect(factsOf([lost, beside, next].join("\n")).calls).toEqual([])
+  describe("a call with no result yet, as a crash leaves one", () => {
+    const lost = assistant([use("t1", "Bash", { command: "sleep 60" })])
+    const ids = (...lines: string[]) => factsOf([lost, ...lines].join("\n")).calls.map((c) => c.id)
+    const typed = (more: Record<string, unknown>) =>
+      line({ type: "user", timestamp: T1, message: { content: "carry on" }, ...more })
+
+    test("is open no more once the session's next prompt comes, typed or sent by a peer", () => {
+      expect(ids()).toEqual(["t1"])
+      expect(ids(typed({}))).toEqual([])
+      expect(ids(typed({ isMeta: true, origin: { kind: "peer" } }))).toEqual([])
+      expect(ids(typed({ message: { content: [{ text: "carry on", type: "text" }] } }))).toEqual([])
+    })
+
+    test("stays open through what another call of its reply brings: its result, or the text it loads", () => {
+      const beside = assistant([use("t2", "Skill", { skill: "dev" })])
+      const loaded = typed({ isMeta: true, sourceToolUseID: "t2" })
+      expect(ids(beside)).toEqual(["t1", "t2"])
+      expect(ids(beside, result("t2", {}), loaded)).toEqual(["t1"])
+    })
   })
 
   test("a process is named by its description, and carries its command's first line", () => {

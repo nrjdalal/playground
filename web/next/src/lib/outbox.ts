@@ -563,7 +563,7 @@ export function heldBy(
   }
 }
 
-// The mark his footer draws for a message, one at a time in one fixed-width slot: a spinner until the session has it, one tick once typed into it or held by Claude Code (QUEUED), a double tick once its transcript holds it, or a red mark when it failed; statusLine's words are its hover and its screen-reader text.
+// The mark his footer draws for a message, one at a time in one fixed-width slot: a spinner until the session has it, one tick once typed into it or held by Claude Code (QUEUED), a double tick once its transcript holds it, or a red mark when it failed; statusLine's words are its hover and its screen-reader text, or heldBy's once the footer shows them.
 export type StatusMarkKind = "delivered" | "failed" | "sending" | "typed"
 
 export const statusMark = ({

@@ -721,6 +721,17 @@ describe("writeFixture", () => {
     expect(fixtureHerdrScreen(pane, dir)).toContain("1. Yes, switch to Sonnet")
   })
 
+  test("words typed into a pane that compacts stay in its box on Enter, and set no turn", () => {
+    const dir = join(scratch("fixture-enter"), "fixture")
+    writeFixture(shipped(), dir, ROOTS)
+    const { panes, screens } = readFixtureHerdr(dir)
+    const pane = panes.find((p) => screens[p.pane_id]?.includes("Compacting"))?.pane_id ?? ""
+    fixtureHerdrInput(pane, { text: "hello there" }, dir)
+    fixtureHerdrInput(pane, { keys: ["enter"] }, dir)
+    expect(fixtureHerdrScreen(pane, dir)).toContain("❯ hello there")
+    expect(readFixtureHerdr(dir).turns?.[pane]).toBeUndefined()
+  })
+
   test("types into no transcript outside its own folder, whatever its scratch state names", () => {
     const dir = join(scratch("fixture-outside"), "fixture")
     writeFixture(shipped(), dir, ROOTS)
