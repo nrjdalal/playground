@@ -1,4 +1,5 @@
 export * from "@/accounts"
+export * from "@/bot"
 export * from "@/channel"
 export * from "@/content"
 export * from "@/diff"

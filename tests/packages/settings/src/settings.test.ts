@@ -44,6 +44,7 @@ describe("defineSettings", () => {
         .map(({ key }) => key)
         .filter((key) => !key.startsWith("jobs.")),
     ).toEqual([
+      "bot.rooms",
       "channel.skipUser",
       "channel.slackId",
       "clock.ownerZone",

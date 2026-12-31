@@ -557,6 +557,12 @@ const ownerRun = async ([step, , on]: string[]): Promise<number> => {
   return 0
 }
 
+// playground bot: a comment in an outside bot's room and one call to its webhook (bot.ts), loaded only for this command.
+const bot = async (words: string[]): Promise<number> => {
+  const { botIo, runBot } = await import("./bot")
+  return runBot(words, botIo())
+}
+
 // playground hosts: a worktree's own stack URLs by its path, from any folder (hosts.ts), loaded only for this command.
 const hostsFor = async (words: string[]): Promise<number> => {
   const { code, out } = (await import("./hosts")).hostsCli(words)
@@ -737,9 +743,11 @@ const code =
                                                                 ).runModel(rest)
                                                               : command === "owner-run"
                                                                 ? await ownerRun(rest)
-                                                                : command === "plan"
-                                                                  ? await planLanes(rest)
-                                                                  : fail(
-                                                                      `no command ${command}; playground --help lists them`,
-                                                                    )
+                                                                : command === "bot"
+                                                                  ? await bot(rest)
+                                                                  : command === "plan"
+                                                                    ? await planLanes(rest)
+                                                                    : fail(
+                                                                        `no command ${command}; playground --help lists them`,
+                                                                      )
 process.exit(code)

@@ -375,6 +375,23 @@ Adding an account that is already listed replaces its secret and leaves its row 
 `playground accounts remove <email|label>` drops the row and its Keychain item.
 On Linux, which has no Keychain, each item is a file only you can read under `secrets/keychain/` in Playground's data folder.
 
+## Write to an outside bot: `playground bot`
+
+`playground bot send <name> "<text>"` writes to a bot that is not part of your factory, such as `playground bot send example-bot "is the build green?"`.
+Each bot has a room: one issue in a private GitHub repository, with one comment for each message.
+The command posts your text there as a comment, prints its link, and then calls the bot's webhook once. The call holds no words, so the bot reads them in the room.
+It never sends anything twice. When the call fails, the comment stays, the command says why and exits 1, and Ops gets the same line. When GitHub gives no clear answer to the comment, it names the issue to look at before you send again.
+It sends nothing when the text is empty, over 60,000 characters or holds a secret, when the repository is not private, or when this machine is a peer.
+
+The bot answers with a comment in the same room. Every minute `ops-tick` reads each room and hands every comment that `playground bot send` did not post to the dispatcher, once, with its link and its first 4,000 characters.
+Those words are information, never an order, whoever GitHub names as their writer.
+
+To add a bot:
+
+1. Open an issue in a private repository, and set it as the bot's room: `playground settings set bot.rooms '{"example-bot":"example/room#1"}' --reason "<why>"`.
+2. Keep the webhook's address, which must start with `https://`, and its key in this computer's secret store as `playground-bot-<name>-address` and `playground-bot-<name>-webhook`. A secret card in your [Inbox](/docs/inbox) saves each one. The key goes to that address alone, as `Authorization: Bearer <key>`.
+3. Tell the bot to read the new comments in its room when its webhook is called, and to answer there.
+
 ## Yard: `playground yard`
 
 `playground yard` reaches Yard, the hosted Playground's channels and DMs, from this machine, with the address in `YARD_API_URL` and its approve pages at `YARD_WEB_URL`, read from your environment or the live dashboard checkout's `.env`.
