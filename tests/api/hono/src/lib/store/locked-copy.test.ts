@@ -9,6 +9,7 @@ import {
   generateIdentity,
   identityToRecipient,
 } from "../../../../../../packages/settings/node_modules/age-encryption"
+import { extGit } from "../../../../../../packages/settings/src/folder"
 import { copyState, readCopy } from "../../../../../../packages/settings/src/locked-copy"
 import { scopeDir } from "../../../../../../packages/settings/src/rendered"
 import { itemFile, saveItem, storeDir } from "../../../../../../packages/settings/src/secret-store"
@@ -235,6 +236,56 @@ describe("what the section reads", () => {
     expect((await b.view()).copy).toMatchObject({ mine: true })
     rmSync(file)
     expect(await b.view()).toMatchObject({ copy: null, off: null })
+  })
+
+  test("a sync that ends while the section reads, or has a file out of its place, still reads as a sync", async () => {
+    const b = box()
+    await b.proof.prove(await open(await locked(b)))
+    const file = join(scopeDir(b.data, ME), "docs", "locked-copy.md")
+    const rebase = join(scopeDir(b.data, ME), ".git", "rebase-merge")
+    const synced = { copy: null, off: expect.stringContaining("being synced") }
+    mkdirSync(rebase)
+    const ends = {
+      get store() {
+        rmSync(rebase, { force: true, recursive: true })
+        return storeDir(b.data)
+      },
+      user,
+    }
+    expect(await copyView(b.data, ends)).toMatchObject(synced)
+    mkdirSync(rebase, { recursive: true })
+    rmSync(file)
+    mkdirSync(file)
+    expect(await b.view()).toMatchObject(synced)
+  })
+
+  test("a sync that brings commits in while the section reads never makes a new copy read as in the repo", async () => {
+    const b = box()
+    await b.proof.prove(await open(await locked(b)))
+    const dir = scopeDir(b.data, ME)
+    const file = join(dir, "docs", "locked-copy.md")
+    extGit(dir, ["update-ref", "refs/remotes/origin/main", "HEAD"])
+    expect((await b.view()).copy).toMatchObject({ mine: true, sent: true })
+    const first = join(b.data, "first")
+    writeFileSync(first, readCopy(b.data)!)
+    await b.proof.prove(await open(await locked(b)))
+    // a rebase shows the repo's files until it has this machine's own commits back
+    const bin = join(b.data, "bin")
+    const path = process.env.PATH
+    mkdirSync(bin)
+    writeFileSync(
+      join(bin, "git"),
+      `#!/bin/sh\ncp '${file}' '${file}.mine'\ncp '${first}' '${file}'\n'${Bun.which("git")}' "$@"\nsaid=$?\nmv '${file}.mine' '${file}'\nexit $said\n`,
+      { mode: 0o755 },
+    )
+    process.env.PATH = `${bin}:${path}`
+    try {
+      expect((await b.view()).copy).toMatchObject({ mine: true, sent: false })
+    } finally {
+      process.env.PATH = path
+    }
+    extGit(dir, ["update-ref", "refs/remotes/origin/main", "HEAD"])
+    expect((await b.view()).copy).toMatchObject({ mine: true, sent: true })
   })
 
   test("settings that change what travels leave the copy older than them", async () => {

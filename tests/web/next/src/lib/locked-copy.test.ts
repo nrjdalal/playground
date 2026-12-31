@@ -66,6 +66,12 @@ const refusal = (run: Promise<unknown>) =>
     () => "",
     (error: Error) => `${error.message}\n${error.stack}\n${String(error.cause)}`,
   )
+// Whether the section is read again after it, which only an answer, or a lost one, can call for.
+const reread = (run: Promise<unknown>) =>
+  run.then(
+    () => false,
+    (error: Error) => "code" in error,
+  )
 
 describe("the recovery key in the browser", () => {
   test("typed from the paper it saves the copy, and no request of the flow holds it", async () => {
@@ -101,6 +107,8 @@ describe("the recovery key in the browser", () => {
     const all = said.join("\n").toLowerCase()
     for (const piece of [...pieces(key), ...pieces(other)]) expect(all).not.toContain(piece)
     expect(logged).toEqual([])
+    for (const typed of [slip, "", other])
+      expect(await reread(checkKey(typed, recipient))).toBe(false)
     expect(sent).toEqual([])
     expect(readCopy(data)).toBeNull()
   })
@@ -125,6 +133,7 @@ describe("the recovery key in the browser", () => {
         "No answer came back. The copy may",
       )
     }
+    expect(await reread(checkKey(key, recipient))).toBe(true)
     globalThis.fetch = api
     expect(await checkKey(key, recipient)).toMatchObject({ saved: true })
   })
@@ -133,6 +142,7 @@ describe("the recovery key in the browser", () => {
     const { key, recipient } = await makeKey()
     rmSync(storeDir(data), { force: true, recursive: true })
     expect(await refusal(checkKey(key, recipient))).toContain("holds nothing that travels yet")
+    expect(await reread(checkKey(key, recipient))).toBe(true)
     expect(readCopy(data)).toBeNull()
   })
 })

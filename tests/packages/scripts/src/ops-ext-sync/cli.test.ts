@@ -15,6 +15,7 @@ import { extGit, writeFiles } from "../../../../../packages/settings/src/folder"
 import {
   copyRepo,
   copySent,
+  copyState,
   lockStore,
   readCopy,
   saveCopy,
@@ -422,7 +423,7 @@ test("a changed secret store gives a new locked copy that the same 5-minute beat
     repo: copyRepo(data),
   })
   expect(await soon()).toMatchObject({ sent: [], threw: false })
-  expect(copySent(data)).toBe(true)
+  expect(copySent(data, copyState(data)!.copy)).toBe(true)
   const first = readCopy(data)
   expect(await soon()).toMatchObject({ ran: 0 })
   // the beat tells commits apart by their second and message, and every copy's message is the same
@@ -430,7 +431,7 @@ test("a changed secret store gives a new locked copy that the same 5-minute beat
   put("playground-made-up-two", "made-up-value-two")
   expect(await soon()).toMatchObject({ sent: [], threw: false })
   expect(readCopy(data)).not.toBe(first)
-  expect(copySent(data)).toBe(true)
+  expect(copySent(data, copyState(data)!.copy)).toBe(true)
   await put("playground-made-up-raw", new Uint8Array([0xff, 0xfe]))
   const { sent } = await soon()
   expect(sent).toEqual([expect.stringContaining("locked copy")])
@@ -494,7 +495,10 @@ test("a copy that waits for a settings file is a line of the run and no failure 
   const lines = kept().map((line) => line.slice(line.indexOf(" ") + 1))
   expect(lines).toContain(`the locked copy waits, and no new one was made: ${bad}`)
   expect(lines).toContain(`${ME}: nothing pushed: the locked copy waits: ${bad}`)
-  expect({ copy: copySent(data), threw }).toEqual({ copy: false, threw: false })
+  expect({ copy: copySent(data, copyState(data)!.copy), threw }).toEqual({
+    copy: false,
+    threw: false,
+  })
   // a file that keeps failing to read gives no new copy and no new line at the next beats
   const before = { copy: readCopy(data), lines: kept() }
   for (let beat = 0; beat < 2; beat++) expect(await soon()).toMatchObject({ ran: 0, sent: [] })
@@ -508,7 +512,7 @@ test("a copy that waits for a settings file is a line of the run and no failure 
     sent: ["ops: every settings file and list reads again"],
     threw: false,
   })
-  expect(copySent(data)).toBe(true)
+  expect(copySent(data, copyState(data)!.copy)).toBe(true)
 })
 
 test("a file that newly stops reading tries no failed push again, and one that reads again does", async () => {

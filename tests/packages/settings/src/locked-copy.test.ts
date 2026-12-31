@@ -291,9 +291,9 @@ describe("the saved copy", () => {
   test("reads as sent once origin's main holds it", async () => {
     const { data } = box()
     await save(data)
-    expect(copySent(data)).toBe(false)
+    expect(copySent(data, copyState(data)!.copy)).toBe(false)
     extGit(scopeDir(data, ME), ["update-ref", "refs/remotes/origin/main", "HEAD"])
-    expect(copySent(data)).toBe(true)
+    expect(copySent(data, copyState(data)!.copy)).toBe(true)
   })
 
   test("a copy whose commit failed never reads as sent, and the next beat makes it again", async () => {
@@ -304,7 +304,7 @@ describe("the saved copy", () => {
     writeFileSync(lock, "")
     const other = await identityToRecipient(await generateIdentity())
     expect((await save(data, other)).recipient).toBe(other)
-    expect(copySent(data)).toBe(false)
+    expect(copySent(data, copyState(data)!.copy)).toBe(false)
     // a renewal's failure is told, so Ops hears of it
     await expect(refreshCopy(data, async () => true, { user })).rejects.toThrow()
     rmSync(lock)
@@ -314,6 +314,9 @@ describe("the saved copy", () => {
     expect(extGit(scopeDir(data, ME), ["status", "--porcelain"]).out).toBe("")
     expect(await refreshCopy(data, async () => true, { user })).toBe(false)
     expect(copyState(data)?.recipient).toBe(other)
+    // and one whose file alone is gone
+    rmSync(join(scopeDir(data, ME), "docs", `${COPY_KEY}.md`))
+    expect(await refreshCopy(data, async () => true, { user })).toBe(true)
   })
 })
 

@@ -58,7 +58,7 @@ describe("Settings > Locked copy", () => {
       /justSaved\(step.recipient, new Date\(\)\)\s*queryClient.setQueryData<LockedCopyView>\(LOCKED_COPY_KEY, saved\)\s*reread\(\)/,
     )
     expect(source).toMatch(/onRefused=\{reread\}/)
-    expect(source).toMatch(/setRefused\(\(error as Error\).message\)\s*onRefused\(\)/)
+    expect(source).toMatch(/setRefused\(\(error as Error\).message\)[^;]*?\.code\) onRefused\(\)/)
   })
 
   test("names what goes in and what stays out above its button", () => {
