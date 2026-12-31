@@ -1581,7 +1581,12 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   A single such part (`"$O"/d`), or a variable after a name (`$S/p$v`), runs, as it does in Claude Code.
   It also refuses an `rm` or an `rmdir` of a name directly in `/` (`/scratchpad_*`, `/x`), which the session moves into its scratchpad, removing a folder there with `playground rm <literal path>`, an `rmdir` into `$TMPDIR` too, since no-raw-delete refuses an `rm` of a `$TMPDIR` path.
   A name a level deeper (`/usr/x`) and a redirect into `/` run, as they do in Claude Code.
-  It fails open on a call it cannot read.
+- It also refuses a zsh form Claude Code's reader does not know, wherever the shell expands it, since Claude Code then cannot rule out a removal and stops whatever the command does:
+  a parameter flag (`${(f)F}`), an expansion in an expansion (`${${F}}`, `${$(ls)}`) and a subscript flag with a word right after it (`${a[(r)x]}`), each measured with a probe.
+  Its reason names the plain form (`echo "$F" | while read -r f; do ...; done`), and has a command that deletes something go to the session's manager, or from the dispatcher to the owner, rather than out again in another form.
+  The same text runs in single quotes, a comment or a heredoc with a quoted end word, as do `${=F}`, `${F:u}`, `$a[1]`, a split or a join of an expansion (`${=${F}}`, `${^${F}}`) and arithmetic in a subscript (`${a[(i+1)%n]}`).
+  The list is not whole (a `sed` script with `$$(` in it stops too), so add a form once a probe has measured it; [session-state](#session-state) refuses the rest in the dispatcher's session.
+- It fails open on a call it cannot read.
 
 ## no-protected-push
 
@@ -1971,6 +1976,11 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   ops-unstick's api-error stop leaves such a stop to this job (`resume_owned` in `scripts/ops/unstick/run.py`) and keeps the ones no hook recorded.
   Each pass it also reads each such live session's executable (lsof's first txt file for its pid), and when that file no longer exists, as after a Claude Code update deletes the old one, it tells the session's lead once per process to close and resume it, a manager's to the dispatcher and the dispatcher's to the ops seat, which respawns it,
   since tccd cannot attribute such a process and macOS then denies the Desktop folder to every herdr session.
+- It denies a permission prompt the moment it opens in a session that must stay free for the owner, so the session goes on at once rather than after Claude Code's 120 s: the roles in `UNANSWERED`, the dispatcher's alone, a subagent's prompt there included.
+  Every other session's prompt waits for its manager, and it denies no AskUserQuestion or ExitPlanMode in any session: a plan waits for the owner, and [no-chat-question](#no-chat-question) says which sessions may open a question.
+  The answer is Claude Code's `PermissionRequest` decision (`promptRefusal()`), always `deny`, never `allow`, and the record is written as for any prompt.
+  Claude Code's input names no reason for its prompt, so the message says the command could not be read only when it holds a form [no-prompt-stop](#no-prompt-stop) knows; any other is told that it would have waited, a Bash call also to try a simpler shape.
+  Both have a call that deletes something go to the owner in words, never out again in another form.
 
 ## writing-first
 
