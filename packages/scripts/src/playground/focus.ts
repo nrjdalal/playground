@@ -53,8 +53,8 @@ const slotFocus = async (data: string, now: Date): Promise<Focus | undefined> =>
   const file = Bun.file(slotPath(data))
   const line = (await file.exists()) ? await file.text() : ""
   const [session = "", since = "", until = "", ...reason] = line.trim().split(" ")
-  if (!(now.getTime() < Date.parse(until))) return undefined
-  return { reason: reason.join(" "), session, since, until }
+  const focus = { reason: reason.join(" "), session, since, until }
+  return now.getTime() < Date.parse(until) ? focus : undefined
 }
 
 const stamp = (at: Date) => at.toISOString().replace(/[-:]/g, "").slice(0, 13) + "Z"
@@ -200,7 +200,9 @@ const summary = async (
 const off = async (deps: FocusDeps): Promise<number> => {
   const now = deps.now()
   const own = await standing(deps.data, now)
-  const focus = own ?? (await slotFocus(deps.data, now))
+  const set = await slotFocus(deps.data, now)
+  // a set gives focus to another session and leaves the earlier one's focus.json standing
+  const focus = set && set.session !== own?.session ? set : own
   await lift(deps.data, now)
   if (own)
     await Bun.write(

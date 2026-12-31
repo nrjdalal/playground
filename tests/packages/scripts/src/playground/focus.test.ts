@@ -174,6 +174,16 @@ describe("playground focus", () => {
     expect(printed.at(-1)).toBe("focus: none stands")
   })
 
+  test("off names the session run-slot.sh set gave focus while an earlier one's focus.json stands, and ends both", async () => {
+    const m = machine(new Date())
+    await on(m.deps)
+    const slot = ["set", "worker-s", "focus", "--reason", "a demo", "--for", "30m"]
+    expect(m.deps.runSlot(slot).code).toBe(0)
+    expect(await runFocus(["off"], m.deps)).toBe(0)
+    expect(printed.at(-1)).toStartWith("focus ended for worker-s: ")
+    expect(await standing(m.data, m.deps.now())).toBeUndefined()
+  })
+
   test("off names no session once the focus run-slot.sh set has lapsed", async () => {
     const m = machine()
     writeFileSync(
