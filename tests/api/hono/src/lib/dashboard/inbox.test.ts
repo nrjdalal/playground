@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test"
+import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test"
 import {
   existsSync,
   mkdirSync,
@@ -2451,6 +2451,77 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
     if (!posted.ok) throw new Error(posted.message)
     return posted.item
   }
+
+  // PG-4758: the route's own tag, over this database
+  test("a read with the last tag is a 304 while nothing changes, and a new list after a new card, an edit, a pin, a move, an answer and a Later that ends with no write", async () => {
+    process.env.BETTER_AUTH_SECRET ||= "inbox-store-test-secret-not-for-use-anywhere"
+    const { inboxRouter } = await import("../../../../../../api/hono/src/routers/inbox")
+    const { auth } = await import(
+      Bun.resolveSync(
+        "@packages/auth",
+        new URL("../../../../../../api/hono/src", import.meta.url).pathname,
+      )
+    )
+    const owner = {
+      session: { id: "s-tag", userId: "owner" },
+      user: { banned: false, id: "owner", role: "owner" },
+    }
+    const { listItems } = store
+    let now = new Date()
+    const spies = [
+      spyOn(auth.api, "getSession").mockImplementation((async (options: {
+        returnHeaders?: boolean
+      }) =>
+        options.returnHeaders ? { headers: new Headers(), response: owner } : owner) as never),
+      spyOn(store, "listItems").mockImplementation((_db, _now, focus) => listItems(db, now, focus)),
+    ]
+    let tag = ""
+    const read = async () => {
+      const answer = await inboxRouter.request("http://127.0.0.1/", {
+        headers: { "if-none-match": tag },
+      })
+      tag = answer.headers.get("etag") ?? ""
+      return answer.status
+    }
+    const card = (title: string) => ({
+      from: "ops",
+      kind: "update",
+      preview: { outcome: "shipped" },
+      title,
+    })
+    try {
+      expect(await read()).toBe(200)
+      expect(await read()).toBe(304)
+      const one = await post(card("PG-4758 one"))
+      expect(["a new card", await read(), await read()]).toEqual(["a new card", 200, 304])
+      const two = await post(card("PG-4758 two"))
+      const asked = await post(decision(PREVIEWS.budget))
+      await read()
+      const later = new Date(now.getTime() + 3_600_000)
+      const steps: [string, () => Promise<{ ok: boolean }>][] = [
+        ["an edited card", () => store.editItem(db, one.id, card("PG-4758 one, edited"))],
+        ["a pin", () => store.pinItem(db, one.id, true, { by: "owner" })],
+        ["its unpin", () => store.pinItem(db, one.id, false, { by: "owner" })],
+        ["a move", () => store.moveItem(db, one.id, [one.id, two.id])],
+        ["an answer", () => store.answerItem(db, asked.id, { action: "approve" }, { actor })],
+        ["a Later", () => store.scheduleItem(db, two.id, later.toISOString(), { now })],
+      ]
+      for (const [name, step] of steps) {
+        expect([name, (await step()).ok]).toEqual([name, true])
+        expect([name, await read(), await read()]).toEqual([name, 200, 304])
+      }
+      now = later
+      expect(["a Later that ends", await read(), await read()]).toEqual([
+        "a Later that ends",
+        200,
+        304,
+      ])
+      // the store's other tests count what is left in this database
+      expect(await store.dismissItems(db, [one.id, two.id])).toBe(2)
+    } finally {
+      for (const spy of spies) spy.mockRestore()
+    }
+  })
 
   // the Done when of #974, end to end: post during focus, end it, read the card
   test("an item posted while focus stands is stored and left out of the count, an alert counts, and once focus ends its card comes and the item counts (#974)", async () => {
@@ -8429,9 +8500,10 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
         const [cmd, area, verb, slug = ""] = argv
         if (cmd !== "gh") return { code: 1, out: "" }
         if (area === "api") return { code: 0, out: `${ME}\n` }
-        if (area === "repo" && verb === "view" && repos.has(slug))
-          return { code: 0, out: `PRIVATE ${repos.get(slug)}\n` }
-        return { code: 1, out: "" }
+        if (area !== "repo" || verb !== "view") return { code: 1, out: "" }
+        if (repos.has(slug)) return { code: 0, out: `PRIVATE ${repos.get(slug)}\n` }
+        const missing = `GraphQL: Could not resolve to a Repository with the name '${slug}'. (repository)\n`
+        return { code: 1, out: missing }
       }
       const calls: string[][] = []
       // `playground ext <args>` as runCli runs it: off a terminal with no --yes, so it makes no repo; init --dry-run prints its JSON, and a refusal its error with exit 1

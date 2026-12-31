@@ -98,6 +98,7 @@ Sessions run in bypass-permissions mode, yet some commands still prompt (`rm`, a
    and, for the Ops lead's session alone, a one-off folder in `ops/` whole (safe-delete's `OPS_FOLDERS` list, `searxng` today) clear,
    through a plain `playground rm <path>`, and every other path there stays refused;
    the ended folder, a retired data folder, a folder inside the caller's own `scratchpad/<name>/` (a ship rehearsal's two clones) and the caller's own temp folder (`/tmp/playground-<name>.*`) or a path inside it skip the 5,000-file tripwire and keep the 2 GB cap.
+   A path in `scratch/` or `scratchpad/` stays while a process works in it or names it on its command line, and the refusal names that process: stop it by its own handle when you started it, or wait until the session that started it has ended, then run the delete again.
    A guarded org's clone goes where `scripts/briefs/new-reviewer.md` puts it, in the org's folder (code-review-loop says why).
    A worker's brief says that a PR holding a long-lived connection (a socket, a pub/sub subscriber, a retrying client), or taking a lease, a lock or another hold that outlasts the call that took it, puts code-review-loop's lifecycle table in its Evidence before round 1, one row per path from connect or take to close or release.
    A worker's brief says that a PR loosening a guard puts code-review-loop's refusal table in its Evidence before round 1: a `canary | head` row for each row it adds to `tests/scripts/hooks/fixtures/refused-forms/` or names in a source file's `allowed` list, and the refused-forms test's pass count at canary and at the head for the rest.
@@ -275,10 +276,13 @@ Allow presses Yes once in the session's herdr pane while its prompt shows that c
 In a main session a deny ends the turn, so send the reason with `SendMessage` right after it, since the relay can take 5 minutes.
 A subagent goes on by itself.
 A hook's confirmation prompt is a permission prompt too, and so is one whose long command Claude Code clips at the pane's top: picker then matches the rows still showing to the end of the call's command.
+A call can reach the session's transcript after its prompt is up, so picker then reads a Bash command from the call's alert, and presses only when the prompt shows that command whole; a file edit or a web address stays refused until the transcript holds its call.
 Each answer is a line in `ops/picker.log`: the time, the manager, the answer, the session, the command's first 120 characters and, with `--rule`, `under **<name>**`, which a deny's message to the session names too.
-Done when it prints that line; it refuses any caller but the session's manager or the primary dispatcher, a deny with no reason, a dispatcher's session, a session in no herdr pane, and a key no waiting call or shown prompt matches, which means the prompt changed: wait for its next alert.
+Done when it prints that line; it refuses any caller but the session's manager or the primary dispatcher, a deny with no reason, a dispatcher's session, a session in no herdr pane, and a key no waiting call or shown prompt matches.
+When it finds no call waiting with the key, try again in a few seconds; when it says so again, or the prompt is not for the call, wait for its next alert.
 An ops-unstick alert that says picker cannot answer the prompt found no waiting call surely its own, and names the close and resume below.
-Picker also refuses a prompt that may be another waiting call's, as a subagent's file or URL prompt always is while its parent waits.
+Picker also refuses a prompt that may be another waiting call's, as a subagent's file or URL prompt always is while its parent waits, and as another alerted command of the session can be.
+It reads the sessions, transcripts and alerts of its own machine alone, so it refuses a session whose Claude runs on another one.
 A herdr pane takes no key from your hand, since `no-raw-spawn` refuses every herdr call but a read, so end that prompt by a close and a resume under the session's name:
 
 ```bash
@@ -398,8 +402,12 @@ A finished worker, reviewer or tester ends automatically (`scripts/ops/optimizer
   The lead's line gives each one's `playground rm --restore <id>`, which puts `scratchpad/<name>/` back over the empty folder a resume makes, for 7 days, or 1 at least on a disk under 50 GB free.
   Every move of an end, its worktrees' included, is charged to the ended session, so an end never spends its worker's minute under safe-delete's cap of 3 moves a minute (`removePath` in `packages/scripts/src/playground/rm.ts`).
   A move past the cap is carried to the next auto-end beat, which makes it before it ends anyone; a folder over the tripwire (5,000 files or 2 GB) stays whole, named in the lead's line, for the nightly clean (`scratch/<name>/`) or its lead's cleanup (`scratchpad/<name>/`, below).
+  A `scratch/<name>/` or `scratchpad/<name>/` that a process still uses, such as a checker whose brief sits in it, is carried too, with no line to the lead: each beat tries it again, and the line of the beat that moves it gives the restore command.
+  Still in use a day after the first try, it stays for the nightly clean, and one line to the lead names the process.
+  A beat drops a carried leftover or worktree whose session's row no longer reads `ended` or `done`, or whose name a live session has, since that session's own next end takes it.
+  While the live sessions cannot be read, a beat makes no carried move and tries each again, within the same day.
   A temp folder skips the file count, since hook test data fills one past 5,000 files, and moves whole up to 2 GB; one past 2 GB stays in place with a plain refusal and no alert.
-  A leftover that a live process still runs in, by its working folder or a file it holds open (an orphan that outlived the session), stays, and the lead's line names its pid.
+  Any other leftover that a live process still runs in, by its working folder or a file it holds open (an orphan that outlived the session), stays, and the lead's line names its pid; off Linux it also stays while the process list cannot be read, and the line says so.
   Its `~/.playground/scratch/<name>/` and `scratchpad/<name>/`, each path resolved past symlinks, its own loose file in `scratch/` (below), its own settings files (Spawn's list, above)
   and a note directly in its own memory folder but `MEMORY.md` (a regular file) are the places `playground rm` clears there for that session alone, and every other path there stays refused,
   another live session's scratch included,

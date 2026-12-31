@@ -869,6 +869,7 @@ describe("SessionRow's dropdown and group", () => {
     name: "worker-greed",
     parked: null,
     pr: pull(),
+    pullKey: "",
     pullProblem: null,
     report: null,
     role: "worker",

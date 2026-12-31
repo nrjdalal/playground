@@ -46,6 +46,17 @@ export async function standing(data: string, now: Date): Promise<Focus | undefin
   return focus && now.getTime() < Date.parse(focus.until) ? focus : undefined
 }
 
+const slotPath = (data: string) => join(data, "ops", "run-slot.focus")
+
+// The focus run-slot.sh set turned on by itself, which writes "<who> <since> <until> <reason>" and no focus.json, while it stands
+const slotFocus = async (data: string, now: Date): Promise<Focus | undefined> => {
+  const file = Bun.file(slotPath(data))
+  const line = (await file.exists()) ? await file.text() : ""
+  const [session = "", since = "", until = "", ...reason] = line.trim().split(" ")
+  const focus = { reason: reason.join(" "), session, since, until }
+  return now.getTime() < Date.parse(until) ? focus : undefined
+}
+
 const stamp = (at: Date) => at.toISOString().replace(/[-:]/g, "").slice(0, 13) + "Z"
 
 // When pid's process began, in ms, or undefined when none runs; ps runs only for a live pid
@@ -75,9 +86,11 @@ export function waits(
   const asked = new Map<string, number>()
   const waited = new Map<string, number>()
   for (const line of log.split("\n")) {
-    const [iso, kind, who, pid] = line.split(" ")
+    // a power loss can leave zero bytes before a line that is whole after them
+    const [iso, kind, who, pid] = line.slice(line.lastIndexOf("\0") + 1).split(" ")
     if (!iso || !who || !pid || who === focus.session || UPKEEP.includes(who)) continue
     const at = Date.parse(iso)
+    if (Number.isNaN(at)) continue
     const run = `${who} ${pid}`
     if (kind === "ask") asked.set(run, at)
     else if ((kind === "start" || kind === "end") && asked.has(run) && !waited.has(run))
@@ -167,7 +180,7 @@ const on = async (args: string[], deps: FocusDeps): Promise<number> => {
 
 // run-slot.focus lifted through the .lifted move, when it stands
 const lift = async (data: string, now: Date) => {
-  const path = join(data, "ops", "run-slot.focus")
+  const path = slotPath(data)
   if (await Bun.file(path).exists()) await rename(path, `${path}.lifted-${stamp(now)}`)
 }
 
@@ -186,12 +199,15 @@ const summary = async (
 // off ends a standing focus at now, so its record lapses and the focus-card beat posts its card
 const off = async (deps: FocusDeps): Promise<number> => {
   const now = deps.now()
-  const focus = await readFocus(deps.data)
+  const own = await standing(deps.data, now)
+  const set = await slotFocus(deps.data, now)
+  // a set gives focus to another session and leaves the earlier one's focus.json standing
+  const focus = set && set.session !== own?.session ? set : own
   await lift(deps.data, now)
-  if (focus && now.getTime() < Date.parse(focus.until))
+  if (own)
     await Bun.write(
       focusPath(deps.data),
-      `${JSON.stringify({ ...focus, until: now.toISOString() }, null, 2)}\n`,
+      `${JSON.stringify({ ...own, until: now.toISOString() }, null, 2)}\n`,
     )
   let merges: "kept" | "none" | "removed"
   try {

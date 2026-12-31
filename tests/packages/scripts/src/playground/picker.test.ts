@@ -1,7 +1,19 @@
 import { describe, expect, test } from "bun:test"
+import { mkdir, mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 
-import { type PickerDeps, runPicker } from "../../../../../packages/scripts/src/playground/picker"
-import { callKey } from "../../../../../packages/scripts/src/stuck-alert"
+import {
+  type PickerDeps,
+  pickerDeps,
+  runPicker,
+} from "../../../../../packages/scripts/src/playground/picker"
+import {
+  ALERT_JOB,
+  alertText,
+  callKey,
+  queueLine,
+} from "../../../../../packages/scripts/src/stuck-alert"
 import { OLD } from "../../../../session-names"
 
 const SESSION = "d9d2ef1a-a7b9-4ecb-a758-087576d79391"
@@ -39,13 +51,19 @@ const AGENTS = [
 // A herdr server holding the session's pane (or, elsewhere, another claude's alone), and a recorder for every herdr call, log line and queued message.
 const fake = (
   where: "elsewhere" | "herdr",
-  { by = "m4n7pq-builder", screen = PERMISSION, transcript = call("t1", "rm -rf build") } = {},
+  {
+    alerts = "",
+    by = "m4n7pq-builder",
+    screen = PERMISSION,
+    transcript = call("t1", "rm -rf build"),
+  } = {},
 ) => {
   const calls: string[][] = []
   const logged: string[] = []
   const queued: [string, string][] = []
   const deps: PickerDeps = {
     agents: AGENTS,
+    alerts: async () => alerts,
     by,
     herdr: async (server, args) => {
       calls.push(["herdr", server, ...args])
@@ -153,6 +171,40 @@ describe("playground picker (PG-2184)", () => {
       "2026-10-26T05:00:00Z m4n7pq-builder allow k3m9px-worker via herdr: rm -rf build",
     ])
     expect(queued).toEqual([])
+  })
+
+  test("a call its transcript does not hold yet is answered and logged by its alert, read from the hook's own file alone (#4587)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "picker-alerts-"))
+    try {
+      const env = { ...process.env, PLAYGROUND_DATA_DIR: dir }
+      const alerts = async () => (await pickerDeps(env)).alerts()
+      expect(await alerts()).toBe("")
+      const text = alertText({
+        detail: "rm -rf build",
+        key: KEY,
+        last: "",
+        name: "k3m9px-worker",
+        reason: "permission",
+        state: "stuck",
+        task: "",
+        tool: "Bash",
+      })
+      await mkdir(join(dir, "ops", "outbox"), { recursive: true })
+      await queueLine(env, "unstick", "m4n7pq-builder", text)
+      expect(await alerts()).toBe("")
+      const none = fake("herdr", { alerts: await alerts(), transcript: "" })
+      expect((await runPicker(["k3m9px-worker", "allow", KEY], none.deps)).code).toBe(1)
+      expect(none.presses()).toEqual([])
+      await queueLine(env, ALERT_JOB, "m4n7pq-builder", text)
+      const { deps, logged, presses } = fake("herdr", { alerts: await alerts(), transcript: "" })
+      expect((await runPicker(["k3m9px-worker", "allow", KEY], deps)).code).toBe(0)
+      expect(presses()).toEqual([["herdr", "factory", "pane", "send-keys", "w1:p2", "1"]])
+      expect(logged).toEqual([
+        "2026-10-26T05:00:00Z m4n7pq-builder allow k3m9px-worker via herdr: rm -rf build",
+      ])
+    } finally {
+      await rm(dir, { force: true, recursive: true })
+    }
   })
 
   test("deny on herdr presses Escape, and the reason goes to the session as a message", async () => {

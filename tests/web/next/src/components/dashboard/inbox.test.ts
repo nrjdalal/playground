@@ -78,6 +78,9 @@ const decision = {
   version: 0,
 } as InboxItem
 
+// a dashboard with no dispatcher live
+const TO_CHAT = { chat: null, dispatcher: null, reply: () => {}, send: () => {} }
+
 // a card that folds by default renders folded unless the extras open it (defaultOpen) or place it on a shelf
 const render = (
   paused: boolean,
@@ -94,6 +97,7 @@ const render = (
         DashboardContext,
         { value: { workers: [] } as unknown as DashboardContext },
         createElement(InboxCard, {
+          toChat: TO_CHAT,
           item,
           marked: false,
           now: Date.parse("2026-10-12T10:25:00.000Z"),
@@ -1173,10 +1177,12 @@ describe("the comment box and Reply on every card", () => {
     const source = readFileSync(join(web, "src/components/dashboard/inbox.tsx"), "utf8")
     const reply = source.slice(source.indexOf("const onReply = () => {"))
     // the hand goes only while Playground's session is live, the one whose composer the dashboard mounts, else the card's own box opens as before
-    expect(source).toContain("const chat = allowed ? dispatcherOf(workers, dispatcher) : null")
+    expect(source).toContain(
+      "const chat = allowed ? (dispatcherOf(workers, dispatcher)?.name ?? null) : null",
+    )
     expect(reply).toContain("replyRoute({ chat: chat !== null, folded, secret: keepsReply, text })")
     expect(reply).toContain('if (route === "composer" && chat) {')
-    expect(reply).toContain("flushSync(() => outbox.reply(chat.name, item.ref))")
+    expect(reply).toContain("flushSync(() => toChat.reply(chat, item.ref))")
     expect(reply).toContain("document.getElementById(COMPOSER_ID)?.focus()")
     // the hand goes to the primary dispatcher's box alone, the page's own chat or the aside's, and the aside shows that chat on every hand, so it never lands in a box out of sight
     const aside = readFileSync(join(web, "src/components/dashboard/dashboard-aside.tsx"), "utf8")
@@ -1247,7 +1253,8 @@ describe("the Inbox as tabs: Inbox, In progress and Planned, then More for Later
     for (const label of ["Archive", "Done", "Later", "Plan"]) expect(named(html, label)).toBe("")
     expect(source).toContain("shelf={place}")
     // Move back is his own click, so the card takes the list's top as it arrives, never behind the new-updates pill
-    expect(source).toContain("onBack={() => setBack(item.id)}")
+    expect(source).toContain("onBack={setBack}")
+    expect(source).toContain("onBack?.(item.id)")
     expect(source).toContain("if (back !== null && held.some((item) => item.id === back)) {")
     expect(source).toContain("setOrder([back, ...kept])")
     // the Archive shelf's one click is each card's own Dismiss, a waiting ask included; Done's marks read and tells no poster
@@ -1371,6 +1378,7 @@ describe("every kind of card on the Questionnaire", () => {
           DashboardContext,
           { value: { workers: [] } as unknown as DashboardContext },
           createElement(InboxCard, {
+            toChat: TO_CHAT,
             shelf: "done",
             item,
             marked: false,
@@ -1859,7 +1867,7 @@ describe("the shelves beside the list, by place", () => {
         { client },
         createElement(
           DashboardContext,
-          { value: { allowed: true, workers: [] } as unknown as DashboardContext },
+          { value: { allowed: true, outbox: {}, workers: [] } as unknown as DashboardContext },
           createElement(Inbox, { viewing: true }),
         ),
       ),
@@ -1882,9 +1890,9 @@ describe("the shelves beside the list, by place", () => {
     }
   }
 
-  test("every shelf's cards are mounted in its own panel, each card on the shelf it sits on", () => {
+  test("every shelf has its own panel, its cards undrawn until its tab opens (PG-4734)", () => {
     const html = inbox([settled])
-    for (const ref of [60, 61, 63, 64]) expect(html).toContain(`Fake card ${ref}`)
+    for (const ref of [60, 61, 63, 64]) expect(html).not.toContain(`Fake card ${ref}`)
     // Preview's frame mounts only while it shows, as its row's did
     expect(html.match(/data-slot="tabs-content"/g)).toHaveLength(6)
   })
@@ -1920,7 +1928,7 @@ describe("the Inbox before its first read lands", () => {
       { client: new QueryClient() },
       createElement(
         DashboardContext,
-        { value: { allowed: false, workers: [] } as unknown as DashboardContext },
+        { value: { allowed: false, outbox: {}, workers: [] } as unknown as DashboardContext },
         createElement(Inbox, { viewing: true }),
       ),
     ),
@@ -1945,7 +1953,7 @@ describe("the Inbox before its first read lands", () => {
         { client },
         createElement(
           DashboardContext,
-          { value: { allowed: true, workers: [] } as unknown as DashboardContext },
+          { value: { allowed: true, outbox: {}, workers: [] } as unknown as DashboardContext },
           createElement(Inbox, { viewing: true }),
         ),
       ),
@@ -1981,7 +1989,7 @@ describe("the Inbox when a read fails", () => {
         { client },
         createElement(
           DashboardContext,
-          { value: { allowed: true, workers: [] } as unknown as DashboardContext },
+          { value: { allowed: true, outbox: {}, workers: [] } as unknown as DashboardContext },
           createElement(Inbox, { viewing: true }),
         ),
       ),
@@ -2668,7 +2676,7 @@ describe("the Inbox's tabs (PG-2736)", () => {
         { client },
         createElement(
           DashboardContext,
-          { value: { allowed: true, workers: [] } as unknown as DashboardContext },
+          { value: { allowed: true, outbox: {}, workers: [] } as unknown as DashboardContext },
           createElement(Inbox, { viewing: true }),
         ),
       ),

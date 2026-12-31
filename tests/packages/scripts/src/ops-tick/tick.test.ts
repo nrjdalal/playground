@@ -47,6 +47,7 @@ import {
   TOKEN_INVALID,
   trashPurge,
 } from "../../../../../packages/scripts/src/ops-tick/tick"
+import type { Line } from "../../../../../scripts/ops/optimizer/auto_end"
 import { procDir, withProc } from "../../../../scripts/fixtures/proc"
 import { storeWith } from "../../../../scripts/hooks/render-set"
 import { OLD, OLD_AS_NAMES, SEEDED_NAMES } from "../../../../session-names"
@@ -156,6 +157,36 @@ describe("auto-end", () => {
     const held = fake(ops, at(13, 35))
     await autoEnd(async () => [refused])(held.ctx)
     expect(held.sent).toEqual([refused])
+  })
+
+  test("a carried move's line goes out as it is made, once, though the run throws after it (PG-4744)", async () => {
+    const ops = scratch()
+    const [moved, kept, ended] = ["removed /pad", "kept /pad-2", "Ended m4tqzr-reviewer"].map(
+      (text) => ({ text, to: "builder" }),
+    ) as [Line, Line, Line]
+    const stopped = fake(ops, at(13, 5))
+    let before: unknown
+    const run = autoEnd(async (_, say) => {
+      await say(moved)
+      await say(kept)
+      before = [...stopped.sent]
+      throw new Error("the run broke off")
+    })
+    await expect(run(stopped.ctx)).rejects.toThrow("the run broke off")
+    expect(before).toEqual([moved, kept])
+    // the next beat has the second move's line again beside a new one, and the one after says nothing new
+    const more = { text: "removed /pad-3", to: "builder" }
+    const beats = []
+    for (const minute of [10, 15]) {
+      const next = fake(ops, at(13, minute))
+      const ends = autoEnd(async (_, say) => {
+        for (const line of [kept, more]) await say(line)
+        return [kept, more, ended]
+      })
+      await ends(next.ctx)
+      beats.push(next.sent)
+    }
+    expect(beats).toEqual([[more, ended], []])
   })
 })
 
@@ -1377,8 +1408,8 @@ describe("a lead's stale sweep, in the tick", () => {
     utimesSync(file, when, when)
     return when
   }
-  const line = (when: Date) =>
-    `your sweep has not run since ${isoAt(when)}; re-create it by SESSIONS.md Keep the sweep running`
+  const line = (when: Date, whose = "your") =>
+    `${whose} sweep has not run since ${isoAt(when)}; re-create it by SESSIONS.md Keep the sweep running`
 
   test("46 minutes old tells the lead, 76 the dispatcher, later ticks no one, and a fresh write then a new gap tells the lead again", async () => {
     const ops = scratch()
@@ -1391,7 +1422,7 @@ describe("a lead's stale sweep, in the tick", () => {
     const later = new Date(now.getTime() + 30 * 60_000)
     const second = fake(ops, later, quiet)
     await beat("tick").run(second.ctx)
-    expect(second.sent).toEqual([{ text: line(when), to: "dispatcher" }])
+    expect(second.sent).toEqual([{ text: line(when, "builder's"), to: "dispatcher" }])
     const third = fake(ops, new Date(later.getTime() + 14 * 60_000), quiet)
     await beat("tick").run(third.ctx)
     expect(third.sent).toEqual([])
@@ -1404,6 +1435,20 @@ describe("a lead's stale sweep, in the tick", () => {
     const fourth = fake(ops, gap, quiet)
     await beat("tick").run(fourth.ctx)
     expect(fourth.sent).toEqual([{ text: line(fresh), to: BUILDER.name }])
+  })
+
+  test("PG-4726 the dispatcher's line names Ops when the late sweep is Ops', whose own line stays as it is", async () => {
+    const ops = scratch()
+    const OPS = { kind: "ops", name: "k3v9q2-ops", status: "working" }
+    rosterAt(ops, [OPS])
+    const now = at(13, 18)
+    const when = sweptAt(ops, OPS.name, now, 46)
+    const first = fake(ops, now, quiet)
+    await beat("tick").run(first.ctx)
+    expect(first.sent).toEqual([{ text: line(when), to: OPS.name }])
+    const later = fake(ops, new Date(now.getTime() + 30 * 60_000), quiet)
+    await beat("tick").run(later.ctx)
+    expect(later.sent).toEqual([{ text: line(when, "ops'"), to: "dispatcher" }])
   })
 
   test("Ops' stale sweep says nothing while its sweep hold stands, since Ops paused it on purpose", async () => {

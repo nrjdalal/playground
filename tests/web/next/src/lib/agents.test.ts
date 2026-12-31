@@ -1,8 +1,13 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 
 import type { Entry } from "../../../../../api/hono/src/lib/dashboard/transcript"
 import {
   AGENTS_MESSAGE_COALESCE_MS,
+  AGENTS_QUERY_KEY,
+  agentsEvery,
+  agentsQuery,
+  fetchAgents,
+  keepLate,
   coalesce,
   doingOf,
   firstLine,
@@ -11,10 +16,12 @@ import {
   orderByStatus,
   rowLines,
   rowText,
+  SHOWN_RANK,
   runnerNote,
   runnerWhen,
   sentMessage,
   sessionsKey,
+  startKnown,
   statusOf,
   statusParts,
   ticketHref,
@@ -23,6 +30,7 @@ import {
   waitsOf,
 } from "../../../../../web/next/src/lib/agents"
 import { LIGHT_LABELS, STUCK } from "../../../../../web/next/src/lib/dashboard"
+import { makeQueryClient } from "../../../../../web/next/src/lib/query"
 
 // The API's types reach the web through @api/hono, which only the web resolves; its own source uses an @/ this config cannot follow, so they are read off the function that takes them.
 type Agent = Parameters<typeof liveAgents>[0][number]
@@ -50,6 +58,7 @@ const agent = (name: string, fields: Partial<Agent> = {}): Agent => ({
   name,
   parked: null,
   pr: null,
+  pullKey: "",
   pullProblem: null,
   report: null,
   role: "worker",
@@ -86,6 +95,190 @@ const worker = (name: string, light: Worker["light"], fields: Partial<Worker> = 
   updatedAt: null,
   workspace: null,
   ...fields,
+})
+
+const LATE = { late: true, reason: "GitHub has not answered yet", setup: false } as const
+const REFUSED = { reason: "API rate limit exceeded", setup: false }
+
+describe("agentsEvery", () => {
+  const board = (pullProblem: Agent["pullProblem"], problem: Agent["pullProblem"] = null) => ({
+    agents: [agent("worker-a"), agent("worker-b", { pullProblem })],
+    workQueue: { label: "Work", problem, pulls: [] },
+  })
+
+  test("reads again within a few seconds while a pull request or the work queue is late, else every half minute", () => {
+    expect(agentsEvery(board(LATE))).toBe(3_000)
+    expect(agentsEvery(board(null, LATE))).toBe(3_000)
+    expect(agentsEvery(board(null))).toBe(30_000)
+    expect(agentsEvery(board(REFUSED, REFUSED))).toBe(30_000)
+    expect(agentsEvery({ agents: [], workQueue: null })).toBe(30_000)
+    expect(agentsEvery(undefined)).toBe(30_000)
+  })
+})
+
+describe("keepLate", () => {
+  const key = { pullKey: "first" }
+  const last = agent("worker-a", {
+    ...key,
+    branch: "PG-2-second",
+    branchTicket: "PG-2",
+    parked: "Waits for a ship",
+    pr: pull({ state: "merged" }),
+    state: "idle",
+  })
+  const late = agent("worker-a", {
+    ...key,
+    branch: "PG-1-first",
+    branchTicket: "PG-1",
+    pullProblem: LATE,
+  })
+  const words = (fields: Partial<Agent>) =>
+    statusOf(keepLate({ ...late, ...fields }, [last]), NOW).text
+
+  test("a late agent keeps the pull request it had, with its branch, ticket and hold; the rest is the new read's", () => {
+    expect(keepLate(late, [agent("worker-b"), last])).toEqual({
+      ...late,
+      branch: "PG-2-second",
+      branchTicket: "PG-2",
+      parked: "Waits for a ship",
+      pr: last.pr,
+      pullProblem: { ...LATE, late: "kept" },
+    })
+    // and again while it stays late
+    expect(keepLate(late, [keepLate(late, [last])]).pr).toBe(last.pr)
+  })
+
+  test("another key (its session, its lookup, its roster's pr, branch or item) drops it", () => {
+    const next = { ...late, pullKey: "second" }
+    expect(keepLate(next, [last])).toBe(next)
+    // a row an older build saved holds no key at all
+    const { pullKey: _, ...old } = last
+    expect(keepLate(late, [old as Agent])).toBe(late)
+  })
+
+  test("a board that knew nothing itself, late or refused, keeps nothing: the newer branch shows", () => {
+    const first = { ...late, pr: null }
+    const second = { ...late, branch: "PG-2-second", branchTicket: "PG-2" }
+    for (const pullProblem of [LATE, REFUSED])
+      expect(keepLate(second, [{ ...first, pullProblem }])).toBe(second)
+  })
+
+  test("it ends with the late mark: an answer of none and a refused read show as they are", () => {
+    for (const pullProblem of [null, REFUSED])
+      expect(keepLate({ ...late, pullProblem }, [last])).toEqual({ ...late, pullProblem })
+  })
+
+  test("a kept Merged gives way once the session is on new work", () => {
+    expect(words({})).toBe("Merged")
+    expect(words({ pullKey: "second" })).toBe("Working")
+  })
+})
+
+describe("a late agent's light", () => {
+  const late = (fields: Partial<Agent>) => agent("worker-a", { pullProblem: LATE, ...fields })
+  const shown = (a: Agent) => statusParts(a, NOW)
+
+  test("is blank and says nothing where it would read Idle or Down, until the pull request is known", () => {
+    for (const state of ["idle", "down"] as const) {
+      expect(shown(late({ state }))).toMatchObject({ detail: null, state: "late", text: "" })
+      expect(shown(late({ pullProblem: null, state })).state).toBe(state)
+      expect(shown(late({ pullProblem: REFUSED, state })).state).toBe(state)
+    }
+    expect(rowText(rowLines(worker("worker-a", "idle"), late({ state: "idle" }), NOW)).second).toBe(
+      "",
+    )
+  })
+
+  test("ranks as an idle one", () => {
+    expect(SHOWN_RANK.late).toBe(SHOWN_RANK.idle)
+  })
+
+  test("keeps what the session or the roster itself says", () => {
+    expect(shown(late({ state: "working" })).state).toBe("working")
+    expect(shown(late({ state: "needs-you" })).state).toBe("stuck")
+    expect(shown(late({ state: "unknown" })).state).toBe("unknown")
+    expect(shown(late({ state: "down", status: "ended" })).state).toBe("ended")
+    expect(statusParts(late({ state: "idle" }), NOW, { id: "a", ref: 1 }).state).toBe("waiting")
+  })
+
+  test("stays as it was where the last board knew, a pull request or none, however many late boards follow", () => {
+    const idle = late({ state: "idle" })
+    const none = agent("worker-a", { state: "idle" })
+    const once = keepLate(idle, [none])
+    expect(shown(once).state).toBe("idle")
+    expect(shown(keepLate(idle, [once])).state).toBe("idle")
+    expect(agentsEvery({ agents: [once], workQueue: null })).toBe(3_000)
+    // a first visit's second late board still knows nothing
+    expect(shown(keepLate(idle, [keepLate(idle, [])])).state).toBe("late")
+  })
+
+  test("Ready with no pull request stays Ready through several late boards, and is blank on a first visit", () => {
+    const done = { state: "idle", status: "done" } as const
+    const once = keepLate(late(done), [agent("worker-a", done)])
+    expect(shown(once).state).toBe("ready")
+    expect(shown(keepLate(late(done), [once])).state).toBe("ready")
+    expect(shown(late(done)).state).toBe("late")
+    expect(shown(late({ ...done, pullProblem: REFUSED })).state).toBe("idle")
+  })
+})
+
+describe("fetchAgents", () => {
+  // React Query schedules no interval where there is no window, so this holds the options it reads
+  test("the page's board is read every 3 s while a pull request or the work queue is late, else every 30 s", () => {
+    const every = (board?: object) =>
+      agentsQuery.refetchInterval({ state: { data: board as never } })
+    const late = agent("worker-a", { pullProblem: LATE })
+    expect(agentsQuery.queryKey).toBe(AGENTS_QUERY_KEY)
+    expect(every({ agents: [late], workQueue: null })).toBe(3_000)
+    expect(every({ agents: [], workQueue: { problem: LATE } })).toBe(3_000)
+    expect(every({ agents: [agent("worker-a")], workQueue: null })).toBe(30_000)
+    expect(every()).toBe(30_000)
+  })
+
+  test("a reload's first late board keeps the sidebar's saved rows", async () => {
+    const late = agent("worker-a", { pullKey: "k", pullProblem: LATE })
+    const asked = spyOn(globalThis, "fetch").mockImplementation((async () =>
+      Response.json({ data: { agents: [late], workQueue: null } })) as unknown as typeof fetch)
+    startKnown([agent("worker-a", { pr: pull({ number: 7 }), pullKey: "k" })])
+    const board = await fetchAgents({ client: makeQueryClient() })
+    startKnown([])
+    asked.mockRestore()
+    expect(board.agents[0]?.pr?.number).toBe(7)
+  })
+
+  test("an older read that lands last brings no older pull request back", async () => {
+    const answers: ((agents: Agent[]) => void)[] = []
+    const asked = spyOn(globalThis, "fetch").mockImplementation(
+      (() =>
+        new Promise((resolve) =>
+          answers.push((agents) => resolve(Response.json({ data: { agents, workQueue: null } }))),
+        )) as unknown as typeof fetch,
+    )
+    const client = makeQueryClient()
+    const query = client
+      .getQueryCache()
+      .build(client, { queryFn: fetchAgents, queryKey: AGENTS_QUERY_KEY })
+    const at = (n: number) => agent("worker-a", { pr: pull({ number: n }), pullKey: "k" })
+    const read = (cancelRefetch = false) =>
+      query.fetch(undefined, { cancelRefetch }).catch(() => null)
+    const first = read()
+    answers[0]!([at(1)])
+    await first
+    const older = read()
+    const newer = read(true)
+    answers[2]!([at(3)])
+    await newer
+    answers[1]!([at(2)])
+    await older
+    await Bun.sleep(5)
+    const late = read()
+    answers[3]!([agent("worker-a", { pullKey: "k", pullProblem: LATE })])
+    await late
+    asked.mockRestore()
+    const board = client.getQueryData<{ agents: Agent[] }>(AGENTS_QUERY_KEY)
+    expect(board?.agents[0]?.pr?.number).toBe(3)
+    client.clear()
+  })
 })
 
 describe("sentMessage", () => {

@@ -416,10 +416,7 @@ const deliveredAt: DeliverDeps["delivered"] = async (id) => {
 
 export const deliverDeps: DeliverDeps = {
   // The hub's newest board, without waiting on a refresh in flight, or a fresh read when it has none or it was cut short; hub.ts imports this module through sdk.ts, so it is loaded when first needed
-  board: async () => {
-    const shown = (await import("@/lib/dashboard/hub")).dashboardHub.snapshot
-    return shown && !shown.partial ? shown : listLive()
-  },
+  board: async () => (await import("@/lib/dashboard/hub")).dashboardHub.whole ?? listLive(),
   delivered: deliveredAt,
   now: () => new Date(),
   pressEnter,

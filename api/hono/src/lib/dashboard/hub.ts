@@ -44,7 +44,7 @@ export type DashboardFrame =
 type Listener = (frame: DashboardFrame) => void
 
 const REFRESH_DEBOUNCE_MS = 300
-// Spaces the hub's own refreshes, each of which reads every herdr server.
+// Spaces the refreshes of one run of the hub, each of which reads every herdr server.
 const REFRESH_GAP_MS = 1000
 const SAFETY_REFRESH_MS = 10_000
 const REFRESH_TIMEOUT_MS = 8_000
@@ -160,6 +160,11 @@ export class DashboardHub {
     return this.live
   }
 
+  // The snapshot when its read was whole, for a reader that looks one session up and must not take a cut list's gap for an ended session.
+  get whole(): Live | null {
+    return this.live?.partial ? null : this.live
+  }
+
   subscribe(listener: Listener): () => void {
     this.listeners.add(listener)
     if (this.last) listener(this.last)
@@ -196,6 +201,7 @@ export class DashboardHub {
     if (this.refreshTimer) clearTimeout(this.refreshTimer)
     if (this.safetyTimer) clearInterval(this.safetyTimer)
     this.refreshTimer = this.safetyTimer = null
+    this.refreshedAt = 0
     this.unwatchFixture?.()
     this.unwatchFixture = null
     this.unwatchHosted?.()
@@ -232,13 +238,14 @@ export class DashboardHub {
     })()
   }
 
-  // An earlier refresh replaces a later one already set.
+  // An earlier refresh replaces a later one already set. Since a page asks for its chat only after the first board, a run's first waits for no timer, only for an earlier read still running.
   private scheduleRefresh() {
     if (this.listeners.size === 0) return
-    const at = Math.max(
-      Date.now() + REFRESH_DEBOUNCE_MS,
-      this.refreshedAt + (this.deps.refreshGapMs ?? 0),
-    )
+    const now = Date.now()
+    const at =
+      this.refreshedAt === 0
+        ? now
+        : Math.max(now + REFRESH_DEBOUNCE_MS, this.refreshedAt + (this.deps.refreshGapMs ?? 0))
     if (this.refreshTimer) {
       if (this.refreshAt <= at) return
       clearTimeout(this.refreshTimer)
@@ -247,7 +254,7 @@ export class DashboardHub {
     this.refreshTimer = setTimeout(() => {
       this.refreshTimer = null
       void this.refresh()
-    }, at - Date.now())
+    }, at - now)
   }
 
   // One refresh at a time: a change during one marks the board dirty and runs it again after, so the newest snapshot is always the last one sent. A snapshot that returns after the last viewer left, or after a restart, is dropped.

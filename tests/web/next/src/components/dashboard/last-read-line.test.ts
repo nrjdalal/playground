@@ -435,6 +435,21 @@ const PAGES: Page[] = [
   },
 ]
 
+test("a session whose pull request is late spins in its Pull requests pane, and never reads as none or as refused (PG-4760)", () => {
+  const late = { late: true, reason: "GitHub has not answered yet", setup: false }
+  const agents = [{ pr: null, pullProblem: late, sessionId: worker.sessionId }]
+  const page = {
+    holds: "",
+    props: { worker },
+    reads: [[AGENTS_QUERY_KEY, { agents, sockets: {}, workQueue: null }]],
+    view: PullRequests,
+  } as Omit<Page, "name">
+  const drawn = draw(page, "good")
+  expect(drawn).toContain("animate-spin")
+  expect(drawn).not.toContain("GitHub")
+  expect(drawn).not.toContain("No pull request")
+})
+
 // The page with every read landed but the first, whose last try ended as told: it landed, it failed after one that landed, or it has never landed.
 const draw = (page: Omit<Page, "name">, first: "failed" | "good" | "never", state: object = {}) =>
   html(page, clientOf(page, first, state))

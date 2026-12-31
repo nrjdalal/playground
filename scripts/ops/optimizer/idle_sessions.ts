@@ -401,20 +401,35 @@ export function formatTotal(rows: Row[], hours: number): string {
 
 // The wiring below is the only code that touches the machine.
 
-export async function liveSessions(dir: string): Promise<Record<string, RegistryEntry>> {
+const runs = (pid: number): boolean => {
+  try {
+    return process.kill(pid, 0)
+  } catch {
+    return false
+  }
+}
+
+// The sessions whose process still runs, by name; strict throws when the folder, or the entry of a process that still runs, cannot be read.
+export async function liveSessions(
+  dir: string,
+  strict = false,
+): Promise<Record<string, RegistryEntry>> {
   const out: Record<string, RegistryEntry> = {}
   let files: string[] = []
   try {
     files = [...new Bun.Glob("*.json").scanSync({ cwd: dir, onlyFiles: true })]
-  } catch {
+  } catch (err) {
+    if (strict) throw err
     return out
   }
   for (const file of files) {
     try {
       const d = JSON.parse(await Bun.file(join(dir, file)).text()) as RegistryEntry
-      process.kill(Number(d.pid), 0)
-      if (d.name) out[d.name] = d
-    } catch {}
+      if (d.name && runs(Number(d.pid))) out[d.name] = d
+    } catch (err) {
+      // each entry's file is <pid>.json
+      if (strict && runs(Number.parseInt(file))) throw err
+    }
   }
   return out
 }

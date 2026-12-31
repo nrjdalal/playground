@@ -40,7 +40,7 @@ A rule that belongs to one login alone lives in that login extension's own `rule
 The lifecycle, dispatch and sweep are in `LIFECYCLE.md`, `DISPATCH.md` and `SWEEP.md`, each read when its moment comes.
 `LIFECYCLE.md` also holds the main checkout's restore, which the ops-restore job runs with no hook, since with the checkout gone every guard refuses a factory session's Bash.
 With the job stopped or off, Restore now on its row in Settings > Jobs runs the same steps from the Dashboard's server, the owner's one GUI action.
-The same job puts back a tracked file modified in place in the main checkout, which no session may restore, once two looks in a row find it changed: the changed copy goes to the trash, HEAD's copy comes back, and one line in its log names both.
+The same job puts back a tracked file modified, or of another type (a file turned into a link or a link into a file), in the main checkout, which no session may restore, once two looks in a row find it changed: the changed copy goes to the trash, HEAD's copy comes back, and one line in its log names both.
 At every session start, resume and compaction the `rules` hook puts each rule file's glance in front of the session, its slots filled with this machine's settings (`playground rules <name>` prints one whole), and after a compaction a second hook tells it to load the skill again, so the rules arrive even when the skill was dropped.
 A test holds `SKILL.md` under 14,000 characters and its pointer to the rules folder; another holds the rule list above to the files in `extensions/core/rules/`.
 
@@ -110,7 +110,9 @@ A worktree there goes by `git worktree remove`, its branch kept, only when its P
 To keep a clean one past its session, name its path in a live roster row's task or report; a path in roster text keeps no Playground worktree, which goes by its PR as above.
 It also moves to the trash each folder and each loose `<id>-*` file in the data folder's `scratch/`, and each folder in its `scratchpad/` but `archive/`, whose session is gone, with no live session, no roster row naming it that has not ended and no ended row closed under 7 days ago, whatever its end reason, since a resume can still bring it back.
 A `scratch/` entry moves whole past the 5,000-file tripwire and the 2 GB cap, a `scratchpad/` folder past the tripwire alone, each restorable with `playground rm --restore`.
-While a closed session's scratchpad is kept, its clones lose their `node_modules` and `web/next/.next`, which an install or a build rebuilds, and keep their source.
+An entry that a process still uses stays, and when the process list cannot be read, they all stay and Ops gets one line with the count.
+When the list of live sessions cannot be read, they all stay for that night too, and Ops gets one line.
+While a closed session's scratchpad is kept, its clones lose their `node_modules` and `web/next/.next`, which an install or a build rebuilds, and keep their source; a clone that a process still uses keeps both, and so does every clone while the process list cannot be read.
 Each skill snapshot in the data folder's `orgs/` goes to the trash too, 7 days after a session last started on it or was sent to it after a compaction, restorable the same way: oldest first, at most 3 a minute, and what a 10-minute wait does not reach the next night.
 One a running session loads or the marketplace names stays, and all stay on a night it cannot read the running processes or the marketplace file.
 An unmerged branch that is not useful (a copy by its name, such as `pg435-backup` or `test-54`, one whose issue is closed or whose newest commit says it was superseded, or one at a deleted or merged branch's head) goes into one git bundle in the trash, kept as long as the trash and never pushed, then is deleted; the log names the bundle and the `git fetch` that brings a branch back.
@@ -144,6 +146,7 @@ In herdr, sessions that work together share a workspace, each in a pane of its o
 A session ends when the one it reports to closes its pane, never the others.
 A finished worker, reviewer or tester also ends by itself: right after its PR merges, and from a check every 5 minutes, while one with work left unsaved stays open and its lead gets a `Not ended` line saying why (the third time for one reason as a fault), unless that work sits in one of Playground's own worktrees whose PR has merged or closed, which the cleanup moves to the trash.
 Each end also moves the session's own leftovers to the trash: its scratch and scratchpad folders, its own settings files and its temp folders, so no session spends time cleaning up after itself.
+A scratch folder that a process still uses, such as a checker that reads its brief there, is tried again every 5 minutes, and its lead gets a line once it has moved, or when it is still in use after a day.
 A report a worker leaves in its own scratchpad goes with it, so its manager moves each finished report into its own scratchpad before the close.
 A worker whose last PR closed unmerged stays open too, and its lead gets a `Kept` line to reassign or end it.
 Sessions already running move at their next restart, so nothing is closed just to re-arrange it.
