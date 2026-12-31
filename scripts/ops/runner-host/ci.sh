@@ -34,7 +34,7 @@ PROGRESS=${RUNNER_HOST_PROGRESS:-300}
 mkdir -p -m 700 "$HOME/.ssh"
 SSH=(bash -c 'cd / && exec ssh "$@"' ssh -i "$KEY" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15
   -o ControlMaster=auto -o ControlPersist=60 -o "ControlPath=$HOME/.ssh/pg-%C" "$(id -un)@$IP")
-# the room a run leaves the box's model server, defined here alone and passed to suite.sh's take() as the run's need: 15 GiB of MemAvailable past the run's peak, a suite's 4.5 GiB (measured on the old runner box, 24 Oct) or an exec's 3.5 GiB (measured 16 to 30 Dec: 32 of 2,741 test, type check and lint runs went past it, 94 past the earlier 2 GiB; run-slot.sh's box_fits sends no build here)
+# the room a run leaves the box's model server, defined here alone and passed to suite.sh's take() as the run's need: 15 GiB of MemAvailable past the run's peak, a suite's 4.5 GiB (measured on the old runner box, 24 Oct) or an exec's 3.5 GiB (measured 16 to 30 Dec on the 3,600 runs whose command names one of box_fits' kinds in run-slot.sh, a test, type check, lint or format check, whole suites aside: 28 went past it, 112 past the earlier 2 GiB)
 FLOOR_KB=$((15 * 1024 * 1024))
 # the box's run folder, under its user's home and outside its data folder ~/.playground, so a test sandbox that hides the data folder still reaches the run's tree; suite.sh runs from the copy ci.sh puts there
 # record() puts it in the box's machine record, and record.test.ts holds it to the check's watched places
