@@ -1790,7 +1790,7 @@ export const resultOf = (state: Runner): string =>
     ? [...state.failures].map(([name, why]) => `${name}: ${why}`).join("; ")
     : "ok"
 
-// The heartbeat api/hono/src/lib/dashboard/ops.ts reads; ops-sweep's opsDown alone reads extra, a state that passes by itself and since when.
+// The heartbeat api/hono/src/lib/dashboard/ops.ts reads; ops-sweep's opsDown reads extra, a state that passes by itself and since when, and ops-mac-tunnel reads its own at a start.
 export const beat = (
   path: string,
   startedAt: Date,

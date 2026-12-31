@@ -182,7 +182,7 @@ export const keep = async ({
       await retry(missing!)
       continue
     }
-    // the sweep reads starting as failing, so a machine that gave no answer stays waiting until ssh says something else
+    // the sweep reads a starting that lasts as failing, so a machine that gave no answer stays waiting until ssh says something else
     if (!state.startsWith("waiting: ")) await say("starting")
     let taken = 0
     let upAt = 0
