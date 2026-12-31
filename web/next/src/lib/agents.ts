@@ -41,17 +41,41 @@ export const AGENTS_QUERY_KEY = ["dashboard", "agents"] as const
 // Branches and pull requests move slowly, so they are re-read this often; live state arrives over the socket in between.
 export const AGENTS_REFRESH_MS = 30_000
 
+// While GitHub still owes the board an answer it is read this often: the API ends a GitHub read at 10 s, and a failed one is not late.
+export const AGENTS_LATE_MS = 3_000
+
+// Pure: how long until the board is read again, soon while a pull request or the work queue is late.
+export const agentsEvery = (board?: Pick<AgentsBoard, "agents" | "workQueue">): number =>
+  board?.workQueue?.problem?.late || board?.agents.some((agent) => agent.pullProblem?.late)
+    ? AGENTS_LATE_MS
+    : AGENTS_REFRESH_MS
+
 // A read this fresh is not repeated when the window regains focus; the socket keeps the rows live meanwhile.
 export const AGENTS_STALE_MS = 10_000
 
 // Sessions message each other many times a minute, so the reads a message asks for are folded into at most one per this span.
 export const AGENTS_MESSAGE_COALESCE_MS = 5_000
 
+// Pure: an agent whose pull request is late as it was last known, while its pullKey stays the same: the pull request with its branch, that branch's ticket and its hold, which the API all works out from it.
+export const keepLate = (agent: Agent, known: readonly Agent[]): Agent => {
+  const last = agent.pullProblem?.late && known.find((k) => k.pullKey === agent.pullKey)
+  if (!last) return agent
+  const { branch, branchTicket, parked, pr } = last
+  return { ...agent, branch, branchTicket, parked, pr }
+}
+
+// The agents as last read, which a reload starts from the sidebar's saved rows.
+let known: Agent[] = []
+export const startKnown = (agents: Agent[]) => {
+  if (known.length === 0) known = agents
+}
+
 export async function fetchAgents() {
   const { data, error } = await unwrap(apiClient.v1.agents.$get())
   if (error) throw readError(error)
   setRosterKinds(data.agents)
-  return data
+  known = data.agents.map((agent) => keepLate(agent, known))
+  return { ...data, agents: known }
 }
 
 // A message to anyone may be a report (to the dispatcher, or a runner's to Ops too, by name or to a uds address), so it is the API, which knows those addresses, that decides.
@@ -305,7 +329,7 @@ export function useAgents(
     enabled,
     queryKey: AGENTS_QUERY_KEY,
     queryFn: fetchAgents,
-    refetchInterval: AGENTS_REFRESH_MS,
+    refetchInterval: (query) => agentsEvery(query.state.data),
     staleTime: AGENTS_STALE_MS,
   })
   const sessions = sessionsKey(workers)
@@ -470,6 +494,7 @@ const agentOfWorker = (worker: Worker): Agent => ({
   name: worker.name,
   parked: null,
   pr: null,
+  pullKey: "",
   pullProblem: null,
   report: null,
   role: worker.role === "dispatcher" ? "manager" : worker.role,

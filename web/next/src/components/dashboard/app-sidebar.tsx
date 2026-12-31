@@ -126,6 +126,7 @@ import {
   rowLines,
   rowText,
   runnerNote,
+  startKnown,
   statusParts,
   ticketHref,
 } from "@/lib/agents"
@@ -1898,6 +1899,7 @@ const readStored = (): ShownSidebar | null => {
   if (storedRead === undefined) {
     try {
       storedRead = parseShown(localStorage.getItem(SHOWN_KEY))
+      startKnown(storedRead?.agents ?? [])
     } catch {
       storedRead = null
     }

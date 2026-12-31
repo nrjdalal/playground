@@ -3,6 +3,8 @@ import { describe, expect, test } from "bun:test"
 import type { Entry } from "../../../../../api/hono/src/lib/dashboard/transcript"
 import {
   AGENTS_MESSAGE_COALESCE_MS,
+  agentsEvery,
+  keepLate,
   coalesce,
   doingOf,
   firstLine,
@@ -50,6 +52,7 @@ const agent = (name: string, fields: Partial<Agent> = {}): Agent => ({
   name,
   parked: null,
   pr: null,
+  pullKey: "",
   pullProblem: null,
   report: null,
   role: "worker",
@@ -86,6 +89,75 @@ const worker = (name: string, light: Worker["light"], fields: Partial<Worker> = 
   updatedAt: null,
   workspace: null,
   ...fields,
+})
+
+const LATE = { late: true, reason: "GitHub has not answered yet", setup: false } as const
+const REFUSED = { reason: "API rate limit exceeded", setup: false }
+
+describe("agentsEvery", () => {
+  const board = (pullProblem: Agent["pullProblem"], problem: Agent["pullProblem"] = null) => ({
+    agents: [agent("worker-a"), agent("worker-b", { pullProblem })],
+    workQueue: { label: "Work", problem, pulls: [] },
+  })
+
+  test("reads again within a few seconds while a pull request or the work queue is late, else every half minute", () => {
+    expect(agentsEvery(board(LATE))).toBe(3_000)
+    expect(agentsEvery(board(null, LATE))).toBe(3_000)
+    expect(agentsEvery(board(null))).toBe(30_000)
+    expect(agentsEvery(board(REFUSED, REFUSED))).toBe(30_000)
+    expect(agentsEvery({ agents: [], workQueue: null })).toBe(30_000)
+    expect(agentsEvery(undefined)).toBe(30_000)
+  })
+})
+
+describe("keepLate", () => {
+  const key = { pullKey: "first" }
+  const last = agent("worker-a", {
+    ...key,
+    branch: "PG-2-second",
+    branchTicket: "PG-2",
+    parked: "Waits for a ship",
+    pr: pull({ state: "merged" }),
+    state: "idle",
+  })
+  const late = agent("worker-a", {
+    ...key,
+    branch: "PG-1-first",
+    branchTicket: "PG-1",
+    pullProblem: LATE,
+  })
+  const words = (fields: Partial<Agent>) =>
+    statusOf(keepLate({ ...late, ...fields }, [last]), NOW).text
+
+  test("a late agent keeps the pull request it had, with its branch, ticket and hold; the rest is the new read's", () => {
+    expect(keepLate(late, [agent("worker-b"), last])).toEqual({
+      ...late,
+      branch: "PG-2-second",
+      branchTicket: "PG-2",
+      parked: "Waits for a ship",
+      pr: last.pr,
+    })
+    // and again while it stays late
+    expect(keepLate(late, [keepLate(late, [last])]).pr).toBe(last.pr)
+  })
+
+  test("another key (its session, its lookup, its roster's pr, branch or item) drops it", () => {
+    const next = { ...late, pullKey: "second" }
+    expect(keepLate(next, [last])).toBe(next)
+    // a row an older build saved holds no key at all
+    const { pullKey: _, ...old } = last
+    expect(keepLate(late, [old as Agent])).toBe(late)
+  })
+
+  test("it ends with the late mark: an answer of none and a refused read show as they are", () => {
+    for (const pullProblem of [null, REFUSED])
+      expect(keepLate({ ...late, pullProblem }, [last])).toEqual({ ...late, pullProblem })
+  })
+
+  test("a kept Merged gives way once the session is on new work", () => {
+    expect(words({})).toBe("Merged")
+    expect(words({ pullKey: "second" })).toBe("Working")
+  })
 })
 
 describe("sentMessage", () => {

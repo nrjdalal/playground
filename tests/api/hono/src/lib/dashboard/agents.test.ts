@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test"
+import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 import {
   appendFileSync,
   chmodSync,
@@ -1598,6 +1598,206 @@ process.exit(0)`,
         { reason: "gh is not installed", setup: true },
       ]),
     )
+  })
+})
+
+// A gh on PATH that never answers until the file its folder waits for is there, then answers a pull request by its number and the work queue's search with one pull.
+const SLOW_GH = `#!/usr/bin/env bun
+const { existsSync } = require("node:fs")
+while (!existsSync(process.env.GH_ANSWERS)) await Bun.sleep(20)
+const node = (number) => ({ number, state: "OPEN", title: "Kettle", url: "https://github.com/o/r/pull/" + number })
+const number = process.argv.find((arg) => arg.startsWith("number="))?.slice(7)
+const data = number ? { repository: { pullRequest: node(Number(number)) } } : { search: { nodes: [node(9)] } }
+process.stdout.write("HTTP/2.0 200 OK\\n\\n" + JSON.stringify({ data }))
+`
+
+describe.skipIf(onLiveDashboard())("a GitHub read that is late (PG-4760)", () => {
+  const dir = mkdtempSync(join(tmpdir(), "agents-late-"))
+  const before = { ...process.env }
+  const data = join(dir, "data")
+  const bin = join(dir, "bin")
+  const rows = [1, 2].map((n) => ({
+    name: `worker-${n}`,
+    pr: `https://github.com/o/r/pull/${n}`,
+    role: "worker",
+    status: "working",
+    task: "Read",
+  }))
+  const store = (agents: object[]) =>
+    writeFileSync(
+      join(data, "roster.json"),
+      JSON.stringify({ agents, updatedAt: "2026-10-22T10:00:00Z" }),
+    )
+  for (const folder of [data, bin]) mkdirSync(folder)
+  store(rows)
+  const none = async (): Promise<Live> => ({
+    surfaces: new Map(),
+    transcripts: new Map(),
+    workers: [],
+  })
+  const open = (url: string) => ({ gates: null, head: "a", state: "open", url }) as Pull
+  const never = () => new Promise<never>(() => {})
+  // the board as the reader gives it, or "waits" when it is still not there after 3 s
+  const board = (readPull: (lookup: string) => Promise<Pull | null>, live = none) =>
+    Promise.race([agentsBoard(live, { readPull }), Bun.sleep(3000).then(() => "waits" as const)])
+  const pulls = (read: Awaited<ReturnType<typeof board>>) =>
+    read === "waits" ? read : read.agents.map((a) => [a.pr?.url ?? null, a.pullProblem])
+  const FIELDS =
+    "branch branchTicket eta issuesUrl kind lastActivityAt name parked pr pullKey pullProblem report role schedule sessionId state status task ticket title worker workspace".split(
+      " ",
+    )
+  const LATE = { late: true, reason: "GitHub has not answered yet", setup: false } as const
+
+  beforeAll(() => {
+    process.env.CLAUDE_CONFIG_DIR = join(dir, "config")
+    process.env.PLAYGROUND_DATA_DIR = data
+  })
+  afterAll(() => {
+    for (const key of ["CLAUDE_CONFIG_DIR", "PATH", "PLAYGROUND_DATA_DIR"]) {
+      if (before[key] === undefined) delete process.env[key]
+      else process.env[key] = before[key]
+    }
+    rmSync(dir, { force: true, recursive: true })
+  })
+
+  test("one that never answers is named late on its own agent, and the board goes out without it", async () => {
+    const read = await board(async (url) => (url.endsWith("/2") ? never() : open(url)))
+    expect(pulls(read)).toEqual([
+      [rows[0]!.pr, null],
+      [null, LATE],
+    ])
+  })
+
+  test("the second read of a worker that moved on shares the limit", async () => {
+    store([{ ...rows[0], branch: "PG-2-second", repo: "o/r", title: "PG-2 Second" }])
+    const cwd = join(dir, "first")
+    for (const args of [
+      ["init", "-q", "-b", "PG-1-first", cwd],
+      ["-C", cwd, "remote", "add", "origin", "https://github.com/o/r.git"],
+      [
+        "-C",
+        cwd,
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@t",
+        "commit",
+        "-qm",
+        "a",
+        "--allow-empty",
+      ],
+    ])
+      expect(Bun.spawnSync(["git", ...args]).exitCode).toBe(0)
+    const live = async () => ({ ...(await none()), workers: [worker("worker-1", { cwd })] })
+    const moved = await board(
+      async (lookup) => (lookup === "o/r#PG-1-first" ? { ...open("x"), state: "merged" } : never()),
+      live,
+    )
+    store(rows)
+    expect(pulls(moved)).toEqual([[null, LATE]])
+  })
+
+  test("a late read that then fails is a refused one on the next board, not a late one", async () => {
+    store(rows.slice(0, 1))
+    const readPull = cachedBy<Pull | null>(60_000, async () => {
+      await Bun.sleep(600)
+      throw new Error("gh ran past 10000ms")
+    })
+    expect(pulls(await board(readPull))).toEqual([[null, LATE]])
+    await Bun.sleep(500)
+    expect(pulls(await board(readPull))).toEqual([
+      [null, { reason: "gh ran past 10000ms", setup: false }],
+    ])
+    store(rows)
+  })
+
+  test("an answer the cache holds is never late, even when git took longer than the limit", async () => {
+    writeFileSync(
+      join(bin, "git"),
+      '#!/bin/sh\nsleep 0.6\ncase "$*" in *remote*) echo https://github.com/o/r.git;; *) echo PG-7-slow;; esac\n',
+    )
+    chmodSync(join(bin, "git"), 0o755)
+    process.env.PATH = `${bin}:${before.PATH}`
+    const kept = mergedOnce(cachedBy<Pull | null>(60_000, async (lookup) => open(lookup)))
+    // a few awaits more than the reader takes today, so the answer never wins by their count
+    const cached = async (lookup: string) => {
+      for (let i = 0; i < 5; i++) await null
+      return kept(lookup)
+    }
+    await cached("o/r#PG-7-slow")
+    const live = async () => ({
+      ...(await none()),
+      workers: [worker("worker-9", { cwd: join(dir, "slow") })],
+    })
+    const read = await board(cached, live)
+    process.env.PATH = before.PATH
+    expect(pulls(read)).toEqual([
+      [rows[0]!.pr, null],
+      [rows[1]!.pr, null],
+      ["o/r#PG-7-slow", null],
+    ])
+    // no word of lateness anywhere in the answer, and on each agent today's fields plus pullKey
+    expect(JSON.stringify(read)).not.toContain('"late"')
+    expect(read === "waits" ? [] : Object.keys(read.agents[0]!)).toEqual(FIELDS)
+  })
+
+  test("the work queue is late in the same words, and the next board holds both once GitHub has answered", async () => {
+    writeFileSync(join(bin, "gh"), SLOW_GH)
+    chmodSync(join(bin, "gh"), 0o755)
+    const answers = join(dir, "answers")
+    const { code, result, stderr } = await inFixture(
+      `const { agentsBoard } = await import(\`\${API}/lib/dashboard/agents\`)
+const board = () => agentsBoard(async () => ({ surfaces: new Map(), transcripts: new Map(), workers: [] }))
+const seen = (b) => [b.agents.map((a) => a.pullProblem ?? a.pr?.number), b.workQueue.problem ?? b.workQueue.pulls.map((p) => p.number)]
+const late = seen(await board())
+await Bun.write(process.env.GH_ANSWERS, "")
+let next = await board()
+for (let i = 0; i < 100 && (next.workQueue.problem || next.agents.some((a) => a.pullProblem)); i++) {
+  await Bun.sleep(50)
+  next = await board()
+}
+console.log(JSON.stringify([late, seen(next)]))
+process.exit(0)`,
+      dir,
+      {
+        CLAUDE_CONFIG_DIR: join(dir, "config"),
+        GH_ANSWERS: answers,
+        PATH: `${bin}:${before.PATH}`,
+        PLAYGROUND_DATA_DIR: data,
+        PLAYGROUND_LIVE_READS: "1",
+        PLAYGROUND_MERGED_PULLS: join(dir, "merged-pulls.json"),
+        WORK_GITHUB_ORG: "example",
+      },
+    )
+    expect(stderr).not.toContain("error:")
+    expect(code).toBe(0)
+    expect(result).toEqual([
+      [[LATE, LATE], LATE],
+      [[1, 2], [9]],
+    ])
+  })
+
+  test("a late one's key moves with the agent, its session and the roster's pr, branch and item, and with nothing else", async () => {
+    const key = async (fields: object, live = none) => {
+      store([{ ...rows[0], ...fields }])
+      const read = await agentsBoard(live, { readPull: async () => null })
+      return read.agents[0]!.pullKey
+    }
+    const keys = await Array.fromAsync(
+      [
+        {},
+        { status: "parked", task: "Other words" },
+        { pr: rows[1]!.pr },
+        { branch: "PG-3-b" },
+        { title: "PG-3 Next" },
+      ],
+      (fields) => key(fields),
+    )
+    const live = async () => ({ ...(await none()), workers: [worker("worker-1")] })
+    keys.push(await key({}, live))
+    store(rows)
+    expect(keys[1]).toBe(keys[0]!)
+    expect(new Set(keys).size).toBe(5)
   })
 })
 

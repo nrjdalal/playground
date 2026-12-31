@@ -23,7 +23,7 @@ import {
   type RosterRole,
 } from "@/lib/dashboard/roster"
 import { clip, completeLines, sentIn } from "@/lib/dashboard/transcript"
-import { readWorkQueue, type WorkQueue } from "@/lib/dashboard/work-queue"
+import { readWorkQueue, searchWork, type WorkQueue } from "@/lib/dashboard/work-queue"
 import {
   DISPATCHER,
   kindOf,
@@ -71,7 +71,8 @@ export type Pull = {
   verdict: string | null
 }
 
-export type PullProblem = { reason: string; setup: boolean }
+// late: GitHub has not answered yet and the read goes on, so nothing is known rather than refused
+export type PullProblem = { late?: true; reason: string; setup: boolean }
 
 export type Report = { at: string | null; text: string }
 
@@ -89,6 +90,8 @@ export type Agent = {
   // why its pull request is on the held list (ops/report/held-prs.json), while it is
   parked: string | null
   pr: Pull | null
+  // Whose pull request it is (the agent, its session) and what it is looked up by (its checkout's branch, the roster's pr, branch and item): while it stays the same, the last known pull request stands in for a late one.
+  pullKey: string
   // why its pull request could not be read from GitHub, in GitHub's or gh's own words, so an empty Pull requests tab can say so; `setup` when gh is missing or has no login, which setting gh up fixes, rather than GitHub refusing the read
   pullProblem: PullProblem | null
   report: Report | null
@@ -896,6 +899,7 @@ export function agentOf(
   pullProblem: PullProblem | null = null,
   ownRepo = "",
   issuesRepo = ownRepo,
+  lookup: string | null = null,
 ): Agent {
   const reportedAt = roster?.lastReportAt ?? null
   const rosterReport = roster?.lastReport
@@ -915,6 +919,14 @@ export function agentOf(
     name: roster?.name ?? live?.name ?? "",
     parked,
     pr,
+    pullKey: JSON.stringify([
+      roster?.name,
+      live?.sessionId,
+      lookup,
+      roster?.pr,
+      roster?.branch,
+      rosterItemOf(roster),
+    ]),
     pullProblem,
     report: newest(facts?.report ?? null, rosterReport),
     // the role the sidebar placed the live session under, else the sidebar's own rule for a down agent, so the two never place one agent in different groups
@@ -965,13 +977,29 @@ const factoryRepo = (): string => {
   )
 }
 
-// One board: the roster and the live sessions, each agent with its transcript's facts, its branch and its pull request. A git or GitHub read that fails leaves that agent without a branch or a pull request rather than failing the board, the GitHub failure named on that agent (`pullProblem`).
+// Pure: a failed or late GitHub read as the board names it.
+export const problemOf = (err: unknown): PullProblem => ({
+  ...(isRecord(err) && err.late === true ? { late: true } : {}),
+  reason: err instanceof Error ? err.message : "GitHub could not be read",
+  setup: isRecord(err) && err.setup === true,
+})
+
+// How long one board waits for GitHub in all, from when its local reads are in.
+const GITHUB_WAIT_MS = 300
+
+// One board: the roster and the live sessions, each agent with its transcript's facts, its branch and its pull request. A git or GitHub read that fails leaves that agent without a branch or a pull request rather than failing the board, the GitHub failure named on that agent (`pullProblem`). A GitHub read past GITHUB_WAIT_MS is named late there and goes on, so its cache holds the answer for the next board.
 export async function agentsBoard(
   live: () => Promise<Live> = async () => dashboardHub.snapshot ?? listLive(),
   { readPull = pullFor }: { readPull?: (lookup: string) => Promise<Pull | null> } = {},
 ): Promise<AgentsBoard> {
   const path = rosterPath()
-  const [{ problem, roster }, sockets, read, held, gates, queueRead, managersOrder, workQueue] =
+  const limit = Promise.withResolvers<void>()
+  const late = Object.assign(new Error("GitHub has not answered yet"), { late: true })
+  // the extra turn lets an answer the cache already holds win over a limit already past
+  const inTime = <T>(read: Promise<T>): Promise<T> =>
+    Promise.race([read, limit.promise.then(() => Bun.sleep(0)).then(() => Promise.reject(late))])
+  const searched = readWorkQueue(org.work, (owner) => inTime(searchWork(owner)))
+  const [{ problem, roster }, sockets, read, held, gates, queueRead, managersOrder] =
     await Promise.all([
       readRoster(path),
       socketNames(),
@@ -986,8 +1014,8 @@ export async function agentsBoard(
       readGates(),
       readMergeQueue(),
       readManagersOrder(),
-      readWorkQueue(),
     ])
+  const timer = setTimeout(limit.resolve, GITHUB_WAIT_MS)
   const { liveProblem, sessions } = read
   // The registry names each recipient's current socket even when a transcript's first message from it lies before the window scanned.
   const recipients = reportsTo("runner")
@@ -1012,11 +1040,8 @@ export async function agentsBoard(
       let pullProblem: PullProblem | null = null
       const read = async (lookup: string | null) =>
         lookup
-          ? readPull(lookup).catch((err: unknown) => {
-              pullProblem = {
-                reason: err instanceof Error ? err.message : "GitHub could not be read",
-                setup: isRecord(err) && err.setup === true,
-              }
+          ? inTime(readPull(lookup)).catch((err: unknown) => {
+              pullProblem = problemOf(err)
               return null
             })
           : null
@@ -1034,9 +1059,12 @@ export async function agentsBoard(
         pullProblem,
         ownRepo,
         issuesRepo,
+        work.lookup,
       )
     }),
   )
+  const workQueue = await searched
+  clearTimeout(timer)
   forgetScans(new Set(sessions.transcripts.values()))
   return {
     agents,

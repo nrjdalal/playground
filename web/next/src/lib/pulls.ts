@@ -133,12 +133,12 @@ export function viewPulls(
   return sections
 }
 
-// Pure: why the pull requests an agent's view lists could not be read: on the dispatcher's view, which lists every agent's, any agent's failure; on any other, its own alone, so another agent's failure never reads as its own.
+// Pure: why the pull requests an agent's view lists could not be read: on the dispatcher's view, which lists every agent's, any agent's failure, a refused read before a late one; on any other, its own alone, so another agent's failure never reads as its own.
 export function pullProblemOf(
   agents: Agent[],
   sessionId: string,
   dispatcher: boolean,
 ): PullProblem | null {
   const failed = agents.filter((a) => a.pullProblem && (dispatcher || a.sessionId === sessionId))
-  return failed[0]?.pullProblem ?? null
+  return (failed.find((a) => !a.pullProblem?.late) ?? failed[0])?.pullProblem ?? null
 }
