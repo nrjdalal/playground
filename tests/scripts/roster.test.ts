@@ -1909,7 +1909,9 @@ describe("holders", () => {
       expect(used.out).toContain(
         `${clone} is held by pid ${child.pid} (sleep 60) working in ${inner}`,
       )
-      const beside = await run(config, ["holders", "9", mkdtempSync(`${clone}-`)])
+      const short = clone.slice(0, -1)
+      mkdirSync(short)
+      const beside = await run(config, ["holders", "9", short])
       expect([beside.code, beside.out]).toEqual([1, ""])
       const link = join(scratch, "clone-link")
       symlinkSync(clone, link)
