@@ -31,7 +31,6 @@ import {
   attachmentUrl,
   byteLabel,
   fitFiles,
-  fitRefs,
   heldReducer,
   isAttachmentId,
   kindLabel,
@@ -81,7 +80,7 @@ const heldFrom = (refs: OutboxAttachment[]): Held[] =>
 const carriesFiles = (event: { dataTransfer: DataTransfer | null }) =>
   Boolean(event.dataTransfer?.types.includes("Files"))
 
-const tooMany = () =>
+export const tooMany = () =>
   toast.add({ title: `A message carries at most ${MAX_FILES} files`, type: "warning" })
 
 const pause = (ms: number, signal: AbortSignal) =>
@@ -95,9 +94,9 @@ const pause = (ms: number, signal: AbortSignal) =>
     signal.addEventListener("abort", done)
   })
 
-// The composer's files: each one uploads the moment it is added (picked, pasted or dropped), so a send waits only on what is still in flight. An upload with no answer, as while the dashboard restarts, waits as queued and tries again on the outbox's backoff, then fails with Retry; until it is uploaded, the file is kept in this browser under `to`, the session's name, and a reload puts its chip back and uploads it then. `initial` are files already uploaded that the box starts with, a saved draft's. `refs` are the uploaded ones, as a message carries them; `ready` is false while any is not uploaded yet.
-export function useAttachments(to: string, initial: OutboxAttachment[] = []) {
-  const [held, setHeld] = useState<Held[]>(() => heldFrom(fitRefs(0, initial).taken))
+// The composer's files: each one uploads the moment it is added (picked, pasted or dropped), so a send waits only on what is still in flight. An upload with no answer, as while the dashboard restarts, waits as queued and tries again on the outbox's backoff, then fails with Retry; until it is uploaded, the file is kept in this browser under `to`, the session's name, and `agent`, its id, and a reload puts its chip back and uploads it then. `initial` are files already uploaded that the box starts with, a saved draft's. `refs` are the uploaded ones, as a message carries them; `ready` is false while any is not uploaded yet.
+export function useAttachments(to: string, initial: OutboxAttachment[] = [], agent?: string) {
+  const [held, setHeld] = useState<Held[]>(() => heldFrom(initial))
   const [dragging, setDragging] = useState(false)
   // Mirrors held synchronously, so files added twice in one tick still count against the cap, and a preview is revoked once.
   const current = useRef<Held[]>(held)
@@ -182,7 +181,7 @@ export function useAttachments(to: string, initial: OutboxAttachment[] = []) {
     if (dropped) tooMany()
     for (const file of taken) {
       const key = crypto.randomUUID()
-      void keepFile({ at: Date.now(), file, key, to })
+      void keepFile({ agent, at: Date.now(), file, key, to })
       hold(key, file)
       void withClaim(key, () => upload(key, file))
     }
@@ -197,12 +196,8 @@ export function useAttachments(to: string, initial: OutboxAttachment[] = []) {
     })
   }
 
-  // Files already uploaded, put back as they were: a failed message's Edit hands its files back with its words.
-  const restore = (refs: OutboxAttachment[]) => {
-    const { dropped, taken } = fitRefs(current.current.length, refs)
-    if (dropped) tooMany()
-    update({ items: heldFrom(taken), type: "add" })
-  }
+  // Files already uploaded, put back as they were: a failed message's Edit hands its files back with its words, and a new name its own draft's. None is dropped: past the cap, the send says so (tooMany).
+  const restore = (refs: OutboxAttachment[]) => update({ items: heldFrom(refs), type: "add" })
 
   const clear = () => {
     for (const item of current.current) {

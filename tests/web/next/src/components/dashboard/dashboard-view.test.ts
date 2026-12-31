@@ -152,8 +152,9 @@ describe("a chat's page", () => {
         import.meta.url,
       ),
     ).text()
+    // #4690: the key is the session's id, so a new name keeps the box, and the primary dispatcher's its name, so one started again keeps it
     expect(view).toMatch(
-      /\{noBox === null \? \(\s*<Composer key=\{selected\.name\} worker=\{selected\} \/>\s*\) : \(\s*<NoBox name=\{selected\.name\} why=\{noBox\} \/>/,
+      /\{noBox === null \? \(\s*\/\/[^\n]*\s*<Composer\s+key=\{isPrimary\(selected, dispatcher\) \? selected\.name : selected\.sessionId\}\s+worker=\{selected\}\s+\/>\s*\) : \(\s*<NoBox name=\{selected\.name\} why=\{noBox\} \/>/,
     )
     expect(view).toContain("const noBox = noBoxWhy(selected, workers, ended)")
     expect(view).toContain("noBox={noBox !== null}")

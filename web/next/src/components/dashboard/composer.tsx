@@ -7,7 +7,7 @@ import { useQuery } from "@tanstack/react-query"
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
 import type { CSSProperties, KeyboardEvent } from "react"
 
-import { AttachmentChips, useAttachments } from "@/components/dashboard/attachments"
+import { AttachmentChips, tooMany, useAttachments } from "@/components/dashboard/attachments"
 import { useDashboard } from "@/components/dashboard/dashboard"
 import { ModePicker } from "@/components/dashboard/mode-picker"
 import { ReadOnlyLine } from "@/components/dashboard/read-only-line"
@@ -26,6 +26,7 @@ import { toast } from "@/components/ui/toast"
 import { useYardWrites } from "@/hooks/use-yard-writes"
 import { chatLabel, hasSettings } from "@/lib/agent-label"
 import { apiClient, readError, unwrap } from "@/lib/api/client"
+import { MAX_FILES } from "@/lib/attachments"
 import { caretPoint } from "@/lib/caret"
 import { config } from "@/lib/config"
 import { isPrimary } from "@/lib/dashboard"
@@ -130,7 +131,9 @@ function WritableComposer({ threadId, worker }: { threadId?: string; worker: Wor
   const keep = threadId ? `${worker.name}#${threadId}` : worker.name
   const [saved] = useState(() => readDrafts()[keep])
   const [save] = useState(() => draftSaver(keep, saved))
-  const attachments = useAttachments(keep, saved?.attachments)
+  // the primary dispatcher's draft stays with its name, whichever session has it, and so does a thread's
+  const agent = threadId || isPrimary(worker, dispatcher) ? undefined : worker.sessionId
+  const attachments = useAttachments(keep, saved?.attachments, agent)
   // held still, since the form resets its words to new defaults on any render while untouched
   const [defaultValues] = useState(() => ({ text: saved?.text ?? "" }))
 
@@ -168,6 +171,7 @@ function WritableComposer({ threadId, worker }: { threadId?: string; worker: Wor
         })
         return
       }
+      if (attachments.chips.length > MAX_FILES) return tooMany()
       outbox.send(worker.name, {
         attachments: attachments.refs,
         ...(startsThread ? { newThread: true } : {}),
@@ -269,7 +273,7 @@ function WritableComposer({ threadId, worker }: { threadId?: string; worker: Wor
   }, [main, typedRef, typedTitle])
   useEffect(() => (main ? () => setTypedReply(null) : undefined), [main])
   const { refs } = attachments
-  useEffect(() => save({ attachments: refs, text }), [refs, save, text])
+  useEffect(() => save({ agent, attachments: refs, text }), [agent, refs, save, text])
   // every Cmd+V and paste on the page, and each insert into the box but plain typing, goes to the browser's paste log (lib/paste-log.ts), lengths only, and a miss to this machine's API
   useEffect(() => watchPastes(() => box.current), [])
 
@@ -288,6 +292,20 @@ function WritableComposer({ threadId, worker }: { threadId?: string; worker: Wor
     box.current?.focus()
     requestAnimationFrame(() => box.current?.setSelectionRange(text.length, text.length))
   }, [clearDraft, draft, form, restore, threadId, worker.name])
+
+  // At a new name the box saves what was typed since its last draw, then shows its draft as it is stored, with what that name held (followNames) and what another tab changed, the caret staying where it is.
+  useEffect(() => {
+    const own = form.getFieldValue("text")
+    save({ agent, attachments: refs, text: own })
+    const kept = save.take(keep)
+    for (const { id, key } of attachments.chips)
+      if (id && !kept.attachments.some((file) => file.id === id)) attachments.remove(key)
+    restore(kept.attachments.filter((file) => !refs.some(({ id }) => id === file.id)))
+    if (kept.text === own) return
+    const { selectionEnd = 0, selectionStart = 0 } = box.current ?? {}
+    form.setFieldValue("text", kept.text)
+    requestAnimationFrame(() => box.current?.setSelectionRange(selectionStart, selectionEnd))
+  }, [keep])
 
   return (
     // 8px under the box: from md up above the bottom edge, level with the music player and the aside's tab bar, and on a phone above its tab bar, which holds Menu now; dashboard-view's first-load frame counts this box's height and margin, so a change here changes its margins too.

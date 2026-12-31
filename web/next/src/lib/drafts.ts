@@ -4,8 +4,8 @@ import { attachmentUrl, isAttachmentId } from "@/lib/attachments"
 import type { OutboxAttachment } from "@/lib/outbox"
 import { withRef } from "@/lib/reply"
 
-// What the composer holds for a session and has not sent, its words and the files already uploaded for them, or an Inbox draft card's changed words (cardDraftKey) with base, the poster's words they were typed over.
-export type Draft = { attachments: OutboxAttachment[]; base?: string; text: string }
+// What the composer holds for a session and has not sent, its words and the files already uploaded for them, or an Inbox draft card's changed words (cardDraftKey) with base, the poster's words they were typed over; agent is the id of the session it was typed to, which stays through a new name (followNames).
+export type Draft = { agent?: string; attachments: OutboxAttachment[]; base?: string; text: string }
 export type Drafts = Record<string, Draft>
 
 export const DRAFTS_KEY = "dashboard.composer.drafts.v1"
@@ -31,7 +31,7 @@ export function parseDrafts(raw: string | null): Drafts {
   const drafts: Drafts = {}
   for (const [to, entry] of Object.entries(value)) {
     if (!entry || typeof entry !== "object") continue
-    const { attachments, base, text } = entry as Record<string, unknown>
+    const { agent, attachments, base, text } = entry as Record<string, unknown>
     const files = (Array.isArray(attachments) ? attachments : []).flatMap((file) => {
       const { id, kind, name, size } = (file ?? {}) as Record<string, unknown>
       if (typeof id !== "string" || !isAttachmentId(id)) return []
@@ -47,6 +47,7 @@ export function parseDrafts(raw: string | null): Drafts {
       return [ref]
     })
     const draft: Draft = {
+      ...(typeof agent === "string" && { agent }),
       attachments: files,
       ...(typeof base === "string" && { base }),
       text: typeof text === "string" ? text : "",
@@ -97,10 +98,17 @@ export function readDrafts(): Drafts {
   return current
 }
 
-// Writes one session's draft over what storage holds now, so another tab's drafts for other sessions stay.
-export function saveDraft(to: string, draft: Draft): void {
-  const before = readStored() ?? readDrafts()
-  const next = putDraft(before, to, draft)
+type Add = (kept: Draft | undefined, box: Draft) => Draft
+
+// Writes one session's draft over what storage holds now, so another tab's drafts for other sessions stay: where that session's draft is already, since another tab may know a newer name, else under the name it has now. A draft that left `to` since the box was drawn keeps what the box has not shown (draftSaver's add).
+export function saveDraft(to: string, draft: Draft, add: Add = (_, box) => box): void {
+  const drafts = readStored() ?? readDrafts()
+  const holds = Object.keys(drafts).find((n) => draft.agent && drafts[n]?.agent === draft.agent)
+  const at = holds ?? nameOf(draft.agent, to)
+  store(putDraft(drafts, at, at === to ? draft : add(drafts[at], draft)))
+}
+
+function store(next: Drafts): void {
   if (JSON.stringify(next) === JSON.stringify(readDrafts())) return
   current = next
   try {
@@ -110,18 +118,61 @@ export function saveDraft(to: string, draft: Draft): void {
   for (const listener of listeners) listener()
 }
 
-const draftKey = (draft: Draft) =>
-  JSON.stringify([draft.text, draft.attachments.map((file) => file.id), draft.base])
+// Each session's newest name on a board this tab read, by its id, but a name two live sessions share, whose views have no box (noBoxWhy).
+let names: ReadonlyMap<string, string> = new Map()
+export const nameOf = (agent: string | undefined, name: string): string =>
+  (agent && names.get(agent)) || name
 
-// One composer's saves: it writes only when its own words or files differ from what it last loaded or saved, so a render with nothing new here (an idle tab's composer re-rendering on every dashboard frame) never writes its stale box over a draft typed in another tab.
-export function draftSaver(to: string, initial: Draft | undefined): (draft: Draft) => void {
-  let last = draftKey(initial ?? { attachments: [], text: "" })
-  return (draft) => {
-    const key = draftKey(draft)
-    if (key === last) return
-    last = key
-    saveDraft(to, draft)
+// Takes each board before it is drawn: a session with a new name keeps its draft, its words and files before any that name already held, and an agent that takes the old name does not get it. A draft stays where it is while its session is not on this board, shares its name with another, or has the primary dispatcher's, whose open box would write over it.
+export function followNames(workers: { name: string; sessionId: string }[], primary?: string) {
+  const alone = workers.filter((w) => workers.every((o) => o === w || o.name !== w.name))
+  const named = alone.filter((w) => w.name !== primary)
+  const board = new Map(named.map((w) => [w.sessionId, w.name]))
+  names = new Map([...names, ...board])
+  const nameNow = (to: string, { agent = "" }: Draft) => board.get(agent) ?? to
+  const moves = ([to, draft]: [string, Draft]) => Number(nameNow(to, draft) !== to)
+  if (!Object.entries(readDrafts()).some(moves)) return
+  const drafts = Object.entries(readStored() ?? readDrafts()).sort((a, b) => moves(a) - moves(b))
+  const next: Drafts = {}
+  for (const [to, draft] of drafts) {
+    const name = nameNow(to, draft)
+    const held = next[name]
+    const text = [draft.text, held?.text ?? ""].filter((words) => words.trim()).join("\n")
+    const attachments = draft.attachments.concat(held?.attachments ?? [])
+    next[name] = { ...draft, attachments, text }
   }
+  store(next)
+}
+
+const draftKey = (draft: Draft) =>
+  !isEmpty(draft) &&
+  JSON.stringify([draft.agent, draft.text, draft.attachments.map((file) => file.id), draft.base])
+
+// One composer's saves: it writes only when its own words or files, or the id they are for, differ from what it last loaded or saved, and an empty box with nothing to clear never does, so a render with nothing new here (an idle tab's composer re-rendering on every dashboard frame) never writes its stale box over a draft typed in another tab. take gives the box, once it has a new name, its draft as it is stored.
+export function draftSaver(to: string, initial: Draft | undefined) {
+  let last = initial ?? { attachments: [], text: "" }
+  let shown = to
+  // the box with what a kept draft holds past the box's last save, on a new line when that save held no words
+  const add: Add = (kept = last, box) => {
+    const files = kept.attachments.filter((f) => last.attachments.every(({ id }) => id !== f.id))
+    const base = last.text.trim() ? last.text : ""
+    const words = kept.text.startsWith(base) ? kept.text.slice(base.length) : ""
+    const text = box.text.trim()
+      ? box.text + (base || !words ? "" : "\n") + words
+      : words.replace(/^\n/, "")
+    return { ...box, attachments: box.attachments.concat(files), text }
+  }
+  const save = (draft: Draft) => {
+    if (draftKey(draft) === draftKey(last)) return
+    saveDraft(shown, draft, add)
+    last = draft
+  }
+  const take = (name: string): Draft => {
+    shown = name
+    last = readDrafts()[name] ?? last
+    return last
+  }
+  return Object.assign(save, { take })
 }
 
 const subscribe = (onChange: () => void) => {

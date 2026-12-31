@@ -95,15 +95,6 @@ export const fitFiles = (
   }
 }
 
-// The same for files Edit hands back, which are already uploaded.
-export const fitRefs = (
-  held: number,
-  refs: OutboxAttachment[],
-): { dropped: number; taken: OutboxAttachment[] } => {
-  const taken = refs.slice(0, room(held))
-  return { dropped: refs.length - taken.length, taken }
-}
-
 // Whether a paste's files are what was pasted: when it carries no text, or only the files' own names (a copy in Finder, a name a line). A paste with real text beside an image (cells from a spreadsheet, a slide) is the text.
 export const pasteTakesFiles = (text: string, names: string[]): boolean =>
   text

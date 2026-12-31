@@ -83,7 +83,7 @@ describe("the composer's sources", () => {
     expect(composer).toMatch(/<InputGroupButton\s[^>]*type="submit"/)
     expect(composer).toContain("aria-label={`Send to ${label}`}")
     expect(composer).toContain("outbox.send(worker.name")
-    expect(composer).toContain("useAttachments(keep, saved?.attachments)")
+    expect(composer).toContain("useAttachments(keep, saved?.attachments, agent)")
     expect(composer).toContain("<AttachmentChips")
   })
 
@@ -101,13 +101,47 @@ describe("the composer's sources", () => {
     const composer = await read("dashboard/composer.tsx")
     expect(composer).toContain("readDrafts()[keep]")
     expect(composer).toContain("draftSaver(keep, saved)")
-    expect(composer).toContain("save({ attachments: refs, text })")
+    expect(composer).toContain("save({ agent, attachments: refs, text })")
     expect(composer).toContain('formApi.reset({ text: "" }, { keepDefaultValues: true })')
   })
 
   test("a thread's view keeps its own draft and files, apart from the full chat's", async () => {
     const composer = await read("dashboard/composer.tsx")
     expect(composer).toContain("const keep = threadId ? `${worker.name}#${threadId}` : worker.name")
+  })
+
+  // the hooks need a browser, so what holds the words is read from the source, and no test holds the caret
+  test("a new name's own words join the box's with the caret kept, and a send past the file cap says so (#4690)", async () => {
+    const composer = await read("dashboard/composer.tsx")
+    // the primary dispatcher's box is drawn by its name, so its draft holds no id, as a thread's
+    expect(composer).toContain(
+      "const agent = threadId || isPrimary(worker, dispatcher) ? undefined : worker.sessionId",
+    )
+    // a key typed since the last draw is saved before the box takes its draft, whose files replace the box's own
+    const taking = composer.slice(composer.indexOf("save({ agent, attachments: refs, text: own })"))
+    expect(taking.indexOf("const kept = save.take(keep)")).toBeGreaterThan(0)
+    expect(taking).toContain(
+      "if (id && !kept.attachments.some((file) => file.id === id)) attachments.remove(key)",
+    )
+    expect(taking).toContain(
+      "restore(kept.attachments.filter((file) => !refs.some(({ id }) => id === file.id)))",
+    )
+    expect(taking).toContain('form.setFieldValue("text", kept.text)')
+    expect(taking).toContain("setSelectionRange(selectionStart, selectionEnd)")
+    expect(taking).toContain("}, [keep])")
+    const cap = composer.indexOf("if (attachments.chips.length > MAX_FILES) return tooMany()")
+    expect(cap).toBeGreaterThan(0)
+    expect(cap).toBeLessThan(composer.indexOf("outbox.send(worker.name"))
+    const board = await read("../lib/dashboard.ts")
+    const frame = board.indexOf(
+      'if (frame.type === "workers") {\n        followNames(frame.workers, frame.dispatcher)',
+    )
+    expect(frame).toBeGreaterThan(0)
+    expect(frame).toBeLessThan(board.indexOf("setWorkers((shown)"))
+    const files = await read("dashboard/attachments.tsx")
+    expect(files).toContain("useState<Held[]>(() => heldFrom(initial))")
+    expect(files).toContain('=> update({ items: heldFrom(refs), type: "add" })')
+    expect(files).toContain("keepFile({ agent, at: Date.now(), file, key, to })")
   })
 
   // A click on Send left focus on the button, where a dictation app's next Cmd+V lands nowhere; bun run verify send-focus drives it in a browser
