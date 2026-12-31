@@ -852,6 +852,15 @@ export const reasonOf = (out: string): string => {
   )
 }
 
+// The names of the live sessions, or null when they cannot be read: of the job's own config folder, and of ~/.claude, where spawn.sh starts a session when the job alone has another; a machine may have no list there.
+export const liveNames = async (): Promise<string[] | null> => {
+  const own = join(configDirOf(), "sessions")
+  const home = join(homedir(), ".claude", "sessions")
+  const dirs = existsSync(home) ? new Set([own, home]) : [own]
+  const live = await Promise.all([...dirs].map((dir) => liveSessions(dir, true))).catch(() => null)
+  return live && live.flatMap((sessions) => Object.keys(sessions))
+}
+
 // This machine's cleanup deps: git, the main checkout this one belongs to, bun run dev:stop in the worktree, playground rm's PR state, playground rm's move in this process, charged to the name given, else this process's own, with safe-delete's cap read before it, docker ps -a and docker rm -fv, the live dashboard's database name, and an ended session's leftovers.
 export async function cleanupDeps(): Promise<CleanupDeps | null> {
   const common = await git(REPO, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
@@ -890,14 +899,8 @@ export async function cleanupDeps(): Promise<CleanupDeps | null> {
     },
     ended: async (who) => {
       if (!endedRow(await rosterText(), who)) return false
-      // the job's own config folder, and ~/.claude, where spawn.sh starts a session when the job alone has another; a machine may have no list there
-      const own = join(configDirOf(), "sessions")
-      const home = join(homedir(), ".claude", "sessions")
-      const dirs = existsSync(home) ? new Set([own, home]) : [own]
-      const live = await Promise.all([...dirs].map((dir) => liveSessions(dir, true))).catch(
-        () => null,
-      )
-      return live && !live.some((sessions) => sessions[who])
+      const live = await liveNames()
+      return live && !live.includes(who)
     },
     finished: (path, pr) => finishedAt(path, pr, rm),
     git,

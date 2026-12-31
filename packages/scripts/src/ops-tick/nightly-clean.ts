@@ -3,7 +3,6 @@ import { appendFile, lstat, mkdir, readdir, realpath, unlink } from "node:fs/pro
 import { homedir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
 
-import { configDirOf } from "@packages/env/data-dir"
 import {
   archiveUnlanded,
   bareWorktree,
@@ -23,6 +22,7 @@ import {
   type CleanupDeps,
   cleanupDeps,
   cleanWorktree,
+  liveNames,
 } from "../../../../scripts/ops/optimizer/auto_end"
 import STATUSES from "../../../../scripts/roster-statuses.json"
 import { mediaDir } from "../ops-wa/folders"
@@ -66,11 +66,11 @@ export type Prs = {
 export type Ref = { name: string; sha: string; subject?: string }
 export type Worktree = { branch: string | null; path: string }
 
-// What the beat reads and runs beyond ctx.run, so a test hands it fakes: the merge-time cleanup's deps, free bytes on the data folder's disk, the PRs of branches and numbers and the states of issues in the repo a folder's origin names (the checkout's when none is given; null when GitHub cannot be read), the folders other repos are read in, the names of the live sessions, the roots safe-delete's quarantine reads, the turbo cache's folder, the temp folders a rehearsal is made in, the clock the cap's pacing reads, the sleep it waits on, and each machine's unused space.
+// What the beat reads and runs beyond ctx.run, so a test hands it fakes: the merge-time cleanup's deps, free bytes on the data folder's disk, the PRs of branches and numbers and the states of issues in the repo a folder's origin names (the checkout's when none is given; null when GitHub cannot be read), the folders other repos are read in, the names of the live sessions (null when they cannot be read), the roots safe-delete's quarantine reads, the turbo cache's folder, the temp folders a rehearsal is made in, the clock the cap's pacing reads, the sleep it waits on, and each machine's unused space.
 export type NightDeps = {
   cleanup: () => Promise<CleanupDeps | null>
   free: (dir: string) => number
-  live: () => Promise<string[]>
+  live: () => Promise<string[] | null>
   now: () => number
   prs: (
     ctx: Context,
@@ -748,7 +748,15 @@ export const nightlyClean =
       )
       if (open === null || roster === null) return "the roster unreadable, none removed"
       const idOf = (name: string) => name.split("-")[0]!
-      const live = new Set((await deps.live()).map(idOf))
+      const names = await deps.live()
+      if (!names) {
+        await ctx.send(
+          "ops",
+          "nightly-clean kept every scratch folder and file of closed sessions as it is, since the live sessions cannot be read",
+        )
+        return "the live sessions unreadable, none removed"
+      }
+      const live = new Set(names.map(idOf))
       let gone = 0
       let read = 0
       let recent = 0
@@ -1237,17 +1245,13 @@ export const readPrs = (
 }
 
 // This machine's: auto_end's cleanup deps, statfs, GitHub's PRs in batched GraphQL reads through gh, the shared turbo cache, its temp folders, and a real sleep.
-const liveNight: NightDeps = {
+export const liveNight: NightDeps = {
   cleanup: cleanupDeps,
   free: (dir) => {
     const fs = statfsSync(dir)
     return fs.bavail * fs.bsize
   },
-  // imported at the call, since resume.ts's imports reach tick.ts, which builds this beat as it loads
-  live: async () => {
-    const { liveSessions } = await import("../ops-session-resume/resume")
-    return [...(await liveSessions(configDirOf())).values()].map((s) => s.name)
-  },
+  live: liveNames,
   now: () => Date.now(),
   prs: async (ctx, branches, numbers, dir = ctx.repo, issues = []) => {
     const url = (await ctx.run(["git", "-C", dir, "remote", "get-url", "origin"])).out.trim()
