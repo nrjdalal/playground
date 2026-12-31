@@ -42,7 +42,7 @@ const draw = (view: unknown, props: object, reads: [readonly unknown[], object][
 
 // each said that the channel or the request does not exist, or showed an empty channel
 describe("Yard shows a read that was refused in its own words", () => {
-  const props = { id: "c1", role: "owner", shell: "yard" }
+  const props = { id: "c1", role: "owner" }
 
   test("the channels' read", () => {
     const html = draw(ChannelView, props, [[CHANNELS_KEY, failed]])

@@ -1373,12 +1373,10 @@ describe("ThreadsGroup", () => {
   const badges = (html: string) =>
     [...html.matchAll(/data-sidebar="menu-badge"[^>]*>([^<]*)</g)].map(([, text]) => text)
 
-  // the dispatchers' rows sit in the header, so Threads leads the nav, and Yard's Channels and Direct messages follow it while each has rows, above Orchestrators
-  test("is the nav's first group once the threads are read, and is left out before; Yard's groups next while each has rows; no Dispatchers group", () => {
-    expect(navGroups(true, [], ["Channels", "Direct messages"]).map(({ label }) => label)).toEqual([
+  // the dispatchers' rows sit in the header, so Threads leads the nav, above Orchestrators
+  test("is the nav's first group once the threads are read, and is left out before; no Dispatchers group", () => {
+    expect(navGroups(true, []).map(({ label }) => label)).toEqual([
       "Threads",
-      "Channels",
-      "Direct messages",
       "Orchestrators",
       "AI Runners",
       "Subagents",
@@ -1393,12 +1391,11 @@ describe("ThreadsGroup", () => {
   })
 
   test("draws the other groups in the order you left them, Threads still first", () => {
-    const order = groupOrder(JSON.stringify(["Scripts", "Subagents", "Channels"]))
-    expect(navGroups(true, [], ["Channels"], order).map(({ label }) => label)).toEqual([
+    const order = groupOrder(JSON.stringify(["Scripts", "Subagents"]))
+    expect(navGroups(true, [], order).map(({ label }) => label)).toEqual([
       "Threads",
       "Scripts",
       "Subagents",
-      "Channels",
       "Orchestrators",
       "AI Runners",
     ])

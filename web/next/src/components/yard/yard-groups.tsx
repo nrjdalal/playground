@@ -18,34 +18,21 @@ import {
 } from "@/components/ui/sidebar"
 import { useGroupOpen } from "@/lib/sidebar-groups"
 import { isPlainClick } from "@/lib/threads"
-import {
-  channelHref,
-  channelTitle,
-  type YardChannel,
-  type YardShell,
-  yardBadge,
-  yardGroups,
-} from "@/lib/yard"
+import { channelHref, channelTitle, type YardChannel, yardBadge, yardGroups } from "@/lib/yard"
 import { useYardChannels } from "@/lib/yard-api"
 
-// The Channels and Direct messages groups, read from the API's Yard router; each is absent while it has no rows, and both while the stack has no Yard.
-export function YardGroups({ shell }: { shell: YardShell }) {
+// The Channels and Direct messages groups, read from the API's Yard router; each is absent while it has no rows.
+export function YardGroups() {
   return (
     <>
-      <YardGroup group="Channels" shell={shell} />
-      <YardGroup group="Direct messages" shell={shell} />
+      <YardGroup group="Channels" />
+      <YardGroup group="Direct messages" />
     </>
   )
 }
 
-// One of Yard's two groups, absent while it has no rows. It collapses as every sidebar group does, its label the toggle, open to start and kept as you left it across reloads, and counts its rows; in the dashboard's sidebar its label also moves it (MovableGroupLabel).
-export function YardGroup({
-  group,
-  shell,
-}: {
-  group: "Channels" | "Direct messages"
-  shell: YardShell
-}) {
+// One of Yard's two groups, absent while it has no rows. It collapses as every sidebar group does, its label the toggle, open to start and kept as you left it across reloads, and counts its rows.
+function YardGroup({ group }: { group: "Channels" | "Direct messages" }) {
   const { data } = useYardChannels()
   const [open, setOpen] = useGroupOpen(group, true)
   if (!data) return null
@@ -60,7 +47,6 @@ export function YardGroup({
   )
   return (
     <SidebarGroup>
-      {/* each label written out, so the dashboard map reads its words */}
       {group === "Channels" ? (
         <MovableGroupLabel open={open} setOpen={setOpen}>
           Channels
@@ -72,20 +58,20 @@ export function YardGroup({
           {tail}
         </MovableGroupLabel>
       )}
-      {open && <YardRows rows={rows} shell={shell} />}
+      {open && <YardRows rows={rows} />}
     </SidebarGroup>
   )
 }
 
 // A group's rows, each a Threads row's shape: the stock 32px row, its icon, then a channel's bare name (the # icon is its one hash) or the other member's login, cut at its end, its unread count as the badge.
-export function YardRows({ rows, shell }: { rows: YardChannel[]; shell: YardShell }) {
+export function YardRows({ rows }: { rows: YardChannel[] }) {
   const pathname = usePathname()
   const { isMobile, setOpenMobile } = useSidebar()
   return (
     <SidebarMenu className="space-y-0.5">
       {rows.map((row) => {
         const title = channelTitle(row)
-        const href = channelHref(row, shell)
+        const href = channelHref(row)
         const badge = yardBadge(row)
         // the tooltip says a mention in words, so the badge's colour is never its only mark
         const tip = badge

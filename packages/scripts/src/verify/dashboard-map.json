@@ -4,7 +4,6 @@
     {
       "api": [
         "WS /api/v1/ws",
-        "GET /api/v1/board",
         "GET /api/v1/agents",
         "GET /api/v1/ops",
         "GET /api/v1/system",
@@ -283,9 +282,6 @@
         "DELETE /api/v1/accounts/claude/setup/:id",
         "POST /api/v1/accounts/claude/setup/:id/code",
         "POST /api/v1/accounts/claude/open-private",
-        "GET /api/v1/remote",
-        "POST /api/v1/remote/approve",
-        "POST /api/v1/remote/revoke",
         "GET /api/v1/locked-copy",
         "POST /api/v1/locked-copy/lock",
         "POST /api/v1/locked-copy/prove",
@@ -307,7 +303,6 @@
         "Jobs: every ops job, what it does, when it runs and whether your settings set it, with a switch that turns it on or off and a job's config to edit; on the ops-restore row, Restore now, which puts back a main checkout whose guards are gone, with the job on or off, and says under the button what it restored, that every guard is in place so nothing was, or the step it stopped at.",
         "Locked copy, on this computer's build alone: the second copy of the secret store that travels with your settings, locked with a recovery key: the names that go in and the ones that stay out, how the last copy stands (in your repo, or saved here and not sent yet, or older than the store, or kept by another computer) and when the key was checked, why no copy can be made while none can, and what a lost or a seen key means; Make my recovery key shows the key once, in groups of four, with Copy (one line then says it is on the clipboard until something else is copied) and I wrote it down, which hides it and asks for it from the paper in a masked field with Show and Check; Check says how many secrets match and that the copy is saved, or why not; with a copy, Check my paper asks for the key again and Make a new recovery key replaces it.",
         "Privacy: Names you go by (owner.names: your first name and handles, lowercase, separated by commas) and Private archive repository (factory.archiveRepo, as owner/name), each read from its setting into its field, with Save, which writes each field that holds a value and each one you cleared at your login's scope, so it also rebuilds a settings file a guard could not read, and says Privacy saved, or Nothing to save when both stay empty, with each one-word name and the tracked files the trace count finds it in under Names you go by; a value its setting's schema refuses shows under its field; before the settings are set up, the same Set up settings step as Accounts, and a read that fails says Privacy could not be read.",
-        "Remote: on this Mac, the pair request a browser sent from the hosted Yard, with its login, its key's fingerprint and when it asked, and Approve, which pairs that key in place of any paired before; the paired browser key, with its fingerprint, login and when it was paired, and Revoke, which asks first; with neither, No browser key paired; under them, the last 20 writes from Yard the paired key signed, each with when, its status, the key's fingerprint and its route. On the hosted Yard, this browser's own key with its fingerprint, and Pair, which sends its public half to the Mac and says which fingerprint to approve there.",
         "Templates: the templates the sidebar's plus starts a session from (sessions.templates), each with its label, whether it is a default, an edited default, one you added or a new default (one Playground added after the list was saved), its kind, backend or model, effort, account and brief, and Edit on each but a new default, Reset on an edited default, Remove on an added one and Add on a new default, each Reset and Remove confirmed first and Add written at once; Add template and Edit open one form of its label (an added one's alone; a default keeps its name), kind, backend, and on Claude its model, effort and account (Default, or a Claude account Accounts lists), and its brief; a save writes the whole list through the settings write path, a list of the defaults alone resets the setting, a save that changes nothing writes nothing, and a refusal (a brief that is no file name, an account usage.accounts does not name) shows beside its field; the picker's Edit templates opens it at #templates; before the settings are set up, every action is off.",
         "Things to fix: each check first run finds missing on this Mac, or optional with a fix the app runs (portless's Set up the web address or Trust the certificate, or on Linux the Certificate row's Trust it in Firefox), read live whatever the done mark says (GET /api/v1/onboard/checks?live=1, the onboard router's, outside the owner rung), with why and the button that fixes it, and Re-check; shown only while it lists one, so a Mac with nothing to fix shows nothing here."
       ],
@@ -316,7 +311,6 @@
     {
       "api": [
         "WS /api/v1/ws",
-        "GET /api/v1/board",
         "GET /api/v1/agents",
         "GET /api/v1/ops",
         "GET /api/v1/system",
@@ -358,24 +352,6 @@
         "Opening it marks the thread read, while what was unread stays under Unread until the view is left."
       ],
       "title": "Thread"
-    },
-    {
-      "api": [
-        "GET /api/v1/yard/channels",
-        "GET /api/v1/yard/channels/:id/messages",
-        "POST /api/v1/yard/channels/:id/messages",
-        "POST /api/v1/yard/channels/:id/read",
-        "GET /api/v1/yard/me"
-      ],
-      "reach": ["Sidebar Channels or Direct messages: a row opens /dashboard/yard/<id>"],
-      "route": "/dashboard/yard/[id]",
-      "shows": [
-        "A composer under the messages, Playground's box at its sizes with the message's kind in place of the session's mode.",
-        "Each message as untrusted data through the transcript renderer, links shown and opened only on a click, images from elsewhere unloaded, behind its from line: the sender's GitHub login, the device it came from and its kind tag (none for a plain text message); a leading [thread:<id>] reads as written. Your own posts, by GET /api/v1/yard/me, sit on the right in the chat's bubble with the from line for screen readers alone, and every other member's on the left, laid out as the chat is.",
-        "One Yard channel or direct message, headed by #name or the other member's login and its topic; opening it marks it read.",
-        "Your own tier-two post waiting for your approval says so, to approve on Yard's web; a denied one stays, seen by you alone."
-      ],
-      "title": "Yard channel"
     }
   ],
   "sidebar": [
@@ -385,15 +361,7 @@
     },
     {
       "label": "Threads",
-      "shows": "The nav's first group, under the header's dispatcher rows and above Yard's groups and the session groups, its word the toggle that opens and closes it beside its pager, kept across reloads as every group's: your threads from GET /api/v1/threads, five to a page, pinned first, then the newest update; absent with no threads, and on the collapsed rail each row its thread icon alone. Past five, the pager beside the label holds an arrow each side of the page number and a short last page keeps five rows' height. Each row a thread's icon (RiChatThreadLine), then its title, cut at its end, its full title as its tooltip, and its unread count as a badge, none once all are read; a click opens the thread's own view at /dashboard/threads/<id>, which marks it read. A row's menu takes the badge's place on hover and focus: Mark as read or unread, Rename, Pin or Unpin, and Archive, each through PATCH /api/v1/threads/:id. Owner rung only."
-    },
-    {
-      "label": "Channels",
-      "shows": "After Threads, above Orchestrators until its label moves it as every group's below Threads moves (dragged, or Move up and Move down in its menu, kept in this browser per account), the nav waiting up to 1 second for its first read so its arrival moves no row: the Yard channels you belong to, from GET /api/v1/yard/channels, in the API's order, its label the toggle that opens and closes it, open to start and kept across reloads as every group's; absent with none, and both Yard groups absent on a stack with no Yard. Each row a # icon (RiHashtag), then the bare name, the icon its one hash, cut at its end, #name as its tooltip, and its unread count as a badge, 99+ past 99, in the mention colour while any names you, none once read; a click opens /dashboard/yard/<id>, which marks it read. Owner rung only."
-    },
-    {
-      "label": "Direct messages",
-      "shows": "After Channels, above Orchestrators until moved as Channels is: your Yard direct messages, each row a person icon (RiUserLine) and the other member's GitHub login, with the same toggle, badge and click as Channels. Owner rung only."
+      "shows": "The nav's first group, under the header's dispatcher rows and above the session groups, its word the toggle that opens and closes it beside its pager, kept across reloads as every group's: your threads from GET /api/v1/threads, five to a page, pinned first, then the newest update; absent with no threads, and on the collapsed rail each row its thread icon alone. Past five, the pager beside the label holds an arrow each side of the page number and a short last page keeps five rows' height. Each row a thread's icon (RiChatThreadLine), then its title, cut at its end, its full title as its tooltip, and its unread count as a badge, none once all are read; a click opens the thread's own view at /dashboard/threads/<id>, which marks it read. A row's menu takes the badge's place on hover and focus: Mark as read or unread, Rename, Pin or Unpin, and Archive, each through PATCH /api/v1/threads/:id. Owner rung only."
     },
     {
       "label": "Orchestrators",
@@ -428,10 +396,6 @@
     {
       "route": "GET /api/v1/apps/whatsapp/files/:name",
       "use": "An image or a PDF the WhatsApp chat names, from ops-wa's media and outbox folders alone, for the WhatsApp app's file bubbles to draw once they show one; the agent sign-in reads it on a fixture stack alone."
-    },
-    {
-      "route": "GET /api/v1/dashboard/dispatcher/log",
-      "use": "A page of the live dispatcher's own log after a seq, which this Mac answers through the relay for a bot on yard.logReaders alone (BOT_GETS), redacted before it leaves, so a bot the owner lets read the log reads it from Yard."
     },
     {
       "route": "GET /api/v1/ext/items",

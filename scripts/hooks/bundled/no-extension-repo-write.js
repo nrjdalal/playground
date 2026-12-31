@@ -6460,8 +6460,7 @@ var GUARD_SETTING_KEYS = [
   "wa.device",
   "wa.guestPolicy",
   "wa.owner",
-  "wa.replyPolicy",
-  "yard.logReaders"
+  "wa.replyPolicy"
 ];
 var GUARD_HOOKS = [
   "after-compact",
@@ -6505,7 +6504,7 @@ var GUARD_HOOKS = [
   "session-state",
   "writing-first"
 ];
-var READ_GRANTS = ["BOT_GETS", "RELAY_GETS", "yard bot add"];
+var READ_GRANTS = ["BOT_GETS", "RELAY_GETS"];
 var GUARD_WORDS = [
   ...GUARD_HOOKS.flatMap((name) => name.includes("-") ? [name] : [`${name}.ts`, `\`${name}\``]),
   ...GUARD_SETTING_KEYS,
@@ -7288,14 +7287,6 @@ var whatsappSettings = defineSettings({
     default: DEFAULT_POLICY,
     description: "What the dispatcher may answer the owner's WhatsApp with: the policy line ops-wa adds to each message it hands on and to each update it asks for. A guard key, set by the owner alone.",
     schema: policy
-  }
-});
-// packages/settings/src/yard.ts
-var yardSettings = defineSettings({
-  "yard.logReaders": {
-    default: {},
-    description: "The bots whose read of the dispatcher's log this Mac answers through the relay, each Yard login to the DM it was made with; a bot Yard lets read the log reads nothing until its login and its DM are here.",
-    schema: record(string2().regex(/^[a-z\d][a-z\d-]{0,29}\[bot\]$/, "a bot's login, <name>[bot]"), string2().min(1).max(64))
   }
 });
 // packages/scripts/src/playground/orgs.ts

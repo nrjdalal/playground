@@ -343,11 +343,6 @@ describe("a 5 on an item the owner accepts", () => {
     ["rule that names the rules hook in backticks", "rule", doc("The `rules` hook shows it.")],
     ["rule on a bot's reads", "rule", doc("Add the log route to BOT_GETS for a new bot.")],
     ["rule on the relay's reads", "rule", doc("Add the page's route to RELAY_GETS.")],
-    [
-      "rule on a log bot",
-      "rule",
-      doc("Let it read the log: `playground yard\n  bot add x --log`."),
-    ],
     ["skill that names a guard", "skill", skill("Writing-First runs before a brief.")],
     [
       "skill whose second file names a guard",

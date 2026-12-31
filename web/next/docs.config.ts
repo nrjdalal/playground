@@ -39,8 +39,7 @@ const docsConfig = {
       {
         "/docs/remote": {
           title: "Use the Dashboard from another machine",
-          description:
-            "Reach the full Dashboard from a second machine through an ssh tunnel, and from anywhere through Yard.",
+          description: "Reach the full Dashboard from a second machine through an ssh tunnel.",
         },
       },
     ],
@@ -108,14 +107,6 @@ const docsConfig = {
           title: "Versions",
           description:
             "How Playground keeps the old version of a change, reads the latest, and takes the code back to a release.",
-        },
-      },
-    ],
-    Yard: [
-      {
-        "/docs/yard-bot": {
-          title: "Connect a bot",
-          description: "How a bot reads and sends messages in its own DM with you on Yard.",
         },
       },
     ],

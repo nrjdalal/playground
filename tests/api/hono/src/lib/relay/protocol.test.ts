@@ -1,17 +1,13 @@
 import { describe, expect, test } from "bun:test"
 
-import { REPLY_RE } from "../../../../../../api/hono/src/lib/dashboard/inbox"
 import * as protocol from "../../../../../../api/hono/src/lib/relay/protocol"
 import {
   BOT_GETS,
-  cardsOf,
-  REPLY_REFS,
   pathOn,
   RELAY_GETS,
   RELAY_WRITES,
   relayAllowed,
 } from "../../../../../../api/hono/src/lib/relay/protocol"
-import { answerKind, RELAY_ANSWER_KINDS } from "../../../../../../packages/message/src/index"
 import { namesGuard } from "../../../../../../packages/settings/src/guard-keys"
 
 describe("the relay's allowlist", () => {
@@ -115,82 +111,6 @@ describe("the relay's write list", () => {
       RELAY_WRITES.filter((route) => (RELAY_GETS as readonly string[]).includes(route)),
     ).toEqual([])
     for (const route of RELAY_WRITES) expect(relayAllowed("POST", route)).toBe(false)
-  })
-})
-
-describe("the Inbox cards a relayed answer may reach", () => {
-  test("are exactly the kinds whose poster carries out the answer, A to Z", () => {
-    expect([...RELAY_ANSWER_KINDS]).toEqual([
-      "ask",
-      "budget",
-      "draft",
-      "schema",
-      "ship",
-      "slack",
-      "ticket",
-      "update",
-    ])
-  })
-
-  test("leave every Approve the Mac carries out itself, a delete, a secret ask and a reveal card on the Mac", () => {
-    for (const kind of ["accept", "apps", "delete", "grant", "reveal", "secret"])
-      expect((RELAY_ANSWER_KINDS as readonly string[]).includes(kind)).toBe(false)
-  })
-
-  test("read a card's kind as its decision's preview type, else as a draft or an update", () => {
-    expect(answerKind({ kind: "decision", preview: { type: "secret" } })).toBe("secret")
-    expect(answerKind({ kind: "draft" })).toBe("draft")
-    expect(answerKind({ kind: "update" })).toBe("update")
-  })
-})
-
-describe("cardsOf, the Inbox cards a relayed write reaches", () => {
-  test("reads the card from an answer's or a schedule's path, its query aside, and every id a dismiss lists", () => {
-    const id = "0b9c6f1e-1111-4111-8111-000000000001"
-    expect(cardsOf({ body: "{}", path: `/api/v1/inbox/${id}/answer?x=1` })).toEqual({ cards: [id] })
-    expect(cardsOf({ body: "{}", path: `/api/v1/inbox/${id}/schedule` })).toEqual({ cards: [id] })
-    expect(
-      cardsOf({
-        body: JSON.stringify({ ids: [id, "c2"], tell: true }),
-        path: "/api/v1/inbox/dismiss",
-      }),
-    ).toEqual({ cards: [id, "c2"] })
-  })
-
-  test("names no card for a message naming none or a path that only looks like a card's", () => {
-    for (const path of [
-      "/api/v1/messages",
-      "/api/v1/inbox/../answer",
-      "/api/v1/inbox/a%2Fb/answer",
-      "/api/v1/inbox/abc/answer/more",
-      "/api/v1/inbox/abc/schedule/more",
-    ])
-      expect([path, cardsOf({ body: "{}", path })]).toEqual([path, { cards: [] }])
-  })
-
-  test("reads every card a message's text names by its #iN, as the API's REPLY_RE reads one", () => {
-    const message = (text: string) => JSON.stringify({ text, to: "dispatcher" })
-    expect(
-      cardsOf({ body: message("re #i4: done, and RE #i0007 too"), path: "/api/v1/messages" }),
-    ).toEqual({ cards: ["#i4", "#i7"] })
-    expect(
-      cardsOf({ body: message("a #i4 alone, or pre #i5, names none"), path: "/api/v1/messages" }),
-    ).toEqual({ cards: [] })
-    expect(cardsOf({ body: "not json", path: "/api/v1/messages" })).toEqual({ cards: [] })
-    expect(REPLY_REFS.source).toBe(REPLY_RE.source)
-  })
-
-  test("reads a dismiss whose body lists no ids as a refusal, which the Mac refuses", () => {
-    for (const body of [
-      "not json",
-      "{}",
-      JSON.stringify({ ids: [] }),
-      JSON.stringify({ ids: [""] }),
-    ])
-      expect([body, cardsOf({ body, path: "/api/v1/inbox/dismiss" })]).toEqual([
-        body,
-        { refuse: true },
-      ])
   })
 })
 

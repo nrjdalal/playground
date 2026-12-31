@@ -23,7 +23,6 @@ The square with this machine's initials, at the right end of the toolbar beside 
 
 `/dashboard/settings` holds one section for each thing you can set up.
 Open it from the user menu, or from the Settings square after Apps in the bar beside every page.
-On the hosted Yard it shows Remote alone, under the line "Read-only on Yard: send from your computer", since pairing is the one change Settings takes from there.
 
 ### Things to fix
 
@@ -108,17 +107,6 @@ Its switch saves at the job's scope: for a job Playground ships, its `enabled` f
 A job with a config shows it in a box you edit, with the job's last refusal of it in red, and **Save** writes it at once; [Change a job's config](/docs/jobs#change-a-jobs-config) has the rest.
 When you approve an Inbox guard card that turns a job on or off or gives it a new config, the list reads again with no reload.
 Before your settings are set up the section shows the same **Set up settings** step as Accounts; [Ops jobs](/docs/jobs) has the rest.
-
-### Remote
-
-Remote pairs one browser with this machine, so sending from the hosted Yard can count only what that browser signs.
-
-1. On the hosted Yard, open Settings and press **Pair** under Remote. The browser makes two keys that never leave it, one that signs what you send and one your machine will lock its answers to, sends their public halves to this machine and shows the signing key's fingerprint. A browser paired before it had the second key makes both afresh on its next Pair, so its fingerprint changes.
-2. On this machine, open Settings: the pair request shows under Remote with the same fingerprint. Press **Approve** only if the two match.
-
-One key is paired at a time: pairing another browser replaces it, and **Revoke** removes it, so a lost device can sign nothing more.
-Once paired, that browser can send a message and answer the Inbox from Yard ([From the hosted Yard](/docs/dashboard#from-the-hosted-yard)).
-Under the key, this machine lists the last 20 writes from Yard that your paired key signed: when, how it answered, the key's fingerprint and which kind of write, a card your machine kept for itself included.
 
 ## From the terminal
 
