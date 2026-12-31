@@ -23,7 +23,7 @@ import {
   retiredJobKey,
   runsOn,
 } from "./jobs"
-import { CORE, extensionsDir, loginOf, scopeDir } from "./rendered"
+import { CORE, extensionsDir, loginOf, readPolicySync, scopeDir } from "./rendered"
 import { secretIn } from "./secrets"
 import {
   checkAgainst,
@@ -32,6 +32,7 @@ import {
   extScopeSchema,
   resolveKey,
   SCHEMA_VERSION,
+  type Settings,
   settingFields,
   settingsFor,
   storedValue,
@@ -72,6 +73,10 @@ export const deriveRoot = (data: string, login: string): void => {
   if (unread) throw unread
   writeRoot(extensionsDir(data), new Map([["policy.json", policyJson(settingRows(data), login)]]))
 }
+
+// The settings the login's sessions run with: policy.json's, whose last good text stands while a settings file does not read, else the scopes' own. For a read that shows or uses a setting; a write reads the scopes.
+export const runningSettings = (data: string, login: string): Settings =>
+  readPolicySync(data).settings ?? settingsFor(settingRows(data), login)
 
 const byScopeKey = (a: Row, b: Row) => (`${a.scope} ${a.key}` < `${b.scope} ${b.key}` ? -1 : 1)
 

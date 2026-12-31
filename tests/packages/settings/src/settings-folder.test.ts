@@ -572,6 +572,21 @@ describe("a settings.json that is there and does not read", () => {
     expect(names()).toBe("docs/a.md\nsettings.json")
   })
 
+  test("another file's write leaves a list that does not read out of its commit too", () => {
+    const data = filled()
+    const list = `lists/${GUARD_LISTS[0]}.json`
+    const write = (files: [string, string][]) =>
+      writeFiles(data, "acme", new Map(files), { author: "owner", reason: "a write" })
+    write([[list, '["good"]']])
+    writeFileSync(at(data, `acme/${list}`), "[")
+    write([["docs/a.md", "one"]])
+    expect(git(data, "acme", ["show", `HEAD:${list}`]).out).toBe('["good"]')
+    expect(git(data, "acme", ["show", "HEAD:docs/a.md"]).out).toBe("one")
+    writeFileSync(at(data, `acme/${list}`), '["mended"]')
+    write([["docs/a.md", "two"]])
+    expect(git(data, "acme", ["show", `HEAD:${list}`]).out).toBe('["mended"]')
+  })
+
   test("unreadFiles names each settings file and list that does not read", () => {
     const data = filled()
     expect(unreadFiles(data)).toEqual([])

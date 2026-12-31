@@ -64,6 +64,10 @@ const goneFrom = (dir: string, files: string[]): string[] => {
     : []
 }
 
+// Those of a scope's lists that are there and do not read.
+const damagedLists = (dir: string): string[] =>
+  listFiles().filter((file) => existsSync(join(dir, file)) && jsonAt(join(dir, file)) === undefined)
+
 // A scope's settings: none when it has no file, and Unread when the file is there and does not open, does not parse or holds no object, so a damaged file never counts as an empty one.
 export const settingsIn = (data: string, scope: string): Record<string, unknown> => {
   const path = join(scopeDir(data, scope), SETTINGS_FILE)
@@ -107,15 +111,12 @@ export const unreadFiles = (data: string): string[] =>
     const dir = scopeDir(data, scope)
     const unread = unreadIn(data, scope)
     const gone = goneFrom(dir, listFiles())
-    const damaged = listFiles().filter(
-      (file) => existsSync(join(dir, file)) && jsonAt(join(dir, file)) === undefined,
-    )
     const line = (file: string, why: string) =>
       new Unread(`${scope}'s ${file} ${why}, so the last good list stays in use`, join(dir, file))
         .message
     return [
       ...(unread ? [unread.message] : []),
-      ...damaged.map((file) => line(file, "does not read")),
+      ...damagedLists(dir).map((file) => line(file, "does not read")),
       ...gone.map((file) => line(file, "is gone")),
     ]
   })
@@ -435,8 +436,8 @@ export const commitExt = (
       }
       const gone = goneFrom(dir, [SETTINGS_FILE, ...listFiles()])
       change(dir, extensionsDir(data))
-      // a file gone before this change, or settings that do not read, stay out, so the last commit keeps the good one; a file this change takes out goes
-      const out = goneFrom(dir, gone)
+      // a file gone before this change, or one that does not read, stays out, so the last commit keeps the good one; a file this change takes out goes
+      const out = [...goneFrom(dir, gone), ...damagedLists(dir)]
       if (damagedIn(data, scope)) out.push(SETTINGS_FILE)
       mustGit(dir, ["add", "-A", "--", ".", ...out.map((file) => `:(exclude)${file}`)])
       const changed = extGit(dir, ["diff", "--cached", "--quiet"]).code !== 0
