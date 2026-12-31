@@ -387,22 +387,25 @@ describe("a draft follows its session to a new name (#4690)", () => {
   })
 
   test("an idle tab takes what another one made of the draft as it is, on the new name's board, and never writes over it", () => {
-    useStorage()
-    followNames([live("m-old", "m1")])
-    saveDraft("m-old", typed("m1", "hello"))
-    const idle = draftSaver("m-old", readDrafts()["m-old"])
-    // the other tab changed the words in the middle, took the file out and attached another
-    const now = typed("m1", "please say hello to them", [ref(PNG, "image")])
-    saveDraft("m-old", now)
-    followNames([live("m-new", "m1")])
-    idle(typed("m1", "hello"))
-    expect(idle.take("m-new")).toEqual(now)
-    // a draw with nothing new in this box writes nothing, and from then on the last tab to type wins, as ever
-    saveDraft("m-new", typed("m1", "please say hello to them, again"))
-    idle(now)
-    expect(readDrafts()["m-new"]?.text).toBe("please say hello to them, again")
-    idle(typed("m1", "hello world!"))
-    expect(readDrafts()["m-new"]?.text).toBe("hello world!")
+    // the other tab changed the words in the middle and took the file out, and once attached another
+    for (const files of [[], [ref(PNG, "image")]]) {
+      useStorage()
+      followNames([live("m-old", "m1")])
+      saveDraft("m-old", typed("m1", "hello"))
+      const idle = draftSaver("m-old", readDrafts()["m-old"])
+      const now = typed("m1", "please say hello to them", files)
+      saveDraft("m-old", now)
+      followNames([live("m-new", "m1")])
+      idle(typed("m1", "hello"))
+      expect(idle.take("m-new")).toEqual(now)
+      // a draw with nothing new in this box writes nothing, and from then on the last tab to type wins, as ever
+      saveDraft("m-new", typed("m1", "please say hello to them, again"))
+      idle(now)
+      expect(readDrafts()["m-new"]?.text).toBe("please say hello to them, again")
+      idle(typed("m1", "hello world!"))
+      expect(readDrafts()["m-new"]?.text).toBe("hello world!")
+      saveDraft("m-new", { attachments: [], text: "" })
+    }
   })
 
   test("an idle tab whose draft was sent in another one takes what the new name held, words and files", () => {
@@ -431,6 +434,40 @@ describe("a draft follows its session to a new name (#4690)", () => {
     }
     followNames([live(TO, "q2"), live("q-new", "q1")], TO)
     expect(readDrafts()).toEqual({ "q-new": typed("q1", "to a worker"), [TO]: box })
+  })
+
+  test("a tab back online moves no draft of an ended agent to the name it knew, which another agent has now", async () => {
+    const store = useStorage()
+    const other: typeof import("../../../../../web/next/src/lib/drafts") = await import(
+      `../../../../../web/next/src/lib/drafts?tab=${"4"}`
+    )
+    followNames([live("r-old", "r1")])
+    saveDraft("r-old", typed("r1", "for one"))
+    other.followNames([live("r-old", "r1")])
+    followNames([live("r-new", "r1"), live("r-old", "r2")])
+    saveDraft("r-old", typed("r2", "for two"))
+    const both = { "r-new": typed("r1", "for one"), "r-old": typed("r2", "for two") }
+    expect(readDrafts()).toEqual(both)
+    // stands for the storage event
+    other.saveDraft("another", { attachments: [], text: "x" })
+    other.saveDraft("another", { attachments: [], text: "" })
+    other.followNames([live("r-old", "r2")])
+    expect(parseDrafts(store.get(DRAFTS_KEY) ?? null)).toEqual(both)
+  })
+
+  test("a box that opens empty writes nothing, so a tab with an old copy of the store deletes no draft", async () => {
+    const store = useStorage()
+    const other: typeof import("../../../../../web/next/src/lib/drafts") = await import(
+      `../../../../../web/next/src/lib/drafts?tab=${"5"}`
+    )
+    other.readDrafts()
+    const drafts = {
+      "s-1": typed("s1", "typed in the other tab"),
+      "s-2": typed("s2", "to another"),
+    }
+    for (const [to, draft] of Object.entries(drafts)) saveDraft(to, draft)
+    other.draftSaver("s-1", undefined)(typed("s1", "", []))
+    expect(parseDrafts(store.get(DRAFTS_KEY) ?? null)).toEqual(drafts)
   })
 
   test("words another tab changed in the middle are not cut in: the last tab to type wins", () => {

@@ -159,7 +159,7 @@ describe("the composer's sources", () => {
     expect(composer).toContain("const keep = threadId ? `${worker.name}#${threadId}` : worker.name")
   })
 
-  // the hooks need a browser, where the drive of #4690 checks the caret, so what holds the words is read from the source
+  // the hooks need a browser, so what holds the words is read from the source, and no test holds the caret
   test("a new name's own words join the box's with the caret kept, and a send past the file cap says so (#4690)", async () => {
     const composer = await read("dashboard/composer.tsx")
     // the primary dispatcher's box is drawn by its name, so its draft holds no id, as a thread's

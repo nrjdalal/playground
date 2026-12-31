@@ -160,7 +160,7 @@ describe("a chat's heading", () => {
     expect(view).not.toContain("agentLabel(selected.name)")
   })
 
-  // #4686: every live session's view gets the composer, keyed by its id, so a new name keeps the box (#4690), and a dispatcher's by its name, so one started again does
+  // #4686: every live session's view gets the composer, keyed by its name, as its draft is
   test("a view draws the composer, or why it has none (noBoxWhy) with the words typed there", async () => {
     const view = await Bun.file(
       new URL(
@@ -168,6 +168,7 @@ describe("a chat's heading", () => {
         import.meta.url,
       ),
     ).text()
+    // #4690: the key is the session's id, so a new name keeps the box, and the primary dispatcher's its name, so one started again keeps it
     expect(view).toMatch(
       /\{noBox === null \? \(\s*\/\/[^\n]*\s*<Composer\s+key=\{isPrimary\(selected, dispatcher\) \? selected\.name : selected\.sessionId\}\s+worker=\{selected\}\s+\/>\s*\) : \(\s*<NoBox name=\{selected\.name\} why=\{noBox\} \/>/,
     )
