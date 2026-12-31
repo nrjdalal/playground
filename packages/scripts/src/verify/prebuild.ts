@@ -12,6 +12,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path"
 
 import { dataDir } from "@packages/env/data-dir"
 
+import { isMainCheckout } from "../../../../api/hono/src/lib/dev/main-checkout"
 import { stackIn } from "../../../../api/hono/src/lib/dev/stop"
 import { registryName } from "../../../../scripts/hooks/role"
 import { withoutShebang } from "../shebang"
@@ -290,16 +291,6 @@ export const builtFile = (specifier: string, root: string, conditions: string[])
   const file = pkg && typeof entry === "string" ? join(pkg.path, entry) : ""
   if (file && existsSync(file)) return file
   throw new Error(`${specifier} is unbuilt`)
-}
-
-// The factory's main checkout, which spawn.sh exports as PLAYGROUND_REPO, stays clean: every installed skill follows it.
-export const isMainCheckout = (root: string, repo: string | undefined): boolean => {
-  if (!repo) return false
-  try {
-    return realpathSync(root) === realpathSync(repo)
-  } catch {
-    return false
-  }
 }
 
 // A worktree installed before a canary pull that added a workspace package, or a dependency of one, lacks its links, and its build then stops on "tsdown: command not found" or its run on "Cannot find module"; pr:merge refuses it naming the install that fixes it, while verify and `bun run dev`, the live dashboard's serve among them, build on as before.

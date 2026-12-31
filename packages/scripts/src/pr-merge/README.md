@@ -185,7 +185,7 @@ On an install `factory.shipper` does not name, a labelled PR queues nothing and 
 The label and title ride the PR view the gates already read, and a failed send is printed and never undoes the merge.
 `--explain` takes no lock.
 Like `bun run verify`, pr:merge and pr:train first build the workspace packages they import when a `dist` is missing, is older than a file under its package's `src` while no stack runs in this worktree, or lacks a name their sources import from it, those reached through a relative import outside their folder included (`packages/scripts/src/verify/prebuild.ts pr-merge`), so either runs from a fresh worktree;
-in the factory's main checkout (`$PLAYGROUND_REPO`), which builds only `packages/*` after a pull, the prebuild stops instead, verify's, `bun run dev`'s, `bun run ask`'s, `bun run thread`'s, `test:file`'s and `check-types:tests`' too, and says to run from your own worktree.
+in the factory's main checkout (`$PLAYGROUND_REPO`), which builds only `packages/*` after a pull, the prebuild stops instead, verify's, `bun run serve`'s, `bun run ask`'s, `bun run thread`'s, `test:file`'s and `check-types:tests`' too, and says to run from your own worktree; `bun run dev` refuses there before its prebuild, built or not.
 On every run, built or not, pr:merge and pr:train also stop on a worktree whose install predates its `bun.lock`, a workspace package's dependency linked neither in its own `node_modules` nor the root's (`staleInstall`, through `prebuildStep`), naming the `bun install --ignore-scripts` that fixes it, since a build would otherwise stop on `tsdown: command not found` and a run on `Cannot find module` (2 Nov, after a canary merge made `packages/settings` depend on `@packages/safe-delete`).
 
 ## When canary moves

@@ -11,7 +11,7 @@
   Stop removes the copy and puts the `.env` back only while the record is still its own, and marks the `.env` put back, so it never goes back twice and a later Start's copy under the same name stays.
   While that record is there, its `/api/health` names its branch (`vibe`, `ownVibe()`), and its pages wear a Vibeground badge with it beside the brand and in the tab's title where Test data's sits, a fixture stack keeping Test data's (`vibeBadge()` in `web/next/src/lib/test-data.ts`), so its real rows never read as the live dashboard's;
   a branch older than the badge shows it only in the Preview tab.
-  `bun run dev` refuses while this checkout's stack runs (`api/hono/src/bin/dev-running.ts start`, which also writes a fresh checkout's `.env`),
+  `bun run dev` refuses while this checkout's stack runs, and in the factory's main checkout (`$PLAYGROUND_REPO`), before it writes a fresh checkout's `.env` (`api/hono/src/bin/dev-running.ts start dev`; `bun run serve` skips the second refusal),
   then builds the workspace packages the API imports when one resolves to nothing, its `dist` lacks a name the API imports from it, or a file under its package's `src` is newer than its `dist` (`packages/scripts/src/verify/prebuild.ts api`), then runs the launcher `api/hono/src/bin/dev.ts` (see the `dev` skill),
   which lives in `api/hono/src/bin` beside the API's other CLIs (`dashboard-ask`, `dashboard-ingest`) rather than in `packages/scripts`, so it can import the API's own modules.
   A stack that reads the live machine shows the sessions Playground started (its herdr servers' and the one it hosts) and reads herdr alone, since other terminals run sessions Playground never started (the owner's own, another factory's);
