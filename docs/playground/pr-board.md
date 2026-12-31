@@ -22,8 +22,9 @@ A stacked PR, one built on another open PR's branch, sits right under that PR, u
 The states are 🟢 ready, 🔔 waits on you, 📝 draft, 🟠 in work, 💤 later and 🚫 do not merge.
 A manual PR that passes every gate, a draft included, reads 🔔, since its merge waits on your word, and no card has to name it.
 A PR that one of your open decision or draft cards names also reads 🔔 in place of 🟢 or 🟠, with that card's number as its last event.
-Each repo lists its live rows first, then the later ones, then the do-not-merge ones, under one header.
-Each repo's header reads (manual), when its merges wait on your word, or (agentic), when they merge at their gates; `prBoard.manual` lists the manual repos, and single PRs, whose rows carry (manual).
+Each repo lists its live rows first, then the do-not-merge ones, under one header.
+Later rows stand apart at the bottom, under every other group: a header for each repo that has some, which reads (later) with their count, then the rows.
+Each repo's own header reads (manual), when its merges wait on your word, or (agentic), when they merge at their gates; `prBoard.manual` lists the manual repos, and single PRs, whose rows carry (manual).
 A row passes its gates only when GitHub reads its merge state as clean, or as unstable with CodeRabbit the only check not green, so one GitHub is still working out waits.
 The PRs in the merge order you set sit together in that order, each after the first under it with a tree line, as a stacked PR is, and the chain closes up as each one merges or closes.
 Each repo draws its own chain, and a PR in the merge order sits in the chain, not under the PR it is stacked on.
