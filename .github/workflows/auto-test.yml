@@ -6,10 +6,12 @@ on:
   # which surfaces on the PR as a cancelled check
   pull_request:
     types: [opened, synchronize, reopened]
-    branches: ["canary", "main"]
+    branches: ["canary"]
+  # the ship's full run, which ship:freeze starts on canary; it takes no input, so a run of it is always a whole one
+  workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:

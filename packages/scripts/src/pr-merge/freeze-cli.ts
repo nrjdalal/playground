@@ -3,6 +3,7 @@ import { parseArgs } from "node:util"
 import { factoryRepoOf } from "../playground/setting"
 import { FREEZE_LAPSE_MS, freezeStatus, heldPath } from "./held"
 import { runGh } from "./merge"
+import { startShipChecks } from "./ship-checks"
 import { freeze, shipperOf, thisMachine, unfreeze } from "./ship-marker"
 
 const USAGE = `Usage: bun run ship:freeze <version>
@@ -11,12 +12,15 @@ const USAGE = `Usage: bun run ship:freeze <version>
 
 Holds every PR at pr:merge and merge-on-ready while a ship is under way, on every install: the
 ship marker on GitHub (the repository variable SHIP_MARKER, naming this machine) and held-prs.json's
-"*" line (${heldPath()}), so canary holds still from the candidate's pin to its tag.
+"*" line (${heldPath()}), so canary holds still from the candidate's pin to its tag. It then starts
+the full check run on canary's tip, which ship:merge needs green.
 
   <version>  a version, vX.Y.Z: sets the marker and writes the "*" line naming it, keeping every
-             other line; run it again to restart its lapse, ${FREEZE_LAPSE_MS / 3_600_000} hours, after which both hold
-             nothing. It refuses on an install factory.shipper does not name, and while another
-             machine's marker stands
+             other line, then starts auto-check-build and auto-test on canary's tip, each unless
+             a full run of it there is going or green, and prints each run's link; run it again
+             to restart its lapse, ${FREEZE_LAPSE_MS / 3_600_000} hours, after which both hold nothing. It
+             refuses on an install factory.shipper does not name, and while another machine's
+             marker stands
   --end      removes the "*" line and this machine's marker, once the tag lands or the ship stops
   status     prints the "*" line, its since (or focus's until) and whether it has lapsed, or that
              none is set, and writes nothing
@@ -64,7 +68,8 @@ try {
     console.log(USAGE)
     process.exit(1)
   } else {
-    const frozen = await freeze(runGh, await factoryRepoOf(), version, {
+    const repo = await factoryRepoOf()
+    const frozen = await freeze(runGh, repo, version, {
       machine: thisMachine(),
       now: Date.now(),
       path: heldPath(),
@@ -81,6 +86,9 @@ try {
         ? `ship:freeze: every PR is held already, by a "*" line Ops wrote by hand, which stays: ${line}`
         : `ship:freeze: every PR is held: ${line}`,
     )
+    const checks = await startShipChecks(runGh, repo)
+    for (const said of checks.lines) console.log(`ship:freeze: ${said}`)
+    if (!checks.ok) process.exit(1)
   }
 } catch (error) {
   console.error(`ship:freeze: ${(error as Error).message}`)

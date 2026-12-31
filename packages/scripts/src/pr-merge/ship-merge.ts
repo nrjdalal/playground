@@ -1,14 +1,15 @@
-// ship:merge <n>: merges the ship PR into main with a merge commit at its head, only on the install factory.shipper names (any, when it is empty) with no other machine's ship marker standing, when its body holds the pin's gate line (or its waiver by the owner's Inbox go) and rehearsal line, a PASS naming a box ship:rehearsal new made, both gate checks are green there, and the ship's freeze names the next version.
+// ship:merge <n>: merges the ship PR into main with a merge commit at its head, only on the install factory.shipper names (any, when it is empty) with no other machine's ship marker standing, when its body holds the pin's gate line (or its waiver by the owner's Inbox go) and rehearsal line, a PASS naming a box ship:rehearsal new made, both gate checks' full runs passed there, and the ship's freeze names the next version.
 
 import { dataDir } from "@packages/env/data-dir"
 import { readSessionNames } from "@packages/settings"
 
 import { factoryRepoOf } from "../playground/setting"
 import { rehearsalBoxRefusal } from "../ship/rehearsal"
-import { ciGate, REQUIRED_CHECKS, type Check } from "./gates"
+import { REQUIRED_CHECKS } from "./gates"
 import { freezeLine, freezeStatus, heldPath } from "./held"
 import { cardRefusals, INBOX_ID, readItem, runPlayground, type InboxItem } from "./inbox-card"
 import { gh, runGh, type Run } from "./merge"
+import { shipChecks, type ShipCheck } from "./ship-checks"
 import { gateLine, REHEARSAL_SKIPPED, rehearsalLine, WAIVER_LABEL, waiverLine } from "./ship-lines"
 import {
   type Marker,
@@ -25,7 +26,8 @@ export { runPlayground, type InboxItem } from "./inbox-card"
 export type ShipFacts = {
   base: string
   body: string
-  checks: Check[]
+  // Each required check's full run at the head (shipChecks).
+  checks: ShipCheck[]
   // The Inbox decision the body's waiver line for the head names, or why it did not read; null when the body holds no such line.
   decision: InboxItem | string | null
   // The dispatcher's session name, sessions.names' own, the one sender a waiver's decision may come from.
@@ -125,9 +127,14 @@ export function shipRefusals(facts: ShipFacts): string[] {
         ? `rehearsal: "${bare}" names no box: write "${rehearsalLine(facts.head, "PASS", "<box>")}", <box> the folder bun run ship:rehearsal new printed (the ship skill's Rehearse an invitee's update)`
         : `rehearsal: the body holds no "${rehearsalLine(facts.head, "PASS", "<box>")}" or "${rehearsalLine(facts.head, REHEARSAL_SKIPPED)}" line, on a line of its own`,
     )
-  const gateChecks = facts.checks.filter((check) => REQUIRED_CHECKS.includes(check.name ?? ""))
-  const ci = ciGate(gateChecks, { required: REQUIRED_CHECKS })
-  if (!ci.ok) refusals.push(`ci: ${ci.detail}`)
+  for (const name of REQUIRED_CHECKS) {
+    const check = facts.checks.find((c) => c.name === name)
+    if (!check || check.state === "missing")
+      refusals.push(
+        `ci: ${name} has no full run at ${facts.head}: go back to the ship skill's step 1, whose bun run ship:freeze ${facts.version} starts it on canary's tip`,
+      )
+    else if (check.state !== "green") refusals.push(`ci: ${check.detail}`)
+  }
   const shipper = notShipper(facts.shipper, facts.machine)
   if (shipper) refusals.push(`shipper: ${shipper}`)
   const marker = markerRefusal(facts.marker, facts.machine)
@@ -163,14 +170,13 @@ export async function shipFactsOf(
       "-R",
       repo,
       "--json",
-      "baseRefName,body,headRefOid,state,statusCheckRollup",
+      "baseRefName,body,headRefOid,state",
     ]),
   ) as {
     baseRefName: string
     body: string | null
     headRefOid: string
     state: string
-    statusCheckRollup: Check[] | null
   }
   const tag = await gh(run, ["api", `repos/${repo}/releases/latest`, "--jq", ".tag_name"])
   const status = await freezeStatus(heldPath(), now)
@@ -180,7 +186,7 @@ export async function shipFactsOf(
   return {
     base: view.baseRefName,
     body: view.body ?? "",
-    checks: view.statusCheckRollup ?? [],
+    checks: await shipChecks(run, repo, view.headRefOid),
     decision: id ? await readItem(ask, id) : null,
     dispatcher: readSessionNames(dataDir()).names.dispatcher,
     freeze: status && !status.lapsed ? status.line : null,
@@ -234,9 +240,10 @@ const USAGE = `Usage: bun run ship:merge <n>
 Merges ship PR <n> into main with a merge commit at its head, the ship skill's step 3, and refuses,
 naming each reason, unless its body holds the new-user gate's PASS line (or its waiver line naming
 an Inbox decision the owner approved to skip it for this version) and the invitee rehearsal's line
-for that head, not needed or a PASS naming a box bun run ship:rehearsal new made, Audit, Lint,
-and Build and test are green there, and ship:freeze holds the next version. It refuses on an
-install factory.shipper does not name, and while another machine's ship marker stands on GitHub.`
+for that head, not needed or a PASS naming a box bun run ship:rehearsal new made, the full runs of
+Audit, Lint, and Build and test that ship:freeze started passed at that head, and ship:freeze holds
+the next version. It refuses on an install factory.shipper does not name, and while another
+machine's ship marker stands on GitHub.`
 
 if (import.meta.main) {
   const [arg = "", ...rest] = process.argv.slice(2)

@@ -50,13 +50,13 @@ test("the shard count grows with the suite", () => {
 test("a plain pull request leaves the clock-ahead pass out; a ship, a change to its set-up and the daily run start it", () => {
   const real = { ahead: false, real: true }
   const both = { ahead: true, real: true }
-  expect(clocksFor("pull_request", "canary", ["README.md", "tests/a.test.ts"])).toEqual(real)
-  expect(clocksFor("pull_request", "main", ["README.md"])).toEqual(both)
+  expect(clocksFor("pull_request", false, ["README.md", "tests/a.test.ts"])).toEqual(real)
+  expect(clocksFor("workflow_dispatch", false, [])).toEqual(both)
   for (const path of CLOCK_SETUP)
-    expect(clocksFor("pull_request", "canary", ["README.md", path])).toEqual(both)
+    expect(clocksFor("pull_request", false, ["README.md", path])).toEqual(both)
   for (const daily of ["schedule", "workflow_dispatch"])
-    expect(clocksFor(daily, "", [])).toEqual({ ahead: true, real: false })
-  expect(clocksFor(undefined, "", [])).toEqual(both)
+    expect(clocksFor(daily, true, [])).toEqual({ ahead: true, real: false })
+  expect(clocksFor(undefined, false, [])).toEqual(both)
 })
 
 test("every file of the clock-ahead pass's set-up stands", async () => {
@@ -67,7 +67,7 @@ test("every file of the clock-ahead pass's set-up stands", async () => {
     ])
 })
 
-test("legs reads the event, its base and what the merge changes over its first parent", () => {
+test("legs reads the event, CLOCK_ONLY and what the merge changes over its first parent", () => {
   const cli = join(import.meta.dir, "../../../../packages/scripts/src/test-shards.ts")
   const repo = mkdtempSync(join(tmpdir(), "test-shards-"))
   const git = (...args: string[]) => {
@@ -98,10 +98,10 @@ test("legs reads the event, its base and what the merge changes over its first p
     git("branch", "-qD", "side")
   }
   const { CLOCK_AHEAD_DAYS: _, ...env } = process.env
-  const clocks = (event: string, base: string) => {
+  const clocks = (event: string, only = "") => {
     const child = Bun.spawnSync(["bun", cli, "legs"], {
       cwd: repo,
-      env: { ...env, GITHUB_BASE_REF: base, GITHUB_EVENT_NAME: event },
+      env: { ...env, CLOCK_ONLY: only, GITHUB_EVENT_NAME: event },
     })
     expect(child.stderr.toString()).toBe("")
     const { include } = JSON.parse(child.stdout.toString()) as { include: { clock: string }[] }
@@ -114,11 +114,12 @@ test("legs reads the event, its base and what the merge changes over its first p
     git("add", "-A")
     git("commit", "-qm", "base")
     merge("tests/b.test.ts")
-    expect(clocks("pull_request", "canary")).toEqual([""])
-    expect(clocks("pull_request", "main")).toEqual(["", "30"])
-    expect(clocks("schedule", "")).toEqual(["30"])
+    expect(clocks("pull_request")).toEqual([""])
+    expect(clocks("workflow_dispatch")).toEqual(["", "30"])
+    expect(clocks("schedule", "true")).toEqual(["30"])
+    expect(clocks("workflow_dispatch", "true")).toEqual(["30"])
     merge("tests/clock-ahead.ts")
-    expect(clocks("pull_request", "canary")).toEqual(["", "30"])
+    expect(clocks("pull_request")).toEqual(["", "30"])
   } finally {
     rmSync(repo, { force: true, recursive: true })
   }

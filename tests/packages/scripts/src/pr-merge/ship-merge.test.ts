@@ -4,13 +4,13 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { approvedWords } from "../../../../../api/hono/src/lib/dashboard/approved-words"
-import type { Check } from "../../../../../packages/scripts/src/pr-merge/gates"
 import {
   FREEZE_LAPSE_MS,
   freezeLine,
   startFreeze,
 } from "../../../../../packages/scripts/src/pr-merge/held"
 import type { Run, RunResult } from "../../../../../packages/scripts/src/pr-merge/merge"
+import type { ShipCheck } from "../../../../../packages/scripts/src/pr-merge/ship-checks"
 import {
   gateLine,
   rehearsalLine,
@@ -29,7 +29,7 @@ import {
 import { newRehearsal } from "../../../../../packages/scripts/src/ship/rehearsal"
 import { storeWith } from "../../../../scripts/hooks/render-set"
 import "./scratch-config"
-import { greenChecks } from "./suite"
+import { shipRunsAnswer } from "./suite"
 
 const HEAD = "a11fb8850c8304a91ab714b2ff46ad89fe7411a7"
 const OTHER = "6d8ab5ace7734a46201c0061cb9e961fbd5f5aa3"
@@ -45,10 +45,17 @@ const TEMP = mkdtempSync(join(scratch, "playground-suite."))
 const TEMPS = [TEMP]
 const BOX = newRehearsal(TEMP)
 
+const passed = (): ShipCheck[] =>
+  ["Audit, Lint, and Build", "test"].map((name) => ({
+    detail: `${name} passed: https://github.com/run/1`,
+    name,
+    state: "green",
+  }))
+
 const ready = (): ShipFacts => ({
   base: "main",
   body: `Two sentences.\n\n${gateLine(HEAD, "PASS")}\n${rehearsalLine(HEAD, "PASS", BOX)}\n\n## What ships\n`,
-  checks: greenChecks(),
+  checks: passed(),
   decision: null,
   dispatcher: "dispatcher",
   freeze: freezeLine("v0.0.84"),
@@ -61,10 +68,6 @@ const ready = (): ShipFacts => ({
   version: "v0.0.84",
 })
 const refusals = (facts: Partial<ShipFacts>) => shipRefusals({ ...ready(), ...facts })
-const red = (name: string, conclusion: string): Check => ({
-  ...greenChecks().find((check) => check.name === name)!,
-  conclusion,
-})
 
 describe("shipRefusals (#1659)", () => {
   test("a ship PR with the pin's gate and rehearsal lines, both checks green and its freeze set may merge", () => {
@@ -137,15 +140,16 @@ describe("shipRefusals (#1659)", () => {
     expect(rehearsalLine(HEAD, "not needed")).toBe(`Invitee rehearsal at ${HEAD}: not needed`)
   })
 
-  test("(c) a red or a missing gate check at the pin refuses, naming it, while an other check's red does not", () => {
-    expect(refusals({ checks: [red("test", "FAILURE"), greenChecks()[0]!] })).toEqual([
-      expect.stringContaining("test failure"),
-    ])
-    expect(refusals({ checks: greenChecks().filter((c) => c.name === "test") })).toEqual([
-      expect.stringContaining("Audit, Lint, and Build"),
-    ])
-    const other = { conclusion: "FAILURE", name: "Audit canary", status: "COMPLETED" }
-    expect(refusals({ checks: [...greenChecks(), other] })).toEqual([])
+  test("(c) a required check in any state but green refuses, saying why, and one with no full run names the step that starts it (#4648)", () => {
+    const [build, own] = passed() as [ShipCheck, ShipCheck]
+    for (const state of ["going", "red", "unread"] as const)
+      expect(refusals({ checks: [build, { ...own, detail: `test is ${state}`, state }] })).toEqual([
+        `ci: test is ${state}`,
+      ])
+    const missing = [expect.stringMatching(/^ci: test has no full run at .*ship:freeze v0\.0\.84/)]
+    expect(refusals({ checks: [build, { ...own, state: "missing" }] })).toEqual(missing)
+    expect(refusals({ checks: [build] })).toEqual(missing)
+    expect(refusals({ checks: [] })).toHaveLength(2)
   })
 
   test("(d) no freeze, a lapsed one or another version's refuses, naming ship:freeze", () => {
@@ -330,22 +334,24 @@ test("nextVersion takes the last tag's patch plus one, and refuses a tag that is
 const stub = (
   body: string,
   marker: RunResult = { code: 1, stderr: "gh: Not Found (HTTP 404)", stdout: "" },
+  ran = HEAD,
 ) => {
   const calls: string[][] = []
   const ok = (stdout: string): RunResult => ({ code: 0, stderr: "", stdout })
   const run: Run = async (args) => {
     calls.push(args)
     const joined = args.join(" ")
-    if (joined.startsWith("pr view") && joined.includes("statusCheckRollup"))
+    if (joined.startsWith("pr view") && joined.includes("headRefOid"))
       return ok(
         JSON.stringify({
           baseRefName: "main",
           body,
           headRefOid: HEAD,
           state: "OPEN",
-          statusCheckRollup: greenChecks(),
         }),
       )
+    const runs = shipRunsAnswer(joined, ran)
+    if (runs) return ok(runs)
     if (joined.includes("releases/latest")) return ok("v0.0.83\n")
     if (joined.includes("/actions/variables/SHIP_MARKER")) return marker
     if (joined.includes("/actions/variables/HOLD_"))
@@ -476,6 +482,20 @@ describe("shipMerge (#1659)", () => {
     expect(await shipMerge(stub(skipped).run, REPO, 1633, runPlayground, TEMPS)).toMatchObject({
       sha: expect.any(String),
     })
+  })
+
+  test("a ship whose full run is of an older commit, and one with no run, merge nothing (#4648)", async () => {
+    await startFreeze(HELD, "v0.0.84")
+    for (const ran of [OTHER, ""]) {
+      const { calls, run } = stub(ready().body, undefined, ran)
+      expect(await shipMerge(run, REPO, 1633, runPlayground, TEMPS)).toEqual({
+        refusals: [
+          expect.stringContaining(`Audit, Lint, and Build has no full run at ${HEAD}`),
+          expect.stringContaining(`test has no full run at ${HEAD}`),
+        ],
+      })
+      expect(calls.filter((args) => args[1] === "merge")).toEqual([])
+    }
   })
 
   test("a refusal merges nothing", async () => {
