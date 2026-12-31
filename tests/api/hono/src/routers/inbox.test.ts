@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, spyOn, test } from "bun:test"
 import { join } from "node:path"
 
 // The router's auth refuses Better Auth's default secret under NODE_ENV=production, which CI's build step sets; any secret serves requests that carry no session. Set before the router loads.
@@ -8,6 +8,15 @@ const { env } = await import("../../../../../packages/env/dist/api-hono.mjs")
 const { refuseAgent } = await import("../../../../../api/hono/src/middlewares/dashboard")
 const { refuseAgentOffFixture } = await import("../../../../../api/hono/src/middlewares/agent")
 const { site } = await import("../../../../../packages/config/src/site")
+const store = await import("../../../../../api/hono/src/lib/dashboard/inbox")
+const { baseApp } = await import("../../../../../api/hono/src/lib/base-app")
+// Resolved from the API's own source, so the test holds the same auth instance the middlewares do.
+const { auth } = await import(
+  Bun.resolveSync(
+    "@packages/auth",
+    new URL("../../../../../api/hono/src", import.meta.url).pathname,
+  )
+)
 
 // Validated, the setting is a list; with validation skipped, as in CI, it is the raw comma-separated string.
 const trusted = (): string => {
@@ -72,6 +81,76 @@ describe("the inbox routes", () => {
       "note: Must be at most 3000 characters as sent, a line break or a quote counting twice",
     )
     expect(await check({ action: "approve", note: "x".repeat(3000) })).not.toThrow()
+  })
+})
+
+describe("an unchanged list is not sent again (PG-4758)", () => {
+  const app = baseApp().route("/api/v1/inbox", inboxRouter)
+  const cookie = "session_data=made-up; Path=/; HttpOnly"
+  const spies: { mockRestore: () => void }[] = []
+  afterEach(() => {
+    for (const spy of spies.splice(0)) spy.mockRestore()
+  })
+  // signs that account in, its role the owner's unless named, with that list of made-up cards
+  const as = (id: string | null, titles: string[] = [], role = "owner") => {
+    for (const spy of spies.splice(0)) spy.mockRestore()
+    const session = id && { session: { id, userId: id }, user: { banned: false, id, role } }
+    spies.push(
+      spyOn(auth.api, "getSession").mockImplementation((async (options: {
+        returnHeaders?: boolean
+      }) =>
+        options.returnHeaders
+          ? { headers: new Headers({ "set-cookie": cookie }), response: session }
+          : session) as never),
+      spyOn(store, "listItems").mockImplementation((async () => ({ items: titles })) as never),
+    )
+  }
+  const read = (tag?: string) =>
+    app.request(
+      "http://127.0.0.1/api/v1/inbox",
+      { headers: { origin: trusted(), ...(tag ? { "if-none-match": tag } : {}) } },
+      peer("127.0.0.1"),
+    )
+
+  test("the second read is a 304 with no body, which the page may read and which renews the session, and a changed list is a 200", async () => {
+    as("first", ["one"])
+    const first = await read()
+    const tag = first.headers.get("etag")!
+    expect([first.status, await first.json()]).toEqual([200, { data: { items: ["one"] } }])
+    expect(first.headers.get("cache-control")).toBe("private, no-cache")
+    const second = await read(tag)
+    expect([second.status, await second.text()]).toEqual([304, ""])
+    for (const name of [
+      "access-control-allow-credentials",
+      "access-control-allow-origin",
+      "cache-control",
+      "etag",
+      "vary",
+    ])
+      expect([name, second.headers.get(name)]).toEqual([name, first.headers.get(name)!])
+    expect(second.headers.getSetCookie()).toEqual([cookie])
+    as("first", ["one", "two"])
+    const third = await read(tag)
+    expect([third.status, await third.json()]).toEqual([200, { data: { items: ["one", "two"] } }])
+  })
+
+  test("the weak form a proxy makes of the tag is the same tag", async () => {
+    as("first", ["one"])
+    const tag = (await read()).headers.get("etag")!
+    expect((await read(`W/${tag}`)).status).toBe(304)
+  })
+
+  test("a tag gives another account its own list or its refusal, and an ended session its refusal", async () => {
+    as("first", ["one"])
+    const tag = (await read()).headers.get("etag")!
+    as("second", ["its own"])
+    const other = await read(tag)
+    expect([other.status, await other.json()]).toEqual([200, { data: { items: ["its own"] } }])
+    as("third", ["one"], "member")
+    expect((await read(tag)).status).toBe(403)
+    as(null)
+    const [ended, untagged] = [await read(tag), await read()]
+    expect([ended.status, await ended.text()]).toEqual([401, await untagged.text()])
   })
 })
 
