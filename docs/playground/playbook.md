@@ -281,6 +281,7 @@ Like the ticket guard, a hook that cannot start refuses the call, and one that t
 - Every session runs on `models.default` (Opus) unless it was started on GLM, on the local model, as a worker of a `Class: sonnet` or `haiku` brief, or with spawn.sh's `--model` naming another of `models.claude`, and every subagent it starts for work runs on Sonnet unless its call names a model,
   from the factory settings' `CLAUDE_CODE_SUBAGENT_MODEL=sonnet` (the owner approved #i492, 17 Oct; on GLM the alias maps to GLM), so a brief or subagent call that needs Opus names `model: opus`.
   A Claude start or resume sets `ANTHROPIC_DEFAULT_SONNET_MODEL` to the first `claude-sonnet-` id in `models.claude`, so the alias reads as that model.
+  A Claude start or resume of a dispatcher also sets `CLAUDE_CODE_AUTO_BACKGROUND_TIMEOUT_MS=15000`, so a message waits 15 seconds for a foreground command, which then goes on in the background, and not the 10 minutes a call can ask for.
   The same settings' `CLAUDE_CODE_SUBAGENT_EFFORT=high` starts a subagent that names no effort of its own at high; forks, forked skills and teammates are outside its reach.
   The owner picks another model for a dispatcher, the Assistant or the hosted session in the menu left of Send in its Dashboard composer.
 - A suggestion, from anyone, is tested before a session acts on it or repeats it, and a decision that claims no change for this machine or the owner's setup cites the command and output that measured it.
