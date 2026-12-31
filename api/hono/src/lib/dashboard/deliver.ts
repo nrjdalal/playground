@@ -381,8 +381,8 @@ export const holdsQueued = (screen: string, text: string): boolean => {
 export type DeliverDeps = {
   board: () => Promise<Live>
   delivered: (id: string) => Promise<Date | null>
-  now: () => Date
   enqueued: (worker: Worker) => Promise<Entry[]>
+  now: () => Date
   pressEnter: (surface: string) => Promise<void>
   prompt: (surface: string, text: string) => Promise<void>
   readScreen: (surface: string) => Promise<string>
@@ -715,12 +715,12 @@ export async function deliver(
         )
       }
       // herdr pastes the message and then presses Enter, and Claude Code can still be taking a pasted image's path in when the Enter comes, so the Enter is lost and the message sits in the box. So the box is read after the send: empty, it went; holding this message, it gets one more Enter and is read again; holding it still, or holding text that does not start as it does, it is typed but not submitted, and no client retries it unseen, but for a message with an id still holding it, which waits as INPUT_NOT_EMPTY for its retry's Enter. The box read empty just before the send, so what it holds then is this message unless someone typed into it meanwhile. After a prompt that failed as typed (`lost`), an empty box cannot tell a message that went from one never pasted, so it stays interrupted, and the outbox reads it delivered once the transcript holds it.
-      // Whether the transcript shows a paste whose box reads empty: true by the line the session writes when it takes it, or "queued" by the one Claude Code writes at once (0.1s, measured) for a message it holds in the middle of a turn, whose own line can come a minute later.
+      // Whether the transcript shows a paste whose box reads empty: true by the line the session writes when it takes it, or "queued" by the one Claude Code writes at once (0.1s, measured) for a message it holds in the middle of a turn, whose own line can come a minute later. Neither gets wentIn's slack, since an earlier message can open on the same words and the paste's time is this process's own, taken before the send.
       const tookIt = async (paste: Paste): Promise<boolean | "queued"> => {
         try {
-          if (wentIn(await deps.said(worker), paste)) return true
-          const put = (await deps.enqueued(worker)).filter(({ at }) => Date.parse(at) >= paste.at)
-          return wentIn(put, paste) === true && "queued"
+          const since = ({ at }: Entry) => Date.parse(at) >= paste.at
+          if (wentIn((await deps.said(worker)).filter(since), paste)) return true
+          return wentIn((await deps.enqueued(worker)).filter(since), paste) === true && "queued"
         } catch {
           return false
         }

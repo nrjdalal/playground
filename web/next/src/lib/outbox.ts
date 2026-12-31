@@ -298,7 +298,7 @@ export function outboxReducer(messages: OutboxMessage[], action: OutboxAction): 
 // The waits whose tries are their own: the count starts over once one gives way to another reason.
 const OWN_COUNT = new Set([BEHIND, "ON_PICKER", QUEUED])
 
-// What a refusal does to the message whose send it answers, at its attempts-th try: a refusal a later try can pass waits with backoff, a picker for as long as it takes (it is released once the picker is seen answered, and a person may take hours), and no answer for about 2 minutes of tries in a row, counted on their own; a draft waits like any other, after a try that came back with no answer too, since deliver() refuses it before typing anything (whether that try landed is kept as `unanswered`); anything else fails with the API's reason, and an unanswered request says to look before retrying. A picker's tries are its own (message.code is the last refusal's): the count starts over once the picker gives way to another reason, so hours on a picker cannot fail the refusal that follows, while every other reason shares one count, so two that take turns still run out. No answer counts its run of tries on its own (unreached), while each of its tries still counts toward the shared one.
+// What a refusal does to the message whose send it answers, at its attempts-th try: a refusal a later try can pass waits with backoff, a picker for as long as it takes (it is released once the picker is seen answered, and a person may take hours), and no answer for about 2 minutes of tries in a row, counted on their own; a draft waits like any other, after a try that came back with no answer too, since deliver() refuses it before typing anything (whether that try landed is kept as `unanswered`); anything else fails with the API's reason, and an unanswered request says to look before retrying. A picker's tries are its own (message.code is the last refusal's): the count starts over once the picker gives way to another reason, so hours on a picker cannot fail the refusal that follows, and a wait behind an earlier message starts its own count too, since the API ends that wait itself, while every other reason shares one count, so two that take turns still run out. No answer counts its run of tries on its own (unreached), while each of its tries still counts toward the shared one.
 export function onRefusal(
   message: Pick<OutboxMessage, "attempts" | "code" | "id" | "queuedAt" | "unreached">,
   error: { code: string; message: string },
@@ -307,7 +307,8 @@ export function onRefusal(
 ): OutboxAction {
   const { code } = error
   const { id } = message
-  const attempts = OWN_COUNT.has(message.code ?? "") && code !== message.code ? 1 : message.attempts
+  const own = code === BEHIND || OWN_COUNT.has(message.code ?? "")
+  const attempts = own && code !== message.code ? 1 : message.attempts
   const reason = waitReason(code, label)
   if (UNREACHED.has(code)) {
     const unreached = message.unreached + 1

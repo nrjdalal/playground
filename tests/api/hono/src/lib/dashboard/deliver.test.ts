@@ -2420,6 +2420,29 @@ describe("a message sent in the middle of a turn", () => {
     }
   })
 
+  // Two seconds apart is inside the slack wentIn gives a line for two clocks, so the first one's line, taken in after the second was pasted, would read as the second's.
+  test("an earlier message that opens on the same words proves nothing for a later one, whose lost Enter keeps the next one waiting", async () => {
+    const shapes: [string, string, Attachment[]][] = [
+      ["look at this", "look at this\nand its second line", []],
+      ["", "", [PNG]],
+    ]
+    for (const [first, second, files] of shapes) {
+      const run = busySession()
+      const pasted = [withAttachments(first, files), withAttachments(second, files)] as const
+      run.lines.push(enqueueLine(pasted[0]))
+      expect(await run.send(first, files)).toMatchObject({ code: "QUEUED" })
+      run.later(2000)
+      expect(await run.send(second, files)).toMatchObject({ code: "QUEUED" })
+      run.lines.push(ownLine(pasted[0]))
+      run.later(30_000)
+      expect(await run.send("and this")).toMatchObject({ behind: true, code: "INPUT_NOT_EMPTY" })
+      expect(run.texts()).toEqual([...pasted])
+      run.lines.push(ownLine(pasted[1], 2000))
+      expect(await run.send("and this")).toMatchObject({ code: "QUEUED" })
+      expect(run.texts()).toEqual([...pasted, "and this"])
+    }
+  })
+
   test("a transcript that cannot be read keeps the wait", async () => {
     const run = busySession()
     await run.send("look at this")

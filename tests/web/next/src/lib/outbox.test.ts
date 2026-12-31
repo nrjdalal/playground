@@ -421,6 +421,13 @@ describe("refusals", () => {
       expect(canRetry(behind.code)).toBe(true)
     })
 
+    test("it has all its own tries after a draft's", () => {
+      const drafted = { attempts: 18, code: "INPUT_NOT_EMPTY", id: "a", unreached: 0 }
+      expect(onRefusal(drafted, behind, "Alpha", 0)).toMatchObject({ attempts: 1, type: "wait" })
+      const waiting = { ...drafted, code: behind.code }
+      expect(onRefusal(waiting, behind, "Alpha", 0)).toMatchObject({ attempts: 18, type: "wait" })
+    })
+
     test("a draft found after it has all its own tries", () => {
       const draft = { code: "INPUT_NOT_EMPTY", message: "holds a draft" }
       const waiting = { attempts: 60, code: behind.code, id: "a", unreached: 0 }
