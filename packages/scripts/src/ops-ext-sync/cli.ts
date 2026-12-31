@@ -61,7 +61,7 @@ export const beats = (): Beat[] => {
     const line = now
       ? `${now}; tell the dispatcher; nobody else edits it`
       : "every settings file and list reads again"
-    if (await ctx.send("ops", line)) unread = now
+    if (await ctx.send("ops", line, true)) unread = now
   }
   let last: Promise<void> = Promise.resolve()
   const queued = (soon: boolean) => (ctx: Context) => {

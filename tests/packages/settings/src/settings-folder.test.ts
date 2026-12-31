@@ -1,5 +1,14 @@
 import { afterAll, describe, expect, test } from "bun:test"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -536,6 +545,67 @@ describe("a settings.json that is there and does not read", () => {
     writeTree(data, "acme", none, { author: "owner", reason: "another tree" })
     expect(git(data, "acme", ["ls-files"]).out.trim()).toBe("docs/a.md")
     expect(unreadFiles(data)).toEqual([])
+  })
+
+  test("a write that brings a gone file back commits it", () => {
+    const data = filled()
+    rmSync(at(data, "acme/settings.json"))
+    const back = new Map([["settings.json", '{"folderFixture.count":7}']])
+    writeFiles(data, "acme", back, { author: "owner", reason: "mended" })
+    expect(git(data, "acme", ["show", "HEAD:settings.json"]).out).toBe(back.get("settings.json")!)
+    expect(unreadFiles(data)).toEqual([])
+  })
+
+  // core's files are the checkout's own, so this one runs in a copy of the package beside a made-up core
+  test("core's files are held the same way", () => {
+    const root = join(scratch, "checkout")
+    const core = join(root, "extensions/core")
+    const name = GUARD_LISTS[0]
+    cpSync(join(REPO, "packages/settings/src"), join(root, "packages/settings/src"), {
+      recursive: true,
+    })
+    cpSync(
+      join(REPO, "packages/settings/package.json"),
+      join(root, "packages/settings/package.json"),
+    )
+    symlinkSync(
+      join(REPO, "packages/settings/node_modules"),
+      join(root, "packages/settings/node_modules"),
+    )
+    mkdirSync(join(core, "lists"), { recursive: true })
+    writeFileSync(join(core, "settings.json"), "{}")
+    writeFileSync(join(core, `lists/${name}.json`), '["core-entry"]')
+    for (const args of [
+      ["init", "-q", "-b", "main"],
+      ["add", "extensions"],
+      ["-c", "user.name=o", "-c", "user.email=o", "commit", "-q", "-m", "core"],
+    ])
+      extGit(root, args)
+    const data = filled()
+    const looks = () => {
+      const run = Bun.spawnSync([
+        process.execPath,
+        "-e",
+        `const s = await import(${JSON.stringify(join(root, "packages/settings/src/folder.ts"))})
+const data = ${JSON.stringify(data)}
+s.deriveHooks(data, "${ME}")
+console.log(JSON.stringify({ settings: s.unreadSettings(data)?.message, files: s.unreadFiles(data) }))`,
+      ])
+      expect(run.stderr.toString()).toBe("")
+      return { ...JSON.parse(run.stdout.toString()), joined: file(data, `hooks/${name}.json`) }
+    }
+    expect(looks()).toEqual({ files: [], joined: ["core-entry"] })
+    writeFileSync(join(core, "settings.json"), "{")
+    rmSync(join(core, `lists/${name}.json`))
+    const settings = `core's settings.json does not read, so no setting changes until it is mended: ${join(core, "settings.json")}`
+    expect(looks()).toEqual({
+      files: [
+        settings,
+        `core's lists/${name}.json is gone, so the last good list stays in use until it is mended: ${join(core, `lists/${name}.json`)}`,
+      ],
+      joined: ["core-entry"],
+      settings,
+    })
   })
 
   test("one gone whose last commit holds none either is a scope with no settings", () => {

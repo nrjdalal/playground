@@ -399,8 +399,14 @@ test("ops hears once of a file that does not read, with its name, and once more 
   const bad = `ops: ${ME}'s settings.json does not read, so no setting changes until it is mended: ${settings}; tell the dispatcher; nobody else edits it`
   writeFileSync(settings, "{")
   const { send } = ctx
-  ctx.send = async () => false
+  // said to find the line again by itself, so a failed one is not kept to go out after the file is mended
+  const again: unknown[] = []
+  ctx.send = async (...[, , own]) => {
+    again.push(own)
+    return false
+  }
   expect((await soon()).sent).toEqual([])
+  expect(again).toEqual([true])
   ctx.send = send
   expect((await soon()).sent).toEqual([bad])
   expect((await soon()).sent).toEqual([])
