@@ -13,6 +13,8 @@ afterAll(() => {
   for (const dir of dirs) rmSync(dir, { force: true, recursive: true })
 })
 
+const TRY = "nobody reads the sandbox. answer a card instead, such as 1 #i1."
+
 const NOW = Date.parse("2026-11-11T09:00:00Z")
 
 // A fresh deck, its polls by their card's place in the deck, and act giving only the lines an act added.
@@ -134,10 +136,21 @@ describe("what the owner does", () => {
     await sim.close()
   })
 
+  test("a plain message gets one line back that says what to try, each time, and what it names works", async () => {
+    const { act, sim } = await open()
+    for (const text of ["hello", "are you there?"])
+      expect(texts(await act({ kind: "reply", text }))).toEqual([text, TRY])
+    expect(texts(await act({ kind: "reply", text: "1 #i1" }))).toEqual([
+      "1 #i1",
+      "answered #i1: yes, turn it on.",
+    ])
+    await sim.close()
+  })
+
   test("a typed lgtm approves nothing: every card stays open", async () => {
     const { act, polls, sim } = await open()
     for (const text of ["lgtm", "1 lgtm"])
-      expect(texts(await act({ kind: "reply", text }))).toEqual([text])
+      expect(texts(await act({ kind: "reply", text }))).toEqual([text, TRY])
     for (const { id, values } of polls)
       expect(texts(await act({ kind: "vote", of: id, values: [values[0]!] }))).toEqual([
         expect.stringMatching(/^answered #i\d: /),
@@ -202,7 +215,7 @@ describe("the machine around it", () => {
       const running = sim.act({ kind: "reply", text: "hello" })
       const closed = sim.close()
       expect(await sim.act({ kind: "reply", text: "too late" })).toBeNull()
-      expect(texts(await running).at(-1)).toBe("hello")
+      expect(texts(await running)).toContain("hello")
       await closed
       expect(readdirSync(tmp)).toEqual([])
     } finally {

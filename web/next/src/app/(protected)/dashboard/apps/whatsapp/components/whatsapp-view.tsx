@@ -110,17 +110,17 @@ function Modes() {
   )
 }
 
-// The WhatsApp app, drawn as your phone draws it: a read-only mirror of your real chat, and a sandbox of made-up cards.
+// The WhatsApp app, drawn as your phone draws it: a read-only mirror of your real chat, and a sandbox of made-up cards. It brings the box the phone sizes itself by, so the page and the aside's pane, each a place of a set height, draw it alike.
 export function WhatsappView() {
   const { allowed } = useDashboard()
   return (
-    <>
+    <div className="@container/whatsapp flex h-full flex-col">
       <PageHeader title={title} description={description} />
       {allowed ? (
         <Modes />
       ) : (
         <OwnerOnly title="WhatsApp is yours alone" why="Its messages are yours" />
       )}
-    </>
+    </div>
   )
 }
