@@ -1,9 +1,9 @@
 import { afterAll, describe, expect, test } from "bun:test"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-const { dispatcherArgv, startDispatcher } =
+const { alphaHarness, dispatcherArgv, startDispatcher } =
   await import("../../../../../../api/hono/src/lib/dashboard/dispatcher-start")
 const { CODEX_LIVE_REFUSAL } = await import("../../../../../../api/hono/src/lib/onboard/harness")
 const { loadFixture, writeFixture } =
@@ -103,6 +103,24 @@ describe("startDispatcher on a stack reading its own machine", () => {
         "codex",
       ],
     ])
+  })
+
+  test("the harness is policy.json's harness.alpha, and Claude Code with none, while a settings file does not read too", () => {
+    const root = join(scratch, "alpha", "extensions")
+    const was = [process.env.PLAYGROUND_DATA_DIR, process.env.PLAYGROUND_LIVE_READS]
+    process.env.PLAYGROUND_DATA_DIR = join(scratch, "alpha")
+    process.env.PLAYGROUND_LIVE_READS = "1"
+    try {
+      mkdirSync(join(root, "made-up-me", ".git"), { recursive: true })
+      writeFileSync(join(root, "made-up-me", "settings.json"), "{")
+      expect(alphaHarness()).toBe("claude-code")
+      writeFileSync(join(root, "policy.json"), '{"values":{"harness.alpha":"codex"}}')
+      expect(alphaHarness()).toBe("codex")
+    } finally {
+      for (const [i, key] of ["PLAYGROUND_DATA_DIR", "PLAYGROUND_LIVE_READS"].entries())
+        if (was[i] === undefined) delete process.env[key]
+        else process.env[key] = was[i]
+    }
   })
 
   test("Codex on the live data folder is refused in plain words, and runs nothing", async () => {
