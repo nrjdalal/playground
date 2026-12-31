@@ -13,8 +13,8 @@ describe("the Settings page", () => {
     expect(home).toMatch(/<Extensions \/>\s*<Privacy \/>[\s\S]*: \(\s*<OwnerOnly/)
   })
 
-  test("holds the locked copy on this computer's build alone, never on the hosted one", () => {
-    expect(home).toMatch(/config\.hosted \?[\s\S]*: allowed \?[\s\S]*<LockedCopy \/>/)
+  test("holds the locked copy once, on the owner rung alone", () => {
+    expect(home).toMatch(/allowed \?[\s\S]*<LockedCopy \/>[\s\S]*: \(\s*<OwnerOnly/)
     expect(home.match(/<LockedCopy \/>/g)).toHaveLength(1)
   })
 })
