@@ -457,6 +457,10 @@ test("a copy that waits for a settings file is a line of the run and no failure 
   expect(lines).toContain(`the locked copy waits, and no new one was made: ${bad}`)
   expect(lines).toContain(`${ME}: nothing pushed: the locked copy waits: ${bad}`)
   expect({ copy: copySent(data), threw }).toEqual({ copy: false, threw: false })
+  // a file that keeps failing to read gives no new copy and no new line at the next beats
+  const before = { copy: readCopy(data), lines: kept() }
+  for (let beat = 0; beat < 2; beat++) expect(await soon()).toMatchObject({ ran: 0, sent: [] })
+  expect({ copy: readCopy(data), lines: kept() }).toEqual(before)
   rmSync(file)
   expect(await soon()).toMatchObject({
     sent: ["ops: every settings file and list reads again"],
