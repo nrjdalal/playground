@@ -20,7 +20,6 @@ import * as prebuild from "../../../../../packages/scripts/src/verify/prebuild"
 
 const {
   importedNames,
-  isMainCheckout,
   prebuildStep,
   reach,
   sourcesIn,
@@ -69,7 +68,7 @@ test("bun run pr:merge and pr:train build the workspace packages pr-merge import
 test("bun run dev checks for a running stack, then builds the workspace packages the API imports when they are unbuilt, before the launcher runs", async () => {
   const pkg = await Bun.file(join(ROOT, "package.json")).json()
   expect(pkg.scripts.dev).toStartWith(
-    "bun --no-env-file api/hono/src/bin/dev-running.ts start && bun --no-env-file packages/scripts/src/verify/prebuild.ts api && ",
+    "bun --no-env-file api/hono/src/bin/dev-running.ts start dev && bun --no-env-file packages/scripts/src/verify/prebuild.ts api && ",
   )
 })
 
@@ -127,19 +126,6 @@ test(
   },
   within(1),
 )
-
-test("isMainCheckout is the factory's main checkout alone, by real path, so a person's own clone still builds", () => {
-  const dir = mkdtempSync(join(tmpdir(), "prebuild-main-"))
-  try {
-    symlinkSync(ROOT, join(dir, "link"))
-    expect(isMainCheckout(ROOT, join(dir, "link"))).toBe(true)
-    expect(isMainCheckout(ROOT, undefined)).toBe(false)
-    expect(isMainCheckout(ROOT, dir)).toBe(false)
-    expect(isMainCheckout(ROOT, join(dir, "missing"))).toBe(false)
-  } finally {
-    rmSync(dir, { force: true, recursive: true })
-  }
-})
 
 // in process, as prebuild.ts's own entry reads a target, since a spawned bun's start alone outran bun's 30 s timeout on a loaded machine
 test("in the factory's main checkout prebuild stops before any build and says where to run it", async () => {
@@ -390,7 +376,8 @@ const copyPrebuild = (dir: string): string => {
     join(dir, "packages/scripts/node_modules"),
   )
   mkdirSync(join(dir, "api/hono/src/lib/dev"), { recursive: true })
-  cpSync(join(ROOT, "api/hono/src/lib/dev/stop.ts"), join(dir, "api/hono/src/lib/dev/stop.ts"))
+  for (const name of ["main-checkout.ts", "stop.ts"])
+    cpSync(join(ROOT, "api/hono/src/lib/dev", name), join(dir, "api/hono/src/lib/dev", name))
   // role.ts reads the session's name, and imports its packages' sources by relative path; a folder with no package.json is no workspace
   mkdirSync(join(dir, "scripts/hooks"), { recursive: true })
   cpSync(join(ROOT, "scripts/hooks/role.ts"), join(dir, "scripts/hooks/role.ts"))
