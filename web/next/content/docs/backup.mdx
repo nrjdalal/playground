@@ -16,6 +16,7 @@ playground ext export <folder>
 
 It clones each scope's git folder into `<folder>/<scope>`, its history with it, into a new, empty folder, and refuses one that holds anything, so no old file stays beside the new ones.
 Secrets travel only as the names of their secret store items or environment keys, since an extension refuses a secret's value.
+The [locked copy](#the-locked-copy-of-your-secrets) goes with your login's scope, and only your recovery key opens it.
 
 ## Import
 
@@ -57,6 +58,39 @@ In the app, **Set up settings** on the Settings page does the same for you: it n
 - `playground ext sync [<scope>]` syncs now.
 - With no GitHub login, syncing stays off and `playground doctor` says so.
 
+## The locked copy of your secrets
+
+On Linux, Settings > **Locked copy** keeps a second copy of your secrets in your login's private repo, locked with a recovery key that only you hold.
+
+1. Read which secrets go in, and which stay out, then press **Make my recovery key**.
+2. Write the key on two papers, and keep them in two places. It shows once.
+3. Press **I wrote it down**, type the key from the paper, and press **Check**.
+   The copy is saved once every secret in it matches the ones on your machine.
+
+- Your browser makes the key and holds it only while it shows: it is never sent to the Dashboard, and no file holds it.
+- Playground's own secrets go in.
+  One that names an org, sits under an account Playground did not write, or belongs to another app stays out, and the section names it.
+- Once the settings sync is on, a changed secret gives a new copy within 5 minutes.
+  The section says when the last copy was made, and when it is not sent yet.
+- No copy is made until your repo reads as private: at each check of the key, and again when your settings move to another repo.
+- **Check my paper** checks a paper again at any time.
+- Whoever holds the recovery key and the repo can read every secret, in old copies too.
+  Lost a paper: make a new recovery key.
+  Key seen by someone: make new keys at each service.
+
+### Open the copy
+
+Take [age](https://github.com/FiloSottile/age) 1.3 or newer.
+Write the recovery key into a file, `key.txt`, on one line with no spaces, then open the copy in your clone of the repo:
+
+```bash
+age -d -i key.txt docs/locked-copy.md
+```
+
+It prints each secret with its service, its account and its value.
+Put one back with `security add-generic-password -U -s <service> -a <account> -w`: paste the value, then press Ctrl+D on a line of its own.
+Delete `key.txt` once you are done.
+
 ## A new machine
 
 Install Playground with the GitHub CLI signed in to the same account ([Install](/docs/install)).
@@ -69,3 +103,4 @@ An org's scope comes back from an export, with `playground ext import <folder>`.
 
 Only your extensions sync and export.
 Session transcripts, the Inbox, the Changelog and everything else in the Dashboard's database, and your sign-in data, stay on your machine.
+Your secrets stay there too, but for the ones in the [locked copy](#the-locked-copy-of-your-secrets) once you made a recovery key.
