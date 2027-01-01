@@ -45,7 +45,7 @@ const harness = (members: { id: string; phoneNumber?: string }[] = [{ id: jid(OW
   mkdirSync(outbox, { recursive: true })
   const fake = fakeSocket()
   fake.groups[GROUP] = { id: GROUP, participants: [{ id: jid(SPARE) }, ...members] }
-  const fails: { groups?: unknown; photo?: unknown; text?: unknown } = {}
+  const fails: { groups?: unknown; photo?: unknown; slow?: string; text?: unknown } = {}
   const logged: string[] = []
   const slept: number[] = []
   let now = START
@@ -66,6 +66,8 @@ const harness = (members: { id: string; phoneNumber?: string }[] = [{ id: jid(OW
           return fake.sock.groupFetchAllParticipating()
         },
         sendMessage: async (to, content) => {
+          // the text WhatsApp takes long over, so a call that waits for no other passes it
+          if (fails.slow && "text" in content && content.text === fails.slow) await Bun.sleep(50)
           const sent = await fake.sock.sendMessage(to, content as never)
           if (fails.text) throw fails.text
           return sent
@@ -705,6 +707,7 @@ describe("our own post in a group, edited, deleted and quoted (PG-4843)", () => 
     test("two edits at once both go, in turn, and the record keeps the last", async () => {
       const h = two()
       await h.send.groupText("one", "family")
+      h.fails.slow = "two"
       await Promise.all([
         h.send.groupEdit("m1", "two", "family"),
         h.send.groupEdit("m1", "three", "family"),
