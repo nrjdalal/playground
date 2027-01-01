@@ -1630,7 +1630,8 @@ export function sender(
       await writeOwn(sentFile(io.dir), { messages: [...messages, { at: last, id }].slice(-50) })
     }
     const words = wordsOf(content)
-    if (id && words) {
+    // the shared group's text is kept as its claim's hash alone
+    if (id && words && !jid.endsWith("@g.us")) {
       const { messages = [] } = await readOwn<{ messages?: Ours[] }>(oursFile(io.dir), {})
       // an edit gives the edited message its new words, so a reaction on it reads them
       const edited = "edit" in content ? content.edit.id : undefined

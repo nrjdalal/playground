@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -130,9 +130,10 @@ describe("a text for the one shared group (PG-4810)", () => {
   test("the words are kept as a hash alone", async () => {
     const h = harness()
     await h.send.groupText("the receipts are in")
-    const kept = readFileSync(join(h.data, "whatsapp", "group-texts.json"), "utf8")
-    expect(kept).toMatch(/[0-9a-f]{64}/)
-    expect(kept).not.toContain("receipts")
+    const dir = join(h.data, "whatsapp")
+    expect(readFileSync(join(dir, "group-texts.json"), "utf8")).toMatch(/[0-9a-f]{64}/)
+    for (const file of readdirSync(dir))
+      expect(readFileSync(join(dir, file), "utf8")).not.toContain("receipts")
   })
 
   test("a token and a text over 3,500 characters do not go, and can go once they are fixed", async () => {
