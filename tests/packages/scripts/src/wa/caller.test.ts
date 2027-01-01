@@ -3,17 +3,18 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { join } from "node:path"
 
 import { serve, socketPath } from "../../../../../packages/scripts/src/ops-wa/server"
-import { notDispatcher } from "../../../../../packages/scripts/src/wa/caller"
+import { notDispatcher, notReader } from "../../../../../packages/scripts/src/wa/caller"
 
 const CLI = join(import.meta.dir, "../../../../../packages/scripts/src/wa/cli.ts")
 const ID = "11111111-1111-4111-8111-111111111111"
 const REFUSED = "--group is for the dispatcher's session alone"
+const READERS = "the list of groups is for Ops' and the dispatcher's sessions alone"
 const dirs: string[] = []
 afterAll(() => {
   for (const dir of dirs) rmSync(dir, { force: true, recursive: true })
 })
 
-// A data folder whose roster seats Alpha and Beta as the two dispatchers beside a worker, and a config folder whose registry names the session of pid 300.
+// A data folder whose roster seats Alpha and Beta as the two dispatchers and Gamma as Ops beside a worker, and a config folder whose registry names the session of pid 300.
 const machine = (name: string) => {
   const data = mkdtempSync("/tmp/wa-caller-")
   dirs.push(data)
@@ -30,6 +31,7 @@ const machine = (name: string) => {
       agents: [
         { kind: "dispatcher", name: "alpha", role: "dispatcher", status: "working" },
         { kind: "dispatcher", name: "beta", role: "dispatcher", slot: 2, status: "working" },
+        { kind: "ops", name: "gamma", role: "ops", status: "working" },
         { kind: "worker", name: "a1b2c3-worker", role: "worker", status: "working" },
       ],
     }),
@@ -53,9 +55,21 @@ describe("who may use --group (PG-4810)", () => {
     expect(await notDispatcher(m.data, 100, m.procs)).toBeUndefined()
   })
 
-  test("any other session is refused", async () => {
+  test("any other session is refused, Ops' too", async () => {
+    for (const name of ["a1b2c3-worker", "gamma"]) {
+      const m = machine(name)
+      expect(await notDispatcher(m.data, 100, m.procs)).toBe(REFUSED)
+    }
+  })
+
+  test("Ops and the dispatchers alone list the groups, each by the registry's name (PG-4833)", async () => {
+    for (const name of ["alpha", "beta", "gamma"]) {
+      const m = machine(name)
+      expect(await notReader(m.data, 100, m.procs)).toBeUndefined()
+      expect(await notReader(m.data, 100, () => undefined)).toBe(READERS)
+    }
     const m = machine("a1b2c3-worker")
-    expect(await notDispatcher(m.data, 100, m.procs)).toBe(REFUSED)
+    expect(await notReader(m.data, 100, m.procs)).toBe(READERS)
   })
 
   test("a call with no Claude process above it, or one the registry does not name, is refused", async () => {
@@ -103,12 +117,16 @@ describe("playground wa --group", () => {
       },
       none,
       {
-        photo: async (path) => {
-          asked.push({ groupPhoto: path })
+        list: async () => {
+          asked.push("list")
+          return "ada-team  4 members\nno name yet  3 members"
+        },
+        photo: async (path, group) => {
+          asked.push({ groupPhoto: path, ...(group && { group }) })
           return "sent to the group"
         },
-        text: async (text) => {
-          asked.push({ groupText: text })
+        text: async (text, group) => {
+          asked.push({ groupText: text, ...(group && { group }) })
           // ops-wa dies with the call in hand
           if (answer === "dies") server.stop(true)
           if (answer === "refuses") throw new Error("ops-wa sees no group")
@@ -191,7 +209,40 @@ process.exit(await child.exited)
     }
   })
 
-  test.each([["--to", "alert"], ["--edit", "m1"], ["--status"], ["--group"]])(
+  test("the word after --group names the group, for a text and a picture (PG-4833)", async () => {
+    const named = await run("alpha", (data) => [
+      "send",
+      "--group",
+      "ada-team",
+      join(data, "body.md"),
+    ])
+    expect(named).toMatchObject({ asked: [{ group: "ada-team", groupText: "hello" }], code: 0 })
+    const ran = await run("alpha", (data) => [
+      "photo",
+      join(data, "body.md"),
+      "--group",
+      "ada-team",
+    ])
+    expect(ran.asked).toEqual([{ group: "ada-team", groupPhoto: join(ran.data, "body.md") }])
+  })
+
+  test("Ops reads the groups and posts in none, and a worker does neither (PG-4833)", async () => {
+    const list = () => ["groups"]
+    expect(await run("gamma", list)).toMatchObject({
+      asked: ["list"],
+      code: 0,
+      out: "ada-team  4 members\nno name yet  3 members",
+    })
+    expect(await run("gamma", text)).toMatchObject({ asked: [], code: 1 })
+    expect(await run("a1b2c3-worker", list)).toMatchObject({
+      asked: [],
+      code: 1,
+      out: `wa groups: ${READERS}`,
+    })
+    expect(await run("gamma", () => ["groups", "all"])).toMatchObject({ asked: [], code: 2 })
+  })
+
+  test.each([["--to", "alert"], ["--edit", "m1"], ["--status"], ["--group"], ["two-names"]])(
     "takes one file and nothing beside it: %s %s",
     async (...extra) => {
       const ran = await run("alpha", (data) => [...text(data), ...extra.map(String)])
@@ -210,6 +261,9 @@ test("an ops-wa that does not know --group yet sends nothing", async () => {
     expect(await requestGroup(socketPath(data), { groupText: "hello" })).toEqual({
       refusal: "an empty body",
     })
+    // a name makes the value an object, which an ops-wa that knows one group alone refuses too
+    const named = { groupText: { name: "ada-team", value: "hello" } }
+    expect(await requestGroup(socketPath(data), named)).toEqual({ refusal: "an empty body" })
     expect(asked).toEqual([])
   } finally {
     server.stop(true)

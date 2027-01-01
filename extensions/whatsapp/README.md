@@ -81,13 +81,15 @@ What the dispatcher may answer each chat with is a policy line you set on this M
 
 ## Your group with the spare number
 
-Add the spare number to one group you are in, and the dispatcher can post there and set the group's picture ([ADR 0055](../../.agents/adr/0055-the-dispatcher-posts-in-the-one-shared-group.md)).
+Add the spare number to a group you are in, and the dispatcher can post there and set the group's picture ([ADR 0055](../../.agents/adr/0055-the-dispatcher-posts-in-the-one-shared-group.md)).
 It asks for your yes before each text, except a simple and sure one.
 To let it tag members, keep their short names and numbers in `wa/group-names.json` in the data folder, mode 600, as `{"ada": "+15550100004"}`: `@ada` in a text then tags that member.
-ops-wa posts only while exactly one group holds both your number and the spare one.
+One such group works with no setup.
+For more, `wa/groups.json` in the data folder, mode 600, gives each a short name, as `{"ada-team": "<the group's id>"}`, and each post names its group ([ADR 0058](../../.agents/adr/0058-each-shared-group-has-a-short-name.md)).
+Ops fills that file from `playground wa groups`, so ask the dispatcher for it after you add the number to a new group.
 
 A message there that tags the spare number, or quotes one of its messages, reaches the dispatcher as data, never as an order, your own included ([ADR 0056](../../.agents/adr/0056-a-group-message-that-tags-the-factory-reaches-the-dispatcher.md)).
-The dispatcher sees the words of people `wa/group-names.json` names. For anyone else it hears only that someone tagged the number.
+The dispatcher sees the words of people `wa/group-names.json` names. For anyone else it hears only that someone tagged the number, and from a group with no short name yet, only its number of members.
 Every other message in the group is dropped.
 
 ## Settings from your own message

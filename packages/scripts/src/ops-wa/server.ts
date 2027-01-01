@@ -4,15 +4,30 @@ import { join } from "node:path"
 import type { Kind, Out, Who } from "./bridge"
 import type { Extra } from "./outbound"
 
-// The one way into ops-wa: a unix socket in its own folder, mode 600, one JSON line each way ({body, alert?, delete?, edit?, file?, location?, quote?, source?, status?, to?, urgent?} in, `alert: true` an urgent alert to both numbers at once, `alert: "first"` one to the owner first with its source, `to: "alert"` a guest's reply, the rest a send's Extra (outbound.ts), `location` as [latitude, longitude], with a file, a location or a delete the body may be empty, or {alertSet} in, an owner's message id, or {react, id?, to?} in, a reaction, or {photo} in, a file's absolute path, or {groupPhoto} or {groupText} in, a picture's path or a text for the one shared group (shared-group.ts), or {settingSet: {id, key, value}} in, or {settingPropose: {key, value}} in, a session's proposal, or {settingPropose: {key, reset: true}} in, its proposed reset, or {ownerRun: {step, on?}} in, a session's ask for a listed step, {sent, ids?, note?} or {refusal} out, `ids` the sent messages' ids, the note saying who an alert missed); it listens on no port.
+// The one way into ops-wa: a unix socket in its own folder, mode 600, one JSON line each way ({body, alert?, delete?, edit?, file?, location?, quote?, source?, status?, to?, urgent?} in, `alert: true` an urgent alert to both numbers at once, `alert: "first"` one to the owner first with its source, `to: "alert"` a guest's reply, the rest a send's Extra (outbound.ts), `location` as [latitude, longitude], with a file, a location or a delete the body may be empty, or {alertSet} in, an owner's message id, or {react, id?, to?} in, a reaction, or {photo} in, a file's absolute path, or {groupPhoto} or {groupText} in, a picture's path or a text for a shared group (shared-group.ts), with a short name as {name, value}, or {groups: true} in, the list of them, or {settingSet: {id, key, value}} in, or {settingPropose: {key, value}} in, a session's proposal, or {settingPropose: {key, reset: true}} in, its proposed reset, or {ownerRun: {step, on?}} in, a session's ask for a listed step, {sent, ids?, note?} or {refusal} out, `ids` the sent messages' ids, the note saying who an alert missed); it listens on no port.
 export const socketPath = (data: string) => join(data, "whatsapp", "wa.sock")
 
 type Reply = { ids?: string[]; note?: string; refusal?: string; sent?: true }
 
 type Photo = (path: string) => Promise<string>
 
-// wa send --group's and wa photo --group's side: a text, and a picture by its path, for the one group ops-wa shares with the owner. Each has a key of its own, so an ops-wa that does not know it yet refuses it, and never takes it for the owner's text or its own photo.
-type Groups = { photo: Photo; text: (text: string) => Promise<Out> }
+// wa send --group's and wa photo --group's side: a text, and a picture by its path, for a group ops-wa shares with the owner, by its short name, and wa groups' list. Each has a key of its own, and a name makes its value an object, so an ops-wa that does not know it yet refuses it, and never takes it for the owner's text, its own photo or the only group.
+type Groups = {
+  list: () => Promise<string>
+  photo: (path: string, name?: string) => Promise<string>
+  text: (text: string, name?: string) => Promise<Out>
+}
+type ForGroup = string | { name: string; value: string }
+const forGroup = (asked: unknown) => {
+  const { name, value } = (typeof asked === "string" ? { value: asked } : (asked ?? {})) as {
+    name?: unknown
+    value?: unknown
+  }
+  const named = typeof asked === "string" || (typeof name === "string" && name !== "")
+  return named && typeof value === "string" && value.trim()
+    ? { name: name as string | undefined, value }
+    : undefined
+}
 
 type React = (emoji: string, on: { id?: string; who?: Who }) => Promise<string>
 
@@ -53,6 +68,7 @@ export function serve(
           file?: unknown
           groupPhoto?: unknown
           groupText?: unknown
+          groups?: unknown
           id?: unknown
           location?: unknown
           ownerRun?: { on?: unknown; step?: unknown }
@@ -115,13 +131,20 @@ export function serve(
             () => answer({ sent: true }),
             (error: Error) => answer({ refusal: error.message }),
           )
-        if (groups && typeof asked.groupPhoto === "string" && asked.groupPhoto)
-          return void groups.photo(asked.groupPhoto).then(
+        if (groups && asked.groups === true)
+          return void groups.list().then(
             (said) => answer({ note: said }),
             (error: Error) => answer({ refusal: error.message }),
           )
-        if (groups && typeof asked.groupText === "string" && asked.groupText.trim())
-          return void groups.text(asked.groupText).then(
+        const picture = forGroup(asked.groupPhoto)
+        if (groups && picture)
+          return void groups.photo(picture.value, picture.name).then(
+            (said) => answer({ note: said }),
+            (error: Error) => answer({ refusal: error.message }),
+          )
+        const words = forGroup(asked.groupText)
+        if (groups && words)
+          return void groups.text(words.value, words.name).then(
             ({ ids, said }) => answer({ ids, note: said }),
             (error: Error) => answer({ refusal: error.message }),
           )
@@ -219,9 +242,11 @@ export const reactRequest = (path: string, emoji: string, on: { id?: string; who
 // wa photo's side: the photo's path to ops-wa, which sets its own number's photo, and its answer.
 export const photoRequest = (path: string, file: string) => ask(path, { photo: file }, 600_000)
 
-// wa send --group's and wa photo --group's side.
-export const requestGroup = (path: string, asked: { groupPhoto: string } | { groupText: string }) =>
-  ask(path, asked, 600_000)
+// wa send --group's, wa photo --group's and wa groups' side.
+export const requestGroup = (
+  path: string,
+  asked: { groupPhoto: ForGroup } | { groupText: ForGroup } | { groups: true },
+) => ask(path, asked, 600_000)
 
 // wa alert-set's side: the owner's message id to ops-wa, and its answer.
 export const requestAlertSet = (path: string, id: string) => ask(path, { alertSet: id }, 60_000)

@@ -3,12 +3,15 @@ import { join } from "node:path"
 
 import { ownFolder, OWNER_WINDOW_MS, writeOwn } from "./habits"
 
-// The one group that holds both ops-wa's number and the owner's, where wa send --group posts a text and wa photo --group sets the picture. No line here names the group, a member or a number.
+// The groups that hold both ops-wa's number and the owner's, where wa send --group posts a text and wa photo --group sets the picture. No line here names a group, a member or a number.
 
-// A group as WhatsApp lists it to a member: its members by number or LID, the number beside a LID where WhatsApp gives it.
+// A group as WhatsApp lists it to a member: its members by number or LID, the number beside a LID where WhatsApp gives it, and who created it, by LID, by number or not at all.
 export type GroupInfo = {
   id: string
+  owner?: string
+  ownerPn?: string
   participants: { id: string; phoneNumber?: string | null }[]
+  subject?: string
 }
 
 // Pure: the member a group lists with this number, by the number or beside a LID.
@@ -17,25 +20,31 @@ export const memberOf = (group: GroupInfo, e164: string) => {
   return group.participants.find((p) => p.id === jid || p.phoneNumber === jid)
 }
 
-// Pure: the one group the owner's number is in, of those ops-wa's own number is in; a member list that does not show that number counts as one without it.
-export const sharedGroup = (groups: GroupInfo[], owner: string): GroupInfo => {
-  const [group, ...more] = groups.filter((g) => memberOf(g, owner))
-  if (!group) throw new Error("ops-wa sees no group that holds its own number and the owner's")
-  if (more.length > 0)
-    throw new Error(
-      "more than one group holds ops-wa's number and the owner's, so it cannot tell which one to use",
-    )
-  return group
+// Pure: whether the member with this number created the group; undefined when WhatsApp gives no creator, or one by an id of another kind than it gives that member by.
+export const createdBy = (group: GroupInfo, e164: string): boolean | undefined => {
+  const kind = (id: string) => id.split("@")[1]
+  const ids = [`${e164.replace(/\D/g, "")}@s.whatsapp.net`, memberOf(group, e164)?.id ?? ""]
+  const creator = [group.owner, group.ownerPn].filter((id) => id !== undefined)
+  if (creator.some((id) => ids.includes(id))) return true
+  return creator.some((id) => ids.some((one) => kind(one) === kind(id))) ? false : undefined
 }
+
+// Pure: the groups the owner's number is in, of those ops-wa's own number is in; a member list that does not show that number counts as one without it.
+export const sharedGroups = (groups: GroupInfo[], owner: string): GroupInfo[] =>
+  groups.filter((g) => memberOf(g, owner))
 
 export const UNKNOWN =
   "WhatsApp gave no answer, so the text may be in the group: look there; ops-wa refuses the same words for 24 hours"
 
-// group-texts.json, the sender's chain's: a hash of each text claimed for the group and when, written before the text goes, so a second call after a lost answer posts nothing.
-export async function claimText(io: { dir: string; now: () => number }, text: string) {
+// group-texts.json, the sender's chain's: a hash of each text with the group it is claimed for, and when, written before the text goes, so a second call after a lost answer posts nothing.
+export async function claimText(
+  io: { dir: string; now: () => number },
+  group: string,
+  text: string,
+) {
   const file = join(io.dir, "group-texts.json")
   const now = io.now()
-  const hash = createHash("sha256").update(text).digest("hex")
+  const hash = createHash("sha256").update(`${group}\n${text}`).digest("hex")
   // no file is no text yet; one that does not read could hold these words, so nothing goes
   const { texts } = (await Bun.file(file)
     .json()
