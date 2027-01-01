@@ -78,7 +78,7 @@
   Vault (`/dashboard/apps/vault`) shows Playground's own items of the secret store as a password manager does: folders, kinds, the list, and the open item beside it, which has a page of its own where the box is under 28rem wide.
   Its list (`GET /api/v1/vault`, `api/hono/src/lib/store/vault.ts`) holds names alone: one row for the stored names that differ in `production`, `preview` or `development` alone (`rowOf`), its plain name, kind and folder read from the stored name, and its date the file's own.
   What is picked by hand (`POST /api/v1/vault/details`) wins, and is kept in `vault-details.json` beside the store (`packages/settings/src/vault-details.ts`, mode 600), never in a setting, since settings sync in plain text.
-  Only a pick that differs from what the stored name says is kept, so an item nobody sorted falls into a folder made later.
+  Only a pick that differs from what the stored name says is kept, and each project folder picked by hand, so an item nobody sorted falls into a folder made later and one somebody sorted stays.
   The file is written whole and swapped in, and one that does not read is an error for the list and for a save, never an empty one.
   A website is a `http://` or `https://` address or nothing, in the form, in the API and when the file is read.
   Show and Copy each ask for one value (`POST /api/v1/vault/reveal`, the names in the body): Show keeps it in that line's state for 30 seconds, and Copy never draws it.
