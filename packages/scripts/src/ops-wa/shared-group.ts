@@ -35,18 +35,24 @@ export const sharedGroups = (groups: GroupInfo[], owner: string): GroupInfo[] =>
 
 export const UNKNOWN =
   "WhatsApp gave no answer, so the text may be in the group: look there; ops-wa refuses the same words for 24 hours"
+export const UNKNOWN_FILE =
+  "WhatsApp gave no answer, so the file may be in the group: look there; ops-wa refuses the same file with the same words for 24 hours"
 
-// group-texts.json, the sender's chain's: a hash of each text with the group it is claimed for, and when, written before the text goes, so a second call after a lost answer posts nothing.
+// group-texts.json, the sender's chain's: a hash of each text, and of the file it goes with, with the group it is claimed for, and when, written before the text goes, so a second call after a lost answer posts nothing.
 export async function claimText(
   io: { dir: string; now: () => number },
   group: string,
   text: string,
+  file?: Uint8Array,
 ) {
-  const file = join(io.dir, "group-texts.json")
+  const path = join(io.dir, "group-texts.json")
   const now = io.now()
-  const hash = createHash("sha256").update(`${group}\n${text}`).digest("hex")
+  const hash = createHash("sha256")
+    .update(`${group}\n${text}`)
+    .update(file ? `\n${createHash("sha256").update(file).digest("hex")}` : "")
+    .digest("hex")
   // no file is no text yet; one that does not read could hold these words, so nothing goes
-  const { texts } = (await Bun.file(file)
+  const { texts } = (await Bun.file(path)
     .json()
     .catch((error: { code?: string }) => {
       if (error.code === "ENOENT") return { texts: {} }
@@ -57,10 +63,10 @@ export async function claimText(
   )
   if (kept[hash])
     throw new Error(
-      `these words went to the group, or may have, at ${new Date(kept[hash]).toISOString()}: look there; ops-wa refuses the same words for 24 hours`,
+      `${file ? "this file with these words" : "these words"} went to the group, or may have, at ${new Date(kept[hash]).toISOString()}: look there; ops-wa refuses the same ${file ? "file with the same words" : "words"} for 24 hours`,
     )
   await ownFolder(io.dir)
-  await writeOwn(file, { texts: { ...kept, [hash]: now } })
+  await writeOwn(path, { texts: { ...kept, [hash]: now } })
 }
 
 // Pure: what a failed picture call says: WhatsApp's own refusal carries its code as a number, 401 and 403 for a number that may not; an error with no code can come after the picture went.

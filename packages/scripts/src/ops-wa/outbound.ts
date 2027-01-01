@@ -21,6 +21,8 @@ const TYPES: Record<string, { kind: Kind; mimetype: string; text?: true }> = {
   txt: { kind: "document", mimetype: "text/plain", text: true },
 }
 const TYPE_NAMES = Object.keys(TYPES).join(", ")
+// a zip goes to a group alone, since no check reads what is in it (ADR 0059)
+const ZIP: (typeof TYPES)[string] = { kind: "document", mimetype: "application/zip" }
 
 // One of our own sent messages, by the key an edit, a delete or a pin names.
 export type OwnKey = { fromMe: true; id: string; remoteJid: string }
@@ -43,9 +45,15 @@ export type Content = Fits<
   | { location: { degreesLatitude: number; degreesLongitude: number; name?: string } }
   | { edit: OwnKey; linkPreview: null; text: string }
   | { delete: OwnKey }
-  | { caption?: string; image: Buffer; mimetype: string }
-  | { caption?: string; mimetype: string; video: Buffer }
-  | { caption?: string; document: Buffer; fileName: string; mimetype: string }
+  | { caption?: string; image: Buffer; mentions?: string[]; mimetype: string }
+  | { caption?: string; mentions?: string[]; mimetype: string; video: Buffer }
+  | {
+      caption?: string
+      document: Buffer
+      fileName: string
+      mentions?: string[]
+      mimetype: string
+    }
   | { audio: Buffer; mimetype: string; ptt: true }
   | { poll: { messageSecret: Uint8Array; name: string; selectableCount: 0 | 1; values: string[] } }
   | { react: { key: { fromMe: boolean; id: string; remoteJid: string }; text: string } }
@@ -79,10 +87,12 @@ export async function inOutbox(outbox: string, path: string, verb: string) {
   return real
 }
 
-// A file wa send names, read whole: refused unless its real path is a regular file in the outbox, of a type TYPES names.
-export async function readOutbound(outbox: string, path: string): Promise<Outbound> {
-  const type = TYPES[extname(path).slice(1).toLowerCase()]
-  if (!type) throw new Error(`wa send takes a file of these types alone: ${TYPE_NAMES}`)
+// A file wa send names, read whole: refused unless its real path is a regular file in the outbox, of a type TYPES names, or a zip where the caller takes one.
+export async function readOutbound(outbox: string, path: string, zip = false): Promise<Outbound> {
+  const extension = extname(path).slice(1).toLowerCase()
+  const type = zip && extension === "zip" ? ZIP : TYPES[extension]
+  if (!type)
+    throw new Error(`wa send takes a file of these types alone: ${TYPE_NAMES}${zip ? ", zip" : ""}`)
   const real = await inOutbox(outbox, path, "wa send")
   const bytes = Buffer.from(await Bun.file(real).arrayBuffer())
   const name = basename(real)

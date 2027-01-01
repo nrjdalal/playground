@@ -84,6 +84,7 @@ What the dispatcher may answer each chat with is a policy line you set on this M
 Add the spare number to a group you are in, and the dispatcher can post there and set the group's picture ([ADR 0055](../../.agents/adr/0055-the-dispatcher-posts-in-the-one-shared-group.md)).
 It asks for your yes before each text, except a simple and sure one.
 To let it tag members, keep their short names and numbers in `wa/group-names.json` in the data folder, mode 600, as `{"ada": "+15550100004"}`: `@ada` in a text then tags that member.
+It can send a file there too, a zip included ([ADR 0059](../../.agents/adr/0059-a-post-in-a-group-can-carry-a-file.md)).
 One such group works with no setup.
 For more, `wa/groups.json` in the data folder, mode 600, gives each a short name, as `{"ada-team": "<the group's id>"}`, and each post names its group ([ADR 0058](../../.agents/adr/0058-each-shared-group-has-a-short-name.md)).
 Ops fills that file from `playground wa groups`, so ask the dispatcher for it after you add the number to a new group.

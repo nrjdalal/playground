@@ -1,7 +1,7 @@
 import { chmodSync, existsSync } from "node:fs"
 import { join } from "node:path"
 
-import type { Kind, Out, Who } from "./bridge"
+import type { GroupExtra, Kind, Out, Who } from "./bridge"
 import type { Extra } from "./outbound"
 
 // The one way into ops-wa: a unix socket in its own folder, mode 600, one JSON line each way ({body, alert?, delete?, edit?, file?, location?, quote?, source?, status?, to?, urgent?} in, `alert: true` an urgent alert to both numbers at once, `alert: "first"` one to the owner first with its source, `to: "alert"` a guest's reply, the rest a send's Extra (outbound.ts), `location` as [latitude, longitude], with a file, a location or a delete the body may be empty, or {alertSet} in, an owner's message id, or {react, id?, to?} in, a reaction, or {photo} in, a file's absolute path, or {groupPhoto} or {groupText} in, a picture's path or a text for a shared group (shared-group.ts), with a short name as {name, value}, or {groups: true} in, the list of them, or {settingSet: {id, key, value}} in, or {settingPropose: {key, value}} in, a session's proposal, or {settingPropose: {key, reset: true}} in, its proposed reset, or {ownerRun: {step, on?}} in, a session's ask for a listed step, {sent, ids?, note?} or {refusal} out, `ids` the sent messages' ids, the note saying who an alert missed); it listens on no port.
@@ -15,7 +15,7 @@ type Photo = (path: string) => Promise<string>
 type Groups = {
   list: () => Promise<string>
   photo: (path: string, name?: string) => Promise<string>
-  text: (text: string, name?: string) => Promise<Out>
+  text: (text: string, name?: string, extra?: GroupExtra) => Promise<Out>
 }
 type ForGroup = string | { name: string; value: string }
 const forGroup = (asked: unknown) => {
@@ -28,6 +28,9 @@ const forGroup = (asked: unknown) => {
     ? { name: name as string | undefined, value }
     : undefined
 }
+
+// a post with a file, under a key of its own too, so an ops-wa that does not know it posts no text without it
+type GroupSend = GroupExtra & { name?: string; text: string }
 
 type React = (emoji: string, on: { id?: string; who?: Who }) => Promise<string>
 
@@ -67,6 +70,7 @@ export function serve(
           edit?: unknown
           file?: unknown
           groupPhoto?: unknown
+          groupSend?: unknown
           groupText?: unknown
           groups?: unknown
           id?: unknown
@@ -142,6 +146,19 @@ export function serve(
             (said) => answer({ note: said }),
             (error: Error) => answer({ refusal: error.message }),
           )
+        const post = asked.groupSend as Record<keyof GroupSend, unknown> | undefined
+        if (groups && post && typeof post === "object") {
+          const { file, name, text } = post
+          if (
+            ![file, name ?? "no name"].every((v) => v && typeof v === "string") ||
+            typeof text !== "string"
+          )
+            return answer({ refusal: "an empty body" })
+          return void groups.text(text, name as string | undefined, { file: file as string }).then(
+            ({ ids, said }) => answer({ ids, note: said }),
+            (error: Error) => answer({ refusal: error.message }),
+          )
+        }
         const words = forGroup(asked.groupText)
         if (groups && words)
           return void groups.text(words.value, words.name).then(
@@ -245,7 +262,11 @@ export const photoRequest = (path: string, file: string) => ask(path, { photo: f
 // wa send --group's, wa photo --group's and wa groups' side.
 export const requestGroup = (
   path: string,
-  asked: { groupPhoto: ForGroup } | { groupText: ForGroup } | { groups: true },
+  asked:
+    | { groupPhoto: ForGroup }
+    | { groupSend: GroupSend }
+    | { groupText: ForGroup }
+    | { groups: true },
 ) => ask(path, asked, 600_000)
 
 // wa alert-set's side: the owner's message id to ops-wa, and its answer.
