@@ -38,6 +38,27 @@ export async function keep(
   return path
 }
 
+// Pure: a photo's or a PDF's type by its first bytes, or undefined for anything else, since a sender can name a file as they like.
+export const sniff = (bytes: Uint8Array): string | undefined => {
+  const head = Buffer.from(bytes.subarray(0, 12)).toString("latin1")
+  if (head.startsWith("%PDF-")) return "application/pdf"
+  if (head.startsWith("\xff\xd8\xff")) return "image/jpeg"
+  if (head.startsWith("\x89PNG\r\n\x1a\n")) return "image/png"
+  if (head.startsWith("RIFF") && head.slice(8) === "WEBP") return "image/webp"
+}
+
+// A download's bytes, stopped at the first chunk past max, since the size a message states is its sender's word.
+export const capped = async (chunks: AsyncIterable<Uint8Array>, max: number): Promise<Buffer> => {
+  const kept: Uint8Array[] = []
+  let size = 0
+  for await (const chunk of chunks) {
+    size += chunk.length
+    if (size > max) throw new Error(`it is over ${max} bytes`)
+    kept.push(chunk)
+  }
+  return Buffer.concat(kept)
+}
+
 export type Run = (argv: string[]) => Promise<{ code: number; out: string }>
 
 // A run that answers with stdout alone, since whisper-cli logs its model load to stderr and the note's words are stdout's.

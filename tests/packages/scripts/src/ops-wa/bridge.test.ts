@@ -258,13 +258,15 @@ describe("ops-wa's bridge", () => {
     h.fake.emit("call", [{ from: jid(STRANGER), status: "offer" }])
     await h.settle()
     expect(h.relayed).toEqual([])
-    expect((await h.dropped()).map((l) => l.split(" ")[1])).toEqual([
-      "group",
+    const kinds = (await h.dropped()).map((l) => l.split(" ")[1])
+    // the groups have a queue of their own, so their line has no set place
+    expect(kinds.filter((kind) => kind !== "group")).toEqual([
       "status",
       "broadcast",
       "newsletter",
       "call",
     ])
+    expect(kinds).toHaveLength(5)
   })
 
   test("passes over its own messages and a history sync's, and logs neither", async () => {

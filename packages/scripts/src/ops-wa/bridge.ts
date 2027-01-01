@@ -56,7 +56,17 @@ import {
   pendingLines,
   reacted,
 } from "./escalate"
-import { groupFor, groupLines, groupNamed, heard, tagged, toUs } from "./group-tags"
+import {
+  type GroupMedia,
+  fromGroup,
+  groupPass,
+  groupTalk,
+  missedOne,
+  readGroup,
+  type Talk,
+  wholeGroup,
+} from "./group"
+import { groupFor, groupLines, groupNamed, groupNameOf, heard, tagged, toUs } from "./group-tags"
 import { HOUR, OWNER_WINDOW_MS, ownFolder, readOwn, SEND, typingMs, writeOwn } from "./habits"
 import { keep, within } from "./media"
 import {
@@ -75,6 +85,7 @@ import { alertSeedFile } from "./seed"
 import { type Answered, CONFIRM_MS, type NewMessage, openQuestion, sentFile } from "./setting-set"
 import {
   claimText,
+  groupList,
   type GroupInfo,
   pictureRefusal,
   sharedGroups,
@@ -96,7 +107,7 @@ import {
 } from "./text"
 import type { Vote, votedOptions } from "./votes"
 
-type Key = {
+export type Key = {
   fromMe?: boolean | null
   id?: string | null
   participant?: string | null
@@ -112,6 +123,8 @@ export type Incoming = {
   messageStubParameters?: string[] | null
   // when it was sent, in whole seconds, as WhatsApp gives it
   messageTimestamp?: number | null
+  // what its sender calls themselves
+  pushName?: string | null
   status?: number | null
 }
 export type Upsert = { messages: Incoming[]; type: string }
@@ -125,7 +138,13 @@ export type Update = {
     status?: number | null
   }
 }
-type Events = { call: Call[]; "messages.update": Update[]; "messages.upsert": Upsert }
+type Events = {
+  call: Call[]
+  "group-participants.update": unknown
+  "groups.upsert": unknown
+  "messages.update": Update[]
+  "messages.upsert": Upsert
+}
 // The calls ops-wa makes on a Baileys socket, so a test hands it a fake one.
 export type Sock = {
   ev: { on<K extends keyof Events>(name: K, fn: (arg: Events[K]) => void): void }
@@ -162,6 +181,8 @@ export const liveSock = (current: () => Sock | undefined): Sock => ({
 export type Io = {
   // the second number in E.164, wa.alert, read afresh for each send and each message, empty for none: it gets alerts and chats as a guest, and its messages are data
   alert?: () => Promise<string>
+  // the groups' last messages, which the bridge keeps and a post quotes
+  talk?: Talk
   // writes one line of the chat record the dashboard's WhatsApp app reads, writeChat on dir unless a test hands in another; nothing waits for it
   chat?: (line: ChatLine) => Promise<void>
   // <data>/whatsapp
@@ -198,6 +219,8 @@ export type Mode = {
   draft?: (bodies: string[]) => Promise<string[]>
   // the send of a pending alert on to the alert number; a bridge with none leaves pending alerts as they are
   escalate?: (body: string) => Promise<string>
+  // where a photo or a PDF of a group is kept and how it is downloaded; a bridge with none names only its kind
+  groupMedia?: GroupMedia
   // the Inbox, for its cards on WhatsApp; a bridge with none sends none
   inbox?: Inbox
   // reacts ✅ on one of our own messages in the owner's chat, a settled card's text; a bridge with none marks no card
@@ -400,8 +423,6 @@ async function inbound(io: Io & Mode, m: Incoming, sock: Sock, late = false) {
       "ops-wa: a late message of the owner's was handled before or is old, so it stops here",
     )
   const kind = chatKind(remoteJid)
-  // a group returns here, before every step that answers a card, a draft, a question or an alert
-  if (kind === "group" && (await fromGroup(io, m, sock))) return
   if (kind) return drop(io, kind, participant ?? remoteJid)
   if (!isFrom(m.key, io.owner)) {
     const alert = (await io.alert?.()) ?? ""
@@ -655,11 +676,9 @@ async function fromAlert(io: Io & Mode, alert: string, m: Incoming) {
   if (!said?.about) await seen(io, m, "alert", at)
 }
 
-// group-heard.json, the bridge's queue's: when each group's messages to us came, the last hour's, so a busy one fills neither the dispatcher's transcript nor WhatsApp's list call
+// group-heard.json, the groups' queue's: when each group's messages to us came, the last hour's, so a busy one fills neither the dispatcher's transcript nor WhatsApp's list call
 const groupHeardFile = (dir: string) => join(dir, "group-heard.json")
 export const GROUP_HOUR = 20
-// the owner's messages wait behind the list, so its time is short
-const GROUP_LIST_MS = 5_000
 // The line the dispatcher reads for a group message to ops-wa's number, under the alert number's tag, each outside word inside its JSON, with the group's short name; with no entry, a sender the names file does not name, it holds no word of theirs, and with a number in place of the group, its members, neither a word nor a title.
 export const groupLine = (
   at: number,
@@ -679,25 +698,52 @@ export const groupLine = (
   return until ? `${said}${last}${new Date(until).toISOString()}.` : said
 }
 
-// A group message goes on as data when it tags ops-wa's number or quotes one of its messages, in a group that holds this number and the owner's (shared-group.ts), while WhatsApp mode is on: false for any other, which is dropped. It is kept nowhere, it answers nothing, and ops-wa sends nothing back (ADR 0056).
-async function fromGroup(io: Io & Mode, m: Incoming, sock: Sock): Promise<boolean> {
+type Groups = () => Promise<GroupInfo[] | undefined>
+// A group message, on the groups' own queue, while WhatsApp mode is on: a group groups.json names and the owner created is read whole (ADR 0057, group.ts), and any other by its messages to us alone. It answers no card, draft, question or alert, and what is not read is dropped.
+async function inGroup(
+  io: Io & Mode & { talk: Talk },
+  m: Incoming,
+  me: Sock["user"],
+  groups: Groups,
+  late: boolean,
+) {
+  const chat = m.key.remoteJid!
+  let unread = false
+  const named = await groupNameOf(dirname(io.dir), chat).catch(() => void (unread = true))
+  const on = await io.on()
+  if (named && on) {
+    const list = await groups()
+    if (!list) return missedOne(io, chat, m)
+    const group = wholeGroup(list, chat, io.owner)
+    if (group) return readGroup(io, group, m, me)
+  }
+  if (!late && (await taggedIn(io, m, me, groups))) return
+  if (unread && on) await missedOne(io, chat, m)
+  if (late) return io.log("ops-wa: a late message from another chat than the owner's stops here")
+  await drop(io, "group", m.key.participant ?? chat)
+}
+
+// A message of a group not read whole goes on as data when it tags ops-wa's number or quotes one of its messages, in a group that holds this number and the owner's (shared-group.ts), while WhatsApp mode is on: false for any other, which is dropped. It is kept nowhere, it answers nothing, and ops-wa sends nothing back (ADR 0056).
+async function taggedIn(io: Io & Mode, m: Incoming, me: Sock["user"], groups: Groups) {
   const chat = m.key.remoteJid!
   const message = unwrap(m.message ?? {})
-  const us = toUs(message, sock.user)
+  const us = toUs(message, me)
   if (!us || !(await io.on())) return false
   const at = io.now()
   const hash = createHash("sha256").update(chat).digest("hex")
-  const came = Object.entries(await readOwn<Record<string, number[]>>(groupHeardFile(io.dir), {}))
-    .map(([group, times]) => [group, times.filter((time) => at - time < HOUR)] as const)
+  // a file that does not hold times by group counts as none
+  const came = Object.entries(
+    (await readOwn<Record<string, unknown> | null>(groupHeardFile(io.dir), {})) ?? {},
+  )
+    .map(([group, times]) => [group, hourOf(times, at)] as const)
     .filter(([, times]) => times.length > 0)
   const times = came.find(([group]) => group === hash)?.[1] ?? []
   if (times.length >= GROUP_HOUR) return false
   await ownFolder(io.dir)
   await writeOwn(groupHeardFile(io.dir), { ...Object.fromEntries(came), [hash]: [...times, at] })
-  const groups = await within(GROUP_LIST_MS, sock.groupFetchAllParticipating()).catch(() => {
-    throw new Error("WhatsApp gave no list of groups")
-  })
-  const shared = sharedGroups(Object.values(groups), io.owner)
+  const list = await groups()
+  if (!list) throw new Error("WhatsApp gave no list of groups")
+  const shared = sharedGroups(list, io.owner)
   const group = shared.find((g) => g.id === chat)
   if (!group) return false
   const data = dirname(io.dir)
@@ -711,6 +757,9 @@ async function fromGroup(io: Io & Mode, m: Incoming, sock: Sock): Promise<boolea
   )
   return true
 }
+
+const hourOf = (times: unknown, now: number): number[] =>
+  (Array.isArray(times) ? times : []).filter((time) => time <= now && now - time < HOUR)
 
 // A photo, voice note, video or document kept in the media folder, and what the dispatcher hears of it: the path, a caption, a document's name, and a voice note's or video's words through the same transcriber, or that it was not transcribed; one that could not be downloaded or kept is named by its kind alone, never its words; undefined for any other kind.
 async function saved(io: Io & Mode, m: Incoming, message: Record<string, unknown>, at: number) {
@@ -1246,10 +1295,24 @@ async function pass(io: Io & Mode) {
   }
 }
 
-// One bridge per process, so one queue writes its state files across every reconnect and handles the owner's messages in the order they came.
+// One bridge per process, so one queue writes its state files across every reconnect and handles the owner's messages in the order they came. The groups have a queue of their own.
 export function bridge(io: Io & Mode) {
   let chain = Promise.resolve()
+  let groupChain = Promise.resolve()
   let passing = false
+  let groupPassing = false
+  let current: Sock | undefined
+  const talk = io.talk ?? groupTalk(io.now)
+  const list = groupList(io.now, async () => {
+    if (!current) throw new Error(NOT_CONNECTED)
+    return current.groupFetchAllParticipating()
+  })
+  const groupQueue = (job: () => Promise<unknown>) => {
+    groupChain = groupChain.then(job).then(
+      () => {},
+      (error: Error) => io.log(`ops-wa: a group's message was not handed on: ${error.message}`),
+    )
+  }
   // the ids of the owner's messages whose late copy came with no words yet, since the words can follow under the same id as a live message
   const wordless = new Set<string>()
   const queue = (job: () => Promise<unknown>) => {
@@ -1260,10 +1323,22 @@ export function bridge(io: Io & Mode) {
   }
   return {
     attach: (sock: Sock) => {
+      current = sock
+      list.changed()
+      // not groups.update, which Baileys sends for every group each time the list is asked for
+      sock.ev.on("group-participants.update", list.changed)
+      sock.ev.on("groups.upsert", list.changed)
       sock.ev.on("messages.upsert", ({ messages, type }) => {
         queue(() => pinSignals(io, messages.map(fromMessage)))
         // "append" holds the messages that waited while ops-wa was not connected, beside its own sends
         for (const m of messages) {
+          if (m.key.remoteJid?.endsWith("@g.us")) {
+            if (!m.key.fromMe)
+              groupQueue(() =>
+                inGroup({ ...io, talk }, m, sock.user, list.groups, type !== "notify"),
+              )
+            continue
+          }
           const id = m.key.id ?? ""
           if (type !== "notify" && id && !m.message && isFrom(m.key, io.owner)) wordless.add(id)
           const late = type !== "notify" || wordless.has(id)
@@ -1284,9 +1359,13 @@ export function bridge(io: Io & Mode) {
         for (const c of calls) if (c.status === "offer") queue(() => drop(io, "call", c.from))
       })
     },
-    idle: () => chain,
+    idle: () => Promise.all([chain, groupChain]).then(() => {}),
     // one pass queued or running at a time: a text can take longer to type than the timer between passes, and the owner's message would wait behind each pass that stacked up
     pass: () => {
+      if (!groupPassing) {
+        groupPassing = true
+        groupQueue(() => groupPass(io, list.groups).finally(() => (groupPassing = false)))
+      }
       if (passing) return
       passing = true
       queue(() => pass(io).finally(() => (passing = false)))
@@ -1651,8 +1730,8 @@ export const catchUpOf = (held: Held[], zone: string): string => {
   ].join("\n\n")
 }
 
-// What a group's post carries beside its text: a file from the outbox.
-export type GroupExtra = { file?: string }
+// What a group's post carries beside its text: a message of that group it quotes, by its id, or a file from the outbox.
+export type GroupExtra = { file?: string; quote?: string }
 
 // the words a send carries, a text or a file's caption, which its typing time and ours.json read
 const wordsOf = (content: Content) =>
@@ -1774,6 +1853,11 @@ export function sender(
     if (!id) throw new Error("WhatsApp gave the poll no id, so its votes cannot be read")
     return { id, secret: Buffer.from(messageSecret).toString("base64") }
   }
+  // what a group sent goes to no other group, no guest and no picture, by its bytes (group.ts)
+  const notFromGroup = async (bytes: Uint8Array) => {
+    if (await fromGroup(io.dir, bytes))
+      throw new Error("that file came from a WhatsApp group, so it goes to no other chat")
+  }
   // a body of several messages sends each as its own, split on its own, as a draft's intro and words go; waited, the id of a text that waited behind a question, keeps each part as it goes, so a restart sends only the parts still unsent
   const sendNow = async (
     bodies: string | string[],
@@ -1793,6 +1877,7 @@ export function sender(
     const words = [body, file?.name, file?.text].filter(Boolean).join("\n")
     const refusal = refusalOf(words)
     if (refusal) throw new Error(refusal)
+    if (file && kind === "guest") await notFromGroup(file.bytes)
     const now = io.now()
     const alert = kind === "alert" || kind === "first"
     const second = kind === "reply" ? "" : ((await io.alert?.()) ?? "")
@@ -2204,6 +2289,7 @@ export function sender(
     if (!own) throw new Error("ops-wa is not linked")
     if (!io.photo) throw new Error("this sender sets no photo")
     const bytes = await io.photo(outboxDir(dirname(io.dir)), path)
+    await notFromGroup(await Bun.file(path).bytes())
     await io.sock.updateProfilePicture(own, bytes).catch((error: Error) => {
       throw new Error(`WhatsApp refused the photo: ${error.message}`)
     })
@@ -2219,22 +2305,30 @@ export function sender(
     const group = await groupFor(dirname(io.dir), await groupsNow(), io.owner, name)
     return { group, to: `the group${name ? ` ${name}` : ""}, ${group.participants.length} members` }
   }
-  // one text in a group that holds this number and the owner's, by its short name once there can be more than one, claimed before it goes, so a second call with the same words posts nothing (shared-group.ts), each @name in it a mention (group-tags.ts); beside it a file from the outbox, the text its caption (ADR 0059)
+  // one text in a group that holds this number and the owner's, by its short name once there can be more than one, claimed before it goes, so a second call with the same words posts nothing (shared-group.ts), each @name in it a mention (group-tags.ts); beside it a message of that group it quotes (ADR 0057), or a file from the outbox, the text its caption (ADR 0059)
   const groupTextNow = async (
     text: string,
     name?: string,
-    { file: path }: GroupExtra = {},
+    { file: path, quote }: GroupExtra = {},
   ): Promise<Out> => {
     const data = dirname(io.dir)
+    const shape = extraRefusal({ file: path, quote }, text)
+    if (shape) throw new Error(shape)
     const file = path ? await readOutbound(outboxDir(data), path, true) : undefined
     const why = refusalOf([text, file?.name, file?.text].filter(Boolean).join("\n"))
     if (why) throw new Error(why)
+    if (file) await notFromGroup(file.bytes)
     if (text.length > SEND.partChars)
       throw new Error(`a text for the group is ${SEND.partChars} characters at most`)
     const { group, to } = await groupNow(name)
+    const copy = quote ? io.talk?.find(group.id, quote) : undefined
+    if (quote && !copy)
+      throw new Error(
+        "that group has no such message to quote, so nothing went: ops-wa keeps each group's last 200 for 24 hours, and none from before its last start",
+      )
     const { mentions, tags, text: words } = await tagged(data, text, group)
-    await claimText(io, group.id, text, file?.bytes)
-    const [first, ...rest] = messagesOf([words], { file })
+    await claimText(io, group.id, text, { file: file?.bytes, quote })
+    const [first, ...rest] = messagesOf([words], { file, quote: copy })
     const ids: string[] = []
     for (const content of [{ ...first!, ...(mentions && { mentions }) } as Content, ...rest]) {
       const typed = wordsOf(content) ? typingMs(text.length, io.random) : 0
@@ -2250,6 +2344,7 @@ export function sender(
   const groupPhotoNow = async (path: string, name?: string) => {
     if (!io.photo) throw new Error("this sender sets no photo")
     const bytes = await io.photo(outboxDir(dirname(io.dir)), path)
+    await notFromGroup(await Bun.file(path).bytes())
     const { group, to } = await groupNow(name)
     await io.sock.updateProfilePicture(group.id, bytes).catch((error: unknown) => {
       throw new Error(pictureRefusal(error))

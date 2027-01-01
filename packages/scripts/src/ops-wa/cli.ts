@@ -35,9 +35,10 @@ import { alertSet } from "./alert-set"
 import { bridge, type Inbox, liveSock, pinLogFile, pinLogWriter, type Sock, sender } from "./bridge"
 import { type Card, termsOf } from "./cards"
 import { runCheck } from "./escalate"
+import { groupTalk } from "./group"
 import { holdsAuth, keepAlive, ownFolder, releaseLock, SOCKET, takeLock, writeOwn } from "./habits"
 import { life, type LinkSock, pairingCard, unguarded } from "./life"
-import { mediaDir, modelPath, stdoutRun, transcriber } from "./media"
+import { capped, mediaDir, modelPath, stdoutRun, transcriber } from "./media"
 import { outboxDir } from "./outbound"
 import { ownerSteps } from "./owner-run"
 import { readPhoto } from "./photo"
@@ -195,6 +196,7 @@ const main = async () => {
   }
   const { saveCreds, state } = await useMultiFileAuthState(join(dir, "auth"))
   let current: Sock | undefined
+  const talk = groupTalk(Date.now)
   const send = sender({
     alert,
     delay: () => waSetting("wa.alertDelayMinutes"),
@@ -216,6 +218,7 @@ const main = async () => {
     },
     sleep: Bun.sleep,
     sock: liveSock(() => current),
+    talk,
   })
   const path = socketPath(data)
   await unlink(path).catch(() => {})
@@ -289,6 +292,11 @@ const main = async () => {
     dir,
     draft: send.draft,
     escalate: (body) => send(body, "escalate"),
+    groupMedia: {
+      dir: mediaDir(data),
+      download: async (m, max) =>
+        capped(await downloadMediaMessage(m as WAMessage, "stream", {}), max),
+    },
     inbox: inboxOf(),
     log: (line) => console.log(line),
     mark: send.mark,
@@ -331,6 +339,7 @@ const main = async () => {
     remind: send.remind,
     reply: send,
     sleep: Bun.sleep,
+    talk,
     stuck: () => stuckOf("dispatcher", data, config, seconds()),
     votes: votedOptions,
     waiter: (name, since) => waiterSince(join(data, "ops", "outbox"), name, since),

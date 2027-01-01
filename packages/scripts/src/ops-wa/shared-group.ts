@@ -2,15 +2,16 @@ import { createHash } from "node:crypto"
 import { join } from "node:path"
 
 import { ownFolder, OWNER_WINDOW_MS, writeOwn } from "./habits"
+import { within } from "./media"
 
-// The groups that hold both ops-wa's number and the owner's, where wa send --group posts a text and wa photo --group sets the picture. No line here names a group, a member or a number.
+// The groups that hold both ops-wa's number and the owner's, where wa send --group posts a text, a quoted answer or a file and wa photo --group sets the picture. No line here names a group, a member or a number.
 
 // A group as WhatsApp lists it to a member: its members by number or LID, the number beside a LID where WhatsApp gives it, and who created it, by LID, by number or not at all.
 export type GroupInfo = {
   id: string
   owner?: string
   ownerPn?: string
-  participants: { id: string; phoneNumber?: string | null }[]
+  participants: { admin?: string | null; id: string; phoneNumber?: string | null }[]
   subject?: string
 }
 
@@ -33,6 +34,25 @@ export const createdBy = (group: GroupInfo, e164: string): boolean | undefined =
 export const sharedGroups = (groups: GroupInfo[], owner: string): GroupInfo[] =>
   groups.filter((g) => memberOf(g, owner))
 
+const LIST_MS = 10_000
+const LIST_KEPT_MS = 5 * 60_000
+const LIST_SKIP_MS = 10_000
+// The list of groups as a message needs it, asked of WhatsApp once in 5 minutes at most and again after changed, and not for 10 seconds after a look that failed, which gives undefined.
+export const groupList = (now: () => number, fetch: () => Promise<Record<string, GroupInfo>>) => {
+  let last: { at: number; groups?: GroupInfo[] } | undefined
+  return {
+    changed: () => void (last = undefined),
+    groups: async () => {
+      if (last && now() - last.at < (last.groups ? LIST_KEPT_MS : LIST_SKIP_MS)) return last.groups
+      const mine: { at: number; groups?: GroupInfo[] } = { at: now() }
+      last = mine
+      const groups = await within(LIST_MS, fetch()).catch(() => undefined)
+      mine.groups = groups && Object.values(groups)
+      return mine.groups
+    },
+  }
+}
+
 export const UNKNOWN =
   "WhatsApp gave no answer, so the text may be in the group: look there; ops-wa refuses the same words for 24 hours"
 export const UNKNOWN_FILE =
@@ -43,13 +63,15 @@ export async function claimText(
   io: { dir: string; now: () => number },
   group: string,
   text: string,
-  file?: Uint8Array,
+  // what goes beside the text, so a short answer can go to two messages
+  { file, quote }: { file?: Uint8Array; quote?: string } = {},
 ) {
   const path = join(io.dir, "group-texts.json")
   const now = io.now()
   const hash = createHash("sha256")
     .update(`${group}\n${text}`)
     .update(file ? `\n${createHash("sha256").update(file).digest("hex")}` : "")
+    .update(quote ? `\n${quote}` : "")
     .digest("hex")
   // no file is no text yet; one that does not read could hold these words, so nothing goes
   const { texts } = (await Bun.file(path)

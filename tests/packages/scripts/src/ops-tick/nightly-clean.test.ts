@@ -2613,7 +2613,7 @@ describe("ops-wa's kept WhatsApp files", () => {
     expect(existsSync(folder)).toBe(true)
   })
 
-  test("a 4th move waits out safe-delete's minute, and past 10 minutes of waits the rest stay for the next night", async () => {
+  test("a 4th move waits out safe-delete's minute, and past 40 minutes of waits the rest stay for the next night", async () => {
     let clock = Date.parse("2026-11-11T03:00:00Z")
     const waits: number[] = []
     const t = goneNight([], [], {
@@ -2623,13 +2623,13 @@ describe("ops-wa's kept WhatsApp files", () => {
         clock += ms
       },
     })
-    const files = Array.from({ length: 40 }, (_, i) =>
-      keptFile(t.data, i, 8, `2026-11-03T03-00-00-000Z-000000${String(i).padStart(2, "0")}.jpg`),
+    const files = Array.from({ length: 130 }, (_, i) =>
+      keptFile(t.data, i, 8, `2026-11-03T03-00-00-000Z-00000${String(i).padStart(3, "0")}.jpg`),
     )
     await t.run()
-    expect(waits).toHaveLength(10)
-    expect(files.filter((path) => !existsSync(path))).toHaveLength(33)
-    expect(t.log()).toContain("moved 33 over 7 days old to the trash, left 7 for the next night")
+    expect(waits).toHaveLength(40)
+    expect(files.filter((path) => !existsSync(path))).toHaveLength(123)
+    expect(t.log()).toContain("moved 123 over 7 days old to the trash, left 7 for the next night")
   })
 
   test("with no media folder the step reads none", async () => {

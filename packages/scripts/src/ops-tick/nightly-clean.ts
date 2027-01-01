@@ -402,6 +402,8 @@ export function tempFolders(tmp = "/tmp"): string[] {
 const RM_CAP = /refused a \d+th removal: .* moved \d+ paths in the last minute/
 const CAP_WAIT_MS = 60_000
 const CAP_WAIT_BOUND_MS = 600_000
+// room for a day's 100 files of the groups (ops-wa/group.ts) and the owner's own
+const MEDIA_WAIT_BOUND_MS = 40 * CAP_WAIT_MS
 // The refs API's answer for a sha GitHub does not hold (measured, 422).
 const UNKNOWN_SHA = /Object does not exist/
 
@@ -880,7 +882,7 @@ export const nightlyClean =
         removed.push(`${gone} skill snapshots in ${join(data, "orgs")} (playground rm --list)`)
       return `trashed ${gone}, ${left ? `${left.length} left for the next run` : `the rest kept: ${unread}`}`
     })
-    // Each plain file ops-wa kept over 7 days ago goes to the trash through safe-delete's wa-media carve-out, which takes only the names ops-wa writes; a link and a folder stay unread, and each other old file stays, named. safe-delete takes 3 moves a minute, so the step waits a minute for room, 10 minutes in all, and leaves the rest for the next night.
+    // Each plain file ops-wa kept over 7 days ago goes to the trash through safe-delete's wa-media carve-out, which takes only the names ops-wa writes; a link and a folder stay unread, and each other old file stays, named. safe-delete takes 3 moves a minute, so the step waits a minute for room, 40 minutes in all, and leaves the rest for the next night.
     await step("WhatsApp files", async () => {
       const dir = mediaDir(data)
       const session = "nightly-clean-whatsapp"
@@ -895,7 +897,7 @@ export const nightlyClean =
       let trashed = 0
       let waited = 0
       for (const [i, path] of old.entries()) {
-        while (movesLeft(roots.trash, session, now()) === 0 && waited < CAP_WAIT_BOUND_MS) {
+        while (movesLeft(roots.trash, session, now()) === 0 && waited < MEDIA_WAIT_BOUND_MS) {
           await deps.sleep(CAP_WAIT_MS)
           waited += CAP_WAIT_MS
         }

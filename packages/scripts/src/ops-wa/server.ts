@@ -4,14 +4,14 @@ import { join } from "node:path"
 import type { GroupExtra, Kind, Out, Who } from "./bridge"
 import type { Extra } from "./outbound"
 
-// The one way into ops-wa: a unix socket in its own folder, mode 600, one JSON line each way ({body, alert?, delete?, edit?, file?, location?, quote?, source?, status?, to?, urgent?} in, `alert: true` an urgent alert to both numbers at once, `alert: "first"` one to the owner first with its source, `to: "alert"` a guest's reply, the rest a send's Extra (outbound.ts), `location` as [latitude, longitude], with a file, a location or a delete the body may be empty, or {alertSet} in, an owner's message id, or {react, id?, to?} in, a reaction, or {photo} in, a file's absolute path, or {groupPhoto} or {groupText} in, a picture's path or a text for a shared group (shared-group.ts), with a short name as {name, value}, or {groups: true} in, the list of them, or {settingSet: {id, key, value}} in, or {settingPropose: {key, value}} in, a session's proposal, or {settingPropose: {key, reset: true}} in, its proposed reset, or {ownerRun: {step, on?}} in, a session's ask for a listed step, {sent, ids?, note?} or {refusal} out, `ids` the sent messages' ids, the note saying who an alert missed); it listens on no port.
+// The one way into ops-wa: a unix socket in its own folder, mode 600, one JSON line each way ({body, alert?, delete?, edit?, file?, location?, quote?, source?, status?, to?, urgent?} in, `alert: true` an urgent alert to both numbers at once, `alert: "first"` one to the owner first with its source, `to: "alert"` a guest's reply, the rest a send's Extra (outbound.ts), `location` as [latitude, longitude], with a file, a location or a delete the body may be empty, or {alertSet} in, an owner's message id, or {react, id?, to?} in, a reaction, or {photo} in, a file's absolute path, or {groupPhoto} or {groupText} in, a picture's path or a text for a shared group (shared-group.ts), with a short name as {name, value}, or {groupSend: {file?, name?, quote?, text}} in, a text with the message it quotes or a file with its caption, or {groups: true} in, the list of them, or {settingSet: {id, key, value}} in, or {settingPropose: {key, value}} in, a session's proposal, or {settingPropose: {key, reset: true}} in, its proposed reset, or {ownerRun: {step, on?}} in, a session's ask for a listed step, {sent, ids?, note?} or {refusal} out, `ids` the sent messages' ids, the note saying who an alert missed); it listens on no port.
 export const socketPath = (data: string) => join(data, "whatsapp", "wa.sock")
 
 type Reply = { ids?: string[]; note?: string; refusal?: string; sent?: true }
 
 type Photo = (path: string) => Promise<string>
 
-// wa send --group's and wa photo --group's side: a text, and a picture by its path, for a group ops-wa shares with the owner, by its short name, and wa groups' list. Each has a key of its own, and a name makes its value an object, so an ops-wa that does not know it yet refuses it, and never takes it for the owner's text, its own photo or the only group.
+// wa send --group's and wa photo --group's side: a text, with a quote or a file beside it, and a picture by its path, for a group ops-wa shares with the owner, by its short name, and wa groups' list. Each has a key of its own, and a name makes its value an object, so an ops-wa that does not know it yet refuses it, and never takes it for the owner's text, its own photo or the only group.
 type Groups = {
   list: () => Promise<string>
   photo: (path: string, name?: string) => Promise<string>
@@ -29,7 +29,7 @@ const forGroup = (asked: unknown) => {
     : undefined
 }
 
-// a post with a file, under a key of its own too, so an ops-wa that does not know it posts no text without it
+// a post with a quote or a file, under a key of its own too, so an ops-wa that does not know it posts no text without them
 type GroupSend = GroupExtra & { name?: string; text: string }
 
 type React = (emoji: string, on: { id?: string; who?: Who }) => Promise<string>
@@ -148,13 +148,16 @@ export function serve(
           )
         const post = asked.groupSend as Record<keyof GroupSend, unknown> | undefined
         if (groups && post && typeof post === "object") {
-          const { file, name, text } = post
+          const { file, name, quote, text } = post
+          const given = [file, name, quote].filter((v) => v !== undefined)
           if (
-            ![file, name ?? "no name"].every((v) => v && typeof v === "string") ||
+            (file === undefined && quote === undefined) ||
+            !given.every((v) => v && typeof v === "string") ||
             typeof text !== "string"
           )
             return answer({ refusal: "an empty body" })
-          return void groups.text(text, name as string | undefined, { file: file as string }).then(
+          const extra = { file, quote } as GroupExtra
+          return void groups.text(text, name as string | undefined, extra).then(
             ({ ids, said }) => answer({ ids, note: said }),
             (error: Error) => answer({ refusal: error.message }),
           )
