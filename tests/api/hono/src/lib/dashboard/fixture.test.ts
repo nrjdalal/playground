@@ -721,6 +721,17 @@ describe("writeFixture", () => {
     expect(fixtureHerdrScreen(pane, dir)).toContain("1. Yes, switch to Sonnet")
   })
 
+  test("words typed into a pane that compacts stay in its box on Enter, and set no turn", () => {
+    const dir = join(scratch("fixture-enter"), "fixture")
+    writeFixture(shipped(), dir, ROOTS)
+    const { panes, screens } = readFixtureHerdr(dir)
+    const pane = panes.find((p) => screens[p.pane_id]?.includes("Compacting"))?.pane_id ?? ""
+    fixtureHerdrInput(pane, { text: "hello there" }, dir)
+    fixtureHerdrInput(pane, { keys: ["enter"] }, dir)
+    expect(fixtureHerdrScreen(pane, dir)).toContain("❯ hello there")
+    expect(readFixtureHerdr(dir).turns?.[pane]).toBeUndefined()
+  })
+
   test("types into no transcript outside its own folder, whatever its scratch state names", () => {
     const dir = join(scratch("fixture-outside"), "fixture")
     writeFixture(shipped(), dir, ROOTS)
@@ -1327,4 +1338,30 @@ process.exit(0)
     expect(out.after).toEqual(["working", "working"])
     expect(out.answered as string).toStartWith("● Asking.\n─")
   }, 60_000)
+
+  // so a page on a fixture stack can show why a message waits
+  test.each(["✻ Compacting conversation… (38s · esc to interrupt)", "  ⎿  Running…"])(
+    "a pane that draws %p holds the prompt as Claude Code does, and writes no line",
+    async (drawn) => {
+      const dir = scratch("fixture-held")
+      const fixture = withHerdr()
+      fixture.herdr!.screens["w1:p1"] = drawn
+      writeFixture(fixture, join(dir, "fixture"), ROOTS)
+      const { code, result, stderr } = await inFixture(
+        `const h = await import(\`\${API}/lib/dashboard/herdr\`)
+const { fixtureConfigDir } = await import(\`\${API}/lib/dashboard/fixture\`)
+const { holdsQueued } = await import(\`\${API}/lib/dashboard/deliver\`)
+await h.prompt("herdr:playground:w1:p1", "hello there")
+const screen = await h.readScreen("herdr:playground:w1:p1", 40)
+const lines = (await Bun.file(\`\${fixtureConfigDir()}/${HERDR_TRANSCRIPT}\`).text()).trim()
+console.log(JSON.stringify({ held: holdsQueued(screen, "hello there"), lines }))
+process.exit(0)
+`,
+        dir,
+      )
+      expect({ code, stderr: code === 0 ? "" : stderr }).toEqual({ code: 0, stderr: "" })
+      expect(result).toEqual({ held: true, lines: "" })
+    },
+    60_000,
+  )
 })
