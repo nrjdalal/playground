@@ -61,7 +61,7 @@ A throwaway session named `<id>-probe`, or `probe-<what>` when started before, s
 A lead's regular check of its own agents, for a picker waiting, a permission prompt, silence with no report, a worker off its chore, or a session gone, each acted on and recorded.
 
 **Dispatcher**:
-The dispatcher's own session: it routes each task by role, a new ask through the Planner and then a lead (the Builder or Ops), a fast lane straight to a lead, and holds no task of its own, so the sidebar lists it in its header, above the session groups, with no group title, and `/dashboard` opens its chat. The live dashboard itself belongs to a runner ([playbook](./extensions/core/skills/playbook/SKILL.md)).
+The dispatcher's own session: it routes each task by role, a result the owner wants at once to the manager over its system, any other new ask through the Planner and then a lead (the Builder or Ops), a fast lane straight to a lead, and holds no task of its own, so the sidebar lists it in its header, above the session groups, with no group title, and `/dashboard` opens its chat. The live dashboard itself belongs to a runner ([playbook](./extensions/core/skills/playbook/SKILL.md)).
 
 **Manager**:
 A session that manages under the dispatcher: the Planner, the Builder, Ops and the Optimizer, by default `planner`, `builder`, `ops` and `optimizer` by name, or any agent the dispatcher's roster gives the manager role. The dashboard lists managers under Orchestrators, below the dispatcher rows in the sidebar's header, with their tasks, A to Z by roster title until the owner drags them into an order of the owner's choosing. The factory's rules call the Builder and Ops leads (Lead).
