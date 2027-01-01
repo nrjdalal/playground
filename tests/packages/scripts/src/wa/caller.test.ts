@@ -117,6 +117,15 @@ describe("playground wa --group", () => {
       },
       none,
       {
+        delete: async (id, group) => {
+          asked.push({ groupDelete: id, ...(group && { group }) })
+          if (answer === "dies") server.stop(true)
+          return "asked WhatsApp"
+        },
+        edit: async (id, words, group) => {
+          asked.push({ groupEdit: id, words, ...(group && { group }) })
+          return "asked WhatsApp"
+        },
         list: async () => {
           asked.push("list")
           return "ada-team  4 members\nno name yet  3 members"
@@ -307,6 +316,75 @@ process.exit(await child.exited)
       expect(await run("alpha", args)).toMatchObject({ asked: [], code: 2 })
   })
 
+  test("--delete asks for one post of the group by its id, for the dispatcher alone (PG-4843)", async () => {
+    for (const [args, asked] of [
+      [["--group", "ada-team", "--delete", "m1"], { group: "ada-team", groupDelete: "m1" }],
+      [["--delete", "m1", "--group"], { groupDelete: "m1" }],
+    ] as const)
+      expect(await run("alpha", () => ["send", ...args])).toMatchObject({
+        asked: [asked],
+        code: 0,
+        out: "wa send: asked WhatsApp",
+      })
+    const other = await run("a1b2c3-worker", () => ["send", "--group", "--delete", "m1"])
+    expect(other).toMatchObject({ asked: [], code: 1 })
+    expect(other.out).toContain(REFUSED)
+    const lost = await run("alpha", () => ["send", "--group", "--delete", "m1"], "dies")
+    expect(lost).toMatchObject({ code: 1 })
+    expect(lost.out).toContain("so it may have gone: look at the group")
+  })
+
+  test("--delete with no id, a bad one, a text, a quote, a file or a picture beside it asks nothing (PG-4843)", async () => {
+    const at = (data: string) => join(data, "body.md")
+    for (const args of [
+      () => ["send", "--group", "ada-team", "--delete"],
+      () => ["send", "--group", "ada-team", "--delete", ""],
+      () => ["send", "--group", "ada-team", "--delete", "m 1"],
+      () => ["send", "--delete", "--group", "ada-team"],
+      () => ["send", "--group", "ada-team", "--delete", "m1", "--delete", "m2"],
+      (data: string) => ["send", "--group", "ada-team", "--delete", "m1", at(data)],
+      () => ["send", "--group", "ada-team", "--delete", "m1", "--quote", "in1"],
+      (data: string) => ["send", "--group", "ada-team", "--delete", "m1", "--file", at(data)],
+      (data: string) => ["photo", at(data), "--group", "ada-team", "--delete", "m1"],
+    ])
+      expect(await run("alpha", args)).toMatchObject({ asked: [], code: 2 })
+  })
+
+  test("--edit gives one post of the group the file's words, for the dispatcher alone (PG-4843)", async () => {
+    const at = (data: string) => join(data, "body.md")
+    for (const [args, asked] of [
+      [
+        (data: string) => ["--group", "ada-team", "--edit", "m1", at(data)],
+        { group: "ada-team", groupEdit: "m1", words: "hello" },
+      ],
+      [
+        (data: string) => [at(data), "--edit", "m1", "--group"],
+        { groupEdit: "m1", words: "hello" },
+      ],
+    ] as const)
+      expect(await run("alpha", (data) => ["send", ...args(data)])).toMatchObject({
+        asked: [asked],
+        code: 0,
+        out: "wa send: asked WhatsApp",
+      })
+    const edit = (data: string) => ["send", "--group", "--edit", "m1", at(data)]
+    expect(await run("a1b2c3-worker", edit)).toMatchObject({ asked: [], code: 1 })
+  })
+
+  test("--edit with no id, a bad one or no text, or with a quote, a file, a delete or a picture, asks nothing (PG-4843)", async () => {
+    const at = (data: string) => join(data, "body.md")
+    for (const args of [
+      (data: string) => ["send", "--group", "ada-team", at(data), "--edit"],
+      (data: string) => ["send", "--group", "ada-team", "--edit", "m 1", at(data)],
+      () => ["send", "--group", "ada-team", "--edit", "m1"],
+      (data: string) => ["send", "--group", "ada-team", "--edit", "m1", "--quote", "in1", at(data)],
+      (data: string) => ["send", "--group", "--edit", "m1", "--file", at(data), at(data)],
+      () => ["send", "--group", "ada-team", "--edit", "m1", "--delete", "m1"],
+      (data: string) => ["photo", at(data), "--group", "ada-team", "--edit", "m1"],
+    ])
+      expect(await run("alpha", args)).toMatchObject({ asked: [], code: 2 })
+  })
+
   test("Ops reads the groups and posts in none, and a worker does neither (PG-4833)", async () => {
     const list = () => ["groups"]
     expect(await run("gamma", list)).toMatchObject({
@@ -323,7 +401,7 @@ process.exit(await child.exited)
     expect(await run("gamma", () => ["groups", "all"])).toMatchObject({ asked: [], code: 2 })
   })
 
-  test.each([["--to", "alert"], ["--edit", "m1"], ["--status"], ["--group"], ["two-names"]])(
+  test.each([["--to", "alert"], ["--location", "1,2"], ["--status"], ["--group"], ["two-names"]])(
     "takes one file and nothing beside it: %s %s",
     async (...extra) => {
       const ran = await run("alpha", (data) => [...text(data), ...extra.map(String)])
@@ -339,7 +417,14 @@ test("ops-wa refuses a file whose name, group or caption is empty or no text (PG
   const asked: unknown[] = []
   const post = async (...given: unknown[]) => (asked.push(given), { ids: [], said: "sent" })
   const no = undefined
-  const groups = { list: async () => "", photo: async () => "", text: post }
+  const gone = async (...given: unknown[]) => (asked.push(given), "asked")
+  const groups = {
+    delete: gone,
+    edit: gone,
+    list: async () => "",
+    photo: async () => "",
+    text: post,
+  }
   const server = serve(socketPath(data), async () => "", no, no, no, no, no, no, groups)
   const good = { file: "/made/up.pdf", name: "ada-team", text: "hello" }
   try {
@@ -358,6 +443,23 @@ test("ops-wa refuses a file whose name, group or caption is empty or no text (PG
     expect(asked).toEqual([])
     await requestGroup(socketPath(data), { groupSend: good })
     expect(asked).toEqual([["hello", "ada-team", { file: "/made/up.pdf" }]])
+    // a delete or an edit with no id, an empty or wrong name or no words asks nothing (PG-4843)
+    const edit = { id: "m1", name: "ada-team", text: "hello" }
+    for (const bad of [{ id: "" }, { id: 5 }, { name: "" }, { name: 5 }]) {
+      const groupDelete = { id: "m1", name: "ada-team", ...bad } as { id: string }
+      expect(await requestGroup(socketPath(data), { groupDelete })).toEqual({
+        refusal: "an empty body",
+      })
+      const groupEdit = { ...edit, ...bad } as typeof edit
+      expect(await requestGroup(socketPath(data), { groupEdit })).toEqual({
+        refusal: "an empty body",
+      })
+    }
+    for (const text of ["", " ", 5])
+      expect(
+        await requestGroup(socketPath(data), { groupEdit: { ...edit, text } as typeof edit }),
+      ).toEqual({ refusal: "an empty body" })
+    expect(asked).toHaveLength(1)
   } finally {
     server.stop(true)
   }
@@ -378,6 +480,12 @@ test("an ops-wa that does not know --group yet sends nothing", async () => {
     // a name makes the value an object, which an ops-wa that knows one group alone refuses too
     const named = { groupText: { name: "ada-team", value: "hello" } }
     expect(await requestGroup(socketPath(data), named)).toEqual({ refusal: "an empty body" })
+    expect(await requestGroup(socketPath(data), { groupDelete: { id: "m1" } })).toEqual({
+      refusal: "an empty body",
+    })
+    expect(
+      await requestGroup(socketPath(data), { groupEdit: { id: "m1", text: "hello" } }),
+    ).toEqual({ refusal: "an empty body" })
     expect(asked).toEqual([])
   } finally {
     server.stop(true)

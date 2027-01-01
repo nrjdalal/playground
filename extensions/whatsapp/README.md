@@ -85,6 +85,7 @@ Add the spare number to a group you are in, and the dispatcher can post there an
 It asks for your yes before each text, except a simple and sure one. In a group it reads whole (below) it talks freely, and asks for your yes on money, a promise, a filing and anything in your name.
 To let it tag members, keep their short names and numbers in `wa/group-names.json` in the data folder, mode 600, as `{"ada": "+15550100004"}`: `@ada` in a text then tags that member.
 It can send a file there too, a zip included ([ADR 0059](../../.agents/adr/0059-a-post-in-a-group-can-carry-a-file.md)).
+It can edit its own post in the first 15 minutes, delete it, and quote it for 24 hours ([ADR 0060](../../.agents/adr/0060-our-own-post-in-a-group-can-be-edited-deleted-and-quoted.md)). WhatsApp does not say whether it took an edit or a delete, so look at the group.
 One such group works with no setup.
 For more, `wa/groups.json` in the data folder, mode 600, gives each a short name, as `{"ada-team": "<the group's id>"}`, and each post names its group ([ADR 0058](../../.agents/adr/0058-each-shared-group-has-a-short-name.md)).
 Ops fills that file from `playground wa groups`, so ask the dispatcher for it after you add the number to a new group.

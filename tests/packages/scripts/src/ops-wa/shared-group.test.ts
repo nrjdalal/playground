@@ -5,6 +5,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs"
@@ -18,6 +19,8 @@ import { readPhoto } from "../../../../../packages/scripts/src/ops-wa/photo"
 import {
   createdBy,
   UNKNOWN,
+  UNKNOWN_DELETE,
+  UNKNOWN_EDIT,
   UNKNOWN_FILE,
 } from "../../../../../packages/scripts/src/ops-wa/shared-group"
 import { fakeSocket, groupJid, jid, OWNER, SPARE, STRANGER } from "./fake-socket"
@@ -43,36 +46,50 @@ const harness = (members: { id: string; phoneNumber?: string }[] = [{ id: jid(OW
   const fake = fakeSocket()
   fake.groups[GROUP] = { id: GROUP, participants: [{ id: jid(SPARE) }, ...members] }
   const fails: { groups?: unknown; photo?: unknown; text?: unknown } = {}
+  const logged: string[] = []
   const slept: number[] = []
   let now = START
-  const send = sender({
-    device: SPARE,
-    dir: join(data, "whatsapp"),
-    now: () => now,
-    owner: OWNER,
-    photo: readPhoto,
-    random: () => 0.5,
-    sleep: async (ms) => void slept.push(ms),
-    sock: {
-      ...fake.sock,
-      groupFetchAllParticipating: async () => {
-        if (fails.groups) throw fails.groups
-        return fake.sock.groupFetchAllParticipating()
+  const start = () =>
+    sender({
+      device: SPARE,
+      dir: join(data, "whatsapp"),
+      log: (line) => void logged.push(line),
+      now: () => now,
+      owner: OWNER,
+      photo: readPhoto,
+      random: () => 0.5,
+      sleep: async (ms) => void slept.push(ms),
+      sock: {
+        ...fake.sock,
+        groupFetchAllParticipating: async () => {
+          if (fails.groups) throw fails.groups
+          return fake.sock.groupFetchAllParticipating()
+        },
+        sendMessage: async (to, content) => {
+          const sent = await fake.sock.sendMessage(to, content as never)
+          if (fails.text) throw fails.text
+          return sent
+        },
+        updateProfilePicture: async (to, content) => {
+          if (fails.photo) throw fails.photo
+          return fake.sock.updateProfilePicture(to, content)
+        },
       },
-      sendMessage: async (to, content) => {
-        const sent = await fake.sock.sendMessage(to, content as never)
-        if (fails.text) throw fails.text
-        return sent
-      },
-      updateProfilePicture: async (to, content) => {
-        if (fails.photo) throw fails.photo
-        return fake.sock.updateProfilePicture(to, content)
-      },
-    },
-  })
+    })
   const picture = join(outbox, "group.png")
   writeFileSync(picture, "made-up picture bytes")
-  return { data, fails, fake, picture, send, slept, wait: (ms: number) => (now += ms) }
+  return {
+    data,
+    fails,
+    fake,
+    logged,
+    picture,
+    // ops-wa started again on the same folder
+    restart: start,
+    send: start(),
+    slept,
+    wait: (ms: number) => (now += ms),
+  }
 }
 
 describe("a text for the one shared group (PG-4810)", () => {
@@ -182,13 +199,18 @@ describe("a text for the one shared group (PG-4810)", () => {
     expect(h.fake.sent).toHaveLength(1)
   })
 
-  test("the words are kept as a hash alone", async () => {
+  test("the words are kept in the record of our posts alone, to its owner alone, and go with the next post after 24 hours", async () => {
     const h = harness()
     await h.send.groupText("the receipts are in")
     const dir = join(h.data, "whatsapp")
     expect(readFileSync(join(dir, "group-texts.json"), "utf8")).toMatch(/[0-9a-f]{64}/)
-    for (const file of readdirSync(dir))
-      expect(readFileSync(join(dir, file), "utf8")).not.toContain("receipts")
+    const holds = () =>
+      readdirSync(dir).filter((f) => readFileSync(join(dir, f), "utf8").includes("receipts"))
+    expect(holds()).toEqual(["group-own.json"])
+    expect(statSync(join(dir, "group-own.json")).mode & 0o777).toBe(0o600)
+    h.wait(DAY)
+    await h.send.groupText("hello")
+    expect(holds()).toEqual([])
   })
 
   test("a token and a text over 3,500 characters do not go, and can go once they are fixed", async () => {
@@ -523,5 +545,281 @@ describe("a file in a group's post (PG-4837)", () => {
       await expect(h.send.groupText("new", name, { file })).rejects.toThrow(line)
     expect(h.fake.sent).toEqual([])
     expect(readdirSync(h.data)).not.toContain("whatsapp")
+  })
+})
+
+describe("our own post in a group, edited, deleted and quoted (PG-4843)", () => {
+  const LIDS = { ada: "99000000000004@lid", ours: "99000000000002@lid" }
+  const two = () => {
+    const h = harness()
+    h.fake.groups[OTHER] = {
+      id: OTHER,
+      participants: [
+        { id: LIDS.ours, phoneNumber: jid(SPARE) },
+        { id: jid(OWNER) },
+        { id: LIDS.ada, phoneNumber: jid(STRANGER) },
+      ],
+    }
+    mkdirSync(join(h.data, "wa"), { recursive: true })
+    const write = (name: string, value: object) =>
+      writeFileSync(join(h.data, "wa", name), JSON.stringify(value), { mode: 0o600 })
+    write("groups.json", { family: OTHER, team: GROUP })
+    write("group-names.json", { ada: STRANGER, olive: OWNER })
+    const outbox = (name: string, bytes: string) => {
+      const path = join(outboxDir(h.data), name)
+      writeFileSync(path, bytes)
+      return path
+    }
+    const last = () => h.fake.sent.at(-1)!
+    return { ...h, last, outbox }
+  }
+  const key = (id: string, group = OTHER) => ({ fromMe: true, id, remoteJid: group })
+  const NO_POST = "ops-wa's record holds no post of ours with that id in that group"
+  const NO_QUOTE = "that group has no such message to quote"
+  const MINUTE = 60_000
+
+  test("a post that went is a post, also when its record cannot be written", async () => {
+    const h = two()
+    mkdirSync(join(h.data, "whatsapp", "group-own.json"), { recursive: true })
+    expect((await h.send.groupText("hello", "family")).ids).toEqual(["m1"])
+    expect(h.logged).toEqual(["ops-wa: the record of our posts in groups was not written"])
+  })
+
+  describe("delete", () => {
+    const ASKED = "asked WhatsApp to delete it for everyone in the group"
+
+    test("asks for the sender's own delete, never an admin's, for a post no record holds", async () => {
+      const h = two()
+      h.fake.groups[OTHER]!.participants[0]!.admin = "admin"
+      expect(await h.send.groupDelete("3EB0MADEUP", "Family")).toBe(
+        `${ASKED} Family, 3 members: look at the group`,
+      )
+      // an admin's delete has fromMe false and a participant
+      expect(h.fake.sent.map(({ content, jid: to }) => ({ content, to }))).toEqual([
+        { content: { delete: key("3EB0MADEUP") }, to: OTHER },
+      ])
+    })
+
+    test("with no name it goes to the only shared group", async () => {
+      const h = harness()
+      expect(await h.send.groupDelete("m1")).toBe(`${ASKED}, 2 members: look at the group`)
+      expect(h.fake.sent[0]!.jid).toBe(GROUP)
+    })
+
+    test("an id that does not read as one, a group a post cannot go to and a post of another group ask WhatsApp nothing", async () => {
+      const h = two()
+      await h.send.groupText("hello", "team")
+      for (const [id, name, line] of [
+        ["", "family", "a delete takes a message's id"],
+        ["m 1", "family", "a delete takes a message's id"],
+        ["a".repeat(65), "family", "a delete takes a message's id"],
+        ["m9", "nobody", "does not hold nobody"],
+        ["m9", undefined, "more than one group"],
+        ["m1", "family", "that post is in another group"],
+      ] as const)
+        await expect(h.send.groupDelete(id, name)).rejects.toThrow(line)
+      expect(h.fake.sent).toHaveLength(1)
+    })
+
+    test("a deleted post can be edited and quoted no more, and its words stay refused for 24 hours", async () => {
+      const h = two()
+      await h.send.groupText("hello", "family")
+      await h.send.groupDelete("m1", "family")
+      await expect(h.send.groupEdit("m1", "hi", "family")).rejects.toThrow(NO_POST)
+      await expect(h.send.groupText("hi", "family", { quote: "m1" })).rejects.toThrow(NO_QUOTE)
+      await expect(h.send.groupText("hello", "family")).rejects.toThrow("these words went")
+      expect(h.fake.sent).toHaveLength(2)
+    })
+
+    test("a lost answer says that the post may be gone", async () => {
+      const h = two()
+      h.fails.text = new Error("timed out")
+      await expect(h.send.groupDelete("m1", "family")).rejects.toThrow(UNKNOWN_DELETE)
+    })
+  })
+
+  describe("edit", () => {
+    test("gives our post new words, with each tag a real mention, after a restart too", async () => {
+      const h = two()
+      await h.send.groupText("thanks, @olive", "family")
+      expect(await h.restart().groupEdit("m1", "thanks, @ada", "family")).toBe(
+        "asked WhatsApp to edit it in the group family, 3 members, tagged ada: look at the group",
+      )
+      expect(h.last()).toMatchObject({
+        content: {
+          edit: key("m1"),
+          linkPreview: null,
+          mentions: [LIDS.ada],
+          text: "thanks, @99000000000004",
+        },
+        jid: OTHER,
+      })
+    })
+
+    test("a post takes more than one edit, a quote then has the last words, and the same words can go back", async () => {
+      const h = two()
+      await h.send.groupText("one", "family")
+      await h.send.groupEdit("m1", "two", "family")
+      await h.send.groupEdit("m1", "one", "family")
+      await h.send.groupEdit("m1", "three", "family")
+      await h.send.groupText("yes", "family", { quote: "m1" })
+      expect(h.last().content.contextInfo).toMatchObject({
+        quotedMessage: { conversation: "three" },
+        stanzaId: "m1",
+      })
+    })
+
+    test("two edits at once both go, in turn, and the record keeps the last", async () => {
+      const h = two()
+      await h.send.groupText("one", "family")
+      await Promise.all([
+        h.send.groupEdit("m1", "two", "family"),
+        h.send.groupEdit("m1", "three", "family"),
+        h.send.groupText("four", "family"),
+      ])
+      expect(h.fake.sent.map(({ content }) => content.text)).toEqual([
+        "one",
+        "two",
+        "three",
+        "four",
+      ])
+      await h.send.groupText("yes", "family", { quote: "m1" })
+      await h.send.groupText("no", "family", { quote: "m4" })
+      expect(
+        h.fake.sent
+          .slice(-2)
+          .map(({ content }) => (content.contextInfo as { quotedMessage: object }).quotedMessage),
+      ).toEqual([{ conversation: "three" }, { conversation: "four" }])
+    })
+
+    test("goes in the post's first 15 minutes alone, its typing time counted in", async () => {
+      const h = two()
+      await h.send.groupText("hello", "family")
+      h.wait(15 * MINUTE - typingMs(2, () => 0.5))
+      await h.send.groupEdit("m1", "hi", "family")
+      await expect(h.send.groupEdit("m1", "a longer text", "family")).rejects.toThrow(
+        "first 15 minutes",
+      )
+      expect(h.fake.sent).toHaveLength(2)
+    })
+
+    test("an id of another group, of a member, of the owner's chat and one not in the record get one refusal", async () => {
+      const h = two()
+      await h.send.groupText("hello", "team")
+      writeFileSync(
+        join(h.data, "whatsapp", "own.json"),
+        JSON.stringify({ messages: [{ at: START, id: "own1", jid: jid(OWNER), kind: "reply" }] }),
+      )
+      const lines = await Promise.all(
+        ["m1", "own1", "in1", "m 1", ""].map((id) =>
+          h.send.groupEdit(id, "hi", "family").catch((error: Error) => error.message),
+        ),
+      )
+      expect(new Set(lines).size).toBe(1)
+      expect(lines[0]).toContain(NO_POST)
+      expect(lines[0]).toContain("a post from before that record")
+      expect(h.fake.sent).toHaveLength(1)
+    })
+
+    test("what a post refuses, an edit refuses: no words, a token, a long text, a name it cannot place, a wrong group", async () => {
+      const h = two()
+      await h.send.groupText("hello", "family")
+      for (const [text, name, line] of [
+        [" ", "family", "takes a body"],
+        [`ghp_${"a".repeat(36)}`, "family", "token"],
+        ["a".repeat(3_501), "family", "3500 characters"],
+        ["hi @nobody", "family", "does not hold @nobody"],
+        ["hi", "nobody", "does not hold nobody"],
+        ["hi", undefined, "more than one group"],
+      ] as const)
+        await expect(h.send.groupEdit("m1", text, name)).rejects.toThrow(line)
+      expect(h.fake.sent).toHaveLength(1)
+    })
+
+    test("a lost answer says that the edit may have gone", async () => {
+      const h = two()
+      await h.send.groupText("hello", "family")
+      h.fails.text = new Error("timed out")
+      await expect(h.send.groupEdit("m1", "hi", "family")).rejects.toThrow(UNKNOWN_EDIT)
+    })
+
+    test.each([
+      ["a.zip", "document", { fileName: "a.zip", mimetype: "application/zip" }],
+      ["a.png", "image", { mimetype: "image/png" }],
+      ["a.mp4", "video", { mimetype: "video/mp4" }],
+    ])("a caption is edited with its own file, %s", async (name, kind, more) => {
+      const h = two()
+      const file = h.outbox(name, "made up")
+      await h.send.groupText("for @olive", "family", { file })
+      await h.restart().groupEdit("m1", "for @ada", "family")
+      // the post, then its edit: never the file a second time
+      expect(h.fake.sent).toHaveLength(2)
+      expect(h.last().content as unknown).toEqual({
+        caption: "for @99000000000004",
+        edit: key("m1"),
+        [kind]: Buffer.from("made up"),
+        mentions: [LIDS.ada],
+        ...more,
+      })
+    })
+
+    test("a caption whose file is gone or changed, and a voice note, cannot be edited", async () => {
+      const h = two()
+      const file = h.outbox("a.zip", "one")
+      await h.send.groupText("new", "family", { file })
+      writeFileSync(file, "two")
+      const line = "the file it went with is not in the outbox as it was"
+      await expect(h.send.groupEdit("m1", "newer", "family")).rejects.toThrow(line)
+      rmSync(file)
+      await expect(h.send.groupEdit("m1", "newer", "family")).rejects.toThrow(line)
+      await h.send.groupText("listen", "family", { file: h.outbox("a.ogg", "made up") })
+      await expect(h.send.groupEdit("m3", "hear", "family")).rejects.toThrow("a voice note")
+      expect(h.fake.sent).toHaveLength(3)
+      await h.send.groupEdit("m2", "hear this", "family")
+      expect(h.last().content).toMatchObject({ edit: key("m2"), text: "hear this" })
+    })
+  })
+
+  describe("quote", () => {
+    test("takes our own post in a group not read whole, for 24 hours and after a restart, with our id as the group lists it and no short name", async () => {
+      const h = two()
+      await h.send.groupText("thanks, @ada", "family")
+      h.wait(DAY - 1)
+      await h.restart().groupText("and again", "family", { quote: "m1" })
+      expect(h.last().content).toEqual({
+        contextInfo: {
+          participant: LIDS.ours,
+          quotedMessage: { conversation: "thanks, @99000000000004" },
+          stanzaId: "m1",
+        },
+        linkPreview: null,
+        text: "and again",
+      })
+      h.wait(1)
+      await expect(h.send.groupText("late", "family", { quote: "m1" })).rejects.toThrow(NO_QUOTE)
+    })
+
+    test("a file with no caption is quoted by its kind", async () => {
+      const h = two()
+      await h.send.groupText("", "team", { file: h.outbox("a.zip", "one") })
+      await h.send.groupText("see this", "team", { quote: "m1" })
+      expect(h.last().content.contextInfo).toMatchObject({
+        participant: jid(SPARE),
+        quotedMessage: { conversation: "a document" },
+      })
+    })
+
+    test("our post in another group gets the refusal of a message ops-wa does not hold", async () => {
+      const h = two()
+      await h.send.groupText("hello", "team")
+      const lines = await Promise.all(
+        ["m1", "in1"].map((quote) =>
+          h.send.groupText("hi", "family", { quote }).catch((error: Error) => error.message),
+        ),
+      )
+      expect(lines[0]).toContain(NO_QUOTE)
+      expect(lines[1]).toBe(lines[0])
+      expect(h.fake.sent).toHaveLength(1)
+    })
   })
 })

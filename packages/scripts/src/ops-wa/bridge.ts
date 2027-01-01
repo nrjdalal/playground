@@ -66,11 +66,22 @@ import {
   type Talk,
   wholeGroup,
 } from "./group"
-import { groupFor, groupLines, groupNamed, groupNameOf, heard, tagged, toUs } from "./group-tags"
+import {
+  groupFor,
+  groupLines,
+  groupNamed,
+  groupNameOf,
+  heard,
+  oursOf,
+  peopleIn,
+  tagged,
+  toUs,
+} from "./group-tags"
 import { HOUR, OWNER_WINDOW_MS, ownFolder, readOwn, SEND, typingMs, writeOwn } from "./habits"
 import { keep, within } from "./media"
 import {
   type Content,
+  editOf,
   type Extra,
   extraRefusal,
   messagesOf,
@@ -85,11 +96,17 @@ import { alertSeedFile } from "./seed"
 import { type Answered, CONFIRM_MS, type NewMessage, openQuestion, sentFile } from "./setting-set"
 import {
   claimText,
-  groupList,
   type GroupInfo,
+  groupList,
+  groupPosts,
+  hashOf,
+  keepPosts,
   pictureRefusal,
+  type Post,
   sharedGroups,
   UNKNOWN,
+  UNKNOWN_DELETE,
+  UNKNOWN_EDIT,
   UNKNOWN_FILE,
 } from "./shared-group"
 import {
@@ -284,7 +301,7 @@ export const updateLine = (policy: string) =>
 export const UPDATE = updateLine(DEFAULT_POLICY)
 export const UPDATE_MS = 15 * 60_000
 
-// Each state file has one writer: owner.json, handed.json, last-alert.json, messages.json and receipts.json the bridge's queue, group-heard.json and groups/ the groups' queue, alert-sent.json, sends.json, sent.json, eyes.json, partial.json, quiet.json, remind.json, status.json and waits.json the sender's chain, so no write drops another's.
+// Each state file has one writer: owner.json, handed.json, last-alert.json, messages.json and receipts.json the bridge's queue, group-heard.json and groups/ the groups' queue, alert-sent.json, group-own.json, sends.json, sent.json, eyes.json, partial.json, quiet.json, remind.json, status.json and waits.json the sender's chain, so no write drops another's.
 const ownerFile = (dir: string) => join(dir, "owner.json")
 const sendsFile = (dir: string) => join(dir, "sends.json")
 // the times of the dispatcher's 👀 on the owner's messages, the last hour's, which hold the 3-minute hand-on and nothing else (ADR 0038)
@@ -1747,6 +1764,8 @@ export const catchUpOf = (held: Held[], zone: string): string => {
 // What a group's post carries beside its text: a message of that group it quotes, by its id, or a file from the outbox.
 export type GroupExtra = { file?: string; quote?: string }
 
+const taggedNote = (tags: string[]) => (tags.length > 0 ? `, tagged ${tags.join(", ")}` : "")
+
 // the words a send carries, a text or a file's caption, which its typing time and ours.json read
 const wordsOf = (content: Content) =>
   "text" in content ? content.text : "caption" in content ? content.caption : undefined
@@ -1797,11 +1816,11 @@ export function sender(
       await writeOwn(sentFile(io.dir), { messages: [...messages, { at: last, id }].slice(-50) })
     }
     const words = wordsOf(content)
-    // the shared group's text is kept as its claim's hash alone
+    // a post in a group is kept in group-own.json alone
     if (id && words && !jid.endsWith("@g.us")) {
       const { messages = [] } = await readOwn<{ messages?: Ours[] }>(oursFile(io.dir), {})
       // an edit gives the edited message its new words, so a reaction on it reads them
-      const edited = "edit" in content ? content.edit.id : undefined
+      const edited = "edit" in content ? content.edit?.id : undefined
       await writeOwn(oursFile(io.dir), {
         messages: edited
           ? messages.map((m) => (m.id === edited ? { ...m, text: words } : m))
@@ -2321,40 +2340,128 @@ export function sender(
     const group = await groupFor(dirname(io.dir), await groupsNow(), io.owner, name)
     return { group, to: `the group${name ? ` ${name}` : ""}, ${group.participants.length} members` }
   }
-  // one text in a group that holds this number and the owner's, by its short name once there can be more than one, claimed before it goes, so a second call with the same words posts nothing (shared-group.ts), each @name in it a mention (group-tags.ts); beside it a message of that group it quotes (ADR 0057), or a file from the outbox, the text its caption (ADR 0059)
-  const groupTextNow = async (
-    text: string,
-    name?: string,
-    { file: path, quote }: GroupExtra = {},
-  ): Promise<Out> => {
-    const data = dirname(io.dir)
-    const shape = extraRefusal({ file: path, quote }, text)
+  // what a post in a group and an edit of one both refuse, before the group is looked up; it gives the post's file
+  const postable = async (text: string, extra: Extra) => {
+    const shape = extraRefusal(extra, text)
     if (shape) throw new Error(shape)
-    const file = path ? await readOutbound(outboxDir(data), path, true) : undefined
+    const file = extra.file
+      ? await readOutbound(outboxDir(dirname(io.dir)), extra.file, true)
+      : undefined
     const why = refusalOf([text, file?.name, file?.text].filter(Boolean).join("\n"))
     if (why) throw new Error(why)
     if (file) await notFromGroup(file.bytes)
     if (text.length > SEND.partChars)
       throw new Error(`a text for the group is ${SEND.partChars} characters at most`)
+    return file
+  }
+  // the message went or may have, so a record that cannot be written fails no call
+  const recordPosts = (posts: Post[]) =>
+    keepPosts(io.dir, posts).catch(() =>
+      io.log?.("ops-wa: the record of our posts in groups was not written"),
+    )
+  // our own post as a quote needs it: by the id the group lists our number with, each short name in its words a tag again, so the group never sees one
+  const ownCopy = async (group: GroupInfo, id: string) => {
+    const post = (await groupPosts(io)).find((p) => p.id === id && p.group === group.id)
+    if (!post) return undefined
+    const data = dirname(io.dir)
+    const { personOf } = await peopleIn(data, group)
+    const words = post.text && (await tagged(data, post.text, group)).text
+    return {
+      id,
+      jid: personOf([...oursOf(io.sock.user), jidOf(io.device)]),
+      text: (words ?? MEDIA[`${post.kind}Message`] ?? "a message").slice(0, 1_000),
+    }
+  }
+  // one text in a group that holds this number and the owner's, by its short name once there can be more than one, claimed before it goes, so a second call with the same words posts nothing (shared-group.ts), each @name in it a mention (group-tags.ts); beside it a message of that group it quotes, a member's (ADR 0057) or our own (ADR 0060), or a file from the outbox, the text its caption (ADR 0059)
+  const groupTextNow = async (
+    text: string,
+    name?: string,
+    { file: path, quote }: GroupExtra = {},
+  ): Promise<Out> => {
+    const file = await postable(text, { file: path, quote })
     const { group, to } = await groupNow(name)
-    const copy = quote ? io.talk?.find(group.id, quote) : undefined
+    const copy = quote
+      ? ((await ownCopy(group, quote)) ?? io.talk?.find(group.id, quote))
+      : undefined
     if (quote && !copy)
       throw new Error(
-        "that group has no such message to quote, so nothing went: ops-wa keeps the last 200 of a group it reads whole for 24 hours, and none from before its last start",
+        "that group has no such message to quote, so nothing went: ops-wa keeps our own posts for 24 hours, and the last 200 messages of a group it reads whole for 24 hours and none from before its last start",
       )
-    const { mentions, tags, text: words } = await tagged(data, text, group)
+    const { mentions, tags, text: words } = await tagged(dirname(io.dir), text, group)
     await claimText(io, group.id, text, { file: file?.bytes, quote })
     const [first, ...rest] = messagesOf([words], { file, quote: copy })
     const ids: string[] = []
     for (const content of [{ ...first!, ...(mentions && { mentions }) } as Content, ...rest]) {
-      const typed = wordsOf(content) ? typingMs(text.length, io.random) : 0
-      const id = await paced(null, SEND.gapMs, group.id, content, typed).catch(() => {
+      const said = wordsOf(content)
+      const id = await paced(
+        null,
+        SEND.gapMs,
+        group.id,
+        content,
+        said ? typingMs(text.length, io.random) : 0,
+      ).catch(() => {
         throw new Error(file ? UNKNOWN_FILE : UNKNOWN)
       })
-      if (id) ids.push(id)
+      if (!id) continue
+      ids.push(id)
+      const post = { at: io.now(), group: group.id, id, ...(said && { text }) }
+      await recordPosts([
+        ...(await groupPosts(io)),
+        file && !("text" in content)
+          ? { ...post, file: { hash: hashOf(file.bytes), path: path! }, kind: file.kind }
+          : { ...post, kind: "text" },
+      ])
     }
-    const note = tags.length > 0 ? `, tagged ${tags.join(", ")}` : ""
-    return { ids, said: `sent to ${to}${note}` }
+    return { ids, said: `sent to ${to}${taggedNote(tags)}` }
+  }
+  // new words for our own post in that group (ADR 0060), while WhatsApp takes them, its typing time counted in; always the edit of that one message, and it claims no words
+  const groupEditNow = async (id: string, text: string, name?: string) => {
+    await postable(text, { edit: id })
+    const { group, to } = await groupNow(name)
+    const posts = await groupPosts(io)
+    const post = posts.find((p) => p.id === id && p.group === group.id)
+    if (!post)
+      throw new Error(
+        "ops-wa's record holds no post of ours with that id in that group, so nothing went: it keeps each for 24 hours, and a post from before that record is not in it",
+      )
+    if (post.kind === "audio") throw new Error("a voice note has no words to edit")
+    const typed = typingMs(text.length, io.random)
+    if (io.now() + typed - post.at > EDIT_MS)
+      throw new Error("WhatsApp edits a message only in its first 15 minutes")
+    const file = post.file
+      ? await readOutbound(outboxDir(dirname(io.dir)), post.file.path, true).catch(() => undefined)
+      : undefined
+    if (post.file && (!file || hashOf(file.bytes) !== post.file.hash))
+      throw new Error(
+        "the file it went with is not in the outbox as it was, so its caption cannot be edited: delete the post and send the file again",
+      )
+    const { mentions, tags, text: words } = await tagged(dirname(io.dir), text, group)
+    const key: OwnKey = { fromMe: true, id, remoteJid: group.id }
+    await paced(null, SEND.gapMs, group.id, editOf(key, words, { file, mentions }), typed).catch(
+      () => {
+        throw new Error(UNKNOWN_EDIT)
+      },
+    )
+    await recordPosts(posts.map((p) => (p === post ? { ...p, text } : p)))
+    return `asked WhatsApp to edit it in ${to}${taggedNote(tags)}: look at the group`
+  }
+  // our own post in that group taken away for everyone (ADR 0060), by its id as given, so one from before the record goes too: fromMe with no participant asks for the sender's own delete, never an admin's, so no member's message goes; the claim on its words stays
+  const groupDeleteNow = async (id: string, name?: string) => {
+    if (!plainId(id))
+      throw new Error(
+        "a delete takes a message's id: letters, digits, dots, dashes and underscores, 64 at most",
+      )
+    const { group, to } = await groupNow(name)
+    const posts = await groupPosts(io)
+    if (posts.some((p) => p.id === id && p.group !== group.id))
+      throw new Error("that post is in another group, so nothing went: name its own with --group")
+    await paced(null, SEND.gapMs, group.id, {
+      delete: { fromMe: true, id, remoteJid: group.id },
+    }).catch(() => {
+      throw new Error(UNKNOWN_DELETE)
+    })
+    if (posts.some((p) => p.id === id)) await recordPosts(posts.filter((p) => p.id !== id))
+    return `asked WhatsApp to delete it for everyone in ${to}: look at the group`
   }
   // that group's picture, from a file in the outbox as photoNow's
   const groupPhotoNow = async (path: string, name?: string) => {
@@ -2419,6 +2526,9 @@ export function sender(
       session: (body: string, kind: Kind, source?: string, extra: Extra = {}) =>
         queued(() => sessionNow(body, kind, source, extra)),
       waiting: (line: string) => queued(() => waitingNow(line)),
+      groupDelete: (id: string, name?: string) => queued(() => groupDeleteNow(id, name)),
+      groupEdit: (id: string, text: string, name?: string) =>
+        queued(() => groupEditNow(id, text, name)),
       groupPhoto: (path: string, name?: string) => queued(() => groupPhotoNow(path, name)),
       groupText: (text: string, name?: string, extra?: GroupExtra) =>
         queued(() => groupTextNow(text, name, extra)),
