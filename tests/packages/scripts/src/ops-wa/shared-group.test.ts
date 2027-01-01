@@ -191,7 +191,7 @@ describe("a text for the one shared group (PG-4810)", () => {
 describe("the shared group's picture (PG-4810)", () => {
   test("is set on the group, never on ops-wa's own number", async () => {
     const h = harness()
-    expect(await h.send.groupPhoto(h.picture)).toBe("set for the group")
+    expect(await h.send.groupPhoto(h.picture)).toBe("sent to the group")
     expect(h.fake.photos.map((p) => p.jid)).toEqual([GROUP])
   })
 

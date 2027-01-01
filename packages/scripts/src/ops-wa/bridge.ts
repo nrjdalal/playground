@@ -2163,7 +2163,7 @@ export function sender(
     await io.sock.updateProfilePicture(jid, bytes).catch((error: unknown) => {
       throw new Error(pictureRefusal(error))
     })
-    return "set for the group"
+    return "sent to the group"
   }
   // a card's decision pinned in the owner's chat for 7 days, or with off unpinned: the gap alone, no typing time, never counted as an answer, and inside the owner's 24 hours alone; the id of the message that carried the pin or the unpin, which a refusal of it names
   const pinNow = async (id: string, off: boolean) => {

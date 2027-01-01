@@ -105,7 +105,7 @@ describe("playground wa --group", () => {
       {
         photo: async (path) => {
           asked.push({ groupPhoto: path })
-          return "set for the group"
+          return "sent to the group"
         },
         text: async (text) => {
           asked.push({ groupText: text })
@@ -179,7 +179,7 @@ process.exit(await child.exited)
 
   test("the dispatcher's picture goes to the group alone, never to ops-wa's own number", async () => {
     const ran = await run("alpha", (data) => ["photo", join(data, "body.md"), "--group"])
-    expect(ran).toMatchObject({ code: 0, out: "wa photo: set for the group" })
+    expect(ran).toMatchObject({ code: 0, out: "wa photo: sent to the group" })
     expect(ran.asked).toEqual([{ groupPhoto: join(ran.data, "body.md") }])
   })
 
