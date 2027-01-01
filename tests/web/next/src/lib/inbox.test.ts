@@ -1421,13 +1421,20 @@ describe("a draft saved in Slack", () => {
       { link: SLACK, text: "hi", to: "Merritt DM" },
       { noLink: "a new DM", text: "hi", to: "Merritt DM" },
       { link: LINEAR, text: "hi", to: "MADEDUNE-1" },
+      { noLink: "the group", text: "hi", to: "the group", whatsapp: "group" as const },
     ]
     const shown = previews.map((preview) => canDraft(item({ kind: "draft", preview })))
-    expect(shown).toEqual([true, true, false])
+    expect(shown).toEqual([true, true, false, false])
     expect(shown).toEqual(previews.map(API_savesDraft))
     expect(canDraft(item({ kind: "decision" }))).toBe(false)
     expect(canDraft(item({ kind: "update" }))).toBe(false)
     expect(canDraft(drafted())).toBe(false)
+  })
+
+  test("a draft for the WhatsApp group says so, never Slack", () => {
+    const preview = { noLink: "the group", text: "hi", to: "the group", whatsapp: "group" as const }
+    expect(kindWord(item({ kind: "draft", preview }))).toBe("WhatsApp draft")
+    expect(kindWord(drafted())).toBe("Slack draft")
   })
 
   test("reads as being saved until its poster acks it, then as done", () => {

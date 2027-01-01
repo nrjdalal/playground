@@ -3823,6 +3823,87 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
     })
   })
 
+  describe("a draft for the WhatsApp group (PG-4808)", () => {
+    const draft = (preview: object = {}) => ({
+      from: "builder",
+      kind: "draft",
+      preview: {
+        noLink: "the group",
+        text: "the receipts are in",
+        to: "the group",
+        whatsapp: "group",
+        ...preview,
+      },
+      title: "Answer the group",
+    })
+    const send = async (input: object, answer: object = { action: "send" }) => {
+      const posted = await post(input)
+      const done = await store.answerItem(db, posted.id, answer as never, { actor })
+      if (!done.ok) throw new Error(done.message)
+      return done.item
+    }
+
+    test("Send keeps the words it was given to, with the owner's own words in their place too", async () => {
+      for (const answer of [{ action: "send" }, { action: "send", text: "they are all in" }]) {
+        const sent = await send(draft(), answer)
+        const { words } = sent.answer as { words?: string }
+        expect(words).toMatch(/^[0-9a-f]{64}$/)
+        expect(approvedWords((await store.getItem(db, sent.id))!)).toBe(words!)
+      }
+    })
+
+    test("a Discard keeps none", async () => {
+      const discarded = await send(draft(), { action: "discard" })
+      expect(Object.keys(discarded.answer ?? {})).not.toContain("words")
+    })
+
+    test("a sent draft takes no new words or title, and its answer stays", async () => {
+      const sent = await send(draft())
+      for (const input of [
+        draft({ text: "something else" }),
+        { ...draft(), title: "Answer someone else" },
+      ]) {
+        expect(await store.editItem(db, sent.id, input)).toMatchObject({
+          code: "CONFLICT",
+          ok: false,
+        })
+        expect(await store.getItem(db, sent.id)).toEqual(sent)
+      }
+    })
+
+    test("an open draft still takes new words", async () => {
+      const posted = await post(draft())
+      expect(await store.editItem(db, posted.id, draft({ text: "something else" }))).toMatchObject({
+        item: { preview: { text: "something else" }, status: "open" },
+        ok: true,
+      })
+    })
+
+    test("is sent or discarded, never saved as a draft", async () => {
+      expect(store.savesDraft(draft().preview as never)).toBe(false)
+      const posted = await post(draft())
+      expect(await store.answerItem(db, posted.id, { action: "draft" }, { actor })).toMatchObject({
+        ok: false,
+      })
+      expect((await store.getItem(db, posted.id))!.status).toBe("open")
+    })
+
+    test("is text alone, 3,500 characters at most, and names no other chat", () => {
+      const image = {
+        id: "3f0e7a52-1c4b-4d2a-9e6f-000000000001.png",
+        kind: "image",
+        name: "after.png",
+        sha256: "a".repeat(64),
+      }
+      const takes = (preview: object) => store.inboxInputSchema.safeParse(draft(preview)).success
+      expect(takes({ text: "x".repeat(3500) })).toBe(true)
+      expect(takes({ text: "x".repeat(3501) })).toBe(false)
+      expect(takes({ attachments: [image] })).toBe(false)
+      expect(takes({ whatsapp: "another group" })).toBe(false)
+      expect(takes({ attachments: [image], whatsapp: undefined })).toBe(true)
+    })
+  })
+
   describe("a pin (PG-3362)", () => {
     const progress = (text: string) => ({
       from: "builder",
