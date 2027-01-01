@@ -50,16 +50,20 @@ export type CopyState = {
 
 const statePath = (data: string) => join(data, "secrets", "vault.json")
 
-export const copyState = (data: string): CopyState | null => {
+const hashOf = (text: string) => createHash("sha256").update(text).digest("hex")
+
+// The state of the copy in use. It is written before the file, with the one before it, so after a save cut off between the two the file's own hash says which one that is. Give the file's text when it was read already, always before this.
+export const copyState = (data: string, text = readCopy(data)): CopyState | null => {
+  let held: CopyState & { before?: CopyState }
   try {
-    return JSON.parse(readFileSync(statePath(data), "utf8"))
+    held = JSON.parse(readFileSync(statePath(data), "utf8"))
   } catch (error) {
     if (absent(error)) return null
     throw error
   }
+  const { before, ...state } = held
+  return before && text !== null && hashOf(text) === before.copy ? before : state
 }
-
-const hashOf = (text: string) => createHash("sha256").update(text).digest("hex")
 
 export type Sorted = { left: ItemName[]; taken: ItemName[] }
 
@@ -186,7 +190,7 @@ export const compareCopy = (
   return { match, total: now.length + plain.items.length - match }
 }
 
-// The locked text saved as the login's doc, one commit as putItem writes one, with this machine's state beside the store, both under the one lock. A renewal gives the copy it began from, and saves nothing (null) once that is no longer the one in use, so it never undoes a key proved meanwhile. A new key's copy is saved once both are written: when the commit alone fails, the next beat makes it again, while a renewal throws. When the file does not read back, or the state cannot be written, the earlier copy goes back.
+// The locked text saved as the login's doc, one commit as putItem writes one, with this machine's state beside the store, both under the one lock. A renewal gives the copy it began from, and saves nothing (null) once that is no longer the one in use, so it never undoes a key proved meanwhile. A new key's copy is saved once both are written: when the commit alone fails, the next beat makes it again, while a renewal throws. When the file cannot be written, or does not read back, the earlier state and copy go back.
 export const saveCopy = (
   data: string,
   { names, storeAt, text }: Locked,
@@ -211,16 +215,21 @@ export const saveCopy = (
         ],
       },
       (dir) => {
-        if (from && (copyState(data)?.copy !== from.copy || !ownsCopy(data, from))) return
         const file = join(dir, COPY_FILE)
-        const before = readCopy(data)
-        writeAtomically(file, text)
+        const earlier = readCopy(data)
+        const before = copyState(data, earlier)
+        if (from && (before?.copy !== from.copy || !ownsCopy(data, from, earlier))) return
+        const keep = (held: object) =>
+          saveItem(statePath(data), `${JSON.stringify(held, null, 2)}\n`)
+        keep(before ? { ...state, before } : state)
         try {
+          writeAtomically(file, text)
           if (readCopy(data) !== text) throw new Error("it does not read back")
-          saveItem(statePath(data), `${JSON.stringify(state, null, 2)}\n`)
         } catch (error) {
-          if (before === null) rmSync(file)
-          else writeAtomically(file, before)
+          if (before) keep(before)
+          else rmSync(statePath(data))
+          if (earlier === null) rmSync(file, { force: true })
+          else if (readCopy(data) !== earlier) writeAtomically(file, earlier)
           throw error
         }
         saved = true
@@ -240,10 +249,8 @@ export const readCopy = (data: string): string | null =>
   existsSync(copyPath(data)) ? readFileSync(copyPath(data), "utf8") : null
 
 // Whether the scope's copy is the one this machine saved last: another machine that proved the key since keeps it now, so this one stops.
-export const ownsCopy = (data: string, state: CopyState): boolean => {
-  const text = readCopy(data)
-  return text === null || hashOf(text) === state.copy
-}
+export const ownsCopy = (data: string, state: CopyState, text = readCopy(data)): boolean =>
+  text === null || hashOf(text) === state.copy
 
 // Whether the store, or which of its items travel, changed since this machine's last copy.
 export const copyIsOld = (state: CopyState, store: string, taken: ItemName[]): boolean =>

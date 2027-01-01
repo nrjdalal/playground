@@ -105,10 +105,11 @@ export const copyView = async (
     return { ...NOTHING, off: `The copy sits beside your settings, which are ${NOT_SET_UP}` }
   let copy: CopyView["copy"] = null
   try {
-    const state = copyState(data)
-    if (readCopy(data) !== null)
+    const text = readCopy(data)
+    const state = copyState(data, text)
+    if (text !== null)
       copy =
-        state && ownsCopy(data, state)
+        state && ownsCopy(data, state, text)
           ? {
               at: state.copiedAt,
               mine: true,
