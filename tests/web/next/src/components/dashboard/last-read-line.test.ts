@@ -8,6 +8,7 @@ import { WaitlistDataTable } from "../../../../../../web/next/src/app/(console)/
 import { PlanView } from "../../../../../../web/next/src/app/(protected)/dashboard/apps/plan/components/plan-view"
 import { PreviewsView } from "../../../../../../web/next/src/app/(protected)/dashboard/apps/previews/components/previews-view"
 import { UsageView } from "../../../../../../web/next/src/app/(protected)/dashboard/apps/usage/components/usage-view"
+import { VaultView } from "../../../../../../web/next/src/app/(protected)/dashboard/apps/vault/components/vault-view"
 import { Sandbox } from "../../../../../../web/next/src/app/(protected)/dashboard/apps/whatsapp/components/sandbox"
 import { WhatsappView } from "../../../../../../web/next/src/app/(protected)/dashboard/apps/whatsapp/components/whatsapp-view"
 import { SessionsDataTable } from "../../../../../../web/next/src/app/(protected)/dashboard/sessions/components/data-table"
@@ -22,7 +23,6 @@ import { Accounts } from "../../../../../../web/next/src/components/settings/acc
 import { Extensions } from "../../../../../../web/next/src/components/settings/extensions"
 import { Harness } from "../../../../../../web/next/src/components/settings/harness"
 import { Jobs } from "../../../../../../web/next/src/components/settings/jobs"
-import { LockedCopy } from "../../../../../../web/next/src/components/settings/locked-copy"
 import { MacChecks } from "../../../../../../web/next/src/components/settings/mac-checks"
 import { Privacy } from "../../../../../../web/next/src/components/settings/privacy"
 import { Templates } from "../../../../../../web/next/src/components/settings/templates"
@@ -49,6 +49,7 @@ import { REPORT_QUERY_KEY } from "../../../../../../web/next/src/lib/report"
 import { TEMPLATE_SETTING_QUERY_KEY } from "../../../../../../web/next/src/lib/templates"
 import { THREADS_QUERY_KEY } from "../../../../../../web/next/src/lib/threads"
 import { USAGE_QUERY_KEY } from "../../../../../../web/next/src/lib/usage"
+import { VAULT_KEY } from "../../../../../../web/next/src/lib/vault"
 import { WHATSAPP_KEYS, whatsappQueryKey } from "../../../../../../web/next/src/lib/whatsapp"
 import { WHATSAPP_QUERY_KEY } from "../../../../../../web/next/src/lib/whatsapp-chat"
 import { SANDBOX_QUERY_KEY } from "../../../../../../web/next/src/lib/whatsapp-sandbox"
@@ -176,6 +177,24 @@ const table = (name: string, key: string, sort: string, view: unknown): Page => 
   view,
 })
 
+const key = {
+  account: "taylor",
+  changedAt: "2026-12-31T10:00:00Z",
+  folder: "Shared",
+  kind: "key",
+  login: "",
+  name: "One odd key",
+  notes: "",
+  service: "playground-one-odd-key",
+  values: [{ label: "Key", service: "playground-one-odd-key" }],
+  website: "",
+}
+const vault: [Key, unknown] = [VAULT_KEY, { items: [key], off: null }]
+const backup: [Key, unknown] = [
+  LOCKED_COPY_KEY,
+  { computer: "made-up", copy: null, off: null, stays: [], travels: [] },
+]
+
 const PAGES: Page[] = [
   table("the console's Activity", "console-activity", "createdAt", ActivityDataTable),
   table("the console's Allowlist", "console-allowlist", "createdAt", AllowlistDataTable),
@@ -293,17 +312,6 @@ const PAGES: Page[] = [
     view: Privacy,
   },
   {
-    holds: "playground-made-up (taylor)",
-    name: "Settings > Locked copy",
-    reads: [
-      [
-        LOCKED_COPY_KEY,
-        { copy: null, off: null, stays: [], travels: ["playground-made-up (taylor)"] },
-      ],
-    ],
-    view: LockedCopy,
-  },
-  {
     holds: "Night shift",
     name: "Settings > Templates",
     reads: [
@@ -364,6 +372,13 @@ const PAGES: Page[] = [
       ],
     ],
     view: UsageView,
+  },
+  { holds: "One odd key", name: "Vault", reads: [vault, backup], view: VaultView },
+  {
+    holds: "Not backed up yet",
+    name: "Vault, its backup",
+    reads: [backup, vault],
+    view: VaultView,
   },
   {
     holds: "Live, read-only",

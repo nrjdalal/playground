@@ -2,27 +2,21 @@ import { describe, expect, test } from "bun:test"
 import { join } from "node:path"
 
 import {
-  LockedCopy,
+  Saved,
   ShownKey,
   standing,
+  Standing,
   TypedKey,
-} from "../../../../../../web/next/src/components/settings/locked-copy"
-import { LOCKED_COPY_KEY } from "../../../../../../web/next/src/lib/locked-copy"
+} from "../../../../../../../../../../web/next/src/app/(protected)/dashboard/apps/vault/components/backup"
 
-const web = join(import.meta.dir, "../../../../../../web/next")
+const web = join(import.meta.dir, "../../../../../../../../../../web/next")
+const BACKUP = "src/app/(protected)/dashboard/apps/vault/components/backup.tsx"
 const { createElement } = (await import(Bun.resolveSync("react", web))) as {
   createElement: (type: unknown, props?: unknown, ...children: unknown[]) => unknown
 }
 const { renderToStaticMarkup } = (await import(Bun.resolveSync("react-dom/server", web))) as {
   renderToStaticMarkup: (node: unknown) => string
 }
-const { QueryClient, QueryClientProvider } = (await import(
-  Bun.resolveSync("@tanstack/react-query", web)
-)) as {
-  QueryClient: new () => { setQueryData: (key: readonly unknown[], data: unknown) => void }
-  QueryClientProvider: unknown
-}
-
 const copy = {
   at: "2026-12-31T10:00:00Z",
   mine: true,
@@ -37,23 +31,27 @@ const names = {
   stays: ["made-up-tracker (taylor)"],
   travels: ["playground-made-up (taylor)"],
 }
-const render = (view: object) => {
-  const client = new QueryClient()
-  client.setQueryData(LOCKED_COPY_KEY, { copy: null, ...names, ...view })
-  return renderToStaticMarkup(
-    createElement(QueryClientProvider, { client }, createElement(LockedCopy)),
+const render = (view: object) =>
+  renderToStaticMarkup(
+    createElement(Standing, {
+      failed: null,
+      onCheck: () => {},
+      onMake: () => {},
+      view: { computer: "made-up-computer", copy: null, ...names, ...view },
+    }),
   )
-}
 const button = (html: string, word: string) =>
   html.match(new RegExp(`<button[^>]*>(?:(?!</button>).)*${word}</button>`))?.[0] ?? ""
 
-describe("Settings > Locked copy", () => {
-  test("is left out of analytics whole", () => {
-    expect(render({})).toMatch(/^<section[^>]*class="ph-no-capture /)
+describe("the Vault's backup", () => {
+  test("is left out of analytics whole, and a press beside it loses no key that is shown once", async () => {
+    const source = await Bun.file(join(web, BACKUP)).text()
+    expect(source).toMatch(/<DialogContent className="ph-no-capture /)
+    expect(source).toContain('disablePointerDismissal={step.at !== "idle"}')
   })
 
   test("takes a saved copy into its line before it reads again, and reads again after a refusal", async () => {
-    const source = await Bun.file(join(web, "src/components/settings/locked-copy.tsx")).text()
+    const source = await Bun.file(join(web, BACKUP)).text()
     expect(source).toMatch(
       /justSaved\(step.recipient, new Date\(\)\)\s*queryClient.setQueryData<LockedCopyView>\(LOCKED_COPY_KEY, saved\)\s*reread\(\)/,
     )
@@ -61,40 +59,47 @@ describe("Settings > Locked copy", () => {
     expect(source).toMatch(/setRefused\(\(error as Error\).message\)[^;]*?\.code\) onRefused\(\)/)
   })
 
-  test("names what goes in and what stays out above its button", () => {
+  test("with none yet, names what is left out above its one button", () => {
     const html = render({})
     expect(html).toMatch(
-      /Goes in the copy.*playground-made-up \(taylor\).*No second copy.*made-up-tracker \(taylor\).*Make my recovery key/,
+      /Not backed up yet\..*Not in the backup.*made-up-tracker \(taylor\).*Make my recovery key/,
     )
-    expect(html).toContain("can read every secret, in old copies too")
+    expect(html).toContain("can read every item, in old backups too")
     expect(button(html, "Make my recovery key")).not.toContain('disabled=""')
-    expect(html).not.toContain("Check my key")
+    expect(html).not.toContain("Check my recovery key")
   })
 
   test("says why no copy can be made, with its button off", () => {
     const html = render({ off: "made-up/repo is public" })
-    expect(html).toContain("No new copy now: made-up/repo is public")
+    expect(html).toContain("No new backup now: made-up/repo is public")
     expect(button(html, "Make my recovery key")).toContain('disabled=""')
   })
 
   test("with a copy, the key can be checked again", () => {
     const html = render({ copy })
-    expect(html).toContain(">In the copy<")
-    expect(html).toContain(">Check my key<")
-    expect(html).toContain(">Make a new recovery key<")
+    expect(html).toContain(">Check my recovery key<")
+    expect(html).toContain(">New recovery key<")
   })
 
-  test("a copy another computer keeps names what this one holds as not copied", () => {
+  test("a copy another computer keeps has no key to check here", () => {
     const html = render({ copy: { mine: false } })
-    expect(html).toMatch(/Not copied from this computer.*playground-made-up \(taylor\)/)
-    expect(html).not.toContain("In the copy")
-    expect(html).not.toContain("Check my key")
+    expect(html).toContain("Another computer keeps the copy now")
+    expect(html).not.toContain("Check my recovery key")
+  })
+
+  test("a key that worked says so, what happens next, and ends", () => {
+    const done = (props: object) =>
+      renderToStaticMarkup(createElement(Saved, { onDone: () => {}, total: 12, ...props }))
+    const first = done({ replaced: false })
+    expect(first).toMatch(/All 12 items are in the backup.*with the next settings sync.*>Done</)
+    expect(first).not.toContain("old recovery key")
+    expect(done({ replaced: true })).toContain("Keep your old recovery key until then.")
+    expect(done({ replaced: false, total: 1 })).toContain("Your 1 item is in the backup")
   })
 
   test("the typed key is masked with no password field or form a browser would offer to save", () => {
     const html = renderToStaticMarkup(
       createElement(TypedKey, {
-        onCancel: () => {},
         onRefused: () => {},
         onSaved: () => {},
         recipient: "made-up",
@@ -105,13 +110,13 @@ describe("Settings > Locked copy", () => {
     expect(html).toContain('autoComplete="off"')
     expect(html).toContain('spellCheck="false"')
     expect(html).not.toContain("<form")
-    expect(html).toContain("Type or paste it back")
+    expect(html).toContain("The key&#x27;s file")
+    expect(html).toContain("Choose the file")
   })
 
-  test("the key is dots until Show, to copy or to download, with two places to keep it in", () => {
+  test("the key is dots until Show, to copy or to download, with a check after it", () => {
     const html = renderToStaticMarkup(
       createElement(ShownKey, {
-        onCancel: () => {},
         computer: "made-up-computer",
         onSaved: () => {},
         value: "AGE-SECRET-KEY-PQ-1QQQQPPPPZZ",
@@ -119,8 +124,7 @@ describe("Settings > Locked copy", () => {
     )
     expect(html).toContain("<span>••••</span><span>••••</span><span>••</span>")
     expect(html).not.toMatch(/QQQQ|PPPP|ZZ/)
-    expect(html).toContain("Press Show before you write it on paper, or download it")
-    expect(html).toMatch(/Show<\/button>.*Copy<\/button>.*Download<\/button>/)
+    expect(html).toMatch(/Download<\/button>.*Copy<\/button>.*Show<\/button>.*I have it, check it/)
     expect(html).not.toContain("Move this file")
     expect(html).not.toContain("on the clipboard")
   })

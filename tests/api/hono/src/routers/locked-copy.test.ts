@@ -2,8 +2,8 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test"
 
 // The router's auth refuses Better Auth's default secret under NODE_ENV=production, which CI's build step sets; any secret serves these requests. Set before the router loads.
 process.env.BETTER_AUTH_SECRET ||= "locked-copy-router-test-secret-not-for-use-anywhere"
-const { lockedCopyRouter } = await import("../../../../../api/hono/src/routers/locked-copy")
-const agent = await import("../../../../../api/hono/src/middlewares/agent")
+const { lockedCopyRouter, storeGuards } =
+  await import("../../../../../api/hono/src/routers/locked-copy")
 const { RELAY_GETS, RELAY_WRITES } = await import("../../../../../api/hono/src/lib/relay/protocol")
 const { Hono } = await import("../../../../../api/hono/node_modules/hono")
 const { errorHandler } = await import("../../../../../api/hono/src/lib/error")
@@ -56,10 +56,9 @@ afterEach(() => {
 })
 
 describe("the locked copy's routes", () => {
-  test("refuse the agent sign-in off a fixture stack on every path, reads included", () => {
+  test("pass the secret store's own guards, reads included", () => {
     const every = lockedCopyRouter.routes.filter((r) => r.path === "/*").map((r) => r.handler)
-    expect(every).toContain(agent.refuseAgentOffFixture)
-    expect(every).toContain(agent.refuseAgentReadOffFixture)
+    expect(every.slice(-storeGuards.length)).toEqual([...storeGuards] as never)
   })
 
   test("are carried by no relay list", () => {

@@ -358,7 +358,11 @@ describe("where there is no store of this kind to copy", () => {
     const live = process.env.PLAYGROUND_LIVE_READS
     process.env.PLAYGROUND_LIVE_READS = "true"
     try {
-      const { copy, off, stays, travels } = await copyView(box().data, {}, "darwin")
+      const { copy, off, stays, travels } = await copyView(
+        box().data,
+        { store: root, user },
+        "darwin",
+      )
       expect(off).toContain("Keychain, and the copy is not there yet")
       expect({ copy, stays, travels }).toEqual({ copy: null, stays: [], travels: [] })
     } finally {
@@ -369,7 +373,7 @@ describe("where there is no store of this kind to copy", () => {
 
   test("a stack that does not read this machine shows a made-up store", async () => {
     const { stays, travels } = await copyView(box().data)
-    expect(travels).toContain("playground-made-up-mail (taylor)")
+    expect(travels).toContain("playground-atlas-maps (taylor)")
     expect(stays).toEqual(["made-up-tracker (taylor)", "playground-mcp (made-up-server)"])
   })
 })

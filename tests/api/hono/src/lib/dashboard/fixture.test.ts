@@ -321,6 +321,21 @@ describe("branchOf's git read (#1367)", () => {
       { kind: "live", rule: "live-branch" },
     ])
   })
+
+  test.each(["exec sleep 30", "exit 128"])(
+    "the secret store takes a proven fixture alone (%#)",
+    async (body) => {
+      const bin = await gitShim(body)
+      const { r } = await throughShim(bin, helper, "m.provenSource().kind", {})
+      expect(r).toBe("refused")
+    },
+  )
+
+  test("a worktree on no branch is a proven fixture", async () => {
+    const bin = await gitShim("exit 1")
+    const { r } = await throughShim(bin, helper, "m.provenSource().kind", {})
+    expect(r).toBe("fixture")
+  })
 })
 
 describe("writeFixture", () => {

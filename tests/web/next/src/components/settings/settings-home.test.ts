@@ -12,9 +12,4 @@ describe("the Settings page", () => {
   test("holds Privacy after Extensions, above the owner rung's fallback", () => {
     expect(home).toMatch(/<Extensions \/>\s*<Privacy \/>[\s\S]*: \(\s*<OwnerOnly/)
   })
-
-  test("holds the locked copy once, on the owner rung alone", () => {
-    expect(home).toMatch(/allowed \?[\s\S]*<LockedCopy \/>[\s\S]*: \(\s*<OwnerOnly/)
-    expect(home.match(/<LockedCopy \/>/g)).toHaveLength(1)
-  })
 })

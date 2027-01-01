@@ -38,6 +38,7 @@ import {
 } from "../../../../packages/settings/src/locked-copy"
 import { scopeDir } from "../../../../packages/settings/src/rendered"
 import {
+  detailsFile,
   itemFile,
   itemNames,
   saveItem,
@@ -45,6 +46,7 @@ import {
   storeDir,
 } from "../../../../packages/settings/src/secret-store"
 import { setSetting } from "../../../../packages/settings/src/settings-folder"
+import { saveDetails } from "../../../../packages/settings/src/vault-details"
 
 // Every value and name below is made up, in a store and a scope of the test's own.
 const ME = "made-up-me"
@@ -378,6 +380,46 @@ saveCopy(data, locked, { provedAt: "2026-12-31T00:00:00.000Z", recipient: to, re
     // and one whose file alone is gone
     rmSync(join(scopeDir(data, ME), "docs", `${COPY_KEY}.md`))
     expect(await refreshCopy(data, async () => true, { user })).toBe(true)
+  })
+})
+
+describe("the details beside the store", () => {
+  const isPrivate = async () => true
+  const item = { account: user, service: "playground-lumen" }
+  const details = { folder: "Harbour Notes", notes: "a made-up note" }
+
+  test("travel inside the lock alone, on each part of their row, and not for an item that stays", async () => {
+    const { data } = box({
+      "made-up-other": "b",
+      "playground-lumen-preview": "a",
+      "playground-postbox": "c",
+    })
+    saveDetails(storeDir(data), item, details)
+    saveDetails(storeDir(data), { account: user, service: "made-up-other" }, { name: "Stays" })
+    const { text } = await lockStore(data, recipient, { user })
+    expect(text).not.toContain("Harbour")
+    const plain = await openCopy(text, await fileKeyOf(text))
+    expect(plain.items).toEqual([
+      { account: user, details, service: "playground-lumen-preview", value: "a" },
+      { account: user, service: "playground-postbox", value: "c" },
+    ])
+    expect(compareCopy(data, plain, { user })).toEqual({ match: 2, total: 2 })
+    saveDetails(storeDir(data), item, { ...details, notes: "another" })
+    expect(compareCopy(data, plain, { user }).match).toBe(1)
+  })
+
+  test("a change to them alone makes a new copy, and a file that does not read makes none", async () => {
+    const { data } = box({ "playground-lumen": "a" })
+    await save(data)
+    expect(await refreshCopy(data, isPrivate, { user })).toBe(false)
+    await Bun.sleep(12)
+    saveDetails(storeDir(data), item, details)
+    expect(await refreshCopy(data, isPrivate, { user })).toBe(true)
+    await Bun.sleep(12)
+    writeFileSync(detailsFile(storeDir(data)), "{ cut")
+    const before = readCopy(data)
+    await expect(refreshCopy(data, isPrivate, { user })).rejects.toThrow("does not read")
+    expect(readCopy(data)).toBe(before)
   })
 })
 
