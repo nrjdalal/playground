@@ -240,6 +240,10 @@ const pdf = (caption?: string) => ({
   documentMessage: { caption, fileName: "plan.pdf", mimetype: "application/pdf" },
 })
 const texts = (rows: Record<string, unknown>[]) => rows.map((row) => row.text)
+// a wait for the thing itself, which the test's own limit ends
+const until = async (holds: () => boolean) => {
+  while (!holds()) await Bun.sleep(1)
+}
 
 describe("each group the owner created, read whole (PG-4808)", () => {
   test("two groups talk at once: each bundle holds its own words alone, by the group's short name", async () => {
@@ -511,28 +515,36 @@ describe("each group the owner created, read whole (PG-4808)", () => {
   test("a list and a download that hang hold no message of the owner's", async () => {
     for (const hang of ["list", "download"]) {
       const h = harness()
-      const never = () => new Promise<never>(() => {})
+      let hung = false
+      const never = () => {
+        hung = true
+        return new Promise<never>(() => {})
+      }
       if (hang === "list") h.fake.sock.groupFetchAllParticipating = never
       else h.groupMedia.download = never
       void h.say(pdf())
-      await Bun.sleep(5)
+      await until(() => hung)
       h.fake.upsert([h.fake.message(jid(OWNER), "my own words")])
-      await Bun.sleep(5)
+      await until(() => h.orders.length > 0)
       expect(h.orders.join("\n")).toContain("my own words")
     }
-  })
+  }, 5_000)
 
   test("a groups' pass that hangs holds no message of the owner's", async () => {
     const h = harness()
     await h.say("words")
     h.state.now += QUIET_MS + 6 * 60_000
-    h.fake.sock.groupFetchAllParticipating = () => new Promise(() => {})
+    let hung = false
+    h.fake.sock.groupFetchAllParticipating = () => {
+      hung = true
+      return new Promise(() => {})
+    }
     h.watched.pass()
-    await Bun.sleep(5)
+    await until(() => hung)
     h.fake.upsert([h.fake.message(jid(OWNER), "my own words")])
-    await Bun.sleep(5)
+    await until(() => h.orders.length > 0)
     expect(h.orders.join("\n")).toContain("my own words")
-  })
+  }, 5_000)
 
   test("while the names file does not read, a message is counted, and the count goes once it reads, for a group read whole alone", async () => {
     const h = harness()
