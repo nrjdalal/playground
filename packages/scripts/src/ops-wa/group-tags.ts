@@ -5,13 +5,16 @@ import { type GroupInfo, memberOf } from "./shared-group"
 
 const FILE = "wa/group-names.json"
 const WORD = String.raw`[\p{L}\p{M}\p{N}]+(?:[._-][\p{L}\p{M}\p{N}]+)*`
-// every @word, but for one right after a letter, a digit or one of . _ + - /, as an email address's and a link's are
-const TAG = new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}._+/-])@(${WORD})`, "gu")
+// every @word, but for one right after a letter, a digit or one of . + - /, or after a word's _, as an email address's and a link's are; the _ that opens WhatsApp's italics stops none
+const TAG = new RegExp(
+  String.raw`(?<![\p{L}\p{M}\p{N}.+/-])(?<![\p{L}\p{M}\p{N}.+/-]_+)@(\+?${WORD})`,
+  "gu",
+)
 const NAME = new RegExp(`^${WORD}$`, "u")
 const keyOf = (name: string) => name.normalize("NFC").toLowerCase()
-// a tag typed as a number shows none of it
+// a name with 5 digits or more could be a number, so none of it shows
 const shown = (names: string[]) =>
-  names.map((name) => `@${name.replace(/\d{5,}/g, "...")}`).join(", ")
+  names.map((name) => `@${name.replace(/\D/g, "").length < 5 ? name : "..."}`).join(", ")
 
 // group-names.json, the dispatcher's to fill: each short name's number in E.164, read for a text that tags someone alone. No error here shows what it holds.
 async function namesOf(data: string): Promise<Map<string, string>> {
@@ -24,13 +27,22 @@ async function namesOf(data: string): Promise<Map<string, string>> {
     throw new Error(`there is no ${FILE} that ops-wa can read, so nothing went`)
   if (mode & 0o077)
     throw new Error(`others on this machine can read ${FILE}, so nothing went: give it mode 600`)
-  const held: unknown = await Bun.file(path)
-    .json()
-    .catch(() => undefined)
+  const written = await Bun.file(path)
+    .text()
+    .catch(() => "")
+  const held: unknown = (() => {
+    try {
+      return JSON.parse(written)
+    } catch {
+      return undefined
+    }
+  })()
+  // JSON keeps the last of two equal names, so the names are counted as written
+  const keys = written.match(/"(?:[^"\\]|\\.)*"\s*:/g) ?? []
   const entries = Object.entries(held && typeof held === "object" ? held : { "": "" })
   const names = new Map(entries.map(([name, number]) => [keyOf(name), number as string]))
   if (
-    names.size !== entries.length ||
+    names.size !== keys.length ||
     entries.some(([name, number]) => !NAME.test(name) || !/^\+[1-9]\d{7,14}$/.test(String(number)))
   )
     throw new Error(

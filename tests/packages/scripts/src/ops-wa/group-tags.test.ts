@@ -77,23 +77,33 @@ test("two names become WhatsApp's mentions, each by the id the group lists, and 
   ])
 })
 
-test.each(["*@ada*", "hi,@ada", "@ada.", "@ada's turn", "@ADA"])("%s is a tag", async (text) => {
-  const h = harness()
-  await h.groupText(text)
-  expect(h.fake.sent[0]!.content).toMatchObject({
-    mentions: [jid(ALERT)],
-    text: text.replace(/@ada/i, "@15550100003"),
-  })
-})
-
-test.each(["x@ada", "1@ada", "x.@ada", "x_@ada", "x+@ada", "x-@ada", "example.com/@ada", "7 @ 9"])(
-  "%s is no tag, and goes as written",
+test.each(["*@ada*", "hi,@ada", "@ada.", "@ada's turn", "@ADA", "_@ada_ hi", "*_@ada_*"])(
+  "%s is a tag",
   async (text) => {
     const h = harness()
     await h.groupText(text)
-    expect(h.fake.sent[0]!.content).toEqual({ linkPreview: null, text })
+    expect(h.fake.sent[0]!.content).toMatchObject({
+      mentions: [jid(ALERT)],
+      text: text.replace(/@ada/i, "@15550100003"),
+    })
   },
 )
+
+test.each([
+  "x@ada",
+  "1@ada",
+  "x.@ada",
+  "x_@ada",
+  "x__@ada",
+  "x+@ada",
+  "x-@ada",
+  "example.com/@ada",
+  "7 @ 9",
+])("%s is no tag, and goes as written", async (text) => {
+  const h = harness()
+  await h.groupText(text)
+  expect(h.fake.sent[0]!.content).toEqual({ linkPreview: null, text })
+})
 
 test("a text with no tag goes with no names file", async () => {
   const h = harness()
@@ -109,6 +119,9 @@ test.each([
   ["a number typed as a name, which the line hides", "@15550100003", "does not hold @..., so"],
   ["a longer name that starts with a known one", "@ada-ji hello", "does not hold @ada-ji, so"],
   ["a known name with a word stuck to it", "@ada.please look", "does not hold @ada.please, so"],
+  ["a number with its plus", "@+15550100003", "does not hold @..., so"],
+  ["a number with hyphens", "@1555-010-0003", "does not hold @..., so"],
+  ["a number with dots", "@1555.010.0003", "does not hold @..., so"],
   ["a person who is not in the group", "@ada and @linus", "does not show @linus, so nothing went"],
 ])("%s: nothing goes, and the same words can go later", async (_, text, line) => {
   const h = harness()
@@ -123,6 +136,7 @@ test.each([
   ["a number with no +", '{"ada": "15550100003"}'],
   ["a number that is not text", '{"ada": 15550100003}'],
   ["a name with a space", `{"ada l": "${ALERT}"}`],
+  ["a name twice, spelled the same", `{"ada": "${ALERT}", "ada": "${STRANGER}"}`],
   ["a name twice, by case", `{"ada": "${ALERT}", "Ada": "${STRANGER}"}`],
 ])("a names file that is %s: nothing goes", async (_, names) => {
   const h = harness(names)
