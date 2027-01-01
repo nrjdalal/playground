@@ -631,6 +631,39 @@ describe("our own post in a group, edited, deleted and quoted (PG-4843)", () => 
       expect(h.fake.sent).toHaveLength(2)
     })
 
+    test("after an edit the last words are refused too, with the file or the quote they had, and other words go", async () => {
+      const h = two()
+      const file = h.outbox("a.zip", "one")
+      await h.send.groupText("first", "family")
+      await h.send.groupText("yes", "family", { quote: "m1" })
+      await h.send.groupText("the plans", "family", { file })
+      for (const [id, words] of [
+        ["m1", "last"],
+        ["m2", "no"],
+        ["m3", "new plans"],
+      ] as const) {
+        await h.send.groupEdit(id, words, "family")
+        if (id !== "m1") await h.send.groupDelete(id, "family")
+      }
+      const gone = "went to the group, or may have"
+      await expect(h.send.groupText("no", "family", { quote: "m1" })).rejects.toThrow(gone)
+      await expect(h.send.groupText("new plans", "family", { file })).rejects.toThrow(gone)
+      await h.send.groupText("new plans", "family")
+      await h.send.groupDelete("m1", "family")
+      await expect(h.send.groupText("first", "family")).rejects.toThrow(gone)
+      await expect(h.send.groupText("last", "family")).rejects.toThrow(gone)
+      await h.send.groupText("last", "team")
+    })
+
+    test("a delete goes also when the last words cannot be claimed", async () => {
+      const h = two()
+      await h.send.groupText("hello", "family")
+      writeFileSync(join(h.data, "whatsapp", "group-texts.json"), "{")
+      await h.send.groupDelete("m1", "family")
+      expect(h.last().content).toEqual({ delete: key("m1") })
+      expect(h.logged).toEqual(["ops-wa: a deleted post's last words were not claimed"])
+    })
+
     test("a lost answer says that the post may be gone", async () => {
       const h = two()
       h.fails.text = new Error("timed out")
@@ -807,6 +840,16 @@ describe("our own post in a group, edited, deleted and quoted (PG-4843)", () => 
         participant: jid(SPARE),
         quotedMessage: { conversation: "a document" },
       })
+    })
+
+    test("a tag that cannot be placed any more refuses the quote, and says so", async () => {
+      const h = two()
+      await h.send.groupText("thanks, @ada", "family")
+      h.fake.groups[OTHER]!.participants.pop()
+      await expect(h.send.groupText("hi", "family", { quote: "m1" })).rejects.toThrow(
+        "a tag in the post you quote cannot be placed any more",
+      )
+      expect(h.fake.sent).toHaveLength(1)
     })
 
     test("our post in another group gets the refusal of a message ops-wa does not hold", async () => {

@@ -61,13 +61,14 @@ export const UNKNOWN_DELETE =
   "WhatsApp gave no answer, so the message may be gone: look at the group"
 export const UNKNOWN_EDIT = "WhatsApp gave no answer, so the edit may have gone: look at the group"
 
-// group-own.json, the sender's chain's: each of our posts in a group for 24 hours, by its id, its group, its time and its kind, with its words as typed, which a quote shows, each tag a short name and never a number, and for a file its path and a hash of its bytes, which an edit of its caption needs again. An older post leaves with the next change.
+// group-own.json, the sender's chain's: each of our posts in a group for 24 hours, by its id, its group, its time and its kind, with its words as typed, which a quote shows, each tag a short name and never a number, for a file its path and a hash of its bytes, which an edit of its caption needs again, and the message it quotes. An older post leaves with the next change.
 export type Post = {
   at: number
   file?: { hash: string; path: string }
   group: string
   id: string
   kind: "audio" | "document" | "image" | "text" | "video"
+  quote?: string
   text?: string
 }
 const postsFile = (dir: string) => join(dir, "group-own.json")
@@ -81,19 +82,19 @@ export const keepPosts = async (dir: string, posts: Post[]) => {
 }
 export const hashOf = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex")
 
-// group-texts.json, the sender's chain's: a hash of each text, and of the file it goes with, with the group it is claimed for, and when, written before the text goes, so a second call after a lost answer posts nothing.
+// group-texts.json, the sender's chain's: a hash of each text, and of the file it goes with, with the group it is claimed for, and when, written before the text goes, so a second call after a lost answer posts nothing. With again, words that may be claimed already are claimed with no refusal, as a deleted post's last ones are.
 export async function claimText(
   io: { dir: string; now: () => number },
   group: string,
   text: string,
-  // what goes beside the text, so a short answer can go to two messages
-  { file, quote }: { file?: Uint8Array; quote?: string } = {},
+  // what goes beside the text, a file by its hash, so a short answer can go to two messages
+  { again, file, quote }: { again?: true; file?: string; quote?: string } = {},
 ) {
   const path = join(io.dir, "group-texts.json")
   const now = io.now()
   const hash = createHash("sha256")
     .update(`${group}\n${text}`)
-    .update(file ? `\n${hashOf(file)}` : "")
+    .update(file ? `\n${file}` : "")
     .update(quote ? `\n${quote}` : "")
     .digest("hex")
   // no file is no text yet; one that does not read could hold these words, so nothing goes
@@ -106,6 +107,7 @@ export async function claimText(
   const kept = Object.fromEntries(
     Object.entries(texts).filter(([, at]) => now - at < OWNER_WINDOW_MS),
   )
+  if (kept[hash] && again) return
   if (kept[hash])
     throw new Error(
       `${file ? "this file with these words" : "these words"} went to the group, or may have, at ${new Date(kept[hash]).toISOString()}: look there; ops-wa refuses the same ${file ? "file with the same words" : "words"} for 24 hours`,

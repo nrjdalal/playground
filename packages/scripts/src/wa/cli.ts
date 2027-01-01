@@ -20,6 +20,9 @@ import { plainId } from "../ops-wa/text"
 
 // wa send <file>: the one way a session writes to the owner on WhatsApp, through ops-wa's socket, to the owner's number alone, with --file <path> a file from the outbox beside it (outbound.ts), the body its caption, --location <lat>,<lon> a location, the body its name, --quote <id> a reply quoting a kept message, --edit <id> or --delete <id> one of our own sent messages, --status the owner's one live status message, edited in place, --urgent past ops-wa's open question, which any other text to the owner waits behind; it prints the sent messages' ids; wa send --to alert <file>: a reply to the alert number, a guest of the chat; wa alert <file>: an urgent alert alone, to the owner first and on to the alert number after wa.alertDelayMinutes unless handled, or to both at once with --now-both; wa photo <absolute file>: the profile photo of ops-wa's own number, a png, jpg, jpeg or webp from the outbox, cropped from its centre to a square; wa send --group [<name>] [--quote <id> | --file <path> | --edit <id>] <absolute file>, or --delete <id> with no file, and wa photo <absolute file> --group [<name>]: a text, with the message it quotes or a file it is the caption of, new words for our own post or its delete, and a picture, for a group that holds ops-wa's number and the owner's, by the short name wa/groups.json gives it, from the dispatcher's session alone (caller.ts), by the whatsapp skill's rule on the owner's yes; wa groups: those groups, in this terminal alone, for Ops' and the dispatcher's sessions; wa react <emoji> [--to alert] [--id <id>]: a reaction on the latest message of the owner's, or the guest's, or on the one named; wa status: whether each number has written or been approved, whether a reply can go to each now, when the owner last read our messages, whether the last alert to the alert number was delivered and read, each pending alert, and the last alert's outcome with its times; wa relink: after a logout, sets the old link aside so ops-wa's next start posts a new pairing card; wa relink --restore: while ops-wa is stopped, puts back the newest set-aside link WhatsApp had registered, setting the current one aside; wa alert-set --from-owner-msg <id>: the second number becomes the one number in the owner's own message of that id.
 const args = process.argv.slice(2)
+// every message a send was, since an edit and a delete name one by its id
+const idsNote = (ids: string[] = []) =>
+  ids.length > 0 ? ` (${ids.length > 1 ? "ids" : "id"} ${ids.join(", ")})` : ""
 const [verb, ...rest] = args
 let guest = false
 // wa send --status: the update as the owner's one live status message, edited in place (ops-wa's statusNow)
@@ -197,7 +200,7 @@ if ((verb === "send" || verb === "photo") && rest.includes("--group")) {
     )
     process.exit(1)
   }
-  console.log(`wa ${verb}: ${reply.note}${reply.ids?.length ? ` (id ${reply.ids[0]})` : ""}`)
+  console.log(`wa ${verb}: ${reply.note}${idsNote(reply.ids)}`)
   process.exit(0)
 }
 if (args[0] === "photo") {
@@ -272,7 +275,4 @@ if (reply.refusal) {
   console.error(`wa ${verb}: ${reply.refusal}`)
   process.exit(1)
 }
-const ids = reply.ids?.length
-  ? ` (${reply.ids.length > 1 ? "ids" : "id"} ${reply.ids.join(", ")})`
-  : ""
-console.log(`wa ${verb}: ${reply.note ?? "sent"}${ids}`)
+console.log(`wa ${verb}: ${reply.note ?? "sent"}${idsNote(reply.ids)}`)

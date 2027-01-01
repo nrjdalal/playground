@@ -6,11 +6,11 @@ By [ADR 0015](0015-versions-the-old-one-stays-the-latest-is-used.md) this ADR st
 ## Decision
 
 - **ops-wa keeps its own posts in groups for 24 hours**, in `group-own.json`, mode 600: the id, the group, the time, the kind and the words, each tag as its short name and never a number, and for a file its outbox path and a hash. An older one leaves with the next change of that file. Until now the words stayed as a hash alone; a quote needs them, and a restart must not lose them.
-- **`wa send --group <name> --edit <id> <file>` changes a post of that record alone**, in its first 15 minutes, by every check a post passes but the 24-hour claim on its words.
+- **`wa send --group <name> --edit <id> <file>` changes a post of that record alone**, in its first 15 minutes, by every check a post passes but two: the 24-hour claim on its words, and, for a caption, the check on files that came from a group, since its file is in that group already.
 - **A caption's edit sends its file again inside the edit**, since Baileys builds a file's message whole for an edit too. ops-wa reads the file from the outbox and refuses when it is gone or changed, so nothing but an edit of that one message ever goes.
 - **`wa send --group <name> --delete <id>` takes the id as given**, so a post from before the record goes too. Its key says `fromMe` and names no participant, which asks for the sender's own delete. An admin's delete, which could take a member's message, is never asked for. An id the record holds for another group is refused.
 - **`--quote` takes our own post in any shared group**, for 24 hours.
-- **The words of a deleted post stay claimed for 24 hours**, so a second try of an old call does not bring it back.
+- **The words of a deleted post stay claimed for 24 hours**, the ones it first had, and the ones it last had after an edit, so neither comes back by accident.
 
 ## Consequences
 

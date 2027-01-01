@@ -54,7 +54,7 @@ A file of any other type, or outside the outbox, is refused, and a text document
 - `--quote <id>` quotes the owner's message of that id (the guest's, with `--to alert`), the id its handed-on line names, in the last 24 hours.
 - `--edit <id>` replaces the text of a message `wa send` sent, in its first 15 minutes, and `--delete <id>` deletes one for everyone, with no body.
 
-Each send prints the ids of the messages it sent, `wa send: sent (id <id>)`, or `(ids <id>, <id>)` for several, and an edit or a delete takes one of those ids alone, never a group text's.
+Each send prints the ids of the messages it sent, `wa send: sent (id <id>)`, or `(ids <id>, <id>)` for several, and an edit or a delete here takes one of those ids alone; a group post's id goes with `--group` ([The shared group](#the-shared-group)).
 
 A photo, voice note, video or document from the owner arrives as a path in `<data>/wa/media/`: read a photo or document there with the Read tool, and take a voice note's or video's words from the line itself, or, when the line says it was not transcribed, ask the owner to write it out; a line that says ops-wa could not save a file names its kind and no path. A file there goes to the trash 7 days after it came.
 A line ending `No reply is needed.` (a delete, or the owner's reaction on a reply) asks no `wa send`.
@@ -110,12 +110,12 @@ Done when it prints `wa send: sent to the group <name>, <n> members`, with `, ta
 No check reads what a zip, a PDF or a picture holds, so put in the outbox only a file you made or the owner gave you for that group, never one a member sent: ops-wa refuses a photo or a PDF it kept from a group, here, as a picture and to the guest, and nothing but your own choice guards a changed copy.
 Done when it prints the same line as a text; when it says the file may be in the group, ask the owner to look there first.
 
-To put our own post right, by the `(id <id>)` its line printed ([ADR 0060](../../../../.agents/adr/0060-our-own-post-in-a-group-can-be-edited-deleted-and-quoted.md)):
+To put our own post right, by the `(id <id>)` its line printed, or each of the `(ids <id>, <id>)` of a voice note with a text, which goes as two messages ([ADR 0060](../../../../.agents/adr/0060-our-own-post-in-a-group-can-be-edited-deleted-and-quoted.md)):
 
 - **A small slip**, a wrong word or a wrong tag, gets an edit in the post's first 15 minutes: `playground wa send --group <name> --edit <id> <absolute path>`, the file holding the whole new text, each `@name` a tag again. An edit takes the owner's yes wherever the post took one. It changes a file's caption too, while that file is in the outbox as it was, and no voice note.
-- **A post in the wrong group**, or one that must not stay, gets a delete at once: `playground wa send --group <name> --delete <id>`, with the name of the group it is in. It also takes a post from before ops-wa kept a record of ours, which an edit and a quote refuse. Its words stay refused in that group for 24 hours, so a post there again needs other words.
+- **A post in the wrong group**, or one that must not stay, gets a delete at once: `playground wa send --group <name> --delete <id>`, with the name of the group it is in. It also takes a post from before ops-wa kept a record of ours, which an edit and a quote refuse. The words it first had and the words it last had stay refused in that group for 24 hours, so a post there again needs other words.
 
-Done when it prints `wa send: asked WhatsApp to edit it` or `to delete it for everyone in the group <name>, <n> members: look at the group`, and the owner has been asked to look there: WhatsApp does not say whether it took either.
+Done when it prints `wa send: asked WhatsApp to edit it` or `to delete it for everyone in the group <name>, <n> members: look at the group`, or says that it may have gone, and the owner has been asked to look there, since WhatsApp does not say whether it took either; or its refusal goes to the owner.
 
 `playground wa photo <absolute file> --group <name>` sets that group's picture on the owner's own ask, with the picture put in `<data>/wa/outbox/` first.
 Done when it prints `wa photo: sent to the group <name>, <n> members`, or its one-line refusal goes to the owner.

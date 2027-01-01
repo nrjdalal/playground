@@ -2365,7 +2365,16 @@ export function sender(
     if (!post) return undefined
     const data = dirname(io.dir)
     const { personOf } = await peopleIn(data, group)
-    const words = post.text && (await tagged(data, post.text, group)).text
+    const words =
+      post.text &&
+      (await tagged(data, post.text, group).then(
+        (out) => out.text,
+        () => {
+          throw new Error(
+            "a tag in the post you quote cannot be placed any more, so nothing went: send it with no quote",
+          )
+        },
+      ))
     return {
       id,
       jid: personOf([...oursOf(io.sock.user), jidOf(io.device)]),
@@ -2388,7 +2397,8 @@ export function sender(
         "that group has no such message to quote, so nothing went: ops-wa keeps our own posts for 24 hours, and the last 200 messages of a group it reads whole for 24 hours and none from before its last start",
       )
     const { mentions, tags, text: words } = await tagged(dirname(io.dir), text, group)
-    await claimText(io, group.id, text, { file: file?.bytes, quote })
+    const hash = file && hashOf(file.bytes)
+    await claimText(io, group.id, text, { file: hash, quote })
     const [first, ...rest] = messagesOf([words], { file, quote: copy })
     const ids: string[] = []
     for (const content of [{ ...first!, ...(mentions && { mentions }) } as Content, ...rest]) {
@@ -2404,11 +2414,11 @@ export function sender(
       })
       if (!id) continue
       ids.push(id)
-      const post = { at: io.now(), group: group.id, id, ...(said && { text }) }
+      const post = { at: io.now(), group: group.id, id, ...(said && { text }), quote }
       await recordPosts([
         ...(await groupPosts(io)),
         file && !("text" in content)
-          ? { ...post, file: { hash: hashOf(file.bytes), path: path! }, kind: file.kind }
+          ? { ...post, file: { hash: hash!, path: path! }, kind: file.kind }
           : { ...post, kind: "text" },
       ])
     }
@@ -2445,7 +2455,7 @@ export function sender(
     await recordPosts(posts.map((p) => (p === post ? { ...p, text } : p)))
     return `asked WhatsApp to edit it in ${to}${taggedNote(tags)}: look at the group`
   }
-  // our own post in that group taken away for everyone (ADR 0060), by its id as given, so one from before the record goes too: fromMe with no participant asks for the sender's own delete, never an admin's, so no member's message goes; the claim on its words stays
+  // our own post in that group taken away for everyone (ADR 0060), by its id as given, so one from before the record goes too: fromMe with no participant asks for the sender's own delete, never an admin's, so no member's message goes; the claim on its first words stays, and its last ones are claimed too
   const groupDeleteNow = async (id: string, name?: string) => {
     if (!plainId(id))
       throw new Error(
@@ -2455,12 +2465,20 @@ export function sender(
     const posts = await groupPosts(io)
     if (posts.some((p) => p.id === id && p.group !== group.id))
       throw new Error("that post is in another group, so nothing went: name its own with --group")
+    const post = posts.find((p) => p.id === id)
+    // claimed before it goes, as a lost answer can be a delete; a claim that cannot be written stops no delete
+    if (post?.text)
+      await claimText(io, group.id, post.text, {
+        again: true,
+        file: post.file?.hash,
+        quote: post.quote,
+      }).catch(() => io.log?.("ops-wa: a deleted post's last words were not claimed"))
     await paced(null, SEND.gapMs, group.id, {
       delete: { fromMe: true, id, remoteJid: group.id },
     }).catch(() => {
       throw new Error(UNKNOWN_DELETE)
     })
-    if (posts.some((p) => p.id === id)) await recordPosts(posts.filter((p) => p.id !== id))
+    if (post) await recordPosts(posts.filter((p) => p !== post))
     return `asked WhatsApp to delete it for everyone in ${to}: look at the group`
   }
   // that group's picture, from a file in the outbox as photoNow's

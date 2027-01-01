@@ -96,7 +96,7 @@ describe("playground wa --group", () => {
   const run = async (
     name: string,
     args: (data: string) => string[],
-    answer?: "dies" | "refuses",
+    answer?: "dies" | "refuses" | "two",
   ) => {
     const { config, data } = machine(name)
     const asked: unknown[] = []
@@ -139,7 +139,7 @@ describe("playground wa --group", () => {
           // ops-wa dies with the call in hand
           if (answer === "dies") server.stop(true)
           if (answer === "refuses") throw new Error("ops-wa sees no group")
-          return { ids: ["m1"], said: "sent to the group" }
+          return { ids: answer === "two" ? ["m1", "m2"] : ["m1"], said: "sent to the group" }
         },
       },
     )
@@ -179,6 +179,10 @@ process.exit(await child.exited)
       code: 0,
       out: "wa send: sent to the group (id m1)",
     })
+  })
+
+  test("a post that went as two messages gives both ids, so each can be deleted (PG-4843)", async () => {
+    expect((await run("alpha", text, "two")).out).toBe("wa send: sent to the group (ids m1, m2)")
   })
 
   test("an ops-wa that dies with the text in hand: the command says that it may have gone", async () => {
