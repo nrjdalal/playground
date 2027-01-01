@@ -125,8 +125,8 @@ describe("playground wa --group", () => {
           asked.push({ groupPhoto: path, ...(group && { group }) })
           return "sent to the group"
         },
-        text: async (text, group) => {
-          asked.push({ groupText: text, ...(group && { group }) })
+        text: async (text, group, extra) => {
+          asked.push({ groupText: text, ...(group && { group }), ...extra })
           // ops-wa dies with the call in hand
           if (answer === "dies") server.stop(true)
           if (answer === "refuses") throw new Error("ops-wa sees no group")
@@ -226,6 +226,35 @@ process.exit(await child.exited)
     expect(ran.asked).toEqual([{ group: "ada-team", groupPhoto: join(ran.data, "body.md") }])
   })
 
+  test("--file sends a file to the group, with the text as its caption or with none (PG-4837)", async () => {
+    const at = (data: string) => join(data, "body.md")
+    for (const [args, asked] of [
+      [(data: string) => ["--group", "ada-team", "--file", at(data), at(data)], "hello"],
+      [(data: string) => [at(data), "--file", at(data), "--group", "ada-team"], "hello"],
+      [(data: string) => ["--group", "ada-team", "--file", at(data)], ""],
+    ] as const) {
+      const ran = await run("alpha", (data) => ["send", ...args(data)])
+      expect(ran.asked).toEqual([{ file: at(ran.data), group: "ada-team", groupText: asked }])
+      expect(ran.code).toBe(0)
+    }
+    const other = await run("a1b2c3-worker", (data) => ["send", "--group", "--file", at(data)])
+    expect(other).toMatchObject({ asked: [], code: 1 })
+  })
+
+  test("--file with no path or no such file, twice, or beside a picture asks nothing (PG-4837)", async () => {
+    const at = (data: string) => join(data, "body.md")
+    for (const args of [
+      (data: string) => ["send", "--group", "ada-team", at(data), "--file"],
+      (data: string) => ["send", "--group", "ada-team", "--file", "/tmp/no-such.pdf", at(data)],
+      (data: string) => ["send", "--group", "ada-team", "--file", at(data), "--file", at(data)],
+      (data: string) => ["photo", at(data), "--group", "ada-team", "--file", at(data)],
+      (data: string) => ["send", "--group", "ada-team", "--file", at(data), ""],
+      (data: string) => ["send", "--group", "", "--file", at(data)],
+      (data: string) => ["send", "--group", "ada-team", "--file", "", at(data)],
+    ])
+      expect(await run("alpha", args)).toMatchObject({ asked: [], code: 2 })
+  })
+
   test("Ops reads the groups and posts in none, and a worker does neither (PG-4833)", async () => {
     const list = () => ["groups"]
     expect(await run("gamma", list)).toMatchObject({
@@ -252,6 +281,28 @@ process.exit(await child.exited)
   )
 })
 
+test("ops-wa refuses a file whose name, group or caption is empty or no text (PG-4837)", async () => {
+  const { requestGroup } = await import("../../../../../packages/scripts/src/ops-wa/server")
+  const { data } = machine("alpha")
+  const asked: unknown[] = []
+  const post = async (...given: unknown[]) => (asked.push(given), { ids: [], said: "sent" })
+  const no = undefined
+  const groups = { list: async () => "", photo: async () => "", text: post }
+  const server = serve(socketPath(data), async () => "", no, no, no, no, no, no, groups)
+  const good = { file: "/made/up.pdf", name: "ada-team", text: "hello" }
+  try {
+    for (const bad of [{ file: "" }, { file: 5 }, { name: "" }, { name: 5 }, { text: 5 }])
+      expect(
+        await requestGroup(socketPath(data), { groupSend: { ...good, ...bad } as typeof good }),
+      ).toEqual({ refusal: "an empty body" })
+    expect(asked).toEqual([])
+    await requestGroup(socketPath(data), { groupSend: good })
+    expect(asked).toEqual([["hello", "ada-team", { file: "/made/up.pdf" }]])
+  } finally {
+    server.stop(true)
+  }
+})
+
 test("an ops-wa that does not know --group yet sends nothing", async () => {
   const { requestGroup } = await import("../../../../../packages/scripts/src/ops-wa/server")
   const { data } = machine("alpha")
@@ -261,6 +312,9 @@ test("an ops-wa that does not know --group yet sends nothing", async () => {
     expect(await requestGroup(socketPath(data), { groupText: "hello" })).toEqual({
       refusal: "an empty body",
     })
+    expect(
+      await requestGroup(socketPath(data), { groupSend: { file: "/made/up.pdf", text: "hello" } }),
+    ).toEqual({ refusal: "an empty body" })
     // a name makes the value an object, which an ops-wa that knows one group alone refuses too
     const named = { groupText: { name: "ada-team", value: "hello" } }
     expect(await requestGroup(socketPath(data), named)).toEqual({ refusal: "an empty body" })

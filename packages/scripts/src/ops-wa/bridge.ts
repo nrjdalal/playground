@@ -73,7 +73,14 @@ import {
 import { incomingLines, receiptLine, recordLines, sentLines, voteLine } from "./record"
 import { alertSeedFile } from "./seed"
 import { type Answered, CONFIRM_MS, type NewMessage, openQuestion, sentFile } from "./setting-set"
-import { claimText, type GroupInfo, pictureRefusal, sharedGroups, UNKNOWN } from "./shared-group"
+import {
+  claimText,
+  type GroupInfo,
+  pictureRefusal,
+  sharedGroups,
+  UNKNOWN,
+  UNKNOWN_FILE,
+} from "./shared-group"
 import {
   captionOf,
   dataJson,
@@ -1644,6 +1651,9 @@ export const catchUpOf = (held: Held[], zone: string): string => {
   ].join("\n\n")
 }
 
+// What a group's post carries beside its text: a file from the outbox.
+export type GroupExtra = { file?: string }
+
 // the words a send carries, a text or a file's caption, which its typing time and ours.json read
 const wordsOf = (content: Content) =>
   "text" in content ? content.text : "caption" in content ? content.caption : undefined
@@ -2209,22 +2219,32 @@ export function sender(
     const group = await groupFor(dirname(io.dir), await groupsNow(), io.owner, name)
     return { group, to: `the group${name ? ` ${name}` : ""}, ${group.participants.length} members` }
   }
-  // one text in a group that holds this number and the owner's, by its short name once there can be more than one, claimed before it goes, so a second call with the same words posts nothing (shared-group.ts), each @name in it a mention (group-tags.ts)
-  const groupTextNow = async (text: string, name?: string): Promise<Out> => {
-    const why = refusalOf(text)
+  // one text in a group that holds this number and the owner's, by its short name once there can be more than one, claimed before it goes, so a second call with the same words posts nothing (shared-group.ts), each @name in it a mention (group-tags.ts); beside it a file from the outbox, the text its caption (ADR 0059)
+  const groupTextNow = async (
+    text: string,
+    name?: string,
+    { file: path }: GroupExtra = {},
+  ): Promise<Out> => {
+    const data = dirname(io.dir)
+    const file = path ? await readOutbound(outboxDir(data), path, true) : undefined
+    const why = refusalOf([text, file?.name, file?.text].filter(Boolean).join("\n"))
     if (why) throw new Error(why)
     if (text.length > SEND.partChars)
       throw new Error(`a text for the group is ${SEND.partChars} characters at most`)
     const { group, to } = await groupNow(name)
-    const { tags, ...words } = await tagged(dirname(io.dir), text, group)
-    await claimText(io, group.id, text)
-    const content = { linkPreview: null, ...words }
-    const typed = typingMs(text.length, io.random)
-    const id = await paced(null, SEND.gapMs, group.id, content, typed).catch(() => {
-      throw new Error(UNKNOWN)
-    })
+    const { mentions, tags, text: words } = await tagged(data, text, group)
+    await claimText(io, group.id, text, file?.bytes)
+    const [first, ...rest] = messagesOf([words], { file })
+    const ids: string[] = []
+    for (const content of [{ ...first!, ...(mentions && { mentions }) } as Content, ...rest]) {
+      const typed = wordsOf(content) ? typingMs(text.length, io.random) : 0
+      const id = await paced(null, SEND.gapMs, group.id, content, typed).catch(() => {
+        throw new Error(file ? UNKNOWN_FILE : UNKNOWN)
+      })
+      if (id) ids.push(id)
+    }
     const note = tags.length > 0 ? `, tagged ${tags.join(", ")}` : ""
-    return { ids: id ? [id] : [], said: `sent to ${to}${note}` }
+    return { ids, said: `sent to ${to}${note}` }
   }
   // that group's picture, from a file in the outbox as photoNow's
   const groupPhotoNow = async (path: string, name?: string) => {
@@ -2289,7 +2309,8 @@ export function sender(
         queued(() => sessionNow(body, kind, source, extra)),
       waiting: (line: string) => queued(() => waitingNow(line)),
       groupPhoto: (path: string, name?: string) => queued(() => groupPhotoNow(path, name)),
-      groupText: (text: string, name?: string) => queued(() => groupTextNow(text, name)),
+      groupText: (text: string, name?: string, extra?: GroupExtra) =>
+        queued(() => groupTextNow(text, name, extra)),
       groups: async () => groupLines(dirname(io.dir), await groupsNow(), io.owner),
       photo: (path: string) => queued(() => photoNow(path)),
       react: (emoji: string, on: { id?: string; who?: Who }) => queued(() => reactNow(emoji, on)),
