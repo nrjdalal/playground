@@ -50,8 +50,16 @@ describe("the aside window on every dashboard page", () => {
         asideView("/dashboard", selected, "dispatcher"),
         shownApps(dashboardApps(), { hidden: [], order: [] }).map((app) => app.id),
       )
-    expect(bar(worker)).toEqual(["inbox", "chat", "changelog", "whatsapp", "pages", "apps"])
-    expect(bar(dispatcher)).toEqual(["inbox", "changelog", "whatsapp", "pages", "apps"])
+    expect(bar(worker)).toEqual([
+      "inbox",
+      "chat",
+      "changelog",
+      "vault",
+      "whatsapp",
+      "pages",
+      "apps",
+    ])
+    expect(bar(dispatcher)).toEqual(["inbox", "changelog", "vault", "whatsapp", "pages", "apps"])
   })
 
   test("holds the Inbox and Pages on your chat, which is Playground's chat itself, Pull requests off the bar", () => {

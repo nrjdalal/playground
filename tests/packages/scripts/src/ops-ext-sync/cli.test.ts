@@ -1,12 +1,27 @@
 import { afterAll, beforeAll, expect, spyOn, test } from "bun:test"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { tmpdir, userInfo } from "node:os"
 import { dirname, join } from "node:path"
 
+import { copyView } from "../../../../../api/hono/src/lib/store/locked-copy"
 import { beats } from "../../../../../packages/scripts/src/ops-ext-sync/cli"
+import { syncExtensions } from "../../../../../packages/scripts/src/ops-ext-sync/sync"
 import type { Context } from "../../../../../packages/scripts/src/ops-tick/tick"
+import {
+  generateIdentity,
+  identityToRecipient,
+} from "../../../../../packages/settings/node_modules/age-encryption"
 import { extGit, writeFiles } from "../../../../../packages/settings/src/folder"
+import {
+  copyRepo,
+  copySent,
+  copyState,
+  lockStore,
+  readCopy,
+  saveCopy,
+} from "../../../../../packages/settings/src/locked-copy"
 import { scopeDir } from "../../../../../packages/settings/src/rendered"
+import { itemFile, saveItem, storeDir } from "../../../../../packages/settings/src/secret-store"
 import { setSetting } from "../../../../../packages/settings/src/settings-folder"
 
 const ME = "made-up-me"
@@ -100,6 +115,7 @@ const setUp = (peers: Record<string, (scope: string) => Answer>) => {
     at: (path: string) => join(data, "extensions", path),
     bareOf: (scope: string) => bare(slugOf(scope)),
     ctx,
+    data,
     nightly: beat("ext-sync"),
     kept: () => {
       const path = join(data, "ops/log/ops-ext-sync.log")
@@ -388,6 +404,133 @@ test("a nightly beat due while the 5-minute one syncs waits for its end", async 
   }
   await Promise.all(all.toReversed().map((b) => b.run(ctx)))
   expect({ most, reached }).toEqual({ most: 1, reached: 4 })
+})
+
+test("a changed secret store gives a new locked copy that the same 5-minute beat sends, and one that cannot be made is one line to ops with no name in it", async () => {
+  const { data, nightly, soon } = setUp({})
+  const account = userInfo().username
+  const put = (service: string, value: string | Uint8Array) =>
+    typeof value === "string"
+      ? saveItem(itemFile(storeDir(data), { account, service }), value)
+      : Bun.write(itemFile(storeDir(data), { account, service }), value)
+  put("playground-made-up", "made-up-value")
+  await nightly()
+  expect(readCopy(data)).toBeNull()
+  const recipient = await identityToRecipient(await generateIdentity())
+  saveCopy(data, await lockStore(data, recipient), {
+    provedAt: "2026-12-31T00:00:00.000Z",
+    recipient,
+    repo: copyRepo(data),
+  })
+  expect(await soon()).toMatchObject({ sent: [], threw: false })
+  expect(copySent(data, copyState(data)!.copy)).toBe(true)
+  const first = readCopy(data)
+  expect(await soon()).toMatchObject({ ran: 0 })
+  // the beat tells commits apart by their second and message, and every copy's message is the same
+  await Bun.sleep(1010 - (Date.now() % 1000))
+  put("playground-made-up-two", "made-up-value-two")
+  expect(await soon()).toMatchObject({ sent: [], threw: false })
+  expect(readCopy(data)).not.toBe(first)
+  expect(copySent(data, copyState(data)!.copy)).toBe(true)
+  await put("playground-made-up-raw", new Uint8Array([0xff, 0xfe]))
+  const { sent } = await soon()
+  expect(sent).toEqual([expect.stringContaining("locked copy")])
+  expect(sent[0]).not.toContain("made-up-raw")
+  expect((await soon()).sent).toEqual([])
+})
+
+test("a second key whose commit fails, then whose push fails, never reads as in the repo until it is there", async () => {
+  const { bareOf, data, nightly, pushed } = setUp({})
+  const user = userInfo().username
+  const store = storeDir(data)
+  saveItem(itemFile(store, { account: user, service: "playground-made-up" }), "made-up-value")
+  const keep = async () => {
+    const recipient = await identityToRecipient(await generateIdentity())
+    const kept = { provedAt: "2026-12-31T00:00:00.000Z", recipient, repo: copyRepo(data) }
+    return { recipient, save: async () => saveCopy(data, await lockStore(data, recipient), kept) }
+  }
+  const section = async () => (await copyView(data, { store, user }, "linux")).copy
+  const [first, second] = [await keep(), await keep()]
+  await first.save()
+  expect((await nightly()).threw).toBe(false)
+  expect(await section()).toMatchObject({ recipient: first.recipient, sent: true })
+  const lock = join(scopeDir(data, ME), ".git", "index.lock")
+  writeFileSync(lock, "")
+  await second.save()
+  expect(await section()).toMatchObject({ recipient: second.recipient, sent: false })
+  rmSync(lock)
+  // the fetch works and the push is refused
+  const size = ["config", "receive.maxInputSize"]
+  extGit(bareOf(ME), [...size, "1"])
+  expect((await nightly()).threw).toBe(true)
+  expect(pushed(ME)).toBe(false)
+  expect(extGit(scopeDir(data, ME), ["status", "--porcelain"]).out).toBe("")
+  expect(await section()).toMatchObject({ recipient: second.recipient, sent: false })
+  extGit(bareOf(ME), [...size, "0"])
+  expect((await nightly()).threw).toBe(false)
+  expect(pushed(ME)).toBe(true)
+  expect(await section()).toMatchObject({ recipient: second.recipient, sent: true })
+})
+
+test("a copy that waits for a settings file is a line of the run and no failure of it, with one line to ops, it goes at the next beat once the file reads, and once there it holds nothing back", async () => {
+  const { ctx, data, kept, nightly, note, pushed, soon } = setUp({})
+  await nightly()
+  const account = userInfo().username
+  saveItem(itemFile(storeDir(data), { account, service: "playground-made-up" }), "made-up-value")
+  const recipient = await identityToRecipient(await generateIdentity())
+  saveCopy(data, await lockStore(data, recipient), {
+    provedAt: "2026-12-31T00:00:00.000Z",
+    recipient,
+    repo: copyRepo(data),
+  })
+  const file = join(scopeDir(data, "acme"), "settings.json")
+  note("acme", "an acme note while the copy waits")
+  writeFileSync(file, "{ not json")
+  const bad = `acme's settings.json does not read, so no setting changes until it is mended: ${file}`
+  const { sent, threw } = await nightly()
+  // it holds back the login's scope alone
+  expect(pushed("acme")).toBe(true)
+  // ops hears of the file once, and the run's own lines say that the copy waits
+  expect(sent).toEqual([`ops: tell the dispatcher; nobody else edits it: ${bad}`])
+  const lines = kept().map((line) => line.slice(line.indexOf(" ") + 1))
+  expect(lines).toContain(`the locked copy waits, and no new one was made: ${bad}`)
+  expect(lines).toContain(`${ME}: nothing pushed: the locked copy waits: ${bad}`)
+  expect({ copy: copySent(data, copyState(data)!.copy), threw }).toEqual({
+    copy: false,
+    threw: false,
+  })
+  // a file that keeps failing to read gives no new copy and no new line at the next beats
+  const before = { copy: readCopy(data), lines: kept() }
+  for (let beat = 0; beat < 2; beat++) expect(await soon()).toMatchObject({ ran: 0, sent: [] })
+  expect({ copy: readCopy(data), lines: kept() }).toEqual(before)
+  // a sync asked for by name never reads as done while nothing was pushed
+  await expect(syncExtensions({ data, only: ME, run: ctx.run })).rejects.toThrow(
+    `${ME}: nothing pushed: the locked copy waits: ${bad}`,
+  )
+  rmSync(file)
+  expect(await soon()).toMatchObject({
+    sent: ["ops: every settings file and list reads again"],
+    threw: false,
+  })
+  expect(copySent(data, copyState(data)!.copy)).toBe(true)
+  note(ME, "a note after the copy went")
+  writeFileSync(file, "{ not json")
+  await nightly()
+  expect(pushed(ME)).toBe(true)
+})
+
+test("a file that newly stops reading tries no failed push again, and one that reads again does", async () => {
+  const { at, nightly, note, soon, visibility } = setUp({})
+  await nightly()
+  note("acme", "one more acme note")
+  visibility[slugOf("acme")] = "PUBLIC"
+  expect((await soon()).sent).toContainEqual(expect.stringContaining(REFUSED))
+  const settings = at(`${ME}/settings.json`)
+  const good = readFileSync(settings, "utf8")
+  writeFileSync(settings, "{")
+  expect((await soon()).sent).toEqual([expect.stringContaining("does not read")])
+  writeFileSync(settings, good)
+  expect((await soon()).sent).toContainEqual(expect.stringContaining(REFUSED))
 })
 
 test("ops hears once of a file that does not read, with its name, and once more when all read again", async () => {

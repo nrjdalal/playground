@@ -11,6 +11,21 @@
       "types": "./dist/index.d.mts",
       "bun": "./src/index.ts",
       "default": "./dist/index.mjs"
+    },
+    "./locked-copy": {
+      "types": "./dist/locked-copy.d.mts",
+      "bun": "./src/locked-copy.ts",
+      "default": "./dist/locked-copy.mjs"
+    },
+    "./secret-store": {
+      "types": "./dist/secret-store.d.mts",
+      "bun": "./src/secret-store.ts",
+      "default": "./dist/secret-store.mjs"
+    },
+    "./vault-details": {
+      "types": "./dist/vault-details.d.mts",
+      "bun": "./src/vault-details.ts",
+      "default": "./dist/vault-details.mjs"
     }
   },
   "scripts": {
@@ -19,6 +34,7 @@
   },
   "dependencies": {
     "@packages/safe-delete": "workspace:*",
+    "age-encryption": "catalog:",
     "zod": "catalog:"
   },
   "devDependencies": {

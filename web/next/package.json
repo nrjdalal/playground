@@ -32,6 +32,7 @@
     "@tanstack/react-table": "catalog:",
     "@tanstack/react-virtual": "catalog:",
     "@vercel/speed-insights": "catalog:",
+    "age-encryption": "catalog:",
     "ai": "catalog:",
     "better-auth": "catalog:",
     "class-variance-authority": "catalog:",

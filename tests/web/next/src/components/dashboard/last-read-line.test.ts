@@ -8,6 +8,7 @@ import { WaitlistDataTable } from "../../../../../../web/next/src/app/(console)/
 import { PlanView } from "../../../../../../web/next/src/app/(protected)/dashboard/apps/plan/components/plan-view"
 import { PreviewsView } from "../../../../../../web/next/src/app/(protected)/dashboard/apps/previews/components/previews-view"
 import { UsageView } from "../../../../../../web/next/src/app/(protected)/dashboard/apps/usage/components/usage-view"
+import { VaultView } from "../../../../../../web/next/src/app/(protected)/dashboard/apps/vault/components/vault-view"
 import { Sandbox } from "../../../../../../web/next/src/app/(protected)/dashboard/apps/whatsapp/components/sandbox"
 import { WhatsappView } from "../../../../../../web/next/src/app/(protected)/dashboard/apps/whatsapp/components/whatsapp-view"
 import { SessionsDataTable } from "../../../../../../web/next/src/app/(protected)/dashboard/sessions/components/data-table"
@@ -38,6 +39,7 @@ import {
 } from "../../../../../../web/next/src/lib/extensions"
 import { ALPHA_QUERY_KEY, HARNESSES_QUERY_KEY } from "../../../../../../web/next/src/lib/harness"
 import { JOBS_QUERY_KEY } from "../../../../../../web/next/src/lib/jobs"
+import { LOCKED_COPY_KEY } from "../../../../../../web/next/src/lib/locked-copy"
 import { LIVE_CHECKS_QUERY_KEY } from "../../../../../../web/next/src/lib/onboard"
 import { PLAN_QUERY_KEY } from "../../../../../../web/next/src/lib/plan"
 import { PREVIEWS_QUERY_KEY } from "../../../../../../web/next/src/lib/previews"
@@ -47,6 +49,7 @@ import { REPORT_QUERY_KEY } from "../../../../../../web/next/src/lib/report"
 import { TEMPLATE_SETTING_QUERY_KEY } from "../../../../../../web/next/src/lib/templates"
 import { THREADS_QUERY_KEY } from "../../../../../../web/next/src/lib/threads"
 import { USAGE_QUERY_KEY } from "../../../../../../web/next/src/lib/usage"
+import { VAULT_KEY } from "../../../../../../web/next/src/lib/vault"
 import { WHATSAPP_KEYS, whatsappQueryKey } from "../../../../../../web/next/src/lib/whatsapp"
 import { WHATSAPP_QUERY_KEY } from "../../../../../../web/next/src/lib/whatsapp-chat"
 import { SANDBOX_QUERY_KEY } from "../../../../../../web/next/src/lib/whatsapp-sandbox"
@@ -173,6 +176,24 @@ const table = (name: string, key: string, sort: string, view: unknown): Page => 
   ],
   view,
 })
+
+const key = {
+  account: "taylor",
+  changedAt: "2026-12-31T10:00:00Z",
+  folder: "Shared",
+  kind: "key",
+  login: "",
+  name: "One odd key",
+  notes: "",
+  service: "playground-one-odd-key",
+  values: [{ label: "Key", service: "playground-one-odd-key" }],
+  website: "",
+}
+const vault: [Key, unknown] = [VAULT_KEY, { items: [key], off: null }]
+const backup: [Key, unknown] = [
+  LOCKED_COPY_KEY,
+  { computer: "made-up", copy: null, off: null, stays: [], travels: [] },
+]
 
 const PAGES: Page[] = [
   table("the console's Activity", "console-activity", "createdAt", ActivityDataTable),
@@ -351,6 +372,13 @@ const PAGES: Page[] = [
       ],
     ],
     view: UsageView,
+  },
+  { holds: "One odd key", name: "Vault", reads: [vault, backup], view: VaultView },
+  {
+    holds: "Not backed up yet",
+    name: "Vault, its backup",
+    reads: [backup, vault],
+    view: VaultView,
   },
   {
     holds: "Live, read-only",

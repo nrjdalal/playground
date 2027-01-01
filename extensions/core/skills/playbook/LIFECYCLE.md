@@ -268,6 +268,7 @@ Sessions that work together share a workspace as full-height columns ([SPAWN.md]
   It adds a line for each alert or failure to `ops/flow/launchd.log`.
   While it is off, ops-tick's run-slot hold beat (above) is the alert for a run-slot hold that blocks others: the flow beat tells both leads of any hold at 15 minutes, a model slot's at 120 (`MODEL_HOLD_MS`), while the hold beat tells ops at 30 minutes, and only while a live waiter is queued.
   ops-ext-sync is `bun run ops:ext-sync`, off until its registry setting `jobs.opsExtSync` is enabled (`packages/settings/src/jobs.ts`).
+  Each run first renews the locked copy of the secret store when it is out of date (`scripts/README.md`, The secret store on Linux).
   At 02:30 machine time it syncs each scope's clone in the data folder's `extensions/` with its private repository, `<login>/playground-<scope>` unless the setting `ext.repos` names another: a pull with rebase, then a push, so every machine's commits meet in one history.
   It scans every file on disk and every commit the push sends (its message, its file names and its files) with the extensions' secret shapes, and the history with gitleaks when installed, and pushes only when clean and only what it could read;
   a public repository is refused, a scope GitHub finds no repository for stays on the machine when it has never had one, any other failed look-up is a failure, with gh's reason (no login, no network) or, for a repository it had, with a line that its login may have lost access,
@@ -275,7 +276,7 @@ Sessions that work together share a workspace as full-height columns ([SPAWN.md]
   The job fetches from and pushes to only the address GitHub gives for the repo: when git gives another one, or more than one for the push, that scope's sync stops, and Ops gets one line.
   It reads the commits it brings in the same way: a find there is one line to ops, named once, or at each run while the rebase onto them fails.
   That find itself stops nothing; the checks before a push stay as they are, so they can still stop at it.
-  Every 5 minutes it does the same run early when a scope holds an unpushed commit no run has tried, so a scope that cannot push tells ops once, then waits for the next commit or the night.
+  Every 5 minutes it does the same run early when a scope holds an unpushed commit no run has tried, so a scope that cannot push tells ops once, then waits for the next commit, the night, or the look at which every file below reads again.
   Each of those looks also reads every scope's `settings.json` and lists: a file that does not read, or is gone though its scope's last commit holds it, is one line to ops naming the file and whom to tell, with one more line once every file reads again.
   Until then a `settings.json` holds back every change of a setting, with `policy.json` at its last good text, and a list holds back its joined list alone; the sync still runs, so a pull that brings a mended file ends it when the damage came in with a commit, while a file damaged or gone on the disk alone stops that scope's own sync until it is mended by hand.
   Each run then syncs the scopes that synced here on every machine `PLAYGROUND_PEERS` names, by that machine's own `playground ext sync <scope>` over ssh; one it cannot reach, or whose sync fails, stays as it is until the next run and is one line to ops.

@@ -385,7 +385,10 @@ export function DashboardAside({ children, split }: { children: ReactNode; split
           onValueChange={(value) => setTab(String(value))}
           className="grid h-svh grid-cols-[minmax(0,1fr)] grid-rows-[1fr_auto] pb-4 sm:pb-6"
         >
-          <TabsList className={`row-start-2 justify-self-center ${bar} max-w-[calc(100%-2rem)]`}>
+          {/* 1px between the squares on a narrow phone, so Menu, the last one, is whole on it */}
+          <TabsList
+            className={`row-start-2 justify-self-center ${bar} max-w-[calc(100%-2rem)] max-[25.5rem]:gap-px`}
+          >
             {pageTab}
             {tabs.map((value) => (
               <span key={value} className="contents">

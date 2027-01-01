@@ -16,6 +16,7 @@ playground ext export <folder>
 
 It clones each scope's git folder into `<folder>/<scope>`, its history with it, into a new, empty folder, and refuses one that holds anything, so no old file stays beside the new ones.
 Secrets travel only as the names of their secret store items or environment keys, since an extension refuses a secret's value.
+The [locked copy](#the-locked-copy-of-your-secrets) goes with your login's scope, and only your recovery key opens it.
 
 ## Import
 
@@ -60,6 +61,56 @@ In the app, **Set up settings** on the Settings page does the same for you: it n
 - `playground ext sync [<scope>]` syncs now.
 - With no GitHub login, syncing stays off and `playground doctor` says so.
 
+## The locked copy of your secrets
+
+On Linux, the Dashboard's **Vault** app ([Apps](/docs/dashboard#apps)) keeps a second copy of your secrets in your login's private repo, locked with a recovery key that only you hold.
+
+1. Press the line at Vault's foot, **Not backed up yet**, and read which secrets stay out of a copy.
+2. Press **Make my recovery key**, and keep the key in two places. You see it once.
+   **Download** makes a small text file: move it off this computer, to a USB stick or a password manager.
+   Press **Show** before you write it on paper.
+3. Press **I have it, check it**, type or paste the key back or choose its file, and press **Check**.
+   The copy is saved once every secret in it matches the ones on your machine, and the window says **Your recovery key works**.
+
+- Your browser makes the key and its file: neither is sent to the Dashboard.
+- Playground's own secrets go in, each with the folder, kind, name, website, username and notes you gave it in Vault.
+  One that names an org your settings link (`ext.links`), sits under an account that is neither your user name nor in `usage.accounts`, or belongs to another app stays out, and the backup window names it.
+- Once the settings sync is on, a changed secret, a change you make to an item in Vault, or a setting that changes which secrets go in, gives a new copy within 5 minutes.
+  Vault says when the last copy was made, and when it is not sent yet.
+- No copy is made until your repo reads as private: at each check of the key, and again when your settings move to another repo.
+- No copy is made while a settings file does not read, and your login's other settings wait with a copy that is not sent yet.
+- One computer keeps the copy.
+  When two make one at the same time, the copy that reaches your repo first stays, and Vault on the other says that another computer keeps it.
+  A new recovery key made later on another computer takes over once the line at Vault's foot there says "Backed up".
+  When it says again that another computer keeps the backup, make a new key once more, and keep the old key until then.
+- **Check my recovery key** checks a key again, on the computer that keeps the copy, while a new copy can be made.
+- Whoever holds the recovery key and the repo can read every secret, in old copies too.
+  Lost the key: make a new one.
+  Key seen by someone: make new keys at each service.
+
+### Open the copy
+
+Take [age](https://github.com/FiloSottile/age) 1.3 or newer.
+Put the file you downloaded, `playground-recovery-key.txt`, beside your clone of the repo, or write the recovery key into a file of that name there, on one line with no spaces.
+Keep it out of the clone itself, so no commit takes it, then open the copy in the clone:
+
+```bash
+age -d -i ../playground-recovery-key.txt docs/locked-copy.md
+```
+
+It prints each secret with its service, its account, its value and its details as JSON.
+To put one back, take [jq](https://jqlang.org), and give its service and account here instead of pasting the value, which JSON writes with escapes:
+
+```bash
+service='<service>' account='<account>'
+value="$(age -d -i ../playground-recovery-key.txt docs/locked-copy.md | jq -er --arg s "$service" --arg a "$account" \
+  '.items[] | select(.service == $s and .account == $a) | .value + "."')" &&
+  printf '%s\n' "${value%.}" | security add-generic-password -U -s "$service" -a "$account" -w
+```
+
+It changes nothing when the copy does not hold that secret.
+Delete that `playground-recovery-key.txt` once you are done.
+
 ## A new machine
 
 Install Playground with the GitHub CLI signed in to the same account ([Install](/docs/install)).
@@ -72,3 +123,4 @@ An org's scope comes back from an export, with `playground ext import <folder>`.
 
 Only your extensions sync and export.
 Session transcripts, the Inbox, the Changelog and everything else in the Dashboard's database, and your sign-in data, stay on your machine.
+Your secrets stay there too, but for the ones in the [locked copy](#the-locked-copy-of-your-secrets) once you made a recovery key.

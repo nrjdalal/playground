@@ -75,3 +75,18 @@
   It has the same deck on every stack, a clock of its own, fiction-only numbers and an Inbox in memory, and keeps its state in a temp folder a fresh deck clears, so no act reaches a real number, card, session or the data folder.
   Its router stands beside the apps router, not in it, so the live chat's routes still never import the sender or the bridge, and a test holds each graph: the sandbox's reaches no live chat (`lib/apps/whatsapp.ts`), no Baileys, no `votes.ts`, and none of ops-wa's `cli.ts`, `life.ts` or `server.ts`.
   `runsOf()` in `web/next/src/lib/whatsapp-chat.ts` draws WhatsApp's own formatting (`*bold*`, `_italic_`, `~strike~`, `` `code` `` and triple-backtick monospace).
+  Vault (`/dashboard/apps/vault`) shows Playground's own items of the secret store as a password manager does: folders, kinds, the list, and the open item beside it, which has a page of its own where the box is under 28rem wide.
+  Its list (`GET /api/v1/vault`, `api/hono/src/lib/store/vault.ts`) holds names alone: one row for the stored names that differ in `production`, `preview` or `development` alone (`rowOf`), its plain name, kind and folder read from the stored name, and its date the file's own.
+  What is picked by hand (`POST /api/v1/vault/details`) wins, and is kept in `vault-details.json` beside the store (`packages/settings/src/vault-details.ts`, mode 600), never in a setting, since settings sync in plain text.
+  Only a pick that differs from what the stored name says is kept, and each project folder picked by hand, so an item nobody sorted falls into a folder made later and one somebody sorted stays.
+  The file is written whole and swapped in, and one that does not read is an error for the list and for a save, never an empty one.
+  A website is a `http://` or `https://` address or nothing, in the form, in the API and when the file is read.
+  Show and Copy each ask for one value (`POST /api/v1/vault/reveal`, the names in the body): Show keeps it in that line's state for 30 seconds, and Copy never draws it.
+  The page changes no value yet, so it has no New and no Add.
+  The line at the foot says how the backup stands (`backedUp` in `web/next/src/lib/vault.ts`), and opens it (`backup.tsx`, `web/next/src/lib/locked-copy.ts`, API `/api/v1/locked-copy`), the store's second copy (`packages/settings/src/locked-copy.ts`, scripts/README.md).
+  It makes the recovery key, gives it once behind Download, Copy and Show, and takes it back typed, pasted or as the chosen file.
+  The recovery key stays in that window's state: it goes into no request, query, address, storage or error, and its file is made in the browser (`saveBlob` in `web/next/src/lib/download.ts`).
+  The page sends the public half (`POST /api/v1/locked-copy/lock`), opens the header it gets back, and sends that one file's own key (`POST /api/v1/locked-copy/prove`), and the API saves the copy only once each item in it matches the store.
+  The view carries `ph-no-capture`, which leaves it out of analytics, and so does each window and menu it opens, since those are drawn outside it.
+  The search and the open item stay in the component and out of the URL, and no site's own icon is fetched.
+  A Mac, whose secrets sit in its Keychain, has no list yet.

@@ -14,6 +14,7 @@ import {
   unreadFiles,
   withLock,
 } from "@packages/settings"
+import { copyHold } from "@packages/settings/locked-copy"
 
 import type { Run } from "../ops-tick/tick"
 import { installOrgScripts } from "../playground/jobs"
@@ -104,7 +105,14 @@ const heldSince = (dir: string, sha: string, base: string): string[] => {
 }
 
 // One scope synced, as its line, or why not, thrown; what it found in the commits it brought in goes to tell.
-const syncScope = async (data: string, scope: string, slug: string, run: Run, tell: Tell) => {
+const syncScope = async (
+  data: string,
+  scope: string,
+  slug: string,
+  run: Run,
+  tell: Tell,
+  named: boolean,
+) => {
   const dir = scopeDir(data, scope)
   const found = secretsIn(dir)
   if (Bun.which("gitleaks", { PATH: process.env.PATH ?? "" })) {
@@ -163,7 +171,12 @@ const syncScope = async (data: string, scope: string, slug: string, run: Run, te
           .filter(([key]) => extGit(dir, ["config", key!]).code !== 0)
           .map(([, name, value]) => [name!, value!]),
       )
-      if (extGit(dir, ["rebase", "-q", "origin/main"], committer).code === 0) return
+      // two computers' locked copies never stop the scope: the one on GitHub stays, and this machine's own goes
+      const firstCopy = [
+        `core.attributesFile=${join(import.meta.dir, "rebase.gitattributes")}`,
+        "merge.first-copy.driver=true",
+      ].flatMap((config) => ["-c", config])
+      if (extGit(dir, [...firstCopy, "rebase", "-q", "origin/main"], committer).code === 0) return
       extGit(dir, ["rebase", "--abort"])
       throw new Error(
         `${scope}: its commits do not rebase onto ${slug}'s; nothing pushed, so resolve it by hand in ${dir}`,
@@ -171,7 +184,7 @@ const syncScope = async (data: string, scope: string, slug: string, run: Run, te
     },
     { scopes: [scope] },
   )
-  const sent = withLock(
+  const { sent, waits } = withLock(
     data,
     () => {
       const sha = git("rev-parse", "HEAD")
@@ -179,11 +192,18 @@ const syncScope = async (data: string, scope: string, slug: string, run: Run, te
       if (pushedTo() !== where.url)
         held.push(`git gave a different push address than GitHub's for ${slug}`)
       if (held.length) throw new Error(`${scope}: refused, nothing pushed: ${held.join("; ")}`)
-      git("push", "-q", "--no-follow-tags", "origin", `${sha}:refs/heads/main`)
-      return sha
+      // a copy that waits holds the scope back: a line of a run over every scope, and why a sync asked for by name failed
+      const waits = copyHold(data, scope)
+      if (!waits) git("push", "-q", "--no-follow-tags", "origin", `${sha}:refs/heads/main`)
+      return { sent: sha, waits }
     },
     { scopes: [scope] },
   )
+  if (waits) {
+    const line = `${scope}: nothing pushed: ${waits}`
+    if (named) throw new Error(line)
+    return line
+  }
   return `${scope} synced with ${slug} at ${git("rev-parse", "--short", sent)}`
 }
 
@@ -217,7 +237,7 @@ export async function syncExtensions({
   for (const scope of scopes)
     try {
       const to: Tell = tell ?? ((line) => void lines.push(line))
-      lines.push(await syncScope(data, scope, extRepoOf(data, login, scope), run, to))
+      lines.push(await syncScope(data, scope, extRepoOf(data, login, scope), run, to, !!only))
     } catch (error) {
       problems.push((error as Error).message)
     }
