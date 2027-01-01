@@ -85,13 +85,14 @@ The steps to spawn and brief a session are in [SESSIONS.md](SESSIONS.md#spawn), 
   Anything else bundles the items into one PR or sequences them one PR after the other.
   A PR whose GitHub base is the parent's branch is the other stack shape, the one **github**'s stacked-base line governs.
   A single task goes out alone when it takes a route that skips the Planner (above).
-- **A copy of a reviewed change**, one that goes on from the starter to an app built on it, is compared, not reviewed again: when no line differs and the app's checks are green at its head, it needs no reviewer and no tester.
+- **A copy of a reviewed change**, one that goes on from the starter to an app built on it, is compared, not reviewed again: when the lines below leave nothing to a reviewer and the app's checks are green at its head, it needs no reviewer and no tester.
   A PR into `factory.repo` keeps its whole gate (**gate**).
-  Its worker compares the two diffs whole, since the files around them differ: `diff <(git -C <reviewed clone> diff <base>...<5/5 sha> | grep '^[+-]') <(git -C <copy's clone> diff <base>...<head> | grep '^[+-]')` exits 0 when no line differs, and prints each one that does.
-  The copy's Evidence names the reviewed PR, its full sha and that command, and gives each differing line its reason, or says that none differs.
+  At each new head its worker runs, `<merged>` being the head that the reviewed PR merged at, `diff <(git -C <reviewed clone> diff --binary <base>...<merged> | grep -vE '^(@@|index) ') <(git -C <copy's clone> diff --binary <base>...<head> | grep -vE '^(@@|index) ')`.
+  It exits 0 when neither a changed line nor a neighbour (the three lines on each side of it) differs, and prints each one that does.
+  The copy's Evidence names the reviewed PR, both full shas, that command and each side's `git diff --shortstat <base>...<sha>`, since two wrong shas compare as equal, and gives each differing line its reason, or says that none differs.
   A line that differs only in the folder of a docs path or link, or in the indentation of a `.ts` or `.tsx` line outside a template text, needs its reason alone.
-  The reviewer reads every other differing line and nothing else, and the tester drives only what those lines change.
-  These count as differing even when the lines are equal: a schema or its migration, a setting or a secret's name, a privacy text, a docs page that the app's own docs rule leaves alone (one copy of three broke such a rule, measured), and a file whose neighbours differ in that app, so the same lines do something else.
+  The reviewer runs that command again at the head and reads every other line it prints, with the equal lines that the next sentence names, and nothing else, and the tester drives only what those lines change.
+  These count as differing even when the lines are equal: a schema or its migration, a setting or a secret's name, a privacy text, a docs page that the app's own docs rule leaves alone (one copy of three broke such a rule, measured), and a file where the same lines stand in another place or do something else, which the worker finds by reading each changed file.
 - Stay free, since the dispatcher is always free: it runs nothing long, waits on no picker or tool, and does no worker's job, and a manager summarises before it sends the dispatcher anything.
   Route the ask (spawn or `SendMessage`), record it in the roster, end the turn.
   Reports arrive by `SendMessage`, and you build nothing yourself, and run no background watcher: a threshold worth watching goes to Ops as an ops-report finding.
