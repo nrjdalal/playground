@@ -107,6 +107,8 @@ test.each([
   ["everybody", "@all", "does not hold @all, so nothing went"],
   ["everybody, in WhatsApp's other word", "@everyone", "does not hold @everyone"],
   ["a number typed as a name, which the line hides", "@15550100003", "does not hold @..., so"],
+  ["a longer name that starts with a known one", "@ada-ji hello", "does not hold @ada-ji, so"],
+  ["a known name with a word stuck to it", "@ada.please look", "does not hold @ada.please, so"],
   ["a person who is not in the group", "@ada and @linus", "does not show @linus, so nothing went"],
 ])("%s: nothing goes, and the same words can go later", async (_, text, line) => {
   const h = harness()
