@@ -6,7 +6,7 @@ By [ADR 0015](0015-versions-the-old-one-stays-the-latest-is-used.md) this ADR st
 ## Decision
 
 - **The owner's yes comes first.** `playground wa send --group` posts a text once the owner has approved it, in chat or on a card. Only a simple and sure one goes without.
-- **The dispatcher alone.** The command reads its session from the Claude process it runs under and that process's registry, and goes on when the session holds a dispatcher seat in the roster. It stops another session's ordinary call, not a deliberate forgery.
+- **The dispatcher alone.** The command reads its session from the Claude process it runs under and that process's registry, and goes on when the session holds a dispatcher seat in the roster.
 - **The group is found, never named.** ops-wa goes on when exactly one group its number is in shows the owner's number in its member list. None and two are refused, so no setting holds a group and no output names one.
 - **The same words post once.** ops-wa keeps a hash of each text on disk before the text goes, and refuses the same words for 24 hours, so a second call after a lost answer posts nothing.
 - **A text and the group's picture alone.** `playground wa photo <file> --group` sets the picture from the outbox. A file, a quote, an edit and a poll stay out.
