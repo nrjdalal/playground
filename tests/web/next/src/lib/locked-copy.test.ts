@@ -10,6 +10,7 @@ import { setSetting } from "../../../../../packages/settings/src/settings-folder
 import {
   checkKey,
   justSaved,
+  keyFile,
   keyGroups,
   makeKey,
   typedKey,
@@ -125,7 +126,7 @@ describe("the recovery key in the browser", () => {
         return String(asked[0]).endsWith("/prove") ? lost() : answer
       }) as typeof fetch
       expect(await refusal(checkKey(key, recipient))).toStartWith(
-        "No answer came back. The copy may be saved: keep every paper and press Check again.",
+        "No answer came back. The copy may be saved: keep every recovery key and press Check again.",
       )
       expect(copyState(data)?.recipient).toBe(recipient)
       globalThis.fetch = lost as never
@@ -160,7 +161,10 @@ test("from the moment of a save the section speaks of the new copy, not sent yet
   }
   const after = justSaved("age1pq1madeup", new Date(at))
   for (const copy of [old, { mine: false }, null])
-    expect(after({ copy, off: null, stays: ["a"], travels: ["b"] } as never)).toEqual({
+    expect(
+      after({ computer: "made-up", copy, off: null, stays: ["a"], travels: ["b"] } as never),
+    ).toEqual({
+      computer: "made-up",
       copy: {
         at,
         mine: true,
@@ -177,13 +181,37 @@ test("from the moment of a save the section speaks of the new copy, not sent yet
   expect(after(undefined)).toBeUndefined()
 })
 
-describe("the key on paper", () => {
+describe("the key you keep", () => {
   test("its groups hold four letters each, none of them B, I, O or 1, and give the whole key back", async () => {
     const { key } = await makeKey()
     const { groups, start } = keyGroups(key)
     expect(start + groups.join("")).toBe(key)
     expect(groups.slice(0, -1).every((group) => group.length === 4)).toBe(true)
     expect(groups.join("")).not.toMatch(/[BIO1]/)
+  })
+
+  test("its file names when and where it was made and how to open a copy, and is itself the key age reads", async () => {
+    const { key, recipient } = await makeKey()
+    const { name, text } = keyFile(key, "made-up-computer", new Date(2027, 0, 1, 9, 30))
+    expect(name).toBe("playground-recovery-key.txt")
+    const lines = text.split("\n")
+    // age skips a line that starts with # and takes each other one as a key
+    expect(lines.filter((line) => line && !line.startsWith("#"))).toEqual([key])
+    expect(text).toContain("1 January 2027 on made-up-computer")
+    expect(text).toContain(`age -d -i ../${name} docs/locked-copy.md`)
+    expect(sent).toEqual([])
+    // the whole file pasted back reads as the key, with its line breaks gone as an input drops them
+    expect(typedKey(text)).toBe(key)
+    expect(await checkKey(text.replaceAll("\n", ""), recipient)).toMatchObject({ saved: true })
+    // and so does its key line alone, with spaces, a line break or small letters in it
+    const line = lines.find((one) => one && !one.startsWith("#"))!
+    for (const pasted of [
+      line,
+      `  ${line}\n`,
+      line.toLowerCase(),
+      line.replace(/(.{60})/g, "$1\r\n "),
+    ])
+      expect(await checkKey(pasted, recipient)).toMatchObject({ saved: true })
   })
 
   test.each([

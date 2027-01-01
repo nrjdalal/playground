@@ -131,7 +131,7 @@ describe("proving a recovery key", () => {
       rmSync(path)
       mkdirSync(join(path, "in-the-way"), { recursive: true })
       expect(await b.proof.prove(fileKey)).toMatchObject({
-        message: expect.stringContaining("No copy was saved, so keep an old paper"),
+        message: expect.stringContaining("No copy was saved, so keep an old key"),
         ok: false,
       })
       rmSync(path, { recursive: true })

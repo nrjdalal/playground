@@ -68,7 +68,7 @@ describe("Settings > Locked copy", () => {
     )
     expect(html).toContain("can read every secret, in old copies too")
     expect(button(html, "Make my recovery key")).not.toContain('disabled=""')
-    expect(html).not.toContain("Check my paper")
+    expect(html).not.toContain("Check my key")
   })
 
   test("says why no copy can be made, with its button off", () => {
@@ -77,10 +77,10 @@ describe("Settings > Locked copy", () => {
     expect(button(html, "Make my recovery key")).toContain('disabled=""')
   })
 
-  test("with a copy, the paper can be checked again", () => {
+  test("with a copy, the key can be checked again", () => {
     const html = render({ copy })
     expect(html).toContain(">In the copy<")
-    expect(html).toContain(">Check my paper<")
+    expect(html).toContain(">Check my key<")
     expect(html).toContain(">Make a new recovery key<")
   })
 
@@ -88,7 +88,7 @@ describe("Settings > Locked copy", () => {
     const html = render({ copy: { mine: false } })
     expect(html).toMatch(/Not copied from this computer.*playground-made-up \(taylor\)/)
     expect(html).not.toContain("In the copy")
-    expect(html).not.toContain("Check my paper")
+    expect(html).not.toContain("Check my key")
   })
 
   test("the typed key is masked with no password field or form a browser would offer to save", () => {
@@ -105,19 +105,23 @@ describe("Settings > Locked copy", () => {
     expect(html).toContain('autoComplete="off"')
     expect(html).toContain('spellCheck="false"')
     expect(html).not.toContain("<form")
-    expect(html).toContain("Type it from the paper")
+    expect(html).toContain("Type or paste it back")
   })
 
-  test("the key shows in groups, with two papers in two places", () => {
+  test("the key is dots until Show, to copy or to download, with two places to keep it in", () => {
     const html = renderToStaticMarkup(
       createElement(ShownKey, {
         onCancel: () => {},
-        onWritten: () => {},
+        computer: "made-up-computer",
+        onSaved: () => {},
         value: "AGE-SECRET-KEY-PQ-1QQQQPPPPZZ",
       }),
     )
-    expect(html).toContain("<span>QQQQ</span><span>PPPP</span><span>ZZ</span>")
-    expect(html).toContain("two papers, and keep them in two places")
+    expect(html).toContain("<span>••••</span><span>••••</span><span>••</span>")
+    expect(html).not.toMatch(/QQQQ|PPPP|ZZ/)
+    expect(html).toContain("Press Show before you write it on paper, or download it")
+    expect(html).toMatch(/Show<\/button>.*Copy<\/button>.*Download<\/button>/)
+    expect(html).not.toContain("Move this file")
     expect(html).not.toContain("on the clipboard")
   })
 })
@@ -141,7 +145,7 @@ describe("how the last copy stands", () => {
     [
       "to be taken over",
       { mine: false },
-      'once this line says "in your repo": keep the old paper until then.',
+      'once this line says "in your repo": keep the old key until then.',
     ],
   ])("%s", (_, change, words) => {
     expect(standing({ ...copy, ...change } as Parameters<typeof standing>[0], now)).toContain(words)

@@ -90,6 +90,9 @@ describe("the locked copy's routes", () => {
       expect(answer.status).toBe(400)
       expect(await answer.text()).not.toContain(key.slice(0, 30))
     }
-    expect((await app.request(URL)).headers.get("cache-control")).toBe("no-store")
+    const read = await app.request(URL)
+    expect(read.headers.get("cache-control")).toBe("no-store")
+    // the key's file names this computer, and a stack that does not read it a made-up one
+    expect((await read.json()).data.computer).toBe("made-up-computer")
   })
 })
