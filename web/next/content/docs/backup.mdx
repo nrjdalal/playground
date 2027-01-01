@@ -63,26 +63,27 @@ In the app, **Set up settings** on the Settings page does the same for you: it n
 
 ## The locked copy of your secrets
 
-On Linux, Settings > **Locked copy** keeps a second copy of your secrets in your login's private repo, locked with a recovery key that only you hold.
+On Linux, the Dashboard's **Vault** app ([Apps](/docs/dashboard#apps)) keeps a second copy of your secrets in your login's private repo, locked with a recovery key that only you hold.
 
-1. Read which secrets go in, and which stay out, then press **Make my recovery key**.
-2. Keep the key in two places. It is given once.
-   Press **Show** to write it on paper, or **Download** for a small text file, and move that file off this computer, to a USB stick or a password manager.
-3. Press **I saved it**, type or paste the key back, and press **Check**.
-   The copy is saved once every secret in it matches the ones on your machine.
+1. Press the line at Vault's foot, **Not backed up yet**, and read which secrets stay out of a copy.
+2. Press **Make my recovery key**, and keep the key in two places. You see it once.
+   **Download** makes a small text file: move it off this computer, to a USB stick or a password manager.
+   Press **Show** before you write it on paper.
+3. Press **I have it, check it**, type or paste the key back or choose its file, and press **Check**.
+   The copy is saved once every secret in it matches the ones on your machine, and the window says **Your recovery key works**.
 
 - Your browser makes the key and its file: neither is sent to the Dashboard.
-- Playground's own secrets go in.
-  One that names an org your settings link (`ext.links`), sits under an account that is neither your user name nor in `usage.accounts`, or belongs to another app stays out, and the section names it.
-- Once the settings sync is on, a changed secret, or a setting that changes which secrets go in, gives a new copy within 5 minutes.
-  The section says when the last copy was made, and when it is not sent yet.
+- Playground's own secrets go in, each with the folder, kind, name, website, username and notes you gave it in Vault.
+  One that names an org your settings link (`ext.links`), sits under an account that is neither your user name nor in `usage.accounts`, or belongs to another app stays out, and the backup window names it.
+- Once the settings sync is on, a changed secret, a change you make to an item in Vault, or a setting that changes which secrets go in, gives a new copy within 5 minutes.
+  Vault says when the last copy was made, and when it is not sent yet.
 - No copy is made until your repo reads as private: at each check of the key, and again when your settings move to another repo.
 - No copy is made while a settings file does not read, and your login's other settings wait with a copy that is not sent yet.
 - One computer keeps the copy.
-  When two make one at the same time, the copy that reaches your repo first stays, and the section on the other names its secrets as not copied from there.
-  A new recovery key made later on another computer takes over once the section there says "in your repo".
+  When two make one at the same time, the copy that reaches your repo first stays, and Vault on the other says that another computer keeps it.
+  A new recovery key made later on another computer takes over once the backup window there says "in your repo".
   When it says again that another computer keeps the copy, make a new key once more, and keep the old key until then.
-- **Check my key** checks a key again, on the computer that keeps the copy, while a new copy can be made.
+- **Check my recovery key** checks a key again, on the computer that keeps the copy, while a new copy can be made.
 - Whoever holds the recovery key and the repo can read every secret, in old copies too.
   Lost the key: make a new one.
   Key seen by someone: make new keys at each service.
@@ -97,7 +98,7 @@ Keep it out of the clone itself, so no commit takes it, then open the copy in th
 age -d -i ../playground-recovery-key.txt docs/locked-copy.md
 ```
 
-It prints each secret with its service, its account and its value as JSON.
+It prints each secret with its service, its account, its value and its details as JSON.
 To put one back, take [jq](https://jqlang.org), and give its service and account here instead of pasting the value, which JSON writes with escapes:
 
 ```bash

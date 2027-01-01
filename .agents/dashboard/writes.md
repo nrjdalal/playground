@@ -17,7 +17,8 @@
   the message,
   the update message, a sent row action, the prompt's answer, the mode, the model or effort, the Vibeground's start or stop, its hand-back message to the dispatcher, the template's session start, the templates' list and the managers' order.
   A secret ask's Submit and a reveal card's Show and Copy also refuse the agent sign-in's account after the owner rung (`refuseAgent`), since that account holds the owner rung, so only the owner's own click moves a Keychain value (asks.md).
-  The locked copy's routes (`api/hono/src/routers/locked-copy.ts`) refuse the agent sign-in off a fixture stack on the read too, since that names what the secret store holds, answer with `no-store`, and refuse a bad body without a word of it.
+  The Vault's routes and its locked copy's (`api/hono/src/routers/vault.ts`, `locked-copy.ts`) pass one list of guards, `storeGuards`: they refuse the agent sign-in on the reads too, since those name what the secret store holds, and answer with `no-store`; a bad body is refused without a word of it.
+  Only a stack whose own set-up proves it a fixture lets that sign-in through (`provenSource()` in `api/hono/src/lib/dashboard/fixture.ts`): any other stack refuses it, and reads no store for it.
   An Inbox answer, the composer's send, Update now and the dispatcher's Start and Switch refuse that account too, after the owner rung (`refuseAgentOffFixture` in `api/hono/src/middlewares/agent.ts`), on every source but a fixture one (`currentSource()` in `api/hono/src/lib/dashboard/fixture.ts`), where testers drive them on made-up data.
   A thread view's opening (asks.md's Threads) and a sidebar thread's menu's Mark as read or unread, Pin or Unpin, Archive and Rename's Save are the confirmation for the thread's change.
   Behind portless the API's peer is always the proxy on loopback, so in portless LAN mode a LAN client passes `requireLoopback` and only the owner session stops it; keep LAN mode off while the dashboard runs.
