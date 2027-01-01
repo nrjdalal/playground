@@ -83,7 +83,8 @@ describe("the locked copy's routes", () => {
     for (const [path, body] of [
       ["/lock", JSON.stringify({ recipient: key })],
       ["/lock", JSON.stringify({ [key]: key })],
-      ["/prove", JSON.stringify({ fileKey: key })],
+      ["/prove", JSON.stringify({ fileKey: key, id: crypto.randomUUID() })],
+      ["/prove", JSON.stringify({ fileKey: "0".repeat(32), id: key })],
       ["/prove", key],
     ] as const) {
       const answer = await post(path, body)

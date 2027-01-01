@@ -472,7 +472,7 @@ test("a second key whose commit fails, then whose push fails, never reads as in 
   expect(await section()).toMatchObject({ recipient: second.recipient, sent: true })
 })
 
-test("a copy that waits for a settings file is a line of the run and no failure of it, with one line to ops, and it goes at the next beat once the file reads", async () => {
+test("a copy that waits for a settings file is a line of the run and no failure of it, with one line to ops, it goes at the next beat once the file reads, and once there it holds nothing back", async () => {
   const { ctx, data, kept, nightly, note, pushed, soon } = setUp({})
   await nightly()
   const account = userInfo().username
@@ -513,6 +513,10 @@ test("a copy that waits for a settings file is a line of the run and no failure 
     threw: false,
   })
   expect(copySent(data, copyState(data)!.copy)).toBe(true)
+  note(ME, "a note after the copy went")
+  writeFileSync(file, "{ not json")
+  await nightly()
+  expect(pushed(ME)).toBe(true)
 })
 
 test("a file that newly stops reading tries no failed push again, and one that reads again does", async () => {

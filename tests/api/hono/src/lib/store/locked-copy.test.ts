@@ -59,25 +59,27 @@ const box = (answer: object = { exists: true, ok: true, repo: `${ME}/playground-
     view: () => copyView(data, source),
   }
 }
-const open = async (header: string, key = identity) => {
+type Asked = { header: string; id: string }
+const open = async ({ header, id }: Asked, key = identity) => {
   const browser = new Decrypter()
   browser.addIdentity(key)
-  return browser.decryptHeader(new TextEncoder().encode(header))
+  return { fileKey: await browser.decryptHeader(new TextEncoder().encode(header)), id }
 }
+const WRONG = { fileKey: new Uint8Array(16), id: "" }
 const locked = async (b: ReturnType<typeof box>) => {
   const said = await b.proof.lock(recipient)
   if (!said.ok) throw new Error(said.message)
-  return said.header
+  return said
 }
 
 describe("proving a recovery key", () => {
   test("nothing is saved until the opened copy matched, and then the answer is a count alone", async () => {
     const b = box()
-    const header = await locked(b)
+    const asked = await locked(b)
     expect(readCopy(b.data)).toBeNull()
     expect(copyState(b.data)).toBeNull()
     expect((await b.view()).copy).toBeNull()
-    expect(await b.proof.prove(await open(header))).toEqual({
+    expect(await b.proof.prove(await open(asked))).toEqual({
       match: 1,
       ok: true,
       saved: true,
@@ -89,26 +91,41 @@ describe("proving a recovery key", () => {
 
   test("a store that changed meanwhile saves nothing and says how many match", async () => {
     const b = box()
-    const header = await locked(b)
+    const asked = await locked(b)
     b.put("playground-made-up", "made-up-changed")
-    expect(await b.proof.prove(await open(header))).toMatchObject({ match: 0, saved: false })
+    expect(await b.proof.prove(await open(asked))).toMatchObject({ match: 0, saved: false })
     expect(readCopy(b.data)).toBeNull()
   })
 
   test("a wrong file key, a late one and a second use of a good one save nothing", async () => {
     const b = box()
-    const header = await locked(b)
-    expect(await b.proof.prove(new Uint8Array(16))).toMatchObject({
+    const asked = await locked(b)
+    expect(await b.proof.prove({ ...WRONG, id: asked.id })).toMatchObject({
       message: "The copy did not open with that key",
       ok: false,
     })
     expect(readCopy(b.data)).toBeNull()
     b.later(10 * 60_000 + 1)
-    expect(await b.proof.prove(await open(header))).toMatchObject({ ok: false })
+    expect(await b.proof.prove(await open(asked))).toMatchObject({
+      message: "That took too long: press Check again",
+      ok: false,
+    })
     expect(readCopy(b.data)).toBeNull()
     const again = await open(await locked(b))
     const both = await Promise.all([b.proof.prove(again), b.proof.prove(again)])
     expect(both.filter((one) => one.ok)).toHaveLength(1)
+  })
+
+  test("a check in one tab that another tab's replaced says so, and the newer one still saves", async () => {
+    const b = box()
+    const first = await open(await locked(b))
+    const newer = await open(await locked(b))
+    expect(await b.proof.prove(first)).toMatchObject({
+      message: expect.stringContaining("This check no longer stands"),
+      ok: false,
+    })
+    expect(readCopy(b.data)).toBeNull()
+    expect(await b.proof.prove(newer)).toMatchObject({ saved: true })
   })
 
   test("a second key reads as saved once its copy is written, committed or not, and a write that fails keeps the first one", async () => {
@@ -121,16 +138,16 @@ describe("proving a recovery key", () => {
     const key = async () => {
       const said = await b.proof.lock(to)
       if (!said.ok) throw new Error(said.message)
-      return open(said.header, second)
+      return open(said, second)
     }
     for (const [path, text] of [
       [join(scopeDir(b.data, ME), "docs", "locked-copy.md"), first!],
       [join(b.data, "secrets", "vault.json"), state],
     ] as const) {
-      const fileKey = await key()
+      const proof = await key()
       rmSync(path)
       mkdirSync(join(path, "in-the-way"), { recursive: true })
-      expect(await b.proof.prove(fileKey)).toMatchObject({
+      expect(await b.proof.prove(proof)).toMatchObject({
         message: expect.stringContaining("No copy was saved, so keep an old key"),
         ok: false,
       })
@@ -139,9 +156,9 @@ describe("proving a recovery key", () => {
       expect(readCopy(b.data)).toBe(first)
       expect((await b.view()).copy).toMatchObject({ recipient })
     }
-    const fileKey = await key()
+    const proof = await key()
     writeFileSync(join(scopeDir(b.data, ME), ".git", "index.lock"), "")
-    expect(await b.proof.prove(fileKey)).toEqual({ match: 1, ok: true, saved: true, total: 1 })
+    expect(await b.proof.prove(proof)).toEqual({ match: 1, ok: true, saved: true, total: 1 })
     expect((await b.view()).copy).toMatchObject({ recipient: to, sent: false })
   })
 
@@ -170,7 +187,7 @@ describe("a repo that cannot hold the copy", () => {
       ok: false,
       status: 409,
     })
-    expect(await b.proof.prove(new Uint8Array(16))).toMatchObject({ ok: false })
+    expect(await b.proof.prove(WRONG)).toMatchObject({ ok: false })
   })
 })
 
@@ -203,7 +220,7 @@ describe("what the section reads", () => {
   test("no copy is made while a settings file does not read, and the one there still shows", async () => {
     const b = box()
     await b.proof.prove(await open(await locked(b)))
-    const header = await locked(b)
+    const asked = await locked(b)
     const before = readCopy(b.data)
     b.tear()
     const message = `${ME}'s settings.json does not read, so no setting changes until it is mended: ${join(scopeDir(b.data, ME), "settings.json")}`
@@ -214,9 +231,36 @@ describe("what the section reads", () => {
       travels: [],
     })
     const refused = { message, ok: false, status: 409 }
-    expect(await b.proof.prove(await open(header))).toEqual(refused as never)
+    expect(await b.proof.prove(await open(asked))).toEqual(refused as never)
     expect(await b.proof.lock(recipient)).toEqual(refused as never)
     expect(readCopy(b.data)).toBe(before)
+  })
+
+  test("a secret changed while a settings file does not read shows as changed after the copy", async () => {
+    const b = box()
+    await b.proof.prove(await open(await locked(b)))
+    b.tear()
+    expect((await b.view()).copy).toMatchObject({ stale: false })
+    await Bun.sleep(12)
+    b.put("playground-made-up", "made-up-changed")
+    expect(await b.view()).toMatchObject({
+      copy: { mine: true, stale: true },
+      off: expect.stringContaining("does not read"),
+    })
+  })
+
+  test("a damaged note of the copy is named, with the way out", async () => {
+    const b = box()
+    await b.proof.prove(await open(await locked(b)))
+    const file = join(b.data, "secrets", "vault.json")
+    for (const damaged of ["{ not json", "null", ""]) {
+      writeFileSync(file, damaged)
+      const message = `${file} does not read: move it away, then make a new recovery key`
+      expect(await b.view()).toMatchObject({ copy: null, off: message })
+      expect(await b.proof.lock(recipient)).toMatchObject({ message, ok: false })
+    }
+    rmSync(file)
+    expect(await b.proof.prove(await open(await locked(b)))).toMatchObject({ saved: true })
   })
 
   test("in the middle of a sync the copy is not said to be another computer's, and one whose file is gone is not said to be here", async () => {

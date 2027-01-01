@@ -47,7 +47,10 @@ beforeEach(() => {
     const asked = JSON.parse(body)
     const said = url.endsWith("/lock")
       ? await proof.lock(asked.recipient)
-      : await proof.prove(Uint8Array.from(Buffer.from(asked.fileKey, "hex")))
+      : await proof.prove({
+          fileKey: Uint8Array.from(Buffer.from(asked.fileKey, "hex")),
+          id: asked.id,
+        })
     return said.ok
       ? Response.json({ data: said })
       : Response.json({ error: { code: "CONFLICT", message: said.message } }, { status: 409 })
