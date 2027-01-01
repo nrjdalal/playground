@@ -2,7 +2,7 @@ import type { Session } from "@packages/auth"
 import { site } from "@packages/config/site"
 import { createMiddleware } from "hono/factory"
 
-import { currentSource, type DashboardSource } from "@/lib/dashboard/fixture"
+import { type DashboardSource, provenSource } from "@/lib/dashboard/fixture"
 import { ApiError } from "@/lib/error"
 import { READS } from "@/middlewares/dashboard"
 
@@ -23,7 +23,7 @@ export const agentRefusal = (source: () => DashboardSource) =>
     await next()
   })
 
-export const refuseAgentOffFixture = agentRefusal(currentSource)
+export const refuseAgentOffFixture = agentRefusal(provenSource)
 
 // The owner's own chat (the WhatsApp app's) is read by the owner's own browser alone: the agent sign-in, which holds the owner rung, reads it only on a fixture stack, whose chat is made up, so a tester and verify can drive the page.
 export const agentReadRefusal = (source: () => DashboardSource) =>
@@ -38,4 +38,4 @@ export const agentReadRefusal = (source: () => DashboardSource) =>
     await next()
   })
 
-export const refuseAgentReadOffFixture = agentReadRefusal(currentSource)
+export const refuseAgentReadOffFixture = agentReadRefusal(provenSource)
