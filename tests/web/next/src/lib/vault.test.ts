@@ -97,5 +97,7 @@ describe("the line at the foot", () => {
   test("with no copy says so, and asks for one", () => {
     const none = { computer: "", copy: null, off: null, stays: [], travels: [] }
     expect(backedUp(none, now)).toEqual({ needs: true, text: "Not backed up yet" })
+    // a copy that is there can be hidden by what stops a new one
+    expect(backedUp({ ...none, off: "made up" }, now).text).toBe("No new backup now")
   })
 })

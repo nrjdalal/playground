@@ -14,7 +14,7 @@ import {
   saveItem,
   storeDir,
 } from "../../../../../../packages/settings/src/secret-store"
-import { readDetails } from "../../../../../../packages/settings/src/vault-details"
+import { DETAILS, readDetails } from "../../../../../../packages/settings/src/vault-details"
 
 // Every name and value is made up, in a store of the test's own.
 const root = mkdtempSync(join(tmpdir(), "vault-api-"))
@@ -81,6 +81,24 @@ describe("the list with nothing typed", () => {
     expect(item).toMatchObject({ ...reads, values: [{ label, service }] })
   })
 
+  test("two names of one environment have a value line each", () => {
+    const names = ["playground-lumen-production-tidepool", "playground-lumen-tidepool-production"]
+    const [item, ...others] = box(...names).list()
+    expect(others).toEqual([])
+    expect(item!.values).toEqual([
+      ...names.map((service) => ({ label: "Production", service })),
+      { label: "Preview", service: null },
+      { label: "Development", service: null },
+    ])
+  })
+
+  test("a very long name is cut to one its own Edit form takes", () => {
+    const b = box(`playground-${"lumen-".repeat(30)}database`)
+    const [item] = b.list()
+    expect(item!.name.length).toBeLessThanOrEqual(80)
+    expect(DETAILS.shape.name.safeParse(item!.name).success).toBe(true)
+  })
+
   test("names no other app's item and carries no value", () => {
     const b = box("playground-lumen", "made-up-other")
     expect(b.list().map(({ service }) => service)).toEqual(["playground-lumen"])
@@ -128,7 +146,17 @@ describe("what is picked by hand", () => {
     ])
   })
 
-  test("a pick wins over what the name says, and one put back to it is kept no longer", () => {
+  test("a row whose own name holds an environment keeps its picks to itself", () => {
+    const b = box("playground-lumen", "playground-preview-lumen-development")
+    b.edit("playground-lumen", { name: "One" })
+    b.edit("playground-preview-lumen", { notes: "two" })
+    expect(b.list().map(({ name, notes }) => [name, notes])).toEqual([
+      ["One", ""],
+      ["Preview lumen", "two"],
+    ])
+  })
+
+  test("a pick wins over what the name says, and one put back to it is kept no longer, but for a project folder", () => {
     const b = box("playground-lumen-tidepool", "playground-postbox-tidepool")
     b.edit("playground-postbox-tidepool", { folder: "Tidepool" })
     b.edit("playground-lumen-tidepool", {
@@ -148,7 +176,13 @@ describe("what is picked by hand", () => {
       login: "",
       name: "Lumen",
     })
-    expect(readDetails(b.store)).toHaveLength(1)
+    const own = { account: user, folder: "Tidepool", service: "playground-lumen-tidepool" }
+    expect(readDetails(b.store)).toContainEqual(own)
+    b.edit("playground-postbox-tidepool", { folder: "Shared" })
+    expect(b.list().find(({ service }) => service === own.service)).toMatchObject({
+      folder: "Tidepool",
+      name: "Lumen",
+    })
   })
 
   test("the folder with the longer name wins", () => {

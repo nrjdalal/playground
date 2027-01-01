@@ -286,6 +286,9 @@ describe("the saved copy", () => {
     expect(tear).toThrow("it does not read back")
     expect([readCopy(data), copyState(data)]).toEqual([null, null])
     await save(data)
+    await save(data)
+    // a whole save keeps no word of the copy before it
+    expect(readFileSync(join(data, "secrets", "vault.json"), "utf8")).not.toContain('"before"')
     const before = [readCopy(data), copyState(data)]
     expect(tear).toThrow("it does not read back")
     expect([readCopy(data), copyState(data)]).toEqual(before)

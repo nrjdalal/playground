@@ -55,6 +55,13 @@ describe("the details file", () => {
     ])
   })
 
+  test("gives a row what was picked for it, never for the row its own name would sit in", () => {
+    const store = box()
+    saveDetails(store, { ...item, service: "playground-lumen" }, { name: "One" })
+    const asked = { ...item, service: "playground-preview-lumen" }
+    expect(entryOf(readDetails(store), asked)).toEqual({})
+  })
+
   test("is swapped in whole, never written in place", () => {
     const store = box()
     saveDetails(store, item, { name: "One" })
