@@ -96,6 +96,15 @@ Answer a guest with `playground wa send --to alert <absolute path>`, at any time
 Done when `wa send --to alert` prints `wa send: sent`, or the feature request's Inbox card has its id.
 `wa send --to alert` refuses a reply holding an email address or a phone number, so customer personal data stays with the owner.
 
+## The shared group
+
+`playground wa send --group <absolute path>` posts a text in the one group that holds both ops-wa's number and the owner's ([ADR 0055](../../../../.agents/adr/0055-the-dispatcher-posts-in-the-one-shared-group.md)); only the dispatcher's session can run it, so any other session sends the dispatcher its words.
+Each text needs the owner's yes first, in chat or on a card, except a simple and sure one: show the owner the words, and post them as they were approved.
+Other people read that group, and one text holds 3,500 characters at most.
+Done when it prints `wa send: posted in the group`, or its refusal goes to the owner; when it says the text may be in the group, ask the owner to look there before any other try, since the same words are refused for 24 hours.
+`playground wa photo <absolute file> --group` sets that group's picture on the owner's own ask, with the picture put in `<data>/wa/outbox/` first.
+Done when it prints `wa photo: set for the group`, or its one-line refusal goes to the owner.
+
 ## A setting from the owner's message
 
 Each owner text line names its message id. When the owner's own WhatsApp asks for a setting and writes its value, run `playground settings set <key> <value> --from-owner-msg <id>` with the value as the message spells it ([ADR 0035](../../../../.agents/adr/0035-the-owners-own-whatsapp-message-sets-a-setting.md)): ops-wa checks the message holds the value and writes the key itself.
