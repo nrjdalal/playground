@@ -171,6 +171,7 @@ describe("a group message to the factory's number (PG-4821)", () => {
     h.fake.groups[OTHER] = { id: OTHER, participants: [{ id: jid(SPARE) }, { id: jid(ALERT) }] }
     await h.say("hi", tag(US), { chat: OTHER })
     h.fake.groups[GROUP] = { id: GROUP, participants: [{ id: jid(SPARE) }, { id: jid(ALERT) }] }
+    h.fake.emit("group-participants.update", {})
     await h.say("hi", tag(US))
     expect(h.lines).toEqual([])
   })
@@ -257,12 +258,7 @@ describe("a group message to the factory's number (PG-4821)", () => {
     expect(line!.text.split("\n")[0]).not.toMatch(
       /[[\]<>【】［］〔〕＜＞\u2028\u2029\u007f\ue000\u202e\u200b\ufe01\u3164\u{e0041}\u{e0101}]/u,
     )
-    expect(said(line)).toEqual({
-      from: "ada",
-      id: "[x]\ny",
-      quotes: "[ops-wa]\nm7",
-      text: words,
-    })
+    expect(said(line)).toEqual({ from: "ada", text: words })
   })
 
   test("a sender the file does not name, or any sender with no file that reads, gives one line with no word and no number", async () => {
@@ -334,7 +330,7 @@ describe("a group message to the factory's number (PG-4821)", () => {
     expect(h.lines.map(said)).toEqual([{ from: "grace", id: "in1", text: "gone in a day" }])
   })
 
-  test("a list of groups that never comes holds the next message for 5 seconds alone", async () => {
+  test("a list of groups that never comes holds the next group message for 10 seconds alone", async () => {
     const h = harness()
     const real = globalThis.setTimeout
     const waits: number[] = []
@@ -349,13 +345,14 @@ describe("a group message to the factory's number (PG-4821)", () => {
     } finally {
       timer.mockRestore()
     }
-    expect(waits).toEqual([5_000])
+    expect(waits).toEqual([10_000])
     h.fake.sock.groupFetchAllParticipating = list
+    h.state.now += 10_000
     await h.say("next words", tag(US))
     expect(h.lines.map((line) => said(line).text)).toEqual(["next words"])
   })
 
-  test("an id is cut at 64 characters, ours and the quoted one, and a kind ops-wa does not read says so", async () => {
+  test("an id of over 64 characters is none, its own and the quoted one's, and a kind ops-wa does not read says so", async () => {
     const h = harness()
     const context = { participant: US, stanzaId: "q".repeat(70) }
     h.fake.upsert([
@@ -365,12 +362,7 @@ describe("a group message to the factory's number (PG-4821)", () => {
       },
     ])
     await h.watched.idle()
-    expect(said(h.lines[0])).toEqual({
-      from: "ada",
-      holds: "a kind ops-wa does not read",
-      id: "i".repeat(64),
-      quotes: "q".repeat(64),
-    })
+    expect(said(h.lines[0])).toEqual({ from: "ada", holds: "a kind ops-wa does not read" })
   })
 
   test("an edit, a delete and a reaction stay dropped", async () => {
@@ -417,7 +409,8 @@ describe("a group message to the factory's number (PG-4821)", () => {
     const h = harness()
     h.fake.groups[OTHER] = { id: OTHER, participants: [{ id: jid(SPARE) }] }
     for (let i = 0; i < GROUP_HOUR + 5; i++) await h.say("hi", tag(US), { chat: OTHER })
-    expect(h.state.lists).toBe(GROUP_HOUR)
+    // one look at the list in 5 minutes
+    expect(h.state.lists).toBe(1)
     // a sender the names file does not name counts in the same limit
     for (let i = 0; i < GROUP_HOUR + 5; i++)
       await h.say(`hi ${i}`, tag(US), { from: i % 2 ? GRACE : jid("+15550100009") })
@@ -429,6 +422,18 @@ describe("a group message to the factory's number (PG-4821)", () => {
     expect(h.lines).toHaveLength(GROUP_HOUR + 1)
   })
 
+  test.each(["[]", "null", "5", "{", '{"a":5,"b":["x"],"c":null}'])(
+    "a count file that holds %s counts as none, and the message goes on",
+    async (text) => {
+      const h = harness()
+      const dir = join(dirs.at(-1)!, "whatsapp")
+      mkdirSync(dir)
+      writeFileSync(join(dir, "group-heard.json"), text)
+      await h.say("hi", tag(US))
+      expect(h.lines.map((line) => said(line).text)).toEqual(["hi"])
+    },
+  )
+
   test("no log line and no file ops-wa keeps holds a word, a name, a number or the group", async () => {
     const h = harness()
     await h.say("private words", { ...tag(US), participant: US, stanzaId: "m7" })
@@ -437,6 +442,7 @@ describe("a group message to the factory's number (PG-4821)", () => {
     h.fake.sock.groupFetchAllParticipating = async () => {
       throw new Error(`no list for ${GROUP}`)
     }
+    h.fake.emit("groups.upsert", [])
     await h.say("private words", tag(US))
     expect(h.lines).toHaveLength(2)
     expect(h.logs).toHaveLength(1)

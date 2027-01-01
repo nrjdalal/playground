@@ -226,6 +226,57 @@ process.exit(await child.exited)
     expect(ran.asked).toEqual([{ group: "ada-team", groupPhoto: join(ran.data, "body.md") }])
   })
 
+  test("a quote goes with the group's text (PG-4808)", async () => {
+    const at = (name: string) => (data: string) => join(data, name)
+    const body = at("body.md")
+    for (const [args, asked] of [
+      [
+        (data: string) => ["--group", "ada-team", "--quote", "in1", body(data)],
+        () => ({ group: "ada-team", groupText: "hello", quote: "in1" }),
+      ],
+      [
+        (data: string) => ["--quote", "in1", body(data), "--group"],
+        () => ({ groupText: "hello", quote: "in1" }),
+      ],
+    ] as const) {
+      const ran = await run("alpha", (data) => ["send", ...args(data)])
+      expect(ran).toMatchObject({ asked: [asked()], code: 0 })
+    }
+  })
+
+  test("an empty text file sends no file without its caption (PG-4808)", async () => {
+    const ran = await run("alpha", (data) => {
+      const empty = join(data, "empty.md")
+      writeFileSync(empty, " \n")
+      return ["send", "--group", "ada-team", "--file", join(data, "body.md"), empty]
+    })
+    expect(ran).toMatchObject({ asked: [], code: 1 })
+    expect(ran.out).toBe("wa send: an empty body")
+  })
+
+  test("a quote with no id or no text, a quote beside a file and a picture with one ask nothing (PG-4808)", async () => {
+    for (const args of [
+      (data: string) => ["send", "--group", "ada-team", join(data, "body.md"), "--quote"],
+      () => ["send", "--group", "ada-team", "--quote", "in1"],
+      (data: string) => ["send", "--group", "ada-team", "--quote", "", join(data, "body.md")],
+      (data: string) => ["send", "--group", "ada-team", "--quote", "in 1", join(data, "body.md")],
+      (data: string) => [
+        "send",
+        "--group",
+        "ada-team",
+        "--quote",
+        "in1",
+        "--file",
+        join(data, "body.md"),
+        join(data, "body.md"),
+      ],
+      (data: string) => ["photo", join(data, "body.md"), "--group", "--quote", "in1"],
+    ]) {
+      const ran = await run("alpha", args)
+      expect(ran).toMatchObject({ asked: [], code: 2 })
+    }
+  })
+
   test("--file sends a file to the group, with the text as its caption or with none (PG-4837)", async () => {
     const at = (data: string) => join(data, "body.md")
     for (const [args, asked] of [
@@ -251,6 +302,7 @@ process.exit(await child.exited)
       (data: string) => ["send", "--group", "ada-team", "--file", at(data), ""],
       (data: string) => ["send", "--group", "", "--file", at(data)],
       (data: string) => ["send", "--group", "ada-team", "--file", "", at(data)],
+      (data: string) => ["send", "--file", "--group", "ada-team", at(data)],
     ])
       expect(await run("alpha", args)).toMatchObject({ asked: [], code: 2 })
   })
@@ -276,7 +328,7 @@ process.exit(await child.exited)
     async (...extra) => {
       const ran = await run("alpha", (data) => [...text(data), ...extra.map(String)])
       expect(ran).toMatchObject({ asked: [], code: 2 })
-      expect(ran.out).toContain("Each text needs the owner's yes first")
+      expect(ran.out).toContain("need the owner's yes first; in any other group each text does")
     },
   )
 })
@@ -291,7 +343,15 @@ test("ops-wa refuses a file whose name, group or caption is empty or no text (PG
   const server = serve(socketPath(data), async () => "", no, no, no, no, no, no, groups)
   const good = { file: "/made/up.pdf", name: "ada-team", text: "hello" }
   try {
-    for (const bad of [{ file: "" }, { file: 5 }, { name: "" }, { name: 5 }, { text: 5 }])
+    for (const bad of [
+      { file: "" },
+      { file: 5 },
+      { quote: "" },
+      { quote: 5 },
+      { name: "" },
+      { name: 5 },
+      { text: 5 },
+    ])
       expect(
         await requestGroup(socketPath(data), { groupSend: { ...good, ...bad } as typeof good }),
       ).toEqual({ refusal: "an empty body" })
@@ -313,7 +373,7 @@ test("an ops-wa that does not know --group yet sends nothing", async () => {
       refusal: "an empty body",
     })
     expect(
-      await requestGroup(socketPath(data), { groupSend: { file: "/made/up.pdf", text: "hello" } }),
+      await requestGroup(socketPath(data), { groupSend: { quote: "in1", text: "hello" } }),
     ).toEqual({ refusal: "an empty body" })
     // a name makes the value an object, which an ops-wa that knows one group alone refuses too
     const named = { groupText: { name: "ada-team", value: "hello" } }

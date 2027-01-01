@@ -3,6 +3,8 @@ import { basename, extname, sep } from "node:path"
 
 import type { AnyMessageContent, proto } from "baileys"
 
+import { plainId } from "./text"
+
 export { outboxDir } from "./folders"
 
 type Kind = "audio" | "document" | "image" | "video"
@@ -40,6 +42,7 @@ export type Content = Fits<
         stanzaId: string
       }
       linkPreview: null
+      mentions?: string[]
       text: string
     }
   | { location: { degreesLatitude: number; degreesLongitude: number; name?: string } }
@@ -89,11 +92,17 @@ export async function inOutbox(outbox: string, path: string, verb: string) {
 
 // A file wa send names, read whole: refused unless its real path is a regular file in the outbox, of a type TYPES names, or a zip where the caller takes one.
 export async function readOutbound(outbox: string, path: string, zip = false): Promise<Outbound> {
-  const extension = extname(path).slice(1).toLowerCase()
-  const type = zip && extension === "zip" ? ZIP : TYPES[extension]
+  // the type is the real file's, never a link's name
+  const real = await inOutbox(outbox, path, "wa send")
+  const extension = extname(real).slice(1).toLowerCase()
+  const type =
+    zip && extension === "zip"
+      ? ZIP
+      : Object.hasOwn(TYPES, extension)
+        ? TYPES[extension]
+        : undefined
   if (!type)
     throw new Error(`wa send takes a file of these types alone: ${TYPE_NAMES}${zip ? ", zip" : ""}`)
-  const real = await inOutbox(outbox, path, "wa send")
   const bytes = Buffer.from(await Bun.file(real).arrayBuffer())
   const name = basename(real)
   const { kind, mimetype } = type
@@ -121,6 +130,8 @@ export const extraRefusal = (extra: Extra, body: string): string | undefined => 
     return "a send takes one of a file, a location, an edit and a delete"
   if (quote !== undefined && (gone ?? edit ?? file ?? location) !== undefined)
     return "a quoted reply is text alone"
+  if (quote !== undefined && !plainId(quote))
+    return "a quote takes a message's id: letters, digits, dots, dashes and underscores, 64 at most"
   if (gone !== undefined && body.trim()) return "a delete takes no body"
   if ((edit !== undefined || quote !== undefined) && !body.trim())
     return "an edit or a quoted reply takes a body"

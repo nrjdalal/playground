@@ -15,13 +15,7 @@ import {
   setSetting,
   whatsappSettings,
 } from "@packages/settings"
-import makeWASocket, {
-  Browsers,
-  downloadMediaMessage,
-  type SocketConfig,
-  useMultiFileAuthState,
-  type WAMessage,
-} from "baileys"
+import makeWASocket, { Browsers, type SocketConfig, useMultiFileAuthState } from "baileys"
 
 import { peerEnvText } from "../local-model/live"
 import { thisMachine } from "../local-model/state"
@@ -34,10 +28,12 @@ import { EMPTY_LIST, isPublicList, reposOf } from "../trace-count/kinds"
 import { alertSet } from "./alert-set"
 import { bridge, type Inbox, liveSock, pinLogFile, pinLogWriter, type Sock, sender } from "./bridge"
 import { type Card, termsOf } from "./cards"
+import { fileOfMessage } from "./download"
 import { runCheck } from "./escalate"
+import { groupTalk } from "./group"
 import { holdsAuth, keepAlive, ownFolder, releaseLock, SOCKET, takeLock, writeOwn } from "./habits"
 import { life, type LinkSock, pairingCard, unguarded } from "./life"
-import { mediaDir, modelPath, stdoutRun, transcriber } from "./media"
+import { capped, mediaDir, modelPath, stdoutRun, transcriber } from "./media"
 import { outboxDir } from "./outbound"
 import { ownerSteps } from "./owner-run"
 import { readPhoto } from "./photo"
@@ -195,6 +191,7 @@ const main = async () => {
   }
   const { saveCreds, state } = await useMultiFileAuthState(join(dir, "auth"))
   let current: Sock | undefined
+  const talk = groupTalk(Date.now)
   const send = sender({
     alert,
     delay: () => waSetting("wa.alertDelayMinutes"),
@@ -216,6 +213,7 @@ const main = async () => {
     },
     sleep: Bun.sleep,
     sock: liveSock(() => current),
+    talk,
   })
   const path = socketPath(data)
   await unlink(path).catch(() => {})
@@ -289,12 +287,17 @@ const main = async () => {
     dir,
     draft: send.draft,
     escalate: (body) => send(body, "escalate"),
+    groupMedia: {
+      dir: mediaDir(data),
+      download: async (m, max) => capped(await fileOfMessage(m), max),
+      limitMs: 60_000,
+    },
     inbox: inboxOf(),
     log: (line) => console.log(line),
     mark: send.mark,
     media: {
       dir: mediaDir(data),
-      download: (m) => downloadMediaMessage(m as WAMessage, "buffer", {}),
+      download: async (m) => capped(await fileOfMessage(m), Infinity),
       limitMs: 300_000,
       transcribe: transcriber(
         modelPath(data),
@@ -331,6 +334,7 @@ const main = async () => {
     remind: send.remind,
     reply: send,
     sleep: Bun.sleep,
+    talk,
     stuck: () => stuckOf("dispatcher", data, config, seconds()),
     votes: votedOptions,
     waiter: (name, since) => waiterSince(join(data, "ops", "outbox"), name, since),
