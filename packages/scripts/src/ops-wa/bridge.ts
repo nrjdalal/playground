@@ -2414,11 +2414,11 @@ export function sender(
       })
       if (!id) continue
       ids.push(id)
-      const post = { at: io.now(), group: group.id, id, ...(said && { text }), quote }
+      const post = { at: io.now(), group: group.id, hash, id, ...(said && { text }), quote }
       await recordPosts([
         ...(await groupPosts(io)),
         file && !("text" in content)
-          ? { ...post, file: { hash: hash!, path: path! }, kind: file.kind }
+          ? { ...post, kind: file.kind, path }
           : { ...post, kind: "text" },
       ])
     }
@@ -2438,10 +2438,10 @@ export function sender(
     const typed = typingMs(text.length, io.random)
     if (io.now() + typed - post.at > EDIT_MS)
       throw new Error("WhatsApp edits a message only in its first 15 minutes")
-    const file = post.file
-      ? await readOutbound(outboxDir(dirname(io.dir)), post.file.path, true).catch(() => undefined)
+    const file = post.path
+      ? await readOutbound(outboxDir(dirname(io.dir)), post.path, true).catch(() => undefined)
       : undefined
-    if (post.file && (!file || hashOf(file.bytes) !== post.file.hash))
+    if (post.path && (!file || hashOf(file.bytes) !== post.hash))
       throw new Error(
         "the file it went with is not in the outbox as it was, so its caption cannot be edited: delete the post and send the file again",
       )
@@ -2469,7 +2469,7 @@ export function sender(
     // claimed before it goes, as a lost answer can be a delete; a refusal stops no delete, since the words are then claimed already, or the list does not read and no text goes at all
     if (post?.text)
       await claimText(io, group.id, post.text, {
-        file: post.file?.hash,
+        file: post.hash,
         quote: post.quote,
       }).catch(() => {})
     await paced(null, SEND.gapMs, group.id, {

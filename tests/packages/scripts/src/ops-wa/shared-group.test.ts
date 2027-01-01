@@ -657,6 +657,16 @@ describe("our own post in a group, edited, deleted and quoted (PG-4843)", () => 
       await h.send.groupText("last", "team")
     })
 
+    test("a text that went with a voice note: after an edit and a delete its last words are refused beside that voice note", async () => {
+      const h = two()
+      const file = h.outbox("a.ogg", "made up")
+      await h.send.groupText("listen", "family", { file })
+      await h.send.groupEdit("m1", "hear", "family")
+      await h.send.groupDelete("m1", "family")
+      await expect(h.send.groupText("hear", "family", { file })).rejects.toThrow("this file with")
+      await h.send.groupText("hear", "family")
+    })
+
     test("a delete goes also when the list of sent texts does not read, and then no text does", async () => {
       const h = two()
       await h.send.groupText("hello", "family")

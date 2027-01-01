@@ -61,13 +61,14 @@ export const UNKNOWN_DELETE =
   "WhatsApp gave no answer, so the message may be gone: look at the group"
 export const UNKNOWN_EDIT = "WhatsApp gave no answer, so the edit may have gone: look at the group"
 
-// group-own.json, the sender's chain's: each of our posts in a group for 24 hours, by its id, its group, its time and its kind, with its words as typed, which a quote shows, each tag a short name and never a number, for a file its path and a hash of its bytes, which an edit of its caption needs again, and the message it quotes. An older post leaves with the next change.
+// group-own.json, the sender's chain's: each of our posts in a group for 24 hours, by its id, its group, its time and its kind, with its words as typed, which a quote shows, each tag a short name and never a number, a hash of the file it went with, on the text beside a voice note too, for a file its path, which an edit of its caption needs again, and the message it quotes. An older post leaves with the next change.
 export type Post = {
   at: number
-  file?: { hash: string; path: string }
   group: string
+  hash?: string
   id: string
   kind: "audio" | "document" | "image" | "text" | "video"
+  path?: string
   quote?: string
   text?: string
 }
