@@ -56,9 +56,9 @@ describe("APPS", () => {
 })
 
 describe("where an app is reached", () => {
-  test("the aside's squares, the Apps tab and the Apps home list Changelog and WhatsApp, Plan, Previews and Usage parked", () => {
+  test("the aside's squares, the Apps tab and the Apps home list Changelog, Vault and WhatsApp, Plan, Previews and Usage parked", () => {
     const ids = dashboardApps().map((app) => app.id)
-    expect(ids).toEqual(["changelog", "whatsapp"])
+    expect(ids).toEqual(["changelog", "vault", "whatsapp"])
     for (const parked of PARKED_APPS) expect(ids).not.toContain(parked)
   })
 
@@ -104,6 +104,7 @@ describe("your apps' order and which show", () => {
       "plan",
       "changelog",
       "previews",
+      "vault",
       "whatsapp",
     ])
   })
@@ -123,7 +124,7 @@ describe("your apps' order and which show", () => {
 
   test("a move writes the whole order, as the list shows it", () => {
     const prefs = moveApp(parseAppPrefs(null), ids(all), 3, 0)
-    expect(prefs.order).toEqual(["usage", "changelog", "plan", "previews", "whatsapp"])
+    expect(prefs.order).toEqual(["usage", "changelog", "plan", "previews", "vault", "whatsapp"])
     expect(ids(arrangeApps(all, prefs))).toEqual(prefs.order)
   })
 

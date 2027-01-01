@@ -317,3 +317,43 @@ describe("what it does not serve", () => {
     expect(refused.stderr).toContain("find-generic-password")
   })
 })
+
+test("the backup page's way back puts each value back byte for byte, and touches nothing for an item the copy does not hold", () => {
+  const page = readFileSync(
+    join(import.meta.dir, "../../../../../web/next/content/docs/backup.mdx"),
+    "utf8",
+  )
+  const steps = page.match(/```bash\n(service=[^]*?)```/)![1]!
+  const items = {
+    "playground-key": "-----BEGIN MADE UP-----\nline\n-----END MADE UP-----\n",
+    "playground-note": 'code one\n  "code" \\ two\n\nü ✓\nno last line break',
+    "playground-plain": VALUE,
+  }
+  const b = box()
+  const bin = join(b.home, "bin")
+  mkdirSync(bin)
+  const opened = Object.entries(items).map(([service, value]) => ({
+    account: ACCOUNT,
+    service,
+    value,
+  }))
+  writeFileSync(join(b.home, "opened.json"), JSON.stringify({ items: opened }))
+  const tool = (name: string, body: string) =>
+    writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 })
+  tool("age", `cat "${join(b.home, "opened.json")}"`)
+  tool("security", `exec "${process.execPath}" "${CLI}" "$@"`)
+  const back = (service: string) =>
+    Bun.spawnSync(
+      ["bash", "-c", steps.replace("<service>", service).replace("<account>", ACCOUNT)],
+      {
+        env: { HOME: b.home, PATH: `${bin}:${process.env.PATH}`, PLAYGROUND_DATA_DIR: b.data },
+      },
+    ).exitCode
+  for (const [service, value] of Object.entries(items)) {
+    expect(back(service)).toBe(0)
+    const found = run(b, ["find-generic-password", "-s", service, "-a", ACCOUNT, "-w"])
+    expect(found.stdout).toBe(`${value}\n`)
+  }
+  expect(back("playground-gone")).not.toBe(0)
+  expect(readdirSync(b.store).sort()).toEqual(Object.keys(items))
+})

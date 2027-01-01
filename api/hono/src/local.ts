@@ -29,12 +29,14 @@ import {
   extensionsRouter,
   extRouter,
   inboxRouter,
+  lockedCopyRouter,
   onboardRouter,
   sessionsRouter,
   settingsRouter,
   templatesRouter,
   tunnelRouter,
   v1Router,
+  vaultRouter,
   waitlistRouter,
   whatsappSandboxRouter,
 } from "@/routers"
@@ -181,10 +183,12 @@ socket.addEventListener("message", (event) => {
   .route("/v1/ext", extRouter)
   .route("/v1/extensions", extensionsRouter)
   .route("/v1/inbox", inboxRouter)
+  .route("/v1/locked-copy", lockedCopyRouter)
   .route("/v1/sessions/templates", templatesRouter)
   .route("/v1/sessions", sessionsRouter)
   .route("/v1/settings", settingsRouter)
   .route("/v1/tunnel", tunnelRouter)
+  .route("/v1/vault", vaultRouter)
   .route("/v1", v1Router)
   .route("/waitlist", waitlistRouter)
   // Gate both the OpenAPI document and the Scalar UI on apiDocs; the UI fetches the spec, so gating only the UI would leave the full spec public.

@@ -1,19 +1,17 @@
 #!/usr/bin/env -S bun --no-env-file
-import {
-  closeSync,
-  existsSync,
-  mkdirSync,
-  openSync,
-  readdirSync,
-  readFileSync,
-  renameSync,
-  unlinkSync,
-  writeSync,
-} from "node:fs"
+import { existsSync, readFileSync, unlinkSync } from "node:fs"
 import { homedir } from "node:os"
-import { basename, dirname, join } from "node:path"
+import { join } from "node:path"
 
 import { dataDir } from "@packages/env/data-dir"
+import {
+  absent,
+  itemFile,
+  namesIn,
+  saveItem,
+  serviceDir,
+  storeDir,
+} from "@packages/settings/secret-store"
 
 // macOS's `security` for Linux, which has no Keychain: the four forms the factory runs, each item a mode-600 file under the data folder's secrets/keychain/, and Claude Code's own login item its ~/.claude/.credentials.json; link-skills.sh links it first on PATH there.
 const NOT_FOUND = 44
@@ -31,51 +29,22 @@ class Refusal extends Error {
   }
 }
 
-// Each part one file name, its dots encoded too, so no service or account names a folder outside the store.
-const part = (word: string) => encodeURIComponent(word).replaceAll(".", "%2E")
-
-const folderOf = (service: string) => join(dataDir(), "secrets", "keychain", part(service))
-
 const fileOf = (service: string, account = "") =>
   service === LOGIN
     ? join(process.env.HOME || homedir(), ".claude", ".credentials.json")
-    : join(folderOf(service), part(account))
+    : itemFile(storeDir(dataDir()), { account, service })
 
 const missing = () =>
   new Refusal("The specified item could not be found in the keychain.", NOT_FOUND)
 
-const absent = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT"
-
-// The service's one item, for a find with no -a; save()'s temporary files start with a dot, which part() never leaves in a name.
+// The service's one item, for a find with no -a.
 const onlyFile = (service: string) => {
-  let names: string[] = []
-  try {
-    names = readdirSync(folderOf(service)).filter((name) => !name.startsWith("."))
-  } catch (error) {
-    if (!absent(error)) throw error
-  }
+  const dir = serviceDir(storeDir(dataDir()), service)
+  const names = namesIn(dir)
   if (!names.length) throw missing()
   if (names.length > 1)
     throw new Refusal(`${names.length} items are under that service, so name one with -a`, 2)
-  return join(folderOf(service), names[0]!)
-}
-
-// The file is made at mode 600 beside its place and renamed onto it, so no reader ever finds it wider or half written.
-const save = (file: string, value: string) => {
-  mkdirSync(dirname(file), { mode: 0o700, recursive: true })
-  const temp = join(dirname(file), `.${basename(file)}.${process.pid}.tmp`)
-  const fd = openSync(temp, "wx", 0o600)
-  try {
-    try {
-      writeSync(fd, value)
-    } finally {
-      closeSync(fd)
-    }
-    renameSync(temp, file)
-  } catch (error) {
-    unlinkSync(temp)
-    throw error
-  }
+  return join(dir, names[0]!)
 }
 
 type Flags = { account?: string; replace: boolean; service: string; show: boolean; value?: string }
@@ -123,7 +92,7 @@ const command = (words: string[], input: () => string): void => {
     const file = fileOf(service, account)
     if (!replace && existsSync(file))
       throw new Refusal("The specified item already exists in the keychain.", DUPLICATE)
-    save(file, value)
+    saveItem(file, value)
   } else if (verb === "delete-generic-password") {
     const { account, service } = flagsOf(rest, false)
     try {

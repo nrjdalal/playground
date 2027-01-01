@@ -9,6 +9,7 @@ import { createContext, useContext, useMemo, useRef, useState, type ComponentTyp
 import { PlanView } from "@/app/(protected)/dashboard/apps/plan/components/plan-view"
 import { PreviewsView } from "@/app/(protected)/dashboard/apps/previews/components/previews-view"
 import { UsageView } from "@/app/(protected)/dashboard/apps/usage/components/usage-view"
+import { VaultView } from "@/app/(protected)/dashboard/apps/vault/components/vault-view"
 import { WhatsappView } from "@/app/(protected)/dashboard/apps/whatsapp/components/whatsapp-view"
 import type { DashboardAppId } from "@/lib/apps"
 import { AsideUrl } from "@/lib/aside-url"
@@ -20,6 +21,7 @@ const VIEWS: Record<DashboardAppId, ComponentType> = {
   plan: PlanView,
   previews: PreviewsView,
   usage: UsageView,
+  vault: VaultView,
   whatsapp: WhatsappView,
 }
 
