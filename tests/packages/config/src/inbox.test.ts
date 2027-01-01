@@ -4,6 +4,7 @@ import {
   type ChoicePreview,
   type InboxPlace,
   choicesOf,
+  draftWord,
   multiSelect,
   orderInboxItems,
   progressItems,
@@ -344,5 +345,36 @@ describe("rankMoves (PG-2737)", () => {
 
   test("a card not in the order writes nothing", () => {
     expect(rankMoves([row("a", "B")], "m")).toEqual([])
+  })
+})
+
+// A mail and a WhatsApp text read "Slack draft", with Slack's Draft button (#4812)
+describe("draftWord", () => {
+  test("names a draft by the app its link opens, else by whom it is to", () => {
+    const rows: [string | undefined, string, string][] = [
+      ["https://app.slack.com/client/T0/C0/thread/C0-1.1", "Ada", "Slack draft"],
+      ["https://acme.slack.com/archives/C0", "ada@example.com", "Slack draft"],
+      ["https://slack.com/app_redirect?channel=C0", "Ada", "Slack draft"],
+      [undefined, "@ada", "Slack draft"],
+      [undefined, "#team", "Slack draft"],
+      ["https://linear.app/acme/issue/A-1/x", "ada@example.com", "Linear comment"],
+      ["https://wa.me/15550100", "@ada", "WhatsApp draft"],
+      ["https://web.whatsapp.com/", "Ada", "WhatsApp draft"],
+      ["https://whatsapp.com/channel/x", "Ada", "WhatsApp draft"],
+      [undefined, "ada@example.com", "Mail draft"],
+      [undefined, "Ada <ada@example.com>", "Mail draft"],
+      ["https://example.com/compose", "ada.b+c@mail.example.com", "Mail draft"],
+      [undefined, "Ada", "Draft"],
+      [undefined, "ada@example", "Draft"],
+      [undefined, "the thread with ada@example.com", "Draft"],
+      ["https://example.com/post", "@ada", "Draft"],
+      ["https://example.com/post", "#team", "Draft"],
+      ["https://notslack.com/x", "Ada", "Draft"],
+      ["https://slack.com.example.com/x", "Ada", "Draft"],
+      ["https://notwhatsapp.com/x", "Ada", "Draft"],
+      ["no link at all", "@ada", "Draft"],
+    ]
+    for (const [link, to, word] of rows)
+      expect([link, to, draftWord({ link, to })]).toEqual([link, to, word])
   })
 })

@@ -4,6 +4,7 @@ import {
   type Choices,
   choicesOf,
   CLOCKS_STOPPED_AT,
+  draftWord,
   orderInboxItems,
   picksOf,
   rankMoves,
@@ -346,7 +347,7 @@ export const uploadsOn = (item: InboxItem): "Approve" | "Send" | null => {
   return item.kind === "decision" && item.preview.type === "slack" ? "Approve" : null
 }
 
-// Pure: whether an open draft offers Draft beside Send: a Slack draft, which Slack's MCP server saves as a draft, never a Linear comment, whose API creates none; the API's savesDraft decides the same (a test holds the two equal).
+// Pure: whether an open draft offers Draft beside Send: a Slack draft alone, which Slack's MCP server saves as a draft; the API's savesDraft decides the same (a test holds the two equal).
 export const canDraft = (item: InboxItem): boolean =>
   item.kind === "draft" && item.status === "open" && kindWord(item) === "Slack draft"
 
@@ -769,11 +770,9 @@ export function inboxSummary(items: InboxItem[]): string | null {
   return parts.length ? parts.join(" · ") : null
 }
 
-// The word an item's band gives its kind: a decision by what Approve does, a draft as one, an update by its outcome.
+// The word an item's band gives its kind: a decision by what Approve does, a draft by what it is, an update by its outcome.
 export function kindWord(item: InboxItem): string {
-  if (item.kind === "draft") {
-    return httpsUrl(item.preview.link)?.hostname === "linear.app" ? "Linear comment" : "Slack draft"
-  }
+  if (item.kind === "draft") return draftWord(item.preview)
   if (item.kind === "update") {
     const word = item.preview.outcome
     return word.charAt(0).toUpperCase() + word.slice(1)
@@ -1015,7 +1014,7 @@ const httpsUrl = (link?: string, protocols = ["https:"]): URL | null => {
   }
 }
 
-// Pure: where an item will land, given upfront, for its place line: a draft's thread as Open thread, a slack, ship or ticket decision's place by its link's name, or why there is none yet; null once its poster's ack links where it landed, which cardLink shows instead.
+// Pure: where an item will land, given upfront, for its place line: a draft's Slack or Linear thread as Open thread and any other draft's place as Open, a slack, ship or ticket decision's place by its link's name, or why there is none yet; null once its poster's ack links where it landed, which cardLink shows instead.
 export function upfrontLink(
   item: InboxItem,
 ): { href: string; label: string } | { reason: string } | null {
@@ -1024,7 +1023,11 @@ export function upfrontLink(
   if (item.kind === "decision" && !(PLACED_TYPES as readonly string[]).includes(item.preview.type))
     return null
   const url = httpsUrl("link" in preview ? preview.link : undefined)
-  if (url) return { href: url.href, label: item.kind === "draft" ? "Open thread" : linkName(url) }
+  if (url && item.kind === "draft") {
+    const threaded = ["Linear comment", "Slack draft"].includes(draftWord(item.preview))
+    return { href: url.href, label: threaded ? "Open thread" : "Open" }
+  }
+  if (url) return { href: url.href, label: linkName(url) }
   return "noLink" in preview && preview.noLink ? { reason: preview.noLink } : null
 }
 

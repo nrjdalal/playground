@@ -966,6 +966,14 @@ describe("an answer", () => {
       preview: { link: "https://linear.app/acme/issue/MADEDUNE-1/x", text: "hi", to: "MADEDUNE-1" },
     })
     expect(checkAnswer(linear, { action: "draft" })).toHaveProperty("message")
+    const mail = item({
+      kind: "draft",
+      preview: { noLink: "new", text: "hi", to: "ada@example.com" },
+    })
+    expect(checkAnswer(mail, { action: "draft" })).toEqual({
+      message: "Only a Slack draft can be saved as a draft, so this one is sent or discarded",
+    })
+    expect(checkAnswer(mail, { action: "send" })).toMatchObject({ status: "sent" })
     expect(checkAnswer(linear, { action: "send" })).toEqual({
       answer: { choice: "send" },
       status: "sent",
