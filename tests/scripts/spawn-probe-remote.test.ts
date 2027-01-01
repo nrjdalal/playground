@@ -5,12 +5,14 @@ import { join } from "node:path"
 import { peerArgv } from "../../api/hono/src/lib/system/peer"
 import { machineTest, zshMissing } from "../machine"
 import { OLD } from "../session-names"
+import { procDir } from "./fixtures/proc"
 import {
   bin,
   capacityLog,
   execLine,
   launchOf,
   lw,
+  minutesAgo,
   paneRun,
   placing,
   root,
@@ -369,6 +371,35 @@ describe("an --ssh probe's load and memory gates read its target, through the Sy
     )
     expect(r.err).toContain(`the 20 cores on ${target}`)
     expect(placing(r)).toEqual([])
+  })
+
+  test("a target over its line refuses while this machine reads idle, since the target gives no idle share", async () => {
+    const free = far()
+    const r = await spawn(
+      probe.concat(ssh, "--size", "medium"),
+      [],
+      {
+        ...farPath,
+        FAKE_CPU_IDLE: "95.00",
+        FAKE_PEER_LOAD: "16.00 16.00",
+        PLAYGROUND_PROC: procDir(),
+      },
+      undefined,
+      undefined,
+      (home) => {
+        free(home)
+        writeFileSync(
+          join(home, ".playground", "ops", "cpu-ticks.jsonl"),
+          `${JSON.stringify({ at: minutesAgo(5), idle: 841_500, total: 991_500 })}\n`,
+        )
+      },
+    )
+    expect(r.code).toBe(1)
+    expect(r.err).toContain(
+      `the 20 cores on ${target}, less the 5 kept for small items (this start is medium); an idle CPU does not pass it, since no idle share of ${target} reads. Wait for it to fall`,
+    )
+    expect(placing(r)).toEqual([])
+    expect(capacityLog(r).at(-1).readings.cpu_idle).toBeUndefined()
   })
 
   test("the starts logged for the target count against it, and this machine's own do not", async () => {

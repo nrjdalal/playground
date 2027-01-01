@@ -3,14 +3,14 @@ import type { Ran } from "./gate"
 // One argument in the shape a shell reads, so a reason holding an apostrophe stays one word.
 const shq = (word: string): string => `'${word.replaceAll("'", `'\\''`)}'`
 
-// model-eval's leases live in the main machine's table, which a run on the peer reaches by ssh when MODEL_EVAL_LEASES_SSH names "<user@host>:<repo path>"; without it they go in the local table, which holds no other machine's lease.
+// model-eval's leases live in the main machine's table, which a run on the peer reaches by ssh when MODEL_EVAL_LEASES_SSH names "<user@host>:<repo path>", with bun by its path, since ssh's PATH holds none; without it they go in the local table, which holds no other machine's lease.
 export const leaseArgv = (via: string | undefined, args: string[]): string[] => {
   if (!via) return ["bun", "--no-env-file", `${import.meta.dir}/../leases/cli.ts`, ...args]
   const [target = "", repo = ""] = [via.slice(0, via.indexOf(":")), via.slice(via.indexOf(":") + 1)]
   return [
     "ssh",
     target,
-    `cd ${repo} && bun --no-env-file packages/scripts/src/leases/cli.ts ${args.map(shq).join(" ")}`,
+    `cd ${repo} && ~/.bun/bin/bun --no-env-file packages/scripts/src/leases/cli.ts ${args.map(shq).join(" ")}`,
   ]
 }
 

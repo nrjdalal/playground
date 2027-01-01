@@ -58,7 +58,7 @@ describe("a manager starts in a workspace of its own, in the leads worktree", ()
     ])
     const command = launchAfterRm(r)
     expect(command).toStartWith(
-      `(${lookup}env PLAYGROUND_ROLE=dispatcher claude -n ${OLD.dispatcher}-2 `,
+      `(${lookup}env CLAUDE_CODE_AUTO_BACKGROUND_TIMEOUT_MS=15000 PLAYGROUND_ROLE=dispatcher claude -n ${OLD.dispatcher}-2 `,
     )
     expect(command).toContain(" --model 'glm-5.3-flash[1m]' --effort high ")
     // The second dispatcher passes work to OLD.dispatcher while it is live (brief-OLD.dispatcher-2.md), so OLD.dispatcher is who it answers to.
@@ -102,7 +102,7 @@ describe("a manager starts in a workspace of its own, in the leads worktree", ()
     ])
     const command = launchAfterRm(r)
     expect(command).toContain(
-      `CLAUDE_CODE_OAUTH_TOKEN="$tk" env PLAYGROUND_ROLE=dispatcher claude -n ${OLD.dispatcher}-2 --model claude-opus-5-6 `,
+      `CLAUDE_CODE_OAUTH_TOKEN="$tk" env CLAUDE_CODE_AUTO_BACKGROUND_TIMEOUT_MS=15000 PLAYGROUND_ROLE=dispatcher claude -n ${OLD.dispatcher}-2 --model claude-opus-5-6 `,
     )
     expect(command).not.toContain("api.z.ai")
     expect(pinOf(r, `${OLD.dispatcher}-2`)).toBe("claude-code claude")
@@ -111,7 +111,6 @@ describe("a manager starts in a workspace of its own, in the leads worktree", ()
   test.each([
     { label: "no --backend and no --account", extra: [] as string[] },
     { label: "--backend claude and no --account", extra: ["--backend", "claude"] },
-    { label: "--backend local", extra: ["--backend", "local"] },
   ])(`${OLD.dispatcher}-2 with $label is refused before herdr runs`, async ({ extra }) => {
     const r = await spawn(
       ["manager", `${OLD.dispatcher}-2`, `brief-${OLD.dispatcher}-2.md`, ...extra],
@@ -120,7 +119,7 @@ describe("a manager starts in a workspace of its own, in the leads worktree", ()
     expect(r.code).toBe(1)
     expect(placing(r)).toEqual([])
     expect(r.err).toContain(
-      `${OLD.dispatcher}-2, the second dispatcher, runs on --backend glm, or on Claude with --account <email>, a second account: on this machine's own login it would run out with the first, and --backend local takes no dispatcher, since a dispatcher plans`,
+      `${OLD.dispatcher}-2, the second dispatcher, runs on --backend glm, on --backend local, or on Claude with --account <email>, a second account: on this machine's own login it would run out with the first`,
     )
   })
 
@@ -140,7 +139,7 @@ describe("a manager starts in a workspace of its own, in the leads worktree", ()
       "--no-focus",
     ])
     expect(launchAfterRm(r)).toStartWith(
-      `(${lookup}env PLAYGROUND_ROLE=dispatcher claude --resume ${RAN_ID} -n ${OLD.dispatcher}-2 `,
+      `(${lookup}env CLAUDE_CODE_AUTO_BACKGROUND_TIMEOUT_MS=15000 PLAYGROUND_ROLE=dispatcher claude --resume ${RAN_ID} -n ${OLD.dispatcher}-2 `,
     )
     expect(r.roster).toContain("kind=dispatcher")
   })
@@ -153,7 +152,7 @@ describe("a manager starts in a workspace of its own, in the leads worktree", ()
     expect(r.code).toBe(1)
     expect(placing(r)).toEqual([])
     expect(r.err).toContain(
-      `${OLD.dispatcher}-2, the second dispatcher, runs on --backend glm, or on Claude with --account <email>, a second account`,
+      `${OLD.dispatcher}-2, the second dispatcher, runs on --backend glm, on --backend local, or on Claude with --account <email>, a second account`,
     )
   })
 
@@ -167,7 +166,7 @@ describe("a manager starts in a workspace of its own, in the leads worktree", ()
     )
     expect(r.code).toBe(0)
     expect(launchAfterRm(r)).toContain(
-      `CLAUDE_CODE_OAUTH_TOKEN="$tk" env PLAYGROUND_ROLE=dispatcher claude --resume ${RAN_ID} -n ${OLD.dispatcher}-2 `,
+      `CLAUDE_CODE_OAUTH_TOKEN="$tk" env CLAUDE_CODE_AUTO_BACKGROUND_TIMEOUT_MS=15000 PLAYGROUND_ROLE=dispatcher claude --resume ${RAN_ID} -n ${OLD.dispatcher}-2 `,
     )
   })
 
@@ -546,6 +545,61 @@ describe("a manager starts in a workspace of its own, in the leads worktree", ()
       `(env PLAYGROUND_ROLE=lead claude --resume ${RAN_ID} -n optimizer --model claude-opus-5-6 `,
     )
     expect(r.roster).toContain("kind=optimizer")
+  })
+})
+
+// A message waits until the running command ends, so a dispatcher's foreground command goes on in the background after 15 s; every other kind keeps Claude Code's own limit.
+describe("a dispatcher's foreground command holds its session 15 s at most, and no other kind's moves early", () => {
+  const second = `${OLD.dispatcher}-2`
+  const rows: { args: string[]; label: string; limited: boolean; pin?: [string, string] }[] = [
+    {
+      args: ["manager", "dispatcher", "b.md"],
+      label: "the first dispatcher's start",
+      limited: true,
+    },
+    {
+      args: ["resume", "dispatcher", root],
+      label: "the first dispatcher's resume",
+      limited: true,
+      pin: ["dispatcher", "claude"],
+    },
+    {
+      args: ["manager", second, "b.md", "--backend", "glm"],
+      label: "the second dispatcher's start",
+      limited: true,
+    },
+    {
+      args: ["resume", second, root],
+      label: "the second dispatcher's resume",
+      limited: true,
+      pin: [second, "glm"],
+    },
+    { args: ["manager", OLD.builder, "b.md"], label: "a lead's start", limited: false },
+    {
+      args: ["resume", OLD.builder, root],
+      label: "a lead's resume",
+      limited: false,
+      pin: [OLD.builder, "claude"],
+    },
+    { args: ["worker", "worker-brave-otter", "b.md"], label: "a worker's start", limited: false },
+    {
+      args: ["column", "reviewer", "reviewer-x", "worker-x", "w1:p2", "r.md", "--pr", "1"],
+      label: "a checker's start",
+      limited: false,
+    },
+  ]
+  test.each(rows)("$label", async ({ args, limited, pin }) => {
+    const r = await spawn(
+      args,
+      [],
+      {},
+      undefined,
+      pin ? { backend: pin[1], name: pin[0] } : undefined,
+    )
+    expect(r.code, r.err).toBe(0)
+    expect(launchAfterRm(r).match(/CLAUDE_CODE_AUTO_BACKGROUND_TIMEOUT_MS=\S*/g)).toEqual(
+      limited ? ["CLAUDE_CODE_AUTO_BACKGROUND_TIMEOUT_MS=15000"] : null,
+    )
   })
 })
 

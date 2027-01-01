@@ -339,7 +339,7 @@ const weekOf = (factory: Sample[], others: Sample[], account: string, t: number)
   }
 }
 
-// A steady beat that is not `ok` but is not a failure: up: for the tunnels, idle: for the relay, while waiting: (nothing to read yet) stays healthy for every job. The Dashboard reads this same list, its copy kept in step by a test.
+// A steady beat that is not `ok` but is not a failure: up: for the tunnels, idle: for the relay, while waiting: (nothing to read yet, or no answer from another machine) stays healthy for every job. The Dashboard reads this same list, its copy kept in step by a test.
 export const HEALTHY_PREFIXES: Record<string, string[]> = {
   "ops-mac-tunnel": ["up: "],
   "ops-model-tunnel": ["up: "],
@@ -358,8 +358,9 @@ export async function opsDown(ctx: Context): Promise<string[]> {
   const out = ([["dashboard", "dashboard/supervisor.sh"]] as const)
     .filter(([job, mark]) => !cmds.includes(mark) && !disabled.has(`ops-${job}`))
     .map(([job]) => `ops-down:${job}`)
+  // a job's name holds no dot, so a file with one more is a job's own beside its heartbeat, as ops-model-tunnel.ssh.json
   const files = (await readdir(ctx.ops).catch(() => [])).filter(
-    (f) => f.startsWith("ops-") && f.endsWith(".json") && !RETIRED.includes(f.slice(0, -5)),
+    (f) => /^ops-[^.]+\.json$/.test(f) && !RETIRED.includes(f.slice(0, -5)),
   )
   for (const file of files) {
     try {
@@ -367,7 +368,11 @@ export async function opsDown(ctx: Context): Promise<string[]> {
       if (disabled.has(String(b.job))) continue
       const at = Date.parse(String(b.lastBeatAt))
       if (Number.isNaN(at)) throw new Error("lastBeatAt")
+      // a state that passes by itself gets a minute, by the time its job gives it; a time ahead, the clock set back, gets none
+      const age = ctx.now() - Date.parse(String(b.settlingSince))
+      const young = b.settling && age >= 0 && age < 60_000
       if (
+        !young &&
         b.lastResult !== "ok" &&
         !["waiting: ", ...(HEALTHY_PREFIXES[String(b.job)] ?? [])].some((p) =>
           String(b.lastResult).startsWith(p),

@@ -147,7 +147,7 @@ test("a PR not updated in the last 7 days is left out of a listed repo, open, la
         .join("\n")
         .matchAll(/#(\d+) /g),
     ].map((m) => m[1]),
-  ).toEqual(["1", "3", "5"])
+  ).toEqual(["1", "5", "3"])
   expect(card.text).not.toMatch(/pull\/[246]\)/)
 })
 
@@ -160,7 +160,7 @@ test("PG-4284 the board and the go check agree on a draft: ready only where prBo
       {},
       NOW,
     )
-    expect(card.text.includes("Ready on your word")).toBe(draftClear(true, manual.length > 0))
+    expect(/^- (🔔|🟢) Ready/mu.test(card.text)).toBe(draftClear(true, manual.length > 0))
   }
 })
 
@@ -181,7 +181,7 @@ test("PG-4091 a row is 🟢 exactly when the go check's rule clears it", () => {
       {},
       NOW,
     )
-    const ready = card.text.includes("Ready on your word")
+    const ready = card.text.includes("🟢 Ready:")
     expect(ready).toBe(mergeClear(merge, red))
   }
 })
@@ -197,7 +197,7 @@ test("a row is ready only on CLEAN, or on UNSTABLE with CodeRabbit the only chec
     row({ merge: "BLOCKED", n: 6 }),
   ]
   const card = build({ merged: [], rows, ships: [] }, CONFIG, {}, NOW)
-  const ready = card.text.split("\n").find((l) => l.includes("Ready on your word"))!
+  const ready = card.text.split("\n").find((l) => l.includes("🟢 Ready:"))!
   expect([...ready.matchAll(/\[#(\d+)\]/g)].map((m) => m[1])).toEqual(["2", "3"])
   const state = (n: number) =>
     table(card)
@@ -335,7 +335,18 @@ test("each row takes its state, later and never rows marked in place", () => {
   ])
 })
 
-test("a repo lists its live rows, then 💤, then 🚫, under one header that counts them all", () => {
+// Each group's header and rows as the board draws them: a header's words, a row's state, tree glyph and number.
+const groupsOf = (card: Card): string[] =>
+  table(card)
+    .slice(1)
+    .filter(Boolean)
+    .map((l) =>
+      l.startsWith("⬛️")
+        ? l.replaceAll("⬛️", "").trim().replace(/ +/g, " ")
+        : l.replace(/^(\S+) +#(\d+)  ([├└│ ]*).*/u, "$1 $3#$2"),
+    )
+
+test("later rows stand in a group of their own under every live one, and 🚫 rows stay with their repo", () => {
   const card = build(
     {
       merged: [],
@@ -343,33 +354,99 @@ test("a repo lists its live rows, then 💤, then 🚫, under one header that co
         row({ n: 1, updated: "2026-12-11T23:30:00Z" }),
         row({ n: 2, updated: "2026-12-11T23:20:00Z" }),
         row({ n: 3, updated: "2026-12-11T20:00:00Z" }),
-        row({ n: 4, repo: "outside/lib" }),
+        row({ n: 4, updated: "2026-12-11T19:00:00Z" }),
+        row({ n: 5, repo: "outside/lib" }),
+        row({ n: 6, repo: "outside/tool", updated: "2026-12-11T22:00:00Z" }),
+        row({ n: 7, repo: "outside/tool", updated: "2026-12-11T21:00:00Z" }),
       ],
       ships: [],
     },
     {
       ...CONFIG,
-      later: ["acme/app#2", "outside/lib#4"],
-      never: ["acme/app#1"],
+      later: ["acme/app#2", "acme/app#4", "outside/lib#5", "outside/tool#6"],
+      manual: ["acme/app"],
+      never: ["acme/app#1", "acme/app#4"],
       order: ["acme/app#2", "acme/app#3"],
     },
     {},
     NOW,
   )
-  const lines = table(card).slice(1).filter(Boolean)
-  const seen = lines.map((l) =>
-    l.startsWith("⬛️")
-      ? l.replaceAll("⬛️", "").trim().replace(/ +/g, " ")
-      : `${l.slice(0, 2)} ${l.split("#")[1]![0]}`,
-  )
-  expect(seen).toEqual([
-    "acme/app (agentic) 3 open",
-    "🟢 3",
-    "💤 2",
-    "🚫 1",
-    "outside/lib (agentic) 1 open",
-    "💤 4",
+  expect(groupsOf(card)).toEqual([
+    "acme/app (manual) 3 open",
+    "🔔 #3",
+    "🚫 #1",
+    "🚫 #4",
+    "outside/tool (agentic) 1 open",
+    "🟢 #7",
+    "acme/app (later) 1 open",
+    "💤 #2",
+    "outside/lib (later) 1 open",
+    "💤 #5",
+    "outside/tool (later) 1 open",
+    "💤 #6",
   ])
+})
+
+test("later rows keep their own stack, and one stacked on a live row stands alone among them", () => {
+  const card = build(
+    {
+      merged: [],
+      rows: [
+        row({ head: "one", n: 1 }),
+        row({ base: "one", head: "two", n: 2 }),
+        row({ base: "two", head: "three", n: 3 }),
+        row({ base: "three", n: 4 }),
+        row({ base: "one", n: 5 }),
+      ],
+      ships: [],
+    },
+    { ...CONFIG, later: ["acme/app#2", "acme/app#3", "acme/app#4"] },
+    {},
+    NOW,
+  )
+  expect(groupsOf(card)).toEqual([
+    "acme/app (agentic) 2 open",
+    "🟢 #1",
+    "🟢 └ #5",
+    "acme/app (later) 3 open",
+    "💤 #2",
+    "💤 └ #3",
+    "💤   └ #4",
+  ])
+})
+
+test("a repo's live and later headers each link their own count", () => {
+  const card = build(
+    {
+      merged: [],
+      rows: [row({ n: 1 }), row({ n: 2 }), row({ n: 3 })],
+      ships: [],
+    },
+    { ...CONFIG, later: ["acme/app#3"] },
+    {},
+    NOW,
+  )
+  expect(card.links["acme/app"]).toEqual({
+    "1 open": "https://github.com/acme/app/pulls",
+    "2 open": "https://github.com/acme/app/pulls",
+    "acme/app": "https://github.com/acme/app",
+  })
+})
+
+test("a board with no later row draws no later group", () => {
+  const card = build(
+    { merged: [], rows: [row({ n: 1 }), row({ n: 2 })], ships: [] },
+    { ...CONFIG, never: ["acme/app#2"] },
+    {},
+    NOW,
+  )
+  expect(card.text.split("```")[1]).toBe(`
+⬛️    PR  what                          ⬛️ code  updated  last
+
+⬛️        acme/app (agentic)                           ⬛️ 2 open
+🟢    #1  a change                      🟩   10  4:30 am  review 5/5
+🚫    #2  a change                      🟩   10  4:30 am  review 5/5
+`)
 })
 
 test("a row under many parents holds to 72 columns, its tree cut before the line runs past", () => {
@@ -435,6 +512,54 @@ test("💤, 🚫 and 📝 win over 🔔", () => {
   const cards = [ask({ preview: { text: "#3 #39 #4" } })]
   const card = asked(cards, { later: ["acme/app#3"], never: ["acme/app#39"] })
   expect([3, 39, 4].map((n) => rowLine(card, n).slice(0, 2))).toEqual(["💤", "🚫", "📝"])
+})
+
+test("PG-4666 a manual row at its gates waits on you with no card, and keeps its own last event until a card names it", () => {
+  const manual = ["acme/app"]
+  const card = asked([], { manual })
+  expect([3, 39, 4, 5].map((n) => rowLine(card, n).slice(0, 2))).toEqual(["🔔", "🟠", "🔔", "🟢"])
+  expect(rowLine(card, 3)).toEndWith("  review 5/5")
+  expect(rowLine(asked([ask({})], { manual }), 3)).toMatch(/^🔔 .*  #i12$/)
+  const aside = asked([], { later: ["acme/app#3"], manual, never: ["acme/app#4"] })
+  expect([3, 4].map((n) => rowLine(aside, n).slice(0, 2))).toEqual(["💤", "🚫"])
+  const cards = [ask({ preview: { text: "#3 #39 outside/lib#5" } })]
+  const named = asked(cards, { later: ["acme/app#3"], manual })
+  expect([3, 39, 4, 5].map((n) => rowLine(named, n).slice(0, 2))).toEqual(["💤", "🔔", "🔔", "🔔"])
+  const ready = named.text.split("\n").find((l) => l.includes("Ready on your word"))!
+  expect(ready.match(/\[#\d+\]/g)).toEqual(["[#4]"])
+})
+
+test("PG-4666 the ready notes split by the row's mark, each in the merge order, and a row at its gates takes no ETA line", () => {
+  const notes = (cards: Ask[]) => {
+    const card = build(
+      {
+        merged: [],
+        rows: [1, 2, 3, 4].map((n) => row({ n, repo: n > 2 ? "acme/site" : "acme/app" })),
+        ships: [],
+      },
+      {
+        ...CONFIG,
+        manual: ["acme/app"],
+        order: ["acme/app#2", "acme/app#1"],
+        repos: ["acme/app", "acme/site"],
+      },
+      { "acme/app#1": "2026-12-12T02:00:00Z", "acme/site#3": "2026-12-12T02:00:00Z" },
+      NOW,
+      "",
+      cards,
+      "acme/app",
+    )
+    const lines = card.text.split("\n").filter((l) => l.startsWith("- "))
+    return lines.map((l) => [l.split(":")[0], ...(l.match(/\[#\d+\]/g) ?? [])])
+  }
+  expect(notes([])).toEqual([
+    ["- 🔔 Ready on your word", "[#2]", "[#1]"],
+    ["- 🟢 Ready", "[#3]", "[#4]"],
+  ])
+  expect(notes([ask({ preview: { text: "acme/site#4" } })])).toEqual([
+    ["- 🔔 Ready on your word", "[#2]", "[#1]", "[#4]"],
+    ["- 🟢 Ready", "[#3]"],
+  ])
 })
 
 test("a card names a row by its whole number on the factory repo, or by its repo or link", () => {
@@ -506,9 +631,7 @@ test("the notes hold the ready line, each ETA, the last ship, today's merges and
   )
   const notes = card.text.split("```")[2]!
   expect(notes).toContain("**Notes** (checked at {now})")
-  expect(notes).toContain(
-    "- 🟢 Ready on your word: [#1](https://github.com/acme/app/pull/1) ready one",
-  )
+  expect(notes).toContain("- 🟢 Ready: [#1](https://github.com/acme/app/pull/1) ready one")
   expect(notes).toContain("- 📝 [#2](https://github.com/acme/app/pull/2) draft: about 7:30 am")
   expect(notes).toContain(
     "- 🚀 Last ship: [v1.2.3](https://github.com/acme/app/releases/tag/v1.2.3), 3:15 am",
@@ -698,7 +821,7 @@ test("prBoard.order's live rows sit together as a tree in that order, closing up
   for (const line of table(card)) expect(width(line)).toBeLessThanOrEqual(72)
   expect(card.text).not.toMatch(/1️⃣|2️⃣/)
   expect(card.text).toContain(
-    "- 🟢 Ready on your word: [#1163](https://github.com/acme/app/pull/1163) a title long enough to fill… · [#1130](https://github.com/acme/app/pull/1130) a title long enough to fill… · [#5](https://github.com/acme/app/pull/5) plain",
+    "- 🟢 Ready: [#1163](https://github.com/acme/app/pull/1163) a title long enough to fill… · [#1130](https://github.com/acme/app/pull/1130) a title long enough to fill… · [#5](https://github.com/acme/app/pull/5) plain",
   )
 })
 
@@ -897,7 +1020,7 @@ test("an ETA is a time only as ISO with a zone, and another day's keeps its time
   expect(rows[3]).toMatch(/30 Nov 10:30 am +active/)
 })
 
-test("each repo header reads (manual) or (agentic), and a manual repo's draft that passes every gate is ready", () => {
+test("each repo header reads (manual) or (agentic), and a manual repo's draft that passes every gate waits on you", () => {
   const draft = (over: Partial<Row>) => row({ draft: true, ...over })
   const card = build(
     {
@@ -921,14 +1044,14 @@ test("each repo header reads (manual) or (agentic), and a manual repo's draft th
   expect(card.text).toContain("acme/site (agentic)")
   const lines = table(card)
   const state = (n: number) => lines.find((line) => line.includes(`#${n} `))!.slice(0, 2)
-  expect([1, 2, 3, 4, 5, 6, 7].map(state)).toEqual(["🟢", "📝", "📝", "📝", "📝", "📝", "📝"])
+  expect([1, 2, 3, 4, 5, 6, 7].map(state)).toEqual(["🔔", "📝", "📝", "📝", "📝", "📝", "📝"])
   expect(lines.filter((l) => l.includes("(manual)"))).toHaveLength(1)
   const ready = card.text.split("\n").find((l) => l.includes("Ready on your word"))!
   expect([...ready.matchAll(/\[#(\d+)\]/g)].map((m) => m[1])).toEqual(["1"])
   for (const line of lines) expect(width(line)).toBeLessThanOrEqual(72)
 })
 
-test("a PR listed alone is marked on its row and ready at its gates, its repo still (agentic)", () => {
+test("a PR listed alone is marked on its row and waits on you at its gates, its repo still (agentic)", () => {
   const long = "feat: a title long enough to fill the what column and then some more"
   const card = build(
     {
@@ -947,11 +1070,13 @@ test("a PR listed alone is marked on its row and ready at its gates, its repo st
   expect(card.text).toContain("outside/lib (agentic)")
   const lines = table(card)
   const line = (n: number) => lines.find((l) => l.includes(`#${n} `))!
-  expect(line(1)).toMatch(/^🟢 .*… \(manual\) +🟥/)
+  expect(line(1)).toMatch(/^🔔 .*… \(manual\) +🟥/)
   expect(line(2)).toMatch(/^📝 /)
   expect(line(2)).not.toContain("(manual)")
   expect(line(3)).toMatch(/^🟠 .*a change \(manual\)/)
-  expect(card.text).toContain("Ready on your word: [#1](https://github.com/outside/lib/pull/1)")
+  expect(card.text).toContain(
+    "- 🔔 Ready on your word: [#1](https://github.com/outside/lib/pull/1)",
+  )
   for (const l of lines) expect(width(l)).toBeLessThanOrEqual(72)
 })
 
@@ -983,6 +1108,6 @@ test("a reviewer login's 5/5 and PASS at the head on an owned repo render ready"
       {},
       NOW,
     ).text
-  expect(card(logins)).toContain("Ready on your word")
-  expect(card([])).not.toContain("Ready on your word")
+  expect(card(logins)).toContain("🟢 Ready:")
+  expect(card([])).not.toContain("🟢 Ready:")
 })

@@ -51,14 +51,16 @@ export type ShownState =
   | "parked"
   | "unknown"
   | "idle"
+  | "late"
   | "done"
 
-export type StatusTone = "caution" | "destructive" | "inactive" | "info" | "success"
+export type StatusTone = "caution" | "destructive" | "hidden" | "inactive" | "info" | "success"
 
-// Each tone's theme token, Tailwind 600 in light mode and 500 in dark, set once in the theme: the one palette every status icon draws from.
+// Each tone's theme token, Tailwind 600 in light mode and 500 in dark, set once in the theme: the one palette every status icon draws from, hidden alone drawing nothing.
 export const STATUS_TONES: Record<StatusTone, string> = {
   caution: "text-caution",
   destructive: "text-destructive",
+  hidden: "text-transparent",
   inactive: "text-inactive",
   info: "text-info",
   success: "text-success",
@@ -106,6 +108,8 @@ const ICONS: Record<ShownState, StatusIconSpec> = {
     spins: false,
     tone: "inactive",
   },
+  // its pull request is not known yet: nothing drawn or said, its place kept
+  late: { Icon: RiCheckboxBlankCircleLine, label: "", spins: false, tone: "hidden" },
   done: { Icon: RiCheckboxCircleLine, label: "Done", spins: false, tone: "success" },
 }
 
@@ -172,6 +176,8 @@ export type LightFacts = {
   failed?: boolean
   // how long since its transcript last changed, when known
   idleFor?: number | null
+  // its pull request is late and no board has known it, so Idle and Down would be a guess
+  late?: boolean
   // its light as the board holds it (Stuck shows at once, the rest once they have held), or down
   light: AgentState
   // why its pull request is held, while it is
@@ -187,12 +193,13 @@ export type LightFacts = {
   waits?: Wait[]
 }
 
-// Pure: an agent's one state, the most urgent that applies: Stuck (Paused · usage limit when the account's usage limit alone holds it, since it waits on the reset rather than a person), Merged, Down (Ended when closed on purpose, Parked when the roster has it parked), Failing, No progress, Fixing (at work on a pull request whose CI fails or whose review is below 5/5), Working, Conflicts (idle on an open pull request that conflicts with its base, which GitHub runs no CI on, so it never waits on its checks), Waiting (idle with something it waits on still open), Waiting on approvals (one still needed, or two and more), Ready (the merge train read every pr:merge gate passing at the head, `Pull.gates`), Gated (a gate holds it there), Parked (Ops holds it, which pr:merge's held gate reads too), Idle (State unknown for a session whose state no record tells, a Codex one). A reviewer or tester idle after its verdict at the head is done, and an idle session with no pull request whose final report is in is Ready.
+// Pure: an agent's one state, the most urgent that applies: Stuck (Paused · usage limit when the account's usage limit alone holds it, since it waits on the reset rather than a person), Merged, Down (Ended when closed on purpose, Parked when the roster has it parked), Failing, No progress, Fixing (at work on a pull request whose CI fails or whose review is below 5/5), Working, Conflicts (idle on an open pull request that conflicts with its base, which GitHub runs no CI on, so it never waits on its checks), Waiting (idle with something it waits on still open), Waiting on approvals (one still needed, or two and more), Ready (the merge train read every pr:merge gate passing at the head, `Pull.gates`), Gated (a gate holds it there), Parked (Ops holds it, which pr:merge's held gate reads too), Idle (State unknown for a session whose state no record tells, a Codex one). A reviewer or tester idle after its verdict at the head is done, and an idle session with no pull request whose final report is in is Ready. Where it would read Idle or Down while GitHub still owes its first answer, it is late: blank.
 export function lightOf(facts: LightFacts): ShownState {
   const { light, pr = null } = facts
   if (light === "needs-you") return facts.usageLimit ? "usage-limit" : "stuck"
   if (pr?.state === "merged") return "merged"
-  if (light === "down") return facts.ended ? "ended" : facts.rosterParked ? "parked" : "down"
+  if (light === "down")
+    return facts.ended ? "ended" : facts.rosterParked ? "parked" : facts.late ? "late" : "down"
   if (facts.failed) return "failing"
   if (light === "working") {
     if ((facts.idleFor ?? 0) > NO_PROGRESS_MS) return "no-progress"
@@ -211,7 +218,7 @@ export function lightOf(facts: LightFacts): ShownState {
     if (!facts.parked && pr.gates) return pr.gates.length === 0 ? "ready" : "gated"
   }
   if (facts.parked) return "parked"
-  return light === "unknown" ? "unknown" : "idle"
+  return light === "unknown" ? "unknown" : facts.late ? "late" : "idle"
 }
 
 // Pure: a state in words, as the row's tooltip and the table's Status column write it: the waiting state names what it waits on first, the gated one each gate that holds it, and Playground's own Stuck is on you, since his pickers are yours to answer.

@@ -19,6 +19,8 @@ import { CSS } from "@dnd-kit/utilities"
 import {
   type AskQuestion,
   type Choices,
+  type DraftWord,
+  draftWord,
   INSTALL_TEXT,
   multiSelect,
   orderInboxItems,
@@ -58,6 +60,7 @@ import {
   RiInboxUnarchiveLine,
   RiKey2Line,
   RiLockPasswordLine,
+  RiMailLine,
   RiMoneyDollarCircleLine,
   RiMoreLine,
   RiProgress4Line,
@@ -77,6 +80,7 @@ import {
   RiTableLine,
   RiTicketLine,
   RiUserStarLine,
+  RiWhatsappLine,
   RiWindowLine,
   RiZzzLine,
   type RemixiconComponentType,
@@ -88,6 +92,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
   type Ref,
+  memo,
   useEffect,
   useId,
   useLayoutEffect,
@@ -103,7 +108,6 @@ import { countLabel } from "@/components/dashboard/count-badge"
 import { useDashboard } from "@/components/dashboard/dashboard"
 import { LastReadLine } from "@/components/dashboard/last-read-line"
 import { PreviewPane } from "@/components/dashboard/preview-pane"
-import { ReadOnlyLine } from "@/components/dashboard/read-only-line"
 import { Attachments } from "@/components/dashboard/viewer/thumbnails"
 import { Hint, OFF_FOCUSABLE } from "@/components/hint"
 import { OPEN_HEADER, STICKY_HEADER } from "@/components/shelf"
@@ -154,14 +158,13 @@ import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/ui/toast"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useOwnerZone } from "@/hooks/use-owner-zone"
-import { useYardWrites } from "@/hooks/use-yard-writes"
 import { approveOff, CHANGE_QUERY_KEY, useAcceptChanges } from "@/lib/accept-change"
 import { ACCOUNTS_QUERY_KEY } from "@/lib/accounts"
 import { agentLabel, roleLabel } from "@/lib/agent-label"
 import { EMPTY_PICKS, readPicks, savePicks } from "@/lib/ask-picks"
 import { HOLDS_RELOAD } from "@/lib/build-reload"
+import type { Outbox } from "@/lib/chat"
 import { copyToClipboard } from "@/lib/clipboard"
-import { config } from "@/lib/config"
 import { dispatcherOf, useNow } from "@/lib/dashboard"
 import {
   cardDraftKey,
@@ -246,7 +249,6 @@ import { JOBS_QUERY_KEY } from "@/lib/jobs"
 import { needsYouAnchor, targetNeedsYou, useNeedsYouTarget } from "@/lib/needs-you"
 import { insertPaste } from "@/lib/paste"
 import { OPEN_PREVIEW, takePreview } from "@/lib/previews"
-import { ON_THE_MAC_LINE } from "@/lib/relay"
 import { replyRoute, useTypedReply } from "@/lib/reply"
 import { iconTone, type ShownState, statusIcon } from "@/lib/status-icons"
 import { inboxMark, readMark } from "@/lib/tab-dot"
@@ -279,11 +281,17 @@ const OUTCOME_ICONS: Record<InboxUpdate["outcome"], RemixiconComponentType> = {
   shipped: RiShipLine,
 }
 
+const DRAFT_ICONS: Record<DraftWord, RemixiconComponentType> = {
+  Draft: RiDraftLine,
+  "Linear comment": RiChat3Line,
+  "Mail draft": RiMailLine,
+  "Slack draft": RiSlackLine,
+  "WhatsApp draft": RiWhatsappLine,
+}
+
 const iconOf = (item: InboxItem): RemixiconComponentType =>
   item.kind === "draft"
-    ? kindWord(item) === "Linear comment"
-      ? RiChat3Line
-      : RiSlackLine
+    ? DRAFT_ICONS[draftWord(item.preview)]
     : item.kind === "update"
       ? OUTCOME_ICONS[item.preview.outcome]
       : DECISION_ICONS[item.preview.type]
@@ -425,7 +433,7 @@ function KindBand({
               </span>
             )}
           </time>
-          {unread && !config.hosted ? (
+          {unread ? (
             <Hint content="Mark as read">
               <button
                 type="button"
@@ -906,9 +914,7 @@ function Preview({ item }: { item: Extract<InboxItem, { kind: "decision" }> }) {
             computer&apos;s secret store here when you click Show or Copy. It is kept nowhere else.
           </p>
           <p className="break-words whitespace-pre-wrap">Why: {preview.why}</p>
-          {item.status === "open" && !isArchived(item) && !config.hosted && (
-            <RevealField id={item.id} />
-          )}
+          {item.status === "open" && !isArchived(item) && <RevealField id={item.id} />}
         </>
       )
     case "grant":
@@ -1126,18 +1132,23 @@ function Schedule({
       >
         <DropdownMenuGroup>
           <DropdownMenuLabel>Ask again{zone ? ` (${zone})` : ""}</DropdownMenuLabel>
-          {(zone ? scheduleChoices(new Date(), zone) : []).map((choice) => (
-            <DropdownMenuItem key={choice.label} onClick={() => onSchedule(choice.at)}>
-              {choice.label}
-              <DropdownMenuShortcut>{choice.when}</DropdownMenuShortcut>
-            </DropdownMenuItem>
-          ))}
+          {zone && <LaterTimes onSchedule={onSchedule} zone={zone} />}
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
         <DropdownMenuItem onClick={() => setPicking(true)}>Pick a time…</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   )
+}
+
+// Later's fixed times, a part of its own so they are worked out only while the menu is open.
+function LaterTimes({ onSchedule, zone }: { onSchedule: (at: string) => void; zone: string }) {
+  return scheduleChoices(new Date(), zone).map((choice) => (
+    <DropdownMenuItem key={choice.label} onClick={() => onSchedule(choice.at)}>
+      {choice.label}
+      <DropdownMenuShortcut>{choice.when}</DropdownMenuShortcut>
+    </DropdownMenuItem>
+  ))
 }
 
 // A key on a card as cardKey and reopenKey read it.
@@ -1161,6 +1172,46 @@ const keyOf = (event: KeyboardEvent): CardKey => {
   }
 }
 
+// One write, its pending state on until the reads after it are in, and whether it went through, a refusal shown in its own words; out here, since React Compiler skips a whole component that holds a `finally`.
+export const runWrite = async (
+  write: () => Promise<unknown>,
+  {
+    after,
+    setError,
+    setPending,
+  }: {
+    after: () => Promise<unknown>
+    setError: (words: string | null) => void
+    setPending: (pending: boolean) => void
+  },
+): Promise<boolean> => {
+  setPending(true)
+  setError(null)
+  try {
+    await write()
+    return true
+  } catch (failure) {
+    setError((failure as Error).message)
+    return false
+  } finally {
+    await after()
+    setPending(false)
+  }
+}
+
+// Drops what was typed or picked on each card that can take no more; the list calls it, since a shelf nobody has opened draws no card to do so.
+export const dropKept = (items: readonly InboxItem[]) => {
+  for (const item of items) {
+    if (schedulable(item)) continue
+    const key = cardDraftKey(item.id)
+    if (readDrafts()[key]) saveDraft(key, { attachments: [], text: "" })
+    if (readPicks()[item.id]) savePicks(item.id, EMPTY_PICKS)
+  }
+}
+
+// What a card reads of the dashboard: Playground's live session, whose composer, the page's or the aside's, takes a Reply's hand, the primary dispatcher's name and the two ways to it. The list hands it down, one value while these stay, since the dashboard's own moves at every live update.
+type ToChat = Pick<Outbox, "reply" | "send"> & { chat: string | null; dispatcher: string | null }
+
 // One item as a card: its band, place line and title, then what Approve does or a draft's words, then, once answered or settled, the result on its own line above the footer, wrapping freely, then one footer row with an open card's actions on the left and, on the right, its verbs (verbs()), then Reply. The same card sits on every shelf; one that folds by default (foldsByDefault()) shows its band, place line, title, result line and row of choices until opened.
 export function InboxCard({
   defaultOpen = false,
@@ -1171,6 +1222,7 @@ export function InboxCard({
   onBack,
   paused,
   shelf = "inbox",
+  toChat,
   unfold = false,
   updated,
 }: {
@@ -1182,18 +1234,16 @@ export function InboxCard({
   marked: boolean
   now: number
   // Move back's click, before its answer, so the list shows the card at its top rather than behind the pill
-  onBack?: () => void
+  onBack?: (id: string) => void
   paused: boolean
   shelf?: Shelf
+  toChat: ToChat
   // the card a link, a sidebar row, the Inbox square or the pill asked for, which opens unfolded
   unfold?: boolean
   updated: boolean
 }) {
+  const { chat, dispatcher } = toChat
   const queryClient = useQueryClient()
-  const { allowed, dispatcher, outbox, workers } = useDashboard()
-  // what the card answers: everything on a local stack, and on the hosted build its answer, Later and Done where the relay carries them
-  const writes = useYardWrites()
-  const answers = writes.answers(item)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   // Check it for me sends its note once
@@ -1213,10 +1263,6 @@ export function InboxCard({
   useEffect(() => {
     if (keeps) saveKept(cardKept(draft, posted, restorable))
   }, [draft, keeps, posted, restorable, saveKept])
-  // once it is answered, settled or archived, its kept words go
-  useEffect(() => {
-    if (item.kind === "draft" && !keeps) saveDraft(keptKey, { attachments: [], text: "" })
-  }, [item.kind, keeps, keptKey])
   // the poster's bun run ask edit always replaces the words in place, his own kept to restore (PG-3176)
   const [synced, setSynced] = useState(posted)
   if (posted !== synced) {
@@ -1232,7 +1278,7 @@ export function InboxCard({
   const choices = multi ? null : decisionChoices(item)
   // a multiSelect ask's rows are checkboxes, every one ticked going with its Send (PG-3177)
   const ticking = choices !== null && item.kind === "decision" && multiSelect(item.preview)
-  // the card's answer in progress is kept under its id while it can still take it, and cleared once answered, settled or archived, so it stays in step with a draft card's words
+  // the card's answer in progress is kept under its id while it can still take it, and the list drops it after (dropKept), so it stays in step with a draft card's words
   const keepsAnswer = item.kind === "decision" && schedulable(item)
   // the card's answer in progress comes back after a list refresh or a shelf move remounts it (ask-picks store), as a draft card's words do: its pick(s), the question in sight and the Note, read once under its own id while it still keeps an answer; the pick(s) and step are taken only while the signature still matches, so a stale pick never lands on another option, while the Note stands on its own
   const sig = multi ? picksKey(questions) : choicesKey(choices, ticking)
@@ -1266,10 +1312,7 @@ export function InboxCard({
   }
   const [note, setNote] = useState(restored?.note ?? "")
   useEffect(() => {
-    savePicks(
-      item.id,
-      keepsAnswer ? { comments, note, pick, picks, sig, step, ticks } : EMPTY_PICKS,
-    )
+    if (keepsAnswer) savePicks(item.id, { comments, note, pick, picks, sig, step, ticks })
   }, [comments, item.id, keepsAnswer, note, pick, picks, sig, step, ticks])
   // a secret ask's value, held only until Submit hands it on, then cleared
   const [secret, setSecret] = useState("")
@@ -1282,18 +1325,9 @@ export function InboxCard({
   const [hinted, setHinted] = useState(false)
   const titleId = useId()
   const { isIn, land } = useLanded(item)
-  // every write the card makes goes through here, and a card whose answer the relay does not carry sends nothing; a refusal shows in the Mac's own words
+  // every write the card makes goes through here; a refusal shows in the Mac's own words
   const settle = async (write: () => Promise<unknown>) => {
-    if (!answers) return false
-    setPending(true)
-    setError(null)
-    try {
-      await write()
-      return true
-    } catch (failure) {
-      setError((failure as Error).message)
-      return false
-    } finally {
+    const after = async () => {
       await queryClient.invalidateQueries({ queryKey: INBOX_QUERY_KEY })
       // an own card's Approve writes usage.accounts, so Settings > Accounts reads its switch again
       if (item.kind === "decision" && item.preview.type === "own")
@@ -1304,8 +1338,8 @@ export function InboxCard({
       // a guard card's Approve may turn a job on or off, so Settings > Jobs reads its switches again
       if (item.kind === "decision" && item.preview.type === "guard")
         await queryClient.invalidateQueries({ queryKey: JOBS_QUERY_KEY })
-      setPending(false)
     }
+    return runWrite(write, { after, setError, setPending })
   }
   // a write that moves the card says that it is in while the list does not load: at once when the list had failed already, else once its next read fails
   const send = async (write: () => Promise<unknown>) => {
@@ -1326,7 +1360,7 @@ export function InboxCard({
   const [day, setDay] = useState<Date | undefined>()
   const [time, setTime] = useState(PICKED_TIME)
   const [calendarOpen, setCalendarOpen] = useState(false)
-  const when = pickedAt(day, time, new Date())
+  const when = pickedAt(day, time, new Date(now))
   const onSchedule = (at: string) => void send(() => scheduleItem(item.id, at))
   const closePicking = () => {
     setPicking(false)
@@ -1377,9 +1411,7 @@ export function InboxCard({
   const fresh = item.readAt === null && shelf !== "done" && shelf !== "archived"
   // a pinned card leads its tab (orderInboxItems), its band's pin filled
   const pinned = Boolean(item.pinnedAt)
-  // the hosted build's relay carries no read mark, so a click there leaves it to this Mac
-  const read = () =>
-    unread && !paused && !config.hosted ? void settle(() => markRead([item.id])) : undefined
+  const read = () => (unread && !paused ? void settle(() => markRead([item.id])) : undefined)
   const busy = pending || paused || isIn
   // a row that just moved under him keeps its buttons focusable, dimmed and saying why, so focus stays put and a click meant for another item lands on none
   const hold = paused ? OFF_FOCUSABLE : {}
@@ -1413,14 +1445,12 @@ export function InboxCard({
   // the box is shown and holds words that Enter sends as a reply, so Reply shows the key
   const enterSends = !folded && note.trim() !== ""
   const commentId = useId()
-  // Playground's live session, whose composer, the page's or the aside's, takes a Reply's hand, as the dashboard mounts it
-  const chat = allowed ? dispatcherOf(workers, dispatcher) : null
   // Reply with an empty box hands the card's ref to Playground's composer (a secret ask's, or any while that session is down, opens its own box), and with words opens a folded card to them or sends them alone; either box takes focus in the click's own frame, so a paste sent at once lands there
   const onReply = () => {
     const text = note.trim()
     const route = replyRoute({ chat: chat !== null, folded, secret: keepsReply, text })
     if (route === "composer" && chat) {
-      flushSync(() => outbox.reply(chat.name, item.ref))
+      flushSync(() => toChat.reply(chat, item.ref))
       document.getElementById(COMPOSER_ID)?.focus()
       return
     }
@@ -1436,14 +1466,13 @@ export function InboxCard({
     void send(() => replyItem(item.id, text)).then((sent) => sent && setNote(""))
   }
 
-  const title =
-    unread && !config.hosted ? (
-      <button type="button" className="text-left" onClick={read}>
-        {item.title}
-      </button>
-    ) : (
-      item.title
-    )
+  const title = unread ? (
+    <button type="button" className="text-left" onClick={read}>
+      {item.title}
+    </button>
+  ) : (
+    item.title
+  )
 
   // why Approve is off, while an accept card cannot show its change; an Approve picked before then counts as no pick
   const off = approveOff(changes)
@@ -1491,7 +1520,7 @@ export function InboxCard({
       setPick={ticking ? (row) => setTicks((now) => tickRow(choices.rows, now, row)) : setPick}
       ticks={ticking ? ticks : undefined}
     />
-  ) : secretAsk && !config.hosted ? (
+  ) : secretAsk ? (
     // masked, never saved by the browser, and a key here stays in the field; Enter submits; enabled while the card is paused, as the comment box is, so a paste in that second lands
     <Input
       aria-label={`Value for ${secretKey}`}
@@ -1519,33 +1548,27 @@ export function InboxCard({
         {item.preview.thread && (
           <p className="text-muted-foreground text-xs font-medium">Your message</p>
         )}
-        {!answers ? (
-          <p className="whitespace-pre-wrap">{draft}</p>
-        ) : (
-          <>
-            <Textarea
-              aria-label={`Message to ${item.preview.to}`}
-              className={BOX}
-              value={draft}
-              onChange={(event) => setDraft(event.target.value)}
-            />
-            {restorable && (
-              <Hint content="Its poster changed the message: put back the words you typed">
-                <Button
-                  size="xs"
-                  variant="ghost"
-                  className="text-muted-foreground self-start"
-                  onClick={() => {
-                    setDraft(restorable.text)
-                    setRestorable(null)
-                  }}
-                >
-                  <RiArrowGoBackLine data-icon="inline-start" />
-                  Restore my edit
-                </Button>
-              </Hint>
-            )}
-          </>
+        <Textarea
+          aria-label={`Message to ${item.preview.to}`}
+          className={BOX}
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+        />
+        {restorable && (
+          <Hint content="Its poster changed the message: put back the words you typed">
+            <Button
+              size="xs"
+              variant="ghost"
+              className="text-muted-foreground self-start"
+              onClick={() => {
+                setDraft(restorable.text)
+                setRestorable(null)
+              }}
+            >
+              <RiArrowGoBackLine data-icon="inline-start" />
+              Restore my edit
+            </Button>
+          </Hint>
         )}
       </div>
       {item.preview.attachments ? <Attachments items={item.preview.attachments} /> : null}
@@ -1601,7 +1624,7 @@ export function InboxCard({
             {...hold}
             onClick={() => {
               setAsked(true)
-              outbox.send(dispatcher, { attachments: [], text: checkAnswerNote(item) })
+              toChat.send(dispatcher, { attachments: [], text: checkAnswerNote(item) })
             }}
           >
             <RiQuestionLine data-icon="inline-start" />
@@ -1609,8 +1632,7 @@ export function InboxCard({
           </Button>
         </Hint>
       ) : (
-        retryable(item, now) &&
-        !config.hosted && (
+        retryable(item, now) && (
           <Hint content={held}>
             <Button
               size="sm"
@@ -1686,19 +1708,6 @@ export function InboxCard({
           </Button>
         </Hint>
       </>
-    ) : item.kind === "update" && item.preview.approve ? (
-      // a pending Yard post's or invite request's Approve opens its page on Yard in the browser, where the owner is signed in, since a token never approves either
-      <Button
-        size="sm"
-        variant="outline"
-        className={SIDE_TONES.approve}
-        render={<a href={item.preview.approve} target="_blank" rel="noopener noreferrer" />}
-        nativeButton={false}
-        onClick={read}
-      >
-        <RiExternalLinkLine data-icon="inline-start" />
-        Approve
-      </Button>
     ) : null
 
   // one icon button per verb, named in its label and saying on hover what it does
@@ -1734,9 +1743,7 @@ export function InboxCard({
           setPicking={setPicking}
         />
       )}
-      {/* the relay carries no Plan, so the hosted build offers neither it nor Planned's Move back */}
       {buttons.includes("plan") &&
-        !config.hosted &&
         verb(
           "Plan",
           "onto the Planned shelf, held for a later start; its poster is told nothing, and it waits as before",
@@ -1751,7 +1758,6 @@ export function InboxCard({
           () => void onAnswer("archive"),
         )}
       {buttons.includes("moveBack") &&
-        !(config.hosted && shelf === "planned") &&
         verb(
           "Move back",
           shelf !== "planned" && plannedFlag(item)
@@ -1759,7 +1765,7 @@ export function InboxCard({
             : "back to your list, to answer it again",
           <RiInboxUnarchiveLine />,
           () => {
-            onBack?.()
+            onBack?.(item.id)
             void (shelf === "planned"
               ? send(() => planItem(item.id, false))
               : onAnswer("unarchive"))
@@ -1774,46 +1780,38 @@ export function InboxCard({
           <RiCloseLine />,
           () => void onAnswer("dismiss"),
         )}
-      {/* a Reply is a write the relay does not carry, so the hosted build's comment rides the answer alone */}
-      {!config.hosted && (
-        <Hint
-          content={
-            held ??
-            (secretAsk || !chat
-              ? "Reply: your comment alone, to its poster"
-              : "Reply: your comment alone, to its poster, or with the box empty, in your chat")
-          }
+      <Hint
+        content={
+          held ??
+          (secretAsk || !chat
+            ? "Reply: your comment alone, to its poster"
+            : "Reply: your comment alone, to its poster, or with the box empty, in your chat")
+        }
+      >
+        <Button
+          size={enterSends ? "sm" : "icon-sm"}
+          variant="outline"
+          aria-label={`Reply to ${itemTag(item)}`}
+          aria-keyshortcuts={enterSends ? "Enter" : undefined}
+          className={cn("shrink-0", enterSends && "pr-1.5")}
+          disabled={busy}
+          {...hold}
+          onClick={onReply}
         >
-          <Button
-            size={enterSends ? "sm" : "icon-sm"}
-            variant="outline"
-            aria-label={`Reply to ${itemTag(item)}`}
-            aria-keyshortcuts={enterSends ? "Enter" : undefined}
-            className={cn("shrink-0", enterSends && "pr-1.5")}
-            disabled={busy}
-            {...hold}
-            onClick={onReply}
-          >
-            <RiReplyLine />
-            {/* shadcn's Kbd in a Button: while the box holds words Enter sends, it shows the key */}
-            {enterSends && (
-              <>
-                Reply
-                <Kbd>Enter</Kbd>
-              </>
-            )}
-          </Button>
-        </Hint>
-      )}
+          <RiReplyLine />
+          {/* shadcn's Kbd in a Button: while the box holds words Enter sends, it shows the key */}
+          {enterSends && (
+            <>
+              Reply
+              <Kbd>Enter</Kbd>
+            </>
+          )}
+        </Button>
+      </Hint>
     </div>
   )
 
-  // a card whose answer the relay does not carry holds no buttons: a paired hosted page says to answer it on the Mac, and one with no key leaves it to the Inbox's one read-only line
-  const footer = !answers ? (
-    writes.send ? (
-      <CardFooter className="text-muted-foreground text-xs">{ON_THE_MAC_LINE}</CardFooter>
-    ) : null
-  ) : (
+  const footer = (
     <CardFooter className="flex-wrap gap-2">
       {footerInForm ? (
         // shadcn's questionnaire actions in a row that wraps on a narrow card: a multi-question ask's Previous first on every question (off on the first), then Next, which the primitive shows on all but the last question, and Send, which it shows on the last alone, so the two share the second place (PG-3178); Previous and Next step with or without a pick, and a multi-question ask's Send stays on (PG-3333), every other Send off until an option is picked, saying why on hover and focus; then the card's own buttons
@@ -1894,7 +1892,7 @@ export function InboxCard({
               <Calendar
                 mode="single"
                 selected={day}
-                disabled={{ before: new Date() }}
+                disabled={{ before: new Date(now) }}
                 onSelect={(picked) => {
                   setDay(picked)
                   setCalendarOpen(false)
@@ -1940,42 +1938,41 @@ export function InboxCard({
     </CardFooter>
   )
 
-  // the card's last block before its buttons: his comment, the note with whatever he answers, or alone through Reply, which stays on the Mac, so the hosted build draws it only where it rides an answer; shared by the single-question item and the multi-question steps
-  const noteContent =
-    !folded && answers && (noted || !config.hosted) ? (
-      // the same gap-2 above it as between the choices
-      <CardContent className="mt-[calc(--spacing(2)-var(--card-spacing))]">
-        {/* a box turned disabled drops focus to the page, so words dictated or typed as a card above leaves land nowhere: it stays enabled while the card is paused and turns read-only while its answer is on its way */}
-        <NoteBox
-          id={commentId}
-          placeholder={
-            keepsReply && !config.hosted
-              ? "Type a note to Playground, then press Reply"
-              : noted
-                ? "Add an optional comment"
-                : "Add a comment"
-          }
-          readOnly={pending}
-          value={note}
-          onChange={(event) => {
-            setNote(event.target.value)
-            if (event.target.value.trim() !== "") setHinted(false)
-          }}
-          // Enter sends the words as Reply does, on every card that draws Reply
-          onKeyDown={(event) => {
-            const action = noteKey(keyOf(event), { replies: !config.hosted, text: note })
-            if (action === null) return
-            event.preventDefault()
-            if (action === "send" && !busy) onReply()
-          }}
-        />
-        {hinted && (
-          <p className="text-muted-foreground mt-2 text-xs">
-            Type your note in the box above, then press Reply. The token goes in its own field
-          </p>
-        )}
-      </CardContent>
-    ) : null
+  // the card's last block before its buttons: his comment, the note with whatever he answers, or alone through Reply; shared by the single-question item and the multi-question steps
+  const noteContent = !folded ? (
+    // the same gap-2 above it as between the choices
+    <CardContent className="mt-[calc(--spacing(2)-var(--card-spacing))]">
+      {/* a box turned disabled drops focus to the page, so words dictated or typed as a card above leaves land nowhere: it stays enabled while the card is paused and turns read-only while its answer is on its way */}
+      <NoteBox
+        id={commentId}
+        placeholder={
+          keepsReply
+            ? "Type a note to Playground, then press Reply"
+            : noted
+              ? "Add an optional comment"
+              : "Add a comment"
+        }
+        readOnly={pending}
+        value={note}
+        onChange={(event) => {
+          setNote(event.target.value)
+          if (event.target.value.trim() !== "") setHinted(false)
+        }}
+        // Enter sends the words as Reply does, on every card that draws Reply
+        onKeyDown={(event) => {
+          const action = noteKey(keyOf(event), note)
+          if (action === null) return
+          event.preventDefault()
+          if (action === "send" && !busy) onReply()
+        }}
+      />
+      {hinted && (
+        <p className="text-muted-foreground mt-2 text-xs">
+          Type your note in the box above, then press Reply. The token goes in its own field
+        </p>
+      )}
+    </CardContent>
+  ) : null
 
   return (
     <Card
@@ -2022,58 +2019,53 @@ export function InboxCard({
         chevron={<Reopen open={open} setOpen={setToggled} />}
         focusHeld={focusHeld}
         handle={
-          // the hosted build's relay carries no move, so its cards keep their places
-          config.hosted || !answers ? null : (
-            <Hint content={held ?? "Move: drag it, or press Space, then the arrows, then Space"}>
-              <button
-                ref={setActivatorNodeRef}
-                type="button"
-                aria-label={`Move ${itemTag(item)}`}
-                className={cn(BAND_BUTTON, "cursor-grab touch-none aria-disabled:opacity-50")}
-                disabled={pending}
-                {...attributes}
-                {...listeners}
-                // a card that just moved keeps its handle focusable, so a keyboard move keeps its place
-                aria-disabled={paused || undefined}
-              >
-                <RiDraggable className="size-3.5" aria-hidden />
-              </button>
-            </Hint>
-          )
+          <Hint content={held ?? "Move: drag it, or press Space, then the arrows, then Space"}>
+            <button
+              ref={setActivatorNodeRef}
+              type="button"
+              aria-label={`Move ${itemTag(item)}`}
+              className={cn(BAND_BUTTON, "cursor-grab touch-none aria-disabled:opacity-50")}
+              disabled={pending}
+              {...attributes}
+              {...listeners}
+              // a card that just moved keeps its handle focusable, so a keyboard move keeps its place
+              aria-disabled={paused || undefined}
+            >
+              <RiDraggable className="size-3.5" aria-hidden />
+            </button>
+          </Hint>
         }
         item={item}
         now={now}
         onRead={() => read()}
         onToggle={() => setToggled(!open)}
-        // one toggle beside the handle, filled while pinned; the relay carries no pin, so the hosted build's card leaves it to this Mac
+        // one toggle beside the handle, filled while pinned
         pin={
-          config.hosted ? null : (
-            <Hint
-              content={
-                held ??
-                (pinned
-                  ? "Unpin: it moves below the pinned cards, above any you placed in your own order"
-                  : "Pin: it stays at the top of this tab, the newest pin first")
-              }
+          <Hint
+            content={
+              held ??
+              (pinned
+                ? "Unpin: it moves below the pinned cards, above any you placed in your own order"
+                : "Pin: it stays at the top of this tab, the newest pin first")
+            }
+          >
+            <button
+              type="button"
+              aria-label={`${pinned ? "Unpin" : "Pin"} ${itemTag(item)}`}
+              className={cn(BAND_BUTTON, "aria-disabled:opacity-50")}
+              // stays enabled while the write runs, so a keypress keeps the focus on this pin
+              aria-disabled={busy || undefined}
+              onClick={() => {
+                if (!busy) void settle(() => pinItem(item.id, !pinned))
+              }}
             >
-              <button
-                type="button"
-                aria-label={`${pinned ? "Unpin" : "Pin"} ${itemTag(item)}`}
-                className={cn(BAND_BUTTON, "aria-disabled:opacity-50")}
-                // stays enabled while the write runs, so a keypress keeps the focus on this pin
-                aria-disabled={busy || undefined}
-                onClick={() => {
-                  if (!busy) void settle(() => pinItem(item.id, !pinned))
-                }}
-              >
-                {pinned ? (
-                  <RiPushpinFill className="size-3.5" aria-hidden />
-                ) : (
-                  <RiPushpinLine className="size-3.5" aria-hidden />
-                )}
-              </button>
-            </Hint>
-          )
+              {pinned ? (
+                <RiPushpinFill className="size-3.5" aria-hidden />
+              ) : (
+                <RiPushpinLine className="size-3.5" aria-hidden />
+              )}
+            </button>
+          </Hint>
         }
         fresh={fresh}
         replying={marked}
@@ -2603,6 +2595,9 @@ function SortableCards({ children, rows }: { children: ReactNode; rows: InboxIte
   const queryClient = useQueryClient()
   // one id a list, so its screen-reader words keep their ids from the server's render to the page's
   const id = useId()
+  // one list while the ids stay, since each card reads it and a new one draws them all again
+  const key = rows.map((item) => item.id).join(" ")
+  const ids = useMemo(() => key.split(" "), [key])
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
     useSensor(KeyboardSensor, {
@@ -2641,7 +2636,7 @@ function SortableCards({ children, rows }: { children: ReactNode; rows: InboxIte
           .finally(() => void queryClient.invalidateQueries({ queryKey: INBOX_QUERY_KEY }))
       }}
     >
-      <SortableContext items={rows.map((item) => item.id)} strategy={verticalListSortingStrategy}>
+      <SortableContext items={ids} strategy={verticalListSortingStrategy}>
         {children}
       </SortableContext>
     </DndContext>
@@ -2662,13 +2657,25 @@ function InboxLoading() {
   )
 }
 
+// A card as the shelves draw it: an update that hands it the same values does not draw it again.
+const ListCard = memo(InboxCard)
+
+// The tabs shown so far: a shelf draws its cards once its tab first opens, and keeps them from then on.
+export function useOpened(tab: Tab): readonly Tab[] {
+  const [opened, setOpened] = useState<readonly Tab[]>([tab])
+  if (!opened.includes(tab)) setOpened([...opened, tab])
+  return opened
+}
+
 // Playground's Inbox: tabs for the list, In progress and Planned, and More for Later, Archive, Done and Preview; the list's cards keep their places while he looks, what arrived since waiting behind a pill until he takes it.
 export function Inbox({ viewing }: { viewing: boolean }) {
-  const { allowed } = useDashboard()
+  const { allowed, dispatcher, outbox, workers } = useDashboard()
+  const { reply: replyTo, send } = outbox
+  const chat = allowed ? (dispatcherOf(workers, dispatcher)?.name ?? null) : null
+  const toChat: ToChat = { chat, dispatcher, reply: replyTo, send }
   const { data, error } = useInbox(allowed)
   const queryClient = useQueryClient()
   const now = useNow()
-  const writes = useYardWrites()
   const [bulkPending, setBulkPending] = useState(false)
   const [bulkError, setBulkError] = useState<string | null>(null)
   // the ids in the order he sees them, set on the first read and when he takes what waits behind the pill
@@ -2681,6 +2688,9 @@ export function Inbox({ viewing }: { viewing: boolean }) {
     [...(data?.archived ?? []), ...setAside].sort((a, b) => b.ref - a.ref),
   )
   const snoozed = orderInboxItems(data?.snoozed ?? [])
+  useEffect(() => {
+    if (data) dropKept([...data.items, ...data.archived])
+  }, [data])
   // a card's #iN opens the card it names, wherever that card sits, and names its title on hover; one function per read, so a card's markdown is not parsed again on every render
   const cardOf = useMemo(() => {
     const all = [...(data?.items ?? []), ...(data?.archived ?? []), ...(data?.snoozed ?? [])]
@@ -2715,9 +2725,13 @@ export function Inbox({ viewing }: { viewing: boolean }) {
     setBack(null)
     setOrder([back, ...kept])
   }
-  const paused = useMovedPause(data ? [...rowIds, ...done.map((item) => item.id)].join(" ") : null)
+  // one pause a list, since a card that leaves this one moves no card on Done
+  const pausedRows = useMovedPause(data ? rowIds.join(" ") : null)
+  const pausedDone = useMovedPause(data ? done.map((item) => item.id).join(" ") : null)
+  const paused = new Set([...pausedRows, ...pausedDone])
   const list = useRef<HTMLDivElement>(null)
   const [tab, setTab] = useState<Tab>("inbox")
+  const opened = useOpened(tab)
   // the brand's click opens Preview, whether it came before this mounted or after
   useEffect(() => {
     const open = () => {
@@ -2786,25 +2800,19 @@ export function Inbox({ viewing }: { viewing: boolean }) {
     inbox: shown.length,
     ...Object.fromEntries(shelves.map(([place, shelf]) => [place, shelf.length])),
   }
-  const bulk = async (write: () => Promise<unknown>) => {
-    setBulkPending(true)
-    setBulkError(null)
-    try {
-      await write()
-    } catch (failure) {
-      setBulkError((failure as Error).message)
-    } finally {
-      await queryClient.invalidateQueries({ queryKey: INBOX_QUERY_KEY })
-      setBulkPending(false)
-    }
-  }
+  const bulk = (write: () => Promise<unknown>) =>
+    runWrite(write, {
+      after: () => queryClient.invalidateQueries({ queryKey: INBOX_QUERY_KEY }),
+      setError: setBulkError,
+      setPending: setBulkPending,
+    })
   // the Inbox tab's own clicks: the new pill, then Mark all as read, an icon alone: the card's ✓ while anything is unread, its muted ✓✓ once all is read
   const listActions = (pill || rows.length > 0) && (
     <>
       {pill && (
         <NewPill ref={pillButton} count={pill.count} leaving={pill.leaving} onTake={takeToCard} />
       )}
-      {config.hosted ? null : clearing === 0 ? (
+      {clearing === 0 ? (
         <span className="text-muted-foreground grid size-6 place-items-center">
           <RiCheckDoubleLine className="size-3" aria-label="All read" />
         </span>
@@ -2827,7 +2835,7 @@ export function Inbox({ viewing }: { viewing: boolean }) {
   // Archive's one click dismisses each card in turn, as each card's own Dismiss; Done's marks what settled on its own read, typing nothing into any session
   const shelfActions = (place: Exclude<Shelf, "inbox">, shelf: readonly InboxItem[]) => {
     const { bulk: sweep } = shelfRow(place, [...shelf])
-    if (!sweep || config.hosted) return null
+    if (!sweep) return null
     const label = SHELF_LABELS[place]
     return (
       <ShelfDismiss
@@ -2849,7 +2857,6 @@ export function Inbox({ viewing }: { viewing: boolean }) {
   return (
     <InboxRefsContext value={cardOf}>
       <section aria-label="Inbox" className="@container flex flex-col gap-3">
-        {!writes.send && <ReadOnlyLine />}
         {/* no gap under the tab row, so each panel's pt-8 alone sets where its cards start */}
         <Tabs
           className="gap-0"
@@ -2874,7 +2881,7 @@ export function Inbox({ viewing }: { viewing: boolean }) {
               <LastReadLine className="absolute inset-x-0 top-2 truncate" />
             )}
           </div>
-          {/* every panel stays mounted while another shows, so a card keeps what it holds: a draft typed, a picked option, a half-set Later, a reopened card */}
+          {/* every panel stays mounted while another shows, so a card once drawn keeps what it holds: a draft typed, a picked option, a half-set Later, a reopened card */}
           <TabsContent value="inbox" keepMounted className={SHELF_PANEL}>
             <span className="sr-only">{summary ?? "All caught up"}</span>
             {rows.length === 0 ? (
@@ -2883,13 +2890,14 @@ export function Inbox({ viewing }: { viewing: boolean }) {
               <SortableCards rows={rows}>
                 <div ref={list} role="list" className="flex flex-col gap-6 pt-8 pb-3">
                   {rows.map((item) => (
-                    <InboxCard
+                    <ListCard
                       key={item.id}
                       focusHeld={quiet.has(item.id)}
                       item={item}
                       marked={item.ref === reply?.ref}
                       now={now}
                       paused={paused.has(item.id)}
+                      toChat={toChat}
                       unfold={unfolded === needsYouAnchor(item.id)}
                       updated={updated(item)}
                     />
@@ -2902,18 +2910,19 @@ export function Inbox({ viewing }: { viewing: boolean }) {
             <TabsContent key={place} value={place} keepMounted className={SHELF_PANEL}>
               {shelf.length === 0 ? (
                 <ShelfEmpty place={place} />
-              ) : (
+              ) : !opened.includes(place) ? null : (
                 <SortableCards rows={shelf}>
                   <div role="list" className="flex flex-col gap-3 pt-8 pb-3">
                     {shelf.map((item) => (
-                      <InboxCard
+                      <ListCard
                         key={item.id}
                         item={item}
                         marked={item.ref === reply?.ref}
                         now={now}
                         paused={paused.has(item.id)}
-                        onBack={() => setBack(item.id)}
+                        onBack={setBack}
                         shelf={place}
+                        toChat={toChat}
                         unfold={unfolded === needsYouAnchor(item.id)}
                         updated={updated(item)}
                       />

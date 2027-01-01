@@ -1,4 +1,4 @@
-// Notification, PermissionDenied, PermissionRequest, PostToolUse, PostToolUseFailure, SessionEnd, Stop, StopFailure and UserPromptSubmit hook: writes the session's state to the file ops-session-resume reads and the Dashboard is to read, the data folder's session-state/<session id>.json, in the shape packages/config/src/session-state.ts checks, and inside herdr reports it as herdr's own state, handing the pane back when the session ends. A stuck or failed record also queues one alert to the session's manager (packages/scripts/src/stuck-alert.ts). Every session writes it, the owner's own included, since the Dashboard is to show them all. It never blocks: whatever fails, the hook exits 0. The file also holds the caller check the shell-pane launcher runs (sessionAbove, callerRefusal).
+// Notification, PermissionDenied, PermissionRequest, PostToolUse, PostToolUseFailure, SessionEnd, Stop, StopFailure and UserPromptSubmit hook: writes the session's state to the file ops-session-resume reads and the Dashboard is to read, the data folder's session-state/<session id>.json, in the shape packages/config/src/session-state.ts checks, and inside herdr reports it as herdr's own state, handing the pane back when the session ends. A stuck or failed record also queues one alert to the session's manager (packages/scripts/src/stuck-alert.ts). Every session writes it, the owner's own included, since the Dashboard is to show them all. A permission prompt in a session that must stay free for the owner is denied the moment it opens (promptRefusal). Whatever fails, the hook exits 0 and the prompt waits as before. The file also holds the caller check the shell-pane launcher runs (sessionAbove, callerRefusal).
 import { readFileSync } from "node:fs"
 import { open } from "node:fs/promises"
 import { basename, join } from "node:path"
@@ -8,7 +8,7 @@ import { dataDir } from "../../packages/env/src/data-dir"
 import { alertFor } from "../../packages/scripts/src/stuck-alert"
 import { writeAtomic } from "../../packages/scripts/src/write-atomic"
 import { input } from "./input"
-import { loadNames } from "./role"
+import { loadNames, sessionRole } from "./role"
 
 type Environment = Record<string, string | undefined>
 type Input = Record<string, unknown>
@@ -220,6 +220,40 @@ export async function run(
   } catch {}
 }
 
+// The roles whose session must stay free for the owner, so no permission prompt waits there: playground picker presses no key in a dispatcher's pane. promptRefusal sends each role here to the owner.
+const UNANSWERED = new Set(["dispatcher"])
+
+// Why a permission prompt is denied, or undefined when it waits for its answer: a picker and a plan are the owner's to answer. The input names no reason for the prompt, so only a command that holds a form measured to stop Claude Code's reader is said to be unread.
+export async function promptRefusal(
+  raw: string,
+  environment: Environment = process.env,
+): Promise<string | undefined> {
+  try {
+    const input = JSON.parse(raw) as Input
+    if (input.hook_event_name !== "PermissionRequest" || PROMPTS[text(input.tool_name)]) return
+    if (!UNANSWERED.has(await sessionRole(environment, input.session_id))) return
+    const { removalAsk, unreadReason, zshForm } = await import("./no-prompt-stop")
+    const bash = input.tool_name === "Bash"
+    let unread = false
+    try {
+      unread = bash && Boolean(zshForm(text((input.tool_input as Input | null)?.command)))
+    } catch {}
+    if (unread) return unreadReason("the owner")
+    const simpler = bash
+      ? "If it deletes nothing, send it in a simpler shape: one step a call, a file through the Write tool. "
+      : ""
+    return `This call would have waited for an answer, which nobody can give in this session. ${simpler}${removalAsk("the owner")}`
+  } catch {}
+}
+
+// The one answer the hook gives a prompt, which it never allows.
+const denial = (message: string) => ({
+  hookSpecificOutput: {
+    decision: { behavior: "deny", message },
+    hookEventName: "PermissionRequest",
+  },
+})
+
 // How many parent processes the launcher climbs looking for its claude process: a Bash call's shell sits one or two below it.
 const HOPS = 32
 
@@ -345,5 +379,10 @@ if (import.meta.main) {
     const [bin = "", ...rest] = process.argv.slice(3)
     const child = Bun.spawn([bin, ...rest], { stderr: "ignore", stdout: "ignore", timeout: 2000 })
     await child.exited
-  } else await run(await input("session-state", "recorder"))
+  } else {
+    const raw = await input("session-state", "recorder")
+    const reason = await promptRefusal(raw)
+    if (reason) console.log(JSON.stringify(denial(reason)))
+    await run(raw)
+  }
 }

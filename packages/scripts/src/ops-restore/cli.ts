@@ -1,8 +1,8 @@
-import { existsSync } from "node:fs"
-import { appendFile, cp, mkdir } from "node:fs/promises"
+import { constants, existsSync, lstatSync } from "node:fs"
+import { access, appendFile, cp, mkdir } from "node:fs/promises"
 import { dirname, join } from "node:path"
 
-import { dataOf, quarantine, type Roots } from "@packages/safe-delete"
+import { dataOf, makeScratch, quarantine, removeScratch, type Roots } from "@packages/safe-delete"
 
 import { opsDir, REPO, run, scheduled, sendAs } from "../ops-job/job"
 import { preToolUseGuards } from "../ops-tick/guard-probe"
@@ -10,7 +10,7 @@ import type { Beat, Context } from "../ops-tick/tick"
 import { machineRoots } from "../trash"
 import { writeAtomic } from "../write-atomic"
 
-// ops-restore: puts a lost main checkout back by the playbook's restore steps (LIFECYCLE.md, Restoring the main checkout), from the Dashboard's checkout, which a loss of the main checkout's tracked files leaves standing, and with no hook, since every guard runs from the main checkout and fails closed once it is gone; with every guard there, it puts back a tracked file modified in place, which no session may restore.
+// ops-restore: puts a lost main checkout back by the playbook's restore steps (LIFECYCLE.md, Restoring the main checkout), from the Dashboard's checkout, which a loss of the main checkout's tracked files leaves standing, and with no hook, since every guard runs from the main checkout and fails closed once it is gone; with every guard there, it puts back a tracked file modified in place or turned into a link, which no session may restore, and logs any other changed one.
 
 // Two looks this far apart, each finding a guard gone, before it acts: a pull or an install can leave a bundle missing for a moment.
 export const SECOND_LOOK_MS = 290_000
@@ -23,8 +23,16 @@ const UPKEEP = /playground update|playground\/update\.ts|link-skills\.sh|bun ins
 
 type State = { failed?: string; last: string; since: string }
 
-// Each modified file's first look in the current run of looks in a row.
-type Modified = { last: string; since: Record<string, string> }
+// Each changed file's first look in the current run of looks in a row, the files that look left as they are, and those the log has named.
+type Modified = {
+  last: string
+  left?: string[]
+  named?: string[]
+  since: Record<string, string>
+}
+
+// How many of the files a look leaves as they are its log line names; it counts the rest.
+const NAMED = 20
 
 // The file a healthy look keeps origin's URL in, since a lost .git takes the URL with it, and the Dashboard's checkout, a worktree of the main checkout, reads its git through that .git too.
 export const originPath = (ops: string): string => join(ops, "restore", "origin.txt")
@@ -70,24 +78,48 @@ const gitIn = (main: string, ...args: string[]) => [
   ...args,
 ]
 
-// The tracked files git status reads as modified in the work tree, the index or both; an untracked file, an add, a delete and a rename stay as they are. Read outside ctx.run, as missingGuards reads the disk, since every healthy look reads it, and with no optional lock, so the read never holds index.lock against an upkeep's git.
-const modifiedFiles = async (main: string): Promise<string[]> => {
+// The changed files of HEAD with their codes, by git status, or null when it fails: back, those modified or of another type (a file turned into a link, or a link into a file) in the work tree, the index or both; and left, each other one (a delete, a rename's old name, a conflict, or a file the job cannot copy, such as one that became a folder). An untracked file and an add are in neither. Read outside ctx.run, as missingGuards reads the disk, since every healthy look reads it, and with no optional lock, so the read never holds index.lock against an upkeep's git.
+const changedFiles = async (
+  main: string,
+): Promise<{ back: Map<string, string>; left: Map<string, string> } | null> => {
+  const back = new Map<string, string>()
+  const left = new Map<string, string>()
   const status = await run(
-    gitIn(main, "--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=no"),
+    gitIn(
+      main,
+      "--no-optional-locks",
+      "status",
+      "--porcelain",
+      "-z",
+      "--no-renames",
+      "--untracked-files=no",
+    ),
     30_000,
   )
-  if (status.code !== 0) return []
-  const entries = status.out.split("\0")
-  const files: string[] = []
-  for (let i = 0; i < entries.length; i++) {
-    // a rename or a copy names its source in the entry after it
-    if (/^[RC]/.test(entries[i]!)) i++
-    else if (/^(M[ M]| M) /.test(entries[i]!)) files.push(entries[i]!.slice(3))
+  if (status.code !== 0) return null
+  for (const entry of status.out.split("\0").filter(Boolean)) {
+    const [code, file] = [entry.slice(0, 2), entry.slice(3)]
+    if (/^A[ MTD]$|^ A$/.test(code)) continue
+    if (/^[MT][ MT]$|^ [MT]$/.test(code)) {
+      const found = lstatSync(join(main, file), { throwIfNoEntry: false })
+      // gone since git read it, so it waits for the next look
+      if (!found) continue
+      const readable = () =>
+        access(join(main, file), constants.R_OK).then(
+          () => true,
+          () => false,
+        )
+      if (found.isSymbolicLink() || (found.isFile() && (await readable()))) {
+        back.set(file, code)
+        continue
+      }
+    }
+    left.set(file, code.trim())
   }
-  return files
+  return { back, left }
 }
 
-// A tracked file modified on two looks in a row, with no upkeep holding the main checkout, goes back to HEAD's copy: the stray copies are copied into ops-restore's own scratch folder, which safe-delete moves to the trash in one move, the undo, and one line to the ops log names each file and its copy's trash path.
+// A tracked file modified, or of another type, on two looks in a row, with no upkeep holding the main checkout, goes back to HEAD's copy: the stray copies, a staged one under .staged, are copied into ops-restore's own scratch folder, which safe-delete moves to the trash in one move, the undo, and one line to the ops log names each file and its copy's trash path. After the same two looks, one line names the changed files it leaves as they are, each file once.
 const putBack = async (
   ctx: Context,
   main: string,
@@ -96,7 +128,10 @@ const putBack = async (
 ) => {
   const dir = join(ctx.ops, "restore")
   const path = join(dir, "modified.json")
-  const files = await modifiedFiles(main)
+  const changed = await changedFiles(main)
+  if (!changed) return
+  const { back, left } = changed
+  const files = [...back.keys(), ...left.keys()]
   const prior = (await Bun.file(path)
     .json()
     .catch(() => null)) as Modified | null
@@ -106,25 +141,65 @@ const putBack = async (
   }
   const now = ctx.now.toISOString()
   const fresh = !prior || ctx.now.getTime() - Date.parse(prior.last) > IN_A_ROW_MS
+  // a file that moved between back and left starts its two looks again
+  const stayed = (file: string) => !fresh && !!prior.left?.includes(file) === left.has(file)
   const since = Object.fromEntries(
-    files.map((file) => [file, (!fresh && prior.since[file]) || now]),
+    files.map((file) => [file, (stayed(file) && prior?.since[file]) || now]),
   )
   await mkdir(dir, { recursive: true })
-  await writeAtomic(path, JSON.stringify({ last: now, since } satisfies Modified))
-  const due = files.filter((file) => ctx.now.getTime() - Date.parse(since[file]!) >= SECOND_LOOK_MS)
-  if (!due.length || (await upkeep(ctx))) return
+  const named = (prior?.named ?? []).filter((file) => left.has(file))
+  const save = (all: string[]) =>
+    writeAtomic(
+      path,
+      JSON.stringify({ last: now, left: [...left.keys()], named: all, since } satisfies Modified),
+    )
+  await save(named)
+  const twice = (file: string) => ctx.now.getTime() - Date.parse(since[file]!) >= SECOND_LOOK_MS
+  const due = [...back.keys()].filter(twice)
+  const others = [...left.keys()].filter((file) => twice(file) && !named.includes(file))
+  if (!(due.length || others.length) || (await upkeep(ctx))) return
+  const log = async (lines: string[]) => {
+    await mkdir(join(ctx.ops, "log"), { recursive: true })
+    await appendFile(join(ctx.ops, "log", "ops-restore.log"), `${lines.join("\n")}\n`)
+  }
+  if (others.length) {
+    const names = others.slice(0, NAMED).map((file) => `${file} (${left.get(file)})`)
+    const more = others.length > NAMED ? ` and ${others.length - NAMED} more` : ""
+    await log([
+      `${now} left ${names.join(", ")}${more} as ${others.length > 1 ? "they are" : "it is"}`,
+    ])
+    await save([...named, ...others])
+  }
+  if (!due.length) return
   const at = roots()
-  const copies = join(dataOf(at), "scratch", "ops-restore", now.replace(/[-:]|\.\d{3}/g, ""))
-  for (const file of due) await cp(join(main, file), join(copies, file), { verbatimSymlinks: true })
-  const moved = quarantine(
-    copies,
-    {
-      reason: `ops-restore: the stray copies of tracked files modified in ${main}, each put back from HEAD`,
-      session: "ops-restore",
-    },
-    at,
-    { now: ctx.now },
-  )
+  const looks = join(dataOf(at), "scratch", "ops-restore")
+  await mkdir(looks, { recursive: true })
+  const copies = makeScratch(`${now.replace(/[-:]|\.\d{3}/g, "")}.`, looks)
+  // the index holds a version of its own of a file changed again after it was staged
+  const staged = due.filter((file) => /^[MT]{2}$/.test(back.get(file)!))
+  let moved: ReturnType<typeof quarantine>
+  try {
+    for (const file of due)
+      await cp(join(main, file), join(copies, file), { verbatimSymlinks: true })
+    if (staged.length) {
+      const to = `--prefix=${join(copies, ".staged")}/`
+      const kept = await ctx.run(gitIn(main, "checkout-index", to, "--", ...staged), 30_000)
+      if (kept.code !== 0)
+        throw new Error(`ops-restore: git could not copy the staged versions: ${kept.out.trim()}`)
+    }
+    moved = quarantine(
+      copies,
+      {
+        reason: `ops-restore: the stray copies of tracked files modified in ${main}, each put back from HEAD`,
+        session: "ops-restore",
+      },
+      at,
+      { now: ctx.now },
+    )
+  } finally {
+    // copies the trash did not take go, since each file is still in its place
+    removeScratch(copies, looks)
+  }
   const lines: string[] = []
   if ("refused" in moved)
     lines.push(
@@ -133,7 +208,10 @@ const putBack = async (
   else
     for (const file of due) {
       const back = await ctx.run(gitIn(main, "checkout", "HEAD", "--", file), 30_000)
-      const copy = `its stray copy is in the trash at ${join(moved.to, file)} (playground rm --restore ${moved.id})`
+      const index = staged.includes(file)
+        ? `, its staged one at ${join(moved.to, ".staged", file)}`
+        : ""
+      const copy = `its stray copy is in the trash at ${join(moved.to, file)}${index} (playground rm --restore ${moved.id})`
       const why = back.out.trim().split("\n").at(-1) ?? ""
       lines.push(
         back.code === 0
@@ -141,8 +219,7 @@ const putBack = async (
           : `${now} could not restore ${file} from HEAD (${why}); ${copy}`,
       )
     }
-  await mkdir(join(ctx.ops, "log"), { recursive: true })
-  await appendFile(join(ctx.ops, "log", "ops-restore.log"), `${lines.join("\n")}\n`)
+  await log(lines)
 }
 
 export type Restore = {

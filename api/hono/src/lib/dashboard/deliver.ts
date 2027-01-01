@@ -13,6 +13,7 @@ import {
 import { and, eq, inArray } from "drizzle-orm"
 import type { ContentfulStatusCode } from "hono/utils/http-status"
 
+import { GLYPHS } from "@/lib/dashboard/activity"
 import {
   ATTACHED_LABEL,
   MAX_ATTACHMENTS,
@@ -32,7 +33,7 @@ import {
 import { QUEUED_HINTS } from "@/lib/dashboard/queue-hints"
 import { settingCommand, settingSummary, type SessionSetting } from "@/lib/dashboard/setting"
 import { readScreen } from "@/lib/dashboard/terminal"
-import { readTail, TEXT_LIMIT, type Entry } from "@/lib/dashboard/transcript"
+import { readQueue, readTail, TEXT_LIMIT, type Entry } from "@/lib/dashboard/transcript"
 import { listLive, type Live, type Worker } from "@/lib/dashboard/workers"
 import type { ErrorCode } from "@/lib/error"
 
@@ -126,12 +127,13 @@ export const FAILURE_STATUS: Record<DeliveryFailure, [ContentfulStatusCode, Erro
 // How long a queued message may be gone from the screen with no transcript line before it reads lost: the longest compaction measured took 411s (3,224 compactions in this machine's transcripts on 3 Nov, p99 199s), so 10 minutes covers it with room.
 export const QUEUED_MS = 10 * 60_000
 
-// `at` is when the delivery finished, its Enter typed and its activity row written (for a retry answered by its row, when that row's transaction began, and `replayed` set); `reason` is a sentence to show as it is. `pasted` marks an INPUT_NOT_EMPTY whose message sits pasted and unsent in the box, which its retry presses Enter on, so a thread it opened is kept for that retry. `behind` marks an INPUT_NOT_EMPTY that only waits for an earlier message from here to show, nothing typed, which a retry under the same id sends once it shows or ages out.
+// `at` is when the delivery finished, its Enter typed and its activity row written (for a retry answered by its row, when that row's transaction began, and `replayed` set); `reason` is a sentence to show as it is. `pasted` marks an INPUT_NOT_EMPTY whose message sits pasted and unsent in the box, which its retry presses Enter on, so a thread it opened is kept for that retry. `behind` marks an INPUT_NOT_EMPTY that only waits for an earlier message from here to show, nothing typed, which a retry under the same id sends once it shows or ages out. `compacting` marks a QUEUED whose session's screen says it compacts.
 export type DeliveryResult =
   | { at: string; ok: true; replayed?: true; sessionId: string }
   | {
       behind?: true
       code: DeliveryFailure
+      compacting?: true
       ok: false
       pasted?: true
       queuedAt?: string
@@ -351,9 +353,11 @@ const firstLine = (text: string): string =>
     .find((line) => line.trim() && !line.startsWith(ATTACHED_LABEL))
     ?.trim() ?? ""
 
-// Whether the spinner above the box says Claude Code compacts.
+const COMPACTING = new RegExp(`^\\s*[${GLYPHS}]\\s+Compacting conversation`, "u")
+
+// Whether the spinner above the box says Claude Code compacts; the same words in a tool's output or a message do not.
 const compacting = (screen: string): boolean =>
-  aboveBox(screen).some((line) => line.includes("Compacting conversation"))
+  aboveBox(screen).some((line) => COMPACTING.test(line))
 
 // Pure: whether Claude Code holds the message to take on its own: in its box while its spinner says it compacts (its "Compacting conversation" status), or drawn in its queue above a box showing a queue hint while it works. Either goes once the session is free, so it reads queued rather than failed.
 export const holdsQueued = (screen: string, text: string): boolean => {
@@ -377,10 +381,11 @@ export const holdsQueued = (screen: string, text: string): boolean => {
   )
 }
 
-// `board` finds the session a name names, from the board the dashboard already streams; `readSession` reads the board again before the session is typed into, and before the Enter. `prompt` sends a herdr session its whole message in one call, and `pressEnter` one Enter when that call's own did not land (herdr.ts); `wait` sleeps between the reads of its box after the send, and `said` reads a session's transcript, its tail as readTail bounds it.
+// `board` finds the session a name names, from the board the dashboard already streams; `readSession` reads the board again before the session is typed into, and before the Enter. `prompt` sends a herdr session its whole message in one call, and `pressEnter` one Enter when that call's own did not land (herdr.ts); `wait` sleeps between the reads of its box after the send, `said` reads a session's transcript, its tail as readTail bounds it, and `enqueued` the messages Claude Code put in its queue there.
 export type DeliverDeps = {
   board: () => Promise<Live>
   delivered: (id: string) => Promise<Date | null>
+  enqueued: (worker: Worker) => Promise<Entry[]>
   now: () => Date
   pressEnter: (surface: string) => Promise<void>
   prompt: (surface: string, text: string) => Promise<void>
@@ -416,11 +421,9 @@ const deliveredAt: DeliverDeps["delivered"] = async (id) => {
 
 export const deliverDeps: DeliverDeps = {
   // The hub's newest board, without waiting on a refresh in flight, or a fresh read when it has none or it was cut short; hub.ts imports this module through sdk.ts, so it is loaded when first needed
-  board: async () => {
-    const shown = (await import("@/lib/dashboard/hub")).dashboardHub.snapshot
-    return shown && !shown.partial ? shown : listLive()
-  },
+  board: async () => (await import("@/lib/dashboard/hub")).dashboardHub.whole ?? listLive(),
   delivered: deliveredAt,
+  enqueued: async (worker) => readQueue((await listLive()).transcripts.get(worker.sessionId) ?? ""),
   now: () => new Date(),
   pressEnter,
   prompt,
@@ -641,6 +644,7 @@ export async function deliver(
           "QUEUED",
           `${worker.name} has the message or takes it once it is free, after a compaction or its turn: it reads Delivered once its transcript shows it.`,
         ),
+        ...(compacting(screen) && { compacting: true as const }),
         pasted: true,
         queuedAt: new Date(at).toISOString(),
       })
@@ -716,29 +720,25 @@ export async function deliver(
         )
       }
       // herdr pastes the message and then presses Enter, and Claude Code can still be taking a pasted image's path in when the Enter comes, so the Enter is lost and the message sits in the box. So the box is read after the send: empty, it went; holding this message, it gets one more Enter and is read again; holding it still, or holding text that does not start as it does, it is typed but not submitted, and no client retries it unseen, but for a message with an id still holding it, which waits as INPUT_NOT_EMPTY for its retry's Enter. The box read empty just before the send, so what it holds then is this message unless someone typed into it meanwhile. After a prompt that failed as typed (`lost`), an empty box cannot tell a message that went from one never pasted, so it stays interrupted, and the outbox reads it delivered once the transcript holds it.
-      // Whether the transcript already holds the paste, read once its box reads empty: a session that took it at once, before any read saw it, writes its line.
-      const tookIt = async (sent: string): Promise<boolean> => {
+      // Whether the transcript shows a paste whose box reads empty: true by the line the session writes when it takes it, or "queued" by the one Claude Code writes at once (0.1s, measured) for a message it holds in the middle of a turn, whose own line can come a minute later. Neither gets wentIn's slack, since an earlier message can open on the same words and the paste's time is this process's own, taken before the send.
+      const tookIt = async (paste: Paste): Promise<boolean | "queued"> => {
         try {
-          return (
-            wentIn(await deps.said(worker), {
-              at: pastedAt ?? deps.now().getTime(),
-              images,
-              text: sent,
-            }) === true
-          )
+          const since = ({ at }: Entry) => Date.parse(at) >= paste.at
+          if (wentIn((await deps.said(worker)).filter(since), paste)) return true
+          return wentIn((await deps.enqueued(worker)).filter(since), paste) === true && "queued"
         } catch {
           return false
         }
       }
-      // The box after a send: its first empty read once the message has been seen in the box or the queue, or the transcript holds it, else its last; `seen` says whether it was. An empty read alone proves nothing: Claude Code slow under load had not drawn a paste whose Enter it then lost, so the box read empty, the message read typed, and the next one was pasted after it and went with it as one prompt.
+      // The box after a send: its first empty read once the message has been seen in the box or the queue, or the transcript holds it, else its last; `seen` says whether it was, "queued" when its queue's line said so. An empty read alone proves nothing: Claude Code slow under load had not drawn a paste whose Enter it then lost, so the box read empty, the message read typed, and the next one was pasted after it and went with it as one prompt.
       const settled = async (
         at: string,
         lost: unknown,
         sent: string,
         known: boolean,
-      ): Promise<{ after: string; seen: boolean }> => {
+      ): Promise<{ after: string; seen: boolean | "queued" }> => {
         let after = ""
-        let seen = known
+        let seen: boolean | "queued" = known
         let asked = false
         for (let i = 0; i < SETTLE_READS; i++) {
           await deps.wait(SETTLE_GAP_MS)
@@ -753,10 +753,8 @@ export async function deliver(
           // the transcript is read at the first empty read and the last, not at each
           if (!asked || i === SETTLE_READS - 1) {
             asked = true
-            if (await tookIt(sent)) {
-              seen = true
-              break
-            }
+            seen = await tookIt({ at: pastedAt ?? deps.now().getTime(), images, text: sent })
+            if (seen) break
           }
         }
         return { after, seen }
@@ -794,7 +792,8 @@ export async function deliver(
         known = false,
       ): Promise<void> => {
         const { after: first, seen } = await settled(at, lost, sent, known)
-        if (own && delivery.id && holdsQueued(first, sent)) throw queueIt(true)
+        if (own && delivery.id && (seen === "queued" || holdsQueued(first, sent)))
+          throw queueIt(true)
         if (inputState(first) === "empty") {
           if (lost) throw new TypingFailed(1, true, lost)
           if (!seen && own && delivery.id) throw queueIt(false)
@@ -940,7 +939,10 @@ export async function deliver(
           }
           const earlier = unproven.get(sessionId)
           if (earlier && earlier.id !== delivery.id) {
-            if (deps.now().getTime() - earlier.at < QUEUED_MS) {
+            // its own client may never ask again, having read its line itself, so the transcript is read for it here
+            const paste = (pastes.get(sessionId) ?? []).find(({ id }) => id === earlier.id)
+            const took = paste && (await tookIt(paste))
+            if (!took && deps.now().getTime() - earlier.at < QUEUED_MS) {
               throw new TypingStopped(
                 {
                   ...refused(

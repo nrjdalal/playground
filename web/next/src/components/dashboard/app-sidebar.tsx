@@ -112,7 +112,6 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar"
 import { toast } from "@/components/ui/toast"
-import { YardGroup } from "@/components/yard/yard-groups"
 import { agentLabel, kindWord, labelOf } from "@/lib/agent-label"
 import {
   checksOpen,
@@ -126,11 +125,11 @@ import {
   rowLines,
   rowText,
   runnerNote,
+  startKnown,
   statusParts,
   ticketHref,
 } from "@/lib/agents"
 import { apiClient, unwrap } from "@/lib/api/client"
-import { config } from "@/lib/config"
 import {
   checkerOf,
   dispatchersOf,
@@ -195,6 +194,7 @@ import { effortIcon, LOCAL_EFFORT_ICON, PR_TONES, prTone } from "@/lib/status-ic
 import {
   glanceReadings,
   isStale,
+  noFiveHour,
   spokenReadings,
   systemHealth,
   systemReadings,
@@ -220,8 +220,6 @@ import {
   THREADS_QUERY_KEY,
   useThreads,
 } from "@/lib/threads"
-import { yardGroups } from "@/lib/yard"
-import { holdsForYard, useYardChannels, useYardLate } from "@/lib/yard-api"
 
 const HEALTH_LABELS: Record<Health, string> = {
   amber: "Worth a look",
@@ -428,7 +426,7 @@ function UsageBlock({ reading }: { reading: Reading }) {
           </span>
           <span>{row.name}</span>
           <span className="text-right font-mono tabular-nums">
-            {row.none ? "none" : row.used === null ? "-" : `${row.used}%`}
+            {row.used === null ? "-" : `${row.used}%`}
           </span>
           <UsageBar row={row} />
           <span className="font-mono tabular-nums">{row.reset}</span>
@@ -482,7 +480,7 @@ function ReadingItem({ reading }: { reading: Reading }) {
 
 const USAGE_READINGS: readonly ReadingKey[] = ["week", "fiveHour"]
 
-// A provider's usage windows after its dispatcher's title, before its logo: the week, then the 5-hour window, each its icon and number in its level's colour, a stale one gray and dimmed (ReadingItem); their outlines with no numbers before a sample, after a failed read or once sampling has stopped. Their words are each one's tooltip and, once, the screen reader's. GLM's on a row that is not GLM's own lead with Z.ai's mark (logo). Expanded only, as the row's title is.
+// A provider's usage windows after its dispatcher's title, before its logo: the week, then the 5-hour window, each its icon and number in its level's colour, a stale one gray and dimmed (ReadingItem); their outlines with no numbers before a sample, after a failed read or once sampling has stopped, and no 5-hour one at all when no account has that window (noFiveHour). Their words are each one's tooltip and, once, the screen reader's. GLM's on a row that is not GLM's own lead with Z.ai's mark (logo). Expanded only, as the row's title is.
 export function DispatcherUsage({
   logo = false,
   now,
@@ -499,7 +497,11 @@ export function DispatcherUsage({
   const stale = report ? isStale(report.sampledAt, now) : false
   const readings =
     report && !stale ? (glm ? zaiReadings(report.zai, now) : systemReadings(report, now)) : []
-  const known = USAGE_READINGS.map((key) => readings.find((r) => r.key === key))
+  const keys =
+    report && !stale && !glm && noFiveHour(report)
+      ? USAGE_READINGS.filter((key) => key !== "fiveHour")
+      : USAGE_READINGS
+  const known = keys.map((key) => readings.find((r) => r.key === key))
   const shown = known.filter((r): r is Reading => r !== undefined)
   const words = shown.length
     ? spokenReadings(shown)
@@ -519,10 +521,8 @@ export function DispatcherUsage({
       {logo && ZaiIcon && <ZaiIcon aria-hidden className="text-muted-foreground size-3 shrink-0" />}
       {known.map((reading, i) => {
         if (reading) return <ReadingItem key={reading.key} reading={reading} />
-        const Icon = READING_ICONS[USAGE_READINGS[i]!].line
-        return (
-          <Icon key={USAGE_READINGS[i]} aria-hidden className="text-inactive size-3 shrink-0" />
-        )
+        const Icon = READING_ICONS[keys[i]!].line
+        return <Icon key={keys[i]} aria-hidden className="text-inactive size-3 shrink-0" />
       })}
       <span className="sr-only">
         {glm ? "GLM" : "Claude"} usage: {words}
@@ -591,7 +591,7 @@ export function useDashboardUpdate(): MenuUpdate | null {
   const router = useRouter()
   const close = useCloseSheet()
   const hover = updateHover(data?.update, new Date(now))
-  if (!allowed || !hover || config.hosted) return null
+  if (!allowed || !hover) return null
   const primary = agentLabel(dispatchers?.[0] ?? "dispatcher")
   const to = opsOf(workers) ? "Ops" : `${primary}, since no single Ops session is live`
   return {
@@ -668,7 +668,7 @@ export function DashboardDispatchers({ rows = 1 }: { rows?: number }) {
           ) : undefined
         // Alpha's plus, in its effort's place, starts a session from a template
         const action =
-          i === 0 && !muted && !config.hosted ? (
+          i === 0 && !muted ? (
             <TemplatePicker
               className={cn("right-1.5", PLUS_SHOWN)}
               secondRunning={shown.slots.slice(1).some((slot) => slot.worker)}
@@ -800,7 +800,7 @@ function MemberRow({
   const lines = rowLines(worker, agent, now, false, null, light, undefined, lead)
   const { first, second } = rowText(lines)
   // its name and its lines whole are its tooltip's lines
-  const info = [worker.name, first, second]
+  const info = [worker.name, first, second].filter(Boolean)
   return (
     <SidebarMenuSubItem>
       <SidebarMenuSubButton
@@ -1478,20 +1478,17 @@ function ManagersGroup({
   const moveTo = (from: number, to: number) => managers.move(arrayMove(names, from, to))
   return (
     <SidebarGroup>
-      {/* the managers' order is a write, so the hosted build keeps A to Z with no Reset and no row drag */}
       <MovableGroupLabel
         open={open}
         setOpen={setOpen}
         menu={
-          !config.hosted && (
-            <ContextMenuItem
-              className="text-xs"
-              disabled={managers.order.length === 0}
-              onClick={managers.reset}
-            >
-              Reset order to A to Z
-            </ContextMenuItem>
-          )
+          <ContextMenuItem
+            className="text-xs"
+            disabled={managers.order.length === 0}
+            onClick={managers.reset}
+          >
+            Reset order to A to Z
+          </ContextMenuItem>
         }
       >
         Orchestrators
@@ -1514,7 +1511,7 @@ function ManagersGroup({
               <span>None running</span>
             </SidebarMenuButton>
           </SidebarMenuItem>
-        ) : muted || config.hosted ? (
+        ) : muted ? (
           sessions.map((worker) => row(worker, membersOf(worker)))
         ) : (
           <DndContext
@@ -1891,10 +1888,11 @@ export const holdsOrder = (
 ): boolean => workers === null || ops === undefined || !extrasRead
 
 let storedRead: ShownSidebar | null | undefined
-const readStored = (): ShownSidebar | null => {
+export const readStored = (): ShownSidebar | null => {
   if (storedRead === undefined) {
     try {
       storedRead = parseShown(localStorage.getItem(SHOWN_KEY))
+      startKnown(storedRead?.agents ?? [])
     } catch {
       storedRead = null
     }
@@ -2141,42 +2139,35 @@ export function ThreadsGroup({
                   {countLabel(thread.unread)}
                 </SidebarMenuBadge>
               )}
-              {/* each of its actions is a write, so the hosted build draws no menu */}
-              {!config.hosted && (
-                <DropdownMenu>
-                  <DropdownMenuTrigger
-                    render={
-                      <SidebarMenuAction
-                        showOnHover
-                        aria-label={`More for ${thread.title}`}
-                        className={cn(
-                          "right-1.5",
-                          thread.unread > 0 && "max-md:right-7",
-                          capped && "max-md:right-10",
-                        )}
-                      />
-                    }
-                  >
-                    <RiMoreLine />
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="start" side="right">
-                    {threadActions(thread).map(({ label, patch }) => (
-                      <DropdownMenuItem
-                        key={label}
-                        onClick={() =>
-                          runAction(
-                            thread,
-                            { label, patch },
-                            { patch: onPatch, rename: setRenaming },
-                          )
-                        }
-                      >
-                        {label}
-                      </DropdownMenuItem>
-                    ))}
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              )}
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <SidebarMenuAction
+                      showOnHover
+                      aria-label={`More for ${thread.title}`}
+                      className={cn(
+                        "right-1.5",
+                        thread.unread > 0 && "max-md:right-7",
+                        capped && "max-md:right-10",
+                      )}
+                    />
+                  }
+                >
+                  <RiMoreLine />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" side="right">
+                  {threadActions(thread).map(({ label, patch }) => (
+                    <DropdownMenuItem
+                      key={label}
+                      onClick={() =>
+                        runAction(thread, { label, patch }, { patch: onPatch, rename: setRenaming })
+                      }
+                    >
+                      {label}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
             </SidebarMenuItem>
           )
         })}
@@ -2297,14 +2288,13 @@ export function PendingRow({ rows = 1 }: { rows?: number }) {
   ))
 }
 
-// Pure: the nav's groups in order, Threads first once the threads are read, then every other group showing in the order you left them (groupOrder): Yard's Channels and Direct messages while each has rows (yard), and the session groups but Dispatchers, whose rows sit in the header (DashboardDispatchers).
+// Pure: the nav's groups in order, Threads first once the threads are read, then every other group showing in the order you left them (groupOrder): the session groups but Dispatchers, whose rows sit in the header (DashboardDispatchers).
 export const navGroups = (
   threads: boolean,
   sessions: Worker[],
-  yard: OrderedGroup[] = [],
   order: readonly OrderedGroup[] = ORDERED_GROUPS,
 ): { label: OrderedGroup | "Threads"; sessions: Worker[] }[] => {
-  const shown = new Map<OrderedGroup, Worker[]>(yard.map((label) => [label, []]))
+  const shown = new Map<OrderedGroup, Worker[]>()
   for (const { label, sessions: held } of sessionGroups(sessions))
     if (label !== "Dispatchers") shown.set(label, held)
   return [
@@ -2327,19 +2317,16 @@ const isRosterAgent = (agent: Agent): boolean =>
   agent.role === "worker" &&
   !checkerOf(agent.name, agent.kind)
 
-// Sidebar-nav slot: your threads, then the other groups in the order you left them (MovableGroups, useGroupOrder), at first Yard's Channels and Direct messages (YardGroup, each while it has rows), then every live session but the dispatchers (the header's, DashboardDispatchers), grouped by role into Orchestrators, AI Runners (each with what it last did on a second line, runnerNote), Subagents (each reviewer and tester nested under its worker, a gone worker's under its muted roster row), Scripts (the ops jobs jobs.json does not pause, which have no session, collapsed until opened) and Other (each by status, as orderByStatus sets), each label with how many sessions it holds. Orchestrators, AI Runners, Subagents and Scripts always show, and Other follows while a probe or a session outside the factory's names is live; until the board is read they show the stored sidebar, muted, or nothing yet (useSidebarSource), so the first live frame replaces rows of the same count and order rather than moving any. Every group's label opens and closes it, kept across reloads (useGroupOpen), and a closed group still shows a session waiting on you or open in the view (keepsOther).
+// Sidebar-nav slot: your threads, then the other groups in the order you left them (MovableGroups, useGroupOrder): every live session but the dispatchers (the header's, DashboardDispatchers), grouped by role into Orchestrators, AI Runners (each with what it last did on a second line, runnerNote), Subagents (each reviewer and tester nested under its worker, a gone worker's under its muted roster row), Scripts (the ops jobs jobs.json does not pause, which have no session, collapsed until opened) and Other (each by status, as orderByStatus sets), each label with how many sessions it holds. Orchestrators, AI Runners, Subagents and Scripts always show, and Other follows while a probe or a session outside the factory's names is live; until the board is read they show the stored sidebar, muted, or nothing yet (useSidebarSource), so the first live frame replaces rows of the same count and order rather than moving any. Every group's label opens and closes it, kept across reloads (useGroupOpen), and a closed group still shows a session waiting on you or open in the view (keepsOther).
 export function DashboardNav({ account }: { account: string }) {
   const { allowed, board, selected } = useDashboard()
   const [order, setOrder] = useGroupOrder(account)
   const source = useSidebarSource(allowed)
   const { close, memberOf, now, placed, row, still, waitingOf } = useSessionRows(source)
   const threads = useThreadRows(allowed)
-  const yard = useYardChannels(allowed)
-  const yardLate = useYardLate(allowed)
 
-  // held for the threads' and Yard's first tries too, so neither pushes the rows below it down as it arrives; Yard's only up to YARD_HOLD_MS
-  if (!allowed || source.kind === "pending" || threads.holds || holdsForYard(yard, yardLate))
-    return null
+  // held for the threads' first try too, so it pushes no row below it down as it arrives
+  if (!allowed || source.kind === "pending" || threads.holds) return null
   const workers = "workers" in source ? source.workers : []
   const groupOf = (lead: NestItem): GroupLabel =>
     lead.kind === "roster" ? "Subagents" : GROUP_OF[lead.worker.role]
@@ -2384,18 +2371,11 @@ export function DashboardNav({ account }: { account: string }) {
       ? heldCount(rowsFor(label), (item) => item.kind === "session")
       : sessions.length
 
-  const yardRows = yardGroups(yard.data ?? [])
-  const yardShown: OrderedGroup[] = [
-    ...(yardRows.channels.length > 0 ? (["Channels"] as const) : []),
-    ...(yardRows.dms.length > 0 ? (["Direct messages"] as const) : []),
-  ]
-  const groups = navGroups(threads.data !== undefined, workers, yardShown, order)
+  const groups = navGroups(threads.data !== undefined, workers, order)
   const sessionsOf = new Map(groups.map(({ label, sessions }) => [label, sessions]))
   const shown = groups.flatMap(({ label }) => (label === "Threads" ? [] : [label]))
   const draw = (label: OrderedGroup, sessions: Worker[]) =>
-    label === "Channels" || label === "Direct messages" ? (
-      <YardGroup group={label} shell="dashboard" />
-    ) : label === "Scripts" ? (
+    label === "Scripts" ? (
       <ScriptsGroup muted={source.kind === "stored"} now={now} ops={source.ops} still={still} />
     ) : label === "Orchestrators" && source.kind !== "lost" ? (
       <ManagersGroup

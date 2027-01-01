@@ -1,7 +1,7 @@
-// PreToolUse hook: refuses the Bash shapes Claude Code stops on for permission, so a session gets a reason and carries on rather than waiting on a prompt no one answers. Claude Code stops on an rm or an rmdir whose target has two or more parts that start with an unguarded variable (`rm -rf $S/$m`, `rmdir $O/$s`, `rmdir $HOME/$s`, `rmdir $S/$v.d`), and runs one with a single such part (`rmdir "$O"/d`) or a variable after a name (`rmdir $S/p$v`); measured with headless probes. It also stops on an rm or an rmdir of a name directly in / (`rm -f /scratchpad_*`, `rmdir /x`), and runs one a level deeper (`rm -f /usr/x`) and a redirect into / (`echo x > /x`); measured.
+// PreToolUse hook: refuses the Bash shapes Claude Code stops on for permission, so a session gets a reason and carries on rather than waiting on a prompt no one answers. Claude Code stops on an rm or an rmdir whose target has two or more parts that start with an unguarded variable (`rm -rf $S/$m`, `rmdir $O/$s`, `rmdir $HOME/$s`, `rmdir $S/$v.d`), and runs one with a single such part (`rmdir "$O"/d`) or a variable after a name (`rmdir $S/p$v`); measured with headless probes. It also stops on an rm or an rmdir of a name directly in / (`rm -f /scratchpad_*`, `rmdir /x`), and runs one a level deeper (`rm -f /usr/x`) and a redirect into / (`echo x > /x`); measured. And it stops on a zsh form its reader does not know (ZSH_FORM), whatever the command does.
 
 import { input } from "./input"
-import { fromFactory } from "./role"
+import { fromFactory, sessionOf, sessionRole } from "./role"
 import { type Env, lex, run, UNKNOWN, type Visit } from "./shell"
 
 // A `${VAR:?...}` stops the shell when VAR is empty, so it does not count: it is read as this literal, shown back as ${…:?}.
@@ -36,6 +36,26 @@ const AT_ROOT_FIX: Record<"rm" | "rmdir", string> = {
 const refuseAtRoot = (name: "rm" | "rmdir", path: string) =>
   `no-prompt-stop hook refuses ${name} ${path}: Claude Code stops on a removal of a name directly in / and waits for a person, who is not there. ${AT_ROOT_FIX[name]}`
 
+// The zsh forms Claude Code's reader does not know, so it cannot rule out a removal in a command that holds one the shell expands: a parameter flag (`${(f)F}`), an expansion in an expansion (`${${F}}`, `${#$(ls)}`) and a subscript flag with a word right after it (`${a[(r)x]}`); measured with probes, as `${=${F}}`, `${F:u}`, `$a[(r)x]` and arithmetic (`${a[(i+1)%n]}`), which run, were.
+const ZSH_FORMS = [
+  /^\$\{\(/,
+  /^\$\{[#~]?"?(?:\$[{(]|`)/,
+  /^\$\{[#=~]?\w+(?:\[[^\]]*\])?\[\([^()]*\)[\w$"'[]/,
+]
+
+// The first zsh form in a command that Claude Code cannot read, as typed; the reader lists only what the shell expands, so none in a comment, single quotes or a heredoc with a quoted end word.
+export const zshForm = (command: string): string | undefined =>
+  command.includes("${")
+    ? lex(command).braces?.find((brace) => ZSH_FORMS.some((form) => form.test(brace)))
+    : undefined
+
+// What a session is told of a command Claude Code cannot read: `who` is whom it tells of a removal, since after a refused removal it sends no other form of it.
+export const unreadReason = (who: string): string =>
+  `Claude Code could not read this command, so it cannot rule out a removal. If it deletes nothing, write it again in plain syntax: for each line, \`echo "$F" | while read -r f; do ...; done\`; for another change, a tool such as tr, cut or printenv. ${removalAsk(who)}`
+
+export const removalAsk = (who: string): string =>
+  `If it deletes something, do not send it again in any form: say what you wanted to delete and why, to ${who}.`
+
 const visit: Visit = async (_cmd, { args, name }) => {
   if (name !== "rm" && name !== "rmdir") return
   const operands = args.filter((a) => !a.value.startsWith("-"))
@@ -56,6 +76,11 @@ async function inspect(raw: string) {
     tool_name?: unknown
   }
   if (tool !== "Bash" || typeof toolInput?.command !== "string") return
+  const form = zshForm(toolInput.command)
+  if (form) {
+    const dispatcher = (await sessionRole(process.env, sessionOf(raw))) === "dispatcher"
+    return `no-prompt-stop hook refuses ${form}: ${unreadReason(dispatcher ? "the owner" : "your manager")}`
+  }
   if (!/\brm(?:dir)?\b/.test(toolInput.command)) return
   const command = toolInput.command.replace(GUARDED, GUARD)
   const directory = typeof cwd === "string" ? cwd : undefined

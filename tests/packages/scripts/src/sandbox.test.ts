@@ -20,6 +20,7 @@ import {
   loadScaled,
   rootFiles,
   sandbox,
+  suiteWorkers,
   TEST_DEADLINE_MS,
   wrap,
 } from "../../../../packages/scripts/src/sandbox"
@@ -376,4 +377,9 @@ test("loadScaled keeps the deadline at load5 at or under the cores, and doubles 
   expect(loadScaled(TEST_DEADLINE_MS, 15, 15)).toBe(TEST_DEADLINE_MS)
   expect(loadScaled(TEST_DEADLINE_MS, 30, 15)).toBe(2 * TEST_DEADLINE_MS)
   expect(loadScaled(TEST_DEADLINE_MS, 45, 15)).toBe(3 * TEST_DEADLINE_MS)
+})
+
+test("a CI machine runs a test file on each core, any other leaves one core free, and neither runs over 4", () => {
+  expect([1, 2, 4, 20].map((cores) => suiteWorkers(cores, true))).toEqual([1, 2, 4, 4])
+  expect([1, 2, 4, 20].map((cores) => suiteWorkers(cores, false))).toEqual([1, 1, 3, 4])
 })

@@ -10,10 +10,12 @@ import {
   diskValue,
   glanceReadings,
   isStale,
+  joinedLine,
   levelOf,
   loadLabel,
   memoryLevel,
   nextMonthDay,
+  noFiveHour,
   paceOf,
   READING_LEVELS,
   renewRows,
@@ -416,7 +418,7 @@ describe("diskValue", () => {
 })
 
 // One account's usage file as the API reads it, written `ago` before NOW, so past ten minutes it is stale.
-const accountUsage = (account: string, week: number, fiveHour: number, ago = 5000) => ({
+export const accountUsage = (account: string, week: number, fiveHour: number, ago = 5000) => ({
   account,
   usage: {
     fiveHour: { resetsAt: new Date(NOW + 2 * 3600_000).toISOString(), usedPercent: fiveHour },
@@ -542,43 +544,77 @@ describe("byWeekReset", () => {
   })
 })
 
-// #162: an account with no 5-hour window reads "none", never 0%, stale, or a failed read's outline
+// An account with no 5-hour window at all, as a probe reading with a week and no five_hour is.
+export const weekOnly = (account: string, week: number, ago?: number) => {
+  const a = accountUsage(account, week, 0, ago)
+  return { ...a, usage: { ...a.usage, fiveHour: null, fiveHourNone: true as const } }
+}
+
 describe("an account with no 5-hour window", () => {
-  const none = (account: string, week: number) => {
-    const a = accountUsage(account, week, 0)
-    return { ...a, usage: { ...a.usage, fiveHour: null, fiveHourNone: true as const } }
+  const keys = (report: SystemReport) => combinedUsage(report, NOW).map((r) => r.key)
+  // an account whose 5-hour window did not read, as the accounts map's never does
+  const unread = (account: string) => {
+    const a = accountUsage(account, 30, 0)
+    return { ...a, usage: { ...a.usage, fiveHour: null } }
   }
 
-  test("alone, its 5-hour reading is none, fresh and judging nothing", () => {
-    const usage = none("solo@example.com", 30).usage
-    const fiveHour = systemReadings(
-      calm((r) => void (r.usage = usage)),
-      NOW,
-    ).find((r) => r.key === "fiveHour")
-    expect(fiveHour).toMatchObject({ level: "green", value: "none" })
-    expect(fiveHour!.stale).toBeUndefined()
-    expect(fiveHour!.state).toStartWith("no 5-hour window on this account")
+  test("alone, it has a week reading and no 5-hour one", () => {
+    const alone = calm((r) => void (r.usage = weekOnly("solo@example.com", 30).usage))
+    expect(keys(alone)).toEqual(["week"])
+    expect(noFiveHour(alone)).toBe(true)
+    expect(joinedLine(alone, NOW)).toBe("30% used")
+    expect(usageLine(alone.usage, NOW)).not.toContain("5-hour")
   })
 
-  test("beside a read one, its row reads none and the mean leaves it out", () => {
-    const [, fiveHour] = combinedUsage(
-      withAccounts([accountUsage("a@example.com", 50, 40), none("b@example.com", 30)]),
-      NOW,
-    )
-    expect(fiveHour!.value).toBe("40")
-    expect(fiveHour!.stale).toBeUndefined()
-    const row = fiveHour!.rows!.find((r) => r.name === "b")!
-    expect(row).toMatchObject({ none: true, used: null })
-    expect(fiveHour!.title).toContain("b none")
+  test("with one account listed, usage.json alone decides, as it does for the readings", () => {
+    const one = withAccounts([weekOnly("solo@example.com", 30)])
+    expect(noFiveHour(one)).toBe(false)
+    expect(keys(one)).toEqual(["week", "fiveHour"])
   })
 
-  test("when no fresh account has a 5-hour window, the combined figure reads none", () => {
-    const [, fiveHour] = combinedUsage(
-      withAccounts([none("a@example.com", 50), none("b@example.com", 30)]),
-      NOW,
-    )
-    expect(fiveHour).toMatchObject({ level: "green", value: "none" })
+  test("a pool where no account has one has no 5-hour reading, a stale account's included", () => {
+    const pool = withAccounts([
+      weekOnly("a@example.com", 50),
+      weekOnly("b@example.com", 30, 3600_000),
+    ])
+    expect(keys(pool)).toEqual(["week"])
+    expect(noFiveHour(pool)).toBe(true)
+    expect(joinedLine(pool, NOW)).toBe("Week · room left 60%")
+  })
+
+  test("in a mixed pool the reading holds the accounts with the window alone, its figure and room left theirs", () => {
+    const pool = withAccounts([
+      accountUsage("a@example.com", 50, 40),
+      weekOnly("b@example.com", 30),
+    ])
+    const [week, fiveHour] = combinedUsage(pool, NOW)
+    expect(noFiveHour(pool)).toBe(false)
+    expect(week!.rows!.map((r) => r.name)).toEqual(["a", "b"])
+    expect(fiveHour!.rows!.map((r) => r.name)).toEqual(["a"])
+    expect(fiveHour).toMatchObject({ measure: "5-hour · room left 60%", value: "40" })
     expect(fiveHour!.stale).toBeUndefined()
+    expect(fiveHour!.title).not.toMatch(/\bb\b|none/)
+  })
+
+  test("in a mixed pool whose one window is stale, the reading is its last share, stale", () => {
+    const pool = withAccounts([
+      accountUsage("a@example.com", 50, 40, 3600_000),
+      weekOnly("b@example.com", 30),
+    ])
+    expect(combinedUsage(pool, NOW)[1]).toMatchObject({
+      stale: true,
+      state: "no fresh account reads it",
+      value: "40",
+    })
+  })
+
+  test("a window not read yet is not a missing one: it keeps its reading and its row, alone or in a pool", () => {
+    const pool = withAccounts([unread("a@example.com"), weekOnly("b@example.com", 30)])
+    expect(noFiveHour(pool)).toBe(false)
+    expect(combinedUsage(pool, NOW)[1]).toMatchObject({ stale: true, value: "-" })
+    expect(combinedUsage(pool, NOW)[1]!.rows!.map((r) => r.name)).toEqual(["a"])
+    expect(noFiveHour(calm((r) => void (r.usage!.fiveHour = null)))).toBe(false)
+    expect(noFiveHour(calm((r) => void (r.usage = null)))).toBe(false)
   })
 })
 

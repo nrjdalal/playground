@@ -16,6 +16,7 @@ import {
   removeSecret,
   setSetting,
   storeSecret,
+  unreadSettings,
 } from "@packages/settings"
 
 import { need, one, parseWords, Usage } from "./store"
@@ -138,8 +139,10 @@ export async function accountsCommand(words: string[], io: AccountsIo): Promise<
     const next = held ? rows : [...rows, row]
     const checked = checkSetting("usage.accounts", next)
     if (!checked.ok) throw new Usage(checked.message)
-    // the row's scope is read before any secret is asked for, so a folder with no login keeps nothing
+    // the row's scope and the settings files are read before any secret is asked for, so a folder with no login, or a file that does not read, keeps nothing
     const scope = loginOf(io.data)
+    const unread = unreadSettings(io.data)
+    if (unread) throw unread
     if (provider === "claude") {
       for (const line of CLAUDE_STEPS) io.out(line)
       const code = await io.setupToken()

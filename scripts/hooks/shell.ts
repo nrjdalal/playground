@@ -72,6 +72,8 @@ export type Command = {
   words: Word[]
 }
 type Lexer = {
+  // Each `${…}` the shell expands, as typed, wherever it sits
+  braces: string[]
   commands: Command[]
   i: number
   known: Record<string, string>
@@ -83,7 +85,7 @@ type Lexer = {
   // The run of commands the walk is in, carried into every group and substitution it enters, so one reached through a chain keeps that chain's token
   token: number
 }
-type Lexed = { commands: Command[]; scopes: number[] }
+type Lexed = { braces?: string[]; commands: Command[]; scopes: number[] }
 type Pending = { delim: string; quoted: boolean; redirect: Redirect; strip: boolean }
 // `old` is set by a hook that follows zsh's ~-, `old.dir` the folder the shell last left (unset when the hook cannot tell), which an assignment to OLDPWD leaves as it is, so a cd's or pushd's ~- or ~+, and a word opening with either, reads a folder there; a hook that leaves it unset reads both as typed.
 export type Env = {
@@ -1326,14 +1328,23 @@ export function lex(src: string, known: Record<string, string> = {}): Lexed {
 }
 
 function lexAll(src: string, known: Record<string, string>): Lexed {
-  const lx: Lexer = { commands: [], i: 0, known, scope: 0, scopes: [-1], src, token: freshToken() }
+  const lx: Lexer = {
+    braces: [],
+    commands: [],
+    i: 0,
+    known,
+    scope: 0,
+    scopes: [-1],
+    src,
+    token: freshToken(),
+  }
   list(lx, 0, false)
   calledAgain(lx.commands, src)
   if (lx.commands.some((c) => c.words.some((w) => /^chpwd/.test(w.value))))
     for (const c of lx.commands) c.cdRedefined = true
   braced(lx.commands)
   for (const c of casePatterns(lx.commands, true)) c.casePattern = true
-  return { commands: lx.commands, scopes: lx.scopes }
+  return { braces: lx.braces, commands: lx.commands, scopes: lx.scopes }
 }
 
 // The heads after which zsh takes a brace group as the body, in the head's own words
@@ -1937,6 +1948,7 @@ function dollar(lx: Lexer, plain = false): Text {
   }
   if (next === "{") {
     const end = balanced(src, lx.i + 1, "{", "}", plain)
+    lx.braces.push(src.slice(lx.i, end))
     // ${NAME:?message} and ${NAME?message} expand to NAME's value whenever it is set and not empty, the only way a known one is
     const name = /^\$\{([A-Za-z_]\w*|\d+)(?::?\?[^}]*)?\}$/.exec(src.slice(lx.i, end))?.[1]
     readText(lx, src.slice(lx.i + 2, end - 1))

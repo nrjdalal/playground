@@ -13,7 +13,7 @@ export function YardHome() {
   const router = useRouter()
   const first = data ? landingChannel(data) : null
   useEffect(() => {
-    if (first) router.replace(channelHref(first, "yard"))
+    if (first) router.replace(channelHref(first))
   }, [first, router])
   if (!data || first) return null
   return (

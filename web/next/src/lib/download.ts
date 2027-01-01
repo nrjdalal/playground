@@ -14,9 +14,15 @@ export function dispositionName(header: string | null): string | null {
 export async function saveFrom(url: string): Promise<void> {
   const response = await fetch(url, { credentials: "include" })
   if (!response.ok) throw new Error(`The file did not download (${response.status})`)
+  const name = dispositionName(response.headers.get("content-disposition")) ?? "download"
+  saveBlob(name, await response.blob())
+}
+
+// Hands the browser a file made in the page, so nothing of it goes to a server.
+export function saveBlob(name: string, blob: Blob): void {
   const link = document.createElement("a")
-  link.href = URL.createObjectURL(await response.blob())
-  link.download = dispositionName(response.headers.get("content-disposition")) ?? "download"
+  link.href = URL.createObjectURL(blob)
+  link.download = name
   link.click()
   // the browser reads the blob after the click returns, so it is let go a minute later
   setTimeout(() => URL.revokeObjectURL(link.href), 60_000)

@@ -21,13 +21,21 @@ export const procsOf = (out: string): Proc[] =>
     return m ? [{ age: m[3]!, command: m[4]!, pid: Number(m[1]), ppid: Number(m[2]) }] : []
   })
 
+// Pure: a name read back from lsof's print of it, each escape read once and a run of bytes decoded together.
+export const lsofName = (printed: string): string =>
+  printed.replace(/(?:\\x[0-9a-f]{2})+|\\[\\bfnrt]/g, (escape) =>
+    escape.startsWith("\\x")
+      ? Buffer.from(escape.replaceAll("\\x", ""), "hex").toString()
+      : JSON.parse(`"${escape}"`),
+  )
+
 // Pure: lsof -F pn's rows, each pid with the working folder named after it.
 export const cwdsOf = (out: string): Map<number, string> => {
   const cwds = new Map<number, string>()
   let pid = 0
   for (const line of out.split("\n")) {
     if (line.startsWith("p")) pid = Number(line.slice(1))
-    else if (line.startsWith("n") && pid) cwds.set(pid, line.slice(1))
+    else if (line.startsWith("n") && pid) cwds.set(pid, lsofName(line.slice(1)))
   }
   return cwds
 }

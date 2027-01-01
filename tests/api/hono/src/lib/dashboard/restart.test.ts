@@ -1,10 +1,11 @@
 import { afterAll, describe, expect, spyOn, test } from "bun:test"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 
 const { fixtureRestart, resumeFlags, restartArgv, restartPrs, restartSession } =
   await import("../../../../../../api/hono/src/lib/dashboard/restart")
+const { unstickPath } = await import("../../../../../../api/hono/src/lib/dashboard/unstick")
 type Run = import("../../../../../../api/hono/src/lib/dashboard/restart").Run
 
 const scratch = mkdtempSync(join(tmpdir(), "restart-"))
@@ -85,6 +86,20 @@ describe("a restart after a login expires", () => {
         "--account",
         "made-up@example.com",
       ],
+    ])
+  })
+
+  test("from a worktree, both steps run the main checkout's spawn.sh, which refuses a resume from a worktree's copy that differs, so the close would leave the session down", async () => {
+    const { calls, run } = spawn()
+    await restartSession(SESSION, {
+      data: scratch,
+      live: true,
+      root: "/p/.claude/worktrees/desk",
+      run,
+    })
+    expect(calls.map((argv) => argv.slice(0, 2))).toEqual([
+      ["/p/scripts/spawn.sh", "close"],
+      ["/p/scripts/spawn.sh", "resume"],
     ])
   })
 
@@ -263,5 +278,16 @@ describe("a restart after a login expires", () => {
     const state = JSON.parse(readFileSync(path, "utf8"))
     expect(state.blocked).toEqual(blocked.slice(1))
     expect(state.writtenAt).toBe("2026-12-31T12:00:00.000Z")
+  })
+
+  test("a fixture stack's restart runs no spawn.sh, though its root names the main checkout", async () => {
+    const path = unstickPath()
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(path, JSON.stringify({ blocked: [] }))
+    const { calls, run } = spawn()
+    expect(await restartSession(SESSION, { live: false, root: "/p", run })).toEqual({
+      status: "restarted",
+    })
+    expect(calls).toEqual([])
   })
 })

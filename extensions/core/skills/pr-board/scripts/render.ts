@@ -125,7 +125,7 @@ const taskLines = (tasks: string, now: Date, zone: string): string[] => {
 const isManual = (r: Row, manual: string[]): boolean =>
   manual.includes(r.repo) || manual.includes(keyOf(r))
 
-// A row is ready only on a CLEAN merge state, or an UNSTABLE one that CodeRabbit alone holds, so an UNKNOWN one, which GitHub reads while it recomputes, waits; a configured repo's row, and a manual one, also needs its 5/5 at its head, its tester's PASS there where it needs one, no open thread, CodeRabbit's included, and green checks. A draft reads 📝, but a manual one that passes all of that reads 🟢, since the owner merges it.
+// A row is ready only on a CLEAN merge state, or an UNSTABLE one that CodeRabbit alone holds, so an UNKNOWN one, which GitHub reads while it recomputes, waits; a configured repo's row, and a manual one, also needs its 5/5 at its head, its tester's PASS there where it needs one, no open thread, CodeRabbit's included, and green checks. A draft reads 📝, but a manual row that passes all of that, a draft or not, reads 🔔, since the owner merges it.
 const state = (r: Row, { manual, repos }: Config): string => {
   const own = isManual(r, manual)
   const held = r.draft ? "📝" : "🟠"
@@ -133,7 +133,8 @@ const state = (r: Row, { manual, repos }: Config): string => {
   if (!mergeClear(r.merge, r.red)) return held
   if (!own && !repos.includes(r.repo)) return "🟢"
   if (!r.scored || !r.tested || r.threads) return held
-  return r.merge === "CLEAN" && r.rollup && r.rollup !== "SUCCESS" ? held : "🟢"
+  if (r.merge === "CLEAN" && r.rollup && r.rollup !== "SUCCESS") return held
+  return own ? "🔔" : "🟢"
 }
 
 // An Inbox item as `ask open --json` prints it, one a line.
@@ -213,8 +214,8 @@ export const build = (
   const recent = [...by.keys()].sort((a, b) => pin(a) - pin(b) || newest(b) - newest(a))
   for (const repo of recent) by.get(repo)!.sort((a, b) => b.updated.localeCompare(a.updated))
   const listed = recent.flatMap((repo) => by.get(repo)!)
-  const later = listed.filter((r) => config.later.includes(keyOf(r)))
   const never = listed.filter((r) => config.never.includes(keyOf(r)))
+  const later = listed.filter((r) => config.later.includes(keyOf(r)) && !never.includes(r))
   const live = (r: Row) => !later.includes(r) && !never.includes(r)
   // A ready or in-work row an open card names reads 🔔, since its next step is the owner's.
   const mark = (r: Row): string => {
@@ -270,10 +271,14 @@ export const build = (
     const links: Card["links"] = {}
     const head = `⬛️ ${"PR".padStart(W)}  ${"what".padEnd(whatWidth)}  ⬛️ ${"code".padStart(CW)}  ${"updated".padStart(UW)}  last`
     const lastCol = width(head.slice(0, head.indexOf("last")))
-    const group = (name: string, count: number) => {
-      const tag = config.manual.includes(name) ? " (manual)" : " (agentic)"
+    const group = (
+      name: string,
+      count: number,
+      tag = config.manual.includes(name) ? " (manual)" : " (agentic)",
+    ) => {
       const start = `⬛️${" ".repeat(W + 3)}${name}${tag}`
       links[name] = {
+        ...links[name],
         [name]: `https://github.com/${name}`,
         [`${count} open`]: `https://github.com/${name}/pulls`,
       }
@@ -301,12 +306,18 @@ export const build = (
     }
     const lines = [head]
     for (const repo of recent) {
-      const own = by.get(repo)!
+      const own = by.get(repo)!.filter((r) => !later.includes(r))
+      if (!own.length) continue
       lines.push("", group(repo, own.length))
       for (const [r, glyph] of stacked(own.filter(live))) lines.push(line([r, glyph], mark(r)))
-      for (const r of stacked(own.filter((r) => later.includes(r) && !never.includes(r))))
-        lines.push(line(r, "💤"))
       for (const r of stacked(own.filter((r) => never.includes(r)))) lines.push(line(r, "🚫"))
+    }
+    // Later rows stand in groups of their own, under every live one.
+    for (const repo of recent) {
+      const own = by.get(repo)!.filter((r) => later.includes(r))
+      if (!own.length) continue
+      lines.push("", group(repo, own.length, " (later)"))
+      for (const r of stacked(own)) lines.push(line(r, "💤"))
     }
     // Past ask's cap on a card's links, the lowest rows keep their number's link alone.
     const count = () => Object.values(links).reduce((sum, map) => sum + Object.keys(map).length, 0)
@@ -320,14 +331,20 @@ export const build = (
   let table = render(whatWidth)
   while (whatWidth > 8 && Math.max(...table.lines.map(width)) > MAX) table = render(--whatWidth)
 
+  const atGates = (r: Row) => ["🔔", "🟢"].includes(state(r, config))
   const ready = listed
     .filter(
-      (r) =>
-        live(r) &&
-        (config.repos.includes(r.repo) || isManual(r, config.manual)) &&
-        state(r, config) === "🟢",
+      (r) => live(r) && (config.repos.includes(r.repo) || isManual(r, config.manual)) && atGates(r),
     )
     .sort((a, b) => rank(a) - rank(b))
+  // A ready note takes the rows that read its mark, so the notes and the table agree.
+  const readyNote = (st: string, words: string) => {
+    const marked = ready.filter((r) => mark(r) === st)
+    return (
+      marked.length &&
+      `- ${st} ${words}: ${marked.map((r) => `${link(r)} ${short(r)}`).join(" · ")}`
+    )
+  }
   const today = board.merged
     .filter((m) => !hide.includes(m.repo) && day(m.mergedAt, zone) === day(now, zone))
     .sort((a, b) => b.mergedAt.localeCompare(a.mergedAt))
@@ -335,10 +352,10 @@ export const build = (
     .filter((s) => !hide.includes(s.repo))
     .sort((a, b) => b.at.localeCompare(a.at))[0]
   const notes = [
-    ready.length &&
-      `- 🟢 Ready on your word: ${ready.map((r) => `${link(r)} ${short(r)}`).join(" · ")}`,
+    readyNote("🔔", "Ready on your word"),
+    readyNote("🟢", "Ready"),
     ...listed
-      .filter((r) => live(r) && etas[keyOf(r)] && state(r, config) !== "🟢")
+      .filter((r) => live(r) && etas[keyOf(r)] && !atGates(r))
       .map((r) => `- ${mark(r)} ${link(r)} ${short(r)}: about ${when(etas[keyOf(r)]!, now, zone)}`),
     ship && `- 🚀 Last ship: [${ship.name}](${ship.url}), ${when(ship.at, now, zone)}`,
     today.length &&

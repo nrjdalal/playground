@@ -1,5 +1,7 @@
 // Shapes a secret value takes, so the store refuses one: a secret lives in the Keychain or the environment, and the store keeps only its name. The CLI's own token (pgcli_) is one, so it never reaches a row or an export.
 const SECRET_SHAPES: [string, RegExp][] = [
+  // a recovery key of the locked copy, and the older kind age still reads
+  ["an age key", /\bAGE-SECRET-KEY-(?:PQ-)?1[A-Z0-9]{50,}/i],
   ["an AWS access key", /\bAKIA[0-9A-Z]{16}\b/],
   ["an Anthropic key", /\bsk-ant-[A-Za-z0-9_-]{20,}/],
   ["a Bearer token", /\bBearer\s+[A-Za-z0-9._~+/-]{20,}=*/i],

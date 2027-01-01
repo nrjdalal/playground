@@ -6384,6 +6384,14 @@ var accountSettings = defineSettings({
     schema: union([email2, literal("")])
   }
 });
+// packages/settings/src/bot.ts
+var botSettings = defineSettings({
+  "bot.rooms": {
+    default: {},
+    description: "The outside bots the factory talks to, each name to the issue that is its room, as owner/name#number in a private repo: playground bot send comments there, and ops-tick hands each comment we did not post to the dispatcher as data.",
+    schema: record(string2().regex(/^[a-z][a-z0-9-]{0,29}$/, "a bot's name: lower-case letters, digits and hyphens"), string2().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+#[1-9]\d*$/, "an issue as owner/name#number")).refine((rooms) => new Set(Object.values(rooms).map((at) => at.toLowerCase())).size === Object.keys(rooms).length, "two bots share one issue: give each its own room")
+  }
+});
 // packages/settings/src/channel.ts
 var channelSettings = defineSettings({
   "channel.skipUser": {
@@ -6452,8 +6460,7 @@ var GUARD_SETTING_KEYS = [
   "wa.device",
   "wa.guestPolicy",
   "wa.owner",
-  "wa.replyPolicy",
-  "yard.logReaders"
+  "wa.replyPolicy"
 ];
 var GUARD_HOOKS = [
   "after-compact",
@@ -6497,7 +6504,7 @@ var GUARD_HOOKS = [
   "session-state",
   "writing-first"
 ];
-var READ_GRANTS = ["BOT_GETS", "RELAY_GETS", "yard bot add"];
+var READ_GRANTS = ["BOT_GETS", "RELAY_GETS"];
 var GUARD_WORDS = [
   ...GUARD_HOOKS.flatMap((name) => name.includes("-") ? [name] : [`${name}.ts`, `\`${name}\``]),
   ...GUARD_SETTING_KEYS,
@@ -6920,7 +6927,7 @@ var localModelSettings = defineSettings({
 var machineSettings = defineSettings({
   "machine.role": {
     default: {},
-    description: "Each machine's role by its short hostname (hostname -s): peer for one that works for the main machine, where playground doctor reads the tools and jobs it has no use for as not needed; one not named here is factory.",
+    description: "Each machine's role by its short hostname (hostname -s): peer for one that works for the main machine, where playground doctor reads the tools and jobs it has no use for as not needed and playground bot send refuses; one not named here is factory.",
     schema: record(string2().regex(/^[A-Za-z0-9][A-Za-z0-9-]*$/, "a machine's short hostname"), _enum(["factory", "peer"]))
   }
 });
@@ -7196,6 +7203,16 @@ var slackSettings = defineSettings({
 });
 // packages/settings/src/slots.ts
 var slotSettings = defineSettings({
+  "slots.lanes": {
+    default: {},
+    description: "How many CPU lanes run-slot opens, 4 to 6, by the machine's short hostname (hostname -s): a machine with no entry has 4. The lanes past the first open while the load, the CPU and the memory allow, and one lane's 2 units stay for small runs, so 4 lanes hold 3 medium runs and 6 hold 5.",
+    schema: record(string2().regex(/^[A-Za-z0-9][A-Za-z0-9-]*$/, "a machine's short hostname"), number2().int().min(4).max(6))
+  },
+  "slots.lookSeconds": {
+    default: {},
+    description: "The seconds between two looks of the first 3 runs in run-slot's queue, the next to start and the oldest, 3 to 15, by the machine's short hostname (hostname -s), so a busy machine with cores to spare fills a freed lane within seconds. Every other run, and each one on a machine with no entry, looks every 15 s, or every 30 s behind the first once it has waited 5 minutes. Each look costs CPU, more with a longer queue.",
+    schema: record(string2().regex(/^[A-Za-z0-9][A-Za-z0-9-]*$/, "a machine's short hostname"), number2().int().min(3).max(15))
+  },
   "slots.modelBound": {
     default: 2,
     description: "How many runs that mostly wait on a model (run-slot.sh <who> --model-bound -- <command>, such as a parity replay) hold a slot at once, counted apart from the CPU slots, so one never holds a CPU slot while its CPU idles.",
@@ -7272,14 +7289,6 @@ var whatsappSettings = defineSettings({
     schema: policy
   }
 });
-// packages/settings/src/yard.ts
-var yardSettings = defineSettings({
-  "yard.logReaders": {
-    default: {},
-    description: "The bots whose read of the dispatcher's log this Mac answers through the relay, each Yard login to the DM it was made with; a bot Yard lets read the log reads nothing until its login and its DM are here.",
-    schema: record(string2().regex(/^[a-z\d][a-z\d-]{0,29}\[bot\]$/, "a bot's login, <name>[bot]"), string2().min(1).max(64))
-  }
-});
 // packages/scripts/src/playground/orgs.ts
 var SKIPPED = new Set(["deprecated", "in-progress", "node_modules"]);
 var ORGS_USAGE = [
@@ -7343,6 +7352,7 @@ async function codexName(sessionId, environment = process.env) {
   } catch {}
   return name;
 }
+var nameOf = async (sessionId, environment) => await registryName(sessionId, environment) ?? await codexName(sessionId, environment) ?? "";
 async function rosterKind(name, environment = process.env) {
   const path = join4(dataDirOf(environment), "roster.json");
   try {
@@ -7363,7 +7373,7 @@ async function sessionRole(environment, sessionId) {
   if (typeof sessionId !== "string")
     return "";
   try {
-    const name = await registryName(sessionId, environment) ?? await codexName(sessionId, environment) ?? "";
+    const name = await nameOf(sessionId, environment);
     const role = name && await rosterRole(name, environment);
     if (role)
       return role;
@@ -8365,7 +8375,16 @@ function lex(src, known = {}) {
   }
 }
 function lexAll(src, known) {
-  const lx = { commands: [], i: 0, known, scope: 0, scopes: [-1], src, token: freshToken() };
+  const lx = {
+    braces: [],
+    commands: [],
+    i: 0,
+    known,
+    scope: 0,
+    scopes: [-1],
+    src,
+    token: freshToken()
+  };
   list(lx, 0, false);
   calledAgain(lx.commands, src);
   if (lx.commands.some((c) => c.words.some((w) => /^chpwd/.test(w.value))))
@@ -8374,7 +8393,7 @@ function lexAll(src, known) {
   braced(lx.commands);
   for (const c of casePatterns(lx.commands, true))
     c.casePattern = true;
-  return { commands: lx.commands, scopes: lx.scopes };
+  return { braces: lx.braces, commands: lx.commands, scopes: lx.scopes };
 }
 var BRACED = new Set([
   "elif",
@@ -8922,6 +8941,7 @@ function dollar(lx, plain = false) {
   }
   if (next === "{") {
     const end = balanced(src, lx.i + 1, "{", "}", plain);
+    lx.braces.push(src.slice(lx.i, end));
     const name = /^\$\{([A-Za-z_]\w*|\d+)(?::?\?[^}]*)?\}$/.exec(src.slice(lx.i, end))?.[1];
     readText(lx, src.slice(lx.i + 2, end - 1));
     lx.i = end;

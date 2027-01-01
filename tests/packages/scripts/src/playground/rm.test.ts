@@ -2485,17 +2485,91 @@ test("rmDeps' clones reads run-slot's clone holder line from the data folder's o
 
 test("processesOf joins lsof's working folders with ps's command lines and each process's sockets", () => {
   const cwds = "p41\nfcwd\nn/wt/api\np43\nfcwd\nn/wt\np50\nfcwd\n"
-  const ps = "   41 bun run dev\n   43 /x/agent-browser-darwin-arm64\n   50 launchd\n"
+  const ps =
+    "   41     7 bun run dev\n   43     1 /x/agent-browser-darwin-arm64\n   50     0 launchd\n"
   const sockets = "p43\nf6\nn->0xe55b\nf10\nn/h/.agent-browser/s1.sock\n"
   expect(processesOf(cwds, ps, sockets)).toEqual([
-    { command: "bun run dev", cwd: "/wt/api", pid: 41, sockets: [] },
+    { command: "bun run dev", cwd: "/wt/api", pid: 41, ppid: 7, sockets: [] },
     {
       command: "/x/agent-browser-darwin-arm64",
       cwd: "/wt",
       pid: 43,
+      ppid: 1,
       sockets: ["/h/.agent-browser/s1.sock"],
     },
   ])
+  expect(processesOf("p41\nfcwd\nn/wt/caf\\xc3\\xa9\n", ps, "")[0]?.cwd).toBe("/wt/caf\u00e9")
+})
+
+test("a process list that is not whole cannot be read, and lsof's exit 1 on a whole one can", () => {
+  const bin = mkdtempSync(join(tmpdir(), "rm-ps-"))
+  const stub = (name: string, body: string) =>
+    writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 })
+  const reader = join(import.meta.dir, "../../../../../packages/scripts/src/playground/rm")
+  const listed = () =>
+    Bun.spawnSync(
+      [
+        process.execPath,
+        "-e",
+        `import { processes } from "${reader}"; console.log(processes()?.length ?? "null")`,
+      ],
+      { env: { ...process.env, PATH: bin } },
+    )
+      .stdout.toString()
+      .trim()
+  const cwds = "printf 'p41\\nfcwd\\nn/wt\\n'"
+  const rows = "echo '41 1 bun run dev'"
+  const warn = 'echo "lsof: WARNING: can\'t stat() a file system" >&2'
+  const reads = (lsof: string, ps: string) => (stub("lsof", lsof), stub("ps", ps), listed())
+  expect(reads(cwds, rows)).toBe("1")
+  expect(reads(`${warn}; ${cwds}; exit 1`, rows)).toBe("1")
+  // each printed a row before it broke off
+  for (const [lsof, ps] of [
+    [`${cwds}; ${warn}; echo "lsof: can't open pipes" >&2; exit 1`, rows],
+    [`${cwds}; exit 2`, rows],
+    [`${cwds}; kill -9 $$`, rows],
+    [cwds, `${rows}; exit 1`],
+    [cwds, `${rows}; kill -9 $$`],
+    [cwds, "exit 0"],
+  ] as const)
+    expect([lsof, ps, reads(lsof, ps)]).toEqual([lsof, ps, "null"])
+  // the last look asks for each browser by pid, so one that has gone fails it and takes only a name away
+  expect(
+    reads(
+      `case "$*" in *-U*) echo "lsof: no such process" >&2; exit 1;; *) ${cwds};; esac`,
+      "echo '41 1 /x/agent-browser-linux-arm64'",
+    ),
+  ).toBe("1")
+  stub("ps", rows)
+  rmSync(join(bin, "lsof"))
+  expect(listed()).toBe("null")
+  stub("lsof", cwds)
+  rmSync(join(bin, "ps"))
+  expect(listed()).toBe("null")
+})
+
+test("a command line longer than the terminal's columns is read whole", async () => {
+  const bin = mkdtempSync(join(tmpdir(), "rm-ps-"))
+  const long = join(tmpdir(), "x".repeat(300), "scratch")
+  const child = Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 60000)", long])
+  writeFileSync(join(bin, "lsof"), `#!/bin/sh\nprintf 'p${child.pid}\\nfcwd\\nn/wt\\n'\n`, {
+    mode: 0o755,
+  })
+  const reader = join(import.meta.dir, "../../../../../packages/scripts/src/playground/rm")
+  try {
+    const { stdout } = Bun.spawnSync(
+      [
+        process.execPath,
+        "-e",
+        `import { processes } from "${reader}"; console.log(processes()?.[0]?.command)`,
+      ],
+      { env: { ...process.env, COLUMNS: "120", PATH: `${bin}:/bin:/usr/bin` } },
+    )
+    expect(stdout.toString()).toContain(long)
+  } finally {
+    child.kill()
+    await child.exited
+  }
 })
 
 test("--pr naming a live reviewer's open PR lifts no hold under --discard, and its merged PR at that head frees the clone", async () => {
@@ -3005,6 +3079,27 @@ test("runRm --card refuses a path the decision names by a .. or through a symlin
   }
   expect(existsSync(join(tree, "big.bin"))).toBe(true)
   expect(existsSync(join(home, ".ssh", "id_ed25519"))).toBe(true)
+})
+
+test.each([
+  [
+    "a process works in",
+    (at: string) => [{ command: "bun serve.ts", cwd: at, pid: 4_194_305, sockets: [] }],
+  ],
+  ["no process list can clear", () => null],
+])("a scratch folder that %s stays, by rm and by its --card", async (_why, list) => {
+  const { deps } = machine()
+  const at = join(deps.data, "scratch", "k3m9px-worker")
+  file(join(at, "serve.ts"))
+  const yes = decided(deps, decisionOf(at))
+  for (const words of [[at], [at, "--card", CARD]]) {
+    const { code, err } = await rmTold(words, { ...yes, procs: () => list(at) })
+    expect(code).toBe(1)
+    expect(err.join("\n")).toMatch(/is held by pid 4194305 \(bun serve.ts\)|cannot be listed/)
+    expect(existsSync(at)).toBe(true)
+  }
+  expect((await rmTold([at], yes)).code).toBe(0)
+  expect(existsSync(at)).toBe(false)
 })
 
 // #3790, #4062: an ended session's folder past the cap goes the day it closes, on the owner's yes alone.
@@ -3696,6 +3791,19 @@ describe("rm <path> --peer", () => {
     const { code, err } = await run(at)
     expect(code).toBe(1)
     expect(err.join("\n")).toContain("spark-b: ")
+    expect(existsSync(at)).toBe(true)
+    expect(near.told).toEqual([])
+  })
+
+  test("keeps an ended session's folder on the peer while a process there uses it", async () => {
+    const { far, near, pad, run } = pair([AT])
+    const at = pad("scratch")
+    far.deps.procs = () => [{ command: "bun serve.ts", cwd: at, pid: 4_194_305, sockets: [] }]
+    const { code, err } = await run(at)
+    expect(code).toBe(1)
+    expect(err).toEqual([
+      `playground: spark-b: ${at} is held by pid 4194305 (bun serve.ts) working in ${at}`,
+    ])
     expect(existsSync(at)).toBe(true)
     expect(near.told).toEqual([])
   })

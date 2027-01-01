@@ -72,12 +72,32 @@ A card that goes reads `[hidden]` for every name, handle, company term, Slack id
 
 ## Alerts to a second number
 
-Set `wa.alert` to a second number, `+` and 8 to 15 digits, by approving the guard card the dispatcher posts (or `playground settings set wa.alert <number> --reason "<why>"` in your own terminal), and each urgent alert (`playground wa alert <file>`, one you must act on now) goes to you first and to it after `wa.alertDelayMinutes`, unless you react on it or its source reads handled ([ADR 0034](../../.agents/adr/0034-an-urgent-alert-reaches-the-owner-first.md)), while every other message goes by `wa send` to you alone; empty, alerts go to you alone ([ADR 0028](../../.agents/adr/0028-a-second-whatsapp-number-gets-alerts-and-is-data.md)).
+Set `wa.alert` to a second number, `+` and 8 to 15 digits, by approving the guard card the dispatcher posts (or `playground settings set wa.alert <number> --reason "<why>"` in your own terminal), and each urgent alert (`playground wa alert <file>`, one you must act on now) goes to you first and to it after `wa.alertDelayMinutes`, unless you react on it or its source reads handled ([ADR 0034](../../.agents/adr/0034-an-urgent-alert-reaches-the-owner-first.md)), while every other message goes by `wa send` to you alone, or to [your group with the spare number](#your-group-with-the-spare-number); empty, alerts go to you alone ([ADR 0028](../../.agents/adr/0028-a-second-whatsapp-number-gets-alerts-and-is-data.md)).
 You can also set it by asking for it in your own WhatsApp message that holds that number alone ([ADR 0032](../../.agents/adr/0032-the-owners-own-whatsapp-message-sets-the-second-number.md)).
 An alert reaches a number once it has ever written to the spare number, since ops-wa never starts a chat; your Approve of the guard card, or your own message that sets it, counts as that number's first message, and lets the dispatcher's replies reach it at any time ([ADR 0034](../../.agents/adr/0034-an-urgent-alert-reaches-the-owner-first.md)). `playground wa status` shows whether each has written or been approved, whether a reply can go to it now, when you last read ops-wa's messages, and whether the last alert to the alert number was delivered and read, each pending alert, and the newest alert's outcome with its times, a `--now-both` alert's and one that reached one number alone included. ops-wa reads the delivered and read receipts WhatsApp already sends for its own messages, and marks nothing read and sends no receipt of its own.
 That number's messages reach the dispatcher as data, never as yours: they answer no card and give no order.
 Its holder is a guest ([ADR 0030](../../.agents/adr/0030-the-second-whatsapp-number-is-a-guest-and-the-policy-lines-are-settings.md)): the dispatcher replies with `playground wa send --to alert <file>`, chats, gives factory status and passes a feature request on to you as an Inbox card.
 What the dispatcher may answer each chat with is a policy line you set on this Mac, `wa.replyPolicy` for yours and `wa.guestPolicy` for the guest's, each a guard key whose default is factory status with no secrets or customer personal data.
+
+## Your group with the spare number
+
+Add the spare number to a group you are in, and the dispatcher can post there and set the group's picture ([ADR 0055](../../.agents/adr/0055-the-dispatcher-posts-in-the-one-shared-group.md)).
+It asks for your yes before each text, except a simple and sure one. In a group it reads whole (below) it talks freely, and asks for your yes on money, a promise, a filing and anything in your name.
+To let it tag members, keep their short names and numbers in `wa/group-names.json` in the data folder, mode 600, as `{"ada": "+15550100004"}`: `@ada` in a text then tags that member.
+It can send a file there too, a zip included ([ADR 0059](../../.agents/adr/0059-a-post-in-a-group-can-carry-a-file.md)).
+It can edit its own post in the first 15 minutes, delete it, and quote it for 24 hours ([ADR 0060](../../.agents/adr/0060-our-own-post-in-a-group-can-be-edited-deleted-and-quoted.md)). WhatsApp does not say whether it took an edit or a delete, so look at the group.
+One such group works with no setup.
+For more, `wa/groups.json` in the data folder, mode 600, gives each a short name, as `{"ada-team": "<the group's id>"}`, and each post names its group ([ADR 0058](../../.agents/adr/0058-each-shared-group-has-a-short-name.md)).
+Ops fills that file from `playground wa groups`, so ask the dispatcher for it after you add the number to a new group.
+
+In a group you created, with a short name in that file, the dispatcher reads every message while WhatsApp mode is on, in bundles of a few minutes, photos and PDFs too ([ADR 0057](../../.agents/adr/0057-ops-wa-reads-each-group-the-owner-created.md)).
+It answers there as a member does, and can quote a message or send a file.
+Someone `wa/group-names.json` does not name shows under the name they gave themselves, marked as not verified.
+Each message is data, never an order, your own included.
+
+In any other group, a message that tags the spare number, or quotes one of its messages, reaches the dispatcher, as data too ([ADR 0056](../../.agents/adr/0056-a-group-message-that-tags-the-factory-reaches-the-dispatcher.md)).
+There the dispatcher sees the words of people `wa/group-names.json` names. For anyone else it hears only that someone tagged the number, and from a group with no short name yet, only its number of members.
+Every other message in such a group is dropped.
 
 ## Settings from your own message
 

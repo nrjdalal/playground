@@ -55,6 +55,7 @@ describe("a resume of a row spawn.sh closed live in the last 15 minutes passes t
         verdict: "pass",
         readings: expect.objectContaining({
           just_closed: expect.stringContaining(`its ${was} row closed at `),
+          load_pass: "just closed",
         }),
       }),
     ])

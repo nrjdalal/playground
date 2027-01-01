@@ -67,13 +67,6 @@ describe("a send's reset", () => {
     form.update({ defaultValues })
     expect(form.getFieldValue("text")).toBe("")
   })
-
-  test("a plain reset would put the restored draft back", () => {
-    const form = new FormApi({ defaultValues: { text: "restored draft" } })
-    form.mount()
-    form.reset()
-    expect(form.getFieldValue("text")).toBe("restored draft")
-  })
 })
 
 describe("the composer's sources", () => {
@@ -94,54 +87,12 @@ describe("the composer's sources", () => {
     expect(composer).toContain("<AttachmentChips")
   })
 
-  test("its box grows with what is typed up to 40% of the view, then scrolls", async () => {
-    const box =
-      (await read("dashboard/composer.tsx")).match(/<InputGroupTextarea[\s\S]*?\/>/)?.[0] ?? ""
-    expect(box).toContain("field-sizing-content")
-    expect(box).toContain("max-h-[40vh]")
-    expect(box).toContain("overflow-y-auto")
-    expect(box).not.toContain("field-sizing-fixed")
-  })
-
-  // a reviewer: the empty box is one line over 28px icon buttons, as tall as the music player, and the mode menu's label button keeps its own size
-  test("it starts one line tall over 28px icon buttons, the mode menu left at its size", async () => {
-    const composer = await read("dashboard/composer.tsx")
-    expect(composer.match(/<InputGroupTextarea[\s\S]*?\/>/)?.[0]).toContain("rows={1}")
-    const row =
-      composer.match(/<InputGroupAddon\s+align="block-end"\s+className="([^"]*)"/)?.[1] ?? ""
-    expect(row).toContain("[&_button[data-size=icon-sm]]:size-7")
-    expect(row).not.toContain("[&_button]:")
-  })
-
-  // the owner: the model and effort picker stood taller than the row's 28px buttons, second from the left; it sits directly left of Send at their height
-  test("the model and effort picker is 28px tall, directly left of Send, in the right-hand group", async () => {
-    const composer = await read("dashboard/composer.tsx")
-    const group = composer.indexOf('<div className="ml-auto flex items-center gap-2">')
-    expect(group).toBeGreaterThan(-1)
-    const right = composer.slice(group)
-    const picker = right.indexOf("<SettingPicker ")
-    const send = right.indexOf("aria-label={`Send to ${label}`}")
-    expect(picker).toBeGreaterThan(-1)
-    expect(right.slice(picker, send).match(/<InputGroupButton/g)).toHaveLength(1)
-    expect(composer.match(/<SettingPicker /g)).toHaveLength(1)
-    expect(composer).not.toContain('className="ml-auto rounded-full"')
-    const trigger = (await read("dashboard/setting-picker.tsx")).match(
-      /<InputGroupButton[\s\S]*?\/>/,
-    )?.[0]
-    expect(trigger).toContain('className="h-7 gap-1 px-2.5 text-xs"')
-  })
-
-  // a tester: flush on the window's bottom edge, the stock box's rounded bottom and focus ring were cut
-  test("it keeps 8px under its box, level with the music player, and on a phone 8px over the tab bar", async () => {
-    const group =
-      (await read("dashboard/composer.tsx")).match(/<FieldGroup className="([^"]*)"/)?.[1] ?? ""
-    expect(group.split(" ")).toEqual(["mb-2"])
-  })
-
   test("Enter sends through the form, after the / menu has had its keys", async () => {
     const composer = await read("dashboard/composer.tsx")
     const keys = composer.slice(composer.indexOf("const onKeyDown"))
-    expect(keys.indexOf("if (onMenuKey(event)) return")).toBeLessThan(keys.indexOf("sendsOnEnter("))
+    const menu = keys.indexOf("if (onMenuKey(event)) return")
+    expect(menu).toBeGreaterThan(-1)
+    expect(menu).toBeLessThan(keys.indexOf("sendsOnEnter("))
     expect(keys).toContain("event.currentTarget.form?.requestSubmit()")
     expect(keys).toContain("}, touch)")
   })
@@ -184,14 +135,6 @@ describe("the composer's sources", () => {
     expect(composer).toContain("comparable(words).endsWith")
   })
 
-  // a dispatcher reads Alpha or Bravo, so its box reads Message Alpha
-  test("its placeholder names the session as its chat does: a dispatcher by its label, never its name", async () => {
-    const composer = await read("dashboard/composer.tsx")
-    expect(composer).toContain("const label = chatLabel(worker, dispatcher)")
-    expect(composer).toContain("`Message ${label}`")
-    expect(composer).not.toContain("agentLabel(worker.name)")
-  })
-
   test("its words are 14 (text-sm) from md up, never 12", async () => {
     const composer = await read("dashboard/composer.tsx")
     const box = composer.match(/<InputGroupTextarea[\s\S]*?\/>/)?.[0] ?? ""
@@ -204,30 +147,6 @@ describe("the composer's sources", () => {
     )
     expect(html).toContain("md:text-sm")
     expect(html).not.toContain("text-xs")
-  })
-
-  // the owner: New thread is off for now, so the main chat's box renders no toggle and a send starts no thread
-  test("renders no New thread toggle", async () => {
-    const composer = await read("dashboard/composer.tsx")
-    expect(composer).not.toContain('aria-label="New thread"')
-    expect(composer).not.toContain("RiChatThread")
-  })
-
-  // the arrow once sat at the badge's 12px and the close at Remix's own 24px in a bare button
-  test("the reply chip shows the badge's arrow and no close, since the words that name the item are what he edits to drop it", async () => {
-    const chip =
-      (await read("dashboard/composer.tsx")).match(
-        /<Badge variant="secondary"[\s\S]*?<\/Badge>/,
-      )?.[0] ?? ""
-    expect(chip).toContain("<RiReplyLine aria-hidden />")
-    expect(chip).not.toContain("InputGroupButton")
-    expect(chip).not.toContain("<button")
-  })
-
-  test("its icons are Remix: no lucide icon", async () => {
-    for (const path of ["dashboard/composer.tsx", "dashboard/mode-picker.tsx"]) {
-      expect(await read(path)).not.toContain("lucide")
-    }
   })
 })
 

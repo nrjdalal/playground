@@ -1,5 +1,7 @@
 import { EventEmitter } from "node:events"
 
+import type { GroupInfo } from "../../../../../packages/scripts/src/ops-wa/shared-group"
+
 // Made-up numbers alone: the owner's, a stranger's, the spare phone's and the alert number's, none a real one.
 export const ALERT = "+15550100003"
 export const OWNER = "+15550100001"
@@ -24,6 +26,7 @@ export function fakeSocket(registered = true) {
   const pairings: string[] = []
   const calls: string[] = []
   const photos: { content: Buffer; jid: string }[] = []
+  const groups: Record<string, GroupInfo> = {}
   let clock = () => Date.now()
   const sock = {
     authState: { creds: { registered } },
@@ -31,9 +34,11 @@ export function fakeSocket(registered = true) {
       calls.push("end")
     },
     ev: {
+      emit: (name: string, arg: unknown): unknown => ev.emit(name, arg),
       on: (name: string, fn: (arg: never) => void) =>
         void ev.on(name, fn as (arg: unknown) => void),
     },
+    groupFetchAllParticipating: async () => groups,
     readMessages: async () => void calls.push("readMessages"),
     requestPairingCode: async (phone: string) => {
       pairings.push(phone)
@@ -62,7 +67,8 @@ export function fakeSocket(registered = true) {
         connection: "close",
         lastDisconnect: { error: { output: { statusCode } } },
       }),
-    emit: (name: string, payload: unknown) => ev.emit(name, payload),
+    groups,
+    emit: (name: string, payload: unknown) => sock.ev.emit(name, payload),
     message,
     open: () => ev.emit("connection.update", { connection: "open" }),
     pairings,
@@ -72,6 +78,6 @@ export function fakeSocket(registered = true) {
     setClock: (fn: () => number) => (clock = fn),
     sock,
     upsert: (messages: unknown[], type = "notify") =>
-      ev.emit("messages.upsert", { messages, type }),
+      sock.ev.emit("messages.upsert", { messages, type }),
   }
 }

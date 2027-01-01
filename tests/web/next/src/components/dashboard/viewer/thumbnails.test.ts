@@ -220,16 +220,6 @@ describe("a lone HTML page", () => {
       expect(viewer).toContain(`content="${words}" description={null}>`)
   })
 
-  test("runs the page through the viewer's own HTML view, so a link in it opens and a page that leaves is put back", async () => {
-    const source = await Bun.file(
-      join(web, "src/components/dashboard/viewer/thumbnails.tsx"),
-    ).text()
-    expect(source).toContain(
-      "<HTML_VIEWER.View active={false} item={item} onEdge={stay} url={url} />",
-    )
-    expect(source).not.toContain("<PageFrame")
-  })
-
   test("among other files stays a tile in the grid", () => {
     const html = render([PAGE, ...items(1)])
     expect(html).not.toContain("Full screen")

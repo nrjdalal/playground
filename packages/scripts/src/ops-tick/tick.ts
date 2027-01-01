@@ -54,6 +54,7 @@ import { ALERT_JOB, waiterLive } from "../stuck-alert"
 import { swapBundles, unswapBundles } from "../swap-bundles"
 import { writeAtomic } from "../write-atomic"
 import { bootCheckPass } from "./boot-check"
+import { botRooms } from "./bot-rooms"
 import { copyKeeper } from "./copy-keeper"
 import { dashboardWatch } from "./dashboard-watch"
 import { extLock } from "./ext-lock"
@@ -273,7 +274,7 @@ const priorityLapse = async (ctx: Context) => {
   for (const line of await lapse(join(ctx.ops, ".."), ctx.now)) await ctx.send("ops", line)
 }
 
-const RUN_SLOTS = ["run-slot", "run-slot-2", "run-slot-3", "run-slot-4"]
+const RUN_SLOTS = ["run-slot", "run-slot-2", "run-slot-3", "run-slot-4", "run-slot-5", "run-slot-6"]
 const HOLD_AFTER_MS = 30 * 60_000
 
 const pidLive = (pid: number): boolean => {
@@ -285,7 +286,7 @@ const pidLive = (pid: number): boolean => {
   }
 }
 
-// A run-slot hold past 30 minutes while a waiter queues is told to ops once per hold: the four queue lanes' holder lines (`<who> <pid> <iso> <units> <size>`) give the holder and its start, runs.log's ask line for that who and pid the command (a hold can-take, a reread or the merge train's own mkdir made names none), a dead pid no alert, the queue's live waiter tickets counted by each ticket's pid as run-slot.sh's own queue read prunes the dead ones, and tick/run-slot-hold-told.json holds one `<slot>:<pid>` key per told hold, pruned to the live holds on every pass, a no-waiter one included.
+// A run-slot hold past 30 minutes while a waiter queues is told to ops once per hold: the queue lanes' holder lines (`<who> <pid> <iso> <units> <size>`) give the holder and its start, runs.log's ask line for that who and pid the command (a hold can-take, a reread or the merge train's own mkdir made names none), a dead pid no alert, the queue's live waiter tickets counted by each ticket's pid as run-slot.sh's own queue read prunes the dead ones, and tick/run-slot-hold-told.json holds one `<slot>:<pid>` key per told hold, pruned to the live holds on every pass, a no-waiter one included.
 export const runSlotHold = async (ctx: Context) => {
   const toldPath = join(ctx.ops, "tick", "run-slot-hold-told.json")
   const told = ((await readJson(toldPath).catch(() => null)) ?? {}) as Record<string, string>
@@ -745,14 +746,14 @@ const sweep = async (ctx: Context) => {
   }
 }
 
-const liveEnds = async (now: Date): Promise<Line[]> => {
+const liveEnds = async (now: Date, say: (line: Line) => Promise<void>): Promise<Line[]> => {
   const input = await liveInput(1, now.getTime() / 1000)
-  return autoEndSweep(input, liveDeps(input.projectsDir ?? ""))
+  return autoEndSweep(input, liveDeps(input.projectsDir ?? "", say))
 }
 
-// Ends each worker, reviewer and tester whose work is done (auto_end.ts), one line for each to its lead, or to an idle checker's live worker, told once until it changes; a session it could not end is told twice for one reason, then once as a fault.
+// Ends each worker, reviewer and tester whose work is done (auto_end.ts), one line for each to its lead, or to an idle checker's live worker, told once until it changes, a carried move's as soon as it is made; a session it could not end is told twice for one reason, then once as a fault.
 export const autoEnd =
-  (ends: (now: Date) => Promise<Line[]> = liveEnds) =>
+  (ends: (now: Date, say: (line: Line) => Promise<void>) => Promise<Line[]> = liveEnds) =>
   async (ctx: Context) => {
     const toldPath = join(ctx.ops, "tick", "auto-end-told.txt")
     const told = new Set(
@@ -762,11 +763,16 @@ export const autoEnd =
           .catch(() => ""),
       ),
     )
-    const said = await ends(ctx.now)
+    await mkdir(join(ctx.ops, "tick"), { recursive: true })
+    const said = await ends(ctx.now, async ({ text, to }) => {
+      if (told.has(text)) return
+      await ctx.send(to, text)
+      told.add(text)
+      await appendFile(toldPath, `${text}\n`)
+    })
     const counts = join(ctx.ops, "tick", "auto-end-not-ended.json")
     for (const line of await faulted(said, counts, ctx.now.getTime() / 1000))
       if (!told.has(line.text)) await ctx.send(line.to, line.text)
-    await mkdir(join(ctx.ops, "tick"), { recursive: true })
     await Bun.write(
       toldPath,
       said.flatMap((line) => (notEnded(line) ? [] : [`${line.text}\n`])).join(""),
@@ -933,7 +939,7 @@ export const seated = (ctx: Context): Context => {
   }
 }
 
-// A live lead's sweep cursor (sweep/<lead>.json in the data folder) untouched past 45 minutes tells that lead, but not while that lead's own sweep hold stands (leadHold), and 30 minutes after that line, with the file still unwritten, the dispatcher, once each per outage; tick/sweep-stale.json keeps each told lead's file time and when the lead heard, dropped once the file is written again.
+// A live lead's sweep cursor (sweep/<lead>.json in the data folder) untouched past 45 minutes tells that lead, but not while that lead's own sweep hold stands (leadHold), and 30 minutes after that line, with the file still unwritten, the dispatcher, whose line names the lead by its kind, once each per outage; tick/sweep-stale.json keeps each told lead's file time and when the lead heard, dropped once the file is written again.
 const SWEEP_STALE_MS = 45 * 60_000
 const SWEEP_ESCALATE_MS = 30 * 60_000
 const staleSweeps = async (ctx: Context) => {
@@ -954,12 +960,17 @@ const staleSweeps = async (ctx: Context) => {
     const file = await stat(join(ctx.ops, "..", "sweep", `${lead}.json`)).catch(() => null)
     if (!file || told[lead]?.mtime !== file.mtimeMs) delete told[lead]
     if (!file || ctx.now.getTime() - file.mtimeMs <= SWEEP_STALE_MS) continue
-    const text = `your sweep has not run since ${isoSeconds(file.mtime)}; re-create it by SESSIONS.md Keep the sweep running`
+    const line = (whose: string) =>
+      `${whose} sweep has not run since ${isoSeconds(file.mtime)}; re-create it by SESSIONS.md Keep the sweep running`
     const mark = (told[lead] ??= { mtime: file.mtimeMs })
     if (!mark.leadAt) {
-      if (await ctx.send(lead, text, true)) mark.leadAt = isoSeconds(ctx.now)
+      if (await ctx.send(lead, line("your"), true)) mark.leadAt = isoSeconds(ctx.now)
     } else if (!mark.dispatcher && ctx.now.getTime() - Date.parse(mark.leadAt) >= SWEEP_ESCALATE_MS)
-      mark.dispatcher = await ctx.send("dispatcher", text, true)
+      mark.dispatcher = await ctx.send(
+        "dispatcher",
+        line(kind === "ops" ? "ops'" : "builder's"),
+        true,
+      )
   }
   if (JSON.stringify(told) !== before) await writeAtomic(path, JSON.stringify(told))
 }
@@ -1327,6 +1338,8 @@ const relayWatch = async (ctx: Context) => {
 
 export const TOKEN_INVALID = "gh token invalid"
 export const GH_OFFLINE = "GitHub unreachable (network)"
+// How long the network stays down before its Inbox alert, since a short drop needs no person.
+export const GH_OFFLINE_WAIT_MS = 30 * 60_000
 export const KEYRING_WAITS = `${KEYRING_LOCKED}: no desktop session, so gh waits for the keyring to open, a desktop session, a boot, or 6 hours`
 const BOOT_MS = 10 * 60_000
 const HOUR_MS = 60 * 60_000
@@ -1381,7 +1394,15 @@ const loginInFile = async (ctx: Context, platform: NodeJS.Platform): Promise<boo
   return ghLoginSource(read?.out ?? "")?.startsWith("/") ?? false
 }
 
-// One probe of gh's active sign-in, since gh fails for any other account whose token a locked keyring keeps: null when it reads, else why not: past timeoutMs gh hangs, the network's when a HEAD of https://github.com then fails too within 5 s (a proxy or route that never answers holds gh past the cap; github.com, not api.github.com, since the API's 60 token-free calls an hour are every other token-free read's on the machine), else a plain timeout when gh's login lies in its own file, else the keyring's, a curl that cannot run (126, 127 or a throw) included; a failure whose Error line names a dial is the network's (gh calls the token invalid for any failed read), and a failure whose account line names the keyring as its store ("default" when the keyring gave no token, as a locked one gives none) with no desktop session up and no keyring that reads open is the locked keyring's. ctx.run is async, so a hang holds no other beat.
+// Whether a HEAD of https://github.com fails within 5 s: github.com, not api.github.com, since the API's 60 token-free calls an hour are every other token-free read's on the machine; false when curl cannot run (126, 127 or a throw), so a missing curl never blames the network.
+const githubDown = async (ctx: Context): Promise<boolean> => {
+  const reach = await ctx
+    .run(["curl", "-sS", "-I", "-o", "/dev/null", "--max-time", "5", "https://github.com"], 6000)
+    .catch(() => null)
+  return reach !== null && ![0, 126, 127].includes(reach.code)
+}
+
+// One probe of gh's active sign-in, since gh fails for any other account whose token a locked keyring keeps: null when it reads, else why not. Any failure is the network's when githubDown says so, since gh calls the token invalid for most failed reads and names the cause on an Error line only from 2.104.0 on. Past timeoutMs gh hangs, a plain timeout when gh's login lies in its own file, else the keyring's; a failure whose Error line names a dial is the network's too, since api.github.com alone can be down or the network back by the HEAD, and a failure whose account line names the keyring as its store ("default" when the keyring gave no token, as a locked one gives none) with no desktop session up and no keyring that reads open is the locked keyring's. ctx.run is async, so a hang holds no other beat.
 const ghProbe = async (
   ctx: Context,
   timeoutMs: number,
@@ -1392,14 +1413,11 @@ const ghProbe = async (
     .run(["gh", "auth", "status", "--active", "-h", "github.com"], timeoutMs)
     .catch(() => ({ code: 1, out: "" }))
   if (performance.now() - start >= timeoutMs) {
-    const reach = await ctx
-      .run(["curl", "-sS", "-I", "-o", "/dev/null", "--max-time", "5", "https://github.com"], 6000)
-      .catch(() => null)
-    if (reach && ![0, 126, 127].includes(reach.code)) return GH_OFFLINE
+    if (await githubDown(ctx)) return GH_OFFLINE
     return (await loginInFile(ctx, platform)) ? ghTimedOut(timeoutMs) : GH_HANGS
   }
   if (probe.code === 0) return null
-  if (/- Error: .*\bdial tcp\b/.test(probe.out)) return GH_OFFLINE
+  if (/- Error: .*\bdial tcp\b/.test(probe.out) || (await githubDown(ctx))) return GH_OFFLINE
   return /account \S+ \((?:default|keyring)\)/.test(probe.out) &&
     !(await desktopUp(ctx)) &&
     !(await keyringOpen(ctx))
@@ -1407,7 +1425,7 @@ const ghProbe = async (
     : TOKEN_INVALID
 }
 
-// gh-auth: probes gh's sign-in each minute for BOOT_MS after boot or wake and while it fails, else hourly, its last result in tick/gh-auth.json, which ghRead reads so no caller floods a broken gh. While its last probe read the locked keyring (KEYRING_LOCKED or GH_HANGS) and no desktop session is up, it starts no gh that reaches the keyring, since each such start leaks fds in the keyring daemon until gh hangs: it rewrites the result as KEYRING_WAITS with a fresh at, so ghDown stays fresh and the alert stays open (or is posted, when its first post failed), and probes again once the keyring reads open, on Linux gh's login lies in its own file, or a desktop session is up, on the first beat after a boot or wake, or KEYRING_PROBE_MS after its last probe. The first failure sends one line to Ops' waiter queue and posts one Inbox alert naming the fix; it stays quiet while gh keeps failing, and once gh reads again says so to Ops and resolves the alert.
+// gh-auth: probes gh's sign-in each minute for BOOT_MS after boot or wake and while it fails, else hourly, its last result in tick/gh-auth.json, which ghRead reads so no caller floods a broken gh. While its last probe read the locked keyring (KEYRING_LOCKED or GH_HANGS) and no desktop session is up, it starts no gh that reaches the keyring, since each such start leaks fds in the keyring daemon until gh hangs: it rewrites the result as KEYRING_WAITS with a fresh at, so ghDown stays fresh and the alert stays open (or is posted, when its first post failed), and probes again once the keyring reads open, on Linux gh's login lies in its own file, or a desktop session is up, on the first beat after a boot or wake, or KEYRING_PROBE_MS after its last probe. A last probe that read GH_OFFLINE holds gh back the same way, as a dropped network hides a locked keyring, rewritten as GH_OFFLINE and only while githubDown still says so; where gh can read its login it is probed each minute, since the HEAD can fail alone. The first failure sends one line to Ops' waiter queue and posts one Inbox alert naming the fix, a dropped network's alert only once it has lasted GH_OFFLINE_WAIT_MS since its first probe or the last boot or wake; it stays quiet while gh keeps failing, and once gh reads again says so to Ops and resolves the alert.
 export const ghAuth =
   (timeoutMs = GH_TIMEOUT_MS, platform: NodeJS.Platform = process.platform) =>
   async (ctx: Context) => {
@@ -1421,13 +1439,19 @@ export const ghAuth =
     const probed = Date.parse(last?.probed ?? last?.at ?? "")
     const waits =
       last?.ok === false &&
-      [GH_HANGS, KEYRING_LOCKED].some((words) => last.reason?.includes(words)) &&
+      [GH_HANGS, GH_OFFLINE, KEYRING_LOCKED].some((words) => last.reason?.includes(words)) &&
       probed >= upSince &&
       now - probed < KEYRING_PROBE_MS &&
       !(await desktopUp(ctx)) &&
       !(await keyringOpen(ctx)) &&
       !(await loginInFile(ctx, platform))
-    const reason = waits ? KEYRING_WAITS : await ghProbe(ctx, timeoutMs, platform)
+    const offline = last?.reason === GH_OFFLINE
+    const held = waits && (!offline || (await githubDown(ctx)))
+    const reason = !held
+      ? await ghProbe(ctx, timeoutMs, platform)
+      : offline
+        ? GH_OFFLINE
+        : KEYRING_WAITS
     const alert = last?.id && last.by ? { by: last.by, id: last.id } : null
     const roster = (await readJson(join(ctx.ops, "..", "roster.json")).catch(() => null)) as {
       agents?: unknown
@@ -1441,16 +1465,20 @@ export const ghAuth =
       await writeAtomic(path, JSON.stringify({ at, ok: true }))
       return
     }
+    const offlineSince = reason === GH_OFFLINE ? (last?.offlineSince ?? at) : undefined
     const failing: GhAuth = {
       at,
+      offlineSince,
       ok: false,
-      probed: waits ? new Date(probed).toISOString() : at,
+      probed: held ? new Date(probed).toISOString() : at,
       reason,
       ...alert,
     }
     await writeAtomic(path, JSON.stringify(failing))
     if (last?.ok !== false) await queueWaiterLine(ctx, ops, `gh cannot read GitHub: ${reason}`)
     if (alert) return
+    if (offlineSince && now - Math.max(Date.parse(offlineSince), upSince) < GH_OFFLINE_WAIT_MS)
+      return
     const posted = await postAlert(
       ctx,
       `gh cannot read GitHub: ${reason}`,
@@ -1528,6 +1556,12 @@ export const BEATS: Beat[] = [
   { cron: "*/5 * * * *", name: "priority-lapse", run: priorityLapse, to: "ops" },
   { cron: "* * * * *", name: "flow", run: flowBeat, to: "the builder and ops" },
   { cron: "*/5 * * * *", name: "run-slot-hold", run: runSlotHold, to: "ops" },
+  {
+    cron: "* * * * *",
+    name: "bot-rooms",
+    run: botRooms(),
+    to: "the dispatcher, a line a new comment in a bot's room; ops, once a room that fails",
+  },
   { cron: "* * * * *", name: "gh-auth", run: ghAuth(), to: "ops and the Inbox, once a failure" },
   { cron: "53 * * * *", name: "gh-spend", run: ghSpend(), to: "ops/log/gh-spend.jsonl" },
   {
@@ -1763,13 +1797,14 @@ export const resultOf = (state: Runner): string =>
     ? [...state.failures].map(([name, why]) => `${name}: ${why}`).join("; ")
     : "ok"
 
-// The heartbeat api/hono/src/lib/dashboard/ops.ts reads.
+// The heartbeat api/hono/src/lib/dashboard/ops.ts reads; ops-sweep's opsDown reads extra, a state that passes by itself and since when, and ops-mac-tunnel reads its own at a start.
 export const beat = (
   path: string,
   startedAt: Date,
   now: Date,
   lastResult: string,
   job = "ops-tick",
+  extra: { settling?: boolean; settlingSince?: string } = {},
 ) =>
   writeAtomic(
     path,
@@ -1780,5 +1815,6 @@ export const beat = (
       lastResult,
       pid: process.pid,
       startedAt: startedAt.toISOString(),
+      ...extra,
     })}\n`,
   )

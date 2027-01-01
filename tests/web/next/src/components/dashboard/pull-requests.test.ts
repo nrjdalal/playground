@@ -142,6 +142,17 @@ describe("the Pull requests tab's work queue", () => {
     expect(html.indexOf("Waits on")).toBeLessThan(html.indexOf("Approvals"))
   })
 
+  test("a late search spins, and never reads as refused or as none open", () => {
+    const html = renderWork({
+      label: "Work",
+      problem: { late: true, reason: "GitHub has not answered yet", setup: false },
+      pulls: [],
+    })
+    expect(html).toContain("animate-spin")
+    expect(html).not.toContain("GitHub")
+    expect(html).not.toContain("No open pull requests.")
+  })
+
   test("says why when the search failed, and says so when nothing is open", () => {
     expect(
       renderWork({

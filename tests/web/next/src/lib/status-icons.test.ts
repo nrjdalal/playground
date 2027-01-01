@@ -53,6 +53,7 @@ const SET = [
   ["parked", "RiPauseCircleLine", "text-inactive", "Parked", false],
   ["unknown", "RiQuestionLine", "text-inactive", "State unknown", false],
   ["idle", "RiCheckboxBlankCircleLine", "text-inactive", "Idle", false],
+  ["late", "RiCheckboxBlankCircleLine", "text-transparent", "", false],
   ["done", "RiCheckboxCircleLine", "text-success", "Done", false],
 ] as const
 
@@ -114,6 +115,7 @@ const agent = (fields: Partial<Agent> = {}): Agent => ({
   name: "worker-greed",
   parked: null,
   pr: pull(),
+  pullKey: "",
   pullProblem: null,
   report: null,
   role: "worker",

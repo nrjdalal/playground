@@ -14,6 +14,7 @@ import {
   metricsBusy,
   type ModelConfig,
   type ModelDeps,
+  type Ran,
   recordServer,
   sizeOf,
   useModel,
@@ -56,6 +57,8 @@ type Box = {
   // what docker update answers when it fails
   restartFails?: string
   serves: Record<string, string>
+  // what ssh writes to stderr, which the runner puts after the command's own answer
+  warning?: string
 }
 
 const PEER: Machine = { name: "spark-test", target: "me@spark-test" }
@@ -121,14 +124,21 @@ const stub = (box: Box, data: string, overrides: Partial<ModelDeps> = {}) => {
         if (!box.containers.has(found[1]!)) return { code: 1, out: "Error: No such object" }
         const lasted = box.crashed?.get(found[1]!)
         const startedAt = new Date(clock - (lasted ?? 0) * 60_000).toISOString()
-        return { code: 0, out: `true ${lasted === undefined ? 0 : 1} ${startedAt}\n` }
+        return {
+          code: 0,
+          out: `true ${lasted === undefined ? 0 : 1} ${startedAt}\n${box.warning ?? ""}`,
+        }
       }
       if ((found = /^docker rm -fv (\S+)$/.exec(command))) {
         steps.push(`stop ${found[1]}`)
         box.crashed?.delete(found[1]!)
-        return box.containers.delete(found[1]!)
-          ? { code: 0, out: `${found[1]}\n` }
-          : { code: 1, out: "Error: No such container" }
+        // docker rm -fv exits 0 for a name no container has, measured on Docker 29.6.2
+        return {
+          code: 0,
+          out: box.containers.delete(found[1]!)
+            ? `${found[1]}\n`
+            : `Error response from daemon: No such container: ${found[1]}\n`,
+        }
       }
       if ((found = /^docker update --restart unless-stopped (\S+)$/.exec(command))) {
         steps.push(`restart ${found[1]}`)
@@ -157,7 +167,7 @@ const stub = (box: Box, data: string, overrides: Partial<ModelDeps> = {}) => {
         steps.push(`health ${found[1]}`)
         const status = next(box.health, "200")
         // curl exits 7 when nothing listens on the port
-        return { code: status === "000" ? 7 : 0, out: status }
+        return { code: status === "000" ? 7 : 0, out: `${status}${box.warning ?? ""}` }
       }
       throw new Error(`unexpected command: ${command}`)
     },
@@ -169,6 +179,30 @@ const stub = (box: Box, data: string, overrides: Partial<ModelDeps> = {}) => {
     ...overrides,
   }
   return { advance: (ms: number) => (clock += ms), calls, deps, holds, steps }
+}
+
+const WARNING = "Warning: Permanently added 'spark-test' to the list of known hosts.\n"
+// what a look at a container reads when docker, or ssh to its machine, does not answer
+const SILENT = [
+  { code: 1, out: "failed to connect to the docker API at unix:///var/run/docker.sock\n" },
+  { code: 255, out: "ssh: connect to host spark-test port 22: No route to host\n" },
+]
+// deps whose stop of a container fails, each look after it answering as given, or from the box when none is
+const unstoppable = ({ deps }: ReturnType<typeof stub>, look?: Ran): ModelDeps => {
+  let tried = false
+  return {
+    ...deps,
+    run: async (argv, timeoutMs) => {
+      const command = argv.at(-1)!
+      if (command.startsWith("docker rm -fv ")) {
+        tried = true
+        return { code: 1, out: "boom\n" }
+      }
+      return tried && look && command.startsWith("docker inspect ")
+        ? look
+        : deps.run(argv, timeoutMs)
+    },
+  }
 }
 
 const scratch = () => mkdtempSync(join(tmpdir(), "local-model-"))
@@ -374,7 +408,7 @@ describe("playground model use (PG-2543)", () => {
     const claimed = stub(box({ containers: new Set(["local-vllm-m-model"]) }), data)
     expect(await useModel("m-model", claimed.deps)).toEqual({
       code: 1,
-      line: "local-vllm-m-model on spark-test was not started by playground model use, so it is left as it is: stop it by hand, then run playground model use m-model",
+      line: "local-vllm-m-model on spark-test was not started by playground model use, so it is left as it is: check it, or remove it by hand and run playground model use m-model again",
     })
     expect(claimed.steps).toEqual(["serves m-model", "inspect local-vllm-m-model"])
     // the hand-started server holds the memory; the start waits, refuses, and leaves it running
@@ -404,6 +438,82 @@ describe("playground model use (PG-2543)", () => {
       "stop local-vllm-m-model",
     ])
     expect(await modelServers(data, PEER.name)).toEqual({})
+  })
+
+  // a server this command started, crashed a minute ago, its port refusing connections
+  const crashedK = () =>
+    box({
+      containers: new Set(["local-vllm-k-model"]),
+      crashed: new Map([["local-vllm-k-model", 1]]),
+      health: ["000"],
+    })
+
+  test.each(SILENT)(
+    "PG-4508 a restart whose stop fails keeps its row while the look after it reads $out",
+    async (look) => {
+      const data = scratch()
+      await writeMachineState(data, PEER.name, { servers: { "k-model": kServer } })
+      const run = stub(crashedK(), data)
+      expect(await useModel("k-model", unstoppable(run, look))).toEqual({
+        code: 1,
+        line: "docker rm -fv local-vllm-k-model failed on spark-test, so nothing started",
+      })
+      expect(run.steps.some((step) => step.startsWith("serve "))).toBe(false)
+      expect(await modelServers(data, PEER.name)).toEqual({ "k-model": kServer })
+    },
+  )
+
+  test("PG-4508 a swap whose stop fails keeps the running model's row while docker does not answer", async () => {
+    const data = scratch()
+    await writeMachineState(data, PEER.name, { servers: { "k-model": kServer } })
+    const run = stub(box({ containers: new Set(["local-vllm-k-model"]), memory: [32.4] }), data)
+    expect(await useModel("m-model", unstoppable(run, SILENT[0]))).toEqual({
+      code: 1,
+      line: "docker rm -fv local-vllm-k-model failed on spark-test, so nothing started",
+    })
+    expect(await modelServers(data, PEER.name)).toEqual({ "k-model": kServer })
+    expect(await modelHold(data, PEER.name)).toBeNull()
+  })
+
+  // docker's words, which can differ between its versions
+  test.each([
+    "Error: No such object: local-vllm-k-model",
+    "error: no such object: local-vllm-k-model",
+    "Error response from daemon: No such container: local-vllm-k-model",
+  ])("PG-4508 a restart whose stop fails goes on once docker says %s", async (out) => {
+    const data = scratch()
+    await writeMachineState(data, PEER.name, { servers: { "k-model": kServer } })
+    const run = stub(crashedK(), data)
+    await useModel("k-model", unstoppable(run, { code: 1, out }))
+    expect(run.steps.some((step) => step.startsWith("serve k-model"))).toBe(true)
+  })
+
+  test.each([
+    ["docker still shows it", undefined],
+    ["docker does not answer", SILENT[0]],
+  ])(
+    "PG-4508 a server whose stop fails when memory runs low keeps its row and may still run: %s",
+    async (_, look) => {
+      const data = scratch()
+      const peer = box({ health: ["000"], memory: [117.1, 14] })
+      expect(await useModel("m-model", unstoppable(stub(peer, data), look))).toEqual({
+        code: 1,
+        line: "free memory on spark-test fell to 14 GiB while m-model loaded, under 15 GiB, but docker rm -fv local-vllm-m-model failed, so it may still run: check it, or stop it by hand",
+      })
+      expect((await modelServers(data, PEER.name))["m-model"]?.container).toBe("local-vllm-m-model")
+    },
+  )
+
+  test("PG-4508 a server just started keeps its row when docker does not answer the look at it", async () => {
+    const data = scratch()
+    const { deps, steps } = stub(box(), data)
+    const { run } = deps
+    deps.run = async (argv, timeoutMs) =>
+      steps.some((step) => step.startsWith("serve ")) && argv.at(-1)!.startsWith("docker inspect ")
+        ? SILENT[0]!
+        : run(argv, timeoutMs)
+    expect((await useModel("m-model", deps)).started).toBe(true)
+    expect(Object.keys(await modelServers(data, PEER.name))).toEqual(["m-model"])
   })
 
   test("a drain that outlasts drainMinutes keeps K serving and lifts the hold", async () => {
@@ -442,6 +552,41 @@ describe("playground model use (PG-2543)", () => {
       "metrics 8000",
       "inspect local-vllm-k-model",
     ])
+  })
+
+  test.each(SILENT)(
+    "PG-4508 a swap waits for a server whose /metrics is silent while the look at it reads $out",
+    async (look) => {
+      const data = scratch()
+      await writeMachineState(data, PEER.name, { servers: { "k-model": kServer } })
+      const { deps, steps } = stub(
+        box({
+          busy: { 8000: [null] },
+          containers: new Set(["local-vllm-k-model"]),
+          memory: [32.4],
+        }),
+        data,
+      )
+      const { run } = deps
+      deps.run = async (argv, timeoutMs) =>
+        /^docker inspect .* local-vllm-k-model$/.test(argv.at(-1)!) ? look : run(argv, timeoutMs)
+      expect(await useModel("m-model", deps)).toEqual({
+        code: 1,
+        line: "k-model still answers neither /metrics nor docker inspect after 30 minutes, so it is left as it is",
+      })
+      expect(steps.some((step) => step.startsWith("stop "))).toBe(false)
+      expect(await modelServers(data, PEER.name)).toEqual({ "k-model": kServer })
+    },
+  )
+
+  test("PG-4508 a swap ends its wait once docker answers that the silent server does not run", async () => {
+    const data = scratch()
+    await writeMachineState(data, PEER.name, { servers: { "k-model": kServer } })
+    const peer = { ...crashedK(), busy: { 8000: [null] }, health: ["200"], memory: [32.4, 117.1] }
+    const { deps, holds, steps } = stub(peer, data)
+    expect((await useModel("m-model", deps)).started).toBe(true)
+    expect(steps).toContain("stop local-vllm-k-model")
+    expect(holds).toEqual([])
   })
 
   test("a peer that does not answer over ssh is named, not read as a missing serve.sh", async () => {
@@ -595,15 +740,30 @@ describe("playground model use (PG-2543)", () => {
     ])
   })
 
-  test("PG-3784 a kept model that crashed and answers again is left to serve", async () => {
-    const data = scratch()
-    await writeMachineState(data, PEER.name, { servers: { "k-model": kServer } })
-    const container = "local-vllm-k-model"
-    const peer = box({ containers: new Set([container]), crashed: new Map([[container, 1]]) })
-    const { deps, steps } = stub(peer, data)
-    expect(await keepUp(deps)).toBeNull()
-    expect(steps).toEqual(["metrics 8000", "serves k-model", `inspect ${container}`, "health 8000"])
-  })
+  test.each([
+    ["", undefined],
+    [", and a warning follows docker's answer and /health's", WARNING],
+  ])(
+    "PG-3784 a kept model that crashed and answers again is left to serve%s",
+    async (_, warning) => {
+      const data = scratch()
+      await writeMachineState(data, PEER.name, { servers: { "k-model": kServer } })
+      const container = "local-vllm-k-model"
+      const peer = box({
+        containers: new Set([container]),
+        crashed: new Map([[container, 1]]),
+        warning,
+      })
+      const { deps, steps } = stub(peer, data)
+      expect(await keepUp(deps)).toBeNull()
+      expect(steps).toEqual([
+        "metrics 8000",
+        "serves k-model",
+        `inspect ${container}`,
+        "health 8000",
+      ])
+    },
+  )
 
   test("PG-3784 a kept model that crashed once and has served since is left alone while it is too busy to answer", async () => {
     const data = scratch()
@@ -620,21 +780,66 @@ describe("playground model use (PG-2543)", () => {
     expect(steps).toEqual(["metrics 8000", "serves k-model", `inspect ${container}`])
   })
 
-  test("PG-3784 a swap waits for a server that crashed once and has served since, though its /metrics is silent", async () => {
+  test.each([
+    ["", undefined],
+    [", and a warning follows docker's answer", WARNING],
+  ])(
+    "PG-3784 a swap waits for a server that crashed once and has served since, though its /metrics is silent%s",
+    async (_, warning) => {
+      const data = scratch()
+      await writeMachineState(data, PEER.name, { servers: { "k-model": kServer } })
+      const container = "local-vllm-k-model"
+      const peer = box({
+        busy: { 8000: [null] },
+        containers: new Set([container]),
+        crashed: new Map([[container, 15]]),
+        memory: [32.4],
+        warning,
+      })
+      const { deps, steps } = stub(peer, data)
+      expect((await useModel("m-model", deps)).line).toBe(
+        "k-model still does not answer /metrics while it runs after 30 minutes, so it keeps serving",
+      )
+      expect(steps.some((step) => step.startsWith("stop"))).toBe(false)
+    },
+  )
+
+  test.each([
+    ["ssh fails", { code: 255, out: "No route to host\n" }, "exit 255: No route to host"],
+    ["the runner ends a call that hangs", { code: 143, out: "" }, "exit 143: no output"],
+  ])(
+    "PG-4722 a kept model that crashed is left as it is when %s for the /health call alone",
+    async (_, look, why) => {
+      const data = scratch()
+      await writeMachineState(data, PEER.name, { servers: { "k-model": kServer } })
+      const { deps, steps } = stub(crashedK(), data)
+      const { run } = deps
+      deps.run = async (argv, timeoutMs) =>
+        argv.at(-1)!.startsWith("curl -s ") ? look : run(argv, timeoutMs)
+      expect(await useModel("k-model", deps)).toEqual({
+        code: 1,
+        line: `the /health call to k-model on spark-test failed (${why}), so nothing changed`,
+      })
+      expect(steps).toEqual(["serves k-model", "inspect local-vllm-k-model"])
+      expect(await modelServers(data, PEER.name)).toEqual({ "k-model": kServer })
+    },
+  )
+
+  test("PG-4722 a new server that answers 200 with a warning after it reads as serving", async () => {
     const data = scratch()
-    await writeMachineState(data, PEER.name, { servers: { "k-model": kServer } })
-    const container = "local-vllm-k-model"
-    const peer = box({
-      busy: { 8000: [null] },
-      containers: new Set([container]),
-      crashed: new Map([[container, 15]]),
-      memory: [32.4],
+    const { deps } = stub(box({ warning: WARNING }), data)
+    expect(await useModel("k-model", deps)).toMatchObject({ code: 0, started: true })
+  })
+
+  test("PG-4722 after a refusal, a kept model that answers 200 with a warning after it is not named as silent", async () => {
+    const data = scratch()
+    await writeMachineState(data, PEER.name, {
+      refused: { at: "2026-11-17T05:55:00.000Z", line: "no room for k-model" },
+      servers: { "k-model": kServer },
     })
-    const { deps, steps } = stub(peer, data)
-    expect((await useModel("m-model", deps)).line).toBe(
-      "k-model still does not answer /metrics while it runs after 30 minutes, so it keeps serving",
-    )
-    expect(steps.some((step) => step.startsWith("stop"))).toBe(false)
+    const peer = box({ containers: new Set(["local-vllm-k-model"]), warning: WARNING })
+    expect(await keepUp(stub(peer, data).deps)).toBeNull()
+    expect((await machineState(data, PEER.name)).refused).toBeUndefined()
   })
 
   test("PG-3784 another model that keeps crashing is silent, not busy, so its idle stop brings the kept one back", async () => {
@@ -792,7 +997,6 @@ describe("playground model use (PG-2543)", () => {
       "serves k-model",
       "inspect local-vllm-k-model",
       "stop local-vllm-k-model",
-      "inspect local-vllm-k-model",
       "memory",
       "serve k-model as local-vllm-k-model on 8000 at 0.33 for 14",
       "inspect local-vllm-k-model",
@@ -860,6 +1064,72 @@ describe("the keep beat reads each server's /metrics (PG-2559, PG-2604)", () => 
     expect(await keepUp(deps)).toBeNull()
     expect(steps).toEqual(["metrics 8000", "inspect local-vllm-m-model"])
     expect(peer.containers.has("local-vllm-m-model")).toBe(true)
+    expect((await modelServers(data, PEER.name))["m-model"]?.busyAt).toBe(
+      "2026-11-17T06:00:00.000Z",
+    )
+  })
+
+  test.each(SILENT)(
+    "PG-4715 a silent /metrics past idleMinutes stops nothing while the look at the container reads $out",
+    async (look) => {
+      const data = scratch()
+      await writeMachineState(data, PEER.name, { servers: { "m-model": mServer } })
+      const peer = box({ busy: { 8000: [null] }, containers: new Set(["local-vllm-m-model"]) })
+      const { deps, steps } = stub(peer, data)
+      const { run } = deps
+      deps.run = async (argv, timeoutMs) =>
+        argv.at(-1)!.startsWith("docker inspect ") ? look : run(argv, timeoutMs)
+      expect(await keepUp(deps)).toBeNull()
+      expect(steps).toEqual(["metrics 8000"])
+      expect(await modelServers(data, PEER.name)).toEqual({ "m-model": mServer })
+    },
+  )
+
+  test("PG-4715 a silent server docker restarted once is not stopped past idleMinutes, though a warning follows docker's answer", async () => {
+    const data = scratch()
+    await writeMachineState(data, PEER.name, { servers: { "m-model": mServer } })
+    const container = "local-vllm-m-model"
+    const peer = box({
+      busy: { 8000: [null] },
+      containers: new Set([container]),
+      crashed: new Map([[container, 15]]),
+      warning: WARNING,
+    })
+    const { deps, steps } = stub(peer, data)
+    expect(await keepUp(deps)).toBeNull()
+    expect(steps).toEqual(["metrics 8000", `inspect ${container}`])
+  })
+
+  test("PG-4715 a server whose container docker calls gone loses its row past idleMinutes, and the kept one comes back", async () => {
+    const data = scratch()
+    await writeMachineState(data, PEER.name, { servers: { "m-model": mServer } })
+    const { deps, steps } = stub(box({ busy: { 8000: [null] } }), data)
+    expect(await keepUp(deps)).toContain("k-model serves on spark-test")
+    expect(steps.slice(0, 3)).toEqual([
+      "metrics 8000",
+      "inspect local-vllm-m-model",
+      "stop local-vllm-m-model",
+    ])
+    expect(Object.keys(await modelServers(data, PEER.name))).toEqual(["k-model"])
+  })
+
+  test("PG-4715 an idle server whose stop fails keeps its row and its last busy time", async () => {
+    const data = scratch()
+    await writeMachineState(data, PEER.name, { servers: { "m-model": mServer } })
+    const run = stub(box({ containers: new Set(["local-vllm-m-model"]) }), data)
+    expect(await keepUp(unstoppable(run))).toBeNull()
+    expect(await modelServers(data, PEER.name)).toEqual({ "m-model": mServer })
+  })
+
+  test("PG-4715 a server with requests past idleMinutes is not stopped, and its idle time starts again", async () => {
+    const data = scratch()
+    await writeMachineState(data, PEER.name, { servers: { "m-model": mServer } })
+    const { deps, steps } = stub(
+      box({ busy: { 8000: [2] }, containers: new Set(["local-vllm-m-model"]) }),
+      data,
+    )
+    expect(await keepUp(deps)).toBeNull()
+    expect(steps).toEqual(["metrics 8000"])
     expect((await modelServers(data, PEER.name))["m-model"]?.busyAt).toBe(
       "2026-11-17T06:00:00.000Z",
     )
@@ -1098,6 +1368,53 @@ describe("playground model record, a server started by hand", () => {
     expect(servers["k-model"]?.container).toBe("local-vllm-k-model")
   })
 
+  for (const [fault, crashed] of [
+    ["crashed is not removed", new Map([["local-vllm-k-model", 1]])],
+    ["runs while its port refuses is not said to serve", new Map<string, number>()],
+  ] as const)
+    test(`PG-4508 a recorded server's own container that ${fault}, and it and the row stay`, async () => {
+      const container = "local-vllm-k-model"
+      const data = scratch()
+      await recordServer("k-model", 8001, 2, { ...at, data })
+      const before = await modelServers(data, PEER.name)
+      const peer = box({ containers: new Set([container]), crashed, health: ["000"] })
+      const run = stub(peer, data)
+      expect(await useModel("k-model", run.deps)).toEqual({
+        code: 1,
+        line: `${container} on ${PEER.name} is already there and does not answer, so it is left as it is: check it, or remove it by hand and run playground model use k-model again`,
+      })
+      expect(run.steps.some((step) => /^(serve|stop) /.test(step))).toBe(false)
+      expect(peer.containers.has(container)).toBe(true)
+      expect(await modelServers(data, PEER.name)).toEqual(before)
+    })
+
+  test.each(SILENT)(
+    "PG-4508 a recorded server's container is left alone while the look at it reads $out",
+    async (look) => {
+      const data = scratch()
+      await recordServer("k-model", 8001, 2, { ...at, data })
+      const before = await modelServers(data, PEER.name)
+      const { deps, steps } = stub(box({ health: ["000"] }), data)
+      const { run } = deps
+      deps.run = async (argv, timeoutMs) =>
+        argv.at(-1)!.startsWith("docker inspect ") ? look : run(argv, timeoutMs)
+      expect(await useModel("k-model", deps)).toEqual({
+        code: 1,
+        line: `docker on ${PEER.name} did not say whether local-vllm-k-model is there (${look.out.trim()}), so nothing changed`,
+      })
+      expect(steps).toEqual(["health 8001", "serves k-model"])
+      expect(await modelServers(data, PEER.name)).toEqual(before)
+    },
+  )
+
+  test("PG-4508 model use of a recorded server with no container of its name stops none", async () => {
+    const data = scratch()
+    await recordServer("k-model", 8001, 2, { ...at, data })
+    const run = stub(box({ health: ["000", "200"] }), data)
+    expect((await useModel("k-model", run.deps)).started).toBe(true)
+    expect(run.steps.some((step) => step.startsWith("stop "))).toBe(false)
+  })
+
   test("model use of a recorded server that is down leaves its row when the start is refused for memory", async () => {
     const data = scratch()
     await recordServer("k-model", 8001, 2, { ...at, data })
@@ -1143,6 +1460,16 @@ describe("playground model record, a server started by hand", () => {
     const result = await useModel("k-model", run.deps)
     expect(result.line).toContain("so it keeps serving")
     expect((await modelServers(data, PEER.name))["k-model"]).toEqual(before)
+  })
+
+  test("PG-4722 model use of a recorded server that answers 200 with a warning after it says that it serves", async () => {
+    const data = scratch()
+    await recordServer("k-model", 8001, 2, { ...at, data })
+    const run = stub(box({ warning: WARNING }), data)
+    expect(await useModel("k-model", run.deps)).toEqual({
+      code: 0,
+      line: "k-model already serves on spark-test at 127.0.0.1:8001",
+    })
   })
 
   test("model use of a recorded server that answers without being healthy refuses and changes nothing", async () => {

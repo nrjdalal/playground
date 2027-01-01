@@ -3,15 +3,16 @@ import { appendFile, lstat, mkdir, readdir, realpath, unlink } from "node:fs/pro
 import { homedir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
 
-import { configDirOf } from "@packages/env/data-dir"
 import {
   archiveUnlanded,
   bareWorktree,
   bundleToTrash,
   movesLeft,
+  type Proc,
   quarantine,
   removeStale,
   type Roots,
+  scratchHolder,
   stripRebuildable,
   unpushed,
 } from "@packages/safe-delete"
@@ -21,14 +22,16 @@ import {
   type CleanupDeps,
   cleanupDeps,
   cleanWorktree,
+  liveNames,
 } from "../../../../scripts/ops/optimizer/auto_end"
 import STATUSES from "../../../../scripts/roster-statuses.json"
 import { mediaDir } from "../ops-wa/folders"
 import { reapersOf } from "../orphan-reapers"
+import { processes } from "../playground/rm"
 import { REHEARSAL_PREFIX } from "../ship/rehearsal"
 import { machineRoots } from "../trash"
 import { writeAtomic } from "../write-atomic"
-import { CWDS, cwdsOf, endOrphans, orphansOf, procsOf, PS } from "./orphans"
+import { CWDS, cwdsOf, endOrphans, lsofName, orphansOf, procsOf, PS } from "./orphans"
 import type { Context } from "./tick"
 import {
   aged,
@@ -46,7 +49,7 @@ import { APPROVALS, approvalsOf, cardNight, type CardState, type Kept } from "./
 const GB = 1024 ** 3
 // How long an ended row keeps its scratch/ and scratchpad/ folders after its newest closes/<name> record, whatever its endReason, since a resume can bring it back.
 const CLOSE_KEEP_MS = 7 * 86_400_000
-// How long a file the owner sent over WhatsApp stays in <data>/wa/media before it goes to the trash, which keeps it up to 7 days more.
+// How long a file the owner or a group sent over WhatsApp stays in <data>/wa/media before it goes to the trash, which keeps it up to 7 days more.
 const MEDIA_KEEP_MS = 7 * 86_400_000
 const TURBO_CACHE = join(homedir(), ".cache", "turbo", "playground")
 
@@ -63,11 +66,11 @@ export type Prs = {
 export type Ref = { name: string; sha: string; subject?: string }
 export type Worktree = { branch: string | null; path: string }
 
-// What the beat reads and runs beyond ctx.run, so a test hands it fakes: the merge-time cleanup's deps, free bytes on the data folder's disk, the PRs of branches and numbers and the states of issues in the repo a folder's origin names (the checkout's when none is given; null when GitHub cannot be read), the folders other repos are read in, the names of the live sessions, the roots safe-delete's quarantine reads, the turbo cache's folder, the temp folders a rehearsal is made in, the clock the cap's pacing reads, the sleep it waits on, and each machine's unused space.
+// What the beat reads and runs beyond ctx.run, so a test hands it fakes: the merge-time cleanup's deps, free bytes on the data folder's disk, the PRs of branches and numbers and the states of issues in the repo a folder's origin names (the checkout's when none is given; null when GitHub cannot be read), the folders other repos are read in, the names of the live sessions (null when they cannot be read), the roots safe-delete's quarantine reads, the turbo cache's folder, the temp folders a rehearsal is made in, the clock the cap's pacing reads, the sleep it waits on, and each machine's unused space.
 export type NightDeps = {
   cleanup: () => Promise<CleanupDeps | null>
   free: (dir: string) => number
-  live: () => Promise<string[]>
+  live: () => Promise<string[] | null>
   now: () => number
   prs: (
     ctx: Context,
@@ -76,6 +79,7 @@ export type NightDeps = {
     dir?: string,
     issues?: number[],
   ) => Promise<Prs | null>
+  procs: () => Proc[] | null
   roots: (data: string, checkout: string) => Promise<string[]>
   sleep: (ms: number) => Promise<void>
   temps: () => string[]
@@ -398,6 +402,8 @@ export function tempFolders(tmp = "/tmp"): string[] {
 const RM_CAP = /refused a \d+th removal: .* moved \d+ paths in the last minute/
 const CAP_WAIT_MS = 60_000
 const CAP_WAIT_BOUND_MS = 600_000
+// room for a day's 100 files of the groups (ops-wa/group.ts) and the owner's own
+const MEDIA_WAIT_BOUND_MS = 40 * CAP_WAIT_MS
 // The refs API's answer for a sha GitHub does not hold (measured, 422).
 const UNKNOWN_SHA = /Object does not exist/
 
@@ -668,7 +674,7 @@ export const nightlyClean =
       if (!repos.length) return "none with a .claude/worktrees folder"
       const cwds = lines((await ctx.run(["lsof", "-a", "-d", "cwd", "-F", "n"])).out)
         .filter((l) => l.startsWith("n/"))
-        .map((l) => l.slice(1))
+        .map((l) => lsofName(l.slice(1)))
       if (!cwds.length) return "lsof unreadable, none removed"
       const roster = await readRoster(data)
       if (roster === null) return "the roster unreadable, none removed"
@@ -733,7 +739,7 @@ export const nightlyClean =
       }
       return out.join("; ")
     })
-    // Each folder, and each loose <id>-* file, in the data folder's scratch/, and each folder in its scratchpad/ but archive/ (the worktree step's), whose session is gone: no live session, no roster row whose status is not ended and no ended row closed under CLOSE_KEEP_MS ago (closedLately, whatever its endReason) shares its leading id, and a file with no <id>- lead stays. It goes to the trash whole through quarantine, a scratch/ entry by its gone option, past the 5,000-file tripwire and the 2 GB cap, and a scratchpad/ folder by its ended option, past the tripwire alone, so the rest of the data folder stays protected and playground rm --restore brings it back. A kept closed session's scratchpad loses its clones' node_modules and web/next/.next, which an install or a build rebuilds, and keeps their source for the resume; each kept entry is counted in the step's log line, and one whose strip removed something or failed is named too.
+    // Each folder, and each loose <id>-* file, in the data folder's scratch/, and each folder in its scratchpad/ but archive/ (the worktree step's), whose session is gone: no live session, no roster row whose status is not ended and no ended row closed under CLOSE_KEEP_MS ago (closedLately, whatever its endReason) shares its leading id, and a file with no <id>- lead stays. It goes to the trash whole through quarantine, a scratch/ entry by its gone option, past the 5,000-file tripwire and the 2 GB cap, and a scratchpad/ folder by its ended option, past the tripwire alone, so the rest of the data folder stays protected and playground rm --restore brings it back. A kept closed session's scratchpad loses its clones' node_modules and web/next/.next, which an install or a build rebuilds, and keeps their source for the resume, but a clone a process uses stays whole; each kept entry is counted in the step's log line, and one whose strip removed something or failed is named too.
     await step("gone sessions", async () => {
       const now = ctx.now.getTime()
       // a row whose status is ended holds no folder, but one closed lately, which a resume can bring back
@@ -744,10 +750,19 @@ export const nightlyClean =
       )
       if (open === null || roster === null) return "the roster unreadable, none removed"
       const idOf = (name: string) => name.split("-")[0]!
-      const live = new Set((await deps.live()).map(idOf))
+      const names = await deps.live()
+      if (!names) {
+        await ctx.send(
+          "ops",
+          "nightly-clean kept every scratch folder and file of closed sessions as it is, since the live sessions cannot be read",
+        )
+        return "the live sessions unreadable, none removed"
+      }
+      const live = new Set(names.map(idOf))
       let gone = 0
       let read = 0
       let recent = 0
+      let unlisted = 0
       for (const folder of ["scratch", "scratchpad"] as const) {
         const dir = join(data, folder)
         const entries = await readdir(dir, { withFileTypes: true }).catch(() => null)
@@ -778,7 +793,11 @@ export const nightlyClean =
               }
             for (const clone of clones)
               try {
-                stripped.push(...stripRebuildable(clone).map((rel) => join(clone, rel)))
+                let procs: Proc[] | null = []
+                const used = scratchHolder(clone, data, () => (procs = deps.procs()))
+                if (!procs) unlisted++
+                else if (used) why(clone, used)
+                else stripped.push(...stripRebuildable(clone).map((rel) => join(clone, rel)))
               } catch (error) {
                 why(clone, error)
               }
@@ -789,18 +808,21 @@ export const nightlyClean =
             )
             continue
           }
+          let procs: Proc[] | null = []
           const moved = quarantine(
             path,
             {
               ...(folder === "scratch"
                 ? { gone: true as const }
                 : { ended: { live: STATUSES.live, roster: join(data, "roster.json") } }),
+              procs: () => (procs = deps.procs()),
               reason: `nightly-clean: the ${folder} ${kind} of a session that is gone`,
               session: entry.name.replace(/[^A-Za-z0-9-]/g, "-"),
             },
             deps.trashRoots(),
           )
-          if ("refused" in moved) kept.push(`${folder} ${path} kept: ${moved.refused}`)
+          if (!procs) unlisted++
+          else if ("refused" in moved) kept.push(`${folder} ${path} kept: ${moved.refused}`)
           else {
             gone++
             removed.push(
@@ -809,6 +831,11 @@ export const nightlyClean =
           }
         }
       }
+      if (unlisted)
+        await ctx.send(
+          "ops",
+          `nightly-clean kept ${unlisted} scratch entries and clones of closed sessions as they are, since the process list cannot be read`,
+        )
       return read
         ? `trashed ${gone}, kept ${recent} closed under 7 days ago`
         : "none: the data folder holds no folder of theirs"
@@ -855,7 +882,7 @@ export const nightlyClean =
         removed.push(`${gone} skill snapshots in ${join(data, "orgs")} (playground rm --list)`)
       return `trashed ${gone}, ${left ? `${left.length} left for the next run` : `the rest kept: ${unread}`}`
     })
-    // Each plain file ops-wa kept over 7 days ago goes to the trash through safe-delete's wa-media carve-out, which takes only the names ops-wa writes; a link and a folder stay unread, and each other old file stays, named. safe-delete takes 3 moves a minute, so the step waits a minute for room, 10 minutes in all, and leaves the rest for the next night.
+    // Each plain file ops-wa kept over 7 days ago goes to the trash through safe-delete's wa-media carve-out, which takes only the names ops-wa writes; a link and a folder stay unread, and each other old file stays, named. safe-delete takes 3 moves a minute, so the step waits a minute for room, 40 minutes in all, and leaves the rest for the next night.
     await step("WhatsApp files", async () => {
       const dir = mediaDir(data)
       const session = "nightly-clean-whatsapp"
@@ -870,7 +897,7 @@ export const nightlyClean =
       let trashed = 0
       let waited = 0
       for (const [i, path] of old.entries()) {
-        while (movesLeft(roots.trash, session, now()) === 0 && waited < CAP_WAIT_BOUND_MS) {
+        while (movesLeft(roots.trash, session, now()) === 0 && waited < MEDIA_WAIT_BOUND_MS) {
           await deps.sleep(CAP_WAIT_MS)
           waited += CAP_WAIT_MS
         }
@@ -1220,17 +1247,13 @@ export const readPrs = (
 }
 
 // This machine's: auto_end's cleanup deps, statfs, GitHub's PRs in batched GraphQL reads through gh, the shared turbo cache, its temp folders, and a real sleep.
-const liveNight: NightDeps = {
+export const liveNight: NightDeps = {
   cleanup: cleanupDeps,
   free: (dir) => {
     const fs = statfsSync(dir)
     return fs.bavail * fs.bsize
   },
-  // imported at the call, since resume.ts's imports reach tick.ts, which builds this beat as it loads
-  live: async () => {
-    const { liveSessions } = await import("../ops-session-resume/resume")
-    return [...(await liveSessions(configDirOf())).values()].map((s) => s.name)
-  },
+  live: liveNames,
   now: () => Date.now(),
   prs: async (ctx, branches, numbers, dir = ctx.repo, issues = []) => {
     const url = (await ctx.run(["git", "-C", dir, "remote", "get-url", "origin"])).out.trim()
@@ -1258,6 +1281,7 @@ const liveNight: NightDeps = {
     }
     return prs
   },
+  procs: processes,
   roots: async (data, checkout) => {
     const read = readPolicyOrDefaults(data)
     return read.refusal === undefined ? rootsOf(read.settings, checkout, homedir()) : []

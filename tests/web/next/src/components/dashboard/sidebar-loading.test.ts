@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 import { join } from "node:path"
 
 import {
@@ -6,12 +6,16 @@ import {
   inShownOrder,
   PendingRow,
   parseShown,
+  readStored,
   SessionRow,
+  SHOWN_KEY,
   shownOf,
   sidebarSource,
 } from "../../../../../../web/next/src/components/dashboard/app-sidebar"
 import { ROW_BOX } from "../../../../../../web/next/src/components/shell/row-box"
 import { SidebarMenu, SidebarProvider } from "../../../../../../web/next/src/components/ui/sidebar"
+import { fetchAgents, startKnown } from "../../../../../../web/next/src/lib/agents"
+import { makeQueryClient } from "../../../../../../web/next/src/lib/query"
 
 // React resolves from the web app's own packages, which this directory cannot see; the two calls the test makes are typed here rather than through a path into node_modules.
 type Node = unknown
@@ -158,6 +162,26 @@ describe("the stored sidebar", () => {
     // the first version's store, with no agents or asks, is not drawn
     expect(parseShown(JSON.stringify({ ops: [], workers: [] }))).toBeNull()
     expect(parseShown(JSON.stringify([]))).toBeNull()
+  })
+
+  test("readStored hands the stored agents over, so a reload's late board keeps their pull requests", async () => {
+    const known = { ...agent("worker-greed"), branch: "PG-7-known", pullKey: "k" }
+    const shown = shownOf([worker("worker-greed")], [job], [known], {})
+    const real = Object.getOwnPropertyDescriptor(globalThis, "localStorage")
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: { getItem: (key: string) => (key === SHOWN_KEY ? JSON.stringify(shown) : null) },
+    })
+    const late = { ...known, branch: null, pullProblem: { late: true, reason: "", setup: false } }
+    const asked = spyOn(globalThis, "fetch").mockImplementation((async () =>
+      Response.json({ data: { agents: [late], workQueue: null } })) as unknown as typeof fetch)
+    readStored()
+    const board = await fetchAgents({ client: makeQueryClient() })
+    asked.mockRestore()
+    startKnown([])
+    if (real) Object.defineProperty(globalThis, "localStorage", real)
+    else delete (globalThis as { localStorage?: Storage }).localStorage
+    expect(board.agents[0]?.branch).toBe("PG-7-known")
   })
 
   test("inShownOrder keeps the stored order for the rows it held, then the new ones in live order", () => {
