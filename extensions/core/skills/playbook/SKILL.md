@@ -38,7 +38,7 @@ How the Dashboard shows each role, how a session is named and when a dev stack r
 ## Chain
 
 - The dispatcher talks to the owner, the Planner, the Builder, Ops, the Optimizer and the Assistant alone; whatever another session sends it goes on to the manager it concerns.
-  A new ask runs the dispatcher, the Planner, the Builder, Ops, by [DISPATCH.md](DISPATCH.md)'s first rule.
+  Past any result it wants at once (**now**), a new ask runs the dispatcher, the Planner, the Builder, Ops, by [DISPATCH.md](DISPATCH.md)'s first rule.
 - Each worker reports to the manager that started it (the Builder, unless Ops, the Planner or an orchestrator ran its start), each runner to Ops, each probe to the session that spawned it, and the Planner, the Optimizer and the Assistant to the dispatcher.
   Your brief names yours, and a checker whose worker has ended reports to that worker's lead by its kind: the Builder, or Ops for a checker Ops spawned; when `ListAgents` lists no session by that name, send to the dispatcher.
 - The Builder and Ops send merges, staffing and plan updates to the Planner directly.
