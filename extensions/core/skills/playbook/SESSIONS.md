@@ -85,7 +85,7 @@ Sessions run in bypass-permissions mode, yet some commands still prompt (`rm`, a
    A guard change's reviewer reads the local commit before the first push (code-review-loop, The review of a local commit): one from an earlier PR, that the lead names or resumes, since `spawn.sh` starts none without a PR.
    It stays that PR's reviewer: as the draft opens, the worker points its roster row at the PR (`roster.ts assign`).
    A re-test after a merge or a new head reuses the ended tester's clones under the same name, rolled onto the new head, a 0.6 s install measured, against the full install a fresh clone needs.
-   Done when both are briefed, or the reviewer alone for a PR with no `web/next/` change.
+   Done when both are briefed, or the reviewer alone for a PR with no `web/next/` change, or neither for a copy that needs none.
    A worker's brief says that before a push it runs check-types through run-slot, marks its head green with `bun packages/scripts/src/touched-green.ts <its name>` (which runs the whole list `extensions/core/skills/code-review-loop/scripts/state.ts touched-tests <worktree> origin/canary HEAD` prints through run-slot, a docs-only head only the tests on it that can read a doc,
    `readsDocs` in `packages/scripts/src/touched-green.ts`), and leaves the full suite to GitHub Actions,
    whose checks on the head gate it (`Audit, Lint, and Build`, `test` and, on `factory.repo`, `GitGuardian`) (**ci**).
