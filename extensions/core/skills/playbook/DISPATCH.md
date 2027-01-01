@@ -4,7 +4,7 @@ How the dispatcher, the Planner and the two leads route a new ask, bundle the wo
 The steps to spawn and brief a session are in [SESSIONS.md](SESSIONS.md#spawn), and the roster writes in [ROSTER.md](ROSTER.md).
 
 - Split each new ask before you route it (**now**): a result it asks for goes at once to the manager of the session that owns that system, to the Builder when none does, or is yours to do when only your session can (a WhatsApp or Slack send, the Inbox), and the Planner hears after.
-  Research, a live break and an ops incident keep their routes below.
+  Research, a live break, a tiny fix and an ops incident keep their routes below.
   A feature the ask wants, and every other new ask, runs down one chain, each manager doing its own part (so no manager sits idle while another does its part, the Planner aligning the work; the chain is his Inbox decision #i48): the dispatcher routes it; the Planner researches it, orders it and writes the plan; the Builder's workers build, review and merge it;
   Ops ships it, rolls the dashboard and watches the machine.
   Research, a deep dive, a comparison, a plan or a plan page ends with the Planner.
@@ -90,7 +90,7 @@ The steps to spawn and brief a session are in [SESSIONS.md](SESSIONS.md#spawn), 
 - Stay free, since the dispatcher is always free: it runs nothing long, waits on no picker or tool, and does no worker's job, and a manager summarises before it sends the dispatcher anything.
   Route the ask (spawn or `SendMessage`), record it in the roster, end the turn.
   Reports arrive by `SendMessage`, and you build nothing yourself, and run no background watcher: a threshold worth watching goes to Ops as an ops-report finding.
-  The dispatcher runs no check or research itself either: research goes to the Planner and a check to a lead, so nothing queues behind it, so the dispatcher hands every piece of work on and is never blocked.
+  The dispatcher runs no check or research itself either: research goes to the Planner and a check to a lead, so nothing queues behind it, so the dispatcher hands on every piece of work another session can do and is never blocked.
   Between turns the dispatcher waits; a lead's one look at its sessions is its [sweep](SWEEP.md).
 - A bundle, or a task that goes out alone, goes to a new worker.
   Steer a busy worker only with a correction to the very thing it is building.
