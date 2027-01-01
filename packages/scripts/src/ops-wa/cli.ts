@@ -15,13 +15,7 @@ import {
   setSetting,
   whatsappSettings,
 } from "@packages/settings"
-import makeWASocket, {
-  Browsers,
-  downloadMediaMessage,
-  type SocketConfig,
-  useMultiFileAuthState,
-  type WAMessage,
-} from "baileys"
+import makeWASocket, { Browsers, type SocketConfig, useMultiFileAuthState } from "baileys"
 
 import { peerEnvText } from "../local-model/live"
 import { thisMachine } from "../local-model/state"
@@ -34,6 +28,7 @@ import { EMPTY_LIST, isPublicList, reposOf } from "../trace-count/kinds"
 import { alertSet } from "./alert-set"
 import { bridge, type Inbox, liveSock, pinLogFile, pinLogWriter, type Sock, sender } from "./bridge"
 import { type Card, termsOf } from "./cards"
+import { fileOfMessage } from "./download"
 import { runCheck } from "./escalate"
 import { groupTalk } from "./group"
 import { holdsAuth, keepAlive, ownFolder, releaseLock, SOCKET, takeLock, writeOwn } from "./habits"
@@ -294,15 +289,15 @@ const main = async () => {
     escalate: (body) => send(body, "escalate"),
     groupMedia: {
       dir: mediaDir(data),
-      download: async (m, max) =>
-        capped(await downloadMediaMessage(m as WAMessage, "stream", {}), max),
+      download: async (m, max) => capped(await fileOfMessage(m), max),
+      limitMs: 60_000,
     },
     inbox: inboxOf(),
     log: (line) => console.log(line),
     mark: send.mark,
     media: {
       dir: mediaDir(data),
-      download: (m) => downloadMediaMessage(m as WAMessage, "buffer", {}),
+      download: async (m) => capped(await fileOfMessage(m), Infinity),
       limitMs: 300_000,
       transcribe: transcriber(
         modelPath(data),

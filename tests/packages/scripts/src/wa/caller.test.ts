@@ -259,6 +259,7 @@ process.exit(await child.exited)
       (data: string) => ["send", "--group", "ada-team", join(data, "body.md"), "--quote"],
       () => ["send", "--group", "ada-team", "--quote", "in1"],
       (data: string) => ["send", "--group", "ada-team", "--quote", "", join(data, "body.md")],
+      (data: string) => ["send", "--group", "ada-team", "--quote", "in 1", join(data, "body.md")],
       (data: string) => [
         "send",
         "--group",

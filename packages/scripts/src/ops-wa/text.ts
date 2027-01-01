@@ -2,6 +2,10 @@ export type Part = Record<string, unknown> | undefined
 
 export const str = (value: unknown) => (typeof value === "string" && value ? value : undefined)
 
+// Pure: a message's id, which holds plain characters alone; any other is no id.
+export const plainId = (id: unknown) =>
+  /^[\w.-]{1,64}$/.test(str(id) ?? "") ? (id as string) : undefined
+
 // What the dispatcher hears of a file it does not read: its kind alone, never its content.
 export const MEDIA: Record<string, string> = {
   audioMessage: "a voice note",
@@ -34,6 +38,13 @@ export const unwrap = (message: Record<string, unknown>): Record<string, unknown
   }
   return message
 }
+
+// Whether its sender lets a message be seen once alone, by any of its wraps.
+export const isOnce = (message: Record<string, unknown>): boolean =>
+  WRAPS.some((k) => {
+    const inner = (message[k] as { message?: Record<string, unknown> | null } | undefined)?.message
+    return !!inner && (k.startsWith("viewOnce") || isOnce(inner))
+  })
 
 export const textOf = (message: Record<string, unknown>): string | undefined => {
   if (typeof message.conversation === "string" && message.conversation) return message.conversation

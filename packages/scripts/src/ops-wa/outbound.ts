@@ -3,6 +3,8 @@ import { basename, extname, sep } from "node:path"
 
 import type { AnyMessageContent, proto } from "baileys"
 
+import { plainId } from "./text"
+
 export { outboxDir } from "./folders"
 
 type Kind = "audio" | "document" | "image" | "video"
@@ -128,6 +130,8 @@ export const extraRefusal = (extra: Extra, body: string): string | undefined => 
     return "a send takes one of a file, a location, an edit and a delete"
   if (quote !== undefined && (gone ?? edit ?? file ?? location) !== undefined)
     return "a quoted reply is text alone"
+  if (quote !== undefined && !plainId(quote))
+    return "a quote takes a message's id: letters, digits, dots, dashes and underscores, 64 at most"
   if (gone !== undefined && body.trim()) return "a delete takes no body"
   if ((edit !== undefined || quote !== undefined) && !body.trim())
     return "an edit or a quoted reply takes a body"

@@ -11,9 +11,11 @@ import { createdBy, type GroupInfo, sharedGroups } from "./shared-group"
 import {
   captionOf,
   dataJson,
+  isOnce,
   MEDIA,
   MESSAGE_EDIT,
   type Part,
+  plainId,
   REVOKE,
   str,
   textOf,
@@ -22,10 +24,11 @@ import {
 
 // The groups read whole (ADR 0057): each one wa/groups.json names and the owner created, while WhatsApp mode is on. Every message there reaches the dispatcher as data, in bundles of one group each. Everything here is keyed by the group's id, and its short name is read afresh for each bundle.
 
-// What the bridge needs to keep a photo or a PDF of a group: where, and its download, which fails past max bytes; none keeps no file.
+// What the bridge needs to keep a photo or a PDF of a group: where, its download, which fails past max bytes, and how long one can take; none keeps no file.
 export type GroupMedia = {
   dir: string
   download: (m: Incoming, max: number) => Promise<Uint8Array>
+  limitMs: number
 }
 type Io = {
   dir: string
@@ -49,7 +52,6 @@ export const TAGS_HOUR = 20
 export const DAY_MAX = 200_000_000
 // what nightly-clean can take away in a night
 export const FILES_DAY = 100
-const DOWNLOAD_MS = 60_000
 
 // A group's last messages, in memory alone, so a post can quote one: WhatsApp shows a quote from a copy of its words that the post carries. jid is who wrote it, by the id the group lists, so nobody else's edit changes it.
 type Copy = { at: number; id: string; jid: string; text: string }
@@ -169,8 +171,8 @@ type Protocol = { editedMessage?: Part; key?: Key | null; type?: number | null }
 const opened = (m: Incoming) => {
   const message = unwrap(m.message ?? {})
   const protocol = message.protocolMessage as Protocol
-  const about = protocol?.key?.id ?? undefined
-  const edits = protocol?.type === MESSAGE_EDIT ? (about ?? "an earlier message") : undefined
+  const about = plainId(protocol?.key?.id) ?? "an earlier message"
+  const edits = protocol?.type === MESSAGE_EDIT ? about : undefined
   const deletes = protocol?.type === REVOKE ? about : undefined
   const said = edits ? unwrap(protocol?.editedMessage ?? {}) : message
   const text = textOf(said) ?? captionOf(said)
@@ -185,7 +187,7 @@ const numberFrom = (value: unknown): number | undefined => {
   return Number.isFinite(n) ? n : undefined
 }
 
-// group-files, one hash a line: each file that came from a group, so the same bytes go to no other chat, whoever sent them. A list that does not read stops the caller.
+// group-files, one hash a line: each file that came from a group, so the same bytes go to no group, guest or picture, whoever put them in the outbox. A list that does not read stops the caller.
 const hashOf = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex")
 const filesOf = (dir: string) => join(folder(dir), "group-files")
 export const fromGroup = async (dir: string, bytes: Uint8Array): Promise<boolean> => {
@@ -199,8 +201,9 @@ export const fromGroup = async (dir: string, bytes: Uint8Array): Promise<boolean
 const ONLY = "ops-wa keeps a photo or a PDF alone"
 // A photo or a PDF kept beside the owner's own files, known by its first bytes, never by the type or the name its sender gave; else why it was not kept. The day's files and bytes count for all groups together.
 async function fileOf(io: Io, m: Incoming, part: Part, kind: string) {
-  const pdf = str(part?.mimetype)?.startsWith("application/pdf")
-  if (!io.groupMedia || !(kind === "imageMessage" || (kind === "documentMessage" && pdf)))
+  // a photo sent as a document is a photo too
+  const known = /^(application\/pdf|image\/)/.test(str(part?.mimetype) ?? "")
+  if (!io.groupMedia || !(kind === "imageMessage" || (kind === "documentMessage" && known)))
     return { notKept: ONLY }
   const now = io.now()
   const day = new Date(now).toISOString().slice(0, 10)
@@ -220,14 +223,14 @@ async function fileOf(io: Io, m: Incoming, part: Part, kind: string) {
     await ownFolder(folder(io.dir))
     // counted first, so a download that fails counts too
     await count(0)
-    const bytes = await within(DOWNLOAD_MS, io.groupMedia.download(m, room))
+    const bytes = await within(io.groupMedia.limitMs, io.groupMedia.download(m, room))
     await count(bytes.length)
     const type = sniff(bytes)
     if (!type) return { notKept: ONLY }
-    await appendFile(filesOf(io.dir), `${hashOf(bytes)}\n`, { mode: 0o600 })
+    await appendFile(filesOf(io.dir), `\n${hashOf(bytes)}\n`, { mode: 0o600 })
     return { file: await keep(io.groupMedia.dir, now, type, bytes) }
-  } catch (error) {
-    io.log(`ops-wa: a file of a group was not kept: ${(error as Error).message}`)
+  } catch {
+    io.log("ops-wa: a file of a group was not kept")
     return { notKept: "ops-wa could not download it" }
   }
 }
@@ -271,7 +274,7 @@ export async function readGroup(
   const { deletes, edits, kind, said, text } = open
   const now = io.now()
   const state = await stateOf(io.dir, group.id, now)
-  const id = m.key.id ?? ""
+  const id = plainId(m.key.id)
   const { nameOf, personOf } = await peopleIn(dirname(io.dir), group)
   const ids = [m.key.participant, m.key.participantAlt]
   const person = personOf(ids)
@@ -289,18 +292,19 @@ export async function readGroup(
     for (const { file } of state.waiting.filter(taken)) if (file) await unlink(file).catch(() => {})
     state.waiting = state.waiting.filter((entry) => !taken(entry))
   }
+  const part = kind ? (said[kind] as Part) : undefined
+  const once = !!part?.viewOnce || isOnce(m.message ?? {})
   const kept = copy?.id ?? id
   if (!deletes && kept)
     io.talk.keep(group.id, {
       at: copy?.at ?? now,
-      id: kept.slice(0, 64),
+      id: kept,
       jid: person,
-      text: (text ?? MEDIA[kind ?? ""] ?? "a message").slice(0, 1_000),
+      text: ((once ? undefined : text) ?? MEDIA[kind ?? ""] ?? "a message").slice(0, 1_000),
     })
   const from = nameOf(ids)
   const context = contextOf(said)
   const ours = !about && toUs(said, me) !== undefined
-  const part = kind ? (said[kind] as Part) : undefined
   const sent = Math.min((numberFrom(m.messageTimestamp) ?? now / 1000) * 1000, now)
   const entry: Entry = {
     at: new Date(sent).toISOString(),
@@ -310,20 +314,20 @@ export async function readGroup(
           mark,
           unverifiedName: calledOf(m.pushName),
         }),
-    ...(id && { id: id.slice(0, 64) }),
+    ...(id && { id }),
     ...(ours && { toUs: true as const }),
     ...((!!context.isForwarded || (numberFrom(context.forwardingScore) ?? 0) > 0) && {
       forwarded: true as const,
     }),
-    ...(edits && { [copy ? "edits" : "editsUnknown"]: edits.slice(0, 64) }),
-    ...(deletes && { [copy ? "deletes" : "deletesUnknown"]: deletes.slice(0, 64) }),
-    ...(str(context.stanzaId) && { quotes: str(context.stanzaId)!.slice(0, 64) }),
+    ...(edits && { [copy ? "edits" : "editsUnknown"]: edits }),
+    ...(deletes && { [copy ? "deletes" : "deletesUnknown"]: deletes }),
+    ...(plainId(context.stanzaId) && { quotes: plainId(context.stanzaId) }),
     ...(str(part?.fileName) && { fileName: str(part?.fileName)!.slice(0, FILE_NAME_MAX) }),
     ...(kind &&
       MEDIA[kind] &&
       kind !== "stickerMessage" &&
       !edits &&
-      (await fileOf(io, m, part, kind))),
+      (once ? { notKept: "it was sent to be seen once" } : await fileOf(io, m, part, kind))),
     ...(!deletes && wordsIn(said, oursOf(me), nameOf)),
   }
   came(state, now)

@@ -2,7 +2,7 @@ import { stat } from "node:fs/promises"
 import { join } from "node:path"
 
 import { createdBy, type GroupInfo, memberOf, sharedGroups } from "./shared-group"
-import { captionOf, dataJson, mediaOf, type Part, textOf } from "./text"
+import { captionOf, dataJson, mediaOf, type Part, plainId, textOf } from "./text"
 
 const FILE = "wa/group-names.json"
 const GROUPS = "wa/groups.json"
@@ -177,7 +177,6 @@ export async function tagged(data: string, text: string, group: GroupInfo) {
 }
 
 const TEXT_MAX = 2_000
-const ID_MAX = 64
 // an id without its device
 const bare = (id: unknown) => String(id).replace(/:\d+(?=@)/, "")
 type Me = { id?: string; lid?: string } | null | undefined
@@ -256,8 +255,8 @@ export async function heard(
   if (!from) return undefined
   return {
     from,
-    id: String(key.id).slice(0, ID_MAX),
-    ...(quotes && { quotes: String(context.stanzaId).slice(0, ID_MAX) }),
+    id: plainId(key.id),
+    ...(quotes && { quotes: plainId(context.stanzaId) }),
     ...wordsIn(message, ours, nameOf),
   }
 }

@@ -2533,7 +2533,8 @@ describe("photos and voice notes", () => {
       expect(h.relayed[0]).not.toContain("made-up")
       expect(h.relayed[0]).not.toContain("media gone")
       expect(h.calls.transcribe).toEqual([])
-      expect(h.logs.some((l) => l.includes("not kept: media gone"))).toBe(true)
+      expect(h.logs).toContain(`ops-wa: ${kind} was not kept`)
+      expect(h.logs.join("\n")).not.toContain("media gone")
     },
   )
 
@@ -2547,7 +2548,7 @@ describe("photos and voice notes", () => {
     expect(h.relayed).toHaveLength(2)
     expect(h.relayed[0]).toContain("holds an image, which ops-wa could not save")
     expect(h.relayed[1]).toContain("made-up next words")
-    expect(h.logs.some((l) => l.includes("not kept: took over 0.02 s"))).toBe(true)
+    expect(h.logs).toContain("ops-wa: an image was not kept")
   })
 
   test("a stranger's photo is dropped and never downloaded", async () => {

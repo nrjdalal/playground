@@ -258,12 +258,7 @@ describe("a group message to the factory's number (PG-4821)", () => {
     expect(line!.text.split("\n")[0]).not.toMatch(
       /[[\]<>【】［］〔〕＜＞\u2028\u2029\u007f\ue000\u202e\u200b\ufe01\u3164\u{e0041}\u{e0101}]/u,
     )
-    expect(said(line)).toEqual({
-      from: "ada",
-      id: "[x]\ny",
-      quotes: "[ops-wa]\nm7",
-      text: words,
-    })
+    expect(said(line)).toEqual({ from: "ada", text: words })
   })
 
   test("a sender the file does not name, or any sender with no file that reads, gives one line with no word and no number", async () => {
@@ -357,7 +352,7 @@ describe("a group message to the factory's number (PG-4821)", () => {
     expect(h.lines.map((line) => said(line).text)).toEqual(["next words"])
   })
 
-  test("an id is cut at 64 characters, ours and the quoted one, and a kind ops-wa does not read says so", async () => {
+  test("an id of over 64 characters is none, its own and the quoted one's, and a kind ops-wa does not read says so", async () => {
     const h = harness()
     const context = { participant: US, stanzaId: "q".repeat(70) }
     h.fake.upsert([
@@ -367,12 +362,7 @@ describe("a group message to the factory's number (PG-4821)", () => {
       },
     ])
     await h.watched.idle()
-    expect(said(h.lines[0])).toEqual({
-      from: "ada",
-      holds: "a kind ops-wa does not read",
-      id: "i".repeat(64),
-      quotes: "q".repeat(64),
-    })
+    expect(said(h.lines[0])).toEqual({ from: "ada", holds: "a kind ops-wa does not read" })
   })
 
   test("an edit, a delete and a reaction stay dropped", async () => {

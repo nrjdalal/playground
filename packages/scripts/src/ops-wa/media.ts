@@ -2,6 +2,7 @@ import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { ownFolder } from "./habits"
+import { str } from "./text"
 
 export { mediaDir } from "./folders"
 // whisper.cpp's model, which the owner puts here to have voice notes read as text
@@ -45,6 +46,25 @@ export const sniff = (bytes: Uint8Array): string | undefined => {
   if (head.startsWith("\xff\xd8\xff")) return "image/jpeg"
   if (head.startsWith("\x89PNG\r\n\x1a\n")) return "image/png"
   if (head.startsWith("RIFF") && head.slice(8) === "WEBP") return "image/webp"
+}
+
+// Pure: where a message's file is fetched from, WhatsApp's own servers alone: its path field on its address's host, as Baileys joins them, else its address; undefined when neither is https on a host of WhatsApp's own.
+export const mediaAddress = (
+  part: { directPath?: unknown; url?: unknown } | null | undefined,
+): string | undefined => {
+  const own = (address: string) => {
+    const url = URL.parse(address)
+    return url?.protocol === "https:" &&
+      !url.username &&
+      !url.password &&
+      !url.port &&
+      /(^|\.)whatsapp\.net$/.test(url.hostname)
+      ? url
+      : undefined
+  }
+  const url = own(str(part?.url) ?? "")
+  const path = str(part?.directPath)
+  return ((path && own(`https://${url?.hostname ?? "mmg.whatsapp.net"}${path}`)) || url)?.href
 }
 
 // A download's bytes, stopped at the first chunk past max, since the size a message states is its sender's word.

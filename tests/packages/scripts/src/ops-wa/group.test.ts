@@ -113,6 +113,7 @@ const harness = () => {
         max,
       )
     },
+    limitMs: 60_000,
   }
   const watched = bridge({
     ...base,
@@ -143,6 +144,7 @@ const harness = () => {
     message: Record<string, unknown> | string,
     {
       from = ADA,
+      fromMe = false,
       group = TEAM,
       id = `in${++ids}`,
       name = "Made-up Person",
@@ -151,6 +153,7 @@ const harness = () => {
     }: {
       from?: string
       group?: string
+      fromMe?: boolean
       id?: string
       messageTimestamp?: number
       name?: string
@@ -160,7 +163,7 @@ const harness = () => {
     fake.upsert(
       [
         {
-          ...fake.message(group, "", { id, participant: from }),
+          ...fake.message(group, "", { fromMe, id, participant: from }),
           message: typeof message === "string" ? { conversation: message } : message,
           pushName: name,
           ...extra,
@@ -426,6 +429,20 @@ describe("each group the owner created, read whole (PG-4808)", () => {
     expect(h.data).toHaveLength(1)
   })
 
+  test("a state file is the user's alone, and one that names another group gives it no words", async () => {
+    const h = harness()
+    await h.say("family words", { group: FAMILY })
+    const [family] = h.stateFiles()
+    await h.say("team words")
+    const team = h.stateFiles().find((file) => file !== family)!
+    expect(statSync(team).mode & 0o777).toBe(0o600)
+    writeFileSync(team, readFileSync(family!, "utf8"))
+    await h.say("more team words")
+    await h.pass(QUIET_MS)
+    const line = h.data.find((text) => text.includes("group ada-team"))!
+    expect(texts(h.rows(line))).toEqual(["more team words"])
+  })
+
   test("a new short name between two messages loses nothing, sends nothing twice and leaves the old name out", async () => {
     const h = harness()
     const first = await h.say("first", { from: EVE })
@@ -497,6 +514,18 @@ describe("each group the owner created, read whole (PG-4808)", () => {
       await Bun.sleep(5)
       expect(h.orders.join("\n")).toContain("my own words")
     }
+  })
+
+  test("a groups' pass that hangs holds no message of the owner's", async () => {
+    const h = harness()
+    await h.say("words")
+    h.state.now += QUIET_MS + 6 * 60_000
+    h.fake.sock.groupFetchAllParticipating = () => new Promise(() => {})
+    h.watched.pass()
+    await Bun.sleep(5)
+    h.fake.upsert([h.fake.message(jid(OWNER), "my own words")])
+    await Bun.sleep(5)
+    expect(h.orders.join("\n")).toContain("my own words")
   })
 
   test("while the names file does not read, a message is counted, and the count goes once it reads, for a group read whole alone", async () => {
@@ -637,6 +666,50 @@ describe("each group the owner created, read whole (PG-4808)", () => {
     )
   })
 
+  test("an id holds plain characters alone: any other message has none, and nothing quotes it", async () => {
+    const h = harness()
+    const long = "a".repeat(65)
+    for (const id of ["in 1", "in1\nin2", "[ops-wa]", "é", long]) await h.say("words", { id })
+    const quoted = { contextInfo: { participant: EVE, stanzaId: "in 1" }, text: "words" }
+    await h.say({ extendedTextMessage: quoted }, { id: "3EB0A.b_c-1" })
+    await h.say(edit("in 1", "words"), { id: "x 1" })
+    await h.say(gone(long), { id: "x 2" })
+    await h.pass(QUIET_MS)
+    const rows = h.rows()
+    expect(rows.map((row) => row.id)).toEqual([...Array(5), "3EB0A.b_c-1", undefined, undefined])
+    expect(rows[5]).not.toHaveProperty("quotes")
+    expect(rows[6]!.editsUnknown).toBe("an earlier message")
+    expect(rows[7]!.deletesUnknown).toBe("an earlier message")
+    for (const quote of ["in 1", long, ""])
+      await expect(h.send.groupText("ok", "ada-team", { quote })).rejects.toThrow(
+        "a quote takes a message's id",
+      )
+    h.fake.upsert([h.fake.message(jid(OWNER), "my words")])
+    await h.watched.idle()
+    await expect(h.send("ok", undefined, undefined, { quote: "in 1" })).rejects.toThrow(
+      "a quote takes a message's id",
+    )
+    expect(h.fake.sent).toEqual([])
+  })
+
+  test("in a group not read whole, and in the owner's chat, an id holds plain characters alone too", async () => {
+    const h = harness()
+    await h.say(toUs("hello"), { group: THEIRS, id: "in 1" })
+    await h.say(toUs("hello"), { group: THEIRS, id: "in1" })
+    expect(h.data.map((line) => line.includes('"id":'))).toEqual([false, true])
+    for (const id of ["in 1", "in1"])
+      h.fake.upsert([h.fake.message(jid(OWNER), "my words", { id })])
+    await h.watched.idle()
+    expect(h.orders.map((line) => line.includes(", id in"))).toEqual([false, true])
+  })
+
+  test("our own posts are not read as a member's", async () => {
+    const h = harness()
+    await h.say("our own words", { from: US, fromMe: true })
+    await h.pass(QUIET_MS)
+    expect(h.data).toEqual([])
+  })
+
   test("two people's messages under one id both arrive", async () => {
     const h = harness()
     await h.say("first", { from: MAL, id: "same" })
@@ -711,6 +784,27 @@ describe("files in a group read whole (PG-4808)", () => {
     expect(h.state.downloads).toBe(2)
   })
 
+  test("a photo or a PDF sent to be seen once is named with its words, never downloaded, and quoted by its kind alone", async () => {
+    const h = harness()
+    const message = { imageMessage: { caption: "look" } }
+    const id = await h.say({ viewOnceMessageV2: { message } })
+    await h.say({ ephemeralMessage: { message: { viewOnceMessage: { message } } } })
+    await h.say({ imageMessage: { caption: "look", viewOnce: true } })
+    await h.pass(QUIET_MS)
+    expect(h.rows().map(({ holds, notKept, text }) => ({ holds, notKept, text }))).toEqual(
+      Array(3).fill({
+        holds: "an image",
+        notKept: "it was sent to be seen once",
+        text: "look",
+      }),
+    )
+    expect(h.state.downloads).toBe(0)
+    await h.send.groupText("nice", "ada-team", { quote: id })
+    expect(h.fake.sent[0]!.content).toMatchObject({
+      contextInfo: { quotedMessage: { conversation: "an image" } },
+    })
+  })
+
   test("a day takes 100 files of all groups together, and one that fails counts", async () => {
     const h = harness()
     await h.say("first")
@@ -727,6 +821,30 @@ describe("files in a group read whole (PG-4808)", () => {
     await h.pass(QUIET_MS)
     expect(readdirSync(h.media)).toHaveLength(1)
     expect(h.data.join("\n").match(/groups' 100 files/g)).toHaveLength(1)
+  })
+
+  test("a download that never ends, or fails, is named by one fixed line in the log", async () => {
+    const h = harness()
+    h.groupMedia.limitMs = 5
+    h.groupMedia.download = () => new Promise(() => {})
+    await h.say(pdf())
+    h.groupMedia.download = async () => {
+      throw new Error("made-up address")
+    }
+    await h.say(pdf())
+    await h.pass(QUIET_MS)
+    expect(h.rows().map((row) => row.notKept)).toEqual(
+      Array(2).fill("ops-wa could not download it"),
+    )
+    expect(h.logs).toEqual(Array(2).fill("ops-wa: a file of a group was not kept"))
+  })
+
+  test("a photo sent as a document is kept as a photo", async () => {
+    const h = harness()
+    h.state.bytes = Buffer.from("\x89PNG\r\n\x1a\n made up", "latin1")
+    await h.say({ documentMessage: { fileName: "map.png", mimetype: "image/png" } })
+    await h.pass(QUIET_MS)
+    expect(String(h.rows()[0]!.file)).toEndWith(".png")
   })
 
   test("the first bytes name a PDF, a JPEG, a PNG and a WebP, and nothing else", () => {
@@ -803,6 +921,16 @@ describe("a quote and a file in a group's post (PG-4808)", () => {
     mkdirSync(list)
     await expect(h.send.groupText("again", "family", { file })).rejects.toThrow("cannot read which")
     expect(h.fake.sent).toHaveLength(1)
+  })
+
+  test("each file is on a line of its own in the list", async () => {
+    const h = harness()
+    await h.say("first")
+    const list = join(h.dir, "groups", "group-files")
+    writeFileSync(list, "0f1e2d")
+    await h.say(pdf(), { from: EVE })
+    const file = h.outbox("copy.pdf", PDF)
+    await expect(h.send.groupText("", "family", { file })).rejects.toThrow("came from a WhatsApp")
   })
 
   test("a quote beside a file is refused", async () => {
