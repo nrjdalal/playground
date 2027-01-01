@@ -82,13 +82,13 @@ export const keepPosts = async (dir: string, posts: Post[]) => {
 }
 export const hashOf = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex")
 
-// group-texts.json, the sender's chain's: a hash of each text, and of the file it goes with, with the group it is claimed for, and when, written before the text goes, so a second call after a lost answer posts nothing. With again, words that may be claimed already are claimed with no refusal, as a deleted post's last ones are.
+// group-texts.json, the sender's chain's: a hash of each text, and of the file it goes with, with the group it is claimed for, and when, written before the text goes, so a second call after a lost answer posts nothing.
 export async function claimText(
   io: { dir: string; now: () => number },
   group: string,
   text: string,
   // what goes beside the text, a file by its hash, so a short answer can go to two messages
-  { again, file, quote }: { again?: true; file?: string; quote?: string } = {},
+  { file, quote }: { file?: string; quote?: string } = {},
 ) {
   const path = join(io.dir, "group-texts.json")
   const now = io.now()
@@ -107,7 +107,6 @@ export async function claimText(
   const kept = Object.fromEntries(
     Object.entries(texts).filter(([, at]) => now - at < OWNER_WINDOW_MS),
   )
-  if (kept[hash] && again) return
   if (kept[hash])
     throw new Error(
       `${file ? "this file with these words" : "these words"} went to the group, or may have, at ${new Date(kept[hash]).toISOString()}: look there; ops-wa refuses the same ${file ? "file with the same words" : "words"} for 24 hours`,

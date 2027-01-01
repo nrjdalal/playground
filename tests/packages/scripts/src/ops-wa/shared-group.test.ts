@@ -655,13 +655,13 @@ describe("our own post in a group, edited, deleted and quoted (PG-4843)", () => 
       await h.send.groupText("last", "team")
     })
 
-    test("a delete goes also when the last words cannot be claimed", async () => {
+    test("a delete goes also when the list of sent texts does not read, and then no text does", async () => {
       const h = two()
       await h.send.groupText("hello", "family")
       writeFileSync(join(h.data, "whatsapp", "group-texts.json"), "{")
       await h.send.groupDelete("m1", "family")
       expect(h.last().content).toEqual({ delete: key("m1") })
-      expect(h.logged).toEqual(["ops-wa: a deleted post's last words were not claimed"])
+      await expect(h.send.groupText("hello", "family")).rejects.toThrow("so it sends nothing")
     })
 
     test("a lost answer says that the post may be gone", async () => {

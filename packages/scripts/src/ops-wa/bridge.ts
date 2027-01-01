@@ -2466,13 +2466,12 @@ export function sender(
     if (posts.some((p) => p.id === id && p.group !== group.id))
       throw new Error("that post is in another group, so nothing went: name its own with --group")
     const post = posts.find((p) => p.id === id)
-    // claimed before it goes, as a lost answer can be a delete; a claim that cannot be written stops no delete
+    // claimed before it goes, as a lost answer can be a delete; a refusal stops no delete, since the words are then claimed already, or the list does not read and no text goes at all
     if (post?.text)
       await claimText(io, group.id, post.text, {
-        again: true,
         file: post.file?.hash,
         quote: post.quote,
-      }).catch(() => io.log?.("ops-wa: a deleted post's last words were not claimed"))
+      }).catch(() => {})
     await paced(null, SEND.gapMs, group.id, {
       delete: { fromMe: true, id, remoteJid: group.id },
     }).catch(() => {
