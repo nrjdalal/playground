@@ -4,7 +4,7 @@ import { isAbsolute, join } from "node:path"
 import { dataDir } from "@packages/env/data-dir"
 import { readPolicy, whatsappSettings } from "@packages/settings"
 
-import { refusalOf, statusOf } from "../ops-wa/bridge"
+import { type GroupExtra, refusalOf, statusOf } from "../ops-wa/bridge"
 import { holdsAuth } from "../ops-wa/habits"
 import { type Extra, extraRefusal } from "../ops-wa/outbound"
 import { restoreLink } from "../ops-wa/restore"
@@ -133,18 +133,25 @@ if (verb === "groups") {
   process.exit(0)
 }
 if ((verb === "send" || verb === "photo") && rest.includes("--group")) {
-  // the word after --group is the group's short name, unless it is the file
-  const after = rest[rest.indexOf("--group") + 1]
-  const group = after && !isAbsolute(after) ? after : undefined
-  const [path, ...others] = rest.filter((word) => word !== "--group" && word !== group)
+  const at = rest.indexOf("--group")
+  // the word after --group is the group's short name, unless it is the file or the next flag
+  const after = rest[at + 1]
+  const group = after && !isAbsolute(after) && !after.startsWith("--") ? after : undefined
+  const left = rest.toSpliced(at, group ? 2 : 1)
+  const i = left.indexOf("--file")
+  const extra: GroupExtra = i < 0 ? {} : { file: left.splice(i, 2)[1] ?? "" }
+  const [path, ...others] = left
   if (
-    !(await named(path)) ||
+    // an unset variable's empty word is no name, file or caption left out
+    rest.includes("") ||
+    !(path ? await named(path) : extra.file) ||
+    (extra.file !== undefined && !(await named(extra.file))) ||
     others.length > 0 ||
-    rest.length !== (group ? 3 : 2) ||
+    (verb === "photo" && i >= 0) ||
     group?.startsWith("-")
   ) {
     console.error(
-      "usage: playground wa send --group [<name>] <absolute file>, a text for the group <data>/wa/groups.json gives that short name, which only a single group that holds ops-wa's number and the owner's can go without; playground wa photo <absolute file> --group [<name>], that group's picture from the outbox. The dispatcher's session alone. Each text needs the owner's yes first, except a simple and sure one. An @name in the text tags the member whose number <data>/wa/group-names.json holds.",
+      "usage: playground wa send --group [<name>] <absolute file>, or --file <path> [<absolute file>] with a file of the outbox, a zip too, and the text its caption: a text for the group <data>/wa/groups.json gives that short name, which only a single group that holds ops-wa's number and the owner's can go without; playground wa photo <absolute file> --group [<name>], that group's picture from the outbox. The dispatcher's session alone. Each text needs the owner's yes first, except a simple and sure one. An @name in the text tags the member whose number <data>/wa/group-names.json holds.",
     )
     process.exit(2)
   }
@@ -154,11 +161,15 @@ if ((verb === "send" || verb === "photo") && rest.includes("--group")) {
     console.error(`wa ${verb}: ${other}`)
     process.exit(1)
   }
-  const value = verb === "photo" ? path! : (await Bun.file(path!).text()).trim()
+  const value = verb === "photo" ? path! : path ? (await Bun.file(path).text()).trim() : ""
   const asked = group ? { name: group, value } : value
   const reply = await requestGroup(
     socketPath(dataDir()),
-    verb === "photo" ? { groupPhoto: asked } : { groupText: asked },
+    verb === "photo"
+      ? { groupPhoto: asked }
+      : extra.file
+        ? { groupSend: { ...extra, name: group, text: value } }
+        : { groupText: asked },
   )
   if (reply.refusal) {
     // ops-wa went quiet with the call in hand, so whether it went is not known here
@@ -223,7 +234,7 @@ if (
   Object.values(sendFlags).some((v) => !v)
 ) {
   console.error(
-    "usage: playground wa send [--to alert] <file>, the reply's body in a file named by its absolute path, to the owner or to the alert number; playground wa send [--to alert] --file <path> [<file>], an image, a document, a video or a voice note in the data folder's wa/outbox/, named by its absolute path, the body its caption; playground wa send [--to alert] --location <lat>,<lon> [<file>], a location, the body its name; playground wa send [--to alert] --quote <id> <file>, a reply quoting a kept message of that id; playground wa send [--to alert] --edit <id> <file> or --delete <id>, an edit or a delete of a message wa send sent, by the id it printed; playground wa send --status <file>, the update as your one live status message, edited in place while WhatsApp takes an edit; --urgent with any of these, to send while a question of ops-wa's waits for the owner's answer; playground wa alert [--now-both] [--source <kind>:<ref>] <file>, an urgent alert alone, to the owner first and to the alert number unless handled before wa.alertDelayMinutes passes, or to both at once; playground wa photo <absolute file>; playground wa send --group [<name>] <file> or playground wa photo <file> --group [<name>], a text or a picture for a group that holds ops-wa's number and the owner's, from the dispatcher's session alone; playground wa groups; playground wa react <emoji> [--to alert] [--id <id>]; playground wa status; playground wa alert-set --from-owner-msg <id>; or playground wa relink [--restore]",
+    "usage: playground wa send [--to alert] <file>, the reply's body in a file named by its absolute path, to the owner or to the alert number; playground wa send [--to alert] --file <path> [<file>], an image, a document, a video or a voice note in the data folder's wa/outbox/, named by its absolute path, the body its caption; playground wa send [--to alert] --location <lat>,<lon> [<file>], a location, the body its name; playground wa send [--to alert] --quote <id> <file>, a reply quoting a kept message of that id; playground wa send [--to alert] --edit <id> <file> or --delete <id>, an edit or a delete of a message wa send sent, by the id it printed; playground wa send --status <file>, the update as your one live status message, edited in place while WhatsApp takes an edit; --urgent with any of these, to send while a question of ops-wa's waits for the owner's answer; playground wa alert [--now-both] [--source <kind>:<ref>] <file>, an urgent alert alone, to the owner first and to the alert number unless handled before wa.alertDelayMinutes passes, or to both at once; playground wa photo <absolute file>; playground wa send --group [<name>] <file>, the same with --file <path> [<file>], or playground wa photo <file> --group [<name>], a text or a picture for a group that holds ops-wa's number and the owner's, from the dispatcher's session alone; playground wa groups; playground wa react <emoji> [--to alert] [--id <id>]; playground wa status; playground wa alert-set --from-owner-msg <id>; or playground wa relink [--restore]",
   )
   process.exit(2)
 }

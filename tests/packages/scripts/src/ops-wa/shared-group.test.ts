@@ -13,9 +13,13 @@ import { join } from "node:path"
 
 import { liveSock, sender } from "../../../../../packages/scripts/src/ops-wa/bridge"
 import { typingMs } from "../../../../../packages/scripts/src/ops-wa/habits"
-import { outboxDir } from "../../../../../packages/scripts/src/ops-wa/outbound"
+import { outboxDir, readOutbound } from "../../../../../packages/scripts/src/ops-wa/outbound"
 import { readPhoto } from "../../../../../packages/scripts/src/ops-wa/photo"
-import { createdBy, UNKNOWN } from "../../../../../packages/scripts/src/ops-wa/shared-group"
+import {
+  createdBy,
+  UNKNOWN,
+  UNKNOWN_FILE,
+} from "../../../../../packages/scripts/src/ops-wa/shared-group"
 import { fakeSocket, groupJid, jid, OWNER, SPARE, STRANGER } from "./fake-socket"
 
 const dirs: string[] = []
@@ -403,5 +407,121 @@ describe("each shared group by its short name (PG-4833)", () => {
       "there is no wa/groups.json that ops-wa can read",
     ])
     expect(h.claims()).toBe(false)
+  })
+})
+
+describe("a file in a group's post (PG-4837)", () => {
+  const two = () => {
+    const h = harness()
+    h.fake.groups[OTHER] = { id: OTHER, participants: [{ id: jid(SPARE) }, { id: jid(OWNER) }] }
+    mkdirSync(join(h.data, "wa"), { recursive: true })
+    const write = (name: string, value: object) =>
+      writeFileSync(join(h.data, "wa", name), JSON.stringify(value), { mode: 0o600 })
+    write("groups.json", { "ada-team": GROUP, family: OTHER })
+    write("group-names.json", { olive: OWNER })
+    const outbox = (name: string, bytes: string) => {
+      const path = join(outboxDir(h.data), name)
+      writeFileSync(path, bytes)
+      return path
+    }
+    return { ...h, outbox }
+  }
+
+  test("a zip, a PDF and a picture go to the group named, with their caption and its tags, or with none", async () => {
+    const h = two()
+    const zip = h.outbox("plans.zip", "PK made up")
+    expect(await h.send.groupText("the plans, @olive", "ada-team", { file: zip })).toEqual({
+      ids: ["m1"],
+      said: "sent to the group ada-team, 2 members, tagged olive",
+    })
+    await h.send.groupText("", "family", { file: h.outbox("plan.pdf", "%PDF made up") })
+    await h.send.groupText("look", "family", { file: h.picture })
+    expect(h.fake.sent.map(({ content, jid: to }) => ({ ...content, to }))).toEqual([
+      {
+        caption: "the plans, @15550100001",
+        document: Buffer.from("PK made up"),
+        fileName: "plans.zip",
+        mentions: [jid(OWNER)],
+        mimetype: "application/zip",
+        to: GROUP,
+      },
+      {
+        caption: undefined,
+        document: Buffer.from("%PDF made up"),
+        fileName: "plan.pdf",
+        mimetype: "application/pdf",
+        to: OTHER,
+      },
+      {
+        caption: "look",
+        image: Buffer.from("made-up picture bytes"),
+        mimetype: "image/png",
+        to: OTHER,
+      },
+    ] as never)
+  })
+
+  test("the same file with the same words goes once in each group; other bytes or other words go", async () => {
+    const h = two()
+    const file = h.outbox("a.zip", "one")
+    await h.send.groupText("new", "ada-team", { file })
+    const again = h.outbox("renamed.zip", "one")
+    await expect(h.send.groupText("new", "ada-team", { file: again })).rejects.toThrow(
+      "this file with these words went to the group",
+    )
+    await h.send.groupText("new", "family", { file })
+    await h.send.groupText("newer", "ada-team", { file })
+    await h.send.groupText("new", "ada-team", { file: h.outbox("a.zip", "two") })
+    await h.send.groupText("new", "ada-team")
+    expect(h.fake.sent.map((s) => s.jid)).toEqual([GROUP, OTHER, GROUP, GROUP, GROUP])
+    h.wait(DAY)
+    await h.send.groupText("new", "ada-team", { file: h.outbox("a.zip", "one") })
+    expect(h.fake.sent).toHaveLength(6)
+  })
+
+  test("a zip goes to no person's chat", async () => {
+    const h = two()
+    const file = h.outbox("a.zip", "one")
+    await expect(readOutbound(outboxDir(h.data), file)).rejects.toThrow("these types alone")
+  })
+
+  test("a lost answer says that the file may be there, and the next try is refused", async () => {
+    const h = two()
+    const file = h.outbox("a.zip", "one")
+    h.fails.text = new Error("timed out")
+    await expect(h.send.groupText("new", "family", { file })).rejects.toThrow(UNKNOWN_FILE)
+    h.fails.text = undefined
+    await expect(h.send.groupText("new", "family", { file })).rejects.toThrow("or may have")
+    expect(h.fake.sent).toHaveLength(1)
+  })
+
+  test("a voice note takes no caption, so its words go first as text", async () => {
+    const h = two()
+    const file = h.outbox("a.ogg", "made up")
+    expect((await h.send.groupText("listen, @olive", "family", { file })).ids).toEqual(["m1", "m2"])
+    expect(h.fake.sent.map(({ content }) => content)).toEqual([
+      { linkPreview: null, mentions: [jid(OWNER)], text: "listen, @15550100001" },
+      { audio: Buffer.from("made up"), mimetype: "audio/ogg; codecs=opus", ptt: true },
+    ])
+  })
+
+  test("a file outside the outbox, a link out of it, another type, a token and a wrong group are refused before a claim or a send", async () => {
+    const h = two()
+    const outside = join(h.data, "wa", "a.pdf")
+    writeFileSync(outside, "made up")
+    const link = join(outboxDir(h.data), "link.pdf")
+    symlinkSync(outside, link)
+    for (const [file, name, line] of [
+      [outside, "family", "alone"],
+      [link, "family", "alone"],
+      [h.outbox("a.exe", "made up"), "family", "zip"],
+      [h.outbox("a.txt", `ghp_${"a".repeat(36)}`), "family", "token"],
+      [h.outbox(`ghp_${"a".repeat(36)}.zip`, "made up"), "family", "token"],
+      [h.outbox("b.pdf", "made up"), "nobody", "does not hold nobody"],
+      [h.outbox("b.pdf", "made up"), undefined, "more than one group"],
+    ] as const)
+      await expect(h.send.groupText("new", name, { file })).rejects.toThrow(line)
+    expect(h.fake.sent).toEqual([])
+    expect(readdirSync(h.data)).not.toContain("whatsapp")
   })
 })
