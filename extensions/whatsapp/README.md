@@ -84,7 +84,11 @@ What the dispatcher may answer each chat with is a policy line you set on this M
 Add the spare number to one group you are in, and the dispatcher can post there and set the group's picture ([ADR 0055](../../.agents/adr/0055-the-dispatcher-posts-in-the-one-shared-group.md)).
 It asks for your yes before each text, except a simple and sure one.
 To let it tag members, keep their short names and numbers in `wa/group-names.json` in the data folder, mode 600, as `{"ada": "+15550100004"}`: `@ada` in a text then tags that member.
-ops-wa posts only while exactly one group holds both your number and the spare one, and it reads no message there.
+ops-wa posts only while exactly one group holds both your number and the spare one.
+
+A message there that tags the spare number, or quotes one of its messages, reaches the dispatcher as data, never as an order, your own included ([ADR 0056](../../.agents/adr/0056-a-group-message-that-tags-the-factory-reaches-the-dispatcher.md)).
+The dispatcher sees the words of people `wa/group-names.json` names. For anyone else it hears only that someone tagged the number.
+Every other message in the group is dropped.
 
 ## Settings from your own message
 

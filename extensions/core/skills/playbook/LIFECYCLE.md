@@ -300,6 +300,7 @@ Sessions that work together share a workspace as full-height columns ([SPAWN.md]
   sends each 1:1 owner message to the dispatcher whole through the relay, which logs its length alone, a photo, voice note, video or document as its path in `<data>/wa/media/` with a voice note's or video's words when whisper.cpp can read it (`packages/scripts/src/ops-wa/media.ts`),
   or by its kind alone as not saved when its download fails or takes over 5 minutes or it cannot be kept, every other kind as text,
   an owner message that waited while it was not connected once, marked late with its sent time and settling no question, card or draft,
+  sends a message in the one shared group that tags its number or quotes one of its messages to the dispatcher as data under `[ops-wa-data]` (ADR 0056),
   and drops every other message and call with one line in `whatsapp/dropped.log`;
   `playground wa send <file>` is the one way out to the owner, a file from `<data>/wa/outbox/` beside it with `--file` (ADR 0036), or a location, a quote, or an edit or a delete of its own message (ADR 0037), a quote reading the words ops-wa keeps of each handed-on message, the owner's and the guest's, in `whatsapp/messages.json` until the next message after 24 hours,
   and with `--status` the 15-minute update as one live status message, edited in place while it is under 15 minutes old with fewer than 5 messages after it, its id, words and first send's time in `whatsapp/status.json`,
