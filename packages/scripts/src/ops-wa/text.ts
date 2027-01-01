@@ -55,12 +55,14 @@ export const quoteOf = (part: Part) => {
   return textOf(inner) ?? captionOf(inner) ?? mediaOf(inner)
 }
 
-// Pure: an outside person's words as one line of JSON in which none can form a tag, a line or a hidden character: every bracket a tag opens or closes with, and every control, format and separator character, is written as its \u escape.
+// Pure: an outside person's words as one line of JSON in which none can form a tag, a line or a hidden character: every bracket a tag opens or closes with, and every control, format, separator and other invisible character, is written as its \u escape.
 export const dataJson = (entry: object): string =>
-  JSON.stringify(entry).replace(/[[\]<>［］【】〔〕＜＞\p{C}\p{Zl}\p{Zp}]/gu, (char) =>
-    [...Array(char.length).keys()]
-      .map((i) => `\\u${char.charCodeAt(i).toString(16).padStart(4, "0")}`)
-      .join(""),
+  JSON.stringify(entry).replace(
+    /[[\]<>［］【】〔〕＜＞\p{C}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}]/gu,
+    (char) =>
+      [...Array(char.length).keys()]
+        .map((i) => `\\u${char.charCodeAt(i).toString(16).padStart(4, "0")}`)
+        .join(""),
   )
 
 // WhatsApp's protocol message types for a delete and an edit
