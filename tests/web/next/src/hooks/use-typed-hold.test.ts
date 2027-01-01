@@ -16,12 +16,12 @@ const typescript = Bun.resolveSync("@babel/plugin-syntax-typescript", import.met
 
 const REACT = `
 let current = null
-export function mount(hook, arg) {
+export function mount(hook, ...args) {
   const inst = { caches: [], effects: [], pending: [], states: [] }
   inst.render = () => {
     current = inst
     inst.si = inst.ei = inst.ci = 0
-    inst.value = hook(arg)
+    inst.value = hook(...args)
     current = null
     for (const e of inst.pending.splice(0)) {
       e.cleanup?.()
@@ -77,10 +77,13 @@ await Bun.write(
     .replaceAll('"@/lib/outbox"', JSON.stringify(join(web, "src/lib/outbox.ts"))),
 )
 const { mount } = (await import(react)) as {
-  mount: (hook: (typedAt: string | null) => boolean, typedAt: string | null) => { value: boolean }
+  mount: (
+    hook: (typedAt: string | null, ms?: number) => boolean,
+    ...args: [string | null, number?]
+  ) => { value: boolean }
 }
 const { useTypedHold } = (await import(join(dir, "use-typed-hold.js"))) as {
-  useTypedHold: (typedAt: string | null) => boolean
+  useTypedHold: (typedAt: string | null, ms?: number) => boolean
 }
 
 test("the hook runs as the React Compiler builds it, so the test reads its memo cache", () => {
@@ -108,6 +111,15 @@ test("a timer that fires early leaves Dismiss held back until the hold has passe
   } finally {
     globalThis.setTimeout = real
   }
+})
+
+test("a caller's own bound holds past the default one, then lifts", async () => {
+  const hold = mount(useTypedHold, new Date(Date.now() - 1_100).toISOString(), 1_600)
+  expect(hold.value).toBe(false)
+  await Bun.sleep(200)
+  expect(hold.value).toBe(false)
+  await Bun.sleep(500)
+  expect(hold.value).toBe(true)
 })
 
 test("a message typed past the hold offers Dismiss at once, and one it does not know holds nothing back", () => {

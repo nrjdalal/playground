@@ -13,6 +13,7 @@ import {
 import { and, eq, inArray } from "drizzle-orm"
 import type { ContentfulStatusCode } from "hono/utils/http-status"
 
+import { GLYPHS } from "@/lib/dashboard/activity"
 import {
   ATTACHED_LABEL,
   MAX_ATTACHMENTS,
@@ -126,12 +127,13 @@ export const FAILURE_STATUS: Record<DeliveryFailure, [ContentfulStatusCode, Erro
 // How long a queued message may be gone from the screen with no transcript line before it reads lost: the longest compaction measured took 411s (3,224 compactions in this machine's transcripts on 3 Nov, p99 199s), so 10 minutes covers it with room.
 export const QUEUED_MS = 10 * 60_000
 
-// `at` is when the delivery finished, its Enter typed and its activity row written (for a retry answered by its row, when that row's transaction began, and `replayed` set); `reason` is a sentence to show as it is. `pasted` marks an INPUT_NOT_EMPTY whose message sits pasted and unsent in the box, which its retry presses Enter on, so a thread it opened is kept for that retry. `behind` marks an INPUT_NOT_EMPTY that only waits for an earlier message from here to show, nothing typed, which a retry under the same id sends once it shows or ages out.
+// `at` is when the delivery finished, its Enter typed and its activity row written (for a retry answered by its row, when that row's transaction began, and `replayed` set); `reason` is a sentence to show as it is. `pasted` marks an INPUT_NOT_EMPTY whose message sits pasted and unsent in the box, which its retry presses Enter on, so a thread it opened is kept for that retry. `behind` marks an INPUT_NOT_EMPTY that only waits for an earlier message from here to show, nothing typed, which a retry under the same id sends once it shows or ages out. `compacting` marks a QUEUED whose session's screen says it compacts.
 export type DeliveryResult =
   | { at: string; ok: true; replayed?: true; sessionId: string }
   | {
       behind?: true
       code: DeliveryFailure
+      compacting?: true
       ok: false
       pasted?: true
       queuedAt?: string
@@ -351,9 +353,11 @@ const firstLine = (text: string): string =>
     .find((line) => line.trim() && !line.startsWith(ATTACHED_LABEL))
     ?.trim() ?? ""
 
-// Whether the spinner above the box says Claude Code compacts.
+const COMPACTING = new RegExp(`^\\s*[${GLYPHS}]\\s+Compacting conversation`, "u")
+
+// Whether the spinner above the box says Claude Code compacts; the same words in a tool's output or a message do not.
 const compacting = (screen: string): boolean =>
-  aboveBox(screen).some((line) => line.includes("Compacting conversation"))
+  aboveBox(screen).some((line) => COMPACTING.test(line))
 
 // Pure: whether Claude Code holds the message to take on its own: in its box while its spinner says it compacts (its "Compacting conversation" status), or drawn in its queue above a box showing a queue hint while it works. Either goes once the session is free, so it reads queued rather than failed.
 export const holdsQueued = (screen: string, text: string): boolean => {
@@ -640,6 +644,7 @@ export async function deliver(
           "QUEUED",
           `${worker.name} has the message or takes it once it is free, after a compaction or its turn: it reads Delivered once its transcript shows it.`,
         ),
+        ...(compacting(screen) && { compacting: true as const }),
         pasted: true,
         queuedAt: new Date(at).toISOString(),
       })

@@ -162,6 +162,7 @@ import {
   canRetry,
   checkNote,
   deliveredAt,
+  heldBy,
   isNext,
   isUnsentMarker,
   landed,
@@ -174,6 +175,7 @@ import {
   undoState,
   UNSENT_MARKER,
   waiting as queuedFor,
+  WHY_HOLD_MS,
   type OutboxMessage,
 } from "@/lib/outbox"
 import { fullTime } from "@/lib/time"
@@ -764,6 +766,8 @@ function PendingMessage({
     next: isNext(outbox.messages, message),
   })
   const note = retryNote(message, limited)
+  const held = heldBy(message, { commandSince: worker.commandSince, label, now })
+  const why = useTypedHold(held?.since ?? null, WHY_HOLD_MS) ? held?.why : undefined
   const files = message.attachments.length
   // A button's name quotes its message, or counts its files when it has no words.
   const short = oneLine(message.text, 40) || `${files} file${files === 1 ? "" : "s"}`
@@ -794,7 +798,7 @@ function PendingMessage({
           "text-2xs min-h-6 gap-x-2 text-right",
           failed && "text-destructive flex-wrap",
         )}
-        label={status}
+        label={why ?? status}
         mark={statusMark(message)}
         action={
           action === "unsend" ? (
@@ -820,6 +824,11 @@ function PendingMessage({
       >
         {failed ? <span aria-hidden="true">{status}</span> : null}
         {note ? <span aria-hidden="true">{note}</span> : null}
+        {why ? (
+          <span aria-hidden="true" className="min-w-0 truncate">
+            {why}
+          </span>
+        ) : null}
         {failed && canRetry(message.code) ? (
           <FooterAction
             Icon={RiRefreshLine}

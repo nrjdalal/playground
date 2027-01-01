@@ -1132,13 +1132,18 @@ describe("viewAfter", () => {
   })
 
   test("a session that ends keeps its view, says it ended, and leaves no prompt, task or light of a live one", () => {
-    const limits = { loginExpired: true, usageLimit: { at: "soon" } } as unknown as Partial<Worker>
+    const limits = {
+      commandSince: "soon",
+      loginExpired: true,
+      usageLimit: { at: "soon" },
+    } as unknown as Partial<Worker>
     const limited = viewAfter(null, "s-ops", ...board([{ ...ops, ...limits }]))
     const ended = viewAfter(limited, "s-ops", ...board([alpha]))
     expect(ended).toStrictEqual({
       ended: true,
       worker: {
         ...ops,
+        commandSince: undefined,
         feed: [],
         lifecycle: "unknown",
         light: "unknown",

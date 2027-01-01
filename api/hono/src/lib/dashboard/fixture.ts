@@ -857,7 +857,7 @@ export function fixtureHerdrScreen(pane: string, dir = ensureFixture()): string 
 
 export type FixtureHerdrInput = { keys: string[] } | { prompt: string } | { text: string }
 
-// What a request types into a made-up pane. A prompt (agent.prompt) sends its text as a paste and its Enter, as herdr's bracketed paste does, refused while the pane draws a picker, as herdr refuses one into a blocked session; words fill the input box; Enter sends the box, and Enter or a number key answers a picker, whose rows the arrows and Space move over unseen. A message sent or a picker answered sets the pane working for `FIXTURE_TURN_MS`.
+// What a request types into a made-up pane. A prompt (agent.prompt) sends its text as a paste and its Enter, as herdr's bracketed paste does, refused while the pane draws a picker, as herdr refuses one into a blocked session; words fill the input box; Enter sends the box, and Enter or a number key answers a picker, whose rows the arrows and Space move over unseen. A message sent or a picker answered sets the pane working for `FIXTURE_TURN_MS`, but for a message the pane holds (its screen compacts or runs a command), which changes no state.
 export function fixtureHerdrInput(
   pane: string,
   input: FixtureHerdrInput,
@@ -875,8 +875,16 @@ export function fixtureHerdrInput(
     }
   }
   const send = (typed: string, pasted: boolean) => {
-    sent(session, typed, pasted, dir, now)
-    working()
+    const screen = state.screens[pane] ?? ""
+    // held as Claude Code holds it: in the box while it compacts, and above a box showing the queue hint while a command runs
+    if (screen.includes("Compacting conversation")) state.inputs[pane] = typed
+    else if (screen.includes("Running…")) {
+      state.screens[pane] = `${screen}\n❯ ${typed}`
+      state.inputs[pane] = "Press up to edit queued messages"
+    } else {
+      sent(session, typed, pasted, dir, now)
+      working()
+    }
   }
   const alias = "prompt" in input ? MODEL_COMMAND.exec(input.prompt)?.[1] : undefined
   if ("prompt" in input) {
@@ -899,8 +907,9 @@ export function fixtureHerdrInput(
         delete state.prompts[pane]
         working()
       } else if (key === "enter" && state.inputs[pane]) {
-        send(state.inputs[pane], false)
+        const typed = state.inputs[pane]
         delete state.inputs[pane]
+        send(typed, false)
       }
     }
   }

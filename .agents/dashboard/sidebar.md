@@ -222,7 +222,7 @@
   each member links to its stream in the stock 28px sub-button, one line reading its label (`AB-262#73 Reviewer`, or its title and kind with neither id, so the reviewer and the tester tell apart), then its logo and its effort, its name and its lines in its tooltip,
   and each subagent shows its description and its state, Running, Done, Failed or Stopped, from the transcript's tool calls, results and task notifications (`factsIn` in `api/hono/src/lib/dashboard/transcript.ts`),
   running ones first, then those that ended in the last half hour.
-  A background process lists only while it runs, since a stopped one is noise; it is named by its Bash call's description, else its command's first line, else Process, and one job (its working directory and command) restarted again and again is one row, the newest (`shownTasks`); at most 12 in all.
+  A background process, a command Claude Code moved to the background by itself included, lists only while it runs, since a stopped one is noise; it is named by its Bash call's description, else its command's first line, else Process, and one job (its working directory and command) restarted again and again is one row, the newest (`shownTasks`); at most 12 in all.
   A process named by its description reads its command's first line to screen readers (`aria-description`, never a hover).
   A row whose processes have all ended, with no subagent or checker to list, has no chevron.
   Orchestrators keep that order: a manager row is dragged with the pointer, with Space, the arrows and Space on the focused row, or moved by its menu's Move up and Move down (`ManagersGroup`, `@dnd-kit` as the Plan board uses it), and the drop is its own confirmation:
