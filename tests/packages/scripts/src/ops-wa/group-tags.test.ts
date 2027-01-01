@@ -63,7 +63,7 @@ test("two names become WhatsApp's mentions, each by the id the group lists, and 
   const text = "@Ada please send the receipts.\nThanks (@grace), and @ada: ada@example.com is fine"
   expect(await h.groupText(text)).toEqual({
     ids: ["m1"],
-    said: "sent to the group, tagged ada, grace",
+    said: "sent to the group, 4 members, tagged ada, grace",
   })
   expect(h.fake.sent.map(({ content, jid: to }) => ({ content, to }))).toEqual([
     {
@@ -116,7 +116,7 @@ test.each([
 test("a text with no tag goes with no names file", async () => {
   const h = harness()
   rmSync(h.file)
-  expect(await h.groupText("hello")).toEqual({ ids: ["m1"], said: "sent to the group" })
+  expect(await h.groupText("hello")).toEqual({ ids: ["m1"], said: "sent to the group, 4 members" })
   expect(h.fake.sent[0]!.content).toEqual({ linkPreview: null, text: "hello" })
 })
 

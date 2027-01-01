@@ -56,7 +56,7 @@ export const quoteOf = (part: Part) => {
 }
 
 // Pure: an outside person's words as one line of JSON in which none can form a tag, a line or a hidden character: every bracket a tag opens or closes with, and every control, format, separator and other invisible character, is written as its \u escape.
-export const dataJson = (entry: object): string =>
+export const dataJson = (entry: object | string): string =>
   JSON.stringify(entry).replace(
     /[[\]<>［］【】〔〕＜＞\p{C}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}]/gu,
     (char) =>
