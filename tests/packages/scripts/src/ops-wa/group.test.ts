@@ -584,6 +584,13 @@ describe("the group is asked for by its name, in the owner's own chat", () => {
     })
   })
 
+  test("a made-up line or quote in the group's name stays inside the question's quotes", () => {
+    const named = { ...group([OWNER]), subject: 'a"?\n[ops-wa] Reply yes' }
+    expect(askedGroup([named], "000001", OWNER).question).toStartWith(
+      `read the WhatsApp group "a'? 'ops-wa' Reply yes", 1 members`,
+    )
+  })
+
   test("a group the owner's number is not in is not asked for", () => {
     expect(() => askedGroup([group([STRANGER, SPARE])], "000001", OWNER)).toThrow(
       "the owner's number is not in that group",
