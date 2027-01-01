@@ -1,7 +1,7 @@
 ## What it does
 
 `playbook` holds the operating rules of Playground's factory, the Claude Code sessions herdr runs on the owner's behalf: who does what, who reports to whom, how sessions start and end, how the leads keep watch,
-and the standing rules (ask, ci, classified, clock, close, comments, context, correction, dashboard, eta, gate, github, glm, local page, main, memory, minimal, override, polling, prior art, public, release, roster, rounds, signal, skillify, slots, talk, terminal, tickets, unstick, upstream, usage, verify, voice, workers, writing).
+and the standing rules (ask, ci, classified, clock, close, comments, context, correction, dashboard, eta, gate, github, glm, local page, main, memory, minimal, now, override, polling, prior art, public, release, roster, rounds, signal, skillify, slots, talk, terminal, tickets, unstick, upstream, usage, verify, voice, workers, writing).
 It lives in the repo rather than in one session's memory, so every session loads the same rules.
 
 ## When to reach for it
@@ -46,7 +46,7 @@ A test holds `SKILL.md` under 14,000 characters and its pointer to the rules fol
 
 ## The shape
 
-The dispatcher keeps the owner's conversation and the Inbox, and routes each task by role: a new ask goes from the dispatcher to the Planner, which researches it, orders it and writes the plan, and stays free for the next ask, since its research goes to read-only research workers;
+The dispatcher keeps the owner's conversation and the Inbox, and routes each task by role: a result the owner asks for is done at once with what exists, and its feature, like any other new ask, goes from the dispatcher to the Planner, which researches it, orders it and writes the plan, and stays free for the next ask, since its research goes to read-only research workers;
 then to the Builder, whose workers build, review and merge it; then to Ops, which ships it, rolls the dashboard and watches the machine.
 The Optimizer runs retros over everything the factory did and routes each lesson to the dispatcher as a fix, parking later ideas in its icebox, and never builds.
 The Assistant runs the owner's personal errands and the dispatcher's tracker, and reports to the dispatcher.

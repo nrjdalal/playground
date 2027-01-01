@@ -3,7 +3,8 @@
 How the dispatcher, the Planner and the two leads route a new ask, bundle the work and fill the worker slots.
 The steps to spawn and brief a session are in [SESSIONS.md](SESSIONS.md#spawn), and the roster writes in [ROSTER.md](ROSTER.md).
 
-- Every new ask runs down one chain, each manager doing its own part (so no manager sits idle while another does its part, the Planner aligning the work; the chain is his Inbox decision #i48): the dispatcher routes it; the Planner researches it, orders it and writes the plan; the Builder's workers build, review and merge it;
+- Split each new ask before you route it (**now**): a result it asks for goes at once to the session that owns that system, and its feature follows as an item of its own.
+  That feature, and every other new ask, runs down one chain, each manager doing its own part (so no manager sits idle while another does its part, the Planner aligning the work; the chain is his Inbox decision #i48): the dispatcher routes it; the Planner researches it, orders it and writes the plan; the Builder's workers build, review and merge it;
   Ops ships it, rolls the dashboard and watches the machine.
   Research, a deep dive, a comparison, a plan or a plan page ends with the Planner.
   Four routes skip the Planner, and the manager that takes one tells the Planner after, so it records the task in `plan.json`: the two fast lanes, a live break or a tiny fix the owner points at (a stuck bubble, a wrong colour) straight to the Builder and a machine or ops incident (load, Docker, a stuck session) straight to Ops; a backlog `Fix: ` entry a free slot takes;
