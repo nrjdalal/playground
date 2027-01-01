@@ -260,6 +260,8 @@ export function WorkPulls({ now, queue }: { now: number; queue: WorkQueue }) {
               <span className="text-foreground font-medium">{setup.title}.</span>{" "}
               {setup.description}
             </p>
+          ) : queue.problem?.late ? (
+            <CenterSpinner />
           ) : queue.pulls.length === 0 ? (
             <p className="text-muted-foreground text-sm">No open pull requests.</p>
           ) : (
@@ -277,7 +279,8 @@ export function PullRequests({ worker }: { worker: Worker }) {
   const { data, error, isLoadingError, isPending, isRefetchError } = useAgentsBoard()
   const dispatcher = worker.role === "dispatcher"
   const sections = data ? viewPulls(data.agents, worker.sessionId, dispatcher, data.pullsQueue) : []
-  const setup = pullsSetup(data ? pullProblemOf(data.agents, worker.sessionId, dispatcher) : null)
+  const problem = data ? pullProblemOf(data.agents, worker.sessionId, dispatcher) : null
+  const setup = pullsSetup(problem)
   // the work queue shows on the dispatcher's view alone, and only once a work org is set
   const work = dispatcher ? (data?.workQueue ?? null) : null
   const own = (level: Level) =>
@@ -285,6 +288,8 @@ export function PullRequests({ worker }: { worker: Worker }) {
       <PullSections level={level} now={now} sections={sections} setup={setup} />
     ) : setup ? (
       <SetupEmpty icon={RiGitPullRequestLine} setup={setup} />
+    ) : problem?.late ? (
+      <CenterSpinner />
     ) : (
       <Empty>
         <EmptyHeader>

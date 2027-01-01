@@ -171,6 +171,12 @@ describe("wa send's files (#2783)", () => {
     await expect(h.send("x", "reply", h.file("me.webp"))).rejects.toThrow(
       "wa send takes a file of these types alone",
     )
+    await expect(h.send("x", "reply", h.file("me.constructor"))).rejects.toThrow(
+      "wa send takes a file of these types alone",
+    )
+    const renamed = join(h.outbox, "renamed.png")
+    symlinkSync(h.file("keys.txt", `ghp_${"a".repeat(36)}`), renamed)
+    await expect(h.send("x", "reply", renamed)).rejects.toThrow("never goes over WhatsApp")
     mkdirSync(join(h.outbox, "dir.png"))
     await expect(h.send("x", "reply", join(h.outbox, "dir.png"))).rejects.toThrow(
       "a regular file alone",

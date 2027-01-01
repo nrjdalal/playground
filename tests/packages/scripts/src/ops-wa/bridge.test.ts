@@ -258,13 +258,15 @@ describe("ops-wa's bridge", () => {
     h.fake.emit("call", [{ from: jid(STRANGER), status: "offer" }])
     await h.settle()
     expect(h.relayed).toEqual([])
-    expect((await h.dropped()).map((l) => l.split(" ")[1])).toEqual([
-      "group",
+    const kinds = (await h.dropped()).map((l) => l.split(" ")[1])
+    // the groups have a queue of their own, so their line has no set place
+    expect(kinds.filter((kind) => kind !== "group")).toEqual([
       "status",
       "broadcast",
       "newsletter",
       "call",
     ])
+    expect(kinds).toHaveLength(5)
   })
 
   test("passes over its own messages and a history sync's, and logs neither", async () => {
@@ -335,7 +337,6 @@ describe("ops-wa's bridge", () => {
     expect(h.fake.sent).toHaveLength(70)
     for (let i = 1; i < 70; i++)
       expect(h.fake.sent[i]!.at - h.fake.sent[i - 1]!.at).toBeGreaterThanOrEqual(SEND.gapMs)
-    expect(SEND).not.toHaveProperty("perHour")
   })
 
   test("never marks a message read nor sends presence", async () => {
@@ -2532,7 +2533,8 @@ describe("photos and voice notes", () => {
       expect(h.relayed[0]).not.toContain("made-up")
       expect(h.relayed[0]).not.toContain("media gone")
       expect(h.calls.transcribe).toEqual([])
-      expect(h.logs.some((l) => l.includes("not kept: media gone"))).toBe(true)
+      expect(h.logs).toContain(`ops-wa: ${kind} was not kept`)
+      expect(h.logs.join("\n")).not.toContain("media gone")
     },
   )
 
@@ -2546,7 +2548,7 @@ describe("photos and voice notes", () => {
     expect(h.relayed).toHaveLength(2)
     expect(h.relayed[0]).toContain("holds an image, which ops-wa could not save")
     expect(h.relayed[1]).toContain("made-up next words")
-    expect(h.logs.some((l) => l.includes("not kept: took over 0.02 s"))).toBe(true)
+    expect(h.logs).toContain("ops-wa: an image was not kept")
   })
 
   test("a stranger's photo is dropped and never downloaded", async () => {

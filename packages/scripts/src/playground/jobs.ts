@@ -25,6 +25,7 @@ import {
   scopesIn,
   scriptFilesOf,
   settingRows,
+  unreadSettings,
 } from "@packages/settings"
 
 import { engineDataOf, lastRevision, REVISION } from "../ops-job/job"
@@ -265,6 +266,8 @@ export const renderJobsFile = async (
   if (read.path)
     try {
       const login = loginOf(options.data)
+      const unread = unreadSettings(options.data)
+      if (unread) throw unread
       scripts = orgScripts(options.data, login)
       const keys = [...scripts].map(([name, files]) => [name, files.map((parts) => parts[1]!)])
       org = orgJobs(settingRows(options.data), login, Object.fromEntries(keys))

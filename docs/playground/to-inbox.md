@@ -1,6 +1,6 @@
 ## What it does
 
-`to-inbox` is how a factory session writes every message to the owner so the owner reads it at a glance: an Inbox item, a dispatcher's reply in chat, or a Slack or Yard DM.
+`to-inbox` is how a factory session writes every message to the owner so the owner reads it at a glance: an Inbox item, a dispatcher's reply in chat, or a Slack DM.
 Each leads with a picture of the point and a short note, then a few bullets in [plain words](./plain-words.md), and a card ends on what Approve does.
 The **talk** rule makes this the one shape for every word to the owner.
 It holds the words and pictures alone; the item's shape, its kinds and the `playground ask` commands stay in [.agents/dashboard/asks.md](../../.agents/dashboard/asks.md), which it points at rather than copies.
@@ -87,4 +87,5 @@ An `active` step's bar, and one under 100 with no state, draw in the palette's b
 A step's name past about 14 characters is cut to the card's 6rem name column, so a session keeps each name short.
 A step's name may be a markdown link, `[ABC-12](https://...)`, which the card draws as a link you can click, its label alone shown.
 It, `edit` and `row` refuse a public post's draft, one with no link, whose words hold a work figure or an internal name, naming the kind and never the words, so what reaches your card is in your own words alone ([playbook](./playbook.md)'s **public** rule).
+They refuse a card with a `Merge #<n> as shown` row too, until each PR it names is reviewed and tested at the sha beside its link, so a page reaches you after its review, not before it ([The preview card](../../packages/scripts/src/pr-merge/README.md#the-preview-card)).
 Once you answer, the session that posted gets your answer as one `[inbox-answer]` line: it does what the line's `next` says, the way its `verb` names, then runs its `close` ([asks.md](../../.agents/dashboard/asks.md)).

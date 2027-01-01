@@ -3,6 +3,8 @@ import { basename, extname, sep } from "node:path"
 
 import type { AnyMessageContent, proto } from "baileys"
 
+import { plainId } from "./text"
+
 export { outboxDir } from "./folders"
 
 type Kind = "audio" | "document" | "image" | "video"
@@ -21,6 +23,8 @@ const TYPES: Record<string, { kind: Kind; mimetype: string; text?: true }> = {
   txt: { kind: "document", mimetype: "text/plain", text: true },
 }
 const TYPE_NAMES = Object.keys(TYPES).join(", ")
+// a zip goes to a group alone, since no check reads what is in it (ADR 0059)
+const ZIP: (typeof TYPES)[string] = { kind: "document", mimetype: "application/zip" }
 
 // One of our own sent messages, by the key an edit, a delete or a pin names.
 export type OwnKey = { fromMe: true; id: string; remoteJid: string }
@@ -30,7 +34,7 @@ export type Quoted = { id: string; jid: string; text: string }
 // What ops-wa sends, each shape one Baileys takes (Fits checks it): text, a quoted reply, a location, an edit or a delete of our own message, an image, a video or a document with its caption, an audio file as a voice note, which takes none, a poll of one choice or, at selectableCount 0, any number of them, whose secret ops-wa makes itself so it can read the owner's vote, a reaction on a kept message or on one of our own, or a pin of our own message, or its removal.
 type Fits<T extends AnyMessageContent> = T
 export type Content = Fits<
-  | { linkPreview: null; text: string }
+  | { linkPreview: null; mentions?: string[]; text: string }
   | {
       contextInfo: {
         participant: string
@@ -38,14 +42,22 @@ export type Content = Fits<
         stanzaId: string
       }
       linkPreview: null
+      mentions?: string[]
       text: string
     }
   | { location: { degreesLatitude: number; degreesLongitude: number; name?: string } }
-  | { edit: OwnKey; linkPreview: null; text: string }
+  | { edit: OwnKey; linkPreview: null; mentions?: string[]; text: string }
   | { delete: OwnKey }
-  | { caption?: string; image: Buffer; mimetype: string }
-  | { caption?: string; mimetype: string; video: Buffer }
-  | { caption?: string; document: Buffer; fileName: string; mimetype: string }
+  | { caption?: string; edit?: OwnKey; image: Buffer; mentions?: string[]; mimetype: string }
+  | { caption?: string; edit?: OwnKey; mentions?: string[]; mimetype: string; video: Buffer }
+  | {
+      caption?: string
+      document: Buffer
+      edit?: OwnKey
+      fileName: string
+      mentions?: string[]
+      mimetype: string
+    }
   | { audio: Buffer; mimetype: string; ptt: true }
   | { poll: { messageSecret: Uint8Array; name: string; selectableCount: 0 | 1; values: string[] } }
   | { react: { key: { fromMe: boolean; id: string; remoteJid: string }; text: string } }
@@ -79,11 +91,19 @@ export async function inOutbox(outbox: string, path: string, verb: string) {
   return real
 }
 
-// A file wa send names, read whole: refused unless its real path is a regular file in the outbox, of a type TYPES names.
-export async function readOutbound(outbox: string, path: string): Promise<Outbound> {
-  const type = TYPES[extname(path).slice(1).toLowerCase()]
-  if (!type) throw new Error(`wa send takes a file of these types alone: ${TYPE_NAMES}`)
+// A file wa send names, read whole: refused unless its real path is a regular file in the outbox, of a type TYPES names, or a zip where the caller takes one.
+export async function readOutbound(outbox: string, path: string, zip = false): Promise<Outbound> {
+  // the type is the real file's, never a link's name
   const real = await inOutbox(outbox, path, "wa send")
+  const extension = extname(real).slice(1).toLowerCase()
+  const type =
+    zip && extension === "zip"
+      ? ZIP
+      : Object.hasOwn(TYPES, extension)
+        ? TYPES[extension]
+        : undefined
+  if (!type)
+    throw new Error(`wa send takes a file of these types alone: ${TYPE_NAMES}${zip ? ", zip" : ""}`)
   const bytes = Buffer.from(await Bun.file(real).arrayBuffer())
   const name = basename(real)
   const { kind, mimetype } = type
@@ -111,6 +131,8 @@ export const extraRefusal = (extra: Extra, body: string): string | undefined => 
     return "a send takes one of a file, a location, an edit and a delete"
   if (quote !== undefined && (gone ?? edit ?? file ?? location) !== undefined)
     return "a quoted reply is text alone"
+  if (quote !== undefined && !plainId(quote))
+    return "a quote takes a message's id: letters, digits, dots, dashes and underscores, 64 at most"
   if (gone !== undefined && body.trim()) return "a delete takes no body"
   if ((edit !== undefined || quote !== undefined) && !body.trim())
     return "an edit or a quoted reply takes a body"
@@ -166,3 +188,15 @@ export const messagesOf = (parts: string[], shape: Shape = {}): Content[] => {
   )
   return [media, ...text.slice(caption === undefined ? 0 : 1)]
 }
+
+// Pure: the new words of our post in a group, always as the edit of that one message: a text, or a caption with its own file again, since Baileys builds a file's message whole for an edit too.
+export const editOf = (
+  edit: OwnKey,
+  text: string,
+  { file, mentions }: { file?: Outbound; mentions?: string[] },
+) =>
+  ({
+    ...messagesOf([text], file ? { file } : { edit })[0]!,
+    edit,
+    ...(mentions && { mentions }),
+  }) as Content & { edit: OwnKey }

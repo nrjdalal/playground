@@ -2693,13 +2693,13 @@ test("12j merge: a red only beside the other files, green when it runs again alo
   expect(out.code).toBe(0)
 })
 
-test("12m merge: a red run with no report runs every touched test again, once, and says so (#2468)", async () => {
+test("12m merge: a red run whose report names no red file runs every touched test again, once, and says so (#2468)", async () => {
   const [repo, head] = mergeRepo(
     { "src/t1.ts": "1\n", "src/t2.ts": "2\n", [t(1)]: "g\n", [t(2)]: "g\n" },
     { "b.txt": "b, from canary\n" },
   )
   const canary = git(repo, "rev-parse", "--short=7", "canary")
-  const out = await runMerge(repo, head, onCanary(t(1)), undefined, () => undefined)
+  const out = await runMerge(repo, head, onCanary(t(1)), undefined, () => junit([t(1), t(2)], []))
   expect(out.lines).toEqual([
     `CANARY-RED on ${canary}: ${t(1)} ${t(2)}`,
     `NO-REPORT on ${canary}: a red run's report named no red file on the merge, so all 2 touched tests ran again; on the merge's second run; each such run counts every file it ran as red`,
@@ -3260,7 +3260,7 @@ test("12q merge: a test file the report leaves out that runs green alone and wri
     (_c, files) => files.filter((f) => f === t(3)),
     undefined,
     (files, red) =>
-      files.length === 1
+      files.length === 1 && !red.length
         ? undefined
         : junit(
             files.filter((f) => f !== t(5)),
@@ -3271,7 +3271,7 @@ test("12q merge: a test file the report leaves out that runs green alone and wri
   expect(out.calls.map((c) => c.slice(1))).toContainEqual([t(5)])
 })
 
-test("12r merge: a test file the report leaves out that is red alone, as one that throws as it loads is, stays red, and its lone run, which writes no report, prints no NO-REPORT", async () => {
+test("12r merge: a test file the report leaves out that is red alone, as one that throws as it loads is, stays red", async () => {
   const [repo, head] = mergeRepo(eight, { "b.txt": "b, from canary\n" })
   const canary = git(repo, "rev-parse", "--short=7", "canary")
   const out = await runMerge(
@@ -3281,7 +3281,7 @@ test("12r merge: a test file the report leaves out that is red alone, as one tha
     undefined,
     (files, red) =>
       files.length === 1
-        ? undefined
+        ? junit(files, red)
         : junit(
             files.filter((f) => f !== t(5)),
             red,
@@ -3833,13 +3833,14 @@ test("PG-2575 pr sends the round-4 line to the PR's lead at round 4 below 5/5 al
   )
 })
 
-// A fake run-slot.sh in a scratch HOME, where testsArgv looks for it: "wait" marks it reached and waits as a queued run would; "pass" ends green with no report; "run" runs the command itself
-const slotHome = (mode: "wait" | "pass" | "run"): string => {
+// A fake run-slot.sh in a scratch HOME, where testsArgv looks for it: "wait" marks it reached and waits as a queued run would; "pass" ends green with no report; "refuse" ends 2 and runs nothing, as on a session name it does not take; "run" runs the command itself
+const slotHome = (mode: "wait" | "pass" | "refuse" | "run"): string => {
   const home = scratch()
   mkdirSync(join(home, ".playground", "ops"), { recursive: true })
   const slot = join(home, ".playground", "ops", "run-slot.sh")
   const body = {
     pass: "exit 0",
+    refuse: "exit 2",
     run: 'shift 2\n"$@"',
     wait: `: > "${home}/waiting"\nexec sleep 30`,
   }
@@ -3863,10 +3864,11 @@ const BUN_TEST_BASE = {
 const realMerge = (
   pr: Record<string, string>,
   base: Record<string, string> = {},
+  slot: "refuse" | "run" = "run",
 ): { canary: string; code: number; lines: string[] } => {
   const [repo, head] = mergeRepo(pr, { "b.txt": "b, from canary\n" }, { ...BUN_TEST_BASE, ...base })
   const out = Bun.spawnSync([process.execPath, STATE_TS, "merge", repo, head, "canary", "probe"], {
-    env: boxEnv(slotHome("run")),
+    env: boxEnv(slotHome(slot)),
     stderr: "pipe",
     stdout: "pipe",
   })
@@ -3926,6 +3928,152 @@ test("13zk merge with the real bun test names a red, a file that throws as it lo
     "HEAD-RED: tests/src/red.test.ts tests/src/throws.test.ts",
   ])
   expect(out.code).toBe(1)
+})
+
+// PG-4560: ZeroStarter's test script gives each file a process of its own, so one process for all read red on files its CI passes
+const LEAKS = {
+  "tests/src/leaks.test.ts": bunCase("leaks", "expect(((globalThis as any).leak = 1)).toBe(1)"),
+  "tests/src/victim.test.ts": bunCase("victim", "expect((globalThis as any).leak).toBeUndefined()"),
+}
+const PARALLEL = {
+  "package.json": JSON.stringify({
+    scripts: { test: "turbo run build && bun test --timeout 30000 --parallel ./tests" },
+  }),
+}
+test("13zm merge gives each file a process of its own when the repo's test script passes --parallel, and keeps one process when it does not (#4560)", () => {
+  const own = realMerge(LEAKS, PARALLEL)
+  expect(own.lines).toEqual([`CLEAN on ${own.canary}: 2 touched tests`])
+  expect(own.code).toBe(0)
+  const one = realMerge(LEAKS)
+  expect(one.lines.join("\n")).toContain(`BATCH-RED on ${one.canary}: tests/src/victim.test.ts`)
+})
+
+test("13zn with --parallel the report still names each file, so a red, a file that throws and one never run read as their own (#4560)", () => {
+  const out = realMerge(
+    {
+      "tests/src/b.test.ts": GREEN,
+      "tests/src/red.test.ts": bunCase("red", "expect(1).toBe(2)"),
+      "tests/src/throws.test.ts": 'throw new Error("load")\n',
+      "tests/test_walk.py": WALKS,
+    },
+    PARALLEL,
+  )
+  expect(out.lines).toEqual([
+    passedOver(out.canary, "tests/test_walk.py"),
+    "HEAD-RED: tests/src/red.test.ts tests/src/throws.test.ts",
+  ])
+})
+
+const notRun = (canary: string, ...files: string[]): string =>
+  `NO-RUN on ${canary}: a run failed and wrote no report, as one that never started does, so its files read neither red nor clean: ${files.join(" ")}`
+
+// a lone run that run-slot refuses, after a chunk whose report left its file out, once read as red, then as BATCH-RED with exit 0
+test("13zr merge never reads a refused lone run as a red, at any stage (#4560)", async () => {
+  const [repo, head] = mergeRepo(eight, { "b.txt": "b, from canary\n" })
+  const canary = git(repo, "rev-parse", "--short=7", "canary")
+  const lone = await runMerge(
+    repo,
+    head,
+    () => [],
+    undefined,
+    (files) =>
+      files.length === 1
+        ? undefined
+        : junit(
+            files.filter((f) => f !== t(5)),
+            [],
+          ),
+    () => 1,
+  )
+  expect(lone.lines).toEqual([notRun(canary, t(5))])
+  expect(lone.code).toBe(1)
+  // red with its report on the merge, then every later run refused
+  let runs = 0
+  const later = await runMerge(
+    repo,
+    head,
+    (_c, files) => files.filter((f) => f === t(3)),
+    undefined,
+    (files, red) => (runs++ ? undefined : junit(files, red)),
+    () => 1,
+  )
+  expect(later.lines).toEqual([notRun(canary, t(3))])
+  expect(later.code).toBe(1)
+})
+
+// run-slot refused every run of a check, which then read CLEAN, though no test ran
+test.each([
+  ["bun test", {}],
+  ["test:file", { "package.json": '{"scripts":{"test:file":"bun test"}}' }],
+] as [string, Record<string, string>][])(
+  "13zq merge by %s never reads clean when no run started: it names the files and exits 1 (#4560)",
+  (_name, base) => {
+    const files = ["tests/src/b.test.ts", "tests/src/c.test.ts"]
+    for (const some of [files, files.slice(0, 1)]) {
+      const out = realMerge(Object.fromEntries(some.map((f) => [f, GREEN])), base, "refuse")
+      expect(out.lines).toEqual([notRun(out.canary, ...some)])
+      expect(out.code).toBe(1)
+    }
+  },
+)
+
+const FLOW = `env:
+  NODE_ENV: test
+jobs:
+  test:
+    steps:
+      - run: bun install
+        env:
+          SKIP_ENV_VALIDATION: false
+      - run: |
+          # bun test exits 1 with no such folder
+          bun test --parallel ./tests
+        env:
+          NODE_ENV: production
+          POSTGRES_URL: postgres://localhost:5432/live
+          SKIP_ENV_VALIDATION: true
+`
+test("13zo merge runs bun test with the NODE_ENV and SKIP_ENV_VALIDATION of the repo's own workflow step, and no other name of it (#4560)", () => {
+  const reads = bunCase(
+    "reads",
+    'const { NODE_ENV, POSTGRES_URL, SKIP_ENV_VALIDATION } = process.env\n  expect([NODE_ENV, SKIP_ENV_VALIDATION]).toEqual(["production", "true"])\n  expect(POSTGRES_URL).not.toBe("postgres://localhost:5432/live")',
+  )
+  const out = realMerge(
+    { "tests/src/env.test.ts": reads },
+    { ".github/workflows/auto-test.yml": FLOW },
+  )
+  expect(out.lines).toEqual([`CLEAN on ${out.canary}: 1 touched tests`])
+})
+
+test("13zp ownParallel and ciEnv read what the clone holds and invent nothing (#4560)", () => {
+  const parallel = (script: string) => {
+    const clone = scratch()
+    writeFiles(clone, { "package.json": JSON.stringify({ scripts: { test: script } }) })
+    return state.ownParallel(clone)
+  }
+  expect(parallel("bun test --parallel=4 ./tests")).toEqual(["--parallel=4"])
+  expect(parallel("bun test --parallel")).toEqual(["--parallel"])
+  for (const script of ["bun test", "bun test && turbo run lint --parallel", "vitest --parallel"])
+    expect(parallel(script)).toEqual([])
+  const env = (flow: string) => {
+    const clone = scratch()
+    writeFiles(clone, { ".github/workflows/ci.yml": flow })
+    return state.ciEnv(clone)
+  }
+  expect(env(FLOW)).toEqual(["NODE_ENV=production", "SKIP_ENV_VALIDATION=true"])
+  expect(env(FLOW.replace("NODE_ENV: production", "NODE_ENV: ${{ vars.MODE }}"))).toEqual([
+    "SKIP_ENV_VALIDATION=true",
+  ])
+  const above =
+    "jobs:\n  test:\n    env:\n      SKIP_ENV_VALIDATION: true\n    steps:\n      - run: bun test\n"
+  expect(env(`env:\n  NODE_ENV: production\n${above}`)).toEqual([
+    "NODE_ENV=production",
+    "SKIP_ENV_VALIDATION=true",
+  ])
+  for (const flow of [FLOW.replace("bun test --parallel ./tests", "bun run lint"), "jobs: [", ""])
+    expect(env(flow)).toEqual([])
+  expect(state.ownParallel(scratch())).toEqual([])
+  expect(state.ciEnv(scratch())).toEqual([])
 })
 
 // A loop that never yields holds bun's own per-test timer, so only a limit from outside the process ends it

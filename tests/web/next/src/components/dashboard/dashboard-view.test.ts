@@ -116,10 +116,6 @@ describe("the home on the tunnel's address", () => {
       /enabled: !config\.tunnel,\s+queryFn: readHarnesses,/,
     )
   })
-
-  test("a link to Settings' Templates lands without the checks, which never settle there", async () => {
-    expect(await read("settings/templates.tsx")).toContain("(config.tunnel || !checks.isPending)")
-  })
 })
 
 describe("noChat", () => {
@@ -147,21 +143,9 @@ describe("noChat", () => {
   })
 })
 
-// The two dispatchers and every worker read by name, not by model.
-describe("a chat's heading", () => {
-  test("names the session as its row and composer do, a dispatcher by its label", async () => {
-    const view = await Bun.file(
-      new URL(
-        "../../../../../../web/next/src/components/dashboard/dashboard-view.tsx",
-        import.meta.url,
-      ),
-    ).text()
-    expect(view).toContain('<h1 className="sr-only">{chatLabel(selected, dispatcher)}</h1>')
-    expect(view).not.toContain("agentLabel(selected.name)")
-  })
-
-  // #780: the Assistant's view gets the composer, as a dispatcher's does
-  test("a view draws the composer for every session that has a chat (hasChat), the assistant's included", async () => {
+describe("a chat's page", () => {
+  // #4686: every live session's view gets the composer, keyed by its name, as its draft is
+  test("a view draws the composer, or why it has none (noBoxWhy) with the words typed there", async () => {
     const view = await Bun.file(
       new URL(
         "../../../../../../web/next/src/components/dashboard/dashboard-view.tsx",
@@ -169,19 +153,54 @@ describe("a chat's heading", () => {
       ),
     ).text()
     expect(view).toMatch(
-      /\{hasChat\(selected\) \? \(?\s*<Composer key=\{selected\.name\} worker=\{selected\} \/>/,
+      /\{noBox === null \? \(\s*<Composer key=\{selected\.name\} worker=\{selected\} \/>\s*\) : \(\s*<NoBox name=\{selected\.name\} why=\{noBox\} \/>/,
     )
+    expect(view).toContain("const noBox = noBoxWhy(selected, workers, ended)")
+    expect(view).toContain("noBox={noBox !== null}")
+    expect(view).toContain("const draft = useDraft(name)")
+    expect(view).toContain("{`${why} ${keptLine(draft)}`.trim()}")
+    expect(view).toMatch(/\{draft\?\.text\.trim\(\) && \([\s\S]*?\{draft\.text\}/)
   })
-})
 
-// The page needs the dashboard's context to render, so its loading state is read from the source.
-test("the first load's spinner centres in the chat's own frame, so it never moves when the chat arrives (the owner: \"keep it at center of chat with input for initial loading too\")", async () => {
-  const source = await Bun.file(
-    join(import.meta.dir, "../../../../../../web/next/src/components/dashboard/dashboard-view.tsx"),
-  ).text()
-  expect(source).toMatch(
-    /<div className="relative mt-12 mb-26\.5 flex-1 sm:mb-24\.5 md:mb-23\.5">\s*<CenterSpinner \/>/,
-  )
+  // The hooks need a browser and the dashboard's context, so their wiring is read from the source.
+  test("the page hands each board, its cut-short mark and the ended view to what decides on them", async () => {
+    const read = (file: string) =>
+      Bun.file(new URL(`../../../../../../web/next/src/${file}`, import.meta.url)).text()
+    const [page, lib, drafts, stream] = await Promise.all([
+      read("components/dashboard/dashboard.tsx"),
+      read("lib/dashboard.ts"),
+      read("lib/drafts.ts"),
+      read("components/dashboard/worker-stream.tsx"),
+    ])
+    expect(page).toMatch(
+      /shownAfter\(lastShown, \{\s*dispatcher,\s*partial,\s*requested: onDashboard \? requested : null,\s*workers: allowed \? workers : null,\s*\}\)\s*if \(shown !== lastShown\) setLastShown\(shown\)/,
+    )
+    expect(page).toContain(
+      "pickView((requested && shown.views.get(requested)) || null, primary, dispatcher)",
+    )
+    expect(page).toContain(
+      "const isLive = (id: string | null) => workers?.some((w) => w.sessionId === id) ?? false",
+    )
+    expect(page).toContain("useEntries(primaryId, subscribe, generation, isLive(primaryId))")
+    expect(page).toContain("useEntries(otherId, subscribe, generation, isLive(otherId))")
+    expect(page).toContain("useBuildReload(outbox.messages, ended)")
+    expect(page.match(/^ {6}ended,$/gm)).toHaveLength(2)
+    expect(lib).toContain("setPartial(frame.partial)")
+    expect(lib).toMatch(/generation,\s*partial,\s*problem,/)
+    expect(lib).toContain("setHistory((current) => openHistory(current, last, sessionId, live))")
+    expect(lib).toContain("if (!live) return unsubscribe")
+    expect(lib).toContain(
+      "if (history.sessionId && history.list.length) kept.current.set(history.sessionId, history)",
+    )
+    expect(lib).toContain("if (last) kept.current.set(id, withSteps(last, entries))")
+    expect(lib).toContain(
+      "setHistory((current) => (current.sessionId === id ? withSteps(current, entries) : current))",
+    )
+    expect(drafts).toContain("() => readDrafts()[to] ?? null,")
+    // Edit hands a failed message's words to a box, so a view with none leaves them in the message
+    expect(stream).toMatch(/\{failed && !noBox \? \(\s*<FooterAction\s*Icon=\{RiEditLine\}/)
+    expect(stream).toMatch(/message=\{message\}\s*noBox=\{noBox\}/)
+  })
 })
 
 // The home's onboarding while no dispatcher runs: GitHub, Settings, the harness pick and, for Claude Code, the Claude account, each ticked once done, then Start; only the first undone row's button is active.

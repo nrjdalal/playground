@@ -12,7 +12,6 @@ import {
   runStart,
   runStatus,
   statusLines,
-  usageOf,
   VIEW_HINT,
   dashboardBeatOf,
   startFailure,
@@ -806,7 +805,6 @@ describe("playground view", () => {
     expect(HELP).toContain("start herdr's servers that are down and restore their sessions")
     expect(HELP).toContain("each herdr server")
     expect(HELP).toContain("start the Dashboard's stack and follower in herdr when down")
-    expect(HELP).not.toContain("cmux")
     expect(VIEW_HINT).toContain("playground view")
   })
 
@@ -855,13 +853,6 @@ describe("playground view", () => {
     expect(
       extraWordRefusal(["picker", "k3m9px-worker", "deny", "0a1b2c3d", "use", "mv"]),
     ).toBeNull()
-  })
-
-  test("yard post takes its words unquoted, as runYard joins them", () => {
-    expect(extraWordRefusal(["yard", "post", "ops", "the", "suite", "is", "green"])).toBeNull()
-    expect(extraWordRefusal(["yard", "read", "ops", "now"])).toBe(
-      "playground yard read takes no now\n" + usageOf("yard"),
-    )
   })
 
   test("sweep takes exactly its lead's name", () => {

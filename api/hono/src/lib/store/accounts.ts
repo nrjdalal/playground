@@ -12,11 +12,13 @@ import {
   providerOf,
   removeSecret,
   type Result,
+  runningSettings,
   setSetting,
   type Settings,
   settingRows,
   settingsFor,
   storeSecret,
+  unreadSettings,
   type Who,
 } from "@packages/settings"
 
@@ -52,15 +54,27 @@ export const keychainOf = (data: string) => ({
   record: readsLive() ? undefined : join(data, "keychain-record.json"),
 })
 
-// The login's settings, or none before playground ext init names a login.
-const loginSettings = (data: string): { login: string; settings: Settings } | null => {
-  let login: string
+const loginOrNone = (data: string): string | null => {
   try {
-    login = loginOf(data)
+    return loginOf(data)
   } catch {
     return null
   }
+}
+
+// The login's settings for a write, or none before playground ext init names a login; a settings file that does not read stops it before a token is asked for or kept.
+const loginSettings = (data: string): { login: string; settings: Settings } | null => {
+  const login = loginOrNone(data)
+  if (!login) return null
+  const unread = unreadSettings(data)
+  if (unread) throw unread
   return { login, settings: settingsFor(settingRows(data), login) }
+}
+
+// The settings a read of the accounts takes, which go on while a settings file does not read.
+const readSettings = (data: string): Settings | null => {
+  const login = loginOrNone(data)
+  return login ? runningSettings(data, login) : null
 }
 
 const rowOf = (data: string, settings: Settings, row: Account): AccountRow => ({
@@ -80,15 +94,15 @@ const NO_LOGIN = {
 
 // Whether usage.accounts holds a GLM row, read without the Keychain, so the sampler can ask it every sample.
 export const hasGlmAccount = (data = dataDir()): boolean => {
-  const settings = loginSettings(data)?.settings
+  const settings = readSettings(data)
   return Boolean(settings && accountsOf(accountSettings.get(settings, KEY), "glm").length)
 }
 
 // The scope a Settings write to usage.accounts goes to: the login, or none before ext init names one.
-export const accountsScope = (data = dataDir()): string | null => loginSettings(data)?.login ?? null
+export const accountsScope = (data = dataDir()): string | null => loginOrNone(data)
 
 export const listAccounts = (data = dataDir()): AccountRow[] => {
-  const settings = loginSettings(data)?.settings
+  const settings = readSettings(data)
   if (!settings) return []
   return accountSettings.get(settings, KEY).map((row) => rowOf(data, settings, row))
 }

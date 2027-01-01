@@ -1,7 +1,7 @@
 ---
 slug: /docs/remote
 title: Use the Dashboard from another machine
-description: Reach the full Dashboard from a second machine through an ssh tunnel, and from anywhere through Yard.
+description: Reach the full Dashboard from a second machine through an ssh tunnel.
 ---
 
 # Use the Dashboard from another machine
@@ -37,10 +37,6 @@ On the machine that runs the Dashboard, run `bun run tunnel:link`: it prints one
 For `ops-mac-tunnel`, open the tunnel's link in the browser on the other machine; for `ops-tunnel`, follow [Reach a Dashboard on another machine](/docs/jobs#reach-a-dashboard-on-another-machine).
 Without a link, a signed-out browser shows **Send me a sign-in link**, which opens a one-time link in the default browser of the machine named by `PLAYGROUND_TUNNEL_TARGET` for `ops-mac-tunnel`, and on the Dashboard's own machine for `ops-tunnel`.
 
-## When you are away from both
-
-Yard reads this Dashboard from anywhere with no tunnel at all ([From the hosted Yard](/docs/dashboard#from-the-hosted-yard)); `playground yard login` sets it up ([Yard](/docs/cli#yard-playground-yard)).
-
 ## When it does not connect
 
-`playground doctor` shows a `tunnel` line while `ops-tunnel` is on, and the Scripts list shows `up:` or `down:` with the reason for `ops-mac-tunnel` ([Ops jobs](/docs/jobs)); [Troubleshooting](/docs/troubleshooting) covers a Dashboard that does not start.
+`playground doctor` shows a `tunnel` line while `ops-tunnel` is on, and the Scripts list shows `up:`, `waiting:` while the other machine gives no answer, or `down:` with the reason for `ops-mac-tunnel` ([Ops jobs](/docs/jobs)); [Troubleshooting](/docs/troubleshooting) covers a Dashboard that does not start.

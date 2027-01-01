@@ -339,8 +339,10 @@ function parentGate(facts: PrFacts): Gate | undefined {
   }
 }
 
+type VerdictFacts = Parameters<typeof verdictsAt>[0]
+
 // Pure: the newest review on the head.
-function reviewGate(facts: PrFacts): Gate {
+export function reviewGate(facts: VerdictFacts): Gate {
   const review = verdictsAt(facts).get("review")
   if (review)
     return {
@@ -356,7 +358,7 @@ function reviewGate(facts: PrFacts): Gate {
 }
 
 // Pure: the newest tester's word on the head, for a diff that touches web/next/, since a UI change merges only once its tester has driven it; null for any other diff.
-function testerGate(facts: PrFacts): Gate | null {
+export function testerGate(facts: Pick<PrFacts, "files"> & VerdictFacts): Gate | null {
   if (!facts.files.some((path) => path.startsWith("web/next/"))) return null
   const tester = verdictsAt(facts).get("tester")
   if (tester)

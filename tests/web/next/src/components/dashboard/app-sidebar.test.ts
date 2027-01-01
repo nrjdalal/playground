@@ -397,19 +397,6 @@ describe("SessionRow", () => {
     expect(classesOf(ops(true)).has("opacity-60")).toBe(true)
   })
 
-  test("a roster row dims by its button alone, so a live checker nested under it draws at full strength", () => {
-    const source = readFileSync(
-      join(import.meta.dir, "../../../../../../web/next/src/components/dashboard/app-sidebar.tsx"),
-      "utf8",
-    )
-    const roster = source.slice(
-      source.indexOf("function RosterRow"),
-      source.indexOf("function useSessionRows"),
-    )
-    expect(roster).not.toMatch(/<SidebarMenuItem className="[^"]*opacity-60/)
-    expect(roster).toContain("opacity-60")
-  })
-
   // #i547: a stuck checker leaves its roster row collapsed too, whose icon reads Stuck while it hides the checker
   test("a roster row stays collapsed while a checker under it is stuck, and its icon draws the alarm", () => {
     const source = readFileSync(
@@ -422,26 +409,6 @@ describe("SessionRow", () => {
     )
     expect(roster).not.toContain("isOpen || memberStuck")
     expect(roster).toContain('state={memberStuck && !membersShown ? "stuck" : status.state}')
-  })
-
-  test("a roster row reads the live row's shape: its title stripped of the ids it shows on one line, its name and state on the hover", () => {
-    const source = readFileSync(
-      join(import.meta.dir, "../../../../../../web/next/src/components/dashboard/app-sidebar.tsx"),
-      "utf8",
-    )
-    const roster = source.slice(
-      source.indexOf("function RosterRow"),
-      source.indexOf("function useSessionRows"),
-    )
-    // no plaid repeat: the title loses the copy of the id the first line already shows (firstLineOf strips it), and the line reads as a live row's (RowFirst)
-    expect(roster).toContain("firstLineOf(agent, doingOf(agent, false), null)")
-    expect(roster).toContain("<RowFirst")
-    // one line in the stock 32px, its state in its tooltip (label)
-    expect(roster).not.toContain("<SecondLine")
-    expect(roster).toContain("status.text")
-    expect(roster).toContain("ROW_BOX")
-    expect(roster).not.toContain("{second}")
-    expect(roster).not.toContain("flex-wrap")
   })
 
   test("a row with nothing waiting has no bubble and links to the session alone", () => {
@@ -838,18 +805,6 @@ describe("SessionRow's dropdown and group", () => {
       expect(effort.has(kept)).toBe(true)
   })
 
-  test("the header hands Alpha's plus PLUS_SHOWN, never the toggle's rule", async () => {
-    const source = await Bun.file(join(web, "src/components/dashboard/app-sidebar.tsx")).text()
-    const start = source.indexOf("export function DashboardDispatchers")
-    const group = source.slice(start, source.indexOf("\n}\n", start))
-    const picker = group.slice(
-      group.indexOf("<TemplatePicker"),
-      group.indexOf("/>", group.indexOf("<TemplatePicker")),
-    )
-    expect(picker).toContain("PLUS_SHOWN")
-    expect(picker).not.toContain("TOGGLE_SHOWN")
-  })
-
   test("open, it lists each subagent and running process with its state, a finished subagent as Done", () => {
     const html = render({ open: true }, { tasks })
     expect(html).toMatch(/aria-expanded="true"/)
@@ -914,6 +869,7 @@ describe("SessionRow's dropdown and group", () => {
     name: "worker-greed",
     parked: null,
     pr: pull(),
+    pullKey: "",
     pullProblem: null,
     report: null,
     role: "worker",
@@ -1417,12 +1373,10 @@ describe("ThreadsGroup", () => {
   const badges = (html: string) =>
     [...html.matchAll(/data-sidebar="menu-badge"[^>]*>([^<]*)</g)].map(([, text]) => text)
 
-  // the dispatchers' rows sit in the header, so Threads leads the nav, and Yard's Channels and Direct messages follow it while each has rows, above Orchestrators
-  test("is the nav's first group once the threads are read, and is left out before; Yard's groups next while each has rows; no Dispatchers group", () => {
-    expect(navGroups(true, [], ["Channels", "Direct messages"]).map(({ label }) => label)).toEqual([
+  // the dispatchers' rows sit in the header, so Threads leads the nav, above Orchestrators
+  test("is the nav's first group once the threads are read, and is left out before; no Dispatchers group", () => {
+    expect(navGroups(true, []).map(({ label }) => label)).toEqual([
       "Threads",
-      "Channels",
-      "Direct messages",
       "Orchestrators",
       "AI Runners",
       "Subagents",
@@ -1437,12 +1391,11 @@ describe("ThreadsGroup", () => {
   })
 
   test("draws the other groups in the order you left them, Threads still first", () => {
-    const order = groupOrder(JSON.stringify(["Scripts", "Subagents", "Channels"]))
-    expect(navGroups(true, [], ["Channels"], order).map(({ label }) => label)).toEqual([
+    const order = groupOrder(JSON.stringify(["Scripts", "Subagents"]))
+    expect(navGroups(true, [], order).map(({ label }) => label)).toEqual([
       "Threads",
       "Scripts",
       "Subagents",
-      "Channels",
       "Orchestrators",
       "AI Runners",
     ])

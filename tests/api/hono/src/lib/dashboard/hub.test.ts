@@ -5,7 +5,6 @@ import { join } from "node:path"
 
 import { attachmentsDir } from "../../../../../../api/hono/src/lib/dashboard/attachments"
 import {
-  boardReader,
   DashboardHub,
   movesTheBoard,
   type DashboardFrame,
@@ -90,6 +89,8 @@ const until = async (what: string, is: () => boolean, ms = 5_000) => {
 // Windows the negative waits hold for, each proving a read does not start: all well past the 300ms debounce.
 const NO_SECOND_READ_MS = 400
 const UNREREAD_MS = 500
+// Shorter than the 300ms debounce, whose timer a loaded machine still fires after this one, so a read that waited for it is not yet there.
+const AT_ONCE_MS = 100
 
 // A hub with herdr's live list replaced by answers the test releases one at a time.
 const hubWith = (
@@ -194,6 +195,26 @@ describe("DashboardHub", () => {
     await until("the workers frame", () => frames.length > 0)
     expect(frames[0]).toMatchObject({ restoring: true, type: "workers" })
     leave()
+  })
+
+  // #4686: a session missing from a read cut short may still be live, so the page is told which reads those are.
+  test("the workers frame says whether its read was cut short", async () => {
+    for (const partial of [true, undefined]) {
+      const hub = new DashboardHub({
+        events: false,
+        listLive: async () => ({
+          ...(partial && { partial }),
+          surfaces: new Map(),
+          transcripts: new Map(),
+          workers: [worker("one")],
+        }),
+      })
+      const frames: DashboardFrame[] = []
+      const leave = hub.subscribe((frame) => frames.push(frame))
+      await until("the workers frame", () => frames.length > 0)
+      expect(frames[0]).toMatchObject({ partial: partial === true, type: "workers" })
+      leave()
+    }
   })
 
   // herdr's stream (herdr.ts) moves the board, and it ends with the last viewer
@@ -354,6 +375,39 @@ describe("DashboardHub", () => {
     expect(starts[1]! - starts[0]!).toBeGreaterThanOrEqual(gap - 5)
     calls[1]?.resolve(empty())
     for (const leave of leaves) leave()
+  })
+
+  // The page asks for the open chat only after its first board, so every wait here is one the reader of a lone tab sits through.
+  test("the first read starts at once, and again after a close and a reopen inside the gap", async () => {
+    const { calls, hub } = hubWith(undefined, undefined, 60_000)
+    const first = hub.subscribe(() => {})
+    await sleep(AT_ONCE_MS)
+    expect(calls).toHaveLength(1)
+    calls[0]?.resolve(empty())
+    first()
+    const second = hub.subscribe(() => {})
+    await sleep(AT_ONCE_MS)
+    expect(calls).toHaveLength(2)
+    calls[1]?.resolve(empty())
+    second()
+  })
+
+  test("a reopen while the last run's read still runs starts no second read, then one as soon as it settles", async () => {
+    const { calls, hub } = hubWith(undefined, undefined, 60_000)
+    const frames: DashboardFrame[] = []
+    const first = hub.subscribe(() => {})
+    await until("the hub's first read", () => calls.length === 1)
+    first()
+    const second = hub.subscribe((frame) => frames.push(frame))
+    // proves the negative: no second read starts while the first is in flight
+    await sleep(NO_SECOND_READ_MS)
+    expect(calls).toHaveLength(1)
+    calls[0]?.resolve(empty())
+    await sleep(AT_ONCE_MS)
+    expect(calls).toHaveLength(2)
+    expect(frames).toEqual([])
+    calls[1]?.resolve(empty())
+    second()
   })
 
   const line = (id: string, text: string) =>
@@ -725,56 +779,23 @@ describe("DashboardHub", () => {
   })
 })
 
-describe("boardReader, the board for a reader with no socket", () => {
-  const frame = {
-    code: "X",
-    dispatcher: "d",
-    dispatchers: [],
-    message: "m",
-    names: {},
-    type: "error",
-  } as unknown as DashboardFrame
-  const entries = { entries: [], sessionId: "s", type: "entries" } as unknown as DashboardFrame
-
-  // A hub that hands a listener a frame now (a board already watching) or later (one it refreshes for this read), and counts its subscribes and who still listens.
-  const fake = (now: DashboardFrame | null) => {
-    const listeners = new Set<(frame: DashboardFrame) => void>()
-    let subscribes = 0
-    return {
-      listeners,
-      subscribes: () => subscribes,
-      subscribe(listener: (frame: DashboardFrame) => void) {
-        subscribes++
-        listeners.add(listener)
-        if (now) listener(now)
-        return () => void listeners.delete(listener)
-      },
-    }
-  }
-
-  test("answers the frame a watching board already holds", async () => {
-    expect(await boardReader(fake(frame), { timeoutMs: 1000 })()).toBe(frame)
-  })
-
-  test("waits for a refresh's board frame, past an entries frame, and gives null when none comes in time", async () => {
-    const hub = fake(null)
-    const waiting = boardReader(hub, { timeoutMs: 1000 })()
-    for (const listener of hub.listeners) listener(entries)
-    for (const listener of hub.listeners) listener(frame)
-    expect(await waiting).toBe(frame)
-    expect(await boardReader(fake(null), { timeoutMs: 10 })()).toBeNull()
-  })
-
-  // each read every 5 s subscribed and left, so the hub started herdr's feed and a full refresh for every read
-  test("holds one subscription across reads, and lets it go once reads stop", async () => {
-    const hub = fake(frame)
-    const read = boardReader(hub, { holdMs: 50, timeoutMs: 1000 })
-    await read()
-    await read()
-    expect(hub.subscribes()).toBe(1)
-    await Bun.sleep(80)
-    expect(hub.listeners.size).toBe(0)
-    await read()
-    expect(hub.subscribes()).toBe(2)
+describe("the hub's whole list, for a reader that looks one session up", () => {
+  test("a list whose read was cut short is none, and a whole one is the snapshot", async () => {
+    const { calls, hub } = hubWith()
+    expect(hub.whole).toBeNull()
+    const leave = hub.subscribe(() => {})
+    await until("the hub's first read", () => calls.length === 1)
+    const live: Live = { surfaces: new Map(), transcripts: new Map(), workers: [worker("lust")] }
+    const cut: Live = { ...live, partial: true }
+    calls[0]?.resolve(cut)
+    await until("the cut list", () => hub.snapshot === cut)
+    expect(hub.whole).toBeNull()
+    const again = hub.subscribe(() => {})
+    await until("the second read", () => calls.length === 2)
+    calls[1]?.resolve(live)
+    await until("the whole list", () => hub.snapshot === live)
+    expect(hub.whole).toBe(live)
+    leave()
+    again()
   })
 })

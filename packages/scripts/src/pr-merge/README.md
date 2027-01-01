@@ -83,7 +83,12 @@ The dispatcher posts the card, one for a PR or one for a batch: the PR's worker 
 - An `ask` decision with `scope: "factory"`, its attachments each PR's shots before and after, at laptop and phone width, in light and in dark, on a fixture stack.
   A card takes at most 20 attachments, and a video only as a gif (the `to-inbox` skill), so a card for two PRs holds one view of each: four pictures before and four after.
 - Its `text` gives each PR a line of its own holding that PR's link and the full sha its shots were taken at: `- https://github.com/<owner>/<repo>/pull/<n> at <sha>`.
-- Each go row reads `Merge #<n> as shown`, a batch's `Merge #<n>, #<n> as shown`; a batch may offer a second row for part of it.
+- Each go row reads `Merge #<n> as shown`, a batch's `Merge #<n>, #<n> as shown`, either one with or without ` (Recommended)` after it; a batch may offer a second row for part of it.
+
+`playground ask new`, `edit` and `row` refuse a card with such a row until each PR the row names holds the reviewer's 5/5, and the tester's PASS where the `tester` gate asks for one, at every full sha on the lines that hold its link (`cardRefusal` in `card-ready.ts`, by this gate's own `reviewGate` and `testerGate`), so a page reaches the owner after its review, not before it.
+The refusal names each PR that is not ready, and why; while any PR has no full sha beside its link, it names those alone.
+It reads the sha the card names, never the head, so an edit of a card still posts after a newer push; a line with no full sha beside the link, and a failed read of GitHub, refuse too.
+A row in any other words, another repo's `Merge <owner>/<repo>#<n> as shown` included, posts with no call to GitHub.
 
 A PR passes when the owner approved a row that names its number, and the text holds its link beside the sha its body's line names.
 A yes given on WhatsApp lands on the card as the same pick (`via: "whatsapp"`, ADR 0024), and counts when it names the card's own version (ADR 0052); one that names none, on a card ops-wa never sent, counts only while that card is unchanged since its post.
@@ -180,7 +185,7 @@ On an install `factory.shipper` does not name, a labelled PR queues nothing and 
 The label and title ride the PR view the gates already read, and a failed send is printed and never undoes the merge.
 `--explain` takes no lock.
 Like `bun run verify`, pr:merge and pr:train first build the workspace packages they import when a `dist` is missing, is older than a file under its package's `src` while no stack runs in this worktree, or lacks a name their sources import from it, those reached through a relative import outside their folder included (`packages/scripts/src/verify/prebuild.ts pr-merge`), so either runs from a fresh worktree;
-in the factory's main checkout (`$PLAYGROUND_REPO`), which builds only `packages/*` after a pull, the prebuild stops instead, verify's, `bun run dev`'s, `bun run ask`'s, `bun run thread`'s, `test:file`'s and `check-types:tests`' too, and says to run from your own worktree.
+in the factory's main checkout (`$PLAYGROUND_REPO`), which builds only `packages/*` after a pull, the prebuild stops instead, verify's, `bun run serve`'s, `bun run ask`'s, `bun run thread`'s, `test:file`'s and `check-types:tests`' too, and says to run from your own worktree; `bun run dev` refuses there before its prebuild, built or not.
 On every run, built or not, pr:merge and pr:train also stop on a worktree whose install predates its `bun.lock`, a workspace package's dependency linked neither in its own `node_modules` nor the root's (`staleInstall`, through `prebuildStep`), naming the `bun install --ignore-scripts` that fixes it, since a build would otherwise stop on `tsdown: command not found` and a run on `Cannot find module` (2 Nov, after a canary merge made `packages/settings` depend on `@packages/safe-delete`).
 
 ## When canary moves

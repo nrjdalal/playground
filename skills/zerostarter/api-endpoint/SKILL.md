@@ -151,4 +151,4 @@ For a live server-to-client stream instead of polling, upgrade a `GET` with `upg
 - The handshake skips `cors()` (browsers do not apply CORS to WebSockets) and `$ws()` sends no credentials, so gate a sensitive route on the `Origin` header or a token inside the handler, not the allowlist. `/api/health/ws` serves public data, so it does not.
 - `bun --hot` picks up edits to an existing `local.ts` route, but restart the stack if the `upgradeWebSocket` is not yet wired into the exported server.
 
-Reference client: `web/next/src/lib/dashboard.ts`, which opens `apiClient.v1.ws.$ws()` and, where the socket cannot reach (the hosted build), reads the board every `BOARD_POLL_MS` instead. `/api/health/ws` has no web client now.
+Reference client: `web/next/src/lib/dashboard.ts`, which opens `apiClient.v1.ws.$ws()`. `/api/health/ws` has no web client now.

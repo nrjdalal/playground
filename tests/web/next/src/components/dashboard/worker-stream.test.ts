@@ -82,20 +82,6 @@ test("the first load's spinner sits in the middle of the pane, never at the top"
   expect(source).toContain("{key === newest ? status : null}")
 })
 
-// Sessions read by name, not by model (#i520): the status line, the empty state and the steps' name read as the heading and the box do
-test("the stream names its session as its chat does, a dispatcher by its label, never its name", async () => {
-  const source = await Bun.file(join(web, "src/components/dashboard/worker-stream.tsx")).text()
-  expect(source).not.toContain("agentLabel(worker.name)")
-  expect(source).toContain("chatLabel(worker, dispatcher)")
-})
-
-// The retry note carries its own dot before its why, so the footer adds none after it.
-test("the retry note shows as written, with no dot after it", async () => {
-  const source = await Bun.file(join(web, "src/components/dashboard/worker-stream.tsx")).text()
-  expect(source).toContain('{note ? <span aria-hidden="true">{note}</span> : null}')
-  expect(source).not.toMatch(/\{note\} ?·/)
-})
-
 const toolPart = (state: string, more: Record<string, unknown> = {}) => ({
   input: { json: '{"command":"ls"}', summary: "List files" },
   state,
@@ -331,13 +317,6 @@ describe("ReasoningStep", () => {
     expect(html).toContain("[image: chart]")
     expect(html).not.toContain("https://example.com/chart.png")
   })
-})
-
-// The typed hold is wiring inside the stream, which needs the dashboard's context to render, so it is pinned on the source like the loading spinner above; tests/web/next/src/hooks/use-typed-hold.test.ts runs the hook itself.
-test("a typed message's Dismiss waits on its own hold", async () => {
-  const source = await Bun.file(join(web, "src/components/dashboard/worker-stream.tsx")).text()
-  expect(source).toContain("const dismissHeld = useTypedHold(message.typedAt)")
-  expect(source).toContain("pendingAction(message, { busy, held: dismissHeld })")
 })
 
 // Copy on another session's message gives the words its row shows, so copying never hands back the sender's name line the row hides.

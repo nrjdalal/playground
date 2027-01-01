@@ -5,6 +5,7 @@ import { Fragment, type ReactNode } from "react"
 
 import { Bubble } from "@/app/(protected)/dashboard/apps/whatsapp/components/bubble"
 import { PhoneFrame } from "@/app/(protected)/dashboard/apps/whatsapp/components/phone-frame"
+import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
 import {
   MessageScroller,
   MessageScrollerContent,
@@ -76,9 +77,14 @@ export function Phone({
           >
             <MessageScrollerContent className="gap-1.5 p-3">
               {bubbles.length === 0 ? (
-                <p className="text-muted-foreground self-center py-8 text-xs">
-                  No messages to show
-                </p>
+                <Empty>
+                  <EmptyHeader>
+                    <EmptyTitle>No messages in the last 24 hours</EmptyTitle>
+                    <EmptyDescription>
+                      Write to Playground on WhatsApp, and it shows here.
+                    </EmptyDescription>
+                  </EmptyHeader>
+                </Empty>
               ) : null}
               {bubbles.map((bubble, i) => {
                 const day = dayLabel(bubble.at, now)

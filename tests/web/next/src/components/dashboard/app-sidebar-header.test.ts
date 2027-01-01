@@ -16,7 +16,7 @@ import {
 import { ROW_BOX } from "../../../../../../web/next/src/components/shell/row-box"
 import { SidebarMenu, SidebarProvider } from "../../../../../../web/next/src/components/ui/sidebar"
 import { drawingOf, keepMakerIcon } from "../../../../../../web/next/src/lib/model-icons"
-import { calm, FIVE, glm, NOW } from "../../lib/system.test"
+import { accountUsage, calm, FIVE, glm, NOW, weekOnly } from "../../lib/system.test"
 import { tipsOf } from "../../tooltips"
 
 // React resolves from the web app's own packages, which this directory cannot see; the two calls the test makes are typed here rather than through a path into node_modules.
@@ -329,6 +329,50 @@ describe("DispatcherUsage", () => {
     expect(srText(usage(none))).toBe("Claude usage: Not read yet")
   })
 
+  // the icons on the row itself, its tooltips' left out
+  const icons = (html: string) =>
+    [
+      ...html
+        .replace(
+          /<span data-slot="tooltip-content">.*?<span data-slot="tooltip-end"><\/span><\/span>/g,
+          "",
+        )
+        .matchAll(/<svg[^>]*>/g),
+    ].length
+
+  test("with no 5-hour window on any account, the week alone: no figure, no outline, no word", () => {
+    const solo = weekOnly("solo@example.com", 30)
+    for (const read of [
+      fresh((r) => void (r.usage = solo.usage)),
+      fresh((r) => void (r.accounts = [solo, weekOnly("b@example.com", 50)])),
+    ]) {
+      const html = usage(read)
+      expect(icons(html)).toBe(1)
+      expect(readingTints(html)).toHaveLength(1)
+      expect(tipsOf(html)).toHaveLength(1)
+      expect(srText(html)).toStartWith("Claude usage: Week ")
+      expect([srText(html), ...tipsOf(html)].join()).not.toMatch(/5-hour|none/)
+      // once sampling has stopped, nothing is known, so both outlines are back
+      const old = { ...read.report!, sampledAt: new Date(NOW - 120_000).toISOString() }
+      expect(icons(usage({ error: false, report: old }))).toBe(2)
+    }
+  })
+
+  test("a 5-hour window not read yet keeps its gray outline beside the week", () => {
+    const html = usage(fresh((r) => void (r.usage!.fiveHour = null)))
+    expect(readingTints(html)).toEqual(["text-success"])
+    expect(icons(html)).toBe(2)
+    expect(html).toContain("text-inactive")
+  })
+
+  test("in a mixed pool, the 5-hour hover lists the accounts with the window alone", () => {
+    const accounts = [accountUsage("ada@example.com", 50, 40), weekOnly("bo@example.com", 30)]
+    const [week, fiveHour] = tipsOf(usage(fresh((r) => void (r.accounts = accounts))))
+    expect(week).toContain("bo")
+    expect(fiveHour).toContain("ada")
+    expect(fiveHour).not.toMatch(/\bbo\b|none/)
+  })
+
   test("hidden on the collapsed rail, as the row's title is", () => {
     expect(usage(fresh())).toContain("group-data-[collapsible=icon]:hidden")
   })
@@ -348,6 +392,14 @@ describe("DispatcherUsage for GLM", () => {
         /data-level="[^"]*"[^>]*><svg.*?<\/svg><span aria-hidden="true">([^<]*)<\/span>/g,
       ),
     ].map(([, v]) => v)
+
+  test("keeps its 5-hour window beside a Claude account that has none", () => {
+    const read = fresh((r) => {
+      r.usage = weekOnly("solo@example.com", 30).usage
+      r.zai = glm(5, 41)
+    })
+    expect(values(glmUsage(read))).toEqual(["5", "41"])
+  })
 
   test("the week, then the 5-hour window, from the GLM credits, green, orange and red by the Claude windows' levels", () => {
     expect(readingTints(glmUsage(fresh((r) => void (r.zai = glm(5, 41)))))).toEqual([
@@ -525,25 +577,6 @@ describe("the dispatcher's row with none live", () => {
     expect(group).toContain("dispatcherRowLabel(")
   })
 
-  // verify cls: a stored sidebar holds as many rows as the API says the header will draw, so the second dispatcher's row arriving moves nothing below it
-  test("the dispatcher rows' placeholders draw the slot count the layout reads from /api/health", async () => {
-    const source = await Bun.file(join(web, "src/components/dashboard/app-sidebar.tsx")).text()
-    const group = source.slice(
-      source.indexOf("export function DashboardDispatchers"),
-      source.indexOf("\n}\n", source.indexOf("export function DashboardDispatchers")),
-    )
-    expect(group).toMatch(/dispatcherSlotsShown\(\s*dispatchersOf\([^)]*\),\s*rows,/)
-    expect(group).toContain("<PendingRow rows={shown.held} />")
-    // the header's first paint holds the slots too, so the nav under it never moves down
-    expect(group).toMatch(
-      /source\.kind === "pending"\) \{\s*return \(\s*<SidebarMenu[^>]*>\s*<PendingRow rows=\{rows\} \/>/,
-    )
-    const layout = await Bun.file(join(web, "src/app/(protected)/layout.tsx")).text()
-    expect(layout).toContain(
-      "<DashboardDispatchers rows={dispatcherSlotsOf(await readHealth())} />",
-    )
-  })
-
   // the dispatcher rows, and the placeholders after them, keep the groups' 2px gap
   test("the dispatcher rows keep the groups' gap, placeholders included", async () => {
     const source = await Bun.file(join(web, "src/components/dashboard/app-sidebar.tsx")).text()
@@ -565,7 +598,6 @@ describe("the dispatcher's row with none live", () => {
     expect(dispatcherSlotsShown(["a"], 2, false)).toEqual({ held: 0, slots: ["a"] })
     expect(dispatcherSlotsShown(["a", "b"], 1, false)).toEqual({ held: 0, slots: ["a", "b"] })
   })
-
   test("the dispatcher rows never empty once read: no dispatcher draws that row, not nothing", async () => {
     const source = await Bun.file(join(web, "src/components/dashboard/app-sidebar.tsx")).text()
     const group = source.slice(

@@ -13,7 +13,7 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs"
-import { tmpdir } from "node:os"
+import { hostname, tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 
 import type { SpawnOptions, Subprocess } from "bun"
@@ -172,6 +172,9 @@ afterAll(async () => {
   await endChildren()
   for (const dir of dirs) rmSync(dir, { force: true, recursive: true })
 }, 30_000)
+
+// this machine's short hostname, which keys a setting each machine has its own value of
+export const HOST = hostname().split(".")[0]!
 
 export type Setup = {
   // a cap the settings reader writes to policy.json right after its first answer of slots.playgroundRuns, as a settings change landing just as a run reads the cap does
@@ -467,11 +470,13 @@ esac
     if (!ended) await stop(p)
     return existsSync(join(from.startsWith("node_modules") ? join(root, "x") : root, to))
   }
-  // Moves the cap the settings reader answers to n, by writing policy.json whole as a settings change does.
-  const cap = (n: number) => {
+  // Writes policy.json whole with these settings, as a settings change does.
+  const set = (values: Record<string, unknown>) => {
     mkdirSync(dirname(policy), { recursive: true })
-    writeFileSync(policy, `${JSON.stringify({ values: { "slots.playgroundRuns": n } })}\n`)
+    writeFileSync(policy, `${JSON.stringify({ values })}\n`)
   }
+  // Moves the cap the settings reader answers to n.
+  const cap = (n: number) => set({ "slots.playgroundRuns": n })
   return {
     bin,
     canTake,
@@ -483,6 +488,7 @@ esac
     release,
     root,
     runs,
+    set,
     size,
     start,
     ticket,
@@ -718,7 +724,7 @@ export const waiter = (
     stderr: "pipe",
     ops: m.ops,
   })
-  const w = { err: "", marker, p }
+  const w = { err: "", marker, p, poll: Number(extra.RUN_SLOT_POLL) }
   void (async () => {
     const text = new TextDecoder()
     for await (const chunk of p.stderr) w.err += text.decode(chunk, { stream: true })
@@ -749,7 +755,20 @@ export const settled = (trace: string) => {
 // whether a whole poll ran in this part of a trace: a sleep, the wake after it, and the next sleep
 export const polled = (trace: string) =>
   /^\+0 sleep \S+$[\s\S]*?^\+0 (?!sleep )[\s\S]*?^\+0 sleep \S+$/m.test(trace)
-// the processes the waiters started together each second over `window` seconds, once each has printed its first wait line and then a round has passed that began with no look under way, in which each waiter ran a whole poll and none began a look, since a waiter whose first look ran before the others had joined looks once more at them; a fixed round of a poll and a second, 16 s at a 15 s poll, ended at load5 about 20 before a loaded Mac woke the waiters, so their look at the oldest's first run-slot.next landed in the window (issue 1612, measured)
+// the times a trace shows its waiter going to sleep, one a poll
+const sleeps = (trace: string) => (trace.match(/^\+0 sleep \S+$/gm) ?? []).length
+// resolves once each waiter has polled `n` more times, and names each one's count when one stops short, as a waiter that died does
+export const polls = async (waiters: Waiter[], n: number) => {
+  const at = waiters.map((w) => w.err.length)
+  const more = () => waiters.map((w, i) => sleeps(w.err.slice(at[i])))
+  const end = Date.now() + 150_000
+  while (!more().every((count) => count >= n)) {
+    if (Date.now() > end)
+      throw new Error(`${n} more polls of each waiter within 150s; polled: ${more().join(", ")}`)
+    await Bun.sleep(20)
+  }
+}
+// the processes a waiter started each poll, over a window in which each waiter polled `window` times or more, counted in polls so a short RUN_SLOT_POLL reads the same as a long one, once each has printed its first wait line and then a round has passed that began with no look under way, in which each waiter ran a whole poll and none began a look, since a waiter whose first look ran before the others had joined looks once more at them; a fixed round of a poll and a second, 16 s at a 15 s poll, ended at load5 about 20 before a loaded Mac woke the waiters, so their look at the oldest's first run-slot.next landed in the window (issue 1612, measured)
 export const starts = async (
   count: string,
   waiters: Waiter[],
@@ -766,13 +785,17 @@ export const starts = async (
   }
   const from = waiters.map((w) => w.err.length)
   const before = readFileSync(count, "utf8").split("\n").length
-  await Promise.all([Bun.sleep(window * 1000), during()])
+  const opened = performance.now()
+  await Promise.all([polls(waiters, window), during()])
+  // a rate for each poll reads a waiter that polls too often as cheap, so no waiter fits more polls in the window than its own RUN_SLOT_POLL allows; a loaded machine only makes the window longer
+  const most = waiters.map((w, i) => (sleeps(w.err.slice(from[i])) - 1) * w.poll)
+  expect((performance.now() - opened) / 1000).toBeGreaterThanOrEqual(Math.max(...most))
   const lines = readFileSync(count, "utf8").split("\n")
   const execs = lines.length - before
   const forks = waiters.reduce((n, w, i) => n + subshells(w.err.slice(from[i])), 0)
-  const rate = (execs + forks) / window
-  // what the window counted, so a rate of 5 or more names its starts: each command by name, the forks, and each waiter's looks (a queue waiter's) and clone verdicts (a clone waiter's)
-  if (rate >= 5) {
+  const rate = (execs + forks) / waiters.reduce((n, w, i) => n + sleeps(w.err.slice(from[i])), 0)
+  // what the window counted, so a rate of 1.35 or more, near the lowest limit a test holds, names its starts: each command by name, the forks, and each waiter's looks (a queue waiter's) and clone verdicts (a clone waiter's)
+  if (rate >= 1.35) {
     const named: Record<string, number> = {}
     for (const name of lines.slice(before - 1).filter(Boolean)) named[name] = (named[name] ?? 0) + 1
     const each = (marks: RegExp) =>

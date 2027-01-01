@@ -163,6 +163,9 @@ const byHand = (server: { container: unknown; port: unknown }) =>
 // curl's exit when nothing listens on the port
 const CURL_REFUSED = 7
 
+// curl's own exit codes end below this one, so from it on curl did not judge the server: ssh failed (255), the call was ended (143) or there is no curl (127)
+const NOT_CURL = 126
+
 // The fixed commands, each built from names MODEL_NAME passed, a port from PORTS and numbers.
 const commands = {
   // every container whose name holds this one, a stopped one's included
@@ -193,11 +196,17 @@ const liveHold = (state: MachineState, { config, now }: Pick<ModelDeps, "config"
     ? state.hold
     : null
 
-// Pure: whether commands.inspect's answer shows a container that runs and is not in a crash loop. Docker brings one back after each crash, reads it as running and counts that restart, where one a reboot brings back counts none; so a restarted one counts once its current run has outlasted a load.
+// Pure: whether commands.inspect's answer shows a container that runs and is not in a crash loop. Docker brings one back after each crash, reads it as running and counts that restart, where one a reboot brings back counts none; so a restarted one counts once its current run has outlasted a load. Its first line alone is docker's, since the runner puts stderr after it.
 const runs = (out: string, now: Date) => {
-  const [up, restarts, startedAt = ""] = out.trim().split(" ")
+  const [up, restarts, startedAt = ""] = out.trim().split("\n")[0]!.split(" ")
   return up === "true" && (restarts === "0" || now.getTime() - Date.parse(startedAt) >= LOAD_MS)
 }
+
+// Pure: whether docker itself answered commands.inspect that no container has the name; any other failure, ssh's or a docker that does not answer, says nothing of the container.
+const isGone = ({ out }: Ran) => /no such (?:container|object)/i.test(out)
+
+// Pure: whether commands.health's answer is 200, by its start alone, since curl ends it with no newline and the runner puts stderr after it.
+const answers = ({ out }: Ran) => out.startsWith("200")
 
 // Pure: whether a server's start is recent enough that it may still be loading.
 const isLoading = (server: ModelServer, now: Date) =>
@@ -221,7 +230,7 @@ export async function useModel(name: string, deps: ModelDeps): Promise<Result> {
   // a recorded server has no container to inspect, so its port says whether it is up
   if (recorded && byHand(recorded)) {
     const health = await run(commands.health(recorded.port))
-    if (health.out.trim() === "200")
+    if (answers(health))
       return { code: 0, line: `${name} already serves on ${machine} at 127.0.0.1:${recorded.port}` }
     if (health.code !== CURL_REFUSED)
       return refuse(
@@ -266,31 +275,38 @@ export async function useModel(name: string, deps: ModelDeps): Promise<Result> {
     const { [model]: _, ...rest } = servers()
     return rest
   }
-  // stops a server by the exact name it was started under, a name of MODEL_NAME's shape alone, since the state file is read back; true once no container has that name
+  // stops a server by the exact name it was started under, a name of MODEL_NAME's shape alone, since the state file is read back; true once docker says that no container has that name
   const stopOwn = async (container: string) =>
     MODEL_NAME.test(container) &&
     ((await run(commands.stop(container))).code === 0 ||
-      (await run(commands.inspect(container))).code !== 0)
+      isGone(await run(commands.inspect(container))))
   const unstopped = (container: string) =>
     refuse(`docker rm -fv ${container} failed on ${machine}, so nothing started`)
   const container = `${config.container}-${name}`
   const mine = servers()[name]
   const inspected = await run(commands.inspect(container))
-  if (inspected.code === 0 && !mine)
+  if (inspected.code !== 0 && !isGone(inspected))
     return refuse(
-      `${container} on ${machine} was not started by playground model use, so it is left as it is: stop it by hand, then run playground model use ${name}`,
+      `docker on ${machine} did not say whether ${container} is there (${lastLine(inspected.out)}), so nothing changed`,
     )
-  // one that crashed and answers again is left to serve
-  if (
-    mine &&
-    inspected.code === 0 &&
-    (runs(inspected.out, now()) ||
-      (sendable(mine) && (await run(commands.health(mine.port))).out.trim() === "200"))
-  )
-    return { code: 0, line: `${name} already serves on ${machine} at 127.0.0.1:${mine.port}` }
+  if (inspected.code === 0 && (!mine || byHand(mine)))
+    return refuse(
+      `${container} on ${machine} ${mine ? "is already there and does not answer" : "was not started by playground model use"}, so it is left as it is: check it, or remove it by hand and run playground model use ${name} again`,
+    )
+  if (mine && inspected.code === 0) {
+    const up = runs(inspected.out, now())
+    const health = !up && sendable(mine) ? await run(commands.health(mine.port)) : null
+    // one that crashed and answers again is left to serve
+    if (up || (health && answers(health)))
+      return { code: 0, line: `${name} already serves on ${machine} at 127.0.0.1:${mine.port}` }
+    if (health && health.code >= NOT_CURL)
+      return refuse(
+        `the /health call to ${name} on ${machine} failed (exit ${health.code}: ${lastLine(health.out)}), so nothing changed`,
+      )
+  }
   if (mine) {
-    // started by this command and since stopped: its name is freed before the new start
-    if (!(await stopOwn(container))) return unstopped(container)
+    // its server no longer runs: a container this command started is removed to free its name, and one recorded by hand has none to remove
+    if (!byHand(mine) && !(await stopOwn(container))) return unstopped(container)
     await save({ ...state, servers: without(name) })
   }
   const readMemory = async () => memOf((await run(commands.memory)).out)
@@ -321,17 +337,22 @@ export async function useModel(name: string, deps: ModelDeps): Promise<Result> {
         for (const [model, server] of others) {
           for (;;) {
             const busy = busyOf((await run(commands.metrics(server.port))).out)
-            // a /metrics that does not read is waited on while the container runs, since it can be a server too busy to answer
             if (busy === 0) break
-            if (busy === null && !runs((await run(commands.inspect(server.container))).out, now()))
-              break
-            const doing =
-              busy === null
-                ? "does not answer /metrics while it runs"
-                : `has ${busy} requests running or waiting`
+            let doing = `has ${busy} requests running or waiting`
+            let outcome = "keeps serving"
+            // a /metrics that does not read is waited on until docker says that the container is gone or does not run, since it can be a server too busy to answer
+            if (busy === null) {
+              const look = await run(commands.inspect(server.container))
+              if (isGone(look) || (look.code === 0 && !runs(look.out, now()))) break
+              doing = "does not answer /metrics while it runs"
+              if (look.code !== 0) {
+                doing = "answers neither /metrics nor docker inspect"
+                outcome = "is left as it is"
+              }
+            }
             if (now().getTime() >= drainBy)
               return refuse(
-                `${model} still ${doing} after ${config.drainMinutes} minutes, so it keeps serving`,
+                `${model} still ${doing} after ${config.drainMinutes} minutes, so it ${outcome}`,
               )
             say(`${model} ${doing}; ${name} waits for it`)
             await sleep(POLL_MS)
@@ -359,7 +380,7 @@ export async function useModel(name: string, deps: ModelDeps): Promise<Result> {
     const served = await run(commands.serve(name, container, port, size), 10 * 60_000)
     if (served.code !== 0)
       return refuse(`~/models/${name}/serve.sh failed on ${machine}: ${lastLine(served.out)}`)
-    if ((await run(commands.inspect(container))).code !== 0)
+    if (isGone(await run(commands.inspect(container))))
       return refuse(
         `~/models/${name}/serve.sh ran on ${machine} but started no ${container}, so it did not take CONTAINER from its environment: stop what it started by hand`,
       )
@@ -383,13 +404,15 @@ export async function useModel(name: string, deps: ModelDeps): Promise<Result> {
     for (;;) {
       const reading = await readMemory()
       if (reading && reading.available < config.minFreeGiB) {
-        await stopOwn(container)
+        const low = `free memory on ${machine} fell to ${gib(reading.available)} while ${name} loaded, under ${config.minFreeGiB} GiB`
+        if (!(await stopOwn(container)))
+          return refuse(
+            `${low}, but docker rm -fv ${container} failed, so it may still run: check it, or stop it by hand`,
+          )
         await save({ ...state, servers: without(name) })
-        return refuse(
-          `free memory on ${machine} fell to ${gib(reading.available)} while ${name} loaded, under ${config.minFreeGiB} GiB, so playground model use stopped ${container}`,
-        )
+        return refuse(`${low}, so playground model use stopped ${container}`)
       }
-      if ((await run(commands.health(port))).out.trim() === "200")
+      if (answers(await run(commands.health(port))))
         return {
           code: 0,
           line: `${name} serves on ${machine} at 127.0.0.1:${port}, share ${size.share}, up to ${size.maxSessions} sessions${beside && others.length ? `, beside ${others.map(([model]) => model).join(" and ")}` : ""}${reading ? `, with ${gib(reading.available)} free` : ""}${policy}`,
@@ -512,7 +535,7 @@ export async function watchServer(deps: ModelDeps): Promise<string | null> {
     )
   const port = herePort((await machineState(data, machine)).servers ?? {})
   const url = `http://127.0.0.1:${port}`
-  const up = containers.length > 0 && (await run(commands.health(port))).out.trim() === "200"
+  const up = containers.length > 0 && answers(await run(commands.health(port)))
   const { down, ...rest } = await machineState(data, machine)
   if (up || !containers.length) {
     if (down) await writeMachineState(data, machine, rest)
@@ -531,7 +554,7 @@ export async function watchServer(deps: ModelDeps): Promise<string | null> {
   return `the local model on ${machine} does not answer at ${url}: ${states.split("\n").join(", ")}`
 }
 
-// The keep beat, once per machine: each server's /metrics snapshot and speed are kept for the local gate; a recorded row is read and never stopped, asked for or started again, even when it bears the kept model's name; a server other than the kept model's with no request for idleMinutes is stopped by its own name, a busy read, or a silent one while its container runs, stamping busyAt, then the kept model is started when it is not serving and no other model asked for is left there; an entry no start would give is skipped, never asked for, and named to ops. Null when it did nothing new, else the one line for ops; a refusal or skip already sent goes again AGAIN_MS after it last went, a changed one at once. With a swap's hold set it does nothing.
+// The keep beat, once per machine: each server's /metrics snapshot and speed are kept for the local gate; a recorded row is read and never stopped, asked for or started again, even when it bears the kept model's name; a server other than the kept model's with no request for idleMinutes is stopped by its own name, a busy read, or a silent one while its container runs, stamping busyAt, and a silent one while docker does not answer keeping its busyAt, then the kept model is started when it is not serving and no other model asked for is left there; an entry no start would give is skipped, never asked for, and named to ops. Null when it did nothing new, else the one line for ops; a refusal or skip already sent goes again AGAIN_MS after it last went, a changed one at once. With a swap's hold set it does nothing.
 export async function keepUp(deps: ModelDeps): Promise<string | null> {
   const { config, data, now } = deps
   const machine = deps.machine.name
@@ -563,11 +586,11 @@ export async function keepUp(deps: ModelDeps): Promise<string | null> {
     servers[model] = read
     if (byHand(server) || model === config.keep || config.idleMinutes === 0) continue
     const busy = busyOf(text)
-    // a /metrics that does not read is no idle time while the container runs, as a swap's drain reads it, since it can be a server too busy to answer
-    if (
-      busy ||
-      (busy === null && runs((await run(commands.inspect(server.container))).out, now()))
-    ) {
+    const look = busy === null ? await run(commands.inspect(server.container)) : null
+    // when docker does not answer either, nobody knows whether the server is busy, so it and its last busy time stay as they are
+    if (look && look.code !== 0 && !isGone(look)) continue
+    // a /metrics that does not read is no idle time while the container runs, since it can be a server too busy to answer
+    if (busy || (look && runs(look.out, now()))) {
       servers[model] = { ...read, busyAt: now().toISOString() }
       continue
     }
@@ -609,7 +632,7 @@ export async function keepUp(deps: ModelDeps): Promise<string | null> {
       sendable(row) &&
       kept.code === 0 &&
       !kept.started &&
-      (await run(commands.health(row.port))).out.trim() !== "200"
+      !answers(await run(commands.health(row.port)))
         ? row
         : null
     if (kept.code === 0 && !silent) {

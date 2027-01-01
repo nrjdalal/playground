@@ -1,6 +1,6 @@
 ---
 name: plain-words
-description: "Write every text a person reads by two rules, ASD-STE100 and ELI5, and a message to the owner in its owner style. Use before you write an Inbox item, a chat, Slack or Yard message, an issue, a PR body, a comment or a review."
+description: "Write every text a person reads by two rules, ASD-STE100 and ELI5, and a message to the owner in its owner style. Use before you write an Inbox item, a chat or Slack message, an issue, a PR body, a comment or a review."
 license: Complete terms in the repository's NOTICE
 ---
 
@@ -31,7 +31,7 @@ Done when a reader with no context can say, from the text alone, what changed an
 
 ## Owner style: picture first
 
-A message to the owner that to-inbox shapes takes the style of `mattpocock/skills`' pr skill: an ask, a read-only card, or a reply in chat, Slack or Yard.
+A message to the owner that to-inbox shapes takes the style of `mattpocock/skills`' pr skill: an ask, a read-only card, or a reply in chat or Slack.
 A draft, a `slack` or a `ticket` decision keeps its own text's shape (to-inbox).
 The style:
 

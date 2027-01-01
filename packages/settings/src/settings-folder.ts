@@ -1,6 +1,3 @@
-import { readFileSync } from "node:fs"
-import { join } from "node:path"
-
 // By relative path, so a test outside the package type-checks it, where @/ is not its src.
 import { stableJson } from "./diff"
 import { guardedOrgs } from "./ext"
@@ -10,6 +7,9 @@ import {
   extLog,
   scopesIn,
   scriptFilesOf,
+  SETTINGS_FILE,
+  settingsIn,
+  unreadSettings,
   writeFiles,
   writeRoot,
 } from "./folder"
@@ -23,7 +23,7 @@ import {
   retiredJobKey,
   runsOn,
 } from "./jobs"
-import { CORE, extensionsDir, loginOf, scopeDir } from "./rendered"
+import { CORE, extensionsDir, loginOf, readPolicySync, scopeDir } from "./rendered"
 import { secretIn } from "./secrets"
 import {
   checkAgainst,
@@ -32,6 +32,7 @@ import {
   extScopeSchema,
   resolveKey,
   SCHEMA_VERSION,
+  type Settings,
   settingFields,
   settingsFor,
   storedValue,
@@ -43,20 +44,10 @@ type Who = { actor: string; author: string; inboxRef: number | null; reason: str
 export type Result<T> = ({ ok: true } & T) | { message: string; ok: false; status: 400 | 404 | 409 }
 export type Row = { key: string; scope: string; value: unknown }
 
-const FILE = "settings.json"
-
-const readValues = (data: string, scope: string): Record<string, unknown> => {
-  try {
-    return JSON.parse(readFileSync(join(scopeDir(data, scope), FILE), "utf8"))
-  } catch {
-    return {}
-  }
-}
-
 // Every value set at a scope, core's (in the checkout, where scopeDir finds it) first, each as the read takes it (storedValue, and fromStored for an org's own job row, which no field defines), so a write that sends a row back with its change, as Settings > Jobs' toggle and the Inbox's Approve do, sends it as the read takes it; a key no piece defines stays a row, so a write of another key keeps it.
 export const settingRows = (data: string): Row[] =>
   [CORE, ...scopesIn(data).filter((scope) => scope !== CORE)].flatMap((scope) =>
-    Object.entries(readValues(data, scope)).map(([key, value]) => ({
+    Object.entries(settingsIn(data, scope)).map(([key, value]) => ({
       key,
       scope,
       value: orgJobKey(key) ? fromStored(value) : storedValue(key, value),
@@ -75,11 +66,17 @@ export const policyJson = (rows: Row[], login: string): string => {
   })
 }
 
-// The root's derived files rebuilt from every scope, policy.json and the guards' lists, after a clone or a pull brought commits no write here made; call it under withLock.
+// The root's derived files rebuilt from every scope, policy.json and the guards' lists, after a clone or a pull brought commits no write here made; call it under withLock. The lists go first, and a settings file that does not read throws Unread with policy.json left as it was.
 export const deriveRoot = (data: string, login: string): void => {
-  writeRoot(extensionsDir(data), new Map([["policy.json", policyJson(settingRows(data), login)]]))
   deriveHooks(data, login)
+  const unread = unreadSettings(data)
+  if (unread) throw unread
+  writeRoot(extensionsDir(data), new Map([["policy.json", policyJson(settingRows(data), login)]]))
 }
+
+// The settings the login's sessions run with: policy.json's, whose last good text stands while a settings file does not read, else the scopes' own. For a read that shows or uses a setting; a write reads the scopes.
+export const runningSettings = (data: string, login: string): Settings =>
+  readPolicySync(data).settings ?? settingsFor(settingRows(data), login)
 
 const byScopeKey = (a: Row, b: Row) => (`${a.scope} ${a.key}` < `${b.scope} ${b.key}` ? -1 : 1)
 
@@ -118,12 +115,7 @@ const loginOrNone = (data: string): string | undefined => {
   }
 }
 
-// What a session of the org reads for one key: its value and every row that sets it, or its default.
-export const readSetting = (data: string, key: string, org?: string) => {
-  const name = resolveKey(key)
-  if (!name) return null
-  const rows = settingRows(data)
-  const values = settingsFor(rows, loginOrNone(data) ?? "", org).values
+const answerOf = (name: string, rows: Row[], { values }: Settings) => {
   const field = settingFields().find((entry) => entry.key === name)!.field
   return {
     default: field.default,
@@ -133,7 +125,27 @@ export const readSetting = (data: string, key: string, org?: string) => {
   }
 }
 
-// A write's refusal: core, a scope GitHub would not name, or a machine whose extensions have no login yet.
+// What a session of the org reads for one key: its value and every row that sets it, or its default.
+export const readSetting = (data: string, key: string, org?: string) => {
+  const name = resolveKey(key)
+  if (!name) return null
+  const rows = settingRows(data)
+  return answerOf(name, rows, settingsFor(rows, loginOrNone(data) ?? "", org))
+}
+
+// readSetting's answer from runningSettings, which holds no rows, for a read that goes on while a settings file does not read.
+export const runningSetting = (data: string, key: string) => {
+  const name = resolveKey(key)
+  return name ? answerOf(name, [], runningSettings(data, loginOrNone(data) ?? "")) : null
+}
+
+// A write's refusal while a settings file does not read. A change that first compares with what a read shows looks here before it does, since a read shows a gone file's scope with no settings.
+export const unreadRefusal = (data: string): Result<never> | undefined => {
+  const unread = unreadSettings(data)
+  return unread && { message: unread.message, ok: false, status: 409 }
+}
+
+// A write's refusal: core, a scope GitHub would not name, a machine whose extensions have no login yet, or a settings file that does not read, whichever scope holds it.
 const badScope = (data: string, scope: string): Result<never> | undefined =>
   scope === CORE
     ? { message: CORE_READ_ONLY, ok: false, status: 409 }
@@ -146,7 +158,7 @@ const badScope = (data: string, scope: string): Result<never> | undefined =>
             ok: false,
             status: 409,
           }
-        : undefined
+        : unreadRefusal(data)
 
 // Every scope's rows once the scope's settings.json holds values.
 const rowsWith = (data: string, scope: string, values: Record<string, unknown>): Row[] => [
@@ -171,7 +183,7 @@ const commit = (
   writeFiles(
     data,
     scope,
-    new Map([[FILE, stableJson(values)]]),
+    new Map([[SETTINGS_FILE, stableJson(values)]]),
     { author: who.author, reason: who.reason, trailers },
     new Map([["policy.json", policyJson(rows, loginOf(data))]]),
   )
@@ -199,13 +211,13 @@ const orgJobRow = (
   const holder = scopesIn(data).find(
     (scope) =>
       scope !== input.scope &&
-      input.key in readValues(data, scope) &&
+      input.key in settingsIn(data, scope) &&
       !(
         "refused" in
         orgJob(
           input.key,
           scope,
-          fromStored(readValues(data, scope)[input.key]),
+          fromStored(settingsIn(data, scope)[input.key]),
           login,
           scriptKeys(data, scope),
         )
@@ -233,13 +245,13 @@ export const setSetting = (
   if (orgJobKey(input.key)) {
     const row = orgJobRow(data, input)
     if (!row.ok) return row
-    const values = { ...readValues(data, input.scope), [input.key]: row.value }
+    const values = { ...settingsIn(data, input.scope), [input.key]: row.value }
     commit(data, input.scope, input.key, values, who)
     return { key: input.key, ok: true, scope: input.scope, value: row.value }
   }
   const checked = checkSetting(input.key, input.value)
   if (!checked.ok) return { message: checked.message, ok: false, status: 400 }
-  const values = readValues(data, input.scope)
+  const values = settingsIn(data, input.scope)
   values[checked.key] = checked.value
   const refused = checkAgainst(
     checked.key,
@@ -262,7 +274,7 @@ export const resetSetting = (
   const own = orgJobKey(input.key) || retiredJobKey(input.key)
   const key = resolveKey(input.key) ?? (own ? input.key : undefined)
   if (!key) return { message: `no setting ${input.key}`, ok: false, status: 404 }
-  const values = readValues(data, input.scope)
+  const values = settingsIn(data, input.scope)
   const names = (resolveKey(key) ? namesOf(key) : [key]).filter((name) => name in values)
   if (!names.length)
     return {
@@ -276,7 +288,7 @@ export const resetSetting = (
 }
 
 const valueAt = (data: string, scope: string, rev: string, key: string): unknown => {
-  const shown = extGit(scopeDir(data, scope), ["show", `${rev}:${FILE}`])
+  const shown = extGit(scopeDir(data, scope), ["show", `${rev}:${SETTINGS_FILE}`])
   if (shown.code !== 0) return null
   try {
     return JSON.parse(shown.out)[key] ?? null

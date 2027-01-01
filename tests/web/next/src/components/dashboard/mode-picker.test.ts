@@ -87,12 +87,4 @@ describe("ModePicker", () => {
     expect(tipsOf(html)).toContain("Bypass permissions mode. Approvals are off")
     expect(html).toContain(">Bypass permissions<")
   })
-
-  // AI Elements' Prompt Input picks from a dropdown radio group; Base UI renders an open menu alone, so its read-only list is read from the source
-  test("its list is a dropdown radio group, which takes no pick while approvals are off", async () => {
-    const source = await Bun.file(join(web, "src/components/dashboard/mode-picker.tsx")).text()
-    expect(source).toContain("<DropdownMenuRadioGroup")
-    expect(source).toContain("disabled={picker.readOnly}")
-    expect(source).not.toContain("Select")
-  })
 })

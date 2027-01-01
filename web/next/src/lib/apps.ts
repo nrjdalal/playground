@@ -5,6 +5,7 @@ import {
   RiImageLine,
   RiLineChartLine,
   RiRoadMapLine,
+  RiSafeLine,
   RiWhatsappLine,
   type RemixiconComponentType,
 } from "@remixicon/react"
@@ -48,6 +49,13 @@ const ENTRIES = [
     id: "usage",
     segment: "usage",
     title: "Usage",
+  },
+  {
+    description: "Your logins, API keys and notes.",
+    icon: RiSafeLine,
+    id: "vault",
+    segment: "vault",
+    title: "Vault",
   },
   {
     description:

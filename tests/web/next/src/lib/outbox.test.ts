@@ -9,6 +9,7 @@ import {
   deliveredAt,
   failWithFiles,
   findDelivery,
+  heldBy,
   isNext,
   landed,
   MAX_ATTEMPTS,
@@ -39,6 +40,7 @@ import {
   UNSENT_MARKER,
   waiting,
   waitReason,
+  WHY_HOLD_MS,
   type OutboxAction,
   type OutboxMessage,
 } from "../../../../../web/next/src/lib/outbox"
@@ -370,6 +372,83 @@ describe("refusals", () => {
       retryAt: 30_000,
       type: "wait",
     })
+  })
+
+  // The API holds a message while an earlier one from here may still be taken in (deliver.ts's behind), for up to 10 minutes, longer than a draft's tries last (#4774)
+  describe("a wait behind an earlier message", () => {
+    // deliver.ts's bound on the hold, whose module does not load here
+    const QUEUED_MS = 10 * 60_000
+    const refused = { code: "CONFLICT", delivery: "INPUT_NOT_EMPTY", message: "still behind" }
+    const behind = { code: refusalCode({ ...refused, behind: true }), message: refused.message }
+
+    test("has a code and words of its own, and a draft in the box keeps its own", () => {
+      expect(
+        onRefusal({ attempts: 1, code: null, id: "a", unreached: 0 }, behind, "Alpha", 0),
+      ).toMatchObject({
+        reason: "waiting for your earlier message",
+        type: "wait",
+      })
+      expect(refusalCode(refused)).toBe("INPUT_NOT_EMPTY")
+      const queued = message("a", {
+        attempts: 3,
+        code: behind.code,
+        reason: "waits",
+        state: "queued",
+      })
+      expect(statusLine(queued, { busy: true, label: "Alpha", next: true })).toContain(
+        "waiting for your earlier message",
+      )
+    })
+
+    test("comes back every 5 seconds past a draft's tries and past 10 minutes, then fails with Retry", () => {
+      let waited = 0
+      let attempts = 0
+      let last: ReturnType<typeof onRefusal>
+      do {
+        last = onRefusal(
+          { attempts: ++attempts, code: behind.code, id: "a", unreached: 0 },
+          behind,
+          "Alpha",
+          0,
+        )
+        if (last.type === "wait") {
+          expect(last.retryAt).toBeLessThanOrEqual(QUEUED_POLL_MS)
+          waited += last.retryAt
+        }
+      } while (last.type === "wait" && attempts < 1000)
+      expect(last).toMatchObject({ reason: "still behind", type: "fail" })
+      expect(attempts).toBeGreaterThan(MAX_ATTEMPTS)
+      expect(waited).toBeGreaterThan(QUEUED_MS)
+      expect(waited).toBeLessThan(QUEUED_MS + 60_000)
+      expect(canRetry(behind.code)).toBe(true)
+    })
+
+    test("it has all its own tries after a draft's", () => {
+      const drafted = { attempts: 18, code: "INPUT_NOT_EMPTY", id: "a", unreached: 0 }
+      expect(onRefusal(drafted, behind, "Alpha", 0)).toMatchObject({ attempts: 1, type: "wait" })
+      const waiting = { ...drafted, code: behind.code }
+      expect(onRefusal(waiting, behind, "Alpha", 0)).toMatchObject({ attempts: 18, type: "wait" })
+    })
+
+    test("a draft found after it has all its own tries", () => {
+      const draft = { code: "INPUT_NOT_EMPTY", message: "holds a draft" }
+      const waiting = { attempts: 60, code: behind.code, id: "a", unreached: 0 }
+      expect(onRefusal(waiting, draft, "Alpha", 0)).toMatchObject({ attempts: 1, type: "wait" })
+    })
+  })
+
+  // Why the first message's id never came back to the API: its line read while its request is out, then an answer of QUEUED, ends it here.
+  test("a message whose line is read while its request is out is not sent again, whatever the answer", () => {
+    let list = [message("a", { state: "sending", text: "two words" })]
+    const [found] = matchDeliveries(
+      list,
+      [human("e1", "2026-10-06T00:00:01.000Z", "two words")],
+      SESSION,
+    )
+    list = outboxReducer(list, { ...found!, type: "delivered" })
+    list = outboxReducer(list, onRefusal(list[0]!, { code: "QUEUED", message: "held" }, "Alpha", 0))
+    expect(list[0]).toMatchObject({ state: "delivered" })
+    expect(nextToSend(list, "dispatcher", Date.parse("2027-01-01T00:00:00.000Z"))).toBeNull()
   })
 
   // The backoff timer can send a message just after its picker is answered, before the release: hours of picker tries must not fail the refusal that follows.
@@ -1012,6 +1091,53 @@ describe("a message Claude Code holds", () => {
     list = outboxReducer(list, { ...found!, type: "delivered" })
     expect(list[0]).toMatchObject({ entryId: "e1", state: "delivered" })
     expect(statusMark(list[0]!)).toBe("delivered")
+  })
+
+  describe("what holds it", () => {
+    const now = new Date("2026-10-06T12:00:00")
+    const command = new Date("2026-10-06T10:23:00").toISOString()
+    const earlier = new Date("2026-10-06T10:20:00").toISOString()
+    const later = new Date("2026-10-06T10:25:00").toISOString()
+    const alpha = { label: "Alpha", now }
+    const held = message("a", { at: later, code: "QUEUED", state: "queued" })
+
+    test("a command its session runs, with when it started, for one held and for one typed", () => {
+      const typed = message("a", { at: later, state: "typed" })
+      // one taken after the compaction keeps the mark of its last try, which counts no more
+      for (const waits of [held, typed, { ...typed, compacting: true }]) {
+        const by = heldBy(waits, { ...alpha, commandSince: command })
+        expect(by?.why.replace(/\s/g, " ")).toMatch(
+          /^Queued: Alpha is running a command since 10:23/,
+        )
+      }
+    })
+
+    test("a compaction, which leads when both are known", () => {
+      const compacting = { ...held, compacting: true }
+      for (const commandSince of [undefined, command]) {
+        expect(heldBy(compacting, { ...alpha, commandSince })).toEqual({
+          since: later,
+          why: "Queued: Alpha is compacting its memory",
+        })
+      }
+    })
+
+    test("the line waits from the later of the message and the command, so a short command never flashes it", () => {
+      expect(heldBy(held, { ...alpha, commandSince: command })?.since).toBe(later)
+      const before = { ...held, at: earlier }
+      expect(heldBy(before, { ...alpha, commandSince: command })?.since).toBe(command)
+      expect(typedHeld(command, Date.parse(command) + WHY_HOLD_MS - 1, WHY_HOLD_MS)).toBe(false)
+      expect(typedHeld(command, Date.parse(command) + WHY_HOLD_MS, WHY_HOLD_MS)).toBe(true)
+    })
+
+    test("unknown says nothing more, and neither does a message still waiting here", () => {
+      expect(heldBy(held, alpha)).toBeNull()
+      expect(heldBy(message("a", { state: "typed" }), alpha)).toBeNull()
+      for (const code of [null, "ON_PICKER"]) {
+        const here = message("a", { code, compacting: true })
+        expect(heldBy(here, { ...alpha, commandSince: command })).toBeNull()
+      }
+    })
   })
 
   test("a message waiting here offers Unsend, and one typed into an idle session Dismiss once held", () => {

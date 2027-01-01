@@ -308,18 +308,36 @@ describe("branchOf's git read (#1367)", () => {
   })
 
   // a wedged read answers as no branch but must not sit in the cache, so one slow git at startup cannot hide the live dashboard until restart
-  test("a read that gave up is not cached: the next currentSource asks git again", async () => {
-    const marker = join(scratch("branch-cache"), "asked")
-    const bin = await gitShim(
-      `if [ -f "$MARKER" ]; then echo live/dashboard; else touch "$MARKER"; exec sleep 30; fi`,
-    )
-    const { r } = await throughShim(bin, helper, "[m.currentSource(), m.currentSource()]", {
-      MARKER: marker,
-    })
-    expect(r).toEqual([
-      { file: null, kind: "fixture", rule: "test" },
-      { kind: "live", rule: "live-branch" },
-    ])
+  test.each(["exec sleep 30", "exit 128"])(
+    "a read that failed is not cached: the next currentSource asks git again (%#)",
+    async (none) => {
+      const marker = join(scratch("branch-cache"), "asked")
+      const bin = await gitShim(
+        `if [ -f "$MARKER" ]; then echo live/dashboard; else touch "$MARKER"; ${none}; fi`,
+      )
+      const { r } = await throughShim(bin, helper, "[m.currentSource(), m.currentSource()]", {
+        MARKER: marker,
+      })
+      expect(r).toEqual([
+        { file: null, kind: "fixture", rule: "test" },
+        { kind: "live", rule: "live-branch" },
+      ])
+    },
+  )
+
+  test.each(["exec sleep 30", "exit 128"])(
+    "the secret store takes a proven fixture alone (%#)",
+    async (body) => {
+      const bin = await gitShim(body)
+      const { r } = await throughShim(bin, helper, "m.provenSource().kind", {})
+      expect(r).toBe("refused")
+    },
+  )
+
+  test("a worktree on no branch is a proven fixture", async () => {
+    const bin = await gitShim("exit 1")
+    const { r } = await throughShim(bin, helper, "m.provenSource().kind", {})
+    expect(r).toBe("fixture")
   })
 })
 
@@ -721,6 +739,17 @@ describe("writeFixture", () => {
     expect(fixtureHerdrScreen(pane, dir)).toContain("1. Yes, switch to Sonnet")
   })
 
+  test("words typed into a pane that compacts stay in its box on Enter, and set no turn", () => {
+    const dir = join(scratch("fixture-enter"), "fixture")
+    writeFixture(shipped(), dir, ROOTS)
+    const { panes, screens } = readFixtureHerdr(dir)
+    const pane = panes.find((p) => screens[p.pane_id]?.includes("Compacting"))?.pane_id ?? ""
+    fixtureHerdrInput(pane, { text: "hello there" }, dir)
+    fixtureHerdrInput(pane, { keys: ["enter"] }, dir)
+    expect(fixtureHerdrScreen(pane, dir)).toContain("❯ hello there")
+    expect(readFixtureHerdr(dir).turns?.[pane]).toBeUndefined()
+  })
+
   test("types into no transcript outside its own folder, whatever its scratch state names", () => {
     const dir = join(scratch("fixture-outside"), "fixture")
     writeFixture(shipped(), dir, ROOTS)
@@ -900,6 +929,7 @@ const { readScreen } = await import(\`\${API}/lib/dashboard/terminal\`)
 const { read } = await import(\`\${API}/lib/system/sampler\`)
 const { deliver, deliverDeps } = await import(\`\${API}/lib/dashboard/deliver\`)
 const { answerFeed, answerDeps } = await import(\`\${API}/lib/dashboard/feed\`)
+const { liveSession } = await import(\`\${API}/routers/dashboard\`)
 const { readFixtureHerdr } = await import(\`\${API}/lib/dashboard/fixture\`)
 const { mergedPrs } = await import(\`\${API}/lib/usage/prs\`)
 const { readOps } = await import(\`\${API}/lib/dashboard/ops\`)
@@ -910,9 +940,18 @@ const frame = await new Promise((resolve) => {
   off = dashboardHub.subscribe((f) => f.type === "workers" && resolve(f))
 })
 off()
+const shown = dashboardHub.snapshot
+const cut = { ...live, partial: true }
+Object.assign(dashboardHub, { live })
+const wholeKept = (await deliverDeps.board()) === live
+Object.assign(dashboardHub, { live: cut })
+const afterCut = await deliverDeps.board()
+const cutRead = afterCut !== cut && afterCut.workers.length === live.workers.length
+Object.assign(dashboardHub, { live: shown })
 const board = await agentsBoard()
 const named = (name) => live.workers.find((w) => w.name === name)
 const sloth = named("worker-sloth")
+const freshChat = (await liveSession(sloth.sessionId, null)).worker.name
 const screen = await readScreen(live.surfaces.get(sloth.sessionId), 40)
 const readings = await read()
 const merged = await mergedPrs(["example/fixture"], 0)
@@ -954,6 +993,8 @@ console.log(JSON.stringify({
   account: readings.account,
   answered,
   board: board.agents.map((a) => [a.name, a.state]),
+  deliverBoard: { cutRead, wholeKept },
+  freshChat,
   gates: board.agents.filter((a) => ["p4r7ya-worker", "t2g6hb-worker", "w9n3kc-worker"].includes(a.name)).map((a) => [a.name, a.pr?.gates ?? null]),
   rosterPath: board.roster.path,
   delivered,
@@ -1074,6 +1115,10 @@ describe.skipIf(onLiveDashboard())("a fixture stack", () => {
     expect((out.remote as { delivered: { reason: string } }).delivered.reason).toContain(
       "runs on another machine over ssh",
     )
+    // a delivery takes the hub's list when its read was whole, and reads afresh when it was cut short
+    expect(out.deliverBoard).toEqual({ cutRead: true, wholeKept: true })
+    // a chat with no held list finds its session in a fresh read
+    expect(out.freshChat).toBe("worker-sloth")
     // the stale record, whose pid another process holds now, is no session
     expect(out.names).not.toContain("gluttony")
     expect(out.frame).toBe(out.workers)
@@ -1311,4 +1356,30 @@ process.exit(0)
     expect(out.after).toEqual(["working", "working"])
     expect(out.answered as string).toStartWith("● Asking.\n─")
   }, 60_000)
+
+  // so a page on a fixture stack can show why a message waits
+  test.each(["✻ Compacting conversation… (38s · esc to interrupt)", "  ⎿  Running…"])(
+    "a pane that draws %p holds the prompt as Claude Code does, and writes no line",
+    async (drawn) => {
+      const dir = scratch("fixture-held")
+      const fixture = withHerdr()
+      fixture.herdr!.screens["w1:p1"] = drawn
+      writeFixture(fixture, join(dir, "fixture"), ROOTS)
+      const { code, result, stderr } = await inFixture(
+        `const h = await import(\`\${API}/lib/dashboard/herdr\`)
+const { fixtureConfigDir } = await import(\`\${API}/lib/dashboard/fixture\`)
+const { holdsQueued } = await import(\`\${API}/lib/dashboard/deliver\`)
+await h.prompt("herdr:playground:w1:p1", "hello there")
+const screen = await h.readScreen("herdr:playground:w1:p1", 40)
+const lines = (await Bun.file(\`\${fixtureConfigDir()}/${HERDR_TRANSCRIPT}\`).text()).trim()
+console.log(JSON.stringify({ held: holdsQueued(screen, "hello there"), lines }))
+process.exit(0)
+`,
+        dir,
+      )
+      expect({ code, stderr: code === 0 ? "" : stderr }).toEqual({ code: 0, stderr: "" })
+      expect(result).toEqual({ held: true, lines: "" })
+    },
+    60_000,
+  )
 })

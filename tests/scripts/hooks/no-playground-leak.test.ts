@@ -623,7 +623,6 @@ describe("our skills' names are terms too, read from each scope's skill folders"
       "to-spec",
       "whatsapp",
       "writing-for-agents",
-      "yard",
     ])
   })
 
