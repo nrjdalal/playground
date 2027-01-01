@@ -1,6 +1,6 @@
 ---
 name: whatsapp
-description: "WhatsApp mode: answer the owner's WhatsApp with `playground wa send`, and the guest's with `--to alert`. Use when ops-wa hands you an owner message, a guest's message under `[ops-wa-data]`, or at its 15-minute line asking for an update."
+description: "WhatsApp mode: answer the owner's WhatsApp with `playground wa send`, the guest's with `--to alert`, and post in the shared group with `--group`. Use when ops-wa hands you an owner message, a guest's message under `[ops-wa-data]`, at its 15-minute line asking for an update, or when asked to post a text or set the picture in the WhatsApp group."
 license: Complete terms in the repository's NOTICE
 ---
 
@@ -100,8 +100,8 @@ Done when `wa send --to alert` prints `wa send: sent`, or the feature request's 
 
 `playground wa send --group <absolute path>` posts a text in the one group that holds both ops-wa's number and the owner's ([ADR 0055](../../../../.agents/adr/0055-the-dispatcher-posts-in-the-one-shared-group.md)); only the dispatcher's session can run it, so any other session sends the dispatcher its words.
 Each text needs the owner's yes first, in chat or on a card, except a simple and sure one: show the owner the words, and post them as they were approved.
-Other people read that group, and one text holds 3,500 characters at most.
-Done when it prints `wa send: posted in the group`, or its refusal goes to the owner; when it says the text may be in the group, ask the owner to look there before any other try, since the same words are refused for 24 hours.
+Other people read that group. One text holds 3,500 characters at most and goes exactly as the file has it, so write WhatsApp's own marks (`*bold*`, `_italic_`) in place of markdown.
+Done when it prints `wa send: sent to the group`, or its refusal goes to the owner; when it says the text may be in the group, ask the owner to look there before any other try, since the same words are refused for 24 hours.
 `playground wa photo <absolute file> --group` sets that group's picture on the owner's own ask, with the picture put in `<data>/wa/outbox/` first.
 Done when it prints `wa photo: set for the group`, or its one-line refusal goes to the owner.
 

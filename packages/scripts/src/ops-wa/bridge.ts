@@ -1426,7 +1426,7 @@ const receiptsFile = (dir: string) => join(dir, "receipts.json")
 // proto.WebMessageInfo.Status's DELIVERY_ACK and READ; PLAYED, a voice note's, is past READ
 const DELIVERED = 3
 const READ = 4
-// Pure: the receipts in a messages.update for messages from this number, at the receipt's own time or now; a read is a delivery too. Baileys sends a group's receipts on message-receipt.update, and ops-wa sends to no group.
+// Pure: the receipts in a messages.update for messages from this number, at the receipt's own time or now; a read is a delivery too. Baileys sends a group's receipts on message-receipt.update, which ops-wa does not read.
 const receiptsOf =
   (now: number) =>
   ({ key, update }: Update): Receipt[] => {
@@ -1584,7 +1584,7 @@ export const catchUpOf = (held: Held[], zone: string): string => {
 const wordsOf = (content: Content) =>
   "text" in content ? content.text : "caption" in content ? content.caption : undefined
 
-// The one send path, paced by habits.ts's SEND with no hourly cap (ADR 0033), and never a chat's first message: a reply or a card's poll to the owner's number alone within 24 hours of its last message, a guest's reply to the alert number alone within 24 hours of its last, or at any time once the owner approved it (ADR 0034), and an alert once to the owner and once to the alert number, each once that number has written (ADR 0028), the owner first and the alert number after wa.alertDelayMinutes unless it is handled (ADR 0034).
+// The one send path, paced by habits.ts's SEND with no hourly cap (ADR 0033), and never a chat's first message: a reply or a card's poll to the owner's number alone within 24 hours of its last message, a guest's reply to the alert number alone within 24 hours of its last, or at any time once the owner approved it (ADR 0034), and an alert once to the owner and once to the alert number, each once that number has written (ADR 0028), the owner first and the alert number after wa.alertDelayMinutes unless it is handled (ADR 0034); beside them, a text to the one group that holds this number and the owner's, for the dispatcher alone, each text once in 24 hours and with no window of its own (ADR 0055).
 export function sender(
   io: Omit<Io, "relay"> & {
     // wa.alertDelayMinutes, read afresh for each alert
@@ -2135,8 +2135,12 @@ export function sender(
     })
     return "set"
   }
-  const groupJid = async () =>
-    sharedGroup(Object.values(await io.sock.groupFetchAllParticipating()), io.owner)
+  const groupJid = async () => {
+    const groups = await io.sock.groupFetchAllParticipating().catch(() => {
+      throw new Error("WhatsApp gave no list of groups, so nothing went")
+    })
+    return sharedGroup(Object.values(groups), io.owner)
+  }
   // one text in the one group that holds this number and the owner's, claimed before it goes, so a second call with the same words posts nothing (shared-group.ts)
   const groupTextNow = async (text: string): Promise<Out> => {
     const why = refusalOf(text)
@@ -2149,7 +2153,7 @@ export function sender(
     const id = await paced(null, SEND.gapMs, jid, { linkPreview: null, text }, typed).catch(() => {
       throw new Error(UNKNOWN)
     })
-    return { ids: id ? [id] : [], said: "posted in the group" }
+    return { ids: id ? [id] : [], said: "sent to the group" }
   }
   // that group's picture, from a file in the outbox as photoNow's
   const groupPhotoNow = async (path: string) => {

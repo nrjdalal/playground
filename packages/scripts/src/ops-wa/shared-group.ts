@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto"
 import { join } from "node:path"
 
-import { ownFolder, OWNER_WINDOW_MS, readOwn, writeOwn } from "./habits"
+import { ownFolder, OWNER_WINDOW_MS, writeOwn } from "./habits"
 
 // The one group that holds both ops-wa's number and the owner's, where wa send --group posts a text and wa photo --group sets the picture. No line here names the group, a member or a number.
 
@@ -33,7 +33,13 @@ export async function claimText(io: { dir: string; now: () => number }, text: st
   const file = join(io.dir, "group-texts.json")
   const now = io.now()
   const hash = createHash("sha256").update(text).digest("hex")
-  const { texts = {} } = await readOwn<{ texts?: Record<string, number> }>(file, {})
+  // no file is no text yet; one that does not read could hold these words, so nothing goes
+  const { texts } = (await Bun.file(file)
+    .json()
+    .catch((error: { code?: string }) => {
+      if (error.code === "ENOENT") return { texts: {} }
+      throw new Error("ops-wa cannot read which texts it sent to the group, so it sends nothing")
+    })) as { texts: Record<string, number> }
   const kept = Object.fromEntries(
     Object.entries(texts).filter(([, at]) => now - at < OWNER_WINDOW_MS),
   )

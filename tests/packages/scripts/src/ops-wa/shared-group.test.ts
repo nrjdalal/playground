@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { liveSock, sender } from "../../../../../packages/scripts/src/ops-wa/bridge"
+import { typingMs } from "../../../../../packages/scripts/src/ops-wa/habits"
 import { outboxDir } from "../../../../../packages/scripts/src/ops-wa/outbound"
 import { readPhoto } from "../../../../../packages/scripts/src/ops-wa/photo"
 import { UNKNOWN } from "../../../../../packages/scripts/src/ops-wa/shared-group"
@@ -29,7 +30,8 @@ const harness = (members: { id: string; phoneNumber?: string }[] = [{ id: jid(OW
   mkdirSync(outbox, { recursive: true })
   const fake = fakeSocket()
   fake.groups[GROUP] = { id: GROUP, participants: [{ id: jid(SPARE) }, ...members] }
-  const fails: { photo?: unknown; text?: unknown } = {}
+  const fails: { groups?: unknown; photo?: unknown; text?: unknown } = {}
+  const slept: number[] = []
   let now = START
   const send = sender({
     device: SPARE,
@@ -37,9 +39,14 @@ const harness = (members: { id: string; phoneNumber?: string }[] = [{ id: jid(OW
     now: () => now,
     owner: OWNER,
     photo: readPhoto,
-    sleep: async () => {},
+    random: () => 0.5,
+    sleep: async (ms) => void slept.push(ms),
     sock: {
       ...fake.sock,
+      groupFetchAllParticipating: async () => {
+        if (fails.groups) throw fails.groups
+        return fake.sock.groupFetchAllParticipating()
+      },
       sendMessage: async (to, content) => {
         const sent = await fake.sock.sendMessage(to, content as never)
         if (fails.text) throw fails.text
@@ -53,7 +60,7 @@ const harness = (members: { id: string; phoneNumber?: string }[] = [{ id: jid(OW
   })
   const picture = join(outbox, "group.png")
   writeFileSync(picture, "made-up picture bytes")
-  return { data, fails, fake, picture, send, wait: (ms: number) => (now += ms) }
+  return { data, fails, fake, picture, send, slept, wait: (ms: number) => (now += ms) }
 }
 
 describe("a text for the one shared group (PG-4810)", () => {
@@ -61,7 +68,7 @@ describe("a text for the one shared group (PG-4810)", () => {
     const h = harness()
     expect(await h.send.groupText("the receipts are in")).toEqual({
       ids: ["m1"],
-      said: "posted in the group",
+      said: "sent to the group",
     })
     expect(h.fake.sent.map(({ content, jid: to }) => ({ text: content.text, to }))).toEqual([
       { text: "the receipts are in", to: GROUP },
@@ -109,6 +116,7 @@ describe("a text for the one shared group (PG-4810)", () => {
     await h.send.groupText("hello")
     await expect(h.send.groupText("hello")).rejects.toThrow("these words went to the group")
     await h.send.groupText("hello again")
+    await expect(h.send.groupText("hello")).rejects.toThrow("these words went to the group")
     h.wait(DAY)
     await h.send.groupText("hello")
     expect(h.fake.sent.map(({ content }) => content.text)).toEqual([
@@ -118,12 +126,47 @@ describe("a text for the one shared group (PG-4810)", () => {
     ])
   })
 
+  test("two calls at once with the same words post once", async () => {
+    const h = harness()
+    const both = await Promise.allSettled([h.send.groupText("hello"), h.send.groupText("hello")])
+    expect(both.map(({ status }) => status)).toEqual(["fulfilled", "rejected"])
+    expect(h.fake.sent).toHaveLength(1)
+  })
+
+  test("waits a typist's time first, and goes exactly as written", async () => {
+    const h = harness()
+    await h.send.groupText("**bold** ".repeat(10).trim())
+    expect(h.slept).toEqual([typingMs(89, () => 0.5)])
+    expect(h.fake.sent[0]!.content.text).toBe("**bold** ".repeat(10).trim())
+  })
+
+  test("no list of groups: nothing goes, in one line of ours, and the words can go later", async () => {
+    const h = harness()
+    h.fails.groups = new Error(`Connection Closed at ${GROUP}`)
+    const line = new Error("WhatsApp gave no list of groups, so nothing went")
+    await expect(h.send.groupText("hello")).rejects.toThrow(line)
+    await expect(h.send.groupPhoto(h.picture)).rejects.toThrow(line)
+    h.fails.groups = undefined
+    await h.send.groupText("hello")
+    expect(h.fake.sent).toHaveLength(1)
+  })
+
   test("a lost answer says what is known, and a second call posts nothing", async () => {
     const h = harness()
     h.fails.text = new Error(`Timed Out at ${GROUP}`)
     await expect(h.send.groupText("hello")).rejects.toThrow(new Error(UNKNOWN))
     h.fails.text = undefined
     await expect(h.send.groupText("hello")).rejects.toThrow("or may have")
+    expect(h.fake.sent).toHaveLength(1)
+  })
+
+  test("a list of sent texts that does not read sends nothing, and stays as it is", async () => {
+    const h = harness()
+    await h.send.groupText("hello")
+    const list = join(h.data, "whatsapp", "group-texts.json")
+    writeFileSync(list, '{"texts":{"cut')
+    await expect(h.send.groupText("hello")).rejects.toThrow("so it sends nothing")
+    expect(readFileSync(list, "utf8")).toBe('{"texts":{"cut')
     expect(h.fake.sent).toHaveLength(1)
   })
 

@@ -13,7 +13,7 @@ afterAll(() => {
   for (const dir of dirs) rmSync(dir, { force: true, recursive: true })
 })
 
-// A data folder whose roster seats Alpha as the dispatcher beside a worker, and a config folder whose registry names the session of pid 300.
+// A data folder whose roster seats Alpha and Beta as the two dispatchers beside a worker, and a config folder whose registry names the session of pid 300.
 const machine = (name: string) => {
   const data = mkdtempSync("/tmp/wa-caller-")
   dirs.push(data)
@@ -29,6 +29,7 @@ const machine = (name: string) => {
     JSON.stringify({
       agents: [
         { kind: "dispatcher", name: "alpha", role: "dispatcher", status: "working" },
+        { kind: "dispatcher", name: "beta", role: "dispatcher", slot: 2, status: "working" },
         { kind: "worker", name: "a1b2c3-worker", role: "worker", status: "working" },
       ],
     }),
@@ -44,6 +45,11 @@ const machine = (name: string) => {
 describe("who may use --group (PG-4810)", () => {
   test("the session in the dispatcher's seat passes", async () => {
     const m = machine("alpha")
+    expect(await notDispatcher(m.data, 100, m.procs)).toBeUndefined()
+  })
+
+  test("the session in the second dispatcher's seat passes", async () => {
+    const m = machine("beta")
     expect(await notDispatcher(m.data, 100, m.procs)).toBeUndefined()
   })
 
@@ -68,7 +74,11 @@ describe("who may use --group (PG-4810)", () => {
 
 describe("playground wa --group", () => {
   // the command as a session runs it: under a process named claude, which the registry names
-  const run = async (name: string, args: (data: string) => string[]) => {
+  const run = async (
+    name: string,
+    args: (data: string) => string[],
+    answer?: "dies" | "refuses",
+  ) => {
     const { config, data } = machine(name)
     const asked: unknown[] = []
     const none = undefined
@@ -94,7 +104,10 @@ describe("playground wa --group", () => {
         },
         text: async (text) => {
           asked.push({ groupText: text })
-          return { ids: ["m1"], said: "posted in the group" }
+          // ops-wa dies with the call in hand
+          if (answer === "dies") server.stop(true)
+          if (answer === "refuses") throw new Error("ops-wa sees no group")
+          return { ids: ["m1"], said: "sent to the group" }
         },
       },
     )
@@ -132,8 +145,31 @@ process.exit(await child.exited)
     expect(await run("alpha", text)).toMatchObject({
       asked: [{ groupText: "hello" }],
       code: 0,
-      out: "wa send: posted in the group (id m1)",
+      out: "wa send: sent to the group (id m1)",
     })
+  })
+
+  test("an ops-wa that dies with the text in hand: the command says that it may have gone", async () => {
+    const ran = await run("alpha", text, "dies")
+    expect(ran).toMatchObject({ asked: [{ groupText: "hello" }], code: 1 })
+    expect(ran.out).toBe(
+      "wa send: ops-wa closed the socket without an answer, so it may have gone: look at the group",
+    )
+  })
+
+  test("a plain refusal of ops-wa's is given as it is, with exit code 1", async () => {
+    expect(await run("alpha", text, "refuses")).toMatchObject({
+      code: 1,
+      out: "wa send: ops-wa sees no group",
+    })
+  })
+
+  test("an empty file sends nothing", async () => {
+    const ran = await run("alpha", (data) => {
+      writeFileSync(join(data, "body.md"), " \n")
+      return text(data)
+    })
+    expect(ran).toMatchObject({ asked: [], code: 1, out: "wa send: an empty body" })
   })
 
   test("the dispatcher's picture goes to the group alone, never to ops-wa's own number", async () => {
