@@ -281,6 +281,10 @@ describe("a group message to the factory's number (PG-4821)", () => {
 
   test("what waited while ops-wa was not connected, and what comes while WhatsApp mode is off, goes no further", async () => {
     const h = harness()
+    // the owner's record, which a late message of the owner's is checked against, lets none of the group's by
+    h.fake.upsert([h.fake.message(jid(OWNER), "hello")])
+    await h.watched.idle()
+    h.lines.length = 0
     await h.say("old words", tag(US), { type: "append" })
     h.state.on = false
     await h.say("words while off", tag(US))
