@@ -106,3 +106,10 @@ test("the worker template has a scratch run carry its environment on its own com
   expect(line).toContain("`Bun.spawnSync`'s `env`")
   expect(line).toContain("each Bash call starts a fresh shell")
 })
+
+test("the worker template asks for a new dependency's table in place of How others do it (PG-4844)", async () => {
+  const text = await Bun.file(join(import.meta.dir, "../../../scripts/briefs/new-worker.md")).text()
+  expect(text).toContain(
+    "carries **How others do it** beside it, or for a new dependency its table, by the **prior art** rule",
+  )
+})
