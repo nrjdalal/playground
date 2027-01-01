@@ -398,7 +398,8 @@
   one line saying what the four checks of playbook's **ask** found (the ops jobs and their runtimes in the data folder's `ops/jobs.json`, the live processes under the target, the sessions in it, and the Dashboard's `/api/health`),
   `none` or what still depends on the target, and is refused without it,
   the refusal naming the checks; `checked` stays in the stored payload and the owner's card does not show it.
-  A draft's is `{to, text, thread?, attachments?}`: `to` a short name ("a teammate's thread", "a teammate's DM").
+  A draft's is `{to, text, thread?, attachments?, whatsapp?}`: `to` a short name ("a teammate's thread", "a teammate's DM").
+  One with `whatsapp: "group"` is for the one WhatsApp group `wa.group` names: text alone, 3,500 characters at most, sent or discarded and never saved as a draft, and posted after Send by `playground wa group-send` ([ADR 0055](../adr/0055-ops-wa-reads-one-group-and-posts-an-approved-draft.md)).
   A draft with no `link`, one that carries `noLink` with why, is a public post's, which the owner posts on a social site or a public page, so it keeps to the **public** rule (`extensions/core/rules/public.md`).
   `bun run ask new` and `edit` refuse such a draft whose `text` holds what that rule keeps out, naming the kind and never the text: `publicDraftRefusal` in `api/hono/src/lib/dashboard/public-draft.ts` runs `scripts/hooks/public-draft.ts` on the `text` as a child (`scripts/hooks/README.md`, The public-draft check), and a draft with a `link` posts as before.
   Its `attachments`, such as an issue's before and after shots, show under its words as an ask's do, and while it is open its card reads `2 files · uploads on Send` under them when its `link` names a Slack conversation (`uploadsOn` in `web/next/src/lib/inbox.ts`).

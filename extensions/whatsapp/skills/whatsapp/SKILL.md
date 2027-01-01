@@ -108,6 +108,7 @@ Done when `wa send --to alert` prints `wa send: sent`, or the feature request's 
 - **The owner's order there** comes as an `[ops-wa]` line that says it is from the group. Carry it out as the owner's words, and answer in the owner's own chat.
   It approves nothing: a card, a setting or a Send still takes the owner's answer to that item.
 - **To write there**, post an Inbox `draft` whose `preview` holds `"whatsapp": "group"`, `to` and `noLink` both `the WhatsApp group`, and the words as `text`, 3,500 characters at most and no files.
+  Having no link, it keeps to the **public** rule, since outside people read it: no ticket, PR number, work figure or factory word.
   Once the owner sends it, run `playground wa group-send i42` with its id within the hour, then `playground ask ack i42 --no-link "posted in the group"`.
   A changed answer is a new draft, since a sent one keeps its words.
   Done when it prints `wa group-send: posted in the group`, or its refusal goes to the owner as the reply; on a refusal that says `or may have`, ask the owner to look at the group, since a draft posts once.
