@@ -271,6 +271,7 @@ const main = async () => {
     settings.propose,
     send.photo,
     settings.ownerRun,
+    { photo: send.groupPhoto, text: send.groupText },
   )
   const relay = sendAs("wa", true, true)
   // the alert number's lines go under their own tag, [ops-wa-data], so none reads as the owner's [ops-wa]
