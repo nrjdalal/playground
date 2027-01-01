@@ -4,12 +4,15 @@ import { join } from "node:path"
 import type { Kind, Out, Who } from "./bridge"
 import type { Extra } from "./outbound"
 
-// The one way into ops-wa: a unix socket in its own folder, mode 600, one JSON line each way ({body, alert?, delete?, edit?, file?, location?, quote?, source?, status?, to?, urgent?} in, `alert: true` an urgent alert to both numbers at once, `alert: "first"` one to the owner first with its source, `to: "alert"` a guest's reply, the rest a send's Extra (outbound.ts), `location` as [latitude, longitude], with a file, a location or a delete the body may be empty, or {alertSet} in, an owner's message id, or {react, id?, to?} in, a reaction, or {photo} in, a file's absolute path, or {settingSet: {id, key, value}} in, or {settingPropose: {key, value}} in, a session's proposal, or {settingPropose: {key, reset: true}} in, its proposed reset, or {ownerRun: {step, on?}} in, a session's ask for a listed step, {sent, ids?, note?} or {refusal} out, `ids` the sent messages' ids, the note saying who an alert missed); it listens on no port.
+// The one way into ops-wa: a unix socket in its own folder, mode 600, one JSON line each way ({body, alert?, delete?, edit?, file?, location?, quote?, source?, status?, to?, urgent?} in, `alert: true` an urgent alert to both numbers at once, `alert: "first"` one to the owner first with its source, `to: "alert"` a guest's reply, the rest a send's Extra (outbound.ts), `location` as [latitude, longitude], with a file, a location or a delete the body may be empty, or {alertSet} in, an owner's message id, or {react, id?, to?} in, a reaction, or {photo} in, a file's absolute path, or {groupPhoto} or {groupText} in, a picture's path or a text for the one shared group (shared-group.ts), or {settingSet: {id, key, value}} in, or {settingPropose: {key, value}} in, a session's proposal, or {settingPropose: {key, reset: true}} in, its proposed reset, or {ownerRun: {step, on?}} in, a session's ask for a listed step, {sent, ids?, note?} or {refusal} out, `ids` the sent messages' ids, the note saying who an alert missed); it listens on no port.
 export const socketPath = (data: string) => join(data, "whatsapp", "wa.sock")
 
 type Reply = { ids?: string[]; note?: string; refusal?: string; sent?: true }
 
 type Photo = (path: string) => Promise<string>
+
+// wa send --group's and wa photo --group's side: a text, and a picture by its path, for the one group ops-wa shares with the owner. Each has a key of its own, so an ops-wa that does not know it yet refuses it, and never takes it for the owner's text or its own photo.
+type Groups = { photo: Photo; text: (text: string) => Promise<Out> }
 
 type React = (emoji: string, on: { id?: string; who?: Who }) => Promise<string>
 
@@ -27,6 +30,7 @@ export function serve(
   settingPropose?: (key: string, value?: string) => Promise<string>,
   photo?: Photo,
   ownerRun?: (step: string, on?: string) => Promise<string>,
+  groups?: Groups,
 ) {
   const server = Bun.listen<{ done: boolean; text: string }>({
     socket: {
@@ -47,6 +51,8 @@ export function serve(
           delete?: unknown
           edit?: unknown
           file?: unknown
+          groupPhoto?: unknown
+          groupText?: unknown
           id?: unknown
           location?: unknown
           ownerRun?: { on?: unknown; step?: unknown }
@@ -107,6 +113,16 @@ export function serve(
         if (photo && typeof asked.photo === "string" && asked.photo)
           return void photo(asked.photo).then(
             () => answer({ sent: true }),
+            (error: Error) => answer({ refusal: error.message }),
+          )
+        if (groups && typeof asked.groupPhoto === "string" && asked.groupPhoto)
+          return void groups.photo(asked.groupPhoto).then(
+            (said) => answer({ note: said }),
+            (error: Error) => answer({ refusal: error.message }),
+          )
+        if (groups && typeof asked.groupText === "string" && asked.groupText.trim())
+          return void groups.text(asked.groupText).then(
+            ({ ids, said }) => answer({ ids, note: said }),
             (error: Error) => answer({ refusal: error.message }),
           )
         if (react && typeof asked.react === "string" && asked.react)
@@ -202,6 +218,10 @@ export const reactRequest = (path: string, emoji: string, on: { id?: string; who
 
 // wa photo's side: the photo's path to ops-wa, which sets its own number's photo, and its answer.
 export const photoRequest = (path: string, file: string) => ask(path, { photo: file }, 600_000)
+
+// wa send --group's and wa photo --group's side.
+export const requestGroup = (path: string, asked: { groupPhoto: string } | { groupText: string }) =>
+  ask(path, asked, 600_000)
 
 // wa alert-set's side: the owner's message id to ops-wa, and its answer.
 export const requestAlertSet = (path: string, id: string) => ask(path, { alertSet: id }, 60_000)

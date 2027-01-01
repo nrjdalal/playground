@@ -11,6 +11,7 @@ export function simSocket(user: string) {
         if (name === "messages.upsert") upsert = fn as typeof upsert
       },
     },
+    groupFetchAllParticipating: async () => ({}),
     sendMessage: async () => ({ key: { id: `sim-out-${++sends}` } }),
     updateProfilePicture: async () => {
       throw new Error("the sandbox has no profile photo")
