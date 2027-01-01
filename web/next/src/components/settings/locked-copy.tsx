@@ -1,6 +1,6 @@
 "use client"
 
-import { RiEyeLine, RiEyeOffLine, RiFileCopyLine } from "@remixicon/react"
+import { RiDownloadLine, RiEyeLine, RiEyeOffLine, RiFileCopyLine } from "@remixicon/react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { cn } from "cn"
 import * as React from "react"
@@ -12,9 +12,11 @@ import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { copyToClipboard } from "@/lib/clipboard"
+import { saveBlob } from "@/lib/download"
 import {
   checkKey,
   justSaved,
+  keyFile,
   keyGroups,
   LOCKED_COPY_KEY,
   type LockedCopyView,
@@ -23,13 +25,13 @@ import {
 } from "@/lib/locked-copy"
 import { messageTime, relativeTime } from "@/lib/time"
 
-// The key is held here from Make to I wrote it down, and what is typed until it matched, in this component's state alone: never in a query, whose cache outlives the page.
+// The key is held here from Make to I saved it, and what is typed until it matched, in this component's state alone: never in a query, whose cache outlives the page.
 type Step =
   | { at: "idle"; said?: string }
   | { at: "shown"; key: string; recipient: string }
   | { at: "typing"; recipient: string }
 
-// Settings > Locked copy: what a second copy of the secret store takes and what stays, how the last copy stands, and the recovery key, made here, shown once and typed back before any copy is saved. Left out of analytics whole (ph-no-capture), since it shows the key.
+// Settings > Locked copy: what a second copy of the secret store takes and what stays, how the last copy stands, and the recovery key, made here, given once and typed or pasted back before any copy is saved. Left out of analytics whole (ph-no-capture), since it shows the key.
 export function LockedCopy() {
   const { data, error, isLoadingError, isPending, isRefetchError } = useQuery({
     queryFn: readLockedCopy,
@@ -92,14 +94,15 @@ function Steps({ view }: { view: LockedCopyView }) {
       />
       <Names heading="No second copy" names={stays} />
       <p className="text-muted-foreground">
-        Whoever holds the recovery key and the repo can read every secret, in old copies too. Lost a
-        paper: make a new recovery key. Key seen by someone: make new keys at each service.
+        Whoever holds the recovery key and the repo can read every secret, in old copies too. Lost
+        the key: make a new one. Key seen by someone: make new keys at each service.
       </p>
       {step.at === "shown" ? (
         <ShownKey
+          computer={view.computer}
           value={step.key}
           onCancel={() => setStep({ at: "idle" })}
-          onWritten={() => setStep({ at: "typing", recipient: step.recipient })}
+          onSaved={() => setStep({ at: "typing", recipient: step.recipient })}
         />
       ) : step.at === "typing" ? (
         <TypedKey
@@ -123,7 +126,7 @@ function Steps({ view }: { view: LockedCopyView }) {
                 disabled={off !== null}
                 onClick={() => setStep({ at: "typing", recipient: copy.recipient })}
               >
-                Check my paper
+                Check my key
               </Button>
             )}
             <Button
@@ -145,7 +148,7 @@ function Steps({ view }: { view: LockedCopyView }) {
 // Pure: how the last copy stands, in one line.
 export const standing = (copy: NonNullable<LockedCopyView["copy"]>, now: Date) => {
   if (!copy.mine)
-    return 'Another computer keeps the copy now, and this one cannot read what is in it. A new recovery key here takes over once this line says "in your repo": keep the old paper until then. If it names another computer again, make one more.'
+    return 'Another computer keeps the copy now, and this one cannot read what is in it. A new recovery key here takes over once this line says "in your repo": keep the old key until then. If it names another computer again, make one more.'
   const made = `Last copy ${relativeTime(copy.at, now)}, ${copy.sent ? "in your repo" : "saved here, not sent yet"}.`
   const changed = copy.stale ? " Your secrets or settings changed after it." : ""
   const moved = copy.movedTo
@@ -169,20 +172,30 @@ function Names({ heading, names }: { heading: string; names: string[] }) {
 }
 
 export function ShownKey({
+  computer,
   onCancel,
-  onWritten,
+  onSaved,
   value,
 }: {
+  computer: string
   onCancel: () => void
-  onWritten: () => void
+  onSaved: () => void
   value: string
 }) {
+  const [shown, setShown] = React.useState(false)
   const [copied, setCopied] = React.useState(false)
+  const [downloaded, setDownloaded] = React.useState(false)
   const { groups, start } = keyGroups(value)
+  const download = () => {
+    const { name, text } = keyFile(value, computer, new Date())
+    saveBlob(name, new Blob([text], { type: "text/plain" }))
+    setDownloaded(true)
+  }
   return (
     <div className="flex flex-col gap-2">
       <p>
-        This is your recovery key, shown once. Write it on two papers, and keep them in two places.
+        This is your recovery key, given once. Press Show before you write it on paper, or download
+        it, and keep it in two places.
       </p>
       <code
         aria-label="Recovery key"
@@ -191,17 +204,20 @@ export function ShownKey({
         <span>{start}</span>
         <span className="flex flex-wrap gap-x-4 gap-y-1">
           {groups.map((group, index) => (
-            <span key={index}>{group}</span>
+            <span key={index}>{shown ? group : "•".repeat(group.length)}</span>
           ))}
         </span>
       </code>
-      <p className="text-muted-foreground">
-        In the groups, 0 is always a zero: they hold no letter B, I or O.
-      </p>
+      {shown && (
+        <p className="text-muted-foreground">
+          In the groups, 0 is always a zero: they hold no letter B, I or O.
+        </p>
+      )}
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" onClick={onWritten}>
-          I wrote it down
+        <Button size="sm" onClick={onSaved}>
+          I saved it
         </Button>
+        <ShowButton shown={shown} onClick={() => setShown(!shown)} />
         <Button
           size="sm"
           variant="outline"
@@ -210,12 +226,32 @@ export function ShownKey({
           <RiFileCopyLine data-icon="inline-start" />
           Copy
         </Button>
+        <Button size="sm" variant="outline" onClick={download}>
+          <RiDownloadLine data-icon="inline-start" />
+          Download
+        </Button>
         <Button size="sm" variant="ghost" onClick={onCancel}>
           Cancel
         </Button>
       </div>
+      {downloaded && (
+        <p role="status">
+          Move this file off this computer, to a USB stick or a password manager, then delete it
+          here.
+        </p>
+      )}
       {copied && <p role="status">The key is on the clipboard until something else is copied.</p>}
     </div>
+  )
+}
+
+function ShowButton({ onClick, shown }: { onClick: () => void; shown: boolean }) {
+  const Icon = shown ? RiEyeOffLine : RiEyeLine
+  return (
+    <Button size="sm" variant="outline" onClick={onClick}>
+      <Icon data-icon="inline-start" />
+      {shown ? "Hide" : "Show"}
+    </Button>
   )
 }
 
@@ -244,7 +280,7 @@ export function TypedKey({
       const now = new Date()
       if (saved)
         return onSaved(
-          `${match} of ${total} match. Copy saved, ${messageTime(now, now)}, and it counts once it is in your repo: keep an old paper until then.`,
+          `${match} of ${total} match. Copy saved, ${messageTime(now, now)}, and it counts once it is in your repo: keep an old key until then.`,
         )
       setRefused(`${match} of ${total} match, so no copy was saved: press Check again`)
     } catch (error) {
@@ -259,7 +295,7 @@ export function TypedKey({
     <div className="flex flex-col gap-2">
       <Field data-invalid={refused !== null}>
         <FieldLabel htmlFor="recovery-key" className="text-xs">
-          Type it from the paper
+          Type or paste it back
         </FieldLabel>
         <Input
           autoFocus
@@ -287,8 +323,8 @@ export function TypedKey({
           <FieldError className="text-xs">{refused}</FieldError>
         ) : (
           <FieldDescription className="text-xs">
-            Not from the clipboard, so you know the paper is right. Spaces and small letters make no
-            difference, and the key stays in this browser.
+            From the paper or the file you keep, so you know that one is right. Spaces and small
+            letters make no difference, and the key stays in this browser.
           </FieldDescription>
         )}
       </Field>
@@ -297,14 +333,7 @@ export function TypedKey({
           {checking && <Spinner />}
           Check
         </Button>
-        <Button size="sm" variant="outline" onClick={() => setShown(!shown)}>
-          {shown ? (
-            <RiEyeOffLine data-icon="inline-start" />
-          ) : (
-            <RiEyeLine data-icon="inline-start" />
-          )}
-          {shown ? "Hide" : "Show"}
-        </Button>
+        <ShowButton shown={shown} onClick={() => setShown(!shown)} />
         <Button size="sm" variant="ghost" disabled={checking} onClick={onCancel}>
           Cancel
         </Button>

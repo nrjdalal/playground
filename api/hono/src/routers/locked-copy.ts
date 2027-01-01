@@ -7,7 +7,7 @@ import { createMiddleware } from "hono/factory"
 import { z } from "zod"
 
 import { ApiError, conflictErrorResponses, validationErrorResponses } from "@/lib/error"
-import { copyProof, copyView } from "@/lib/store/locked-copy"
+import { computerName, copyProof, copyView } from "@/lib/store/locked-copy"
 import { authMiddleware, guardWrites, requireConsoleRole } from "@/middlewares"
 import { refuseAgentOffFixture, refuseAgentReadOffFixture } from "@/middlewares/agent"
 import { done, responses } from "@/routers/store"
@@ -40,7 +40,7 @@ export const lockedCopyRouter = new Hono<{ Variables: Session }>()
         "What the locked copy of the secret store takes and what stays, by name alone, and how the last copy stands; off says why none can be made",
       ...responses(),
     }),
-    async (c) => c.json({ data: await copyView() }),
+    async (c) => c.json({ data: { ...(await copyView()), computer: computerName() } }),
   )
   .post(
     "/lock",

@@ -1,4 +1,5 @@
 import { mkdirSync } from "node:fs"
+import { hostname } from "node:os"
 import { join } from "node:path"
 
 import type { Result } from "@packages/settings"
@@ -55,6 +56,9 @@ const sourceOf = (data: string): Source => {
   }
   return { store, user: "taylor" }
 }
+
+// The name this computer takes in the recovery key's file.
+export const computerName = () => (readsLive() ? hostname().split(".")[0]! : "made-up-computer")
 
 const refuse = (message: string): { message: string; ok: false; status: 409 } => ({
   message,
@@ -187,7 +191,7 @@ export const copyProof = (
         const { recipient, repo } = held
         saveCopy(at, held, { provedAt: new Date(now()).toISOString(), recipient, repo })
       } catch (error) {
-        return refuse(`No copy was saved, so keep an old paper: ${why(error)}`)
+        return refuse(`No copy was saved, so keep an old key: ${why(error)}`)
       }
       return { ...counts, ok: true, saved: true }
     },

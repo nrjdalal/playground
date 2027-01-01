@@ -37,18 +37,31 @@ export const keyGroups = (key: string) => ({
   start: PREFIX,
 })
 
-// Pure: the key as typed from the paper: spaces, line breaks, dashes and small letters make no difference, and the fixed start may be left out.
+const KEY_FILE = "playground-recovery-key.txt"
+
+// Pure: the key as a file, made in this browser alone: age reads it as it is, since it skips each line that starts with #.
+export const keyFile = (key: string, computer: string, now: Date) => {
+  const made = now.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })
+  const text = `# Your Playground recovery key, made ${made} on ${computer}
+# To open a copy, in a clone of your settings repo with age 1.3 or newer: age -d -i ../${KEY_FILE} docs/locked-copy.md
+${key}
+`
+  return { name: KEY_FILE, text }
+}
+
+// Pure: the key as typed or pasted, its whole file too: spaces, line breaks, dashes and small letters make no difference, and the fixed start may be left out.
 export const typedKey = (typed: string) => {
   const letters = typed.toUpperCase().replace(/[^A-Z0-9]/g, "")
   const start = PREFIX.replace(/-/g, "")
-  return PREFIX + (letters.startsWith(start) ? letters.slice(start.length) : letters)
+  const at = letters.lastIndexOf(start)
+  return PREFIX + (at < 0 ? letters : letters.slice(at + start.length))
 }
 
 const NO_KEY = "That is no recovery key: look for a slip in one of the groups"
 const OTHER_KEY = "That is another recovery key, not the one this copy is for"
 
 const NO_ANSWER =
-  "No answer came back. The copy may be saved: keep every paper and press Check again."
+  "No answer came back. The copy may be saved: keep every recovery key and press Check again."
 
 // The API's own words, or those for an answer that was lost, since the copy may be saved by then, in this check or in the one before.
 const refused = ({ code, message }: ApiError) => {
