@@ -130,7 +130,12 @@ printf's leading `--` ends its options, so its format is the word after it.
 Every hook reads an unquoted heredoc's body as the shell expands it: each command substitution there (`$(…)`, a backquoted command, one inside `${…}` or `$((…))`) is lexed as a command of the line and visited as a word's `$(…)` is, so a guard judges a call the shell runs while it reads the body,
 whatever strips the body's tabs (`<<-`), however many heredocs the command holds, and whichever command or descriptor the heredoc feeds (`cat 3<<EOF`, a loop's `done <<EOF`);
 a quoted delimiter (`<<'EOF'`, `<<"EOF"`, `<<\EOF`) expands nothing, and a backslash keeps a `$` or a backquote literal, so those stay text.
-A quote inside a `${…}` or `$((…))` is a plain character in that body and in a double-quoted word, as the shell reads it there, so each substitution past one is lexed too (`textCommands`), while an unquoted word's quote still quotes.
+A quote in an unquoted heredoc's body is a plain character, as the shell reads it there, so each substitution past one is lexed too (`textCommands`), while an unquoted word's quote still quotes.
+The reader splits a line into its commands as bash and zsh do, and reads each value's text (a quoted text, a list, a parameter, a group, a substitution, a heredoc's body) to its own end.
+A call is refused as unread when one of its values has no end, when bash and zsh end a value apart, or when its texts take more than `MAX_STEPS` steps to read.
+A text that may be no shell at all, such as a sed or awk program a line holds, goes through `lexText`, whose flat rules take a value's end from its own two signs.
+A call that reads otherwise by the flat rules is judged by both (`bothWays`), so a refusal by either stands.
+Run `bun run test:file tests/scripts/hooks/shell-parity.test.ts`, which compares the reader with both shells, after a change to `lex`.
 A script a shell reads from stdin (`scriptStdin`: a shell's or a source's, a root shell's in [no-raw-delete](#no-raw-delete), code a pipe feeds) is judged under that reading and, where it differs, the shell's own, each as a script of its own.
 The stdin an `ssh` hands a remote side that runs it as code (`sshStdin`) is such a script too, judged from the login's home, where the remote shell starts (`remoteEnv`).
 The shell's own reading applies the input redirects left to right, a duplicate onto fd 0 (`<&N`, `0>&N`, `<&N-`) taking whatever last fed descriptor N (`3<<< '…' <&3`), and a brace group's, a subshell's or a loop's input redirects before each body command's own (`{ sh; } <<< '…'`),
