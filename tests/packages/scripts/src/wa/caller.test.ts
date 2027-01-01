@@ -1,0 +1,217 @@
+import { afterAll, describe, expect, test } from "bun:test"
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+
+import { serve, socketPath } from "../../../../../packages/scripts/src/ops-wa/server"
+import { notDispatcher } from "../../../../../packages/scripts/src/wa/caller"
+
+const CLI = join(import.meta.dir, "../../../../../packages/scripts/src/wa/cli.ts")
+const ID = "11111111-1111-4111-8111-111111111111"
+const REFUSED = "--group is for the dispatcher's session alone"
+const dirs: string[] = []
+afterAll(() => {
+  for (const dir of dirs) rmSync(dir, { force: true, recursive: true })
+})
+
+// A data folder whose roster seats Alpha and Beta as the two dispatchers beside a worker, and a config folder whose registry names the session of pid 300.
+const machine = (name: string) => {
+  const data = mkdtempSync("/tmp/wa-caller-")
+  dirs.push(data)
+  const config = join(data, "config")
+  mkdirSync(join(config, "sessions"), { recursive: true })
+  mkdirSync(join(data, "whatsapp"), { mode: 0o700 })
+  writeFileSync(
+    join(config, "sessions", "300.json"),
+    JSON.stringify({ name, pid: 300, sessionId: ID }),
+  )
+  writeFileSync(
+    join(data, "roster.json"),
+    JSON.stringify({
+      agents: [
+        { kind: "dispatcher", name: "alpha", role: "dispatcher", status: "working" },
+        { kind: "dispatcher", name: "beta", role: "dispatcher", slot: 2, status: "working" },
+        { kind: "worker", name: "a1b2c3-worker", role: "worker", status: "working" },
+      ],
+    }),
+  )
+  const procs = (pid: number) =>
+    ({
+      100: { comm: "/bin/zsh", env: {}, ppid: 300 },
+      300: { comm: "/opt/claude", env: { CLAUDE_CONFIG_DIR: config }, ppid: 1 },
+    })[pid]
+  return { config, data, procs }
+}
+
+describe("who may use --group (PG-4810)", () => {
+  test("the session in the dispatcher's seat passes", async () => {
+    const m = machine("alpha")
+    expect(await notDispatcher(m.data, 100, m.procs)).toBeUndefined()
+  })
+
+  test("the session in the second dispatcher's seat passes", async () => {
+    const m = machine("beta")
+    expect(await notDispatcher(m.data, 100, m.procs)).toBeUndefined()
+  })
+
+  test("any other session is refused", async () => {
+    const m = machine("a1b2c3-worker")
+    expect(await notDispatcher(m.data, 100, m.procs)).toBe(REFUSED)
+  })
+
+  test("a call with no Claude process above it, or one the registry does not name, is refused", async () => {
+    const m = machine("alpha")
+    expect(await notDispatcher(m.data, 100, () => undefined)).toBe(REFUSED)
+    rmSync(join(m.config, "sessions", "300.json"))
+    expect(await notDispatcher(m.data, 100, m.procs)).toBe(REFUSED)
+  })
+
+  test.each(["dispatcher", "dispatcher-2"])(
+    "with no live entry in a seat, or no roster, %s is refused",
+    async (name) => {
+      const m = machine(name)
+      writeFileSync(join(m.data, "roster.json"), '{"agents":[]}')
+      expect(await notDispatcher(m.data, 100, m.procs)).toBe(REFUSED)
+      rmSync(join(m.data, "roster.json"))
+      expect(await notDispatcher(m.data, 100, m.procs)).toBe(REFUSED)
+    },
+  )
+})
+
+describe("playground wa --group", () => {
+  // the command as a session runs it: under a process named claude, which the registry names
+  const run = async (
+    name: string,
+    args: (data: string) => string[],
+    answer?: "dies" | "refuses",
+  ) => {
+    const { config, data } = machine(name)
+    const asked: unknown[] = []
+    const none = undefined
+    const server = serve(
+      socketPath(data),
+      async (body) => {
+        asked.push({ body })
+        return "sent"
+      },
+      none,
+      none,
+      none,
+      none,
+      async (path) => {
+        asked.push({ photo: path })
+        return "set"
+      },
+      none,
+      {
+        photo: async (path) => {
+          asked.push({ groupPhoto: path })
+          return "sent to the group"
+        },
+        text: async (text) => {
+          asked.push({ groupText: text })
+          // ops-wa dies with the call in hand
+          if (answer === "dies") server.stop(true)
+          if (answer === "refuses") throw new Error("ops-wa sees no group")
+          return { ids: ["m1"], said: "sent to the group" }
+        },
+      },
+    )
+    const claude = join(data, "claude")
+    symlinkSync(process.execPath, claude)
+    writeFileSync(join(data, "body.md"), "hello\n")
+    writeFileSync(
+      join(data, "session.ts"),
+      `import { writeFileSync } from "node:fs"
+writeFileSync(${JSON.stringify(config)} + "/sessions/" + process.pid + ".json", JSON.stringify({ name: ${JSON.stringify(name)}, pid: process.pid, sessionId: ${JSON.stringify(ID)} }))
+const child = Bun.spawn([${JSON.stringify(process.execPath)}, "--no-env-file", ${JSON.stringify(CLI)}, ...process.argv.slice(2)], { stderr: "inherit", stdout: "inherit" })
+process.exit(await child.exited)
+`,
+    )
+    rmSync(join(config, "sessions", "300.json"))
+    try {
+      const child = Bun.spawn([claude, "--no-env-file", join(data, "session.ts"), ...args(data)], {
+        env: { ...process.env, CLAUDE_CONFIG_DIR: config, PLAYGROUND_DATA_DIR: data },
+        stderr: "pipe",
+        stdout: "pipe",
+      })
+      const [out, err, code] = await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+        child.exited,
+      ])
+      return { asked, code, data, out: (out + err).trim() }
+    } finally {
+      server.stop(true)
+    }
+  }
+  const text = (data: string) => ["send", "--group", join(data, "body.md")]
+
+  test("the dispatcher's text goes to the group alone, never as the owner's reply", async () => {
+    expect(await run("alpha", text)).toMatchObject({
+      asked: [{ groupText: "hello" }],
+      code: 0,
+      out: "wa send: sent to the group (id m1)",
+    })
+  })
+
+  test("an ops-wa that dies with the text in hand: the command says that it may have gone", async () => {
+    const ran = await run("alpha", text, "dies")
+    expect(ran).toMatchObject({ asked: [{ groupText: "hello" }], code: 1 })
+    expect(ran.out).toBe(
+      "wa send: ops-wa closed the socket without an answer, so it may have gone: look at the group",
+    )
+  })
+
+  test("a plain refusal of ops-wa's is given as it is, with exit code 1", async () => {
+    expect(await run("alpha", text, "refuses")).toMatchObject({
+      code: 1,
+      out: "wa send: ops-wa sees no group",
+    })
+  })
+
+  test("an empty file sends nothing", async () => {
+    const ran = await run("alpha", (data) => {
+      writeFileSync(join(data, "body.md"), " \n")
+      return text(data)
+    })
+    expect(ran).toMatchObject({ asked: [], code: 1, out: "wa send: an empty body" })
+  })
+
+  test("the dispatcher's picture goes to the group alone, never to ops-wa's own number", async () => {
+    const ran = await run("alpha", (data) => ["photo", join(data, "body.md"), "--group"])
+    expect(ran).toMatchObject({ code: 0, out: "wa photo: sent to the group" })
+    expect(ran.asked).toEqual([{ groupPhoto: join(ran.data, "body.md") }])
+  })
+
+  test("another session's text and picture are refused, and ops-wa hears of neither", async () => {
+    for (const args of [text, (data: string) => ["photo", "--group", join(data, "body.md")]]) {
+      const ran = await run("a1b2c3-worker", args)
+      expect(ran).toMatchObject({ asked: [], code: 1 })
+      expect(ran.out).toContain(REFUSED)
+    }
+  })
+
+  test.each([["--to", "alert"], ["--edit", "m1"], ["--status"], ["--group"]])(
+    "takes one file and nothing beside it: %s %s",
+    async (...extra) => {
+      const ran = await run("alpha", (data) => [...text(data), ...extra.map(String)])
+      expect(ran).toMatchObject({ asked: [], code: 2 })
+      expect(ran.out).toContain("Each text needs the owner's yes first")
+    },
+  )
+})
+
+test("an ops-wa that does not know --group yet sends nothing", async () => {
+  const { requestGroup } = await import("../../../../../packages/scripts/src/ops-wa/server")
+  const { data } = machine("alpha")
+  const asked: string[] = []
+  const server = serve(socketPath(data), async (body) => (asked.push(body), "sent"))
+  try {
+    expect(await requestGroup(socketPath(data), { groupText: "hello" })).toEqual({
+      refusal: "an empty body",
+    })
+    expect(asked).toEqual([])
+  } finally {
+    server.stop(true)
+  }
+})

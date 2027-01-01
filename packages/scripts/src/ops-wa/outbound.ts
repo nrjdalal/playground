@@ -30,7 +30,7 @@ export type Quoted = { id: string; jid: string; text: string }
 // What ops-wa sends, each shape one Baileys takes (Fits checks it): text, a quoted reply, a location, an edit or a delete of our own message, an image, a video or a document with its caption, an audio file as a voice note, which takes none, a poll of one choice or, at selectableCount 0, any number of them, whose secret ops-wa makes itself so it can read the owner's vote, a reaction on a kept message or on one of our own, or a pin of our own message, or its removal.
 type Fits<T extends AnyMessageContent> = T
 export type Content = Fits<
-  | { linkPreview: null; text: string }
+  | { linkPreview: null; mentions?: string[]; text: string }
   | {
       contextInfo: {
         participant: string
