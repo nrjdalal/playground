@@ -33,9 +33,16 @@ const liveCheckout = (): string | null => {
 
 const target = process.env.POSTGRES_URL ? null : liveCheckout()
 if (target) {
+  // Bun loaded the clone root's .env into process.env, where each value would win over the checkout's own, so a Bun with an empty environment reads that .env again to tell those values apart.
+  const read = Bun.spawnSync([process.execPath, "-p", "JSON.stringify(process.env)"], { env: {} })
+  const loaded = JSON.parse(read.stdout.toString())
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([name, value]) => loaded[name] !== value),
+  )
   const run = Bun.spawnSync(
     [process.execPath, "run", "--cwd", target, "ask", ...process.argv.slice(2)],
     {
+      env,
       stdio: ["inherit", "inherit", "inherit"],
     },
   )
