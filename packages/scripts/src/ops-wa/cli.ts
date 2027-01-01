@@ -269,7 +269,13 @@ const main = async () => {
     settings.propose,
     send.photo,
     settings.ownerRun,
-    { list: send.groups, photo: send.groupPhoto, text: send.groupText },
+    {
+      delete: send.groupDelete,
+      edit: send.groupEdit,
+      list: send.groups,
+      photo: send.groupPhoto,
+      text: send.groupText,
+    },
   )
   const relay = sendAs("wa", true, true)
   // the alert number's and the group's lines go under their own tag, [ops-wa-data], so none reads as the owner's [ops-wa]

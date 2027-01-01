@@ -7,7 +7,7 @@ import type { Incoming, Key } from "./bridge"
 import { contextOf, groupNameOf, isNumeric, oursOf, peopleIn, toUs, wordsIn } from "./group-tags"
 import { HOUR, OWNER_WINDOW_MS, ownFolder, readOwn, writeOwn } from "./habits"
 import { keep, sniff, within } from "./media"
-import { createdBy, type GroupInfo, sharedGroups } from "./shared-group"
+import { createdBy, type GroupInfo, hashOf, sharedGroups } from "./shared-group"
 import {
   captionOf,
   dataJson,
@@ -188,7 +188,6 @@ const numberFrom = (value: unknown): number | undefined => {
 }
 
 // group-files, one hash a line: each file that came from a group, so the same bytes go to no group, guest or picture, whoever put them in the outbox. A list that does not read stops the caller.
-const hashOf = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex")
 const filesOf = (dir: string) => join(folder(dir), "group-files")
 export const fromGroup = async (dir: string, bytes: Uint8Array): Promise<boolean> => {
   const list = await readFile(filesOf(dir), "utf8").catch((error: { code?: string }) => {

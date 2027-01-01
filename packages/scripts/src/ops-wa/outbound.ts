@@ -46,13 +46,14 @@ export type Content = Fits<
       text: string
     }
   | { location: { degreesLatitude: number; degreesLongitude: number; name?: string } }
-  | { edit: OwnKey; linkPreview: null; text: string }
+  | { edit: OwnKey; linkPreview: null; mentions?: string[]; text: string }
   | { delete: OwnKey }
-  | { caption?: string; image: Buffer; mentions?: string[]; mimetype: string }
-  | { caption?: string; mentions?: string[]; mimetype: string; video: Buffer }
+  | { caption?: string; edit?: OwnKey; image: Buffer; mentions?: string[]; mimetype: string }
+  | { caption?: string; edit?: OwnKey; mentions?: string[]; mimetype: string; video: Buffer }
   | {
       caption?: string
       document: Buffer
+      edit?: OwnKey
       fileName: string
       mentions?: string[]
       mimetype: string
@@ -187,3 +188,15 @@ export const messagesOf = (parts: string[], shape: Shape = {}): Content[] => {
   )
   return [media, ...text.slice(caption === undefined ? 0 : 1)]
 }
+
+// Pure: the new words of our post in a group, always as the edit of that one message: a text, or a caption with its own file again, since Baileys builds a file's message whole for an edit too.
+export const editOf = (
+  edit: OwnKey,
+  text: string,
+  { file, mentions }: { file?: Outbound; mentions?: string[] },
+) =>
+  ({
+    ...messagesOf([text], file ? { file } : { edit })[0]!,
+    edit,
+    ...(mentions && { mentions }),
+  }) as Content & { edit: OwnKey }

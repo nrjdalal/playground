@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto"
 import { join } from "node:path"
 
-import { ownFolder, OWNER_WINDOW_MS, writeOwn } from "./habits"
+import { ownFolder, OWNER_WINDOW_MS, readOwn, writeOwn } from "./habits"
 import { within } from "./media"
 
 // The groups that hold both ops-wa's number and the owner's, where wa send --group posts a text, a quoted answer or a file and wa photo --group sets the picture. No line here names a group, a member or a number.
@@ -57,20 +57,45 @@ export const UNKNOWN =
   "WhatsApp gave no answer, so the text may be in the group: look there; ops-wa refuses the same words for 24 hours"
 export const UNKNOWN_FILE =
   "WhatsApp gave no answer, so the file may be in the group: look there; ops-wa refuses the same file with the same words for 24 hours"
+export const UNKNOWN_DELETE =
+  "WhatsApp gave no answer, so the message may be gone: look at the group"
+export const UNKNOWN_EDIT = "WhatsApp gave no answer, so the edit may have gone: look at the group"
+
+// group-own.json, the sender's chain's: each of our posts in a group for 24 hours, by its id, its group, its time and its kind, with its words as typed, which a quote shows, each tag a short name and never a number, a hash of the file it went with, on the text beside a voice note too, for a file its path, which an edit of its caption needs again, and the message it quotes. An older post leaves with the next change.
+export type Post = {
+  at: number
+  group: string
+  hash?: string
+  id: string
+  kind: "audio" | "document" | "image" | "text" | "video"
+  path?: string
+  quote?: string
+  text?: string
+}
+const postsFile = (dir: string) => join(dir, "group-own.json")
+export const groupPosts = async (io: { dir: string; now: () => number }): Promise<Post[]> =>
+  ((await readOwn<{ posts?: Post[] }>(postsFile(io.dir), {})).posts ?? []).filter(
+    (post) => io.now() - post.at < OWNER_WINDOW_MS,
+  )
+export const keepPosts = async (dir: string, posts: Post[]) => {
+  await ownFolder(dir)
+  await writeOwn(postsFile(dir), { posts })
+}
+export const hashOf = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex")
 
 // group-texts.json, the sender's chain's: a hash of each text, and of the file it goes with, with the group it is claimed for, and when, written before the text goes, so a second call after a lost answer posts nothing.
 export async function claimText(
   io: { dir: string; now: () => number },
   group: string,
   text: string,
-  // what goes beside the text, so a short answer can go to two messages
-  { file, quote }: { file?: Uint8Array; quote?: string } = {},
+  // what goes beside the text, a file by its hash, so a short answer can go to two messages
+  { file, quote }: { file?: string; quote?: string } = {},
 ) {
   const path = join(io.dir, "group-texts.json")
   const now = io.now()
   const hash = createHash("sha256")
     .update(`${group}\n${text}`)
-    .update(file ? `\n${createHash("sha256").update(file).digest("hex")}` : "")
+    .update(file ? `\n${file}` : "")
     .update(quote ? `\n${quote}` : "")
     .digest("hex")
   // no file is no text yet; one that does not read could hold these words, so nothing goes

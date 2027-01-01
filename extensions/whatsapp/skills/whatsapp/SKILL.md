@@ -1,6 +1,6 @@
 ---
 name: whatsapp
-description: "WhatsApp mode: answer the owner's WhatsApp with `playground wa send`, the guest's with `--to alert`, and post in a shared group with `--group`. Use when ops-wa hands you an owner message, a guest's or a group's message under `[ops-wa-data]`, at its 15-minute line asking for an update, or when asked to post a text, send a file or set the picture in the WhatsApp group."
+description: "WhatsApp mode: answer the owner's WhatsApp with `playground wa send`, the guest's with `--to alert`, and post in a shared group with `--group`. Use when ops-wa hands you an owner message, a guest's or a group's message under `[ops-wa-data]`, at its 15-minute line asking for an update, or when asked to post, edit or delete a text, send a file or set the picture in the WhatsApp group."
 license: Complete terms in the repository's NOTICE
 ---
 
@@ -54,7 +54,7 @@ A file of any other type, or outside the outbox, is refused, and a text document
 - `--quote <id>` quotes the owner's message of that id (the guest's, with `--to alert`), the id its handed-on line names, in the last 24 hours.
 - `--edit <id>` replaces the text of a message `wa send` sent, in its first 15 minutes, and `--delete <id>` deletes one for everyone, with no body.
 
-Each send prints the ids of the messages it sent, `wa send: sent (id <id>)`, or `(ids <id>, <id>)` for several, and an edit or a delete takes one of those ids alone, never a group text's.
+Each send prints the ids of the messages it sent, `wa send: sent (id <id>)`, or `(ids <id>, <id>)` for several, and an edit or a delete here takes one of those ids alone; a group post's id goes with `--group` ([The shared group](#the-shared-group)).
 
 A photo, voice note, video or document from the owner arrives as a path in `<data>/wa/media/`: read a photo or document there with the Read tool, and take a voice note's or video's words from the line itself, or, when the line says it was not transcribed, ask the owner to write it out; a line that says ops-wa could not save a file names its kind and no path. A file there goes to the trash 7 days after it came.
 A line ending `No reply is needed.` (a delete, or the owner's reaction on a reply) asks no `wa send`.
@@ -105,13 +105,21 @@ With no name, it goes only while there is one such group and the file names no o
 Other people read each group, and not the same ones, so a text holds only what its own group may read: no figure, name or file of one group goes into another. One text holds 3,500 characters at most and goes as the file has it, less the blank space at its two ends, so write WhatsApp's own marks (`*bold*`, `_italic_`) in place of markdown.
 An `@name` in the text tags that member, by the number `<data>/wa/group-names.json` (mode 600) holds for the name, as in `{"ada": "+15550100004"}`; a name it cannot place, `@all` included, stops the whole text, so add the name there or write it without the `@`.
 Done when it prints `wa send: sent to the group <name>, <n> members`, with `, tagged <names>` when it has tags, or its refusal goes to the owner; when it says the text may be in the group, ask the owner to look there before any other try, since the same words are refused for 24 hours in that group.
-`playground wa send --group <name> --quote <id> <absolute path>` answers one message of a group read whole, by the `id` its line gave (a line with none cannot be quoted), which is the way to answer someone you cannot tag. ops-wa keeps the last 200 messages of such a group for 24 hours and none from before its last start, so an older one, and any message of another group, is refused: answer it with no quote.
+`playground wa send --group <name> --quote <id> <absolute path>` answers one message of a group read whole, by the `id` its line gave (a line with none cannot be quoted), which is the way to answer someone you cannot tag. ops-wa keeps the last 200 messages of such a group for 24 hours and none from before its last start, so an older one, and any member's message in another group, is refused: answer it with no quote. It also takes our own post in any shared group, by the id its line printed, for 24 hours.
 `playground wa send --group <name> --file <path> [<absolute path>]` sends one file of `<data>/wa/outbox/`, the text its caption: a type `wa send --file` takes, or a zip ([ADR 0059](../../../../.agents/adr/0059-a-post-in-a-group-can-carry-a-file.md)). Several files take one call each, and the owner's yes covers the file as it does the words.
 No check reads what a zip, a PDF or a picture holds, so put in the outbox only a file you made or the owner gave you for that group, never one a member sent: ops-wa refuses a photo or a PDF it kept from a group, here, as a picture and to the guest, and nothing but your own choice guards a changed copy.
 Done when it prints the same line as a text; when it says the file may be in the group, ask the owner to look there first.
+
+To put our own post right, by the `(id <id>)` its line printed, or each of the `(ids <id>, <id>)` of a voice note with a text, which goes as two messages, the text first ([ADR 0060](../../../../.agents/adr/0060-our-own-post-in-a-group-can-be-edited-deleted-and-quoted.md)):
+
+- **A small slip**, a wrong word or a wrong tag, gets an edit in the post's first 15 minutes: `playground wa send --group <name> --edit <id> <absolute path>`, the file holding the whole new text, each `@name` a tag again. An edit takes the owner's yes wherever the post took one. It changes a file's caption too, while that file is in the outbox as it was, and no voice note.
+- **A post in the wrong group**, or one that must not stay, gets a delete at once: `playground wa send --group <name> --delete <id>`, with the name of the group it is in. It also takes a post from before ops-wa kept a record of ours, which an edit and a quote refuse. The words it first had and the words it last had stay refused in that group for 24 hours, so a post there again needs other words.
+
+Done when it prints `wa send: asked WhatsApp to edit it` or `to delete it for everyone in the group <name>, <n> members: look at the group`, or says that it may have gone, and the owner has been asked to look there, since WhatsApp does not say whether it took either; or its refusal goes to the owner.
+
 `playground wa photo <absolute file> --group <name>` sets that group's picture on the owner's own ask, with the picture put in `<data>/wa/outbox/` first.
 Done when it prints `wa photo: sent to the group <name>, <n> members`, or its one-line refusal goes to the owner.
-Both lines say that it left ops-wa: WhatsApp's later refusal of a text, or its silence on a picture, does not come back, so the owner's look at the group settles whether it is there.
+A post's line and a picture's say that it left ops-wa: WhatsApp's later refusal of a text, or its silence on a picture, does not come back, so the owner's look at the group settles whether it is there.
 
 ### A group read whole
 
