@@ -119,7 +119,7 @@ if ((verb === "send" || verb === "photo") && rest.includes("--group")) {
   const [path, ...others] = rest.filter((word) => word !== "--group")
   if (!(await named(path)) || others.length > 0 || rest.length !== 2) {
     console.error(
-      "usage: playground wa send --group <absolute file>, a text for the one group that holds ops-wa's number and the owner's; playground wa photo <absolute file> --group, that group's picture from the outbox. The dispatcher's session alone. Each text needs the owner's yes first, except a simple and sure one.",
+      "usage: playground wa send --group <absolute file>, a text for the one group that holds ops-wa's number and the owner's; playground wa photo <absolute file> --group, that group's picture from the outbox. The dispatcher's session alone. Each text needs the owner's yes first, except a simple and sure one. An @name in the text tags the member whose number <data>/wa/group-names.json holds.",
     )
     process.exit(2)
   }

@@ -11,18 +11,21 @@ export type GroupInfo = {
   participants: { id: string; phoneNumber?: string | null }[]
 }
 
-// Pure: the chat id of the one group the owner's number is in, of those ops-wa's own number is in; a member list that does not show that number counts as one without it.
-export const sharedGroup = (groups: GroupInfo[], owner: string): string => {
-  const jid = `${owner.replace(/\D/g, "")}@s.whatsapp.net`
-  const [group, ...more] = groups.filter((g) =>
-    g.participants.some((p) => p.id === jid || p.phoneNumber === jid),
-  )
+// Pure: the member a group lists with this number, by the number or beside a LID.
+export const memberOf = (group: GroupInfo, e164: string) => {
+  const jid = `${e164.replace(/\D/g, "")}@s.whatsapp.net`
+  return group.participants.find((p) => p.id === jid || p.phoneNumber === jid)
+}
+
+// Pure: the one group the owner's number is in, of those ops-wa's own number is in; a member list that does not show that number counts as one without it.
+export const sharedGroup = (groups: GroupInfo[], owner: string): GroupInfo => {
+  const [group, ...more] = groups.filter((g) => memberOf(g, owner))
   if (!group) throw new Error("ops-wa sees no group that holds its own number and the owner's")
   if (more.length > 0)
     throw new Error(
       "more than one group holds ops-wa's number and the owner's, so it cannot tell which one to use",
     )
-  return group.id
+  return group
 }
 
 export const UNKNOWN =

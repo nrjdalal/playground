@@ -74,7 +74,7 @@ playground wa send [--to alert] [--file <path> | --location <lat>,<lon> | --quot
 playground wa alert [--now-both] [--source <kind>:<ref>] <file>
                       send an urgent alert, one the owner must act on now, in <file>, named by its absolute path, to the owner's WhatsApp at once and to the wa.alert number after wa.alertDelayMinutes unless the owner reacts or wa.alertCheck reads its source as handled, or to both at once with --now-both (bun run wa)
 playground wa send --group <absolute file>
-                      post the text in <file> in the one WhatsApp group that holds both ops-wa's number and the owner's, from the dispatcher's session alone; each text needs the owner's yes first, except a simple and sure one (bun run wa)
+                      post the text in <file> in the one WhatsApp group that holds both ops-wa's number and the owner's, from the dispatcher's session alone; each text needs the owner's yes first, except a simple and sure one, and an @name in it tags the member whose number the data folder's wa/group-names.json holds (bun run wa)
 playground wa photo <absolute file> --group
                       set that group's picture from a file in the data folder's wa/outbox/, from the dispatcher's session alone (bun run wa)
 playground wa photo <absolute file>

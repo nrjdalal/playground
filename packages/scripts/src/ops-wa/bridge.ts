@@ -55,6 +55,7 @@ import {
   pendingLines,
   reacted,
 } from "./escalate"
+import { tagged } from "./group-tags"
 import { HOUR, OWNER_WINDOW_MS, ownFolder, readOwn, SEND, typingMs, writeOwn } from "./habits"
 import { keep, within } from "./media"
 import {
@@ -2135,32 +2136,35 @@ export function sender(
     })
     return "set"
   }
-  const groupJid = async () => {
+  const groupNow = async () => {
     const groups = await io.sock.groupFetchAllParticipating().catch(() => {
       throw new Error("WhatsApp gave no list of groups, so nothing went")
     })
     return sharedGroup(Object.values(groups), io.owner)
   }
-  // one text in the one group that holds this number and the owner's, claimed before it goes, so a second call with the same words posts nothing (shared-group.ts)
+  // one text in the one group that holds this number and the owner's, claimed before it goes, so a second call with the same words posts nothing (shared-group.ts), each @name in it a mention (group-tags.ts)
   const groupTextNow = async (text: string): Promise<Out> => {
     const why = refusalOf(text)
     if (why) throw new Error(why)
     if (text.length > SEND.partChars)
       throw new Error(`a text for the group is ${SEND.partChars} characters at most`)
-    const jid = await groupJid()
+    const group = await groupNow()
+    const { tags, ...words } = await tagged(dirname(io.dir), text, group)
     await claimText(io, text)
+    const content = { linkPreview: null, ...words }
     const typed = typingMs(text.length, io.random)
-    const id = await paced(null, SEND.gapMs, jid, { linkPreview: null, text }, typed).catch(() => {
+    const id = await paced(null, SEND.gapMs, group.id, content, typed).catch(() => {
       throw new Error(UNKNOWN)
     })
-    return { ids: id ? [id] : [], said: "sent to the group" }
+    const note = tags.length > 0 ? `, tagged ${tags.join(", ")}` : ""
+    return { ids: id ? [id] : [], said: `sent to the group${note}` }
   }
   // that group's picture, from a file in the outbox as photoNow's
   const groupPhotoNow = async (path: string) => {
     if (!io.photo) throw new Error("this sender sets no photo")
     const bytes = await io.photo(outboxDir(dirname(io.dir)), path)
-    const jid = await groupJid()
-    await io.sock.updateProfilePicture(jid, bytes).catch((error: unknown) => {
+    const { id } = await groupNow()
+    await io.sock.updateProfilePicture(id, bytes).catch((error: unknown) => {
       throw new Error(pictureRefusal(error))
     })
     return "sent to the group"

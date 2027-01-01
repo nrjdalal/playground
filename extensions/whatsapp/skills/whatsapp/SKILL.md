@@ -101,7 +101,8 @@ Done when `wa send --to alert` prints `wa send: sent`, or the feature request's 
 `playground wa send --group <absolute path>` posts a text in the one group that holds both ops-wa's number and the owner's ([ADR 0055](../../../../.agents/adr/0055-the-dispatcher-posts-in-the-one-shared-group.md)); only the dispatcher's session can run it, so any other session sends the dispatcher its words.
 Each text needs the owner's yes first, in chat or on a card, except a simple and sure one: show the owner the words, and post them as they were approved.
 Other people read that group. One text holds 3,500 characters at most and goes exactly as the file has it, so write WhatsApp's own marks (`*bold*`, `_italic_`) in place of markdown.
-Done when it prints `wa send: sent to the group`, or its refusal goes to the owner; when it says the text may be in the group, ask the owner to look there before any other try, since the same words are refused for 24 hours.
+An `@name` in the text tags that member, by the number `<data>/wa/group-names.json` (mode 600) holds for the name, as in `{"ada": "+15550100004"}`; a name it cannot place, `@all` included, stops the whole text, so add the name there or write it without the `@`.
+Done when it prints `wa send: sent to the group`, with `, tagged <names>` when it has tags, or its refusal goes to the owner; when it says the text may be in the group, ask the owner to look there before any other try, since the same words are refused for 24 hours.
 `playground wa photo <absolute file> --group` sets that group's picture on the owner's own ask, with the picture put in `<data>/wa/outbox/` first.
 Done when it prints `wa photo: sent to the group`, or its one-line refusal goes to the owner.
 Both lines say that it left ops-wa: WhatsApp's later refusal of a text, or its silence on a picture, does not come back, so the owner's look at the group settles whether it is there.
