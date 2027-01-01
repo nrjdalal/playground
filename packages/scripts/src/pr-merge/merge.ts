@@ -392,13 +392,23 @@ export async function factsOf(
     statusCheckRollup: Check[] | null
     title?: string
   }
-  const [{ added, files, removed, renamed }, comments, ahead, held, reviewed] = await Promise.all([
+  const merging = mergeOf(git, n, view.headRefOid, view.headRefName)
+  const [
+    { added, files, removed, renamed },
+    comments,
+    ahead,
+    held,
+    reviewed,
+    { canary, conflicts, mergeTree },
+  ] = await Promise.all([
     filesOf(run, repo, n),
     commentsOf(run, repo, n),
     gh(run, ["api", `repos/${repo}/compare/${view.headRefOid}...${BASE}`, "--jq", ".ahead_by"]),
     holdOf(run, repo, n),
     reviewedOf(run, repo, n),
-  ])
+    merging,
+    // a failed read waits for the fetches to end, so none writes FETCH_HEAD under the next PR's
+  ]).finally(() => merging.catch(() => null))
   const owner = repo.split("/")[0] ?? ""
   const parents = await Promise.all(
     parentsOf(view.body ?? "").map(async (parent) => ({
@@ -416,7 +426,6 @@ export async function factsOf(
       ]).catch((error: Error) => `unreadable: ${error.message}`),
     })),
   )
-  const { canary, conflicts, mergeTree } = await mergeOf(git, n, view.headRefOid, view.headRefName)
   const gateCode = await gateCodeOf(git, canary)
   const lost = await lostLines(git, `origin/${BASE}`, view.headRefOid, mergeTree)
   const reverted = await revertedFiles(git, `origin/${BASE}`, view.headRefOid)
