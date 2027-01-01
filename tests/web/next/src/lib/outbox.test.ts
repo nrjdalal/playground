@@ -9,6 +9,7 @@ import {
   deliveredAt,
   failWithFiles,
   findDelivery,
+  heldBy,
   isNext,
   landed,
   MAX_ATTEMPTS,
@@ -39,6 +40,7 @@ import {
   UNSENT_MARKER,
   waiting,
   waitReason,
+  WHY_HOLD_MS,
   type OutboxAction,
   type OutboxMessage,
 } from "../../../../../web/next/src/lib/outbox"
@@ -1089,6 +1091,53 @@ describe("a message Claude Code holds", () => {
     list = outboxReducer(list, { ...found!, type: "delivered" })
     expect(list[0]).toMatchObject({ entryId: "e1", state: "delivered" })
     expect(statusMark(list[0]!)).toBe("delivered")
+  })
+
+  describe("what holds it", () => {
+    const now = new Date("2026-10-06T12:00:00")
+    const command = new Date("2026-10-06T10:23:00").toISOString()
+    const earlier = new Date("2026-10-06T10:20:00").toISOString()
+    const later = new Date("2026-10-06T10:25:00").toISOString()
+    const alpha = { label: "Alpha", now }
+    const held = message("a", { at: later, code: "QUEUED", state: "queued" })
+
+    test("a command its session runs, with when it started, for one held and for one typed", () => {
+      const typed = message("a", { at: later, state: "typed" })
+      // one taken after the compaction keeps the mark of its last try, which counts no more
+      for (const waits of [held, typed, { ...typed, compacting: true }]) {
+        const by = heldBy(waits, { ...alpha, commandSince: command })
+        expect(by?.why.replace(/\s/g, " ")).toMatch(
+          /^Queued: Alpha is running a command since 10:23/,
+        )
+      }
+    })
+
+    test("a compaction, which leads when both are known", () => {
+      const compacting = { ...held, compacting: true }
+      for (const commandSince of [undefined, command]) {
+        expect(heldBy(compacting, { ...alpha, commandSince })).toEqual({
+          since: later,
+          why: "Queued: Alpha is compacting its memory",
+        })
+      }
+    })
+
+    test("the line waits from the later of the message and the command, so a short command never flashes it", () => {
+      expect(heldBy(held, { ...alpha, commandSince: command })?.since).toBe(later)
+      const before = { ...held, at: earlier }
+      expect(heldBy(before, { ...alpha, commandSince: command })?.since).toBe(command)
+      expect(typedHeld(command, Date.parse(command) + WHY_HOLD_MS - 1, WHY_HOLD_MS)).toBe(false)
+      expect(typedHeld(command, Date.parse(command) + WHY_HOLD_MS, WHY_HOLD_MS)).toBe(true)
+    })
+
+    test("unknown says nothing more, and neither does a message still waiting here", () => {
+      expect(heldBy(held, alpha)).toBeNull()
+      expect(heldBy(message("a", { state: "typed" }), alpha)).toBeNull()
+      for (const code of [null, "ON_PICKER"]) {
+        const here = message("a", { code, compacting: true })
+        expect(heldBy(here, { ...alpha, commandSince: command })).toBeNull()
+      }
+    })
   })
 
   test("a message waiting here offers Unsend, and one typed into an idle session Dismiss once held", () => {

@@ -4,7 +4,7 @@ import { join } from "node:path"
 import { TYPED_HOLD_MS } from "../../../../../web/next/src/lib/outbox"
 import { compiledHook, web } from "./compiled-hook"
 
-const { code, mount } = await compiledHook<string | null, boolean>(
+const { code, mount } = await compiledHook<[string | null, number?], boolean>(
   "use-typed-hold",
   "useTypedHold",
   { "@/lib/outbox": join(web, "src/lib/outbox.ts") },
@@ -35,6 +35,15 @@ test("a timer that fires early leaves Dismiss held back until the hold has passe
   } finally {
     globalThis.setTimeout = real
   }
+})
+
+test("a caller's own bound holds past the default one, then lifts", async () => {
+  const hold = mount(new Date(Date.now() - 1_100).toISOString(), 1_600)
+  expect(hold.value).toBe(false)
+  await Bun.sleep(200)
+  expect(hold.value).toBe(false)
+  await Bun.sleep(500)
+  expect(hold.value).toBe(true)
 })
 
 test("a message typed past the hold offers Dismiss at once, and one it does not know holds nothing back", () => {

@@ -14,7 +14,7 @@ export type Activity = {
   verb: string
 }
 
-const GLYPHS = "✻✽✶✳✢·*"
+export const GLYPHS = "✻✽✶✳✢·*"
 
 // The glyph, the verb and its "…", then the parenthesised parts. A verb is one word of letters, joined by a hyphen or an apostrophe as Claude Code's own are (Flambéing, Topsy-turvying, Beboppin'), so no digit, space or other text can ride in it.
 const LINE_RE = new RegExp(

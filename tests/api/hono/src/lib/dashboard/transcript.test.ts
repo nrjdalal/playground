@@ -1066,6 +1066,94 @@ describe("factsOf", () => {
     expect(Object.values(factsOf(ended).tasks).every((t) => t.endedAt === T1)).toBe(true)
   })
 
+  // Claude Code moves a command that ran too long for the foreground by itself: the call never asked for the background, and only its result says where it went.
+  describe("a command Claude Code moved to the background by itself", () => {
+    const started = assistant(
+      [use("t1", "Bash", { command: "bun run build\n--all", description: "Build the app" })],
+      { cwd: "/repo" },
+    )
+    const moved = result("t1", {
+      backgroundLimitMs: 1_800_000,
+      backgroundTaskId: "b789",
+      interrupted: false,
+      mainAgentCapApplied: true,
+      stderr: "",
+      stdout: "",
+      timedOutAfterMs: 15_000,
+    })
+
+    test("is listed as a process from its own start, and no longer as an open call", () => {
+      const facts = factsOf([started, moved].join("\n"))
+      expect(facts.calls).toEqual([])
+      expect(states([started, moved].join("\n"))).toEqual([
+        ["process", "Build the app", "running", "b789"],
+      ])
+      expect(facts.tasks.t1).toMatchObject({ command: "bun run build", startedAt: T0 })
+    })
+
+    test("ends with its notification, as a line of its own or as a queued command", () => {
+      const queued = line({
+        type: "attachment",
+        timestamp: T1,
+        attachment: {
+          type: "queued_command",
+          prompt:
+            "<task-notification>\n<task-id>b789</task-id>\n<tool-use-id>t1</tool-use-id>\n<status>completed</status>\n</task-notification>",
+        },
+      })
+      for (const end of [notice("b789", "t1", "completed"), queued]) {
+        expect(states([started, moved, end].join("\n"))).toEqual([
+          ["process", "Build the app", "done", "b789"],
+        ])
+      }
+    })
+
+    test("a command that ends in the foreground is no process", () => {
+      expect(states([started, result("t1", { stdout: "ok" })].join("\n"))).toEqual([])
+    })
+  })
+
+  describe("a call with no result yet, as a crash leaves one", () => {
+    const lost = assistant([use("t1", "Bash", { command: "sleep 60" })])
+    const ids = (...lines: string[]) => factsOf([lost, ...lines].join("\n")).calls.map((c) => c.id)
+    const typed = (more: Record<string, unknown>) =>
+      line({ type: "user", timestamp: T1, message: { content: "carry on" }, ...more })
+
+    test("is open no more once the session's next prompt comes, typed or sent by a peer", () => {
+      expect(ids()).toEqual(["t1"])
+      expect(ids(typed({}))).toEqual([])
+      expect(ids(typed({ isMeta: true, origin: { kind: "peer" } }))).toEqual([])
+      expect(ids(typed({ message: { content: [{ text: "carry on", type: "text" }] } }))).toEqual([])
+    })
+
+    test("stays open through what another call of its reply brings: its result, or the text it loads", () => {
+      const beside = assistant([use("t2", "Skill", { skill: "dev" })])
+      const loaded = typed({ isMeta: true, sourceToolUseID: "t2" })
+      expect(ids(beside)).toEqual(["t1", "t2"])
+      expect(ids(beside, result("t2", {}), loaded)).toEqual(["t1"])
+    })
+  })
+
+  // two commands of one reply can run one after the other, and Claude Code then writes a line as each begins
+  test("an open call's time is when it began, its reply's time until then", () => {
+    const both = assistant([
+      use("t1", "Bash", { command: "sleep 60" }),
+      use("t2", "Bash", { command: "sleep 90" }),
+    ])
+    const began = line({ type: "call-started", timestamp: T1, toolUseId: "t2", name: "Bash" })
+    const times = (...lines: string[]) =>
+      factsOf([both, ...lines].join("\n")).calls.map((call) => [call.id, call.at])
+    expect(times()).toEqual([
+      ["t1", T0],
+      ["t2", T0],
+    ])
+    expect(times(began)).toEqual([
+      ["t1", T0],
+      ["t2", T1],
+    ])
+    expect(times(result("t1", {}), began)).toEqual([["t2", T1]])
+  })
+
   test("a process is named by its description, and carries its command's first line", () => {
     const text = assistant([
       use("t2", "Bash", {

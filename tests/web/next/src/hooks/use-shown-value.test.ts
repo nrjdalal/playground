@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, jest, test } from "bun:test"
 import { SHOWN_MS } from "../../../../../web/next/src/hooks/use-shown-value"
 import { compiledHook } from "./compiled-hook"
 
-const { mount } = await compiledHook<string, [string | null, (value: string | null) => void]>(
+const { mount } = await compiledHook<[string], [string | null, (value: string | null) => void]>(
   "use-shown-value",
   "useShownValue",
 )

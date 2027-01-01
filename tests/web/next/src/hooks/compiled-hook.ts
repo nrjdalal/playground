@@ -7,20 +7,20 @@ export const web = join(import.meta.dir, "../../../../../web/next")
 
 const REACT = `
 let current = null
-export function mount(hook, arg) {
-  const inst = { arg, caches: [], effects: [], pending: [], states: [] }
+export function mount(hook, ...args) {
+  const inst = { args, caches: [], effects: [], pending: [], states: [] }
   inst.render = () => {
     current = inst
     inst.si = inst.ei = inst.ci = 0
-    inst.value = hook(inst.arg)
+    inst.value = hook(...inst.args)
     current = null
     for (const e of inst.pending.splice(0)) {
       e.cleanup?.()
       e.cleanup = e.create() ?? undefined
     }
   }
-  inst.give = (next) => {
-    inst.arg = next
+  inst.give = (...next) => {
+    inst.args = next
     inst.render()
   }
   inst.render()
@@ -53,14 +53,14 @@ export function c(n) {
 }
 `
 
-type Mounted<A, V> = { give: (arg: A) => void; value: V }
+type Mounted<A extends unknown[], V> = { give: (...args: A) => void; value: V }
 
 // The hook in src/hooks/<file>.ts, compiled, with each import it names in `imports` given as a file.
-export const compiledHook = async <A, V>(
+export const compiledHook = async <A extends unknown[], V>(
   file: string,
   name: string,
   imports: Record<string, string> = {},
-): Promise<{ code: string; mount: (arg: A) => Mounted<A, V> }> => {
+): Promise<{ code: string; mount: (...args: A) => Mounted<A, V> }> => {
   const source = join(web, `src/hooks/${file}.ts`)
   const plugin = Bun.resolveSync("babel-plugin-react-compiler", web)
   const babel = (await import(Bun.resolveSync("@babel/core", import.meta.dir))) as {
@@ -84,10 +84,10 @@ export const compiledHook = async <A, V>(
       built = built.replaceAll(JSON.stringify(from), JSON.stringify(to))
     await Bun.write(join(dir, "hook.js"), built)
     const { mount } = (await import(react)) as {
-      mount: (hook: (arg: A) => V, arg: A) => Mounted<A, V>
+      mount: (hook: (...args: A) => V, ...args: A) => Mounted<A, V>
     }
-    const hook = ((await import(join(dir, "hook.js"))) as Record<string, (arg: A) => V>)[name]!
-    return { code, mount: (arg) => mount(hook, arg) }
+    const hook = ((await import(join(dir, "hook.js"))) as Record<string, (...args: A) => V>)[name]!
+    return { code, mount: (...args) => mount(hook, ...args) }
   } finally {
     await rm(dir, { force: true, recursive: true })
   }

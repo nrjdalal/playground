@@ -1620,15 +1620,31 @@ describe("deliver to a herdr session", () => {
         const result = await send()
         expect(result).toMatchObject({ code: "QUEUED", ok: false })
         expect(result.ok ? "" : result.reason).not.toMatch(/terminal/i)
+        // the next try, seconds later, reads the compaction off the screen
+        expect(await send()).toMatchObject({ code: "QUEUED", compacting: true, ok: false })
         expect(enters).toEqual([])
         expect(recorded).toEqual([])
       })
 
       test("the queue hint with the message queued above the box gives queued", async () => {
         const { enters, recorded, send } = queuedRun(QUEUED_ABOVE)
-        expect(await send()).toMatchObject({ code: "QUEUED", ok: false })
+        const result = await send()
+        expect(result).toMatchObject({ code: "QUEUED", ok: false })
+        expect(result).not.toHaveProperty("compacting")
         expect(enters).toEqual([])
         expect(recorded).toEqual([])
+      })
+
+      // only the spinner's own line says it compacts, so the page never names a compaction that is not there
+      test.each([
+        ["a tool's output", "  ⎿  Compacting conversation: how it works\n✻ Crystallizing…"],
+        ["a waiting message", "❯ Compacting conversation, is it done?\n✻ Crystallizing…"],
+      ])("the words in %s are no compaction", async (_, drawn) => {
+        const { send } = queuedRun(QUEUED_ABOVE.replace("✻ Crystallizing…", drawn))
+        await send()
+        const again = await send()
+        expect(again).toMatchObject({ code: "QUEUED", ok: false })
+        expect(again).not.toHaveProperty("compacting")
       })
 
       test("its retry while the screen still holds it reads queued again and types nothing", async () => {

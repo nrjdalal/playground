@@ -2,6 +2,7 @@ import { stat } from "node:fs/promises"
 import { join } from "node:path"
 
 import { type GroupInfo, memberOf } from "./shared-group"
+import { captionOf, mediaOf, type Part, textOf } from "./text"
 
 const FILE = "wa/group-names.json"
 const WORD = String.raw`[\p{L}\p{M}\p{N}]+(?:[._-][\p{L}\p{M}\p{N}]+)*`
@@ -69,5 +70,65 @@ export async function tagged(data: string, text: string, group: GroupInfo) {
     mentions: [...new Set(ids.values())] as string[],
     tags,
     text: text.replace(TAG, (_, name: string) => `@${ids.get(keyOf(name))!.split("@")[0]}`),
+  }
+}
+
+const TEXT_MAX = 2_000
+const ID_MAX = 64
+// an id without its device
+const bare = (id: unknown) => String(id).replace(/:\d+(?=@)/, "")
+type Heard = {
+  context: { mentionedJid?: unknown; participant?: unknown; stanzaId?: unknown }
+  ours: string[]
+  quotes: boolean
+}
+
+// Pure: whether a group message, unwrapped, tags ops-wa's own number or quotes one of its messages, by the number or its LID; undefined when it does neither.
+export const toUs = (
+  message: Record<string, unknown>,
+  me: { id?: string; lid?: string } | null | undefined,
+): Heard | undefined => {
+  const ours = [me?.id, me?.lid].filter(Boolean).map(bare)
+  const context = Object.values(message)
+    .map((part) => (part as Part)?.contextInfo as Heard["context"] | undefined)
+    .find(Boolean)
+  if (!context) return undefined
+  const quotes = ours.includes(bare(context.participant))
+  const tags =
+    Array.isArray(context.mentionedJid) &&
+    context.mentionedJid.some((id) => ours.includes(bare(id)))
+  return quotes || tags ? { context, ours, quotes } : undefined
+}
+
+// That message as the dispatcher reads it: the sender's short name, its id, its text with each tag as a name, a file by its kind, and the id alone of the message of ours it quotes, with no number; undefined for a sender group-names.json does not name, so only people the owner knows put words in front of the dispatcher.
+export async function heard(
+  data: string,
+  group: GroupInfo,
+  message: Record<string, unknown>,
+  { context, ours, quotes }: Heard,
+  key: { id?: string | null; participant?: string | null; participantAlt?: string | null },
+) {
+  const names = [...(await namesOf(data).catch(() => new Map<string, string>()))]
+  const nameOf = (ids: string[]) => {
+    const member = group.participants.find(
+      (p) => ids.includes(p.id) || ids.includes(p.phoneNumber ?? ""),
+    )
+    const all = [...ids, member?.id, member?.phoneNumber]
+    return names.find(([, e164]) => all.includes(`${e164.slice(1)}@s.whatsapp.net`))?.[0]
+  }
+  const from = nameOf([bare(key.participant), bare(key.participantAlt)])
+  if (!from) return undefined
+  const text = (textOf(message) ?? captionOf(message))?.replace(/@(\d{5,})/g, (_, digits) => {
+    const ids = [`${digits}@lid`, `${digits}@s.whatsapp.net`]
+    return `@${ids.some((id) => ours.includes(id)) ? "factory" : (nameOf(ids) ?? "someone")}`
+  })
+  const holds = mediaOf(message) ?? (text ? undefined : "a kind ops-wa does not read")
+  return {
+    ...(text && text.length > TEXT_MAX && { cut: text.length - TEXT_MAX }),
+    from,
+    ...(holds && { holds }),
+    id: String(key.id).slice(0, ID_MAX),
+    ...(quotes && { quotes: String(context.stanzaId).slice(0, ID_MAX) }),
+    ...(text && { text: text.slice(0, TEXT_MAX) }),
   }
 }
