@@ -2369,7 +2369,7 @@ export function sender(
     return {
       id,
       jid: personOf([...oursOf(io.sock.user), jidOf(io.device)]),
-      text: (words ?? MEDIA[`${post.kind}Message`] ?? "a message").slice(0, 1_000),
+      text: words ?? MEDIA[`${post.kind}Message`]!,
     }
   }
   // one text in a group that holds this number and the owner's, by its short name once there can be more than one, claimed before it goes, so a second call with the same words posts nothing (shared-group.ts), each @name in it a mention (group-tags.ts); beside it a message of that group it quotes, a member's (ADR 0057) or our own (ADR 0060), or a file from the outbox, the text its caption (ADR 0059)
