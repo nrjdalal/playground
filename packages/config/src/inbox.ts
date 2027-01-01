@@ -55,6 +55,21 @@ export function progressItems(
     : { fault: { kind: "empty", line: 0, text: "" }, ok: false }
 }
 
+export type DraftWord = "Draft" | "Linear comment" | "Mail draft" | "Slack draft" | "WhatsApp draft"
+
+// An email address alone, or one in brackets after a name.
+const MAIL_TO = /^(?:[^<>@]*<)?[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+>?$/
+
+// Pure: what a draft is, as its card names it: by the app its link opens, else by whom it is to, an email address for a mail, or, with no link yet, a Slack @name or #name. The card's name, icon, link and Draft button read it, and so does the API's savesDraft.
+export function draftWord({ link, to }: { link?: string; to: string }): DraftWord {
+  const host = link && URL.canParse(link) ? new URL(link).hostname : ""
+  const on = (site: string): boolean => host === site || host.endsWith(`.${site}`)
+  if (on("slack.com") || (!link && /^[@#]/.test(to))) return "Slack draft"
+  if (on("linear.app")) return "Linear comment"
+  if (on("wa.me") || on("whatsapp.com")) return "WhatsApp draft"
+  return MAIL_TO.test(to.trim()) ? "Mail draft" : "Draft"
+}
+
 // What an Inbox answer tells its poster: one JSON line after this lead, typed through deliver(), so the poster parses it rather than reading prose.
 export const ANSWER_LEAD = "[inbox-answer]"
 
