@@ -1,7 +1,7 @@
 ## What it does
 
 `playbook` holds the operating rules of Playground's factory, the Claude Code sessions herdr runs on the owner's behalf: who does what, who reports to whom, how sessions start and end, how the leads keep watch,
-and the standing rules (ask, ci, classified, clock, close, comments, context, correction, dashboard, eta, gate, github, glm, local page, main, memory, minimal, override, polling, prior art, public, release, roster, rounds, signal, skillify, slots, talk, terminal, tickets, unstick, upstream, usage, verify, voice, workers, writing).
+and the standing rules (ask, ci, classified, clock, close, comments, context, correction, dashboard, eta, gate, github, glm, local page, main, memory, minimal, now, override, polling, prior art, public, release, roster, rounds, signal, skillify, slots, talk, terminal, tickets, unstick, upstream, usage, verify, voice, workers, writing).
 It lives in the repo rather than in one session's memory, so every session loads the same rules.
 
 ## When to reach for it
@@ -46,7 +46,7 @@ A test holds `SKILL.md` under 14,000 characters and its pointer to the rules fol
 
 ## The shape
 
-The dispatcher keeps the owner's conversation and the Inbox, and routes each task by role: a new ask goes from the dispatcher to the Planner, which researches it, orders it and writes the plan, and stays free for the next ask, since its research goes to read-only research workers;
+The dispatcher keeps the owner's conversation and the Inbox, and routes each task by role: a result the owner asks for is done at once with what exists, and any feature it wants, like every other new ask, goes from the dispatcher to the Planner, which researches it, orders it and writes the plan, and stays free for the next ask, since its research goes to read-only research workers;
 then to the Builder, whose workers build, review and merge it; then to Ops, which ships it, rolls the dashboard and watches the machine.
 The Optimizer runs retros over everything the factory did and routes each lesson to the dispatcher as a fix, parking later ideas in its icebox, and never builds.
 The Assistant runs the owner's personal errands and the dispatcher's tracker, and reports to the dispatcher.
@@ -59,7 +59,7 @@ While a card on a PR's merge is open, its lead has Ops list the PR in the held l
 A PR whose merge waits for another PR or for a ship goes on the held list when its draft opens, and comes off when its turn comes, since a green draft at 5/5 merges on its own.
 Each manager is found by what it does, its kind (the builder, ops, the planner and the optimizer), not by a fixed name, so a manager started again under a new name gets its reports, its alerts and the Dashboard's place for it at once:
 `roster.ts who builder` prints whoever holds the builder's seat, and every script, hook and Dashboard read that looks for a manager follows the same rule, falling back to today's names.
-Four routes skip the planner, which hears after: two fast lanes (a live break or a tiny fix the owner points at, straight to the Builder; a machine or ops incident, straight to Ops), a backlog fix a free slot takes, and a task the owner calls priority.
+Beside a result the owner wants at once, four routes skip the planner, which hears after: two fast lanes (a live break or a tiny fix the owner points at, straight to the Builder; a machine or ops incident, straight to Ops), a backlog fix a free slot takes, and a task the owner calls priority.
 An org's work skips it too and stays outside the planner's lanes.
 An issue goes in the repo where its work lives: this repo for the factory's own, an org's extension repo for that org's, and a person's login extension for their own tools ([ADR 0016](../../.agents/adr/0016-playground-is-generic-with-a-small-core.md)).
 As it routes an ask, the dispatcher routes it to a thread of its own, so the Dashboard can show his chat grouped by what he asked: a message that opens with a thread's marker, `[thread:<id>]`, routes there as it is read, so the dispatcher opens each reply and update about that ask with the same marker and asks a peer to open its report with it,

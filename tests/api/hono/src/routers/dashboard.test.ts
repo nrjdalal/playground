@@ -474,6 +474,19 @@ describe("sendMessage", () => {
     expect(JSON.stringify(await said(refused))).not.toContain("behind")
   })
 
+  test("a held message's refusal says when its session compacts, and nothing when it does not", async () => {
+    const held = { code: "QUEUED" as const, ok: false as const, reason: "held" }
+    const said = (result: typeof held & { compacting?: true }) =>
+      sendMessage(
+        { text: "hi", to: "dispatcher" },
+        actor,
+        async () => result,
+        async () => null,
+      ).catch((error: { details?: unknown }) => error)
+    expect(JSON.stringify(await said({ ...held, compacting: true }))).toContain('"compacting":true')
+    expect(JSON.stringify(await said(held))).not.toContain("compacting")
+  })
+
   test("a delivery comes back as its time and session", async () => {
     const send = async () => ({
       at: "2026-10-06T12:00:00.000Z",

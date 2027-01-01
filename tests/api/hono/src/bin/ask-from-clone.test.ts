@@ -62,6 +62,26 @@ checkout(unset, join(unset, ".claude", "worktrees", "desk"), "not-live")
 const bare = clone("bare")
 checkout(bare, join(scratch, "dashboard-bare"), "live/dashboard", null)
 
+// A clone root whose own .env names what the checkout's .env sets too, its ask started by bun run, as the timed jobs start it.
+const shadow = clone("shadow")
+const shadowed = checkout(shadow, join(scratch, "dashboard-shadow"), "live/dashboard")
+writeFileSync(
+  join(shadowed, ".env"),
+  `POSTGRES_URL=${URL}\nPLAYGROUND_BOTH=checkout\nPLAYGROUND_CALLER=checkout\n`,
+)
+writeFileSync(
+  join(shadowed, "reached.ts"),
+  "const { PLAYGROUND_BOTH, PLAYGROUND_CALLER, PLAYGROUND_ROOT, POSTGRES_URL } = process.env\nconsole.log(JSON.stringify({ PLAYGROUND_BOTH, PLAYGROUND_CALLER, PLAYGROUND_ROOT, POSTGRES_URL }))\n",
+)
+writeFileSync(
+  join(shadow, ".env"),
+  "POSTGRES_URL=\nPLAYGROUND_BOTH=root\nPLAYGROUND_CALLER=root\nPLAYGROUND_ROOT=root\n",
+)
+writeFileSync(
+  join(shadow, "package.json"),
+  JSON.stringify({ scripts: { ask: `${process.execPath} ${CLI}` } }),
+)
+
 // A clone root that is itself on live.branch, with a .env that sets no POSTGRES_URL.
 const self = clone("self")
 git(self, "checkout", "-q", "-b", "live/dashboard")
@@ -98,6 +118,23 @@ test("with validation on, the clone root still hands off before ask says there i
   const run = ask(live, { SKIP_ENV_VALIDATION: "", SKIP_ENV_VALIDATION_SERVER: "" }, "get", "#i1")
   expect(run.stdout.toString()).toBe(`reached ${URL} get #i1\n`)
   expect(run.stderr.toString()).not.toContain("No database yet")
+  expect(run.exitCode).toBe(0)
+})
+
+test("the clone root's own .env hides nothing in the checkout's, and a variable the caller sets goes along", () => {
+  const { POSTGRES_URL: _, ...rest } = process.env
+  const run = Bun.spawnSync([process.execPath, "run", "ask", "get", "#i1"], {
+    cwd: shadow,
+    env: { ...rest, PLAYGROUND_CALLER: "caller", PLAYGROUND_DATA_DIR: data },
+    stderr: "pipe",
+    stdout: "pipe",
+  })
+  expect(run.stderr.toString()).not.toContain("No database yet")
+  expect(JSON.parse(run.stdout.toString())).toEqual({
+    PLAYGROUND_BOTH: "checkout",
+    PLAYGROUND_CALLER: "caller",
+    POSTGRES_URL: URL,
+  })
   expect(run.exitCode).toBe(0)
 })
 
